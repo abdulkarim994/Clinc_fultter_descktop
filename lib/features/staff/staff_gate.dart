@@ -34,6 +34,14 @@ String staffPermLabel(String perm) {
 bool staffAllowed(String perm) =>
     kCurrentStaff == null || staffCan(kCurrentStaff, perm);
 
+/// م191/هـ — «نظام الصلاحيات والمسؤولين مفعَّل؟» — التعبير القانوني
+/// الوحيد: وجود حساب موظفٍ واحد على الأقل (نفس ما تقرؤه الصدفة وشاشة
+/// الدخول والإعدادات). ما كان من طبيعة الورديات وحدها يُخفى في الوضع
+/// الفردي: لا ورديةَ حيث لا موظفين. ولا يُغني عنه [staffAllowed] —
+/// فذاك يسمح بكل شيءٍ بلا جلسة، وهذا يسأل عن وجود النظام أصلاً.
+bool staffSystemEnabled(SettingsRepository settings) =>
+    StaffStore(settings).hasAnyUser;
+
 /// فحص صلاحية مع رسالة منعٍ موحدة عند الرفض.
 bool gateStaff(BuildContext context, String perm) {
   if (staffAllowed(perm)) return true;
