@@ -64,11 +64,48 @@ void clearSetupComplete(LocalDb db, String? uid) {
   db.execute('DELETE FROM metadata WHERE key = ?', [_flagKey(uid)]);
 }
 
+/// م191/ز — **خطوة المعالج الجارية** داخل `app.config` (تُزامَن عمداً).
+///
+/// العلة التي يسدّها: الخطوة ١ تكتب اسم المركز والعيادات في `app.config`
+/// **فوراً** قبل المعالجات والمختبرات. فمن أغلق التطبيق عندها كان
+/// [isAccountConfigured] يراه صحيحاً (اسمٌ وعيادة موجودان) فيختم
+/// [isSetupComplete] العلمَ ترحيلاً ويدخله التطبيقَ **بلا معالجةٍ ولا
+/// مختبر** — وهو «الحساب الناقص» بعينه.
+///
+/// القيمة تتصاعد ولا تعود: ١ بعد المركز · ٢ بعد المعالجات · ٣ = مكتمل.
+/// و**لا نحذف المفتاح** عند الإتمام بل نرفعه إلى ٣: الحذف شاهدُ قبرٍ
+/// يتسابق مع المزامنة، والتصاعد كتابةٌ محضة لا تُبعث ولا تُنقض.
+///
+/// ولأن الحسابات القائمة لا تحمل المفتاح إطلاقاً، يبقى ترحيلها كما كان
+/// حرفياً — الحارس لا يرى إلا معالجاً بدأ فعلاً ولم يُختم.
+const kSetupStepKey = 'setupStep';
+
+/// آخر خطوةٍ اجتازها المعالج (0 = لم يبدأ أو حسابٌ قديم بلا مفتاح).
+int setupStepOf(Map<String, Object?>? config) =>
+    int.tryParse('${config?[kSetupStepKey] ?? ''}') ?? 0;
+
+/// الخطوة التي يُستأنف عندها المعالج (0..2).
+int setupResumeStep(Map<String, Object?>? config) {
+  final s = setupStepOf(config);
+  return s < 1 ? 0 : (s > 2 ? 2 : s);
+}
+
+/// معالجٌ بدأ ولم يبلغ نهايته ⇒ الحساب ناقصٌ مهما بدت بياناته صحيحة.
+bool setupInProgress(Map<String, Object?>? config) {
+  final s = setupStepOf(config);
+  return s >= 1 && s < 3;
+}
+
 /// القرار النهائي (يعتمد على الحالة + صحة البيانات): بيانات ناقصة ⇒ غير
 /// مكتمل؛ بيانات صحيحة وعلم غير مضبوط ⇒ ترحيل (نضبط العلم) ونعتبره مكتملاً.
+///
+/// م191/ز — استثناءٌ واحد يسبق الترحيل: معالجٌ جارٍ ([setupInProgress]).
+/// العلم المضبوط يغلب دائماً — فمن أتمّ الإعداد لا يُعاد إليه أبداً.
 bool isSetupComplete(LocalDb db, String? uid, Map<String, Object?>? config) {
   if (!isAccountConfigured(config)) return false;
-  if (!isSetupFlagSet(db, uid)) markSetupComplete(db, uid);
+  if (isSetupFlagSet(db, uid)) return true;
+  if (setupInProgress(config)) return false;
+  markSetupComplete(db, uid);
   return true;
 }
 

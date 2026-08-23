@@ -70,6 +70,72 @@ void main() {
       expect(isSetupComplete(db, 'u2', cfg), isTrue);
       expect(isSetupFlagSet(db, 'u2'), isTrue, reason: 'رُحّل العلم');
     });
+
+    // ══ م191/ز — ثغرة «الحساب الناقص» ══
+    // الخطوة ١ تكتب الاسم والعيادات فوراً، فمن أغلق التطبيق عندها كانت
+    // بياناته تبدو صحيحة فيرحّله الحارس ويدخله بلا معالجةٍ ولا مختبر.
+    test('معالجٌ جارٍ (setupStep=1) ⇒ غير مكتمل ولا يُرحَّل', () {
+      final db = c.read(localDbProvider);
+      final cfg = {
+        'centerName': 'مركز',
+        'clinics': ['ع'],
+        kSetupStepKey: 1,
+      };
+      expect(isSetupComplete(db, 'u3', cfg), isFalse,
+          reason: 'انقطع بعد الخطوة ١ ⇒ حسابٌ ناقص');
+      expect(isSetupFlagSet(db, 'u3'), isFalse,
+          reason: 'لا يُختم العلم بالترحيل هنا');
+    });
+
+    test('معالجٌ جارٍ (setupStep=2) ⇒ غير مكتمل كذلك', () {
+      final db = c.read(localDbProvider);
+      final cfg = {
+        'centerName': 'مركز',
+        'clinics': ['ع'],
+        'services': ['حشو'],
+        kSetupStepKey: 2,
+      };
+      expect(isSetupComplete(db, 'u4', cfg), isFalse);
+      expect(isSetupFlagSet(db, 'u4'), isFalse);
+    });
+
+    test('معالجٌ مختوم (setupStep=3) ⇒ مكتملٌ ويُرحَّل كالمعتاد', () {
+      final db = c.read(localDbProvider);
+      final cfg = {
+        'centerName': 'مركز',
+        'clinics': ['ع'],
+        kSetupStepKey: 3,
+      };
+      expect(isSetupComplete(db, 'u5', cfg), isTrue);
+      expect(isSetupFlagSet(db, 'u5'), isTrue);
+    });
+
+    test('العلم المضبوط يغلب الوسم — من أتمّ الإعداد لا يُعاد إليه', () {
+      final db = c.read(localDbProvider);
+      markSetupComplete(db, 'u6');
+      final cfg = {
+        'centerName': 'مركز',
+        'clinics': ['ع'],
+        kSetupStepKey: 1, // وسمٌ عالقٌ من جهازٍ آخر
+      };
+      expect(isSetupComplete(db, 'u6', cfg), isTrue);
+    });
+
+    test('حسابٌ قديم بلا المفتاح إطلاقاً ⇒ ترحيلُه كما كان حرفياً', () {
+      final db = c.read(localDbProvider);
+      final cfg = {'centerName': 'مركز', 'clinics': ['ع']};
+      expect(setupInProgress(cfg), isFalse);
+      expect(isSetupComplete(db, 'u7', cfg), isTrue);
+      expect(isSetupFlagSet(db, 'u7'), isTrue);
+    });
+
+    test('خطوة الاستئناف تُقصَر على المدى 0..2', () {
+      expect(setupResumeStep(null), 0);
+      expect(setupResumeStep({}), 0);
+      expect(setupResumeStep({kSetupStepKey: 1}), 1);
+      expect(setupResumeStep({kSetupStepKey: 2}), 2);
+      expect(setupResumeStep({kSetupStepKey: 3}), 2);
+    });
   });
 
   group('م31/3 — البوابة الإجبارية في الواجهة', () {
@@ -112,7 +178,13 @@ void main() {
       await tester.tap(find.byKey(const Key('gate-services-next')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      // الخطوة ٣: بلا مختبرات (اختيارية) — «حفظ وإنهاء».
+      // م191/ز — الخطوة ٣ إلزامية: مختبرٌ واحد بتركيبةٍ واحدة على الأقل.
+      await tester.enterText(
+          find.byKey(const Key('gate-lab-name-0')), 'مخبر الأمل');
+      await tester.enterText(
+          find.byKey(const Key('gate-labtype-0-0')), 'زيركون');
+      await tester.ensureVisible(find.byKey(const Key('gate-labs-finish')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('gate-labs-finish')));
       for (var i = 0; i < 4; i++) {
         await tester.pump(const Duration(milliseconds: 400));

@@ -109,11 +109,20 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   ];
 
   /// مختبرات الخطوة ٣: لكل مختبر اسمٌ وقائمة أنواع (اسم، سعر).
+  /// م191/ز — تبدأ بمختبرٍ واحدٍ فارغ لا بقائمةٍ خالية (توأم `_clinicCtls`):
+  /// الخطوة صارت إلزامية، وبطاقةٌ خاليةُ الصفوف كانت تُوحي بأنها تُتخطّى.
   final List<
       ({
         TextEditingController name,
         List<(TextEditingController, TextEditingController)> types,
-      })> _labCtls = [];
+      })> _labCtls = [
+    (
+      name: TextEditingController(),
+      types: <(TextEditingController, TextEditingController)>[
+        (TextEditingController(), TextEditingController()),
+      ],
+    ),
+  ];
 
   @override
   void initState() {
@@ -267,7 +276,65 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       return;
     }
     // ٣) جديد فعلاً ⇒ نموذج الإعداد الإجباري.
+    // م191/ز — أو معالجٌ انقطع: نستأنفه من خطوته بحقولٍ معبّأة مما كُتب،
+    // فالمنعُ من الدخول بحسابٍ ناقص لا يجوز أن يعني إعادة كل شيءٍ يدوياً.
+    _resumeSetupFromConfig();
     setState(() => _state = _GateState.setup);
+  }
+
+  /// م191/ز — استئناف معالجٍ منقطع: الخطوة من `setupStep`، والحقول مما
+  /// كُتب في `app.config`. حسابٌ جديد (بلا المفتاح) لا يتأثر إطلاقاً.
+  void _resumeSetupFromConfig() {
+    final cfg = _config();
+    final step = setupResumeStep(cfg);
+    if (step <= 0) return;
+    _step = step;
+
+    final name = '${cfg['centerName'] ?? ''}'.trim();
+    if (name.isNotEmpty) _centerCtl.text = name;
+
+    final clinics = <String>[
+      for (final c in (cfg['clinics'] as List? ?? const []))
+        if ('$c'.trim().isNotEmpty) '$c'.trim(),
+    ];
+    if (clinics.isNotEmpty) {
+      for (final c in _clinicCtls) {
+        c.dispose();
+      }
+      _clinicCtls
+        ..clear()
+        ..addAll([for (final c in clinics) TextEditingController(text: c)]);
+    }
+
+    // المعالجات: المقفلة تُلحق آلياً عند الحفظ فلا تُعرض صفوفاً حرة.
+    final prices = cfg['servicePrices'];
+    final priceOf = prices is Map ? Map<String, Object?>.from(prices) : null;
+    final services = <String>[
+      for (final s in (cfg['services'] as List? ?? const []))
+        if ('$s'.trim().isNotEmpty && !kLockedServices.contains('$s'.trim()))
+          '$s'.trim(),
+    ];
+    if (services.isNotEmpty) {
+      for (final (a, b) in _svcCtls) {
+        a.dispose();
+        b.dispose();
+      }
+      _svcCtls
+        ..clear()
+        ..addAll([
+          for (final s in services)
+            (
+              TextEditingController(text: s),
+              TextEditingController(text: _priceText(priceOf?[s])),
+            ),
+        ]);
+    }
+  }
+
+  /// سعرٌ محفوظ نصاً للحقل — الغائب والصفر يظهران فارغين لا «0» ولا «null».
+  static String _priceText(Object? v) {
+    final n = v is num ? v : num.tryParse('${v ?? ''}');
+    return (n == null || n == 0) ? '' : '$n';
   }
 
   /// م135 — يقيّم الترخيص. يعيد true للمتابعة، أو يعرض شاشة التفعيل ويعيد
@@ -482,6 +549,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     if (_listIsEmpty(cfg['payments'])) {
       cfg['payments'] = <String>['كاش', 'تحويل'];
     }
+    // م191/ز — وسمُ «معالجٌ جارٍ» مع أول كتابة. من هنا فصاعداً لا يُعدّ
+    // الحساب مكتملاً حتى تُختم الخطوة الأخيرة — فالاسمُ والعيادةُ وحدهما
+    // كانا يكفيان [isAccountConfigured] فيُرحَّل الحسابُ الناقص ويدخل.
+    cfg[kSetupStepKey] = 1;
     repos.settings.set('app.config', cfg);
     ref.read(configRevProvider.notifier).state++;
     // م180/ج — لا ختم هنا: ننتقل للخطوة ٢ (المعالجات وأسعارها).
@@ -534,6 +605,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         ...prices,
       };
     }
+    cfg[kSetupStepKey] = 2; // م191/ز — المعالج ما زال جارياً.
     repos.settings.set('app.config', cfg);
     ref.read(configRevProvider.notifier).state++;
     setState(() {
@@ -542,27 +614,51 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     });
   }
 
-  /// م180/ج — الخطوة ٣: المختبرات وأنواعها ⇒ **حفظ وإنهاء**. المختبرات
-  /// اختيارية (قد لا يتعامل مع مخبر بعد) — والقائمة الفارغة تُنهي الإعداد.
-  /// هنا فقط يُختم علم الإكمال ويتابع لشاشة البدء بالسلوك القديم.
+  /// م180/ج — الخطوة ٣: المختبرات وأنواعها ⇒ **حفظ وإنهاء**. هنا فقط
+  /// يُختم علم الإكمال ويتابع لشاشة البدء بالسلوك القديم.
+  ///
+  /// م191/ز — الخطوة صارت **إلزامية** (قرار المالك): مختبرٌ واحد على
+  /// الأقل، ولكلِّ مختبرٍ **تركيبةٌ واحدة على الأقل خاصةٌ به**. وكان
+  /// الاسمُ الفارغ يُتخطّى صامتاً والمختبرُ بلا تركيبةٍ يُقبل — فالآن
+  /// كلاهما رسالةُ خطأٍ تسمّي المختبر بعينه لا رفضاً مبهماً.
   Future<void> _submitLabs() async {
     final labs = <String>[];
     final byLab = <String, Object?>{};
-    for (final l in _labCtls) {
+    for (var i = 0; i < _labCtls.length; i++) {
+      final l = _labCtls[i];
       final nm = l.name.text.trim();
-      if (nm.isEmpty) continue;
+      if (nm.isEmpty) {
+        setState(() =>
+            _formError = 'اكتب اسم المختبر رقم ${i + 1} أو احذف بطاقته');
+        return;
+      }
       if (labs.contains(nm)) {
         setState(() => _formError = 'المختبر «$nm» مكرر');
         return;
       }
-      labs.add(nm);
       final types = <Map<String, Object?>>[];
+      final seen = <String>{};
       for (final (tn, tp) in l.types) {
         final t = tn.text.trim();
         if (t.isEmpty) continue;
+        if (!seen.add(t)) {
+          setState(() =>
+              _formError = 'التركيبة «$t» مكررة في المختبر «$nm»');
+          return;
+        }
         types.add({'name': t, 'defaultPrice': num.tryParse(tp.text.trim()) ?? 0});
       }
-      if (types.isNotEmpty) byLab[nm] = types;
+      if (types.isEmpty) {
+        setState(() =>
+            _formError = 'أضِف تركيبةً واحدة على الأقل للمختبر «$nm»');
+        return;
+      }
+      labs.add(nm);
+      byLab[nm] = types;
+    }
+    if (labs.isEmpty) {
+      setState(() => _formError = 'أضِف مختبراً واحداً على الأقل');
+      return;
     }
     setState(() {
       _saving = true;
@@ -574,10 +670,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final cfg = cur is Map
         ? Map<String, Object?>.from(cur)
         : <String, Object?>{};
-    if (labs.isNotEmpty) {
-      cfg['labs'] = labs;
-      if (byLab.isNotEmpty) cfg['labTypesByLab'] = byLab;
-    }
+    cfg['labs'] = labs;
+    cfg['labTypesByLab'] = byLab;
+    // م191/ز — ختمُ المعالج في الإعدادات المُزامَنة قبل العلم المحلي:
+    // ٣ = بلغ نهايته، فلا يعود إليه هذا الجهاز ولا جهازٌ آخر.
+    cfg[kSetupStepKey] = 3;
     repos.settings.set('app.config', cfg);
     ref.read(configRevProvider.notifier).state++;
     final r = _r;
@@ -608,6 +705,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       )));
 
   void _removeLab(int i) {
+    // م191/ز — أرضيةُ صفٍّ واحد كالعيادات والمعالجات: الخطوة إلزامية
+    // فلا يجوز أن تفرغ القائمة من تحت المستخدم.
+    if (_labCtls.length == 1) return;
     setState(() {
       final l = _labCtls.removeAt(i);
       l.name.dispose();
@@ -1354,9 +1454,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // م191/ز — النص يصارح بالإلزام بدل أن يدعو للتخطي.
             _stepHead('المختبرات التي تتعامل معها',
-                'أضِف كل مختبر وأنواع التركيبات وأسعارها لديه. يمكنك '
-                'تخطّي هذه الخطوة وإضافتها لاحقاً من الإعدادات.'),
+                'أضِف كل مختبر وأنواع التركيبات وأسعارها لديه — مختبرٌ '
+                'واحد على الأقل، ولكلِّ مختبرٍ تركيبةٌ واحدة على الأقل. '
+                'وتستطيع إضافة المزيد لاحقاً من الإعدادات.'),
             for (var li = 0; li < _labCtls.length; li++)
               Container(
                 key: Key('gate-lab-$li'),
