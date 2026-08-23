@@ -4,6 +4,11 @@
 ///
 /// العقد المحروس هنا: **علم الإكمال يُختم في الخطوة الأخيرة وحدها** —
 /// فمن انقطع في المنتصف يعود للمعالج لا للتطبيق.
+///
+/// م191/ز — والخطوة الأخيرة صارت **إلزامية** (قرار المالك): مختبرٌ واحد
+/// على الأقل ولكلِّ مختبرٍ تركيبةٌ واحدة على الأقل. فاختبار «المختبرات
+/// اختيارية» أدناه انقلب إلى نقيضه، وبطاقةُ المختبر الأولى صارت مبذورةً
+/// فلا حاجة لنقر «إضافة مختبر» أولاً.
 library;
 
 import 'dart:io';
@@ -34,6 +39,16 @@ void main() {
     ));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
+  }
+
+  /// م191/ز — بطاقة المختبرات صارت أطول (بطاقةٌ مبذورة + نصُّ إلزامٍ
+  /// أوضح)، فزرُّ الإنهاء قد يقع تحت الطيّة في شاشة الاختبار القصيرة.
+  /// التمرير إليه أولاً يبقي النقرة حقيقيةً (بلا warnIfMissed يخفي عطلاً).
+  Future<void> tapFinish(WidgetTester tester) async {
+    final f = find.byKey(const Key('gate-labs-finish'));
+    await tester.ensureVisible(f);
+    await tester.pump();
+    await tester.tap(f);
   }
 
   Future<void> settle(WidgetTester tester) async {
@@ -99,8 +114,8 @@ void main() {
     // ── الخطوة ٣: المختبرات وأنواعها ──
     expect(find.byKey(const Key('gate-add-lab')), findsOneWidget);
     expect(setupFlag(tester), isFalse);
-    await tester.tap(find.byKey(const Key('gate-add-lab')));
-    await settle(tester);
+    // م191/ز — بطاقة المختبر الأولى مبذورةٌ سلفاً (الخطوة إلزامية).
+    expect(find.byKey(const Key('gate-lab-name-0')), findsOneWidget);
     await tester.enterText(
         find.byKey(const Key('gate-lab-name-0')), 'مخبر النور');
     await tester.enterText(
@@ -113,7 +128,7 @@ void main() {
         find.byKey(const Key('gate-labtype-0-1')), 'بورسلان');
     await tester.enterText(
         find.byKey(const Key('gate-labprice-0-1')), '200');
-    await tester.tap(find.byKey(const Key('gate-labs-finish')));
+    await tapFinish(tester);
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(milliseconds: 400));
     }
@@ -135,7 +150,8 @@ void main() {
     expect(setupFlag(tester), isTrue);
   });
 
-  testWidgets('المختبرات اختيارية: «حفظ وإنهاء» بقائمة فارغة يُنهي الإعداد',
+  /// م191/ز — كان اسمه «المختبرات اختيارية» ويوثّق العلة؛ صار يحرس نقيضها.
+  testWidgets('م191/ز — «حفظ وإنهاء» بلا مختبر يُمنع ولا يُختم الإعداد',
       (tester) async {
     await bootFresh(tester);
     await tester.enterText(
@@ -145,17 +161,79 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const Key('gate-services-next')));
     await settle(tester);
-    await tester.tap(find.byKey(const Key('gate-labs-finish')));
+    // البطاقة المبذورة فارغةُ الاسم ⇒ الإنهاء مرفوض.
+    await tapFinish(tester);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(find.byType(AppShellScreen), findsNothing,
+        reason: 'لا دخول للتطبيق بحسابٍ بلا مختبرات');
+    expect(find.byKey(const Key('gate-error')), findsOneWidget);
+    expect(find.byKey(const Key('gate-add-lab')), findsOneWidget,
+        reason: 'ما زلنا في خطوة المختبرات');
+    expect(readCfg().containsKey('labs'), isFalse);
+    expect(setupFlag(tester), isFalse, reason: 'العلم لم يُختم');
+  });
+
+  testWidgets('م191/ز — مختبرٌ بلا تركيبةٍ يُمنع، ورسالته تسمّيه',
+      (tester) async {
+    await bootFresh(tester);
+    await tester.enterText(
+        find.byKey(const Key('gate-center-name')), 'مركز');
+    await tester.enterText(find.byKey(const Key('gate-clinic-0')), 'ع1');
+    await tester.tap(find.byKey(const Key('gate-submit')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await settle(tester);
+    // اسمٌ بلا نوع تركيبةٍ واحد.
+    await tester.enterText(
+        find.byKey(const Key('gate-lab-name-0')), 'مخبر الأمل');
+    await tapFinish(tester);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(find.byType(AppShellScreen), findsNothing);
+    expect(find.textContaining('مخبر الأمل'), findsWidgets,
+        reason: 'الرسالة تسمّي المختبر الناقص لا رفضاً مبهماً');
+    expect(setupFlag(tester), isFalse);
+
+    // إكمال التركيبة يفكّ المنع فوراً.
+    await tester.enterText(
+        find.byKey(const Key('gate-labtype-0-0')), 'زيركون');
+    await tapFinish(tester);
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(milliseconds: 400));
     }
     expect(find.byType(AppShellScreen), findsOneWidget);
-    final cfg = readCfg();
-    expect(cfg.containsKey('labs'), isFalse, reason: 'لا مفتاح فارغ');
-    // المعالجات المبذورة كُتبت كما هي + «تركيبات» المثبتة (م181).
-    expect(cfg['services'],
-        ['حشو عصب أمامي', 'حشو عصب خلفي', 'تركيبات']);
+    final types = (readCfg()['labTypesByLab'] as Map)['مخبر الأمل'] as List;
+    expect((types.first as Map)['name'], 'زيركون');
     expect(setupFlag(tester), isTrue);
+  });
+
+  testWidgets('م191/ز — مختبرٌ ثانٍ بلا اسم يُمنع (لا يُتخطّى صامتاً)',
+      (tester) async {
+    await bootFresh(tester);
+    await tester.enterText(
+        find.byKey(const Key('gate-center-name')), 'مركز');
+    await tester.enterText(find.byKey(const Key('gate-clinic-0')), 'ع1');
+    await tester.tap(find.byKey(const Key('gate-submit')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await settle(tester);
+    await tester.enterText(
+        find.byKey(const Key('gate-lab-name-0')), 'مخبر أول');
+    await tester.enterText(
+        find.byKey(const Key('gate-labtype-0-0')), 'زيركون');
+    // بطاقةٌ ثانية تُترك فارغة تماماً.
+    await tester.tap(find.byKey(const Key('gate-add-lab')));
+    await settle(tester);
+    await tapFinish(tester);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(find.byType(AppShellScreen), findsNothing);
+    expect(find.byKey(const Key('gate-error')), findsOneWidget);
+    expect(setupFlag(tester), isFalse);
   });
 
   testWidgets('الخطوة ٢ إلزامية: تفريغ كل المعالجات يمنع المتابعة',
