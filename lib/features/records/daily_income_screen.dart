@@ -39,7 +39,7 @@ import 'pay_breakdown_dialog.dart' show MixedPayCell;
 import '../settings/analyses3.dart'
     show triAnalysesEnabled, triVisibleOnDate;
 import '../staff/staff_gate.dart'
-    show gateStaff, requestAdminSignature, staffAllowed;
+    show gateStaff, requestAdminSignature, staffAllowed, staffSystemEnabled;
 import '../staff/staff_store.dart' show StaffStore;
 import '../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin;
 
@@ -856,6 +856,9 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   }
 
   Widget _toolbar(List<String> clinicOpts, List<String> payOpts) {
+    // م191/هـ — زر الوردية: نظامٌ مفعَّل **و** صلاحية طباعة معاً.
+    final shiftBtn = staffSystemEnabled(ref.read(reposProvider).settings) &&
+        staffAllowed('print');
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
       child: Row(
@@ -912,14 +915,17 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
           const SizedBox(width: 4),
           // م120 — تقرير تسليم الوردية (Z): مقبوضات الموظف ومصروفاته
           // ورصيد تسليم الدرج — للطباعة نهاية الدوام.
-          if (staffAllowed('print'))
+          // م191/هـ — يُخفى كلياً في الوضع الفردي (قرار المالك): بلا
+          // موظفين لا ورديةَ تُسلَّم، وكان يظهر لأن staffAllowed تسمح
+          // بكل شيء بلا جلسة فيخرج تقريراً مكرراً لتقرير اليوم.
+          if (shiftBtn)
             _ToolBtn(
               key: const Key('shift-report'),
               icon: Icons.assignment_ind_rounded,
               badge: 0,
               onTap: _onShiftReport,
             ),
-          if (staffAllowed('print')) const SizedBox(width: 4),
+          if (shiftBtn) const SizedBox(width: 4),
           // م104 — قفل اليوم: تحذير ← تقرير PDF وطباعة ← حالة قفل
           // متزامنة. مقفول = أيقونة قفل ذهبية والنقر يعرض إعادة الفتح.
           if (staffAllowed('dayclose') || staffAllowed('dayreopen'))
