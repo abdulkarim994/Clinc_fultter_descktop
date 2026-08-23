@@ -79,9 +79,11 @@ bool financeSectionAllowed(String id) {
 }
 
 /// م108 — شاشة قسمٍ مالي مدفوعة بترويسة رجوع (توأم شاشات «إضافي»).
-/// م173 — زر رجوع النظام منها يعود **للرئيسية** مباشرةً (قرار المالك):
-/// بعد انغلاق الشاشة يُضبط تبويب الصدفة على الرئيسية — تسلسلٌ متوقع
-/// (الخزينة ⇒ رجوع ⇒ الرئيسية) بدل التقطع بين القوائم.
+/// م191/و — زر الرجوع منها يعود **لتبويب المالية** لا للرئيسية (قرار
+/// المالك، ناقضاً قاعدة م173 السابقة): قسمٌ ماليٌّ فرعي ⇒ رجوع ⇒ تبويب
+/// المالية، ثم رجوعٌ آخر من التبويب يذهب للرئيسية بحارس الصدفة — تدرّجٌ
+/// بخطوتين بدل قفزةٍ تُفقد المستخدم موضعه. والكتابة صريحةٌ لا زائدة:
+/// روابط م108 قد تفتح قسماً مالياً من تبويبٍ آخر (خلية ديون الخزينة).
 class FinanceSectionScreen extends ConsumerWidget {
   const FinanceSectionScreen({super.key, required this.id});
 
@@ -94,7 +96,7 @@ class FinanceSectionScreen extends ConsumerWidget {
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
-          ref.read(activeTabProvider.notifier).state = 'home';
+          ref.read(activeTabProvider.notifier).state = 'finance';
         }
       },
       child: Scaffold(
