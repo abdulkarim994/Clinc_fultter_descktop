@@ -137,13 +137,20 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('gate-submit')));
       // م180/ج — المعالج صار ثلاث خطوات: نُكمل الخطوتين التاليتين
-      // (المعالجات مبذورة، والمختبرات اختيارية) حتى يُختم الإعداد.
+      // (المعالجات مبذورة، والمختبرات إلزامية) حتى يُختم الإعداد.
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.byKey(const Key('gate-services-next')),
           warnIfMissed: false);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      // م191/ز — المختبرات صارت إلزامية: مختبرٌ واحد بتركيبةٍ واحدة.
+      await tester.enterText(
+          find.byKey(const Key('gate-lab-name-0')), 'مخبر');
+      await tester.enterText(
+          find.byKey(const Key('gate-labtype-0-0')), 'زيركون');
+      await tester.ensureVisible(find.byKey(const Key('gate-labs-finish')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('gate-labs-finish')),
           warnIfMissed: false);
       for (var i = 0; i < 4; i++) {
