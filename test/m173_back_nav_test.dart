@@ -2,7 +2,10 @@
 ///   • أي تبويبٍ غير الرئيسية ⇒ رجوعٌ للرئيسية أولاً (لا خروج مباشر).
 ///   • داخل عيادةٍ بالسجلات ⇒ رجوعٌ لبوابة العيادات ثم للرئيسية.
 ///   • الخزينة: تفاصيل حالة تركيبٍ ⇒ قائمة التركيبات ⇒ «الحركات» ⇒
-///     شاشة الخزينة ⇒ الرئيسية — كلُّ رجوعٍ مستوىً واحداً.
+///     شاشة الخزينة — كلُّ رجوعٍ مستوىً واحداً.
+/// م191/و — **نقضٌ لآخر حلقةٍ من م173 بقرار المالك**: مغادرة قسمٍ مالي
+/// تعود إلى **تبويب المالية** لا إلى الرئيسية؛ ورجوعٌ آخر من التبويب
+/// يبلغ الرئيسية. فالتدرّج صار خطوتين حيث كان قفزةً واحدة.
 library;
 
 import 'dart:io';
@@ -127,7 +130,7 @@ void main() {
   });
 
   testWidgets(
-      'الخزينة: التركيبات ⇒ الحركات ⇒ الخزينة ⇒ الرئيسية بكل رجوع',
+      'الخزينة: التركيبات ⇒ الحركات ⇒ الخزينة ⇒ المالية ⇒ الرئيسية',
       (tester) async {
     final c = await bootShell(tester);
     // فتح المالية ⇒ الخزينة ⇒ تفصيل العيادة.
@@ -153,10 +156,17 @@ void main() {
     await back(tester);
     expect(find.byKey(const Key('treasury-main')), findsOneWidget);
 
-    // رجوع 3: مغادرة الخزينة ⇒ الرئيسية مباشرةً (قرار المالك).
+    // م191/و — رجوع 3: مغادرة الخزينة ⇒ **تبويب المالية** لا الرئيسية.
+    await back(tester);
+    expect(c.read(activeTabProvider), 'finance',
+        reason: 'قسمٌ ماليٌّ فرعي ⇒ رجوع ⇒ تبويب المالية (قرار المالك)');
+    expect(find.byKey(const Key('treasury-main')), findsNothing);
+    expect(find.byKey(const Key('fin-seg-treasury')), findsOneWidget,
+        reason: 'قائمة بطاقات المالية ظاهرةٌ بعد المغادرة');
+
+    // رجوع 4: من التبويب نفسه ⇒ الرئيسية (حلقة م173 الباقية).
     await back(tester);
     expect(c.read(activeTabProvider), 'home');
-    expect(find.byKey(const Key('treasury-main')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
