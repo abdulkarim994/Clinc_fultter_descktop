@@ -185,10 +185,12 @@ void main() {
       await settle(tester);
       await tester.tap(find.byType(BackButton).first, warnIfMissed: false);
       await settle(tester);
-      // م173 — مغادرة قسمٍ مالي تعيد للرئيسية (قرار المالك): نعود
-      // لتبويب المالية أولاً ثم نفتح الأرباح.
-      await tester.tap(find.text('المالية'), warnIfMissed: false);
-      await settle(tester);
+      // م191/و — مغادرة قسمٍ مالي تعيد **لتبويب المالية** نفسه (قرار
+      // المالك، نقضاً لم173): فبطاقاتُه ظاهرةٌ توّاً ونفتح الأرباح
+      // مباشرةً. ولا يصحّ هنا نقرُ «المالية» — فالكلمة تظهر مرتين
+      // (تبويبٌ وعنوانُ شاشة) والنقر يلتبس.
+      expect(find.byKey(const Key('fin-seg-profits')), findsOneWidget,
+          reason: 'الرجوع أنزلنا على بطاقات المالية لا على الرئيسية');
       await tester.tap(
         find.byKey(const Key('fin-seg-profits')),
         warnIfMissed: false,
