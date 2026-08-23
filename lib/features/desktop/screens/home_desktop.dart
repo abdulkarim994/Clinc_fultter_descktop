@@ -52,7 +52,7 @@ import '../../records/pay_breakdown_dialog.dart' show MixedPayCell;
 import '../../settings/analyses3.dart'
     show triAnalysesEnabled, triVisibleOnDate;
 import '../../staff/staff_gate.dart'
-    show gateStaff, requestAdminSignature, staffAllowed;
+    show gateStaff, requestAdminSignature, staffAllowed, staffSystemEnabled;
 import '../../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin;
 import '../../staff/staff_store.dart' show StaffStore;
 import '../desktop_prefs.dart';
@@ -694,17 +694,21 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       ),
     );
 
+    // م191/هـ — توأم الهاتف حرفياً: زر الوردية يُخفى في الوضع الفردي.
+    final shiftBtn = staffSystemEnabled(ref.read(reposProvider).settings) &&
+        staffAllowed('print');
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (staffAllowed('print'))
+        if (shiftBtn)
           btn(
             key: const Key('desk-shift-report'),
             icon: Icons.assignment_ind_rounded,
             tip: 'تقرير تسليم الوردية',
             onTap: _onShiftReport,
           ),
-        if (staffAllowed('print')) const SizedBox(width: 6),
+        if (shiftBtn) const SizedBox(width: 6),
         if (staffAllowed('dayclose') || staffAllowed('dayreopen'))
           btn(
             key: const Key('desk-daily-lock'),
