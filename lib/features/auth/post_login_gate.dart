@@ -167,6 +167,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   Future<void> _recheckLicenseOnResume() async {
     final snap = await ref.read(licenseServiceProvider).evaluate();
     if (!mounted) return;
+    // م194 — إبطالٌ إداريّ اكتُشف أثناء الاستعمال ⇒ خروجٌ فوري.
+    if (snap.result == LicenseGateResult.sessionRevoked) {
+      await ref.read(authProvider.notifier).logout();
+      return;
+    }
     if (!snap.allowed) {
       setState(() {
         _license = snap;
@@ -366,6 +371,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     if (!mounted) return false;
     // نُبقي اللقطة دائماً (حتى عند السماح) كي تقرأ شاشة الإعداد حدّ العيادات.
     _license = snap;
+    // م194 — أبطلت الإدارة الجلسات: **خروجٌ فعلي** (إسقاط الجلسة المحلية)
+    // لا مجرد شاشة — فلا يبقى رمز وصولٍ صالحاً يعمل حتى انتهائه. البيانات
+    // المحلية لا تُمسّ (خروجٌ عادي لا مسحٌ مصنعي).
+    if (snap.result == LicenseGateResult.sessionRevoked) {
+      await ref.read(authProvider.notifier).logout();
+      return false;
+    }
     if (snap.allowed) return true;
     setState(() {
       _activationError = '';
@@ -385,15 +397,77 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   bool _checkClinicsWithinPlan() {
     final access = clinicAccessOf(ref.read(localDbProvider));
     if (!access.needsPick) return true;
+    // م194 — نبذر بالنشطة **الفعلية** لا المخزَّنة: بعد ترقيةٍ (1←3) تكون
+    // الفعلية هي المؤشَّرة مسبقاً، فيرى المستخدم خاناتِه الحرّة فوراً.
     _pickedClinics
       ..clear()
-      ..addAll(access.activeClinics.where(access.allClinics.contains));
+      ..addAll(access.effectiveActive.where(access.allClinics.contains));
     setState(() {
       _clinicsPickError = '';
       _savingClinicsPick = false;
       _state = _GateState.clinicsPick;
     });
     return false;
+  }
+
+  /// م194 — إنشاء عيادةٍ جديدة من داخل نافذة الاختيار وتفعيلها فوراً.
+  /// تُكتب في app.config (تُزامَن كبقية العيادات) وتُضاف للمختارة — ما دامت
+  /// هناك خانةٌ حرّة ضمن حدّ الخطة. يغطي «عيادتان وخطة 3» و«صفر عيادات».
+  Future<void> _addClinicFromPick() async {
+    final access = clinicAccessOf(ref.read(localDbProvider));
+    final max = access.maxClinics;
+    if (max > 0 && _pickedClinics.length >= max) {
+      setState(() => _clinicsPickError =
+          'لا توجد خانةٌ حرّة — خطتك تسمح بـ$max.');
+      return;
+    }
+    final ctl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        title: const Text('عيادة جديدة', style: TextStyle(fontSize: 16)),
+        content: TextField(
+          key: const Key('new-clinic-name'),
+          controller: ctl,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          decoration: const InputDecoration(
+            labelText: 'اسم العيادة',
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+          onSubmitted: (v) => Navigator.pop(dctx, v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dctx),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            key: const Key('new-clinic-save'),
+            onPressed: () => Navigator.pop(dctx, ctl.text.trim()),
+            child: const Text('إضافة'),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    if (access.allClinics.contains(name)) {
+      setState(() => _clinicsPickError = 'توجد عيادةٌ بهذا الاسم.');
+      return;
+    }
+    final repos = ref.read(reposProvider);
+    final cur = repos.settings.get('app.config');
+    final cfg =
+        cur is Map ? Map<String, Object?>.from(cur) : <String, Object?>{};
+    final list = [...access.allClinics, name];
+    cfg['clinics'] = list;
+    repos.settings.set('app.config', cfg);
+    ref.read(configRevProvider.notifier).state++;
+    setState(() {
+      _pickedClinics.add(name);
+      _clinicsPickError = '';
+    });
   }
 
   /// م192/ب — حفظ الاختيار على الخادم ثم استئناف الحسم من أوله.
@@ -1023,6 +1097,15 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           icon: Icons.schedule_rounded,
           tint: _softRed,
         );
+      case LicenseGateResult.sessionRevoked:
+        return (
+          title: 'انتهت الجلسة',
+          body:
+              'أنهت الإدارة جلسات هذا الحساب على كل الأجهزة. بياناتك محفوظة '
+              'كما هي — سجّل الدخول من جديد للمتابعة.',
+          icon: Icons.logout_rounded,
+          tint: _softRed,
+        );
       case LicenseGateResult.deviceLimit:
         return (
           title: 'تجاوزت حدّ الأجهزة',
@@ -1224,11 +1307,18 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           ),
           const SizedBox(height: 8),
           Text(
-            'خطتك الحالية تسمح بـ$max ${max == 1 ? 'عيادة نشطة' : 'عيادات نشطة'} '
-            'ولديك ${all.length}. اختر ما يبقى نشطاً للكتابة؛ '
-            'العيادات الأخرى تتحول للقراءة فقط: بياناتها القديمة محفوظة '
-            'ومتاحة للعرض والبحث، ولا يمكن إضافة بيانات جديدة فيها. '
-            'لا يُحذف أي شيء.',
+            all.length > max
+                ? 'خطتك الحالية تسمح بـ$max '
+                    '${max == 1 ? 'عيادة نشطة' : 'عيادات نشطة'} '
+                    'ولديك ${all.length}. اختر ما يبقى نشطاً للكتابة؛ '
+                    'العيادات الأخرى تتحول للقراءة فقط: بياناتها القديمة '
+                    'محفوظة ومتاحة للعرض والبحث، ولا يمكن إضافة بيانات '
+                    'جديدة فيها. لا يُحذف أي شيء.'
+                // م194 — الحدّ اتّسع (ترقية): لا زائد هنا، بل خاناتٌ حرّة.
+                : 'خطتك الحالية تسمح بـ$max '
+                    '${max == 1 ? 'عيادة نشطة' : 'عيادات نشطة'} '
+                    'ولديك ${all.length}. فعّل ما تشاء منها ضمن الحدّ — '
+                    'ويمكنك إضافة عياداتٍ جديدة ما دامت هناك خانةٌ حرّة.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 12.5,
@@ -1278,6 +1368,38 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                       }),
               ),
             ),
+          // م194 — سطر الخانات: «متبقٍ س من ص» صريحٌ دائماً (طلب المالك).
+          const SizedBox(height: 4),
+          Text(
+            'متبقٍ ${remaining < 0 ? 0 : remaining} من $max',
+            key: const Key('clinics-pick-remaining'),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: remaining > 0
+                  ? _brand700
+                  : _ink.withValues(alpha: .65),
+            ),
+          ),
+          // م194 — إضافة عيادةٍ جديدة ما دامت هناك خانةٌ حرّة: يغطي
+          // «عيادتان وخطة 3» و«صفر عيادات وخطة 5». تُنشأ وتُفعَّل معاً.
+          if (remaining > 0) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const Key('clinics-pick-add'),
+              onPressed: _savingClinicsPick ? null : _addClinicFromPick,
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('إضافة عيادة جديدة'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _brand700,
+                side: BorderSide(color: _gold.withValues(alpha: .6)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 6),
           Text(
             'لو أردت تغيير العيادة النشطة لاحقاً راجع مزوّد الخدمة لديك.',
