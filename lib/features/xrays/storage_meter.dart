@@ -29,6 +29,21 @@ const _kQuotaAt = 'xray.storage.quota_fetched_at';
 // لحسابٍ ممتلئ لمجرد أن جهازه الحالي لم يرفع شيئاً بعد.
 const _kServerUsed = 'xray.storage.server_used';
 
+/// م191/أ — **آخر رقمٍ بلّغناه الخادم**، وهو مفتاح كسر «السقّاطة».
+///
+/// العلة: كان `usedBytes = max(الخادمي، المحلي)`، فأيُّ `reportUp` ضائعٍ
+/// بعد حذفٍ يترك رقم الخادم مرتفعاً، ثم `refreshQuota` يكتبه **فوق**
+/// الأساس المُنقَص، و`max` تمنع المحليَّ الصحيح (الأصغر) من الفوز أبداً.
+/// فالعدّاد يصعد ولا ينزل، وينجرف شهراً بعد شهر حتى يمتلئ كذباً.
+///
+/// العلاج: رقم الخادم = مساهمتنا + مساهمة غيرنا. وبمعرفة ما بلّغناه
+/// نطرحه فنعزل **مساهمة الأجهزة الأخرى** وحدها، ثم:
+///     `usedBytes = مساهمة الغير + مجموعنا المحلي`
+/// فالحذف ينزل فوراً ولو ضاع التبليغ (لأن مجموعنا هو الذي نقص)، ويبقى
+/// حسابٌ ممتلئ على الخادم ممتلئاً على جهازٍ جديد (مجموعنا صفر ⇒ الغير
+/// هو كل الرقم) — وهي الخاصية التي وُجد الأساس الخادمي من أجلها (م136).
+const _kLastReported = 'xray.storage.last_reported';
+
 /// الحصة الافتراضية بلا سحابة أو قبل أول جلب — 200 م.ب (أرضية الخادم نفسها)
 /// فلا يُمنع الرفع بحصةٍ صفرية خاطئة، ولا يُفتح بلا حدٍّ فيُفاجأ المستخدم.
 const int kDefaultQuotaBytes = 200 * 1024 * 1024;
@@ -121,14 +136,20 @@ class StorageMeter {
   /// الأساس المرجعي من الخادم (استهلاك الحساب كاملاً) — يُبذَر عند الدخول.
   int get _serverUsed => _readInt(_kServerUsed);
 
-  /// الاستهلاك الفعّال = الأكبر بين الأساس الخادمي والمجموع المحلي. فحسابٌ
-  /// ممتلئ على الخادم يظهر ممتلئاً فور الدخول ولو كان جهازه لم يرفع بعد،
-  /// وجهازٌ رفع أكثر ممّا بُذِر (تقارير معلّقة) لا يُنقِص استهلاكه كذباً.
-  int get usedBytes {
-    final local = _localSum;
-    final server = _serverUsed;
-    return server > local ? server : local;
+  /// م191/أ — مساهمة **الأجهزة الأخرى** وحدها: رقمُ الخادم منقوصاً منه ما
+  /// بلّغناه نحن. سالبُه صفر (الخادم متأخّر عن تبليغنا — لا شيء لغيرنا).
+  int get _othersUsed {
+    final v = _serverUsed - _readInt(_kLastReported);
+    return v > 0 ? v : 0;
   }
+
+  /// الاستهلاك الفعّال = مساهمة الغير + مجموعنا المحلي.
+  ///
+  /// م191/أ — كان `max(الخادمي، المحلي)` فصار جمعاً بعد عزل نصيب الغير:
+  /// الجمع لا يبتلع الحذف (مجموعنا ينقص ⇒ الرقم ينزل فوراً ولو ضاع
+  /// التبليغ)، ويحفظ في الوقت نفسه ما وُجد `max` لأجله — جهازٌ جديد على
+  /// حسابٍ ممتلئ يراه ممتلئاً (مجموعُنا صفر ⇒ الغير هو الرقم كله).
+  int get usedBytes => _othersUsed + _localSum;
 
   int get fileCount => _sizes().length;
 
@@ -166,28 +187,22 @@ class StorageMeter {
   }
 
   /// تسجيل رفعٍ ناجح بمفتاحه النهائي وبايتاته الفعلية (idempotent: إعادة
-  /// المفتاح نفسه لا تضاعف). يزيد الأساس الخادمي بالفارق كي يتراكم الرفع
-  /// المتتالي فوق ما بُذِر من الخادم (لا يُعاد ضبطه إلا بتحقّقٍ جديد).
+  /// المفتاح نفسه لا تضاعف).
+  ///
+  /// م191/أ — لم يعد يعبث بالأساس الخادمي. كان يزيده بالفارق ليتراكم فوق
+  /// `max`؛ وبعد أن صار الحساب جمعاً (غير + محلي) صارت تلك الزيادة
+  /// **احتساباً مزدوجاً**: الخريطة المحلية وحدها تكفي لتمثيل مساهمتنا.
   void addUpload(String key, int bytes) {
     if (key.isEmpty || bytes <= 0) return;
     final m = _sizes();
-    final prev = m[key] ?? 0;
     m[key] = bytes;
     _saveSizes(m);
-    final delta = bytes - prev;
-    if (delta != 0) {
-      _writeInt(_kServerUsed, (_serverUsed + delta).clamp(0, 1 << 62));
-    }
   }
 
-  /// حذف صورةٍ بمفتاحها — نقصٌ دقيق (يزيل حجمها من الخريطة وينقص الأساس).
+  /// حذف صورةٍ بمفتاحها — نقصٌ دقيق من الخريطة المحلية.
   void removeKey(String key) {
     final m = _sizes();
-    final removed = m.remove(key);
-    if (removed != null) {
-      _saveSizes(m);
-      _writeInt(_kServerUsed, (_serverUsed - removed).clamp(0, 1 << 62));
-    }
+    if (m.remove(key) != null) _saveSizes(m);
   }
 
   /// جلب الحصة **والاستهلاك الخادمي** وتخبئتهما (أفضل جهد — يبقى المخبَّأ
@@ -218,19 +233,54 @@ class StorageMeter {
   Future<void> refreshFromServer() => refreshQuota();
 
   /// تبليغ الخادم بقياسنا الحالي (أفضل جهد).
-  Future<void> reportUp() async {
+  ///
+  /// م191/أ — **مُسلسَلٌ ومُدمَج**. كان يُطلَق `unawaited` لكل صورةٍ داخل
+  /// حلقة الرفع، ودالة الخادم `report_my_storage` كتابةٌ مطلقة لا
+  /// `greatest` — فخمسُ صورٍ = خمسةُ نداءاتٍ متسابقة يفوز آخرُها وصولاً
+  /// لا آخرُها قيمةً، وقد يبعث تقريرُ رفعٍ متأخّرٌ رقماً سابقاً لحذف.
+  /// الآن نداءٌ واحد في الطريق، وأي طلبٍ أثناءه يُدمَج في جولةٍ تالية
+  /// تُرسل **القيمة الراهنة** — فآخرُ ما يصل الخادمَ هو آخرُ الحقيقة.
+  Future<void> reportUp() {
     final cloud = _cloud;
-    if (cloud == null) return;
+    if (cloud == null) return Future<void>.value();
+    final inFlight = _reporting;
+    if (inFlight != null) {
+      _reportAgain = true;
+      return inFlight;
+    }
+    return _reporting = _reportLoop(cloud);
+  }
+
+  Future<void>? _reporting;
+  bool _reportAgain = false;
+
+  Future<void> _reportLoop(StorageTransport cloud) async {
     try {
-      await cloud.reportMyStorage(usedBytes, fileCount);
+      do {
+        _reportAgain = false;
+        final used = usedBytes;
+        await cloud.reportMyStorage(used, fileCount);
+        // نجح التبليغ ⇒ الخادم يحمل رقمنا الآن، ونصيبُ الغير فيه صفر.
+        _writeInt(_kServerUsed, used);
+        _writeInt(_kLastReported, used);
+      } while (_reportAgain);
     } catch (_) {
-      /* أفضل جهد */
+      /* أفضل جهد — لا نلمس المخبَّأ عند الفشل */
+    } finally {
+      _reporting = null;
+      _reportAgain = false;
     }
   }
 
   /// إعادة ضبطٍ كامل (تبديل حساب) — يُستدعى مع مسح بيانات الحساب.
   void reset() {
-    for (final k in [_kSizes, _kQuota, _kQuotaAt, _kServerUsed]) {
+    for (final k in [
+      _kSizes,
+      _kQuota,
+      _kQuotaAt,
+      _kServerUsed,
+      _kLastReported, // م191/أ
+    ]) {
       _db.execute('DELETE FROM metadata WHERE key = ?', [k]);
     }
   }
