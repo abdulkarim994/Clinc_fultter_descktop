@@ -17,6 +17,8 @@ import '../../core/app_build.dart' show kAppStage;
 import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../data/sync/transport.dart' show LicenseTransport;
 import '../../features/auth/license_service.dart';
+import '../../features/auth/clinic_pick_dialog.dart'
+    show maybeShowClinicPick;
 import '../../features/xrays/storage_meter.dart';
 
 class SubscriptionSection extends ConsumerStatefulWidget {
@@ -429,6 +431,14 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('تم التفعيل — حُدِّث اشتراكك.')),
       );
+      // م195 — الحدود الجديدة تسري **فوراً**: ننبض وصولَ العيادات كي
+      // يُعاد حسمُه من الحمولة المخزَّنة لتوّها، ثم — إن أوجب الحدُّ الجديد
+      // اختياراً (خطةٌ أصغر، أو خاناتٌ حرّة بعد ترقية) — تُفرض شاشة
+      // الاختيار في الحال. كان التفعيل هنا يحدّث البطاقة وحدها فتبقى
+      // العيادات الخمس عاملةً حتى إغلاق التطبيق (بلاغ المالك).
+      ref.read(clinicAccessRevProvider.notifier).state++;
+      await maybeShowClinicPick(context, ref);
+      if (!mounted) return;
       await _load();
     } on LicenseException catch (e) {
       if (!mounted) return;

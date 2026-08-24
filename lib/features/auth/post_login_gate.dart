@@ -521,6 +521,22 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       if (snap.allowed) {
         _codeCtl.clear();
         setState(() => _activating = false);
+        // م195 — تحذير المساحة بعد تفعيلٍ **ناجح**: نافذة الخيارين تُعرض
+        // ثم يتابع الدخول طبيعياً (كان الحارس يرفض التفعيل نفسه فيحبس
+        // المستخدم بلا مخرج — بلاغ المالك «الأكواد ما عم تتطبق»).
+        final over = snap.storageOverAfter;
+        if (over != null && mounted) {
+          int n(Object? v) => int.tryParse('$v') ?? 0;
+          await _showStorageOverLimitDialog(
+            StorageOverLimitException(
+              usedBytes: n(over['used']),
+              quotaBytes: n(over['quota']),
+              overBytes: n(over['over']),
+            ),
+            activated: true,
+          );
+        }
+        if (!mounted) return;
         await _decide(); // اشتراكٌ فعّالٌ الآن ⇒ ترحيب/إعداد/رئيسية
       } else {
         setState(() {
@@ -555,7 +571,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// م192/ج — نافذة «المساحة أكبر من الخطة الجديدة»: توضح المستخدم/الحصة
   /// الجديدة/الزائد، وتعرض الخيارين — تحرير مساحة (حذف صورٍ يدوي ثم إعادة
   /// إدخال الكود نفسه) أو مساحة إضافية من مزوّد الخدمة. لا حذف تلقائي.
-  Future<void> _showStorageOverLimitDialog(StorageOverLimitException e) {
+  Future<void> _showStorageOverLimitDialog(
+    StorageOverLimitException e, {
+    bool activated = false,
+  }) {
     Widget row(String label, String value, {Color? color}) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
@@ -578,21 +597,34 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       context: context,
       builder: (dctx) => AlertDialog(
         key: const Key('storage-over-limit-dialog'),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.sd_storage_rounded, color: _softRed, size: 22),
-            SizedBox(width: 8),
-            Expanded(child: Text('المساحة أكبر من الخطة الجديدة')),
+            Icon(
+              Icons.sd_storage_rounded,
+              color: activated ? _gold : _softRed,
+              size: 22,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(activated
+                  ? 'فُعّل الاشتراك — لكن المساحة ممتلئة'
+                  : 'المساحة أكبر من الخطة الجديدة'),
+            ),
           ],
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'لم يُفعَّل الكود ولم يتغيّر اشتراكك — بياناتك كلها سليمة '
-              'ولن يُحذف منها شيء تلقائياً.',
-              style: TextStyle(fontSize: 12.5, height: 1.7),
+            Text(
+              activated
+                  ? 'تم تفعيل اشتراكك بنجاح وحدودُ خطتك الجديدة سارية. '
+                    'لكن مساحتك المستخدمة تتجاوز حصة الخطة، فرفعُ صورٍ '
+                    'جديدة سيبقى متوقفاً حتى تحرّر مساحة. بياناتك كلها '
+                    'سليمة ولن يُحذف منها شيء تلقائياً.'
+                  : 'لم يُفعَّل الكود ولم يتغيّر اشتراكك — بياناتك كلها '
+                    'سليمة ولن يُحذف منها شيء تلقائياً.',
+              style: const TextStyle(fontSize: 12.5, height: 1.7),
             ),
             const SizedBox(height: 10),
             row('المساحة المستخدمة', humanBytesAr(e.usedBytes)),
@@ -603,14 +635,20 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               color: _softRed,
             ),
             const SizedBox(height: 10),
-            const Text(
-              'أمامك خياران:\n'
-              '١) حرّر مساحة: احذف صوراً لا تحتاجها من التطبيق حتى يصير '
-              'استهلاكك ضمن الحصة الجديدة، ثم أدخل الكود نفسه مجدداً '
-              '(ما زال صالحاً).\n'
-              '٢) مساحة إضافية: راجع مزوّد الخدمة لإضافة مساحةٍ فوق '
-              'الخطة، ثم أعد المحاولة.',
-              style: TextStyle(fontSize: 12.5, height: 1.8),
+            Text(
+              activated
+                  ? 'أمامك خياران:\n'
+                    '١) حرّر مساحة: احذف صوراً لا تحتاجها فيعود الرفع '
+                    'تلقائياً.\n'
+                    '٢) مساحة إضافية: راجع مزوّد الخدمة لإضافة مساحةٍ '
+                    'فوق حصة خطتك.'
+                  : 'أمامك خياران:\n'
+                    '١) حرّر مساحة: احذف صوراً لا تحتاجها من التطبيق حتى '
+                    'يصير استهلاكك ضمن الحصة الجديدة، ثم أدخل الكود نفسه '
+                    'مجدداً (ما زال صالحاً).\n'
+                    '٢) مساحة إضافية: راجع مزوّد الخدمة لإضافة مساحةٍ فوق '
+                    'الخطة، ثم أعد المحاولة.',
+              style: const TextStyle(fontSize: 12.5, height: 1.8),
             ),
           ],
         ),
