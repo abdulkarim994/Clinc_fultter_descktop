@@ -362,8 +362,15 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   /// مع سهم الدخول. الضغط يفتح مرضى العيادة كما كان حرفياً.
   Widget _clinicRow(
       ClinicCard c, String cur, String Function(Object?) n) {
+    // م192/ب — عيادة قراءة-فقط (بعد تخفيض الخطة): تبقى مفتوحةً للعرض
+    // والبحث، لكنها تتمايز رمادياً بشارة «قراءة فقط» — هاتفاً وسطح مكتب
+    // (هذا الصف مشترك عبر _MasterPanel).
+    final readonly =
+        ref.watch(readonlyClinicsProvider).contains(c.name.trim());
     return Material(
-      color: BrandColors.surface,
+      color: readonly
+          ? BrandColors.ink.withValues(alpha: .04)
+          : BrandColors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: BrandColors.line, width: .8),
@@ -382,11 +389,17 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
               width: 30,
               height: 30,
               decoration: BoxDecoration(
-                color: const Color.fromRGBO(27, 94, 71, .1),
+                color: readonly
+                    ? BrandColors.ink.withValues(alpha: .08)
+                    : const Color.fromRGBO(27, 94, 71, .1),
                 borderRadius: BorderRadius.circular(9),
               ),
-              child: const Icon(Icons.home_work_outlined,
-                  size: 16, color: BrandColors.brand),
+              child: Icon(
+                  readonly
+                      ? Icons.lock_outline_rounded
+                      : Icons.home_work_outlined,
+                  size: 16,
+                  color: readonly ? BrandColors.mut : BrandColors.brand),
             ),
             const SizedBox(width: 9),
             // ② الاسم + سطر الإحصاء الخفيف (مرضى · زيارات الشهر).
@@ -394,14 +407,38 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(c.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: .3,
-                          color: BrandColors.brandText)),
+                  Row(children: [
+                    Flexible(
+                      child: Text(c.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: .3,
+                              color: readonly
+                                  ? BrandColors.ink.withValues(alpha: .55)
+                                  : BrandColors.brandText)),
+                    ),
+                    if (readonly) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        key: Key('clinic-readonly-badge-${c.name}'),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: BrandColors.ink.withValues(alpha: .07),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text('قراءة فقط',
+                            style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                color:
+                                    BrandColors.ink.withValues(alpha: .6))),
+                      ),
+                    ],
+                  ]),
                   const SizedBox(height: 2),
                   Text(
                       '${c.patientCount} مريض · '
