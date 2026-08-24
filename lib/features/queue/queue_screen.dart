@@ -28,7 +28,7 @@ import 'queue_order.dart';
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../appointments/appointments_tab.dart' show followUpDraftProvider;
-import '../staff/staff_gate.dart' show staffAllowed;
+import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../settings/settings_screen.dart' show kDefaultQueueWaTemplate;
 
 /// تنسيق وقت 12 ساعة (4:30 PM) — fmtTime حرفياً من الأصل. الفارغ ⇒ «—».
@@ -762,6 +762,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
                 key: const Key('hero-admit'),
                 borderRadius: BorderRadius.circular(50),
                 onTap: () {
+                  if (!gateStaff(context, 'queue.manage')) return; // م191/ب-٢
                   ref.read(queueViewProvider.notifier).finish(next);
                   _snack('تم نقل المريض لأرشيف اليوم');
                 },
@@ -789,6 +790,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
             key: const Key('hero-skip'),
             borderRadius: BorderRadius.circular(50),
             onTap: () {
+              if (!gateStaff(context, 'queue.manage')) return; // م191/ب-٢
               ref.read(queueViewProvider.notifier).skip(next);
               _snack('نُقل لآخر الدور');
             },
@@ -1136,6 +1138,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
                 itemCount: display.length,
                 // ignore: deprecated_member_use
                 onReorder: (oldIndex, newIndex) {
+                  if (!gateStaff(context, 'queue.manage')) return; // م191/ب-٢
                   if (newIndex > oldIndex) newIndex -= 1;
                   final ids = [for (final r in display) '${r['id']}'];
                   final moved = ids.removeAt(oldIndex);
@@ -1286,6 +1289,8 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
   // م56 — نافذة التعديل الكاملة (توأم form modal): اسم/هاتف/حالة/وقت
   // متوقع/ملاحظات. تحرير الوقت يؤتمت علم est_manual في المتحكم.
   Future<void> _openEdit() async {
+    // م191/ب-٢ — الحارس قبل الحوار: لا تأكيدٌ عبثيٌّ ينتهي برسالة منع.
+    if (!gateStaff(context, 'queue.manage')) return;
     final nameCtl = TextEditingController(text: '${row['patient_name'] ?? ''}');
     final phoneCtl = TextEditingController(text: '${row['phone'] ?? ''}');
     final notesCtl = TextEditingController(text: '${row['notes'] ?? ''}');
@@ -1450,6 +1455,8 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
 
   // م56 — تأكيد الإلغاء قبل الحذف (توأم confirm في onCancel).
   Future<void> _confirmCancel() async {
+    // م191/ب-٢ — الحارس قبل الحوار.
+    if (!gateStaff(context, 'queue.manage')) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1608,6 +1615,9 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                       tooltip: 'تم الدخول',
                       visualDensity: VisualDensity.compact,
                       onPressed: () {
+                        if (!gateStaff(context, 'queue.manage')) {
+                          return; // م191/ب-٢
+                        }
                         ref.read(queueViewProvider.notifier).finish(row);
                         _snack('تم نقل المريض لأرشيف اليوم');
                       },
@@ -1751,6 +1761,9 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                           label: 'تخطّي',
                           color: BrandColors.goldDark,
                           onTap: () {
+                            if (!gateStaff(context, 'queue.manage')) {
+                              return; // م191/ب-٢
+                            }
                             ref
                                 .read(queueViewProvider.notifier)
                                 .skip(row);

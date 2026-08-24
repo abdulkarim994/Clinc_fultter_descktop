@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
+import '../staff/staff_gate.dart' show gateStaff;
 import 'queue_screen.dart' show queueViewProvider;
 
 /// فتح نموذج الإضافة: ورقة سفلية (هاتف) أو حوار متمركز (كمبيوتر).
@@ -95,6 +96,8 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
 
   /// الحفظ — quickAdd القائمة حرفياً؛ يبقى النموذج مفتوحاً للتالي.
   void _save() {
+    // م191/ب-٢ — الدور كان بلا أي صلاحية: أي موظفٍ يضيف ويلغي ويرتّب.
+    if (!gateStaff(context, 'queue.manage')) return;
     if (_nameCtl.text.trim().isEmpty) {
       _snack('الرجاء إدخال الاسم');
       _nameFocus.requestFocus();

@@ -988,6 +988,8 @@ class _ClinicPatientsScreenState
   /// حوار تأكيد يوضّح صراحةً أن المال والمعالجات لا تتأثر — أهم سطر للطبيب.
   Future<void> _confirmArchive(List<ClinicPatientRow> pts) async {
     if (pts.isEmpty) return;
+    // م191/ب-٢ — الأرشفة كانت بلا أي فحص (مفرداً وجماعياً).
+    if (!gateStaff(context, 'patients.archive')) return;
     final count = pts.length;
     final title = count == 1
         ? 'أرشفة «${pts.first.agg.name}»؟'
@@ -1042,6 +1044,7 @@ class _ClinicPatientsScreenState
   }
 
   void _unarchiveOne(ClinicPatientRow p) {
+    if (!gateStaff(context, 'patients.archive')) return; // م191/ب-٢
     _archive.unarchive(p.agg.name, p.agg.clinic, p.agg.phone);
     ref.read(patientsRevProvider.notifier).state++;
     _snack('أُلغيت أرشفة «${p.agg.name}»');
@@ -1054,6 +1057,7 @@ class _ClinicPatientsScreenState
   }
 
   void _unarchiveSelected(List<ClinicPatientRow> visible) {
+    if (!gateStaff(context, 'patients.archive')) return; // م191/ب-٢
     final pts = [
       for (final p in visible)
         if (selected.contains(_pkey(p)) && p.archived) p,
@@ -1098,6 +1102,11 @@ class _ClinicPatientsScreenState
 
   /// تعديل بيانات المريض — الاسم والهاتفان باكتساح الجداول الأربعة.
   Future<void> _editPatient(ClinicPatientRow p) async {
+    // ═══ م191/ب-٢ — أخطر تفاوتٍ كشفه الجرد ═══
+    // هذا الفعل يعيد كتابة الاسم والهاتفين **باكتساح أربعة جداول**، وكان
+    // في الهاتف بلا حراسةٍ ولا حتى إخفاء، بينما نظيرُه في الكمبيوتر مخفيٌّ
+    // خلف `records.edit`. ومفتاحُه الآن مستقل: تعديل هويةٍ ليس كتعديل صف.
+    if (!gateStaff(context, 'patients.edit')) return;
     final repos = ref.read(reposProvider);
     // م-عزل الهوية — قصر مصادر التعبئة على صفوف هذه الهوية: هاتفُ السميّ
     // لا يُعبَّأ في حوار تعديل سميّه.

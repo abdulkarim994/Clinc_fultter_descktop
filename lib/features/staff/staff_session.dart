@@ -8,6 +8,7 @@ library;
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../data/audit/audit_trail.dart' show currentAuditStaff, currentAuditStaffDisplay;
+import 'staff_store.dart' show effectivePerm;
 
 typedef JMap = Map<String, Object?>;
 
@@ -21,11 +22,16 @@ JMap? kCurrentStaff;
 bool staffIsAdmin(JMap? u) => u != null && u['role'] == 'admin';
 
 /// هل يملك الموظف [u] الصلاحية [perm]؟ الإدارة تملك كل شيء.
+///
+/// م191/ب-٢ — القراءة عبر [effectivePerm]: المفاتيح المضافة في م191 لمناطق
+/// كانت مفتوحةً للجميع (مواعيد · دور · هوية · أرشفة · أشعة) **غيابُها
+/// سماح**، فلا يفقد موظفٌ قائمٌ قدرةً كانت له. وما عداها كما كان: الغائب
+/// ممنوع.
 bool staffCan(JMap? u, String perm) {
   if (u == null) return false;
   if (staffIsAdmin(u)) return true;
   final perms = u['perms'];
-  return perms is Map && perms[perm] == true;
+  return perms is Map && effectivePerm(perms, perm);
 }
 
 /// م120 — ضبط الجلسة من نقطة واحدة: المرآة العامة + ختم سجل التدقيق.
