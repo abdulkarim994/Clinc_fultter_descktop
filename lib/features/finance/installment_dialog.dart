@@ -23,7 +23,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../patients/patients_logic.dart' show navIdentityOf;
 import '../print/treatment_tables.dart' show formatNumber;
-import '../staff/staff_gate.dart' show staffAllowed;
+import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../records/day_close_store.dart' show confirmClosedDayWrite;
 import '../records/income_day_dialog.dart' show askIncomeDay;
 import 'debt_actions.dart' hide JMap;
@@ -549,6 +549,11 @@ Future<void> showDebtPaymentsDialog(
                               key: Key('pay-cancel-${inst['id']}'),
                               borderRadius: BorderRadius.circular(8),
                               onTap: () {
+                                // م191/ب-١ — إلغاء دفعةٍ مسجَّلة كان بلا
+                                // أي فحص إطلاقاً: مالٌ مقبوضٌ يُشطَب.
+                                if (!gateStaff(context, 'debts.manage')) {
+                                  return;
+                                }
                                 final instId = '${inst['id']}';
                                 if (armedInstId == instId) {
                                   armTimer?.cancel();
