@@ -23,6 +23,7 @@ import 'package:flutter_riverpod/legacy.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
+import '../staff/staff_gate.dart' show gateStaff;
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
@@ -276,6 +277,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   // ── كتابة الحالات (دورة الحياة) ──
 
   void _setStatus(String id, String status) {
+    // م191/ب-٢ — المواعيد كانت **بلا أي صلاحية**: أي موظفٍ يلغي موعداً أو
+    // يعلّمه منتهياً. وهذه نقطة الاختناق الوحيدة لكل تغييرات الحالة.
+    if (!gateStaff(context, 'appointments.manage')) return;
     final repos = ref.read(reposProvider);
     final a = repos.appointments.getById(id);
     if (a == null) return;
@@ -296,6 +300,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   }
 
   Future<void> _deleteAppt(JMap a) async {
+    // م191/ب-٢ — الحذف مفتاحٌ مستقل عن الإدارة (أشدّ من تغيير الحالة).
+    if (!gateStaff(context, 'appointments.delete')) return;
     final ok = await confirmDelete(
       context,
       config: ref.read(appConfigProvider),
@@ -1717,6 +1723,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     bool followUp = false,
     bool breakMode = false,
   }) {
+    // م191/ب-٢ — بوابةُ الإنشاء والتعديل والاستراحة معاً (كلها تمرّ هنا).
+    if (!gateStaff(context, 'appointments.manage')) return;
     final cfg = ref.read(appConfigProvider);
     final clinics = clinicsOf(cfg);
     final src = edit ?? preset ?? const <String, Object?>{};
