@@ -22,6 +22,7 @@ import 'package:crypto/crypto.dart' show sha256;
 
 import '../../data/cloud/r2_client.dart' show XrayRemote;
 import '../../data/db/local_db.dart';
+import '../../data/license/clinic_access.dart';
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
 import '../../data/repositories/repositories.dart';
 import 'storage_meter.dart' show StorageMeter;
@@ -232,7 +233,16 @@ class XrayPipeline {
   /// تصريف كل الرفع المعلق — فشل عنصرٍ لا يوقف البقية.
   Future<({int uploaded, int kept})> drainUploads() async {
     var uploaded = 0, kept = 0;
+    // م193 — صور عيادةٍ قراءة-فقط لا تُرفع: صفّها سيُرفض على الخادم
+    // أصلاً، ورفع ملفها إلى R2 يترك يتيماً يستهلك الحصة. تبقى معلقةً
+    // محلياً (kept) حتى يحذفها المستخدم أو تُرقّى الخطة.
+    final access = clinicAccessOf(repos.xrays.db);
     for (final row in repos.xrays.getPendingUploads()) {
+      final clinic = '${row['clinic'] ?? row['clinic_id'] ?? ''}'.trim();
+      if (clinic.isNotEmpty && access.isReadonly(clinic)) {
+        kept++;
+        continue;
+      }
       try {
         (await reconcileOne(row)) ? uploaded++ : kept++;
       } catch (_) {
