@@ -27,6 +27,7 @@ enum LicenseGateResult {
   offlineExpired, // انقطع الاتصال وتجاوزنا فترة السماح
   clockTampered, // رجعت ساعة الجهاز خلف آخر وقت خادمٍ موقَّت
   deviceLimit, // تجاوز عدد الأجهزة المسموح (المرحلة ج) — يقرّره الخادم
+  sessionRevoked, // م194 — أبطلت الإدارة الجلسات (ارتفعت حقبة الجلسة)
 }
 
 /// لقطة الترخيص المحسومة (للعرض والقرار).
@@ -78,6 +79,17 @@ const _kCache = 'license.cache'; // آخر حمولة verify_license (JSON)
 const _kCacheAt = 'license.cache_at'; // مللي عند آخر تحقق ناجح (ساعة الجهاز)
 const _kLastServer = 'license.last_server_ms'; // آخر server_time موقَّت رأيناه
 
+/// م194 — حقبة الجلسة المعروفة لهذا الجهاز. ارتفاعُها على الخادم يعني أن
+/// الإدارة أبطلت كل الجلسات ⇒ خروجٌ فوري عند أول اتصال (ولو بعد أيام
+/// أوفلاين). تُخزَّن مستقلةً عن التخبئة كي تنجو من أي مسحٍ جزئي لها.
+const _kEpoch = 'license.session_epoch';
+
+/// م194 — الافتراض المحافظ لفترة السماح حين لا يرسلها الخادم: **يوم واحد**
+/// لا سبعة. الافتراض المتساهل السابق كان يبتلع إعداد المالك كاملاً (بلاغه:
+/// ضُبطت 3 أيام فعمل الجهاز 5) لأن verify_license لم تكن ترسل grace_days
+/// أصلاً — فكان العميل يسقط دائماً إلى 7. **فشلٌ آمن لا متساهل.**
+const int kDefaultGraceDays = 1;
+
 class LicenseService {
   // البارامتر باسم `cloud` عام للمنادي والحقل خاص — التجاهل مقصود.
   LicenseService(this._db, {LicenseTransport? cloud, DateTime Function()? now})
@@ -116,8 +128,11 @@ class LicenseService {
   /// وإلا الافتراضي ٧ (يطابق license.grace_days على الخادم).
   int get _graceDays {
     final g = _cache['grace_days'];
-    final n = g is num ? g.toInt() : int.tryParse('$g') ?? 0;
-    return n > 0 ? n : 7;
+    if (g == null) return kDefaultGraceDays; // الخادم لم يرسلها ⇒ محافظ
+    final n = g is num ? g.toInt() : int.tryParse('$g');
+    if (n == null) return kDefaultGraceDays;
+    // صفرٌ يعني «لا سماح إطلاقاً» ويُحترم حرفياً (كان يُقلب إلى 7).
+    return n < 0 ? 0 : n;
   }
 
   /// حمولة الجهاز لـverify_license/activate_code.
@@ -146,12 +161,36 @@ class LicenseService {
   void _store(Map<String, Object?> payload) {
     _writeMeta(_kCache, jsonencodeSafe(payload));
     _writeMeta(_kCacheAt, '${_now().millisecondsSinceEpoch}');
+    // م194 — حقبة الجلسة: نخزّنها عند كل حمولةٍ حيّة. الكشف نفسه في
+    // [_epochRevoked] قبل الخزن (يقارن الجديدة بالمعروفة).
+    final ep = _epochOf(payload);
+    if (ep != null) _writeMeta(_kEpoch, '$ep');
     final st = DateTime.tryParse('${payload['server_time'] ?? ''}');
     if (st != null) {
       final prev = int.tryParse(_readMeta(_kLastServer) ?? '') ?? 0;
       final ms = st.millisecondsSinceEpoch;
       if (ms > prev) _writeMeta(_kLastServer, '$ms');
     }
+  }
+
+  /// م194 — حقبة الجلسة من حمولة (null إن غابت — خادمٌ أقدم).
+  static int? _epochOf(Map<String, Object?> p) {
+    final v = p['session_epoch'];
+    if (v == null) return null;
+    return v is num ? v.toInt() : int.tryParse('$v');
+  }
+
+  /// الحقبة المعروفة لهذا الجهاز (null = لم نرَ واحدةً بعد).
+  int? get knownEpoch => int.tryParse(_readMeta(_kEpoch) ?? '');
+
+  /// هل أبطلت الإدارة الجلسات؟ حقبة الخادم أعلى مما نعرف.
+  /// أولُ اتصالٍ بعد الإبطال يكشفه — ولو كان الجهاز أوفلاين أياماً.
+  bool _epochRevoked(Map<String, Object?> live) {
+    final serverEp = _epochOf(live);
+    if (serverEp == null) return false; // خادمٌ لا يرسلها ⇒ لا حكم
+    final known = knownEpoch;
+    if (known == null) return false; // أول حمولة ⇒ نتبنّاها بلا حكم
+    return serverEp > known;
   }
 
   /// الحسم من حمولةٍ (حيّة أو مخبَّأة).
@@ -210,7 +249,14 @@ class LicenseService {
       try {
         final p = await cloud.verifyLicense(_device());
         if (p.isNotEmpty) {
+          // م194 — إبطالُ الإدارة للجلسات يُحسم **قبل** أي شيء آخر: حقبةٌ
+          // أعلى مما نعرف ⇒ خروجٌ فوري. يعمل ولو كان الجهاز أوفلاين منذ
+          // الإبطال — اللحظة التي يتصل فيها هي لحظة اكتشافه.
+          final revoked = _epochRevoked(p);
           _store(p);
+          if (revoked) {
+            return _snap(LicenseGateResult.sessionRevoked, p, cached: false);
+          }
           return _snap(_classify(p, cached: false), p, cached: false);
         }
       } catch (_) {
@@ -227,11 +273,24 @@ class LicenseService {
         'enforce': false,
       }, cached: true);
     }
+    // عمرُ التخبئة يُقاس بالزمن **المقاوم للتلاعب**: أكبر ساعة الجهاز وآخر
+    // وقت خادمٍ رأيناه. إرجاعُ الساعة لا يُطيل السماح (م194).
+    final atMs = int.tryParse(_readMeta(_kCacheAt) ?? '') ?? 0;
+    final ageDays =
+        (_effectiveNow().millisecondsSinceEpoch - atMs) / (24 * 3600 * 1000);
+
+    // م194 (تحسين المالك «ب») — **سقف صلابة قاطع**: مضيُّ ضِعف فترة السماح
+    // بلا أي تحقق ناجح يحجب مهما قالت التخبئة، حتى لو كانت enforce=false
+    // فيها (تخبئةٌ قديمة من زمن إطفاء الإجبار لا تصلح رخصةً أبدية).
+    // الأرضية يومان كي لا يحجب إعداد grace=0 جهازاً بلا سببٍ لحظياً.
+    final hardCapDays = (_graceDays * 2) < 2 ? 2 : (_graceDays * 2);
+    if (atMs > 0 && ageDays > hardCapDays) {
+      return _snap(LicenseGateResult.offlineExpired, cache, cached: true);
+    }
+
     if (cache['enforce'] != true) {
       return _snap(LicenseGateResult.allowed, cache, cached: true);
     }
-    final atMs = int.tryParse(_readMeta(_kCacheAt) ?? '') ?? 0;
-    final ageDays = (_now().millisecondsSinceEpoch - atMs) / (24 * 3600 * 1000);
     if (atMs > 0 && ageDays > _graceDays) {
       return _snap(LicenseGateResult.offlineExpired, cache, cached: true);
     }
