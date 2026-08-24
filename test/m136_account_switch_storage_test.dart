@@ -11,9 +11,20 @@ import 'package:dental_clinic_flutter/features/xrays/storage_meter.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// خادم تخزين مزيّف بحصةٍ واستهلاكٍ قابلين للضبط.
+///
+/// م191/أ — صار يحاكي الخادم الحقيقي أدقّ: `report_my_storage` **كتابةٌ
+/// مطلقة** تدهس القيمة السابقة (لا `greatest`)، و[failing] يحاكي تبليغاً
+/// ضائعاً — وهو ما كان يُثبِّت السقّاطة.
 class _Cloud implements StorageTransport {
   _Cloud({required this.quota, required this.used});
   int quota, used;
+
+  /// آخر رقمٍ استقر عليه الخادم، و`null` إن لم يُبلَّغ قط.
+  int? reported;
+
+  /// حين true يفشل التبليغ (لا يغيّر [used]).
+  bool failing = false;
+
   @override
   Future<Map<String, Object?>> getMyStorage() async => {
     'used_bytes': used,
@@ -21,11 +32,12 @@ class _Cloud implements StorageTransport {
     'quota_bytes': quota,
   };
   @override
-  Future<Map<String, Object?>> reportMyStorage(int u, int f) async => {
-    'used_bytes': u,
-    'file_count': f,
-    'quota_bytes': quota,
-  };
+  Future<Map<String, Object?>> reportMyStorage(int u, int f) async {
+    if (failing) throw Exception('شبكة');
+    reported = u;
+    used = u; // كتابةٌ مطلقة كما في 0051_storage_quota_rpcs.sql
+    return {'used_bytes': u, 'file_count': f, 'quota_bytes': quota};
+  }
 }
 
 String? _meta(LocalDb db, String key) {
@@ -73,10 +85,55 @@ void main() {
     test('بذرٌ لاحق بقيمة أصغر لا يُنقِص المجموع المحلي (تحفّظ آمن)', () async {
       final cloud = _Cloud(quota: 10000, used: 0);
       final m = StorageMeter(db, cloud: cloud);
-      m.addUpload('a', 900); // محليّ 900، خادمي 900
-      cloud.used = 100; // الخادم متأخّر (تقرير معلّق)
+      m.addUpload('a', 900); // محليّ 900
+      cloud.used = 100; // رقمٌ على الخادم لم نبلّغه نحن
       await m.refreshFromServer();
-      expect(m.usedBytes, 900); // يبقى الأكبر — لا يُفتح الرفع كذباً
+      // م191/أ — العقد المحروس هو **ألّا يُفتح الرفع كذباً**: الرقم لا
+      // ينزل دون مجموعنا المحلي أبداً. وكان `max` يعطي 900؛ والنموذج
+      // الجديد (نصيب الغير + مجموعنا) يعطي 1000 لأننا لم نبلّغ شيئاً قط
+      // فالمئة الموجودة على الخادم لا تكون إلا من جهازٍ آخر. أدقُّ لا
+      // أخطر — وهو أشدُّ تحفّظاً من السابق لا أقل.
+      expect(m.usedBytes, greaterThanOrEqualTo(900),
+          reason: 'لا ينزل دون مجموعنا المحلي — جوهر التحفّظ');
+      expect(m.usedBytes, 1000, reason: '100 للغير + 900 لنا');
+    });
+
+    // ══ م191/أ — كسر «السقّاطة»: العدّاد ينزل بالحذف ولو ضاع التبليغ ══
+    test('حذفٌ ثم بذرٌ برقمٍ قديمٍ مرتفع: الاستهلاك ينزل ولا يرتدّ', () async {
+      final cloud = _Cloud(quota: 10000, used: 0);
+      final m = StorageMeter(db, cloud: cloud);
+      m.addUpload('a', 600);
+      m.addUpload('b', 400);
+      await m.reportUp(); // الخادم يعرف 1000، وبلّغناه نحن
+      expect(cloud.reported, 1000);
+      expect(m.usedBytes, 1000);
+
+      // حذفٌ محلي — ثم **يضيع** التبليغ (انقطاع/رمزٌ منتهٍ).
+      m.removeKey('b');
+      expect(m.usedBytes, 600, reason: 'ينزل فوراً بلا انتظار الخادم');
+      cloud.failing = true;
+      await m.reportUp();
+      cloud.failing = false;
+
+      // الخادم ما زال يحمل 1000 القديمة، وجولةُ تحديثٍ تسحبها.
+      expect(cloud.used, 1000);
+      await m.refreshFromServer();
+      expect(m.usedBytes, 600,
+          reason: 'كان max يرتدّ إلى 1000 ويثبت هناك — هذه هي السقّاطة');
+    });
+
+    test('تبليغان متزامنان: الخادم يستقر على القيمة الأخيرة لا الأسرع',
+        () async {
+      final cloud = _Cloud(quota: 10000, used: 0);
+      final m = StorageMeter(db, cloud: cloud);
+      m.addUpload('a', 100);
+      final first = m.reportUp(); // في الطريق
+      m.addUpload('b', 50); // تغيّرت الحقيقة أثناءه
+      final second = m.reportUp(); // يُدمج في جولةٍ تالية
+      await Future.wait([first, second]);
+      expect(cloud.reported, 150,
+          reason: 'الجولة الثانية ترسل القيمة الراهنة لا لقطةً قديمة');
+      expect(m.usedBytes, 150);
     });
   });
 
