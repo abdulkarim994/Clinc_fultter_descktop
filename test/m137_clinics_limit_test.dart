@@ -11,6 +11,22 @@ import 'package:flutter_test/flutter_test.dart';
 class _Cloud implements LicenseTransport {
   _Cloud(this.payload);
   Map<String, Object?> payload;
+
+  // م192/ب — اختيار العيادات النشطة: يسجَّل النداء فقط.
+  final activeSets = <List<String>>[];
+  @override
+  Future<Map<String, Object?>> setActiveClinics(List<String> clinics) async {
+    activeSets.add(clinics);
+    return {'active_clinics': clinics};
+  }
+
+  // م192/أ — تحرير مقعد الجهاز: يسجَّل النداء فقط (لا سلوك في هذه الحزمة).
+  final released = <String>[];
+  @override
+  Future<bool> releaseDevice(String deviceId) async {
+    released.add(deviceId);
+    return true;
+  }
   @override
   Future<Map<String, Object?>> verifyLicense(Map<String, Object?> d) async =>
       payload;

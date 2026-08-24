@@ -156,6 +156,12 @@ class DentalApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authProvider);
+    // م192/ب — إحياء سلسلة وصول العيادات من الجذر: أول اشتراكٍ بمزوّدٍ
+    // مشتق يجب ألا يقع وسط بناء شاشةٍ لاحقة (يدفق أسلافاً قديمة أثناء
+    // البناء ⇒ «setState أثناء البناء»). إحياؤها هنا — قبل أي كتابة
+    // إعدادات — يجعل تحديثاتها تجري في ممر المجدول الطبيعي دائماً.
+    ref.watch(readonlyClinicsProvider);
+    ref.watch(writableClinicsProvider);
     final fontScale = ref.watch(fontScaleProvider);
     // م40 — معايرة قاعدة الخط على الأصل: جسم Vue الأساس 18px ومكوناته
     // 14–16px بينما مقاسات Flutter المكتوبة أصغر — معامل 1.12 يجعل

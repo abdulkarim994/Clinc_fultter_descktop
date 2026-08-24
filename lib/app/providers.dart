@@ -3,7 +3,7 @@
 /// ============================================================================
 library;
 
-import 'dart:io' show Directory;
+import 'dart:io' show Directory, File;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -27,6 +27,7 @@ import '../features/auth/license_service.dart';
 import '../data/cloud/r2_client.dart';
 import '../data/cloud/supabase_auth_service.dart';
 import '../data/cloud/supabase_transport.dart';
+import '../data/license/clinic_access.dart';
 import '../data/db/blob_vault.dart' show closeVaultsIn;
 import '../data/db/db_boot.dart' show kDbFileName;
 import '../data/db/db_key.dart' show DbKeyStore, MemoryDbKeyStore;
@@ -94,10 +95,39 @@ final localDbProvider = Provider<LocalDb>((ref) {
     // م83 — التشفير عند السكون. المفتاح محسومٌ في الإقلاع قبل هذه النقطة،
     // و`PRAGMA key` يُصدَر أول أمر بعد الفتح داخل `openBootstrappedDb`.
     encryptionKey: ref.watch(dbEncryptionKeyProvider),
+    // م192/أ — بذرة معرّف التنصيب من الملف الجانبي الناجي من المسح
+    // المصنعي: قاعدةٌ جديدة تستأنف المعرّف القديم فلا يتضخّم عدّ الأجهزة.
+    deviceIdSeed: readDeviceIdSidecar(dir),
   );
+  // اكتب/حدّث الملف الجانبي دائماً — فيكون موجوداً قبل أي مسحٍ لاحق.
+  writeDeviceIdSidecar(dir, db.deviceId);
   ref.onDispose(db.close);
   return db;
 });
+
+/// م192/أ — الملف الجانبي لمعرّف التنصيب (غير حسّاس: قيمة عشوائية لا تخص
+/// مريضاً ولا مستخدماً). يعيش بجوار القاعدة ولا يمسحه الخروج المصنعي عمداً،
+/// فيبقى الجهاز الفيزيائي جهازاً واحداً في عدّ الخادم مهما تكرر الخروج.
+const kDeviceIdSidecarFile = 'device_id';
+
+String? readDeviceIdSidecar(String dir) {
+  try {
+    final f = File(p.join(dir, kDeviceIdSidecarFile));
+    if (!f.existsSync()) return null;
+    final v = f.readAsStringSync().trim();
+    return v.isEmpty ? null : v;
+  } catch (_) {
+    return null;
+  }
+}
+
+void writeDeviceIdSidecar(String dir, String deviceId) {
+  try {
+    final f = File(p.join(dir, kDeviceIdSidecarFile));
+    if (f.existsSync() && f.readAsStringSync().trim() == deviceId) return;
+    f.writeAsStringSync(deviceId, flush: true);
+  } catch (_) {/* أفضل جهد — غيابه يعني معرّفاً جديداً لا عطلاً */}
+}
 
 final reposProvider = Provider<Repositories>(
   (ref) => Repositories(ref.watch(localDbProvider)),
@@ -741,6 +771,19 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> logout() async {
+    // م192/أ — حرّر مقعد هذا الجهاز على الخادم **قبل** إسقاط الجلسة (بعدها
+    // لا رمز وصول). أفضل جهد بسقف 4 ثوانٍ: فشله لا يؤخّر الخروج ولا يمنعه —
+    // الخادم يستصلح المقاعد الخاملة آلياً. يغطي كل مسارات الخروج (الإعدادات
+    // هاتفاً وكمبيوتر، شاشة التفعيل، الإعداد الإجباري، قفل الخمول) لأنها
+    // كلها تمرّ من هنا.
+    try {
+      final t = ref.read(transportProvider);
+      if (t is LicenseTransport) {
+        await (t as LicenseTransport)
+            .releaseDevice(ref.read(localDbProvider).deviceId)
+            .timeout(const Duration(seconds: 4));
+      }
+    } catch (_) {/* أفضل جهد — المقعد يُستصلح آلياً بعد الخمول */}
     await ref.read(authServiceProvider).logout();
     ref.read(localDbProvider).setOwnerUid(null);
     // إصلاح تبديل الحساب: إبطال خدمتَي التخزين والترخيص كي يعيد الدخول
@@ -798,6 +841,44 @@ final clinicsProvider = Provider<List<String>>((ref) {
   final cfg = ref.watch(appConfigProvider);
   final c = cfg['clinics'];
   return c is List ? c.map((e) => '$e').toList() : const <String>[];
+});
+
+/// م192/ب — نبضة إعادة حسمٍ لوصول العيادات: تُرفع بعد كل تحقق ترخيصٍ ناجح
+/// (البوابة، نافذة الاختيار، شاشة الاشتراك) فتعيد المزوّدات أدناه القراءة.
+final clinicAccessRevProvider = StateProvider<int>((ref) => 0);
+
+/// م192/ب — لقطة وصول العيادات (الحد/النشطة/القراءة-فقط) من التخبئة المحلية.
+///
+/// **قاعدة بناءٍ صارمة:** هذه السلسلة تراقب نبضتَي StateProvider فقط
+/// (إشعارهما فوري لحظة البث، لا كسول) وتقرأ كل شيءٍ آخر قراءةً مباشرة.
+/// مراقبةُ مزوّدٍ مشتق (appConfig/clinics) أو قراءتُه هنا تجعل اشتراكاً
+/// كسولاً جديداً يُنشأ أثناء البناء يدفق إشعاراتِ مزوّدٍ قديمٍ (stale)
+/// وسط البناء ⇒ «setState أثناء البناء» (قيست في m36/m4c/m6r).
+final clinicAccessProvider = Provider<ClinicAccess>((ref) {
+  ref.watch(configRevProvider); // كل كتابة إعدادات (قائمة العيادات)
+  ref.watch(clinicAccessRevProvider); // كل تحقق ترخيص (الحد/النشطة)
+  return clinicAccessOf(ref.read(localDbProvider));
+});
+
+/// م192/ب — العيادات القراءة-فقط (فارغة حين لا تخفيض) — للتلوين والتعطيل.
+final readonlyClinicsProvider = Provider<Set<String>>(
+  (ref) => ref.watch(clinicAccessProvider).readonlyClinics,
+);
+
+/// م192/ب — العيادات القابلة للكتابة وحدها — خيارات الإضافة في زرَّي «+»
+/// (الرئيسي وبطاقة المريض) هاتفاً وسطح مكتب. تقرأ القائمة الكاملة من
+/// الإعدادات مباشرةً (لا عبر مزوّدٍ مشتق — انظر قاعدة البناء أعلاه).
+final writableClinicsProvider = Provider<List<String>>((ref) {
+  ref.watch(configRevProvider);
+  final ro = ref.watch(clinicAccessProvider).readonlyClinics;
+  final cfg = ref.read(reposProvider).settings.get('app.config');
+  final raw = cfg is Map ? cfg['clinics'] : null;
+  final all = raw is List ? [for (final e in raw) '$e'] : const <String>[];
+  if (ro.isEmpty) return all;
+  return [
+    for (final c in all)
+      if (!ro.contains(c.trim())) c,
+  ];
 });
 
 /// العملة — توأم app.currency (config.currency الصادقة وإلا د.ل).

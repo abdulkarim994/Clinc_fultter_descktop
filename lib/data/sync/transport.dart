@@ -156,6 +156,16 @@ abstract interface class LicenseTransport {
 
   /// المرحلة د: list_public_plans — الباقات النشطة للمقارنة (code/name/features).
   Future<List<Map<String, Object?>>> listPublicPlans();
+
+  /// م192/ب — set_active_clinics(list): اختيار العيادات النشطة ضمن حدّ
+  /// الخطة؛ الباقي يصير قراءةً فقط على الخادم والعميل معاً. تمرير قائمة
+  /// فارغة يمسح الاختيار (يُلغي وضع القراءة-فقط حين يعود العدد ضمن الحد).
+  Future<Map<String, Object?>> setActiveClinics(List<String> clinics);
+
+  /// م192/أ — release_my_device(device_id): تحرير مقعد هذا الجهاز عند
+  /// تسجيل الخروج، فلا يبقى صفّه فعّالاً يُحسب على حدّ الخطة بعد رحيله.
+  /// أفضل جهد: فشله لا يمنع الخروج (المقعد يُستصلح آلياً بعد الخمول).
+  Future<bool> releaseDevice(String deviceId);
 }
 
 /// المرحلة هـ — قناة الإشعارات داخل التطبيق (بلا Firebase/دفع). ثلاثة نداءات

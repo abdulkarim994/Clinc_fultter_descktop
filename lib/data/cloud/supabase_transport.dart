@@ -233,6 +233,20 @@ class SupabaseTransport
   }
 
   @override
+  Future<Map<String, Object?>> setActiveClinics(List<String> clinics) async {
+    // م192/ب — اختيار العيادات النشطة (الخادم يتحقق من الحد ويدقّق).
+    final data = await _rpc('set_active_clinics', {'p_clinics': clinics});
+    return data is Map ? data.cast<String, Object?>() : const {};
+  }
+
+  @override
+  Future<bool> releaseDevice(String deviceId) async {
+    // م192/أ — تحرير مقعد الجهاز عند الخروج. أفضل جهد عند المنادي.
+    final data = await _rpc('release_my_device', {'p_device_id': deviceId});
+    return data == true;
+  }
+
+  @override
   Future<Map<String, Object?>> getMySubscription() async {
     final data = await _rpc('get_my_subscription', const {});
     return data is Map ? data.cast<String, Object?>() : const {};

@@ -324,6 +324,18 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
             'المتبقّي: ${humanBytesAr((quota - used).clamp(0, quota))}',
             style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B7E77)),
           ),
+          // م192/ج — تفصيل الحصة حين توجد مساحة إضافية من مزوّد الخدمة:
+          // «الأساسية + الإضافية = الإجمالي» فيعرف المستخدم ما له بالضبط.
+          if (ref.watch(storageMeterProvider).extraMb > 0) ...[
+            const SizedBox(height: 4),
+            Text(
+              key: const Key('sub-storage-breakdown'),
+              'الأساسية ${humanBytesAr(ref.watch(storageMeterProvider).baseMb * 1048576)}'
+              ' + إضافية ${humanBytesAr(ref.watch(storageMeterProvider).extraMb * 1048576)}'
+              ' = ${humanBytesAr(quota)}',
+              style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B7E77)),
+            ),
+          ],
           if (alert != null) ...[
             const SizedBox(height: 8),
             _banner(alert, barColor, Icons.warning_amber_rounded),

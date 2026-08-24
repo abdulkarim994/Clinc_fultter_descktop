@@ -13,6 +13,7 @@ library;
 
 import 'intent_row_merge.dart';
 import '../db/local_db.dart';
+import '../license/clinic_access.dart';
 import '../sync/merge/row_fmeta.dart' show stampRowFields;
 
 /// Keyset pagination cursor — `{value, id}` of the last row of the previous
@@ -197,6 +198,10 @@ class BaseRepository {
   void delete(String id) {
     if (id.isEmpty) return;
     final existing = getById(id);
+    // م192/ب — عيادة قراءة-فقط: الحذف كتابةٌ أيضاً — يُصدّ هنا (منفذ
+    // الكتابة الوحيد) لا في الأزرار، فلا يفلت مسارٌ بديل. الخادم يصدّ
+    // مثله في apply_changes (دفاع مزدوج).
+    _guardClinicWritable(existing);
     if (existing != null) {
       final stamped = {
         ...existing,
@@ -237,6 +242,11 @@ class BaseRepository {
   void upsertLocal(Row record, {Row? base}) {
     final id = record['id'];
     if (id == null || id == '') return;
+    // م192/ب — عيادة قراءة-فقط: يُصدّ الإنشاء والتعديل في منفذ الكتابة
+    // الوحيد (لا إخفاء أزرار فحسب). تُفحص وجهة الكتابة الجديدة **وأيضاً**
+    // الصف المخزَّن — فلا يُنقَل صفٌّ خارج عيادةٍ مقروءة ولا إليها.
+    _guardClinicWritable(record);
+    _guardClinicWritable(getById('$id'));
     var record0 = record;
     if (base != null) {
       final stored = getById('$id');
@@ -288,6 +298,19 @@ class BaseRepository {
     }
     upsert(stamped);
     db.kickSync();
+  }
+
+  /// م192/ب — صدّ الكتابة لعيادةٍ قراءة-فقط. تسكن العيادة الحقل 'clinic'
+  /// (السجلات/الديون/المواعيد) أو 'clinic_id' (الأشعة). صفوف الإعدادات
+  /// وكتابات المزامنة الواردة (upsert الخام) خارج الصدّ بالتصميم.
+  void _guardClinicWritable(Row? row) {
+    if (row == null || tableName == 'settings') return;
+    final clinic = '${row['clinic'] ?? row['clinic_id'] ?? ''}'.trim();
+    if (clinic.isEmpty) return;
+    final access = clinicAccessOf(db);
+    if (access.isReadonly(clinic)) {
+      throw ClinicReadonlyException(clinic);
+    }
   }
 
   /// Mark an existing row dirty by id (e.g. after an out-of-band change).

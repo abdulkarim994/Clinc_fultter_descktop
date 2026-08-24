@@ -62,6 +62,16 @@ class LicenseSnapshot {
 
   /// حد الأجهزة الفعّال — 0 يعني بلا حدّ.
   int get maxDevices => int.tryParse('${features['max_devices'] ?? ''}') ?? 0;
+
+  /// م192/ب — العيادات النشطة المختارة (فارغة = لم تُختَر/لا تخفيض).
+  List<String> get activeClinics {
+    final a = features['active_clinics'];
+    if (a is! List) return const [];
+    return [
+      for (final e in a)
+        if ('$e'.trim().isNotEmpty) '$e'.trim(),
+    ];
+  }
 }
 
 const _kCache = 'license.cache'; // آخر حمولة verify_license (JSON)
@@ -244,6 +254,10 @@ class LicenseService {
     } catch (e) {
       // ترجمة أخطاء الخادم الشائعة لعربيةٍ مفهومة.
       final s = '$e';
+      // م192/ج — تخفيضٌ يصطدم بالمساحة: استثناءٌ مهيكلٌ بالأرقام كي تعرض
+      // الواجهة نافذة الخيارين بدل رسالةٍ نصية.
+      final overLimit = parseStorageOverLimit(s);
+      if (overLimit != null) throw overLimit;
       final msg = s.contains('invalid activation code')
           ? 'الكود غير صحيح.'
           : s.contains('already used or revoked')
@@ -278,6 +292,37 @@ class LicenseService {
     return 0;
   }
 
+  /// م192/ب — اختيار العيادات النشطة على الخادم ثم تحديث التخبئة بإعادة
+  /// تحقق فوري (فتظهر القراءة-فقط في كل الواجهات بلا إعادة تشغيل).
+  Future<LicenseSnapshot> setActiveClinics(List<String> clinics) async {
+    final cloud = _cloud;
+    if (cloud == null) {
+      throw const LicenseException('اختيار العيادات النشطة يتطلب اتصالاً.');
+    }
+    try {
+      await cloud.setActiveClinics(clinics);
+    } catch (e) {
+      final s = '$e';
+      final msg = s.contains('active_clinics_over_limit')
+          ? 'العدد المختار يتجاوز حدّ خطتك.'
+          : 'تعذّر حفظ الاختيار: $s';
+      throw LicenseException(msg);
+    }
+    return evaluate();
+  }
+
+  /// م192/ب — القائمة النشطة من آخر حمولة مخبَّأة (متزامن، بلا شبكة).
+  List<String> cachedActiveClinics() {
+    final f = _cache['features'];
+    if (f is! Map) return const [];
+    final a = f['active_clinics'];
+    if (a is! List) return const [];
+    return [
+      for (final e in a)
+        if ('$e'.trim().isNotEmpty) '$e'.trim(),
+    ];
+  }
+
   /// مسح تخبئة الترخيص (تبديل حساب).
   void reset() {
     for (final k in [_kCache, _kCacheAt, _kLastServer]) {
@@ -300,4 +345,50 @@ class LicenseException implements Exception {
   final String message;
   @override
   String toString() => message;
+}
+
+/// م192/ج — تخفيضٌ مرفوض: المستهلَك أكبر من حصة الخطة الجديدة. يحمل
+/// الأرقام الثلاثة كي تعرض الواجهة نافذة الخيارين (تحرير مساحة / مساحة
+/// إضافية من مزوّد الخدمة). **الكود يبقى صالحاً** ويُعاد إدخاله بعد الحل.
+class StorageOverLimitException extends LicenseException {
+  const StorageOverLimitException({
+    required this.usedBytes,
+    required this.quotaBytes,
+    required this.overBytes,
+  }) : super('المساحة المستخدمة أكبر من حصة الخطة الجديدة.');
+  final int usedBytes;
+  final int quotaBytes;
+  final int overBytes;
+}
+
+/// يلتقط حمولة `storage_over_limit:{"used":..,"quota":..,"over":..}` من نص
+/// خطأ الخادم — null إن لم تكن منه.
+StorageOverLimitException? parseStorageOverLimit(String error) {
+  final i = error.indexOf('storage_over_limit:');
+  if (i < 0) return null;
+  final start = error.indexOf('{', i);
+  final end = error.indexOf('}', start);
+  if (start < 0 || end < 0) {
+    return const StorageOverLimitException(
+      usedBytes: 0,
+      quotaBytes: 0,
+      overBytes: 0,
+    );
+  }
+  try {
+    final m = jsonDecode(error.substring(start, end + 1));
+    if (m is! Map) throw const FormatException();
+    int n(Object? v) => int.tryParse('$v') ?? 0;
+    return StorageOverLimitException(
+      usedBytes: n(m['used']),
+      quotaBytes: n(m['quota']),
+      overBytes: n(m['over']),
+    );
+  } catch (_) {
+    return const StorageOverLimitException(
+      usedBytes: 0,
+      quotaBytes: 0,
+      overBytes: 0,
+    );
+  }
 }

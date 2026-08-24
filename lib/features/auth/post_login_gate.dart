@@ -22,11 +22,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../data/license/clinic_access.dart';
+import '../xrays/storage_meter.dart' show humanBytesAr;
 import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../core/locked_services.dart'
     show kLockedServices, kVariablePriceLabel;
 import 'license_service.dart'
-    show LicenseGateResult, LicenseSnapshot, LicenseException;
+    show LicenseGateResult, LicenseSnapshot, LicenseException,
+        StorageOverLimitException;
 import 'idle_lock.dart' show IdleLockScope, lockedProvider, hasLockVerifier;
 import 'lock_prefs.dart' show biometricEnabled, lockOnStartEnabled;
 import '../../data/db/local_db.dart' show LocalDb;
@@ -61,7 +64,15 @@ const _softRed = Color(0xFFF87171); // pg-del
 
 // م135 — activation: حالةٌ سادسة قبل setup — شاشة تفعيل الاشتراك حين يمنع
 // الترخيصُ الدخول (منتهٍ/محظور/مجمَّد/بلا اشتراك) والإجبارُ مفعَّل.
-enum _GateState { loading, activation, setup, preparing, welcome, done }
+enum _GateState {
+  loading,
+  activation,
+  clinicsPick, // م192/ب — اختيار العيادات النشطة إلزامياً بعد تخفيض الخطة
+  setup,
+  preparing,
+  welcome,
+  done,
+}
 
 class PostLoginGate extends ConsumerStatefulWidget {
   const PostLoginGate({super.key});
@@ -86,6 +97,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   // م135 — حالة شاشة التفعيل.
   LicenseSnapshot? _license;
+
+  // م192/ب — حالة نافذة اختيار العيادات النشطة الإلزامية.
+  final Set<String> _pickedClinics = {};
+  bool _savingClinicsPick = false;
+  String _clinicsPickError = '';
   final _codeCtl = TextEditingController();
   bool _activating = false;
   String _activationError = '';
@@ -230,6 +246,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // مطفأ (gate.enforce=false) تعيد evaluate() «مسموح» دائماً فلا تتغيّر
     // التجربة؛ وحين يُفعَّل: المنتهي/المحظور/المجمَّد/بلا اشتراك ⇒ التفعيل.
     if (!await _checkLicense()) return;
+    // م192/ب — بوابة العيادات: خُفِّضت الخطة وعددُ العيادات فوق الحد ولا
+    // قائمة نشطة صالحة ⇒ نافذةٌ إلزامية لا تُتجاوز حتى يختار المستخدم
+    // عياداته النشطة (الباقي قراءةً فقط — لا حذف ولا فقدان بيانات).
+    if (!_checkClinicsWithinPlan()) return;
     final r = _r;
     // ١) مكتمل محلياً (قديم/نفس الجهاز) ⇒ ترحيب (إن كان دخولاً صريحاً)
     //    أو الرئيسية مباشرة عند استعادة الجلسة.
@@ -360,6 +380,56 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     return m > 0 ? m : ref.read(licenseServiceProvider).cachedMaxClinics();
   }
 
+  /// م192/ب — هل عيادات الحساب ضمن خطة الاشتراك؟ true = تابع؛ false =
+  /// عُرضت نافذة الاختيار الإلزامية. تعمل من التخبئة المحلية (بلا شبكة).
+  bool _checkClinicsWithinPlan() {
+    final access = clinicAccessOf(ref.read(localDbProvider));
+    if (!access.needsPick) return true;
+    _pickedClinics
+      ..clear()
+      ..addAll(access.activeClinics.where(access.allClinics.contains));
+    setState(() {
+      _clinicsPickError = '';
+      _savingClinicsPick = false;
+      _state = _GateState.clinicsPick;
+    });
+    return false;
+  }
+
+  /// م192/ب — حفظ الاختيار على الخادم ثم استئناف الحسم من أوله.
+  Future<void> _saveClinicsPick() async {
+    final max = _maxClinics;
+    if (_pickedClinics.isEmpty || (max > 0 && _pickedClinics.length > max)) {
+      return;
+    }
+    setState(() {
+      _savingClinicsPick = true;
+      _clinicsPickError = '';
+    });
+    try {
+      await ref
+          .read(licenseServiceProvider)
+          .setActiveClinics(_pickedClinics.toList());
+      if (!mounted) return;
+      // نبضة إعادة حسمٍ لوصول العيادات في كل الواجهات (هاتف + سطح مكتب).
+      ref.read(clinicAccessRevProvider.notifier).state++;
+      await _decide();
+    } on LicenseException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _savingClinicsPick = false;
+        _clinicsPickError = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _savingClinicsPick = false;
+        _clinicsPickError =
+            'تعذّر الاتصال بالخادم — تحقق من الإنترنت ثم أعد المحاولة.';
+      });
+    }
+  }
+
   /// تفعيل بالكود المُدخَل — عند النجاح يُعاد الحسم من أول البوابة.
   Future<void> _activate() async {
     final code = _codeCtl.text.trim();
@@ -385,6 +455,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           _activationError = 'فُعّل الكود لكن الاشتراك ما زال غير فعّال.';
         });
       }
+    } on StorageOverLimitException catch (e) {
+      // م192/ج — تخفيضٌ اصطدم بالمساحة: نافذة الخيارين الإلزامية بالأرقام.
+      if (!mounted) return;
+      setState(() {
+        _activating = false;
+        _activationError = '';
+      });
+      await _showStorageOverLimitDialog(e);
     } on LicenseException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -398,6 +476,79 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         _activationError = 'تعذّر التفعيل: $e';
       });
     }
+  }
+
+  /// م192/ج — نافذة «المساحة أكبر من الخطة الجديدة»: توضح المستخدم/الحصة
+  /// الجديدة/الزائد، وتعرض الخيارين — تحرير مساحة (حذف صورٍ يدوي ثم إعادة
+  /// إدخال الكود نفسه) أو مساحة إضافية من مزوّد الخدمة. لا حذف تلقائي.
+  Future<void> _showStorageOverLimitDialog(StorageOverLimitException e) {
+    Widget row(String label, String value, {Color? color}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 12.5)),
+          Text(
+            value,
+            textDirection: TextDirection.ltr,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+    return showDialog<void>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        key: const Key('storage-over-limit-dialog'),
+        title: const Row(
+          children: [
+            Icon(Icons.sd_storage_rounded, color: _softRed, size: 22),
+            SizedBox(width: 8),
+            Expanded(child: Text('المساحة أكبر من الخطة الجديدة')),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'لم يُفعَّل الكود ولم يتغيّر اشتراكك — بياناتك كلها سليمة '
+              'ولن يُحذف منها شيء تلقائياً.',
+              style: TextStyle(fontSize: 12.5, height: 1.7),
+            ),
+            const SizedBox(height: 10),
+            row('المساحة المستخدمة', humanBytesAr(e.usedBytes)),
+            row('حصة الخطة الجديدة', humanBytesAr(e.quotaBytes)),
+            row(
+              'الزائد عن الحصة',
+              humanBytesAr(e.overBytes),
+              color: _softRed,
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'أمامك خياران:\n'
+              '١) حرّر مساحة: احذف صوراً لا تحتاجها من التطبيق حتى يصير '
+              'استهلاكك ضمن الحصة الجديدة، ثم أدخل الكود نفسه مجدداً '
+              '(ما زال صالحاً).\n'
+              '٢) مساحة إضافية: راجع مزوّد الخدمة لإضافة مساحةٍ فوق '
+              'الخطة، ثم أعد المحاولة.',
+              style: TextStyle(fontSize: 12.5, height: 1.8),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            key: const Key('storage-over-close'),
+            onPressed: () => Navigator.pop(dctx),
+            child: const Text('حسناً'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _logoutFromActivation() async {
@@ -775,6 +926,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                 ),
                 child: switch (_state) {
                   _GateState.activation => _activationCard(),
+                  _GateState.clinicsPick => _clinicsPickCard(),
                   _GateState.setup => switch (_step) {
                     1 => _servicesCard(),
                     2 => _labsCard(),
@@ -1030,6 +1182,174 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   }
 
   // ── حالة التحميل/التجهيز: سبنر + نص ذهبي فاتح عريض (كالأصل) ───────────────
+  /// م192/ب — بطاقة اختيار العيادات النشطة الإلزامية (لا مخرج منها إلا
+  /// الاختيار أو تسجيل الخروج): تخفيضُ الخطة جعل عدد العيادات فوق الحد.
+  /// غير المختار يتحول قراءةً فقط — بياناته محفوظة للعرض والبحث، بلا حذف.
+  Widget _clinicsPickCard() {
+    final access = clinicAccessOf(ref.read(localDbProvider));
+    final all = access.allClinics;
+    final max = access.maxClinics;
+    final remaining = max - _pickedClinics.length;
+    final canSave =
+        _pickedClinics.isNotEmpty && remaining >= 0 && !_savingClinicsPick;
+    return _glass(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _gold.withValues(alpha: .16),
+              ),
+              child: const Icon(
+                Icons.storefront_rounded,
+                size: 28,
+                color: _gold,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'اختر عياداتك النشطة',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: _brand700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'خطتك الحالية تسمح بـ$max ${max == 1 ? 'عيادة نشطة' : 'عيادات نشطة'} '
+            'ولديك ${all.length}. اختر ما يبقى نشطاً للكتابة؛ '
+            'العيادات الأخرى تتحول للقراءة فقط: بياناتها القديمة محفوظة '
+            'ومتاحة للعرض والبحث، ولا يمكن إضافة بيانات جديدة فيها. '
+            'لا يُحذف أي شيء.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.7,
+              color: _ink.withValues(alpha: .8),
+            ),
+          ),
+          const SizedBox(height: 14),
+          for (final c in all)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: CheckboxListTile(
+                key: Key('clinics-pick-$c'),
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  side: BorderSide(
+                    color: _pickedClinics.contains(c)
+                        ? _gold
+                        : _ink.withValues(alpha: .15),
+                  ),
+                ),
+                title: Text(
+                  c,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                value: _pickedClinics.contains(c),
+                onChanged: _savingClinicsPick
+                    ? null
+                    : (v) => setState(() {
+                        if (v == true) {
+                          if (max > 0 && _pickedClinics.length >= max) {
+                            _clinicsPickError =
+                                'خطتك تسمح باختيار $max فقط — أزل اختياراً '
+                                'أولاً.';
+                            return;
+                          }
+                          _pickedClinics.add(c);
+                        } else {
+                          _pickedClinics.remove(c);
+                        }
+                        _clinicsPickError = '';
+                      }),
+              ),
+            ),
+          const SizedBox(height: 6),
+          Text(
+            'لو أردت تغيير العيادة النشطة لاحقاً راجع مزوّد الخدمة لديك.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.6,
+              color: _ink.withValues(alpha: .6),
+            ),
+          ),
+          if (_clinicsPickError.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              _clinicsPickError,
+              key: const Key('clinics-pick-error'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 12,
+                color: _softRed,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 46,
+            child: FilledButton(
+              key: const Key('clinics-pick-save'),
+              style: FilledButton.styleFrom(
+                backgroundColor: _brand700,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onPressed: canSave ? _saveClinicsPick : null,
+              child: _savingClinicsPick
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Text(
+                      'تفعيل ${_pickedClinics.length} من $max',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Center(
+            child: TextButton(
+              key: const Key('clinics-pick-logout'),
+              onPressed: _savingClinicsPick ? null : _logoutFromActivation,
+              child: Text(
+                'تسجيل الخروج',
+                style: TextStyle(
+                  color: _ink.withValues(alpha: .6),
+                  fontSize: 12.5,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _spinnerCard(String msg, {String? sub}) => _glass(
     child: Column(
       mainAxisSize: MainAxisSize.min,

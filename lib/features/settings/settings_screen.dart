@@ -4674,6 +4674,17 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
             '${meter.fileCount} صورة',
             style: TextStyle(fontSize: 11, color: BrandColors.mut),
           ),
+          // م192/ج — تفصيل الحصة حين توجد مساحة إضافية من مزوّد الخدمة:
+          // «الأساسية + الإضافية = الإجمالي» فيعرف المستخدم ما له بالضبط.
+          if (meter.extraMb > 0) ...[
+            const SizedBox(height: 2),
+            Text(
+              key: const Key('storage-card-breakdown'),
+              'الأساسية ${humanBytesAr(meter.baseMb * 1048576)} + إضافية '
+              '${humanBytesAr(meter.extraMb * 1048576)} = ${humanBytesAr(quota)}',
+              style: TextStyle(fontSize: 11, color: BrandColors.mut),
+            ),
+          ],
         ],
       ),
     );
