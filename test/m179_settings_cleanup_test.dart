@@ -108,19 +108,24 @@ void main() {
       expect(find.byKey(const Key('set-followup')), findsNothing);
     });
 
-    testWidgets('المظهر: بلا مفتاح «إظهار الزر العائم» ومواقعه باقية',
-        (tester) async {
+    // م196 (يُحدِّث حكم م179) — قرار المالك: أُزيل إعدادُ **موضع** الزر
+    // العائم كلياً كما أُزيل قبله مفتاحُ إظهاره. الزر ظاهرٌ دائماً بموضعه
+    // الافتراضي، ولا خيارَ له في المظهر. أما شريطُ التبويبات فيبقى
+    // خيارُه كما كان (لم يُطلب حذفه).
+    testWidgets('المظهر: بلا مفتاح الزر العائم ولا مواقعه', (tester) async {
       await boot(tester);
       await openSettings(tester);
       await openGroup(tester, 'theme');
       await tester.scrollUntilVisible(
-        find.byKey(const Key('fab-center')),
+        find.byKey(const Key('tabbar-top')),
         250,
         scrollable: vScrollable(),
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('fab-visible')), findsNothing);
-      expect(find.byKey(const Key('fab-center')), findsOneWidget);
+      expect(find.byKey(const Key('fab-right')), findsNothing);
+      expect(find.byKey(const Key('fab-center')), findsNothing);
+      expect(find.byKey(const Key('fab-left')), findsNothing);
       expect(find.byKey(const Key('tabbar-top')), findsOneWidget);
       expect(find.byKey(const Key('tabbar-bottom')), findsOneWidget);
     });

@@ -39,7 +39,9 @@ const List<({String key, String label})> kStaffPerms = [
   (key: 'treasury.view', label: 'عرض الخزينة'),
   (key: 'profits.view', label: 'عرض الأرباح'),
   (key: 'statement.view', label: 'عرض كشف الحساب'),
-  (key: 'archive.view', label: 'عرض الأرشيف'),
+  // م196 — صلاحية «عرض الأرشيف» أُزيلت: الميزة نفسها حُذفت من
+  // التطبيق (قرار المالك). أرشفةُ المريض صلاحيةٌ أخرى حيّة
+  // (patients.archive) ولا تُمسّ.
   (key: 'labs.view', label: 'عرض المختبر'),
   (key: 'print', label: 'الطباعة والمشاركة'),
   // م121 — صلاحيات دقيقة (قرار المالك): إخفاء بصري + منع فعلي.
@@ -79,7 +81,6 @@ const Map<String, bool> kReceptionistTemplate = {
   'treasury.view': false,
   'profits.view': false,
   'statement.view': false,
-  'archive.view': false,
   'labs.view': false,
   'print': true,
   // م121 — المساعد يسحب ويعرف المسحوب، لا الرواتب الأساسية ولا تفاصيل

@@ -30,7 +30,7 @@ import '../staff/staff_store.dart' show StaffStore;
 import '../staff/staff_users_screen.dart' show StaffUsersScreen;
 import '../staff/activity_log_screen.dart' show ActivityLogScreen;
 import '../staff/staff_account_screen.dart' show StaffAccountCard;
-import '../../core/app_build.dart';
+import '../../core/app_version.dart' show appVersionLabel;
 import '../../core/locked_services.dart'
     show kLockedServices, kVariablePriceLabel;
 import '../../core/theme/app_theme.dart';
@@ -649,7 +649,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               const Spacer(),
               Text(
-                appBuildLabel,
+                // م196 — النسخة **الحقيقية المثبَّتة** لا ثابتاً يدوياً.
+                appVersionLabel,
                 key: const Key('appinfo-version'),
                 style: TextStyle(
                   fontSize: 12.5,
@@ -3177,6 +3178,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   // المظهر: تفعيل النظام (بالوضع الفردي) + إدارة المستخدمين والسجل
   // (للإدارة) + الإيقاف الآمن.
   Widget _staffBody(JMap cfg) {
+    // م196 — **تفاعلية**: كانت تُقرأ عبر watch(reposProvider) وحده،
+    // والمستودعُ كائنٌ لا يتغيّر عند كتابة الإعدادات ولا عند سحب
+    // المزامنة ⇒ القيمة تبقى بائتة، فيظهر «تفعيل نظام الموظفين» بينما
+    // النظام مفعَّل فعلاً (أو العكس بعد إيقافه من جهازٍ آخر) — وهو
+    // التناقض الذي رآه المالك على الكمبيوتر. مراقبةُ نبضة الإعدادات
+    // تجعلها تُحسم من الحقيقة الحالية دائماً.
+    ref.watch(configRevProvider);
     final hasUsers = StaffStore(ref.watch(reposProvider).settings).hasAnyUser;
     final isAdmin = staffIsAdmin(ref.watch(currentStaffProvider));
     return Column(
@@ -3331,7 +3339,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ('أكبر', 1.45),
     ];
     final tabBottom = cfg['tabBarPosition'] == 'bottom';
-    final fabPos = '${jsOr(cfg['fabPosition'], 'center')}';
 
     Widget segBtn(String label, bool on, VoidCallback onTap, {Key? key}) =>
         Expanded(
@@ -3470,43 +3477,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
         ),
-        _glass(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _secH('الزر العائم (+)'),
-              // م179 — خيار «إظهار الزر العائم» أُلغي نهائياً (قرار
-              // المالك): الزر ظاهرٌ دائماً، ويبقى ضبط موقعه وحده.
-              Text(
-                'تحكم بموقع زر الإضافة السريع',
-                style: TextStyle(fontSize: 11, color: BrandColors.mut2),
-              ),
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                    segBtn(
-                      'يمين',
-                      fabPos == 'right',
-                      () => _update((c) => {...c, 'fabPosition': 'right'}),
-                      key: const Key('fab-right'),
-                    ),
-                    segBtn(
-                      'وسط',
-                      fabPos == 'center',
-                      () => _update((c) => {...c, 'fabPosition': 'center'}),
-                      key: const Key('fab-center'),
-                    ),
-                    segBtn(
-                      'يسار',
-                      fabPos == 'left',
-                      () => _update((c) => {...c, 'fabPosition': 'left'}),
-                      key: const Key('fab-left'),
-                    ),
-                  ],
-                ),
-            ],
-          ),
-        ),
+        // م196 — بطاقة «الزر العائم (+)» أُزيلت كلياً (قرار المالك):
+        // الزر ظاهرٌ دائماً بموضعه الافتراضي، ولا إعدادَ لموقعه بعد اليوم.
+        // قرّاء `fabPosition` القدامى يسقطون للوسط، فالبيانات القديمة
+        // لا تُكسر ولا تحتاج ترحيلاً.
         // م-تكافؤ — بطاقتا «نظام الموظفين» و«المستخدمون والصلاحيات»
         // انتقلتا من هنا إلى قسمٍ رئيسي مستقل «الموظفون والصلاحيات»
         // (_staffBody) — كانتا مدفونتين تحت إعدادات المظهر (قرار المالك).

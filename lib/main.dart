@@ -15,6 +15,7 @@ import 'app/cloud_boot.dart';
 import 'app/providers.dart';
 import 'core/error_log.dart' show initErrorLog, recordError;
 import 'core/theme/font_calibration.dart';
+import 'core/app_version.dart' show initAppVersion;
 import 'core/theme/app_theme.dart';
 import 'data/cloud/cloud_config.dart' show applyBuildTimeFlags;
 import 'data/db/db_boot.dart';
@@ -65,6 +66,9 @@ Future<void> main() async {
   // يبلّغ إلى المنطقة الجذر فلا يمرّ بالمعالج إطلاقاً.
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
+  // م196 — النسخة الحقيقية المثبَّتة (تُعرض في «حول التطبيق» ويقارن بها
+  // نظامُ إشعار التحديث). أفضل جهد: فشلُها يُبقي السقوط إلى kAppStage.
+  await initAppVersion();
 
     final prev = FlutterError.onError;
     FlutterError.onError = (details) {
