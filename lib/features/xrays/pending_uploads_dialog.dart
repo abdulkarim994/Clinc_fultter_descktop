@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../staff/staff_gate.dart' show gateStaff;
 import 'xray_store.dart' show dataUrlBytes;
 
 Future<void> showPendingUploadsDialog(BuildContext context) =>
@@ -82,6 +83,8 @@ class _PendingUploadsDialogState
   /// حذف معلّقة واحدة: الصورة لم تُرفع بعد ⇒ حذف الصف والملفات المحلية
   /// فقط (لا حذف سحابياً) — توأم removeSinglePending.
   void _deleteOne(String id) {
+    // م191/ب-٢ — صورةٌ لم تُرفع بعد: حذفُها فقدٌ نهائي (لا نسخة سحابية).
+    if (!gateStaff(context, 'xrays.manage')) return;
     final store = ref.read(xrayStoreProvider);
     store.deleteXray(id);
     _bump();
@@ -90,6 +93,7 @@ class _PendingUploadsDialogState
   Future<void> _deleteAll() async {
     final items = _items();
     if (items.isEmpty || _syncing) return;
+    if (!gateStaff(context, 'xrays.manage')) return; // م191/ب-٢
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
