@@ -273,6 +273,9 @@ class _DesktopRecordsScreenState
   /// تعديل بيانات المريض — الاسم والهاتفان باكتساح الجداول الأربعة عبر
   /// editPatientCascade نفسها (منطق الهاتف حرفياً؛ الحوار المكتبي غلاف).
   Future<void> _editPatient(ClinicPatientRow p) async {
+    // م191/ب-٢ — توأم الهاتف: مفتاحٌ مستقل لتعديل الهوية (كان إخفاءً فقط
+    // هنا، وبلا شيءٍ إطلاقاً في الهاتف — وهذا هو التفاوت الذي أُغلق).
+    if (!gateStaff(context, 'patients.edit')) return;
     final repos = ref.read(reposProvider);
     // م-عزل الهوية — التعبئة من صفوف هذه الهوية وحدها (لا هاتف السميّ).
     // م181 — بالحلّال الموروث (دفعة/دين بلا هاتف يتبعان أصلهما).
@@ -365,6 +368,7 @@ class _DesktopRecordsScreenState
   /// (توأم _confirmArchive في الهاتف حرفياً في النص والسلوك).
   Future<void> _confirmArchive(List<ClinicPatientRow> pts) async {
     if (pts.isEmpty) return;
+    if (!gateStaff(context, 'patients.archive')) return; // م191/ب-٢
     final count = pts.length;
     final title = count == 1
         ? 'أرشفة «${pts.first.agg.name}»؟'
@@ -422,6 +426,7 @@ class _DesktopRecordsScreenState
   }
 
   void _unarchiveOne(ClinicPatientRow p) {
+    if (!gateStaff(context, 'patients.archive')) return; // م191/ب-٢
     _archive.unarchive(p.agg.name, p.agg.clinic, p.agg.phone);
     ref.read(patientsRevProvider.notifier).state++;
     _snack('أُلغيت أرشفة «${p.agg.name}»');
@@ -435,6 +440,7 @@ class _DesktopRecordsScreenState
   }
 
   void _unarchiveSelected(List<ClinicPatientRow> visible) {
+    if (!gateStaff(context, 'patients.archive')) return; // م191/ب-٢
     final pts = [
       for (final p in visible)
         if (_selected.contains(_pkey(p)) && p.archived) p,
