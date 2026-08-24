@@ -64,6 +64,14 @@ class LicenseSnapshot {
   /// حد الأجهزة الفعّال — 0 يعني بلا حدّ.
   int get maxDevices => int.tryParse('${features['max_devices'] ?? ''}') ?? 0;
 
+  /// م195 — تحذير المساحة **بعد** تفعيلٍ ناجح (لا منع): يحمل
+  /// {used, quota, over} أو null. التفعيل نجح والاشتراك فعّال؛ رفعُ الصور
+  /// وحده يبقى مصدوداً حتى يحرّر المستخدم مساحة أو يطلب إضافية.
+  Map<String, Object?>? get storageOverAfter {
+    final v = features['__storage_over_after'];
+    return v is Map ? v.cast<String, Object?>() : null;
+  }
+
   /// م192/ب — العيادات النشطة المختارة (فارغة = لم تُختَر/لا تخفيض).
   List<String> get activeClinics {
     final a = features['active_clinics'];
@@ -307,6 +315,21 @@ class LicenseService {
       final p = await cloud.activateCode(code.trim(), _device());
       if (p.isEmpty) throw const LicenseException('ردٌّ فارغ من الخادم.');
       _store(p);
+      // م195 — التفعيل نجح. إن حمل الردُّ تحذير مساحةٍ (الخطة الجديدة أصغر
+      // من المستهلك) نمرّره داخل اللقطة كي تعرضه الواجهة نافذةَ خيارين —
+      // **بلا رفض التفعيل** (قرار المالك: يُفعّل مع تحذير والرفع مصدود).
+      final over = p['storage_over_after'];
+      if (over is Map) {
+        final f = Map<String, Object?>.from(
+          (p['features'] as Map?)?.cast<String, Object?>() ?? const {},
+        )..['__storage_over_after'] = over;
+        final enriched = Map<String, Object?>.from(p)..['features'] = f;
+        return _snap(
+          _classify(enriched, cached: false),
+          enriched,
+          cached: false,
+        );
+      }
       return _snap(_classify(p, cached: false), p, cached: false);
     } on LicenseException {
       rethrow;
