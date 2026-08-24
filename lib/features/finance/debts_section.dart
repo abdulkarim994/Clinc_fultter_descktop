@@ -846,6 +846,8 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
   /// v33 — النافذة استُخرجت إلى الوحدة المشتركة installment_dialog
   /// (يستدعيها ملف المريض أيضاً — طريقة واحدة حرفياً في المكانين).
   Future<void> _openInstallmentDialog(JMap debt) async {
+    // م191/ب-١ — الحراسة في منطق الفعل لا في إخفاء الزر (قرار المالك).
+    if (!gateStaff(context, 'debts.pay')) return;
     final outcome = await showInstallmentDialog(context, ref, debt);
     if (outcome == null) return;
     _bump();
@@ -856,6 +858,8 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
   // ─────────────────────── نافذة تعديل الدين ───────────────────────
 
   Future<void> _openEditDialog(JMap d) async {
+    // م191/ب-١ — الحراسة في منطق الفعل لا في إخفاء الزر (قرار المالك).
+    if (!gateStaff(context, 'debts.manage')) return;
     final cur = ref.read(currencyProvider);
     final nameCtl = TextEditingController(text: '${d['name'] ?? ''}');
     final phoneCtl = TextEditingController(text: '${d['phone'] ?? ''}');
@@ -961,6 +965,8 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
 
   /// forgiveDebt — تأكيد مزدوج ثم الإجمالي = المدفوع فعلياً.
   Future<void> _forgive(JMap d) async {
+    // م191/ب-١ — الحراسة في منطق الفعل لا في إخفاء الزر (قرار المالك).
+    if (!gateStaff(context, 'debts.manage')) return;
     final cfg = ref.read(appConfigProvider);
     final cur = ref.read(currencyProvider);
     final ok = await confirmDelete(
@@ -983,6 +989,8 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
 
   /// حذف بالتأكيد المزدوج ذي العداد — يحترم dcConfirm.debtOn/debtDur.
   Future<void> _confirmDelete(JMap d) async {
+    // م191/ب-١ — الحراسة في منطق الفعل لا في إخفاء الزر (قرار المالك).
+    if (!gateStaff(context, 'debts.manage')) return;
     final cfg = ref.read(appConfigProvider);
     final ok = await confirmDelete(
       context,
