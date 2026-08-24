@@ -357,6 +357,8 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
   // ── الأفعال ─────────────────────────────────────────────────────────────────
 
   Future<void> _openInstallmentDialog(_JMap debt) async {
+    // م191/ب-١ — توأم الهاتف: الحراسة في منطق الفعل.
+    if (!gateStaff(context, 'debts.pay')) return;
     final outcome = await showInstallmentDialog(context, ref, debt);
     if (outcome == null) return;
     _bump();
@@ -375,6 +377,8 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
 
   /// توأم _openEditDialog في debts_section.dart.
   Future<void> _openEditDialog(_JMap d) async {
+    // م191/ب-١ — توأم الهاتف: الحراسة في منطق الفعل.
+    if (!gateStaff(context, 'debts.manage')) return;
     final cur = ref.read(currencyProvider);
     final nameCtl = TextEditingController(text: '${d['name'] ?? ''}');
     final phoneCtl = TextEditingController(text: '${d['phone'] ?? ''}');
@@ -465,6 +469,8 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
 
   /// توأم _forgive في debts_section.dart.
   Future<void> _forgive(_JMap d) async {
+    // م191/ب-١ — توأم الهاتف: الحراسة في منطق الفعل.
+    if (!gateStaff(context, 'debts.manage')) return;
     final cfg = ref.read(appConfigProvider);
     final cur = ref.read(currencyProvider);
     final ok = await confirmDelete(
@@ -487,6 +493,8 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
 
   /// توأم _confirmDelete في debts_section.dart.
   Future<void> _confirmDelete(_JMap d) async {
+    // م191/ب-١ — توأم الهاتف: الحراسة في منطق الفعل.
+    if (!gateStaff(context, 'debts.manage')) return;
     final cfg = ref.read(appConfigProvider);
     final ok = await confirmDelete(
       context,
