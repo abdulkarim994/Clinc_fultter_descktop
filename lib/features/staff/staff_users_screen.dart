@@ -157,10 +157,13 @@ class StaffUsersScreen extends ConsumerWidget {
     var role = '${existing?['role'] ?? 'staff'}';
     var shift = '${existing?['shift'] ?? ''}';
     var active = existing?['active'] != false;
+    // م191/ب-٢ — القراءة عبر [effectivePerm]: لولاها لكان أولُ حفظٍ
+    // لحسابٍ قديم يكتب `false` صريحاً للمفاتيح الجديدة **فيسلبه** ما كان
+    // موروثاً له صامتاً — نفس صنف العلة التي أُصلحت لمفاتيح الإرث.
     final perms = <String, bool>{
       for (final p in kStaffPerms)
         p.key: existing?['perms'] is Map
-            ? (existing!['perms'] as Map)[p.key] == true
+            ? effectivePerm(existing!['perms'] as Map, p.key)
             : kReceptionistTemplate[p.key] ?? false,
     };
     // ═══ م191/ب-١ — صلاحيات الإرث: تُحفظ وتُعرَض ولا تُخترع ═══
