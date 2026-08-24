@@ -569,6 +569,8 @@ class _XraySectionState extends ConsumerState<XraySection> {
   }
 
   void _saveRename(String key) {
+    // م191/ب-٢ — تسمية صورة الأشعة كانت بلا أي فحص.
+    if (!gateStaff(context, 'xrays.manage')) return;
     final cfg = Map<String, Object?>.from(ref.read(appConfigProvider));
     _writeConfig(renameXrayInConfig(cfg, key, renameCtl.text));
     setState(() => editingKey = null);
