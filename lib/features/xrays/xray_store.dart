@@ -188,10 +188,20 @@ JMap remapXrayKeyInConfig(
 }
 
 class XrayIngestResult {
-  const XrayIngestResult({required this.key, required this.thumbDataUrl});
+  const XrayIngestResult({
+    required this.key,
+    required this.thumbDataUrl,
+    required this.storedBytes,
+  });
 
   final String key;
   final String thumbDataUrl;
+
+  /// م191/أ — حجم النسخة الكاملة **بعد الضغط** كما كُتبت في الخزنة.
+  /// كان المنادي يحجز الحصة بحجم الملف الخام قبل التصغير — وهو أكبر من
+  /// الحقيقة بأضعاف — فتُرفض صورٌ والمساحة متوفرة. إعادتُه هنا تُغني عن
+  /// إعادة قراءة الملف وفكِّ تشفيره لمجرد معرفة حجمه.
+  final int storedBytes;
 }
 
 class XrayStore {
@@ -304,7 +314,11 @@ class XrayStore {
       clinic: clinic,
       phone: phone,
     );
-    return XrayIngestResult(key: key, thumbDataUrl: thumbUrl);
+    return XrayIngestResult(
+      key: key,
+      thumbDataUrl: thumbUrl,
+      storedBytes: fullBytes.length,
+    );
   }
 
   /// النسخة الكاملة (الملف المحلي)، أو المصغرة عند غيابه — نظير سلوك العارض
