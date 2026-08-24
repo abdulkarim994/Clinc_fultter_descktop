@@ -166,12 +166,17 @@ class PushResult {
     required this.failed,
     required this.attempted,
     required this.hasMore,
+    this.rejectedReadonly = 0,
   });
 
   final int pushed;
   final int failed;
   final int attempted;
   final bool hasMore;
+
+  /// م193 — عملياتٌ رفضها الخادم لعيادةٍ قراءة-فقط وحُجرت محلياً
+  /// (البيانات باقية على الجهاز؛ إعادة المحاولة بعد ترقية الخطة).
+  final int rejectedReadonly;
 }
 
 /// Drain dirty rows to the server once.
@@ -207,22 +212,40 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
       getMetaJson<Map>(ctx.db, attemptsKey, const {}));
 
   var pushed = 0;
+  var rejectedRo = 0;
   try {
     final results = await ctx.transport.applyChanges(ops);
     final byOp = {for (final o in ops) o.opId: o};
+    final qSet = getMetaJson<List>(ctx.db, quarantineKey, const [])
+        .cast<Object?>()
+        .toSet();
     for (final res in results) {
       final op = byOp[res.opId];
       if (op == null) continue;
+      // م193 — رفضٌ لكل عملية (عيادة قراءة-فقط): الصف يُحجر فوراً —
+      // يبقى محلياً كاملاً (لا حذف)، يخرج من عدّاد «بانتظار» فلا يسدّ
+      // المزامنة ولا الخروج، ويُعاد من «حالة المزامنة» بعد ترقية الخطة
+      // أو تغيير العيادات النشطة.
+      if (res.rejected != null) {
+        qSet.add(_keyOf(op.entity, res.id));
+        attempts.remove(_keyOf(op.entity, res.id));
+        rejectedRo++;
+        continue;
+      }
       markRowSynced(ctx, op.entity, res.id, res.serverSeq, op.pushedHlc);
       attempts.remove(_keyOf(op.entity, res.id));
       pushed++;
     }
     setMetaJson(ctx.db, attemptsKey, attempts);
+    if (rejectedRo > 0) {
+      setMetaJson(ctx.db, quarantineKey, qSet.toList());
+    }
     return PushResult(
       pushed: pushed,
       failed: 0,
       attempted: ops.length,
       hasMore: totalCandidates > candidates.length,
+      rejectedReadonly: rejectedRo,
     );
   } catch (e) {
     // Bump per-row attempts; quarantine only after MAX_ATTEMPTS. Rows stay
