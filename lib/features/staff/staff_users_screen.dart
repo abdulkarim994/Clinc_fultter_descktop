@@ -163,6 +163,20 @@ class StaffUsersScreen extends ConsumerWidget {
             ? (existing!['perms'] as Map)[p.key] == true
             : kReceptionistTemplate[p.key] ?? false,
     };
+    // ═══ م191/ب-١ — صلاحيات الإرث: تُحفظ وتُعرَض ولا تُخترع ═══
+    // مفاتيحُ يحملها حسابٌ قديم وليست في [kStaffPerms] (مثل `finance.view`
+    // قبل م122). كانت خريطةُ المحرر تُبنى من [kStaffPerms] وحدها ثم تُكتب
+    // **كاملةً** فوق القديمة — فأولُ تعديلٍ لأي حقلٍ يُسقطها صامتاً،
+    // والإدارة لا ترى ما أسقطته ولا ما بقي. الآن تُحمَل معها وتُعرَض في
+    // قسمٍ مستقل يُطفأ منه عن قصد؛ ولا تظهر لحسابٍ جديد فلا تُمنَح خطأً.
+    final legacyKeys = <String>[
+      if (existing?['perms'] is Map)
+        for (final e in (existing!['perms'] as Map).entries)
+          if (!kStaffPerms.any((p) => p.key == '${e.key}')) '${e.key}',
+    ]..sort();
+    for (final k in legacyKeys) {
+      perms[k] = (existing!['perms'] as Map)[k] == true;
+    }
     String? err;
 
     // نسخة الكمبيوتر: محرر الموظف حوار مركزي بدل الورقة السفلية —
@@ -292,6 +306,31 @@ class StaffUsersScreen extends ConsumerWidget {
                               setLocal(() => perms[p.key] = v),
                         ),
                       ]),
+                    // م191/ب-١ — قسم الإرث (لا يظهر إلا إن وُجد).
+                    if (legacyKeys.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text('صلاحيات قديمة على هذا الحساب',
+                          key: const Key('staff-legacy-perms'),
+                          style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: BrandColors.mut2)),
+                      Text('من إصدارٍ سابق — يمكنك إطفاؤها ولا تُمنح لجديد.',
+                          style: TextStyle(
+                              fontSize: 10.5, color: BrandColors.mut2)),
+                      for (final k in legacyKeys)
+                        Row(children: [
+                          Expanded(
+                              child: Text(k,
+                                  style: TextStyle(
+                                      fontSize: 12, color: BrandColors.ink))),
+                          Switch(
+                            key: Key('staff-legacy-$k'),
+                            value: perms[k] ?? false,
+                            onChanged: (v) => setLocal(() => perms[k] = v),
+                          ),
+                        ]),
+                    ],
                   ] else
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
