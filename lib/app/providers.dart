@@ -454,6 +454,20 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   // الخادم يعيد تحقق الترخيص فوراً فتصل القائمة النشطة وتتلوّن الواجهة
   // رمادياً في منتصف الجلسة، ويُعلَم المستخدم أن تعديلات العيادة المقروءة
   // حُفظت محلياً ولن تُرفع.
+  // م195 — تحقُّقٌ دوريّ خفيف للترخيص أثناء التشغيل: تغييرُ الخطة من
+  // اللوحة يصل الجهازَ المفتوح خلال دقائق بدل انتظار إعادة التشغيل. لا
+  // كلفة تُذكر (نداءٌ واحد كل نصف ساعة)، ويستفيد منه أيضاً كشفُ إبطال
+  // الجلسة (م194) وفترةُ السماح.
+  engine.onCycleComplete = () async {
+    final last = ref.read(_lastLicenseProbeProvider);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - last < 30 * 60 * 1000) return;
+    ref.read(_lastLicenseProbeProvider.notifier).state = now;
+    try {
+      await ref.read(licenseServiceProvider).evaluate();
+      ref.read(clinicAccessRevProvider.notifier).state++;
+    } catch (_) {/* أوفلاين — التخبئة تحكم */}
+  };
   engine.onReadonlyRejected = (count) async {
     try {
       await ref.read(licenseServiceProvider).evaluate();
@@ -463,6 +477,10 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   };
   engine.projectionListeners.add((info) {
     ref.read(configRevProvider.notifier).state++;
+    // م195 — دورةُ مزامنةٍ دمجت صفوفاً قد تكون غيّرت قائمة العيادات
+    // (جهازٌ آخر أضاف/حذف). ننبض وصولَ العيادات فيُعاد حسمُه، ويلتقط
+    // حارسُ الصدفة أيَّ حاجةٍ لاختيارٍ جديد فوراً.
+    ref.read(clinicAccessRevProvider.notifier).state++;
     ref.read(patientsRevProvider.notifier).state++;
     ref.read(financeRevProvider.notifier).state++;
     ref.read(apptRevProvider.notifier).state++;
@@ -853,6 +871,9 @@ final clinicsProvider = Provider<List<String>>((ref) {
   final c = cfg['clinics'];
   return c is List ? c.map((e) => '$e').toList() : const <String>[];
 });
+
+/// م195 — ختمُ آخر تحقُّق ترخيصٍ دوريّ أثناء التشغيل (مللي).
+final _lastLicenseProbeProvider = StateProvider<int>((ref) => 0);
 
 /// م193 — عدد عمليات عيادة قراءة-فقط رفضها الخادم وحُجرت محلياً — تعرضه
 /// الصدفة رسالةً واحدة ثم يصفَّر. 0 = لا شيء معلّق.
