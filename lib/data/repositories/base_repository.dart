@@ -198,10 +198,30 @@ class BaseRepository {
   void delete(String id) {
     if (id.isEmpty) return;
     final existing = getById(id);
-    // م192/ب — عيادة قراءة-فقط: الحذف كتابةٌ أيضاً — يُصدّ هنا (منفذ
-    // الكتابة الوحيد) لا في الأزرار، فلا يفلت مسارٌ بديل. الخادم يصدّ
-    // مثله في apply_changes (دفاع مزدوج).
-    _guardClinicWritable(existing);
+    // م192/ب + م193 — عيادة قراءة-فقط: الحذف كتابةٌ يُصدّ هنا (منفذ
+    // الكتابة الوحيد)… **إلا لصفٍّ لم يصله الخادم قط** (server_seq فارغ:
+    // التُقط أوفلاين بتخبئةٍ باردة قبل وصول التخفيض). هذا يُطهَّر محلياً
+    // تطهيراً حقيقياً بلا شاهد قبر — لا شيء على الخادم يخصّه، وشاهدُه
+    // سيُرفض أصلاً — فتنحل عقدة «صور معلقة لا تُحذف ولا خروج» (قرار
+    // المالك: لو حصل التقاطٌ أوفلاين تُحذف عادي). البيانات التاريخية
+    // المتزامنة تبقى مصدودة.
+    if (existing != null && tableName != 'settings') {
+      final clinic =
+          '${existing['clinic'] ?? existing['clinic_id'] ?? ''}'.trim();
+      if (clinic.isNotEmpty && clinicAccessOf(db).isReadonly(clinic)) {
+        final seqRow = db.queryFirst(
+          'SELECT server_seq FROM $tableName WHERE id = ?',
+          [id],
+        );
+        final neverSynced = seqRow == null || seqRow['server_seq'] == null;
+        if (neverSynced) {
+          db.execute('DELETE FROM $tableName WHERE id = ?', [id]);
+          db.kickSync();
+          return;
+        }
+        throw ClinicReadonlyException(clinic);
+      }
+    }
     if (existing != null) {
       final stamped = {
         ...existing,

@@ -49,11 +49,20 @@ class WireOp {
 }
 
 class ApplyAck {
-  const ApplyAck({required this.opId, required this.id, this.serverSeq});
+  const ApplyAck({
+    required this.opId,
+    required this.id,
+    this.serverSeq,
+    this.rejected,
+  });
 
   final String opId;
   final String id;
   final int? serverSeq;
+
+  /// م193 — سبب رفض الخادم لهذه العملية وحدها (مثل 'clinic_readonly')،
+  /// وnull حين قُبلت. الرفض لا يُسقط الدفعة — العميل يحجر الصف محلياً.
+  final String? rejected;
 }
 
 class PullRow {

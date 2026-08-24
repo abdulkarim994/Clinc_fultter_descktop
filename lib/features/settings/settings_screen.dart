@@ -40,6 +40,7 @@ import '../xrays/storage_meter.dart'
 import '../../core/utils/js_compat.dart';
 import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/rates/rate_snapshot.dart';
+import '../../data/license/clinic_access.dart';
 import '../../data/repositories/repositories.dart' show Repositories;
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
 import '../patients/patients_tab.dart' show patientsRevProvider;
@@ -4418,13 +4419,56 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  /// م193 — عدّ الصور المعلقة لعيادات قراءة-فقط (لا تُرفع أبداً؛ تُحذف
+  /// أو تبقى حتى ترقية الخطة).
+  int _readonlyPendingCount() {
+    final repos = ref.read(reposProvider);
+    final access = clinicAccessOf(ref.read(localDbProvider));
+    if (access.readonlyClinics.isEmpty) return 0;
+    var n = 0;
+    for (final r in repos.xrays.getPendingUploads()) {
+      final c = '${r['clinic'] ?? r['clinic_id'] ?? ''}'.trim();
+      if (c.isNotEmpty && access.isReadonly(c)) n++;
+    }
+    return n;
+  }
+
+  /// م193 — حذف الصور المعلقة لعيادات القراءة-فقط وحدها (تطهير محلي —
+  /// لم تصل الخادم قط). يعيد عدد المحذوف.
+  int _deleteReadonlyPending() {
+    final repos = ref.read(reposProvider);
+    final store = ref.read(xrayStoreProvider);
+    final access = clinicAccessOf(ref.read(localDbProvider));
+    var n = 0;
+    for (final r in repos.xrays.getPendingUploads()) {
+      final c = '${r['clinic'] ?? r['clinic_id'] ?? ''}'.trim();
+      if (c.isNotEmpty && access.isReadonly(c)) {
+        store.deleteXray('${r['id']}');
+        n++;
+      }
+    }
+    if (n > 0) ref.read(xrayVersionProvider.notifier).state++;
+    return n;
+  }
+
   /// حوار الصور المعلقة عند الخروج — رفع ثم خروج / حذف وخروج / إلغاء.
-  Future<String?> _pendingUploadsLogoutDialog(int count) => showDialog<String>(
+  /// م193 — يفصّل صور عيادات القراءة-فقط: لا تُرفع، فخيار الرفع يرفع
+  /// الممكن ويعرض حسم الباقي، وخيار الحذف يطهّر الكل.
+  Future<String?> _pendingUploadsLogoutDialog(int count) {
+    final ro = _readonlyPendingCount();
+    return showDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('تسجيل الخروج'),
       content: Text(
-        'لديك $count ${count == 1 ? 'صورة' : 'صور'} بانتظار الرفع.',
+        ro == 0
+            ? 'لديك $count ${count == 1 ? 'صورة' : 'صور'} بانتظار الرفع.'
+            : ro == count
+                ? 'لديك $count ${count == 1 ? 'صورة' : 'صور'} بانتظار الرفع '
+                    'كلها لعيادات قراءة فقط — لا يمكن رفعها ضمن خطتك، '
+                    'ويمكن حذفها والخروج (بياناتك الأخرى محفوظة).'
+                : 'لديك $count صور بانتظار الرفع، منها $ro لعيادات قراءة '
+                    'فقط لا يمكن رفعها — سيُرفع الممكن ويُعرض حسم الباقي.',
       ),
       actions: [
         TextButton(
@@ -4446,7 +4490,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ],
     ),
-  );
+   );
+  }
 
   Future<void> _runLogout(String action,
       {required bool cloud, bool factoryReset = false}) async {
@@ -4481,7 +4526,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ref.read(xrayVersionProvider.notifier).state++;
       } else if (action == 'upload') {
         await queue?.drainNow();
-        if (ref.read(pendingXrayUploadsProvider) > 0) {
+        var remaining = ref.read(pendingXrayUploadsProvider);
+        // م193 — بقايا الرفع كلها لعيادات قراءة-فقط (لا تُرفع أبداً):
+        // اعرض حسمها بدل خروجٍ فاشلٍ غامض — حذفٌ محلي (لم تصل الخادم
+        // قط) ثم متابعة الخروج، أو إلغاء.
+        if (remaining > 0 && mounted) {
+          final ro = _readonlyPendingCount();
+          if (ro >= remaining) {
+            final del = await showDialog<bool>(
+              context: context,
+              builder: (dctx) => AlertDialog(
+                title: const Text('صور لعيادات قراءة فقط'),
+                content: Text(
+                  'رُفع الممكن. بقيت $ro ${ro == 1 ? 'صورة' : 'صور'} '
+                  'لعيادات قراءة فقط لا يمكن رفعها ضمن خطتك الحالية. '
+                  'حذفها والمتابعة للخروج؟',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dctx, false),
+                    child: const Text('إلغاء'),
+                  ),
+                  FilledButton(
+                    key: const Key('logout-delete-ro'),
+                    style: FilledButton.styleFrom(
+                        backgroundColor: BrandColors.red),
+                    onPressed: () => Navigator.pop(dctx, true),
+                    child: const Text('حذف وخروج'),
+                  ),
+                ],
+              ),
+            );
+            if (del == true) {
+              _deleteReadonlyPending();
+              remaining = ref.read(pendingXrayUploadsProvider);
+            }
+          }
+        }
+        if (remaining > 0 && ref.read(pendingXrayUploadsProvider) > 0) {
           abort = true;
         }
       }

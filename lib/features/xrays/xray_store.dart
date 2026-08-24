@@ -18,6 +18,7 @@ import 'package:path/path.dart' as p;
 
 import '../../core/utils/js_compat.dart';
 import '../../data/repositories/repositories.dart';
+import '../../data/license/clinic_access.dart';
 import '../../data/sync/feature_flags.dart'
     show isClinicXrayIsolationEnabled;
 import '../patients/clinic_scope.dart' show medicalScopedKey;
@@ -266,6 +267,13 @@ class XrayStore {
     // هوياتي) فتعزله استعلامات المستودع، وتُنسب صورةُ السميّ لهويته.
     Object? phone,
   }) {
+    // م193 — عيادة قراءة-فقط: الصدّ **قبل أي أثر جانبي** (لا ملف خزنة ولا
+    // صف) — لا اعتماداً على إخفاء الأزرار. يغطي كل مداخل الالتقاط والرفع
+    // هاتفاً وسطح مكتب.
+    final access = clinicAccessOf(repos.xrays.db);
+    if (clinic.trim().isNotEmpty && access.isReadonly(clinic)) {
+      throw ClinicReadonlyException(clinic.trim());
+    }
     final sizeMb = bytes.length / (1024 * 1024);
     if (sizeMb > maxXrayFileSizeMb) {
       throw Exception(

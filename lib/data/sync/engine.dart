@@ -111,6 +111,10 @@ class SyncEngine {
   final List<void Function(({int merged, String reason}) info)>
       projectionListeners = [];
 
+  /// م193 — خطاف رفض القراءة-فقط: يُستدعى بعدد العمليات المحجورة كي يعيد
+  /// المضيف تحققَ الترخيص (تلوين الواجهة فوراً) ويُعلم المستخدم. null = صمت.
+  Future<void> Function(int count)? onReadonlyRejected;
+
   void emitChanged(String entity) {
     for (final cb in changeListeners) {
       try {
@@ -239,6 +243,16 @@ class SyncEngine {
           await _withTimeout(pushOnce(ctx), cycleTimeoutMs, 'push');
       pushed = pr.pushed;
       drainMore = pr.hasMore;
+      // م193 — رفض الخادم عملياتِ عيادةٍ قراءة-فقط (تخبئة باردة التقطت
+      // أوفلاين قبل وصول التخفيض): الشفاء الذاتي يعيد تحقق الترخيص.
+      if (pr.rejectedReadonly > 0) {
+        final hook = onReadonlyRejected;
+        if (hook != null) {
+          try {
+            await hook(pr.rejectedReadonly);
+          } catch (_) {/* أفضل جهد */}
+        }
+      }
 
       _cycleRetries = 0;
       _backoffUntil = 0;

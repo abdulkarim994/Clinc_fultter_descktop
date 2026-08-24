@@ -147,11 +147,15 @@ void main() {
     });
 
     test('حذف صفٍّ في عيادة قراءة-فقط ⇒ يُرفض والبيانات باقية', () {
+      // م193 — صفٌّ **متزامن** (server_seq موجود): هو البيانات التاريخية
+      // المحمية. الصف الذي لم يصله الخادم قط يُطهَّر محلياً — انظر
+      // m193_readonly_offline_trap_test.
       records.upsert({
         'id': 'r4',
         'name': 'محفوظ',
         'clinic': 'المقروءة',
         '_hlc': '0001',
+        'server_seq': 7,
       });
       expect(() => records.delete('r4'),
           throwsA(isA<ClinicReadonlyException>()));

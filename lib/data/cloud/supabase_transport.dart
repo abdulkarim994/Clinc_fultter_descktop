@@ -129,6 +129,7 @@ class SupabaseTransport
           opId: '${r['op_id']}',
           id: '${r['id']}',
           serverSeq: (r['server_seq'] as num?)?.toInt(),
+          rejected: r['rejected'] == null ? null : '${r['rejected']}',
         ),
     ];
   }
