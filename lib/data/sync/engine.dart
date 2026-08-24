@@ -111,6 +111,10 @@ class SyncEngine {
   final List<void Function(({int merged, String reason}) info)>
       projectionListeners = [];
 
+  /// م195 — خطافُ نهاية الدورة: يناديه المضيف لفحصٍ دوريٍّ خفيف (تحقق
+  /// ترخيص) فيلتقط تغييرَ الخطة من اللوحة والتطبيقُ مفتوح. null = صمت.
+  Future<void> Function()? onCycleComplete;
+
   /// م193 — خطاف رفض القراءة-فقط: يُستدعى بعدد العمليات المحجورة كي يعيد
   /// المضيف تحققَ الترخيص (تلوين الواجهة فوراً) ويُعلم المستخدم. null = صمت.
   Future<void> Function(int count)? onReadonlyRejected;
@@ -256,6 +260,13 @@ class SyncEngine {
 
       _cycleRetries = 0;
       _backoffUntil = 0;
+      // م195 — فحصٌ دوريٌّ خفيف بعد دورةٍ ناجحة (المضيف يكبح تواتره).
+      final tick = onCycleComplete;
+      if (tick != null) {
+        try {
+          await tick();
+        } catch (_) {/* أفضل جهد */}
+      }
       setMetaValue(
           ctx.db, lastSyncKey, '${DateTime.now().millisecondsSinceEpoch}');
     } catch (_) {
