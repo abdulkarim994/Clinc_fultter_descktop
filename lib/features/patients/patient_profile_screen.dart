@@ -15,6 +15,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/data_revision.dart' show bumpDataRevision;
 import '../../app/providers.dart';
+import '../../data/license/clinic_access.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
@@ -2152,6 +2153,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   void _openQuickVisit() {
     // م119 — إضافة الزيارات صلاحية مستقلة.
     if (!gateStaff(context, 'records.add')) return;
+    // م192/ب — لا إضافة في عيادة قراءة-فقط (دفاعٌ إن وصلها مسار آخر).
+    if (ref.read(readonlyClinicsProvider).contains(clinic.trim())) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(clinicReadonlyMessage(clinic))),
+      );
+      return;
+    }
     showQuickVisitSheet(
       context,
       name: name,
@@ -2381,6 +2389,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   /// م172 — الزر العائم السياقي بحسب التبويب المفتوح (قرار المالك).
   Widget? _contextFab(List<JMap> activeDebts) {
+    // م192/ب — عيادةٌ قراءة-فقط (بعد تخفيض الخطة): بطاقة المريض تُفتح
+    // وتُعرض بياناته القديمة كاملةً، لكن كل أزرار الإضافة (زيارة/دفعة/
+    // موعد/أشعة) تختفي — والصدّ الفعلي في طبقة الكتابة لا هنا فقط.
+    if (ref.watch(readonlyClinicsProvider).contains(clinic.trim())) {
+      return null;
+    }
     switch (activeSection) {
       case 'visits':
         // الزيارات — زر «+» القائم حرفياً (زيارة سريعة).
