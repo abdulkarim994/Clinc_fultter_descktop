@@ -532,6 +532,10 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                         color: BrandColors.red,
                         tooltip: 'حذف هذا التحليل',
                         onPressed: () async {
+                          // م191/ب-١ — منفذُ حذفٍ ثالث للإيراد نفسه:
+                          // الحارس **قبل** الحوار، فلا فجوةَ async ولا
+                          // تأكيدٌ عبثيٌّ ينتهي برسالة منع.
+                          if (!gateStaff(dctx, 'records.delete')) return;
                           final link = remaining[i];
                           // حوار تأكيد موجز قبل الحذف.
                           final ok = await showDialog<bool>(
@@ -585,6 +589,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   /// _addRowAnalysis في سطح المكتب حرفياً): نجلب السجل الأصلي لنسخ تاريخه/
   /// يوم احتسابه/معرّف مريضه، ثم النافذة المشتركة (كاش/تحويل).
   Future<void> _addRowAnalysis(LedgerRow row) async {
+    // م191/ب-١ — إيرادٌ يُضاف: حراسةٌ في الفعل لا في إخفاء بند القائمة.
+    if (!gateStaff(context, 'records.add')) return;
     final repos = ref.read(reposProvider);
     Map<String, Object?>? rec;
     for (final r in repos.records.getAll()) {
@@ -614,6 +620,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     List<AnalysisLink> links,
   ) async {
     if (links.isEmpty) return;
+    // م191/ب-١ — حذف إيرادٍ: حراسةٌ في الفعل.
+    if (!gateStaff(context, 'records.delete')) return;
     final totalAmt = links.fold<num>(0, (s, a) => s + a.amount);
     final countStr = links.length.toString();
     final amtStr = formatNumber(totalAmt);
