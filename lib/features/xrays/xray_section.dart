@@ -107,10 +107,20 @@ class XraySection extends ConsumerStatefulWidget {
 class _XraySectionState extends ConsumerState<XraySection> {
   bool uploading = false;
 
+  /// م191/أ — منفّذ الحذف كلقطةٍ مبنيّةٍ في [initState].
+  ///
+  /// لماذا لقطة لا `ref.read` عند الحاجة: الحذف المعلَّق يجب أن **يُنفَّذ**
+  /// في [dispose]، و Riverpod يرفض `ref` هناك صراحةً («Using ref when a
+  /// widget is about to or has been unmounted is unsafe») — وتوصيتُه
+  /// نفسها: احفظ حالة المزوّدات في حقلٍ من الحالة. المزوّدات هنا كلها
+  /// `Provider` لكائناتٍ ثابتة (مستودعات/خزنة/قاعدة/مقياس)، فحفظُها آمن.
+  late final void Function(List<String> keys) _applyDelete;
+
   @override
   void initState() {
     super.initState();
     widget.controller?._state = this; // م172
+    _applyDelete = _buildDeleteApplier();
     // م176 — المفاتيح التي شوهدت نقطتها الحمراء (مخزن محلي لا يتزامن).
     _seenUploads = {
       for (final e in getMetaJson<List>(
@@ -132,19 +142,29 @@ class _XraySectionState extends ConsumerState<XraySection> {
   bool msMode = false;
   final selected = <int>{};
 
-  // م142 — مؤقتات الحذف المؤجَّل (نافذة التراجع 3ث الافتراضية). التخلّص
-  // يلغيها كي لا تُنفَّذ بعد نزع الودجت.
-  final _pendingDeletes = <Timer>{};
+  // م142 — مؤقتات الحذف المؤجَّل (نافذة التراجع 3ث الافتراضية).
+  // م191/أ — صارت خريطةً: لكل مؤقتٍ مفاتيحُه، كي يُنفَّذ المعلَّق عند
+  // التخلّص بدل أن يُلغى (انظر [dispose]).
+  final _pendingDeletes = <Timer, List<String>>{};
 
   @override
   void dispose() {
     if (widget.controller?._state == this) {
       widget.controller?._state = null; // م172 — فك ربط المتحكم.
     }
-    for (final t in _pendingDeletes) {
+    // ═══ م191/أ — الحذف المعلَّق يُنفَّذ لا يُلغى ═══
+    // كان التخلّص يلغي المؤقتات (والمؤقت نفسه يعود مبكراً بـ`!mounted`)،
+    // فمن حذف صورةً ثم غادر الشاشة خلال ثلاث ثوانٍ **لم يُحذف شيء**: لا
+    // بايت يُحرَّر ولا كائن R2 يُمسح ولا رسالة خطأ — والمستخدم موقنٌ أنه
+    // حرّر مساحة، فيصطدم بالحد ثانيةً. الخروجُ ليس تراجعاً؛ التراجع زرُّه.
+    final orphaned = <String>[
+      for (final e in _pendingDeletes.entries) ...e.value,
+    ];
+    for (final t in _pendingDeletes.keys) {
       t.cancel();
     }
     _pendingDeletes.clear();
+    if (orphaned.isNotEmpty) _applyDelete(orphaned);
     renameCtl.dispose();
     super.dispose();
   }
@@ -296,17 +316,20 @@ class _XraySectionState extends ConsumerState<XraySection> {
     var cfg = Map<String, Object?>.from(ref.read(appConfigProvider));
     var failed = 0;
     var skippedFull = 0;
-    // مجموع الدفعة التراكمي فوق المستهلَك الحالي — فلا تتجاوز الدفعةُ كلها
-    // الحصة. الحجم المُلتقَط (قبل التصغير) تقديرٌ تحفّظي آمن؛ المحاسبة
-    // النهائية بالبايتات المرفوعة فعلاً في خط الأنابيب.
+    // ═══ م191/أ — الحجز بالحجم **بعد** الضغط (علة بلاغ المالك) ═══
+    // كان الشرط يقارن `bytes.length` الخام قبل التصغير، والتصغير داخل
+    // `ingest` يهبط بصورة الهاتف ثمانيةَ أضعافٍ فأكثر — والخطأ **تراكمي**
+    // فالصورة الخامسة تُحاكَم أمام أربع حجوزاتٍ منتفخة. بحصة 50م.ب
+    // ومستهلَكٍ 25، خمسُ صورٍ بستة ميغا تحجز ثلاثين أمام خمسٍ وعشرين
+    // متاحة، وأثرُها الحقيقي ثلاثة. لذلك ظهر في الدفعات وحدها.
+    //
+    // العلاج: نُدخل الصورة أولاً (فنعرف حجمها الحقيقي يقيناً لا تقديراً)
+    // ثم نحاكم؛ ومن تجاوز الحصة **يُتراجَع عنه** بحذف ما أُدخل. تقديرٌ
+    // مسبقٌ من نسبة ضغطٍ متوقَّعة كان سيبقى تخميناً — وهذا قياس.
     final baseUsed = meter.usedBytes;
     final quota = meter.quotaBytes;
     var pending = 0;
     for (final (name, bytes) in picked) {
-      if (baseUsed + pending + bytes.length > quota) {
-        skippedFull++;
-        continue;
-      }
       try {
         // الوسم بالعيادة دائم التفعيل (المرحلة H) — الترشيح وحده خلف العلم.
         // م-عزل الهوية — الهاتف يُختم على الصف (معرّف هوياتي) والمعرض
@@ -318,6 +341,11 @@ class _XraySectionState extends ConsumerState<XraySection> {
           clinic: widget.clinic,
           phone: widget.phone,
         );
+        if (baseUsed + pending + r.storedBytes > quota) {
+          store.deleteXray(r.key); // تراجعٌ كامل — لم يدخل المعرض أصلاً
+          skippedFull++;
+          continue;
+        }
         cfg = addXrayKeyToConfig(
           cfg,
           widget.patientName,
@@ -326,7 +354,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
           clinic: widget.clinic,
           phone: widget.phone,
         );
-        pending += bytes.length;
+        pending += r.storedBytes;
       } catch (_) {
         failed++;
       }
@@ -469,7 +497,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
       _commitDelete(keys);
       onCommit();
     });
-    _pendingDeletes.add(timer);
+    _pendingDeletes[timer] = List<String>.of(keys);
     messenger
       ..clearSnackBars()
       ..showSnackBar(
@@ -480,7 +508,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
             label: 'تراجع',
             onPressed: () {
               // التراجع: إلغاء المؤقت فقط — لم يُحذف شيء بعد.
-              if (_pendingDeletes.remove(timer)) timer.cancel();
+              if (_pendingDeletes.remove(timer) != null) timer.cancel();
             },
           ),
         ),
@@ -493,29 +521,51 @@ class _XraySectionState extends ConsumerState<XraySection> {
   /// الكائن الآن لا في مزامنة الثلاثين ثانية القادمة، مع تبليغ الخادم.
   void _commitDelete(List<String> keys) {
     if (keys.isEmpty) return;
-    var cfg = Map<String, Object?>.from(ref.read(appConfigProvider));
-    for (final key in keys) {
-      // م-عزل الهوية — الحذف عابرٌ لسطلي الهوية والاسم القديم (بالقيمة).
-      cfg = removeXrayKeyFromConfig(cfg, widget.patientName, key,
-          phone: widget.phone);
-    }
+    _applyDelete(keys);
+    // النبضة بعد الإطار — إشعار وسط بناء طبقة الحوار يستأنف اشتراكات
+    // موقوفة فيرمي تأكيد Riverpod (النمط المعتمد في المشروع).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(configRevProvider.notifier).state++;
+    });
+    setState(() {});
+  }
+
+  /// م191/أ — يبني منفّذ الحذف: يلتقط المزوّدات مرةً واحدة ثم يعمل
+  /// **بلا أي مساسٍ بالحالة المرئية** (لا `setState` ولا `context` ولا
+  /// `ref`)، فيصلح للنداء من [dispose]. والتحديث المرئي في [_commitDelete].
+  void Function(List<String>) _buildDeleteApplier() {
+    final repos = ref.read(reposProvider);
     final store = ref.read(xrayStoreProvider);
     final db = ref.read(localDbProvider);
     final meter = ref.read(storageMeterProvider); // م134
-    for (final key in keys) {
-      store.deleteXray(key);
-      meter.removeKey(key); // تحرير مساحة الحصة (نقصٌ دقيق)
-      markXrayDeleted(db, key); // حارس المحذوف (لا بعث عبر دمج الإعدادات)
-      enqueuePendingDelete(db, key); // طابور حذف R2
-    }
-    _writeConfig(cfg);
-    unawaited(meter.reportUp());
-    // متصل ⇒ تصريف طابور الحذف فوراً (drainNow يشغّل drainDeletes داخلياً)
-    // فيُحذف كائن R2 الآن؛ أوفلاين يبقى المفتاح مصفوفاً ويُصرَّف عند عودة
-    // الاتصال (reconnectKick القائم). لا يُنزع مفتاح مصفوف إلا بعد نجاح R2.
-    if (ref.read(syncContextProvider).isOnline()) {
-      unawaited(ref.read(xrayUploadQueueProvider)?.drainNow() ?? Future.value());
-    }
+    final syncCtx = ref.read(syncContextProvider);
+    final queue = ref.read(xrayUploadQueueProvider);
+    return (keys) {
+      if (keys.isEmpty) return;
+      final raw = repos.settings.get('app.config');
+      var cfg =
+          raw is Map ? Map<String, Object?>.from(raw) : <String, Object?>{};
+      for (final key in keys) {
+        // م-عزل الهوية — الحذف عابرٌ لسطلي الهوية والاسم القديم (بالقيمة).
+        cfg = removeXrayKeyFromConfig(cfg, widget.patientName, key,
+            phone: widget.phone);
+      }
+      for (final key in keys) {
+        store.deleteXray(key);
+        meter.removeKey(key); // تحرير مساحة الحصة (نقصٌ دقيق)
+        markXrayDeleted(db, key); // حارس المحذوف (لا بعث عبر دمج الإعدادات)
+        enqueuePendingDelete(db, key); // طابور حذف R2
+      }
+      repos.settings.set('app.config', cfg);
+      unawaited(meter.reportUp());
+      // متصل ⇒ تصريف طابور الحذف فوراً (drainNow يشغّل drainDeletes
+      // داخلياً) فيُحذف كائن R2 الآن؛ أوفلاين يبقى المفتاح مصفوفاً
+      // ويُصرَّف عند عودة الاتصال. لا يُنزع مفتاح مصفوف إلا بعد نجاح R2.
+      if (syncCtx.isOnline()) {
+        unawaited(queue?.drainNow() ?? Future.value());
+      }
+    };
   }
 
   void _saveRename(String key) {
