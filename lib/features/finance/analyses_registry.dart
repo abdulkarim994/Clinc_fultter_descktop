@@ -29,7 +29,7 @@ import '../settings/analyses3.dart' show kTriAnalysesName, triAnalysesEnabled;
 import '../../core/utils/ar_normalize.dart' show normPhone;
 import '../patients/patient_profile_screen.dart' show PatientProfileScreen;
 import '../patients/patients_logic.dart' show IdentityIndex, identityOfRow;
-import '../staff/staff_gate.dart' show staffAllowed;
+import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import 'analyses_filter.dart'
     show currentMonthTotal, filterAnalysesRows;
 import 'finance_screen.dart' show financeRevProvider;
@@ -715,6 +715,8 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   // ── تعديل/حذف بند (قدرات م145 منقولة حرفياً بمفاتيح anal-reg-*) ──────────
 
   Future<void> _edit(_JMap r) async {
+    // م191/ب-١ — صفوف إيراد: الحراسة في منطق الفعل لا في إخفاء الزر.
+    if (!gateStaff(context, 'records.edit')) return;
     final id = '${r['id']}';
     final priceCtl =
         TextEditingController(text: jsNumOr0(r['amount']).toStringAsFixed(0));
@@ -771,6 +773,8 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   }
 
   Future<void> _delete(_JMap r) async {
+    // م191/ب-١ — صفوف إيراد: الحراسة في منطق الفعل لا في إخفاء الزر.
+    if (!gateStaff(context, 'records.delete')) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
