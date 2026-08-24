@@ -51,6 +51,16 @@ const List<({String key, String label})> kStaffPerms = [
   (key: 'patients.medical', label: 'عرض المعلومات الطبية'),
   (key: 'patients.phones', label: 'عرض أرقام هواتف المرضى'),
   (key: 'months.nav', label: 'التنقل بين الأشهر السابقة'),
+  // ═══ م191/ب-٢ — مناطق كانت **بلا أي صلاحية** (جرد م191/ب) ═══
+  // المواعيد والدور بأكملهما، وتعديل هوية المريض، وأرشفته، وإدارة صور
+  // الأشعة — كلها كانت مفتوحةً لأي موظف. اقرأ [kGrandfatheredPerms]
+  // قبل تغيير أي شيء هنا: هذه المفاتيح لها دلالة غيابٍ خاصة.
+  (key: 'appointments.manage', label: 'إضافة المواعيد وتعديلها وتغيير حالتها'),
+  (key: 'appointments.delete', label: 'حذف المواعيد'),
+  (key: 'queue.manage', label: 'إدارة الدور (إضافة وتعديل وإلغاء وترتيب)'),
+  (key: 'patients.edit', label: 'تعديل بيانات المريض (الاسم والهاتف)'),
+  (key: 'patients.archive', label: 'أرشفة المرضى وإلغاء الأرشفة'),
+  (key: 'xrays.manage', label: 'تسمية صور الأشعة وإدارة الرفع المعلّق'),
 ];
 
 /// قالب «موظف استعلامات» الجاهز (يعدّله المالك كما يشاء): يعمل بشغله
@@ -80,7 +90,43 @@ const Map<String, bool> kReceptionistTemplate = {
   'patients.medical': false,
   'patients.phones': true,
   'months.nav': false,
+  // م191/ب-٢ — شغلُ موظف الاستعلامات: يحجز المواعيد ويدير الدور؛ ولا
+  // يحذف موعداً ولا يعدّل هوية مريضٍ ولا يؤرشف ولا يدير الأشعة.
+  'appointments.manage': true,
+  'appointments.delete': false,
+  'queue.manage': true,
+  'patients.edit': false,
+  'patients.archive': false,
+  'xrays.manage': false,
 };
+
+/// ═══ م191/ب-٢ — مفاتيحُ **غيابُها سماح** (توريثٌ للحسابات القائمة) ═══
+///
+/// المشكلة: هذه المناطق كانت بلا أي صلاحية، فكل موظفٍ قائمٍ يعمل فيها
+/// اليوم. وخريطةُ صلاحياته لا تحوي المفاتيح الجديدة أصلاً، و[staffCan]
+/// يقرأ الغائب **منعاً** — فمجرّدُ إضافة المفاتيح كان سيسلب كلَّ
+/// موظفٍ في كل عيادةٍ قدرتَه على حجز موعدٍ أو إدارة الدور، فجأةً وبلا
+/// إعلام. وهذا نقضٌ لشرط المالك: «بدون حذف صلاحيات قديمة».
+///
+/// القاعدة إذن: **الغياب سماحٌ، والحضور يُحترَم**. حسابٌ أُنشئ قبل م191
+/// لا يحمل المفتاح ⇒ يبقى قادراً كما كان؛ وأولُ حفظٍ من محرر الصلاحيات
+/// يكتب قيمةً صريحة فتصير الإدارة هي الحاكمة من بعد. والحسابات الجديدة
+/// تُخلق بقيمٍ صريحة من [kReceptionistTemplate] فلا يمسّها التوريث.
+const Set<String> kGrandfatheredPerms = {
+  'appointments.manage',
+  'appointments.delete',
+  'queue.manage',
+  'patients.edit',
+  'patients.archive',
+  'xrays.manage',
+};
+
+/// القيمة الفعّالة لمفتاحٍ على خريطة صلاحيات (مع قاعدة التوريث أعلاه).
+/// يستعملها [staffCan] ومحرّرُ الموظفين معاً — مصدرٌ واحد فلا يفترقان.
+bool effectivePerm(Map<Object?, Object?> perms, String key) =>
+    perms.containsKey(key)
+        ? perms[key] == true
+        : kGrandfatheredPerms.contains(key);
 
 /// تطبيع اسم الدخول: حروف صغيرة بلا فراغات.
 String normalizeUsername(String s) => s.trim().toLowerCase();
