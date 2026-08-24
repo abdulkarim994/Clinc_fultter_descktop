@@ -20,6 +20,10 @@ import '../../data/sync/transport.dart' show StorageTransport;
 
 const _kSizes = 'xray.storage.sizes'; // JSON {key: bytes} — مساهمة هذا الجهاز
 const _kQuota = 'xray.storage.quota_bytes';
+// م192/ج — تفصيل الحصة: أساس الخطة والمساحة الإضافية (بالميغابايت) —
+// «الأساسية + الإضافية = الإجمالي» في بطاقات التخزين والاشتراك.
+const _kBaseMb = 'xray.storage.base_mb';
+const _kExtraMb = 'xray.storage.extra_mb';
 const _kQuotaAt = 'xray.storage.quota_fetched_at';
 // إصلاح تبديل الحساب: الأساس المرجعي لاستهلاك الحساب **كاملاً** كما يراه
 // الخادم (عبر كل الأجهزة). خريطة الأحجام أعلاه محليّة لهذا الجهاز فقط —
@@ -156,6 +160,12 @@ class StorageMeter {
   /// م176 — حجم ملفٍ مسجل بمفتاحه من خريطة الأحجام (0 إن لم يُعرف بعد).
   int sizeOf(String key) => _sizes()[key] ?? 0;
 
+  /// م192/ج — أساس الخطة بالميغابايت (0 = لم يرد بعد).
+  int get baseMb => _readInt(_kBaseMb);
+
+  /// م192/ج — المساحة الإضافية بالميغابايت (0 = لا إضافية).
+  int get extraMb => _readInt(_kExtraMb);
+
   /// الحصة المخبَّأة — الافتراضية إن لم تُجلب بعد.
   int get quotaBytes {
     final q = _readInt(_kQuota);
@@ -217,6 +227,13 @@ class StorageMeter {
       if (q > 0) {
         _writeInt(_kQuota, q);
         _writeInt(_kQuotaAt, DateTime.now().millisecondsSinceEpoch);
+      }
+      // م192/ج — تفصيل الحصة (أساسية/إضافية) إن ورد من خادمٍ محدَّث.
+      if (s.containsKey('base_mb')) {
+        _writeInt(_kBaseMb, int.tryParse('${s['base_mb'] ?? ''}') ?? 0);
+      }
+      if (s.containsKey('extra_mb')) {
+        _writeInt(_kExtraMb, int.tryParse('${s['extra_mb'] ?? ''}') ?? 0);
       }
       // الأساس الخادمي: نبذره متى ورد المفتاح (حتى لو صفراً — يمحو أساساً
       // بائتاً لحسابٍ سابق). لا يُنقِص المجموع المحلي (usedBytes = الأكبر).
