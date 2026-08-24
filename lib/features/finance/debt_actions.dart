@@ -23,6 +23,16 @@
 ///    المرتبط (بمعرّفه وإلا بتاريخه).
 library;
 
+/// م191/ب-١ — حراسةٌ في **طبقة المنطق** لا في الواجهة وحدها.
+///
+/// كل الحراسة في هذا التطبيق كانت في نداءات الواجهة، وصفرُ إنفاذٍ في
+/// المستودعات — فأيُّ مسارٍ جديد لنفس الفعل يتجاوزها كلها. وهذه الأفعال
+/// **مالية مدمِّرة**، فحارسُها هنا يعمل لأي منادٍ حاضرٍ أو قادم.
+///
+/// و`staffAllowed` يفشل **مفتوحاً** بلا جلسة عمداً (وضع الطبيب المنفرد
+/// والاختبارات النقية) — فلا يتغيّر شيءٌ خارج التطبيق الحي.
+
+import '../staff/staff_gate.dart' show staffAllowed;
 import '../../core/money.dart' show quantize;
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
@@ -229,7 +239,11 @@ PayInstallmentResult payDebtInstallment(
 }
 
 /// confirmEditDebt حرفياً — التعديل مع الانعكاس على التركيبة/السجل الأصلي.
-void editDebt(
+///
+/// م191/ب-١ — صارت تعيد `bool` بدل `void` كي تُبلّغ المنادي بالمنع كما
+/// تفعل أخواتها (`forgiveDebt` بـnull و`deleteDebtCascade` بصفر). المنادون
+/// الحاليون يتجاهلون القيمة فلا يتغيّر سلوكهم.
+bool editDebt(
   Repositories repos,
   JMap config,
   String debtId, {
@@ -238,8 +252,9 @@ void editDebt(
   required String notes,
   num? total,
 }) {
+  if (!staffAllowed('debts.manage')) return false; // م191/ب-١
   final existing = repos.debts.getById(debtId);
-  if (existing == null) return;
+  if (existing == null) return false;
   final debt = Map<String, Object?>.from(existing);
   final originalTotal = jsNumOr0(jsOr(debt['totalAmount'], debt['total']));
 
@@ -305,11 +320,13 @@ void editDebt(
     }
   }
   }); // repos.db.transaction
+  return true;
 }
 
 /// forgiveDebt حرفياً — مسامحة بالمبلغ المتبقي: الإجمالي يصبح المدفوع
 /// فعلياً. يعيد الإجمالي الجديد، أو null إن كان الدين غير موجود/مسدداً.
 num? forgiveDebt(Repositories repos, JMap config, String debtId) {
+  if (!staffAllowed('debts.manage')) return null; // م191/ب-١
   final existing = repos.debts.getById(debtId);
   if (existing == null || existing['status'] == 'paid') return null;
   final debt = Map<String, Object?>.from(existing);
@@ -361,6 +378,9 @@ num? forgiveDebt(Repositories repos, JMap config, String debtId) {
 /// القائمة معكوسة للعرض والمصفوفة يعاد فرزها بعد المزامنة).
 bool cancelDebtInstallment(
     Repositories repos, JMap config, String debtId, String instId) {
+  // م191/ب-١ — إلغاء دفعةٍ مسجَّلة كان **بلا أي فحص**، وهو بعينه سيناريو
+  // التلاعب الذي وُجد توقيعُ الإدارة لأجله (انظر رأس staff_gate).
+  if (!staffAllowed('debts.manage')) return false;
   final existing = repos.debts.getById(debtId);
   if (existing == null) return false;
   final debt = Map<String, Object?>.from(existing);
@@ -434,6 +454,7 @@ bool cancelDebtInstallment(
 /// delDebt حرفياً — حذف الدين وكل سجلات دفعاته والسجل الأصلي/التركيبة
 /// (شواهد تتزامن). يعيد عدد الصفوف المحذوفة.
 int deleteDebtCascade(Repositories repos, String debtId) {
+  if (!staffAllowed('debts.manage')) return 0; // م191/ب-١
   final debt = repos.debts.getById(debtId);
   if (debt == null) return 0;
   // دفعة صفر/ج — الحذف التعاقبي ذرّي: لا يبقى سجل دفعة يتيم أو تركيبة معلّقة

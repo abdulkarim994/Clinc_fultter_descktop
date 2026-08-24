@@ -999,6 +999,8 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
   /// م147 — إضافة تحليلٍ ثلاثيٍّ لزيارةٍ قائمة من قائمة سياق الصف: نجلب
   /// السجل الأصلي لنسخ تاريخه/يوم احتسابه/معرّف مريضه، ثم النافذة المشتركة.
   Future<void> _addRowAnalysis(LedgerRow row) async {
+    // م191/ب-١ — توأم الهاتف: حراسةٌ في الفعل.
+    if (!gateStaff(context, 'records.add')) return;
     final repos = ref.read(reposProvider);
     Map<String, Object?>? rec;
     for (final r in repos.records.getAll()) {
@@ -1027,6 +1029,8 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
   ) async {
     final links = getAnalOf(row);
     if (links.isEmpty) return;
+    // م191/ب-١ — توأم الهاتف: حراسةٌ في الفعل.
+    if (!gateStaff(context, 'records.delete')) return;
     // حساب إجمالي قيمة التحاليل لعرضه في الحوار.
     final totalAmt = links.fold<num>(0, (s, a) => s + a.amount);
     final countStr = links.length.toString();
