@@ -857,7 +857,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final clinics = ref.watch(clinicsProvider);
+    // م192/ب — خيارات الإضافة تقتصر على العيادات القابلة للكتابة: عيادةٌ
+    // قراءة-فقط (بعد تخفيض الخطة) لا تظهر في زرّ «+» إطلاقاً — هاتفاً
+    // وسطح مكتب (هذه الشاشة تخدم النسختين). الصدّ الفعلي في طبقة الكتابة.
+    final clinics = ref.watch(writableClinicsProvider);
     final config = ref.watch(appConfigProvider);
     ref.watch(patientsRevProvider); // شريط اليوم يحدّث بعد كل حفظ
     final services = (config['services'] is List)
