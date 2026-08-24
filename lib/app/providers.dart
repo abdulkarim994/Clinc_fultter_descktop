@@ -450,6 +450,17 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   // ولا يظهر منها شيء حتى إعادة التشغيل). نبضات النسخ تعيد بناء الإسقاطات:
   // الإعدادات (بيت الحقول والهيدر) والسجلات والمالية والحجوزات والدور
   // وصور الأشعة — توأم «التحميل بعد المزامنة» في الأصل.
+  // م193 — الشفاء الذاتي من تخبئةٍ باردة: أول رفض clinic_readonly من
+  // الخادم يعيد تحقق الترخيص فوراً فتصل القائمة النشطة وتتلوّن الواجهة
+  // رمادياً في منتصف الجلسة، ويُعلَم المستخدم أن تعديلات العيادة المقروءة
+  // حُفظت محلياً ولن تُرفع.
+  engine.onReadonlyRejected = (count) async {
+    try {
+      await ref.read(licenseServiceProvider).evaluate();
+    } catch (_) {/* أوفلاين — التخبئة القائمة تبقى */}
+    ref.read(clinicAccessRevProvider.notifier).state++;
+    ref.read(readonlyRejectedNoticeProvider.notifier).state = count;
+  };
   engine.projectionListeners.add((info) {
     ref.read(configRevProvider.notifier).state++;
     ref.read(patientsRevProvider.notifier).state++;
@@ -842,6 +853,10 @@ final clinicsProvider = Provider<List<String>>((ref) {
   final c = cfg['clinics'];
   return c is List ? c.map((e) => '$e').toList() : const <String>[];
 });
+
+/// م193 — عدد عمليات عيادة قراءة-فقط رفضها الخادم وحُجرت محلياً — تعرضه
+/// الصدفة رسالةً واحدة ثم يصفَّر. 0 = لا شيء معلّق.
+final readonlyRejectedNoticeProvider = StateProvider<int>((ref) => 0);
 
 /// م192/ب — نبضة إعادة حسمٍ لوصول العيادات: تُرفع بعد كل تحقق ترخيصٍ ناجح
 /// (البوابة، نافذة الاختيار، شاشة الاشتراك) فتعيد المزوّدات أدناه القراءة.
