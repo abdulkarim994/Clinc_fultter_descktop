@@ -252,6 +252,22 @@ class AppShellScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // م193 — إشعارٌ واحد حين يرفض الخادم تعديلات عيادةٍ قراءة-فقط
+    // (التقاطٌ بتخبئةٍ باردة): حُجرت محلياً — البيانات باقية ولن تُرفع.
+    ref.listen<int>(readonlyRejectedNoticeProvider, (prev, next) {
+      if (next <= 0) return;
+      ref.read(readonlyRejectedNoticeProvider.notifier).state = 0;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 6),
+          content: Text(
+            '$next ${next == 1 ? 'تعديل' : 'تعديلات'} لعيادة قراءة فقط '
+            'لم يقبلها الخادم — حُفظت على جهازك ولن تُرفع. '
+            'لتفعيل العيادة راجع مزوّد الخدمة.',
+          ),
+        ),
+      );
+    });
     // ═══ بوابة الدخول — نظام الموظفين **اختياري** (قرار المالك) ═══
     // الوضع الفردي (طبيبٌ وحده): ما دام لا حساب موظفٍ واحد على الأقل،
     // لا شاشة دخول ولا كلمة مرور — يفتح التطبيق مباشرةً بصلاحياتٍ كاملة
