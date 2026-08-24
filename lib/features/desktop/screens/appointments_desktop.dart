@@ -25,6 +25,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/providers.dart';
+import '../../staff/staff_gate.dart' show gateStaff;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
 import '../../../core/utils/uid.dart';
@@ -437,6 +438,8 @@ class _DesktopAppointmentsScreenState
   }
 
   Future<void> _save(_FormResult r) async {
+    // م191/ب-٢ — توأم الهاتف: المواعيد صارت محروسة.
+    if (!gateStaff(context, 'appointments.manage')) return;
     // م169/ب — الاستراحة باسمٍ افتراضي، والموعد باسمٍ إلزامي.
     final name = r.isBreak
         ? (r.name.trim().isEmpty ? 'استراحة' : r.name.trim())
@@ -543,6 +546,8 @@ class _DesktopAppointmentsScreenState
   /// إلغاء موعد واحد (توأم تحديث الحالة إلى cancelled عبر upsertLocal —
   /// نفس المسار الذي تعرفه نسخة الهاتف: الحالة cancelled تُعرض «✕ ملغي»).
   void _cancelOne(String id) {
+    // م191/ب-٢ — توأم الهاتف: المواعيد صارت محروسة.
+    if (!gateStaff(context, 'appointments.manage')) return;
     final repos = ref.read(reposProvider);
     final a = repos.appointments.getById(id);
     if (a == null) return;
@@ -560,6 +565,8 @@ class _DesktopAppointmentsScreenState
   /// عبر نفس مسار الإلغاء (status=cancelled). المواعيد المنقضية تبقى
   /// كما هي (سجلّ لا يُطمس)، والموعد المختار يُلغى ضمنها إن كان قادماً.
   void _cancelRestOfSeries(String group) {
+    // م191/ب-٢ — توأم الهاتف: المواعيد صارت محروسة.
+    if (!gateStaff(context, 'appointments.manage')) return;
     final repos = ref.read(reposProvider);
     final today = getCurrentDate();
     var n = 0;
@@ -582,6 +589,8 @@ class _DesktopAppointmentsScreenState
   /// تحديد الاكتمال/التراجع (توأم _markDone في الهاتف حرفياً): الحالة
   /// completed عند التم، upcoming عند التراجع — عبر upsertLocal.
   void _markDone(String id, {bool done = true}) {
+    // م191/ب-٢ — توأم الهاتف: المواعيد صارت محروسة.
+    if (!gateStaff(context, 'appointments.manage')) return;
     final repos = ref.read(reposProvider);
     final a = repos.appointments.getById(id);
     if (a == null) return;
@@ -604,6 +613,8 @@ class _DesktopAppointmentsScreenState
   ///     created_at/updated_at/server_seq/_deleted/data) ولا حقول التكرار
   ///     (repeat*) — النسخة موعدٌ مفردٌ لا حلقةٌ في سلسلة.
   void _copyOne(JMap src, {required String date, required String time}) {
+    // م191/ب-٢ — النسخ بالسحب: كتابةٌ خاصةٌ بالكمبيوتر بلا نظيرٍ في الهاتف.
+    if (!gateStaff(context, 'appointments.manage')) return;
     final repos = ref.read(reposProvider);
     final auth = ref.read(authProvider);
     final durationMin = jsNumOr0(src['durationMin']).toInt();
@@ -632,6 +643,8 @@ class _DesktopAppointmentsScreenState
   /// = الصف السابق يفعّل الدمج الثلاثي (قيد مطلق #4) فلا يمسح تعديل جهاز
   /// آخر وصل بين القراءة والحفظ — يحرسه m52_rows_two_device_test.
   void _moveOne(JMap prev, {required String date, required String time}) {
+    // م191/ب-٢ — النقل بالسحب.
+    if (!gateStaff(context, 'appointments.manage')) return;
     final repos = ref.read(reposProvider);
     repos.appointments.upsertLocal(
       {...prev, 'date': date, 'time': time, '_mod': jsNow()},
@@ -643,6 +656,8 @@ class _DesktopAppointmentsScreenState
   /// ضبط مدة موعد (durationMin) — من سحب الحافة السفلية في الجدولة. حقلٌ
   /// مرنٌ في كتلة data (قيد مطلق #6)، عبر upsertLocal بدمجٍ ثلاثي.
   void _setDuration(JMap prev, int durationMin) {
+    // م191/ب-٢ — تمديد المدة بالسحب.
+    if (!gateStaff(context, 'appointments.manage')) return;
     final repos = ref.read(reposProvider);
     repos.appointments.upsertLocal(
       {...prev, 'durationMin': durationMin, '_mod': jsNow()},
@@ -653,6 +668,8 @@ class _DesktopAppointmentsScreenState
 
   /// حذف موعد نهائياً (توأم _deleteAppt: confirmDelete نوع 'appt' ثم delete).
   Future<void> _deleteOne(JMap a) async {
+    // م191/ب-٢ — توأم الهاتف: الحذف مفتاحٌ مستقل.
+    if (!gateStaff(context, 'appointments.delete')) return;
     final ok = await confirmDelete(
       context,
       config: ref.read(appConfigProvider),
