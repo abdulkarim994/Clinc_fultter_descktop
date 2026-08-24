@@ -147,15 +147,88 @@ class StorageMeter {
     return v > 0 ? v : 0;
   }
 
-  /// الاستهلاك الفعّال = مساهمة الغير + مجموعنا المحلي.
+  /// م197 — **حقيقةُ الصفوف**: مجموع أحجام صور الحساب كما تسجّلها الصفوف
+  /// المتزامنة نفسها (`data.bytes`، م197)، وعددُ الصفوف التي لا حجم لها بعد.
   ///
-  /// م191/أ — كان `max(الخادمي، المحلي)` فصار جمعاً بعد عزل نصيب الغير:
-  /// الجمع لا يبتلع الحذف (مجموعنا ينقص ⇒ الرقم ينزل فوراً ولو ضاع
-  /// التبليغ)، ويحفظ في الوقت نفسه ما وُجد `max` لأجله — جهازٌ جديد على
-  /// حسابٍ ممتلئ يراه ممتلئاً (مجموعُنا صفر ⇒ الغير هو الرقم كله).
-  int get usedBytes => _othersUsed + _localSum;
+  ///  هذا هو ما كان ناقصاً في بلاغ المالك: خريطة الأحجام أعلاه **محليةُ
+  ///  جهاز** — تنصيبٌ جديد أو جهازٌ آخر يبدأ بخريطةٍ فارغة، و`report_my_storage`
+  ///  كان كتابةً مطلقة، فأولُ تبليغٍ من الجهاز الجديد يمحو رقم الحساب
+  ///  ويستبدله بمجموع «آخر ما رُفع» وحده. الصفوف على العكس تتزامن كلها إلى
+  ///  كل جهاز، فهي المرآة الوحيدة التي ترى **كل صور الحساب**.
+  ({int bytes, int exact, int estimated, int known, int unknown})
+      get rowsTruth {
+    final oc = _db.ownerClause();
+    final rows = _db.query(
+      'SELECT data FROM xrays WHERE _deleted = 0${oc.sql}',
+      oc.params,
+    );
+    var sum = 0, known = 0, unknown = 0;
+    for (final r in rows) {
+      final raw = r['data'];
+      int? b;
+      if (raw is String && raw.trim().isNotEmpty) {
+        try {
+          final d = jsonDecode(raw);
+          if (d is Map) {
+            final v = d['bytes'];
+            b = v is int ? v : (v is num ? v.toInt() : int.tryParse('$v'));
+          }
+        } catch (_) {/* كتلةٌ تالفة ⇒ تُحسب مجهولة */}
+      }
+      if (b != null && b > 0) {
+        sum += b;
+        known++;
+      } else {
+        unknown++;
+      }
+    }
+    // م197 — الصفوف القديمة (قبل هذا الميلستون) لا تحمل حجماً. نقدّرها
+    // بمتوسط ما نعرفه من صور **هذا الحساب** نفسه — وهو منطق الخادم حرفياً
+    // (`storage_recount`)، فتتطابق قراءةُ التطبيق وقراءةُ اللوحة بدل أن
+    // يُظهر التطبيق رقماً أصغر لمجرد أن بعض الصفوف قديم. ومع كل رفعٍ جديد
+    // يتقلّص التقدير ويحلّ محلَّه اليقين.
+    final avg = known > 0 ? sum ~/ known : 0;
+    final estimated = unknown > 0 && avg > 0 ? unknown * avg : 0;
+    return (
+      bytes: sum + estimated,
+      exact: sum,
+      estimated: estimated,
+      known: known,
+      unknown: unknown,
+    );
+  }
 
-  int get fileCount => _sizes().length;
+  /// عددُ صور الحساب كما تراها الصفوف (لا خريطة الجهاز).
+  int get rowsFileCount {
+    final t = rowsTruth;
+    return t.known + t.unknown;
+  }
+
+  /// الاستهلاك الفعّال = **الأكبر** بين قياس الأجهزة وحقيقة الصفوف.
+  ///
+  /// م191/أ أعطى الشقّ الأول: مساهمة الغير + مجموعنا المحلي — فالحذف ينزل
+  /// فوراً ولو ضاع التبليغ، وحسابٌ ممتلئ يظهر ممتلئاً على جهازٍ جديد.
+  ///
+  /// م197 يضيف الشقّ الثاني ويأخذ الأكبر: صفوفٌ ملتقطةٌ أوفلاين لم تُبلَّغ
+  /// بعد، وصورٌ رفعها جهازٌ لم يعُد يبلّغ (أو مُسح)، كلها تظهر. والحدُّ
+  /// الأعلى لا يُحدث سقّاطة: رقمُ الخادم نفسه صار إعادةَ عدٍّ للصفوف
+  /// (`storage_recount`)، فأي حذفٍ ينزل من الطرفين معاً في الجولة التالية.
+  int get usedBytes {
+    final byDevices = _othersUsed + _localSum;
+    final byRows = rowsTruth.bytes;
+    return byDevices > byRows ? byDevices : byRows;
+  }
+
+  /// عدد الملفات المعروض: الأكبر بين خريطة الجهاز وصفوف الحساب (م197).
+  int get fileCount {
+    final local = _sizes().length;
+    final rows = rowsFileCount;
+    return local > rows ? local : rows;
+  }
+
+  /// عددُ الصور التي لم يُسجَّل حجمها بعد (صفوفٌ قديمة قبل م197) — للتشخيص
+  /// ولسطر التفصيل في الإعدادات، لا للسلوك.
+  int get unsizedFiles => rowsTruth.unknown;
 
   /// م176 — حجم ملفٍ مسجل بمفتاحه من خريطة الأحجام (0 إن لم يُعرف بعد).
   int sizeOf(String key) => _sizes()[key] ?? 0;
@@ -275,11 +348,17 @@ class StorageMeter {
     try {
       do {
         _reportAgain = false;
+        // م197 — نبلّغ **مساهمتنا وحدها** (خريطة هذا الجهاز)، لا مجموع
+        // الحساب. الخادم يجمع مساهمات الأجهزة (`storage_by_device`) ثم
+        // يأخذ الأكبر بينها وبين إعادة عدّ الصفوف — فتبليغُ المجموع الكامل
+        // من جهازين كان سيضاعف الرقم.
+        final mine = _localSum;
         final used = usedBytes;
-        await cloud.reportMyStorage(used, fileCount);
+        await cloud.reportMyStorage(mine, _sizes().length);
         // نجح التبليغ ⇒ الخادم يحمل رقمنا الآن، ونصيبُ الغير فيه صفر.
+        // الخادم يحمل الآن مساهمتنا؛ ورقمُه الكلي لا يقل عن قياسنا الفعّال.
         _writeInt(_kServerUsed, used);
-        _writeInt(_kLastReported, used);
+        _writeInt(_kLastReported, mine);
       } while (_reportAgain);
     } catch (_) {
       /* أفضل جهد — لا نلمس المخبَّأ عند الفشل */
@@ -306,6 +385,9 @@ class StorageMeter {
   String debugJson() => jsonEncode({
     'used': usedBytes,
     'files': fileCount,
+    'rows_bytes': rowsTruth.bytes,
+    'rows_files': rowsFileCount,
+    'unsized': unsizedFiles,
     'quota': quotaBytes,
     'ratio': ratio,
     'level': level.name,

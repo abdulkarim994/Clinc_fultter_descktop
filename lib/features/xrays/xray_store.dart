@@ -321,6 +321,8 @@ class XrayStore {
       thumbnailData: thumbUrl,
       clinic: clinic,
       phone: phone,
+      // م197 — حجمُ ما كُتب فعلاً بعد الضغط (لا حجم الأصل) — هو ما يُرفع.
+      bytes: fullBytes.length,
     );
     return XrayIngestResult(
       key: key,

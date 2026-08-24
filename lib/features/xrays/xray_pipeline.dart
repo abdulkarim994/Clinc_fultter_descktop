@@ -214,6 +214,8 @@ class XrayPipeline {
         'created_at': current['created_at'],
         'clinic_id': current['clinic_id'],
         'patient_id': current['patient_id'],
+        // م197 — الحجم الحقيقي يسافر مع الصف الجديد أيضاً.
+        'bytes': bytes.length,
       });
       // إعادة تخطيط الإعدادات أولاً — فشلها يبقي العنصر معلقاً.
       if (remapConfigKey != null) {
@@ -224,7 +226,7 @@ class XrayPipeline {
       markXraySuperseded(db, id);
       store.deleteFile(id);
     } else {
-      repos.xrays.markUploaded(id, checksum: checksum);
+      repos.xrays.markUploaded(id, checksum: checksum, bytes: bytes.length);
     }
     setMetaValue(db, '$_reservedPrefix$id', null);
     return true;
