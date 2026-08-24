@@ -25,17 +25,43 @@ import 'license_service.dart';
 
 /// يعرض النافذة إن كان الاختيار مطلوباً الآن. يعيد true حين حُفظ اختيارٌ
 /// جديد (فيلزم المنادي إعادةُ حسم واجهته)، وfalse إن لم تكن مطلوبة.
+/// م196 — **قفلٌ أحادي (single-flight).** المحفزات ثلاثة عمداً (تفعيلٌ
+/// داخل التطبيق · حارسُ الصدفة على نبضة الوصول · الفحصُ الدوري)، وقد
+/// تتزامن: التفعيل ينادي النافذة مباشرةً **وينبض** الوصولَ في اللحظة
+/// نفسها فيوقظ حارسَ الصدفة ⇒ نافذتان متراكبتان، وحفظُ الأولى يكشف
+/// الثانية خلفها (بلاغ المالك: «بيرجع بيعطي شاشة اختيار العيادات مرة
+/// تانية»). هذا العلم يجعل واحدةً فقط تُفتح مهما تعددت النداءات؛
+/// والنداء المتأخر يجد `needsPick=false` بعد الحفظ فيصمت من تلقائه.
+bool _pickOpen = false;
+
+/// يعرض النافذة إن كان الاختيار مطلوباً الآن. يعيد true حين حُفظ اختيارٌ
+/// جديد (فيلزم المنادي إعادةُ حسم واجهته)، وfalse إن لم تكن مطلوبة أو
+/// كانت مفتوحةً بالفعل من محفزٍ آخر.
 Future<bool> maybeShowClinicPick(BuildContext context, WidgetRef ref) async {
+  if (_pickOpen) return false; // نافذةٌ قائمة — لا تكديس
   final access = clinicAccessOf(ref.read(localDbProvider));
   if (!access.needsPick) return false;
   if (!context.mounted) return false;
-  final saved = await showDialog<bool>(
-    context: context,
-    barrierDismissible: false,
-    builder: (_) => const _ClinicPickDialog(),
-  );
-  return saved == true;
+  _pickOpen = true;
+  try {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const _ClinicPickDialog(),
+    );
+    return saved == true;
+  } finally {
+    _pickOpen = false;
+  }
 }
+
+/// للاختبارات: تصفير القفل بين الحالات.
+@visibleForTesting
+void resetClinicPickLock() => _pickOpen = false;
+
+/// للاختبارات: هل النافذة مفتوحةٌ الآن؟
+@visibleForTesting
+bool get clinicPickIsOpen => _pickOpen;
 
 class _ClinicPickDialog extends ConsumerStatefulWidget {
   const _ClinicPickDialog();
