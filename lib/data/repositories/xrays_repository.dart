@@ -8,6 +8,8 @@
 ///  upload.
 library;
 
+import 'dart:convert';
+
 import '../../core/utils/js_compat.dart';
 import '../db/local_db.dart';
 import 'base_repository.dart';
@@ -74,13 +76,43 @@ class XraysRepository extends BaseRepository {
   /// Mark an xray as uploaded — records the confirmed `file_key` + integrity
   /// `checksum` and marks the row `_dirty = 1` so the delta engine pushes the
   /// file_key to other devices.
-  void markUploaded(String id, {String? fileKey, String? checksum}) {
+  void markUploaded(String id,
+      {String? fileKey, String? checksum, int? bytes}) {
     db.execute(
       "UPDATE xrays SET upload_status = 'uploaded', "
       'file_key = COALESCE(?, file_key), '
       'checksum = COALESCE(?, checksum), '
       '_dirty = 1, _mod = ? WHERE id = ?',
       [fileKey, checksum, jsNow(), id],
+    );
+    if (bytes != null && bytes > 0) setBytes(id, bytes);
+  }
+
+  /// م197 — يكتب **حجم الملف الحقيقي** في كتلة `data` للصف، فيصل مع الحِمل
+  /// إلى الخادم (`payload->>'bytes'`) ويصبح عدّاد المساحة مجموعَ صفوفٍ لا
+  /// آخرَ تقريرِ جهاز.
+  ///
+  ///  لماذا هنا لا في upsert: `prepareForStorage` **يستبدل** كتلة `data`
+  ///  بالمفاتيح الزائدة كلها، فتمريرُ صفٍّ جزئي عبرها يمحو ما فيها. نقرأ
+  ///  الكتلة ونُدمج مفتاحاً واحداً ونعيدها — لا فقدان لحقلٍ قائم. ونتجنّب
+  ///  دوال JSON في SQL كي لا نعلّق على وجود json1 في بناء sqlcipher.
+  void setBytes(String id, int bytes) {
+    if (bytes <= 0) return;
+    final row = db.queryFirst('SELECT data FROM xrays WHERE id = ?', [id]);
+    if (row == null) return;
+    final raw = row['data'];
+    Map<String, Object?> blob = {};
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        final d = jsonDecode(raw);
+        if (d is Map) blob = Map<String, Object?>.from(d);
+      } catch (_) {/* كتلةٌ تالفة — لا نُسقط الحجم بسببها */}
+    }
+    if (blob['bytes'] == bytes) return; // لا كتابةَ عبثية ولا نبضةَ مزامنة
+    blob['bytes'] = bytes;
+    db.execute(
+      'UPDATE xrays SET data = ?, _dirty = 1, _mod = ? WHERE id = ?',
+      [jsonEncode(blob), jsNow(), id],
     );
   }
 
@@ -97,6 +129,7 @@ class XraysRepository extends BaseRepository {
     String clinicId = '',
     String patientId = '',
     Object? phone,
+    int? bytes,
   }) {
     final xray = <String, Object?>{
       'id': fileKey,
@@ -110,6 +143,10 @@ class XraysRepository extends BaseRepository {
           ? patientId
           : (patientKeyFor(name: patientName, phone: '${phone ?? ''}') ?? ''),
       '_mod': jsNow(),
+      // م197 — الحجم الحقيقي لحظةَ الالتقاط. مفتاحٌ زائدٌ ⇒ يسكن كتلة
+      // `data` فيسافر مع الحِمل، والخادم يجمع الصفوف بدل الوثوق بتقرير
+      // آخرِ جهاز.
+      if (bytes != null && bytes > 0) 'bytes': bytes,
     };
     upsert(xray);
     return xray;

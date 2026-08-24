@@ -4730,6 +4730,18 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
             '${meter.fileCount} صورة',
             style: TextStyle(fontSize: 11, color: BrandColors.mut),
           ),
+          // م197 — شفافيةُ التقدير: صفوفٌ قديمة لا تحمل حجماً مسجَّلاً
+          // تُقدَّر بمتوسط صور الحساب (نفس منطق الخادم). نقولها للمستخدم
+          // بدل أن يظن الرقم قياساً تاماً — ويتقلّص وحده مع كل رفعٍ جديد.
+          if (meter.unsizedFiles > 0) ...[
+            const SizedBox(height: 2),
+            Text(
+              key: const Key('storage-card-estimated'),
+              '${meter.unsizedFiles} صورة قديمة محسوبة بالتقدير '
+              '(متوسط صور حسابك) — تتحول إلى قياسٍ دقيق تدريجياً.',
+              style: TextStyle(fontSize: 11, color: BrandColors.mut),
+            ),
+          ],
           // م192/ج — تفصيل الحصة حين توجد مساحة إضافية من مزوّد الخدمة:
           // «الأساسية + الإضافية = الإجمالي» فيعرف المستخدم ما له بالضبط.
           if (meter.extraMb > 0) ...[
