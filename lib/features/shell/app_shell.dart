@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
+import '../auth/clinic_pick_dialog.dart' show maybeShowClinicPick;
 import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../../core/locked_services.dart' show kLockedServices;
 import '../../core/theme/app_theme.dart';
@@ -252,6 +253,17 @@ class AppShellScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // م195 — حارسُ التغيّر البعيد: أيُّ تحديثٍ لوصول العيادات (تفعيلُ كود،
+    // تحقُّق ترخيصٍ دوري، أو تغييرٌ أجرته اللوحة وسحبته المزامنة) يُعاد
+    // فحصُه هنا فوراً — فإن أوجب الحدُّ الجديد اختياراً ظهرت الشاشة
+    // الإلزامية **والتطبيق مفتوح**. بلاغ المالك: «مرات ما يسكر التطبيق
+    // بسنة فتبقى كل العيادات مفعلة».
+    ref.listen<int>(clinicAccessRevProvider, (prev, next) {
+      if (prev == null || next <= prev) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) maybeShowClinicPick(context, ref);
+      });
+    });
     // م193 — إشعارٌ واحد حين يرفض الخادم تعديلات عيادةٍ قراءة-فقط
     // (التقاطٌ بتخبئةٍ باردة): حُجرت محلياً — البيانات باقية ولن تُرفع.
     ref.listen<int>(readonlyRejectedNoticeProvider, (prev, next) {
