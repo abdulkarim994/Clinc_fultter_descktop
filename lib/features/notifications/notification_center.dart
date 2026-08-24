@@ -21,7 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
-import '../../core/app_build.dart' show kAppStage;
+import '../../core/app_version.dart' show appVersion, shouldShowUpdate;
 import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
@@ -162,8 +162,25 @@ Future<void> showPendingNotifications(
   final version = _dataString(update, 'version');
   final url = _dataString(update, 'url');
   final notes = _dataString(update, 'notes');
-  // نُظهر النافذة فقط لتحديثٍ مفعَّلٍ بنسخةٍ غير فارغةٍ تخالف نسخة التطبيق.
-  if (!enabled || version.isEmpty || version == kAppStage) return;
+  // م196 — القرار صار **مقارنةً دلالية** بين النسخة المثبَّتة فعلاً
+  // والنسخة المستهدفة، بدل `version != kAppStage` (نصٌّ ضد ثابتٍ يدويّ
+  // متجمّد ⇒ يظهر لكل النسخ حتى الأحدث، ولا يميّز 1.2.10 من 1.2.9).
+  // وخيار «إرسال لكل النسخ» (force_all) يتجاوز المقارنة عند الحاجة.
+  final forceAll = update['force_all'] == true;
+  final current = appVersion;
+  if (!shouldShowUpdate(
+    enabled: enabled,
+    target: version,
+    current: current,
+    forceAll: forceAll,
+  )) {
+    return;
+  }
+  // م196 — لا إزعاج: تُعرض مرةً واحدة لكل نسخةٍ مستهدفة. ونسخةٌ مستهدفة
+  // أجدّ (أو تغييرُ الرسالة مع force_all) تُعرض من جديد.
+  final seenKey = forceAll ? '$version|force' : version;
+  if (_lastUpdateSeen(db) == seenKey) return;
+  _markUpdateSeen(db, seenKey);
 
   final showDownload = showUpdateButtonPref(db);
 
@@ -207,3 +224,21 @@ Future<void> showPendingNotifications(
     ),
   );
 }
+
+
+/// م196 — آخر نسخةِ تحديثٍ عُرضت لهذا الجهاز (منع الإزعاج المتكرر).
+const _kUpdateSeenKey = 'update.last_seen';
+
+String _lastUpdateSeen(LocalDb db) {
+  final row = db.queryFirst(
+    'SELECT value FROM metadata WHERE key = ?',
+    const [_kUpdateSeenKey],
+  );
+  return '${row?['value'] ?? ''}';
+}
+
+void _markUpdateSeen(LocalDb db, String v) => db.execute(
+      'INSERT OR REPLACE INTO metadata(key, value, updated_at) '
+      "VALUES (?, ?, datetime('now'))",
+      [_kUpdateSeenKey, v],
+    );
