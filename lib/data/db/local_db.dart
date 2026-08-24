@@ -42,11 +42,13 @@ class LocalDb {
   /// Open (creating + migrating if needed) the clinic database at [path] and
   /// load the device id + HLC snapshot. Mirrors sqlite-core init order.
   factory LocalDb.open(String path,
-      {bool phoneIdentityEnabled = false, String? encryptionKey}) {
+      {bool phoneIdentityEnabled = false,
+      String? encryptionKey,
+      String? deviceIdSeed}) {
     final db = openBootstrappedDb(path,
         phoneIdentityEnabled: phoneIdentityEnabled,
         encryptionKey: encryptionKey);
-    final deviceId = _loadOrCreateDeviceId(db);
+    final deviceId = _loadOrCreateDeviceId(db, seed: deviceIdSeed);
     final local = LocalDb._(db, deviceId);
     local._restoreHlc();
     return local;
@@ -269,12 +271,24 @@ class LocalDb {
 
   static const _deviceMetaKey = 'device_id';
 
-  static String _loadOrCreateDeviceId(sq.Database db) {
+  static String _loadOrCreateDeviceId(sq.Database db, {String? seed}) {
     final rs = db.select(
         'SELECT value FROM metadata WHERE key = ?', const [_deviceMetaKey]);
     if (rs.isNotEmpty) {
       final v = rs.first['value'];
       if (v is String && v.isNotEmpty) return v;
+    }
+    // م192/أ — بذرة من ملفٍ جانبي ناجٍ من المسح المصنعي: قاعدةٌ جديدة على
+    // الجهاز نفسه تستأنف معرّفَ التنصيب القديم، فلا يتسجّل الجهاز الفيزيائي
+    // صفاً جديداً على الخادم بعد كل خروجٍ مصنعي (علة عدّ الأجهزة الجذرية).
+    final sd = seed?.trim() ?? '';
+    if (sd.isNotEmpty) {
+      db.execute(
+        'INSERT OR REPLACE INTO metadata(key, value, updated_at) '
+        "VALUES (?, ?, datetime('now'))",
+        [_deviceMetaKey, sd],
+      );
+      return sd;
     }
     final rnd = Random();
     final id = 'd${jsNow().toRadixString(36)}'
