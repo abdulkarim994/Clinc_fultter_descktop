@@ -282,7 +282,14 @@ class SyncEngine {
       ));
     }
     // Reactive projection: a pull that merged rows must refresh the UI.
-    if (ok && merged > 0) _notifyProjection((merged: merged, reason: reason));
+    //
+    // م199 — الشرط كان `ok && merged > 0`، و`ok=false` يشمل **فشل الدفع
+    // بعد سحبٍ ناجح**. فصفوفٌ اندمجت فعلاً (والدمج يُثبَّت لكل صفحةٍ على
+    // حدة) لا تُبلَّغ للواجهة، ومخبأُ الإعدادات لا يُبطَل — فتقرأ البوابة
+    // خريطةً فارغة وتحكم «حسابٌ جديد» على حسابٍ وصلت إعداداته إلى القاعدة
+    // تحت أنفها (بلاغ المالك). الدمجُ حقيقةٌ حصلت: يُبلَّغ عنها كيفما
+    // انتهت بقيةُ الدورة.
+    if (merged > 0) _notifyProjection((merged: merged, reason: reason));
     // Backlog drain: the push batch was capped — kick another cycle now.
     if (ok && drainMore) kickSync(kickDebounceMs);
     // v28 — دورة أنتجت دمجاً وتركت صفوفاً غير مدفوعة (نتيجة الدمج نفسها

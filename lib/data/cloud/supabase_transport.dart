@@ -34,7 +34,8 @@ class SupabaseTransport
         AuditTransport,
         StorageTransport,
         LicenseTransport,
-        NotificationsTransport {
+        NotificationsTransport,
+        AccountProbeTransport {
   SupabaseTransport({
     required this.baseUrl,
     required this.anonKey,
@@ -203,6 +204,14 @@ class SupabaseTransport
   // ── م134 — حصة التخزين (المرحلة ٣) ────────────────────────────────────────
   //  قناتان مع النظام المعتمد على الخادم: قراءة الحصة، وتبليغ القياس. كلاهما
   //  محصورٌ بـauth.uid() داخل الدالة، فلا يقرأ جهازٌ حصة غيره ولا يبلّغ عنه.
+
+  /// م199 — سؤالُ الخادم: هل هذا الحساب مهيَّأ؟ (قبل إظهار معالج الإعداد.)
+  /// قراءةٌ واحدة رخيصة — لا تنتظر سحباً كاملاً كي تحكم.
+  @override
+  Future<Map<String, Object?>> accountConfigProbe() async {
+    final data = await _rpc('account_config_probe', const {});
+    return data is Map ? data.cast<String, Object?>() : const {};
+  }
 
   /// حصة المستخدم واستهلاكه المبلَّغ: {used_bytes, file_count, quota_bytes}.
   @override
