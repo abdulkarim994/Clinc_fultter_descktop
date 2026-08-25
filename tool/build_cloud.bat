@@ -37,7 +37,9 @@ if "%PHONE_IDENTITY%"=="" set PHONE_IDENTITY=1
 if "%COLD_FETCH%"==""     set COLD_FETCH=1
 
 set VER=--build-number=%BUILD_NUM% --build-name=1.0.%BUILD_NUM%
-set DEFINES=--dart-define=SUPABASE_URL=%SUPABASE_URL% --dart-define=SUPABASE_ANON_KEY=%SUPABASE_ANON_KEY% --dart-define=R2_WORKER=%R2_WORKER% --dart-define=PHONE_IDENTITY=%PHONE_IDENTITY% --dart-define=COLD_FETCH=%COLD_FETCH%
+rem م206 — تاريخ البناء الحقيقي (YYYY-MM-DD) بدل الثابت المجمَّد.
+for /f %%i in ('powershell -NoProfile -Command "Get-Date -UFormat %%Y-%%m-%%d"') do set BUILD_DATE=%%i
+set DEFINES=--dart-define=BUILD_DATE=%BUILD_DATE% --dart-define=SUPABASE_URL=%SUPABASE_URL% --dart-define=SUPABASE_ANON_KEY=%SUPABASE_ANON_KEY% --dart-define=R2_WORKER=%R2_WORKER% --dart-define=PHONE_IDENTITY=%PHONE_IDENTITY% --dart-define=COLD_FETCH=%COLD_FETCH%
 set OBFUSCATE=--obfuscate --split-debug-info=build/symbols
 
 if "%MODE%"=="trial" (

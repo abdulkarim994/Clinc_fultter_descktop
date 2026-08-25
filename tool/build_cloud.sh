@@ -66,6 +66,8 @@ fi
 
 VER=(--build-number="$BUILD_NUM" --build-name="1.0.$BUILD_NUM")
 DEFINES=(
+  # م206 — تاريخ البناء الحقيقي: يقرؤه app_version.dart بدل الثابت المجمَّد.
+  --dart-define=BUILD_DATE="$(date -u +%Y-%m-%d)"
   --dart-define=SUPABASE_URL="$SUPABASE_URL"
   --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
   --dart-define=R2_WORKER="${R2_WORKER:-}"

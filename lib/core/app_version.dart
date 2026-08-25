@@ -16,7 +16,7 @@ library;
 
 import 'package:package_info_plus/package_info_plus.dart';
 
-import 'app_build.dart' show kAppStage, kAppBuildDate;
+import 'app_build.dart' show kAppStage, kAppBuildDate, kBuildDateDefine;
 
 /// النسخة المقروءة من الحزمة (تُملأ في الإقلاع). فارغةٌ قبل التهيئة أو في
 /// الاختبارات — والقارئ يسقط إلى [kAppStage] فلا يتغيّر سلوك الاختبارات.
@@ -28,6 +28,39 @@ String get appVersion => _installed.isEmpty ? kAppStage : _installed;
 /// هل قُرئت النسخة الحقيقية فعلاً؟ (للتشخيص لا للسلوك)
 bool get appVersionIsReal => _installed.isNotEmpty;
 
+/// م206 — زمنُ الحزمة المقروء من نظام التشغيل: `updateTime` (آخرُ كتابةٍ
+/// لملف التنصيب) وإلا `installTime`. أندرويد يعطيه من مدير الحزم،
+/// وويندوز من طوابع ملف التنفيذ نفسه. فارغٌ قبل التهيئة وفي الاختبارات.
+DateTime? _pkgBuiltAt;
+
+/// م206 — من أين جاء تاريخ البناء المعروض؟ للصدق في التسمية لا للسلوك:
+/// تعريفُ الترجمة تاريخُ بناءٍ حقيقي، وزمنُ الحزمة تاريخُ تنصيب.
+enum BuildDateSource { define, pkg, frozen }
+
+BuildDateSource get appBuildDateSource => kBuildDateDefine.trim().isNotEmpty
+    ? BuildDateSource.define
+    : (_pkgBuiltAt != null ? BuildDateSource.pkg : BuildDateSource.frozen);
+
+/// م206 — تاريخ البناء المعروض، متدرّجاً: تعريفُ الترجمة ← زمنُ الحزمة ←
+/// الثابتُ المجمَّد. فلا يبقى الحقلُ كاذباً على أي منصّة.
+String get appBuildDate => switch (appBuildDateSource) {
+  BuildDateSource.define => kBuildDateDefine.trim(),
+  BuildDateSource.pkg => _ymd(_pkgBuiltAt!),
+  BuildDateSource.frozen => kAppBuildDate,
+};
+
+/// م206 — تسميةُ الحقل تتبع مصدرَه: «تاريخ البناء» حين نعرفه حقاً، و«تاريخ
+/// التنصيب» حين نستدلّ عليه من ملف الحزمة — فلا نسمّي استدلالاً يقيناً.
+String get appBuildDateLabel =>
+    appBuildDateSource == BuildDateSource.pkg ? 'تاريخ التنصيب' : 'تاريخ البناء';
+
+String _two(int n) => n < 10 ? '0$n' : '$n';
+
+String _ymd(DateTime d) {
+  final l = d.toLocal();
+  return '${l.year}-${_two(l.month)}-${_two(l.day)}';
+}
+
 /// يقرأ النسخة من حزمة التنصيب. أفضل جهد: أي فشلٍ يُبقي السقوط الآمن.
 /// يُنادى مرةً في الإقلاع قبل بناء الواجهة.
 Future<void> initAppVersion() async {
@@ -35,6 +68,7 @@ Future<void> initAppVersion() async {
     final info = await PackageInfo.fromPlatform();
     final v = info.version.trim();
     if (v.isNotEmpty) _installed = v;
+    _pkgBuiltAt = info.updateTime ?? info.installTime;
   } catch (_) {
     /* منصّةٌ بلا قناة (اختبارات) — يبقى kAppStage */
   }
@@ -42,6 +76,9 @@ Future<void> initAppVersion() async {
 
 /// للاختبارات: ضبط النسخة يدوياً.
 void setAppVersionForTest(String v) => _installed = v.trim();
+
+/// للاختبارات: ضبط زمن الحزمة يدوياً (تمريرُ `null` يعيد الحالة البدئية).
+void setPkgBuiltAtForTest(DateTime? at) => _pkgBuiltAt = at;
 
 /// م196 — مقارنة إصدارات **دلالية**: تعيد سالباً إن كان [a] أقدم من [b]،
 /// صفراً إن تساويا، وموجباً إن كان [a] أحدث.
@@ -83,7 +120,8 @@ List<int> _parts(String raw) {
 }
 
 /// م196 — لافتة «حول التطبيق»: النسخة الحقيقية + تاريخ البناء.
-String get appVersionLabel => '$appVersion • $kAppBuildDate';
+/// م206 — والتاريخُ صار حقيقياً هو أيضاً (كان `kAppBuildDate` المجمَّد).
+String get appVersionLabel => '$appVersion • $appBuildDate';
 
 /// م196 — هل يجب إظهار إشعار تحديثٍ للنسخة الحالية؟
 ///

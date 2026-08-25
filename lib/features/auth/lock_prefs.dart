@@ -22,6 +22,8 @@
 ///      فالبصمة بوابةُ تسريعٍ فوق الرمز لا بديلاً عنه.
 library;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+
 import '../../data/db/local_db.dart';
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
 
@@ -43,8 +45,25 @@ void setLockOnStart(LocalDb db, bool enabled) {
   } catch (_) {/* أفضل جهد */}
 }
 
+/// م206 — هل تُطرَح البصمة أصلاً على هذه المنصّة؟ **الكمبيوتر: لا** (قرار
+/// المالك: «تفعيل الحماية للبصمة بالكمبيوتر ألغِها، فقط بالرقم حالياً»).
+///
+/// والقرارُ موضعُه هنا لا في الواجهة: إخفاءُ زرٍّ يترك المفتاحَ المخزَّن
+/// نافذاً في المنطق (`idle_lock` كان يقبل البصمةَ وحدها وسيلةَ فتحٍ ويعرضها
+/// على الغطاء)، فتبقى الميزةُ عاملةً بلا مقبضٍ يوقفها — وهو بالضبط ما تنهى
+/// عنه قاعدةُ المالك: الإنفاذُ في المنطق والواجهةُ مكمِّلة.
+bool biometricPlatformSupported() => switch (defaultTargetPlatform) {
+  TargetPlatform.android || TargetPlatform.iOS => true,
+  _ => false,
+};
+
 /// هل فعّل المالك دخول البصمة على هذا الجهاز؟ الغياب ⇒ لا (اختياريّ).
-bool biometricEnabled(LocalDb db) => '${getMetaValue(db, _kBiometricKey) ?? ''}' == '1';
+/// وعلى منصّةٍ لا تُطرَح فيها ⇒ لا مهما كان المخزَّن (م206) — فتصير كلُّ
+/// القراءات صحيحةً بموضعٍ واحد. والقيمةُ المخزَّنة لا تُمسّ: هاتفُ المالك
+/// نفسِه (بقاعدةٍ منقولة) يستعيدها كما كانت.
+bool biometricEnabled(LocalDb db) =>
+    biometricPlatformSupported() &&
+    '${getMetaValue(db, _kBiometricKey) ?? ''}' == '1';
 
 void setBiometricEnabled(LocalDb db, bool enabled) {
   try {
