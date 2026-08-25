@@ -13,7 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/app_build.dart' show kAppStage;
+import '../../core/app_version.dart'
+    show appVersion, appBuildDate, appBuildDateLabel;
 import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../data/sync/transport.dart' show LicenseTransport;
 import '../../features/auth/license_service.dart';
@@ -216,7 +217,11 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
               children: [
                 _kv('رقم الكود', '${_sub['code_prefix'] ?? '—'}'),
                 _kv('عدد الصور', '${meter.fileCount}'),
-                _kv('إصدار التطبيق', kAppStage),
+                // م206 — كان `kAppStage` الثابتَ المجمَّد على «v78» بينما
+                // المالك على بناءٍ أحدث: نفس علّة م196 في «حول التطبيق»،
+                // باقيةً هنا وحدها. والمصدرُ الآن واحد للشاشتين.
+                _kv('إصدار التطبيق', appVersion),
+                _kv(appBuildDateLabel, appBuildDate),
                 _kv('آخر تحقق', _dt(_t(_sub['last_verified']))),
                 _kv('آخر مزامنة', _dt(_t(_sub['last_sync']))),
               ],

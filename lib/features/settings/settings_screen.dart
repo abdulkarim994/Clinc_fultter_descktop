@@ -754,8 +754,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  '$quarantined عنصراً تحتاج انتباهاً — '
-                  'لم تصل الخادم بعد محاولات متكررة',
+                  // م206 — الصيغةُ السابقة («عنصراً تحتاج انتباهاً») تُقلق
+                  // ولا تُخبر: لا تقول ما العنصر، ولا أن البيانات سليمة،
+                  // ولا ما على المالك فعله. فصارت تشرح الثلاثة صريحاً.
+                  '$quarantined تعديلاً محفوظاً على هذا الجهاز لم يصل '
+                  'الخادم بعد عدة محاولات، فتوقّف الإرسال التلقائي. '
+                  'لا شيء ضائع — اضغط «أعد المحاولة» لإرساله الآن.',
                   key: const Key('quarantine-notice'),
                   style: TextStyle(
                     fontSize: 11.5,
@@ -2869,14 +2873,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             (v) => _setLockOnStartGated(v),
             key: const Key('set-lock-on-start'),
           ),
-          _toggleRow(
-            'الدخول بالبصمة',
-            'فتحٌ أسرع للقفل ببصمة الجهاز. يتطلّب تعيين رمز قفلٍ أولاً، '
-                'ويبقى الرمز متاحاً دائماً كبديل.',
-            _biometric,
-            (v) => _setBiometricGated(v),
-            key: const Key('set-biometric'),
-          ),
+          // م206 — البصمة على الهاتف وحده (قرار المالك): والحكمُ يأتي من
+          // `biometricPlatformSupported` نفسِها التي تُبطل المفتاحَ في
+          // المنطق، فلا يفترق ما يُعرَض عمّا يَنفُذ.
+          if (biometricPlatformSupported())
+            _toggleRow(
+              'الدخول بالبصمة',
+              'فتحٌ أسرع للقفل ببصمة الجهاز. يتطلّب تعيين رمز قفلٍ أولاً، '
+                  'ويبقى الرمز متاحاً دائماً كبديل.',
+              _biometric,
+              (v) => _setBiometricGated(v),
+              key: const Key('set-biometric'),
+            ),
           // م91/٤ — «رمز قفل التطبيق»: بندٌ لمن دخل بلا كلمة مرور (Google)
           // أو من عيّن رمزاً سابقاً. صاحبُ كلمة المرور لا يراه إطلاقاً —
           // كلمتُه هي مفتاح القفل كما كانت (انظر pinSettingsEntryVisible).
