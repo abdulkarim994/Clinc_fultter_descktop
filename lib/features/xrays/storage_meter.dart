@@ -33,6 +33,26 @@ const _kQuotaAt = 'xray.storage.quota_fetched_at';
 // لحسابٍ ممتلئ لمجرد أن جهازه الحالي لم يرفع شيئاً بعد.
 const _kServerUsed = 'xray.storage.server_used';
 
+/// م198 — **مساهمة الأجهزة الأخرى كما يصرّح بها الخادم**، لا كما نطرحها.
+///
+///  العلّة (لقطات المالك 2026-08-25): قبل الحذف 21.0م.ب و14 صورة ⇒ بعد حذف
+///  الأربع عشرة كلها 20.7م.ب وصفر صورة. حذفُ 14 صورة حرّر 0.3م.ب فقط.
+///
+///  الجذر: كان نصيبُ الغير يُخمَّن `serverUsed − lastReported`، و`serverUsed`
+///  كان يُكتب بالقيمة **المحسوبة محلياً** `max(الأجهزة، حقيقة الصفوف)` بينما
+///  `lastReported` مساهمةُ جهازنا وحدها — فالفرقُ بينهما تقديرُ صفوفنا نحن،
+///  يُقيَّد باسم غيرنا، ولا ينقص عند الحذف أبداً. القياس أثبته: الخادم يقول
+///  2,023,746 بايت لذلك الحساب والتطبيق يقول 20.7م.ب.
+///
+///  العلاج: الخادم يصدّر المكوّنات منفصلةً (`device_bytes` و`my_device_bytes`)
+///  فنخزّن الفرقَ **المعلوم** هنا. ولأنه يُعاد حسابه من حمولةٍ حيّة في كل
+///  جلب، فإنه ينزل مع الحذف كما يصعد مع الرفع — لا سقّاطة.
+const _kOthersUsed = 'xray.storage.others_used';
+
+/// م198 — علمٌ أن الخادم صرّح بالمكوّنات فعلاً. بدونه لا نستطيع تمييز
+/// «صرّح بصفر» من «خادمٌ قديم لم يصرّح»، فيعود التخمين ومعه السقّاطة.
+const _kOthersKnown = 'xray.storage.others_known';
+
 /// م191/أ — **آخر رقمٍ بلّغناه الخادم**، وهو مفتاح كسر «السقّاطة».
 ///
 /// العلة: كان `usedBytes = max(الخادمي، المحلي)`، فأيُّ `reportUp` ضائعٍ
@@ -140,9 +160,16 @@ class StorageMeter {
   /// الأساس المرجعي من الخادم (استهلاك الحساب كاملاً) — يُبذَر عند الدخول.
   int get _serverUsed => _readInt(_kServerUsed);
 
-  /// م191/أ — مساهمة **الأجهزة الأخرى** وحدها: رقمُ الخادم منقوصاً منه ما
-  /// بلّغناه نحن. سالبُه صفر (الخادم متأخّر عن تبليغنا — لا شيء لغيرنا).
+  /// مساهمة **الأجهزة الأخرى** وحدها.
+  ///
+  /// م198 — تُقرأ من تصريح الخادم (`device_bytes − my_device_bytes`) متى ورد،
+  /// وهو رقمٌ يُعاد حسابه في كل جلبٍ فينزل مع الحذف. والتخمينُ القديم
+  /// (`serverUsed − lastReported`) يبقى **تراجعاً لخادمٍ قديم** لا أكثر:
+  /// كان يقيّد تقديرَ صفوفنا باسم غيرنا فيصنع سقّاطةً لا تنزل.
   int get _othersUsed {
+    final declared = _readInt(_kOthersUsed);
+    if (declared > 0) return declared;
+    if (_readInt(_kOthersKnown) == 1) return 0; // صرّح الخادم بصفر — نحترمه
     final v = _serverUsed - _readInt(_kLastReported);
     return v > 0 ? v : 0;
   }
@@ -295,7 +322,7 @@ class StorageMeter {
     final cloud = _cloud;
     if (cloud == null) return;
     try {
-      final s = await cloud.getMyStorage();
+      final s = await cloud.getMyStorage(deviceId: _db.deviceId);
       final q = int.tryParse('${s['quota_bytes'] ?? ''}') ?? 0;
       if (q > 0) {
         _writeInt(_kQuota, q);
@@ -314,6 +341,10 @@ class StorageMeter {
         final u = int.tryParse('${s['used_bytes'] ?? ''}') ?? 0;
         _writeInt(_kServerUsed, u < 0 ? 0 : u);
       }
+      // م198 — المكوّنات المصرَّحة: نصيبُ الغير = مجموع الأجهزة ناقص مساهمتنا.
+      // يُعاد حسابه من حمولةٍ حيّة في كل جلب، فينزل مع الحذف — وهذا هو
+      // كسرُ السقّاطة التي أنتجت «20.7م.ب بلا صورةٍ واحدة».
+      _absorbComponents(s);
     } catch (_) {
       /* يبقى المخبَّأ — فشل آمن */
     }
@@ -353,12 +384,19 @@ class StorageMeter {
         // يأخذ الأكبر بينها وبين إعادة عدّ الصفوف — فتبليغُ المجموع الكامل
         // من جهازين كان سيضاعف الرقم.
         final mine = _localSum;
-        final used = usedBytes;
-        await cloud.reportMyStorage(mine, _sizes().length);
-        // نجح التبليغ ⇒ الخادم يحمل رقمنا الآن، ونصيبُ الغير فيه صفر.
-        // الخادم يحمل الآن مساهمتنا؛ ورقمُه الكلي لا يقل عن قياسنا الفعّال.
-        _writeInt(_kServerUsed, used);
+        final res = await cloud.reportMyStorage(
+          mine,
+          _sizes().length,
+          deviceId: _db.deviceId,
+        );
         _writeInt(_kLastReported, mine);
+        // م198 — **رقمُ الخادم كما ورد، لا قياسُنا المحسوب.** كتابةُ المحسوب
+        // هنا كانت الخطأ عينَه: تُضخّم `server_used` بتقدير صفوفنا، ثم يُقرأ
+        // الفرقُ عن `last_reported` باسم «نصيب الغير» فيتجمّد ولا ينزل
+        // بالحذف. الردُّ يحمل الحقيقة الحيّة — نأخذها ولا نخترعها.
+        final ru = int.tryParse('${res['used_bytes'] ?? ''}');
+        if (ru != null && ru >= 0) _writeInt(_kServerUsed, ru);
+        _absorbComponents(res);
       } while (_reportAgain);
     } catch (_) {
       /* أفضل جهد — لا نلمس المخبَّأ عند الفشل */
@@ -366,6 +404,21 @@ class StorageMeter {
       _reporting = null;
       _reportAgain = false;
     }
+  }
+
+  /// م198 — يمتصّ مكوّنات الحقيقة من حمولة الخادم إن صرّح بها.
+  ///
+  ///  الخادم (م198) يعيد `device_bytes` (مجموع مساهمات الأجهزة الحيّة) و
+  ///  `my_device_bytes` (مساهمتنا). الفرقُ بينهما نصيبُ الغير **معلوماً**،
+  ///  فلا نطرح «آخر ما بلّغناه» من رقمٍ يخالطه تقديرُ صفوفنا. خادمٌ قديم لا
+  ///  يصرّح ⇒ لا نلمس شيئاً ويبقى التراجع القديم عاملاً.
+  void _absorbComponents(Map<String, Object?> s) {
+    if (!s.containsKey('device_bytes')) return;
+    final dev = int.tryParse('${s['device_bytes'] ?? ''}') ?? 0;
+    final mine = int.tryParse('${s['my_device_bytes'] ?? ''}') ?? 0;
+    final others = dev - mine;
+    _writeInt(_kOthersUsed, others > 0 ? others : 0);
+    _writeInt(_kOthersKnown, 1);
   }
 
   /// إعادة ضبطٍ كامل (تبديل حساب) — يُستدعى مع مسح بيانات الحساب.
@@ -376,6 +429,8 @@ class StorageMeter {
       _kQuotaAt,
       _kServerUsed,
       _kLastReported, // م191/أ
+      _kOthersUsed, // م198
+      _kOthersKnown, // م198
     ]) {
       _db.execute('DELETE FROM metadata WHERE key = ?', [k]);
     }
@@ -388,6 +443,8 @@ class StorageMeter {
     'rows_bytes': rowsTruth.bytes,
     'rows_files': rowsFileCount,
     'unsized': unsizedFiles,
+    'others': _othersUsed,
+    'mine': _localSum,
     'quota': quotaBytes,
     'ratio': ratio,
     'level': level.name,

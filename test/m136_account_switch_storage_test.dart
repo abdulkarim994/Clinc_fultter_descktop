@@ -26,13 +26,17 @@ class _Cloud implements StorageTransport {
   bool failing = false;
 
   @override
-  Future<Map<String, Object?>> getMyStorage() async => {
+  Future<Map<String, Object?>> getMyStorage({String? deviceId}) async => {
     'used_bytes': used,
     'file_count': 0,
     'quota_bytes': quota,
   };
   @override
-  Future<Map<String, Object?>> reportMyStorage(int u, int f) async {
+  Future<Map<String, Object?>> reportMyStorage(
+    int u,
+    int f, {
+    String? deviceId,
+  }) async {
     if (failing) throw Exception('شبكة');
     reported = u;
     used = u; // كتابةٌ مطلقة كما في 0051_storage_quota_rpcs.sql

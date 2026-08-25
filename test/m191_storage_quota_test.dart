@@ -44,11 +44,15 @@ class _Cloud implements StorageTransport {
   final reports = <int>[];
 
   @override
-  Future<Map<String, Object?>> getMyStorage() async =>
+  Future<Map<String, Object?>> getMyStorage({String? deviceId}) async =>
       {'used_bytes': used, 'file_count': 0, 'quota_bytes': quota};
 
   @override
-  Future<Map<String, Object?>> reportMyStorage(int u, int f) async {
+  Future<Map<String, Object?>> reportMyStorage(
+    int u,
+    int f, {
+    String? deviceId,
+  }) async {
     reports.add(u);
     used = u;
     return {'used_bytes': u, 'file_count': f, 'quota_bytes': quota};

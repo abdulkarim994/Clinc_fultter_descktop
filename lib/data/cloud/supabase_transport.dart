@@ -206,8 +206,9 @@ class SupabaseTransport
 
   /// حصة المستخدم واستهلاكه المبلَّغ: {used_bytes, file_count, quota_bytes}.
   @override
-  Future<Map<String, Object?>> getMyStorage() async {
-    final data = await _rpc('get_my_storage', const {});
+  Future<Map<String, Object?>> getMyStorage({String? deviceId}) async {
+    // م198 — نمرّر معرّف الجهاز فيعيد الخادم مساهمتَنا مفصولةً عن المجموع.
+    final data = await _rpc('get_my_storage', {'p_device_id': deviceId});
     return data is Map ? data.cast<String, Object?>() : const {};
   }
 
@@ -269,11 +270,14 @@ class SupabaseTransport
   @override
   Future<Map<String, Object?>> reportMyStorage(
     int usedBytes,
-    int fileCount,
-  ) async {
+    int fileCount, {
+    String? deviceId,
+  }) async {
     final data = await _rpc('report_my_storage', {
       'p_used_bytes': usedBytes,
       'p_file_count': fileCount,
+      // م198 — بلا هذا كانت كل الأجهزة تتقاسم صفَّ `legacy` الواحد.
+      'p_device_id': deviceId,
     });
     return data is Map ? data.cast<String, Object?>() : const {};
   }

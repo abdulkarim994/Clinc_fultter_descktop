@@ -79,14 +79,18 @@ class _FakeStorageCloud implements StorageTransport {
   final reports = <(int, int)>[];
 
   @override
-  Future<Map<String, Object?>> getMyStorage() async => const {
+  Future<Map<String, Object?>> getMyStorage({String? deviceId}) async => const {
     'used_bytes': 0,
     'file_count': 0,
     'quota_bytes': 200 * 1024 * 1024,
   };
 
   @override
-  Future<Map<String, Object?>> reportMyStorage(int used, int files) async {
+  Future<Map<String, Object?>> reportMyStorage(
+    int used,
+    int files, {
+    String? deviceId,
+  }) async {
     reports.add((used, files));
     return {'used_bytes': used, 'file_count': files, 'quota_bytes': 1 << 30};
   }

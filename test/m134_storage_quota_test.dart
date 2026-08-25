@@ -16,7 +16,7 @@ class FakeStorageCloud implements StorageTransport {
   final reports = <(int, int)>[];
 
   @override
-  Future<Map<String, Object?>> getMyStorage() async => {
+  Future<Map<String, Object?>> getMyStorage({String? deviceId}) async => {
     'used_bytes': serverUsed,
     'file_count': 0,
     'quota_bytes': quota,
@@ -25,8 +25,9 @@ class FakeStorageCloud implements StorageTransport {
   @override
   Future<Map<String, Object?>> reportMyStorage(
     int usedBytes,
-    int fileCount,
-  ) async {
+    int fileCount, {
+    String? deviceId,
+  }) async {
     reports.add((usedBytes, fileCount));
     return {
       'used_bytes': usedBytes,
@@ -140,8 +141,12 @@ void main() {
 /// سحابة ترمي دائماً — لاختبار الفشل الآمن.
 class _ThrowingCloud implements StorageTransport {
   @override
-  Future<Map<String, Object?>> getMyStorage() async => throw Exception('net');
+  Future<Map<String, Object?>> getMyStorage({String? deviceId}) async => throw Exception('net');
   @override
-  Future<Map<String, Object?>> reportMyStorage(int u, int f) async =>
+  Future<Map<String, Object?>> reportMyStorage(
+    int u,
+    int f, {
+    String? deviceId,
+  }) async =>
       throw Exception('net');
 }
