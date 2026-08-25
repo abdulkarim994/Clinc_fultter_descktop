@@ -42,6 +42,7 @@ import '../queue/queue_add_sheet.dart' show showQueueAddSheet;
 import '../queue/queue_screen.dart';
 import '../xrays/pending_uploads_dialog.dart';
 import '../../core/utils/js_compat.dart';
+import 'net_chip.dart' show NetChip, syncNowWithProbe;
 
 class ShellTab {
   const ShellTab(this.id, this.label, this.icon);
@@ -377,7 +378,8 @@ class AppShellScreen extends ConsumerWidget {
     final syncUi = ref.watch(syncUiProvider);
     // م25 — الحالة الحية من خدمة الشبكة الموحدة (وصلة + وصول مؤكد):
     // «متصل الآن/غير متصل» يتبدل فعلاً مع الشبكة (كان مثبتاً متصلاً).
-    final online = ref.watch(onlineProvider);
+    // م208 — الطورُ الثلاثي: قبل أول حسمٍ لا نُدّعي اتصالاً.
+    final phase = ref.watch(netPhaseProvider);
     // م26 — عدد الصور بانتظار الرفع (أيقونة بجانب زر المزامنة).
     final pendingX = ref.watch(pendingXrayUploadsProvider);
 
@@ -470,30 +472,7 @@ class AppShellScreen extends ConsumerWidget {
                       // م41 — تقليص رشيق عند تكبير الخط بدل الفيضان.
                       FittedBox(
                         fit: BoxFit.scaleDown,
-                        child: Row(
-                        children: [
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: online
-                                  ? const Color(0xFF4ADE80)
-                                  : const Color(0xFFF87171),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            online ? 'متصل الآن' : 'غير متصل',
-                            style: TextStyle(
-                              fontSize: 9, // ٨px كالأصل (÷ المعايرة)
-                              color: online
-                                  ? const Color(0xFF4ADE80)
-                                  : const Color(0xFFF87171),
-                            ),
-                          ),
-                        ],
-                        ),
+                        child: NetChip(phase: phase, fontSize: 9),
                       ),
                     ],
                   ),
@@ -520,21 +499,7 @@ class AppShellScreen extends ConsumerWidget {
                   spinning: syncUi.syncing,
                   onTap: syncUi.syncing
                       ? null
-                      : () {
-                          // م25 — توأم الأصل: أوفلاين لا دورة، رسالة
-                          // «الوضع غير متصل — العمل محلياً».
-                          if (!ref.read(onlineProvider)) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text(
-                                      'الوضع غير متصل — العمل محلياً')),
-                            );
-                            return;
-                          }
-                          ref
-                              .read(syncUiProvider.notifier)
-                              .manualSync();
-                        },
+                      : () => syncNowWithProbe(context, ref),
                 ),
                 const SizedBox(width: 6),
                 // شريحة الشهر — brand-hdr-inp: خلفية بيضاء 8%، حد ذهبي

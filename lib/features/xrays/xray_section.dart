@@ -4,8 +4,10 @@
 /// حالات (سبينر استرجاع من R2 / فشل أحمر بصورة مكسورة / الصورة)، تحديد
 /// متعدد بالضغط المطوّل 500ms (شريط أحمر «N محددة» + حذف/إلغاء + مربعات ✓)،
 /// عرض تفصيلي بصفوف خضراء شفافة (اسم + تاريخ عربي + شارة «مرفوعة»/«بانتظار
-/// الرفع» + أزرار مربعة للتسمية والحذف + تسمية سطرية يحفظها Enter)، وزر
-/// رفع بحد متقطع «إرفاق صور أشعة» يتحول أثناء الرفع إلى «جاري التحميل...».
+/// الرفع» + أزرار مربعة للتسمية والحذف + تسمية سطرية يحفظها Enter).
+/// وشارةُ «جاري التحميل...» أثناء الرفع. م207 — وزرُّ الرفع المتقطع
+/// الذي كان هنا حُذف: كان مدخلاً ثانياً لنفس `_upload` التي يناديها
+/// الزرُّ العائم في البطاقة، فصار المدخلُ واحداً صريحاً.
 /// الأونلاين: مصغرة غائبة تُسترجَع من R2 في الخلفية (والفشل يعلَّم أحمر
 /// وتُمنح فرصة جديدة عند عودة الاتصال)، والرفع المتصل يصرَّف فوراً برسالة
 /// «تم رفع صور الأشعة بنجاح» مقابل «تم حفظ الصور — سيتم رفعها تلقائياً عند
@@ -18,13 +20,14 @@ import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart' show jsOr;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
-import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import '../../core/theme/app_theme.dart';
 import '../../data/sync/db_sync.dart'
     show getMetaJson, getMetaValue, setMetaJson;
@@ -38,15 +41,41 @@ import '../staff/staff_gate.dart' show gateStaff;
 
 typedef XrayPick = Future<List<(String, Uint8List)>> Function();
 
+/// م207 — لواحقُ الصور المقبولة: مرشِّحُنا نحن لا مرشِّحُ النظام (انظر
+/// [defaultXrayPick]).
+const List<String> kXrayExtensions = ['jpg', 'jpeg', 'png', 'webp', 'bmp'];
+
+/// هل الاسمُ صورةٌ مقبولة؟ يُقاس على اللاحقة بلا حساسيةٍ لحالة الأحرف.
+bool isAcceptedXrayName(String name) {
+  final dot = name.lastIndexOf('.');
+  if (dot < 0 || dot == name.length - 1) return false;
+  return kXrayExtensions.contains(name.substring(dot + 1).toLowerCase());
+}
+
 /// منتقي «الملفات» الافتراضي — file_selector (منتقي مستندات النظام؛ لا
 /// يحتاج إذناً)؛ الاختبارات تستبدله.
+///
+/// م207 — بلاغ المالك: «من الملفات» لا يفتح مديرَ الملفات. والسببُ مقيسٌ في
+/// `file_selector_android`: كلُّ لاحقةٍ تُترجَم نوعاً MIME وتُحقن في
+/// `EXTRA_MIME_TYPES`، فيهبط منتقي SAF على جِذر **الصور** بدل مستعرض
+/// الملفات — منتقي صورٍ ثانٍ لا مديرَ ملفات، وهو عينُ ما اشتكى منه.
+///
+/// فعلى أندرويد نُسقط قيدَ النوع (فيبقى `*/*` وحده ⇒ المستعرضُ الحقيقي
+/// بمجلداته)، **ونرشِّح نحن** اللواحقَ بعد الاختيار — فلا يتسرّب غيرُ
+/// الصور. وعلى الكمبيوتر يبقى القيدُ كما هو: حوارُ ويندوز يعرض المجلدات
+/// أصلاً، والقيدُ هناك راحةٌ لا حجاب.
 Future<List<(String, Uint8List)>> defaultXrayPick() async {
-  const group = XTypeGroup(
-    label: 'صور',
-    extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp'],
+  const group = XTypeGroup(label: 'صور', extensions: kXrayExtensions);
+  final onAndroid = defaultTargetPlatform == TargetPlatform.android;
+  final files = await openFiles(
+    acceptedTypeGroups: onAndroid ? const <XTypeGroup>[] : const [group],
   );
-  final files = await openFiles(acceptedTypeGroups: [group]);
-  return [for (final f in files) (f.name, await f.readAsBytes())];
+  final out = <(String, Uint8List)>[];
+  for (final f in files) {
+    if (onAndroid && !isAcceptedXrayName(f.name)) continue;
+    out.add((f.name, await f.readAsBytes()));
+  }
+  return out;
 }
 
 final xrayFilePickProvider = Provider<XrayPick>((ref) => defaultXrayPick);
@@ -224,15 +253,13 @@ class _XraySectionState extends ConsumerState<XraySection> {
   /// م39 — مصدر الصور: ورقة سفلية بخيارين (توأم خيارات النظام التي
   /// يعرضها input type=file في الأصل): «من المعرض» أو «من الملفات».
   Future<XrayPick?> _pickSource() {
-    // نسخة الكمبيوتر: الخياران في حوار مركزي بدل الورقة السفلية —
-    // مسار الهاتف أدناه كما هو حرفياً.
+    // م207 — الكمبيوتر: **لا حوارَ مصدرٍ أصلاً**. الخيارُ الآخر «من
+    // المعرض» هو منتقي صور الهاتف (image_picker) ولا وجودَ له على ويندوز،
+    // فكان الحوارُ يسأل سؤالاً بجوابٍ واحد: نقرةٌ زائدة قبل كل رفع. والزرُّ
+    // يفتح مستعرضَ الملفات مباشرةً كما طلب المالك. ومسارُ الهاتف أدناه
+    // كما هو حرفياً — الخياران باقيان حيث لهما معنى.
     if (isDesktopUi(context)) {
-      return showDesktopDialog<XrayPick>(
-        context,
-        title: 'مصدر الصور',
-        width: 380,
-        builder: _pickBody,
-      );
+      return Future.value(ref.read(xrayFilePickProvider));
     }
     return showModalBottomSheet<XrayPick>(
       context: context,
@@ -979,45 +1006,6 @@ class _XraySectionState extends ConsumerState<XraySection> {
                 ],
               ),
             )
-          else
-            CustomPaint(
-              painter: _DashedRRectPainter(
-                color: const Color.fromRGBO(27, 94, 71, .25),
-                radius: 14,
-                strokeWidth: 2,
-              ),
-              child: Material(
-                color: const Color.fromRGBO(27, 94, 71, .04),
-                borderRadius: BorderRadius.circular(14),
-                child: InkWell(
-                  key: const Key('xray-upload'),
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: _upload,
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 10),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.upload_rounded,
-                          size: 14,
-                          color: BrandColors.brand700,
-                        ),
-                        SizedBox(width: 6),
-                        Text(
-                          'إرفاق صور أشعة',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: BrandColors.brand700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -1530,45 +1518,3 @@ class _XraySectionState extends ConsumerState<XraySection> {
   }
 }
 
-/// حد متقطع لمستطيل مدوّر — زر الرفع «إرفاق صور أشعة» التوأم
-/// (border: 2px dashed).
-class _DashedRRectPainter extends CustomPainter {
-  const _DashedRRectPainter({
-    required this.color,
-    required this.radius,
-    this.strokeWidth = 2,
-  });
-
-  final Color color;
-  final double radius;
-  final double strokeWidth;
-  static const double dash = 6;
-  static const double gap = 4;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth;
-    final rrect = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(radius),
-    );
-    final path = Path()..addRRect(rrect);
-    for (final metric in path.computeMetrics()) {
-      var dist = 0.0;
-      while (dist < metric.length) {
-        final end = (dist + dash).clamp(0.0, metric.length);
-        canvas.drawPath(metric.extractPath(dist, end), paint);
-        dist = end + gap;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DashedRRectPainter old) =>
-      old.color != color ||
-      old.radius != radius ||
-      old.strokeWidth != strokeWidth;
-}

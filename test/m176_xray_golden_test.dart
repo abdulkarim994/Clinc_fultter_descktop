@@ -179,12 +179,12 @@ void main() {
     await settle(t);
     // رفع صورة (أونلاين — تُرفع فوراً فتظهر النقطة الحمراء).
     await t.scrollUntilVisible(
-      find.byKey(const Key('xray-upload')),
+      find.byKey(const Key('pp-fab-upload')),
       300,
       scrollable: find.byType(Scrollable).first,
     );
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('xray-upload')), warnIfMissed: false);
+    await t.tap(find.byKey(const Key('pp-fab-upload')), warnIfMissed: false);
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
     await t.tap(find.byKey(const Key('xr-src-files')));

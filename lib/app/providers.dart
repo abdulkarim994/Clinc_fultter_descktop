@@ -279,6 +279,17 @@ final licenseServiceProvider = Provider<LicenseService>((ref) {
 /// تُغذّى من خدمة NetworkStatus (وصلة + تأكيد وصول) — لا تُكتب من غيرها.
 final onlineProvider = StateProvider<bool>((ref) => true);
 
+/// م208 — طورُ الاتصال للواجهة **ثلاثيّ**: قبل أول حسمٍ حقيقي لا نقول
+/// «متصل» ولا «غير متصل» — نقول «يحاول الاتصال».
+///
+/// ولماذا مزوّدٌ ثانٍ بدل تغيير [onlineProvider]: ذاك بوابةُ محرك المزامنة
+/// (`isOnline`) وعقدُها ثنائيٌّ في عشرات المواضع؛ فتغييرُ نوعه يمسّ منطق
+/// المزامنة كلَّه من أجل عرضٍ في الشريط. فالبوابةُ كما هي، والواجهةُ تقرأ
+/// طورَها من هنا.
+enum NetPhase { checking, online, offline }
+
+final netPhaseProvider = StateProvider<NetPhase>((ref) => NetPhase.checking);
+
 /// خدمة الشبكة الموحدة: حالة الوصلة (connectivity_plus) + تأكيد وصول
 /// حقيقي بطلب HEAD إلى Supabase (مهلة 5 ثوانٍ، دورية 15 ثانية) — لأن
 /// حالة الوصلة تكذب على أندرويد (واي-فاي بلا إنترنت). في الوضع المحلي
@@ -303,7 +314,12 @@ final networkStatusProvider = Provider<NetworkStatus>((ref) {
     ),
     probe: probe,
   );
-  svc.listeners.add((v) => ref.read(onlineProvider.notifier).state = v);
+  svc.listeners.add((v) {
+    ref.read(onlineProvider.notifier).state = v;
+    // م208 — الطورُ يُحسم مع أول بلاغٍ حقيقي، فلا يبقى «يتحقّق» معلّقاً.
+    ref.read(netPhaseProvider.notifier).state =
+        v ? NetPhase.online : NetPhase.offline;
+  });
   svc.start();
   ref.onDispose(svc.dispose);
   return svc;
