@@ -314,7 +314,13 @@ class AppShellScreen extends ConsumerWidget {
         for (final u in staffStore.listActive())
           if ('${u['id'] ?? ''}' == id) u,
       ];
-      if (live.isEmpty) {
+      // م203 — وكذلك من **غُيِّرت كلمةُ مروره** من جهازٍ آخر أو من لوحة
+      // التحكم: بصمةُ `pwdAt` في الصف الحيّ تخالف بصمةَ الجلسة ⇒ خروجٌ
+      // إجباري. جلسةٌ فُتحت بالكلمة القديمة لا يجوز أن تنجو من تغييرها،
+      // وإلا لبقي من نُسيت كلمتُه داخلاً بعد إعادة التعيين.
+      final pwdChanged = live.isNotEmpty &&
+          '${live.single['pwdAt'] ?? ''}' != '${session['pwdAt'] ?? ''}';
+      if (live.isEmpty || pwdChanged) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           applyStaffSession(null);
           ref.read(currentStaffProvider.notifier).state = null;
