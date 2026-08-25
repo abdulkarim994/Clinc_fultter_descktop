@@ -621,6 +621,11 @@ class _DesktopRecordsScreenState
             clinicCards: cards,
             currency: cur,
             clinicFilter: _clinicFilter,
+            // م205 — عيادات القراءة-فقط: المصدرُ نفسه الذي تلوّن به بوابة
+            // الهاتف بطاقاتها. كانت شجرةُ الكمبيوتر كلُّها لا تقرؤه —
+            // فالمنطق يعمل (الكتابة تُرفض في الطبقة الدنيا) والدلالةُ
+            // البصرية غائبة: عيادةٌ محمية تبدو عاديةً تماماً.
+            readonlyClinics: ref.watch(readonlyClinicsProvider),
             // م155 — مدخل التحاليل الثلاثية الثابت (خلف علم الميزة).
             // م168 — أو بوجود تاريخٍ ظاهر قبل الإيقاف (عرضٌ تاريخي فقط).
             showAnalysesEntry: triHasVisibleHistory(
@@ -711,6 +716,7 @@ class _MasterPanel extends StatelessWidget {
     required this.clinicCards,
     required this.currency,
     required this.clinicFilter,
+    required this.readonlyClinics,
     required this.showAnalysesEntry,
     required this.analysesSelected,
     required this.onOpenAnalyses,
@@ -747,6 +753,9 @@ class _MasterPanel extends StatelessWidget {
   final List<ClinicCard> clinicCards;
   final String currency;
   final String? clinicFilter;
+
+  /// م205 — أسماء عيادات القراءة-فقط (من [readonlyClinicsProvider]).
+  final Set<String> readonlyClinics;
   final bool showAnalysesEntry;
   final bool analysesSelected;
   final VoidCallback onOpenAnalyses;
@@ -934,6 +943,7 @@ class _MasterPanel extends StatelessWidget {
               cards: clinicCards,
               currency: currency,
               selected: clinicFilter,
+              readonly: readonlyClinics,
               expanded: clinicStripExpanded,
               onChanged: onClinicChanged,
               onToggleExpand: onToggleClinicStrip,
@@ -1261,6 +1271,7 @@ class _ClinicStrip extends StatelessWidget {
     required this.cards,
     required this.currency,
     required this.selected,
+    required this.readonly,
     required this.expanded,
     required this.onChanged,
     required this.onToggleExpand,
@@ -1269,6 +1280,9 @@ class _ClinicStrip extends StatelessWidget {
   final List<ClinicCard> cards;
   final String currency;
   final String? selected;
+
+  /// م205 — أسماء القراءة-فقط: تصل الرقائقَ والبطاقات معاً.
+  final Set<String> readonly;
   final bool expanded;
   final ValueChanged<String?> onChanged;
   final VoidCallback onToggleExpand;
@@ -1288,11 +1302,13 @@ class _ClinicStrip extends StatelessWidget {
                   cards: cards,
                   currency: currency,
                   selected: selected,
+                  readonly: readonly,
                   onChanged: onChanged,
                 )
               : _CollapsedChips(
                   cards: cards,
                   selected: selected,
+                  readonly: readonly,
                   onChanged: onChanged,
                 ),
         ),
@@ -1335,11 +1351,13 @@ class _CollapsedChips extends StatelessWidget {
   const _CollapsedChips({
     required this.cards,
     required this.selected,
+    required this.readonly,
     required this.onChanged,
   });
 
   final List<ClinicCard> cards;
   final String? selected;
+  final Set<String> readonly;
   final ValueChanged<String?> onChanged;
 
   @override
@@ -1368,6 +1386,8 @@ class _CollapsedChips extends StatelessWidget {
               // العدّاد المدمج «· ن» = عدد مرضى العيادة (بلا مبالغ فمرئي للكل).
               count: c.patientCount,
               selected: selected == c.name,
+              // م205 — بنفس مطابقة الهاتف (بالتشذيب).
+              readonly: readonly.contains(c.name.trim()),
               onTap: () =>
                   onChanged(selected == c.name ? null : c.name),
             ),
@@ -1386,6 +1406,7 @@ class _ClinicChip extends StatelessWidget {
     required this.onTap,
     this.icon,
     this.count,
+    this.readonly = false,
   });
 
   final String keyId;
@@ -1395,13 +1416,26 @@ class _ClinicChip extends StatelessWidget {
   final IconData? icon;
   final int? count;
 
+  /// م205 — قراءة-فقط: نفسُ مفردة الهاتف (رمادي + قفل) — تبقى قابلةً
+  /// للنقر للعرض والبحث، والتمايزُ بصريٌّ لا وظيفي (الصدُّ في طبقة
+  /// الكتابة كما هو).
+  final bool readonly;
+
   @override
   Widget build(BuildContext context) {
-    final Color fg = selected ? Colors.white : BrandColors.brandText;
+    final Color fg = selected
+        ? Colors.white
+        : readonly
+            ? BrandColors.ink.withValues(alpha: .55)
+            : BrandColors.brandText;
     return Padding(
       padding: const EdgeInsetsDirectional.only(end: 6),
       child: Material(
-        color: selected ? BrandColors.brand600 : BrandColors.surface,
+        color: selected
+            ? BrandColors.brand600
+            : readonly
+                ? BrandColors.ink.withValues(alpha: .04)
+                : BrandColors.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
           side: BorderSide(
@@ -1415,7 +1449,12 @@ class _ClinicChip extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (icon != null) ...[
+              if (readonly) ...[
+                Icon(Icons.lock_outline_rounded,
+                    size: 12,
+                    color: selected ? Colors.white : BrandColors.mut),
+                const SizedBox(width: 4),
+              ] else if (icon != null) ...[
                 Icon(icon, size: 13, color: fg),
                 const SizedBox(width: 5),
               ],
@@ -1449,12 +1488,14 @@ class _ExpandedCards extends StatelessWidget {
     required this.cards,
     required this.currency,
     required this.selected,
+    required this.readonly,
     required this.onChanged,
   });
 
   final List<ClinicCard> cards;
   final String currency;
   final String? selected;
+  final Set<String> readonly;
   final ValueChanged<String?> onChanged;
 
   @override
@@ -1478,6 +1519,7 @@ class _ExpandedCards extends StatelessWidget {
               card: c,
               currency: currency,
               selected: selected == c.name,
+              readonly: readonly.contains(c.name.trim()),
               onTap: () =>
                   onChanged(selected == c.name ? null : c.name),
             ),
@@ -1554,12 +1596,16 @@ class _ClinicCard extends StatelessWidget {
     required this.currency,
     required this.selected,
     required this.onTap,
+    this.readonly = false,
   });
 
   final ClinicCard card;
   final String currency;
   final bool selected;
   final VoidCallback onTap;
+
+  /// م205 — قراءة-فقط: مفردةُ الهاتف نفسها (رمادي + قفل + «قراءة فقط»).
+  final bool readonly;
 
   @override
   Widget build(BuildContext context) {
@@ -1572,7 +1618,9 @@ class _ClinicCard extends StatelessWidget {
     return Material(
       color: selected
           ? BrandColors.brand600.withValues(alpha: .06)
-          : BrandColors.surface,
+          : readonly
+              ? BrandColors.ink.withValues(alpha: .04)
+              : BrandColors.surface,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
@@ -1585,16 +1633,22 @@ class _ClinicCard extends StatelessWidget {
           padding:
               const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           child: Row(children: [
-            // ① قرص الأيقونة.
+            // ① قرص الأيقونة — قفلٌ رمادي للقراءة-فقط (كالهاتف حرفياً).
             Container(
               width: 26,
               height: 26,
               decoration: BoxDecoration(
-                color: const Color.fromRGBO(27, 94, 71, .1),
+                color: readonly
+                    ? BrandColors.ink.withValues(alpha: .08)
+                    : const Color.fromRGBO(27, 94, 71, .1),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.home_work_outlined,
-                  size: 14, color: BrandColors.brand),
+              child: Icon(
+                  readonly
+                      ? Icons.lock_outline_rounded
+                      : Icons.home_work_outlined,
+                  size: 14,
+                  color: readonly ? BrandColors.mut : BrandColors.brand),
             ),
             const SizedBox(width: 8),
             // ② الاسم + سطر الإحصاء الخفيف.
@@ -1602,13 +1656,37 @@ class _ClinicCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(card.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: BrandColors.brandText)),
+                  Row(children: [
+                    Flexible(
+                      child: Text(card.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: readonly
+                                  ? BrandColors.ink.withValues(alpha: .55)
+                                  : BrandColors.brandText)),
+                    ),
+                    if (readonly) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        key: Key('dr-clinic-ro-badge-${card.name}'),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: BrandColors.ink.withValues(alpha: .07),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text('قراءة فقط',
+                            style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                color: BrandColors.ink
+                                    .withValues(alpha: .6))),
+                      ),
+                    ],
+                  ]),
                   const SizedBox(height: 1),
                   Text(
                       '${card.patientCount} مريض · '
