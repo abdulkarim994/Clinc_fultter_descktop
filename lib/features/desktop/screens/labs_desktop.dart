@@ -244,8 +244,10 @@ class _DesktopLabsScreenState extends ConsumerState<DesktopLabsScreen> {
           subtitle: month,
           currency: ref.read(currencyProvider),
           cards: labCards(labs, prosthetics: prosthetics, month: month));
+      if (!mounted) return;
       final msg = await printOrSharePdf(
-          ref.read(dbDirProvider), bytes, 'labs_values.pdf');
+          ref.read(dbDirProvider), bytes, 'labs_values.pdf',
+          context: context);
       if (mounted) _snack(msg);
     } catch (e) {
       if (mounted) _snack('تعذّرت الطباعة');
@@ -282,8 +284,10 @@ class _DesktopLabsScreenState extends ConsumerState<DesktopLabsScreen> {
           currency: ref.read(currencyProvider),
           rows: labMonthRows(lab, prosthetics: prosthetics, month: month),
           byClinic: byClinic);
+      if (!mounted) return;
       final msg = await printOrSharePdf(
-          ref.read(dbDirProvider), bytes, 'lab_$lab.pdf');
+          ref.read(dbDirProvider), bytes, 'lab_$lab.pdf',
+          context: context);
       if (mounted) _snack(msg);
     } catch (e) {
       if (mounted) _snack('تعذّرت الطباعة');

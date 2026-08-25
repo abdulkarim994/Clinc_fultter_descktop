@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/material.dart' show BuildContext;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -18,6 +19,8 @@ import 'package:printing/printing.dart';
 import '../../app/providers.dart' show appConfigProvider;
 import '../../data/db/local_db.dart' show LocalDb;
 import '../patients/audit_trail.dart' show AuditAction, recordAudit;
+import '../desktop/desktop_gate.dart' show isDesktopUi;
+import 'pdf_preview_screen.dart' show showDesktopPdfPreview;
 import 'reports.dart';
 import '../staff/staff_gate.dart' show staffAllowed;
 
@@ -94,6 +97,11 @@ final pdfFontsProvider = FutureProvider<PdfFonts>((ref) async {
 /// **يُسجَّل قبل المحاولة لا بعد النجاح**: تصديرُ بيانات صحية إلى ملف أو
 /// طابعة هو الحدث الجدير بالتسجيل، ونجاحه من عدمه تفصيل. ومحاولةٌ فاشلة
 /// قد تكون بالضبط ما يبحث عنه المحقّق.
+///
+/// م200 — [context] (اختياري): تمريرُه يفتح **معاينةً على الكمبيوتر** قبل
+/// الطباعة بدل إرسالٍ أعمى — وهو طلب المالك حرفياً: «لا يتم إرسال الطباعة
+/// مباشرة بدون معاينة». وعلى الهاتف يبقى المسار كما هو حرفياً (حوارُ
+/// النظام نفسه يعرض معاينةً كاملة أصلاً).
 Future<String> printOrSharePdf(
   String dbDir,
   Uint8List bytes,
@@ -101,6 +109,7 @@ Future<String> printOrSharePdf(
   LocalDb? auditDb,
   String? auditEntity,
   String? auditId,
+  BuildContext? context,
 }) async {
   // م119 — بوابة الطباعة المركزية: كل مسارات الطباعة/المشاركة في
   // التطبيق تمر من هنا، فصلاحية واحدة تفرضها جميعاً.
@@ -116,13 +125,24 @@ Future<String> printOrSharePdf(
       detail: {'bytes': bytes.length},
     );
   }
+  // م200 — الكمبيوتر: معاينةٌ أولاً (تنقّلُ صفحات · طباعة · حفظ PDF).
+  // كان المسار الوحيد إرسالاً أعمى إلى `layoutPdf`، وعلى ويندوز يعود
+  // بـ`false` بلا استثناء عند غياب طابعة أو إلغاء — فتُهمَل القيمة ويُقال
+  // «أُرسل إلى الطابعة» ولا يُطبع شيء ولا يُجرَّب تراجع.
+  if (context != null && context.mounted && isDesktopUi(context)) {
+    return showDesktopPdfPreview(context, bytes, filename);
+  }
   try {
-    await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename);
-    return 'أُرسل إلى الطابعة';
+    // ★ القيمة **تُقرأ** لا تُهمَل: هذا هو إصلاح م200 الجوهري.
+    //   `false` = لم يُطبع (لا طابعة · إلغاء · فشلُ الحوار) ⇒ نُكمل
+    //   إلى التراجع بدل إعلان نجاحٍ كاذب.
+    final ok = await Printing.layoutPdf(
+        onLayout: (_) async => bytes, name: filename);
+    if (ok) return 'أُرسل إلى الطابعة';
   } catch (_) {/* لا طابعة/منصة بلا حوار طباعة */}
   try {
-    await Printing.sharePdf(bytes: bytes, filename: filename);
-    return 'فُتحت المشاركة';
+    final shared = await Printing.sharePdf(bytes: bytes, filename: filename);
+    if (shared) return 'فُتحت المشاركة';
   } catch (_) {/* بيئة بلا مشاركة */}
   try {
     final dir = Directory(p.join(dbDir, 'exports'));

@@ -1125,6 +1125,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
           'net': tot.net,
         },
       );
+      if (!mounted) return;
       final msg = await printOrSharePdf(
         ref.read(dbDirProvider),
         bytes,
@@ -1132,7 +1133,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         auditDb: repos.db,
         auditEntity: 'records',
         auditId: today,
-      );
+        context: context);
       _snack(msg);
     } catch (e) {
       _snack('تعذر توليد تقرير الوردية');
@@ -1322,6 +1323,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         netCash: n(tot.netOf('كاش')),
         netTransfer: n(tot.netOf('تحويل')),
       );
+      if (!mounted) return;
       final msg = await printOrSharePdf(
         ref.read(dbDirProvider),
         bytes,
@@ -1329,7 +1331,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         auditDb: repos.db,
         auditEntity: 'records',
         auditId: today,
-      );
+        context: context);
       if (mounted) _snack('أُقفل اليوم — $msg');
     } catch (_) {
       if (mounted) {

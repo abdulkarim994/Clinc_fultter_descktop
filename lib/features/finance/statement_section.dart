@@ -211,6 +211,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
         rows: rows,
         totRow: ['الإجمالي', '', '', '', '${n(grand)} $cur'],
       );
+      if (!mounted) return;
       final msg = await printOrSharePdf(
         ref.read(dbDirProvider),
         bytes,
@@ -218,7 +219,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
         auditDb: ref.read(localDbProvider),
         auditEntity: 'statement',
         auditId: '${_from}_$_to',
-      );
+        context: context);
       if (mounted) _snack(msg);
     } catch (e) {
       if (mounted) _snack('تعذّرت الطباعة: $e');

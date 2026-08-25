@@ -321,8 +321,14 @@ class _LifecycleSweeperState extends ConsumerState<_LifecycleSweeper>
     if (state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
       final dir = ref.read(dbDirProvider);
+      // م200 — **تصغيرُ النافذة على ويندوز يُطلق `hidden`** لا الإغلاق.
+      // فكنسُ `exports` هنا كان يمحو أي PDF حُفظ قبل قليل بلا أن يفهم
+      // المستخدم لماذا اختفى — وهو أحدُ أوجه «الطباعة لا تعمل». الصادرات
+      // تُكنس عند الإغلاق الفعلي (`detached`) وفي الإقلاع، لا عند التصغير؛
+      // والمؤقتات الأخرى تُكنس كما كانت.
+      final closing = state == AppLifecycleState.detached;
       // لا ننتظر (النافذة تُغلق) — أفضل جهد صامت.
-      sweepEphemeral(dir).catchError((_) => 0);
+      sweepEphemeral(dir, removeExports: closing).catchError((_) => 0);
     } else if (state == AppLifecycleState.resumed) {
       // م-إصلاح (فورية المزامنة) — عودة تركيز النافذة تركل دورة سحب فورية
       // فيرى الطبيب تعديلات الهاتف حال التفاته للكمبيوتر بلا انتظار سحب
