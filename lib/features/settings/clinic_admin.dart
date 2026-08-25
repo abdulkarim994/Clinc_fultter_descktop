@@ -118,23 +118,58 @@ JMap copyClinicRates(JMap cfg, String oldName, String newName) {
 /// م170 — تعديل الاسم «للسجلات الجديدة فقط»: الاسم القديم يؤرشف (عرضٌ
 /// تاريخي) والجديد يحل محله في القائمة النشطة، والصفوف التاريخية لا تُمس.
 /// يعيد true عند النجاح.
+/// م204 — أعيدت كتابتها **بالنوايا الصريحة** بدل diff لقطةٍ كاملة.
+///
+///  ما كان (وأسقط إعادةَ تسمية المالك بصمت):
+///   • قراءةُ لقطة ← تعديلُ نسخة ← `set('app.config')` بلا `configBase`:
+///     يُعاد تجميع «الأساس» من قاعدةٍ قد تغيّرت بدورة مزامنةٍ خلفية بين
+///     القراءتين، فيختلّ الفرق — وأسوأُه: `indexOf` يعود بـ−1 فتُتخطى
+///     كتابةُ القائمة **بصمت** ويظنّ المستخدم أن التغيير تم.
+///   • تشذيبُ الاسم القديم قبل حساب مفتاح الشاهدة: اسمٌ مخزَّن بمسافةٍ
+///     خفية يجعل الشاهدة لا تطابق الصفَّ فيعيش الاسمان معاً.
+///
+///  الآن: شاهدةُ قبرٍ للقيمة **كما هي مخزَّنة حرفياً** + صفُّ الاسم الجديد
+///  بترتيب القديم نفسه + أرشفةُ القديم + نسخُ النسب — أربعُ نوايا مستقلة
+///  لا تمسّ ما سواها ولا تتأثر بلقطةٍ بائتة. (وهو ما توصي به تعليقات v30
+///  نفسها للقوائم الحساسة.)
 bool renameClinicNewOnly(
     Repositories repos, String oldName, String newName) {
-  final o = oldName.trim(), n = newName.trim();
-  if (o.isEmpty || n.isEmpty || o == n) return false;
+  final n = newName.trim();
+  if (n.isEmpty) return false;
   final v = repos.settings.get('app.config');
-  var cfg = v is Map ? Map<String, Object?>.from(v) : <String, Object?>{};
+  final cfg = v is Map ? Map<String, Object?>.from(v) : <String, Object?>{};
   final clinics = [
     for (final c in (cfg['clinics'] as List? ?? const [])) '$c',
   ];
-  final idx = clinics.indexOf(o);
-  if (idx == -1 || clinics.contains(n)) return false;
-  clinics[idx] = n;
-  final archived = [...archivedClinicsOf(cfg)];
-  if (!archived.contains(o)) archived.add(o);
-  cfg = {...cfg, 'clinics': clinics, kArchivedClinicsKey: archived};
-  cfg = copyClinicRates(cfg, o, n);
-  repos.settings.set('app.config', cfg);
+  // القيمة المخزَّنة حرفياً: نطابق بالتشذيب لكن نُبقي الخام للشاهدة.
+  final rawOld = clinics.firstWhere(
+    (c) => c.trim() == oldName.trim(),
+    orElse: () => '',
+  );
+  if (rawOld.isEmpty || rawOld.trim() == n) return false;
+  if (clinics.any((c) => c.trim() == n)) return false;
+  final order = clinics.indexOf(rawOld);
+
+  // ١) شاهدةُ القديم بمفتاحه المخزَّن + ٢) الجديدُ في موضعه.
+  repos.settings.configRemoveItem(const ['clinics'], rawOld);
+  repos.settings.configAddItem(const ['clinics'], n,
+      order: order < 0 ? clinics.length : order);
+  // ٣) أرشفةُ الاسم القديم (عرضٌ تاريخي) — عنصرُ قائمةٍ مستقل.
+  final archived = archivedClinicsOf(cfg);
+  if (!archived.any((a) => a.trim() == rawOld.trim())) {
+    repos.settings.configAddItem(const [kArchivedClinicsKey], rawOld);
+  }
+  // ٤) نسخُ نسب الطبيب للاسم الجديد — ورقةٌ واحدة لا لقطةٌ كاملة.
+  final ratesV = cfg['clinicRates'];
+  if (ratesV is Map) {
+    final rc = ratesV['clinics'];
+    if (rc is Map && rc[rawOld] is Map) {
+      repos.settings.configSetLeaf(
+        ['clinicRates', 'clinics', n],
+        jsonDeepCopy(rc[rawOld]),
+      );
+    }
+  }
   return true;
 }
 

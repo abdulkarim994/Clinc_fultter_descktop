@@ -147,11 +147,10 @@ class _ClinicPickDialogState extends ConsumerState<_ClinicPickDialog> {
       return;
     }
     final repos = ref.read(reposProvider);
-    final cur = repos.settings.get('app.config');
-    final cfg =
-        cur is Map ? Map<String, Object?>.from(cur) : <String, Object?>{};
-    cfg['clinics'] = [...a.allClinics, name];
-    repos.settings.set('app.config', cfg);
+    // م204 — نيّةٌ صريحة (صفُّ عنصرٍ واحد) بدل استبدال القائمة كلها:
+    // اللقطةُ الكاملة كانت تُولّد فرقاً على قائمةٍ قد تغيّرت بمزامنةٍ
+    // خلفية بين القراءة والكتابة.
+    repos.settings.configAddItem(const ['clinics'], name);
     ref.read(configRevProvider.notifier).state++;
     setState(() {
       _picked.add(name);

@@ -41,15 +41,24 @@ int renameClinicCascade(
   sweep(repos.debts.getAll(), repos.debts.upsertLocal);
   sweep(repos.appointments.getAll(), repos.appointments.upsertLocal);
 
+  // م204 — القائمة بالنوايا الصريحة لا بلقطةٍ كاملة: شاهدةٌ للقيمة
+  // المخزَّنة حرفياً (مطابقةً بالتشذيب فلا تفلت مسافةٌ خفية) + صفُّ
+  // الاسم الجديد في موضعه. اللقطةُ الكاملة كانت تُسقط الكتابة بصمت إن
+  // تغيّرت القائمة بمزامنةٍ خلفية بين القراءة والكتابة (`indexOf` = −1).
   final v = repos.settings.get('app.config');
   final cfg = v is Map ? Map<String, Object?>.from(v) : <String, Object?>{};
   final clinics = [
     for (final c in (cfg['clinics'] as List? ?? const [])) '$c',
   ];
-  final idx = clinics.indexOf(oldName);
-  if (idx != -1) {
-    clinics[idx] = newName;
-    repos.settings.set('app.config', {...cfg, 'clinics': clinics});
+  final rawOld = clinics.firstWhere(
+    (c) => c.trim() == oldName.trim(),
+    orElse: () => '',
+  );
+  if (rawOld.isNotEmpty) {
+    final order = clinics.indexOf(rawOld);
+    repos.settings.configRemoveItem(const ['clinics'], rawOld);
+    repos.settings.configAddItem(const ['clinics'], newName.trim(),
+        order: order < 0 ? clinics.length : order);
   }
   return touched;
 }
