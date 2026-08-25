@@ -225,12 +225,18 @@ class StaffStore {
   }
 
   /// تعيين كلمة المرور (هاش فقط — المغلّف القابل للترقية).
+  ///
+  /// م203 — تُبصَم `pwdAt` معها: حارسُ الجلسة (م180) يقارن بصمةَ الصف
+  /// الحيّ ببصمةِ الجلسة، فتغيُّرُها يُخرج الجلساتَ القائمة على الأجهزة
+  /// الأخرى. وهو المطلوب أمنياً: من غُيِّرت كلمتُه لا يبقى داخلاً بجلسةٍ
+  /// فُتحت بالكلمة القديمة. (والصفُّ مُزامَن فالإخراج يسري بأول سحب.)
   void setPassword(String id, String password) {
     final existing = settings.get(rowKey(id));
     if (existing is! Map) return;
     settings.set(rowKey(id), {
       ...Map<String, Object?>.from(existing),
       'hash': hashPassword(password),
+      'pwdAt': jsNow(),
     });
   }
 
