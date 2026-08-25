@@ -58,7 +58,7 @@ import '../notifications/notification_center.dart'
 import 'clinic_admin.dart'
     show
         clinicDeleteInventory,
-        copyClinicRates,
+        jsonDeepCopy,
         deleteClinicCascade,
         renameClinicNewOnly;
 import 'analyses3.dart'
@@ -2060,14 +2060,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void _confirmRenameClinic(int idx, List<String> clinics) {
     final newName = renameClinicCtl.text.trim();
     final oldName = clinics[idx];
-    if (newName.isEmpty || newName == oldName) {
+    if (newName.isEmpty || newName == oldName.trim()) {
       setState(() => editingClinicIdx = null);
       return;
     }
-    if (clinics.contains(newName)) {
+    // م204 — المطابقة بالتشذيب: «عيادة» و«عيادة » اسمٌ واحد لا اثنان.
+    if (clinics.any((c) => c.trim() == newName)) {
       _snack('هذا الاسم موجود بالفعل');
       return;
     }
+    // م204 — عيادةٌ قراءة-فقط: «كامل السجل» يعيد ختم كل صفوفها، والكتابةُ
+    // عليها مرفوضةٌ في طبقة المنطق (قاعدة المالك) — فكان الخيار ينفجر
+    // باستثناءٍ نصفيّ التنفيذ. نتيح «الجديدة فقط» وحدها بمصارحة.
+    final isRo =
+        ref.read(readonlyClinicsProvider).contains(oldName.trim());
     // م170 — خياران حقيقيان (قرار المالك): كامل السجل، أو الجديدة فقط
     // (أرشفة الاسم القديم — يبقى عرضاً تاريخياً ويختفي من الإدخال).
     showDialog<void>(
@@ -2078,7 +2084,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           '«$oldName» ← «$newName»\n\n'
           '• كامل السجل: كل السجلات القديمة تُنقل للاسم الجديد.\n'
           '• الجديدة فقط: القديمة تبقى باسم «$oldName» (عرضاً تاريخياً في '
-          'السجلات والمالية) وكل الجديد على «$newName».',
+          'السجلات والمالية) وكل الجديد على «$newName».'
+          '${isRo ? '\n\nهذه العيادة قراءة فقط — سجلاتها محمية من '
+              'التعديل، فالمتاح «الجديدة فقط».' : ''}',
           style: const TextStyle(fontSize: 12.5),
         ),
         actions: [
@@ -2096,11 +2104,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           FilledButton(
             key: const Key('clinic-rename-all'),
-            onPressed: () {
-              Navigator.pop(dCtx);
-              _applyRenameAll(oldName, newName);
-            },
-            child: const Text('كامل السجل'),
+            onPressed: isRo
+                ? null
+                : () {
+                    Navigator.pop(dCtx);
+                    _applyRenameAll(oldName, newName);
+                  },
+            child: Text(isRo ? 'كامل السجل (قراءة فقط)' : 'كامل السجل'),
           ),
         ],
       ),
@@ -2111,9 +2121,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void _applyRenameAll(String oldName, String newName) {
     final repos = ref.read(reposProvider);
     renameClinicCascade(repos, oldName, newName);
+    // م204 — النِّسَب ورقةً واحدة بالنية الصريحة (كانت لقطةً كاملة بلا
+    // configBase — نفسُ فئة العطل الذي أسقط إعادة التسمية بصمت).
     final v = repos.settings.get('app.config');
     final cfg = v is Map ? Map<String, Object?>.from(v) : <String, Object?>{};
-    repos.settings.set('app.config', copyClinicRates(cfg, oldName, newName));
+    final ratesV = cfg['clinicRates'];
+    if (ratesV is Map) {
+      final rc = ratesV['clinics'];
+      if (rc is Map && rc[oldName] is Map) {
+        repos.settings.configSetLeaf(
+          ['clinicRates', 'clinics', newName.trim()],
+          jsonDeepCopy(rc[oldName]),
+        );
+      }
+    }
     ref.read(configRevProvider.notifier).state++;
     ref.read(patientsRevProvider.notifier).state++;
     setState(() => editingClinicIdx = null);
