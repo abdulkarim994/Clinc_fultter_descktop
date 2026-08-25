@@ -237,13 +237,14 @@ Future<void> _printMonth(BuildContext context, WidgetRef ref) async {
       rows: data.rows,
       totRow: data.totRow,
     );
+    if (!context.mounted) return;
     final msg = await printOrSharePdf(
       ref.read(dbDirProvider),
       bytes,
       'expenses_month_$month.pdf',
       auditDb: repos.db,
       auditEntity: 'expenses',
-    );
+      context: context);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(items.isEmpty ? 'لا مصروفات هذا الشهر — $msg' : msg)));
@@ -276,13 +277,14 @@ Future<void> _printToday(BuildContext context, WidgetRef ref) async {
       rows: data.rows,
       totRow: data.totRow,
     );
+    if (!context.mounted) return;
     final msg = await printOrSharePdf(
       ref.read(dbDirProvider),
       bytes,
       'expenses_$today.pdf',
       auditDb: repos.db,
       auditEntity: 'expenses',
-    );
+      context: context);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(items.isEmpty ? 'لا مصروفات اليوم — $msg' : msg)));

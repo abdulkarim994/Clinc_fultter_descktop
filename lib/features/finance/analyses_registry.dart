@@ -848,8 +848,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       rows: tableRows,
       totRow: ['إجمالي الشهر الحالي', '', '', '', '', '${n(sum)} $cur'],
     );
+    if (!mounted) return;
     final msg = await printOrSharePdf(
-        ref.read(dbDirProvider), bytes, 'analyses_registry.pdf');
+        ref.read(dbDirProvider), bytes, 'analyses_registry.pdf',
+        context: context);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }

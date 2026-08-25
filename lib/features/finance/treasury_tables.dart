@@ -22,6 +22,7 @@ import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
+import '../staff/staff_gate.dart' show staffAllowed;
 import '../print/reports.dart' show simpleTablePdf, treatmentTablesPdf;
 import '../print/treatment_tables.dart' show buildTreatmentTables;
 import '../print/treatment_tables.dart' show formatNumber;
@@ -298,8 +299,10 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
         // م180 — الميزة مطفأة ⇒ الطباعة بلا أعمدة حصص إطلاقاً.
         showRates: ref.read(ratesEnabledProvider),
       );
+      if (!mounted) return;
       final msg = await printOrSharePdf(
-          ref.read(dbDirProvider), bytes, 'treasury_moves.pdf');
+          ref.read(dbDirProvider), bytes, 'treasury_moves.pdf',
+          context: context);
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(msg)));
@@ -323,8 +326,10 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
       ],
       totRow: ['المجموع', '', '', '${n(_visibleTotal)} $cur'],
     );
+    if (!mounted) return;
     final msg = await printOrSharePdf(
-        ref.read(dbDirProvider), bytes, 'treasury_moves.pdf');
+        ref.read(dbDirProvider), bytes, 'treasury_moves.pdf',
+        context: context);
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(msg)));
@@ -767,8 +772,10 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
       // م180 — الميزة مطفأة ⇒ بلا عمود طبيب ولا نِسَب في العناوين.
       showRates: ref.read(ratesEnabledProvider),
     );
+    if (!mounted) return;
     final msg = await printOrSharePdf(
-        ref.read(dbDirProvider), bytes, 'treasury_pros.pdf');
+        ref.read(dbDirProvider), bytes, 'treasury_pros.pdf',
+        context: context);
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(msg)));
@@ -1574,6 +1581,42 @@ class TreasuryTotalsTable extends ConsumerWidget {
   /// لا تتغير فحساب الصافي كما هو حرفياً (لا مساس بالمنطق المالي).
   final bool showAnal;
 
+  /// م200 — تقريرُ الإجمالي: الصفوفُ نفسها المعروضة حرفاً بحرف (كاش/تحويل/
+  /// إجمالي + الصافي) فلا يفترق المطبوعُ عن المرئي. يمرّ بالبوابة المركزية
+  /// فيرث المعاينةَ على الكمبيوتر وتسجيلَ التدقيق معاً.
+  Future<void> _printTotals(BuildContext context, WidgetRef ref) async {
+    final n = formatNumber;
+    final cur = ref.read(currencyProvider);
+    final fonts = await loadPdfBrand(ref);
+    List<String> r(String label, num cash, num xfer, num total) =>
+        [label, n(cash), n(xfer), n(total)];
+    final rows = <List<String>>[
+      r('إيراد العيادات', clinicsCash, clinicsXfer, clinicsCash + clinicsXfer),
+      r('التركيبات (المدفوع)', prosCash, prosXfer, prosCash + prosXfer),
+      if (showAnal)
+        r('إيراد التحاليل الثلاثية', analCash, analXfer, analCash + analXfer),
+      r('المصروفات', expCash, expXfer, expTotal),
+    ];
+    final netCash = clinicsCash + prosCash + analCash - expCash;
+    final netXfer = clinicsXfer + prosXfer + analXfer - expXfer;
+    final bytes = await simpleTablePdf(
+      fonts,
+      title: 'إجمالي الخزينة',
+      subtitle: '$month — $cur',
+      headers: const ['البند', 'كاش', 'تحويل', 'الإجمالي'],
+      rows: rows,
+      totRow: r('صافي الخزينة (بعد الخصم)', netCash, netXfer,
+          netCash + netXfer),
+    );
+    if (!context.mounted) return;
+    final msg = await printOrSharePdf(
+        ref.read(dbDirProvider), bytes, 'treasury_totals_$month.pdf',
+        context: context);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(msg)));
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final n = formatNumber;
@@ -1632,13 +1675,37 @@ class TreasuryTotalsTable extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(
-              child: Text('إجمالي الخزينة — $month',
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w900,
-                      color: BrandColors.brandText)),
-            ),
+            // م200 — طباعةُ وضع «الإجمالي». كان هذا الفرعُ الوحيد من الخزينة
+            // بلا طباعةٍ على **المنصّتين** (جدولا الحركات والتركيبات لهما
+            // أزرارُهما، والكمبيوتر يعيد استخدامهما فيرثها). والمالك طلب
+            // «الخزينة بجميع فروعها» — فالفرعُ يُستكمل لا يُستثنى.
+            Row(children: [
+              const Expanded(child: SizedBox()),
+              Expanded(
+                flex: 6,
+                child: Text('إجمالي الخزينة — $month',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w900,
+                        color: BrandColors.brandText)),
+              ),
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: IconButton(
+                    key: const Key('tr2-tot-print'),
+                    tooltip: 'طباعة الإجمالي',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.print_rounded,
+                        size: 18, color: BrandColors.brand700),
+                    onPressed: staffAllowed('print')
+                        ? () => _printTotals(context, ref)
+                        : null,
+                  ),
+                ),
+              ),
+            ]),
             const SizedBox(height: 10),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),

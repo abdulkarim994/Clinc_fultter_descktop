@@ -3604,6 +3604,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       totalRemaining: agg.debtRemaining,
       medical: med is Map ? Map<String, Object?>.from(med) : null,
     );
+    if (!mounted) return;
     final msg = await printOrSharePdf(
       ref.read(dbDirProvider),
       bytes,
@@ -3612,7 +3613,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       auditDb: ref.read(localDbProvider),
       auditEntity: 'patients',
       auditId: name,
-    );
+      context: context);
     if (mounted) _snackMsg(msg);
   }
 }

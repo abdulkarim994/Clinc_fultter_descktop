@@ -241,8 +241,10 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
       currency: ref.read(currencyProvider),
       cards: cards,
     );
+    if (!mounted) return;
     final msg = await printOrSharePdf(
-        ref.read(dbDirProvider), bytes, 'labs_values.pdf');
+        ref.read(dbDirProvider), bytes, 'labs_values.pdf',
+        context: context);
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(msg)));
@@ -534,8 +536,10 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
       rows: rows,
       byClinic: byClinic,
     );
+    if (!mounted) return;
     final msg = await printOrSharePdf(
-        ref.read(dbDirProvider), bytes, 'lab_${widget.lab}.pdf');
+        ref.read(dbDirProvider), bytes, 'lab_${widget.lab}.pdf',
+        context: context);
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(msg)));

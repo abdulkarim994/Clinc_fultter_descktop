@@ -618,8 +618,10 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
       rows: rows,
       totRow: ['', 'المجموع', '', '', '', '', '${n(totalRem)} $cur'],
     );
+    if (!mounted) return;
     final msg = await printOrSharePdf(
-        ref.read(dbDirProvider), bytes, 'debts_$clinic.pdf');
+        ref.read(dbDirProvider), bytes, 'debts_$clinic.pdf',
+        context: context);
     if (mounted) _snack(msg);
   }
 }

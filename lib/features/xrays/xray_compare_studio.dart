@@ -238,8 +238,13 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
                 pw.Center(child: pw.Image(img, fit: pw.BoxFit.contain)),
           ),
         );
-        final msg = await printOrSharePdf(ref.read(dbDirProvider),
-            await doc.save(), 'xray_before_after.pdf');
+        // م200 — حفظُ الوثيقة قبل النداء: `await` داخل قائمة الوسائط يخلق
+        // فجوةً غير محروسة بعد الحارس نفسه.
+        final pdfBytes = await doc.save();
+        if (!mounted) return;
+        final msg = await printOrSharePdf(
+            ref.read(dbDirProvider), pdfBytes, 'xray_before_after.pdf',
+            context: context);
         _snack(msg);
       });
 

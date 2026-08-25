@@ -172,8 +172,10 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 prosRows: mp,
                 pendingDebts: pending,
               );
+              if (!context.mounted) return;
               final msg = await printOrSharePdf(
-                  ref.read(dbDirProvider), bytes, 'report_$m.pdf');
+                  ref.read(dbDirProvider), bytes, 'report_$m.pdf',
+                  context: context);
               if (context.mounted) {
                 ScaffoldMessenger.of(context)
                     .showSnackBar(SnackBar(content: Text(msg)));
