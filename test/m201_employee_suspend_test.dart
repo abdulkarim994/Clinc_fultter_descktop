@@ -271,8 +271,14 @@ void main() {
       final sal = File('lib/features/expenses/salaries_section.dart')
           .readAsStringSync();
       expect(sal.contains("Key('emp-suspend-login')"), isTrue);
-      expect(sal.contains('لا حقلَ ربطٍ بينهما'), isTrue,
-          reason: 'النظامان منفصلان — المطابقةُ بالاسم تُصرَّح لا تُخفى');
+      // م209 — كان هنا تأكيدٌ على عبارة «لا حقلَ ربطٍ بينهما»: وصفٌ صادقٌ
+      // يومَ كُتب، أبطلَه م209 حين أضاف الحقلَ الصريح. والشرطُ الذي وُجد
+      // الاختبارُ لأجله باقٍ كما هو: الفعلُ يُعرض سؤالاً ولا يُنفَّذ خفيةً،
+      // والمطابقةُ بالاسم — حين لا رابطَ — تُصرَّح بأنها تخمين.
+      expect(sal.contains('تطابقٌ بالاسم لا ربطٌ صريح'), isTrue,
+          reason: 'الاقتراحُ يُصرَّح بأنه اقتراح');
+      expect(sal.contains('follower.explicit'), isTrue,
+          reason: 'الربطُ الصريح هو ما يُعلَّم مربّعُه سلفاً، لا الاسم');
       final store = File('lib/features/staff/staff_store.dart')
           .readAsStringSync();
       expect(store.contains('void setActive(String id, bool active)'), isTrue);

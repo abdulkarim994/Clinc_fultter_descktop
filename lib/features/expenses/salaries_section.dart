@@ -30,6 +30,10 @@ import '../staff/staff_gate.dart'
 // الفردي أي المالك نفسه.
 import '../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin;
 import '../staff/staff_store.dart' show StaffStore;
+// م209 — الربطُ الصريح بين موظف الرواتب وحساب الدخول: منطقٌ واحد يقرؤه
+// الهاتفُ والكمبيوتر، والمطابقةُ بالاسم نزلت إلى رتبة الاقتراح.
+import '../staff/staff_employee_link.dart'
+    show StaffEmployeeLink, StaffLinkStatus;
 import '../../data/audit/audit_trail.dart' show recordAudit;
 import '../../data/repositories/repositories.dart' show Repositories;
 import 'expenses_screen.dart' show expensesRefreshProvider;
@@ -255,6 +259,8 @@ class SalariesSection extends ConsumerWidget {
                         style:
                             TextStyle(fontSize: 12.5, color: BrandColors.mut)),
                   ),
+                // م209 — سطرُ حساب الدخول المرتبط (ورقةٌ واحدة للمنصّتين).
+                _loginLinkTile(ctx, ref2, emp),
                 const SizedBox(height: 12),
                 _StatRow(
                     base: v.accrued,
@@ -480,27 +486,224 @@ class SalariesSection extends ConsumerWidget {
     ref.read(expensesRefreshProvider.notifier).state++;
   }
 
+  /// م209 — سطرُ «حساب الدخول» في ورقة موظف الرواتب.
+  ///
+  ///  يظهر فقط حين يكون نظامُ الحسابات مُفعَّلاً (وإلا فالوضعُ فرديٌّ ولا
+  ///  معنى للربط). ويقول الحقيقةَ كما هي: مرتبطٌ بمن، أو غيرُ مرتبط ومعه
+  ///  عددُ الاقتراحات بالاسم إن وُجدت. والربطُ للإدارة وحدها.
+  Widget _loginLinkTile(
+      BuildContext context, WidgetRef ref, Map<String, Object?> emp) {
+    final repos = ref.watch(reposProvider);
+    final store = StaffStore(repos.settings);
+    if (!store.hasAnyUser) return const SizedBox.shrink();
+    final link = StaffEmployeeLink(store);
+    final id = '${emp['id'] ?? ''}';
+    final acc = link.staffForEmployee(id);
+    final suggested =
+        acc == null ? link.suggestForEmployee('${emp['name'] ?? ''}') : const [];
+
+    final String label;
+    if (acc != null) {
+      final un = '${acc['username'] ?? ''}'.trim();
+      final susp = acc['active'] == false ? ' — موقوف' : '';
+      label = 'حساب الدخول: ${acc['name'] ?? ''}'
+          '${un.isEmpty ? '' : ' ($un)'}$susp';
+    } else if (suggested.isNotEmpty) {
+      label = 'حساب الدخول: غير مرتبط — يوجد حسابٌ باسمٍ مطابق';
+    } else {
+      label = 'حساب الدخول: غير مرتبط';
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Row(
+        children: [
+          Icon(
+            acc != null
+                ? Icons.link_rounded
+                : Icons.link_off_rounded,
+            size: 16,
+            color: acc != null ? BrandColors.brand : BrandColors.mut,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              label,
+              key: const Key('emp-login-link-label'),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: acc != null ? BrandColors.brandText : BrandColors.mut,
+              ),
+            ),
+          ),
+          if (_isAdminUser)
+            TextButton(
+              key: const Key('emp-login-link'),
+              onPressed: () => _linkLoginDialog(context, ref, emp),
+              child: Text(acc != null ? 'تغيير' : 'ربط',
+                  style: const TextStyle(fontSize: 12)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// م209 — اختيارُ حساب الدخول المرتبط (أو فكُّ الربط).
+  ///
+  ///  الاختيارُ صريحٌ من قائمة الحسابات غيرِ المحجوزة، ولا يُكتب إلا حقلُ
+  ///  الربط: لا صلاحيةَ تتغير ولا كلمةَ مرورٍ تُمَس ولا حسابَ يُوقَف.
+  Future<void> _linkLoginDialog(BuildContext context, WidgetRef ref,
+      Map<String, Object?> emp) async {
+    if (!_adminOnly(context)) return;
+    final repos = ref.read(reposProvider);
+    final store = StaffStore(repos.settings);
+    final link = StaffEmployeeLink(store);
+    final id = '${emp['id'] ?? ''}';
+    final options = link.selectableFor(id);
+    final current = link.staffForEmployee(id);
+    var chosen = current == null ? null : '${current['id']}';
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dctx) => StatefulBuilder(
+        builder: (c, setLocal) => AlertDialog(
+          key: const Key('emp-link-dialog'),
+          title: const Text('ربط حساب الدخول', style: TextStyle(fontSize: 16)),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'اربط «${emp['name'] ?? ''}» بحساب دخوله ليتبعه الإيقافُ '
+                  'وإعادةُ التفعيل بلا اعتمادٍ على تطابق الاسم.',
+                  style: const TextStyle(fontSize: 12.5, height: 1.7),
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      // اختيارٌ واحد بعلامةٍ ظاهرة — لا `Radio` (مهجورةٌ
+                      // في هذه النسخة لصالح `RadioGroup`، ولا نظير لها
+                      // في المشروع فلا نُدخل نمطاً جديداً لسطرين).
+                      ListTile(
+                        key: const Key('emp-link-none'),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        onTap: () => setLocal(() => chosen = null),
+                        leading: Icon(
+                          chosen == null
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_unchecked,
+                          size: 18,
+                          color: chosen == null
+                              ? BrandColors.brand
+                              : BrandColors.mut,
+                        ),
+                        title: const Text('بلا ربط',
+                            style: TextStyle(fontSize: 12.5)),
+                      ),
+                      for (final u in options)
+                        ListTile(
+                          key: Key('emp-link-${u['id']}'),
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          onTap: () => setLocal(() => chosen = '${u['id']}'),
+                          leading: Icon(
+                            chosen == '${u['id']}'
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_unchecked,
+                            size: 18,
+                            color: chosen == '${u['id']}'
+                                ? BrandColors.brand
+                                : BrandColors.mut,
+                          ),
+                          title: Text(
+                            '${u['name'] ?? ''} (${u['username'] ?? ''})'
+                            '${u['active'] == false ? ' — موقوف' : ''}',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                        ),
+                      if (options.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Text(
+                            'كلُّ الحسابات مرتبطةٌ بموظفين آخرين.',
+                            style: TextStyle(
+                                fontSize: 12, color: BrandColors.mut),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dctx, false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                key: const Key('emp-link-ok'),
+                onPressed: () => Navigator.pop(dctx, true),
+                child: const Text('حفظ')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+
+    final before = current == null ? null : '${current['id']}';
+    if (chosen == before) return;
+    if (before != null) link.unlink(before);
+    var failed = false;
+    if (chosen != null) {
+      final res = link.link(chosen!, id);
+      failed = !res.ok;
+      if (failed && res.status == StaffLinkStatus.employeeTaken) {
+        // لا يقع عملياً (القائمةُ مُصفّاة) — لكن سباقَ مزامنةٍ قد يسبقنا.
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('هذا الحساب ارتبط بموظفٍ آخر قبل قليل'),
+          ));
+        }
+      }
+    }
+    if (!failed) {
+      recordAudit(repos.db,
+          action: chosen == null ? 'employee.unlink' : 'employee.link',
+          entity: 'employees',
+          entityId: id,
+          detail: {'staff': chosen ?? '', 'was': before ?? ''});
+    }
+    ref.read(expensesRefreshProvider.notifier).state++;
+  }
+
   /// م201 — **إيقافُ الموظف** (الخيار المفضَّل بقرار المالك).
   ///
   ///  «اجعل إيقاف الموظف هو الخيار المفضّل للحفاظ على السجل التاريخي».
   ///  والإيقاف يُخفيه من العمل اليومي ويُبقي كلَّ شيء: رواتبَه ومسحوباتِه
   ///  وسجلَّه المالي. وهو مُزامَنٌ فيسري على الأجهزة كلها.
   ///
-  ///  ويعرض المفتاحُ المرافق إيقافَ حساب الدخول المسمّى بالاسم نفسه إن
-  ///  وُجد: النظامان منفصلان في البيانات (لا حقلَ ربطٍ بينهما إطلاقاً)،
-  ///  فالمطابقةُ بالاسم تُعرض **سؤالاً صريحاً** لا رابطاً خفياً.
+  ///  م209 — ويتبعه حسابُ الدخول **المرتبطُ صراحةً** إن وُجد، فيُعلَّم
+  ///  مربّعُه سلفاً لأن المالك قرّر الربطَ مرةً واحدة. وإن لم يكن مرتبطاً
+  ///  فالمطابقةُ بالاسم (مُطبَّعةً عربياً) تُعرض **اقتراحاً غيرَ مُعلَّم**
+  ///  يُصرَّح بأنه تخمين — لا رابطاً خفياً ولا فعلاً صامتاً.
   Future<void> _suspendEmployee(BuildContext context, WidgetRef ref,
       Map<String, Object?> emp, BuildContext sheetCtx) async {
     if (!_adminOnly(context)) return;
     final repos = ref.read(reposProvider);
     final id = '${emp['id']}';
-    final name = '${emp['name'] ?? ''}'.trim();
     final w = repos.expenses.salaryWithdrawalsAll(id);
     final store = StaffStore(repos.settings);
-    final login = store.hasAnyUser
-        ? store.listActive().where((u) => '${u['name'] ?? ''}'.trim() == name)
-        : const <Map<String, Object?>>[];
-    var alsoLogin = login.isNotEmpty;
+    final follower = store.hasAnyUser
+        ? StaffEmployeeLink(store).followerFor(emp, wantActive: true)
+        : (account: null, explicit: false);
+    final loginAcc = follower.account;
+    var alsoLogin = loginAcc != null && follower.explicit;
 
     final ok = await showDialog<bool>(
       context: context,
@@ -513,9 +716,9 @@ class SalariesSection extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'يختفي «$name» من قائمة الموظفين النشطة ومن العمل اليومي، '
-                'وتبقى بياناته كلها: راتبه وسحوباته وسجله المالي. '
-                'ويمكن إعادة تفعيله في أي وقت.',
+                'يختفي «${emp['name'] ?? ''}» من قائمة الموظفين النشطة ومن '
+                'العمل اليومي، وتبقى بياناته كلها: راتبه وسحوباته وسجله '
+                'المالي. ويمكن إعادة تفعيله في أي وقت.',
                 style: const TextStyle(fontSize: 12.5, height: 1.7),
               ),
               if (w.count > 0) ...[
@@ -528,7 +731,7 @@ class SalariesSection extends ConsumerWidget {
                       fontSize: 12, fontWeight: FontWeight.w800),
                 ),
               ],
-              if (login.isNotEmpty) ...[
+              if (loginAcc != null) ...[
                 const SizedBox(height: 6),
                 CheckboxListTile(
                   key: const Key('emp-suspend-login'),
@@ -537,13 +740,18 @@ class SalariesSection extends ConsumerWidget {
                   controlAffinity: ListTileControlAffinity.leading,
                   value: alsoLogin,
                   onChanged: (v) => setLocal(() => alsoLogin = v == true),
-                  title: const Text(
-                    'إيقاف حساب الدخول بالاسم نفسه أيضاً',
-                    style: TextStyle(fontSize: 12),
+                  title: Text(
+                    follower.explicit
+                        ? 'إيقاف حساب الدخول المرتبط '
+                            '«${loginAcc['name'] ?? ''}» أيضاً'
+                        : 'إيقاف حساب الدخول «${loginAcc['name'] ?? ''}» أيضاً',
+                    style: const TextStyle(fontSize: 12),
                   ),
-                  subtitle: const Text(
-                    'فلا يظهر في نظام الصلاحيات ولا يستطيع الدخول.',
-                    style: TextStyle(fontSize: 10.5),
+                  subtitle: Text(
+                    follower.explicit
+                        ? 'فلا يظهر في نظام الصلاحيات ولا يستطيع الدخول.'
+                        : 'تطابقٌ بالاسم لا ربطٌ صريح — تحقّق قبل التعليم.',
+                    style: const TextStyle(fontSize: 10.5),
                   ),
                 ),
               ],
@@ -563,21 +771,25 @@ class SalariesSection extends ConsumerWidget {
     );
     if (ok != true) return;
     repos.employees.setActive(id, false);
-    if (alsoLogin && login.isNotEmpty) {
-      for (final u in login) {
-        store.setActive('${u['id']}', false);
-      }
+    if (alsoLogin && loginAcc != null) {
+      store.setActive('${loginAcc['id']}', false);
     }
     recordAudit(repos.db,
         action: 'employee.suspend',
         entity: 'employees',
         entityId: id,
-        detail: {'withdrawals': w.count, 'login': alsoLogin});
+        detail: {
+          'withdrawals': w.count,
+          'login': alsoLogin,
+          'linked': follower.explicit,
+        });
     ref.read(expensesRefreshProvider.notifier).state++;
     if (sheetCtx.mounted) Navigator.pop(sheetCtx);
   }
 
   /// م201 — إعادةُ تفعيل موظفٍ موقوف (ومعه حسابُ دخوله إن اختار المدير).
+  ///
+  ///  م209 — والحسابُ يُعرف بالربط الصريح أولاً كما في الإيقاف تماماً.
   Future<void> _reactivateEmployee(BuildContext context, WidgetRef ref,
       Map<String, Object?> emp, BuildContext sheetCtx) async {
     if (!_adminOnly(context)) return;
@@ -585,14 +797,11 @@ class SalariesSection extends ConsumerWidget {
     final id = '${emp['id']}';
     final name = '${emp['name'] ?? ''}'.trim();
     final store = StaffStore(repos.settings);
-    final login = store.hasAnyUser
-        ? store
-            .listAll()
-            .where((u) =>
-                '${u['name'] ?? ''}'.trim() == name && u['active'] == false)
-            .toList()
-        : const <Map<String, Object?>>[];
-    var alsoLogin = login.isNotEmpty;
+    final follower = store.hasAnyUser
+        ? StaffEmployeeLink(store).followerFor(emp, wantActive: false)
+        : (account: null, explicit: false);
+    final loginAcc = follower.account;
+    var alsoLogin = loginAcc != null && follower.explicit;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => StatefulBuilder(
@@ -605,7 +814,7 @@ class SalariesSection extends ConsumerWidget {
             children: [
               Text('يعود «$name» إلى قائمة الموظفين النشطة كما كان.',
                   style: const TextStyle(fontSize: 12.5, height: 1.7)),
-              if (login.isNotEmpty)
+              if (loginAcc != null)
                 CheckboxListTile(
                   key: const Key('emp-reactivate-login'),
                   dense: true,
@@ -613,8 +822,15 @@ class SalariesSection extends ConsumerWidget {
                   controlAffinity: ListTileControlAffinity.leading,
                   value: alsoLogin,
                   onChanged: (v) => setLocal(() => alsoLogin = v == true),
-                  title: const Text('إعادة تفعيل حساب الدخول أيضاً',
-                      style: TextStyle(fontSize: 12)),
+                  title: Text(
+                      'إعادة تفعيل حساب الدخول '
+                      '«${loginAcc['name'] ?? ''}» أيضاً',
+                      style: const TextStyle(fontSize: 12)),
+                  subtitle: follower.explicit
+                      ? null
+                      : const Text(
+                          'تطابقٌ بالاسم لا ربطٌ صريح — تحقّق قبل التعليم.',
+                          style: TextStyle(fontSize: 10.5)),
                 ),
             ],
           ),
@@ -632,16 +848,14 @@ class SalariesSection extends ConsumerWidget {
     );
     if (ok != true) return;
     repos.employees.setActive(id, true);
-    if (alsoLogin) {
-      for (final u in login) {
-        store.setActive('${u['id']}', true);
-      }
+    if (alsoLogin && loginAcc != null) {
+      store.setActive('${loginAcc['id']}', true);
     }
     recordAudit(repos.db,
         action: 'employee.reactivate',
         entity: 'employees',
         entityId: id,
-        detail: {'login': alsoLogin});
+        detail: {'login': alsoLogin, 'linked': follower.explicit});
     ref.read(expensesRefreshProvider.notifier).state++;
     if (sheetCtx.mounted) Navigator.pop(sheetCtx);
   }
