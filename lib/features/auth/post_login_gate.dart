@@ -22,6 +22,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../data/sync/transport.dart' show AccountProbeTransport;
 import '../../data/license/clinic_access.dart';
 import '../xrays/storage_meter.dart' show humanBytesAr;
 import '../../core/theme/app_theme.dart' show BrandColors;
@@ -66,6 +67,11 @@ const _softRed = Color(0xFFF87171); // pg-del
 // الترخيصُ الدخول (منتهٍ/محظور/مجمَّد/بلا اشتراك) والإجبارُ مفعَّل.
 enum _GateState {
   loading,
+  // م199 — تعذّر التحقق من تهيئة الحساب (أوفلاين أو سحبٌ لم يكتمل).
+  // شاشةٌ صريحة بإعادة محاولة — **لا معالجُ إعداد**: «لا أعرف» ليست «جديد»،
+  // وإظهارُ المعالج على حسابٍ مهيَّأ يجعل المستخدم يكتب عياداته من جديد
+  // فتُستبدَل قائمةُ الحساب الحقيقية بما كتبه (بلاغ المالك).
+  verifying,
   activation,
   clinicsPick, // م192/ب — اختيار العيادات النشطة إلزامياً بعد تخفيض الخطة
   setup,
@@ -105,6 +111,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   final _codeCtl = TextEditingController();
   bool _activating = false;
   String _activationError = '';
+
+  // م199 — حالة شاشة «التحقق/الاستعادة».
+  String _verifyError = '';
+  String _verifyCenter = '';
+  int _verifyClinics = 0;
+  int _verifyAttempt = 0;
 
   final _centerCtl = TextEditingController();
   final List<TextEditingController> _clinicCtls = [TextEditingController()];
@@ -213,6 +225,20 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   Map<String, Object?> _config() => ref.read(appConfigProvider);
 
+  /// م199 — قراءةُ الإعدادات **طازجةً من القاعدة**، لا من المخبأ.
+  ///
+  ///  العلّة: `appConfigProvider` مذكَّرٌ (memoized) ولا يُبطَل إلا برفع
+  ///  `configRevProvider`، والمزامنة لا ترفعه إلا عند دورةٍ **ناجحة
+  ///  تماماً** (`engine.dart` → `providers.dart`). و`_refreshAllCaches()`
+  ///  في أول `_decide()` يثبّت اللقطة **الفارغة** قبل السحب. فحتى لو نزلت
+  ///  صفوفُ الحساب إلى SQLite (والدمج يُثبَّت لكل صفحةٍ على حدة)، يعيد
+  ///  المخبأُ الخريطةَ الفارغة نفسها ⇒ يُحكَم «جديد» على حسابٍ مهيَّأ.
+  ///  الحكمُ على وجود بياناتٍ لا يجوز أن يمرّ بمخبأ.
+  Map<String, Object?> _configFresh() {
+    final v = ref.read(reposProvider).settings.get('app.config');
+    return v is Map ? Map<String, Object?>.from(v) : <String, Object?>{};
+  }
+
   /// م32 — قفز كل عدّادات النسخ: يجبر كل المزوّدات المؤقتة على إعادة
   /// القراءة من القاعدة (النظيفة بعد مسح تبديل الحساب) قبل أي حكم/عرض.
   void _refreshAllCaches() {
@@ -287,25 +313,128 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       }
       return;
     }
-    // ٢) لا دليل محلي ⇒ قد يكون قديماً على جهاز جديد: اسحب الخادم ثم احكم.
+    // ٢) لا دليل محلي ⇒ قد يكون حساباً مهيَّأً على جهازٍ جديد. **نسأل
+    //    الخادم** قبل أي حكم (م199): الحكمُ المحلي وحده لا يميّز «جديد» من
+    //    «لم يصل بعد»، وكِلاهما يظهر فارغاً على جهازٍ نظيف.
     if (!mounted) return;
-    setState(() => _state = _GateState.loading);
-    try {
-      await ref.read(syncEngineProvider).syncNow();
-    } catch (_) {
-      /* أوفلاين ⇒ يُعامل كجديد فقط إن لا بيانات */
-    }
-    if (!mounted) return;
-    if (isSetupComplete(r.db, r.uid, _config())) {
-      await _runWelcome();
-      return;
-    }
+    if (!await _resolveNewAccount()) return; // تولّت هي الحكم والعرض
     // ٣) جديد فعلاً ⇒ نموذج الإعداد الإجباري.
     // م191/ز — أو معالجٌ انقطع: نستأنفه من خطوته بحقولٍ معبّأة مما كُتب،
     // فالمنعُ من الدخول بحسابٍ ناقص لا يجوز أن يعني إعادة كل شيءٍ يدوياً.
     _resumeSetupFromConfig();
     setState(() => _state = _GateState.setup);
   }
+
+  /// م199 — حرسٌ أخير قبل أي كتابةٍ من المعالج: إن وصلت إعدادات الحساب
+  /// أثناء فتح المعالج (أوفلاين ثم أونلاين، أو سحبٌ تأخّر) فالكتابة تستبدل
+  /// قوائم الحساب الحقيقية بما كتبه المستخدم وتُدفَع للخادم — فتُمحى من
+  /// أجهزته الأخرى. نتخلّى عن المعالج بصمتٍ ونُكمل للرئيسية بالإعدادات
+  /// الحقيقية. يعيد true إن أُلغيت الكتابة.
+  bool _abortIfConfigured() {
+    final r = _r;
+    if (!isSetupComplete(r.db, r.uid, _configFresh())) return false;
+    ref.read(configRevProvider.notifier).state++;
+    unawaited(_runWelcome());
+    return true;
+  }
+
+  /// م199 — يحسم: هل هذا حسابٌ جديد فعلاً، أم مهيَّأٌ ولم يصل بعد؟
+  ///
+  ///  يعيد `true` **فقط** إذا ثبت أنه جديد ⇒ للمنادي أن يعرض المعالج.
+  ///  وفي كل ما عدا ذلك يتولّى العرضَ بنفسه (دخولٌ أو شاشةُ استعادة) ويعيد
+  ///  `false` — فلا يوجد مسارٌ يُظهر المعالج على حسابٍ قائم.
+  ///
+  ///  البلاغ الذي وُلد منه: حسابٌ مهيَّأ على الهاتف (مركزٌ و5 عيادات
+  ///  ومعالجاتٌ ونسبٌ ومخابر) يطلب إعداداً من الصفر عند أول دخولٍ من
+  ///  الكمبيوتر، ثم تختلف إعدادات الجهازين. والأخطر: ما يكتبه المستخدم في
+  ///  المعالج يستبدل قوائم الحساب الحقيقية (العيادات والمعالجات والمخابر)
+  ///  ويُدفَع للخادم — فتُمحى من الهاتف أيضاً.
+  ///
+  ///  الترتيب مقصود: **السؤال قبل السحب**. سؤالٌ واحد رخيص يحسم الحكم في
+  ///  جزء من الثانية، بينما السحب الكامل لحسابٍ حقيقي قد لا يكتمل في ميزانية
+  ///  الدورة. فإن قال الخادم «مهيَّأ» صرنا نعرف أن الانتظار واجب، وإن قال
+  ///  «جديد» دخل المعالج فوراً بلا انتظار سحبٍ لا طائل منه.
+  Future<bool> _resolveNewAccount() async {
+    final r = _r;
+    final t = ref.read(transportProvider);
+    final probe = t is AccountProbeTransport ? t as AccountProbeTransport : null;
+
+    // وضعٌ محليٌّ بلا سحابة (أو خادمٌ أقدم بلا الدالة): السلوك القديم حرفياً
+    // — سحبةٌ واحدة ثم حكم. لا شيء نسأله، والحكم المحلي هو كل ما لدينا.
+    if (probe == null) {
+      setState(() => _state = _GateState.loading);
+      try {
+        await ref.read(syncEngineProvider).syncNow();
+      } catch (_) {/* أوفلاين */}
+      if (!mounted) return false;
+      if (isSetupComplete(r.db, r.uid, _configFresh())) {
+        await _runWelcome();
+        return false;
+      }
+      return true;
+    }
+
+    setState(() => _state = _GateState.verifying);
+    Map<String, Object?> res;
+    try {
+      res = await probe.accountConfigProbe();
+    } catch (_) {
+      // تعذّر السؤال (أوفلاين/خادمٌ أقدم/خطأ). قد يكون الحساب مهيَّأً
+      // ولا نعلم ⇒ **لا معالج**. إن وُجد دليلٌ محليٌّ كافٍ ندخل، وإلا
+      // شاشةُ استعادةٍ بإعادة محاولة.
+      if (!mounted) return false;
+      if (isSetupComplete(r.db, r.uid, _configFresh())) {
+        await _runWelcome();
+        return false;
+      }
+      setState(() {
+        _state = _GateState.verifying;
+        _verifyError = 'تعذّر التحقق من حسابك — تحقق من الإنترنت.';
+      });
+      return false;
+    }
+    if (!mounted) return false;
+
+    final configured = res['configured'] == true;
+    if (!configured) {
+      // جديدٌ فعلاً (أو معالجٌ انقطع فيُستأنف) — وهذا الحكم من الخادم لا
+      // من فراغٍ محلي. للمنادي أن يعرض المعالج.
+      return true;
+    }
+
+    // مهيَّأٌ على الخادم ⇒ يجب أن ننتظر وصولَ إعداداته، لا أن نسأل المستخدم
+    // عنها. نسحب ونُعيد القراءة **طازجةً** بعد كل محاولة.
+    _verifyCenter = '${res['center_name'] ?? ''}';
+    _verifyClinics = _asInt(res['clinic_count']);
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      if (!mounted) return false;
+      setState(() {
+        _state = _GateState.verifying;
+        _verifyError = '';
+        _verifyAttempt = attempt;
+      });
+      try {
+        await ref.read(syncEngineProvider).syncNow();
+      } catch (_) {/* نُعيد المحاولة */}
+      if (!mounted) return false;
+      // نبضةٌ للمخبأ كي تُبنى الواجهة على ما وصل فعلاً.
+      ref.read(configRevProvider.notifier).state++;
+      if (isSetupComplete(r.db, r.uid, _configFresh())) {
+        await _runWelcome();
+        return false;
+      }
+    }
+    // ثلاثُ محاولات ولم تصل: نصارح المستخدم ونتيح إعادة المحاولة. ولا
+    // معالجَ إعدادٍ بحالٍ — حسابُه موجودٌ ومعروفٌ اسمُه وعددُ عياداته.
+    setState(() {
+      _state = _GateState.verifying;
+      _verifyError = 'حسابك موجود وإعداداته لم تُكتمل تحميلاً بعد.';
+    });
+    return false;
+  }
+
+  static int _asInt(Object? v) =>
+      v is int ? v : (v is num ? v.toInt() : int.tryParse('$v') ?? 0);
 
   /// م191/ز — استئناف معالجٍ منقطع: الخطوة من `setupStep`، والحقول مما
   /// كُتب في `app.config`. حسابٌ جديد (بلا المفتاح) لا يتأثر إطلاقاً.
@@ -797,6 +926,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       _formError = '';
       _state = _GateState.preparing;
     });
+    // م199 — حرسٌ أخير: وصلت الإعدادات أثناء فتح المعالج؟ لا نكتب فوقها.
+    if (_abortIfConfigured()) return;
     // حفظ الإعداد في app.config (يُزامَن)، ثم ضبط علم الإكمال الدائم.
     final repos = ref.read(reposProvider);
     final cur = repos.settings.get('app.config');
@@ -855,6 +986,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       return;
     }
     names.addAll(kLockedServices);
+    if (_abortIfConfigured()) return; // م199
     final repos = ref.read(reposProvider);
     final cur = repos.settings.get('app.config');
     final cfg = cur is Map
@@ -923,6 +1055,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       setState(() => _formError = 'أضِف مختبراً واحداً على الأقل');
       return;
     }
+    if (_abortIfConfigured()) return; // م199
     setState(() {
       _saving = true;
       _formError = '';
@@ -1044,6 +1177,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                     2 => _labsCard(),
                     _ => _setupCard(),
                   },
+                  _GateState.verifying => _verifyCard(),
                   _GateState.welcome => _welcomeCard(),
                   _GateState.preparing => _spinnerCard(
                     'يرجى الانتظار قليلاً...',
@@ -1505,6 +1639,91 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  /// م199 — بطاقةُ التحقق/الاستعادة: تُعرض حين يقول الخادم إن الحساب
+  /// **مهيَّأ** ولم تصل إعداداته بعد، أو حين يتعذّر السؤال أصلاً.
+  ///
+  ///  هذه البطاقة هي الفرق كلُّه: قبلها كان الطريقُ الوحيد في هذه الحالة
+  ///  معالجَ الإعداد — فيُطلب من صاحب حسابٍ فيه خمسُ عيادات أن يكتبها من
+  ///  جديد، وما يكتبه يستبدل الحقيقة ويُدفع للخادم فتُمحى من هاتفه أيضاً.
+  ///  الصوابُ أن نصارحه: حسابُك موجود، وهذا اسمُه وعددُ عياداته، وننتظر.
+  Widget _verifyCard() {
+    final known = _verifyCenter.trim().isNotEmpty;
+    final retrying = _verifyError.isEmpty;
+    return _glass(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (retrying) _pgSpinner() else
+            const Icon(Icons.cloud_off_rounded, size: 40, color: _goldL),
+          const SizedBox(height: 18),
+          Text(
+            known ? 'جارٍ تحميل إعدادات حسابك' : 'جارٍ التحقق من حسابك',
+            key: const Key('gate-verify-title'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+              color: _goldL,
+            ),
+          ),
+          if (known) ...[
+            const SizedBox(height: 8),
+            Text(
+              '$_verifyCenter — $_verifyClinics '
+              '${_verifyClinics == 1 ? 'عيادة' : 'عيادات'}',
+              key: const Key('gate-verify-account'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            _verifyError.isNotEmpty
+                ? '$_verifyError لن نطلب منك إعداد الحساب من جديد — '
+                    'إعداداتك محفوظة على الخادم وتصل عند أول اتصالٍ ناجح.'
+                : 'حسابك مُهيَّأ مسبقاً، ونحضر إعداداته الآن. '
+                    'لن يُطلب منك إدخالها من جديد.',
+            key: const Key('gate-verify-msg'),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.7,
+              color: _ink.withValues(alpha: .75),
+            ),
+          ),
+          if (_verifyAttempt > 1 && retrying) ...[
+            const SizedBox(height: 6),
+            Text(
+              'المحاولة $_verifyAttempt من 3',
+              style: TextStyle(fontSize: 11, color: _ink.withValues(alpha: .6)),
+            ),
+          ],
+          if (!retrying) ...[
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const Key('gate-verify-retry'),
+                onPressed: () {
+                  setState(() {
+                    _verifyError = '';
+                    _verifyAttempt = 0;
+                  });
+                  unawaited(_decide());
+                },
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('إعادة المحاولة'),
+              ),
+            ),
+          ],
         ],
       ),
     );

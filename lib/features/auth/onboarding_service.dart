@@ -168,9 +168,18 @@ void healOwnershipAtBoot(
   }
   if (cloud) {
     // تصفير مؤشر السحب ⇒ الدورة التالية تسحب بيانات الحساب كاملة.
+    //
+    // م199 — كان يستهدف جدول `metadata` والمؤشر يسكن `sync_meta`
+    // (`getMetaValue`/`setMetaValue` في db_sync.dart) — جدولان مختلفان.
+    // فآليةُ الاستعادة الموثَّقة هنا كانت **لا تفعل شيئاً** بصمت: يبقى
+    // المؤشر متقدّماً على جهازٍ عاد لحسابٍ سابق فلا يُسحب تاريخُه أبداً.
+    // نحذف من الجدول الصحيح، ونُبقي القديم أيضاً لأن نسخاً قديمة قد
+    // كتبته هناك.
     try {
-      db.execute(
-          "DELETE FROM metadata WHERE key = 'sync.cursor.txid'");
+      db.execute("DELETE FROM sync_meta WHERE key = 'sync.cursor.txid'");
+    } catch (_) {/* best-effort */}
+    try {
+      db.execute("DELETE FROM metadata WHERE key = 'sync.cursor.txid'");
     } catch (_) {/* best-effort */}
   }
   setLastUid(db, uid);
