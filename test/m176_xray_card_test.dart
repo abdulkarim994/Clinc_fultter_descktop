@@ -148,13 +148,13 @@ void main() {
 
   Future<void> uploadTap(WidgetTester tester) async {
     await tester.scrollUntilVisible(
-      find.byKey(const Key('xray-upload')),
+      find.byKey(const Key('pp-fab-upload')),
       300,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(const Key('xray-upload')),
+      find.byKey(const Key('pp-fab-upload')),
       warnIfMissed: false,
     );
     await tester.pump();

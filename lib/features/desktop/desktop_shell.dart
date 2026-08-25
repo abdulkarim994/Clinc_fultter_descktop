@@ -53,6 +53,7 @@ import 'screens/home_desktop.dart';
 import 'screens/queue_desktop.dart';
 import 'screens/records_desktop.dart';
 import 'screens/treasury_desktop.dart';
+import '../shell/net_chip.dart' show NetChip, syncNowWithProbe;
 
 // ── التبويبات ───────────────────────────────────────────────────────────────
 
@@ -352,7 +353,7 @@ class _DesktopHeader extends ConsumerWidget {
     final centerName = ref.watch(centerNameProvider);
     final month = ref.watch(selectedMonthProvider);
     final syncUi = ref.watch(syncUiProvider);
-    final online = ref.watch(onlineProvider);
+    final phase = ref.watch(netPhaseProvider); // م208 — الطورُ الثلاثي
     final pendingX = ref.watch(pendingXrayUploadsProvider);
 
     return Container(
@@ -376,28 +377,7 @@ class _DesktopHeader extends ConsumerWidget {
                   fontSize: 13.5,
                 ),
               ),
-              Row(children: [
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: online
-                        ? const Color(0xFF4ADE80)
-                        : const Color(0xFFF87171),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  online ? 'متصل الآن' : 'غير متصل',
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    color: online
-                        ? const Color(0xFF4ADE80)
-                        : const Color(0xFFF87171),
-                  ),
-                ),
-              ]),
+              NetChip(phase: phase, fontSize: 9.5),
             ],
           ),
           const Spacer(),
@@ -422,17 +402,7 @@ class _DesktopHeader extends ConsumerWidget {
             spinning: syncUi.syncing,
             onTap: syncUi.syncing
                 ? null
-                : () {
-                    if (!ref.read(onlineProvider)) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                            content:
-                                Text('الوضع غير متصل — العمل محلياً')),
-                      );
-                      return;
-                    }
-                    ref.read(syncUiProvider.notifier).manualSync();
-                  },
+                : () => syncNowWithProbe(context, ref),
           ),
           const SizedBox(width: 6),
           // شريحة الشهر.

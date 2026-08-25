@@ -680,16 +680,12 @@ void main() {
       );
       await settle(tester);
 
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('xray-upload')),
-        300,
-        scrollable: vScrollable(),
-      );
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('xray-upload')));
+      // م207 — الزرُّ العائم ثابتٌ لا يحتاج تمريراً (الزرُّ المتقطع داخل
+      // القسم حُذف لأنه كان مكرَّراً معه).
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('pp-fab-upload')));
       // م39 — ورقة المصدر: نختار «من الملفات» (المنتقي المحقون).
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('xr-src-files')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));

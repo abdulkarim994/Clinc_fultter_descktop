@@ -94,14 +94,14 @@ void main() {
     await tester.tap(find.byKey(const Key('psec-xrays')));
     await tester.pump(const Duration(milliseconds: 400));
     await tester.scrollUntilVisible(
-      find.byKey(const Key('xray-upload')),
+      find.byKey(const Key('pp-fab-upload')),
       300,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
 
     // نقرة الرفع ⇒ ورقة الخيارين.
-    await tester.tap(find.byKey(const Key('xray-upload')), warnIfMissed: false);
+    await tester.tap(find.byKey(const Key('pp-fab-upload')), warnIfMissed: false);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byKey(const Key('xr-src-gallery')), findsOneWidget);

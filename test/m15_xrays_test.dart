@@ -253,13 +253,13 @@ void main() {
 
     Future<void> uploadTap(WidgetTester tester) async {
       await tester.scrollUntilVisible(
-        find.byKey(const Key('xray-upload')),
+        find.byKey(const Key('pp-fab-upload')),
         300,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
       await tester.tap(
-        find.byKey(const Key('xray-upload')),
+        find.byKey(const Key('pp-fab-upload')),
         warnIfMissed: false,
       );
       // م39 — ورقة المصدر: نختار «من الملفات» (المنتقي المحقون).
@@ -289,9 +289,11 @@ void main() {
           findsOneWidget,
         );
         expect(find.byKey(const Key('xray-thumb-0')), findsOneWidget);
-        // ترويسة العدد + زر الرفع المتقطع.
+        // ترويسة العدد. وزرُّ الرفع المتقطع حُذف في م207 (مكرَّرٌ مع
+        // الزر العائم)، فالمدخلُ الباقي هو pp-fab-upload وحده.
         expect(find.text('صور الأشعة (1)'), findsOneWidget);
-        expect(find.text('إرفاق صور أشعة'), findsOneWidget);
+        expect(find.text('إرفاق صور أشعة'), findsNothing);
+        expect(find.byKey(const Key('pp-fab-upload')), findsOneWidget);
 
         // العرض التفصيلي: الشارة والتاريخ العربي واسم الملف.
         await tester.tap(
