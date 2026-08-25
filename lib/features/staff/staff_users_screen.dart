@@ -17,6 +17,9 @@ import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import 'staff_session.dart';
 import 'staff_store.dart';
+// م209 — عرضُ موظف الرواتب المرتبط (قراءةً فقط؛ الربطُ يُدار من ورقة
+// الرواتب وحدها فلا يفترق سطحا تحريرٍ على حقلٍ واحد).
+import 'staff_employee_link.dart' show StaffEmployeeLink;
 import 'activity_log_screen.dart' show ActivityLogScreen;
 
 /// نبضة إعادة قراءة بعد كل تعديل.
@@ -70,6 +73,12 @@ class StaffUsersScreen extends ConsumerWidget {
   Widget _userCard(BuildContext context, WidgetRef ref, Map<String, Object?> u) {
     final active = u['active'] != false;
     final admin = u['role'] == 'admin';
+    // م209 — موظفُ الرواتب المرتبط إن وُجد. والصفُّ الغائب يُقال صراحةً
+    // («محذوف») ولا يُخفى: الربطُ المعلَّق حقيقةٌ يجب أن يراها المدير.
+    final linkedEmpId = StaffEmployeeLink.employeeIdOf(u);
+    final linkedEmp = linkedEmpId == null
+        ? null
+        : ref.watch(reposProvider).employees.getById(linkedEmpId);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
@@ -121,6 +130,26 @@ class StaffUsersScreen extends ConsumerWidget {
                       '${'${u['shift'] ?? ''}'.isEmpty ? '' : ' • ${u['shift']}'}',
                       style: TextStyle(
                           fontSize: 11, color: BrandColors.mut2)),
+                  if (linkedEmpId != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Row(children: [
+                        Icon(Icons.link_rounded,
+                            size: 12, color: BrandColors.brand),
+                        const SizedBox(width: 3),
+                        Flexible(
+                          child: Text(
+                            'موظف الرواتب: '
+                            '${linkedEmp == null ? 'محذوف' : linkedEmp['name'] ?? ''}',
+                            key: const Key('staff-linked-employee'),
+                            style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: BrandColors.brand),
+                          ),
+                        ),
+                      ]),
+                    ),
                 ],
               ),
             ),
