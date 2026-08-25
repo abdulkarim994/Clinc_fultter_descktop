@@ -8,8 +8,13 @@
 ///  [expensesRefreshProvider] بعد كل تعديل ليُعاد بناء الشاشة ورأس الإجمالي.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+// م201 — StateProvider يسكن legacy.dart في هذه النسخة (كما في
+// expenses_screen.dart المجاور).
+import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -20,6 +25,11 @@ import '../desktop/widgets/desktop_dialogs.dart' show showDesktopSideSheet;
 import '../records/day_close_store.dart' show confirmClosedDayWrite;
 import '../staff/staff_gate.dart'
     show gateStaff, requestAdminSignature, staffAllowed;
+// م201 — العمليات المالية الحسّاسة للإدارة وحدها (قرار المالك). والقاعدة
+// المتبعة في التطبيق: `staffIsAdmin(u) || u == null` — والغياب هو الوضع
+// الفردي أي المالك نفسه.
+import '../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin;
+import '../staff/staff_store.dart' show StaffStore;
 import '../../data/audit/audit_trail.dart' show recordAudit;
 import '../../data/repositories/repositories.dart' show Repositories;
 import 'expenses_screen.dart' show expensesRefreshProvider;
@@ -79,6 +89,10 @@ _SalaryView _salaryView(
   );
 }
 
+/// م201 — «إظهار الموقوفين» — حالةُ عرضٍ محلية للجلسة (لا تُخزَّن ولا
+/// تُزامَن: قرارُ عرضٍ لحظي كنظير «إظهار المؤرشفين» في المرضى).
+final showSuspendedEmployeesProvider = StateProvider<bool>((ref) => false);
+
 class SalariesSection extends ConsumerWidget {
   const SalariesSection({super.key});
 
@@ -88,7 +102,14 @@ class SalariesSection extends ConsumerWidget {
     final month = ref.watch(selectedMonthProvider);
     final carryover = ref.watch(appConfigProvider)['salaryCarryover'] == true;
     final repos = ref.watch(reposProvider);
-    final employees = repos.employees.getAllSorted();
+    // م201 — العملُ اليومي يرى النشطين وحدهم؛ والإدارةُ وحدها تُظهر
+    // الموقوفين. وإيقافٌ بلا سبيلٍ للوصول إليه فخٌّ لا ميزة.
+    final showSuspended =
+        _isAdminUser && ref.watch(showSuspendedEmployeesProvider);
+    final employees = repos.employees.getAllSorted(
+      includeInactive: showSuspended,
+    );
+    final suspendedCount = repos.employees.getSuspended().length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -103,8 +124,30 @@ class SalariesSection extends ConsumerWidget {
                       fontWeight: FontWeight.w800,
                       color: BrandColors.brandText)),
               const Spacer(),
-              // م121 — إدارة موظفي الرواتب بصلاحية عرض الرواتب.
-              if (staffAllowed('salaries.view'))
+              // م201 — عدّادُ الموقوفين ومفتاحُ إظهارهم (للإدارة وحدها).
+              if (_isAdminUser && suspendedCount > 0)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: TextButton.icon(
+                    key: const Key('emp-show-suspended'),
+                    onPressed: () => ref
+                        .read(showSuspendedEmployeesProvider.notifier)
+                        .state = !showSuspended,
+                    icon: Icon(
+                        showSuspended
+                            ? Icons.visibility_off_rounded
+                            : Icons.visibility_rounded,
+                        size: 16),
+                    label: Text(
+                      showSuspended
+                          ? 'إخفاء الموقوفين'
+                          : 'الموقوفون ($suspendedCount)',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                ),
+              // م201 — إضافةُ موظفٍ للإدارة فقط (كانت بمفتاح عرض الرواتب).
+              if (_isAdminUser)
               FilledButton.icon(
                 key: const Key('emp-add'),
                 style: FilledButton.styleFrom(
@@ -129,6 +172,7 @@ class SalariesSection extends ConsumerWidget {
                     final e = employees[i];
                     final v = _salaryView(repos, carryover, month, e);
                     return _EmployeeCard(
+                      suspended: repos.employees.isSuspended(e),
                       name: '${e['name'] ?? '—'}',
                       role: '${e['role'] ?? ''}',
                       base: v.base,
@@ -243,23 +287,61 @@ class SalariesSection extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    // م121 — تعديل الموظف (راتبه) بصلاحية الرواتب،
-                    // وحذفه بصلاحية الحذف — الزر يختفي كلياً بدونها.
-                    if (staffAllowed('salaries.view'))
+                    // م201 — تعديلُ الموظف (وراتبه) **للإدارة فقط** بقرار
+                    // المالك: «لا تسمح للموظف العادي بتعديل رواتبهم».
+                    // وكان محكوماً بمفتاح `salaries.view` — أي مفتاحِ
+                    // **عرضٍ** يحرس كتابة.
+                    if (_isAdminUser)
                       IconButton(
+                        key: const Key('emp-edit'),
                         tooltip: 'تعديل الموظف',
                         onPressed: () =>
                             _employeeDialog(ctx, ref2, existing: emp),
                         icon: const Icon(Icons.edit_rounded,
                             color: BrandColors.brand),
                       ),
-                    if (staffAllowed('expenses.delete'))
-                      IconButton(
-                        tooltip: 'حذف الموظف',
-                        onPressed: () =>
-                            _deleteEmployee(ctx, ref2, emp, sheetCtx),
-                        icon: const Icon(Icons.delete_outline_rounded,
-                            color: BrandColors.red),
+                    // م201 — الإيقافُ هو الفعلُ الأساسي، والحذفُ مُبعَدٌ
+                    // في قائمةٍ فرعية: «اجعل إيقاف الموظف هو الخيار
+                    // المفضّل… ولا تستخدم الحذف إلا عندما يريد المدير
+                    // فعلياً إزالة الموظف».
+                    if (_isAdminUser)
+                      ref2.watch(reposProvider).employees.isSuspended(emp)
+                          ? IconButton(
+                              key: const Key('emp-reactivate'),
+                              tooltip: 'إعادة تفعيل',
+                              onPressed: () => _reactivateEmployee(
+                                  ctx, ref2, emp, sheetCtx),
+                              icon: const Icon(
+                                  Icons.play_circle_outline_rounded,
+                                  color: BrandColors.brand),
+                            )
+                          : IconButton(
+                              key: const Key('emp-suspend'),
+                              tooltip: 'إيقاف الموظف',
+                              onPressed: () =>
+                                  _suspendEmployee(ctx, ref2, emp, sheetCtx),
+                              icon: const Icon(Icons.pause_circle_outline,
+                                  color: BrandColors.goldDark),
+                            ),
+                    if (_isAdminUser)
+                      PopupMenuButton<String>(
+                        key: const Key('emp-more'),
+                        tooltip: 'المزيد',
+                        icon: Icon(Icons.more_vert_rounded,
+                            color: BrandColors.mut),
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text('حذف الموظف نهائياً',
+                                style: TextStyle(
+                                    fontSize: 12.5, color: BrandColors.red)),
+                          ),
+                        ],
+                        onSelected: (v) {
+                          if (v == 'delete') {
+                            _deleteEmployee(ctx, ref2, emp, sheetCtx);
+                          }
+                        },
                       ),
                   ],
                 ),
@@ -327,8 +409,10 @@ class SalariesSection extends ConsumerWidget {
   // ── إضافة/تعديل موظف ───────────────────────────────────────────────────
   Future<void> _employeeDialog(BuildContext context, WidgetRef ref,
       {Map<String, Object?>? existing}) async {
-    // م121 — إدارة موظفي الرواتب (راتب أساسي) بصلاحية عرض الرواتب.
-    if (!gateStaff(context, 'salaries.view')) return;
+    // م201 — إضافةُ الموظفين وتعديلُ رواتبهم **للإدارة فقط** (قرار المالك).
+    // كانت محكومةً بـ`salaries.view` — مفتاحُ عرضٍ يحرس كتابة، فموظفٌ يملك
+    // رؤيةَ الرواتب كان يملك تعديلَها.
+    if (!_adminOnly(context)) return;
     final nameC = TextEditingController(text: '${existing?['name'] ?? ''}');
     final roleC = TextEditingController(text: '${existing?['role'] ?? ''}');
     final salaryC = TextEditingController(
@@ -396,36 +480,251 @@ class SalariesSection extends ConsumerWidget {
     ref.read(expensesRefreshProvider.notifier).state++;
   }
 
-  Future<void> _deleteEmployee(
-      BuildContext context, WidgetRef ref, Map<String, Object?> emp, BuildContext sheetCtx) async {
-    // م119 — حذف الموظف ضمن صلاحية حذف المصروفات.
-    if (!gateStaff(context, 'expenses.delete')) return;
+  /// م201 — **إيقافُ الموظف** (الخيار المفضَّل بقرار المالك).
+  ///
+  ///  «اجعل إيقاف الموظف هو الخيار المفضّل للحفاظ على السجل التاريخي».
+  ///  والإيقاف يُخفيه من العمل اليومي ويُبقي كلَّ شيء: رواتبَه ومسحوباتِه
+  ///  وسجلَّه المالي. وهو مُزامَنٌ فيسري على الأجهزة كلها.
+  ///
+  ///  ويعرض المفتاحُ المرافق إيقافَ حساب الدخول المسمّى بالاسم نفسه إن
+  ///  وُجد: النظامان منفصلان في البيانات (لا حقلَ ربطٍ بينهما إطلاقاً)،
+  ///  فالمطابقةُ بالاسم تُعرض **سؤالاً صريحاً** لا رابطاً خفياً.
+  Future<void> _suspendEmployee(BuildContext context, WidgetRef ref,
+      Map<String, Object?> emp, BuildContext sheetCtx) async {
+    if (!_adminOnly(context)) return;
+    final repos = ref.read(reposProvider);
+    final id = '${emp['id']}';
+    final name = '${emp['name'] ?? ''}'.trim();
+    final w = repos.expenses.salaryWithdrawalsAll(id);
+    final store = StaffStore(repos.settings);
+    final login = store.hasAnyUser
+        ? store.listActive().where((u) => '${u['name'] ?? ''}'.trim() == name)
+        : const <Map<String, Object?>>[];
+    var alsoLogin = login.isNotEmpty;
+
     final ok = await showDialog<bool>(
       context: context,
-      builder: (dctx) => AlertDialog(
-        title: const Text('حذف الموظف'),
-        content: Text(
-            'حذف «${emp['name'] ?? ''}»؟ تبقى سحوباته المسجَّلة كسجلّ تاريخي في المصروفات.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dctx, false),
-              child: const Text('إلغاء')),
-          FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
-              onPressed: () => Navigator.pop(dctx, true),
-              child: const Text('حذف')),
-        ],
+      builder: (dctx) => StatefulBuilder(
+        builder: (c, setLocal) => AlertDialog(
+          key: const Key('emp-suspend-dialog'),
+          title: const Text('إيقاف الموظف', style: TextStyle(fontSize: 16)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'يختفي «$name» من قائمة الموظفين النشطة ومن العمل اليومي، '
+                'وتبقى بياناته كلها: راتبه وسحوباته وسجله المالي. '
+                'ويمكن إعادة تفعيله في أي وقت.',
+                style: const TextStyle(fontSize: 12.5, height: 1.7),
+              ),
+              if (w.count > 0) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'له ${w.count} ${w.count == 1 ? 'سحب' : 'سحوبات'} '
+                  'بمجموع ${_money(w.total)} — تبقى كما هي في السجل المالي.',
+                  key: const Key('emp-suspend-draws'),
+                  style: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+              ],
+              if (login.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                CheckboxListTile(
+                  key: const Key('emp-suspend-login'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: alsoLogin,
+                  onChanged: (v) => setLocal(() => alsoLogin = v == true),
+                  title: const Text(
+                    'إيقاف حساب الدخول بالاسم نفسه أيضاً',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  subtitle: const Text(
+                    'فلا يظهر في نظام الصلاحيات ولا يستطيع الدخول.',
+                    style: TextStyle(fontSize: 10.5),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dctx, false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                key: const Key('emp-suspend-ok'),
+                onPressed: () => Navigator.pop(dctx, true),
+                child: const Text('إيقاف')),
+          ],
+        ),
       ),
     );
     if (ok != true) return;
+    repos.employees.setActive(id, false);
+    if (alsoLogin && login.isNotEmpty) {
+      for (final u in login) {
+        store.setActive('${u['id']}', false);
+      }
+    }
+    recordAudit(repos.db,
+        action: 'employee.suspend',
+        entity: 'employees',
+        entityId: id,
+        detail: {'withdrawals': w.count, 'login': alsoLogin});
+    ref.read(expensesRefreshProvider.notifier).state++;
+    if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+  }
+
+  /// م201 — إعادةُ تفعيل موظفٍ موقوف (ومعه حسابُ دخوله إن اختار المدير).
+  Future<void> _reactivateEmployee(BuildContext context, WidgetRef ref,
+      Map<String, Object?> emp, BuildContext sheetCtx) async {
+    if (!_adminOnly(context)) return;
     final repos = ref.read(reposProvider);
-    repos.employees.delete('${emp['id']}');
+    final id = '${emp['id']}';
+    final name = '${emp['name'] ?? ''}'.trim();
+    final store = StaffStore(repos.settings);
+    final login = store.hasAnyUser
+        ? store
+            .listAll()
+            .where((u) =>
+                '${u['name'] ?? ''}'.trim() == name && u['active'] == false)
+            .toList()
+        : const <Map<String, Object?>>[];
+    var alsoLogin = login.isNotEmpty;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dctx) => StatefulBuilder(
+        builder: (c, setLocal) => AlertDialog(
+          key: const Key('emp-reactivate-dialog'),
+          title: const Text('إعادة تفعيل', style: TextStyle(fontSize: 16)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('يعود «$name» إلى قائمة الموظفين النشطة كما كان.',
+                  style: const TextStyle(fontSize: 12.5, height: 1.7)),
+              if (login.isNotEmpty)
+                CheckboxListTile(
+                  key: const Key('emp-reactivate-login'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: alsoLogin,
+                  onChanged: (v) => setLocal(() => alsoLogin = v == true),
+                  title: const Text('إعادة تفعيل حساب الدخول أيضاً',
+                      style: TextStyle(fontSize: 12)),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dctx, false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                key: const Key('emp-reactivate-ok'),
+                onPressed: () => Navigator.pop(dctx, true),
+                child: const Text('تفعيل')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    repos.employees.setActive(id, true);
+    if (alsoLogin) {
+      for (final u in login) {
+        store.setActive('${u['id']}', true);
+      }
+    }
+    recordAudit(repos.db,
+        action: 'employee.reactivate',
+        entity: 'employees',
+        entityId: id,
+        detail: {'login': alsoLogin});
+    ref.read(expensesRefreshProvider.notifier).state++;
+    if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+  }
+
+  /// م201 — حذفٌ **محميّ**: تنبيهٌ يعرض المبالغ، وتخييرٌ صريح في مصيرها،
+  /// وحمايةُ ثلاث ثوانٍ من الضغط الخاطئ، وتوقيعُ إدارة.
+  ///
+  ///  ما كان قبله: حوارٌ واحد يقول «تبقى سحوباته كسجلٍّ تاريخي» بلا عددٍ
+  ///  ولا مبلغ، ولا فحصٍ لوجود مسحوبات أصلاً، ولا توقيعِ إدارة — فحذفُ
+  ///  موظفٍ له عشرون سحباً كان بضغطةٍ واحدة، بينما حذفُ **سحبٍ واحد**
+  ///  يطلب توقيع الإدارة. القوةُ كانت على الصغير وغائبةً عن الكبير.
+  ///
+  ///  وثغرةٌ أخطر سُدَّت: الحذف ثم إعادة الإضافة كان يمنح معرّفاً جديداً
+  ///  فتُصفَّر حصةُ السحب الشهرية التي وُجد `validateWithdrawal` لفرضها.
+  ///  الإيقافُ يحفظ المعرّف فلا تُصفَّر — ولذلك هو الخيار المفضَّل.
+  Future<void> _deleteEmployee(BuildContext context, WidgetRef ref,
+      Map<String, Object?> emp, BuildContext sheetCtx) async {
+    if (!_adminOnly(context)) return;
+    if (!gateStaff(context, 'expenses.delete')) return;
+    final repos = ref.read(reposProvider);
+    final id = '${emp['id']}';
+    final name = '${emp['name'] ?? ''}'.trim();
+    final w = repos.expenses.salaryWithdrawalsAll(id);
+
+    final choice = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dctx) => _DeleteEmployeeDialog(
+        name: name,
+        drawCount: w.count,
+        drawTotal: _money(w.total),
+      ),
+    );
+    if (choice == null || choice == 'cancel') return;
+    if (!context.mounted) return;
+
+    // توقيعُ الإدارة — نفس ما يُطلب لحذف سحبٍ واحد، فمن الأولى للموظف كله.
+    final signer = await requestAdminSignature(
+      context,
+      repos.settings,
+      repos.db,
+      reason: w.count > 0
+          ? 'حذف الموظف «$name» و${w.count} سحباً بمجموع ${_money(w.total)}'
+              '${choice == 'purge' ? ' (مع حذف السحوبات)' : ' (مع الإبقاء عليها)'}'
+          : 'حذف الموظف «$name»',
+    );
+    if (signer == null) return;
+
+    var purged = 0;
+    if (choice == 'purge') {
+      for (final wid in repos.expenses.salaryWithdrawalIds(id)) {
+        repos.expenses.delete(wid);
+        purged++;
+      }
+    }
+    repos.employees.delete(id);
     recordAudit(repos.db,
         action: 'employee.delete',
         entity: 'employees',
-        entityId: '${emp['id']}');
+        entityId: id,
+        detail: {
+          'withdrawals': w.count,
+          'withdrawals_deleted': purged,
+          'signer': signer,
+        });
     ref.read(expensesRefreshProvider.notifier).state++;
     if (sheetCtx.mounted) Navigator.pop(sheetCtx); // أغلق التفصيل
+  }
+
+  /// م201 — هل المستخدم الحالي إدارة (أو المالك في الوضع الفردي)؟
+  bool get _isAdminUser => kCurrentStaff == null || staffIsAdmin(kCurrentStaff);
+
+  /// م201 — حارسُ «للإدارة فقط» (حذفُ الموظفين · تعديلُ الرواتب · حذفُ
+  /// المسحوبات والمصروفات). الوضعُ الفردي (بلا نظام موظفين) هو المالك
+  /// نفسه فيُسمح له — وهي القاعدة المتبعة في التطبيق كله.
+  bool _adminOnly(BuildContext context) {
+    final u = kCurrentStaff;
+    if (u == null || staffIsAdmin(u)) return true;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('هذه العملية للإدارة فقط'),
+      backgroundColor: BrandColors.red,
+    ));
+    return false;
   }
 
   // ── سحب من الراتب ──────────────────────────────────────────────────────
@@ -566,6 +865,10 @@ class SalariesSection extends ConsumerWidget {
   Future<void> _deleteWithdrawal(
       BuildContext context, WidgetRef ref, Map<String, Object?> w) async {
     // م119 — حذف السحب صلاحية مستقلة + توقيع الإدارة (منع التلاعب).
+    // م201 — وللإدارة فقط بقرار المالك: «لا تسمح للموظف العادي بحذف
+    // المسحوبات». التوقيعُ كان يكفي حين يكون الموقّع إدارةً، لكن الزرَّ
+    // نفسه كان ظاهراً لكل من يملك `expenses.delete`.
+    if (!_adminOnly(context)) return;
     if (!gateStaff(context, 'expenses.delete')) return;
     final ok = await showDialog<bool>(
       context: context,
@@ -616,7 +919,12 @@ class _EmployeeCard extends StatelessWidget {
     required this.carryover,
     required this.onTap,
     this.showSalary = true,
+    this.suspended = false,
   });
+
+  /// م201 — موقوف: شارةٌ صريحة وبطاقةٌ باهتة، على غرار «موقوف» في حسابات
+  /// الدخول و«مؤرشف» في المرضى — مفردةٌ واحدة في التطبيق كله.
+  final bool suspended;
 
   final String name;
   final String role;
@@ -650,11 +958,37 @@ class _EmployeeCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(name,
-                        style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w800,
-                            color: BrandColors.brandText)),
+                    Row(children: [
+                      Flexible(
+                        child: Text(name,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w800,
+                                color: suspended
+                                    ? BrandColors.mut
+                                    : BrandColors.brandText)),
+                      ),
+                      if (suspended) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          key: const Key('emp-suspended-badge'),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: const Color.fromRGBO(239, 68, 68, .1),
+                            border: Border.all(
+                                color: const Color.fromRGBO(239, 68, 68, .25)),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text('موقوف',
+                              style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: BrandColors.red)),
+                        ),
+                      ],
+                    ]),
                     const SizedBox(height: 2),
                     Text(
                       '${role.trim().isEmpty ? '' : '$role • '}'
@@ -804,6 +1138,135 @@ class _WithdrawalRow extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// م201 — حوارُ حذف الموظف: يعرض المبالغ، ويخيّر في مصيرها، ويحمي من
+/// الضغط الخاطئ بثلاث ثوانٍ (قرار المالك: «تأكيد مؤقت/حماية من الضغط
+/// الخاطئ لمدة قصيرة (مثلاً 3 ثوانٍ) قبل تنفيذ الحذف النهائي، مع التأكد
+/// أن الحذف لا يتم تلقائياً بمجرد الضغط»).
+///
+///  يعيد: `purge` (حذفٌ مع المسحوبات) · `keep` (حذفٌ والإبقاء عليها) ·
+///  `cancel`. ولا يُغلق باللمس خارجه — القرار مالي.
+class _DeleteEmployeeDialog extends StatefulWidget {
+  const _DeleteEmployeeDialog({
+    required this.name,
+    required this.drawCount,
+    required this.drawTotal,
+  });
+  final String name;
+  final int drawCount;
+  final String drawTotal;
+
+  @override
+  State<_DeleteEmployeeDialog> createState() => _DeleteEmployeeDialogState();
+}
+
+class _DeleteEmployeeDialogState extends State<_DeleteEmployeeDialog> {
+  static const int _armSeconds = 3;
+  int _left = _armSeconds;
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return;
+      setState(() => _left = _left > 0 ? _left - 1 : 0);
+      if (_left == 0) t.cancel();
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final armed = _left == 0;
+    final has = widget.drawCount > 0;
+    return AlertDialog(
+      key: const Key('emp-delete-dialog'),
+      title: const Text('حذف الموظف', style: TextStyle(fontSize: 16)),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (has) ...[
+              Text(
+                'هذا الموظف لديه مبالغ مسحوبة من الراتب.\n'
+                'كيف تريد التعامل معها؟',
+                key: const Key('emp-delete-warn'),
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w900, height: 1.7),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color.fromRGBO(239, 68, 68, .06),
+                  border:
+                      Border.all(color: const Color.fromRGBO(239, 68, 68, .2)),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '«${widget.name}» — ${widget.drawCount} '
+                  '${widget.drawCount == 1 ? 'سحب' : 'سحوبات'} '
+                  'بمجموع ${widget.drawTotal}',
+                  key: const Key('emp-delete-amount'),
+                  style: const TextStyle(
+                      fontSize: 12.5, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ] else
+              Text(
+                'حذف «${widget.name}»؟ لا مسحوبات مسجَّلة له.',
+                key: const Key('emp-delete-warn'),
+                style: const TextStyle(fontSize: 12.5, height: 1.7),
+              ),
+            const SizedBox(height: 10),
+            Text(
+              'الإيقاف أفضل من الحذف: يحفظ السجل التاريخي كاملاً ويمكن '
+              'إعادة التفعيل لاحقاً.',
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.6,
+                color: BrandColors.ink.withValues(alpha: .7),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const Key('emp-delete-cancel'),
+          onPressed: () => Navigator.pop(context, 'cancel'),
+          child: const Text('إلغاء'),
+        ),
+        if (has)
+          TextButton(
+            key: const Key('emp-delete-keep'),
+            onPressed: armed ? () => Navigator.pop(context, 'keep') : null,
+            child: Text(armed
+                ? 'حذف الموظف + الإبقاء على المسحوبات'
+                : 'انتظر $_left'),
+          ),
+        FilledButton(
+          key: const Key('emp-delete-purge'),
+          style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
+          onPressed:
+              armed ? () => Navigator.pop(context, has ? 'purge' : 'keep') : null,
+          child: Text(armed
+              ? (has ? 'حذف الموظف + حذف المسحوبات' : 'حذف الموظف')
+              : 'انتظر $_left'),
+        ),
+      ],
     );
   }
 }

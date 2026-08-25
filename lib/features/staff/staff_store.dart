@@ -207,6 +207,23 @@ class StaffStore {
     return uid;
   }
 
+  /// م201 — إيقافُ حسابٍ أو إعادةُ تفعيله بلا لمس بقية حقوله.
+  ///
+  ///  وُجدت لأن إيقاف موظف الرواتب يستلزم — بطلب المالك — إخفاءَه من نظام
+  ///  الصلاحيات أيضاً. والنظامان منفصلان في البيانات (لا حقلَ ربطٍ بينهما)،
+  ///  فالمطابقةُ بالاسم تُعرض سؤالاً صريحاً على المدير ثم تُنفَّذ هنا.
+  ///  ولا تكتب حقلاً غيرَ `active` — فلا صلاحيةٌ تُفقد ولا كلمةُ مرورٍ
+  ///  تُمَس. (`upsert` وحدها كانت تلزم تمريرَ كل الحقول، ونسيانُ حقلٍ
+  ///  يمحوه.)
+  void setActive(String id, bool active) {
+    final existing = settings.get(rowKey(id));
+    if (existing is! Map) return;
+    settings.set(rowKey(id), {
+      ...Map<String, Object?>.from(existing),
+      'active': active,
+    });
+  }
+
   /// تعيين كلمة المرور (هاش فقط — المغلّف القابل للترقية).
   void setPassword(String id, String password) {
     final existing = settings.get(rowKey(id));

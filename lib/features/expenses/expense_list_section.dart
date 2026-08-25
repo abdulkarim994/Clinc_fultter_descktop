@@ -18,6 +18,7 @@ import 'expenses_screen.dart' show expensesRefreshProvider;
 import '../records/day_close_store.dart' show confirmClosedDayWrite;
 import '../staff/staff_gate.dart'
     show gateStaff, requestAdminSignature, staffAllowed;
+import '../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin;
 import 'expenses_report.dart' show expenseIsCash;
 import 'payment_picker.dart';
 import '../staff/staff_session.dart' show staffCreatedBy;
@@ -277,6 +278,16 @@ class ExpenseListSection extends ConsumerWidget {
   Future<void> _delete(
       BuildContext context, WidgetRef ref, Map<String, Object?> e) async {
     // م119 — حذف المصروف صلاحية مستقلة.
+    // م201 — وللإدارة فقط بقرار المالك: «لا تسمح للموظف العادي بحذف
+    // المصروفات». (التوقيعُ الإداري أدناه يبقى — طبقتان لا واحدة.)
+    final cur = kCurrentStaff;
+    if (cur != null && !staffIsAdmin(cur)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('هذه العملية للإدارة فقط'),
+        backgroundColor: BrandColors.red,
+      ));
+      return;
+    }
     if (!gateStaff(context, 'expenses.delete')) return;
     final ok = await showDialog<bool>(
       context: context,

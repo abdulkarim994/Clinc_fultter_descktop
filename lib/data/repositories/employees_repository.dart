@@ -25,13 +25,49 @@ class EmployeesRepository extends BaseRepository {
   EmployeesRepository(LocalDb db) : super(db, 'employees', _columns);
 
   /// كل الموظفين غير المحذوفين، مرتّبين حسب الترتيب اليدوي ثم الاسم.
-  List<Row> getAllSorted() {
+  ///
+  /// م201 — **العمود `active` صار يُقرأ.** كان موجوداً في المخطط
+  /// (`active INTEGER DEFAULT 1`) وفي الأعمدة المسجَّلة، لكنه يُكتب ثابتاً
+  /// `1` ولا يُفحَص في أي استعلام — فالإيقافُ لم يكن ممكناً أصلاً وإن بدا
+  /// مهيَّأً. والقاعدة تُنسَخ عن نظام حسابات الدخول الذي حسم فيه المالك
+  /// «الإيقاف بدل الحذف» قبلاً: [getAllSorted] للعمل اليومي،
+  /// و`includeInactive: true` لشاشة الإدارة وحدها.
+  List<Row> getAllSorted({bool includeInactive = false}) {
     final oc = db.ownerClause();
     final rows = db.query(
-      'SELECT * FROM employees WHERE _deleted = 0${oc.sql} '
+      'SELECT * FROM employees WHERE _deleted = 0'
+      '${includeInactive ? '' : ' AND IFNULL(active, 1) <> 0'}${oc.sql} '
       'ORDER BY sort ASC, name ASC',
       oc.params,
     );
     return [for (final r in rows) parseRowData(r)!];
+  }
+
+  /// م201 — الموظفون الموقوفون وحدهم (لقائمة «الموقوفون» في الإدارة).
+  List<Row> getSuspended() {
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM employees WHERE _deleted = 0 AND IFNULL(active, 1) = 0'
+      '${oc.sql} ORDER BY sort ASC, name ASC',
+      oc.params,
+    );
+    return [for (final r in rows) parseRowData(r)!];
+  }
+
+  /// م201 — إيقافٌ أو إعادةُ تفعيل. الكيان مُزامَن فيسري على كل الأجهزة،
+  /// ولا يُحذف صفٌّ ولا سجلٌّ مالي — البيانات التاريخية تبقى كما هي.
+  void setActive(String id, bool active) {
+    final existing = getById(id);
+    if (existing == null) return;
+    upsertLocal({'id': id, 'active': active ? 1 : 0}, base: existing);
+  }
+
+  /// هل الموظف موقوف؟
+  bool isSuspended(Map<String, Object?>? row) {
+    if (row == null) return false;
+    final v = row['active'];
+    if (v == null) return false; // الغياب = نشط (توافقٌ للصفوف القديمة)
+    if (v is bool) return !v;
+    return '$v' == '0' || '$v' == 'false';
   }
 }

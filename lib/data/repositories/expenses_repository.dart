@@ -76,6 +76,36 @@ class ExpensesRepository extends BaseRepository {
     return [for (final r in rows) parseRowData(r)!];
   }
 
+  /// م201 — **كلُّ** مسحوبات موظفٍ بلا قيدِ شهر: عددُها ومجموعُها.
+  ///
+  ///  وُجدت لأن حوار حذف الموظف كان يحذف بلا أن يعرف — ولا أن يُعرِّف — أن
+  ///  للموظف سجلاً مالياً. والمالك طلب تنبيهاً يوضح المبالغ ويخيّر في
+  ///  مصيرها، وذلك يستلزم رقماً حقيقياً لا قيداً بالشهر المعروض.
+  ({int count, double total}) salaryWithdrawalsAll(String employeeId) {
+    final oc = db.ownerClause();
+    final r = db.queryFirst(
+      'SELECT COUNT(*) AS c, COALESCE(SUM(amount),0) AS s FROM expenses '
+      "WHERE _deleted = 0 AND category = 'salary_withdrawal' "
+      'AND employee_id = ?${oc.sql}',
+      [employeeId, ...oc.params],
+    );
+    return (
+      count: ((r?['c'] as num?) ?? 0).toInt(),
+      total: ((r?['s'] as num?) ?? 0).toDouble(),
+    );
+  }
+
+  /// م201 — معرّفاتُ كل مسحوبات موظف (لحذفها إن اختار المدير ذلك صراحةً).
+  List<String> salaryWithdrawalIds(String employeeId) {
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT id FROM expenses WHERE _deleted = 0 '
+      "AND category = 'salary_withdrawal' AND employee_id = ?${oc.sql}",
+      [employeeId, ...oc.params],
+    );
+    return [for (final r in rows) '${r['id']}'];
+  }
+
   /// مجموع فئةٍ في شهر (للأقسام والإجمالي).
   double categoryTotal(String month, String category) {
     final oc = db.ownerClause();
