@@ -61,6 +61,9 @@ import 'clinic_admin.dart'
         jsonDeepCopy,
         deleteClinicCascade,
         renameClinicNewOnly;
+// م210 — نصُّ تنبيه العيادة المحميّة: مفردةٌ واحدة للمنصّتين.
+import 'clinic_write_guard.dart'
+    show kReadOnlyClinicBody, kReadOnlyClinicTitle;
 import 'analyses3.dart'
     show
         kTriAnalysesCfgKey,
@@ -1402,13 +1405,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         actions: [
                           // م170 — قائمة ⋮ تجمع التعديل والحذف (يسار الاسم
                           // في RTL — قرار المالك) بدل زرين متناثرين.
+                          //
+                          // م210 — وعلى عيادةٍ قراءة-فقط: البندان معطَّلان
+                          // بالكامل مع بيان السبب في نصّهما، وبندٌ ثالث
+                          // يفتح التنبيه الكامل. فلا يفتح المستخدمُ حقلَ
+                          // تحريرٍ ليُصدَم عند الحفظ (وهو ما كان يحدث).
                           PopupMenuButton<String>(
                             key: Key('clinic-menu-$i'),
                             tooltip: 'خيارات العيادة',
                             icon: Icon(Icons.more_vert_rounded,
                                 size: 17, color: BrandColors.mut),
                             onSelected: (v) {
-                              if (v == 'rename') {
+                              if (v == 'why-readonly') {
+                                _readOnlyClinicNotice();
+                              } else if (v == 'rename') {
                                 setState(() {
                                   editingClinicIdx = i;
                                   renameClinicCtl.text = clinics[i];
@@ -1417,22 +1427,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 _confirmDeleteClinic(clinics[i]);
                               }
                             },
-                            itemBuilder: (_) => [
-                              PopupMenuItem(
-                                key: Key('clinic-rename-$i'),
-                                value: 'rename',
-                                child: const Text('تعديل الاسم',
-                                    style: TextStyle(fontSize: 12)),
-                              ),
-                              PopupMenuItem(
-                                key: Key('clinic-del-$i'),
-                                value: 'delete',
-                                child: const Text('حذف العيادة نهائياً',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        color: BrandColors.red)),
-                              ),
-                            ],
+                            itemBuilder: (_) {
+                              final ro = ref
+                                  .read(readonlyClinicsProvider)
+                                  .contains(clinics[i].trim());
+                              return [
+                                if (ro)
+                                  PopupMenuItem(
+                                    key: Key('clinic-readonly-$i'),
+                                    value: 'why-readonly',
+                                    child: const Text(kReadOnlyClinicTitle,
+                                        style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: BrandColors.red)),
+                                  ),
+                                PopupMenuItem(
+                                  key: Key('clinic-rename-$i'),
+                                  value: 'rename',
+                                  enabled: !ro,
+                                  child: Text(
+                                      ro
+                                          ? 'تعديل الاسم — غير متاح'
+                                          : 'تعديل الاسم',
+                                      style: const TextStyle(fontSize: 12)),
+                                ),
+                                PopupMenuItem(
+                                  key: Key('clinic-del-$i'),
+                                  value: 'delete',
+                                  enabled: !ro,
+                                  child: Text(
+                                      ro
+                                          ? 'حذف العيادة — غير متاح'
+                                          : 'حذف العيادة نهائياً',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: ro
+                                              ? BrandColors.mut
+                                              : BrandColors.red)),
+                                ),
+                              ];
+                            },
                           ),
                         ],
                       ),
@@ -2073,11 +2108,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _snack('هذا الاسم موجود بالفعل');
       return;
     }
-    // م204 — عيادةٌ قراءة-فقط: «كامل السجل» يعيد ختم كل صفوفها، والكتابةُ
-    // عليها مرفوضةٌ في طبقة المنطق (قاعدة المالك) — فكان الخيار ينفجر
-    // باستثناءٍ نصفيّ التنفيذ. نتيح «الجديدة فقط» وحدها بمصارحة.
-    final isRo =
-        ref.read(readonlyClinicsProvider).contains(oldName.trim());
+    // م210 — عيادةٌ قراءة-فقط لا تُعاد تسميتُها إطلاقاً (قرار المالك).
+    //
+    //  ما كان (م204): يُعطَّل «كامل السجل» ويبقى «الجديدة فقط» حيّاً —
+    //  فالمستخدمُ يكتب في عيادةٍ محميّة (أرشفةُ اسمٍ وإضافةُ آخر)، وهو
+    //  نقضُ معنى «قراءة فقط». والآن: إخبارٌ بزرٍّ واحد، والرفضُ الحقيقي
+    //  في طبقة المنطق لا في هذا الزر — انظر `clinic_write_guard.dart`.
+    if (ref.read(readonlyClinicsProvider).contains(oldName.trim())) {
+      setState(() => editingClinicIdx = null);
+      _readOnlyClinicNotice();
+      return;
+    }
     // م170 — خياران حقيقيان (قرار المالك): كامل السجل، أو الجديدة فقط
     // (أرشفة الاسم القديم — يبقى عرضاً تاريخياً ويختفي من الإدخال).
     showDialog<void>(
@@ -2088,9 +2129,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           '«$oldName» ← «$newName»\n\n'
           '• كامل السجل: كل السجلات القديمة تُنقل للاسم الجديد.\n'
           '• الجديدة فقط: القديمة تبقى باسم «$oldName» (عرضاً تاريخياً في '
-          'السجلات والمالية) وكل الجديد على «$newName».'
-          '${isRo ? '\n\nهذه العيادة قراءة فقط — سجلاتها محمية من '
-              'التعديل، فالمتاح «الجديدة فقط».' : ''}',
+          'السجلات والمالية) وكل الجديد على «$newName».',
           style: const TextStyle(fontSize: 12.5),
         ),
         actions: [
@@ -2108,13 +2147,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           FilledButton(
             key: const Key('clinic-rename-all'),
-            onPressed: isRo
-                ? null
-                : () {
-                    Navigator.pop(dCtx);
-                    _applyRenameAll(oldName, newName);
-                  },
-            child: Text(isRo ? 'كامل السجل (قراءة فقط)' : 'كامل السجل'),
+            onPressed: () {
+              Navigator.pop(dCtx);
+              _applyRenameAll(oldName, newName);
+            },
+            child: const Text('كامل السجل'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// م210 — تنبيهُ العيادة المحميّة: إخبارٌ لا خيار، وزرُّه الوحيد «إغلاق».
+  ///
+  ///  يُعرض من كل مدخلٍ يقود إلى كتابةٍ على عيادةٍ قراءة-فقط: بندُ تعديل
+  ///  الاسم، وبندُ الحذف، وحفظُ التسمية إن وصل إليه المستخدم. والنصُّ
+  ///  مفردةٌ واحدة في `clinic_write_guard.dart` يقرؤها الهاتفُ والكمبيوتر.
+  void _readOnlyClinicNotice() {
+    showDialog<void>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        key: const Key('clinic-readonly-notice'),
+        title: const Text(kReadOnlyClinicTitle,
+            style: TextStyle(fontSize: 14, color: BrandColors.red)),
+        content: const Text(kReadOnlyClinicBody,
+            style: TextStyle(fontSize: 12.5, height: 1.7)),
+        actions: [
+          TextButton(
+            key: const Key('clinic-readonly-close'),
+            onPressed: () => Navigator.pop(dCtx),
+            child: const Text('إغلاق'),
           ),
         ],
       ),
@@ -2162,6 +2224,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// م170 — حوار الحذف الخطير: جردٌ فعلي بالأرقام + كتابة اسم العيادة
   /// شرطاً + توضيح بقاء السجل المالي التاريخي (قرار المالك).
   void _confirmDeleteClinic(String clinic) {
+    // م210 — حارسٌ ثانٍ على المدخل: البندُ معطَّلٌ في القائمة، وهذا يمنع
+    // أي مسارٍ آخر يصل إلى الحوار الخطير على عيادةٍ محميّة.
+    if (ref.read(readonlyClinicsProvider).contains(clinic.trim())) {
+      _readOnlyClinicNotice();
+      return;
+    }
     final repos = ref.read(reposProvider);
     final inv = clinicDeleteInventory(repos, _readConfig(), clinic);
     final confirmCtl = TextEditingController();

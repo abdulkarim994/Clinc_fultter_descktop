@@ -19,13 +19,19 @@ import 'package:archive/archive.dart';
 
 import '../../core/utils/js_compat.dart';
 import '../../data/repositories/repositories.dart';
+// م210 — حارسُ العيادة المحميّة (نفسُ مصدر حكم الواجهة).
+import 'clinic_write_guard.dart' show clinicIsReadOnly;
 
 typedef JMap = Map<String, Object?>;
 
 /// renameClinic — يعيد عدد الصفوف المعاد ختمها.
+///
+/// م210 — ويعيد صفراً بلا أي كتابةٍ إن كانت العيادة قراءة-فقط: الكنسُ
+/// يعيد ختم كل صفٍّ (dirty+HLC) وهو أثقلُ كتابةٍ في المسار كلِّه.
 int renameClinicCascade(
     Repositories repos, String oldName, String newName) {
   if (oldName.isEmpty || newName.isEmpty || oldName == newName) return 0;
+  if (clinicIsReadOnly(repos, oldName)) return 0;
   var touched = 0;
   void sweep(List<JMap> rows, void Function(JMap) save) {
     for (final r in rows) {

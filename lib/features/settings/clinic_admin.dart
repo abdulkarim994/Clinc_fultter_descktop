@@ -26,6 +26,8 @@ import '../finance/treasury_logic.dart'
         clinicXfer,
         prosPaidByMethod;
 import '../patients/profile_actions.dart' show deletePatientData;
+// م210 — حارسُ العيادة المحميّة (مسندُ حقيقةٍ واحد للواجهة والمنطق).
+import 'clinic_write_guard.dart' show clinicIsReadOnly;
 import '../xrays/storage_meter.dart' show StorageMeter;
 import '../xrays/xray_pipeline.dart'
     show enqueuePendingDelete, markXrayDeleted;
@@ -132,10 +134,15 @@ JMap copyClinicRates(JMap cfg, String oldName, String newName) {
 ///  بترتيب القديم نفسه + أرشفةُ القديم + نسخُ النسب — أربعُ نوايا مستقلة
 ///  لا تمسّ ما سواها ولا تتأثر بلقطةٍ بائتة. (وهو ما توصي به تعليقات v30
 ///  نفسها للقوائم الحساسة.)
+/// م210 — ويرفض العيادةَ القراءة-فقط قبل أي كتابة: كان هذا المسارُ هو
+/// الثغرة، إذ يعطّل الحوارُ «كامل السجل» ويترك «الجديدة فقط» يكتب.
 bool renameClinicNewOnly(
     Repositories repos, String oldName, String newName) {
   final n = newName.trim();
   if (n.isEmpty) return false;
+  // م210 — الحارسُ في المنطق لا في الزر: أرشفةُ الاسم القديم وإضافةُ
+  // الجديد كتابتان على عيادةٍ محميّة، فتُرفضان أيّاً كان المستدعي.
+  if (clinicIsReadOnly(repos, oldName)) return false;
   final v = repos.settings.get('app.config');
   final cfg = v is Map ? Map<String, Object?>.from(v) : <String, Object?>{};
   final clinics = [
@@ -303,6 +310,10 @@ int deleteClinicCascade(
 }) {
   final cl = clinic.trim();
   if (cl.isEmpty) return 0;
+  // م210 — عيادةٌ قراءة-فقط لا تُحذف كما لا تُعاد تسميتُها (قرار المالك):
+  // الحذفُ أشدُّ الكتابات — يُجمّد ماليتها ويمحو بيانات مرضاها بشواهد
+  // قبورٍ تصل كلَّ الأجهزة. ورفضُه هنا يسبق أول لمسةٍ لأي صف.
+  if (clinicIsReadOnly(repos, cl)) return 0;
   var touched = 0;
 
   JMap cfgNow() {
