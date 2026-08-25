@@ -1164,6 +1164,51 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                             color: BrandColors.mut,
                                           ),
                                         )
+                                      // م202 — المضغوط على الكمبيوتر:
+                                      // `FittedBox` كان يُصغّر السطرَ كله
+                                      // ليتّسع في عرض الهاتف؛ وفي لوحٍ عريض
+                                      // يترك النصَّ صغيراً وسْطَ فراغٍ واسع.
+                                      // على الكمبيوتر نتركه بمقاسه الطبيعي
+                                      // مع فواصلَ أوسع — «معلومات واضحة بدون
+                                      // فراغات كبيرة».
+                                      : isDesktopUi(context)
+                                      ? Row(
+                                          key: const Key('pp-mini-wide'),
+                                          children: [
+                                            _miniStat(
+                                              'الإجمالي',
+                                              n(agg.grossTotal),
+                                              BrandColors.mut,
+                                            ),
+                                            const SizedBox(width: 14),
+                                            _miniStat(
+                                              'المدفوع',
+                                              n(agg.total),
+                                              const Color(0xFF065F46),
+                                            ),
+                                            const SizedBox(width: 14),
+                                            _miniStat(
+                                              'الديون',
+                                              agg.debtRemaining > 0
+                                                  ? n(agg.debtRemaining)
+                                                  : '0',
+                                              agg.debtRemaining > 0
+                                                  ? BrandColors.red
+                                                  : const Color(0xFF16A34A),
+                                            ),
+                                            if (stages.isNotEmpty) ...[
+                                              const SizedBox(width: 14),
+                                              Text(
+                                                'خطة $tpDone/${stages.length}',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Color(0xFF16A34A),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        )
                                       : FittedBox(
                                           fit: BoxFit.scaleDown,
                                           alignment:
@@ -1218,95 +1263,214 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           ),
                         ),
                         if (summaryOpen)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                            child: Column(
-                              children: [
-                                // الملخص المالي الثلاثي — pp-stat حرفياً.
-                                Row(
+                          // م202 — **تصميمان مختلفان لا مقياسٌ واحد ممدود.**
+                          // العرضُ يُقاس من الحاوي نفسه لا من النافذة: لوحُ
+                          // التفصيل على الكمبيوتر جزءٌ من شاشةٍ مقسومة، فقد
+                          // يكون 700px داخل نافذةٍ عرضُها 1400 — والاعتماد
+                          // على عرض النافذة كان سيرسم خمسة أعمدةٍ في لوحٍ
+                          // يتّسع لثلاثة.
+                          LayoutBuilder(
+                            builder: (ctx, cons) {
+                              final w = cons.maxWidth;
+                              // م202 — الشكلُ يتبع **العرض المتاح** لا
+                              // المنصّة وحدها: لوحُ التفصيل قد يضيق إلى
+                              // 420px داخل نافذةٍ عرضُها 1600، وثلاثُ خلايا
+                              // أفقية في 420 تفيض (قاسه اختبارُ اللوح
+                              // الضيّق: فيضٌ بـ53 بكسل). فدون العتبة نعود
+                              // للتصميم العمودي — وهذا معنى «تصميمٌ مختلف
+                              // عند الحاجة» لا تصميمٌ واحد مفروض.
+                              final wide = isDesktopUi(context) && w >= 560;
+                              // أعمدةُ بطاقات المعالجات تتبع العرض المتاح
+                              // فعلاً — «استغلال مساحة الشاشة بشكل أفضل».
+                              final cols = w >= 900
+                                  ? 5
+                                  : w >= 700
+                                      ? 4
+                                      : 3;
+                              // ونسبةُ الخلية أعرض على الكمبيوتر ⇒ أقصر.
+                              final ratio = (wide ? 2.1 : 1.7) /
+                                  math.pow(
+                                    MediaQuery.textScalerOf(ctx).scale(10) / 10,
+                                    1.3,
+                                  );
+                              final debtColor = agg.debtRemaining > 0
+                                  ? BrandColors.red
+                                  : const Color(0xFF16A34A);
+                              return Padding(
+                                padding: EdgeInsets.fromLTRB(
+                                    14, 0, 14, wide ? 10 : 14),
+                                child: Column(
                                   children: [
-                                    _ppStat(
-                                      'الإجمالي',
-                                      n(agg.grossTotal),
-                                      cur,
-                                      BrandColors.mut,
-                                      key: const Key('pp-total'),
+                                    // الملخص المالي الثلاثي.
+                                    Row(
+                                      children: wide
+                                          ? [
+                                              _ppStatWide(
+                                                'الإجمالي',
+                                                n(agg.grossTotal),
+                                                cur,
+                                                BrandColors.mut,
+                                                key: const Key('pp-total'),
+                                              ),
+                                              _ppStatWide(
+                                                'المدفوع',
+                                                n(agg.total),
+                                                cur,
+                                                const Color(0xFF065F46),
+                                                key: const Key('pp-paid'),
+                                              ),
+                                              _ppStatWide(
+                                                'الديون',
+                                                agg.debtRemaining > 0
+                                                    ? n(agg.debtRemaining)
+                                                    : '0',
+                                                agg.debtRemaining > 0
+                                                    ? cur
+                                                    : '',
+                                                debtColor,
+                                                key: const Key('pp-debt'),
+                                                // إبرازُ المتبقّي: هو الرقم
+                                                // الذي يُتّخذ عليه قرار.
+                                                emphasize:
+                                                    agg.debtRemaining > 0,
+                                                onTap: agg.debtRemaining > 0
+                                                    ? () => setState(() =>
+                                                        activeSection =
+                                                            'debts')
+                                                    : null,
+                                              ),
+                                              // خطةُ العلاج في السطر نفسه على
+                                              // الكمبيوتر — سطرٌ مستقل لأربع
+                                              // كلماتٍ إهدارُ ارتفاع.
+                                              if (stages.isNotEmpty)
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                          right: 6),
+                                                  child: Container(
+                                                    key: const Key(
+                                                        'pp-plan-chip'),
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        horizontal: 10,
+                                                        vertical: 9),
+                                                    decoration: BoxDecoration(
+                                                      color: const Color
+                                                          .fromRGBO(
+                                                          22, 163, 74, .07),
+                                                      borderRadius:
+                                                          BorderRadius
+                                                              .circular(10),
+                                                      border: Border.all(
+                                                          color: const Color
+                                                              .fromRGBO(22,
+                                                              163, 74, .22)),
+                                                    ),
+                                                    child: Row(children: [
+                                                      const Icon(
+                                                          Icons
+                                                              .checklist_rounded,
+                                                          size: 13,
+                                                          color: Color(
+                                                              0xFF16A34A)),
+                                                      const SizedBox(width: 5),
+                                                      Text(
+                                                        'خطة $tpDone/'
+                                                        '${stages.length}',
+                                                        style: const TextStyle(
+                                                          fontSize: 12,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                          color: Color(
+                                                              0xFF16A34A),
+                                                        ),
+                                                      ),
+                                                    ]),
+                                                  ),
+                                                ),
+                                            ]
+                                          : [
+                                              _ppStat(
+                                                'الإجمالي',
+                                                n(agg.grossTotal),
+                                                cur,
+                                                BrandColors.mut,
+                                                key: const Key('pp-total'),
+                                              ),
+                                              _ppStat(
+                                                'المدفوع',
+                                                n(agg.total),
+                                                cur,
+                                                const Color(0xFF065F46),
+                                                key: const Key('pp-paid'),
+                                              ),
+                                              _ppStat(
+                                                'الديون',
+                                                agg.debtRemaining > 0
+                                                    ? n(agg.debtRemaining)
+                                                    : '0',
+                                                agg.debtRemaining > 0
+                                                    ? cur
+                                                    : '',
+                                                debtColor,
+                                                key: const Key('pp-debt'),
+                                                onTap: agg.debtRemaining > 0
+                                                    ? () => setState(() =>
+                                                        activeSection =
+                                                            'debts')
+                                                    : null,
+                                              ),
+                                            ],
                                     ),
-                                    _ppStat(
-                                      'المدفوع',
-                                      n(agg.total),
-                                      cur,
-                                      const Color(0xFF065F46),
-                                      key: const Key('pp-paid'),
-                                    ),
-                                    _ppStat(
-                                      'الديون',
-                                      agg.debtRemaining > 0
-                                          ? n(agg.debtRemaining)
-                                          : '0',
-                                      agg.debtRemaining > 0 ? cur : '',
-                                      agg.debtRemaining > 0
-                                          ? BrandColors.red
-                                          : const Color(0xFF16A34A),
-                                      key: const Key('pp-debt'),
-                                      onTap: agg.debtRemaining > 0
-                                          ? () => setState(
-                                              () => activeSection = 'debts',
-                                            )
-                                          : null,
-                                    ),
+                                    // بطاقات المعالجات لكل نوع خدمة.
+                                    if (cards.isNotEmpty) ...[
+                                      Divider(height: wide ? 16 : 20),
+                                      GridView.count(
+                                        crossAxisCount: cols,
+                                        shrinkWrap: true,
+                                        physics:
+                                            const NeverScrollableScrollPhysics(),
+                                        mainAxisSpacing: 6,
+                                        crossAxisSpacing: 6,
+                                        // م41 — الخلية تطول مع تكبير الخط:
+                                        // لا قص.
+                                        childAspectRatio: ratio,
+                                        children: [
+                                          for (final c in cards)
+                                            _tcCard(c, n),
+                                        ],
+                                      ),
+                                    ],
+                                    // الهاتف: سطرُ الخطة كما كان حرفياً.
+                                    if (!wide && stages.isNotEmpty)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.only(top: 8),
+                                        child: Row(
+                                          children: [
+                                            const Icon(
+                                              Icons.checklist_rounded,
+                                              size: 12,
+                                              color: Color(0xFF16A34A),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              'خطة علاج: $tpDone/'
+                                              '${stages.length} مرحلة',
+                                              key: const Key('pp-plan-line'),
+                                              style: const TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Color(0xFF16A34A),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
                                   ],
                                 ),
-                                // بطاقات المعالجات الديناميكية لكل نوع خدمة.
-                                if (cards.isNotEmpty) ...[
-                                  const Divider(height: 20),
-                                  GridView.count(
-                                    crossAxisCount: 3,
-                                    shrinkWrap: true,
-                                    physics:
-                                        const NeverScrollableScrollPhysics(),
-                                    mainAxisSpacing: 6,
-                                    crossAxisSpacing: 6,
-                                    // م41 — الخلية تطول مع تكبير الخط: لا قص.
-                                    childAspectRatio:
-                                        1.7 /
-                                        math.pow(
-                                          MediaQuery.textScalerOf(
-                                                context,
-                                              ).scale(10) /
-                                              10,
-                                          1.3,
-                                        ),
-                                    children: [
-                                      for (final c in cards) _tcCard(c, n),
-                                    ],
-                                  ),
-                                ],
-                                if (stages.isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 8),
-                                    child: Row(
-                                      children: [
-                                        const Icon(
-                                          Icons.checklist_rounded,
-                                          size: 12,
-                                          color: Color(0xFF16A34A),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          'خطة علاج: $tpDone/${stages.length} مرحلة',
-                                          key: const Key('pp-plan-line'),
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: Color(0xFF16A34A),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                              ],
-                            ),
+                              );
+                            },
                           ),
                       ],
                     ),
@@ -2823,6 +2987,101 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     child: Text('•', style: TextStyle(fontSize: 11, color: BrandColors.faint)),
   );
 
+  /// م202 — **خليةُ الملخص للكمبيوتر: أفقيةٌ لا عمودية.**
+  ///
+  ///  بلاغ المالك: «الملخص المالي غير مناسب لشاشة الكمبيوتر بعد التوسيع…
+  ///  لا أريد مجرد تكبير/تصغير نفس البطاقة… تقليل ارتفاع البطاقات».
+  ///
+  ///  والجذر المقيس: شاشةُ الكمبيوتر **تستضيف شاشة الهاتف حرفياً** داخل
+  ///  حاوٍ غيرَ محدود العرض (`DetailHost`)، فتتّسع اللوحة بلا حدٍّ وتبقى
+  ///  الخلية بمقاسات الهاتف: ثلاثةُ أسطرٍ متراكبة وسْطَ فراغٍ أفقي واسع.
+  ///  فالعلاج ليس تحجيماً بل **شكلاً آخر**: العنوانُ يميناً والقيمةُ يساراً
+  ///  في سطرٍ واحد ⇒ الارتفاعُ يقارب النصف، والعرضُ يُستغَلّ.
+  Widget _ppStatWide(
+    String label,
+    String value,
+    String cur,
+    Color color, {
+    required Key key,
+    VoidCallback? onTap,
+    bool emphasize = false,
+  }) {
+    return Expanded(
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          // م202 — علمُ الإبراز في المفتاح: عقدٌ ظاهرٌ يُختبَر بلا تنقيبٍ
+          // في شجرة الديكور (الحاويةُ الداخلية قد تتغير بإعادة تصميم).
+          key: emphasize ? const Key('pp-emph') : null,
+          margin: const EdgeInsets.symmetric(horizontal: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: emphasize ? .11 : .06),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+                color: color.withValues(alpha: emphasize ? .38 : .2),
+                width: emphasize ? 1.4 : 1),
+          ),
+          child: Row(
+            children: [
+              // حمايةٌ مزدوجة: العنوانُ يتقلّص والقيمةُ تتقلّص — فلا فيضَ
+              // في أي عرضٍ مهما ضاق (نصوصٌ عربية وأرقامٌ كبيرة معاً).
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: BrandColors.mut2,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Spacer(),
+              // الأرقام بأرقامٍ جدولية: أعمدةُ المبالغ تتراصف عمودياً فتُقرأ
+              // مقارنةً لا قراءةً منفردة — وهو ما يعني «ترتيب الأرقام
+              // والمبالغ بشكل احترافي».
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        value,
+                        style: TextStyle(
+                          fontSize: emphasize ? 17 : 15.5,
+                          fontWeight: FontWeight.w900,
+                          color: color,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      if (cur.isNotEmpty) ...[
+                        const SizedBox(width: 4),
+                        Text(
+                          cur,
+                          style: TextStyle(
+                              fontSize: 10.5, color: BrandColors.mut2),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _ppStat(
     String label,
     String value,
@@ -2838,29 +3097,48 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         onTap: onTap,
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 2),
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
           decoration: BoxDecoration(
             color: color.withValues(alpha: .07),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: color.withValues(alpha: .22)),
           ),
+          // م202 — الهاتف: العملةُ على سطر القيمة لا سطراً ثالثاً. ثلاثةُ
+          // أسطرٍ في بطاقةٍ لثلاث كلمات كان إهداراً للشاشة العمودية —
+          // والمالك طلب «بطاقات أصغر ومعلومات مرتبة بشكل مختصر».
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Text(
                 label,
                 style: TextStyle(fontSize: 11, color: BrandColors.mut2),
               ),
-              Text(
-                value,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w900,
-                  color: color,
+              const SizedBox(height: 1),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      value,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        color: color,
+                      ),
+                    ),
+                    if (cur.isNotEmpty) ...[
+                      const SizedBox(width: 3),
+                      Text(
+                        cur,
+                        style:
+                            TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+                      ),
+                    ],
+                  ],
                 ),
-              ),
-              Text(
-                cur,
-                style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
               ),
             ],
           ),
