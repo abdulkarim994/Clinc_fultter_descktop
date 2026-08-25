@@ -78,6 +78,9 @@ class XraySectionController {
       _state?._ingestBytes(shots);
 }
 
+/// م198 — حالةُ نقطة الرفع، مشتركةً بين وضعي العرض.
+enum _XrayDot { none, pending, justUploaded }
+
 class XraySection extends ConsumerStatefulWidget {
   const XraySection({
     super.key,
@@ -124,7 +127,10 @@ class _XraySectionState extends ConsumerState<XraySection> {
     // م176 — المفاتيح التي شوهدت نقطتها الحمراء (مخزن محلي لا يتزامن).
     _seenUploads = {
       for (final e in getMetaJson<List>(
-          ref.read(localDbProvider), 'xray.up_seen', const []))
+        ref.read(localDbProvider),
+        'xray.up_seen',
+        const [],
+      ))
         '$e',
     };
   }
@@ -134,13 +140,18 @@ class _XraySectionState extends ConsumerState<XraySection> {
   late Set<String> _seenUploads;
   final Set<String> _sessionDots = {};
 
-
   String? editingKey;
   final renameCtl = TextEditingController();
 
-  // التحديد المتعدد — نظير xrayMultiSelect/xraySelected (بالفهارس المرئية).
+  // التحديد المتعدد.
+  //
+  // م198 — **بالمفاتيح لا بأرقام المواضع.** كانت مجموعةَ فهارس مرئية، وأي
+  // إعادةِ بناءٍ بين الاختيار والنقر تُزيح المواضع: استرجاعُ مصغّرةٍ من R2
+  // يرفع `xrayVersionProvider`، ودورةُ مزامنةٍ تُدخل صورةً أو تُخرجها، فيصير
+  // الموضعُ 3 صورةً أخرى — فيُحذف ما لم يُختَر. الحدودُ كانت مفحوصةً فلا
+  // انهيار، لكن **الصورة الخطأ تُحذف بصمت**، وهو أسوأ من الانهيار.
   bool msMode = false;
-  final selected = <int>{};
+  final selected = <String>{};
 
   // م142 — مؤقتات الحذف المؤجَّل (نافذة التراجع 3ث الافتراضية).
   // م191/أ — صارت خريطةً: لكل مؤقتٍ مفاتيحُه، كي يُنفَّذ المعلَّق عند
@@ -174,7 +185,10 @@ class _XraySectionState extends ConsumerState<XraySection> {
   /// حين تغيب/تفسد؛ 0 = مُعطَّلة ⇒ حذفٌ فوري بلا شريط تراجع). القيم السالبة
   /// تُثبَّت إلى الافتراضي.
   int _undoSecs() {
-    final raw = getMetaValue(ref.read(localDbProvider), 'xray.delete_undo_secs');
+    final raw = getMetaValue(
+      ref.read(localDbProvider),
+      'xray.delete_undo_secs',
+    );
     if (raw == null) return 3;
     final v = int.tryParse('$raw');
     if (v == null || v < 0) return 3;
@@ -228,47 +242,46 @@ class _XraySectionState extends ConsumerState<XraySection> {
   }
 
   Widget _pickBody(BuildContext sheetCtx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            key: const Key('xr-src-gallery'),
-            leading: const Icon(
-              Icons.photo_library_rounded,
-              color: BrandColors.brand600,
-            ),
-            title: const Text(
-              'من المعرض',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: const Text(
-              'صور الجهاز — اختيار متعدد',
-              style: TextStyle(fontSize: 11.5),
-            ),
-            onTap: () =>
-                Navigator.pop(sheetCtx, ref.read(xrayGalleryPickProvider)),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          key: const Key('xr-src-gallery'),
+          leading: const Icon(
+            Icons.photo_library_rounded,
+            color: BrandColors.brand600,
           ),
-          ListTile(
-            key: const Key('xr-src-files'),
-            leading: const Icon(
-              Icons.folder_open_rounded,
-              color: BrandColors.gold,
-            ),
-            title: const Text(
-              'من الملفات',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: const Text(
-              'مستندات وملفات الجهاز',
-              style: TextStyle(fontSize: 11.5),
-            ),
-            onTap: () =>
-                Navigator.pop(sheetCtx, ref.read(xrayFilePickProvider)),
+          title: const Text(
+            'من المعرض',
+            style: TextStyle(fontWeight: FontWeight.w700),
           ),
-          const SizedBox(height: 6),
-        ],
-      ),
-    );
+          subtitle: const Text(
+            'صور الجهاز — اختيار متعدد',
+            style: TextStyle(fontSize: 11.5),
+          ),
+          onTap: () =>
+              Navigator.pop(sheetCtx, ref.read(xrayGalleryPickProvider)),
+        ),
+        ListTile(
+          key: const Key('xr-src-files'),
+          leading: const Icon(
+            Icons.folder_open_rounded,
+            color: BrandColors.gold,
+          ),
+          title: const Text(
+            'من الملفات',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+          subtitle: const Text(
+            'مستندات وملفات الجهاز',
+            style: TextStyle(fontSize: 11.5),
+          ),
+          onTap: () => Navigator.pop(sheetCtx, ref.read(xrayFilePickProvider)),
+        ),
+        const SizedBox(height: 6),
+      ],
+    ),
+  );
 
   // ── الرفع بدلالات anyQueued: متصل ⇒ تصريف فوري ──
   Future<void> _upload() async {
@@ -450,19 +463,18 @@ class _XraySectionState extends ConsumerState<XraySection> {
   void _delete(String key) {
     // م127 — حذف صور الأشعة ضمن صلاحية حذف السجلات.
     if (!gateStaff(context, 'records.delete')) return;
-    _scheduleDelete(
-      [key],
-      onCommit: () => _snack('تم حذف الصورة'),
-    );
+    _scheduleDelete([key], onCommit: () => _snack('تم حذف الصورة'));
   }
 
   // ── حذف جماعي (deleteSelectedXrays): كتابة إعدادات واحدة ──
   void _deleteSelected(List<String> keys) {
     // م142 — كانت البوابة غائبة عن الحذف الجماعي (موجودة في المفرد): نضيفها.
     if (!gateStaff(context, 'records.delete')) return;
+    // م198 — نرشّح بترتيب المعروض لا بترتيب الإدخال، ونُسقط ما اختفى من
+    // القائمة (حذفٌ من جهازٍ آخر) — فلا يُحذف إلا ما اختاره المستخدم فعلاً.
     final picked = [
-      for (final i in selected)
-        if (i >= 0 && i < keys.length) keys[i],
+      for (final k in keys)
+        if (selected.contains(k)) k,
     ];
     if (picked.isEmpty) return;
     setState(() {
@@ -544,12 +556,17 @@ class _XraySectionState extends ConsumerState<XraySection> {
     return (keys) {
       if (keys.isEmpty) return;
       final raw = repos.settings.get('app.config');
-      var cfg =
-          raw is Map ? Map<String, Object?>.from(raw) : <String, Object?>{};
+      var cfg = raw is Map
+          ? Map<String, Object?>.from(raw)
+          : <String, Object?>{};
       for (final key in keys) {
         // م-عزل الهوية — الحذف عابرٌ لسطلي الهوية والاسم القديم (بالقيمة).
-        cfg = removeXrayKeyFromConfig(cfg, widget.patientName, key,
-            phone: widget.phone);
+        cfg = removeXrayKeyFromConfig(
+          cfg,
+          widget.patientName,
+          key,
+          phone: widget.phone,
+        );
       }
       for (final key in keys) {
         store.deleteXray(key);
@@ -617,15 +634,15 @@ class _XraySectionState extends ConsumerState<XraySection> {
   }
 
   // ── التحديد المتعدد (ضغط مطوّل 500ms) ──
-  void _enterMs(int i) => setState(() {
+  void _enterMs(String key) => setState(() {
     msMode = true;
     selected
       ..clear()
-      ..add(i);
+      ..add(key);
   });
 
-  void _toggleSelect(int i) => setState(() {
-    if (!selected.remove(i)) selected.add(i);
+  void _toggleSelect(String key) => setState(() {
+    if (!selected.remove(key)) selected.add(key);
     if (selected.isEmpty) msMode = false;
   });
 
@@ -871,12 +888,19 @@ class _XraySectionState extends ConsumerState<XraySection> {
                   for (var i = 0; i < keys.length; i++)
                     GestureDetector(
                       key: Key('xray-thumb-$i'),
-                      onTap: () =>
-                          msMode ? _toggleSelect(i) : _openViewer(keys, i),
-                      onLongPress: () => _enterMs(i),
+                      onTap: () => msMode
+                          ? _toggleSelect(keys[i])
+                          : _openViewer(keys, i),
+                      onLongPress: () => _enterMs(keys[i]),
                       child: Stack(
                         children: [
                           _thumb(keys[i]),
+                          // م198 — حالةُ الرفع في الشبكة أيضاً: كانت الشبكة
+                          // عمياء عنها تماماً (لا تقرأ `upload_status`)، فصورةٌ
+                          // معلّقةٌ تبدو مثل المرفوعة حرفياً. النقطةُ هنا
+                          // بدلالةِ القائمة نفسها بقرار المالك: برتقالية أثناء
+                          // الرفع، ثم حمراء **مرةً واحدة** بعد النجاح.
+                          if (!msMode) _gridDot(xraysRepo, keys[i], i),
                           if (msMode)
                             Positioned(
                               top: 2,
@@ -886,18 +910,18 @@ class _XraySectionState extends ConsumerState<XraySection> {
                                 width: 18,
                                 height: 18,
                                 decoration: BoxDecoration(
-                                  color: selected.contains(i)
+                                  color: selected.contains(keys[i])
                                       ? const Color.fromRGBO(27, 94, 71, .9)
                                       : Colors.white.withValues(alpha: .7),
                                   border: Border.all(
-                                    color: selected.contains(i)
+                                    color: selected.contains(keys[i])
                                         ? BrandColors.brand
                                         : Colors.black.withValues(alpha: .3),
                                     width: 1.5,
                                   ),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
-                                child: selected.contains(i)
+                                child: selected.contains(keys[i])
                                     ? const Icon(
                                         Icons.check_rounded,
                                         size: 13,
@@ -1132,6 +1156,56 @@ class _XraySectionState extends ConsumerState<XraySection> {
   }
 
   /// صف العرض التفصيلي — xray-det-row التوأم.
+  /// م198 — حالةُ رفع صورةٍ واحدة، بدلالةٍ **واحدة** للقائمة والشبكة.
+  ///
+  ///  كانت الشبكة عمياء تماماً عن `upload_status`: بلاغُ المالك أن الصورة
+  ///  قيد الرفع لا تُميَّز فيها. واستخراجُ الحكم هنا يمنع انحرافَ الدلالتين
+  ///  عن بعضهما لاحقاً — وضعان يقرآن الحقيقة نفسها من مكانٍ واحد.
+  ///
+  ///  الدلالة (قرار المالك: «نفس القائمة حرفياً»):
+  ///   • غير مرفوعة ⇒ برتقالية (ما تزال ترفع).
+  ///   • رُفعت ولم تُشاهَد ⇒ حمراء **مرةً واحدة**؛ تُختم مشاهدتها محلياً
+  ///     فلا تعود، وتبقى طوال الجلسة كي يراها المستخدم فعلاً.
+  ///   • رُفعت وشوهدت ⇒ لا نقطة.
+  _XrayDot _dotState(dynamic xraysRepo, String key) {
+    final row = xraysRepo.getById(key);
+    final uploaded = '${row?['upload_status']}' == 'uploaded';
+    if (!uploaded) return _XrayDot.pending;
+    // م176 — الختمُ محليّ (`xray.up_seen`) فلا تتكرر النقطة عبر الجلسات.
+    if (!_seenUploads.contains(key)) {
+      _sessionDots.add(key);
+      _seenUploads.add(key);
+      final db = ref.read(localDbProvider);
+      final snapshot = _seenUploads.toList();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        setMetaJson(db, 'xray.up_seen', snapshot);
+      });
+    }
+    return _sessionDots.contains(key) ? _XrayDot.justUploaded : _XrayDot.none;
+  }
+
+  /// نقطةُ الحالة في وضع الشبكة — زاويةُ المصغّرة، بحدٍّ أبيض كي تُرى على
+  /// الصور الفاتحة والداكنة معاً.
+  Widget _gridDot(dynamic xraysRepo, String key, int i) {
+    final st = _dotState(xraysRepo, key);
+    if (st == _XrayDot.none) return const SizedBox.shrink();
+    final pending = st == _XrayDot.pending;
+    return Positioned(
+      top: 3,
+      right: 3,
+      child: Container(
+        key: Key(pending ? 'xray-gdot-pending-$i' : 'xray-gdot-done-$i'),
+        width: 9,
+        height: 9,
+        decoration: BoxDecoration(
+          color: pending ? const Color(0xFFF59E0B) : const Color(0xFFEF4444),
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 1.2),
+        ),
+      ),
+    );
+  }
+
   Widget _detRow(
     Map<String, Object?> cfg,
     dynamic xraysRepo,
@@ -1150,260 +1224,307 @@ class _XraySectionState extends ConsumerState<XraySection> {
       if (date.isNotEmpty) date,
       if (sz > 0) humanBytesAr(sz),
     ].join(' · ');
-    // م176 — نقطة نجاح الرفع: أول ظهورٍ يُختم محلياً فلا تعود ثانيةً —
-    // وتبقى ظاهرةً طوال هذه الجلسة كي يراها المستخدم فعلاً.
-    final unseen = uploaded && !_seenUploads.contains(key);
-    if (unseen) {
-      _sessionDots.add(key);
-      _seenUploads.add(key);
-      final db = ref.read(localDbProvider);
-      final snapshot = _seenUploads.toList();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        setMetaJson(db, 'xray.up_seen', snapshot);
-      });
-    }
-    final showDot = uploaded && _sessionDots.contains(key);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: const Color.fromRGBO(27, 94, 71, .04),
-        border: Border.all(color: const Color.fromRGBO(27, 94, 71, .1)),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          InkWell(
-            onTap: () => _openViewer(keys, i),
-            child: _thumb(key, size: 48, radius: 10),
+    // م198 — الحكم من الدالة المشتركة (نفسها التي تخدم الشبكة) بدل تكراره.
+    final showDot = _dotState(xraysRepo, key) == _XrayDot.justUploaded;
+    // م198 — التحديد المتعدد في وضع القائمة أيضاً (طلب المالك: «مو بس
+    // الشبكة»). كان محصوراً في الشبكة لأن `onLongPress` لم يوجد إلا هناك،
+    // فمن يعمل بوضع القائمة لا يملك حذفاً جماعياً بتّةً. الآن الضغطةُ
+    // المطوّلة على الصف تدخل الوضع، والنقرةُ تُبدّل الاختيار، وشريطُ
+    // «N محددة · حذف · إلغاء» واحدٌ للوضعين — فالسلوك متماثل هاتفاً وكمبيوتر.
+    final picked = selected.contains(key);
+    return GestureDetector(
+      key: Key('xray-det-cell-$i'),
+      onLongPress: () => _enterMs(key),
+      onTap: msMode ? () => _toggleSelect(key) : null,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: msMode && picked
+              ? const Color.fromRGBO(27, 94, 71, .12)
+              : const Color.fromRGBO(27, 94, 71, .04),
+          border: Border.all(
+            color: msMode && picked
+                ? BrandColors.brand
+                : const Color.fromRGBO(27, 94, 71, .1),
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: editingKey == key
-                ? Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          key: const Key('xray-rename'),
-                          controller: renameCtl,
-                          autofocus: true,
-                          maxLength: 60,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: BrandColors.brand700,
-                          ),
-                          onSubmitted: (_) => _saveRename(key),
-                          decoration: InputDecoration(
-                            isDense: true,
-                            counterText: '',
-                            hintText: 'اسم الصورة',
-                            filled: true,
-                            fillColor: BrandColors.surface,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 6,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            if (msMode) ...[
+              Container(
+                key: Key('xray-det-check-$i'),
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: picked
+                      ? const Color.fromRGBO(27, 94, 71, .9)
+                      : Colors.white,
+                  border: Border.all(
+                    color: picked
+                        ? BrandColors.brand
+                        : Colors.black.withValues(alpha: .25),
+                    width: 1.5,
+                  ),
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: picked
+                    ? const Icon(
+                        Icons.check_rounded,
+                        size: 14,
+                        color: Colors.white,
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 8),
+            ],
+            InkWell(
+              onTap: () => msMode ? _toggleSelect(key) : _openViewer(keys, i),
+              child: _thumb(key, size: 48, radius: 10),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: editingKey == key
+                  ? Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const Key('xray-rename'),
+                            controller: renameCtl,
+                            autofocus: true,
+                            maxLength: 60,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: BrandColors.brand700,
                             ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: const BorderSide(
-                                color: Color.fromRGBO(17, 74, 56, .45),
+                            onSubmitted: (_) => _saveRename(key),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              counterText: '',
+                              hintText: 'اسم الصورة',
+                              filled: true,
+                              fillColor: BrandColors.surface,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 6,
                               ),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: const BorderSide(
-                                color: Color.fromRGBO(17, 74, 56, .45),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: const BorderSide(
+                                  color: Color.fromRGBO(17, 74, 56, .45),
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: const BorderSide(
+                                  color: Color.fromRGBO(17, 74, 56, .45),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      _detBtn(
-                        key: const Key('xray-rename-save'),
-                        bg: const Color.fromRGBO(34, 197, 94, .12),
-                        border: const Color.fromRGBO(34, 197, 94, .25),
-                        onTap: () => _saveRename(key),
-                        child: const Icon(
-                          Icons.check_rounded,
-                          size: 15,
-                          color: Color(0xFF22C55E),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      _detBtn(
-                        key: const Key('xray-rename-cancel'),
-                        onTap: () => setState(() => editingKey = null),
-                        child: Text(
-                          '✕',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: BrandColors.mut,
+                        const SizedBox(width: 4),
+                        _detBtn(
+                          key: const Key('xray-rename-save'),
+                          bg: const Color.fromRGBO(34, 197, 94, .12),
+                          border: const Color.fromRGBO(34, 197, 94, .25),
+                          onTap: () => _saveRename(key),
+                          child: const Icon(
+                            Icons.check_rounded,
+                            size: 15,
+                            color: Color(0xFF22C55E),
                           ),
                         ),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              name.isEmpty ? 'أشعة' : name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: BrandColors.brand700,
-                              ),
+                        const SizedBox(width: 4),
+                        _detBtn(
+                          key: const Key('xray-rename-cancel'),
+                          onTap: () => setState(() => editingKey = null),
+                          child: Text(
+                            '✕',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: BrandColors.mut,
                             ),
                           ),
-                          // م176 — نقطة نجاح الرفع الحمراء (تظهر مرةً
-                          // واحدة — تُختم مشاهدتها محلياً) بدل الشارة.
-                          if (showDot) ...[
-                            const SizedBox(width: 5),
-                            Container(
-                              key: Key('xray-dot-$i'),
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFFEF4444),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          if (dateSize.isNotEmpty) ...[
+                        ),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
                             Flexible(
-                              child: Opacity(
-                                opacity: .5,
-                                child: Text(
-                                  dateSize,
-                                  key: Key('xray-datesize-$i'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: BrandColors.ink,
-                                  ),
+                              child: Text(
+                                name.isEmpty ? 'أشعة' : name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: BrandColors.brand700,
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 6),
-                          ],
-                          // م176 — «مرفوعة» أزيلت (حلت محلها النقطة) —
-                          // شارة الانتظار وحدها تبقى.
-                          if (!uploaded)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color:
-                                    const Color.fromRGBO(234, 179, 8, .15),
-                                border: Border.all(
-                                  color:
-                                      const Color.fromRGBO(234, 179, 8, .25),
+                            // م176 — نقطة نجاح الرفع الحمراء (تظهر مرةً
+                            // واحدة — تُختم مشاهدتها محلياً) بدل الشارة.
+                            if (showDot) ...[
+                              const SizedBox(width: 5),
+                              Container(
+                                key: Key('xray-dot-$i'),
+                                width: 8,
+                                height: 8,
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFFEF4444),
+                                  shape: BoxShape.circle,
                                 ),
-                                borderRadius: BorderRadius.circular(6),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.schedule_rounded,
-                                    size: 9,
-                                    color: Color(0xFFB8860B),
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    'بانتظار الرفع',
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            if (dateSize.isNotEmpty) ...[
+                              Flexible(
+                                child: Opacity(
+                                  opacity: .5,
+                                  child: Text(
+                                    dateSize,
+                                    key: Key('xray-datesize-$i'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: const Color(0xFFB8860B),
+                                      color: BrandColors.ink,
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-          ),
-          if (editingKey != key) ...[
-            const SizedBox(width: 6),
-            // م176 — التعديل والحذف مجموعان بقائمة ثلاث نقاطٍ واحدة
-            // (قرار المالك) — بنفس مفاتيح الاختبارات على عنصرَي القائمة.
-            MenuAnchor(
-              style: MenuStyle(
-                backgroundColor:
-                    WidgetStatePropertyAll(BrandColors.surface),
-                elevation: const WidgetStatePropertyAll(6),
-                shape: WidgetStatePropertyAll(
-                  RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    side: BorderSide(color: BrandColors.line),
-                  ),
-                ),
-              ),
-              menuChildren: [
-                MenuItemButton(
-                  key: Key('xray-rename-btn-$i'),
-                  onPressed: () => setState(() {
-                    editingKey = key;
-                    renameCtl.text = name;
-                  }),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.edit_rounded,
-                          size: 15, color: Color(0xFF6B7280)),
-                      SizedBox(width: 8),
-                      Text('تعديل الاسم',
-                          style: TextStyle(fontSize: 12.5)),
-                    ],
-                  ),
-                ),
-                MenuItemButton(
-                  key: Key('xray-del-btn-$i'),
-                  onPressed: () => _delete(key),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.delete_outline_rounded,
-                          size: 15, color: Color(0xFFF87171)),
-                      SizedBox(width: 8),
-                      Text('حذف',
-                          style: TextStyle(
-                              fontSize: 12.5, color: Color(0xFFF87171))),
-                    ],
-                  ),
-                ),
-              ],
-              builder: (ctx, controller, _) => _detBtn(
-                key: Key('xray-more-$i'),
-                onTap: () => controller.isOpen
-                    ? controller.close()
-                    : controller.open(),
-                child: const Icon(
-                  Icons.more_vert_rounded,
-                  size: 15,
-                  color: Color(0xFF6B7280),
-                ),
-              ),
+                              const SizedBox(width: 6),
+                            ],
+                            // م176 — «مرفوعة» أزيلت (حلت محلها النقطة) —
+                            // شارة الانتظار وحدها تبقى.
+                            if (!uploaded)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color.fromRGBO(234, 179, 8, .15),
+                                  border: Border.all(
+                                    color: const Color.fromRGBO(
+                                      234,
+                                      179,
+                                      8,
+                                      .25,
+                                    ),
+                                  ),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.schedule_rounded,
+                                      size: 9,
+                                      color: Color(0xFFB8860B),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      'بانتظار الرفع',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFFB8860B),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
             ),
+            // م198 — أزرارُ الصف تُخفى أثناء التحديد المتعدد: نقرةٌ على
+            // «حذف» أو «إعادة تسمية» وسط اختيارٍ جماعي نيّةٌ ملتبسة، وإخفاؤها
+            // يجعل الوضعَ صريحاً كما في الشبكة.
+            if (editingKey != key && !msMode) ...[
+              const SizedBox(width: 6),
+              // م176 — التعديل والحذف مجموعان بقائمة ثلاث نقاطٍ واحدة
+              // (قرار المالك) — بنفس مفاتيح الاختبارات على عنصرَي القائمة.
+              MenuAnchor(
+                style: MenuStyle(
+                  backgroundColor: WidgetStatePropertyAll(BrandColors.surface),
+                  elevation: const WidgetStatePropertyAll(6),
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: BrandColors.line),
+                    ),
+                  ),
+                ),
+                menuChildren: [
+                  MenuItemButton(
+                    key: Key('xray-rename-btn-$i'),
+                    onPressed: () => setState(() {
+                      editingKey = key;
+                      renameCtl.text = name;
+                    }),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.edit_rounded,
+                          size: 15,
+                          color: Color(0xFF6B7280),
+                        ),
+                        SizedBox(width: 8),
+                        Text('تعديل الاسم', style: TextStyle(fontSize: 12.5)),
+                      ],
+                    ),
+                  ),
+                  MenuItemButton(
+                    key: Key('xray-del-btn-$i'),
+                    onPressed: () => _delete(key),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.delete_outline_rounded,
+                          size: 15,
+                          color: Color(0xFFF87171),
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'حذف',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: Color(0xFFF87171),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                builder: (ctx, controller, _) => _detBtn(
+                  key: Key('xray-more-$i'),
+                  onTap: () => controller.isOpen
+                      ? controller.close()
+                      : controller.open(),
+                  child: const Icon(
+                    Icons.more_vert_rounded,
+                    size: 15,
+                    color: Color(0xFF6B7280),
+                  ),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

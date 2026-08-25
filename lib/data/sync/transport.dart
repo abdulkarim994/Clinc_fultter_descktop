@@ -137,10 +137,23 @@ abstract interface class SyncTransport {
 /// يدعمها يُنفّذها (SupabaseTransport)، ومن لا فالمقياس يعمل محلياً وحده.
 abstract interface class StorageTransport {
   /// {used_bytes, file_count, quota_bytes} للمستخدم الحالي.
-  Future<Map<String, Object?>> getMyStorage();
+  ///
+  /// م198 — [deviceId] يجعل الخادم يصدّر **مساهمة هذا الجهاز** ضمن الحمولة
+  /// (`my_device_bytes`) بجانب المجموع، فيحسب المقياسُ نصيبَ الأجهزة الأخرى
+  /// طرحاً معلوماً. كان يخمّنه بطرح «آخر ما بلّغناه» من رقم الخادم — وهو
+  /// التخمين الذي أنتج سقّاطةً لا تنزل بالحذف (م198، لقطات المالك).
+  Future<Map<String, Object?>> getMyStorage({String? deviceId});
 
   /// تبليغ قياس الجهاز — يعيد الحالة المحدَّثة.
-  Future<Map<String, Object?>> reportMyStorage(int usedBytes, int fileCount);
+  ///
+  /// م198 — [deviceId] لم يكن يُمرَّر قط، فكانت مساهماتُ كل الأجهزة تُكتب في
+  /// صفٍّ واحد اسمه `legacy` — أي «آخرُ مبلِّغٍ يفوز» بعينه، وهو ما وُجد
+  /// جدولُ `storage_by_device` لإبطاله. (القياس: الجدول كان فارغاً تماماً.)
+  Future<Map<String, Object?>> reportMyStorage(
+    int usedBytes,
+    int fileCount, {
+    String? deviceId,
+  });
 }
 
 /// م135 — قناة الترخيص (المرحلة ٥). التحقّق من الاشتراك وتفعيله بالكود.

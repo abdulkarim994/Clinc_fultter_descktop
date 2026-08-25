@@ -35,6 +35,7 @@ import '../../core/locked_services.dart'
     show kLockedServices, kVariablePriceLabel;
 import '../../core/theme/app_theme.dart';
 import '../labs/lab_logo.dart';
+import '../xrays/xray_pipeline.dart' show pendingDeletes;
 import '../xrays/storage_meter.dart'
     show StorageMeter, StorageLevel, humanBytesAr;
 import '../../core/utils/js_compat.dart';
@@ -4633,6 +4634,15 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
     ),
   };
 
+  /// م198 — عددُ الصور المحذوفة التي لم يُحذف كائنها من R2 بعد.
+  int _pendingRootDeletes() {
+    try {
+      return pendingDeletes(ref.read(localDbProvider)).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     // نُعيد القراءة عند كل نبضة نسخة أشعة (رفع/حذف) فيتحدّث الشريط حيّاً.
@@ -4730,6 +4740,30 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
             '${meter.fileCount} صورة',
             style: TextStyle(fontSize: 11, color: BrandColors.mut),
           ),
+          // م198 — حذفٌ لم يبلغ الجذر بعد. الطابور يعاود في كل دورة (كل
+          // 30ث · عودة الاتصال · مزامنة يدوية)، لكن فشلاً دائماً كان
+          // **صامتاً تماماً**: الصورة اختفت من التطبيق والكائن باقٍ في R2
+          // يستهلك الحصة بلا أن يعرف أحد. نُظهر العدد ونتيح إعادة المحاولة.
+          if (_pendingRootDeletes() > 0) ...[
+            const SizedBox(height: 4),
+            InkWell(
+              key: const Key('storage-pending-root-deletes'),
+              onTap: () async {
+                await ref.read(xrayUploadQueueProvider)?.drainNow();
+                if (context.mounted) setState(() {});
+              },
+              child: Text(
+                '${_pendingRootDeletes()} صورة محذوفة لم يُحذف ملفها من '
+                'السحابة بعد — تُعاد المحاولة تلقائياً. اضغط للمحاولة الآن.',
+                style: const TextStyle(
+                  fontSize: 11,
+                  height: 1.6,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFFB8860B),
+                ),
+              ),
+            ),
+          ],
           // م197 — شفافيةُ التقدير: صفوفٌ قديمة لا تحمل حجماً مسجَّلاً
           // تُقدَّر بمتوسط صور الحساب (نفس منطق الخادم). نقولها للمستخدم
           // بدل أن يظن الرقم قياساً تاماً — ويتقلّص وحده مع كل رفعٍ جديد.
