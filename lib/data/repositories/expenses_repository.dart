@@ -31,10 +31,16 @@ class ExpensesRepository extends BaseRepository {
   List<Row> getByMonth(String month, {String? category}) {
     final oc = db.ownerClause();
     final catSql = category == null ? '' : ' AND category = ?';
+    // م216 — نطاقٌ مفهرس بدل `LIKE 'شهر%'` (الأخيرُ يُبطل فهرسَ التاريخ
+    // فيمسح الجدولَ كاملاً في كل تقريرٍ شهري). النتائجُ متطابقة.
+    final upper = monthUpperBound(month);
+    final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
+    final dateParams =
+        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final rows = db.query(
-      'SELECT * FROM expenses WHERE _deleted = 0 AND date LIKE ?$catSql${oc.sql} '
+      'SELECT * FROM expenses WHERE _deleted = 0 AND $dateSql$catSql${oc.sql} '
       'ORDER BY date DESC, created_at DESC',
-      ['$month%', ?category, ...oc.params],
+      [...dateParams, ?category, ...oc.params],
     );
     return [for (final r in rows) parseRowData(r)!];
   }
@@ -55,11 +61,16 @@ class ExpensesRepository extends BaseRepository {
   /// — يصفّر تلقائياً مطلع كل شهر لأنه يقيّد بـ `date LIKE 'month%'`.
   double salaryWithdrawn(String month, String employeeId) {
     final oc = db.ownerClause();
+    // م216 — نطاقٌ مفهرس بدل LIKE (انظر monthUpperBound).
+    final upper = monthUpperBound(month);
+    final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
+    final dateParams =
+        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final r = db.queryFirst(
       "SELECT COALESCE(SUM(amount),0) AS s FROM expenses "
       "WHERE _deleted = 0 AND category = 'salary_withdrawal' "
-      "AND employee_id = ? AND date LIKE ?${oc.sql}",
-      [employeeId, '$month%', ...oc.params],
+      "AND employee_id = ? AND $dateSql${oc.sql}",
+      [employeeId, ...dateParams, ...oc.params],
     );
     return ((r?['s'] as num?) ?? 0).toDouble();
   }
@@ -67,11 +78,16 @@ class ExpensesRepository extends BaseRepository {
   /// سحوبات موظفٍ في شهر، أحدث أولاً (لتفصيل الموظف).
   List<Row> salaryWithdrawals(String month, String employeeId) {
     final oc = db.ownerClause();
+    // م216 — نطاقٌ مفهرس بدل LIKE (انظر monthUpperBound).
+    final upper = monthUpperBound(month);
+    final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
+    final dateParams =
+        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final rows = db.query(
       "SELECT * FROM expenses WHERE _deleted = 0 "
-      "AND category = 'salary_withdrawal' AND employee_id = ? AND date LIKE ?"
+      "AND category = 'salary_withdrawal' AND employee_id = ? AND $dateSql"
       "${oc.sql} ORDER BY date DESC, created_at DESC",
-      [employeeId, '$month%', ...oc.params],
+      [employeeId, ...dateParams, ...oc.params],
     );
     return [for (final r in rows) parseRowData(r)!];
   }
@@ -109,10 +125,15 @@ class ExpensesRepository extends BaseRepository {
   /// مجموع فئةٍ في شهر (للأقسام والإجمالي).
   double categoryTotal(String month, String category) {
     final oc = db.ownerClause();
+    // م216 — نطاقٌ مفهرس بدل LIKE (انظر monthUpperBound).
+    final upper = monthUpperBound(month);
+    final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
+    final dateParams =
+        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final r = db.queryFirst(
       "SELECT COALESCE(SUM(amount),0) AS s FROM expenses "
-      "WHERE _deleted = 0 AND category = ? AND date LIKE ?${oc.sql}",
-      [category, '$month%', ...oc.params],
+      "WHERE _deleted = 0 AND category = ? AND $dateSql${oc.sql}",
+      [category, ...dateParams, ...oc.params],
     );
     return ((r?['s'] as num?) ?? 0).toDouble();
   }
@@ -121,14 +142,19 @@ class ExpensesRepository extends BaseRepository {
   /// total = كل الفئات؛ cash = كاش/نقد/نقدي؛ xfer = ما عداها. الغياب = كاش.
   ({double total, double cash, double xfer}) monthExpenseTotals(String month) {
     final oc = db.ownerClause();
+    // م216 — نطاقٌ مفهرس بدل LIKE (انظر monthUpperBound).
+    final upper = monthUpperBound(month);
+    final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
+    final dateParams =
+        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final r = db.queryFirst(
       "SELECT COALESCE(SUM(amount),0) AS t, "
       "COALESCE(SUM(CASE WHEN COALESCE(payment,'كاش') IN ('كاش','نقد','نقدي') "
       "THEN amount ELSE 0 END),0) AS c, "
       "COALESCE(SUM(CASE WHEN COALESCE(payment,'كاش') NOT IN ('كاش','نقد','نقدي') "
       "THEN amount ELSE 0 END),0) AS x "
-      "FROM expenses WHERE _deleted = 0 AND date LIKE ?${oc.sql}",
-      ['$month%', ...oc.params],
+      "FROM expenses WHERE _deleted = 0 AND $dateSql${oc.sql}",
+      [...dateParams, ...oc.params],
     );
     double d(Object? v) => ((v as num?) ?? 0).toDouble();
     return (total: d(r?['t']), cash: d(r?['c']), xfer: d(r?['x']));

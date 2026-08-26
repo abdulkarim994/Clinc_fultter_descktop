@@ -41,10 +41,15 @@ class RecordsRepository extends BaseRepository {
 
   List<Row> getByMonth(String month) {
     final oc = db.ownerClause();
+    // م216 — نطاقٌ مفهرس بدل `LIKE 'شهر%'` (انظر `monthUpperBound`).
+    final upper = monthUpperBound(month);
+    final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
+    final dateParams =
+        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final rows = db.query(
-      'SELECT * FROM records WHERE _deleted = 0 AND date LIKE ?${oc.sql} '
+      'SELECT * FROM records WHERE _deleted = 0 AND $dateSql${oc.sql} '
       'ORDER BY date DESC',
-      ['$month%', ...oc.params],
+      [...dateParams, ...oc.params],
     );
     return [for (final r in rows) parseRowData(r)!];
   }
@@ -93,6 +98,12 @@ class RecordsRepository extends BaseRepository {
   RecordsMonthlyTotals? getMonthlyTotals(String? month, [num doctorPct = 50]) {
     if (month == null || month.isEmpty) return null;
     final oc = db.ownerClause('AND');
+    // م216 — نطاقٌ مفهرس بدل `LIKE 'شهر%'`: هذا أثقلُ استعلامٍ ماليٍّ في
+    // التطبيق وكان يمسح `records` كاملاً في كل عرضٍ للأرباح.
+    final upper = monthUpperBound(month);
+    final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
+    final dateParams =
+        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final rows = db.query(
       '''WITH rec AS (
          SELECT amount, payment,
@@ -101,7 +112,7 @@ class RecordsRepository extends BaseRepository {
            COALESCE(json_extract(data,'\$.isAnalysis'),0) AS isAnalysis,
            json_extract(data,'\$._rateSnapshot.doctorPct') AS snapPct
          FROM records
-         WHERE _deleted = 0 AND date LIKE ?${oc.sql}
+         WHERE _deleted = 0 AND $dateSql${oc.sql}
        ),
        r AS (
          SELECT rec.*,
@@ -120,7 +131,7 @@ class RecordsRepository extends BaseRepository {
          ROUND(SUM(amount), 2) AS total,
          SUM(amount * (COALESCE(snapPct, ?) / 100.0)) AS docShareRaw
        FROM inc''',
-      ['$month%', ...oc.params, doctorPct],
+      [...dateParams, ...oc.params, doctorPct],
     );
     final row = rows.isNotEmpty ? rows.first : const <String, Object?>{};
     final cash = jsNumOr0(row['cash']);

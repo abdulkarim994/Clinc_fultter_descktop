@@ -34,6 +34,27 @@ class PageResult {
 
 final _identRe = RegExp(r'^[a-zA-Z_][a-zA-Z0-9_]*$');
 
+/// م216 — الحدُّ الأعلى (حصراً) لشهرٍ بصيغة `YYYY-MM`: أولُ يومٍ من الشهر
+/// التالي. يحوّل `date LIKE 'YYYY-MM%'` إلى نطاقٍ **يستعمل الفهرس**:
+/// `date >= 'YYYY-MM-01' AND date < الحدّ`.
+///
+/// لماذا: `LIKE` بنمطٍ متغيّرٍ يُبطل فهرسَ `idx_*_date` في SQLite فتُمسح
+/// الجداولُ كاملةً في كل تقريرٍ شهري (تدقيقُ م214). والمقارنةُ النصّية على
+/// `YYYY-MM-DD` مطابقةٌ للترتيب الزمني حرفياً — فالنتائجُ لا تتغير.
+///
+/// وأيُّ صيغةٍ غيرِ متوقّعة تعيد `null` فيسقط المستدعي إلى `LIKE` القديم:
+/// لا سلوكَ يتغير عند مدخلٍ شاذّ.
+String? monthUpperBound(String month) {
+  if (month.length != 7 || month[4] != '-') return null;
+  final y = int.tryParse(month.substring(0, 4));
+  final m = int.tryParse(month.substring(5, 7));
+  if (y == null || m == null || m < 1 || m > 12) return null;
+  final ny = m == 12 ? y + 1 : y;
+  final nm = m == 12 ? 1 : m + 1;
+  return '${ny.toString().padLeft(4, '0')}-'
+      '${nm.toString().padLeft(2, '0')}-01';
+}
+
 class BaseRepository {
   BaseRepository(this.db, this.tableName, this.knownColumns);
 
