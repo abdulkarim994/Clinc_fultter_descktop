@@ -40,6 +40,26 @@ import 'db_paths.dart';
 /// اسم ملف القاعدة — مصدرٌ واحد بدل تكراره في المزوّد والإقلاع.
 const String kDbFileName = 'dental_clinic_offline.db';
 
+/// م213 — مفتاحُ إطفاءٍ يُرفع في أول الخروج المصنعي ولا يُنزَّل (التطبيق
+/// يُغلق بعده). ما دام مرفوعاً فأي بعثٍ لمزوّد القاعدة يفتحها **في
+/// الذاكرة** لا ملفاً على القرص.
+///
+/// لماذا: علاجُ م211 (logout قبل المسح ثم exit فوري) عالج نقطةَ بعثٍ
+/// واحدة وترك الفئة: بين إبطال المزوّد وحذفِ المفتاح تجري awaits كثيرة
+/// (حذفُ ملفات، كنسٌ، حذفُ توكن) تُضخّ خلالها إطاراتُ واجهةٍ انقلبت
+/// حالتُها بالخروج — وأيُّ ودجةٍ تراقب المزوّدَ تعيد إنشاءه فتُخلق
+/// قاعدةٌ مشفرةٌ جديدة بمفتاحٍ يُحذف بعد لحظات ⇒ شاشةُ «تعذّر فتح قاعدة
+/// البيانات» عند الإقلاع التالي (أصابت المالكَ قبل م211 وبعده).
+bool dbFactoryResetInProgress = false;
+
+/// م213 — بصمةُ مسحٍ مصنعيٍّ اكتمل: تُكتب بعد نجاح حذف الملفات وقبل حذف
+/// المفتاح، وتُستهلك في أول إقلاعٍ تالٍ (تُحذف دائماً أياً كانت الحال).
+/// وجودُها مع ملفٍ مشفرٍ ومفتاحٍ مفقود يعني يقيناً أن الملفَ خردةُ بعثٍ
+/// وُلدت **بعد** مسحٍ اكتمل — لا بياناتِ مستخدمٍ فيها — فتُنظَّف بصمتٍ
+/// ويبدأ التطبيقُ نظيفاً بدل شاشة القفل. وبلا البصمة لا يُحذف ملفٌ أبداً
+/// مهما بدا مشبوهاً (قاعدة المالك: لا حذفَ بيانات).
+const String kFactoryResetMarkerFile = 'factory_reset_done.json';
+
 /// إيقاف التشفير للتطوير: `--dart-define=DB_PLAINTEXT=true`.
 const bool kPlaintextDbOverride =
     bool.fromEnvironment('DB_PLAINTEXT');
@@ -142,15 +162,59 @@ Future<DbBootResult> prepareDatabase({
   //    **يُكتب فوق** القديم فيصير الفقد نهائياً؛ وعلامةٌ باقية بلا بيانات
   //    ⇒ رفضُ إقلاعٍ أبديّ حمايةً لما لا وجود له. والملفات لا تكذب.
   final dbPath = p.join(dir, kDbFileName);
-  final vaultFile =
+  var vaultFile =
       File(p.join(dir, 'xray_images', EncryptedBlobVault.fileName));
-  final dbState = classifyDb(dbPath);
-  final tmpOrphan = File('$dbPath.enc-tmp');
-  final encryptedDataExists = dbState == DbFileState.encrypted ||
+  var dbState = classifyDb(dbPath);
+  var tmpOrphan = File('$dbPath.enc-tmp');
+  var encryptedDataExists = dbState == DbFileState.encrypted ||
       vaultFile.existsSync() ||
       // ترحيلٌ قُطع في نافذة الإبدال: البيانات كلها في المؤقّت المشفَّر،
       // فطلبُ المفتاح واجب وإلا وُلِّد بديلٌ ولم يُستعد شيء.
       (dbState == DbFileState.absent && tmpOrphan.existsSync());
+
+  // م213 — الشفاءُ الذاتي من خردة البعث: بصمةُ مسحٍ مكتمل + ملفٌ مشفر +
+  // مفتاحٌ مفقود = الملفُ وُلد **بعد** المسح (بعثُ مزوّدٍ أثناء الخروج)
+  // ولا بياناتِ مستخدمٍ فيه — يُنظَّف بصمتٍ فيُقلع التطبيقُ نظيفاً بدل
+  // شاشة القفل. والبصمةُ تُستهلك هنا دائماً (تُحذف أياً كانت الحال) فلا
+  // تعيش إلى إقلاعٍ لاحقٍ قد يكون فقدُ المفتاح فيه حقيقياً فوق بياناتٍ
+  // حقيقية — حينها القاعدةُ القائمة: لا حذفَ أبداً بلا بصمة.
+  final resetMarker = File(p.join(dir, kFactoryResetMarkerFile));
+  if (resetMarker.existsSync()) {
+    try {
+      if (encryptedDataExists) {
+        final stored = await keyStore.read();
+        if (stored == null || stored.isEmpty) {
+          for (final f in [
+            File(dbPath),
+            File('$dbPath-wal'),
+            File('$dbPath-shm'),
+            File('$dbPath-journal'),
+            tmpOrphan,
+            cipherMarker(dir),
+          ]) {
+            try {
+              if (f.existsSync()) f.deleteSync();
+            } catch (_) {/* أفضل جهد — الفحص أدناه يعيد التصنيف */}
+          }
+          try {
+            final vaultDir = Directory(p.join(dir, 'xray_images'));
+            if (vaultDir.existsSync()) vaultDir.deleteSync(recursive: true);
+          } catch (_) {}
+        }
+      }
+    } finally {
+      try {
+        resetMarker.deleteSync();
+      } catch (_) {}
+    }
+    // أعِد التصنيف بعد التنظيف — إن نجح صار المسارُ مسارَ تنصيبٍ أول.
+    dbState = classifyDb(dbPath);
+    vaultFile = File(p.join(dir, 'xray_images', EncryptedBlobVault.fileName));
+    tmpOrphan = File('$dbPath.enc-tmp');
+    encryptedDataExists = dbState == DbFileState.encrypted ||
+        vaultFile.existsSync() ||
+        (dbState == DbFileState.absent && tmpOrphan.existsSync());
+  }
 
   final String key;
   try {
