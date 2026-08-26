@@ -22,6 +22,11 @@ import 'merge/shadow_store.dart' show setShadow;
 import 'transport.dart';
 
 const batchLimit = 200;
+
+/// م215 — سقفُ حجمٍ للدفعة (بايت). الحدُّ العدديُّ وحده كان يسمح بدفعةٍ
+/// تُقاس بالميغابايتات فتتجاوز مهلةَ الدورة ⇒ رميٌ ⇒ عقوبةٌ جماعية.
+const batchBytesLimit = 512 * 1024;
+
 const maxAttempts = 8;
 const attemptsKey = 'sync.attempts';
 const quarantineKey = 'sync.quarantine';
@@ -167,6 +172,7 @@ class PushResult {
     required this.attempted,
     required this.hasMore,
     this.rejectedReadonly = 0,
+    this.notApplied = 0,
   });
 
   final int pushed;
@@ -177,6 +183,12 @@ class PushResult {
   /// م193 — عملياتٌ رفضها الخادم لعيادةٍ قراءة-فقط وحُجرت محلياً
   /// (البيانات باقية على الجهاز؛ إعادة المحاولة بعد ترقية الخطة).
   final int rejectedReadonly;
+
+  /// م215 — عملياتٌ قال الخادمُ إنه **لم يطبّقها** (صفُّه أحدثُ من
+  /// دفعتنا). صفوفُها تبقى `_dirty=1` بلا رفعِ عدّادِ محاولاتٍ ولا حجر،
+  /// فتحسمها دورةُ السحب التالية دمجاً. كانت هذه الحالةُ تُمسح بصمتٍ
+  /// وتُعدّ نجاحاً — وهو فقدُ بياناتٍ لا نجاح.
+  final int notApplied;
 }
 
 /// Drain dirty rows to the server once.
@@ -200,7 +212,25 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
   candidates.sort((a, b) =>
       jsNumOr0(a.row['_mod']).compareTo(jsNumOr0(b.row['_mod'])));
   final totalCandidates = candidates.length;
-  candidates = candidates.take(batchLimit).toList();
+  // م215 — الميزانيةُ بالبايتات لا بالعدد وحده. كان القطعُ عند 200 عملية
+  // أيّاً كان حجمُها: صفٌّ واحدٌ ثقيل (قِيس على الإنتاج صفُّ إعداداتٍ
+  // بـ1.88 م.ب) يجعل الدفعةَ تحتاج نطاقاً لا يتوفر داخل مهلة الدورة
+  // (20ث) ⇒ رميٌ ⇒ رفعُ عدّادِ كلِّ الـ200 ⇒ بعد ثماني دوراتٍ تُحجر
+  // **مئتا صفٍّ بريء** بذنب واحد. الآن: أوّلُ سقفٍ يُبلَغ يقطع.
+  //
+  // والصفُّ الأكبرُ من الميزانية وحدَه يُدفع مفرداً (وإلا لم يمرّ أبداً).
+  final picked = <({String entity, Row row})>[];
+  var budget = 0;
+  for (final c in candidates) {
+    final size = _approxSize(c.row);
+    if (picked.isNotEmpty &&
+        (picked.length >= batchLimit || budget + size > batchBytesLimit)) {
+      break;
+    }
+    picked.add(c);
+    budget += size;
+  }
+  candidates = picked;
 
   final ops = <WireOp>[];
   for (final c in candidates) {
@@ -213,6 +243,9 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
 
   var pushed = 0;
   var rejectedRo = 0;
+  // م215 — عدّادُ ما لم يطبّقه الخادم (صفُّه أحدث): يبقى قذراً للدورة
+  // التالية بلا حجرٍ ولا رفعِ عدّاد.
+  var notApplied = 0;
   try {
     final results = await ctx.transport.applyChanges(ops);
     final byOp = {for (final o in ops) o.opId: o};
@@ -232,6 +265,26 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
         rejectedRo++;
         continue;
       }
+      // م215 — **لا يُمسح `_dirty` على كتابةٍ لم تحدث.** كان المسحُ غيرَ
+      // مشروط: يقرأ `serverSeq` ويتجاهل `applied`/`skipped` إطلاقاً. فإن
+      // غلبت ساعةُ الخادم دفعتَنا (`applied:false`) تبخّر تعديلُ المستخدم
+      // بلا أثرٍ ولا إعادةِ إرسالٍ أبداً — أوسعُ بابِ فقدٍ صامتٍ في
+      // المحرك (تدقيقُ م214). الآن الصفُّ يبقى قذراً فتحسمه دورةُ السحب
+      // التالية **دمجاً حقيقياً** (والدمجُ الحقلي يحفظ حقولَنا التي لم
+      // يلمسها الطرفُ الآخر بدل خسارة الصفِّ كلِّه).
+      //
+      // واستثناءٌ ضروري: `false` يأتي أيضاً من التخطي المتكرر (نفسُ
+      // العملية وصلت مرتين — `skipped`)، وهناك قيمتُنا هي القائمةُ فعلاً
+      // ودليلُه أن الساعةَ العائدة تطابق ساعتَنا. فذاك نجاحٌ لا فقد.
+      final serverHasOurs =
+          res.appliedHlc != null && res.appliedHlc == op.pushedHlc;
+      if (res.applied == false && !serverHasOurs) {
+        // الخادمُ يحمل أحدثَ منا: اتركه قذراً للدورة القادمة، ولا تثبّت
+        // الظلَّ (فيبقى أساسُ الدمج الثلاثي صادقاً)، ولا ترفع عدّادَ
+        // المحاولات — لا عطلَ هنا بل حسمُ ساعةٍ مشروع، فلا حجرَ عبثياً.
+        notApplied++;
+        continue;
+      }
       markRowSynced(ctx, op.entity, res.id, res.serverSeq, op.pushedHlc);
       attempts.remove(_keyOf(op.entity, res.id));
       pushed++;
@@ -244,25 +297,66 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
       pushed: pushed,
       failed: 0,
       attempted: ops.length,
-      hasMore: totalCandidates > candidates.length,
+      hasMore: totalCandidates > candidates.length ||
+          // م215 — صفوفٌ لم تُطبَّق تبقى قذرةً: أعلِن أن ثمّة مزيداً كي
+          // يركل المحركُ دورةً (سحبٌ يحسمها) بدل انتظار المؤقّت.
+          notApplied > 0,
       rejectedReadonly: rejectedRo,
+      notApplied: notApplied,
     );
   } catch (e) {
-    // Bump per-row attempts; quarantine only after MAX_ATTEMPTS. Rows stay
-    // `_dirty = 1` — nothing is ever auto-deleted.
+    // م215 — **العطلُ العابر لا يُعاقِب الصفوف.** كان أيُّ استثناءٍ يرفع
+    // عدّادَ كلِّ عمليةٍ في الدفعة: انقطاعُ شبكةٍ أو مهلةٌ أو عطلُ خادمٍ
+    // مؤقت ⇒ ثمانِ دوراتٍ ⇒ حجرُ مئتَي صفٍّ سليم يتوقف إرسالُها كلياً
+    // (وهو ما أصاب المالكَ فعلاً في م211). الحجرُ عقوبةُ **رفضٍ دلالي**
+    // متكرر لا عقوبةُ سوءِ اتصال، والصفوفُ تبقى `_dirty=1` أبداً بلا حذف.
+    final transient = _isTransient(e);
     final qSet = getMetaJson<List>(ctx.db, quarantineKey, const [])
         .cast<Object?>()
         .toSet();
-    for (final op in ops) {
-      final k = _keyOf(op.entity, op.row['id']);
-      final n = (jsNumOr0(attempts[k])).toInt() + 1;
-      attempts[k] = n;
-      if (n >= maxAttempts) qSet.add(k);
+    if (!transient) {
+      for (final op in ops) {
+        final k = _keyOf(op.entity, op.row['id']);
+        final n = (jsNumOr0(attempts[k])).toInt() + 1;
+        attempts[k] = n;
+        if (n >= maxAttempts) qSet.add(k);
+      }
+      setMetaJson(ctx.db, attemptsKey, attempts);
+      setMetaJson(ctx.db, quarantineKey, qSet.toList());
     }
-    setMetaJson(ctx.db, attemptsKey, attempts);
-    setMetaJson(ctx.db, quarantineKey, qSet.toList());
     throw Exception('push failed: $e');
   }
+}
+
+/// م215 — حجمٌ تقريبي لصفٍّ بالبايتات (للميزانية لا للدقة): طولُ ترميز
+/// JSON. يُحسب مرةً لكل مرشَّحٍ في الدفعة.
+int _approxSize(Row row) {
+  try {
+    return jsonEncode(row).length;
+  } catch (_) {
+    return 1024; // صفٌّ لا يُرمَّز: قدّره وسطاً ولا تُسقط الدفعة
+  }
+}
+
+/// م215 — أعطالٌ عابرة **لا تُعاقَب عليها الصفوف**: انقطاعُ شبكة، مهلة،
+/// عطلُ بوابةٍ أو خادمٍ مؤقت. تُميَّز عن الرفض الدلالي (قيدُ قاعدة،
+/// استثناءُ حارسٍ) الذي يستحق العدَّ ثم الحجر.
+/// (يُفحص بالنصّ لا بالنوع: هذا الملفُّ محايدُ المنصّة — لا `dart:io` —
+/// فيعمل على الويب والاختبارات كما على الجهاز.)
+bool _isTransient(Object e) {
+  final s = e.toString().toLowerCase();
+  return s.contains('timeout') ||
+      s.contains('timed out') ||
+      s.contains('socket') ||
+      s.contains('network') ||
+      s.contains('connection') ||
+      s.contains('failed host lookup') ||
+      s.contains('unreachable') ||
+      s.contains('handshake') ||
+      // بوابةُ Supabase/PostgREST تحت الحمل أو صيانةٌ قصيرة.
+      s.contains('502') ||
+      s.contains('503') ||
+      s.contains('504');
 }
 
 /// Count of rows waiting to sync (dirty, excluding quarantined).

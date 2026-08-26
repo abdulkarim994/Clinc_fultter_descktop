@@ -131,6 +131,15 @@ class SupabaseTransport
           id: '${r['id']}',
           serverSeq: (r['server_seq'] as num?)?.toInt(),
           rejected: r['rejected'] == null ? null : '${r['rejected']}',
+          // م215 — العلمان كانا يُرسَلان من `apply_changes` ويُطرحان هنا
+          // طرحاً كاملاً: `applied` (أطُبّقت كتابتُنا أم غلبَتها ساعةُ
+          // الخادم) و`skipped` (عمليةٌ رُئيت سابقاً في `applied_ops`).
+          // كلاهما يعني «لم نكتب الآن»، فيُجمعان في علمٍ واحد يقرؤه الدفع.
+          applied: r['applied'] == null && r['skipped'] == null
+              ? null // خادمٌ أقدم لا يُرسل شيئاً ⇒ السلوكُ القديم
+              : r['applied'] == true,
+          appliedHlc:
+              r['applied_hlc'] == null ? null : '${r['applied_hlc']}',
         ),
     ];
   }
