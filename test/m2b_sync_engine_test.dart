@@ -363,13 +363,16 @@ void main() {
       expect(getQuarantinedCount(a.ctx), 1);
       expect(getPendingCount(a.ctx), 0); // معزول عن الدفع
 
-      // retryFailedAndSync يعيد التأهيل لكنه دورة غير قسرية — بعد 8 إخفاقات
-      // نافذة التراجع الأسّي ضخمة (سلوك الأصل نفسه)، فنُتبعها بدورة قسرية.
-      await a.engine.retryFailedAndSync();
+      // م211 — retryFailedAndSync صار **قسرياً بذاته**: بعد 8 إخفاقات
+      // نافذةُ التراجع الأسّي ضخمة، وكان الزرُّ يمسح الحَجرَ ثم تبتلع
+      // النافذةُ دورتَه (status: backoff) ويُعلن نجاحٌ كاذب. الآن الدورةُ
+      // نفسُها تتجاوز التراجع وتدفع فعلاً — بلا دورةٍ قسريةٍ لاحقة.
+      final r = await a.engine.retryFailedAndSync();
       expect(getQuarantinedCount(a.ctx), 0); // أعيد تأهيل الصفوف فوراً
-      final r = await a.engine.syncNow();
-      expect(r.status, 'ok');
-      expect(server.rows['patients']!.containsKey('p1'), isTrue);
+      expect(r.status, 'ok',
+          reason: 'الدورة قسرية — التراجع لا يبتلعها');
+      expect(server.rows['patients']!.containsKey('p1'), isTrue,
+          reason: 'الدفع تم في نداء الزر نفسه لا في دورة لاحقة');
     });
 
     test('عدم الاتصال يرجع offline دون لمس أي شيء', () async {

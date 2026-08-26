@@ -9,6 +9,9 @@ library;
 
 import 'dart:async' show unawaited;
 import 'dart:convert';
+// م211 — exit للخروج المكتبي: بعد المسح المصنعي يُغلق التطبيقُ فوراً كي
+// لا يُبنى إطارٌ يقرأ localDbProvider المُبطل فيُنشئ قاعدةً بمفتاحٍ محذوف.
+import 'dart:io' show exit;
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
@@ -779,13 +782,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: OutlinedButton.icon(
               key: const Key('quarantine-retry'),
               onPressed: () async {
+                // م211 — الصدقُ بالنتيجة لا بالنية: كانت الرسالةُ تعلن
+                // «أُعيدت المحاولة» دائماً بينما الدورةُ (بلا force حينها)
+                // يبتلعها التراجعُ فلا يُرسَل شيء. الآن الدورةُ قسرية
+                // والرسالةُ من نتيجتها الفعلية.
+                var ok = false;
                 try {
-                  await ref.read(syncEngineProvider).retryFailedAndSync();
+                  ok = (await ref
+                          .read(syncEngineProvider)
+                          .retryFailedAndSync())
+                      .ok;
                 } catch (_) {
                   /* أفضل جهد */
                 }
                 if (mounted) {
-                  _snack('أُعيدت محاولة العناصر المتوقفة');
+                  _snack(ok
+                      ? 'أُعيد إرسال العناصر المتوقفة'
+                      : 'ما زال الإرسال متعذراً — تحقق من الاتصال');
                   ref.read(_archiveRev.notifier).state++;
                   setState(() {});
                 }
@@ -4597,7 +4610,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         }
         ref.read(xrayVersionProvider.notifier).state++;
       } else if (action == 'upload') {
-        await queue?.drainNow();
+        // م211 — سقفٌ على التصريف: كان بلا مهلةٍ إطلاقاً، فشبكةٌ متجمدة
+        // تُبقي «جارٍ تجهيز الخروج...» معلقاً للأبد على الكمبيوتر
+        // (الحوار barrierDismissible: false ولا مخرجَ آخر).
+        await queue?.drainNow().timeout(
+              const Duration(seconds: 90),
+              onTimeout: () => throw Exception('drain timeout'),
+            );
         var remaining = ref.read(pendingXrayUploadsProvider);
         // م193 — بقايا الرفع كلها لعيادات قراءة-فقط (لا تُرفع أبداً):
         // اعرض حسمها بدل خروجٍ فاشلٍ غامض — حذفٌ محلي (لم تصل الخادم
@@ -4639,13 +4658,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           abort = true;
         }
       }
-      // مزامنة قبل الخروج (سحابي فقط) بسقف 12 ثانية — فشلها يلغي الخروج.
+      // مزامنة قبل الخروج (سحابي فقط) — فشلها يلغي الخروج.
+      //
+      // م211 — الميزانية كانت **12 ثانية** بينما الدورةُ الواحدة تملك
+      // شرعياً 20ث سحباً + 20ث دفعاً (engine.cycleTimeoutMs)، والدورةُ
+      // القسرية تنتظر دورةً جاريةً قبلها — فكان فشلُ الخروج **حتمياً
+      // حسابياً** كلما تصادف مع دورةٍ بطيئة، برسالةٍ لا تفسّر شيئاً.
+      // الآن: 50 ثانية تسع دورةً قسريةً كاملة.
       if (!abort && cloud) {
         final r = await ref
             .read(syncEngineProvider)
             .syncNow()
             .timeout(
-              const Duration(seconds: 12),
+              const Duration(seconds: 50),
               onTimeout: () => throw Exception('timeout'),
             )
             .then((v) => v.ok)
@@ -4655,16 +4680,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     } catch (_) {
       abort = true;
     }
-    if (!mounted) return;
     if (abort) {
-      navigator.pop(); // إغلاق شاشة الحجب — والبقاء في الإعدادات
-      _snack('تعذّر إكمال المزامنة/الرفع — لم يتم تسجيل الخروج. حاول مجدداً');
+      // م211 — الإغلاقُ عبر navigator الملتقط (لا context): يعمل حتى لو
+      // فُكّت الشاشة، فلا يبقى حوارُ الحجب معلقاً للأبد.
+      navigator.pop();
+      if (mounted) _logoutAbortNotice();
       return;
     }
-    // نسخة الكمبيوتر: المسح المصنعي الكامل **بعد** نجاح المزامنة أعلاه
-    // (فلا تُفقد بياناتٌ غير متزامنة) و**قبل** تصفير حالة المصادقة. يُغلق
-    // مقابض القاعدة والخزنة ويحذف الملفات والمفتاح والجلسة — انظر
-    // factory_reset.dart. الهاتف لا يمر من هنا (factoryReset=false له).
+    // م211 — الخروجُ (تصفيرُ المصادقة وإسقاطُ الجلسة) صار **قبل** المسح
+    // المصنعي لا بعده: كان `logout()` يُنادى بعد `runFactoryReset` فيقرأ
+    // `localDbProvider` المُبطل — والقراءةُ تعيد إنشاءه، فتُخلق قاعدةٌ
+    // مشفرةٌ **جديدة** بمفتاحٍ حُذف من مخزن النظام للتو ⇒ الإقلاعُ التالي
+    // يجد ملفاً مشفراً بلا مفتاح ⇒ شاشةُ «تعذّر فتح قاعدة البيانات»
+    // الخضراء في **كل** خروجٍ مكتبي. الآن: الخروجُ والقاعدةُ حية، ثم
+    // المسح، ثم **إغلاقُ التطبيق فوراً** فلا إطارَ يُبنى بعد حذف المفتاح.
+    // (م95 — على الهاتف يبقى الخروجُ قبل الإغلاق فيهبط على شاشة الدخول
+    // مباشرةً بلا وميض، كما كان.)
+    await ref.read(authProvider.notifier).logout();
     if (factoryReset) {
       try {
         await runFactoryReset(ref);
@@ -4673,15 +4705,55 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         // مشفَّرة، والمفتاح قد يبقى — يُبلَّغ في السجل عبر منقّي PHI).
         recordError(e, StackTrace.current, context: 'logout:factory-reset');
       }
+      // لا popUntil هنا: أيُّ بناءٍ بعد المسح قد يقرأ localDbProvider
+      // فيُنشئ قاعدةً بمفتاحٍ محذوف. الإغلاقُ الفوري هو الضمانة.
+      exit(0);
     }
-    // م95 — الخروج **قبل** أي إغلاق: كان الترتيب يغلق الإعدادات أولاً
-    // فيرى المستخدم آخرَ واجهةٍ كان فيها (الصدفة) 300ms ثم تُستبدل بشاشة
-    // الدخول — وميضٌ بلا معنى. الآن يتم الخروج وشاشةُ الحجب ما تزال فوق
-    // الإعدادات (الجذر تحتها صار شاشةَ الدخول)، ثم تُزال المسارات كلها
-    // حتى الجذر دفعةً واحدة — فيهبط من الإعدادات على الدخول مباشرة.
-    // نفس نمط حذف الحساب (م94/account_section).
-    await ref.read(authProvider.notifier).logout();
     navigator.popUntil((r) => r.isFirst);
+  }
+
+  /// م211 — رسالةُ فشل الخروج: تقول **السبب والعدد** وتعرض الفعل، بدل
+  /// «تعذّر إكمال المزامنة/الرفع» العمياء التي تركت المالك يعيد التنصيب
+  /// أربع مرات في ثماني دقائق (مقيسة من سجل الأجهزة) بحثاً عن مخرج.
+  void _logoutAbortNotice() {
+    var pending = 0;
+    var quarantined = 0;
+    try {
+      final s = ref.read(syncEngineProvider).getEngineStatus();
+      pending = s.pending;
+      quarantined = s.quarantined;
+    } catch (_) {/* وضع محلي أو محرك غير جاهز */}
+    final parts = <String>[
+      if (pending > 0) '$pending بانتظار الرفع',
+      if (quarantined > 0) '$quarantined متوقفاً بعد محاولات فاشلة',
+    ];
+    final detail = parts.isEmpty
+        ? 'تحقق من الاتصال ثم حاول مجدداً.'
+        : 'لديك ${parts.join(' و')} — بياناتك محفوظة على الجهاز.';
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      duration: const Duration(seconds: 8),
+      content: Text('لم يتم تسجيل الخروج: تعذّر رفع تغييراتك. $detail',
+          style: const TextStyle(fontSize: 12.5)),
+      action: quarantined > 0
+          ? SnackBarAction(
+              label: 'أعد المحاولة',
+              onPressed: () async {
+                try {
+                  final r = await ref
+                      .read(syncEngineProvider)
+                      .retryFailedAndSync();
+                  if (mounted) {
+                    _snack(r.ok
+                        ? 'تم الإرسال — أعد تسجيل الخروج الآن'
+                        : 'ما زال الإرسال متعذراً — تحقق من الاتصال');
+                  }
+                } catch (_) {
+                  if (mounted) _snack('ما زال الإرسال متعذراً');
+                }
+              },
+            )
+          : null,
+    ));
   }
 }
 
