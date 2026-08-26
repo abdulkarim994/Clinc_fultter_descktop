@@ -23,7 +23,6 @@ import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/data/sync/context.dart';
 import 'package:dental_clinic_flutter/data/sync/db_sync.dart';
-import 'package:dental_clinic_flutter/data/sync/engine.dart';
 import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
 import 'package:dental_clinic_flutter/data/sync/pull.dart'

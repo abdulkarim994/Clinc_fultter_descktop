@@ -41,10 +41,15 @@ class ProstheticsRepository extends BaseRepository {
 
   List<Row> getByMonth(String month) {
     final oc = db.ownerClause();
+    // م216 — نطاقٌ مفهرس بدل `LIKE 'شهر%'` (انظر `monthUpperBound`).
+    final upper = monthUpperBound(month);
+    final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
+    final dateParams =
+        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final rows = db.query(
-      'SELECT * FROM prosthetics WHERE _deleted = 0 AND date LIKE ?${oc.sql} '
+      'SELECT * FROM prosthetics WHERE _deleted = 0 AND $dateSql${oc.sql} '
       'ORDER BY date DESC',
-      ['$month%', ...oc.params],
+      [...dateParams, ...oc.params],
     );
     return [for (final r in rows) parseRowData(r)!];
   }
@@ -55,6 +60,13 @@ class ProstheticsRepository extends BaseRepository {
   ProstheticsMonthlyTotals? getMonthlyTotals(String? month) {
     if (month == null || month.isEmpty) return null;
     final oc = db.ownerClause('AND');
+    // م216 — نطاقٌ مفهرس بدل `LIKE 'شهر%'` في جزأي الاستعلام معاً.
+    final upper = monthUpperBound(month);
+    final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
+    final dateParams =
+        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
+    final recDateSql =
+        upper == null ? 'rec.date LIKE ?' : 'rec.date >= ? AND rec.date < ?';
     // Part A — the prosthetics table.
     final pRows = db.query(
       '''SELECT
@@ -69,8 +81,8 @@ class ProstheticsRepository extends BaseRepository {
                          AND IFNULL(json_extract(data,'\$.payment'),'')<>'كاش'
                     THEN COALESCE(json_extract(data,'\$.doctorShare'),0) ELSE 0 END), 2) AS pXferPros
        FROM prosthetics
-       WHERE _deleted = 0 AND date LIKE ?${oc.sql}''',
-      ['$month%', ...oc.params],
+       WHERE _deleted = 0 AND $dateSql${oc.sql}''',
+      [...dateParams, ...oc.params],
     );
     // Part B — prosthetic-debt-payment rows on the records table.
     final dRows = db.query(
@@ -79,7 +91,7 @@ class ProstheticsRepository extends BaseRepository {
            COALESCE(json_extract(rec.data,'\$._docAmount'), rec.amount, 0) AS docAmt
          FROM records rec
          JOIN debts d ON d.id = rec.debtId AND d._deleted = 0
-         WHERE rec._deleted = 0 AND rec.date LIKE ?
+         WHERE rec._deleted = 0 AND $recDateSql
            AND COALESCE(rec.isDebtPayment,0) = 1
            AND json_extract(d.data,'\$.type') = 'prosthetic'
        )
@@ -87,7 +99,7 @@ class ProstheticsRepository extends BaseRepository {
          ROUND(SUM(CASE WHEN payment='كاش' THEN docAmt ELSE 0 END), 2) AS pCashPay,
          ROUND(SUM(CASE WHEN IFNULL(payment,'')<>'كاش' THEN docAmt ELSE 0 END), 2) AS pXferPay
        FROM pd''',
-      ['$month%'],
+      [...dateParams],
     );
     final p = pRows.isNotEmpty ? pRows.first : const <String, Object?>{};
     final d = dRows.isNotEmpty ? dRows.first : const <String, Object?>{};

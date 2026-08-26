@@ -50,9 +50,18 @@ final addVisitDraftProvider = StateProvider<JMap?>((ref) => null);
 /// خريطة المرضى المجمعة — المصدر الواحد للبوابة والقوائم.
 final patientMapProvider = Provider<Map<String, PatientAgg>>((ref) {
   ref.watch(patientsRevProvider);
-  // كل كتابة بحث تعيد القراءة من القاعدة (سلوك القائمة القديم — يلتقط
-  // كتابات خارجية حدثت بلا نبضة).
-  ref.watch(patientSearchProvider);
+  // م216 — **حُذفت مراقبةُ `patientSearchProvider` من هنا.**
+  //
+  //  كانت كلُّ ضغطةِ زرٍّ في حقل البحث تُبطل هذه الخريطةَ فتُعاد قراءةُ
+  //  ثلاثةِ جداولٍ كاملةً (`records` + `prosthetics` + `debts`) ويُبنى
+  //  فهرسُ الهوية من جديد ويُمَرَّ على الثلاثة مرتين — **لكل حرف**.
+  //  عيادةٌ بعشرين ألف سجلٍّ ⇒ تجميدُ الواجهة عند كل حرفٍ يُكتب (أسوأُ
+  //  اختناقٍ مقيسٍ في تدقيق م214).
+  //
+  //  والتصفيةُ بالبحث تجري في الودجة على الخريطة الجاهزة لا في بنائها،
+  //  فالنتائجُ لا تتغير حرفاً. والغرضُ المصرَّحُ في التعليق القديم
+  //  («يلتقط كتاباتٍ خارجية حدثت بلا نبضة») يؤدّيه `patientsRevProvider`
+  //  أعلاه: الكتاباتُ المحلية تنبضه، ودمجُ المزامنة ينبضه أيضاً.
   final repos = ref.watch(reposProvider);
   return buildPatientMap(
     repos.records.getAll(),
