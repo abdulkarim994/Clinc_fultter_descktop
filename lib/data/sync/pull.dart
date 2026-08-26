@@ -9,6 +9,7 @@
 ///  just re-drains the same window (merge is idempotent via HLC).
 library;
 
+import '../../core/error_log.dart' show recordError;
 import '../db/local_db.dart';
 import 'conflict.dart';
 import 'context.dart';
@@ -59,13 +60,43 @@ int mergePage(SyncContext ctx, List<PullRow> rows) {
       // fall through to the row-by-row path
     }
   } catch (_) {/* transaction unsupported — row-by-row */}
+  // م215 — المسارُ الاحتياطي **محروسٌ صفاً صفاً**. كان استثناءُ دمجِ صفٍّ
+  // واحدٍ هنا يصعد إلى `pullOnce` فلا يتقدّم المؤشرُ أبداً: الدورةُ
+  // التالية تعيد النافذةَ نفسها فتصطدم بالصفِّ نفسه ⇒ **لا يصل هذا
+  // الجهازَ أيُّ صفٍّ من أي جهازٍ بعد تلك اللحظة، إلى الأبد** — والدفعُ
+  // يستمر فتبدو المزامنةُ حيّةً (تدقيقُ م214: الفقدُ هنا ليس صفاً بل
+  // كلَّ ما بعده). الآن: الصفُّ العاطل يُسجَّل ويُتخطّى، والباقي يمرّ،
+  // والمؤشرُ يتقدّم. والصفُّ باقٍ على الخادم فيُعاد دمجُه بعد الإصلاح.
+  final failed = <String>[];
   var merged = 0;
   for (final sr in rows) {
     if (sr.entity.isEmpty || sr.id.isEmpty) continue;
-    mergeRemoteRow(ctx, sr.entity, reconstruct(sr));
-    merged++;
+    try {
+      mergeRemoteRow(ctx, sr.entity, reconstruct(sr));
+      merged++;
+    } catch (e) {
+      failed.add('${sr.entity}:${sr.id}');
+      recordError(e, StackTrace.current, context: 'sync:merge-row');
+    }
   }
+  if (failed.isNotEmpty) _rememberUnmergeable(ctx, failed);
   return merged;
+}
+
+/// م215 — مفاتيحُ صفوفٍ تعذّر دمجُها (محليٌّ فقط، غيرُ مُزامَن). تُعرض
+/// في بطاقة حالة المزامنة كالمحجورات فلا يبقى العطلُ صامتاً، ولا يُحذف
+/// منها شيءٌ تلقائياً.
+const unmergeableKey = 'sync.unmergeable';
+
+void _rememberUnmergeable(SyncContext ctx, List<String> keys) {
+  try {
+    final cur = getMetaJson<List>(ctx.db, unmergeableKey, const [])
+        .cast<Object?>()
+        .toSet()
+      ..addAll(keys);
+    // سقفٌ يمنع نموّاً بلا حدٍّ داخل قيمةٍ واحدة.
+    setMetaJson(ctx.db, unmergeableKey, cur.take(200).toList());
+  } catch (_) {/* أفضل جهد — لا يُسقط السحب */}
 }
 
 class PullResult {

@@ -143,14 +143,25 @@ class FakeSyncServer implements SyncTransport {
 
       if (appliedOps.contains(op.opId)) {
         // Idempotent retry: already applied — ack with the current seq.
+        // م215 — ومطابقةً لعقد `apply_changes` الحقيقي: العمليةُ المتخطّاة
+        // تُقَرّ بـ`applied:false` ومعها ساعةُ الصفِّ القائمة، فيميّز
+        // العميلُ «تخطٍّ لأن قيمتَنا وصلت سابقاً» (نجاح) من «لم تُطبَّق
+        // لأن الخادمَ أحدثُ منا» (فقدٌ لو مُسح `_dirty`).
         acks.add(ApplyAck(
-            opId: op.opId, id: id, serverSeq: existing?.serverSeq));
+          opId: op.opId,
+          id: id,
+          serverSeq: existing?.serverSeq,
+          applied: false,
+          appliedHlc: existing?.hlc,
+        ));
         continue;
       }
       appliedOps.add(op.opId);
 
       // Server-side HLC LWW: apply only when strictly newer than stored.
+      var didApply = false;
       if (existing == null || isNewer(opHlc, existing.hlc)) {
+        didApply = true;
         _seq++;
         _txid++;
         // الختم المقصوص يُكتب في الحمولة أيضاً كي يقرأه العميل متّسقاً.
@@ -168,11 +179,18 @@ class FakeSyncServer implements SyncTransport {
           txid: _txid,
         );
       }
-      // Rejected-as-older ops are STILL acked (the client clears its dirty
-      // flag and converges by pulling the server's newer row) — the exact
-      // LWW contract of apply_changes.
-      acks.add(
-          ApplyAck(opId: op.opId, id: id, serverSeq: byId[id]!.serverSeq));
+      // م215 — الإقرارُ يحمل الحقيقةَ: `applied` يقول أطُبّقت كتابتُنا أم
+      // غلبَتها ساعةُ الخادم، و`appliedHlc` ساعةُ الصفِّ القائمة بعدها.
+      // كان الإقرارُ صامتاً عن ذلك (والتعليقُ القديم يصرّح بأن العميلَ
+      // يمسح علمَ الاتساخ ويتقارب بالسحب — وهو ما لا يحدث: الصفُّ لا
+      // يُعاد بثُّه، فالتباعدُ دائم. تدقيقُ م214).
+      acks.add(ApplyAck(
+        opId: op.opId,
+        id: id,
+        serverSeq: byId[id]!.serverSeq,
+        applied: didApply,
+        appliedHlc: byId[id]!.hlc,
+      ));
     }
     return acks;
   }

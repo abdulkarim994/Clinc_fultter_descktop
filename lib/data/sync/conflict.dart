@@ -195,13 +195,51 @@ String _mergeSetting(SyncContext ctx, Row remote) {
       applyShadowPlan(ctx.db, 'settings', id, plan.baseline);
       if (local != null) logConflict(ctx.db, 'settings', local, remote);
       if (plan.status == 'merged') {
-        // Genuine blend: persist merged config DIRTY with a fresh HLC → push.
-        _putSettingLocal(ctx,
-            id: id,
-            value: plan.value,
-            clinicId: remote['clinic_id'] as String?,
+        // م215 — الدمجُ يُحفظ **صفوفَ `cfg:*` المتغيّرةَ فقط**، لا كتلةً
+        // كاملةً قذرة.
+        //
+        // كان يُكتب `app.config` بأكمله `_dirty=1` بساعةٍ جديدة فيُدفع —
+        // وهذا ينقض عقدَ v30 نصّاً («الكتلةُ القديمة لا تُكتب مطلقاً بعد
+        // v30 — أرشيفُ قراءةٍ فقط»)، وقِيس على الإنتاج أن أكبرَ كتلةٍ
+        // **1.88 ميغابايت**: فتصير كلُّ دفعةٍ تحملها ثقيلةً تتجاوز مهلةَ
+        // الدورة، ويرفضها حارسُ `clinics_over_limit` استثناءً صلباً على
+        // الحسابات الموروثة ⇒ ترتدّ الدفعةُ كلُّها ⇒ حجرٌ جماعي. (تدقيق
+        // م214: صفٌّ واحدٌ دائمُ السُّمّية يُعطّل مزامنةَ الحساب كلَّها.)
+        //
+        // العلاجُ هو دواءُ v30 نفسُه مطبَّقاً على هذا المسار الذي فاته:
+        // `settings.set('app.config', …, configBase:)` يُخرج الفرقَ صفوفَ
+        // أوراقٍ وعناصرَ مستقلةً — كلُّ ورقةٍ بساعتها وحدها — والكتلةُ لا
+        // تُكتب. ثم نُثبّت قيمةَ الخادم في الكتلة **نظيفةً** (`_dirty=0`)
+        // فتتقارب بلا أن تُدفَع.
+        final base = local != null ? decodeConfigValue(local['value']) : null;
+        final mergedMap = plan.value;
+        var wroteRows = false;
+        try {
+          ctx.repos.settings.set(
+            'app.config',
+            Map<String, Object?>.from(mergedMap),
             hlc: plan.hlc,
-            origin: ctx.deviceId);
+            origin: ctx.deviceId,
+            configBase: base == null
+                ? const <String, Object?>{}
+                : Map<String, Object?>.from(base),
+          );
+          wroteRows = true;
+        } catch (_) {/* يسقط إلى الكتابة القديمة أدناه */}
+        if (wroteRows) {
+          // الكتلةُ تأخذ قيمةَ الخادم نظيفةً: لا دفعَ لها، ولا فقدَ —
+          // الفرقُ كلُّه محفوظٌ في صفوف `cfg:*` القذرة أعلاه.
+          _putSettingServer(ctx, remote);
+        } else {
+          // مسارُ أمانٍ (تعذّر إخراجُ الصفوف): السلوكُ القديم حرفياً بدل
+          // إسقاط الدمج — لا نخسر عملَ المستخدم في أي حال.
+          _putSettingLocal(ctx,
+              id: id,
+              value: plan.value,
+              clinicId: remote['clinic_id'] as String?,
+              hlc: plan.hlc,
+              origin: ctx.deviceId);
+        }
         return 'merged';
       }
       // status == 'updated' → accept the server config wholesale.
