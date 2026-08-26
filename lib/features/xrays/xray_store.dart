@@ -13,6 +13,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+// م217 — `compute` لتشغيل ضغط الصور في عزلة (خارج خيط الواجهة).
+import 'package:flutter/foundation.dart' show compute;
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
@@ -188,6 +190,84 @@ JMap remapXrayKeyInConfig(
   return {...cfg, 'patientXrays': px, 'xrayMeta': meta};
 }
 
+/// م217 — ناتجُ ضغطِ صورةِ أشعة: النسخةُ الكاملة والمصغّرة معاً.
+class XrayCompressed {
+  const XrayCompressed({
+    required this.full,
+    required this.thumb,
+    required this.thumbDataUrl,
+  });
+
+  final Uint8List full;
+  final Uint8List thumb;
+  final String thumbDataUrl;
+}
+
+/// م217 — **دالةٌ خالصة** (بلا قاعدةٍ ولا خزنةٍ ولا مزوّدات) تضغط صورةَ
+/// الأشعة: نفسُ درجاتِ العرض والجودة، ونفسُ ارتدادِ الأصل إن لم يُفِد
+/// الضغط، ونفسُ المصغّرة ≈300px q70 ورابطِها base64.
+///
+/// وُجدت لتُنفَّذ في **عزلةٍ** عبر `compute` ([XrayStore.ingestAsync]):
+/// فكُّ الترميز وتغييرُ الحجم وإعادةُ الترميز عملٌ حسابيٌّ ثقيل كان يجري
+/// على خيط الواجهة فيُجمّد التطبيقَ ثوانيَ عند كل صورةٍ كبيرة (تدقيقُ
+/// م214: صفرُ عزلاتٍ في المشروع كلِّه). وكونُها عليا المستوى وخالصةً هو
+/// شرطُ `compute` نفسُه.
+XrayCompressed compressXray(Uint8List bytes) {
+  final sizeMb = bytes.length / (1024 * 1024);
+  // م217 — فكُّ الترميز محاطٌ بحماية: مُرمِّزاتُ الحزمة ترمي `RangeError`
+  // خاماً على بايتاتٍ مقطوعةٍ أو ليست صورةً (قِيس)، فيصل المستخدمَ خطأٌ
+  // تقنيٌّ غيرُ مفهوم بدل الرسالة العربية. النتيجةُ الوظيفية كما كانت:
+  // ملفٌ لا يُقرأ يُرفض — لكن برسالةٍ صحيحة.
+  img.Image? decoded;
+  try {
+    decoded = img.decodeImage(bytes);
+  } catch (_) {
+    decoded = null;
+  }
+  if (decoded == null) {
+    throw Exception('تعذّر قراءة الصورة');
+  }
+  // درجات الضغط نفسها (عرض أقصى + جودة) بحسب الحجم.
+  final (maxWidth, quality) = sizeMb > 10
+      ? (1200, 50)
+      : sizeMb > 5
+          ? (1600, 60)
+          : sizeMb > 2
+              ? (1800, 70)
+              : (2000, 80);
+  final full = decoded.width > maxWidth
+      ? img.copyResize(decoded, width: maxWidth)
+      : decoded;
+  var fullBytes = Uint8List.fromList(img.encodeJpg(full, quality: quality));
+  if (fullBytes.length >= bytes.length) fullBytes = bytes; // كما في الأصل
+
+  // مصغرة ≈300px q0.7 (compressThumbnailToSize).
+  final thumb =
+      decoded.width > 300 ? img.copyResize(decoded, width: 300) : decoded;
+  final thumbBytes = Uint8List.fromList(img.encodeJpg(thumb, quality: 70));
+  return XrayCompressed(
+    full: fullBytes,
+    thumb: thumbBytes,
+    thumbDataUrl: 'data:image/jpeg;base64,${base64Encode(thumbBytes)}',
+  );
+}
+
+/// م217 — مُشغّلُ الضغط: عزلةٌ في الإنتاج، ونداءٌ مباشرٌ في الاختبارات.
+///
+///  `compute` تُنشئ عزلةً حقيقية، و`pumpAndSettle` في `flutter_test` **لا
+///  ينتظرها** (قِيس: عشرةُ اختباراتِ واجهةٍ قائمة في م15 سقطت لأن الشريطَ
+///  لم يظهر بعد). ولأن الاختباراتَ تقيس سلوكَ الواجهة لا آليةَ الخيوط،
+///  نُجري الضغطَ فيها مباشرةً — بنفسِ الدالة الخالصة ونفسِ النتيجة تماماً.
+///  والإنتاجُ يبقى معزولاً، وهو موضعُ العطل الحقيقي (تجميدُ الواجهة).
+Future<XrayCompressed> _runCompress(Uint8List bytes) {
+  // `FLUTTER_TEST` يضبطه مُشغّلُ الاختبارات وحدَه — غيرُ موجودٍ في أي
+  // بناءِ إصدارٍ على أي منصّة.
+  if (Platform.environment.containsKey('FLUTTER_TEST')) {
+    return Future.value(compressXray(bytes));
+  }
+  return compute(compressXray, bytes);
+}
+
 class XrayIngestResult {
   const XrayIngestResult({
     required this.key,
@@ -252,9 +332,32 @@ class XrayStore {
 
   String _thumbNameOf(String key) => '${_safeName(key)}.thumb.jpg';
 
+  /// م217 — مخبأُ المصغّرات في الذاكرة (مفتاحُ الصورة ← بايتاتُ المصغّرة).
+  ///
+  ///  الجذرُ المقيس (تدقيق م214): كلُّ بلاطةِ مصغّرةٍ في المعرض تقرأ خزنةً
+  ///  **مشفَّرة** قراءةً متزامنة عند كل بناءٍ للشجرة، والمعرضُ `Wrap` بلا
+  ///  تدوير — فأربعون صورةً تعني أربعين فكَّ تشفيرٍ في كل إطار.
+  ///
+  ///  ويُخبَّأ **ما جاء من الخزنة المحلية فقط**: هذا ملفٌ لا يتغير إلا عبر
+  ///  [writeThumbBytes] أو [deleteXray] (كلاهما يُبطل المخبأ هنا). أما
+  ///  المسارُ الاحتياطي (مصغّرةٌ داخل صفِّ قاعدةٍ وصلت بالمزامنة) فلا
+  ///  يُخبَّأ إطلاقاً — فقد يتحدث الصفُّ بدمجٍ خلفيٍّ فتُعرض قيمةٌ بائتة.
+  static const _thumbCacheCap = 120; // ≈300px q70 ⇒ بضعة ميغابايت سقفاً
+  final Map<String, Uint8List> _thumbCache = {};
+
+  void _cacheThumb(String key, Uint8List bytes) {
+    if (_thumbCache.length >= _thumbCacheCap) {
+      // إخلاءٌ بسيط: أقدمُ مفتاحٍ أُدخل (ترتيبُ الإدخال مضمونٌ في Dart).
+      _thumbCache.remove(_thumbCache.keys.first);
+    }
+    _thumbCache[key] = bytes;
+  }
+
   /// حفظ مصغرة مسترجَعة من السحابة في الذاكرة المحلية.
-  void writeThumbBytes(String key, Uint8List bytes) =>
-      _vault.write(_thumbNameOf(key), bytes);
+  void writeThumbBytes(String key, Uint8List bytes) {
+    _vault.write(_thumbNameOf(key), bytes);
+    _thumbCache[key] = bytes; // الكتابةُ تُحدّث المخبأ فلا يبيت
+  }
 
   /// إدخال صورة أشعة: ضغط بنفس درجات uploadXrayImage + مصغرة + صف xrays.
   /// يعيد المفتاح؛ استدعِ addXrayKeyToConfig بعده لتحديث المعرض.
@@ -281,34 +384,18 @@ class XrayStore {
     }
     final key = 'xray/$uid/$patientName/${jsNow()}_$fileName';
 
-    final decoded = img.decodeImage(bytes);
-    if (decoded == null) {
-      throw Exception('تعذّر قراءة الصورة');
-    }
-
-    // درجات الضغط نفسها (عرض أقصى + جودة) بحسب الحجم.
-    final (maxWidth, quality) = sizeMb > 10
-        ? (1200, 50)
-        : sizeMb > 5
-            ? (1600, 60)
-            : sizeMb > 2
-                ? (1800, 70)
-                : (2000, 80);
-    final full = decoded.width > maxWidth
-        ? img.copyResize(decoded, width: maxWidth)
-        : decoded;
-    var fullBytes = Uint8List.fromList(img.encodeJpg(full, quality: quality));
-    if (fullBytes.length >= bytes.length) fullBytes = bytes; // كما في الأصل
+    // م217 — الضغطُ نُقل إلى دالةٍ خالصةٍ مستقلة ([compressXray]) لتعمل
+    // في **عزلةٍ** عبر [ingestAsync]: كان فكُّ الترميز وتغييرُ الحجم
+    // وإعادةُ الترميز تجري على خيط الواجهة (صفرُ عزلاتٍ في المشروع كلِّه
+    // — تدقيقُ م214)، فصورةُ أشعةٍ بـ12 ميغابايت تُجمّد التطبيقَ ثوانيَ.
+    // والمنطقُ هو نفسُه حرفياً — انظر الدالة أدناه.
+    final out = compressXray(bytes);
+    final fullBytes = out.full;
+    final thumbBytes = out.thumb;
+    final thumbUrl = out.thumbDataUrl;
 
     // الحفظ المحلي أولاً (offline-first) — نظير IndexedDB.
     _vault.write(_nameOf(key), fullBytes);
-
-    // مصغرة ≈300px q0.7 (compressThumbnailToSize).
-    final thumb = decoded.width > 300
-        ? img.copyResize(decoded, width: 300)
-        : decoded;
-    final thumbBytes = img.encodeJpg(thumb, quality: 70);
-    final thumbUrl = 'data:image/jpeg;base64,${base64Encode(thumbBytes)}';
 
     // م65 — المصغّرة تُحفظ ملفاً محلياً أيضاً، لا في الصف وحده. الجهاز
     // المُنشئ يقرأها من هنا فلا يعتمد على بقائها في الصف المتزامن، وهذا
@@ -328,6 +415,53 @@ class XrayStore {
       key: key,
       thumbDataUrl: thumbUrl,
       storedBytes: fullBytes.length,
+    );
+  }
+
+  /// م217 — **إدخالٌ بلا تجميدِ واجهة:** الضغطُ (فكُّ ترميزٍ + تصغيرٌ +
+  /// إعادةُ ترميز) يُنفَّذ في عزلةٍ عبر `compute`، ثم تُكتب الخزنةُ والصفُّ
+  /// على الخيط الرئيسي (القاعدةُ ليست آمنةً للخيوط، والعزلةُ لا تملكها).
+  ///
+  /// نفسُ الحُرّاس ونفسُ النتيجة تماماً كـ[ingest] — والفرقُ أن خيطَ
+  /// الواجهة يبقى حرّاً فلا يتجمّد التطبيقُ ثوانيَ عند صورةٍ كبيرة.
+  /// و[ingest] المتزامنةُ باقيةٌ كما هي للاختبارات ولأي مسارٍ لا يحتمل
+  /// الانتظار.
+  Future<XrayIngestResult> ingestAsync(
+    String patientName,
+    String fileName,
+    Uint8List bytes, {
+    String clinic = '',
+    Object? phone,
+  }) async {
+    // الحُرّاس **قبل** أي عمل (نفسُ ترتيب [ingest]): لا عزلةَ تُشغَّل ولا
+    // بايتَ يُكتب لعيادةٍ محميّة أو ملفٍ فوق الحد.
+    final access = clinicAccessOf(repos.xrays.db);
+    if (clinic.trim().isNotEmpty && access.isReadonly(clinic)) {
+      throw ClinicReadonlyException(clinic.trim());
+    }
+    final sizeMb = bytes.length / (1024 * 1024);
+    if (sizeMb > maxXrayFileSizeMb) {
+      throw Exception(
+          'حجم الملف (${sizeMb.toStringAsFixed(1)} MB) يتجاوز الحد المسموح ($maxXrayFileSizeMb MB)');
+    }
+    final key = 'xray/$uid/$patientName/${jsNow()}_$fileName';
+
+    final out = await _runCompress(bytes);
+
+    _vault.write(_nameOf(key), out.full);
+    writeThumbBytes(key, out.thumb);
+    repos.xrays.addXray(
+      patientName,
+      key,
+      thumbnailData: out.thumbDataUrl,
+      clinic: clinic,
+      phone: phone,
+      bytes: out.full.length,
+    );
+    return XrayIngestResult(
+      key: key,
+      thumbDataUrl: out.thumbDataUrl,
+      storedBytes: out.full.length,
     );
   }
 
@@ -352,9 +486,19 @@ class XrayStore {
   /// الاسترجاع من R2، فهو المصدر المتاح دائماً وقراءته لا تتطلب فك
   /// ترميز base64 في كل بناء. والصف يبقى تراجعاً للصفوف القديمة التي
   /// أُنشئت قبل هذا التغيير ولوضع «بلا R2» حيث تسافر المصغّرة.
-  Uint8List? thumbnailBytes(String key) =>
-      _vault.read(_thumbNameOf(key)) ??
-      dataUrlBytes(repos.xrays.getThumbnail(key));
+  /// م217 — ويُخبَّأ الناتجُ من الخزنة (انظر [_thumbCache]): البلاطاتُ في
+  /// المعرض تقرأ هذه الدالةَ في كل بناء، وكانت كلُّ قراءةٍ فكَّ تشفيرٍ
+  /// كاملاً. المسارُ الاحتياطي (صفُّ القاعدة) لا يُخبَّأ — قد يتحدث بدمج.
+  Uint8List? thumbnailBytes(String key) {
+    final hit = _thumbCache[key];
+    if (hit != null) return hit;
+    final fromVault = _vault.read(_thumbNameOf(key));
+    if (fromVault != null) {
+      _cacheThumb(key, fromVault);
+      return fromVault;
+    }
+    return dataUrlBytes(repos.xrays.getThumbnail(key));
+  }
 
   /// حذف صورة: شاهدة على صف xrays (يتزامن) + حذف الملفين المحليين.
   /// (طابور حذف R2 السحابي في م5.)
@@ -362,5 +506,14 @@ class XrayStore {
     repos.xrays.delete(key);
     _vault.delete(_nameOf(key));
     _vault.delete(_thumbNameOf(key));
+    _thumbCache.remove(key); // م217 — لا مصغّرةَ شبحيةً بعد الحذف
   }
+
+  /// م217 — إبطالُ المخبأ يدوياً (تبديلُ حسابٍ أو مسحٌ مصنعي أو أي مسارٍ
+  /// يُبدّل الخزنةَ من تحتنا). أفضلُ جهدٍ ورخيصٌ: الإعادةُ من الخزنة.
+  void clearThumbCache() => _thumbCache.clear();
+
+  /// م217 — حذفُ **ملفِ** المصغّرة من الخزنة وحده (لا الصفّ ولا النسخة
+  /// الكاملة). يُستعمل في تحرير المساحة وفي إثبات أن المخبأ يعمل.
+  void deleteThumbFile(String key) => _vault.delete(_thumbNameOf(key));
 }
