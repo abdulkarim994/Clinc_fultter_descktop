@@ -38,7 +38,8 @@ import 'package:path/path.dart' as p;
 
 import '../../../app/providers.dart';
 import '../../../data/db/blob_vault.dart' show closeVaultsIn;
-import '../../../data/db/db_boot.dart' show kDbFileName;
+import '../../../data/db/db_boot.dart'
+    show dbFactoryResetInProgress, kDbFileName, kFactoryResetMarkerFile;
 import '../../../data/db/db_key.dart' show kCipherMarkerFile;
 import '../../../data/db/schema_sql.dart' show expectedTables;
 import '../../../core/error_log.dart' show recordError;
@@ -97,6 +98,15 @@ Future<FactoryResetReport> runFactoryReset(
   final dir = ref.read(dbDirProvider);
   var tablesCleared = 0;
   var filesDeleted = 0;
+
+  // ── م213: مفتاحُ الإطفاء أولاً ──
+  // من هذه اللحظة أي بعثٍ لمزوّد القاعدة (إطارُ واجهةٍ انقلبت حالتُها
+  // بالخروج أثناء awaits المسح) يفتح قاعدةً **في الذاكرة** لا ملفاً —
+  // فلا خردةَ بعثٍ على القرص مهما تكرر. ولا يُنزَّل العلم: التطبيق
+  // يُغلق بعد المسح (exit في مسار الخروج). ⚠ تنبيه للقراءة أدناه:
+  // الخطوة ١ تقرأ المزوّدَ **قبل** أن يُبطله أحد، فتصل القاعدةَ الحقيقية
+  // (العلم يعترض البعثَ بعد الإبطال، لا القراءةَ الحيّة القائمة).
+  dbFactoryResetInProgress = true;
 
   // ── ١) مسح صفوف الجداول الحساسة كلها (قبل إغلاق القاعدة) ──
   // نغطي كل جداول [expectedTables] الحساسة — بما فيها employees/expenses
@@ -187,13 +197,52 @@ Future<FactoryResetReport> runFactoryReset(
   }
 
   // ── ٦) حذف مفتاح القاعدة من مخزن النظام — آخر خطوة عمداً ──
+  //
+  // م213 — **الثابتُ الحاكم: لا يُحذف المفتاحُ ما دام على القرص أثرٌ
+  // مشفر.** كان الحذفُ غيرَ مشروط، فإن فشل حذفُ ملف القاعدة (قفلُ
+  // ويندوز) أو بُعثت قاعدةٌ أثناء المسح صار على القرص ملفٌّ مشفرٌ
+  // بمفتاحٍ محذوف ⇒ شاشةُ «تعذّر فتح قاعدة البيانات» أبدياً. الآن:
+  // بقايا ⇒ يُحتفظ بالمفتاح (الإقلاعُ التالي يفتح عادياً والمسحُ
+  // الناقص يُسجَّل) — الشاشةُ مستحيلةٌ منطقياً أياً كان مصدرُ الملف.
+  // الفحص بـtypeSync لا File.existsSync: أي كيانٍ بالاسم (ملفٌ عاند
+  // الحذف، أو حتى مجلدٌ قاطنٌ مكانَه) بقاياه تمنع حذفَ المفتاح.
+  bool exists(String path) =>
+      FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
+  final residue = <String>[
+    for (final name in [
+      kDbFileName,
+      '$kDbFileName-wal',
+      '$kDbFileName-shm',
+      '$kDbFileName-journal',
+    ])
+      if (exists(p.join(dir, name))) name,
+    if (exists(p.join(dir, 'xray_images'))) 'xray_images/',
+  ];
   var keyDeleted = false;
-  try {
-    await ref.read(dbKeyStoreProvider).delete();
-    keyDeleted = true;
-  } catch (e, st) {
-    errors.add('key-delete: $e');
-    recordError(e, st, context: 'factory-reset:key');
+  if (residue.isNotEmpty) {
+    errors.add('key-kept: encrypted residue remains: ${residue.join(', ')}');
+    recordError(
+        StateError('factory-reset: key kept — residue: $residue'),
+        StackTrace.current,
+        context: 'factory-reset:key-invariant');
+  } else {
+    // م213 — بصمةُ مسحٍ مكتمل تُكتب **قبل** حذف المفتاح: لو بُعثت قاعدةٌ
+    // في أي لحظةٍ لاحقة (مسارٌ لم نتوقعه) وجدها الإقلاعُ التالي بجوار
+    // البصمة والمفتاحِ المفقود فعرفها خردةً ونظّفها بصمتٍ — شفاءٌ ذاتي
+    // بدل شاشة قفل. البصمةُ تُستهلك في أول إقلاع (prepareDatabase).
+    try {
+      File(p.join(dir, kFactoryResetMarkerFile)).writeAsStringSync(
+          '{"at":"${DateTime.now().toUtc().toIso8601String()}","v":1}');
+    } catch (e) {
+      errors.add('marker-write: $e');
+    }
+    try {
+      await ref.read(dbKeyStoreProvider).delete();
+      keyDeleted = true;
+    } catch (e, st) {
+      errors.add('key-delete: $e');
+      recordError(e, st, context: 'factory-reset:key');
+    }
   }
 
   final report = FactoryResetReport(

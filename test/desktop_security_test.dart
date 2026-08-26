@@ -17,6 +17,8 @@ import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/utils/uid.dart' show genId;
+import 'package:dental_clinic_flutter/data/db/db_boot.dart'
+    show dbFactoryResetInProgress;
 import 'package:dental_clinic_flutter/data/db/db_key.dart';
 import 'package:dental_clinic_flutter/features/desktop/security/config_integrity.dart';
 import 'package:dental_clinic_flutter/features/desktop/security/factory_reset.dart';
@@ -110,8 +112,14 @@ void main() {
   // ══════════════════════════════════════════════════════════════════════
   group('الخروج المصنعي', () {
     late Directory tmp;
-    setUp(() => tmp = Directory.systemTemp.createTempSync('sec_reset_'));
+    setUp(() {
+      tmp = Directory.systemTemp.createTempSync('sec_reset_');
+      // م213 — علمُ الإطفاء يبقى مرفوعاً في الإنتاج (التطبيق يُغلق بعد
+      // المسح) لكنه يجب أن يُصفَّر بين الاختبارات وإلا سمّم ما بعده.
+      dbFactoryResetInProgress = false;
+    });
     tearDown(() {
+      dbFactoryResetInProgress = false;
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 

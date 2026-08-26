@@ -29,7 +29,8 @@ import '../data/cloud/supabase_auth_service.dart';
 import '../data/cloud/supabase_transport.dart';
 import '../data/license/clinic_access.dart';
 import '../data/db/blob_vault.dart' show closeVaultsIn;
-import '../data/db/db_boot.dart' show kDbFileName;
+import '../data/db/db_boot.dart'
+    show dbFactoryResetInProgress, kDbFileName;
 import '../data/db/db_key.dart' show DbKeyStore, MemoryDbKeyStore;
 import '../data/db/local_db.dart';
 import '../data/repositories/repositories.dart';
@@ -85,6 +86,20 @@ final dbKeyStoreProvider =
 final localDbProvider = Provider<LocalDb>((ref) {
   ref.watch(dbEpochProvider);
   final dir = ref.watch(dbDirProvider);
+  // م213 — أثناء الخروج المصنعي: أي بعثٍ لهذا المزوّد (إطارُ واجهةٍ
+  // انقلبت حالتُها بالخروج، أو قراءةٌ متأخرة) يفتح قاعدةً **في الذاكرة**
+  // — صفرُ ملفاتٍ على القرص، فلا تُخلق قاعدةٌ مشفرةٌ جديدة بمفتاحٍ
+  // سيُحذف بعد لحظات (جذرُ شاشة «تعذّر فتح قاعدة البيانات» الذي نجا من
+  // علاج م211 لأن البعث يقع أثناء awaits المسح لا بعدها فقط).
+  if (dbFactoryResetInProgress) {
+    final mem = LocalDb.open(
+      ':memory:',
+      phoneIdentityEnabled: syncFlags.phoneIdentity,
+      encryptionKey: ref.watch(dbEncryptionKeyProvider),
+    );
+    ref.onDispose(mem.close);
+    return mem;
+  }
   // م18 — تمرير علم الهوية الهاتفية إلى هجرات الفتح: بناء الإنتاج يمرر
   // ‎--dart-define=PHONE_IDENTITY=1‎ (applyBuildTimeFlags قبل أي بناء)
   // وبياناته مكتوبة بمفاتيح p:هاتف:اسم — بدون التمرير لا تعمل هجرة
