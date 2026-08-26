@@ -11,8 +11,11 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/providers.dart' show readonlyClinicsProvider;
 import '../../core/theme/app_theme.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
+// م212 — نصُّ تنبيه العيادة المحميّة (المفردةُ الواحدة من م210).
+import '../settings/clinic_write_guard.dart' show kReadOnlyClinicTitle;
 import '../staff/staff_gate.dart' show gateStaff;
 import 'queue_screen.dart' show queueViewProvider;
 
@@ -98,6 +101,15 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
   void _save() {
     // م191/ب-٢ — الدور كان بلا أي صلاحية: أي موظفٍ يضيف ويلغي ويرتّب.
     if (!gateStaff(context, 'queue.manage')) return;
+    // م212 — حارسُ العيادة المحميّة: الزرُّ الدائري يغيب على لوحتها،
+    // لكن مسودةَ «حجز بالدور» (من بطاقة المريض) تفتح هذه الورقةَ
+    // مباشرةً متجاوزةً الزر — فتُرفض هنا برسالةٍ واضحة بدل استثناءٍ
+    // قبيح من حارس المستودع (م192).
+    final cl = (ref.read(queueViewProvider).clinic ?? '').trim();
+    if (cl.isNotEmpty && ref.read(readonlyClinicsProvider).contains(cl)) {
+      _snack(kReadOnlyClinicTitle);
+      return;
+    }
     if (_nameCtl.text.trim().isEmpty) {
       _snack('الرجاء إدخال الاسم');
       _nameFocus.requestFocus();

@@ -30,6 +30,8 @@ import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../appointments/appointments_tab.dart' show followUpDraftProvider;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../settings/settings_screen.dart' show kDefaultQueueWaTemplate;
+// م212 — نصُّ تنبيه العيادة المحميّة (المفردةُ الواحدة من م210).
+import '../settings/clinic_write_guard.dart' show kReadOnlyClinicTitle;
 
 /// تنسيق وقت 12 ساعة (4:30 PM) — fmtTime حرفياً من الأصل. الفارغ ⇒ «—».
 String fmtQueueTime12(Object? t) {
@@ -412,6 +414,9 @@ class _ClinicSelect extends ConsumerWidget {
     final view = ref.watch(queueViewProvider);
     ref.watch(queueRevProvider); // لعدّادات الانتظار
     final clinics = ref.watch(clinicsProvider);
+    // م212 — المحميّةُ تبقى في القائمة (قرار المالك: «يرى ولا يضيف»)
+    // لكنها تُوسَم صراحةً فلا يفتحها المستخدمُ متوقعاً حجزاً.
+    final roSet = ref.watch(readonlyClinicsProvider);
     final upcoming = ref.watch(upcomingDatesProvider);
     final repos = ref.watch(reposProvider);
     final today = getCurrentDate();
@@ -542,8 +547,14 @@ class _ClinicSelect extends ConsumerWidget {
                     style:
                         const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text(
-                  '${repos.queue.getByClinicDate(c, today).where((r) => r['state'] == 'waiting').length} في الانتظار اليوم',
-                  style: const TextStyle(fontSize: 11.5),
+                  '${repos.queue.getByClinicDate(c, today).where((r) => r['state'] == 'waiting').length} في الانتظار اليوم'
+                  // م212 — وسمُ المحميّة قبل الدخول لا بعد الصدمة.
+                  '${roSet.contains(c.trim()) ? ' — قراءة فقط' : ''}',
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      color: roSet.contains(c.trim())
+                          ? BrandColors.red
+                          : null),
                 ),
                 trailing: const Icon(Icons.chevron_left_rounded),
               ),
@@ -886,6 +897,31 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
           child: Column(
             children: [
               _boardHeader(view, today),
+              // م212 — لوحةُ عيادةٍ محميّة: عرضٌ صادق («يرى ولا يضيف»
+              // بقرار المالك) — شريطٌ يقول الحالةَ بدل زرٍّ يختفي صامتاً.
+              if (view.clinic != null &&
+                  ref
+                      .watch(readonlyClinicsProvider)
+                      .contains('${view.clinic}'.trim()))
+                Container(
+                  key: const Key('queue-readonly-banner'),
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: BrandColors.red.withValues(alpha: .08),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Text(
+                    '$kReadOnlyClinicTitle — الدورُ للعرض فقط، '
+                    'والإضافةُ معطّلة.',
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: BrandColors.red),
+                  ),
+                ),
               _tabsBar(morning.length, evening.length, done.length),
               Expanded(
                 child: TabBarView(
@@ -905,7 +941,14 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
         ),
         // م177 — الإضافة بالزر الدائري (ورقة منبثقة من الأسفل) — مربع
         // + العلوي أُلغي نهائياً (قرار المالك).
-        floatingActionButton: !staffAllowed('records.add')
+        //
+        // م212 — والزرُّ يغيب على لوحة عيادةٍ محميّة: الإضافةُ مرفوضةٌ في
+        // المستودع (م192) والخادمِ أصلاً، والشريطُ أعلاه يقول السبب.
+        floatingActionButton: (!staffAllowed('records.add') ||
+                (view.clinic != null &&
+                    ref
+                        .watch(readonlyClinicsProvider)
+                        .contains('${view.clinic}'.trim())))
             ? null
             : ShinyFab(
                 key: const Key('queue-fab-add'),
