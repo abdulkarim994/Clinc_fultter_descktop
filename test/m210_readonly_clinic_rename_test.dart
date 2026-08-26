@@ -159,9 +159,16 @@ void main() {
         .readAsStringSync());
 
     test('حوارُ التنبيه موجودٌ بنصِّ المالك وزرِّ إغلاقٍ وحيد', () {
-      expect(src.contains("Key('clinic-readonly-notice')"), isTrue);
-      expect(src.contains("Key('clinic-readonly-close')"), isTrue);
-      expect(src.contains("child: const Text('إغلاق')"), isTrue);
+      // م212 — الودجةُ خرجت من شاشة الإعدادات إلى ملفٍّ مشترك
+      // (readonly_notice.dart) حين احتاجتها مداخلُ الحجز أيضاً؛
+      // والشاشةُ تستدعيها عبر _readOnlyClinicNotice كما كانت.
+      final notice = File('lib/features/settings/readonly_notice.dart')
+          .readAsStringSync();
+      expect(notice.contains("Key('clinic-readonly-notice')"), isTrue);
+      expect(notice.contains("Key('clinic-readonly-close')"), isTrue);
+      expect(notice.contains("child: const Text('إغلاق')"), isTrue);
+      expect(src.contains('showReadOnlyClinicNotice(context)'), isTrue,
+          reason: 'الإعداداتُ تستهلك المفردةَ المشتركة لا نسخةً محلية');
 
       // النصُّ المعروض مفردةٌ واحدة يقرؤها الهاتفُ والكمبيوتر.
       final guard = File('lib/features/settings/clinic_write_guard.dart')

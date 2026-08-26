@@ -65,8 +65,9 @@ import 'clinic_admin.dart'
         deleteClinicCascade,
         renameClinicNewOnly;
 // م210 — نصُّ تنبيه العيادة المحميّة: مفردةٌ واحدة للمنصّتين.
-import 'clinic_write_guard.dart'
-    show kReadOnlyClinicBody, kReadOnlyClinicTitle;
+import 'clinic_write_guard.dart' show kReadOnlyClinicTitle;
+// م212 — الودجةُ المشتركة للتنبيه (الإعدادات + مداخل الحجز).
+import 'readonly_notice.dart' show showReadOnlyClinicNotice;
 import 'analyses3.dart'
     show
         kTriAnalysesCfgKey,
@@ -2174,27 +2175,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// م210 — تنبيهُ العيادة المحميّة: إخبارٌ لا خيار، وزرُّه الوحيد «إغلاق».
   ///
   ///  يُعرض من كل مدخلٍ يقود إلى كتابةٍ على عيادةٍ قراءة-فقط: بندُ تعديل
-  ///  الاسم، وبندُ الحذف، وحفظُ التسمية إن وصل إليه المستخدم. والنصُّ
-  ///  مفردةٌ واحدة في `clinic_write_guard.dart` يقرؤها الهاتفُ والكمبيوتر.
-  void _readOnlyClinicNotice() {
-    showDialog<void>(
-      context: context,
-      builder: (dCtx) => AlertDialog(
-        key: const Key('clinic-readonly-notice'),
-        title: const Text(kReadOnlyClinicTitle,
-            style: TextStyle(fontSize: 14, color: BrandColors.red)),
-        content: const Text(kReadOnlyClinicBody,
-            style: TextStyle(fontSize: 12.5, height: 1.7)),
-        actions: [
-          TextButton(
-            key: const Key('clinic-readonly-close'),
-            onPressed: () => Navigator.pop(dCtx),
-            child: const Text('إغلاق'),
-          ),
-        ],
-      ),
-    );
-  }
+  ///  الاسم، وبندُ الحذف، وحفظُ التسمية إن وصل إليه المستخدم.
+  ///  م212 — الودجةُ نفسُها خرجت إلى `readonly_notice.dart` حين احتاجتها
+  ///  مداخلُ الحجز أيضاً — مفردةٌ واحدة لكل الشاشات والمنصّتين.
+  void _readOnlyClinicNotice() => showReadOnlyClinicNotice(context);
 
   /// م170 — «كامل السجل»: الكنس القائم + نسخ نسب الطبيب للاسم الجديد.
   void _applyRenameAll(String oldName, String newName) {

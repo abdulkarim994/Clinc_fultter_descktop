@@ -25,6 +25,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/providers.dart';
+// م212 — تنبيهُ العيادة المحميّة الموحّد (مصدرُه م210).
+import '../../settings/readonly_notice.dart' show showReadOnlyClinicNotice;
 import '../../staff/staff_gate.dart' show gateStaff;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
@@ -699,7 +701,21 @@ class _DesktopAppointmentsScreenState
     // م169 — قاعدة العيادة عند الإضافة: «الكل» للعرض فقط (لا إضافة قبل
     // اختيار عيادةٍ محددة)، والعيادة المختارة من التبويب العلوي تُقفل
     // في النموذج تلقائياً (قرار المالك — التعديل يبقى حراً).
-    final formClinics = clinicsOf(ref.read(appConfigProvider));
+    //
+    // م212 — أهدافُ الحجز = القابلةُ للكتابة وحدها (قاعدة م192/ب نفسُها):
+    // التبويبُ العلوي يبقى يعرض المحميّةَ للتاريخ، لكن النموذجَ لا
+    // يقترحها هدفاً. وتحريرُ حجزٍ قائمٍ في محميّةٍ يُخبَر برفضه قبل فتح
+    // النموذج — الحفظُ مرفوضٌ في المستودع (م192) والخادمِ أصلاً.
+    final roSet = ref.read(readonlyClinicsProvider);
+    if (editing != null &&
+        roSet.contains('${editing['clinic'] ?? ''}'.trim())) {
+      showReadOnlyClinicNotice(context);
+      return;
+    }
+    final formClinics = [
+      for (final c in clinicsOf(ref.read(appConfigProvider)))
+        if (!roSet.contains(c.trim())) c,
+    ];
     final effFilter = _effClinicFilter(formClinics);
     if (editing == null && formClinics.length > 1 && effFilter.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -707,10 +723,14 @@ class _DesktopAppointmentsScreenState
               '«الكل» للعرض فقط — اختر عيادةً من القائمة العلوية أولاً')));
       return;
     }
-    final lockedClinic =
-        (editing == null && formClinics.contains(effFilter))
-            ? effFilter
-            : null;
+    final lockedClinic = (editing == null &&
+            formClinics.contains(effFilter))
+        ? effFilter
+        // م212 — قابلةٌ للكتابة وحيدة تُثبَّت تلقائياً (كحساب العيادة
+        // الواحدة) — كانت القائمةُ الكاملة تخفي هذا الفرع.
+        : (editing == null && formClinics.length == 1
+            ? formClinics.first
+            : null);
     final result = await showDesktopDialog<_FormResult>(
       context,
       title: editing == null
@@ -729,7 +749,8 @@ class _DesktopAppointmentsScreenState
         prosthetics: ref.read(reposProvider).prosthetics.getAll(),
         debts: ref.read(reposProvider).debts.getAll(),
         appointments: ref.read(reposProvider).appointments.getAll(),
-        clinics: clinicsOf(ref.read(appConfigProvider)),
+        // م212 — قائمةُ النموذج هي القابلةُ للكتابة المحسوبةُ أعلاه.
+        clinics: formClinics,
         defaultDate: defaultDate ?? getCurrentDate(),
         defaultTime: defaultTime,
         prefill: prefill,

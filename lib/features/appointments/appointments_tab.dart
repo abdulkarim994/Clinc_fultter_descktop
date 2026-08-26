@@ -23,6 +23,8 @@ import 'package:flutter_riverpod/legacy.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
+// م212 — تنبيهُ العيادة المحميّة الموحّد (مصدرُه م210).
+import '../settings/readonly_notice.dart' show showReadOnlyClinicNotice;
 import '../staff/staff_gate.dart' show gateStaff;
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
@@ -1726,12 +1728,31 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     // م191/ب-٢ — بوابةُ الإنشاء والتعديل والاستراحة معاً (كلها تمرّ هنا).
     if (!gateStaff(context, 'appointments.manage')) return;
     final cfg = ref.read(appConfigProvider);
-    final clinics = clinicsOf(cfg);
+    // م212 — أهدافُ الحجز هي العياداتُ القابلةُ للكتابة وحدها (قاعدة
+    // م192/ب نفسُها التي تحكم زرَّي «+»): كانت القائمةُ الكاملةُ تُعرض
+    // فيختار المستخدمُ عيادةً محميّةً ثم يُرفض حفظُه في المستودع (م192)
+    // وفي الخادم — وعدٌ كاذبٌ في الواجهة. العرضُ والمرشحاتُ لم تُمَس.
+    final roSet = ref.read(readonlyClinicsProvider);
+    if (edit != null &&
+        roSet.contains('${edit['clinic'] ?? ''}'.trim())) {
+      // تحريرُ حجزٍ قائمٍ في عيادةٍ محميّة: إخبارٌ واضح بدل نموذجٍ
+      // سيُرفض حفظُه — والحجزُ نفسُه يبقى معروضاً كما هو.
+      showReadOnlyClinicNotice(context);
+      return;
+    }
+    final clinics = [
+      for (final c in clinicsOf(cfg))
+        if (!roSet.contains(c.trim())) c,
+    ];
     final src = edit ?? preset ?? const <String, Object?>{};
     final isBreak = breakMode || (edit != null && isBreakRow(edit));
 
     var wClinic = '${src['clinic'] ?? ''}';
     if (wClinic.isEmpty) wClinic = _clinic;
+    // م212 — مسودةٌ (من بطاقة مريض) أو تبويبُ عرضٍ على عيادةٍ محميّة:
+    // لا تُقترح هدفاً للكتابة؛ وعيادةٌ وحيدةٌ قابلةٌ للكتابة تُثبَّت.
+    if (roSet.contains(wClinic.trim())) wClinic = '';
+    if (wClinic.isEmpty && clinics.length == 1) wClinic = clinics.first;
     var wDate = '${src['date'] ?? ''}';
     if (wDate.isEmpty) wDate = selectedDay;
     var wTime = '${src['time'] ?? ''}';
@@ -1827,7 +1848,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
 
           void save() {
             final name = nameCtl.text.trim();
-            if (clinicRequired(cfg) && wClinic.isEmpty) {
+            // م212 — الشرطُ على القابلة للكتابة لا القائمة الكاملة: حسابٌ
+            // كاملُه 5 وقابلُه 1 كان يُطالَب باختيارٍ من قائمةٍ مخفية.
+            if (clinics.length > 1 && wClinic.isEmpty) {
               _snack('⚠ اختر العيادة أولاً — لا حجز بدون عيادة');
               return;
             }
