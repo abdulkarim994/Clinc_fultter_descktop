@@ -366,9 +366,15 @@ class SyncEngine {
       runCycle('manual', force: force);
 
   /// Re-arm quarantined rows then reconcile.
+  ///
+  /// م211 — `force: true` وجوباً: الحَجرُ لا يولد إلا بعد فشلٍ متكرر،
+  /// وبعده يكون `_backoffUntil` في المستقبل (حتى خمس دقائق). كانت الدورةُ
+  /// هنا بلا force فيبتلعها التراجعُ (`status: backoff`) وتعرض الواجهةُ
+  /// «أُعيدت المحاولة» وقد أُعيد **لا شيء** — زرٌّ كاذبٌ في اللحظة الوحيدة
+  /// التي يحتاجه المستخدمُ فيها. (قِيس في م211 مع انسداد إعادة التسمية.)
   Future<CycleResult> retryFailedAndSync() async {
     retryQuarantined(ctx);
-    return runCycle('retry');
+    return runCycle('retry', force: true);
   }
 
   /// Snapshot of engine status (one-off reads).
