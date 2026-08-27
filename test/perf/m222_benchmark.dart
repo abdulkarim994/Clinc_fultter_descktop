@@ -378,6 +378,40 @@ void main() {
           getMonthlyReport(recs, pros, debts, month, doctorPct);
         }));
 
+        // (هـ-٢) **م229 — إعاداتُ بناءِ شاشة الأرباح.**
+        //
+        //  الشاشةُ تُعاد بناءً عند تبديلِ العرض (شهري/سنوي/كشف) ومنتقي
+        //  الشهر والسنة وتغيّرِ العملة ومفتاحِ النسب — **ولا واحدةٌ منها
+        //  تُغيّر صفاً**. وكانت كلُّ واحدةٍ تُعيد ثلاثةَ مسوحٍ كاملة.
+        const rebuilds = 5;
+        _cdb.reset();
+        final swProfOld = Stopwatch()..start();
+        for (var i = 0; i < rebuilds; i++) {
+          final r = repos.records.getAll().cast<Map<String, Object?>>();
+          final p5 = repos.prosthetics.getAll().cast<Map<String, Object?>>();
+          final d5 = repos.debts.getAll().cast<Map<String, Object?>>();
+          profitYears(r, p5);
+          getMonthlyReport(r, p5, d5, month, doctorPct);
+        }
+        swProfOld.stop();
+        meas.add(Meas('الأرباح: $rebuilds إعاداتِ بناء — قبل م229',
+            swProfOld.elapsedMicroseconds, _cdb.queries, _cdb.rowsRead,
+            note: 'ثلاثةُ مسوحٍ كاملةٍ لكلِّ إعادة'));
+
+        _cdb.reset();
+        final swProfNew = Stopwatch()..start();
+        final pr = repos.records.getAll().cast<Map<String, Object?>>();
+        final pp = repos.prosthetics.getAll().cast<Map<String, Object?>>();
+        final pd = repos.debts.getAll().cast<Map<String, Object?>>();
+        for (var i = 0; i < rebuilds; i++) {
+          profitYears(pr, pp);
+          getMonthlyReport(pr, pp, pd, month, doctorPct);
+        }
+        swProfNew.stop();
+        meas.add(Meas('الأرباح: $rebuilds إعاداتِ بناء — بعد م229',
+            swProfNew.elapsedMicroseconds, _cdb.queries, _cdb.rowsRead,
+            note: 'قراءةٌ واحدةٌ مذكّرة'));
+
         // (و) الأرباحُ السنوية — اثنا عشرَ تقريراً شهرياً.
         meas.add(measure('الأرباحُ السنوية (12 شهراً)', () {
           final recs = repos.records.getAll().cast<Map<String, Object?>>();
