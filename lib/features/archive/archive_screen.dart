@@ -11,10 +11,74 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
+import '../finance/finance_screen.dart' show financeRevProvider;
+import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../print/print_service.dart';
 import '../print/reports.dart';
 import '../print/treatment_tables.dart';
 import 'month_stats.dart';
+
+/// م228 (مرحلة ثلاث/أ من خطة م223) — **مجاميعُ الأرشيف تُحسب مرةً لكلِّ
+/// تغييرِ بيانات، لا مرةً لكلِّ فتحةِ شاشة.**
+///
+///  ## لماذا هذا هو الجواب، وقد قِيس
+///
+///  م226 و م227 حسّنا الجزءَ الحسابيَّ (تربيعيةٌ مقتولة · 16 مروراً ← واحد)،
+///  لكن القياسَ قال بوضوح: **92% من زمن شاشة الأرشيف قراءةٌ خالصة** —
+///  `getAll` وفكُّ ترميز مدوّنة JSON لثمانيةِ آلافٍ وخمسِ مئة صف (196 م.ث من
+///  213). فلا تحسينٌ حسابيٌّ يمسّ ذلك.
+///
+///  والجوابُ إمّا **جدولُ مجاميعَ محفوظٌ** يُحدَّث مع كلِّ كتابة — وهو أخطرُ
+///  تغييرٍ ممكنٍ في مسارِ مال (يلمس كلَّ كتابةٍ ويقبل الانحراف) — أو **ألا
+///  نُعيد الحسابَ إذا لم تتغيّر البيانات**. والثانيةُ تعطي المكسبَ نفسَه في
+///  الاستعمال الحقيقي بلا لمسِ سطرٍ في الكتابة وبلا احتمالِ انحرافٍ أصلاً:
+///  المفتاحُ هو نبضةُ البيانات، فلا يمكن أن تُقرأ قيمةٌ بائدةٌ بنيوياً.
+///
+///  ## ما يتغيّر في الاستعمال
+///
+///  فتحُ الأرشيف ← الدخولُ إلى شهر ← الرجوع ← تبديلُ شهرٍ آخر: كان كلُّ
+///  واحدةٍ من هذه **213 م.ث** (قراءةٌ كاملةٌ + حسابٌ لكلِّ الأشهر). صارت
+///  الأولى وحدَها بكلفة، والبقيةُ **صفرُ قراءةٍ وصفرُ حساب**.
+///
+///  وكلُّ كتابةٍ حقيقية (`bumpDataRevision`) تُبطل الذاكرةَ فوراً — فالرقمُ
+///  المعروضُ لا يتأخّر لحظةً عن الحقيقة.
+///
+///  ## والحسابُ نفسُه لم يُلمَس
+///
+///  `monthData` هي هي، والدلاءُ هي هي (م227). المتغيّرُ **متى** تُنادى لا
+///  **كيف** تحسب — فلا رقمَ يمكن أن يتغيّر.
+final archiveMonthsProvider = Provider<
+    ({
+      List<String> months,
+      Map<String, MonthData> data,
+      Map<String, List<Map<String, Object?>>> recsByMonth,
+      Map<String, List<Map<String, Object?>>> prosByMonth,
+      List<Map<String, Object?>> debts,
+    })>((ref) {
+  ref.watch(patientsRevProvider);
+  ref.watch(financeRevProvider);
+  final repos = ref.watch(reposProvider);
+  final records = repos.records.getAll();
+  final prosthetics = repos.prosthetics.getAll();
+  final debts = repos.debts.getAll();
+  final rb = groupByMonth(records);
+  final pb = groupByMonth(prosthetics);
+  final months = monthsOf(records, prosthetics);
+  const empty = <Map<String, Object?>>[];
+  return (
+    months: months,
+    data: {
+      for (final m in months)
+        m: monthData(m,
+            records: rb[m] ?? empty,
+            prosthetics: pb[m] ?? empty,
+            debts: debts),
+    },
+    recsByMonth: rb,
+    prosByMonth: pb,
+    debts: debts,
+  );
+});
 
 class ArchiveScreen extends ConsumerStatefulWidget {
   const ArchiveScreen({super.key});
@@ -28,30 +92,29 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final repos = ref.watch(reposProvider);
-    final records = repos.records.getAll();
-    final prosthetics = repos.prosthetics.getAll();
-    final debts = repos.debts.getAll();
-
-    // م227 — **تجميعٌ واحدٌ بالشهر بدل مرورٍ كاملٍ لكلِّ شهر.**
+    // م228 — كلُّ شيءٍ من مزوّدٍ مذكّرٍ يراقب نبضتي البيانات وحدَهما:
+    // القراءةُ والتجميعُ وحسابُ كلِّ الأشهر يجري **مرةً لكلِّ تغييرِ بيانات**
+    // لا مرةً لكلِّ فتحةِ شاشةٍ أو رجوعٍ من تفصيلِ شهر.
     //
-    // كان كلُّ نداءِ `monthData` يمرّ على القائمتين كاملتين أربعَ مرات،
-    // فأربعةُ أشهرٍ = 16 مروراً على 8,500 صف، و24 شهراً = 96 مروراً.
-    // الآن: مرورٌ واحدٌ للتجميع، ثم كلُّ شهرٍ يعمل على دلوه وحده.
-    //
-    // والدلوُ **يساوي** ما كان `_inMonth` يختاره — لا فائقاً ولا ناقصاً
-    // (انظر برهانَ `groupByMonth`). فلا رقمَ يتغيّر.
-    final recsByMonth = groupByMonth(records);
-    final prosByMonth = groupByMonth(prosthetics);
+    // (م227 داخل المزوّد: تجميعٌ واحدٌ بالشهر بدل 16 مروراً على القوائم
+    //  الكاملة — والدلوُ يساوي ما كان `_inMonth` يختاره ببرهان.)
+    final arch = ref.watch(archiveMonthsProvider);
+    final debts = arch.debts;
+    final recsByMonth = arch.recsByMonth;
+    final prosByMonth = arch.prosByMonth;
     const empty = <Map<String, Object?>>[];
 
-    MonthData dataOf(String m) => monthData(m,
-        records: recsByMonth[m] ?? empty,
-        prosthetics: prosByMonth[m] ?? empty,
-        debts: debts);
+    // مجاميعُ الشهر من الذاكرة؛ والتراجعُ إلى الحساب لشهرٍ غيرِ مفهرسٍ
+    // (لا يحدث في المسار العادي — الأشهرُ من نفس المصدر).
+    MonthData dataOf(String m) =>
+        arch.data[m] ??
+        monthData(m,
+            records: recsByMonth[m] ?? empty,
+            prosthetics: prosByMonth[m] ?? empty,
+            debts: debts);
 
     if (detailMonth == null) {
-      final months = monthsOf(records, prosthetics);
+      final months = arch.months;
       return Scaffold(
         appBar: AppBar(title: const Text('الأرشيف')),
         body: months.isEmpty

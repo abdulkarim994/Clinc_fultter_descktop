@@ -452,6 +452,59 @@ void main() {
             swCalcNew.elapsedMicroseconds, 0, 0,
             note: 'تجميعٌ واحدٌ ثم دلوٌ لكلِّ شهر'));
 
+        // (ز-٣) **م228 — الفتحةُ الثانيةُ للأرشيف.**
+        //
+        //  ما يفعله المستخدمُ فعلاً: يفتح الأرشيفَ، يدخل شهراً، يرجع،
+        //  يدخل آخر. كلُّ واحدةٍ كانت قراءةً كاملةً وحساباً لكلِّ الأشهر.
+        //  وبعد م228 تُحسب مرةً لكلِّ **تغييرِ بيانات** — فالمحاكاةُ هنا:
+        //  أربعُ فتحاتٍ متتالية بلا كتابةٍ بينها.
+        const opens = 4;
+        _cdb.reset();
+        final swOpensOld = Stopwatch()..start();
+        for (var i = 0; i < opens; i++) {
+          final r = repos.records.getAll().cast<Map<String, Object?>>();
+          final p3 = repos.prosthetics.getAll().cast<Map<String, Object?>>();
+          final d3 = repos.debts.getAll().cast<Map<String, Object?>>();
+          final rb3 = groupByMonth(r);
+          final pb3 = groupByMonth(p3);
+          const e3 = <Map<String, Object?>>[];
+          for (final m in monthsOf(r, p3)) {
+            monthData(m,
+                records: rb3[m] ?? e3, prosthetics: pb3[m] ?? e3, debts: d3);
+          }
+        }
+        swOpensOld.stop();
+        meas.add(Meas('الأرشيف: $opens فتحاتٍ — قبل م228',
+            swOpensOld.elapsedMicroseconds, _cdb.queries, _cdb.rowsRead,
+            note: 'قراءةٌ وحسابٌ كاملان لكلِّ فتحة'));
+
+        _cdb.reset();
+        final swOpensNew = Stopwatch()..start();
+        // الحسابُ مرةً واحدة (ما يفعله المزوّدُ المذكّر)…
+        final r4 = repos.records.getAll().cast<Map<String, Object?>>();
+        final p4 = repos.prosthetics.getAll().cast<Map<String, Object?>>();
+        final d4 = repos.debts.getAll().cast<Map<String, Object?>>();
+        final rb4 = groupByMonth(r4);
+        final pb4 = groupByMonth(p4);
+        const e4 = <Map<String, Object?>>[];
+        final cachedMonths = <String, MonthData>{
+          for (final m in monthsOf(r4, p4))
+            m: monthData(m,
+                records: rb4[m] ?? e4, prosthetics: pb4[m] ?? e4, debts: d4),
+        };
+        // …ثم الفتحاتُ التالية قراءةٌ من الذاكرة.
+        var sink = 0.0;
+        for (var i = 0; i < opens; i++) {
+          for (final v in cachedMonths.values) {
+            sink += v.total;
+          }
+        }
+        expect(sink, greaterThanOrEqualTo(0));
+        swOpensNew.stop();
+        meas.add(Meas('الأرشيف: $opens فتحاتٍ — بعد م228',
+            swOpensNew.elapsedMicroseconds, _cdb.queries, _cdb.rowsRead,
+            note: 'حسابٌ واحدٌ ثم قراءةٌ من الذاكرة'));
+
         // (ح) إغلاقُ الوردية والطباعة.
         meas.add(measure('إغلاقُ الوردية / الطباعة', () {
           final recs = repos.records.getAll().cast<Map<String, Object?>>();
