@@ -3,9 +3,11 @@
 /// ============================================================================
 library;
 
+import 'dart:convert' show utf8;
 import 'dart:io' show Directory, File;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -112,6 +114,14 @@ final localDbProvider = Provider<LocalDb>((ref) {
     encryptionKey: ref.watch(dbEncryptionKeyProvider),
     // م192/أ — بذرة معرّف التنصيب من الملف الجانبي الناجي من المسح
     // المصنعي: قاعدةٌ جديدة تستأنف المعرّف القديم فلا يتضخّم عدّ الأجهزة.
+    //
+    // م219 — ⚠ **لا تُمزج البذرةُ بالحساب هنا.** جرّبتُه (`ref.watch(
+    // authProvider)`) فسقط 478 اختباراً: `authProvider` يقرأ المستودعات
+    // ⇒ دورةُ اعتمادٍ مع هذا المزوّد نفسِه، وهو ما تحذّر منه «قاعدةُ
+    // البناء الصارمة» أعلى الملف حرفياً. فاصلُ تعادل HLC لحسابين على
+    // تنصيبٍ مستنسخ يحتاج توصيلاً من مكانٍ يعرف الحسابَ **بعد** استقرار
+    // المصادقة (لا داخل سلسلة القاعدة) — وذلك ميلستونٌ مستقل.
+    // والدالةُ [deriveDeviceSeed] جاهزةٌ ومُختبَرة لذلك اليوم.
     deviceIdSeed: readDeviceIdSidecar(dir),
   );
   // اكتب/حدّث الملف الجانبي دائماً — فيكون موجوداً قبل أي مسحٍ لاحق.
@@ -142,6 +152,38 @@ void writeDeviceIdSidecar(String dir, String deviceId) {
     if (f.existsSync() && f.readAsStringSync().trim() == deviceId) return;
     f.writeAsStringSync(deviceId, flush: true);
   } catch (_) {/* أفضل جهد — غيابه يعني معرّفاً جديداً لا عطلاً */}
+}
+
+/// م219 (Phase 4) — **بذرةُ جهازٍ لكل (تنصيبٍ × حساب).**
+///
+///  الجذرُ المقيس على الإنتاج: معرّفُ جهازٍ واحد (`dmssbulnb5fj34zvd`) على
+///  11-12 حساباً، و12 معرّفاً مشتركاً إجمالاً. والمولّدُ سليمٌ (زمنٌ + 8
+///  محارف عشوائية ⇒ ~2.8×10¹²)، فالسببُ **استنساخُ تنصيب** لا فشلُ
+///  عشوائية: نسخةُ ويندوز تُنسخ بمجلد بياناتها ومعه الملفُّ الجانبي
+///  الناجي عمداً من المسح المصنعي (م192/أ)، فترث كلُّ نسخةٍ المعرّفَ نفسَه.
+///
+///  والأثرُ ليس عدَّ مقاعدَ فحسب: معرّفُ الجهاز هو **فاصلُ التعادل** في
+///  HLC وجزءٌ من `op_id`. فجهازان بالمعرّف نفسه وبنفس `ms:counter` ⇒
+///  `isNewer` كاذبةٌ في الاتجاهين ⇒ كلٌّ يُبقي قيمتَه ويدفعها: تأرجحٌ لا
+///  يتقارب (تدقيقُ م214).
+///
+///  العلاج: البذرةُ تُمزج بالحساب. نفسُ التنصيب مع حسابٍ آخر ⇒ معرّفٌ
+///  آخر، ونفسُ (التنصيب + الحساب) ⇒ **المعرّفُ نفسُه دائماً** — فيُحفظ
+///  غرضُ م192/أ حرفياً (المسحُ المصنعي لا يخلق مقعداً جديداً)، ولا تزيد
+///  مقاعدُ أي حساب لأن `device_sync_state` مفتاحُه `(user_id, device_id)`
+///  (قِيس على الإنتاج).
+///
+///  ⚠ ولا يُلمس معرّفٌ **قائم**: `_loadOrCreateDeviceId` يعيد ما في
+///  `metadata` قبل النظر إلى البذرة. فالتصادماتُ الحالية تبقى حتى مسحٍ
+///  مصنعيٍّ أو تنصيبٍ جديد — تجنّباً لخلق مقعدٍ جديد لجهازٍ عاملٍ الآن.
+String? deriveDeviceSeed(String? sidecar, String uid) {
+  final s = sidecar?.trim() ?? '';
+  if (s.isEmpty) return null; // لا بذرةَ ⇒ توليدٌ عشوائيٌّ كما كان
+  final u = uid.trim();
+  if (u.isEmpty || u == 'anon') return s; // بلا حسابٍ: السلوكُ القديم
+  // بصمةٌ قصيرةٌ حتمية: نفسُ (البذرة + الحساب) ⇒ نفسُ الناتج دائماً.
+  final h = sha256.convert(utf8.encode('$s|$u')).toString();
+  return 'd${h.substring(0, 16)}';
 }
 
 final reposProvider = Provider<Repositories>(
