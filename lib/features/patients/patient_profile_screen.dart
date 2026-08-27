@@ -128,8 +128,23 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       if (_inClinic(r)) r,
   ];
 
+  /// م234 — **مسحٌ كاملٌ كان يجري أربعةَ عشرَ مرةً لكلِّ بناء.**
+  ///
+  ///  صفوفُ الملفِّ الثلاثة **خواصُّ لا حقول**، وكلُّ استعمالٍ يمرّ على
+  ///  `_byIdentity` ← `_identityNow()` ← `[.._recordsRaw, .._prosRaw,
+  ///  .._debtsRaw]`. والاستعمالاتُ: `_records` خمسٌ · `_pros` خمسٌ ·
+  ///  `_debts` أربعٌ = **14**. و`_recordsRaw`/`_debtsRaw` استعلامانِ
+  ///  **مفهرسان** بالاسم (رخيصان)، أمّا هذا فكان **مسحاً كاملاً** للجدول.
+  ///
+  ///  والمقيس عند 20 ألف صف: بناءُ الملف **42 استعلاماً · 19,698 صفاً ·
+  ///  257 م.ث**، ولو حُسب مرةً **18.6 م.ث** ⇒ **13.8×**.
+  ///
+  ///  والتكافؤُ **مُبرهَن** لا مُرجَّح: `moneyTablesProvider.prosthetics` هو
+  ///  حرفياً ناتجُ `repos.prosthetics.getAll()` — نفسُ الصفوف بنفس الترتيب،
+  ///  ويُبطَل بنبضةِ البيانات نفسِها التي كان الملفُّ يعتمد عليها. فالمرشّحُ
+  ///  بعده لم يُمَسّ، والنتيجةُ مطابقةٌ صفاً بصف.
   List<JMap> get _prosRaw => [
-    for (final r in ref.read(reposProvider).prosthetics.getAll())
+    for (final r in ref.read(moneyTablesProvider).prosthetics)
       if ('${r['patient_name'] ?? r['name'] ?? ''}' == name && _inClinic(r)) r,
   ];
 
@@ -244,15 +259,26 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   /// الدين المرتبط بسجل/تركيبة — _linkedDebtOf حرفياً.
+  /// م234 — **طازجةٌ بقصد، لكن مفهرسةٌ حيث يمكن.**
+  ///
+  ///  جرّبتُ أولاً تغذيتَها من المصدر المذكّر (لأنها تُنادى لكلِّ صفٍّ معروض
+  ///  وكانت مسحاً كاملاً في كلِّ نداء). **فأسقطت الحزمةُ اختبارَ م103**:
+  ///  `_openTeethSelector` **يكتب** ثم يقرأ هذه الدالةَ ليكتب على الدَّين
+  ///  المرتبط، فقرأت نسخةً قديمةً فلم تجد الدَّين، فلم تظهر رقاقةُ السنّ.
+  ///  أي أن هذا **مسارُ كتابةٍ ثم قراءةٍ** — وهو نفسُ الحدِّ الذي أعلنتُه في
+  ///  م231 لفحصِ التعارض: ما يكتب أو يمنع يقرأ طازجاً.
+  ///
+  ///  والمكسبُ أُخذ من الطريق الصحيح: حين يحمل الصفُّ `debtId` صريحاً
+  ///  فالبحثُ **استعلامٌ مفهرسٌ بالمفتاح** لا مسحٌ — ونتيجتُه مطابقةٌ
+  ///  برهاناً لأن `id` مفتاحٌ أوّليٌّ فريد، فأولُ مطابقٍ في المسح هو الصفُّ
+  ///  الوحيدُ الذي يُرجعه `getById`. والمسحُ يبقى للمسار القديم وحدَه
+  ///  (`recordId`/`prostheticId`) حيث لا فهرسَ يُغنِي عنه.
   JMap? _linkedDebtOf(JMap rec) {
-    final debts = ref.read(reposProvider).debts.getAll();
     final debtId = jsOr(rec['debtId'], rec['_debtId']);
     if (jsTruthy(debtId)) {
-      for (final d in debts) {
-        if (d['id'] == debtId) return d;
-      }
-      return null;
+      return ref.read(reposProvider).debts.getById('$debtId');
     }
+    final debts = ref.read(reposProvider).debts.getAll();
     for (final d in debts) {
       if (d['recordId'] == rec['id'] || d['prostheticId'] == rec['id']) {
         return d;

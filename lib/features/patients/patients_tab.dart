@@ -21,6 +21,7 @@ import '../print/treatment_tables.dart' show formatNumber;
 import 'archive_store.dart' show PatientArchiveStore;
 import 'clinic_scope.dart' show medicalScopedKey;
 import 'patient_profile_screen.dart' hide JMap;
+import '../finance/money_tables.dart' show moneyTablesProvider;
 import 'patients_logic.dart';
 import '../finance/analyses_registry.dart'
     show AnalysesRegistryEntry, AnalysesRegistryScreen;
@@ -62,6 +63,17 @@ final patientMapProvider = Provider<Map<String, PatientAgg>>((ref) {
   //  فالنتائجُ لا تتغير حرفاً. والغرضُ المصرَّحُ في التعليق القديم
   //  («يلتقط كتاباتٍ خارجية حدثت بلا نبضة») يؤدّيه `patientsRevProvider`
   //  أعلاه: الكتاباتُ المحلية تنبضه، ودمجُ المزامنة ينبضه أيضاً.
+  // م234 — **تُقرأ من المستودع مباشرةً بقصد، لا من المصدر المشترك.**
+  //
+  //  ربطتُها أولاً بالمصدر المشترك لجداول المال فأسقطت الحزمةُ اختبارَي م4:
+  //  الخريطةُ **مذكّرةٌ أصلاً** بنبضة `patientsRevProvider`، فقراءتُها
+  //  الأولى كانت تجري في لحظتها الخاصة. وربطُها بمصدرٍ قد يكون **قُيّم
+  //  قبلها** (عند إقلاعِ الرئيسية) يجعلها ترث تقييمَه الأقدمَ، فيتّسع
+  //  فارقُ التقادم وتغيب صفوفٌ كُتبت بينهما.
+  //
+  //  ولا مكسبَ في الربط أصلاً: ثلاثُ القراءات هنا تجري **عند تغيّر
+  //  النبضة فقط** لا لكلِّ حرفٍ يُكتب — ومكسبُ م234 جاء من `clinicCards`
+  //  و`clinicPatients` و`triHasVisibleHistory`، لا من هذه.
   final repos = ref.watch(reposProvider);
   return buildPatientMap(
     repos.records.getAll(),
@@ -112,7 +124,6 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   @override
   Widget build(BuildContext context) {
     ref.watch(patientsRevProvider);
-    final repos = ref.watch(reposProvider);
     final clinics = ref.watch(clinicsProvider);
     final month = ref.watch(selectedMonthProvider);
     final cur = ref.watch(currencyProvider);
@@ -125,6 +136,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
 
     // م170 — العيادات المؤرشفة (اسمٌ قديم بعد تعديل «للجديد فقط») تبقى
     // ببطاقاتها التاريخية في السجلات — عرضٌ وتصفح فقط، لا إدخال عليها.
+    final tb = ref.watch(moneyTablesProvider);
     final cards = clinicCards(
       clinics: [
         ...clinics,
@@ -132,9 +144,9 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
           if (!clinics.contains(a)) a,
       ],
       month: month,
-      records: repos.records.getAll(),
-      prosthetics: repos.prosthetics.getAll(),
-      debts: repos.debts.getAll(),
+      records: tb.records,
+      prosthetics: tb.prosthetics,
+      debts: tb.debts,
     );
     final results = landingSearchResults(
       query,
@@ -330,7 +342,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         // تاريخي فقط — البيانات القديمة تبقى وصولة ولا مدخل بلا تاريخ).
         if (triHasVisibleHistory(
           ref.watch(appConfigProvider),
-          ref.watch(reposProvider).records.getAll().cast<Map<String, Object?>>(),
+          ref.watch(moneyTablesProvider).records,
         )) ...[
           AnalysesRegistryEntry(
             onTap: () => Navigator.of(context).push(
@@ -544,16 +556,16 @@ class _ClinicPatientsScreenState
   @override
   Widget build(BuildContext context) {
     ref.watch(patientsRevProvider);
-    final repos = ref.watch(reposProvider);
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
 
+    final cTb = ref.watch(moneyTablesProvider);
     final rows = clinicPatients(
       widget.clinicName,
       patientMap: ref.watch(patientMapProvider),
-      records: repos.records.getAll(),
-      prosthetics: repos.prosthetics.getAll(),
-      debts: repos.debts.getAll(),
+      records: cTb.records,
+      prosthetics: cTb.prosthetics,
+      debts: cTb.debts,
       archivedKeys: _archive.archivedKeys(), // م75
     );
     final filtered = filterClinicPatients(
