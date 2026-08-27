@@ -392,8 +392,8 @@ void main() {
               expensesOf: (m) => repos.expenses.monthExpenseTotals(m).total);
         }, note: 'يستدعي التقريرَ الشهريَّ 12 مرة'));
 
-        // (ز) الأرشيف — بطاقةٌ لكلِّ شهر.
-        meas.add(measure('الأرشيف (كلُّ الأشهر)', () {
+        // (ز) الأرشيف — **قبل م227**: كلُّ شهرٍ يمرّ على القوائم كاملةً.
+        meas.add(measure('الأرشيف — قبل م227', () {
           final recs = repos.records.getAll().cast<Map<String, Object?>>();
           final pros = repos.prosthetics.getAll().cast<Map<String, Object?>>();
           final debts = repos.debts.getAll().cast<Map<String, Object?>>();
@@ -401,6 +401,56 @@ void main() {
             monthData(m, records: recs, prosthetics: pros, debts: debts);
           }
         }, note: 'monthData لكلِّ شهرٍ على القوائم الكاملة'));
+
+        // **بعد م227**: قراءةٌ واحدةٌ تسلسلية ثم تجميعٌ واحدٌ بالشهر.
+        meas.add(measure('الأرشيف — بعد م227', () {
+          final recs = repos.records.getAll().cast<Map<String, Object?>>();
+          final pros = repos.prosthetics.getAll().cast<Map<String, Object?>>();
+          final debts = repos.debts.getAll().cast<Map<String, Object?>>();
+          final rb = groupByMonth(recs);
+          final pb = groupByMonth(pros);
+          const empty = <Map<String, Object?>>[];
+          for (final m in monthsOf(recs, pros)) {
+            monthData(m,
+                records: rb[m] ?? empty,
+                prosthetics: pb[m] ?? empty,
+                debts: debts);
+          }
+        }, note: 'كلُّ شهرٍ على دلوه وحده'));
+
+        // (ز-٢) **عزلُ الجزء الحسابي**: القوائمُ مقروءةٌ سلفاً، فيُقاس
+        //       المرورُ على الذاكرة وحدَه — وهو ما يغيّره م227 فعلاً.
+        //       (وهو الجزءُ الذي ينمو ضرباً بعددِ الأشهر.)
+        final ar = repos.records.getAll().cast<Map<String, Object?>>();
+        final ap = repos.prosthetics.getAll().cast<Map<String, Object?>>();
+        final ad = repos.debts.getAll().cast<Map<String, Object?>>();
+        final aMonths = monthsOf(ar, ap);
+        _cdb.reset();
+        final swCalcOld = Stopwatch()..start();
+        for (final m in aMonths) {
+          monthData(m, records: ar, prosthetics: ap, debts: ad);
+        }
+        swCalcOld.stop();
+        meas.add(Meas(
+            'الأرشيف/حساب فقط — قبل م227 (${aMonths.length} أشهر)',
+            swCalcOld.elapsedMicroseconds, 0, 0,
+            note: 'مرورٌ على القوائم كاملةً لكلِّ شهر'));
+
+        final swCalcNew = Stopwatch()..start();
+        final rb2 = groupByMonth(ar);
+        final pb2 = groupByMonth(ap);
+        const empty2 = <Map<String, Object?>>[];
+        for (final m in aMonths) {
+          monthData(m,
+              records: rb2[m] ?? empty2,
+              prosthetics: pb2[m] ?? empty2,
+              debts: ad);
+        }
+        swCalcNew.stop();
+        meas.add(Meas(
+            'الأرشيف/حساب فقط — بعد م227 (${aMonths.length} أشهر)',
+            swCalcNew.elapsedMicroseconds, 0, 0,
+            note: 'تجميعٌ واحدٌ ثم دلوٌ لكلِّ شهر'));
 
         // (ح) إغلاقُ الوردية والطباعة.
         meas.add(measure('إغلاقُ الوردية / الطباعة', () {
