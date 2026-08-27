@@ -25,6 +25,7 @@ import '../../patients/archive_store.dart' show PatientArchiveStore;
 import '../../patients/clinic_scope.dart' show medicalScopedKey;
 import '../../patients/patient_profile_screen.dart'
     show PatientProfileScreen;
+import '../../finance/money_tables.dart' show moneyTablesProvider;
 import '../../patients/patients_logic.dart'
     show
         ClinicCard,
@@ -161,13 +162,13 @@ class _DesktopRecordsScreenState
   /// عبر مسار الهاتف نفسه (clinicPatients + filterClinicPatients) حرفياً،
   /// موحّداً فرعَ العيادة الواحدة وفرعَ «كل العيادات» بالدالة ذاتها.
   List<ClinicPatientRow> _buildRows(WidgetRef ref) {
-    final repos = ref.read(reposProvider);
     final patientMap = ref.watch(patientMapProvider);
     final clinics = ref.watch(clinicsProvider);
-    final records = repos.records.getAll().cast<Map<String, Object?>>();
-    final prosthetics =
-        repos.prosthetics.getAll().cast<Map<String, Object?>>();
-    final debts = repos.debts.getAll().cast<Map<String, Object?>>();
+    // م234 — المصدرُ المذكّر: البحثُ والفرزُ والفلاترُ صفرُ قراءة.
+    final tb = ref.watch(moneyTablesProvider);
+    final records = tb.records;
+    final prosthetics = tb.prosthetics;
+    final debts = tb.debts;
     final archivedKeys = _archive.archivedKeys(); // م75
 
     // م35 — العيادات المشمولة: المختارة وحدها أو كلها عند «كل العيادات».
@@ -547,7 +548,6 @@ class _DesktopRecordsScreenState
     // الاستماع لنبضات تحديث المرضى لإعادة البناء تلقائياً.
     ref.watch(patientsRevProvider);
 
-    final repos = ref.watch(reposProvider);
     final clinics = ref.watch(clinicsProvider);
     final month = ref.watch(selectedMonthProvider);
     final cur = ref.watch(currencyProvider);
@@ -555,6 +555,7 @@ class _DesktopRecordsScreenState
 
     // بطاقات العيادات — تُبنى من الدالة الجاهزة clinicCards (تتفاعل مع
     // selectedMonthProvider تلقائياً بحكم ref.watch أعلاه).
+    final bTb = ref.watch(moneyTablesProvider);
     // م170 — بطاقات المؤرشفة التاريخية تبقى في السجلات (عرضٌ وتصفح).
     final cards = clinicCards(
       clinics: [
@@ -563,9 +564,9 @@ class _DesktopRecordsScreenState
           if (!clinics.contains(a)) a,
       ],
       month: month,
-      records: repos.records.getAll(),
-      prosthetics: repos.prosthetics.getAll(),
-      debts: repos.debts.getAll(),
+      records: bTb.records,
+      prosthetics: bTb.prosthetics,
+      debts: bTb.debts,
     );
 
     // حالة طيّ شريط العيادات: التجاوز المحلي أولاً، ثم المحفوظ، ثم المطويّ
@@ -630,7 +631,7 @@ class _DesktopRecordsScreenState
             // م168 — أو بوجود تاريخٍ ظاهر قبل الإيقاف (عرضٌ تاريخي فقط).
             showAnalysesEntry: triHasVisibleHistory(
               ref.watch(appConfigProvider),
-              repos.records.getAll().cast<Map<String, Object?>>(),
+              bTb.records,
             ),
             analysesSelected: _analysesOpen,
             onOpenAnalyses: _openAnalyses,
