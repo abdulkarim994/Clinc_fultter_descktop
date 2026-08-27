@@ -28,8 +28,8 @@ import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/utils/uid.dart' show genId;
-import 'package:dental_clinic_flutter/features/desktop/screens/home_desktop.dart'
-    show deskLedgerSourceProvider;
+import 'package:dental_clinic_flutter/features/finance/money_tables.dart'
+    show moneyTablesProvider;
 import 'package:dental_clinic_flutter/features/finance/finance_screen.dart'
     show financeRevProvider;
 import 'package:dental_clinic_flutter/features/finance/profits_logic.dart'
@@ -73,8 +73,8 @@ void main() {
 
   test('م229/١ — المصدرُ مذكّر: القراءةُ الثانيةُ نفسُ الكائن', () {
     seedVisit('2026-06-05', 100);
-    final a = c.read(deskLedgerSourceProvider);
-    final b = c.read(deskLedgerSourceProvider);
+    final a = c.read(moneyTablesProvider);
+    final b = c.read(moneyTablesProvider);
     expect(identical(a.records, b.records), isTrue,
         reason: 'لو أُعيدت القراءةُ لكانت قائمةً جديدة');
     expect(identical(a.prosthetics, b.prosthetics), isTrue);
@@ -83,13 +83,13 @@ void main() {
 
   test('م229/٢ — نبضةُ البيانات تُبطل الذاكرةَ فتظهر الكتابةُ فوراً', () {
     seedVisit('2026-06-05', 100);
-    final before = c.read(deskLedgerSourceProvider);
+    final before = c.read(moneyTablesProvider);
     expect(before.records.length, 1);
 
     seedVisit('2026-06-06', 60);
     c.read(financeRevProvider.notifier).state++;
 
-    final after = c.read(deskLedgerSourceProvider);
+    final after = c.read(moneyTablesProvider);
     expect(identical(before.records, after.records), isFalse);
     expect(after.records.length, 2, reason: 'الرقمُ لا يتأخّر عن الحقيقة');
   });
@@ -100,7 +100,7 @@ void main() {
     seedVisit('2026-07-03', 400);
 
     final repos = c.read(reposProvider);
-    final src = c.read(deskLedgerSourceProvider);
+    final src = c.read(moneyTablesProvider);
 
     // مباشرةً من القاعدة…
     final direct = getMonthlyReport(
@@ -138,7 +138,7 @@ void main() {
     ]) {
       expect(build.contains(t), isFalse, reason: 'قراءةٌ في البناء: $t');
     }
-    expect(build.contains('ref.watch(deskLedgerSourceProvider)'), isTrue,
+    expect(build.contains('ref.watch(moneyTablesProvider)'), isTrue,
         reason: 'المصدرُ الواحدُ المشترك — لا ذاكرةٌ ثانية');
     // والحسابُ ما زال يجري (لم نحذف تقريراً).
     expect(build.contains('profitYears(records, prosthetics)'), isTrue);
@@ -151,12 +151,12 @@ void main() {
         .readAsStringSync();
     expect(profits.contains('final profitsSourceProvider'), isFalse,
         reason: 'لا مزوّدَ مصدرٍ ثانياً في شاشة الأرباح');
-    expect(profits.contains("show deskLedgerSourceProvider"), isTrue);
+    expect(profits.contains("show moneyTablesProvider"), isTrue);
 
     // والمزوّدُ الوحيدُ يراقب نبضتي البيانات وحدَهما.
-    final home = File('lib/features/desktop/screens/home_desktop.dart')
+    final home = File('lib/features/finance/money_tables.dart')
         .readAsStringSync();
-    final pi = home.indexOf('final deskLedgerSourceProvider');
+    final pi = home.indexOf('final moneyTablesProvider');
     expect(pi, greaterThan(0));
     final prov = home.substring(pi, home.indexOf('});', pi));
     expect(prov.contains('patientsRevProvider'), isTrue);

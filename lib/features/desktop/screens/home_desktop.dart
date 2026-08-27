@@ -59,36 +59,8 @@ import '../desktop_prefs.dart';
 import '../widgets/context_menu.dart';
 import '../widgets/desktop_dialogs.dart';
 import '../widgets/desktop_table.dart';
+import '../../finance/money_tables.dart' show moneyTablesProvider;
 import '../widgets/split_view.dart' show DetailHost;
-
-/// م225 — مصدرُ سجلِّ اليوم: قراءةٌ واحدةٌ لكلِّ تغييرِ بيانات.
-///
-///  يراقب **نبضتي البيانات وحدَهما** — وهما تُزادان معاً في
-///  `bumpDataRevision`، فأيُّ كتابةٍ محلية أو دمجِ مزامنةٍ يُبطل الذاكرةَ
-///  فوراً. أمّا مرشّحاتُ الواجهة وتوسيمُ الصفوف فلا تُبطله، وهي التي كانت
-///  تُكلّف ثلاثةَ مسوحٍ كاملةٍ بلا سببٍ في كلِّ ضغطة.
-///
-///  **قيدٌ مقصود:** لا يراقب `appConfigProvider` ولا `rowTagsProvider` ولا
-///  `expensesRefreshProvider` — لأن أياً منها لا يغيّر صفوفَ السجلات أو
-///  التركيبات أو الديون. والشاشةُ تراقبها بنفسها فتُعاد بناءً بلا قراءة.
-///
-///  وهو نفسُ قالبِ `patientMapProvider` (م216): لا يقرأ إلا المستودعات
-///  ونبضاتِ البيانات — فلا دورةَ اعتمادٍ مع سلسلة القاعدة (درسُ م219).
-final deskLedgerSourceProvider = Provider<
-    ({
-      List<Map<String, Object?>> records,
-      List<Map<String, Object?>> prosthetics,
-      List<Map<String, Object?>> debts,
-    })>((ref) {
-  ref.watch(patientsRevProvider);
-  ref.watch(financeRevProvider);
-  final repos = ref.watch(reposProvider);
-  return (
-    records: repos.records.getAll().cast<Map<String, Object?>>(),
-    prosthetics: repos.prosthetics.getAll().cast<Map<String, Object?>>(),
-    debts: repos.debts.getAll().cast<Map<String, Object?>>(),
-  );
-});
 
 class DesktopHomeScreen extends ConsumerStatefulWidget {
   const DesktopHomeScreen({super.key});
@@ -208,7 +180,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     // الآن: تبديلُ مرشّحٍ = **صفرُ قراءات**، والكتابةُ الحقيقية وحدَها
     // تُبطل الذاكرة. ونفسُ القوائم تصل `todayLedgerRows` و`buildAnalysisIndex`
     // و`dayAnalysesTotals` وخريطةَ الملاحظات ⇒ لا رقمَ يتغيّر.
-    final src = ref.watch(deskLedgerSourceProvider);
+    final src = ref.watch(moneyTablesProvider);
     final records = src.records;
     final pros = src.prosthetics;
     final debts = src.debts;

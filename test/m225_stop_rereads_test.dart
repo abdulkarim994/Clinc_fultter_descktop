@@ -178,11 +178,18 @@ void main() {
       final build = _memberBody(src, 'Widget build(BuildContext context)');
       expect(build.contains('.getAll()'), isFalse,
           reason: 'الجذر: مسحٌ كاملٌ مع كلِّ حرفٍ يُكتب');
-      expect(build.contains('ref.watch(desktopDebtsListProvider)'), isTrue);
+      // م230 — صار من **المصدر المشترك** لا من مزوّدٍ خاصٍّ بهذه الشاشة:
+      // نسختان مذكّرتان لنفس الجدول تعنيان عملاً مضاعفاً واحتمالَ اختلافِ
+      // شاشتين لحظةً. فالمزوّدُ الخاصُّ حُذف والمصدرُ واحد.
+      expect(build.contains('ref.watch(moneyTablesProvider)'), isTrue);
+      expect(src.contains('final desktopDebtsListProvider'), isFalse,
+          reason: 'لا مزوّدَ ثانياً لنفس الجدول');
 
-      final prov = src.substring(
-          src.indexOf('final desktopDebtsListProvider'),
-          src.indexOf('});', src.indexOf('final desktopDebtsListProvider')));
+      final ms = File('lib/features/finance/money_tables.dart')
+          .readAsStringSync();
+      final prov = ms.substring(
+          ms.indexOf('final moneyTablesProvider'),
+          ms.indexOf('});', ms.indexOf('final moneyTablesProvider')));
       // يراقب نبضاتِ البيانات وحدَها — لا البحثَ ولا المرشّحَ ولا الإعدادات.
       expect(prov.contains('financeRevProvider'), isTrue);
       expect(prov.contains('patientsRevProvider'), isTrue);
@@ -201,7 +208,7 @@ void main() {
       final src = File('lib/features/desktop/screens/home_desktop.dart')
           .readAsStringSync();
       final build = _memberBody(src, 'Widget build(BuildContext context)');
-      expect(build.contains('ref.watch(deskLedgerSourceProvider)'), isTrue);
+      expect(build.contains('ref.watch(moneyTablesProvider)'), isTrue);
       for (final t in ['records.getAll()', 'prosthetics.getAll()',
         'debts.getAll()']) {
         expect(build.contains(t), isFalse, reason: 'مسحٌ في البناء: $t');
@@ -209,9 +216,13 @@ void main() {
       // والقوائمُ ما زالت تصل الحسابات نفسَها — لم نحذف حساباً.
       expect(build.contains('todayLedgerRows(records, pros, debts)'), isTrue);
 
-      final prov = src.substring(
-          src.indexOf('final deskLedgerSourceProvider'),
-          src.indexOf('});', src.indexOf('final deskLedgerSourceProvider')));
+      // م230 — المزوّدُ انتقل إلى ملفٍ مشتركٍ باسمٍ محايد (`money_tables.dart`)
+      // لأن نسخةَ الهاتف كانت محرومةً منه. فالحارسُ يقرؤه من موضعه الجديد.
+      final ms = File('lib/features/finance/money_tables.dart')
+          .readAsStringSync();
+      final prov = ms.substring(
+          ms.indexOf('final moneyTablesProvider'),
+          ms.indexOf('});', ms.indexOf('final moneyTablesProvider')));
       expect(prov.contains('patientsRevProvider'), isTrue);
       expect(prov.contains('financeRevProvider'), isTrue);
       for (final wrong in [
@@ -231,12 +242,12 @@ void main() {
       // داخل سلسلة القاعدة. المزوّدان الجديدان لا يفعلانها.
       for (final f in [
         'lib/features/desktop/screens/debts_desktop.dart',
-        'lib/features/desktop/screens/home_desktop.dart',
+        'lib/features/finance/money_tables.dart',
       ]) {
         final src = File(f).readAsStringSync();
         for (final name in [
           'final desktopDebtsListProvider',
-          'final deskLedgerSourceProvider',
+          'final moneyTablesProvider',
         ]) {
           final i = src.indexOf(name);
           if (i < 0) continue;

@@ -23,7 +23,7 @@ import '../../finance/profits_section.dart' show frozenClinicProfitRows;
 import '../../finance/profits_tables.dart';
 import '../../finance/statement_section.dart' show StatementSection;
 import '../../print/treatment_tables.dart' show formatNumber;
-import 'home_desktop.dart' show deskLedgerSourceProvider;
+import '../../finance/money_tables.dart' show moneyTablesProvider;
 
 typedef _JMap = Map<String, Object?>;
 
@@ -54,7 +54,7 @@ class _DesktopProfitsScreenState
     // بناء — تبديلُ العرض (شهري/سنوي/كشف) · منتقي الشهر · منتقي السنة ·
     // تغيّرُ العملة · مفتاحُ النسب. ولا واحدةٌ منها تُغيّر صفاً في القاعدة.
     // وقِيس أن القراءةَ ‎~70% من زمن الأرباح السنوية (190 م.ث من 271).
-    final src = ref.watch(deskLedgerSourceProvider);
+    final src = ref.watch(moneyTablesProvider);
     final records = src.records;
     final prosthetics = src.prosthetics;
     final debts = src.debts;
