@@ -1002,13 +1002,12 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     // م191/ب-١ — توأم الهاتف: حراسةٌ في الفعل.
     if (!gateStaff(context, 'records.add')) return;
     final repos = ref.read(reposProvider);
-    Map<String, Object?>? rec;
-    for (final r in repos.records.getAll()) {
-      if ('${r['id']}' == row.id) {
-        rec = Map<String, Object?>.from(r);
-        break;
-      }
-    }
+    // م220 — كان هنا مسحٌ كاملٌ لجدول السجلات بحثاً عن صفٍّ **بمفتاحه**.
+    // `getById` يستعمل الشرطَ نفسَه حرفياً (`id = ? AND _deleted = 0` مع
+    // شرطِ المالك) وهو المستعمَل في السطر 879 من هذا الملف عينِه — فالنتيجةُ
+    // مطابقةٌ، والكلفةُ ضربةُ مفتاحٍ بدل مسحِ الجدول.
+    final raw = repos.records.getById(row.id);
+    final rec = raw == null ? null : Map<String, Object?>.from(raw);
     final added = await promptAddAnalysisToVisit(
       context,
       ref,
@@ -1145,8 +1144,12 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
   Future<void> _printShiftReport(String username, String display) async {
     final repos = ref.read(reposProvider);
     final today = getCurrentDate();
+    // م220 — جدولُ السجلات كان يُمسح **مرتين** في هذا النداء (هنا وفي
+    // `dayAnalysesTotals` أدناه). قراءةٌ واحدةٌ تُشارَك: نفسُ الصفوف ⇒ نفسُ
+    // الأرقام، ومسحٌ أقلُّ في كلِّ طبعةِ ورديّة.
+    final recs = repos.records.getAll().cast<Map<String, Object?>>();
     final all = todayLedgerRows(
-      repos.records.getAll().cast<Map<String, Object?>>(),
+      recs,
       repos.prosthetics.getAll().cast<Map<String, Object?>>(),
       repos.debts.getAll().cast<Map<String, Object?>>(),
     ).reversed.toList();
@@ -1164,10 +1167,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     // المستقلة، منسوبةً للموظف عند تقرير موظفٍ بعينه — قرار المالك).
     final tot = totalsWithAnalyses(
       ledgerTotals(rows),
-      dayAnalysesTotals(
-        repos.records.getAll().cast<Map<String, Object?>>(),
-        by: username,
-      ),
+      dayAnalysesTotals(recs, by: username), // م220 — القراءةُ المشتركة
     );
     final n = formatNumber;
     final cfg = ref.read(appConfigProvider);
@@ -1334,8 +1334,10 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
 
   Future<void> _closeDayAndPrint(String today) async {
     final repos = ref.read(reposProvider);
+    // م220 — قراءةٌ واحدةٌ مشتركة بدل مسحين لجدول السجلات في نداءٍ واحد.
+    final recs = repos.records.getAll().cast<Map<String, Object?>>();
     final all = todayLedgerRows(
-      repos.records.getAll().cast<Map<String, Object?>>(),
+      recs,
       repos.prosthetics.getAll().cast<Map<String, Object?>>(),
       repos.debts.getAll().cast<Map<String, Object?>>(),
     ).reversed.toList();
@@ -1344,9 +1346,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     // (من صفوفها المستقلة حصراً — قرار المالك).
     final tot = totalsWithAnalyses(
       ledgerTotals(rows),
-      dayAnalysesTotals(
-        repos.records.getAll().cast<Map<String, Object?>>(),
-      ),
+      dayAnalysesTotals(recs),
     );
     final n = formatNumber;
     final cfg = ref.read(appConfigProvider);

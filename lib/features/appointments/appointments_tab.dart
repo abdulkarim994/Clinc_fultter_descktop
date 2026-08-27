@@ -450,7 +450,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     return Column(
       key: const Key('appointments-tab'),
       children: [
-        _headerBar(clinics, clinic, apptMap, today),
+        _headerBar(clinics, clinic, apptMap, today,
+            hasUnassigned: hasUnassignedClinic(appointments)),
         _tabsBar(archived.length, upcoming.length),
         Expanded(
           child: TabBarView(
@@ -469,8 +470,12 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
 
   /// م173 — رأس شاشة الحجز: العنوان الكبير يميناً واختيار العيادة بخطٍّ
   /// كبير يساراً (بدل السطر الصغير) — ينقر فيفتح ورقة الاختيار.
+  /// م220 — `hasUnassigned` يأتي محسوباً من القائمة المقروءة في `build`
+  /// بدل مسحٍ ثانٍ كاملٍ لجدول المواعيد داخل `menuChildren` (وهي تُبنى
+  /// بلا كسلٍ في كلِّ إعادةِ بناء). نفسُ الصفوف ⇒ نفسُ القرار.
   Widget _headerBar(List<String> clinics, String clinic,
-      Map<String, List<JMap>> apptMap, String today) {
+      Map<String, List<JMap>> apptMap, String today,
+      {required bool hasUnassigned}) {
     final none = clinic.isEmpty;
     final label = none
         ? 'اختر العيادة'
@@ -518,8 +523,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             ),
             menuChildren: [
               for (final c in clinics) _clinicMenuItem(c, c, apptMap, today),
-              if (hasUnassignedClinic(
-                  ref.read(reposProvider).appointments.getAll()))
+              if (hasUnassigned)
                 _clinicMenuItem(kNoClinic, 'غير محددة', apptMap, today),
             ],
             builder: (ctx, controller, _) => InkWell(
@@ -1770,6 +1774,21 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     // م167/ب — اقتراحات صفّية (اسم + هاتف) بنمط «زيارة جديدة».
     var suggestions = <JMap>[];
 
+    // م220 — لقطةٌ واحدةٌ لكلِّ فتحةِ ورقة، لا لكلِّ ضغطةِ مفتاح.
+    //
+    // الجذرُ المقيس: هذه القراءاتُ الأربعُ كانت **داخل** `StatefulBuilder`،
+    // و`setSheet` يُنادى عند كلِّ حرفٍ في الاسم وكلِّ اختيارِ عيادةٍ أو
+    // تاريخٍ أو وقت ⇒ أربعةُ مسوحٍ كاملةٍ لأثقلِ الجداول مع كلِّ ضغطة.
+    //
+    // واللقطةُ آمنةٌ لأن مسارَ الحفظ يكتب ثم **يُغلق الورقةَ فوراً**
+    // (`Navigator.pop` ثم `_bump`) — فلا تحتاج الورقةُ يوماً أن ترى صفاً
+    // كُتب في عمرها. والاقتراحاتُ نفسُها من نفسِ الصفوف ⇒ نتيجةٌ مطابقة.
+    final repos = ref.read(reposProvider);
+    final records = repos.records.getAll();
+    final prosthetics = repos.prosthetics.getAll();
+    final debts = repos.debts.getAll();
+    final appointments = repos.appointments.getAll();
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1800,11 +1819,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           ),
         );
         return StatefulBuilder(builder: (sheetCtx, setSheet) {
-          final repos = ref.read(reposProvider);
-          final records = repos.records.getAll();
-          final prosthetics = repos.prosthetics.getAll();
-          final debts = repos.debts.getAll();
-          final appointments = repos.appointments.getAll();
+          // م220 — القراءاتُ الأربعُ رُفعت فوق `showModalBottomSheet`.
 
           // م167/ب — اقتراحات مرضى العيادة المختارة فقط (قرار المالك):
           // عند تعدد العيادات واختيار عيادةٍ تُفلتر المصادر الثلاثة بها؛
