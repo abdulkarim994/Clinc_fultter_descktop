@@ -164,12 +164,39 @@ List<JMap> upcomingAppts(Map<String, List<JMap>> apptMap) {
 /// م-عزل الهوية — [phone] (متى مُرِّر) يعزل الدين بهوية صاحب الموعد
 /// (أرقام هاتفه): دينُ سميٍّ لا يُحسب على سميّه. غيابُه = السلوك القائم
 /// (كل ديون الاسم — يطابق مفاتيح الأصل حرفياً).
+/// م226 — فهرسُ الديون **بالاسم**، مُلحَقٌ بالقائمة نفسِها.
+///
+///  الجذرُ المقيس: `getPatientDebt` يمسح قائمةَ الديون خطّياً، ويُنادى
+///  **لكلِّ صفٍّ معروض** في تبويب المواعيد وشاشةِ الأسبوع — أي
+///  `O(صفوف × ديون)` في كلِّ إعادةِ بناء (قِيس: 248 م.ث لبناء المواعيد عند
+///  20 ألف صف، وينمو ضرباً لا جمعاً).
+///
+///  **والتكافؤُ تامّ** لأن الأصلَ يُقصي بشرطِ **تطابقٍ تامٍّ للاسم**
+///  (`d['name'] != name` ⇒ تخطٍّ)، فالتجميعُ بالاسم لا يُغيّر مجموعةَ
+///  المرشَّحين. والمفتاحُ **القيمةُ الخام** لا نصُّها — حفظاً لدلالة `==`
+///  نفسِها. وبقيةُ الشروط (المسدَّدُ وقاعدةُ الهاتف) تُطبَّق كما هي على
+///  عناصر الدلو، وترتيبُ الدلو هو ترتيبُ القائمة (والمجموعُ لا يتأثر به).
+final Expando<({int len, Map<Object?, List<JMap>> byName})> _debtIdxByName =
+    Expando('م226/فهرس-ديون-الأسماء');
+
+Map<Object?, List<JMap>> debtsByNameIndex(List<JMap> debts) {
+  final c = _debtIdxByName[debts];
+  if (c != null && c.len == debts.length) return c.byName;
+  final byName = <Object?, List<JMap>>{};
+  for (final d in debts) {
+    (byName[d['name']] ??= <JMap>[]).add(d);
+  }
+  _debtIdxByName[debts] = (len: debts.length, byName: byName);
+  return byName;
+}
+
 num getPatientDebt(List<JMap> debts, String? name, {Object? phone}) {
   if (name == null || name.isEmpty) return 0;
   final want = '${phone ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
   num s = 0;
-  for (final d in debts) {
-    if (d['name'] != name || d['status'] == 'paid') continue;
+  // م226 — دلوُ الاسم بدل مسحِ القائمة كلِّها.
+  for (final d in debtsByNameIndex(debts)[name] ?? const <JMap>[]) {
+    if (d['status'] == 'paid') continue;
     if (want.isNotEmpty) {
       // هاتف الدين (أرقام فقط)؛ الدينُ عديمُ الهاتف يُنسب للجميع (إرث).
       final dp = '${d['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
