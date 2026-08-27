@@ -30,6 +30,7 @@ import '../../finance/installment_dialog.dart'
     show showDebtPaymentsDialog, showInstallmentDialog;
 import '../../finance/treasury_logic.dart' show activeInstallments;
 import '../../patients/patient_profile_screen.dart' show PatientProfileScreen;
+import '../../patients/patients_tab.dart' show patientsRevProvider;
 import '../../patients/patients_logic.dart'
     show identityOfRow, navIdentityOf;
 import '../../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
@@ -40,6 +41,24 @@ import '../widgets/context_menu.dart' show CtxItem, showDesktopContextMenu;
 import '../widgets/split_view.dart' show DesktopSplitView, DetailHost;
 
 typedef _JMap = Map<String, Object?>;
+
+/// م225 — **قائمةُ الديون تُقرأ مرةً لكلِّ تغييرِ بيانات، لا لكلِّ حرفٍ.**
+///
+///  الجذرُ المقيس (م222 عند 20 ألف صف): حقلُ البحث `onChanged: setState`،
+///  وكلُّ إعادةِ بناءٍ تُعيد `repos.debts.getAll()` ⇒ **1,600 صفٍّ مقروءٍ
+///  لكلِّ ضغطةِ مفتاح** و227 م.ث للأحرف الثمانية. والتصفيةُ أصلاً تجري في
+///  Dart على القائمة الجاهزة، فالقراءةُ المتكرّرةُ عملٌ محضُ الهدر.
+///
+///  المزوّدُ يراقب **نبضتي البيانات وحدَهما** (وهما تُزادان معاً في
+///  `bumpDataRevision`)، فأيُّ كتابةٍ محلية أو دمجِ مزامنةٍ يُبطله فوراً —
+///  ولا شيءَ غيرُ ذلك. فالنتائجُ لا تتغيّر حرفاً، والضغطاتُ صارت بلا قراءة.
+///
+///  وهذا نفسُ قالبِ `patientMapProvider` (م216) لا نمطٌ جديد.
+final desktopDebtsListProvider = Provider<List<_JMap>>((ref) {
+  ref.watch(financeRevProvider);
+  ref.watch(patientsRevProvider);
+  return ref.watch(reposProvider).debts.getAll().cast<_JMap>();
+});
 
 // ── شاشة الديون ──────────────────────────────────────────────────────────────
 
@@ -100,9 +119,9 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(financeRevProvider);
-    final repos = ref.watch(reposProvider);
-    final debts = repos.debts.getAll();
+    // م225 — القائمةُ من مزوّدٍ مذكّرٍ يراقب نبضاتِ البيانات، فضغطةُ المفتاح
+    // لا تُعيد قراءةَ الجدول (والمزوّدُ نفسُه يراقب `financeRevProvider`).
+    final debts = ref.watch(desktopDebtsListProvider);
     final cur = ref.watch(currencyProvider);
     final clinicFilter = ref.watch(debtsClinicFilterProvider);
     final clinics = ref.watch(clinicsProvider);

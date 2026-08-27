@@ -100,6 +100,20 @@ CREATE TABLE IF NOT EXISTS debts (
 CREATE INDEX IF NOT EXISTS idx_debts_patient ON debts(patient_name);
 CREATE INDEX IF NOT EXISTS idx_debts_status ON debts(status);
 
+-- م225 — فهرسُ تعبيرٍ على تاريخ الدَّين المخزَّن في المدوّنة.
+--
+-- لا عمودَ `date` في `debts` (بخلاف بقية الجداول)، فتقريرُ الديون الشهري
+-- كان الاستعلامَ الوحيدَ الذي بقي يمسح الجدولَ كاملاً بعد م216: شرطُه
+-- `json_extract(data,'\$.date') LIKE 'YYYY-MM%'` — و`LIKE` على تعبيرٍ لا
+-- فهرسَ له إطلاقاً (قِيس عند 20 ألف صف: `SCAN debts`).
+--
+-- والفهرسُ على **نفسِ التعبير حرفياً** يجعل SQLite يستعمله متى استُعمل
+-- التعبيرُ عينُه في شرطِ نطاق. ولذلك لا عمودَ جديدٌ ولا تغييرَ شكلِ صف:
+-- إضافةُ فهرسٍ فقط، ويصل الأجهزةَ القائمةَ عند أول فتحٍ لأن المخطَّط
+-- يُشغَّل في كل إقلاع (`bootstrapSchema`).
+CREATE INDEX IF NOT EXISTS idx_debts_data_date
+  ON debts(json_extract(data, '\$.date'));
+
 CREATE TABLE IF NOT EXISTS sync_queue (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   action TEXT NOT NULL,

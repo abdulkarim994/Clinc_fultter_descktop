@@ -274,6 +274,36 @@ void main() {
           buildAnalysisIndex(recs);
         }, note: 'ثلاثةُ مسوحٍ كاملة + بناءُ سجلِّ اليوم'));
 
+        // (أ-٢) **تبديلُ مرشّحٍ في لوحة المكتب** — ستُّ ضغطاتٍ لا تغيّر
+        //       بياناتٍ: قبل م225 كلُّ واحدةٍ تُعيد ثلاثةَ مسوحٍ كاملة،
+        //       وبعده القراءةُ مذكّرةٌ فتبقى إعادةُ البناء وحدَها.
+        const toggles = 6;
+        _cdb.reset();
+        final swOld = Stopwatch()..start();
+        for (var i = 0; i < toggles; i++) {
+          final r = repos.records.getAll().cast<Map<String, Object?>>();
+          final p2 = repos.prosthetics.getAll().cast<Map<String, Object?>>();
+          final d2 = repos.debts.getAll().cast<Map<String, Object?>>();
+          ledgerTotals(todayLedgerRows(r, p2, d2));
+        }
+        swOld.stop();
+        meas.add(Meas('لوحة المكتب: $toggles تبديلاتِ مرشّح — قبل م225',
+            swOld.elapsedMicroseconds, _cdb.queries, _cdb.rowsRead,
+            note: 'ثلاثةُ مسوحٍ كاملةٍ لكلِّ ضغطة'));
+
+        _cdb.reset();
+        final swNew = Stopwatch()..start();
+        final cr = repos.records.getAll().cast<Map<String, Object?>>();
+        final cp = repos.prosthetics.getAll().cast<Map<String, Object?>>();
+        final cd = repos.debts.getAll().cast<Map<String, Object?>>();
+        for (var i = 0; i < toggles; i++) {
+          ledgerTotals(todayLedgerRows(cr, cp, cd));
+        }
+        swNew.stop();
+        meas.add(Meas('لوحة المكتب: $toggles تبديلاتِ مرشّح — بعد م225',
+            swNew.elapsedMicroseconds, _cdb.queries, _cdb.rowsRead,
+            note: 'قراءةٌ واحدةٌ مذكّرة'));
+
         // (ب) البحثُ في المرضى — ثمانيةُ أحرفٍ متتالية كما يكتب المستخدم.
         const q = 'محمد الف';
         var keystrokeQueries = 0;
@@ -303,9 +333,23 @@ void main() {
           dr += _cdb.rowsRead;
         }
         swDebt.stop();
-        meas.add(Meas('البحث في الديون أثناء الكتابة (${q.length} أحرف)',
+        meas.add(Meas('الديون: بحثٌ بالنمط القديم (${q.length} أحرف)',
             swDebt.elapsedMicroseconds, dq, dr,
-            note: 'نمطُ الشاشة: مسحٌ كاملٌ لكلِّ حرف'));
+            note: 'قبل م225 — مسحٌ كاملٌ لكلِّ حرف'));
+
+        // (ج-٢) **بعد م225**: قراءةٌ واحدةٌ مذكّرةٌ ثم تصفيةٌ في Dart لكلِّ
+        //       حرف — وهو ما تفعله الشاشةُ فعلاً الآن عبر مزوّدٍ مذكّر.
+        _cdb.reset();
+        final swDebt2 = Stopwatch()..start();
+        final cached = repos.debts.getAll().cast<Map<String, Object?>>();
+        for (var i = 1; i <= q.length; i++) {
+          final needle = q.substring(0, i);
+          cached.where((d) => '${d['patient_name']}'.contains(needle)).length;
+        }
+        swDebt2.stop();
+        meas.add(Meas('الديون: بحثٌ بعد التحفيظ (${q.length} أحرف)',
+            swDebt2.elapsedMicroseconds, _cdb.queries, _cdb.rowsRead,
+            note: 'بعد م225 — قراءةٌ واحدةٌ لا تتكرّر مع الحروف'));
 
         // (د) المواعيد: نمطُ التبويب الحقيقي.
         meas.add(measure('المواعيد (بناءُ الخريطة + الديون لكلِّ صف)', () {
@@ -423,13 +467,21 @@ void main() {
               'SELECT * FROM records WHERE _deleted = 0 '
                   'AND patient_name = ?${oc.sql} ORDER BY date DESC',
               ['محمد', ...oc.params]),
-          'debts.getMonthlyTotals': _planOf(
+          'debts.getMonthlyTotals (قبل م225 — LIKE)': _planOf(
               real,
               "SELECT COUNT(*) AS cnt FROM debts WHERE _deleted = 0 "
                   "AND status != 'paid' "
                   "AND IFNULL(json_extract(data,'\$.date'), '') LIKE ?"
                   '${oc.sql}',
               ['$month%', ...oc.params]),
+          'debts.getMonthlyTotals (بعد م225 — نطاق)': _planOf(
+              real,
+              "SELECT COUNT(*) AS cnt FROM debts WHERE _deleted = 0 "
+                  "AND status != 'paid' "
+                  "AND json_extract(data,'\$.date') >= ? "
+                  "AND json_extract(data,'\$.date') < ?"
+                  '${oc.sql}',
+              ['$month-01', upper, ...oc.params]),
           'debts.getUnpaidDebts': _planOf(
               real,
               "SELECT * FROM debts WHERE _deleted = 0 AND status != 'paid'"

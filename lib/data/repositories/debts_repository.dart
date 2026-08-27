@@ -49,14 +49,45 @@ class DebtsRepository extends BaseRepository {
   DebtsMonthlyTotals? getMonthlyTotals(String? month) {
     if (month == null || month.isEmpty) return null;
     final oc = db.ownerClause('AND');
+    // م225 — كان هذا آخرَ استعلامٍ ماليٍّ يمسح جدولَه كاملاً بعد م216:
+    // `LIKE` على `json_extract` لا فهرسَ له إطلاقاً (قِيس: `SCAN debts`).
+    //
+    // صار **شرطَ نطاقٍ على التعبير نفسِه حرفياً** ليطابق فهرسَ التعبير
+    // `idx_debts_data_date`. والحدُّ الأعلى أولُ يومٍ من الشهر التالي —
+    // حصريٌّ، ونفسُ حسابِ `monthUpperBound` المستعمَل في بقية الجداول.
+    //
+    // **تكافؤُ النتيجة:** المقارنةُ النصّية على `YYYY-MM-DD` مطابقةٌ
+    // للترتيب الزمني، و`LIKE 'YYYY-MM%'` يساوي `>= 'YYYY-MM-01' AND
+    // < أولِ التالي` لكلِّ تاريخٍ صحيحِ الصيغة. وصفٌّ بلا تاريخٍ كان
+    // يسقط بالشرط القديم (`IFNULL(...,'') LIKE 'YYYY-MM%'` كاذبٌ للفراغ)
+    // ويسقط بالجديد أيضاً (`NULL >= ?` غيرُ محقَّق) — فلا فرق.
+    final upper = monthUpperBound(month);
+    if (upper == null) {
+      // صيغةٌ شاذّة: نتراجع إلى السلوك القديم حرفياً بدل أن نُخطئ.
+      final rows = db.query(
+        '''SELECT
+           COUNT(*) AS cnt,
+           ROUND(SUM(COALESCE(remaining, json_extract(data,'\$.remaining'), 0)), 2) AS rem
+         FROM debts
+         WHERE _deleted = 0 AND status != 'paid'
+           AND IFNULL(json_extract(data,'\$.date'), '') LIKE ?${oc.sql}''',
+        ['$month%', ...oc.params],
+      );
+      final r = rows.isNotEmpty ? rows.first : const <String, Object?>{};
+      return DebtsMonthlyTotals(
+        count: jsNumOr0(r['cnt']).toInt(),
+        remaining: jsNumOr0(r['rem']),
+      );
+    }
     final rows = db.query(
       '''SELECT
          COUNT(*) AS cnt,
          ROUND(SUM(COALESCE(remaining, json_extract(data,'\$.remaining'), 0)), 2) AS rem
        FROM debts
        WHERE _deleted = 0 AND status != 'paid'
-         AND IFNULL(json_extract(data,'\$.date'), '') LIKE ?${oc.sql}''',
-      ['$month%', ...oc.params],
+         AND json_extract(data,'\$.date') >= ?
+         AND json_extract(data,'\$.date') < ?${oc.sql}''',
+      ['$month-01', upper, ...oc.params],
     );
     final row = rows.isNotEmpty ? rows.first : const <String, Object?>{};
     return DebtsMonthlyTotals(
