@@ -50,13 +50,56 @@ int byDateNewestFirst(JMap a, JMap b) {
 List<JMap> sortByDateNewest(List<JMap> arr) =>
     [...arr]..sort(byDateNewestFirst);
 
+/// م226 — فهرسُ الديون بالمعرّف، **مُلحَقٌ بالقائمة نفسِها**.
+///
+///  ## الجذرُ المقيس
+///
+///  `isProsDebtPay` كان يمسح قائمةَ الديون **خطّياً لكلِّ سجل**، وهو يُنادى
+///  في **تسعة مواضعَ** داخل ستِّ دوالٍّ (شرائحُ الأرشيف والأرباحُ الشهرية
+///  والسنوية وشرائحُ الخزينة) — أي `O(سجلات × ديون)`. عند بيانات م222:
+///  أربعةُ أشهرٍ × ~2000 سجل × 1600 دَين ≈ **12.8 مليون مقارنةٍ** لكلِّ
+///  بناءِ شاشةِ أرشيف. وهو مصدرُ النموِّ **الأسوأ من الخطّي** (×27.5 من
+///  1000 إلى 20000 صف) المقيسِ في م222.
+///
+///  ## لماذا `Expando` ولم يكفِ متغيّرٌ محلي
+///
+///  ثلاثةٌ من المواضع داخل **قائمةِ تهيئةِ باني** `TreasurySlice`، ولا
+///  يمكن التصريحُ بمتغيّرٍ محليٍّ هناك. والبديلُ تفكيكُ الباني — تغييرٌ
+///  بنيويٌّ في مسارِ مالٍ بلا حاجة. و`Expando` يُلحق الفهرسَ بالقائمة
+///  **بمرجعٍ ضعيف**: يُبنى مرةً لكلِّ قائمةٍ ويُجمَع معها، ويُصلح المواضعَ
+///  التسعةَ بلا لمسِ موضعِ نداءٍ واحد.
+///
+///  ## التكافؤُ حرفياً — ثلاثةُ تفاصيلَ مقصودة
+///
+///   • **أولُ ظهورٍ يفوز**: المسحُ الخطّي كان يُرجع أولَ صفٍّ يطابق
+///     المعرّف، فالفهرسُ يُبنى بـ`putIfAbsent` لا بالإسناد المباشر.
+///   • **المفتاحُ القيمةُ الخام لا نصُّها**: الأصلُ يقارن `d['id'] ==
+///     r['debtId']` بدلالة `==`. فلو كان أحدُهما عدداً والآخرُ نصّاً لأعطى
+///     التنصيصُ نتيجةً مختلفة. فالفهرسُ مفاتيحُه `Object?` وبحثُه بالقيمة
+///     الخام — نفسُ دلالةِ `==` بالضبط.
+///   • **حارسُ التقادم**: يُحفَظ طولُ القائمة مع الفهرس، فإن تغيّر أُعيد
+///     البناء. والقوائمُ هنا تُبنى جديدةً في كل قراءةٍ ولا تُعدَّل في مكانها.
+final Expando<({int len, Map<Object?, JMap> byId})> _debtIdxByList =
+    Expando('م226/فهرس-الديون');
+
+Map<Object?, JMap> debtsByIdIndex(List<JMap> debts) {
+  final c = _debtIdxByList[debts];
+  if (c != null && c.len == debts.length) return c.byId;
+  final byId = <Object?, JMap>{};
+  for (final d in debts) {
+    byId.putIfAbsent(d['id'], () => d); // أولُ ظهورٍ يفوز
+  }
+  _debtIdxByList[debts] = (len: debts.length, byId: byId);
+  return byId;
+}
+
 /// isProsDebtPay — دفعة دين تركيبة (دينها المرتبط type=prosthetic).
+///
+/// م226 — النتيجةُ نفسُها حرفياً، والبحثُ بالفهرس بدل المسح الخطّي.
 bool isProsDebtPay(JMap r, List<JMap> debts) {
   if (!jsTruthy(r['isDebtPayment']) || !jsTruthy(r['debtId'])) return false;
-  for (final d in debts) {
-    if (d['id'] == r['debtId']) return d['type'] == 'prosthetic';
-  }
-  return false;
+  final d = debtsByIdIndex(debts)[r['debtId']];
+  return d != null && d['type'] == 'prosthetic';
 }
 
 /// pdDocAmt — _docAmount عند حضور المفتاح (كما في `!== undefined`) وإلا amount.
