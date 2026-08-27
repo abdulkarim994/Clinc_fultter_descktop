@@ -20,11 +20,11 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
-import 'finance_screen.dart' show financeRevProvider;
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../print/reports.dart' show simpleTablePdf;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../records/home_logic.dart' show financialStatement, kNoClinic;
+import 'money_tables.dart' show moneyTablesProvider;
 
 class StatementSection extends ConsumerStatefulWidget {
   const StatementSection({super.key});
@@ -230,13 +230,16 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(financeRevProvider); // إعادة البناء عند أي كتابة مالية
-    final repos = ref.read(reposProvider);
+    // م230 — من المصدر المذكّر المشترك بدل قراءتين كاملتين في كلِّ إعادةِ
+    // بناء. وكشفُ الحساب **يُعاد بناؤه مع كلِّ حرفٍ في حقل الاسم** ومع كلِّ
+    // تغييرِ مدّةٍ أو عيادةٍ أو فئة — ولا واحدةٌ منها تُغيّر صفاً.
+    // وهذه الشاشةُ مشتركةٌ بين النسختين، فالمكسبُ للاثنين.
+    final src = ref.watch(moneyTablesProvider);
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
     final groups = financialStatement(
-      repos.records.getAll(),
-      repos.prosthetics.getAll(),
+      src.records,
+      src.prosthetics,
       from: _from,
       to: _to,
       clinics: _clinics,

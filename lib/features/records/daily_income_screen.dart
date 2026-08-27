@@ -42,6 +42,7 @@ import '../staff/staff_gate.dart'
     show gateStaff, requestAdminSignature, staffAllowed, staffSystemEnabled;
 import '../staff/staff_store.dart' show StaffStore;
 import '../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin;
+import '../finance/money_tables.dart' show moneyTablesProvider;
 
 // أوزان أعمدة جدول الدخل (تُستعمل في الرأس والصفوف معاً ليتطابق الرصف).
 // بلا «نوع العلاج» — والجدول يملأ عرض الشاشة (لا تمرير أفقي).
@@ -83,13 +84,17 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(patientsRevProvider); // يتحدّث بعد كل حفظ من ورقة الإدخال
-    final repos = ref.watch(reposProvider);
+    // م230 — نظيرُ لوحة المكتب في الهاتف: كان يقرأ ثلاثةَ جداولَ كاملةً في
+    // كلِّ إعادةِ بناء — ومرشّحاتُ الشاشة (المدّة · العيادة · الدفع · البحث)
+    // كلُّها `setState` لا تُغيّر صفاً. صار من المصدر المذكّر المشترك.
+    // (والمزوّدُ يراقب `patientsRevProvider` و`financeRevProvider` معاً،
+    //  فلم يُفقَد تحديثٌ بعد الحفظ من ورقة الإدخال.)
+    final src = ref.watch(moneyTablesProvider);
     final cur = ref.watch(currencyProvider);
     final all = todayLedgerRows(
-      repos.records.getAll(),
-      repos.prosthetics.getAll(),
-      repos.debts.getAll(),
+      src.records,
+      src.prosthetics,
+      src.debts,
     );
     final clinicOpts = (<String>{for (final r in all) r.clinic}.toList())
       ..sort();
@@ -117,7 +122,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     final tot = totalsWithAnalyses(
       ledgerTotals(rows),
       dayAnalysesTotals(
-        repos.records.getAll().cast<Map<String, Object?>>(),
+        // م230 — نفسُ القائمةِ المذكّرةِ أعلاه (كانت مسحاً رابعاً كاملاً).
+        src.records,
         nameQuery: _query,
         clinics: _clinics,
         payments: _payments,
@@ -1054,7 +1060,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     final tot = totalsWithAnalyses(
       ledgerTotals(rows),
       dayAnalysesTotals(
-        repos.records.getAll().cast<Map<String, Object?>>(),
+        // م230 — نفسُ القائمةِ المذكّرةِ أعلاه (كانت مسحاً رابعاً كاملاً).
+        ref.read(moneyTablesProvider).records,
         by: username,
       ),
     );
@@ -1243,7 +1250,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     final tot = totalsWithAnalyses(
       ledgerTotals(rows),
       dayAnalysesTotals(
-        repos.records.getAll().cast<Map<String, Object?>>(),
+        // م230 — نفسُ القائمةِ المذكّرةِ أعلاه (كانت مسحاً رابعاً كاملاً).
+        ref.read(moneyTablesProvider).records,
       ),
     );
     final n = formatNumber;

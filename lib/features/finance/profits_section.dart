@@ -21,12 +21,13 @@ import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../print/treatment_tables.dart' show formatNumber;
-import 'finance_screen.dart' show financeRevProvider, financeSectionAllowed;
+import 'finance_screen.dart' show financeSectionAllowed;
 import 'profits_logic.dart';
 import 'profits_tables.dart';
 import 'statement_section.dart';
 // م170 — اللقطات المالية المجمدة للعيادات المحذوفة (تبقى بالسجل المالي).
 import '../settings/clinic_admin.dart' show frozenRowsForMonth;
+import 'money_tables.dart' show moneyTablesProvider;
 
 /// م178 — صفوف اللقطات المجمدة لشهرٍ كصفوف أرباح (🔒 كما السابق).
 List<ClinicProfitRow> frozenClinicProfitRows(JMap cfg, String month) => [
@@ -56,11 +57,15 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(financeRevProvider);
-    final repos = ref.watch(reposProvider);
-    final records = repos.records.getAll();
-    final prosthetics = repos.prosthetics.getAll();
-    final debts = repos.debts.getAll();
+    // م230 — الجداولُ من **المصدرِ المذكّرِ المشترك** (`moneyTablesProvider`)
+    // بدل قراءةٍ كاملةٍ في كلِّ إعادةِ بناء. وهو يراقب نبضتي البيانات
+    // وحدَهما — وفيهما `financeRevProvider` — فلا يُفقَد تحديثٌ ولا يتأخّر
+    // رقمٌ لحظة. وسبقَ أن أُصلحت نظائرُ هذه الشاشات في نسخة المكتب (م225
+    // و م229)، وبقيت نسخةُ الهاتف على العيب — وهذا ما سأل عنه المالك.
+    final src = ref.watch(moneyTablesProvider);
+    final records = src.records;
+    final prosthetics = src.prosthetics;
+    final debts = src.debts;
     final cfg = ref.watch(appConfigProvider);
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);

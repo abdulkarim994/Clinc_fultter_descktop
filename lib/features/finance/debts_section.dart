@@ -32,9 +32,9 @@ import '../print/reports.dart' show simpleTablePdf;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'debt_actions.dart' hide JMap;
+import 'money_tables.dart' show moneyTablesProvider;
 import 'installment_dialog.dart'
     show showDebtPaymentsDialog, showInstallmentDialog;
-import 'finance_screen.dart' hide JMap;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 
 typedef JMap = Map<String, Object?>;
@@ -100,9 +100,16 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(financeRevProvider);
-    final repos = ref.watch(reposProvider);
-    final debts = repos.debts.getAll();
+    // م230 — الجداولُ من **المصدرِ المذكّرِ المشترك** (`moneyTablesProvider`)
+    // بدل قراءةٍ كاملةٍ في كلِّ إعادةِ بناء. وهو يراقب نبضتي البيانات
+    // وحدَهما — وفيهما `financeRevProvider` — فلا يُفقَد تحديثٌ ولا يتأخّر
+    // رقمٌ لحظة. وسبقَ أن أُصلحت نظائرُ هذه الشاشات في نسخة المكتب (م225
+    // و م229)، وبقيت نسخةُ الهاتف على العيب — وهذا ما سأل عنه المالك.
+    //
+    // وهنا العيبُ كان أشدَّ: حقلُ البحث `onChanged: (_) => setState(() {})`
+    // ⇒ **مسحٌ كاملٌ للجدول مع كلِّ حرفٍ يُكتب** (قِيس على المكتب: 12,800
+    // صفاً لثمانية أحرف · 244.9 ← 46.7 م.ث).
+    final debts = ref.watch(moneyTablesProvider).debts;
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
     final clinicFilter = ref.watch(debtsClinicFilterProvider);
