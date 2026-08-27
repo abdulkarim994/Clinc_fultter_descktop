@@ -17,13 +17,13 @@ import 'package:flutter_riverpod/legacy.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
-import '../../finance/finance_screen.dart'
-    show financeRevProvider, financeSectionAllowed;
+import '../../finance/finance_screen.dart' show financeSectionAllowed;
 import '../../finance/profits_logic.dart';
 import '../../finance/profits_section.dart' show frozenClinicProfitRows;
 import '../../finance/profits_tables.dart';
 import '../../finance/statement_section.dart' show StatementSection;
 import '../../print/treatment_tables.dart' show formatNumber;
+import 'home_desktop.dart' show deskLedgerSourceProvider;
 
 typedef _JMap = Map<String, Object?>;
 
@@ -46,11 +46,18 @@ class _DesktopProfitsScreenState
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(financeRevProvider);
-    final repos = ref.watch(reposProvider);
-    final records = repos.records.getAll();
-    final prosthetics = repos.prosthetics.getAll();
-    final debts = repos.debts.getAll();
+    // م229 — الجداولُ الثلاثةُ من **نفسِ المزوّد المذكّر** الذي بناه م225
+    // للوحة المكتب: مصدرٌ واحدٌ وذاكرةٌ واحدةٌ لا نسختان. وهو يراقب نبضتي
+    // البيانات وحدَهما (وفيهما `financeRevProvider` — فلم يُفقَد شيء).
+    //
+    // الجذرُ المقيس: هذه الشاشةُ تُعيد ثلاثةَ مسوحٍ كاملةٍ عند **كلِّ** إعادةِ
+    // بناء — تبديلُ العرض (شهري/سنوي/كشف) · منتقي الشهر · منتقي السنة ·
+    // تغيّرُ العملة · مفتاحُ النسب. ولا واحدةٌ منها تُغيّر صفاً في القاعدة.
+    // وقِيس أن القراءةَ ‎~70% من زمن الأرباح السنوية (190 م.ث من 271).
+    final src = ref.watch(deskLedgerSourceProvider);
+    final records = src.records;
+    final prosthetics = src.prosthetics;
+    final debts = src.debts;
     final cfg = ref.watch(appConfigProvider);
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
