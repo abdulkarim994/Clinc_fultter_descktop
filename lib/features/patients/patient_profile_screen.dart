@@ -191,6 +191,37 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   List<JMap> get _debts => _byIdentity(_debtsRaw);
 
+  /// م235 — **قيمةُ التحاليل لهذا المريض** (بطلب المالك).
+  ///
+  ///  ## لماذا لم تكن محسوبةً أصلاً
+  ///
+  ///  `patients_logic` تستثني صفوفَ التحاليل من `grossTotal` و`total`
+  ///  **بقصدٍ موثَّق**: «التحليلُ لا يزيد عددَ الزيارات ولا الإجمالي — دخلٌ
+  ///  مخبريٌّ معزول». وهذان الرقمان يُغذّيان أيضاً **بطاقاتَ العيادات
+  ///  وصفوفَ البحث والترتيب**.
+  ///
+  ///  ## فالإضافةُ عند **العرض** لا في قلب الحساب — قرارُ المالك (أ)
+  ///
+  ///  فتظهر التحاليلُ في ملخّصِ الملفِّ وورقتِه، **ولا يتغيّر رقمٌ واحدٌ**
+  ///  في بطاقات العيادات ولا في البحث ولا في الأرباح.
+  ///
+  ///  ## وتُضاف إلى **الإجمالي والمدفوع معاً** — لا الإجمالي وحدَه
+  ///
+  ///  لأن صفَّ التحليل يُكتب دائماً بـ`isDebt: 0` و`isDebtPayment: 0` مع
+  ///  وسيلةِ دفعٍ (`record_saver`) — أي **مقبوضٌ بالكامل، ولا يمكن أن يكون
+  ///  ديناً**. فإضافتُه للإجمالي وحدَه تكسر المعادلةَ المعروضة
+  ///  «الإجمالي = المدفوع + المتبقي» وتُظهر فرقاً لا يقابله دَين.
+  ///
+  ///  ويُحسب من `_records` **بعد ترشيح الهوية** — فسميُّ المريض لا تُحسب
+  ///  تحاليلُه هنا، تماماً كبقيةِ أرقام الملف.
+  num get _analysesTotal {
+    num s = 0;
+    for (final r in _records) {
+      if (jsTruthy(r['isAnalysis'])) s += jsNumOr0(r['amount']);
+    }
+    return s;
+  }
+
   // v55 — بطاقات دين الملف مطوية افتراضياً (نمط v54).
   final Set<String> expandedProfDebts = {};
 
@@ -984,6 +1015,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // (_records/_pros/_debts) نفسها — إصلاح لقطة المالك 0/0/0.
     final idNow = _identityNow();
     final tb = ref.watch(moneyTablesProvider);
+    // م235 — قيمةُ التحاليل تُحسب مرةً واحدةً لكلِّ بناء (لا خاصّةً تُنادى
+    // في أربعة مواضعَ، وهو درسُ م234 مباشرةً).
+    final anal = _analysesTotal;
     final agg =
         patientForClinic(
           name,
@@ -1202,13 +1236,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                           children: [
                                             _miniStat(
                                               'الإجمالي',
-                                              n(agg.grossTotal),
+                                              // م235 — يضمّ قيمةَ التحاليل.
+                                              n(agg.grossTotal + anal),
                                               BrandColors.mut,
                                             ),
                                             const SizedBox(width: 14),
                                             _miniStat(
                                               'المدفوع',
-                                              n(agg.total),
+                                              n(agg.total + anal),
                                               const Color(0xFF065F46),
                                             ),
                                             const SizedBox(width: 14),
@@ -1242,13 +1277,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                             children: [
                                               _miniStat(
                                                 'الإجمالي',
-                                                n(agg.grossTotal),
+                                                // م235 — يضمّ التحاليل.
+                                                n(agg.grossTotal + anal),
                                                 BrandColors.mut,
                                               ),
                                               _miniDot(),
                                               _miniStat(
                                                 'المدفوع',
-                                                n(agg.total),
+                                                n(agg.total + anal),
                                                 const Color(0xFF065F46),
                                               ),
                                               _miniDot(),
@@ -1332,14 +1368,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                           ? [
                                               _ppStatWide(
                                                 'الإجمالي',
-                                                n(agg.grossTotal),
+                                                // م235 — يضمّ التحاليل.
+                                                n(agg.grossTotal + anal),
                                                 cur,
                                                 BrandColors.mut,
                                                 key: const Key('pp-total'),
                                               ),
                                               _ppStatWide(
                                                 'المدفوع',
-                                                n(agg.total),
+                                                n(agg.total + anal),
                                                 cur,
                                                 const Color(0xFF065F46),
                                                 key: const Key('pp-paid'),
@@ -1417,14 +1454,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                           : [
                                               _ppStat(
                                                 'الإجمالي',
-                                                n(agg.grossTotal),
+                                                // م235 — يضمّ التحاليل.
+                                                n(agg.grossTotal + anal),
                                                 cur,
                                                 BrandColors.mut,
                                                 key: const Key('pp-total'),
                                               ),
                                               _ppStat(
                                                 'المدفوع',
-                                                n(agg.total),
+                                                n(agg.total + anal),
                                                 cur,
                                                 const Color(0xFF065F46),
                                                 key: const Key('pp-paid'),
@@ -2403,8 +2441,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       },
     );
 
+    // م235 — **اللوحةُ تنزلق.**
+    //
+    //  إضافةُ خيارِ الطباعة الثالث جعلتها **تفيض 23 بكسلاً** في شاشةٍ
+    //  قصيرة (أسقطها اختبارُ م11). والعلاجُ ليس حذفَ الخيار: لوحةٌ ثابتةُ
+    //  الطول تفيض عند **كلِّ** إجراءٍ يُضاف مستقبلاً، وعند تكبيرِ خطِّ
+    //  النظام، وعلى الشاشات القصيرة. فصارت قابلةَ التمرير: لا يتغيّر شكلُها
+    //  حين تتّسع، وتنزلق حين لا تتّسع.
     Widget body(BuildContext sheetCtx) => SafeArea(
-      child: Column(
+      child: SingleChildScrollView(
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
@@ -2442,6 +2488,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             Icons.print_rounded,
             'طباعة PDF',
             _printPatientSummary,
+          ),
+          // م235 — خيارُ طباعةٍ ثالثٌ بطلب المالك: **بلا المتبقي**.
+          //   يُسقط عمودَ الدين وصندوقَ الرصيد ولا يضع صفراً مكانهما —
+          //   فورقةٌ تُعطي المريضَ رقمَ دينٍ خاطئاً أسوأُ من ورقةٍ لا تذكره.
+          action(
+            sheetCtx,
+            const Key('pp-act-print-nodebt'),
+            Icons.picture_as_pdf_rounded,
+            'طباعة PDF بدون المتبقي',
+            () => _printPatientSummary(hideRemaining: true),
           ),
           action(
             sheetCtx,
@@ -2481,6 +2537,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           ),
           const SizedBox(height: 8),
         ],
+        ),
       ),
     );
 
@@ -3814,7 +3871,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   /// طباعة ملف المريض — قالب الأصل الكامل (الشعار + بيانات المريض +
   /// سجل الخدمات والمدفوعات + المجاميع + التواقيع + التذييل).
-  Future<void> _printPatientSummary() async {
+  /// م235 — `hideRemaining` نسخةٌ ثانيةٌ من نفسِ الورقة بلا عمودِ الدين
+  /// وبلا صندوقِ «الرصيد المتبقي». لا مسارَ حسابٍ ثانياً: نفسُ الصفوف
+  /// ونفسُ المجاميع، والفرقُ في العرض وحدَه.
+  Future<void> _printPatientSummary({bool hideRemaining = false}) async {
     final repos = ref.read(reposProvider);
     final cfg = ref.read(appConfigProvider);
     final cur = ref.read(currencyProvider);
@@ -3902,16 +3962,19 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       currency: cur,
       reportDate: getCurrentDate(),
       rows: rows,
-      totalServices: agg.grossTotal,
-      totalPaid: agg.total,
+      // م235 — قيمةُ التحاليل تُضاف كما في ملخّصِ الشاشة **بنفس الدالة**،
+      // فلا يمكن أن يختلف رقمُ الورقةِ عن رقمِ الشاشة.
+      totalServices: agg.grossTotal + _analysesTotal,
+      totalPaid: agg.total + _analysesTotal,
       totalRemaining: agg.debtRemaining,
+      hideRemaining: hideRemaining,
       medical: med is Map ? Map<String, Object?>.from(med) : null,
     );
     if (!mounted) return;
     final msg = await printOrSharePdf(
       ref.read(dbDirProvider),
       bytes,
-      'patient_$name.pdf',
+      hideRemaining ? 'patient_${name}_no_debt.pdf' : 'patient_$name.pdf',
       // م79 — تصدير ملف مريض كامل أثقل حدث إخراج بيانات في التطبيق.
       auditDb: ref.read(localDbProvider),
       auditEntity: 'patients',

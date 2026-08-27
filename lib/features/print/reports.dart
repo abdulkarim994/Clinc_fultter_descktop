@@ -1395,6 +1395,15 @@ Future<Uint8List> patientFilePdf(
   required num totalServices,
   required num totalPaid,
   required num totalRemaining,
+  /// م235 — **نسخةٌ بلا المتبقي** (خيارُ طباعةٍ ثالثٌ بطلب المالك).
+  ///
+  ///  تُسقط **عمودَ «الدين» من كلِّ صفٍّ** و**صندوقَ «الرصيد المتبقي» من
+  ///  شريط المجاميع** — لا تُخفيهما بلونٍ ولا تضع صفراً مكانهما، فورقةٌ
+  ///  تُعطي المريضَ رقمَ دينٍ خاطئاً أسوأُ من ورقةٍ لا تذكره.
+  ///
+  ///  وما بقي **لا يتغيّر بقرش**: «إجمالي الخدمات» و«المدفوع فعلياً» كما
+  ///  هما في النسخة الكاملة، ونصُّ كلِّ صفٍّ كما هو.
+  bool hideRemaining = false,
   // v50 — المعلومات الطبية المحفوظة للمريض (gender/age/conditions/
   // diagnosis/notes) — قسم احترافي فوق جدول المعالجات عند وجودها.
   JMap? medical,
@@ -1499,15 +1508,27 @@ Future<Uint8List> patientFilePdf(
         // مع خلاياه، و«الاسم/الخدمة» تُقرأ يميناً كجدول Vue.
         // v49 — عمود «الأسنان المعالجة» المستقل بعد الخدمة (طلب المالك):
         // الرقاقات التي كانت تحت اسم الخدمة انتقلت إليه.
-        columnWidths: {
-          0: const pw.FlexColumnWidth(1.0), // الدين
-          1: const pw.FlexColumnWidth(1.2), // المدفوع
-          2: const pw.FlexColumnWidth(1.0), // الدفع
-          3: const pw.FlexColumnWidth(1.8), // الأسنان المعالجة
-          4: const pw.FlexColumnWidth(2.0), // الخدمة
-          5: const pw.FlexColumnWidth(1.4), // التاريخ
-          6: const pw.FixedColumnWidth(22), // #
-        },
+        // م235 — عند إسقاط «الدين» تصير الأعمدةُ ستةً، فتُزاح المفاتيحُ
+        // كلُّها بواحد (الترتيبُ معكوسٌ لـRTL كما هو موضَّحٌ أعلاه) —
+        // ولا يبقى مفتاحٌ لعمودٍ غيرِ موجود.
+        columnWidths: hideRemaining
+            ? {
+                0: const pw.FlexColumnWidth(1.2), // المدفوع
+                1: const pw.FlexColumnWidth(1.0), // الدفع
+                2: const pw.FlexColumnWidth(1.8), // الأسنان المعالجة
+                3: const pw.FlexColumnWidth(2.0), // الخدمة
+                4: const pw.FlexColumnWidth(1.4), // التاريخ
+                5: const pw.FixedColumnWidth(22), // #
+              }
+            : {
+                0: const pw.FlexColumnWidth(1.0), // الدين
+                1: const pw.FlexColumnWidth(1.2), // المدفوع
+                2: const pw.FlexColumnWidth(1.0), // الدفع
+                3: const pw.FlexColumnWidth(1.8), // الأسنان المعالجة
+                4: const pw.FlexColumnWidth(2.0), // الخدمة
+                5: const pw.FlexColumnWidth(1.4), // التاريخ
+                6: const pw.FixedColumnWidth(22), // #
+              },
         defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
         children: [
           // م107 — رأس ليدجر: فاتح بنص أسود بين خطين.
@@ -1521,8 +1542,11 @@ Future<Uint8List> patientFilePdf(
                       color: PdfColors.black, width: .9)),
             ),
             children: [
-              for (final h in ['#', 'التاريخ', 'الخدمة',
-                'الأسنان المعالجة', 'الدفع', 'المدفوع', 'الدين'])
+              for (final h in [
+                '#', 'التاريخ', 'الخدمة',
+                'الأسنان المعالجة', 'الدفع', 'المدفوع',
+                if (!hideRemaining) 'الدين',
+              ])
                 _cell(h, bold: true, color: PdfColors.black),
             ].reversed.toList(),
           ),
@@ -1566,7 +1590,8 @@ Future<Uint8List> patientFilePdf(
                         ),
               _cell(rows[i].payment),
               _cell(_n(rows[i].paid), bold: true),
-              _cell(rows[i].debt > 0 ? _n(rows[i].debt) : '—'),
+              if (!hideRemaining)
+                _cell(rows[i].debt > 0 ? _n(rows[i].debt) : '—'),
             ].reversed.toList()),
         ],
       ),
@@ -1585,7 +1610,8 @@ Future<Uint8List> patientFilePdf(
         child: pw.Row(children: [
           _pfLedgerTotal('إجمالي الخدمات', _n(totalServices), currency),
           _pfLedgerTotal('المدفوع فعلياً', _n(totalPaid), currency),
-          _pfLedgerTotal('الرصيد المتبقي', _n(totalRemaining), currency),
+          if (!hideRemaining)
+            _pfLedgerTotal('الرصيد المتبقي', _n(totalRemaining), currency),
         ]),
       ),
       pw.SizedBox(height: 10),
