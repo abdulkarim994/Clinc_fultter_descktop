@@ -33,8 +33,22 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     final prosthetics = repos.prosthetics.getAll();
     final debts = repos.debts.getAll();
 
+    // م227 — **تجميعٌ واحدٌ بالشهر بدل مرورٍ كاملٍ لكلِّ شهر.**
+    //
+    // كان كلُّ نداءِ `monthData` يمرّ على القائمتين كاملتين أربعَ مرات،
+    // فأربعةُ أشهرٍ = 16 مروراً على 8,500 صف، و24 شهراً = 96 مروراً.
+    // الآن: مرورٌ واحدٌ للتجميع، ثم كلُّ شهرٍ يعمل على دلوه وحده.
+    //
+    // والدلوُ **يساوي** ما كان `_inMonth` يختاره — لا فائقاً ولا ناقصاً
+    // (انظر برهانَ `groupByMonth`). فلا رقمَ يتغيّر.
+    final recsByMonth = groupByMonth(records);
+    final prosByMonth = groupByMonth(prosthetics);
+    const empty = <Map<String, Object?>>[];
+
     MonthData dataOf(String m) => monthData(m,
-        records: records, prosthetics: prosthetics, debts: debts);
+        records: recsByMonth[m] ?? empty,
+        prosthetics: prosByMonth[m] ?? empty,
+        debts: debts);
 
     if (detailMonth == null) {
       final months = monthsOf(records, prosthetics);
@@ -122,8 +136,11 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     // ── تفصيل شهر ──
     final m = detailMonth!;
     final d = dataOf(m);
+    // م227 — دلوُ هذا الشهر وحدَه؛ و`detailRecords` يُعيد التصفيةَ به.
+    final mRecs = recsByMonth[m] ?? empty;
+    final mPros = prosByMonth[m] ?? empty;
     final recs = detailRecords(m,
-        records: records, prosthetics: prosthetics, debts: debts);
+        records: mRecs, prosthetics: mPros, debts: debts);
 
     return Scaffold(
       appBar: AppBar(
@@ -150,10 +167,10 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
               int byDate(Map a, Map b) =>
                   norm(b['date']).compareTo(norm(a['date']));
               final allRecs = [
-                ...getMonthRecs(records, debts, m),
-                ...getMonthRegDebtPays(records, debts, m),
+                ...getMonthRecs(mRecs, debts, m),
+                ...getMonthRegDebtPays(mRecs, debts, m),
               ]..sort(byDate);
-              final mp = [...getMonthPros(prosthetics, m)]..sort(byDate);
+              final mp = [...getMonthPros(mPros, m)]..sort(byDate);
               final cfg = ref.read(appConfigProvider);
               final tables = buildTreatmentTables(allRecs,
                   fallbackPct: jsNumber(jsOr(cfg['doctorPct'], 50)));
