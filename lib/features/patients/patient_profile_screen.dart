@@ -57,6 +57,7 @@ import '../records/medical_info_dialog.dart';
 import '../records/tooth_notation.dart' show ToothLabel;
 import '../records/tooth_label_widget.dart';
 import '../records/tooth_summary.dart';
+import '../finance/money_tables.dart' show moneyTablesProvider;
 import 'patients_logic.dart'
     show
         IdentityIndex,
@@ -141,12 +142,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// (لا المرشّحة بالاسم) كي تجد دفعةُ ما قبل م181 دينَها وسجلَّها حتى
   /// خارج ترشيح العيادة، فتتبع هوية صاحبها لا «بلا رقم».
   IdentityIndex _identityIdx() {
-    final repos = ref.read(reposProvider);
-    return IdentityIndex(
-      repos.records.getAll(),
-      repos.prosthetics.getAll(),
-      repos.debts.getAll(),
-    );
+    // م231 — المصدرُ المذكّر: القوائمُ **الكاملةُ** نفسُها، بلا قراءةٍ جديدة.
+    final tb = ref.read(moneyTablesProvider);
+    return IdentityIndex(tb.records, tb.prosthetics, tb.debts);
   }
 
   /// م90 — الهوية الفعلية الآن: تُعتمد هوية الفتح ما دامت مجموعة
@@ -959,13 +957,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // بها: ترويسةُ الإجمالي/المدفوع/الديون/الزيارات تطابق صفوف الهوية
     // (_records/_pros/_debts) نفسها — إصلاح لقطة المالك 0/0/0.
     final idNow = _identityNow();
+    final tb = ref.watch(moneyTablesProvider);
     final agg =
         patientForClinic(
           name,
           clinic,
-          records: repos.records.getAll(),
-          prosthetics: repos.prosthetics.getAll(),
-          debts: repos.debts.getAll(),
+          records: tb.records,
+          prosthetics: tb.prosthetics,
+          debts: tb.debts,
           identity: idNow,
         ) ??
         PatientAgg(name);
@@ -973,8 +972,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       patient: agg,
       patientName: name,
       clinic: clinic,
-      prosthetics: repos.prosthetics.getAll(),
-      debts: repos.debts.getAll(),
+      prosthetics: tb.prosthetics,
+      debts: tb.debts,
       identity: idNow,
       idx: _identityIdx(), // م181 — الوراثة عبر الروابط
     );

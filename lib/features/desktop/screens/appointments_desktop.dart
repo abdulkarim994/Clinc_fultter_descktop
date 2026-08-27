@@ -34,6 +34,9 @@ import '../../../core/utils/uid.dart';
 import '../../../core/widgets/double_confirm.dart' show confirmDelete;
 import '../../../data/repositories/patients_repository.dart'
     show patientKeyFor, clinicKeyFor;
+import '../../appointments/appointments_table.dart'
+    show appointmentsTableProvider;
+import '../../finance/money_tables.dart' show moneyTablesProvider;
 import '../../appointments/appointments_logic.dart';
 import '../../appointments/appt_lifecycle.dart'
     show
@@ -117,7 +120,7 @@ class _DesktopAppointmentsScreenState
       if (!mounted) return;
       final repos = ref.read(reposProvider);
       final ids = archivedIdsToPurge(
-          repos.appointments.getAll(), getCurrentDate());
+          ref.read(appointmentsTableProvider), getCurrentDate());
       for (final id in ids) {
         repos.appointments.delete(id);
       }
@@ -177,18 +180,18 @@ class _DesktopAppointmentsScreenState
   /// كل مواعيد المستودع الحقيقية (المصدر 'appt' فقط — لا صفوف السجلات/
   /// التركيبات المقروءة). تُستعمل لاستعلام السلسلة والقوائم القابلة للتحرير.
   List<JMap> _realAppts() {
-    final appts = ref.watch(reposProvider).appointments.getAll();
+    final appts = ref.watch(appointmentsTableProvider);
     return [for (final a in appts) {...a}];
   }
 
   /// خريطة المواعيد الكاملة (توأم build في الهاتف) — لعرض القائمة اليمنى:
   /// تدمج مصادر القراءة الثلاثة عبر buildApptMap حرفياً.
   Map<String, List<JMap>> _apptMap() {
-    final repos = ref.watch(reposProvider);
+    final tb = ref.watch(moneyTablesProvider);
     return buildApptMap(
-      appointments: repos.appointments.getAll(),
-      records: repos.records.getAll(),
-      prosthetics: repos.prosthetics.getAll(),
+      appointments: ref.watch(appointmentsTableProvider),
+      records: tb.records,
+      prosthetics: tb.prosthetics,
     );
   }
 
@@ -385,6 +388,9 @@ class _DesktopAppointmentsScreenState
     final clinics = clinicsOf(ref.read(appConfigProvider));
     final targetDay = filterByClinic(
       [
+        // م231 — **طازجةٌ بقصد**: هذا مدخلُ قرارِ منعٍ قاطعٍ يكتب أو لا
+        //   يكتب. قراءةٌ واحدةٌ عند الحفظ لا وزنَ لها، أمّا الذاكرةُ فتجعل
+        //   صحّةَ المنع رهينةَ أن يكون كلُّ كاتبٍ قد نبض نبضتَه.
         for (final x in ref.read(reposProvider).appointments.getAll())
           if ('${x['date']}' == r.date) x,
       ],
@@ -745,9 +751,16 @@ class _DesktopAppointmentsScreenState
       builder: (_) => _AppointmentForm(
         editing: editing,
         // اقتراحات الأسماء وتعبئة الهاتف من نفس مصادر الهاتف.
-        records: ref.read(reposProvider).records.getAll(),
-        prosthetics: ref.read(reposProvider).prosthetics.getAll(),
-        debts: ref.read(reposProvider).debts.getAll(),
+        records: ref.read(moneyTablesProvider).records,
+        prosthetics: ref.read(moneyTablesProvider).prosthetics,
+        debts: ref.read(moneyTablesProvider).debts,
+        // م231 — **قراءةٌ طازجةٌ بقصد، لا مذكّرة.**
+        //
+        //   هذه القائمةُ مدخلُ **فحصِ التعارضِ والاستراحة** — قرارُ منعٍ
+        //   قاطعٌ يكتب أو لا يكتب. وقراءةٌ واحدةٌ عند فتحِ النموذج لا وزنَ
+        //   لها في الأداء (النموذجُ يُفتح بنقرة، لا لكلِّ حرف)، بينما
+        //   الاعتمادُ على ذاكرةٍ يجعل صحّةَ المنع رهينةَ أن يكون كلُّ كاتبٍ
+        //   قد نبض نبضتَه. وقد أسقطت الحزمةُ اختبارَين هنا فعلاً.
         appointments: ref.read(reposProvider).appointments.getAll(),
         // م212 — قائمةُ النموذج هي القابلةُ للكتابة المحسوبةُ أعلاه.
         clinics: formClinics,
@@ -854,7 +867,7 @@ class _DesktopAppointmentsScreenState
       // م169 — الفلتر الفعلي (قاعدة «الكل»).
       selected: _effClinicFilter(clinicsOf(cfg)),
       hasUnassigned:
-          hasUnassignedClinic(ref.watch(reposProvider).appointments.getAll()),
+          hasUnassignedClinic(ref.watch(appointmentsTableProvider)),
       onChanged: (v) {
         saveDesktopPref(ref, _kClinicKey, v, immediate: true);
         setState(() {});
@@ -1089,10 +1102,8 @@ class _FullscreenScheduleState extends ConsumerState<_FullscreenSchedule> {
                           child: _ClinicTabs(
                             clinics: clinicsOf(cfg),
                             selected: clinicFilter,
-                            hasUnassigned: hasUnassignedClinic(ref
-                                .watch(reposProvider)
-                                .appointments
-                                .getAll()),
+                            hasUnassigned: hasUnassignedClinic(
+                                ref.watch(appointmentsTableProvider)),
                             onChanged: (v) {
                               saveDesktopPref(ref, _kClinicKey, v,
                                   immediate: true);

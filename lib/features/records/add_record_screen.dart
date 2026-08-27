@@ -24,6 +24,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../../data/rates/rate_snapshot.dart';
 import '../../core/utils/ar_normalize.dart' show normPhone;
+import '../finance/money_tables.dart' show moneyTablesProvider;
 import '../patients/patients_logic.dart'
     show IdentityIndex, distinctIdentityPhones;
 import '../patients/patients_tab.dart'
@@ -435,7 +436,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   // ── الاقتراحات (الهاتف أولاً + الاسم) ──
   void _refreshNameSuggestions(String q) {
-    final repos = ref.read(reposProvider);
+    // م231 — المصدرُ المذكّرُ المشترك بدل ثلاثِ قراءاتٍ كاملةٍ **لكلِّ حرف**.
+    final tb = ref.read(moneyTablesProvider);
     setState(() {
       if (selectedPatient.isNotEmpty && q.trim() != selectedPatient.trim()) {
         selectedPatient = ''; // فكّ الربط عند تغيير الاسم (الحارس).
@@ -445,9 +447,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           : localNameSearch(
               q,
               selectedClinic: clinic,
-              records: repos.records.getAll(),
-              prosthetics: repos.prosthetics.getAll(),
-              debts: repos.debts.getAll(),
+              records: tb.records,
+              prosthetics: tb.prosthetics,
+              debts: tb.debts,
             );
     });
   }
@@ -461,13 +463,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       }
       return;
     }
-    final repos = ref.read(reposProvider);
+    final tb = ref.read(moneyTablesProvider);
     final found = phoneFirstSearch(
       phone,
       selectedClinic: clinic,
-      records: repos.records.getAll(),
-      prosthetics: repos.prosthetics.getAll(),
-      debts: repos.debts.getAll(),
+      records: tb.records,
+      prosthetics: tb.prosthetics,
+      debts: tb.debts,
     );
     if (found.isNotEmpty || suggestions.isNotEmpty) {
       setState(() => suggestions = found);
@@ -574,10 +576,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // البدء، فما طابق أبداً هويةَ مريضٍ قائم ⇒ حوار «سميّ جديد» كذباً
     // للمريض نفسه.
     final typedPhone = normPhone(phoneCtl.text);
+    final twinTb = ref.read(moneyTablesProvider);
     final rows = <Map<String, Object?>>[
       for (final r in repos.records.getByPatient(nm))
         if ('${r['clinic'] ?? ''}' == clinic) r,
-      for (final p in repos.prosthetics.getAll())
+      for (final p in twinTb.prosthetics)
         if ('${p['patient_name'] ?? p['name'] ?? ''}' == nm &&
             '${p['clinic'] ?? ''}' == clinic)
           p,
@@ -590,9 +593,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     final phones = distinctIdentityPhones(
         rows,
         IdentityIndex(
-          repos.records.getAll(),
-          repos.prosthetics.getAll(),
-          repos.debts.getAll(),
+          twinTb.records,
+          twinTb.prosthetics,
+          twinTb.debts,
         ));
 
     if (typedPhone.isEmpty) {
@@ -871,10 +874,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         : const <String>['كاش', 'تحويل'];
     _applyDefaults(clinics, services, payments);
 
-    final repos = ref.watch(reposProvider);
-    final records = repos.records.getAll();
-    final prosthetics = repos.prosthetics.getAll();
-    final debts = repos.debts.getAll();
+    final tb = ref.watch(moneyTablesProvider);
+    final records = tb.records;
+    final prosthetics = tb.prosthetics;
+    final debts = tb.debts;
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
 
@@ -2881,10 +2884,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   // ═══ لوحات تفصيل العدادات ═══
 
   void _openSheet(String kind) {
-    final repos = ref.read(reposProvider);
-    final records = repos.records.getAll();
-    final prosthetics = repos.prosthetics.getAll();
-    final debts = repos.debts.getAll();
+    final tb = ref.read(moneyTablesProvider);
+    final records = tb.records;
+    final prosthetics = tb.prosthetics;
+    final debts = tb.debts;
     final cur = ref.read(currencyProvider);
     final n = formatNumber;
 
