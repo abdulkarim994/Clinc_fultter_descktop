@@ -30,7 +30,7 @@ import '../settings/analyses3.dart' show triVisibleInMonth;
 // م170 — العيادات المؤرشفة (عرض تاريخي) واللقطات المجمدة للمحذوفة.
 import '../settings/clinic_admin.dart'
     show FrozenRow, archivedClinicsOf, frozenRowsForMonth, frozenTotalsForMonth;
-import 'finance_screen.dart' show financeRevProvider;
+import 'money_tables.dart' show moneyTablesProvider;
 import 'treasury_logic.dart';
 import 'treasury_tables.dart';
 
@@ -48,13 +48,14 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
   bool _totalsView = false;
 
   TreasurySlice _slice() {
-    ref.watch(financeRevProvider);
-    final repos = ref.watch(reposProvider);
+    // م231 — المصدرُ المذكّر: صفرُ قراءةٍ عند تبديل «الإجمالي/التفصيل»
+    // ومنتقي الشهر والعملة. (`financeRevProvider` يراقبه المزوّدُ نفسُه.)
+    final tb = ref.watch(moneyTablesProvider);
     return TreasurySlice(
       ref.watch(selectedMonthProvider),
-      records: repos.records.getAll(),
-      prosthetics: repos.prosthetics.getAll(),
-      debts: repos.debts.getAll(),
+      records: tb.records,
+      prosthetics: tb.prosthetics,
+      debts: tb.debts,
     );
   }
 
@@ -62,7 +63,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
   Widget build(BuildContext context) {
     final s = _slice();
     final repos = ref.watch(reposProvider);
-    final records = repos.records.getAll().cast<Map<String, Object?>>();
+    final records = ref.watch(moneyTablesProvider).records;
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
     final n = formatNumber;
@@ -262,15 +263,15 @@ class _TreasuryDetailScreenState
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(financeRevProvider);
+    final tb = ref.watch(moneyTablesProvider);
     final repos = ref.watch(reposProvider);
     final s = TreasurySlice(
       widget.month,
-      records: repos.records.getAll(),
-      prosthetics: repos.prosthetics.getAll(),
-      debts: repos.debts.getAll(),
+      records: tb.records,
+      prosthetics: tb.prosthetics,
+      debts: tb.debts,
     );
-    final records = repos.records.getAll().cast<Map<String, Object?>>();
+    final records = tb.records;
     final isClinic = widget.sel.startsWith('c:');
     final clinic = isClinic ? widget.sel.substring(2) : '';
     final title = isClinic
@@ -366,11 +367,8 @@ class _TreasuryDetailScreenState
               cases: prosCaseRows(
                 s,
                 clinic,
-                allDebts:
-                    repos.debts.getAll().cast<Map<String, Object?>>(),
-                allPros: repos.prosthetics
-                    .getAll()
-                    .cast<Map<String, Object?>>(),
+                allDebts: tb.debts,
+                allPros: tb.prosthetics,
                 doctorPct: doctorPct,
               ),
               doctorPct: doctorPct,

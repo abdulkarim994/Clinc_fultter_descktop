@@ -39,6 +39,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/providers.dart' show appConfigProvider, reposProvider;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
+import '../../finance/money_tables.dart' show moneyTablesProvider;
 import '../../appointments/appointments_logic.dart'
     show
         JMap,
@@ -308,8 +309,8 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     final mergedMap = buildApptMap(
       appointments: weekRepos.appointments
           .getByDateRange(_ymd(_weekStart), _ymd(weekEnd)),
-      records: weekRepos.records.getAll(),
-      prosthetics: weekRepos.prosthetics.getAll(),
+      records: ref.watch(moneyTablesProvider).records,
+      prosthetics: ref.watch(moneyTablesProvider).prosthetics,
     );
     // الصفوف الحقيقية تُجرَّد من علامة _src العارضة قبل بلوغ مسارات
     // الكتابة (upsertLocal ينشر الخريطة كاملة)؛ المشتقة تُبقيها كوسم
@@ -477,8 +478,7 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
               'حجزٌ من سجل الزيارة («${a['name']}») — يُدار من ملف المريض')));
       return;
     }
-    final repos = ref.read(reposProvider);
-    final debts = repos.debts.getAll();
+    final debts = ref.read(moneyTablesProvider).debts;
     showDialog<void>(
       context: context,
       barrierColor: const Color.fromRGBO(10, 48, 36, .45),

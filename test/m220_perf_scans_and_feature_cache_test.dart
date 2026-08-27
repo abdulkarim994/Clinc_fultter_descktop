@@ -225,15 +225,26 @@ void main() {
       final before = wizard.substring(0, sheetStart);
       final inside = wizard.substring(sheetStart);
 
-      // القراءاتُ الأربعُ صارت قبل فتحِ الورقة.
-      for (final r in [
-        'repos.records.getAll()',
-        'repos.prosthetics.getAll()',
-        'repos.debts.getAll()',
-        'repos.appointments.getAll()',
+      // المصادرُ الأربعُ تُربَط **قبل** فتحِ الورقة.
+      //
+      // م231 حدّث هذا الحارس: كان يطلب النصَّ الحرفيَّ
+      // `repos.records.getAll()` فوق الورقة، وصار المالُ يأتي من المصدر
+      // المذكّر — أي **صفرُ قراءةٍ** لا «قراءةٌ مرفوعة»، وهو أقوى من الشرط
+      // الأصلي لا أضعف. فالحارسُ يفحص المقصدَ: كلُّ متغيّرٍ مربوطٌ فوق
+      // الورقة، والمالُ من المذكّر، والمواعيدُ **طازجةٌ بقصد** لأنها مدخلُ
+      // فحصِ التعارض (قرارُ منعٍ قاطع — انظر م231).
+      for (final v in [
+        'final records =',
+        'final prosthetics =',
+        'final debts =',
+        'final appointments =',
       ]) {
-        expect(before.contains(r), isTrue, reason: 'رُفعت فوق الورقة: $r');
+        expect(before.contains(v), isTrue, reason: 'مربوطٌ فوق الورقة: $v');
       }
+      expect(before.contains('ref.read(moneyTablesProvider)'), isTrue,
+          reason: 'مالُ الورقة من المصدر المذكّر — لا مسحٌ أصلاً');
+      expect(before.contains('repos.appointments.getAll()'), isTrue,
+          reason: 'والمواعيدُ طازجةٌ: فحصُ التعارض لا يُبنى على ذاكرة');
       // ولا واحدةَ منها بقيت داخل الباني الذي يُعاد مع كلِّ `setSheet`.
       expect(inside.contains('.getAll()'), isFalse,
           reason: 'الجذر: أربعةُ مسوحٍ كاملةٍ مع كلِّ حرفٍ يُكتب');

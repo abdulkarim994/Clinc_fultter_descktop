@@ -35,6 +35,8 @@ import '../../data/repositories/patients_repository.dart'
 import '../patients/patients_tab.dart'
     show patientSearchProvider, patientsRevProvider;
 import '../shell/app_shell.dart' show activeTabProvider;
+import '../finance/money_tables.dart' show moneyTablesProvider;
+import 'appointments_table.dart' show appointmentsTableProvider;
 import 'appointments_logic.dart';
 import 'appt_lifecycle.dart' hide JMap;
 
@@ -225,7 +227,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   void _purgeOldArchive() {
     final repos = ref.read(reposProvider);
     final ids =
-        archivedIdsToPurge(repos.appointments.getAll(), getCurrentDate());
+        archivedIdsToPurge(ref.read(appointmentsTableProvider), getCurrentDate());
     for (final id in ids) {
       repos.appointments.delete(id);
     }
@@ -331,11 +333,12 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   Widget build(BuildContext context) {
     ref.watch(apptRevProvider);
     ref.watch(apptClinicProvider);
-    final repos = ref.watch(reposProvider);
-    final appointments = repos.appointments.getAll();
-    final records = repos.records.getAll();
-    final prosthetics = repos.prosthetics.getAll();
-    final debts = repos.debts.getAll();
+    // م231 — مصدرانِ مذكّران: نقرةُ اليوم لا تقرأ صفاً واحداً.
+    final appointments = ref.watch(appointmentsTableProvider);
+    final tb = ref.watch(moneyTablesProvider);
+    final records = tb.records;
+    final prosthetics = tb.prosthetics;
+    final debts = tb.debts;
     final cfg = ref.watch(appConfigProvider);
     final centerName = '${jsOr(cfg['centerName'], 'المركز')}';
     final currency = ref.watch(currencyProvider);
@@ -1784,9 +1787,12 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     // (`Navigator.pop` ثم `_bump`) — فلا تحتاج الورقةُ يوماً أن ترى صفاً
     // كُتب في عمرها. والاقتراحاتُ نفسُها من نفسِ الصفوف ⇒ نتيجةٌ مطابقة.
     final repos = ref.read(reposProvider);
-    final records = repos.records.getAll();
-    final prosthetics = repos.prosthetics.getAll();
-    final debts = repos.debts.getAll();
+    final wTb = ref.read(moneyTablesProvider);
+    final records = wTb.records;
+    final prosthetics = wTb.prosthetics;
+    final debts = wTb.debts;
+    // م231 — طازجةٌ بقصد: مدخلُ فحصِ التعارض والاستراحة (انظر نظيرَه
+    // المكتبيَّ). قراءةٌ واحدةٌ عند فتح الورقة لا وزنَ لها.
     final appointments = repos.appointments.getAll();
 
     showModalBottomSheet<void>(
