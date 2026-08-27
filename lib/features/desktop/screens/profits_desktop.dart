@@ -170,7 +170,7 @@ class _DesktopProfitsScreenState
         child: switch (view) {
           'statement' => const StatementSection(),
           'yearly' => _yearlyBody(records, prosthetics, debts, cfg, cur,
-              clinics, doctorPct, ratesOn),
+              clinics, doctorPct, ratesOn, years),
           _ => _monthlyBody(records, prosthetics, debts, cfg, cur,
               clinics, doctorPct, ratesOn),
         },
@@ -259,6 +259,10 @@ class _DesktopProfitsScreenState
     List<String> clinics,
     num doctorPct,
     bool ratesOn,
+    // م220 — `years` تأتي محسوبةً من `build` بدل إعادةِ حسابها هنا: كانت
+    // دالةُ استخراجِ السنوات تُنادى مرتين في كلِّ إعادةِ بناءٍ للعرض
+    // السنوي، وكلُّ نداءٍ مرورٌ كاملٌ على الجدولين. نفسُ القائمة.
+    List<String> years,
   ) {
     final repos = ref.read(reposProvider);
     final n = formatNumber;
@@ -276,7 +280,6 @@ class _DesktopProfitsScreenState
       frozenRowsOf: frozenOf,
     );
     final prevYear = '${int.parse(selectedYear) - 1}';
-    final years = profitYears(records, prosthetics);
     final prev = years.contains(prevYear)
         ? yearReport(
             prevYear,

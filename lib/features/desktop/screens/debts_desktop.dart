@@ -173,7 +173,11 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
         child: _DebtDetailPanel(
           debt: dd,
           cur: cur,
-          records: repos.records.getAll(),
+          // م220 — حُذف من هنا تمريرُ مسحٍ كاملٍ لجدول السجلات إلى لوحة
+          // التفاصيل: كان يُمرَّر إلى حقلٍ **لا يقرؤه سطرٌ واحد** في اللوحة
+          // (قِيس: الحقلُ يظهر مرتين — تصريحاً وتمريراً — ولا قراءةَ له).
+          // وبحثُ هذه الشاشة يُعيد البناءَ مع كلِّ حرف ⇒ المسحُ يتكرّر معه.
+          // حُذف الوسيطُ والحقلُ معاً.
           onClose: () => setState(() => _selected = null),
           onInstallment: () => _openInstallmentDialog(dd),
           onPayHistory: () => _openPayPopup(dd),
@@ -953,7 +957,6 @@ class _DebtDetailPanel extends StatelessWidget {
   const _DebtDetailPanel({
     required this.debt,
     required this.cur,
-    required this.records,
     required this.onClose,
     required this.onInstallment,
     required this.onPayHistory,
@@ -966,7 +969,8 @@ class _DebtDetailPanel extends StatelessWidget {
 
   final _JMap debt;
   final String cur;
-  final List<_JMap> records;
+  // م220 — حُذف من هنا حقلُ السجلات: حقلٌ ميّتٌ كان يستهلك مسحاً كاملاً
+  // للجدول في كلِّ إعادةِ بناء، ولا يقرؤه شيء.
   final VoidCallback onClose;
   final VoidCallback onInstallment;
   final VoidCallback onPayHistory;
