@@ -214,6 +214,16 @@ class SupabaseAuthService implements AuthService {
     // المنشئ عند الإقلاع التالي فتُستعاد هوية سابقة. على جهاز عيادة مشترك
     // هذا تسريب رموز بين حسابين، وعكسُ ما طلبه المستخدم صراحةً.
     if (!remember) _store.delete();
+    return _adoptSession(session, remember: remember);
+  }
+
+  /// م242 — إرساءُ جلسةٍ واردةٍ وجعلُها الجلسةَ الحيّة.
+  ///
+  /// استُخرج من ذيل [login] حرفياً كي يستعمله [confirmSignup] بلا نسخ:
+  /// نسخُ أربعةِ أسطرٍ من إدارةِ جلسةٍ هو بالضبط كيف يفترق التوأمان
+  /// (§17-٣) — ولو سها أحدُهما عن `_scheduleRefresh` لانتهت جلسةُ
+  /// المستخدم صامتةً بعد ساعة.
+  AuthUser _adoptSession(GotrueSession session, {required bool remember}) {
     _persist = remember;
     _session = session;
     _explicitLogoutPending = false;
@@ -222,11 +232,54 @@ class SupabaseAuthService implements AuthService {
     return AuthUser(uid: session.userId, email: session.email);
   }
 
+  /// م242 — التسجيل: النتيجةُ تقول هل اكتمل الحساب أم ينتظر رمزاً.
+  ///
+  /// GoTrue يعيد جلسةً حين يكون `mailer_autoconfirm` مفعَّلاً، ومستخدماً
+  /// **بلا رمز وصول** حين يكون التأكيدُ مطلوباً. فنقرأ الفرقَ من الردّ
+  /// نفسِه لا من إعدادٍ مكتوبٍ في التطبيق — فيعمل الكودُ في الحالتين،
+  /// ويصير قلبُ المفتاح في لوحة Supabase بلا تغييرِ سطرٍ هنا.
+  ///
+  /// ولا تُرسى الجلسةُ العائدة هنا عمداً: السلوكُ القائم أن يُنهي
+  /// المستخدمُ بتسجيل دخولٍ صريح، وتغييرُه لم يُطلب.
   @override
-  Future<void> register(String email, String password) async {
+  Future<RegisterOutcome> register(String email, String password) async {
     final err = validateCredentials(email, password);
     if (err != null) throw AuthException(err);
-    await client.signUp(email.trim(), password);
+    final session = await client.signUp(email.trim(), password);
+    return (session == null || session.accessToken.isEmpty)
+        ? RegisterOutcome.needsEmailCode
+        : RegisterOutcome.done;
+  }
+
+  /// م242 — إتمامُ التسجيل بالرمز ثم **الدخولُ فوراً** بالجلسة العائدة.
+  @override
+  Future<AuthUser> confirmSignup({
+    required String email,
+    required String code,
+    bool remember = true,
+  }) async {
+    final em = email.trim();
+    if (em.isEmpty || code.trim().isEmpty) {
+      throw AuthException('أدخل الرمز المرسل إلى بريدك');
+    }
+    final session = await client.verifySignupCode(em, code);
+    // م88 — محرّك جلسة واحد: نفسُ حارسِ [login]، فلا يبقى محرّكان.
+    final bridge = sdk;
+    if (bridge != null && bridge.current() != null) {
+      await bridge.signOut();
+    }
+    if (!remember) _store.delete();
+    return _adoptSession(session, remember: remember);
+  }
+
+  /// م243 — إعادةُ إرسال رمز التأكيد.
+  @override
+  Future<void> resendSignupCode(String email) async {
+    final em = email.trim();
+    if (em.isEmpty || !em.contains('@')) {
+      throw AuthException('أدخل بريداً إلكترونياً صحيحاً');
+    }
+    await client.resendSignup(em);
   }
 
   /// م180/د — إرسال بريد إعادة تعيين كلمة المرور عبر GoTrue.

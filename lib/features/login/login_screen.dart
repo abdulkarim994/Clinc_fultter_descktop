@@ -7,11 +7,17 @@
 /// كبسولة ذهبية — **بلا أي تغيير في السلوك**.
 library;
 
+import 'dart:async' show Timer;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/auth/auth_contracts.dart'
+    show RegisterOutcome, kEmailOtpLength;
 import '../../core/widgets/app_toast.dart' show captureAppToast, showAppToast;
+import '../desktop/desktop_gate.dart' show isDesktopUi;
+import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 
 // لوحة الهوية (نفس الشريط/الهيدر).
 const _brand600 = Color(0xFF15604A);
@@ -134,8 +140,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
-                'أدخل بريد حسابك وسنرسل لك رمز تحقق مكوَّناً من 6 أرقام.',
+              Text(
+                'أدخل بريد حسابك وسنرسل لك رمز تحقق مكوَّناً من '
+                '$kEmailOtpLength أرقام.',
                 style: TextStyle(fontSize: 12.5, height: 1.6),
               ),
               const SizedBox(height: 10),
@@ -186,6 +193,73 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
+  /// م242 — حوارُ مصادقةٍ **بتصميمٍ يناسب كلَّ منصّة** (قاعدةُ المالك
+  /// 2026-08-28: كلُّ تعديلٍ للهاتف والمكتب معاً، وبتصميمٍ يليق بشاشة كلٍّ
+  /// منهما، وبهوية التطبيق نفسِها).
+  ///
+  /// المكتب يستعمل [showDesktopDialog] — سطحُ الحوار المعتمد في التطبيق
+  /// بترويسته وعرضه المضبوط؛ والهاتف يبقى على `AlertDialog`. وكان
+  /// حوارُ الاستعادة (م186) يستعمل الحوارَ العاديَّ على المنصّتين، فبدا
+  /// على المكتب مربّعاً صغيراً غريباً عن بقية حواراته — وقد وُوئم هنا مع
+  /// حوار التسجيل بمصدرٍ واحد كي لا يفترق التوأمان ثانيةً (§17-٣).
+  Future<T?> _authDialog<T>({
+    required String title,
+    required Widget Function(void Function(void Function()) setDialog) content,
+    required List<Widget> Function(
+      BuildContext dctx,
+      void Function(void Function()) setDialog,
+    ) actions,
+    Key? key,
+  }) {
+    Widget body(BuildContext dctx) => StatefulBuilder(
+          builder: (dctx, setDialog) => isDesktopUi(context)
+              ? Column(
+                  key: key,
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    content(setDialog),
+                    const SizedBox(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        for (final a in actions(dctx, setDialog)) ...[
+                          a,
+                          const SizedBox(width: 8),
+                        ],
+                      ],
+                    ),
+                  ],
+                )
+              : AlertDialog(
+                  key: key,
+                  title: Text(title,
+                      style: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w900)),
+                  content: SingleChildScrollView(child: content(setDialog)),
+                  actions: actions(dctx, setDialog),
+                ),
+        );
+
+    if (isDesktopUi(context)) {
+      return showDesktopDialog<T>(
+        context,
+        title: title,
+        width: 460,
+        barrierDismissible: false,
+        builder: body,
+      );
+    }
+    return showDialog<T>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: body(dctx),
+      ),
+    );
+  }
+
   /// م186 — الخطوة الثانية: الرمز + الكلمة الجديدة وتأكيدها. الخطأ يُعرض
   /// **داخل الحوار** (لا يُغلق) كي يصحح المستخدم الرمز ويعيد مباشرة.
   Future<void> _resetWithCode(String email) async {
@@ -194,18 +268,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final confirmCtl = TextEditingController();
     var busy = false;
     String dialogError = '';
-    final done = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dctx) => StatefulBuilder(
-        builder: (dctx, setDialog) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            key: const Key('reset-dialog'),
-            title: const Text('أدخل الرمز وكلمة المرور الجديدة',
-                style:
-                    TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
-            content: Column(
+    final done = await _authDialog<bool>(
+      key: const Key('reset-dialog'),
+      title: 'أدخل الرمز وكلمة المرور الجديدة',
+      content: (setDialog) => Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
@@ -218,17 +284,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   key: const Key('reset-code'),
                   controller: codeCtl,
                   keyboardType: TextInputType.number,
-                  maxLength: 6,
+                  // م242 — كان 6 والخادمُ يولّد 8: تعذّرت كتابةُ الرمز كاملاً.
+                  maxLength: kEmailOtpLength,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w900,
                       letterSpacing: 8),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
                     counterText: '',
-                    hintText: '• • • • • •',
-                    border: OutlineInputBorder(),
+                    hintText: '•  ' * kEmailOtpLength,
+                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -263,13 +330,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ],
               ],
-            ),
-            actions: [
-              TextButton(
-                  onPressed:
-                      busy ? null : () => Navigator.pop(dctx, false),
-                  child: const Text('إلغاء')),
-              FilledButton(
+      ),
+      actions: (dctx, setDialog) => [
+        TextButton(
+            onPressed: busy ? null : () => Navigator.pop(dctx, false),
+            child: const Text('إلغاء')),
+        FilledButton(
                 key: const Key('reset-submit'),
                 onPressed: busy
                     ? null
@@ -301,15 +367,148 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         }
                       },
                 child: Text(busy ? 'جار التحقق...' : 'تعيين كلمة المرور'),
-              ),
-            ],
-          ),
         ),
-      ),
+      ],
     );
     _dialogCtls.addAll([codeCtl, passCtl, confirmCtl]);
     if (done == true && mounted) {
       showAppToast(context, 'تم تغيير كلمة المرور — سجّل الدخول بها الآن');
+    }
+  }
+
+  /// م242 — حوارُ رمز تأكيد التسجيل: يُدخل الرمزَ **فيدخل فوراً**.
+  ///
+  /// طلبُ المالك حرفياً: «بمجرد يدخل الرمز بسجل دخول فوراً كالمعتاد
+  /// (بدون الرجوع لواجهة تسجيل الدخول)». وهو ممكنٌ بنيوياً لأن نقطة
+  /// `verify` تعيد **جلسةً كاملة** — فلا حاجة لدورةِ دخولٍ ثانية.
+  ///
+  /// [password] تُمرَّر لأن مُتحقِّق فتح القفل (م79) يحتاج الكلمةَ الصريحة،
+  /// وهذه آخرُ لحظةٍ تمرّ فيها. ولولاها لدخل مستخدمُ التسجيل بلا مُتحقِّق
+  /// فتعذّر عليه فتحُ القفل بلا إنترنت — فرقٌ صامتٌ بينه وبين مستخدم الدخول.
+  ///
+  /// م243 — «إعادة إرسال» بمهلةِ تهدئةٍ **ظاهرة**: بريدُ Supabase محدودٌ
+  /// بعددٍ في الساعة، ونقراتٌ متتالية تحرق الحصّة فيبقى المستخدمُ بلا رمز.
+  Future<void> _confirmSignupWithCode(String email, String password) async {
+    final codeCtl = TextEditingController();
+    _dialogCtls.add(codeCtl);
+    var busy = false;
+    var cooldown = 0;
+    Timer? ticker;
+    String dialogError = '';
+
+    final done = await _authDialog<bool>(
+      key: const Key('signup-code-dialog'),
+      title: 'أكّد بريدك للدخول',
+      content: (setDialog) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'أرسلنا رمزاً من $kEmailOtpLength أرقام إلى $email — تحقق من '
+            'صندوق الوارد أو الرسائل غير المرغوبة.',
+            style: const TextStyle(fontSize: 12, height: 1.6),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const Key('signup-code'),
+            controller: codeCtl,
+            keyboardType: TextInputType.number,
+            maxLength: kEmailOtpLength,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 8),
+            decoration: InputDecoration(
+              isDense: true,
+              counterText: '',
+              hintText: '•  ' * kEmailOtpLength,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          if (dialogError.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              dialogError,
+              key: const Key('signup-code-error'),
+              style: const TextStyle(color: Color(0xFFC62828), fontSize: 12),
+            ),
+          ],
+          const SizedBox(height: 6),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              key: const Key('signup-resend'),
+              onPressed: (busy || cooldown > 0)
+                  ? null
+                  : () async {
+                      setDialog(() => dialogError = '');
+                      try {
+                        await ref
+                            .read(authProvider.notifier)
+                            .resendSignupCode(email);
+                        setDialog(() => cooldown = 60);
+                        ticker?.cancel();
+                        ticker = Timer.periodic(
+                          const Duration(seconds: 1),
+                          (t) {
+                            if (cooldown <= 1) t.cancel();
+                            setDialog(() => cooldown -= 1);
+                          },
+                        );
+                      } catch (e) {
+                        setDialog(() =>
+                            dialogError = '$e'.replaceFirst('Exception: ', ''));
+                      }
+                    },
+              child: Text(
+                cooldown > 0
+                    ? 'إعادة الإرسال بعد $cooldown ثانية'
+                    : 'لم يصلك الرمز؟ إعادة الإرسال',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: (dctx, setDialog) => [
+        TextButton(
+            onPressed: busy ? null : () => Navigator.pop(dctx, false),
+            child: const Text('لاحقاً')),
+        FilledButton(
+          key: const Key('signup-code-submit'),
+          onPressed: busy
+              ? null
+              : () async {
+                  setDialog(() {
+                    busy = true;
+                    dialogError = '';
+                  });
+                  try {
+                    await ref
+                        .read(authProvider.notifier)
+                        .confirmSignupAndSignIn(
+                          email: email,
+                          code: codeCtl.text,
+                          password: password,
+                          remember: _remember,
+                        );
+                    if (dctx.mounted) Navigator.pop(dctx, true);
+                  } catch (e) {
+                    setDialog(() {
+                      busy = false;
+                      dialogError = '$e'.replaceFirst('Exception: ', '');
+                    });
+                  }
+                },
+          child: Text(busy ? 'جار التحقق...' : 'تأكيد ودخول'),
+        ),
+      ],
+    );
+    ticker?.cancel();
+    // النجاح ⇒ الحالةُ صارت SignedIn وشجرةُ التطبيق بدّلت الشاشة بنفسها:
+    // لا `setState` هنا ولا رجوعَ لتبويب الدخول.
+    if (done != true && mounted) {
+      setState(() => _error =
+          'بريدك لم يُؤكَّد بعد — سجّل الدخول وسنطلب الرمز مجدداً.');
     }
   }
 
@@ -363,7 +562,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           .read(authProvider.notifier)
           .login(_email.text, _password.text, _remember);
     } catch (e) {
-      setState(() => _error = '$e'.replaceFirst('Exception: ', ''));
+      final msg = '$e'.replaceFirst('Exception: ', '');
+      // م243 — **المسارُ المنسيّ**: مَن سجّل ثم أغلق التطبيق قبل إدخال
+      // الرمز يبقى محبوساً للأبد — لا يدخل لأن بريده غيرُ مؤكَّد، ولا
+      // يُعاد تسجيله لأن الحساب موجود. فالتقاطُ الرفض هنا يفتح الحوارَ
+      // نفسَه بإعادة إرساله، ويُنهيه بالدخول. بلا هذا لا تكون الميزةُ
+      // مكتملةً بل فخّاً.
+      if (msg.contains('لم يتم تأكيده')) {
+        if (!mounted) return;
+        setState(() => _loading = false);
+        await _confirmSignupWithCode(_email.text.trim(), _password.text);
+        return;
+      }
+      setState(() => _error = msg);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -381,9 +592,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
     final messenger = captureAppToast(context); // م239
     try {
-      await ref
+      // م242 — النيّةُ تأتي من ردّ الخادم لا من إعدادٍ مكتوبٍ هنا، فيعمل
+      // المساران بلا تغييرِ سطرٍ عند قلبِ مفتاح تأكيد البريد في Supabase.
+      final outcome = await ref
           .read(authProvider.notifier)
           .register(_email.text, _password.text);
+      if (!mounted) return;
+      if (outcome == RegisterOutcome.needsEmailCode) {
+        final email = _email.text.trim();
+        final password = _password.text;
+        _confirm.clear();
+        setState(() => _loading = false);
+        await _confirmSignupWithCode(email, password);
+        return;
+      }
       messenger.show('تم إنشاء الحساب — سجّل الدخول الآن');
       _confirm.clear();
       setState(() => _showRegister = false);
@@ -577,6 +799,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
           // ── الصف ١: البريد الإلكتروني (مشترك) ──
           TextField(
+            key: const Key('login-email'), // م242 — مقبضُ اختبار
             controller: _email,
             keyboardType: TextInputType.emailAddress,
             style: const TextStyle(
@@ -588,6 +811,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
           // ── الصف ٢: كلمة المرور (مشتركة، بعين الإظهار) ──
           TextField(
+            key: const Key('login-password'), // م242 — مقبضُ اختبار
             controller: _password,
             obscureText: !_showPassword,
             onSubmitted: (_) => _showRegister ? _register() : _login(),

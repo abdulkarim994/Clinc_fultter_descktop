@@ -116,8 +116,10 @@ class LocalAuthService implements AuthService {
     return user;
   }
 
+  /// م242 — الوضع المحلي بلا خادمِ بريد: لا رمزَ ولا تأكيد، فالحسابُ
+  /// جاهزٌ فور إنشائه ⇒ [RegisterOutcome.done] دائماً.
   @override
-  Future<void> register(String email, String password) async {
+  Future<RegisterOutcome> register(String email, String password) async {
     final err = validateCredentials(email, password);
     if (err != null) throw Exception(err);
     final em = email.trim().toLowerCase();
@@ -127,6 +129,29 @@ class LocalAuthService implements AuthService {
     }
     accounts[em] = hashPassword(password);
     _saveMeta(_accountsKey, jsonEncode(accounts));
+    return RegisterOutcome.done;
+  }
+
+  /// م242 — الوضع المحلي لا يُصدر رموزاً أصلاً، ولا يُنادى هذا عملياً
+  /// لأن [register] لا تعيد [RegisterOutcome.needsEmailCode] هنا أبداً.
+  /// والصراحةُ خيرٌ من صمتٍ يُوهم النجاح.
+  @override
+  Future<AuthUser> confirmSignup({
+    required String email,
+    required String code,
+    bool remember = true,
+  }) async {
+    throw Exception(
+      'تأكيد البريد يحتاج اتصالاً بالخادم — الوضع المحلي بلا بريد.',
+    );
+  }
+
+  /// م243 — كسابقتها: لا بريدَ في الوضع المحلي.
+  @override
+  Future<void> resendSignupCode(String email) async {
+    throw Exception(
+      'إعادة إرسال الرمز تحتاج اتصالاً بالخادم — الوضع المحلي بلا بريد.',
+    );
   }
 
   /// م180/د — الوضع المحلي بلا خادم بريد: نُفصح بصراحة بدل صمتٍ مضلِّل.

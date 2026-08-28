@@ -33,11 +33,54 @@ class AuthUser {
   final String? displayName;
 }
 
+/// م242 — طولُ رمزِ البريد الذي يولّده الخادم.
+///
+/// 🔴 **يجب أن يطابق `mailer_otp_length` في إعداد مشروع Supabase** — وهو
+/// **٨** لا ٦. وقد كان حقلُ رمز الاستعادة (م186) مقيَّداً بـ`maxLength: 6`
+/// ونصُّه يَعِد بـ«٦ أرقام»، فكان المستخدم **يعجز فعلياً عن كتابة رمزه
+/// كاملاً** — عِلَّةٌ حيّةٌ كشفها فحصُ الإعداد في م241 لا اختبارٌ ولا بلاغ.
+/// فلا تُثبّت الطولَ في مكانين: اقرأه من هنا.
+const int kEmailOtpLength = 8;
+
+/// م242 — نتيجةُ التسجيل: هل اكتمل الحساب، أم ينتظر رمزَ تأكيدِ البريد؟
+///
+/// الحاجةُ إليه: `signUp` في GoTrue يعيد **جلسةً** حين يكون تأكيدُ البريد
+/// معطَّلاً (`mailer_autoconfirm`)، و**مستخدماً بلا جلسة** حين يكون مفعَّلاً
+/// — والفرقُ يقرّره إعدادُ المشروع لا الكود. فبإرجاع النيّة صريحةً تعمل
+/// الواجهةُ في الحالتين بلا تغييرِ سطرٍ عند قلبِ المفتاح.
+enum RegisterOutcome {
+  /// الحساب جاهزٌ بلا رمز — الوضعُ المحليّ، أو السحابةُ بتأكيدٍ معطَّل.
+  done,
+
+  /// أُرسل رمزٌ إلى البريد ⇒ على الواجهة أن تطلبه ثم تُنهي بـ`confirmSignup`.
+  needsEmailCode,
+}
+
 abstract interface class AuthService {
   AuthUser? restoreSession();
   Future<AuthUser> login(String email, String password, {bool remember});
-  Future<void> register(String email, String password);
+
+  /// م242 — يعيد [RegisterOutcome] بدل `void`: انظر توثيقَ التعداد.
+  Future<RegisterOutcome> register(String email, String password);
   Future<void> logout();
+
+  /// م242 — إتمامُ التسجيل برمز البريد. التحقّقُ يعيد **جلسةً كاملة**
+  /// تُرسى فوراً — فيدخل المستخدمُ مباشرةً بلا رجوعٍ لواجهة الدخول (طلبُ
+  /// المالك صراحةً). توأمُ [confirmPasswordReset] في المسار والأخطاء.
+  ///
+  /// الوضع المحلي يرمي [AuthException] برسالة عربية صريحة — لا صمت.
+  Future<AuthUser> confirmSignup({
+    required String email,
+    required String code,
+    bool remember,
+  });
+
+  /// م243 — إعادةُ إرسال رمز التأكيد لبريدٍ سجّل ولم يؤكّد بعد.
+  ///
+  /// 🔴 بريدُ Supabase محدودٌ بعددٍ في الساعة — فالواجهةُ مسؤولةٌ عن
+  /// مهلةِ تهدئةٍ **ظاهرة** قبل السماح بالإعادة، وإلا أحرق المستخدمُ
+  /// حصّتَه بنقراتٍ متتالية ثم بقي بلا رمز.
+  Future<void> resendSignupCode(String email);
 
   /// م180/د — «نسيت كلمة المرور»: يرسل بريد إعادة التعيين. الوضع المحلي
   /// (بلا سحابة) يرمي [AuthException] برسالة عربية صريحة — لا صمت.

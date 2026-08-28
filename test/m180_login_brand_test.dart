@@ -35,8 +35,23 @@ class _FakeAuth implements AuthService {
           {bool remember = false}) async =>
       throw UnimplementedError();
 
+  /// م242 — العقدُ صار يعيد النيّة: هذا المزيَّفُ يخدم اختبارَ الاستعادة
+  /// وحدَه، فلا رمزَ تسجيلٍ فيه ⇒ [RegisterOutcome.done] دائماً.
   @override
-  Future<void> register(String email, String password) async {}
+  Future<RegisterOutcome> register(String email, String password) async =>
+      RegisterOutcome.done;
+
+  @override
+  Future<AuthUser> confirmSignup({
+    required String email,
+    required String code,
+    bool remember = true,
+  }) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> resendSignupCode(String email) async =>
+      throw UnimplementedError();
 
   @override
   Future<void> logout() async {}
