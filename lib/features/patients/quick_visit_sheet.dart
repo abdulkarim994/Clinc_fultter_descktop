@@ -134,8 +134,9 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
   void initState() {
     super.initState();
     final cfg = ref.read(appConfigProvider);
-    final payments = _list(cfg, 'payments');
-    if (payments.isNotEmpty) payment = payments.first;
+    // م236 — الافتراضُ من القائمة الفعّالة (المرتدَّة عند الفراغ)، فلا
+    // يبقى `payment` نصاً فارغاً حين تخلو الإعدادات.
+    payment = _payments(cfg).first;
   }
 
   @override
@@ -195,6 +196,19 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
       cfg[key] is List
           ? [for (final e in cfg[key] as List) '$e']
           : const [];
+
+  // م236 — طرقُ الدفع الفعّالة: ارتدادٌ افتراضيٌّ حين تكون القائمةُ غائبةً
+  // أو فارغة — **توأمُ الشاشة الكاملة حرفياً** (add_record_screen: نفسُ
+  // الثابتِ ونفسُ الترتيب). كانت الورقةُ السريعةُ **تُخفي الحقلَ** بدلَ
+  // الارتداد فيُحفظ السجلُّ بلا طريقةِ دفعٍ أصلاً — بلاغ المالك
+  // 2026-08-28. ولا يُصلَح بالبذر في الإعدادات: الحسابُ القائم قد لا
+  // يمرّ بمعالجِ التهيئة (م143) مرةً أخرى أبداً.
+  static const List<String> _payFallback = <String>['كاش', 'تحويل'];
+
+  List<String> _payments(Map<String, Object?> cfg) {
+    final fromCfg = _list(cfg, 'payments');
+    return fromCfg.isEmpty ? _payFallback : fromCfg;
+  }
 
   void _snack(String msg) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -415,7 +429,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
     final cfg = ref.watch(appConfigProvider);
     // م59 — كل المعالجات بما فيها التركيبات (قسمها المضغوط أدناه).
     final services = _list(cfg, 'services');
-    final payments = _list(cfg, 'payments');
+    final payments = _payments(cfg); // م236 — مرتدَّةٌ لا تفرغ أبداً
     final cur = '${jsOr(cfg['currency'], 'د.ل')}';
     final prices = cfg['servicePrices'];
     // م162 — أنواع المختبر المختار وحده (لكل معمل تركيباته وأسعاره).
@@ -663,11 +677,8 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                 ),
               ),
               const SizedBox(width: 10),
-              Expanded(
-                child: payments.isEmpty
-                    ? const SizedBox.shrink()
-                    : _payDropdown(payments),
-              ),
+              // م236 — القائمةُ تظهر دائماً: `payments` مرتدَّةٌ فلا تفرغ.
+              Expanded(child: _payDropdown(payments)),
             ]),
             const SizedBox(height: 10),
 
