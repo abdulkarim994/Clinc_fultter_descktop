@@ -472,10 +472,16 @@ SQL ولا خادم MCP. المسار المؤتمت الوحيد: Management AP
 
 ```
 RunWithCredentials({skillName:'dental-clinic-build',
-  command:'bash skills/dental-clinic-build/update_recovery_template.sh'})
+  command:'bash skills/dental-clinic-build/update_auth_templates.sh'})
 ```
-يقرأ `supabase/templates/recovery_email.html`، يطبّقه، ثم **يتحقق بقراءةٍ
-راجعة** أن المخزَّن يحمل `{{ .Token }}` وبلا `{{ .ConfirmationURL }}`.
+م241 — صار سكربتاً واحداً للقالبين (الاستعادة + **تأكيد التسجيل**) بعد أن
+أُضيف قالبُ التأكيد: نسخُ السكربت كان يعني نسخَ منطقِ التحقق مرتين. يقرأ
+`supabase/templates/recovery_email.html` و`confirmation_email.html`، يطبّقهما
+بـPATCH واحد، ثم **يتحقق بقراءةٍ راجعة** أن المخزَّن يحمل `{{ .Token }}`
+وبلا `{{ .ConfirmationURL }}` وبهوية DENTSHINE. ووسيطٌ ثانٍ اختياريّ
+(`recovery` أو `confirmation`) يقصره على أحدهما.
+🔴 **لا يمسّ `mailer_autoconfirm`** عمداً — تفعيلُ تأكيد البريد قرارٌ
+تشغيليٌّ لا أثرٌ جانبيٌّ لتحديث قالب.
 المفتاح يُنشأ بدقيقة من `supabase.com/dashboard/account/tokens`.
 ⚠️ يخوّل تعديل إعدادات المشروع كلها — يمرّ في ترويسة Authorization حصراً ولا
 يُطبع ولا يُسجَّل.
@@ -630,7 +636,7 @@ flutter test $(cat /tmp/h2.txt | tr '\n' ' ')        # 1118
 | `restore_secrets.sh` | يكتب `tool/cloud.env` و`tool/dev_keystore.env` و`android/app/dental_dev.jks` من متغيّرات البيئة ويتحقق من الأحجام والبصمة |
 | `seed_sqlcipher.sh` | يزرع مكتبة لينكس للاختبارات — يقرأ معمارية ELF فلا يلمس مكتبات أندرويد (حادثة APK 2180) |
 | `build_sqlcipher.sh` | يبني sqlcipher 4.7.0 بصيغة autosetup الجديدة |
-| `update_recovery_template.sh` | يطبّق قالب بريد الاستعادة عبر Supabase Management API ويتحقق بقراءةٍ راجعة |
+| `update_auth_templates.sh` | م241 — يطبّق قالبَي البريد (الاستعادة + تأكيد التسجيل) عبر Supabase Management API ويتحقق بقراءةٍ راجعة. حلَّ محلَّ `update_recovery_template.sh` |
 
 كلها **بلا أي قيمة سرّية**: تقرأ أسماء متغيّراتٍ فقط، فلذلك جاز تتبُّعها في git.
 
