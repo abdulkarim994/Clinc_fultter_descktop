@@ -640,8 +640,10 @@ num _toMs(Object? v) {
   return 0;
 }
 
-/// مفتاح زمني ثابت للقسط — createdAt ثم نشاط/تعديل سجل دفعته ثم تاريخه.
-num _chronoKey(JMap inst, Map<String, JMap>? recById) {
+/// مفتاح **زمنِ الإدخال** للقسط — createdAt ثم نشاط/تعديل سجل دفعته ثم
+/// تاريخه. م238: صار مفتاحاً **ثانوياً** يفصل بين دفعتَي يومٍ واحد، بعد أن
+/// كان المفتاحَ الأول فيقود الترقيمَ كلَّه.
+num _entryKey(JMap inst, Map<String, JMap>? recById) {
   final created = _toMs(inst['createdAt']);
   if (created > 0) return created;
   final rec = recById?['${inst['recordId'] ?? ''}'];
@@ -654,15 +656,34 @@ num _chronoKey(JMap inst, Map<String, JMap>? recById) {
   return _toMs(inst['date']);
 }
 
+/// م238 — مفتاح **تاريخِ الدفعة**: هو ما يراه المالكُ في القائمة، فهو ما
+/// يجب أن يقود الترقيم. يرتدُّ إلى مفتاح الإدخال حين لا تاريخَ للقسط،
+/// فلا يتقدّم قسطٌ بلا تاريخٍ إلى الصدارة بمفتاحٍ صفريّ.
+num _dateKey(JMap inst, Map<String, JMap>? recById) {
+  final d = _toMs(inst['date']);
+  return d > 0 ? d : _entryKey(inst, recById);
+}
+
 /// الأقساط مرقمة كرونولوجياً بثبات — numberedInstallments حرفياً
-/// (الحذف لا يعيد الترقيم؛ فهرس السجلات يُبنى فقط للأقساط القديمة
-/// بلا createdAt).
+/// (الحذف لا يعيد الترقيم؛ فهرس السجلات يُبنى للأقساط القديمة بلا
+/// createdAt أو بلا تاريخ).
+///
+/// م238 — **ترتيبُ المفاتيح صُحِّح** (بلاغ المالك 2026-08-28: «دفعة 2 أقدم
+/// من دفعة 1»). كان `createdAt` — أي زمنُ **الإدخال** — هو المفتاحَ الأول،
+/// فيتبع الترقيمُ ترتيبَ الطباعة لا التواريخَ المعروضة. وكلُّ من أرَّخ
+/// دفعةً بتاريخٍ سابقٍ بعد إدخالِ لاحقةٍ رأى ترقيماً يناقض قائمتَه.
+/// والترتيبُ الآن: **تاريخُ الدفعة** ← زمنُ الإدخال (فاصلاً داخل اليوم)
+/// ← المعرّف (حتميةٌ على كلِّ الأجهزة كما كان).
+///
+/// ⚠️ `seq` **عرضيٌّ محضٌ**: لا يدخل أيَّ جمعٍ ولا رصيدٍ ولا مبلغٍ —
+/// المجاميعُ تُشتقُّ من `amount` وحدَه. فالتصحيحُ لا يحرّك قرشاً.
 List<JMap> numberedInstallments(JMap? debt, List<JMap> records) {
   final active = activeInstallments(debt);
   if (active.isEmpty) return const [];
   Map<String, JMap>? recById;
   if (records.isNotEmpty &&
-      active.any((el) => _toMs(el['createdAt']) == 0)) {
+      active.any((el) =>
+          _toMs(el['createdAt']) == 0 || _toMs(el['date']) == 0)) {
     final needed = {
       for (final el in active)
         if (jsTruthy(el['recordId'])) '${el['recordId']}',
@@ -673,7 +694,11 @@ List<JMap> numberedInstallments(JMap? debt, List<JMap> records) {
     };
   }
   final sorted = [...active]..sort((a, b) {
-      final ak = _chronoKey(a, recById), bk = _chronoKey(b, recById);
+      // م238 — تاريخُ الدفعة أولاً.
+      final ad = _dateKey(a, recById), bd = _dateKey(b, recById);
+      if (ad != bd) return ad.compareTo(bd);
+      // ثم زمنُ الإدخال — يفصل دفعتَي اليوم نفسِه بترتيب إدخالهما.
+      final ak = _entryKey(a, recById), bk = _entryKey(b, recById);
       if (ak != bk) return ak.compareTo(bk);
       // كسر التعادل بالمعرّف — حتمية على كل الأجهزة (حرفية الأصل).
       return '${a['id'] ?? ''}'.compareTo('${b['id'] ?? ''}');
