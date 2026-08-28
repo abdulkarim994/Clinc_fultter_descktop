@@ -23,6 +23,7 @@ import 'package:gal/gal.dart';
 import '../../core/theme/app_theme.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import 'xray_compare_studio.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 class XrayViewerScreen extends StatefulWidget {
   const XrayViewerScreen({
@@ -92,10 +93,7 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
         _reset();
       });
 
-  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-          duration: const Duration(milliseconds: 1200),
-          content: Text(msg)));
+  void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1200));
 
   /// م174 — حفظ الصورة الحالية في معرض الهاتف (زر الترويسة).
   Future<void> _saveToPhone(String key, Uint8List bytes) async {

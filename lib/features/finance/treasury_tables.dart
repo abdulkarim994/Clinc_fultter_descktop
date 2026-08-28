@@ -37,6 +37,7 @@ import 'treasury_logic.dart'
         prosPayClin,
         prosPayDoc,
         prosPayLab;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 typedef _JMap = Map<String, Object?>;
 
@@ -304,8 +305,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
           ref.read(dbDirProvider), bytes, 'treasury_moves.pdf',
           context: context);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(msg)));
+        showAppToast(context, msg);
       }
       return;
     }
@@ -331,8 +331,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
         ref.read(dbDirProvider), bytes, 'treasury_moves.pdf',
         context: context);
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(msg)));
+      showAppToast(context, msg);
     }
   }
 
@@ -777,8 +776,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
         ref.read(dbDirProvider), bytes, 'treasury_pros.pdf',
         context: context);
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(msg)));
+      showAppToast(context, msg);
     }
   }
 
@@ -1613,8 +1611,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
         ref.read(dbDirProvider), bytes, 'treasury_totals_$month.pdf',
         context: context);
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(msg)));
+    showAppToast(context, msg);
   }
 
   @override

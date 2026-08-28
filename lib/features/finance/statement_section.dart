@@ -25,6 +25,7 @@ import '../print/reports.dart' show simpleTablePdf;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../records/home_logic.dart' show financialStatement, kNoClinic;
 import 'money_tables.dart' show moneyTablesProvider;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 class StatementSection extends ConsumerStatefulWidget {
   const StatementSection({super.key});
@@ -165,7 +166,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
   }
 
   void _snack(String m) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+      showAppToast(context, m);
 
   Future<void> _print() async {
     if (_printing) return;

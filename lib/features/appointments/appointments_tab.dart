@@ -39,6 +39,7 @@ import '../finance/money_tables.dart' show moneyTablesProvider;
 import 'appointments_table.dart' show appointmentsTableProvider;
 import 'appointments_logic.dart';
 import 'appt_lifecycle.dart' hide JMap;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// نبضة إعادة قراءة بعد كل كتابة موعد.
 final apptRevProvider = StateProvider<int>((ref) => 0);
@@ -263,8 +264,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     if (mounted) setState(() {});
   }
 
-  void _snack(String msg) => ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(msg)));
+  void _snack(String msg) => showAppToast(context, msg);
 
   Future<void> _launch(String url) =>
       launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);

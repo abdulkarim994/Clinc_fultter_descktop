@@ -20,6 +20,7 @@ import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/repositories/settings_repository.dart';
 import 'staff_session.dart';
 import 'staff_store.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// تسمية الصلاحية للعرض في رسالة المنع.
 String staffPermLabel(String perm) {
@@ -45,10 +46,7 @@ bool staffSystemEnabled(SettingsRepository settings) =>
 /// فحص صلاحية مع رسالة منعٍ موحدة عند الرفض.
 bool gateStaff(BuildContext context, String perm) {
   if (staffAllowed(perm)) return true;
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-    content: Text('تتطلب صلاحية «${staffPermLabel(perm)}» — راجع الإدارة'),
-    backgroundColor: BrandColors.red,
-  ));
+  showAppToast(context, 'تتطلب صلاحية «${staffPermLabel(perm)}» — راجع الإدارة');
   return false;
 }
 
@@ -70,8 +68,7 @@ Future<String?> requestAdminSignature(
   final admins =
       [for (final u in store.listActive()) if (u['role'] == 'admin') u];
   if (admins.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('لا يوجد حساب إدارة نشط — لا يمكن إتمام العملية')));
+    showAppToast(context, 'لا يوجد حساب إدارة نشط — لا يمكن إتمام العملية');
     return null;
   }
   String adminId = '${admins.first['id']}';

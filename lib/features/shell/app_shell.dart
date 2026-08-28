@@ -43,6 +43,7 @@ import '../queue/queue_screen.dart';
 import '../xrays/pending_uploads_dialog.dart';
 import '../../core/utils/js_compat.dart';
 import 'net_chip.dart' show NetChip, syncNowWithProbe;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 class ShellTab {
   const ShellTab(this.id, this.label, this.icon);
@@ -270,16 +271,9 @@ class AppShellScreen extends ConsumerWidget {
     ref.listen<int>(readonlyRejectedNoticeProvider, (prev, next) {
       if (next <= 0) return;
       ref.read(readonlyRejectedNoticeProvider.notifier).state = 0;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          duration: const Duration(seconds: 6),
-          content: Text(
-            '$next ${next == 1 ? 'تعديل' : 'تعديلات'} لعيادة قراءة فقط '
+      showAppToast(context, '$next ${next == 1 ? 'تعديل' : 'تعديلات'} لعيادة قراءة فقط '
             'لم يقبلها الخادم — حُفظت على جهازك ولن تُرفع. '
-            'لتفعيل العيادة راجع مزوّد الخدمة.',
-          ),
-        ),
-      );
+            'لتفعيل العيادة راجع مزوّد الخدمة.', duration: const Duration(seconds: 6));
     });
     // ═══ بوابة الدخول — نظام الموظفين **اختياري** (قرار المالك) ═══
     // الوضع الفردي (طبيبٌ وحده): ما دام لا حساب موظفٍ واحد على الأقل،
@@ -598,11 +592,7 @@ class AppShellScreen extends ConsumerWidget {
                         if (ref.read(queueViewProvider).clinic != null) {
                           showQueueAddSheet(context);
                         } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text(
-                                    'افتح عيادةً أولاً — ثم أضف من زر الحجز داخل لوحتها')),
-                          );
+                          showAppToast(context, 'افتح عيادةً أولاً — ثم أضف من زر الحجز داخل لوحتها');
                         }
                         return;
                       }

@@ -48,6 +48,7 @@ import '../queue/queue_screen.dart' show queueRevProvider;
 import '../notifications/notification_center.dart' show showPendingNotifications;
 import '../shell/app_shell.dart';
 import 'onboarding_service.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 // ثوابت توقيت الترحيب — حرفياً من الأصل (تنسيق الحركة فقط؛ التحميل حقيقي).
 const _fadeInDelay = Duration(milliseconds: 300); // FADE_IN_DELAY_MS
@@ -862,15 +863,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // يفرضه أيضاً خلف مفتاحه). 0 = بلا حدّ.
     final max = _maxClinics;
     if (max > 0 && _clinicCtls.length >= max) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'خطتك تسمح بـ$max ${max == 1 ? 'عيادة واحدة' : 'عيادات'} فقط. '
-            'للمزيد رقِّ خطتك من لوحة الاشتراك.',
-          ),
-          backgroundColor: BrandColors.gold,
-        ),
-      );
+      showAppToast(context, 'خطتك تسمح بـ$max ${max == 1 ? 'عيادة واحدة' : 'عيادات'} فقط. '
+            'للمزيد رقِّ خطتك من لوحة الاشتراك.');
       return;
     }
     setState(() => _clinicCtls.add(TextEditingController()));

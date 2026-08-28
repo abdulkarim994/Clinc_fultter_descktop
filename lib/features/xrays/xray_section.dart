@@ -38,6 +38,7 @@ import 'xray_pipeline.dart'
 import 'xray_store.dart';
 import 'xray_viewer.dart';
 import '../staff/staff_gate.dart' show gateStaff;
+import '../../core/widgets/app_toast.dart' show captureAppToast, showAppToast;
 
 typedef XrayPick = Future<List<(String, Uint8List)>> Function();
 
@@ -236,7 +237,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
   }
 
   void _snack(String msg) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      showAppToast(context, msg);
 
   // ── القائمة المرئية: مفاتيح الإعدادات − المحذوف، + ترشيح العزل ──
   // م-عزل الهوية — القراءة المتدرجة بهاتف الهوية (سطل «اسم|هاتف») + الاسم
@@ -319,14 +320,8 @@ class _XraySectionState extends ConsumerState<XraySection> {
     final picked = await source();
     if (picked.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'لم تُختر صور — إن رُفض الإذن فامنح التطبيق الوصول '
-              'للصور من إعدادات النظام',
-            ),
-          ),
-        );
+        showAppToast(context, 'لم تُختر صور — إن رُفض الإذن فامنح التطبيق الوصول '
+              'للصور من إعدادات النظام');
       }
       return;
     }
@@ -528,33 +523,27 @@ class _XraySectionState extends ConsumerState<XraySection> {
       onCommit();
       return;
     }
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = captureAppToast(context); // م239
     late final Timer timer;
     timer = Timer(Duration(seconds: secs), () {
       _pendingDeletes.remove(timer);
       if (!mounted) return;
       // نزيل شريط «سيُحذف بعد N ثوانٍ» قبل رسالة التأكيد كي تظهر الأخيرة فوراً
       // بدل أن تصطف خلف شريطٍ لا يزال يتلاشى.
-      messenger.clearSnackBars();
+      messenger.hide();
       _commitDelete(keys);
       onCommit();
     });
     _pendingDeletes[timer] = List<String>.of(keys);
-    messenger
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('سيُحذف بعد $secs ثوانٍ'),
-          duration: Duration(seconds: secs),
-          action: SnackBarAction(
-            label: 'تراجع',
-            onPressed: () {
-              // التراجع: إلغاء المؤقت فقط — لم يُحذف شيء بعد.
-              if (_pendingDeletes.remove(timer) != null) timer.cancel();
-            },
-          ),
-        ),
-      );
+    messenger.show(
+      'سيُحذف بعد $secs ثوانٍ',
+      duration: Duration(seconds: secs),
+      actionLabel: 'تراجع',
+      onAction: () {
+        // التراجع: إلغاء المؤقت فقط — لم يُحذف شيء بعد.
+        if (_pendingDeletes.remove(timer) != null) timer.cancel();
+      },
+    );
   }
 
   /// م142 — الحذف الفعلي (بعد انقضاء نافذة التراجع أو فوراً عند N=0): إزالة

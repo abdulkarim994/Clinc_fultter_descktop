@@ -32,6 +32,7 @@ import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../settings/settings_screen.dart' show kDefaultQueueWaTemplate;
 // م212 — نصُّ تنبيه العيادة المحميّة (المفردةُ الواحدة من م210).
 import '../settings/clinic_write_guard.dart' show kReadOnlyClinicTitle;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// تنسيق وقت 12 ساعة (4:30 PM) — fmtTime حرفياً من الأصل. الفارغ ⇒ «—».
 String fmtQueueTime12(Object? t) {
@@ -628,10 +629,9 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
 
   void _snack(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-          content: Text(msg), duration: const Duration(milliseconds: 1400)));
+    // م239 — showAppToast يُزيح المعروضَ بنفسه، فلا حاجةَ لإخفاءٍ مسبق.
+    showAppToast(context, msg,
+        duration: const Duration(milliseconds: 1400));
   }
 
   /// م177 — الرجوع: المضمّن يعيد للاختيار، والمدفوع يغلق مساره (وPopScope
@@ -1312,10 +1312,9 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
 
   void _snack(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-          content: Text(msg), duration: const Duration(milliseconds: 1400)));
+    // م239 — showAppToast يُزيح المعروضَ بنفسه، فلا حاجةَ لإخفاءٍ مسبق.
+    showAppToast(context, msg,
+        duration: const Duration(milliseconds: 1400));
   }
 
   String _digits(Object? phone) =>

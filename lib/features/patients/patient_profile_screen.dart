@@ -76,6 +76,7 @@ import 'quick_info_dialog.dart' show showQuickInfoDialog;
 import 'quick_visit_sheet.dart' show showQuickVisitSheet;
 import '../settings/analyses3.dart' show triAnalysesEnabled;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 typedef JMap = Map<String, Object?>;
 
@@ -900,13 +901,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     bumpDataRevision(ref); // م-إصلاح — نبض موحّد لكل الشاشات المرتبطة.
     setState(() {});
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            outcome.isFull ? 'تم سداد الدين بالكامل!' : 'تم تسجيل الدفعة',
-          ),
-        ),
-      );
+      showAppToast(context, outcome.isFull ? 'تم سداد الدين بالكامل!' : 'تم تسجيل الدفعة');
     }
   }
 
@@ -919,9 +914,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // الهوية المعروضة (كبقية مسارات الهاتف في الملف).
     final phone = _knownPhone().replaceAll(RegExp(r'[^0-9]'), '');
     if (phone.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('لا رقم هاتف لهذا المريض')));
+      showAppToast(context, 'لا رقم هاتف لهذا المريض');
       return;
     }
     final cfg = ref.read(appConfigProvider);
@@ -983,9 +976,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('تعذّر فتح واتساب')));
+        showAppToast(context, 'تعذّر فتح واتساب');
       }
     }
   }
@@ -2382,9 +2373,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     if (!gateStaff(context, 'records.add')) return;
     // م192/ب — لا إضافة في عيادة قراءة-فقط (دفاعٌ إن وصلها مسار آخر).
     if (ref.read(readonlyClinicsProvider).contains(clinic.trim())) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(clinicReadonlyMessage(clinic))),
-      );
+      showAppToast(context, clinicReadonlyMessage(clinic));
       return;
     }
     showQuickVisitSheet(
@@ -3830,7 +3819,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   void _snackMsg(String msg) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      showAppToast(context, msg);
 
   /// المعلومات الطبية — نفس محرر الرئيسية على config.patientMedical.
   Future<void> _openMedical() async {

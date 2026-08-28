@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../auth/account_admin.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// حقل كلمة مرور مقنّع بنمط بطاقات الإعدادات.
 class _PwField extends StatelessWidget {
@@ -91,7 +92,7 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
   }
 
   void _snack(String m) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+      showAppToast(context, m);
 
   Future<void> _savePassword() async {
     final admin = _admin;

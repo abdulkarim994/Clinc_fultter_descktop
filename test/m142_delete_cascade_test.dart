@@ -407,13 +407,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
       await tester.pump(const Duration(milliseconds: 300));
 
-      // «تراجع» قبل انقضاء المؤقت. نستدعي رَدّ الفعل مباشرةً بدل نقرٍ حساسٍ
-      // لموضع الشريط العائم في اختبار الودجت (نختبر ربط التراجع والإلغاء لا
-      // بكسل الموضع): زر SnackBarAction الوحيد المعروض.
-      final action = tester.widget<SnackBarAction>(
-        find.byType(SnackBarAction),
-      );
-      action.onPressed();
+      // «تراجع» قبل انقضاء المؤقت. م239 — صار الإشعارُ طبقةً في الـOverlay
+      // (فوقَ النوافذ) بدل `SnackBar`، فلا وجودَ لـ`SnackBarAction`. القرارُ
+      // المحروسُ لم يتغيّر: التراجعُ يُلغي الحذف. ونلمس الزرَّ فعلاً — وهو
+      // توكيدٌ **أقوى** من نداء رَدِّ الفعل مباشرةً لأنه يُثبت أن اللمسةَ
+      // تصل إليه ولا تحجبها النافذة.
+      await tester.tap(find.byKey(const Key('app-toast-action')));
       await tester.pump(const Duration(milliseconds: 200));
       // اترك ما يفوق المؤقت للتأكد أن الحذف أُلغي فعلاً.
       await tester.pump(const Duration(seconds: 4));
@@ -449,6 +448,10 @@ void main() {
       await tester.tap(find.byKey(const Key('xray-ms-del')));
       await tester.pump(const Duration(milliseconds: 200));
       // لا شريط تراجع، ولا حذف — بل رسالة المنع.
+      // م239 — الإشعاراتُ لا تصطفُّ بعد اليوم (الطلبُ الجديد يُزيح القديم)،
+      // فلا حاجةَ لتصريفِ أربعِ ثوانٍ قبل قراءتها — وتصريفُها كان سيُنهي
+      // مدّتَها فتغيب.
+      expect(find.textContaining('تتطلب صلاحية'), findsOneWidget);
       await tester.pump(const Duration(seconds: 4));
       await tester.pump(const Duration(milliseconds: 200));
 
@@ -457,7 +460,6 @@ void main() {
       for (final k in before) {
         expect(isXrayDeleted(db, k), isFalse);
       }
-      expect(find.textContaining('تتطلب صلاحية'), findsOneWidget);
     });
   });
 }

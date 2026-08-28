@@ -16,6 +16,7 @@ import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../staff/staff_gate.dart' show gateStaff;
 import 'xray_store.dart' show dataUrlBytes;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 Future<void> showPendingUploadsDialog(BuildContext context) =>
     showDialog<void>(
@@ -74,10 +75,12 @@ class _PendingUploadsDialogState
     if (!mounted) return;
     setState(() => _syncing = false);
     final kept = _total - ok;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-        content: Text(kept == 0
+    // م239 — حوارٌ: كان التنبيهُ يظهر خلفَه.
+    showAppToast(
+        context,
+        kept == 0
             ? 'رُفعت $ok ${ok == 1 ? 'صورة' : 'صور'} بنجاح'
-            : 'رُفعت $ok وبقيت $kept — سيعاد تلقائياً')));
+            : 'رُفعت $ok وبقيت $kept — سيعاد تلقائياً');
   }
 
   /// حذف معلّقة واحدة: الصورة لم تُرفع بعد ⇒ حذف الصف والملفات المحلية

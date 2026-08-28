@@ -43,6 +43,7 @@ import '../staff/staff_gate.dart'
 import '../staff/staff_store.dart' show StaffStore;
 import '../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin;
 import '../finance/money_tables.dart' show moneyTablesProvider;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 // أوزان أعمدة جدول الدخل (تُستعمل في الرأس والصفوف معاً ليتطابق الرصف).
 // بلا «نوع العلاج» — والجدول يملأ عرض الشاشة (لا تمرير أفقي).
@@ -204,9 +205,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
 
   // ═══ م99 — قائمة خيارات الصف (ضغط مطول / نقر يميني) ═══
 
-  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(msg), duration: const Duration(milliseconds: 1600)),
-  );
+  void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1600));
 
   /// م181 — هوية الملاحة من صف الدفتر نفسه: الكيان الأصلي من مستودعه
   /// (سجل/تركيبة/دفعة) ثم الحلّال الموروث — كان الفتح بلا هوية يدمج كل

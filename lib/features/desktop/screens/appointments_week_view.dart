@@ -58,6 +58,7 @@ import '../../appointments/appointments_tab.dart'
 import '../../patients/patients_tab.dart' show patientsRevProvider;
 import '../desktop_prefs.dart'
     show desktopPrefsProvider, saveDesktopPref;
+import '../../../core/widgets/app_toast.dart' show showAppToast;
 
 // ── ثوابت التخطيط ───────────────────────────────────────────────────────────
 
@@ -463,9 +464,7 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
 
   /// م169 — رسالة قفل الأيام السابقة الموحدة.
   void _pastDaySnack() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('الأيام السابقة للعرض فقط — لا إضافة ولا تعديل مواعيد فيها')),
-    );
+    showAppToast(context, 'الأيام السابقة للعرض فقط — لا إضافة ولا تعديل مواعيد فيها');
   }
 
   // ── popover التفاصيل ──
@@ -473,9 +472,7 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     // م169/ج — الصف المشتق من سجل زيارةٍ (rec) عرضٌ فقط هنا: لا إجراءات
     // موعدٍ عليه — يُدار من ملف المريض نفسه (توأم وسمه بالهاتف).
     if (a['_src'] == 'rec') {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(
-              'حجزٌ من سجل الزيارة («${a['name']}») — يُدار من ملف المريض')));
+      showAppToast(context, 'حجزٌ من سجل الزيارة («${a['name']}») — يُدار من ملف المريض');
       return;
     }
     final debts = ref.read(moneyTablesProvider).debts;

@@ -40,6 +40,7 @@ import 'expenses_screen.dart' show expensesRefreshProvider;
 import 'payment_picker.dart';
 import 'salaries_logic.dart';
 import '../staff/staff_session.dart' show staffCreatedBy;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 String _money(num v) => v.toStringAsFixed(2);
 double _numOf(Object? v) => (v is num) ? v.toDouble() : (double.tryParse('${v ?? ''}') ?? 0);
@@ -666,9 +667,7 @@ class SalariesSection extends ConsumerWidget {
       if (failed && res.status == StaffLinkStatus.employeeTaken) {
         // لا يقع عملياً (القائمةُ مُصفّاة) — لكن سباقَ مزامنةٍ قد يسبقنا.
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('هذا الحساب ارتبط بموظفٍ آخر قبل قليل'),
-          ));
+          showAppToast(context, 'هذا الحساب ارتبط بموظفٍ آخر قبل قليل');
         }
       }
     }
@@ -934,10 +933,7 @@ class SalariesSection extends ConsumerWidget {
   bool _adminOnly(BuildContext context) {
     final u = kCurrentStaff;
     if (u == null || staffIsAdmin(u)) return true;
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-      content: Text('هذه العملية للإدارة فقط'),
-      backgroundColor: BrandColors.red,
-    ));
+    showAppToast(context, 'هذه العملية للإدارة فقط');
     return false;
   }
 
