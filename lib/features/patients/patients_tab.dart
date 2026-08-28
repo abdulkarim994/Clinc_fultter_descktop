@@ -34,6 +34,7 @@ import '../appointments/appointments_tab.dart'
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'quick_visit_sheet.dart' show showQuickVisitSheet;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// نبضة إعادة قراءة بعد كتابات المرضى/السجلات.
 final patientsRevProvider = StateProvider<int>((ref) => 0);
@@ -524,8 +525,7 @@ class _ClinicPatientsScreenState
     super.dispose();
   }
 
-  void _snack(String msg) => ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(msg)));
+  void _snack(String msg) => showAppToast(context, msg);
 
   PatientArchiveStore get _archive =>
       PatientArchiveStore(ref.read(reposProvider).settings);
@@ -1087,18 +1087,16 @@ class _ClinicPatientsScreenState
     ref.read(patientsRevProvider.notifier).state++;
 
     // تراجع فوري — الأرشفة قرار سريع، ورجعتها يجب أن تكون أسرع.
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(SnackBar(
-        content: Text(count == 1 ? 'أُرشف مريض' : 'أُرشف $count مرضى'),
-        action: SnackBarAction(
-          label: 'تراجع',
-          onPressed: () {
-            _archive.unarchiveAll(targets);
-            ref.read(patientsRevProvider.notifier).state++;
-          },
-        ),
-      ));
+    // م239 — فوقَ النوافذ، والإزاحةُ مدمجةٌ في المساعد.
+    showAppToast(
+      context,
+      count == 1 ? 'أُرشف مريض' : 'أُرشف $count مرضى',
+      actionLabel: 'تراجع',
+      onAction: () {
+        _archive.unarchiveAll(targets);
+        ref.read(patientsRevProvider.notifier).state++;
+      },
+    );
   }
 
   void _unarchiveOne(ClinicPatientRow p) {

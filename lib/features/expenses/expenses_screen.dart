@@ -20,6 +20,7 @@ import '../print/reports.dart' show simpleTablePdf;
 import 'expense_list_section.dart';
 import 'expenses_report.dart' show buildDailyConsumption;
 import 'salaries_section.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// القسم النشط داخل شاشة المصروفات.
 final expensesSectionProvider = StateProvider<String>((ref) => 'salaries');
@@ -246,13 +247,11 @@ Future<void> _printMonth(BuildContext context, WidgetRef ref) async {
       auditEntity: 'expenses',
       context: context);
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(items.isEmpty ? 'لا مصروفات هذا الشهر — $msg' : msg)));
+      showAppToast(context, items.isEmpty ? 'لا مصروفات هذا الشهر — $msg' : msg);
     }
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('تعذّرت الطباعة: $e')));
+      showAppToast(context, 'تعذّرت الطباعة: $e');
     }
   }
 }
@@ -286,13 +285,11 @@ Future<void> _printToday(BuildContext context, WidgetRef ref) async {
       auditEntity: 'expenses',
       context: context);
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(items.isEmpty ? 'لا مصروفات اليوم — $msg' : msg)));
+      showAppToast(context, items.isEmpty ? 'لا مصروفات اليوم — $msg' : msg);
     }
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('تعذّرت الطباعة: $e')));
+      showAppToast(context, 'تعذّرت الطباعة: $e');
     }
   }
 }

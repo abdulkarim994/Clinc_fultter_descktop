@@ -33,6 +33,7 @@ import '../../core/theme/app_theme.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../print/print_service.dart' show printOrSharePdf;
 import 'compare_templates.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// عنصر مقارنة: بايتات الصورة + اسمها + تاريخها المنسق + طابعها الخام.
 class CompareItem {
@@ -114,10 +115,7 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
     super.dispose();
   }
 
-  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-          duration: const Duration(milliseconds: 1400),
-          content: Text(msg)));
+  void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1400));
 
   /// ترتيب العرض (الثنائي يقبل التبديل قبل/بعد).
   List<int> get _order {

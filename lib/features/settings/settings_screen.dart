@@ -76,6 +76,7 @@ import 'analyses3.dart'
         triAnalysesPrice,
         triCfgWrite, // م168 — كاتب الكتلة المركزي (يدير disabledOn)
         triRepeatMonths;
+import '../../core/widgets/app_toast.dart' show AppToastHandle, captureAppToast, showAppToast;
 
 typedef JMap = Map<String, Object?>;
 
@@ -251,14 +252,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   // dispose لا يجوز أن يلمس `ref` (BuildContext غير آمن بعد التعطيل —
   // إرشاد Riverpod نفسه: احفظ الحالة في حقل). فحفظ السعر عند مغادرة
   // الشاشة يمر عبر هذه المراجع المحفوظة لا عبر ref.
-  ScaffoldMessengerState? _messenger;
+  AppToastHandle? _messenger; // م239 — مِقبضٌ محتجَزٌ بدل مُراسِل الـScaffold
   Repositories? _repos;
   StateController<int>? _configRev;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _messenger = ScaffoldMessenger.maybeOf(context);
+    _messenger = captureAppToast(context);
     _repos = ref.read(reposProvider);
     _configRev = ref.read(configRevProvider.notifier);
   }
@@ -420,8 +421,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     setState(() {});
   }
 
-  void _snack(String msg) => (_messenger ?? ScaffoldMessenger.of(context))
-      .showSnackBar(SnackBar(content: Text(msg)));
+  void _snack(String msg) {
+    final h = _messenger;
+    if (h != null) {
+      h.show(msg);
+    } else {
+      showAppToast(context, msg);
+    }
+  }
 
   List<String> _list(JMap cfg, String key) =>
       cfg[key] is List ? [for (final e in cfg[key] as List) '$e'] : <String>[];
@@ -1497,15 +1504,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   // المرحلة ب — حد العيادات: لا تجاوز max_clinics (0 = بلا حدّ).
                   final max = ref.read(licenseServiceProvider).cachedMaxClinics();
                   if (max > 0 && clinics.length >= max) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'خطتك تسمح بـ$max '
+                    showAppToast(context, 'خطتك تسمح بـ$max '
                           '${max == 1 ? 'عيادة واحدة' : 'عيادات'} فقط. '
-                          'رقِّ خطتك لإضافة المزيد.',
-                        ),
-                      ),
-                    );
+                          'رقِّ خطتك لإضافة المزيد.');
                     return;
                   }
                   _addItem(const ['clinics'], v);
@@ -4714,14 +4715,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final detail = parts.isEmpty
         ? 'تحقق من الاتصال ثم حاول مجدداً.'
         : 'لديك ${parts.join(' و')} — بياناتك محفوظة على الجهاز.';
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    // م239 — فوقَ حوار تسجيل الخروج لا خلفَه.
+    showAppToast(
+      context,
+      'لم يتم تسجيل الخروج: تعذّر رفع تغييراتك. $detail',
       duration: const Duration(seconds: 8),
-      content: Text('لم يتم تسجيل الخروج: تعذّر رفع تغييراتك. $detail',
-          style: const TextStyle(fontSize: 12.5)),
-      action: quarantined > 0
-          ? SnackBarAction(
-              label: 'أعد المحاولة',
-              onPressed: () async {
+      actionLabel: quarantined > 0 ? 'أعد المحاولة' : null,
+      onAction: quarantined == 0
+          ? null
+          : () async {
                 try {
                   final r = await ref
                       .read(syncEngineProvider)
@@ -4731,13 +4733,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ? 'تم الإرسال — أعد تسجيل الخروج الآن'
                         : 'ما زال الإرسال متعذراً — تحقق من الاتصال');
                   }
-                } catch (_) {
-                  if (mounted) _snack('ما زال الإرسال متعذراً');
-                }
-              },
-            )
-          : null,
-    ));
+              } catch (_) {
+                if (mounted) _snack('ما زال الإرسال متعذراً');
+              }
+            },
+    );
   }
 }
 

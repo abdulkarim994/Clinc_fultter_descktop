@@ -23,6 +23,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/audit/audit_trail.dart' show recordAudit;
 import 'staff_session.dart' show applyStaffSession, currentStaffProvider;
 import 'staff_store.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// يعرض رمز الاسترداد **مرةً واحدة** بخطٍّ كبير مع نسخٍ وتحذيرٍ صريح.
 /// لا يُغلَق إلا بتأكيد «حفظتُه» (barrierDismissible=false) كي لا يمرّ
@@ -74,9 +75,7 @@ Future<void> showRecoveryCodeDialog(BuildContext context, String code) {
             key: const Key('recovery-copy'),
             onPressed: () {
               Clipboard.setData(ClipboardData(text: code));
-              ScaffoldMessenger.of(dctx).showSnackBar(const SnackBar(
-                  content: Text('نُسخ رمز الاسترداد'),
-                  duration: Duration(milliseconds: 1200)));
+              showAppToast(dctx, 'نُسخ رمز الاسترداد', duration: Duration(milliseconds: 1200));
             },
             icon: const Icon(Icons.copy_rounded, size: 17),
             label: const Text('نسخ الرمز'),

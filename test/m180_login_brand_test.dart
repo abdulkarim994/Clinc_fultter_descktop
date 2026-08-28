@@ -180,11 +180,9 @@ void main() {
       expect(auth.confirmCalls,
           [('doc@clinic.ly', '123456', 'newpass12')]);
       expect(find.byKey(const Key('reset-dialog')), findsNothing);
-      // فخ §9 — SnackBars تصطف: نصرّف «أرسلنا رمز التحقق» (4 ثوانٍ)
-      // بإطارٍ لخروجها وإطارٍ لدخول التالية ثم نتحقق.
-      await tester.pump(const Duration(seconds: 4));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.pump(const Duration(milliseconds: 400));
+      // م239 — فخُّ §9 (اصطفافُ الأشرطة) زال: الطبقةُ واحدةٌ والطلبُ الجديد
+      // يُزيح القديم فوراً، فرسالةُ «تم تغيير كلمة المرور» معروضةٌ الآن بلا
+      // تصريفٍ — وتصريفُ أربعِ ثوانٍ كان سيُنهي مدّتَها فتغيب.
       expect(find.textContaining('تم تغيير كلمة المرور'), findsOneWidget);
     });
 

@@ -61,6 +61,7 @@ import '../widgets/desktop_dialogs.dart';
 import '../widgets/desktop_table.dart';
 import '../../finance/money_tables.dart' show moneyTablesProvider;
 import '../widgets/split_view.dart' show DetailHost;
+import '../../../core/widgets/app_toast.dart' show showAppToast;
 
 class DesktopHomeScreen extends ConsumerStatefulWidget {
   const DesktopHomeScreen({super.key});
@@ -99,9 +100,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     super.dispose();
   }
 
-  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(msg), duration: const Duration(milliseconds: 1600)),
-  );
+  void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1600));
 
   /// م120 — توأم _staffDisplay: الاسم الظاهر لموظف من اسم دخوله.
   String _staffDisplay(String username) {

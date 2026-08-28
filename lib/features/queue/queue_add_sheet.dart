@@ -18,6 +18,7 @@ import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../settings/clinic_write_guard.dart' show kReadOnlyClinicTitle;
 import '../staff/staff_gate.dart' show gateStaff;
 import 'queue_screen.dart' show queueViewProvider;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// فتح نموذج الإضافة: ورقة سفلية (هاتف) أو حوار متمركز (كمبيوتر).
 Future<void> showQueueAddSheet(
@@ -91,11 +92,9 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
     super.dispose();
   }
 
-  void _snack(String msg) => ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-        content: Text(msg),
-        duration: const Duration(milliseconds: 1200)));
+  // م239 — ورقةٌ سفلية: كان التنبيهُ يظهر خلفَها. والإزاحةُ مدمجة.
+  void _snack(String msg) => showAppToast(context, msg,
+      duration: const Duration(milliseconds: 1200));
 
   /// الحفظ — quickAdd القائمة حرفياً؛ يبقى النموذج مفتوحاً للتالي.
   void _save() {

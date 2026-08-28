@@ -28,6 +28,7 @@ import '../records/day_close_store.dart' show confirmClosedDayWrite;
 import '../records/income_day_dialog.dart' show askIncomeDay;
 import 'debt_actions.dart' hide JMap;
 import 'treasury_logic.dart' show installmentsForDisplay;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 typedef JMap = Map<String, Object?>;
 
@@ -256,8 +257,7 @@ Future<InstallmentOutcome?> showInstallmentDialog(
     return InstallmentOutcome(isFull: result.isFull);
   } on ArgumentError catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('${e.message}')));
+      showAppToast(context, '${e.message}');
     }
     return null;
   }
@@ -565,10 +565,7 @@ Future<void> showDebtPaymentsDialog(
                                       instId);
                                   if (done) {
                                     onChanged?.call();
-                                    ScaffoldMessenger.of(context)
-                                        .showSnackBar(const SnackBar(
-                                            content: Text(
-                                                'تم إلغاء الدفعة')));
+                                    showAppToast(context, 'تم إلغاء الدفعة');
                                   }
                                   setDialogState(() {});
                                 } else {

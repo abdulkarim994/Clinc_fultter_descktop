@@ -26,6 +26,7 @@ import '../../expenses/expenses_screen.dart'
 import '../../expenses/salaries_section.dart';
 import '../../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../../print/reports.dart' show simpleTablePdf;
+import '../../../core/widgets/app_toast.dart' show showAppToast;
 
 // ── الأقسام ─────────────────────────────────────────────────────────────────
 
@@ -359,14 +360,11 @@ class _DeskExpensesSidebar extends ConsumerWidget {
         auditEntity: 'expenses',
         context: context);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(
-                items.isEmpty ? 'لا مصروفات هذا الشهر — $msg' : msg)));
+        showAppToast(context, items.isEmpty ? 'لا مصروفات هذا الشهر — $msg' : msg);
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('تعذّرت الطباعة: $e')));
+        showAppToast(context, 'تعذّرت الطباعة: $e');
       }
     }
   }
@@ -399,14 +397,11 @@ class _DeskExpensesSidebar extends ConsumerWidget {
         auditEntity: 'expenses',
         context: context);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content:
-                Text(items.isEmpty ? 'لا مصروفات اليوم — $msg' : msg)));
+        showAppToast(context, items.isEmpty ? 'لا مصروفات اليوم — $msg' : msg);
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('تعذّرت الطباعة: $e')));
+        showAppToast(context, 'تعذّرت الطباعة: $e');
       }
     }
   }

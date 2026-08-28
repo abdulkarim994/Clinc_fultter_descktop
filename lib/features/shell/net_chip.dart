@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/app_toast.dart' show captureAppToast;
 
 const Color _kOn = Color(0xFF4ADE80);
 const Color _kOff = Color(0xFFF87171);
@@ -89,7 +90,7 @@ class NetChip extends StatelessWidget {
 ///  حقيقي لا بعد ظنّ. وأثناء السؤال يعرض الطورَ «يحاول الاتصال» فيرى المالكُ
 ///  أن نقرتَه فعلت شيئاً.
 Future<void> syncNowWithProbe(BuildContext context, WidgetRef ref) async {
-  final messenger = ScaffoldMessenger.of(context);
+  final messenger = captureAppToast(context); // م239
   ref.read(netPhaseProvider.notifier).state = NetPhase.checking;
   bool ok;
   try {
@@ -102,9 +103,7 @@ Future<void> syncNowWithProbe(BuildContext context, WidgetRef ref) async {
   ref.read(netPhaseProvider.notifier).state =
       ok ? NetPhase.online : NetPhase.offline;
   if (!ok) {
-    messenger.showSnackBar(
-      const SnackBar(content: Text('الوضع غير متصل — العمل محلياً')),
-    );
+    messenger.show('الوضع غير متصل — العمل محلياً');
     return;
   }
   ref.read(syncUiProvider.notifier).manualSync();

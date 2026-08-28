@@ -21,6 +21,7 @@ import '../../features/auth/license_service.dart';
 import '../../features/auth/clinic_pick_dialog.dart'
     show maybeShowClinicPick;
 import '../../features/xrays/storage_meter.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 class SubscriptionSection extends ConsumerStatefulWidget {
   const SubscriptionSection({super.key});
@@ -433,9 +434,7 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
     try {
       await ref.read(licenseServiceProvider).activate(code);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم التفعيل — حُدِّث اشتراكك.')),
-      );
+      showAppToast(context, 'تم التفعيل — حُدِّث اشتراكك.');
       // م195 — الحدود الجديدة تسري **فوراً**: ننبض وصولَ العيادات كي
       // يُعاد حسمُه من الحمولة المخزَّنة لتوّها، ثم — إن أوجب الحدُّ الجديد
       // اختياراً (خطةٌ أصغر، أو خاناتٌ حرّة بعد ترقية) — تُفرض شاشة
@@ -447,12 +446,7 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
       await _load();
     } on LicenseException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: const Color(0xFFC0392B),
-        ),
-      );
+      showAppToast(context, e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

@@ -23,6 +23,7 @@ import '../settings/analyses3.dart'
         triRepeatGate,
         triRepeatMonths;
 import 'record_saver.dart' show addAnalysisToVisit;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// م149 — فحص قاعدة تكرار التحليل لمريضٍ ما اليوم: تعيد رسالة الحجب
 /// النصية أو null إن كان مسموحاً. مصدرٌ واحد لكل مسارات الإضافة.
@@ -237,11 +238,7 @@ Future<bool> promptAddAnalysisToVisit(
   final cfg = ref.read(appConfigProvider);
   if (!triAnalysesEnabled(cfg) || triAnalysesPrice(cfg) <= 0) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('فعّل «التحاليل الثلاثية» وحدّد سعرها من الإعدادات أولاً'),
-        ),
-      );
+      showAppToast(context, 'فعّل «التحاليل الثلاثية» وحدّد سعرها من الإعدادات أولاً');
     }
     return false;
   }
@@ -290,9 +287,7 @@ Future<bool> promptAddAnalysisToVisit(
     overrideWarn: true,
   );
   if (ok && context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('أُضيفت التحاليل الثلاثية')),
-    );
+    showAppToast(context, 'أُضيفت التحاليل الثلاثية');
   }
   return ok;
 }

@@ -17,6 +17,7 @@ import '../print/print_service.dart';
 import '../print/reports.dart';
 import '../print/treatment_tables.dart';
 import 'month_stats.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// م228 (مرحلة ثلاث/أ من خطة م223) — **مجاميعُ الأرشيف تُحسب مرةً لكلِّ
 /// تغييرِ بيانات، لا مرةً لكلِّ فتحةِ شاشة.**
@@ -257,8 +258,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                   ref.read(dbDirProvider), bytes, 'report_$m.pdf',
                   context: context);
               if (context.mounted) {
-                ScaffoldMessenger.of(context)
-                    .showSnackBar(SnackBar(content: Text(msg)));
+                showAppToast(context, msg);
               }
             },
           ),

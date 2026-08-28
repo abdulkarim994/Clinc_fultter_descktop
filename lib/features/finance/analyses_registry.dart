@@ -33,6 +33,7 @@ import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import 'analyses_filter.dart'
     show currentMonthTotal, filterAnalysesRows;
 import 'finance_screen.dart' show financeRevProvider;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 typedef _JMap = Map<String, Object?>;
 
@@ -200,9 +201,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     final name = '${r['name'] ?? r['patient_name'] ?? ''}'.trim();
     final clinic = _rowClinic(r);
     if (name.isEmpty || clinic.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('لا يمكن فتح الملف: بيانات الصف ناقصة')),
-      );
+      showAppToast(context, 'لا يمكن فتح الملف: بيانات الصف ناقصة');
       return;
     }
     Navigator.of(context).push(MaterialPageRoute(
@@ -853,7 +852,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         ref.read(dbDirProvider), bytes, 'analyses_registry.pdf',
         context: context);
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      showAppToast(context, msg);
     }
   }
 }

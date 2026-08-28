@@ -22,6 +22,7 @@ import '../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin;
 import 'expenses_report.dart' show expenseIsCash;
 import 'payment_picker.dart';
 import '../staff/staff_session.dart' show staffCreatedBy;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 String _money(num v) => v.toStringAsFixed(2);
 double _numOf(Object? v) =>
@@ -282,10 +283,7 @@ class ExpenseListSection extends ConsumerWidget {
     // المصروفات». (التوقيعُ الإداري أدناه يبقى — طبقتان لا واحدة.)
     final cur = kCurrentStaff;
     if (cur != null && !staffIsAdmin(cur)) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('هذه العملية للإدارة فقط'),
-        backgroundColor: BrandColors.red,
-      ));
+      showAppToast(context, 'هذه العملية للإدارة فقط');
       return;
     }
     if (!gateStaff(context, 'expenses.delete')) return;

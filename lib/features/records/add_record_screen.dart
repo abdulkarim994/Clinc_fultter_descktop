@@ -46,6 +46,7 @@ import 'tooth_report_dialog.dart' show showToothReportDialog, teethKeysOf;
 import '../settings/analyses3.dart' show triAnalysesEnabled, triAnalysesPrice;
 import 'analysis_actions.dart' show passTriGate;
 import '../staff/staff_gate.dart' show gateStaff;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// config.labs — كما في labsList computed.
 List<String> labsList(JMap config) => config['labs'] is List
@@ -364,7 +365,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   }
 
   void _snack(String msg) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      showAppToast(context, msg);
 
   /// onReportTgl + فتح الحوار: التفعيل يفتح المحدد؛ الإلغاء يمسح كل شيء.
   Future<void> _openReport() async {

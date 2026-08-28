@@ -36,6 +36,7 @@ import 'money_tables.dart' show moneyTablesProvider;
 import 'installment_dialog.dart'
     show showDebtPaymentsDialog, showInstallmentDialog;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 typedef JMap = Map<String, Object?>;
 
@@ -69,8 +70,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     setState(() {});
   }
 
-  void _snack(String msg) => ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(msg)));
+  void _snack(String msg) => showAppToast(context, msg);
 
   List<JMap> _filtered(List<JMap> debts) {
     var list = debts;

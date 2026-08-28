@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/app_toast.dart' show captureAppToast, showAppToast;
 
 // لوحة الهوية (نفس الشريط/الهيدر).
 const _brand600 = Color(0xFF15604A);
@@ -174,9 +175,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         _loading = false;
         _error = '';
       });
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('أرسلنا رمز التحقق إلى بريدك إن كان مسجلاً'),
-      ));
+      showAppToast(context, 'أرسلنا رمز التحقق إلى بريدك إن كان مسجلاً');
       await _resetWithCode(email);
     } catch (e) {
       if (!mounted) return;
@@ -310,9 +309,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
     _dialogCtls.addAll([codeCtl, passCtl, confirmCtl]);
     if (done == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('تم تغيير كلمة المرور — سجّل الدخول بها الآن'),
-      ));
+      showAppToast(context, 'تم تغيير كلمة المرور — سجّل الدخول بها الآن');
     }
   }
 
@@ -382,14 +379,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _error = '';
       _loading = true;
     });
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = captureAppToast(context); // م239
     try {
       await ref
           .read(authProvider.notifier)
           .register(_email.text, _password.text);
-      messenger.showSnackBar(
-        const SnackBar(content: Text('تم إنشاء الحساب — سجّل الدخول الآن')),
-      );
+      messenger.show('تم إنشاء الحساب — سجّل الدخول الآن');
       _confirm.clear();
       setState(() => _showRegister = false);
     } catch (e) {

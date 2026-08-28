@@ -37,6 +37,7 @@ import '../records/tooth_report_dialog.dart' show showToothReportDialog;
 import '../settings/analyses3.dart' show triAnalysesEnabled, triAnalysesPrice;
 import 'patients_tab.dart' show patientsRevProvider;
 import '../staff/staff_gate.dart' show gateStaff;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// يفتح ورقة الزيارة السريعة لمريض معلوم الهوية والعيادة.
 /// [onFullOptions] — مسار «الخيارات الكاملة»: يُستدعى بعد إغلاق الورقة
@@ -230,9 +231,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
   }
 
   void _snack(String msg) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(msg),
-          duration: const Duration(milliseconds: 1600)));
+      showAppToast(context, msg, duration: const Duration(milliseconds: 1600));
 
   Future<void> _save() async {
     // م127 — بوابة دفاعية مركزية (كل المنادين محكومون أصلاً).

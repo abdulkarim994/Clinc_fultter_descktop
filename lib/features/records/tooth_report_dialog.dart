@@ -14,6 +14,7 @@ import '../../core/utils/uid.dart';
 import 'tooth_chart.dart';
 import 'tooth_label_widget.dart';
 import 'tooth_notation.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 typedef JMap = Map<String, Object?>;
 
@@ -235,8 +236,7 @@ class _ToothReportBodyState extends State<_ToothReportBody> {
     });
   }
 
-  void _snack(String msg) => ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(msg)));
+  void _snack(String msg) => showAppToast(context, msg);
 
   void _addEntry() {
     if (selected.isEmpty) {

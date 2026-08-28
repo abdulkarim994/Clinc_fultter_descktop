@@ -62,6 +62,7 @@ import '../widgets/context_menu.dart'
     show CtxItem, ContextMenuRegion;
 import '../widgets/split_view.dart'
     show DesktopSplitView, DetailHost;
+import '../../../core/widgets/app_toast.dart' show showAppToast;
 
 // ── ثوابت الحجم ─────────────────────────────────────────────────────────────
 
@@ -240,8 +241,7 @@ class _DesktopRecordsScreenState
           ..add(_pkey(p));
       });
 
-  void _snack(String msg) => ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(msg)));
+  void _snack(String msg) => showAppToast(context, msg);
 
   // ── أفعال الصف (توأم لوحة إجراءات الهاتف) ─────────────────────────────────
 
@@ -411,19 +411,16 @@ class _DesktopRecordsScreenState
     ref.read(patientsRevProvider.notifier).state++;
 
     // تراجع فوري — الأرشفة قرار سريع، ورجعتها يجب أن تكون أسرع.
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(SnackBar(
-        content:
-            Text(count == 1 ? 'أُرشف مريض' : 'أُرشف $count مرضى'),
-        action: SnackBarAction(
-          label: 'تراجع',
-          onPressed: () {
-            _archive.unarchiveAll(targets);
-            ref.read(patientsRevProvider.notifier).state++;
-          },
-        ),
-      ));
+    // م239 — فوقَ النوافذ، والإزاحةُ مدمجةٌ في المساعد.
+    showAppToast(
+      context,
+      count == 1 ? 'أُرشف مريض' : 'أُرشف $count مرضى',
+      actionLabel: 'تراجع',
+      onAction: () {
+        _archive.unarchiveAll(targets);
+        ref.read(patientsRevProvider.notifier).state++;
+      },
+    );
   }
 
   void _unarchiveOne(ClinicPatientRow p) {
@@ -513,12 +510,7 @@ class _DesktopRecordsScreenState
         keyId: 'records-copy-name',
         onTap: () {
           Clipboard.setData(ClipboardData(text: agg.name));
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('نُسخ الاسم: ${agg.name}'),
-              duration: const Duration(milliseconds: 1400),
-            ),
-          );
+          showAppToast(context, 'نُسخ الاسم: ${agg.name}', duration: const Duration(milliseconds: 1400));
         },
       ),
       CtxItem.divider,

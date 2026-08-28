@@ -18,6 +18,7 @@ import '../print/treatment_tables.dart' show formatNumber;
 import 'lab_logo.dart';
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import 'labs_logic.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 class LabsTab extends ConsumerWidget {
   const LabsTab({super.key});
@@ -246,8 +247,7 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
         ref.read(dbDirProvider), bytes, 'labs_values.pdf',
         context: context);
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(msg)));
+      showAppToast(context, msg);
     }
   }
 }
@@ -541,8 +541,7 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
         ref.read(dbDirProvider), bytes, 'lab_${widget.lab}.pdf',
         context: context);
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(msg)));
+      showAppToast(context, msg);
     }
   }
 }

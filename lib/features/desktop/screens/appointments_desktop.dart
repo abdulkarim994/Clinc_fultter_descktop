@@ -60,6 +60,7 @@ import '../desktop_prefs.dart'
 import '../widgets/desktop_dialogs.dart' show showDesktopDialog;
 import '../widgets/split_view.dart' show DesktopSplitView, DetailHost;
 import 'appointments_week_view.dart' show WeeklyScheduler, ApptActions;
+import '../../../core/widgets/app_toast.dart' show showAppToast;
 
 /// ملصقات أنماط التكرار (المعتمدة في الخطة).
 const _repeatLabels = <String, String>{
@@ -157,11 +158,7 @@ class _DesktopAppointmentsScreenState
     super.dispose();
   }
 
-  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(msg),
-            duration: const Duration(milliseconds: 1500)),
-      );
+  void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1500));
 
   /// نبضة إعادة القراءة بعد كل كتابة — توأم _bump في تبويب الهاتف
   /// (apptRevProvider) مع نبضة المرضى (patientsRevProvider) كما يفعل
@@ -724,9 +721,7 @@ class _DesktopAppointmentsScreenState
     ];
     final effFilter = _effClinicFilter(formClinics);
     if (editing == null && formClinics.length > 1 && effFilter.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text(
-              '«الكل» للعرض فقط — اختر عيادةً من القائمة العلوية أولاً')));
+      showAppToast(context, '«الكل» للعرض فقط — اختر عيادةً من القائمة العلوية أولاً');
       return;
     }
     final lockedClinic = (editing == null &&

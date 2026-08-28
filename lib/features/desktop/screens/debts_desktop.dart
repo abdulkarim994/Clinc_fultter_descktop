@@ -38,6 +38,7 @@ import '../../print/treatment_tables.dart' show formatNumber;
 import '../../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../widgets/context_menu.dart' show CtxItem, showDesktopContextMenu;
 import '../widgets/split_view.dart' show DesktopSplitView, DetailHost;
+import '../../../core/widgets/app_toast.dart' show showAppToast;
 
 typedef _JMap = Map<String, Object?>;
 
@@ -68,11 +69,7 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
     setState(() {});
   }
 
-  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(msg),
-            duration: const Duration(milliseconds: 1400)),
-      );
+  void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1400));
 
   /// منطق الفلترة — نفس _filtered في debts_section.dart حرفياً.
   List<_JMap> _filtered(List<_JMap> debts) {

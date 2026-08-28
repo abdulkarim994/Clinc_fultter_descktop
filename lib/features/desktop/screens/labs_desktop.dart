@@ -41,6 +41,7 @@ import '../widgets/desktop_dialogs.dart' show showDesktopPanel;
 import '../widgets/desktop_table.dart' show DeskCol, DesktopDataTable;
 import '../widgets/split_view.dart'
     show DesktopSplitView, DetailHost, SplitEmptyState;
+import '../../../core/widgets/app_toast.dart' show showAppToast;
 
 class DesktopLabsScreen extends ConsumerStatefulWidget {
   const DesktopLabsScreen({super.key});
@@ -96,9 +97,7 @@ class _DesktopLabsScreenState extends ConsumerState<DesktopLabsScreen> {
     super.dispose();
   }
 
-  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg), duration: const Duration(milliseconds: 1500)),
-      );
+  void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1500));
 
   /// حالات مختبرٍ عبر المنطق الموجود بلا تعديل.
   List<LabCase> _casesOf(

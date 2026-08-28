@@ -19,6 +19,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import 'xray_review_screen.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// لقطة جلسة: (اسم الملف، بايتات JPEG).
 typedef XrayShot = (String, Uint8List);
@@ -148,9 +149,7 @@ class _XrayCameraScreenState extends State<XrayCameraScreen> {
     }
   }
 
-  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(duration: const Duration(milliseconds: 900), content: Text(msg)),
-  );
+  void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 900));
 
   @override
   void dispose() {
