@@ -637,6 +637,7 @@ flutter test $(cat /tmp/h2.txt | tr '\n' ' ')        # 1118
 | `seed_sqlcipher.sh` | يزرع مكتبة لينكس للاختبارات — يقرأ معمارية ELF فلا يلمس مكتبات أندرويد (حادثة APK 2180) |
 | `build_sqlcipher.sh` | يبني sqlcipher 4.7.0 بصيغة autosetup الجديدة |
 | `update_auth_templates.sh` | م241 — يطبّق قالبَي البريد (الاستعادة + تأكيد التسجيل) عبر Supabase Management API ويتحقق بقراءةٍ راجعة. حلَّ محلَّ `update_recovery_template.sh` |
+| `configure_smtp.sh` | م245 — يضبط SMTP المخصَّص عبر Management API ويتحقق، ثم **بطلبٍ صريحٍ فقط** (`--enable-confirm`) يقلب `mailer_autoconfirm`. و`--status` قراءةٌ بلا كتابة |
 
 كلها **بلا أي قيمة سرّية**: تقرأ أسماء متغيّراتٍ فقط، فلذلك جاز تتبُّعها في git.
 
