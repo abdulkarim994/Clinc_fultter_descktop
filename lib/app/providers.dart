@@ -14,7 +14,8 @@ import 'package:flutter_riverpod/legacy.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
-import '../core/auth/auth_contracts.dart' show SdkSessionBridge;
+import '../core/auth/auth_contracts.dart'
+    show RegisterOutcome, SdkSessionBridge;
 import '../core/error_log.dart' show recordError;
 import '../core/app_build.dart' show kAppStage;
 import '../data/cloud/cloud_config.dart';
@@ -830,6 +831,17 @@ class AuthController extends Notifier<AuthState> {
     final user = await ref
         .read(authServiceProvider)
         .login(email, password, remember: remember);
+    _afterSignIn(user, password);
+  }
+
+  /// م242 — ما بعد الدخول: تبديلُ الحساب، ومالكُ القاعدة، ومُتحقِّق
+  /// القفل، والتدقيق، والحالة.
+  ///
+  /// استُخرج من [login] حرفياً ليستعمله [confirmSignupAndSignIn] بلا نسخ.
+  /// نسخُ هذه الكتلة هو بالضبط كيف يفترق التوأمان (§17-٣): لو سها أحدُ
+  /// المسارين عن `_handleAccountSwitch` لبقيت بياناتُ حسابٍ سابقٍ ظاهرةً
+  /// للحساب الجديد — وهي العلّةُ التي وُضعت هذه الكتلة أصلاً لمنعها.
+  void _afterSignIn(AuthUser user, String password) {
     _handleAccountSwitch(user.uid);
     final db = ref.read(localDbProvider);
     db.setOwnerUid(user.uid);
@@ -847,8 +859,33 @@ class AuthController extends Notifier<AuthState> {
     state = SignedIn(user);
   }
 
-  Future<void> register(String email, String password) =>
+  Future<RegisterOutcome> register(String email, String password) =>
       ref.read(authServiceProvider).register(email, password);
+
+  /// م242 — إتمامُ التسجيل بالرمز ثم **الدخولُ فوراً**: نفسُ ذيلِ [login]
+  /// بلا استثناء، فلا يفوت المسارَ الجديدَ شيءٌ يفعله القديم.
+  ///
+  /// [password] هي التي كتبها المستخدمُ في نموذج التسجيل قبل لحظات —
+  /// تلزم لمُتحقِّق فتح القفل (م79)، وهي اللحظةُ الوحيدةُ التي تمرّ فيها
+  /// الكلمةُ الصريحة. ولولاها لدخل مستخدمُ التسجيل بلا مُتحقِّقٍ فتعذّر
+  /// عليه فتحُ القفل بلا إنترنت — فرقٌ صامتٌ بينه وبين مستخدم الدخول.
+  Future<void> confirmSignupAndSignIn({
+    required String email,
+    required String code,
+    required String password,
+    bool remember = true,
+  }) async {
+    final user = await ref.read(authServiceProvider).confirmSignup(
+          email: email,
+          code: code,
+          remember: remember,
+        );
+    _afterSignIn(user, password);
+  }
+
+  /// م243 — إعادةُ إرسال رمز التأكيد (المهلةُ مسؤوليةُ الواجهة).
+  Future<void> resendSignupCode(String email) =>
+      ref.read(authServiceProvider).resendSignupCode(email);
 
   /// م88 — دخول Google عبر مزوّد OAuth (PKCE فوق Supabase). يتدفّق في بوابة
   /// ما بعد الدخول نفسها: جديدٌ ⇒ إعداد إجباري، عائدٌ ⇒ ترحيبٌ باسمه.

@@ -201,6 +201,38 @@ class GotrueClient {
     return session;
   }
 
+  /// م242 — التحقق برمز تأكيد التسجيل (من بريد «رمز تأكيد التسجيل»):
+  /// يعيد **جلسةً كاملة** فيدخل المستخدم فوراً بلا رجوعٍ لواجهة الدخول.
+  ///
+  /// نفسُ نقطة `verify` التي تخدم الاستعادة — والفرقُ `type` وحدَه. ولذلك
+  /// تصل أخطاءُ الرمز مترجمةً بالمترجم نفسه بلا عملٍ إضافيّ.
+  Future<GotrueSession> verifySignupCode(String email, String code) async {
+    final res = await _http.post(
+      Uri.parse('$baseUrl/auth/v1/verify'),
+      headers: _headers,
+      body: jsonEncode({
+        'type': 'signup',
+        'email': email.trim(),
+        'token': code.trim(),
+      }),
+    );
+    if (res.statusCode >= 400) _throwFrom(res);
+    final session = GotrueSession.fromJson(jsonDecode(_utf8Body(res)));
+    if (session == null) throw AuthException('استجابة جلسة غير صالحة');
+    return session;
+  }
+
+  /// م243 — إعادةُ إرسال رمز التأكيد. الخادمُ يفرض حدَّه الخاصَّ في
+  /// الساعة، والواجهةُ تفرض مهلةَ تهدئةٍ ظاهرةً فوقه.
+  Future<void> resendSignup(String email) async {
+    final res = await _http.post(
+      Uri.parse('$baseUrl/auth/v1/resend'),
+      headers: _headers,
+      body: jsonEncode({'type': 'signup', 'email': email.trim()}),
+    );
+    if (res.statusCode >= 400) _throwFrom(res);
+  }
+
   /// supabase.auth.refreshSession.
   Future<GotrueSession> refresh(String refreshToken) async {
     final res = await _http.post(
