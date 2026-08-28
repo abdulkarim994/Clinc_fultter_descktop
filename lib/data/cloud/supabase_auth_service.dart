@@ -21,6 +21,22 @@ const _refreshMarginMs = 5 * 60 * 1000;
 const _maxRefreshRetries = 3;
 const _minRefreshIntervalMs = 10 * 1000;
 
+/// م250/ب — جلسةُ استردادٍ قصيرةُ العمر: البريد والرمز الذي أنتجها، ورمزُ
+/// الوصول، ولحظةُ انتهائه. لا تُخزَّن على القرص — إعادةُ محاولةٍ واحدةٍ فقط.
+class _RecoverySession {
+  const _RecoverySession({
+    required this.email,
+    required this.code,
+    required this.accessToken,
+    required this.expiresAtMs,
+  });
+
+  final String email;
+  final String code;
+  final String accessToken;
+  final int expiresAtMs;
+}
+
 class SupabaseAuthService implements AuthService {
   SupabaseAuthService({
     required this.client,
@@ -46,6 +62,10 @@ class SupabaseAuthService implements AuthService {
 
   GotrueSession? _session;
   bool _persist = true;
+
+  /// م250/ب — جلسةُ استردادٍ محتجَزةٌ لإعادةِ محاولةِ كلمةِ المرور بلا
+  /// إحراقِ رمزٍ جديد. في الذاكرة فقط — لا تُكتب على القرص أبداً.
+  _RecoverySession? _recovery;
 
   // حالة التحديث (نقل حراس auth.service.js).
   Future<GotrueSession?>? _refreshInProgress;
@@ -305,14 +325,49 @@ class SupabaseAuthService implements AuthService {
       throw AuthException('أدخل بريداً إلكترونياً صحيحاً');
     }
     final c = code.trim();
-    if (c.length < 6) {
-      throw AuthException('أدخل رمز التحقق المكوَّن من 6 أرقام');
+    if (c.length < kEmailOtpLength) {
+      throw AuthException('أدخل رمز التحقق المكوَّن من $kEmailOtpLength أرقام');
     }
-    if (newPassword.trim().length < 6) {
-      throw AuthException('كلمة المرور الجديدة 6 أحرف على الأقل');
+    // م250 — الحدُّ الأدنى من مصدرٍ واحد: كان مكتوباً 6 هنا و8 في
+    // `validateCredentials`، فتقبل الاستعادةُ كلمةً يرفضها الدخولُ بعدها.
+    final pw = newPassword.trim();
+    if (pw.length < kMinPasswordLength) {
+      throw AuthException(
+          'كلمة المرور الجديدة $kMinPasswordLength أحرف على الأقل');
     }
-    final recovery = await client.verifyRecoveryCode(em, c);
-    await client.updatePassword(recovery.accessToken, newPassword.trim());
+    // م250/ب — **الرمزُ لا يُحرَق على خطأٍ في كلمة المرور.**
+    //
+    // الجذر (بلاغ المالك 2026-08-28): كان الترتيبُ `verify` ثم
+    // `updatePassword`. ورمزُ البريد **يُستهلك مرةً واحدة**، فإن رفض
+    // الخادمُ الكلمةَ (`same_password` مثلاً) يكون الرمزُ قد أُحرق —
+    // فتقول المحاولةُ الثانية «الرمز غير صحيح» ويعجز المستخدمُ عن
+    // الاستعادة إلا برمزٍ جديد. والرسالةُ الكاذبة (م250/أ) كانت تدفعه
+    // إلى تلك المحاولة الثانية بالضبط.
+    //
+    // والعلاج: جلسةُ الاسترداد التي يعيدها `verify` **صالحةٌ ساعةً**،
+    // فنحتفظ بها. وإعادةُ المحاولة بنفس البريد والرمز تستعملها بلا
+    // تحقّقٍ ثانٍ — فيُصحّح المستخدمُ كلمتَه ويمضي فوراً.
+    final cached = _recovery;
+    String token;
+    if (cached != null &&
+        cached.email == em &&
+        cached.code == c &&
+        cached.expiresAtMs > _nowMs) {
+      token = cached.accessToken;
+    } else {
+      final recovery = await client.verifyRecoveryCode(em, c);
+      token = recovery.accessToken;
+      _recovery = _RecoverySession(
+        email: em,
+        code: c,
+        accessToken: token,
+        // هامشُ دقيقةٍ قبل انتهاءِ الجلسة كي لا نستعمل رمزاً على وشك الموت.
+        expiresAtMs: recovery.expiresAt * 1000 - 60 * 1000,
+      );
+    }
+    await client.updatePassword(token, pw);
+    // نجحت ⇒ الجلسةُ أدّت غرضَها ولا تُترك في الذاكرة.
+    _recovery = null;
   }
 
   @override
