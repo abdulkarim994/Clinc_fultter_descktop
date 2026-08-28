@@ -30,7 +30,7 @@ import '../records/add_record_screen.dart'
 import '../records/day_close_store.dart' show confirmClosedDayWrite;
 import '../records/income_day_dialog.dart' show askIncomeDay;
 import '../records/mini_calculator.dart' show showMiniCalculator;
-import '../records/analysis_actions.dart' show passTriGate;
+import '../records/analysis_actions.dart' show passTriGate, triRepeatCheck;
 import '../records/record_saver.dart'
     show SaveRecordInput, isProsthetic, saveNewRecord, triAnalysisFor;
 import '../records/tooth_report_dialog.dart' show showToothReportDialog;
@@ -130,6 +130,15 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
   List<Map<String, Object?>> reportEntries = [];
   Map<String, Object?> reportMeta = {};
 
+  // م237 — رسالةُ الحجب القاطع لقاعدة تكرار التحليل، أو null للمسموح
+  // وللتحذير. تُحسب **مرةً واحدةً عند الفتح** لا في `build`:
+  //   • هويةُ المريض ثابتةٌ طولَ عمر الورقة، ولا مسارَ داخلها يُضيف له
+  //     تحليلاً، فلا شيءَ يُبطلها قبل الإغلاق.
+  //   • و`triRepeatGateFor` تُنادي `getAll()` — فوضعُها في `build` مسحٌ
+  //     كاملٌ لكلِّ إعادةِ بناء، ونقضٌ صريحٌ لقاعدة الأداء الأولى (§17-١).
+  //     مسحةٌ واحدةٌ عند الفتح هي نفسُ ما يفعله مسارُ الحفظ أصلاً.
+  String? triBlockedMsg;
+
   @override
   void initState() {
     super.initState();
@@ -137,6 +146,16 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
     // م236 — الافتراضُ من القائمة الفعّالة (المرتدَّة عند الفراغ)، فلا
     // يبقى `payment` نصاً فارغاً حين تخلو الإعدادات.
     payment = _payments(cfg).first;
+    // م237 — لا تُحسب البوّابةُ إلا حين تكون الميزةُ فعّالةً بسعرٍ موجب
+    // (نفسُ شرطِ الكتابة في `_save`) — وإلا فالعلامةُ لا تظهر أصلاً.
+    if (triAnalysesEnabled(cfg) && triAnalysesPrice(cfg) > 0) {
+      triBlockedMsg = triRepeatCheck(
+        ref,
+        patientName: widget.name,
+        clinic: widget.clinic,
+        phone: widget.phone,
+      );
+    }
   }
 
   @override
@@ -748,8 +767,22 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
             ],
             const SizedBox(height: 10),
 
-            // ── نظام «التحاليل الثلاثية» — يظهر الصح فقط حين الميزة مفعّلة ──
-            if (triAnalysesEnabled(cfg)) ...[
+            // ── نظام «التحاليل الثلاثية» ──
+            // م237 — يظهر الصحُّ حين تكون الميزةُ مفعّلةً **والمريضُ غيرَ
+            // محجوب**. كانت العلامةُ تظهر دائماً والبوّابةُ تعمل عند الحفظ
+            // وحدَه، فيؤشّر المستخدمُ ويملأ النموذجَ كلَّه ثم يُصَدّ —
+            // بلاغ المالك 2026-08-28. الحجبُ وحدَه يُخفي؛ أمّا التحذير
+            // (تطابقُ اسمٍ بلا هوية) فيبقى قراراً للطبيب عند الحفظ كما هو.
+            if (triAnalysesEnabled(cfg) && triBlockedMsg != null)
+              Padding(
+                key: const Key('qv-analysis-blocked'),
+                padding: const EdgeInsets.only(bottom: 2),
+                child: Text(
+                  triBlockedMsg!,
+                  style: TextStyle(fontSize: 11.5, color: BrandColors.mut),
+                ),
+              ),
+            if (triAnalysesEnabled(cfg) && triBlockedMsg == null) ...[
               Row(children: [
                 SizedBox(
                   width: 22,
