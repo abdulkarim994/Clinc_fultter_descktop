@@ -14,6 +14,7 @@
 ///  الحذف **بنظافة** بلا مسٍّ محليّ أو R2 — لا حالة نصف محذوفة.
 library;
 
+import '../../core/auth/auth_contracts.dart' show kMinPasswordLength;
 import '../../data/cloud/gotrue_client.dart';
 
 /// نوع المُصادقة على الحساب الحالي — يقود واجهة كلمة المرور.
@@ -99,7 +100,9 @@ class AccountAdmin {
   }
 
   String? _validateNew(String pw) {
-    if (pw.trim().length < 8) return 'كلمة المرور الجديدة 8 أحرف على الأقل';
+    if (pw.trim().length < kMinPasswordLength) {
+      return 'كلمة المرور الجديدة $kMinPasswordLength أحرف على الأقل';
+    }
     return null;
   }
 

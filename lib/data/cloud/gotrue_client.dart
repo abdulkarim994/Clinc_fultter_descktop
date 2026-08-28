@@ -10,9 +10,46 @@ import 'package:http/http.dart' as http;
 
 typedef JsonMap = Map<String, Object?>;
 
-/// translateAuthError — حرفياً.
-String translateAuthError(String msg) {
+/// م250 — رموزُ أخطاء GoTrue الدقيقة (`error_code` في جسم الرد).
+///
+/// 🔴 **لماذا الرمزُ لا النصّ:** كان المترجِمُ يقرأ النصَّ وحدَه، وفيه شرطٌ
+/// جامعٌ `contains('password')` يُترجم **أيَّ** خطأٍ عن كلمة المرور إلى
+/// «ضعيفة». فحين ردَّ الخادم:
+///
+///     422 · error_code=same_password
+///     "New password should be different from the old password."
+///
+/// عُرض للمالك «كلمة المرور ضعيفة (6 أحرف+)» — **وكلمتُه لم تكن ضعيفةً
+/// أصلاً** (سياسةُ الخادم المقيسة: 6 أحرفٍ حدّاً أدنى بلا شروطِ رموز).
+/// فأُرسل يبحث عن كلمةٍ أقوى بدل أن يُبدّلها، ثم أحرق رمزَه في محاولةٍ
+/// ثانية (م250/ب). رسالةٌ كاذبةٌ أسوأُ من رسالةٍ غامضة.
+///
+/// والرموزُ نصٌّ مستقرٌّ من الخادم — أدقُّ من مطابقةِ عباراتٍ تتغيّر بترقيته.
+const Map<String, String> _authErrorCodes = {
+  'same_password': 'كلمة المرور الجديدة يجب أن تختلف عن الحالية',
+  'weak_password': 'كلمة المرور ضعيفة — اخترها أطول',
+  'otp_expired': 'الرمز غير صحيح أو انتهت صلاحيته — اطلب رمزاً جديداً',
+  'email_not_confirmed': 'البريد لم يتم تأكيده بعد',
+  'email_exists': 'البريد مسجّل مسبقاً',
+  'user_already_exists': 'البريد مسجّل مسبقاً',
+  'invalid_credentials': 'البريد أو كلمة المرور غير صحيحة',
+  'over_email_send_rate_limit':
+      'أُرسلت رسائلُ كثيرةٌ — انتظر قليلاً ثم أعد المحاولة',
+  'over_request_rate_limit': 'محاولات كثيرة، حاول لاحقاً',
+  'user_not_found': 'البريد غير مسجّل',
+  'validation_failed': 'بيانات غير مكتملة أو غير صحيحة',
+};
+
+/// translateAuthError — حرفياً، مع [code] الدقيق حين يوفّره الخادم (م250).
+String translateAuthError(String msg, {String? code}) {
+  // الرمزُ الدقيقُ يغلب أيَّ استنتاجٍ من النصّ.
+  final exact = _authErrorCodes[(code ?? '').trim()];
+  if (exact != null) return exact;
   final m = msg.toLowerCase();
+  // م250 — حالتان يفرّقهما النصُّ حين لا رمزَ (خوادمُ أقدم):
+  if (m.contains('different from the old password')) {
+    return 'كلمة المرور الجديدة يجب أن تختلف عن الحالية';
+  }
   if (m.contains('invalid login')) return 'البريد أو كلمة المرور غير صحيحة';
   if (m.contains('email not confirmed')) return 'البريد لم يتم تأكيده بعد';
   if (m.contains('user not found')) return 'البريد غير مسجّل';
@@ -24,7 +61,16 @@ String translateAuthError(String msg) {
       m.contains('already been registered')) {
     return 'البريد مسجّل مسبقاً';
   }
-  if (m.contains('password')) return 'كلمة المرور ضعيفة (6 أحرف+)';
+  // م250 — الضعفُ **الحقيقيّ**: الخادم يقول صراحةً إنها أقصرُ من الحد.
+  // (وهذه هي الحالةُ الوحيدةُ التي يجوز فيها قولُ «ضعيفة» بلا رمزٍ صريح.)
+  if (m.contains('at least') && m.contains('character')) {
+    return 'كلمة المرور ضعيفة — اخترها أطول';
+  }
+  // م250 — الشرطُ الجامعُ كان يقول «ضعيفة» لأيِّ خطأِ كلمةِ مرور فيكذب.
+  // صار يقول ما يعرفه فقط: أن الخادمَ رفض الكلمة، بلا تخمينِ السبب.
+  if (m.contains('password')) {
+    return 'الخادم رفض كلمة المرور — راجعها ثم أعد المحاولة';
+  }
   // م186 — أخطاء رمز الاستعادة (نقطة verify): رسالة واحدة للخطأ
   // والانتهاء معاً — الخادم نفسه لا يفرّق فلا نوهم المستخدم بتفريق.
   if (m.contains('otp') ||
@@ -136,13 +182,17 @@ class GotrueClient {
 
   Never _throwFrom(http.Response res) {
     String msg = 'HTTP ${res.statusCode}';
+    String? code;
     try {
       final body = jsonDecode(_utf8Body(res));
       if (body is Map) {
         msg = '${body['error_description'] ?? body['msg'] ?? body['message'] ?? body['error'] ?? msg}';
+        // م250 — `error_code` كان يُرمى، وهو أدقُّ ما يرسله الخادم.
+        final c = body['error_code'] ?? body['code'];
+        if (c != null && '$c'.isNotEmpty) code = '$c';
       }
     } catch (_) {}
-    throw AuthException(translateAuthError(msg));
+    throw AuthException(translateAuthError(msg, code: code));
   }
 
   /// supabase.auth.signInWithPassword.
