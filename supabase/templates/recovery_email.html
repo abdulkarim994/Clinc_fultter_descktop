@@ -26,7 +26,12 @@
                style="max-width:440px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e2ddd0;">
           <!-- الترويسة بهوية DENTSHINE -->
           <tr>
-            <td style="background:linear-gradient(160deg,#17392d,#0e2820);padding:26px 24px;text-align:center;">
+            <!-- م252 — توأمُ الإصلاح في `confirmation_email.html`: أوتلوك
+                 يُسقط `linear-gradient` ومعه الخلفُ كلُّه، فيختفي «SHINE»
+                 الأبيضُ على أبيض. اللونُ الصلبُ أولاً ثم التدرّجُ تحسيناً،
+                 و`bgcolor` لمن يجرّد CSS. (قاعدةُ النظير §17-٣: القالبان
+                 يُصلَحان معاً دائماً — هويةٌ واحدة.) -->
+            <td bgcolor="#17392d" style="background-color:#17392d;background:linear-gradient(160deg,#17392d,#0e2820);padding:26px 24px;text-align:center;">
               <div style="color:#e4ca85;font-size:22px;font-weight:bold;letter-spacing:2px;">
                 DENT<span style="color:#ffffff;">SHINE</span>
               </div>
