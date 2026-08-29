@@ -19,11 +19,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/error_log.dart' show recordError;
+import '../../core/widgets/locked_field.dart' show LockedField;
 import '../../core/locked_services.dart'
     show
         isDocumentationOnly,
         kVariablePriceServices,
-        kZeroPriceLabel,
         visibleServices;
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
@@ -335,27 +335,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   /// طريقةَ دفعٍ ولا دَينَ. وتحديدُ الأسنان يبقى (قرارُ المالك).
   bool get _isDoc => isDocumentationOnly(service);
 
-  /// شارةٌ مكان قائمة طريقة الدفع — تقول الحقيقةَ صريحةً بدل حقلٍ معطَّلٍ
-  /// يوحي بأن الدفعَ ممكنٌ لاحقاً.
-  Widget _docBadge() => Container(
-        key: const Key('rec-doc-badge'),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        decoration: BoxDecoration(
-          color: BrandColors.gold.withValues(alpha: .10),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: BrandColors.gold.withValues(alpha: .35)),
-        ),
-        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          const Icon(Icons.assignment_turned_in_outlined,
-              size: 14, color: BrandColors.goldDark),
-          const SizedBox(width: 6),
-          Text(kZeroPriceLabel,
-              style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: BrandColors.goldDark)),
-        ]),
-      );
   bool showPhone2 = false;
   List<PatientSuggestion> suggestions = const [];
 
@@ -1434,7 +1413,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: _isDoc
-                        ? labeled('طريقة الدفع', _docBadge())
+                        ? labeled('طريقة الدفع',
+                            const LockedField(
+                                key: Key('rec-pay-locked'),
+                                value: 'لا دفع — مراجعة'))
                         : labeled(
                       'طريقة الدفع',
                       DropdownButtonFormField<String>(
@@ -1461,15 +1443,19 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
+                    // م254 — سجلُّ التوثيق: رماديٌّ ظاهرٌ يشرح نفسَه بلمسة.
                     child: labeled(
                       'القيمة ($cur)',
-                      TextField(
-                        key: const Key('rec-amount'),
-                        controller: amountCtl,
-                        keyboardType: TextInputType.number,
-                        decoration: dec('0'),
-                        onChanged: (_) => setState(() {}),
-                      ),
+                      _isDoc
+                          ? const LockedField(
+                              key: Key('rec-amount-locked'), value: '0')
+                          : TextField(
+                              key: const Key('rec-amount'),
+                              controller: amountCtl,
+                              keyboardType: TextInputType.number,
+                              decoration: dec('0'),
+                              onChanged: (_) => setState(() {}),
+                            ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -2138,7 +2124,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
     // م146 — الحاسبة زرٌّ صغير داخل حقل القيمة نفسه (suffix) بدل زرٍّ ضخم
     // في عمودٍ بعيد: أقرب لمكان الاستعمال وأوفر مساحةً (طلب المالك حرفياً).
-    final amountField = TextField(
+    // م254 — 🔴 العِلَّةُ التي أبلغ عنها المالك: هذا تخطيطٌ **ثالثٌ** فاتني
+    // في م253 (غطّيتُ تخطيطَ الهاتف وشريطَ الدفع المقسَّم وحدَهما)، فبقي
+    // حقلُ القيمة قابلاً للتعديل في «زيارة جديدة» من الشاشة الرئيسية.
+    // ودرسُه: عدُّ التخطيطات صريحاً لا الاكتفاء بأوّلِ موضعٍ يظهر بالبحث.
+    final amountField = _isDoc
+        ? const LockedField(
+            key: Key('rec-amount-locked'),
+            label: 'القيمة',
+            value: '0',
+          )
+        : TextField(
       key: const Key('rec-amount'),
       controller: amountCtl,
       style: const TextStyle(fontSize: 14),
@@ -2675,8 +2671,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         sectionGap(),
 
         // ── 3) الدفع ──
-        // م253 — سجلُّ التوثيق: لا قسمَ دفعٍ إطلاقاً.
-        if (!_isDoc) paySegmented,
+        // م254 — سجلُّ التوثيق: حقلٌ رماديٌّ ظاهرٌ بدل إخفاءِ القسم
+        // (طلبُ المالك: الظهورُ الرماديُّ أوضحُ من الغياب).
+        if (_isDoc)
+          const LockedField(
+            key: Key('rec-pay-seg-locked'),
+            label: 'طريقة الدفع',
+            value: 'لا دفع — مراجعة',
+          )
+        else
+          paySegmented,
         smooth(isDebt, debtRow),
         // م167/ج — الصحُّ انتقل لشريط الدفع؛ يبقى هنا شريطُ دفعِ
         // التحليل وحده حين تكون الميزة مفعّلة ومؤشَّرة.

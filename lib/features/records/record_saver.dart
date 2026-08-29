@@ -11,6 +11,7 @@
 library;
 
 import '../../core/money.dart' show quantize;
+import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
 import '../../data/rates/rate_snapshot.dart';
@@ -247,8 +248,16 @@ class SaveRecordResult {
 String? validateRecordInput(SaveRecordInput f) {
   if (f.name.trim().isEmpty) return 'يرجى إدخال اسم المريض';
   if (f.date.isEmpty) return 'يرجى اختيار التاريخ';
-  if (f.amount.isNaN || f.amount <= 0) {
-    return 'يرجى إدخال قيمة صحيحة أكبر من صفر';
+  // م254 — 🔴 عِلَّةٌ قاطعةٌ كشفها اختبارُ حفظٍ من طرفٍ إلى طرف: سجلُّ
+  // «مراجعة» قيمتُه صفرٌ **بالتصميم**، وهذا الحارسُ كان يرفضه ⇒ ميزةُ م253
+  // كانت **غيرَ قابلةٍ للاستعمال** أصلاً (تُختار المعالجةُ فلا يُحفظ شيء).
+  // ولم يكشفها شيءٌ في م253 لأن اختباراتي فحصت الواجهةَ والمالية ولم
+  // تُكمل دورةَ الحفظ. والصفرُ يبقى مرفوضاً لكلِّ ما عداها.
+  if (f.amount.isNaN ||
+      (isDocumentationOnly(f.service) ? f.amount < 0 : f.amount <= 0)) {
+    return isDocumentationOnly(f.service)
+        ? 'قيمة المراجعة صفر — لا تُدخل قيمةً سالبة'
+        : 'يرجى إدخال قيمة صحيحة أكبر من صفر';
   }
   if (f.clinic.isEmpty) return 'يرجى اختيار العيادة';
   if (f.service.isEmpty) return 'يرجى اختيار الخدمة';
