@@ -244,13 +244,13 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     // نظام «التحاليل» — تحاليل هذا الصف (إن وُجدت). م151: بالتعليم الموحد
     // (كل تحليلٍ على صفٍّ واحد بالضبط) — فخيار الحذف يظهر على الصف الحامل
     // للعلامة وحده وخيار الإضافة على البقية، كالكمبيوتر تماماً.
-    final repos = ref.read(reposProvider);
-    final analIndex = buildAnalysisIndex(repos.records.getAll());
-    final dayRows = todayLedgerRows(
-      repos.records.getAll(),
-      repos.prosthetics.getAll(),
-      repos.debts.getAll(),
-    );
+    // م262/ب-5 — من المصدر المذكَّر بدل **أربعِ** قراءاتٍ كاملةٍ عند كلِّ
+    // نقرةٍ على صف. كان `build` يقرأ من `moneyTablesProvider` (م230) بينما
+    // هذا المسارُ عند الطلب بقي على القراءة المباشرة — فكلُّ فتحةِ قائمةٍ
+    // تمسح السجلاتِ مرتين والتركيباتِ والديونَ مرةً لكلٍّ.
+    final tb = ref.read(moneyTablesProvider);
+    final analIndex = buildAnalysisIndex(tb.records);
+    final dayRows = todayLedgerRows(tb.records, tb.prosthetics, tb.debts);
     final rowAnalyses =
         analysisRowMarks(dayRows, analIndex, getCurrentDate())[row.id] ??
             const <AnalysisLink>[];
@@ -596,9 +596,10 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   Future<void> _addRowAnalysis(LedgerRow row) async {
     // م191/ب-١ — إيرادٌ يُضاف: حراسةٌ في الفعل لا في إخفاء بند القائمة.
     if (!gateStaff(context, 'records.add')) return;
-    final repos = ref.read(reposProvider);
+    // م262/ب-5 — من المصدر المذكَّر: البحثُ بالمعرّف لا بالاسم فلا تصلح
+    // قراءةٌ بنطاق المريض، لكنَّ المذكَّرَ يُغني عن مسحٍ جديدٍ لكلِّ تعديل.
     Map<String, Object?>? rec;
-    for (final r in repos.records.getAll()) {
+    for (final r in ref.read(moneyTablesProvider).records) {
       if ('${r['id']}' == row.id) {
         rec = Map<String, Object?>.from(r);
         break;
@@ -690,7 +691,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         e['isDebt'] == '1';
     if (isDebtCase) {
       final link = row.kind == 'p' ? 'prostheticId' : 'recordId';
-      for (final x in repos.debts.getAll()) {
+      // م262/ب-5 — المصدرُ المذكَّر (ربطٌ بالمعرّف).
+      for (final x in ref.read(moneyTablesProvider).debts) {
         final m = Map<String, Object?>.from(x as Map);
         if ('${m[link] ?? ''}' == row.id ||
             ('${e['debtId'] ?? ''}'.isNotEmpty &&
@@ -1037,10 +1039,12 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   Future<void> _printShiftReport(String username, String display) async {
     final repos = ref.read(reposProvider);
     final today = getCurrentDate();
+    // م262/ب-5 — المصدرُ المذكَّر بدل ثلاثِ قراءاتٍ كاملةٍ لكلِّ تقرير.
+    final tbRep = ref.read(moneyTablesProvider);
     final all = todayLedgerRows(
-      repos.records.getAll().cast<Map<String, Object?>>(),
-      repos.prosthetics.getAll().cast<Map<String, Object?>>(),
-      repos.debts.getAll().cast<Map<String, Object?>>(),
+      tbRep.records,
+      tbRep.prosthetics,
+      tbRep.debts,
     ).reversed.toList();
     final rowsAll = [...all, ..._todayExpenseRows(null, '').reversed];
     final rows = username.isEmpty
@@ -1238,10 +1242,12 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   Future<void> _closeDayAndPrint(String today) async {
     final repos = ref.read(reposProvider);
     // م114 — التقرير بأحدث ساعة أولاً (كالشاشة).
+    // م262/ب-5 — المصدرُ المذكَّر بدل ثلاثِ قراءاتٍ كاملةٍ لكلِّ تقرير.
+    final tbRep = ref.read(moneyTablesProvider);
     final all = todayLedgerRows(
-      repos.records.getAll().cast<Map<String, Object?>>(),
-      repos.prosthetics.getAll().cast<Map<String, Object?>>(),
-      repos.debts.getAll().cast<Map<String, Object?>>(),
+      tbRep.records,
+      tbRep.prosthetics,
+      tbRep.debts,
     ).reversed.toList();
     final rows = [...all, ..._todayExpenseRows(null, '').reversed];
     // م151 — قيم التحاليل تدخل إجماليات التقفيل ولقطته مرةً واحدة

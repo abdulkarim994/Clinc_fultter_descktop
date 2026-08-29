@@ -12,6 +12,8 @@
 ///  هذا الملف واجهةٌ صرفة فوقه، والأحدثُ إضافةً أولاً.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -51,8 +53,29 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _nameCtl.dispose();
     super.dispose();
+  }
+
+  /// م262/ب-4 — مهلةُ بحثٍ بنفس نمط م261 حرفياً (الحلُّ يُنسخ لا يُعاد
+  /// اكتشافُه): `setState` لكلِّ حرفٍ كان يُعيد بناءَ جدول الكشف كاملاً.
+  Timer? _searchDebounce;
+
+  /// نصُّ البحث **المُطبَّق** بعد المهلة — لا محتوى الحقل لحظةَ الكتابة.
+  String _nameQuery = '';
+
+  static const _searchDebounceMs = 280;
+
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      const Duration(milliseconds: _searchDebounceMs),
+      () {
+        if (!mounted) return;
+        setState(() => _nameQuery = _nameCtl.text);
+      },
+    );
   }
 
   bool get _multiDay => _from != _to;
@@ -182,7 +205,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
         to: _to,
         clinics: _clinics,
         categories: _cats,
-        nameQuery: _nameCtl.text,
+        nameQuery: _nameQuery,
       );
       final rows = <List<String>>[];
       num grand = 0;
@@ -202,7 +225,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
       final filters = <String>[
         if (_clinics.isNotEmpty) 'العيادات: ${_clinics.join('، ')}',
         if (_cats.isNotEmpty) 'الفئات: ${_cats.join('، ')}',
-        if (_nameCtl.text.trim().isNotEmpty) 'بحث: ${_nameCtl.text.trim()}',
+        if (_nameQuery.trim().isNotEmpty) 'بحث: ${_nameQuery.trim()}',
       ];
       final bytes = await simpleTablePdf(
         fonts,
@@ -245,7 +268,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
       to: _to,
       clinics: _clinics,
       categories: _cats,
-      nameQuery: _nameCtl.text,
+      nameQuery: _nameQuery,
     );
     num grand = 0;
     for (final g in groups) {
@@ -287,7 +310,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                 child: TextField(
                   key: const Key('st-search'),
                   controller: _nameCtl,
-                  onChanged: (_) => setState(() {}),
+                  onChanged: _onSearchChanged,
                   style: const TextStyle(fontSize: 12),
                   decoration: InputDecoration(
                     hintText: 'بحث بالاسم',

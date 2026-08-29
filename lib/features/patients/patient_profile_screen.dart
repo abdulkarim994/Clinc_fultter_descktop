@@ -310,6 +310,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     if (jsTruthy(debtId)) {
       return ref.read(reposProvider).debts.getById('$debtId');
     }
+    // 🔴 م262/ب-6 — **تُركت على القراءة الطازجة عمداً، وهذا تراجعٌ عن
+    // تغييرٍ أخطأتُ فيه.** حاولتُ تغذيتَها من المصدر المذكَّر فأسقط ذلك
+    // حارسَ م234 فوراً — وهو حارسٌ كُتب لأن م103 سقط بهذا التغيير نفسِه
+    // من قبل: `_openTeethSelector` **يكتب** ثم يقرأ هنا ليحدّث الدَّينَ
+    // المرتبط، فقراءةٌ من ذاكرةٍ لم تُبطَل بعدُ لا تجد الدَّينَ فتختفي
+    // رقاقةُ السنّ. وهو نصُّ القاعدة: **ما يكتب يقرأ طازجاً** (§17-٢).
+    // والمكسبُ هنا يأتي من فرع `getById` أعلاه (استعلامٌ مفهرس)، وهذا
+    // المسحُ ارتدادٌ للبيانات القديمة التي بلا `debtId` وحدَها.
     final debts = ref.read(reposProvider).debts.getAll();
     for (final d in debts) {
       if (d['recordId'] == rec['id'] || d['prostheticId'] == rec['id']) {
@@ -2549,7 +2557,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// م171 — مواعيد المريض القادمة (المعلقة) بهويته (الاسم + هاتف الهوية
   /// لاستبعاد السميّ) — مصدر تبويب «المواعيد» وعدّاده.
   List<JMap> _patientAppts() => patientUpcomingAppointments(
-        ref.read(reposProvider).appointments.getAll().cast<JMap>(),
+        // م262/ب-6 — قراءةٌ **مفهرسةٌ باسم المريض** بدل مسحِ كلِّ المواعيد.
+        // والترشيحُ بالهاتف يبقى داخل `patientUpcomingAppointments` كما هو
+        // (لاستبعاد السميّ) — فالنتيجةُ لا تتغيّر، والمقروءُ وحدَه يتغيّر.
+        ref.read(reposProvider).appointments.getByPatient(name).cast<JMap>(),
         name,
         phone: _medPhone(),
       ).cast<JMap>();
@@ -2851,11 +2862,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     if (!gateStaff(context, 'records.edit')) return;
     final repos = ref.read(reposProvider);
     // م35 — تعبئة النافذة من صفوف عيادة الملف وحدها.
+    // م262/ب-6 — **قراءاتٌ بنطاق المريض** بدل ثلاثةِ مسوحٍ كاملةٍ ثم ترشيح.
+    // كان هذا يمسح كلَّ السجلات والتركيبات والديون ليأخذ صفوفَ مريضٍ واحد
+    // — وهو حرفياً ما وصفه المالك بـ«فتحُ السجل يحمّل كل شيء».
+    // والتركيباتُ بلا قراءةٍ مفهرسةٍ بالاسم، فتأتي من المصدر المذكَّر.
     final all =
         [
-          ...repos.records.getAll(),
-          ...repos.prosthetics.getAll(),
-          ...repos.debts.getAll(),
+          ...repos.records.getByPatient(name),
+          ...ref.read(moneyTablesProvider).prosthetics,
+          ...repos.debts.getDebtsByPatient(name),
         ].where((r) => r['name'] == name && _inClinic(r)).toList()..sort(
           (a, b) => '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'),
         );
@@ -2974,9 +2989,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final idIdx = _identityIdx(); // م181 — الوراثة عبر الروابط
     bool mine(JMap r) =>
         r['name'] == name && _inClinic(r) && rowMatchesIdentity(r, idNow, idIdx);
-    final patRecs = repos.records.getAll().where(mine).length;
-    final patPros = repos.prosthetics.getAll().where(mine).length;
-    final patDebts = repos.debts.getAll().where(mine).length;
+    // م262/ب-6 — بنطاق المريض: الترشيحُ `mine` يشترط `r['name'] == name`
+    // أصلاً، فالمسحُ الكاملُ كان يقرأ الجداولَ كلَّها ليرمي معظمَها.
+    final tb = ref.read(moneyTablesProvider);
+    final patRecs = repos.records.getByPatient(name).where(mine).length;
+    final patPros = tb.prosthetics.where(mine).length;
+    final patDebts = repos.debts.getDebtsByPatient(name).where(mine).length;
     // م142 — عدد صور الأشعة (يُحسب قبل تجريد config كي يطابق الفعلي المحذوف).
     // م-عزل الهوية — بمعرض الهوية (سطل «اسم|هاتف») + الاسم القديم.
     final cfg = ref.read(appConfigProvider);
@@ -3556,10 +3574,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         if ('$sv' != 'تركيبات') '$sv',
     ];
     // الحارس: لا تغيير للنوع عند وجود دين مرتبط (دفعات/رصيد) — الأصل.
+    // م262/ب-6 — من المصدر المذكَّر: الربطُ بالمعرّف لا بالاسم فلا تصلح
+    // قراءةٌ بنطاق المريض هنا، لكنَّ المذكَّرَ يُغني عن مسحٍ جديد.
     final hasLinkedDebt = ref
-        .read(reposProvider)
+        .read(moneyTablesProvider)
         .debts
-        .getAll()
         .any(
           (d) => isP ? d['prostheticId'] == e['id'] : d['recordId'] == e['id'],
         );
@@ -3864,16 +3883,19 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// وبلا صندوقِ «الرصيد المتبقي». لا مسارَ حسابٍ ثانياً: نفسُ الصفوف
   /// ونفسُ المجاميع، والفرقُ في العرض وحدَه.
   Future<void> _printPatientSummary({bool hideRemaining = false}) async {
-    final repos = ref.read(reposProvider);
     final cfg = ref.read(appConfigProvider);
     final cur = ref.read(currencyProvider);
+    final tbPrint = ref.read(moneyTablesProvider);
     final agg =
         patientForClinic(
           name,
           clinic,
-          records: repos.records.getAll(),
-          prosthetics: repos.prosthetics.getAll(),
-          debts: repos.debts.getAll(),
+          // م262/ب-6 — المصدرُ المذكَّر. ولا تُضيَّق هذه بنطاق المريض عمداً:
+          // `patientForClinic` يرث الهويةَ عبر روابط الدين/التركيبة، فقد
+          // يحمل صفٌّ اسماً آخرَ وينتمي للمريض. تضييقُها يُسقط صفوفاً.
+          records: tbPrint.records,
+          prosthetics: tbPrint.prosthetics,
+          debts: tbPrint.debts,
           // م-عزل الهوية — الطباعة تعزل التجميعة بهوية الملف المفتوح أيضاً.
           identity: _identityNow(),
         ) ??
