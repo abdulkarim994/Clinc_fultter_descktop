@@ -12,7 +12,8 @@ import 'package:flutter_riverpod/legacy.dart';
 import '../../app/providers.dart';
 import '../auth/clinic_pick_dialog.dart' show maybeShowClinicPick;
 import '../../core/display_prefs.dart' show applyDisplayPrefs;
-import '../../core/locked_services.dart' show kLockedServices;
+import '../../core/locked_services.dart'
+    show ensuredPinnedServices, kLockedServices;
 import '../../core/theme/app_theme.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/desktop_shell.dart' show DesktopShell;
@@ -146,6 +147,30 @@ Map<String, Object?>? purgedLockedServicePrices(Map<String, Object?> cfg) {
     nextPrices.remove(s);
   }
   return {...cfg, 'servicePrices': nextPrices};
+}
+
+/// م253 — يُلحق المعالجاتَ المثبَّتةَ الغائبةَ للحسابات التي أُعدّت قبلها.
+///
+/// البذرُ الافتراضيُّ يعمل مرةً واحدةً عند الإعداد الأول بحارسٍ يمنع الدهس
+/// (م143) ⇒ الحساباتُ القائمةُ **لن ترى «مراجعة» أبداً**. وقرارُ المالك:
+/// تظهر لهم **فوراً وظاهرةً**. والكتابةُ تقع مرةً واحدةً لأن
+/// [ensuredPinnedServices] تعيد `null` بعدها.
+bool _pinnedServicesMigrationRan = false;
+
+void _maybeEnsurePinnedServices(WidgetRef ref) {
+  if (_pinnedServicesMigrationRan) return;
+  _pinnedServicesMigrationRan = true;
+  try {
+    final cfg = ref.read(appConfigProvider);
+    final next = ensuredPinnedServices(cfg);
+    if (next == null) return;
+    final repos = ref.read(reposProvider);
+    repos.settings.set('app.config', next, configBase: cfg);
+    ref.read(configRevProvider.notifier).state++;
+  } catch (_) {
+    // ترحيلٌ تحسينيّ — فشلُه لا يوقف الإقلاع ويعاد بالإقلاع التالي.
+    _pinnedServicesMigrationRan = false;
+  }
 }
 
 void _maybePurgeLockedServicePrices(WidgetRef ref) {
@@ -356,6 +381,12 @@ class AppShellScreen extends ConsumerWidget {
     // م181 — تطهير سعر «تركيبات» المخزّن (سعر متغيّر — لا رقم ثابتاً).
     WidgetsBinding.instance
         .addPostFrameCallback((_) => _maybePurgeLockedServicePrices(ref));
+    // م253 — إلحاقُ المعالجات المثبَّتة الغائبة («مراجعة») للحسابات القائمة.
+    // 🔴 في رَدِّ إطارٍ **منفصل** بعد التطهير لا في نفسِه: كلٌّ منهما يبني
+    // خريطتَه على `cfg` قرأه هو، فتشغيلُهما على لقطةٍ واحدةٍ يجعل الثانيَ
+    // يكتب فوق الأول. والفصلُ يضمن قراءةً طازجةً بعد كتابةِ الأول.
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => _maybeEnsurePinnedServices(ref));
     // تذكير مواعيد اليوم والغد عند فتح التطبيق — showApptNotification.
     WidgetsBinding.instance
         .addPostFrameCallback((_) => _maybeShowApptNotif(context, ref));

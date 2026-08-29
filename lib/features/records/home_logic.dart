@@ -10,6 +10,7 @@
 ///     «الهاتف أولاً» واختيار المريض.
 library;
 
+import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 import '../appointments/appointments_logic.dart' show fuzzyMatch;
 
@@ -199,6 +200,9 @@ List<ClinicIncomeRangeGroup> incomeByClinicRange(
   for (final r in records) {
     // نظام «التحاليل» — معزولة عن كشف الدخل بالمدى (لا تُحسب دخلاً).
     if (jsTruthy(r['isAnalysis'])) continue;
+    // م253 — توثيقٌ لا مال (قرارُ المالك). صريحٌ لا اتكالاً على حارس
+    // «القيمة ≤ صفر» أدناه: لو أُدخلت قيمةٌ بخطأٍ يوماً بقي الاستثناءُ.
+    if (isDocumentationOnly(r['service'])) continue;
     if (!inRange(r['date'])) continue;
     if (r['payment'] == 'دين' && !jsTruthy(r['isDebtPayment'])) continue;
     if (jsNumOr0(r['amount']) <= 0) continue;
@@ -289,6 +293,9 @@ List<ClinicIncomeRangeGroup> financialStatement(
   for (final r in records) {
     // نظام «التحاليل» — معزولة عن الكشف المالي (لا تدخل أي فئة دخل).
     if (jsTruthy(r['isAnalysis'])) continue;
+    // م253 — توثيقٌ لا مال (قرارُ المالك). صريحٌ لا اتكالاً على حارس
+    // «القيمة ≤ صفر» أدناه: لو أُدخلت قيمةٌ بخطأٍ يوماً بقي الاستثناءُ.
+    if (isDocumentationOnly(r['service'])) continue;
     if (!inRange(r['date'])) continue;
     if (r['payment'] == 'دين' && !jsTruthy(r['isDebtPayment'])) continue;
     if (jsNumOr0(r['amount']) <= 0) continue;
@@ -683,6 +690,9 @@ LedgerTotals ledgerTotals(List<LedgerRow> rows) {
       e += x.value;
       expenseBy[m] = (expenseBy[m] ?? 0) + x.value;
     } else {
+      // م253 — سجلُّ التوثيق يظهر صفاً ولا يُحسب **حالةَ دخل**: القيمةُ
+      // صفرٌ فلا تُغيّر جمعاً، لكنَّ العدّادَ لا ينظر إلى القيمة فيتضخّم.
+      if (isDocumentationOnly(x.service)) continue;
       v += x.value;
       p += x.paid;
       r += x.remaining;
@@ -848,7 +858,13 @@ List<LedgerRow> todayLedgerRows(
     if (effDay(r) != today || jsTruthy(r['isDebtPayment'])) continue;
     final amt = jsNumOr0(r['amount']);
     final isDebtCase = r['payment'] == 'دين' || jsTruthy(r['isDebt']);
-    if (amt <= 0 && !isDebtCase) continue;
+    // م253 — 🔴 عكسُ المتوقَّع: هذا الحارسُ كان **يُخفي** سجلَّ «مراجعة»
+    // من إدخال اليوم لأن قيمتَه صفر. وقرارُ المالك أن يظهر هناك (توثيق)
+    // ⇒ يُستثنى من الحارس لا يُضاف إليه. ولا يُفسد جمعاً: قيمتُه صفر،
+    // وعدُّ حالات الدخل يستثنيه صراحةً في [ledgerTotals].
+    if (amt <= 0 && !isDebtCase && !isDocumentationOnly(r['service'])) {
+      continue;
+    }
     if (isDebtCase) {
       // بحث مزدوج: debtId إن وُجد (بيانات قديمة) وإلا الخريطة العكسية
       // بمعرّف السجل نفسه — وهو مسار البيانات التي يكتبها الحفظ اليوم.

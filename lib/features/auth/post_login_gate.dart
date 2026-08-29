@@ -27,7 +27,11 @@ import '../../data/license/clinic_access.dart';
 import '../xrays/storage_meter.dart' show humanBytesAr;
 import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../core/locked_services.dart'
-    show kLockedServices, kVariablePriceLabel;
+    show
+        kLockedServices,
+        kVariablePriceLabel,
+        kVariablePriceServices,
+        kZeroPriceLabel;
 import 'license_service.dart'
     show LicenseGateResult, LicenseSnapshot, LicenseException,
         StorageOverLimitException;
@@ -2120,7 +2124,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                                 fontWeight: FontWeight.w600,
                                 color: BrandColors.brandText)),
                       ),
-                      Text(kVariablePriceLabel,
+                      Text(
+                          // م253 — «تركيبات» سعرٌ متغيّر · «مراجعة» صفرٌ دائم.
+                          kVariablePriceServices.contains(locked)
+                              ? kVariablePriceLabel
+                              : kZeroPriceLabel,
                           style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w600,

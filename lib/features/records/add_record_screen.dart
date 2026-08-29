@@ -19,7 +19,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/error_log.dart' show recordError;
-import '../../core/locked_services.dart' show kLockedServices;
+import '../../core/locked_services.dart'
+    show
+        isDocumentationOnly,
+        kVariablePriceServices,
+        kZeroPriceLabel,
+        visibleServices;
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../../data/rates/rate_snapshot.dart';
@@ -325,6 +330,32 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   String service = '';
   String payment = '';
   bool isDebt = false;
+
+  /// م253 — سجلُّ توثيقٍ («مراجعة»): صفرٌ دائمٌ ⇒ لا قيمةَ تُحرَّر ولا
+  /// طريقةَ دفعٍ ولا دَينَ. وتحديدُ الأسنان يبقى (قرارُ المالك).
+  bool get _isDoc => isDocumentationOnly(service);
+
+  /// شارةٌ مكان قائمة طريقة الدفع — تقول الحقيقةَ صريحةً بدل حقلٍ معطَّلٍ
+  /// يوحي بأن الدفعَ ممكنٌ لاحقاً.
+  Widget _docBadge() => Container(
+        key: const Key('rec-doc-badge'),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(
+          color: BrandColors.gold.withValues(alpha: .10),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: BrandColors.gold.withValues(alpha: .35)),
+        ),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          const Icon(Icons.assignment_turned_in_outlined,
+              size: 14, color: BrandColors.goldDark),
+          const SizedBox(width: 6),
+          Text(kZeroPriceLabel,
+              style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: BrandColors.goldDark)),
+        ]),
+      );
   bool showPhone2 = false;
   List<PatientSuggestion> suggestions = const [];
 
@@ -867,9 +898,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     final clinics = ref.watch(writableClinicsProvider);
     final config = ref.watch(appConfigProvider);
     ref.watch(patientsRevProvider); // شريط اليوم يحدّث بعد كل حفظ
-    final services = (config['services'] is List)
-        ? (config['services'] as List).map((e) => '$e').toList()
-        : const <String>[];
+    // م253 — بلا المخفيّة (الإخفاءُ يمسّ قائمةَ الاختيار وحدَها).
+    final services = visibleServices(config);
     final payments = (config['payments'] is List)
         ? (config['payments'] as List).map((e) => '$e').toList()
         : const <String>['كاش', 'تحويل'];
@@ -1384,8 +1414,14 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                           // بلا سعر مضبوط لا تمس ما كتبه المستخدم.
                           // م181 — المقفلة (تركيبات) سعرها متغيّر: لا ملء
                           // تلقائياً أبداً حتى لو تسلّل رقم قديم مخزّن.
+                          if (isDocumentationOnly(service)) {
+                            amountCtl.text = '0';
+                            isDebt = false;
+                            firstPayCtl.text = '';
+                            return;
+                          }
                           final prices = config['servicePrices'];
-                          final p0 = kLockedServices.contains(service)
+                          final p0 = kVariablePriceServices.contains(service)
                               ? null
                               : (prices is Map ? prices[service] : null);
                           if (jsNumOr0(p0) > 0) {
@@ -1397,7 +1433,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: labeled(
+                    child: _isDoc
+                        ? labeled('طريقة الدفع', _docBadge())
+                        : labeled(
                       'طريقة الدفع',
                       DropdownButtonFormField<String>(
                         isExpanded: true,
@@ -1436,7 +1474,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: labeled(
+                    child: _isDoc
+                        ? const SizedBox.shrink()
+                        : labeled(
                       'خيارات',
                       Container(
                         decoration: BoxDecoration(
@@ -2077,9 +2117,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       ],
       onChanged: (v) => setState(() {
         service = v ?? '';
-        // م181 — المقفلة (تركيبات) سعرها متغيّر: لا ملء تلقائياً أبداً.
+        // م253 — سجلُّ التوثيق: صفرٌ مقفولٌ وتصفيرُ الدين صراحةً (إخفاءُ
+        // الحقلِ وحدَه يُبقي القيمةَ فيُنشأ دَينٌ بصفر).
+        if (isDocumentationOnly(service)) {
+          amountCtl.text = '0';
+          isDebt = false;
+          firstPayCtl.text = '';
+          return;
+        }
+        // م181 — تركيبات سعرها متغيّر: لا ملء تلقائياً أبداً.
         final prices = config['servicePrices'];
-        final p0 = kLockedServices.contains(service)
+        final p0 = kVariablePriceServices.contains(service)
             ? null
             : (prices is Map ? prices[service] : null);
         if (jsNumOr0(p0) > 0) {
@@ -2627,7 +2675,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         sectionGap(),
 
         // ── 3) الدفع ──
-        paySegmented,
+        // م253 — سجلُّ التوثيق: لا قسمَ دفعٍ إطلاقاً.
+        if (!_isDoc) paySegmented,
         smooth(isDebt, debtRow),
         // م167/ج — الصحُّ انتقل لشريط الدفع؛ يبقى هنا شريطُ دفعِ
         // التحليل وحده حين تكون الميزة مفعّلة ومؤشَّرة.
