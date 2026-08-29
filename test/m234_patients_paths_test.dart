@@ -233,7 +233,15 @@ void main() {
         expect(rows.contains(t), isFalse,
             reason: 'بناءُ صفوفِ المكتب يُنادى من البناء: $t');
       }
-      expect(rows.contains('moneyTablesProvider'), isTrue);
+      // م263 — المصدرُ المذكَّرُ صار **طبقةً أعلى**: `clinicRowsProvider`
+      // (عائلةٌ بمفتاح العيادة) هو مَن يقرأ `moneyTablesProvider` ويُذكِّر
+      // الصفوفَ نفسَها. فالمحروسُ هنا **أن يكون المصدرُ مذكَّراً**، لا اسمُ
+      // مزوّدٍ بعينه — وأيُّهما وُجد كفى، والقراءةُ الخامُّ ممنوعةٌ فوقُ.
+      expect(
+          rows.contains('moneyTablesProvider') ||
+              rows.contains('clinicRowsProvider'),
+          isTrue,
+          reason: 'صفوفُ المكتب تُبنى من مصدرٍ غيرِ مذكَّر');
       final build = _bodyOf(src, 'Widget build(BuildContext context)');
       for (final t in [
         'records.getAll()',
