@@ -58,8 +58,37 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     searchCtl.dispose();
     super.dispose();
+  }
+
+  /// م261/ب-2 — مهلةُ كتابةٍ في البحث.
+  ///
+  /// م230 نقل مصدرَ البيانات إلى `moneyTablesProvider` فزال **المسحُ
+  /// الكاملُ للقاعدة** مع كلِّ حرف. وبقي ما دونه: `setState` لكلِّ حرفٍ
+  /// يُعيد `_filtered` على كامل القائمة **ويُعيد بناءَ كلِّ صفٍّ معروض**.
+  /// وعلى 1,640 ديناً (المقيسُ في الإنتاج) فذلك ألفٌ وستُّمئةِ ودجتٍ
+  /// تُبنى وتُرمى مع كلِّ ضغطةِ مفتاح.
+  ///
+  /// والمهلةُ تجمع الحروفَ المتتاليةَ في إعادةِ بناءٍ **واحدة** — نفسُ
+  /// نمط م216 في شاشة المرضى.
+  Timer? _searchDebounce;
+
+  /// نصُّ البحث **المُطبَّق** (لا ما في الحقل لحظةً): يتأخّر بمقدار المهلة.
+  String _query = '';
+
+  static const _searchDebounceMs = 280;
+
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      const Duration(milliseconds: _searchDebounceMs),
+      () {
+        if (!mounted) return;
+        setState(() => _query = searchCtl.text);
+      },
+    );
   }
 
   void _bump() {
@@ -74,7 +103,8 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
 
   List<JMap> _filtered(List<JMap> debts) {
     var list = debts;
-    final q = searchCtl.text.trim();
+    // م261 — النصُّ **المُطبَّق** بعد المهلة، لا محتوى الحقل لحظةَ الكتابة.
+    final q = _query.trim();
     if (q.isNotEmpty) {
       final qDigits = q.replaceAll(RegExp(r'[^0-9]'), '');
       list = [
@@ -124,10 +154,14 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     }.toList();
     final list = _filtered(debts);
 
-    return ListView(
-      key: const Key('debts-section'),
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 90),
-      children: [
+    // م261/ب-2 — **بناءٌ كسول**: كانت `ListView(children: […])` تبني
+    // **كلَّ** صفوف الديون دفعةً واحدة (1,640 ديناً في الإنتاج) في كلِّ
+    // إعادةِ رسم — بينما توأمُها في المكتب (`debts_desktop.dart`) يستعمل
+    // `ListView.builder` منذ البداية. **نقضٌ لقاعدة النظير (§17-٣).**
+    //
+    // والترويسةُ تبقى مبنيةً مسبقاً (بضعُ ودجتٍ ثابتة)، والصفوفُ وحدَها
+    // تصير كسولةً — فلا يُبنى إلا ما يظهر على الشاشة فعلاً.
+    final header = <Widget>[
         // ── البحث + زر الأدوات (صف واحد مضغوط) ──
         Row(children: [
           Expanded(
@@ -159,7 +193,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                         color: BrandColors.line, width: .8),
                   ),
                 ),
-                onChanged: (_) => setState(() {}),
+                onChanged: _onSearchChanged,
               ),
             ),
           ),
@@ -283,12 +317,21 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
               ]),
             ),
           )
-        else ...[
-          // م110 — الجدول (بأسلوب جدول دخل اليوم): رأس ثم صفوف.
+        else
           _debtHeaderRow(),
-          for (var i = 0; i < list.length; i++) _debtRow(list[i], i, n),
-        ],
-      ],
+    ];
+
+    // الصفوفُ الكسولة تأتي بعد الترويسة مباشرةً وبالترتيب نفسِه، فلا
+    // يتغيّر شيءٌ مما يراه المستخدم — يتغيّر **متى** يُبنى فقط.
+    return ListView.builder(
+      key: const Key('debts-section'),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 90),
+      itemCount: header.length + list.length,
+      itemBuilder: (_, i) {
+        if (i < header.length) return header[i];
+        final j = i - header.length;
+        return _debtRow(list[j], j, n);
+      },
     );
   }
 
@@ -460,7 +503,11 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     ].join(' • ');
     final date = '${d['date'] ?? ''}';
 
+    // م261 — مفتاحٌ لكلِّ صف: يجعل البناءَ الكسولَ **قابلاً للقياس**
+    // (عدُّ ما بُني فعلاً)، وهو أيضاً ما يحتاجه Flutter للتعرّف على الصف
+    // عند إعادة الترتيب بدل إعادة إنشائه.
     return GestureDetector(
+      key: ValueKey('debt-row-$id'),
       onLongPress: () => _openDebtMenu(d),
       onSecondaryTapUp: (_) => _openDebtMenu(d),
       behavior: HitTestBehavior.opaque,
