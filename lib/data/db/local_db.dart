@@ -39,6 +39,18 @@ typedef SyncKick = void Function();
 class LocalDb {
   LocalDb._(this.db, this.deviceId);
 
+  /// م268/د-8ب — مخبأُ الإعدادات المُركَّبة، **على القاعدة لا على المستودع**.
+  ///
+  /// `SettingsRepository` يُنشأ في مواضعَ عدّةٍ بلا حاويةٍ مشتركة
+  /// (`clinic_access` و`archive_store` وغيرُهما ينشئانه عند الطلب)، فمخبأٌ
+  /// داخل المستودع يضيع مع كلِّ نسخةٍ جديدة. والقاعدةُ كائنٌ واحدٌ لكلِّ
+  /// جهاز، فهي الموضعُ الطبيعيّ.
+  ///
+  /// والصلاحيةُ تُقرَّر ببصمةٍ **مشتقّةٍ من جدول الإعدادات نفسِه** لا
+  /// بإبطالٍ يدويّ — انظر `SettingsRepository.assembledConfig`.
+  Map<String, Object?>? cfgCache;
+  String? cfgStamp;
+
   /// Open (creating + migrating if needed) the clinic database at [path] and
   /// load the device id + HLC snapshot. Mirrors sqlite-core init order.
   factory LocalDb.open(String path,

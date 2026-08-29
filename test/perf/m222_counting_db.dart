@@ -31,6 +31,18 @@ class CountingDb implements LocalDb {
   final Map<String, SqlStat> bySql = {};
   bool trackSql = true;
 
+  // م268 — مخبأُ الإعدادات يعيش على القاعدة، فالغلافُ يُمرّره إلى الداخل
+  // بدل أن يحمل نسخةً ثانيةً: وإلا لرأى المستودعُ مخبأً ورأت القاعدةُ
+  // مخبأً آخر، فيُقاس ما لا يقع في الإنتاج.
+  @override
+  Map<String, Object?>? get cfgCache => _inner.cfgCache;
+  @override
+  set cfgCache(Map<String, Object?>? v) => _inner.cfgCache = v;
+  @override
+  String? get cfgStamp => _inner.cfgStamp;
+  @override
+  set cfgStamp(String? v) => _inner.cfgStamp = v;
+
   void reset() {
     queries = 0;
     rowsRead = 0;
