@@ -24,7 +24,6 @@ import '../../core/locked_services.dart'
     show
         isDocumentationOnly,
         kVariablePriceServices,
-        kZeroPriceLabel,
         visibleServices;
 import '../../core/utils/js_compat.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
@@ -43,6 +42,7 @@ import '../settings/analyses3.dart' show triAnalysesEnabled, triAnalysesPrice;
 import 'patients_tab.dart' show patientsRevProvider;
 import '../staff/staff_gate.dart' show gateStaff;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../../core/widgets/locked_field.dart' show LockedField;
 
 /// يفتح ورقة الزيارة السريعة لمريض معلوم الهوية والعيادة.
 /// [onFullOptions] — مسار «الخيارات الكاملة»: يُستدعى بعد إغلاق الورقة
@@ -246,7 +246,9 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
       _snack('اختر المعالجة');
       return;
     }
-    if (amount <= 0) {
+    // م254 — «مراجعة» قيمتُها صفرٌ بالتصميم فتُستثنى من هذا الحارس،
+    // وإلا تعذّر حفظُها إطلاقاً (العِلَّةُ القاطعةُ في م253).
+    if (amount <= 0 && !isDocumentationOnly(service)) {
       _snack('أدخل قيمة الزيارة');
       return;
     }
@@ -705,26 +707,36 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
             // ── صف 4: القيمة (د.ل) | طريقة الدفع ──
             Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Expanded(
-                child: TextField(
-                  key: const Key('qv-amount'),
-                  controller: amountCtl,
-                  // م253 — سجلُّ التوثيق: القيمةُ صفرٌ لا تُحرَّر.
-                  enabled: !isDoc,
-                  keyboardType: TextInputType.number,
-                  style: const TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w700),
-                  decoration: InputDecoration(
-                    labelText: 'القيمة ($cur)',
-                    isDense: true,
-                  ),
-                ),
+                // م254 — سجلُّ التوثيق: القيمةُ **رماديةٌ ظاهرةٌ** لا مخفيةٌ
+                // ولا حقلٌ معطَّلٌ صامت — ولمسُها تشرح السبب.
+                child: isDoc
+                    ? LockedField(
+                        key: const Key('qv-amount-locked'),
+                        label: 'القيمة ($cur)',
+                        value: '0',
+                      )
+                    : TextField(
+                        key: const Key('qv-amount'),
+                        controller: amountCtl,
+                        keyboardType: TextInputType.number,
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w700),
+                        decoration: InputDecoration(
+                          labelText: 'القيمة ($cur)',
+                          isDense: true,
+                        ),
+                      ),
               ),
               const SizedBox(width: 10),
               // م236 — القائمةُ تظهر دائماً: `payments` مرتدَّةٌ فلا تفرغ.
               // م253 — إلا لسجلِّ التوثيق: لا دفعَ أصلاً، فشارةٌ مكانها.
               Expanded(
                 child: isDoc
-                    ? const _DocBadge(key: Key('qv-doc-badge'))
+                    ? const LockedField(
+                        key: Key('qv-pay-locked'),
+                        label: 'طريقة الدفع',
+                        value: 'لا دفع — مراجعة',
+                      )
                     : _payDropdown(payments),
               ),
             ]),
@@ -897,28 +909,4 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
       ),
     );
   }
-}
-
-/// م253 — شارةُ سجلِّ التوثيق مكان قائمة طريقة الدفع.
-///
-/// لماذا شارةٌ لا حقلٌ معطَّل: الحقلُ المعطَّلُ يوحي بأن الدفعَ **ممكنٌ
-/// لاحقاً**، والشارةُ تقول الحقيقةَ صريحةً — لا دفعَ في سجلِّ مراجعة.
-class _DocBadge extends StatelessWidget {
-  const _DocBadge({super.key});
-
-  @override
-  Widget build(BuildContext context) => InputDecorator(
-        decoration: const InputDecoration(
-            labelText: 'طريقة الدفع', isDense: true, enabled: false),
-        child: Row(children: [
-          const Icon(Icons.assignment_turned_in_outlined,
-              size: 14, color: BrandColors.goldDark),
-          const SizedBox(width: 6),
-          Text(kZeroPriceLabel,
-              style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: BrandColors.goldDark)),
-        ]),
-      );
 }
