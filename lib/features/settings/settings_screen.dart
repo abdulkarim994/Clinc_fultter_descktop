@@ -43,6 +43,7 @@ import '../../core/locked_services.dart'
         kZeroPriceLabel;
 import '../../core/theme/app_theme.dart';
 import '../labs/lab_logo.dart';
+import 'app_update_card.dart' show AppUpdateCard;
 import 'data_export_card.dart' show DataExportCard;
 import '../xrays/xray_pipeline.dart' show pendingDeletes;
 import '../xrays/storage_meter.dart'
@@ -62,8 +63,6 @@ import 'subscription_section.dart';
 import '../auth/idle_lock.dart' show hasLockVerifier;
 import '../auth/lock_prefs.dart';
 import '../auth/pin_setup.dart';
-import '../notifications/notification_center.dart'
-    show showUpdateButtonPref, setShowUpdateButtonPref;
 import 'clinic_admin.dart'
     show
         clinicDeleteInventory,
@@ -683,6 +682,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
         ),
+
+        // ── م275 — تحديثات التطبيق: تحقّقٌ يدويٌّ + مفتاحُ زرِّ التحميل ──
+        // موضعُها هنا مقصود: من يبحث عن نسخته يبحث عنها في «حول التطبيق».
+        // وهي **البابُ الذي يجعل تكرارَ التنبيه مقبولاً** — تنبيهٌ يُغلَق
+        // بلا طريقٍ للعودة إليه ميزةٌ نصفُ مصنوعة.
+        _glass(child: const AppUpdateCard()),
 
         // ── م179 — التواصل مع المطور: واتساب + بريد بهوية التطبيق ──
         // بطاقة زجاجية بترويسة ذهبية وزرَّين متساويَي المقاس: الأول بلون
@@ -3288,36 +3293,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         // التبويب» أُلغيا نهائياً (قرار المالك). السلوك مُثبَّت على
         // الافتراضي الذي كان سارياً: لا عودة تلقائية بعد موعد المتابعة،
         // ومغادرة السجلات/المالية تعيد القسم إلى بدايته.
-        // المرحلة هـ — إظهار/إخفاء زر تحميل التحديث في نافذة «تحديث متوفّر».
-        // تفضيلٌ محليٌّ لكل جهاز (sync_meta، لا config المُزامَن) فلا يُكتب
-        // عبر _update — نقرأ/نكتب مباشرةً ثم نُعيد البناء بـ setState.
-        _glass(
-          // م179 — Material شفافة تحتضن SwitchListTile: البطاقة الزجاجية
-          // خلفيةٌ ملوّنة تُخفي رشقة الحبر وتُطلق تأكيد الإطار «ListTile
-          // background color or ink splashes may be invisible» عند فتح
-          // القسم في بناء التنقيح. (كُشف باختبار م179.)
-          child: Material(
-            type: MaterialType.transparency,
-            child: SwitchListTile(
-              key: const Key('pref-show-update'),
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text(
-                'إظهار زر تحديث التطبيق',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text(
-                'عند توفّر تحديث، يظهر زر «تحميل التحديث» في التنبيه',
-                style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
-              ),
-              value: showUpdateButtonPref(ref.read(localDbProvider)),
-              onChanged: (v) {
-                setShowUpdateButtonPref(ref.read(localDbProvider), v);
-                setState(() {});
-              },
-            ),
-          ),
-        ),
+        // م275 — مفتاحُ «إظهار زر تحميل التحديث» **انتقل** إلى بطاقة
+        // «تحديثات التطبيق» في «حول التطبيق» (طلبُ المالك): موضعُه
+        // الطبيعيُّ بجانب التحديث لا بين تذكيرات المواعيد.
       ],
     );
   }

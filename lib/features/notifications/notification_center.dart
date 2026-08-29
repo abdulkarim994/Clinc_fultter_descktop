@@ -21,7 +21,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
-import '../../core/app_version.dart' show appVersion, shouldShowUpdate;
+import '../../core/app_version.dart'
+    show appVersion, compareAppVersions, shouldShowUpdate;
 import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
@@ -150,40 +151,86 @@ Future<void> showPendingNotifications(
 
   // ٢) تنبيه تحديث التطبيق (بلا تعليم قراءة).
   if (!context.mounted) return;
-  Map<String, Object?> update = const {};
+  // م275 — المنطقُ كلُّه انتقل إلى `checkForUpdate` كي يتشاركه مسارانِ
+  // اثنان: الإقلاعُ التلقائيُّ هنا، وزرُّ «التحقق من وجود تحديث» في
+  // «حول التطبيق». فلا يبقى نسختان من قاعدةِ القرار تتباعدان مع الوقت.
+  await checkForUpdate(context, notif, db, silentWhenUpToDate: true);
+}
+
+/// نتيجةُ فحصِ التحديث — يقرؤها زرُّ «التحقق» ليقول للمستخدم شيئاً مفيداً.
+enum UpdateCheck {
+  /// تحديثٌ متوفّرٌ وعُرضت نافذتُه.
+  available,
+
+  /// النسخةُ المثبَّتة **هي** المنشورة.
+  upToDate,
+
+  /// النسخةُ المثبَّتة **أحدثُ** من المنشورة (بناءٌ تجريبيٌّ قبل النشر).
+  ahead,
+
+  /// الإشعارُ مطفأٌ من اللوحة أو لا إصدارَ منشورٌ أصلاً.
+  disabled,
+
+  /// تعذّر الوصولُ إلى الخادم (أوفلاين أو خادمٌ متوقّف).
+  offline,
+}
+
+/// م275 — فحصُ التحديث ومصدرُ القرار الوحيد.
+///
+/// ## ما تغيّر في م275 ولماذا
+///
+/// كان الإشعارُ يُعرض **مرةً واحدةً لكلِّ إصدارٍ ثم لا يعود أبداً**
+/// (`_lastUpdateSeen`). فمن ضغط «لاحقاً» مرةً لم يرَ التنبيهَ ثانيةً ولو
+/// بقي شهراً على نسخةٍ قديمة — وهذا هو بالضبط ما طلب المالكُ تغييره.
+///
+/// فصار يُعرض **عند كلِّ فتحةِ تطبيق**. ولا خطرَ إزعاجٍ داخل الجلسة
+/// الواحدة: `showPendingNotifications` تُنادى **مرةً واحدةً في عمر
+/// البوابة** (حارس `_notifShown`) — فالتكرارُ محدودٌ بعدد مرات الفتح لا
+/// بعدد الشاشات.
+///
+/// 🔴 **ومقابلُ ذلك لازم**: ما دام التنبيهُ يُغلَق بنقرة، فلا بدَّ من
+/// طريقٍ للعودة إليه — وهو زرُّ «التحقق من وجود تحديث» في «حول التطبيق».
+/// تنبيهٌ يُغلَق بلا بابٍ يعود منه المستخدمُ = ميزةٌ نصفُ مصنوعة.
+///
+/// [silentWhenUpToDate] — مسارُ الإقلاع لا يقول شيئاً حين لا جديد.
+/// وزرُّ «التحقق» يريد جواباً دائماً، فيقرأ القيمةَ المُعادة.
+Future<UpdateCheck> checkForUpdate(
+  BuildContext context,
+  NotificationsTransport notif,
+  LocalDb db, {
+  bool silentWhenUpToDate = false,
+}) async {
+  Map<String, Object?> update;
   try {
     update = await notif.getAppUpdate();
   } catch (_) {
-    update = const {}; // أفضل جهد
+    return UpdateCheck.offline;
   }
-  if (!context.mounted) return;
+  if (!context.mounted) return UpdateCheck.offline;
 
   final enabled = update['enabled'] == true;
   final version = _dataString(update, 'version');
   final url = _dataString(update, 'url');
   final notes = _dataString(update, 'notes');
-  // م196 — القرار صار **مقارنةً دلالية** بين النسخة المثبَّتة فعلاً
-  // والنسخة المستهدفة، بدل `version != kAppStage` (نصٌّ ضد ثابتٍ يدويّ
-  // متجمّد ⇒ يظهر لكل النسخ حتى الأحدث، ولا يميّز 1.2.10 من 1.2.9).
-  // وخيار «إرسال لكل النسخ» (force_all) يتجاوز المقارنة عند الحاجة.
   final forceAll = update['force_all'] == true;
   final current = appVersion;
+
   if (!shouldShowUpdate(
     enabled: enabled,
     target: version,
     current: current,
     forceAll: forceAll,
   )) {
-    return;
+    // لماذا نميّز «أحدث» عن «محدَّث»: أثناء التجريب يُثبَّت بناءٌ قبل أن
+    // يُنشر رقمُه في اللوحة، فقولُ «أنت على أحدث نسخة» حينها **معلومةٌ
+    // خاطئة**. والمستخدمُ يستحق الحقيقة: نسختُك أحدثُ من المنشورة.
+    if (!enabled || version.isEmpty) return UpdateCheck.disabled;
+    return compareAppVersions(current, version) > 0
+        ? UpdateCheck.ahead
+        : UpdateCheck.upToDate;
   }
-  // م196 — لا إزعاج: تُعرض مرةً واحدة لكل نسخةٍ مستهدفة. ونسخةٌ مستهدفة
-  // أجدّ (أو تغييرُ الرسالة مع force_all) تُعرض من جديد.
-  final seenKey = forceAll ? '$version|force' : version;
-  if (_lastUpdateSeen(db) == seenKey) return;
-  _markUpdateSeen(db, seenKey);
 
   final showDownload = showUpdateButtonPref(db);
-
   await showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -211,6 +258,7 @@ Future<void> showPendingNotifications(
       ),
       actions: [
         TextButton(
+          key: const Key('update-later'),
           onPressed: () => Navigator.of(ctx).pop(),
           child: const Text('لاحقاً'),
         ),
@@ -223,22 +271,16 @@ Future<void> showPendingNotifications(
       ],
     ),
   );
+  return UpdateCheck.available;
 }
 
 
-/// م196 — آخر نسخةِ تحديثٍ عُرضت لهذا الجهاز (منع الإزعاج المتكرر).
-const _kUpdateSeenKey = 'update.last_seen';
-
-String _lastUpdateSeen(LocalDb db) {
-  final row = db.queryFirst(
-    'SELECT value FROM metadata WHERE key = ?',
-    const [_kUpdateSeenKey],
-  );
-  return '${row?['value'] ?? ''}';
-}
-
-void _markUpdateSeen(LocalDb db, String v) => db.execute(
-      'INSERT OR REPLACE INTO metadata(key, value, updated_at) '
-      "VALUES (?, ?, datetime('now'))",
-      [_kUpdateSeenKey, v],
-    );
+/// م275 — 🔴 **حُذف مفتاحُ «رأيتُ هذا الإصدار»** (`update.last_seen`).
+///
+/// كان يمنع ظهورَ التنبيه أكثرَ من مرةٍ واحدةٍ لكلِّ إصدارٍ **إلى الأبد**.
+/// فمن ضغط «لاحقاً» في أوّل فتحةٍ لم يرَه ثانيةً ولو بقي شهراً على نسخةٍ
+/// قديمةٍ فيها إصلاحٌ يحتاجه — وهو ما طلب المالكُ تغييره.
+///
+/// والصفُّ القديمُ في `metadata` يبقى بلا قارئ: **لا هجرةَ ولا حذف**.
+/// صفٌّ واحدٌ خاملٌ أرخصُ من ترحيلٍ يمسّ قاعدةَ كلِّ جهاز، وإن عاد أحدٌ
+/// لفكرةِ الكتم يوماً وجد المفتاحَ حيث تركه.
