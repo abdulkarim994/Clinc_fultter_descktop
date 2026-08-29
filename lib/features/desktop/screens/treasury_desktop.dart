@@ -24,7 +24,7 @@ import '../../../core/utils/js_compat.dart';
 import '../../expenses/expenses_report.dart' show expenseCategoryLabel;
 import '../../finance/analyses_filter.dart'
     show monthAnalysesRows, monthAnalysesTotals;
-import '../../finance/finance_screen.dart' show financeRevProvider;
+import '../../finance/money_tables.dart' show moneyTablesProvider;
 import '../../finance/treasury_logic.dart';
 // م168 — رؤية الشهر المركزية للتحاليل (اختفاء شامل بعد تاريخ الإيقاف).
 import '../../settings/analyses3.dart' show triVisibleInMonth;
@@ -61,22 +61,30 @@ class _DesktopTreasuryScreenState
   /// تجاوز محلي لوضع العرض — null = اتبع المحفوظ (الافتراضي: التفصيل).
   bool? _totalsView;
 
-  TreasurySlice _slice() {
-    ref.watch(financeRevProvider);
-    final repos = ref.watch(reposProvider);
-    return TreasurySlice(
-      ref.watch(selectedMonthProvider),
-      records: repos.records.getAll(),
-      prosthetics: repos.prosthetics.getAll(),
-      debts: repos.debts.getAll(),
-    );
-  }
-
+  /// م260/ب-1 — المصدرُ المذكَّر بدل ستِّ قراءاتٍ كاملةٍ لكلِّ إعادةِ رسم.
+  ///
+  /// كان هذا الملفُّ يقرأ الجداولَ كاملةً **ستَّ مرات** في كلِّ بناء (ثلاثٌ
+  /// هنا، وواحدةٌ في `build`، واثنتان في جدول التركيبات) — بينما توأمُه
+  /// `treasury_section.dart` (الهاتف) يقرأ من `moneyTablesProvider`
+  /// المذكَّر منذ م231. **نقضٌ صريحٌ لقاعدة النظير (§17-٣)** نجا لأن
+  /// حارسَ م231 البنيويَّ لم يُدرج نسخةَ المكتب في قائمته.
+  ///
+  /// والمزوّدُ يراقب النبضاتِ الثلاث (`patientsRev` · `financeRev` ·
+  /// `apptRev`) — أي **تغطيةٌ أوسعُ** من `financeRev` وحدَه الذي كان هنا،
+  /// فلا نفقد إبطالاً بل نكسبه.
   @override
   Widget build(BuildContext context) {
-    final s = _slice();
+    final tb = ref.watch(moneyTablesProvider);
+    final s = TreasurySlice(
+      ref.watch(selectedMonthProvider),
+      records: tb.records,
+      prosthetics: tb.prosthetics,
+      debts: tb.debts,
+    );
+    final records = tb.records;
+    // المصاريفُ جدولٌ خارجَ جداول المال الثلاثة، وقراءتُه مفهرسةٌ بالشهر
+    // (`monthExpenseTotals`) لا مسحاً كاملاً — فتبقى كما هي.
     final repos = ref.watch(reposProvider);
-    final records = repos.records.getAll().cast<Map<String, Object?>>();
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
     final n = formatNumber;
@@ -407,16 +415,9 @@ class _DesktopTreasuryScreenState
             cases: prosCaseRows(
               s,
               clinic,
-              allDebts: ref
-                  .watch(reposProvider)
-                  .debts
-                  .getAll()
-                  .cast<Map<String, Object?>>(),
-              allPros: ref
-                  .watch(reposProvider)
-                  .prosthetics
-                  .getAll()
-                  .cast<Map<String, Object?>>(),
+              // م260/ب-1 — من المصدر المذكَّر لا قراءتين كاملتين.
+              allDebts: ref.watch(moneyTablesProvider).debts,
+              allPros: ref.watch(moneyTablesProvider).prosthetics,
               doctorPct: doctorPct,
             ),
             doctorPct: doctorPct,
