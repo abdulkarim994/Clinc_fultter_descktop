@@ -53,6 +53,11 @@ import '../notifications/notification_center.dart' show showPendingNotifications
 import '../shell/app_shell.dart';
 import 'onboarding_service.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import 'package:url_launcher/url_launcher.dart'
+    show LaunchMode, launchUrl; // م273/و-3 — رابطُ التحديث الإلزامي
+import '../../core/app_version.dart'
+    show appVersion, blockedByMinVersion; // م273/و-3
+import '../../data/sync/transport.dart' show NotificationsTransport;
 
 // ثوابت توقيت الترحيب — حرفياً من الأصل (تنسيق الحركة فقط؛ التحميل حقيقي).
 const _fadeInDelay = Duration(milliseconds: 300); // FADE_IN_DELAY_MS
@@ -79,6 +84,10 @@ enum _GateState {
   verifying,
   activation,
   clinicsPick, // م192/ب — اختيار العيادات النشطة إلزامياً بعد تخفيض الخطة
+  // م273/و-3 — نسخةٌ أقدمُ من الحدِّ الأدنى المُلزَم: **حجبٌ لا تنبيه**.
+  // (لا مخرجَ منها إلا التحديث — وهي حالةٌ لا تُبلَغ إلا بردٍّ صريحٍ من
+  // الخادم؛ أيُّ فشلٍ في الجلب يمرّ ولا يحجب. انظر `blockedByMinVersion`.)
+  mustUpdate,
   setup,
   preparing,
   welcome,
@@ -281,6 +290,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // م135 — حارس الترخيص أولاً: قبل أي ترحيبٍ أو إعداد. بينما الإجبار
     // مطفأ (gate.enforce=false) تعيد evaluate() «مسموح» دائماً فلا تتغيّر
     // التجربة؛ وحين يُفعَّل: المنتهي/المحظور/المجمَّد/بلا اشتراك ⇒ التفعيل.
+    // م273/و-3 — الحدُّ الأدنى للنسخة **قبل** كلِّ شيء: نسخةٌ قديمةٌ قد
+    // تكتب بصيغةٍ لم تعد مفهومةً على الخادم، فلا تُترك تعمل ثم تُصلَح.
+    if (!await _checkMinVersion()) return;
     if (!await _checkLicense()) return;
     // م192/ب — بوابة العيادات: خُفِّضت الخطة وعددُ العيادات فوق الحد ولا
     // قائمة نشطة صالحة ⇒ نافذةٌ إلزامية لا تُتجاوز حتى يختار المستخدم
@@ -498,6 +510,30 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   /// م135 — يقيّم الترخيص. يعيد true للمتابعة، أو يعرض شاشة التفعيل ويعيد
   /// false. يُبقي حالة التحميل أثناء نداء الخادم.
+  /// م273/و-3 — يُرجع `true` **للمرور**. والفشلُ يمرّ دائماً (يفتح لا يُغلق):
+  /// عيادةٌ لا تفتح تطبيقَها لا تعمل، فحجبٌ بالخطأ أسوأُ من نسخةٍ قديمة.
+  String _updateUrl = '';
+  String _minVersion = '';
+
+  Future<bool> _checkMinVersion() async {
+    final t = ref.read(transportProvider);
+    if (t is! NotificationsTransport) return true; // وضعٌ محليٌّ: لا حدَّ
+    Map<String, Object?> update = const {};
+    try {
+      update = await (t as NotificationsTransport).getAppUpdate();
+    } catch (_) {
+      return true; // أوفلاين أو خادمٌ متوقّف ⇒ لا حجب
+    }
+    if (!mounted) return false;
+    if (!blockedByMinVersion(update: update, current: appVersion)) return true;
+    setState(() {
+      _minVersion = '${update['min_version'] ?? ''}'.trim();
+      _updateUrl = '${update['url'] ?? ''}'.trim();
+      _state = _GateState.mustUpdate;
+    });
+    return false;
+  }
+
   Future<bool> _checkLicense() async {
     if (!mounted) return false;
     setState(() => _state = _GateState.loading);
@@ -1168,6 +1204,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                   horizontal: 16,
                 ),
                 child: switch (_state) {
+                  _GateState.mustUpdate => _mustUpdateCard(),
                   _GateState.activation => _activationCard(),
                   _GateState.clinicsPick => _clinicsPickCard(),
                   _GateState.setup => switch (_step) {
@@ -1296,6 +1333,59 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           tint: _gold,
         );
     }
+  }
+
+  /// م273/و-3 — جدارُ التحديث: لا زرَّ إغلاقٍ ولا تجاوز. الطريقُ الوحيد
+  /// تحديثُ التطبيق ثم إعادةُ المحاولة.
+  Widget _mustUpdateCard() {
+    return _glass(
+      child: Column(
+        key: const Key('must-update-card'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Icon(Icons.system_update_rounded,
+              size: 42, color: BrandColors.brand700),
+          const SizedBox(height: 12),
+          const Text(
+            'تحديثٌ مطلوب للمتابعة',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'هذه النسخة لم تعد مدعومة. حدِّث التطبيق للاستمرار — '
+            'بياناتُك كلُّها محفوظةٌ على جهازك ولن يضيع منها شيء.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12.5, color: BrandColors.mut),
+          ),
+          if (_minVersion.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'أدنى نسخة مدعومة: $_minVersion · نسختك: $appVersion',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+            ),
+          ],
+          const SizedBox(height: 14),
+          if (_updateUrl.isNotEmpty)
+            FilledButton.icon(
+              key: const Key('must-update-download'),
+              onPressed: () => unawaited(
+                  launchUrl(Uri.parse(_updateUrl),
+                      mode: LaunchMode.externalApplication)),
+              icon: const Icon(Icons.download_rounded, size: 18),
+              label: const Text('تحميل التحديث'),
+            ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            key: const Key('must-update-retry'),
+            onPressed: () => unawaited(_decide()),
+            child: const Text('حدّثتُ التطبيق — أعد المحاولة'),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _activationCard() {

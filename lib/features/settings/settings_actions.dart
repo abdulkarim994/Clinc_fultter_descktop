@@ -13,6 +13,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -195,6 +196,42 @@ Uint8List buildBackupXlsx(Repositories repos) {
 }
 
 // ── JSON (نفس مفاتيح الأصل) ─────────────────────────────────────────────────
+
+/// م272/و-2 — **كتابةٌ متدفّقة**: نفسُ الناتج بايتاً ببايت، بلا حملِ
+/// النسخة كلِّها في الذاكرة.
+///
+/// القياسُ الذي فرض هذا: نسخةُ JSON **2.1 م.ب عند 2,500 صف · 20.9 م.ب عند
+/// 25 ألفاً** (~0.85 ك.ب للصف، ونموٌّ خطّيّ) ⇒ نحو **84 م.ب عند 100 ألف**.
+/// و`buildBackupJson` يبنيها **نصّاً واحداً في الذاكرة** ثم تُرمَّز بايتاتٍ
+/// فتُنسخ ثانيةً — أي ~170 م.ب لحظةَ الحفظ. وهذا يُسقط التطبيقَ على هاتفٍ
+/// متوسّط، والمستخدمُ يرى «توقّف» لا رسالةَ خطأ.
+///
+/// فالتدفّقُ يجعل الذروةَ **صفاً واحداً** لا القاعدةَ كلَّها. والبناءُ
+/// النصّيُّ يبقى (يستدعيه هذا التدفّقُ ذاته للصفوف) لأن مُستدعيه في
+/// الاختبارات يقارن به.
+Future<void> writeBackupJson(Repositories repos, IOSink sink) async {
+  const enc = JsonEncoder();
+  void writeTable(String key, List<Map<String, Object?>> rows,
+      {bool last = false}) {
+    sink.write('  "$key": [\n');
+    for (var i = 0; i < rows.length; i++) {
+      sink.write('    ${enc.convert(rows[i])}');
+      sink.write(i == rows.length - 1 ? '\n' : ',\n');
+    }
+    sink.write(last ? '  ]\n' : '  ],\n');
+  }
+
+  sink.write('{\n');
+  writeTable('records', repos.records.getAll());
+  writeTable('prosthetics', repos.prosthetics.getAll());
+  writeTable('debts', repos.debts.getAll());
+  writeTable('appointments', repos.appointments.getAll());
+  final v = repos.settings.get('app.config');
+  sink.write('  "config": ${enc.convert(v is Map ? v : {})},\n');
+  sink.write('  "exportDate": ${enc.convert(jsIsoNow())}\n');
+  sink.write('}');
+  await sink.flush();
+}
 
 String buildBackupJson(Repositories repos) {
   final v = repos.settings.get('app.config');
