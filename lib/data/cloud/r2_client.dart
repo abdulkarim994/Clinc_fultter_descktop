@@ -1,5 +1,6 @@
 /// عميل عامل R2 (Cloudflare Worker) — نقل r2.service.js حرفياً:
 ///   POST   {worker}/upload?key=…   (Bearer + Content-Type + X-Patient-Name
+///                                   — م259: تحمل **بصمةً** لا الاسمَ الصريح
 ///                                   + X-File-Name؛ الجسم = البايتات) — يعيد
 ///                                   JSON فيه المفتاح الفعلي الذي خزّن العامل
 ///                                   الكائن تحته (key|Key|path) — قد يختلف عن
@@ -13,10 +14,47 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:http/http.dart' as http;
 
 const r2UploadTimeout = Duration(milliseconds: 120000);
 const r2UploadMaxRetries = 2;
+
+/// م259 (خارطةُ الطريق أ-4) — بصمةُ المريض بدل اسمِه الصريح في نقل الأشعة.
+///
+/// العلّةُ المقيسة على الإنتاج (2026-08-29):
+/// ────────────────────────────────────────
+/// كان اسمُ المريض يُرسل **نصاً صريحاً** في ترويسة `X-Patient-Name`،
+/// والعاملُ يبني منه **مسارَ الكائن** في المخزن:
+///
+///     const key = `${userId}/${patientName}/${Date.now()}_${fileName}`
+///
+/// فالاسمُ ينتهي في ثلاثة مواضع دائمة: ترويسةٌ تُسجَّل في سجلات الوسائط،
+/// ومسارُ الملف في Cloudflare، و**معرّفُ صفِّ الأشعة في Supabase** (المعرّفُ
+/// **هو** المسار — مُثبَتٌ بالقياس: `<uid>/محمد حسن/1787…jpg`).
+///
+/// العلاج: تُرسل **بصمةٌ لا تُعكس** مكان الاسم.
+///
+/// 🔑 ولماذا تبقى الترويسةُ باسمها `X-Patient-Name`: العاملُ منشورٌ على
+/// Cloudflare **ولا نملك نشرَه من هنا**. فإرسالُ البصمة في نفس الترويسة
+/// يجعل العاملَ يبني `<uid>/<بصمة>/…` بلا تغييرِ سطرٍ فيه — يزول التسريبُ
+/// من الترويسة **ومن المسار** معاً، ويبقى تجميعُ صور المريض الواحد سليماً
+/// لأن البصمةَ حتميةٌ من الاسم.
+///
+/// ⚠️ والصورُ القديمةُ **لا تُمَس**: مفتاحُ كلِّ صورةٍ مخزَّنٌ في صفِّها
+/// ويُقرأ حرفياً (ولا يُنادى مسارُ `/list/` إطلاقاً — مُتحقَّق)، فتغييرُ ما
+/// نُرسله يمسّ **الرفعَ الجديد وحدَه**. وإعادةُ كتابة المفاتيح القديمة
+/// تُيتّم الصورَ ⇒ ممنوعة، وتبقى أسماؤها في مساراتها القديمة (مُعلَن في
+/// خارطة الطريق).
+///
+/// التطبيع: تُشذَّب المسافاتُ الطرفية وتُوحَّد الداخلية كي لا يتشعّب مريضٌ
+/// واحدٌ إلى مجلدين لفرقِ مسافة.
+String patientRef(String patientName) {
+  final norm = patientName.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (norm.isEmpty) return 'anon';
+  // 16 خانةً سداسيةً (64 بتاً): تكفي للتجميع، ولا تُعكس إلى الاسم.
+  return sha256.convert(utf8.encode(norm)).toString().substring(0, 16);
+}
 
 class R2HeadResult {
   const R2HeadResult({required this.ok, this.size, this.notFound = false});
@@ -92,7 +130,8 @@ class R2Client implements XrayRemote {
               headers: {
                 ...await _auth(),
                 'Content-Type': contentType,
-                'X-Patient-Name': Uri.encodeComponent(patientName),
+                // م259 — بصمةٌ لا الاسم (انظر [patientRef]).
+                'X-Patient-Name': patientRef(patientName),
                 'X-File-Name': Uri.encodeComponent(fileName),
               },
               body: bytes,
