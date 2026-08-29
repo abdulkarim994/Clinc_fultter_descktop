@@ -813,7 +813,17 @@ Future<void> _maybeShowApptNotif(BuildContext context, WidgetRef ref) async {
   final tmrw = '${t.year.toString().padLeft(4, '0')}-'
       '${t.month.toString().padLeft(2, '0')}-'
       '${t.day.toString().padLeft(2, '0')}';
-  final appts = ref.read(reposProvider).appointments.getAll();
+  // م262/ب-3 — قراءةٌ **مفهرسةٌ بالنطاق** بدل مسحِ كلِّ المواعيد.
+  //
+  // كان هذا المسارُ يقرأ جدولَ المواعيد **كاملاً في كلِّ إقلاع** ليعرض
+  // تذكيرَ اليوم والغد — أي مسحٌ ينمو بلا سقفٍ لأجل نافذةِ يومين.
+  // و`getByDateRange` يستعمل الفهرسَ القائم على `date` فيقرأ اليومين
+  // وحدَهما. والنطاقُ مغلقٌ من الطرفين ⇒ اليومُ والغدُ داخلَه.
+  final appts = ref
+      .read(reposProvider)
+      .appointments
+      .getByDateRange(today, tmrw)
+      .cast<Map<String, Object?>>();
   List<Map<String, Object?>> forDay(String d) => [
         for (final a in appts)
           if (a['date'] == d && a['status'] != 'cancelled') a,
