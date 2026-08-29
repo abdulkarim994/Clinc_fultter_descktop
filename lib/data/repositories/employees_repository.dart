@@ -40,7 +40,7 @@ class EmployeesRepository extends BaseRepository {
       'ORDER BY sort ASC, name ASC',
       oc.params,
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// م201 — الموظفون الموقوفون وحدهم (لقائمة «الموقوفون» في الإدارة).
@@ -51,7 +51,7 @@ class EmployeesRepository extends BaseRepository {
       '${oc.sql} ORDER BY sort ASC, name ASC',
       oc.params,
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// م201 — إيقافٌ أو إعادةُ تفعيل. الكيان مُزامَن فيسري على كل الأجهزة،

@@ -1225,7 +1225,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   // ═══ 1) معلومات المركز ═══
 
   Widget _centerBody(JMap cfg) {
-    final logo = '${cfg['logo'] ?? ''}';
+    // م264/د-8أ — الشعارُ لم يعد داخل كتلة الإعدادات (ميغابايتٌ لكلِّ قراءة).
+    final logo = ref.watch(clinicLogoProvider);
     return Column(
       children: [
         _glass(

@@ -129,7 +129,9 @@ class BaseRepository {
       'SELECT * FROM $tableName WHERE _deleted = 0${oc.sql}',
       oc.params,
     );
-    return [for (final r in rows) parseRowData(r)!];
+    // م266/د — الخرائطُ طازجةٌ من `query` ولم يرَها أحد، فالنسخةُ الثانية
+    // هدرٌ محض: 475 مث من أصل 1,357 عند 100 ألف صف.
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Get ALL records including soft-deleted tombstones (used by sync/backfill
@@ -140,7 +142,7 @@ class BaseRepository {
       'SELECT * FROM $tableName WHERE 1 = 1${oc.sql}',
       oc.params,
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Account-scoped ids of soft-deleted rows (tombstones) — the AUTHORITATIVE
@@ -364,7 +366,7 @@ class BaseRepository {
   /// Records modified after [timestamp] (for sync).
   List<Row> getModifiedSince(int timestamp) {
     final rows = db.getModifiedSince(tableName, timestamp);
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Total count of non-deleted records.
@@ -421,7 +423,8 @@ class BaseRepository {
     final rows = db.query(sql, params);
     final hasMore = rows.length > lim;
     final page = [
-      for (final r in (hasMore ? rows.sublist(0, lim) : rows)) parseRowData(r)!,
+      for (final r in (hasMore ? rows.sublist(0, lim) : rows))
+        parseRowDataInPlace(r),
     ];
     final last = page.isEmpty ? null : page.last;
     final nextCursor = last == null

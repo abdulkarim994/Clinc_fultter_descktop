@@ -108,7 +108,7 @@ class PatientsRepository extends BaseRepository {
           'ORDER BY p.last_visit DESC',
           uid != null ? [match, uid] : [match],
         );
-        return _coldAugment(query, [for (final r in rows) parseRowData(r)!]);
+        return _coldAugment(query, [for (final r in rows) parseRowDataInPlace(r)]);
       } catch (_) {
         /* fall through to LIKE */
       }
@@ -119,7 +119,7 @@ class PatientsRepository extends BaseRepository {
       'ORDER BY last_visit DESC',
       ['%${query.trim()}%', ...oc.params],
     );
-    return _coldAugment(query, [for (final r in rows) parseRowData(r)!]);
+    return _coldAugment(query, [for (final r in rows) parseRowDataInPlace(r)]);
   }
 
   /// Phase C4 — "local first, then server" augmentation. STRICTLY gated:
@@ -158,7 +158,7 @@ class PatientsRepository extends BaseRepository {
       'ORDER BY last_visit DESC LIMIT ?',
       [...oc.params, limit],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// One keyset page of patients, most recently visited first.

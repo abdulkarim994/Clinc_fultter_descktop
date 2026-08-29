@@ -20,6 +20,7 @@ import 'entities.dart';
 import 'merge/descriptors.dart' show splitSyncColumns;
 import 'merge/shadow_store.dart' show setShadow;
 import 'transport.dart';
+import '../db/local_tiers.dart';
 
 const batchLimit = 200;
 
@@ -88,8 +89,11 @@ WireOp buildOp(SyncContext ctx, String entity, Row row) {
   } else {
     payload = Map<String, Object?>.from(row);
     payload.remove('data'); // fields already merged onto the row
-    payload.remove('_dirty'); // local-only outbox flag; never travels
     payload.remove('server_seq'); // server owns this; assigned on apply
+    // م265/د-1 — كلُّ عمودٍ محليٍّ صِرفٍ يُحذف هنا: `_dirty` وأعمدةُ الطبقات
+    // معاً من مصدرٍ واحد. تسرُّبُ علامةِ التبريد إلى السلك يعني أن جهازاً
+    // يُخفي عن جهازٍ آخرَ صفاً يجب أن يراه — وربما يُفهم حذفاً يوماً.
+    stripLocalOnly(payload);
     // م65 — المصغّرة محلية بحتة متى كان R2 مفعّلاً: الأجهزة الأخرى ترطّبها
     // من العامل عبر `?v=thumb` (مسار _restore القائم). بلا R2 تبقى تسافر
     // لأنها حينها السبيل الوحيد للمعاينة على الجهاز الآخر.

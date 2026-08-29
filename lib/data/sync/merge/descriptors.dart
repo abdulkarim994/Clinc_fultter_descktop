@@ -17,12 +17,27 @@
 ///  the merge and re-stamped after — intentionally NOT domain descriptors.
 library;
 
+import '../../db/local_tiers.dart' show kLocalOnlyColumns;
 import 'config_tombs.dart' show kConfigTombsKey;
 
 /// Columns owned by the sync layer — never merged as domain fields.
+///
+/// م265/د-1 — 🔴 **وأعمدةُ الطبقات المحلية منها، وهذا لازمٌ لا زينة.**
+///
+/// حذفُها عند السلك وحدَه **لا يكفي**، وأثبته اختبارُ م53 العدائيُّ فوراً:
+/// الدمجُ ثلاثيٌّ بلقطةِ أساس، و**حقلٌ حاضرٌ في الأساس وغائبٌ عن حمولة
+/// الطرف الآخر يُقرأ نيّةَ حذف**. فعمودٌ محليٌّ يدخل نطاقَ الدمج يجعل كلَّ
+/// حمولةٍ واردةٍ تبدو كأنها تحذفه، فينحرف مسارُ الدمج وتضيع قيمةٌ حقيقية
+/// (المقيس: مبلغُ سجلٍّ اختلف بين جهازين).
+///
+/// وهو حرفياً الخطرُ الذي كُتب البندُ د-1 لأجله: **التبريدُ لا يُفهم
+/// حذفاً أبداً.** فموضعُه الصحيحُ هنا — خارجَ النطاق من الأصل — لا عند
+/// السلك فحسب.
 const Set<String> syncColumns = {
-  '_hlc', '_dirty', '_deleted', '_origin', 'server_seq', 'data',
+  '_hlc', '_deleted', '_origin', 'server_seq', 'data',
   'owner_uid', '_mod', 'updated_at', 'created_at', '_entity',
+  // '_dirty' يأتي ضمن kLocalOnlyColumns — مصدرٌ واحدٌ للقاعدة.
+  ...kLocalOnlyColumns,
 };
 
 /// Split a merged row into (domain, meta) so only domain fields are merged.

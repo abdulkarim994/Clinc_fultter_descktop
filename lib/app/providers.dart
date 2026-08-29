@@ -967,6 +967,19 @@ final appConfigProvider = Provider<Map<String, Object?>>((ref) {
   return v is Map ? Map<String, Object?>.from(v) : <String, Object?>{};
 });
 
+/// م264/د-8أ — الشعارُ مزوّدٌ **مستقلٌّ** عن الإعدادات.
+///
+/// خرج الشعارُ من `appConfigProvider` لأنه وحدَه بحجم ميغابايت (مقيسٌ على
+/// الإنتاج: 1.9 م.ب في الأرشيف + 1.0 م.ب في ورقته) بينما بقيةُ الإعدادات
+/// كيلوباياتٌ معدودة. فبقاؤه فيها كان يُثقل **كلَّ** قراءةِ إعداد: 152 مث
+/// مقابل 31 مث. وهنا يُقرأ من يحتاجه وحدَه — ثلاثةُ مواضع.
+///
+/// ويُبطَل بنبضة الإعدادات نفسِها، فتبديلُ الشعار يظهر فوراً كما كان.
+final clinicLogoProvider = Provider<String>((ref) {
+  ref.watch(configRevProvider);
+  return ref.watch(reposProvider).settings.logoDataUrl();
+});
+
 /// م180 — مفتاح ميزة «نسبة المعالجات» للواجهات (مطفأ افتراضياً):
 /// عند الإطفاء تختفي حصة الطبيب من كل الشاشات والطباعة، والإجمالي كله
 /// للعيادة. المصدر الواحد: ratesFeatureEnabled في rate_snapshot.

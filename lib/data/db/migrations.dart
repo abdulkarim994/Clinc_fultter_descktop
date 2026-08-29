@@ -14,6 +14,7 @@
 library;
 
 import '../../core/utils/ar_normalize.dart';
+import 'local_tiers.dart';
 import 'schema_sql.dart';
 
 /// Injected DB shim — mirrors the JS `{exec, flagExists, setFlag}` object.
@@ -80,6 +81,23 @@ bool _isDupCol(Object e) =>
     db.exec('ALTER TABLE expenses ADD COLUMN payment TEXT;');
   } catch (e) {
     if (!_isDupCol(e)) w('migrate expenses.payment: $e');
+  }
+
+  // ── م265/د-1) أعمدةُ الطبقات المحلية — لا تسافر أبداً ────────────────────
+  //  إضافةٌ محضة: العمودُ الغائبُ يعني «حارّ» (`IFNULL(_tier,0)=0`) فكلُّ
+  //  قاعدةٍ قائمةٍ تبقى كما هي حرفياً حتى تُشغَّل النافذة. والعقدُ كلُّه في
+  //  `local_tiers.dart` — بما فيه أن `debts` **خارج القائمة إلى الأبد**.
+  for (final t in kTieredTables) {
+    try {
+      db.exec('ALTER TABLE $t ADD COLUMN $kTierColumn INTEGER DEFAULT 0;');
+    } catch (e) {
+      if (!_isDupCol(e)) w('migrate $t.$kTierColumn: $e');
+    }
+    try {
+      db.exec('ALTER TABLE $t ADD COLUMN $kTierStampColumn TEXT;');
+    } catch (e) {
+      if (!_isDupCol(e)) w('migrate $t.$kTierStampColumn: $e');
+    }
   }
 
   // ── 2) Phase 1b: promote sync flags from `data` blob → real columns ──────

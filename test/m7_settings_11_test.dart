@@ -320,22 +320,20 @@ void main() {
       await openGroup(tester, 'center');
       await hitKey(tester, 'logo-upload');
 
+      // م264/د-8أ — الشعارُ خرج من كتلة الإعدادات (1.9 م.ب لكلِّ قراءة)
+      // وصار له بابٌ واحد. التوكيداتُ نفسُها حرفياً، والمصدرُ هو ما تغيّر.
       var c = container();
-      var cfg = Map<String, Object?>.from(
-        c.read(reposProvider).settings.get('app.config') as Map,
-      );
+      var logo = c.read(reposProvider).settings.logoDataUrl();
       c.dispose();
-      expect('${cfg['logo']}'.startsWith('data:image/png;base64,'), isTrue);
-      expect(base64Decode('${cfg['logo']}'.split('base64,').last), png);
+      expect(logo.startsWith('data:image/png;base64,'), isTrue);
+      expect(base64Decode(logo.split('base64,').last), png);
 
       // الحذف يعيد الشعار فارغاً.
       await hitKey(tester, 'logo-remove');
       c = container();
-      cfg = Map<String, Object?>.from(
-        c.read(reposProvider).settings.get('app.config') as Map,
-      );
+      logo = c.read(reposProvider).settings.logoDataUrl();
       c.dispose();
-      expect('${cfg['logo']}', '');
+      expect(logo, '');
     });
 
     testWidgets(

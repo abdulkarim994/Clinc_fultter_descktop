@@ -26,6 +26,11 @@ const String kCfgLeafPrefix = 'cfg:s:';
 /// بادئة صف عنصر قائمة.
 const String kCfgItemPrefix = 'cfg:l:';
 
+/// م264/د-8أ — مفتاحُ صفِّ الشعار: الورقةُ الوحيدةُ المستثناةُ من التركيب
+/// العامّ لأنها **بحجم ميغابايت** (مقيسٌ على الإنتاج: 1,032,244 بايتاً)
+/// بينما بقيةُ الأوراق مئاتُ البايتات. تُقرأ بـ`logoDataUrl()` وحدَها.
+const String kLogoLeafKey = '${kCfgLeafPrefix}logo';
+
 /// بصمة خاصة تعني «القائمة موجودة لكنها فارغة».
 const String kEmptyListSlug = '__empty__';
 

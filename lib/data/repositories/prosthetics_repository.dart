@@ -51,7 +51,7 @@ class ProstheticsRepository extends BaseRepository {
       'ORDER BY date DESC',
       [...dateParams, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Phase 3.2b — monthly prosthetics totals + the doctor cash/transfer split,
