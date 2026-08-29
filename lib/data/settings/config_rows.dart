@@ -106,12 +106,34 @@ Object? _getPath(Map<String, Object?> root, List<String> segs) {
   return cur;
 }
 
+/// م269/د-8ب — 🔴 **هنا كان الحدُّ التربيعيُّ في تركيب الإعدادات.**
+///
+/// كان السطرُ `Map<String, Object?>.from(nxt)` يُنسخ **بلا شرط**: أي أن
+/// كتابةَ الورقة رقم *ن* تنسخ خريطةَ الأب التي فيها *ن-1* مدخلاً. فكتابةُ
+/// ألفِ ورقةٍ تحت `xrayMeta` تنسخ نصفَ مليون مدخلٍ لا ألفاً.
+///
+/// والمقيس قبل الإصلاح: 1,000 ورقة ⇒ 61 مث · 6,000 ⇒ **2,144 مث** — أي
+/// **35 ضعفاً لستةِ أضعافِ البيانات** (وهو منحنى ن² تقريباً: 36).
+///
+/// والنسخُ كان **بلا فائدة**: `out` في `assembleConfig` استنساخٌ عميقٌ
+/// خاصٌّ بالنداء (`jsonDecode(jsonEncode(blob))`)، وكلُّ خريطةٍ تحته إمّا
+/// من ذلك الاستنساخ أو أنشأناها نحن — فلا أحدَ خارجَ الدالة يملك مرجعاً
+/// إليها. فالنسخُ يقع الآن **مرةً واحدةً لكلِّ عقدةٍ غيرِ قابلةٍ للتعديل**
+/// لا مرةً لكلِّ ورقة.
+///
+/// ⚠️ والشرطُ `nxt is Map<String, Object?>` يشمل خرائطَ `jsonDecode`
+/// (`Map<String, dynamic>` نوعٌ فرعيٌّ منها) — وهو المقصود: تلك أيضاً
+/// ملكُ هذا النداء وحدَه.
 void _setPath(
     Map<String, Object?> root, List<String> segs, Object? value) {
   var cur = root;
   for (var i = 0; i < segs.length - 1; i++) {
     final k = segs[i];
     final nxt = cur[k];
+    if (nxt is Map<String, Object?>) {
+      cur = nxt; // مملوكةٌ لهذا النداء أصلاً — لا نسخ.
+      continue;
+    }
     final m =
         nxt is Map ? Map<String, Object?>.from(nxt) : <String, Object?>{};
     cur[k] = m;
