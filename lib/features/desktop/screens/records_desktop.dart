@@ -15,6 +15,8 @@
 ///  الهاتف نفسها، وتحديد جماعي بشريط أرشفة. لا منطق جديد — إعادة استخدام.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData, LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,7 +34,6 @@ import '../../patients/patients_logic.dart'
         ClinicPatientRow,
         PatientAgg,
         clinicCards,
-        clinicPatients,
         clinicSortLabels,
         editPatientCascade,
         filterClinicPatients,
@@ -41,8 +42,8 @@ import '../../patients/patients_logic.dart'
 import '../../patients/patients_tab.dart'
     show
         addVisitDraftProvider,
+        clinicRowsProvider,
         homeJumpProvider,
-        patientMapProvider,
         patientsRevProvider;
 import '../../appointments/appointments_tab.dart'
     show apptBookDraftProvider;
@@ -92,6 +93,33 @@ class _DesktopRecordsScreenState
 
   /// نص البحث الفوري (اسم أو هاتف).
   final _searchCtl = TextEditingController();
+
+  /// م263/ج-3 — مهلةُ بحثٍ في **توأم المكتب** (§17-٣: الحلُّ يُنسخ لا
+  /// يُعاد اكتشافُه — نفسُ نمط م261/م262).
+  ///
+  /// بعد تذكير الصفوف (ج-1) لم تعد الضغطةُ تبني الصفوف، لكنها ما زالت
+  /// تُعيد الفلترةَ والفرزَ وبناءَ الجدول. والمهلةُ تجمع الحروفَ في عملٍ
+  /// واحد.
+  Timer? _searchDebounce;
+
+  /// نصُّ البحث **المُطبَّق** بعد المهلة — لا محتوى الحقل لحظةَ الكتابة.
+  String _query = '';
+
+  static const _searchDebounceMs = 280;
+
+  void _onSearchChanged() {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      const Duration(milliseconds: _searchDebounceMs),
+      () {
+        if (!mounted) return;
+        setState(() {
+          _query = _searchCtl.text;
+          _keyboardIndex = null;
+        });
+      },
+    );
+  }
   final _searchFocus = FocusNode();
 
   /// العيادة المختارة للفلترة — null = كل العيادات.
@@ -141,6 +169,7 @@ class _DesktopRecordsScreenState
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchCtl.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -163,27 +192,15 @@ class _DesktopRecordsScreenState
   /// عبر مسار الهاتف نفسه (clinicPatients + filterClinicPatients) حرفياً،
   /// موحّداً فرعَ العيادة الواحدة وفرعَ «كل العيادات» بالدالة ذاتها.
   List<ClinicPatientRow> _buildRows(WidgetRef ref) {
-    final patientMap = ref.watch(patientMapProvider);
     final clinics = ref.watch(clinicsProvider);
-    // م234 — المصدرُ المذكّر: البحثُ والفرزُ والفلاترُ صفرُ قراءة.
-    final tb = ref.watch(moneyTablesProvider);
-    final records = tb.records;
-    final prosthetics = tb.prosthetics;
-    final debts = tb.debts;
-    final archivedKeys = _archive.archivedKeys(); // م75
 
     // م35 — العيادات المشمولة: المختارة وحدها أو كلها عند «كل العيادات».
+    // م263/ج-1 — من المصدر المذكَّر نفسِه الذي يستعمله الهاتف (§17-٣):
+    // صفرُ بناءٍ لكلِّ إعادةِ رسم. والعائلةُ بمفتاح العيادة، فتُذكَّر كلُّ
+    // عيادةٍ على حدة ولا يُعاد بناءُ الجميع عند تبديل الفلتر.
     final scope = _clinicFilter != null ? [_clinicFilter!] : clinics;
     final rows = <ClinicPatientRow>[
-      for (final c in scope)
-        ...clinicPatients(
-          c,
-          patientMap: patientMap,
-          records: records,
-          prosthetics: prosthetics,
-          debts: debts,
-          archivedKeys: archivedKeys, // م75 — كالهاتف patients_tab:555
-        ),
+      for (final c in scope) ...ref.watch(clinicRowsProvider(c)),
     ];
 
     // نفس دالة الهاتف: بحث ضبابي/هاتف أولاً، وإلا الفرز المختار، مع
@@ -191,7 +208,7 @@ class _DesktopRecordsScreenState
     // ثم نُعيد الفرز الموحد فوق المجموع (فالنتيجة مرتبة كصفٍّ واحد).
     return filterClinicPatients(
       rows,
-      query: _searchCtl.text,
+      query: _query,
       phoneMode: _phoneMode,
       sortBy: _sortBy,
       debtOnly: _debtOnly, // م64
@@ -646,7 +663,7 @@ class _DesktopRecordsScreenState
               setState(() => _clinicStripExpanded = next);
               saveDesktopPref(ref, _kClinicStripExpandedKey, next);
             },
-            onSearch: () => setState(() => _keyboardIndex = null),
+            onSearch: _onSearchChanged,
             onPhoneMode: (v) => setState(() => _phoneMode = v),
             onSortBy: (v) => setState(() => _sortBy = v),
             onDebtOnly: (v) => setState(() => _debtOnly = v),

@@ -10,6 +10,8 @@
 ///     العلاج، طباعة PDF).
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -80,6 +82,68 @@ final patientMapProvider = Provider<Map<String, PatientAgg>>((ref) {
     repos.records.getAll(),
     repos.prosthetics.getAll(),
     repos.debts.getAll(),
+  );
+});
+
+/// ═══════════════════════════════════════════════════════════════════════
+///  م263/ج-1 — صفوفُ قائمةِ العيادة **مذكَّرةً**: أكبرُ اختناقٍ مقيسٍ باقٍ
+/// ═══════════════════════════════════════════════════════════════════════
+///
+/// **القياسُ الذي قرّر هذا الميلستون** (على عتاد خادم؛ الهاتفُ ~4× أبطأ):
+///
+/// | السجلات | المرضى | بناءُ الخريطة | **بناءُ الصفوف** | الفلترة |
+/// |---|---|---|---|---|
+/// | 2,000  | 500   | 129 مث | 50 مث  | 17 مث |
+/// | 10,000 | 2,500 | 350 مث | 232 مث | 40 مث |
+/// | 30,000 | 7,500 | 856 مث | **717 مث** | 77 مث |
+///
+/// و`clinicPatients` كانت تُنادى **داخل `build` مباشرةً في النسختين**
+/// (الهاتف والمكتب) بلا تذكير — وحقلُ البحث في كلتيهما يُعيد البناءَ مع
+/// **كلِّ ضغطةِ مفتاح**. أي **717 مث لكلِّ حرفٍ** عند 30 ألف سجل على
+/// الخادم — وأربعةُ أضعافها على هاتفٍ متوسط.
+///
+/// وهي أثقلُ من كلِّ ما عولج في الحزمة ب مجتمعاً، ولم تظهر في تدقيقاتها
+/// لأنها **ليست `getAll()`**: الدالةُ تأخذ الجداولَ جاهزةً ثم تبني فوقها
+/// فهرسَ هويةٍ وفهرسَي هواتفَ ثم تمرّ على المرضى واحداً واحداً.
+///
+/// ## ولماذا التذكيرُ لا ترقيمُ الصفحات
+///
+/// نصَّت الخطةُ على ترقيمِ صفحاتٍ من المستودع (`getPatientsPage`).
+/// **القياسُ والقراءةُ معاً رجّحا التذكير**، ولهذين السببين:
+///
+///   ١) `clinicPatients` تبني `IdentityIndex` **عابراً لكلِّ الصفوف**:
+///      دفعةٌ أو دينٌ بلا هاتفٍ **يرث هويةَ أصله** (م181/م90). فتقسيمُ
+///      المرضى صفحاتٍ يعني بناءَ الفهرس على جزءٍ من البيانات ⇒ شاراتُ
+///      دَينٍ خاطئةٌ وهوياتٌ منقسمة. و**خطأُ شارةٍ أسوأُ من بطء**.
+///   ٢) والحزمة **د** (الدرج والمستودع) تحدّ ما على الجهاز أصلاً، فتحلّ
+///      مشكلةَ الحجم من جذرها بلا لمسِ منطق الهوية.
+///
+/// والتذكيرُ يعطي **نفسَ المكسب** الذي طُلب من الترقيم — صفرَ عملٍ لكلِّ
+/// إعادةِ رسم — بلا أيِّ خطرٍ على صحّة الصفوف.
+///
+/// ## الإبطال
+/// يُبطَل عند نبضة البيانات (عبر `moneyTablesProvider` و`patientMapProvider`)
+/// **وعند الأرشفة** (`patientsRevProvider` — تنبضه الأرشفةُ وإلغاؤها).
+final clinicRowsProvider =
+    Provider.family<List<ClinicPatientRow>, String>((ref, clinic) {
+  final tb = ref.watch(moneyTablesProvider);
+  final map = ref.watch(patientMapProvider);
+  // الأرشفةُ وإلغاؤها تنبضان `patientsRev`. و`moneyTablesProvider` يراقبها
+  // أصلاً، فالإبطالُ يصل من هناك حتى بلا هذا السطر — جرّبتُه فبقي الاختبارُ
+  // أخضر. لكنَّ السطرَ يبقى **مقصوداً**: تبعيّةُ مجموعةِ المؤرشفين تصير
+  // **محليّةً ومعلَنة** بدل أن تتّكل على تفصيلٍ داخليٍّ في مزوّدٍ آخر —
+  // فلو ضاقت مراقباتُ `moneyTables` يوماً لم تَعُد الأرشفةُ تُصلح نفسَها
+  // صامتةً.
+  ref.watch(patientsRevProvider);
+  final archived =
+      PatientArchiveStore(ref.watch(reposProvider).settings).archivedKeys();
+  return clinicPatients(
+    clinic,
+    patientMap: map,
+    records: tb.records,
+    prosthetics: tb.prosthetics,
+    debts: tb.debts,
+    archivedKeys: archived,
   );
 });
 
@@ -510,6 +574,30 @@ class ClinicPatientsScreen extends ConsumerStatefulWidget {
 class _ClinicPatientsScreenState
     extends ConsumerState<ClinicPatientsScreen> {
   final searchCtl = TextEditingController();
+
+  /// م263/ج-3 — مهلةُ بحثٍ في **قائمة مرضى العيادة**.
+  ///
+  /// بعد تذكير الصفوف (ج-1) لم تعد كلُّ ضغطةِ مفتاحٍ تبني الصفوفَ من جديد،
+  /// لكنها ما زالت تُعيد **الفلترةَ والفرزَ** على كامل القائمة (77 مث عند
+  /// 30 ألف سجلٍّ على الخادم) **وتُعيد بناءَ الودجات**. فالمهلةُ تجمع
+  /// الحروفَ المتتالية في عملٍ واحد — نفسُ نمط م261/م262.
+  Timer? _searchDebounce;
+
+  /// نصُّ البحث **المُطبَّق** بعد المهلة — لا محتوى الحقل لحظةَ الكتابة.
+  String _query = '';
+
+  static const _searchDebounceMs = 280;
+
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      const Duration(milliseconds: _searchDebounceMs),
+      () {
+        if (!mounted) return;
+        setState(() => _query = searchCtl.text);
+      },
+    );
+  }
   bool phoneMode = false;
   String sortBy = 'activity';
   bool debtOnly = false; // م64 — فلتر «عليه دين/متبقٍ»
@@ -521,6 +609,7 @@ class _ClinicPatientsScreenState
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     searchCtl.dispose();
     super.dispose();
   }
@@ -559,18 +648,11 @@ class _ClinicPatientsScreenState
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
 
-    final cTb = ref.watch(moneyTablesProvider);
-    final rows = clinicPatients(
-      widget.clinicName,
-      patientMap: ref.watch(patientMapProvider),
-      records: cTb.records,
-      prosthetics: cTb.prosthetics,
-      debts: cTb.debts,
-      archivedKeys: _archive.archivedKeys(), // م75
-    );
+    // م263/ج-1 — من المصدر المذكَّر: صفرُ بناءٍ لكلِّ إعادةِ رسم.
+    final rows = ref.watch(clinicRowsProvider(widget.clinicName));
     final filtered = filterClinicPatients(
       rows,
-      query: searchCtl.text,
+      query: _query,
       phoneMode: phoneMode,
       sortBy: sortBy,
       debtOnly: debtOnly,
@@ -658,7 +740,7 @@ class _ClinicPatientsScreenState
                           color: BrandColors.line, width: .8),
                     ),
                   ),
-                  onChanged: (_) => setState(() {}),
+                  onChanged: _onSearchChanged,
                 ),
               ),
             ),

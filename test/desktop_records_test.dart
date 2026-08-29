@@ -211,7 +211,9 @@ void main() {
         reason: 'حقل البحث يجب أن يكون موجوداً');
 
     await tester.enterText(searchField, 'أحمد');
-    await tester.pump(const Duration(milliseconds: 200));
+    // م263/ج-3 — البحثُ صار بمهلة 280 مث، فالانتظارُ يتجاوزها.
+    // (المهلةُ سلوكٌ مقصودٌ لا عطل: بلا انتظارٍ يبقى الحقلُ غيرَ مُطبَّق.)
+    await tester.pump(const Duration(milliseconds: 400));
 
     // المريض الأول يظهر، الثاني يختفي.
     expect(
@@ -227,7 +229,9 @@ void main() {
 
     // مسح البحث يعيد كلا المريضين.
     await tester.enterText(searchField, '');
-    await tester.pump(const Duration(milliseconds: 200));
+    // م263/ج-3 — البحثُ صار بمهلة 280 مث، فالانتظارُ يتجاوزها.
+    // (المهلةُ سلوكٌ مقصودٌ لا عطل: بلا انتظارٍ يبقى الحقلُ غيرَ مُطبَّق.)
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('أحمد الزبير'), findsOneWidget);
     expect(find.text('فاطمة السالم'), findsOneWidget);
   });
@@ -420,7 +424,9 @@ void main() {
     // «الزبير» بحرف مقلوب («الزبير» → «الزبيير») — خطأ إملائي بسيط
     // (مسافة levenshtein = 1) يجب أن يطابق أحمد الزبير عبر fuzzyMatch.
     await tester.enterText(searchField, 'احمد الزبيير');
-    await tester.pump(const Duration(milliseconds: 200));
+    // م263/ج-3 — البحثُ صار بمهلة 280 مث، فالانتظارُ يتجاوزها.
+    // (المهلةُ سلوكٌ مقصودٌ لا عطل: بلا انتظارٍ يبقى الحقلُ غيرَ مُطبَّق.)
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('أحمد الزبير'), findsOneWidget,
         reason: 'البحث الضبابي يجد الاسم رغم الخطأ الإملائي البسيط');
