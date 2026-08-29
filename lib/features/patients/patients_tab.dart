@@ -78,10 +78,19 @@ final patientMapProvider = Provider<Map<String, PatientAgg>>((ref) {
   //  النبضة فقط** لا لكلِّ حرفٍ يُكتب — ومكسبُ م234 جاء من `clinicCards`
   //  و`clinicPatients` و`triHasVisibleHistory`، لا من هذه.
   final repos = ref.watch(reposProvider);
+  // م271/د-10ب — **بلا نسخِ الصفوف**. مستهلكا هذه الخريطة اثنان فقط:
+  // `clinicPatients` (شاراتُ الصفوف) و`landingSearchResults` (البحث)،
+  // وكلاهما صار يقرأ من المجمِّعات — بتكافؤٍ مُثبَتٍ حقلاً بحقلٍ في
+  // `m271_lean_patient_map_test.dart` قبل تشغيل هذا السطر.
+  //
+  // وملفُّ المريض والطباعةُ **لا يمرّان من هنا**: `patientForClinic` يبني
+  // خريطتَه من صفوف مريضٍ واحدٍ مرشَّحةٍ سلفاً، وبالافتراض `collectEntries:
+  // true` — فتبقى زياراتُه معروضةً كما هي.
   return buildPatientMap(
     repos.records.getAll(),
     repos.prosthetics.getAll(),
     repos.debts.getAll(),
+    collectEntries: false,
   );
 });
 

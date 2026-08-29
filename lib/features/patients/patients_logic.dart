@@ -234,6 +234,24 @@ class PatientAgg {
   num debtRemaining = 0;
   num labTotal = 0;
   num labPaid = 0;
+
+  /// م271/د-10ب — خلاصاتٌ تُحسب أثناء التجميع، فتُغني قائمةَ المرضى عن
+  /// [entries] كلِّها.
+  ///
+  /// `entries` تنسخ **كلَّ صفٍّ** إلى خريطةٍ جديدة (`{...r, '_s':…}`) —
+  /// مئةُ ألفِ نسخةِ خريطةٍ لمئةِ ألفِ صف. وقائمةُ المرضى لا تحتاج منها
+  /// إلا ثلاثةَ أشياء: أوّلَ عيادةٍ رآها الصف، وهل فيه تركيبة، وهل فيه
+  /// تقرير. فتُحسب هنا مباشرةً ويبقى النسخُ لمن يحتاج الصفوفَ فعلاً
+  /// (ملفُّ المريض والطباعة).
+  /// `null` = لا صفوفَ بعد (توأمُ `entries.isEmpty` حرفياً). ونصٌّ فارغٌ
+  /// معناه «أوّلُ صفٍّ بلا عيادة» — والتمييزُ بينهما لازمٌ لا تجميليّ.
+  String? firstClinic;
+  bool anyPros = false;
+  bool anyReport = false;
+
+  /// كلُّ هواتف صفوف المريض (`phone` و`phone2`) — توأمُ ما كان البحثُ
+  /// بالهاتف يستخرجه من `entries` بمسحها كلَّها.
+  final Set<String> allPhones = {};
 }
 
 /// buildPatientMap — النقل الحرفي الكامل.
@@ -243,9 +261,15 @@ class PatientAgg {
 /// واحدة بالاسم): يمرّره patientForClinic بعد ترشيح الصفوف بالهوية سلفاً
 /// فتطابق الترويسةُ الصفوفَ الظاهرة دائماً (كان بحث خريطةٍ منقسمة بمفتاح
 /// الاسم المجرد يعيد null ⇒ ترويسة 0/0/0 — لقطة بلاغ المالك).
+/// [collectEntries] — حين `false` **لا تُنسخ صفوفُ المريض** إلى
+/// `agg.entries`؛ تُحسب بدلها الخلاصاتُ الثلاث (`firstClinic` · `anyPros` ·
+/// `anyReport`) وهي كلُّ ما تحتاجه قائمةُ المرضى. والافتراضُ `true` كي
+/// يبقى كلُّ مُستدعٍ قائمٍ على سلوكه حرفياً.
 Map<String, PatientAgg> buildPatientMap(
     List<JMap> recs, List<JMap> pros, List<JMap> dbts,
-    {bool groupByClinic = true, bool splitSameName = true}) {
+    {bool groupByClinic = true,
+    bool splitSameName = true,
+    bool collectEntries = true}) {
   final all = [...recs, ...pros];
   // وسم صفوف التركيبات قبل الدمج (توأم _t == 'p').
   final prosIds = {for (final p in pros) '${p['id']}'};
@@ -326,11 +350,20 @@ Map<String, PatientAgg> buildPatientMap(
     final agg = aggFor(r, nm, cl);
 
     final isPros = r['_t'] == 'p' || prosIds.contains('${r['id']}');
-    agg.entries.add({
-      ...r,
-      '_s': isPros ? 'p' : 'r',
-      'amount': jsNumOr0(jsOr(r['amount'], r['total'])),
-    });
+    // م271/د-10ب — الخلاصاتُ تُحسب دائماً (ثمنُها ثلاثةُ فحوصٍ)، والنسخُ
+    // الكاملُ يقع فقط لمن طلبه.
+    agg.firstClinic ??= '${r['clinic'] ?? ''}';
+    if (isPros) agg.anyPros = true;
+    if (!agg.anyReport && _entryHasReport(r)) agg.anyReport = true;
+    if (jsTruthy(r['phone'])) agg.allPhones.add('${r['phone']}');
+    if (jsTruthy(r['phone2'])) agg.allPhones.add('${r['phone2']}');
+    if (collectEntries) {
+      agg.entries.add({
+        ...r,
+        '_s': isPros ? 'p' : 'r',
+        'amount': jsNumOr0(jsOr(r['amount'], r['total'])),
+      });
+    }
 
     final entryGross = jsNumOr0(jsOr(r['amount'], r['total']));
 
@@ -512,13 +545,8 @@ List<LandingResult> landingSearchResults(
     pts = [
       for (final p in patientMap.values)
         if (() {
-          final phones = <String>[
-            for (final e in p.entries)
-              if (jsTruthy(e['phone'])) '${e['phone']}',
-            for (final e in p.entries)
-              if (jsTruthy(e['phone2'])) '${e['phone2']}',
-          ];
-          return phones.any((ph) =>
+          // م271/د-10ب — من المجمِّع لا من نسخِ الصفوف.
+          return p.allPhones.any((ph) =>
               ph.replaceAll(RegExp(r'[^0-9]'), '').contains(digits));
         }())
           p,
@@ -535,11 +563,7 @@ List<LandingResult> landingSearchResults(
     for (final p in pts.take(15))
       LandingResult(
           p,
-          p.clinic.isNotEmpty
-              ? p.clinic
-              : (p.entries.isNotEmpty
-                  ? '${p.entries.first['clinic'] ?? ''}'
-                  : '')),
+          p.clinic.isNotEmpty ? p.clinic : (p.firstClinic ?? '')),
   ];
 }
 
@@ -622,9 +646,10 @@ List<ClinicPatientRow> clinicPatients(
               '${d['clinic'] ?? ''}' == clinicName &&
               d['status'] != 'paid' &&
               rowMatchesIdentity(d, p.identity, idIdx)),
-          hasPros: p.entries
-              .any((e) => e['_s'] == 'p' || e['_t'] == 'p'),
-          hasReport: p.entries.any(_entryHasReport),
+          // م271/د-10ب — مجمِّعاتٌ تُحسب أثناء البناء، مكافئةٌ حرفياً:
+          // `_s == 'p'` هو `isPros` نفسُه، و`_t == 'p'` جزءٌ منه.
+          hasPros: p.anyPros,
+          hasReport: p.anyReport,
           // م90 — هوية منقسمة: هاتفها وحده (من فهرس اسم|هوية)؛ الموحّدة:
           // اتحاد هواتف الاسم (لها هاتف مميّز واحد على الأكثر بحكم عدم
           // الانقسام، فالاتحاد هو ذلك الهاتف).
