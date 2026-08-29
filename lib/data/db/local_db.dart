@@ -317,18 +317,32 @@ Object? _bindable(Object? v) {
 /// `data` string is kept, and `_deleted` is stripped from the result.
 Row? parseRowData(Row? row) {
   if (row == null) return null;
-  final result = Map<String, Object?>.from(row);
-  final data = result['data'];
+  return parseRowDataInPlace(Map<String, Object?>.from(row));
+}
+
+/// م266/د — نفسُ العمل **بلا النسخة الثانية**.
+///
+/// `LocalDb.query` يُخصّص خريطةً جديدةً لكلِّ صفٍّ أصلاً، ثم كان
+/// `parseRowData` يُخصّص ثانيةً فوقها. أي **تخصيصان لكلِّ صف**: مئتا ألفِ
+/// خريطةٍ لقراءةِ مئةِ ألفِ صف. والقياس عند 100 ألف: `SELECT *` الخام
+/// **882 مث** بينما `getAll()` **1,357 مث** — أي **475 مث** كلُّها عملُ
+/// دارت فوق الاستعلام.
+///
+/// 🔴 يُستعمل **فقط** حيث تكون الخريطةُ مملوكةً للمُستدعي وطازجةً من
+/// `query` — أي لم يرَها أحدٌ بعد. وأيُّ استعمالٍ على خريطةٍ مشتركةٍ
+/// يعدّلها في مكانها، وهو ما يمنعه [parseRowData] بالنسخ الدفاعيّ.
+Row parseRowDataInPlace(Row row) {
+  final data = row['data'];
   if (data is String) {
     try {
       final parsed = jsonDecode(data);
       if (parsed is Map<String, dynamic>) {
-        result.addAll(parsed);
+        row.addAll(parsed);
       }
     } catch (_) {/* keep raw */}
   }
-  result.remove('_deleted');
-  return result;
+  row.remove('_deleted');
+  return row;
 }
 
 /// Split a record into known columns + a serialized `data` blob of the rest,

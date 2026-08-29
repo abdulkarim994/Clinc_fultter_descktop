@@ -31,7 +31,7 @@ class DebtsRepository extends BaseRepository {
       'ORDER BY updated_at DESC',
       oc.params,
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   List<Row> getDebtsByPatient(String patientName) {
@@ -41,7 +41,7 @@ class DebtsRepository extends BaseRepository {
       'ORDER BY updated_at DESC',
       [patientName, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Phase 3.2b — indexed monthly debt totals (unpaid debts whose blob `date`

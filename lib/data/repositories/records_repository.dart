@@ -15,6 +15,9 @@ const _columns = [
   // prepareForStorage routes them to columns, not the blob).
   'payment', 'isDebt', 'isPros', 'isDebtPayment', 'debtId',
   'patient_id',
+  // م265/د-1 — عمودان محليّان صِرفان: يُحذفان قبل السلك في `buildOp`،
+  // ولا يدهسهما صفٌّ قادمٌ من الخادم (يكتب الحاضرَ في خريطته فقط).
+  '_tier', '_tier_at',
 ];
 
 /// Monthly financial totals — mirror of getMonthlyTotals()'s return shape.
@@ -51,7 +54,7 @@ class RecordsRepository extends BaseRepository {
       'ORDER BY date DESC',
       [...dateParams, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// One keyset page of treatment records, newest first, excluding
@@ -78,7 +81,7 @@ class RecordsRepository extends BaseRepository {
       'ORDER BY date DESC',
       [patientId, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   List<Row> getByPatient(String patientName) {
@@ -88,7 +91,7 @@ class RecordsRepository extends BaseRepository {
       'ORDER BY date DESC',
       [patientName, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Phase 2a — indexed monthly financial totals computed in SQL, proven 1:1

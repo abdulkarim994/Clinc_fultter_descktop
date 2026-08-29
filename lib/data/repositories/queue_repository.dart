@@ -30,7 +30,7 @@ class QueueRepository extends BaseRepository {
       'ORDER BY period ASC, state ASC, seq ASC',
       [clinic, date, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Distinct future dates (> today) that already have at least one row.

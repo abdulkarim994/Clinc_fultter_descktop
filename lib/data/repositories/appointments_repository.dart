@@ -16,6 +16,9 @@ const _columns = [
   'owner_uid',
   '_hlc', '_dirty', '_origin', 'server_seq', 'clinic_id',
   'patient_id',
+  // م265/د-1 — عمودان محليّان صِرفان: يُحذفان قبل السلك في `buildOp`،
+  // ولا يدهسهما صفٌّ قادمٌ من الخادم (يكتب الحاضرَ في خريطته فقط).
+  '_tier', '_tier_at',
 ];
 
 class AppointmentsRepository extends BaseRepository {
@@ -29,7 +32,7 @@ class AppointmentsRepository extends BaseRepository {
       'ORDER BY time ASC',
       [date, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Appointments within a date range (inclusive).
@@ -40,7 +43,7 @@ class AppointmentsRepository extends BaseRepository {
       'AND date >= ? AND date <= ?${oc.sql} ORDER BY date ASC, time ASC',
       [startDate, endDate, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Appointments for a specific patient (by display name).
@@ -51,7 +54,7 @@ class AppointmentsRepository extends BaseRepository {
       'AND patient_name = ?${oc.sql} ORDER BY date DESC',
       [patientName, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Phase H — one clinic's appointments on one date, isolated by the stable
@@ -67,7 +70,7 @@ class AppointmentsRepository extends BaseRepository {
       'ORDER BY time ASC',
       [date, cid, cid, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Phase H — appointments for a stable patient link key, with a
@@ -82,7 +85,7 @@ class AppointmentsRepository extends BaseRepository {
       'ORDER BY date DESC',
       [pid, pid, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Upcoming appointments (today and future).
@@ -94,7 +97,7 @@ class AppointmentsRepository extends BaseRepository {
       'ORDER BY date ASC, time ASC LIMIT ?',
       [today, ...oc.params, limit],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Cache appointments from the cloud — maps the server shape to repository

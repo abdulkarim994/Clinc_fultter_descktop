@@ -42,7 +42,7 @@ class ExpensesRepository extends BaseRepository {
       'ORDER BY date DESC, created_at DESC',
       [...dateParams, ?category, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// بنود يومٍ بعينه (`date == day`, بصيغة `YYYY-MM-DD`) — أساس طباعة استهلاك
@@ -54,7 +54,7 @@ class ExpensesRepository extends BaseRepository {
       'ORDER BY created_at DESC',
       [day, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// مجموع سحوبات موظفٍ في شهر (فئة `salary_withdrawal`). أساس حساب المتبقّي
@@ -89,7 +89,7 @@ class ExpensesRepository extends BaseRepository {
       "${oc.sql} ORDER BY date DESC, created_at DESC",
       [employeeId, ...dateParams, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// م201 — **كلُّ** مسحوبات موظفٍ بلا قيدِ شهر: عددُها ومجموعُها.

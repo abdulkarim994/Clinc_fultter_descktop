@@ -16,7 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:printing/printing.dart';
 
-import '../../app/providers.dart' show appConfigProvider;
+import '../../app/providers.dart' show clinicLogoProvider;
 import '../../data/db/local_db.dart' show LocalDb;
 import '../patients/audit_trail.dart' show AuditAction, recordAudit;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
@@ -70,8 +70,8 @@ Future<Uint8List?> grayscalePngBytes(Uint8List? src) async {
 /// الموحدة لكل بناء PDF (تحقن config.logo في ترويسة الصفحة كما الأصل).
 Future<PdfFonts> loadPdfBrand(dynamic ref) async {
   final fonts = await ref.read(pdfFontsProvider.future) as PdfFonts;
-  pdfLogoBytes =
-      decodeLogoDataUrl((ref.read(appConfigProvider) as Map)['logo']);
+  // م264/د-8أ — الشعارُ من مزوّده المستقل، لا من كتلة الإعدادات.
+  pdfLogoBytes = decodeLogoDataUrl(ref.read(clinicLogoProvider));
   return fonts;
 }
 

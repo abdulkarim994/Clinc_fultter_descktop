@@ -21,6 +21,9 @@ const _columns = [
   'checksum', 'clinic_id', '_hlc', '_dirty', '_origin', 'server_seq',
   'owner_uid',
   'patient_id',
+  // م265/د-1 — عمودان محليّان صِرفان: يُحذفان قبل السلك في `buildOp`،
+  // ولا يدهسهما صفٌّ قادمٌ من الخادم (يكتب الحاضرَ في خريطته فقط).
+  '_tier', '_tier_at',
 ];
 
 class XraysRepository extends BaseRepository {
@@ -34,7 +37,7 @@ class XraysRepository extends BaseRepository {
       'ORDER BY created_at DESC',
       [patientName, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Store a thumbnail for an xray.
@@ -70,7 +73,7 @@ class XraysRepository extends BaseRepository {
       "AND upload_status = 'pending'${oc.sql} ORDER BY created_at ASC",
       oc.params,
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Mark an xray as uploaded — records the confirmed `file_key` + integrity
@@ -174,7 +177,7 @@ class XraysRepository extends BaseRepository {
         'ORDER BY created_at DESC',
         [pid, patientName.trim(), ...oc.params],
       );
-      return [for (final r in rows) parseRowData(r)!];
+      return [for (final r in rows) parseRowDataInPlace(r)];
     }
     final oc = db.ownerClause();
     final rows = db.query(
@@ -185,7 +188,7 @@ class XraysRepository extends BaseRepository {
       'ORDER BY created_at DESC',
       [pid, patientName.trim(), cid, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Phase H — xrays for a stable patient link key (clinic-agnostic).
@@ -199,7 +202,7 @@ class XraysRepository extends BaseRepository {
       'ORDER BY created_at DESC',
       [pid, pid, ...oc.params],
     );
-    return [for (final r in rows) parseRowData(r)!];
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Clean up thumbnails older than [maxAgeMs] — Phase 6 verify-before-cleanup:

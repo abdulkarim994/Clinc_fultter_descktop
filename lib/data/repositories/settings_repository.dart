@@ -24,22 +24,69 @@ class SettingsRepository {
 
   /// v30 — قراءة `app.config` = تركيب الكتلة القديمة + صفوف الأوراق
   /// والعناصر المستقلة (المصدر الحقيقي للإعدادات بعد v30).
+  ///
+  /// م264/د-8أ — **الشعارُ مستثنى من التركيب**. القياسُ على الإنتاج:
+  /// صفُّ `app.config` الأرشيفيُّ **1,920,914 بايتاً**، منها **1,915,659
+  /// للشعار وحدَه** (99.7٪)، وصفُّ الورقة `cfg:s:logo` مليونٌ آخر. وكلُّ
+  /// نداءِ تركيبٍ كان: يقرأ الأرشيفَ ويُحلّله، ثم **يستنسخه بإعادة ترميزٍ
+  /// كامل** داخل `assembleConfig`، ثم يقرأ ورقةَ الشعار ويُحلّلها.
+  /// المقيس: **152 مث مع الشعار مقابل 31 مث بدونه** — و18 موضعَ استدعاءٍ
+  /// خارج المزوّد المذكَّر (الإقلاعُ وحدَه يمرّ بعدّةٍ منها).
+  ///
+  /// والشعارُ لا يُقرأ إلا في **ثلاثة مواضع** (الطباعة · استوديو المقارنة ·
+  /// شاشة الإعدادات) — فحملُه في كلِّ قراءةِ إعدادٍ ثمنٌ بلا مقابل.
+  /// `logoDataUrl()` أدناه هو البابُ الوحيد له.
+  ///
+  /// 🔴 والاستثناءُ **قراءةٌ فقط**: الشعارُ يبقى صفَّ إعدادٍ مُزامَناً كما
+  /// هو، يصل كلَّ الأجهزة، ولا يُحذف ولا يُهاجَر. لا شيءَ يفقده المستخدم.
   Map<String, Object?> assembledConfig() {
-    final raw = _rawValue('app.config');
+    final raw = _rawValue('app.config', omitJsonPaths: const [r'$.logo']);
     final blob = raw is Map ? Map<String, Object?>.from(raw) : <String, Object?>{};
     return assembleConfig(
       blob: blob,
-      leafRows: rowsWithPrefix(kCfgLeafPrefix),
+      leafRows: rowsWithPrefix(kCfgLeafPrefix, exclude: const {kLogoLeafKey}),
       itemRows: rowsWithPrefix(kCfgItemPrefix),
     );
   }
 
-  /// صفوف ببادئة مع حالة الحذف (لازمة لتطبيق شواهد القبور).
-  Map<String, CfgRow> rowsWithPrefix(String prefix) {
+  /// م264/د-8أ — الشعارُ وحدَه، بقراءةِ صفٍّ واحد. يُفضَّل صفُّ الورقة
+  /// (المصدرُ الحيُّ بعد v30) ويرتدُّ إلى الأرشيف للأجهزة التي لم تكتب
+  /// شعاراً بعد v30 قط — فلا يختفي شعارُ أحد.
+  String logoDataUrl() {
     final oc = db.ownerClause();
+    final leaf = db.queryFirst(
+      'SELECT value FROM settings WHERE id = ? AND _deleted = 0${oc.sql}',
+      [kLogoLeafKey, ...oc.params],
+    );
+    if (leaf != null) {
+      final v = _decode(leaf['value']);
+      final s = v is Map ? '${v['v'] ?? ''}' : '';
+      if (s.isNotEmpty) return s;
+      // ورقةٌ موجودةٌ بقيمةٍ فارغة = المستخدمُ **مسح** الشعارَ عمداً.
+      // لا يُرتدُّ إلى الأرشيف هنا وإلا عاد الشعارُ المحذوف من قبره.
+      return '';
+    }
+    final arch = db.queryFirst(
+      "SELECT json_extract(value, '\$.logo') AS logo FROM settings "
+      "WHERE id = 'app.config' AND _deleted = 0${oc.sql}",
+      [...oc.params],
+    );
+    return '${arch?['logo'] ?? ''}';
+  }
+
+  /// صفوف ببادئة مع حالة الحذف (لازمة لتطبيق شواهد القبور).
+  ///
+  /// [exclude] — مفاتيحُ تُستبعد من القراءة نفسِها (لا بعدها): استبعادُها
+  /// بعد الجلب يدفع ثمنَ التحليل كاملاً وهو الثمنُ المقصودُ تجنّبُه.
+  Map<String, CfgRow> rowsWithPrefix(String prefix,
+      {Set<String> exclude = const {}}) {
+    final oc = db.ownerClause();
+    final notIn = exclude.isEmpty
+        ? ''
+        : ' AND id NOT IN (${List.filled(exclude.length, '?').join(',')})';
     final rows = db.query(
-      'SELECT id, value, _deleted FROM settings WHERE id LIKE ?${oc.sql}',
-      ['$prefix%', ...oc.params],
+      'SELECT id, value, _deleted FROM settings WHERE id LIKE ?$notIn${oc.sql}',
+      ['$prefix%', ...exclude, ...oc.params],
     );
     final out = <String, CfgRow>{};
     for (final r in rows) {
@@ -49,11 +96,17 @@ class SettingsRepository {
     return out;
   }
 
-  Object? _rawValue(String key) {
+  /// [omitJsonPaths] — مساراتٌ تُحذف **داخل SQLite** قبل أن تعبر الحدَّ إلى
+  /// دارت. الفرقُ ليس تجميلياً: حذفُها في دارت يوجب تحليلَ النصِّ كاملاً
+  /// أولاً — وهو الثمنُ عينُه (م264: 1.9 م.ب لكلِّ قراءةِ إعداد).
+  Object? _rawValue(String key, {List<String> omitJsonPaths = const []}) {
     final oc = db.ownerClause();
+    final expr = omitJsonPaths.isEmpty
+        ? 'value'
+        : 'json_remove(value, ${List.filled(omitJsonPaths.length, '?').join(', ')})';
     final row = db.queryFirst(
-      'SELECT * FROM settings WHERE id = ? AND _deleted = 0${oc.sql}',
-      [key, ...oc.params],
+      'SELECT $expr AS value FROM settings WHERE id = ? AND _deleted = 0${oc.sql}',
+      [...omitJsonPaths, key, ...oc.params],
     );
     if (row == null) return null;
     return _decode(row['value']);
@@ -92,7 +145,7 @@ class SettingsRepository {
     );
     final out = <String, Object?>{};
     for (final r in rows) {
-      final parsed = parseRowData(r)!;
+      final parsed = parseRowDataInPlace(r);
       out[parsed['id'] as String] = _decode(parsed['value']);
     }
     return out;

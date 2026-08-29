@@ -28,7 +28,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
-import '../../app/providers.dart' show appConfigProvider, dbDirProvider;
+import '../../app/providers.dart' show clinicLogoProvider, dbDirProvider;
 import '../../core/theme/app_theme.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../print/print_service.dart' show printOrSharePdf;
@@ -126,7 +126,7 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
 
   /// شعار المركز من الإعدادات (شعار الطباعة نفسه) — null إن غاب أو SVG.
   Uint8List? get _logoBytes {
-    final logo = '${ref.read(appConfigProvider)['logo'] ?? ''}';
+    final logo = ref.read(clinicLogoProvider); // م264/د-8أ
     if (!logo.startsWith('data:') || logo.contains('svg')) return null;
     final i = logo.indexOf(',');
     if (i < 0) return null;
