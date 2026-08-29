@@ -130,14 +130,20 @@ void main() {
       expect(find.byKey(const Key('tabbar-bottom')), findsOneWidget);
     });
 
-    testWidgets('التخزين: بلا نسخٍ احتياطي ولا تحكّم بالأرشفة',
+    testWidgets('التخزين: تصديرٌ بلا استعادة، وبلا تحكّمٍ بالأرشفة',
         (tester) async {
       await boot(tester);
       await openSettings(tester);
       await openGroup(tester, 'storage');
-      // النسخ الاحتياطي بأزراره الثلاثة أُلغي بالكامل.
+      // 🔴 م272/و-2 — **عاد التصديرُ بقرارِ المالك في خطة الـSaaS**: حقُّ
+      // نقل البيانات شرطُ بيعٍ للعيادات. فما كان يوكّده م179 من غيابٍ
+      // كاملٍ صار جزئياً — والتوكيدُ يُحدَّث ولا يُحذف:
+      //   • التصديرُ حاضرٌ (بمفتاحين جديدين، والقديمان لم يعودا).
+      //   • **والاستعادةُ باقيةٌ غائبة**: زرٌّ يدهس كلَّ البيانات لا يوضع
+      //     بجانب زرٍّ بريء (يحرسه أيضاً m272).
+      expect(find.byKey(const Key('export-xlsx')), findsOneWidget);
+      expect(find.byKey(const Key('export-json')), findsOneWidget);
       expect(find.byKey(const Key('export-excel')), findsNothing);
-      expect(find.byKey(const Key('export-json')), findsNothing);
       expect(find.byKey(const Key('import-json')), findsNothing);
       // تحكّم الأرشفة أُزيل (المفتاح والنافذة وأرشفة الآن).
       expect(find.byKey(const Key('set-archive')), findsNothing);

@@ -43,6 +43,7 @@ import '../../core/locked_services.dart'
         kZeroPriceLabel;
 import '../../core/theme/app_theme.dart';
 import '../labs/lab_logo.dart';
+import 'data_export_card.dart' show DataExportCard;
 import '../xrays/xray_pipeline.dart' show pendingDeletes;
 import '../xrays/storage_meter.dart'
     show StorageMeter, StorageLevel, humanBytesAr;
@@ -3930,8 +3931,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         // م70 — الأرشفة الباردة: تُعرض بالوضع السحابي مع R2 فقط (خارجه
         // يكون coldArchive = null فلا بطاقة — لا مفاتيح ميتة في الواجهة).
         if (ref.watch(coldArchiveProvider) != null) _archiveGlass(),
-        // م179 — بطاقة «النسخ الاحتياطي» (تصدير Excel + نسخة JSON +
-        // استعادة JSON) أُلغيت بالكامل بقرار المالك؛ وحُذفت دوالها.
+        // م272/و-2 — **تصديرُ البيانات عاد** ببندٍ صريحٍ في خطة الـSaaS:
+        // حقُّ نقلِ البيانات شرطُ بيعٍ للعيادات. (م179 ألغى البطاقةَ كلَّها
+        // ومنطقُها بقي؛ العائدُ هنا **التصديرُ وحدَه** — والاستعادةُ لا
+        // تُعرض: زرٌّ يدهس كلَّ شيءٍ لا يوضع بجانب زرٍّ بريء.)
+        _glass(child: const DataExportCard()),
       ],
     );
   }
