@@ -256,6 +256,36 @@ Map<String, PatientAgg> buildPatientMap(
   // دفعةٌ بلا هاتف إلى هوية دينها وسجلها (إصلاح بيانات ما قبل م181).
   final idx = IdentityIndex(recs, pros, dbts);
 
+  // م267/د-10 — مؤشّرُ «صفٌّ ← دَينُه»: يُبنى **مرةً** بدل مسحِ جدول
+  // الديون كاملاً لكلِّ صفِّ دَين.
+  //
+  // كانت المطابقةُ حلقةً داخل حلقة: لكلِّ صفٍّ عليه `isDebt` يُمسح `dbts`
+  // من أوّله حتى أوّل تطابق. أي **O(صفوفِ الدين × الديون)** — وهو حدٌّ
+  // ينمو بمربّع حجم العيادة لا بحجمها. والمقيس على نِسَب الإنتاج (7٪
+  // صفوفَ دين): 20 ألفاً ⇒ 348 مث · 60 ألفاً ⇒ 1,197 مث، منها ~150 مث
+  // من هذا الحدِّ وحدَه — ويصير الغالبَ عند مئاتِ الآلاف.
+  //
+  // 🔴 **والدلالةُ محفوظةٌ حرفياً في أمرين**، وكلاهما أمسكه اختبارٌ كتبتُه
+  // قبل أن أثق بالتغيير:
+  //
+  //   ١) **الأوّلُ يفوز**: الحلقةُ كانت تأخذ أوّلَ تطابقٍ بترتيب `dbts` ثم
+  //      تتوقف. فالمؤشّرُ يُبنى بالترتيب نفسِه و`putIfAbsent` تُبقي الأوّلَ.
+  //      تبديلُها بـ`[]=` يجعل **الأخيرَ** يفوز — تغييرُ رقمٍ ماليٍّ صامتٌ
+  //      حين يشير دَينان إلى صفٍّ واحد (`agg.total += dbt.paidAmount`).
+  //
+  //   ٢) **المفتاحُ القيمةُ الخام لا نصُّها**: أوّلُ صياغةٍ كانت
+  //      `'\$rid'` مع تخطّي الفارغ، فانحرفت عن المقارنة الأصلية
+  //      (`d['recordId'] == r['id']`) في حالتين: معرّفٌ فارغٌ يطابق رابطاً
+  //      فارغاً، ورابطٌ `null` يطابق معرّفاً `null`. والمفتاحُ الخام يجعل
+  //      المقارنةَ **هي هي** — نفسُ `==` بنفسِ الأنواع، بلا استثناءات
+  //      تحتاج برهاناً على أنها غيرُ قابلةٍ للبلوغ.
+  final debtByRecordId = <Object?, JMap>{};
+  final debtByProstheticId = <Object?, JMap>{};
+  for (final d in dbts) {
+    debtByRecordId.putIfAbsent(d['recordId'], () => d);
+    debtByProstheticId.putIfAbsent(d['prostheticId'], () => d);
+  }
+
   // م90 — تمريرة أولى: هواتف كل مجموعة (اسم|عيادة) من الجداول الثلاثة
   // معاً — فيتطابق قرارُ الانقسام بين حلقتي السجلات والديون حتماً.
   final groupPhones = <String, Set<String>>{};
@@ -309,15 +339,10 @@ Map<String, PatientAgg> buildPatientMap(
     } else if (jsTruthy(r['isDebt'])) {
       agg.visitCount++;
       agg.grossTotal += entryGross;
-      JMap? dbt;
-      for (final d in dbts) {
-        if (isPros
-            ? d['prostheticId'] == r['id']
-            : d['recordId'] == r['id']) {
-          dbt = d;
-          break;
-        }
-      }
+      // م267/د-10 — قراءةٌ واحدةٌ من المؤشّر بدل مسحِ الجدول.
+      final JMap? dbt = isPros
+          ? debtByProstheticId[r['id']]
+          : debtByRecordId[r['id']];
       if (dbt != null) matchedDebtIds.add('${dbt['id']}');
       agg.total +=
           dbt != null ? jsNumOr0(dbt['paidAmount']) : entryGross;
