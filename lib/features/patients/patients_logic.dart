@@ -20,6 +20,7 @@ import '../../data/repositories/patients_repository.dart'
     show patientKeyFor;
 import '../../data/sync/merge/config_tombs.dart';
 import '../../core/utils/ar_normalize.dart';
+import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 import 'audit_log.dart' show appendAudit;
 import 'clinic_scope.dart'
@@ -406,9 +407,14 @@ List<ClinicCard> clinicCards({
     for (final r in allRecs)
       // نظام «التحاليل» — معزولة عن بطاقات العيادات: لا مريضاً ولا زيارةً
       // ولا دخلاً (دخلها المخبري خارج بوابة العيادات كلياً).
+      // م253 — «مراجعة» توثيقٌ لا مال: تُستثنى من **بطاقة العيادة**
+      // المالية. والاستثناءُ ضروريٌّ لا تجميليّ: `visitCount` هنا عدُّ
+      // صفوفٍ لا ينظر إلى القيمة ⇒ يتضخّم بلا هذا الفحص.
+      // وملفُّ المريض وإدخالُ اليوم يبقيان يعرضانها (قرارُ المالك).
       if ('${r['date'] ?? ''}'.length >= 7 &&
           '${r['date']}'.substring(0, 7) == month &&
           !jsTruthy(r['isAnalysis']) &&
+          !isDocumentationOnly(r['service']) &&
           !jsTruthy(r['isDebtPayment']))
         r,
   ];

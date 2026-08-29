@@ -145,6 +145,10 @@ final MergeStrategy configStrategy = MergeStrategy(
   fields: {
     'clinics': const MergeStrategy(kind: 'set'),
     'services': const MergeStrategy(kind: 'set'),
+    // م253 — 🔴 بلا هذا السطر يصير المفتاحُ قيمةً مفردةً بقاعدة «الأحدث
+    // يغلب»: جهازان يُخفيان معالجتين مختلفتين ⇒ أحدُهما **يمسح** عملَ
+    // الآخر صامتاً. وبه يصير كلُّ إخفاءٍ صفاً مستقلاً فينجو الاثنان.
+    'hiddenServices': const MergeStrategy(kind: 'set'),
     'payments': const MergeStrategy(kind: 'set'),
     // م48/v27 — الأشجار المتداخلة تُدمج **عميقاً** بلا حد: الدمج القديم
     // كان يفكك المستوى الأول فقط فتبقى قيمة كل مفتاح (نسب عيادة كاملة،

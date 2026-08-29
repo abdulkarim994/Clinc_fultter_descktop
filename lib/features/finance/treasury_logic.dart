@@ -8,6 +8,7 @@
 library;
 
 import '../../core/money.dart' show sumMoney, toCents, fromCents;
+import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 import '../archive/month_stats.dart' show isProsDebtPay, sortByDateNewest;
 
@@ -34,6 +35,9 @@ class TreasurySlice {
             // (لا تدخل grand/كاش/تحويل)؛ قسمها المستقل [analyses] أدناه.
             if ('${r['date'] ?? ''}'.startsWith(month) &&
                 !jsTruthy(r['isAnalysis']) &&
+                // م253 — «مراجعة» توثيقٌ لا مال: تُستثنى من هذا الحارس فلا
+                // يظهر لها صفٌّ في أيِّ عرضٍ ماليّ (قرارُ المالك صريح).
+                !isDocumentationOnly(r['service']) &&
                 !jsTruthy(r['isDebt']) &&
                 !jsTruthy(r['isPros']) &&
                 !jsTruthy(r['isDebtPayment']) &&

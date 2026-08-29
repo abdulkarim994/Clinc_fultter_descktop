@@ -35,7 +35,12 @@ import '../staff/activity_log_screen.dart' show ActivityLogScreen;
 import '../staff/staff_account_screen.dart' show StaffAccountCard;
 import '../../core/app_version.dart' show appVersionLabel;
 import '../../core/locked_services.dart'
-    show kLockedServices, kVariablePriceLabel;
+    show
+        isServiceHidden,
+        kLockedServices,
+        kVariablePriceLabel,
+        kVariablePriceServices,
+        kZeroPriceLabel;
 import '../../core/theme/app_theme.dart';
 import '../labs/lab_logo.dart';
 import '../xrays/xray_pipeline.dart' show pendingDeletes;
@@ -1543,7 +1548,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   BrandColors.gold.withValues(alpha: .35),
                               width: .8),
                         ),
-                        child: Text(kVariablePriceLabel,
+                        child: Text(
+                            // م253 — شارتان لا واحدة: «تركيبات» سعرُها
+                            // متغيّرٌ يُدخل مع كل حالة، و«مراجعة» صفرٌ
+                            // دائمٌ لا يُدخل أبداً. توحيدُ النصِّ تضليل.
+                            kVariablePriceServices.contains(services[i])
+                                ? kVariablePriceLabel
+                                : kZeroPriceLabel,
                             style: TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w600,
@@ -1573,6 +1584,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           onSubmitted: (_) => _commitSvcPrice(services[i]),
                         ),
                       ),
+                    // م253 — المثبَّتةُ لا تُحذف لكنها **تُخفى**: زرُّ عينٍ
+                    // يضيفها/يزيلها من `hiddenServices`. والإخفاءُ إضافةٌ لا
+                    // حذفاً لأن `services` تُدمج باتحاد المجموعات فالمحذوفُ
+                    // يعود من جهازٍ لم يزامن — والمضافُ يثبت.
+                    if (kLockedServices.contains(services[i]))
+                      _svcVisibilityToggle(services[i]),
                     // م143 — «تركيبات» مقفولةٌ ضد الحذف (بلا زر حذف): حذفُها
                     // يبثّ شاهدَ قبرٍ لكل الأجهزة فيمحو افتراضاً لازماً.
                     // وباقي المعالجات تُحذف بحرّية.
@@ -1787,6 +1804,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final stored = jsNumOr0(prices is Map ? prices[svc] : null);
     if (jsNumOr0(ctl.text) == stored) return;
     _setSvcPrice(svc, ctl.text, ui: ui);
+  }
+
+  /// م253 — زرُّ إظهار/إخفاء معالجةٍ مثبَّتة.
+  ///
+  /// الإخفاءُ يمسّ **قائمةَ الاختيار** وحدَها: السجلاتُ الماضيةُ تبقى
+  /// ظاهرةً بمسمّاها في ملف المريض وإدخال اليوم — وإلا فقد التاريخُ أسماءَه.
+  Widget _svcVisibilityToggle(String svc) {
+    final hidden = isServiceHidden(_readConfig(), svc);
+    return IconButton(
+      key: Key('svc-vis-\$svc'),
+      visualDensity: VisualDensity.compact,
+      tooltip: hidden ? 'إظهار \$svc' : 'إخفاء \$svc',
+      icon: Container(
+        width: 24,
+        height: 24,
+        decoration: BoxDecoration(
+          color: (hidden ? BrandColors.mut : BrandColors.goldDark)
+              .withValues(alpha: .12),
+          shape: BoxShape.circle,
+        ),
+        child: Icon(
+          hidden ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+          size: 13,
+          color: hidden ? BrandColors.mut : BrandColors.goldDark,
+        ),
+      ),
+      onPressed: () {
+        if (hidden) {
+          _removeItem(const ['hiddenServices'], svc);
+          _snack('أُظهرت «\$svc»');
+        } else {
+          _addItem(const ['hiddenServices'], svc);
+          _snack('أُخفيت «\$svc» من قائمة الاختيار — سجلاتُها تبقى كما هي');
+        }
+      },
+    );
   }
 
   void _setSvcPrice(String svc, String val, {bool ui = true}) {

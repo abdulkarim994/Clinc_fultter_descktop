@@ -6,6 +6,7 @@
 /// الترتيب byNewestFirst: مفتاح النشاط (_activityAt وإلا التاريخ) ثم المعرف.
 library;
 
+import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 
 typedef JMap = Map<String, Object?>;
@@ -137,6 +138,9 @@ List<JMap> getMonthRecs(List<JMap> records, List<JMap> debts, String m) => [
       for (final r in records)
         if (_inMonth(r, m) &&
             !jsTruthy(r['isAnalysis']) &&
+            // م253 — «مراجعة» توثيقٌ لا مال: تُستثنى من هذا الحارس فلا
+            // يظهر لها صفٌّ في أيِّ عرضٍ ماليّ (قرارُ المالك صريح).
+            !isDocumentationOnly(r['service']) &&
             !jsTruthy(r['isDebt']) &&
             !jsTruthy(r['isPros']) &&
             !jsTruthy(r['isDebtPayment']) &&

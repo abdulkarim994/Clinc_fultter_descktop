@@ -20,7 +20,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/locked_services.dart' show kLockedServices;
+import '../../core/locked_services.dart'
+    show
+        isDocumentationOnly,
+        kVariablePriceServices,
+        kZeroPriceLabel,
+        visibleServices;
 import '../../core/utils/js_compat.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
@@ -446,8 +451,14 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
   Widget build(BuildContext context) {
     final cfg = ref.watch(appConfigProvider);
     // م59 — كل المعالجات بما فيها التركيبات (قسمها المضغوط أدناه).
-    final services = _list(cfg, 'services');
+    // م253 — بلا المخفيّة: الإخفاءُ يمسّ **قائمةَ الاختيار** وحدَها،
+    // والسجلاتُ القديمةُ تبقى ظاهرةً بمسمّاها في كلِّ مكان.
+    final services = visibleServices(cfg);
     final payments = _payments(cfg); // م236 — مرتدَّةٌ لا تفرغ أبداً
+    // م253 — سجلُّ توثيقٍ («مراجعة»): صفرٌ دائمٌ ⇒ لا قيمةَ تُحرَّر ولا
+    // طريقةَ دفعٍ ولا دَينَ ولا دفعةً أولى. وتحديدُ الأسنان **يبقى**
+    // (قرارُ المالك: مفيدٌ لتوثيق ما رُوجع).
+    final isDoc = isDocumentationOnly(service);
     final cur = '${jsOr(cfg['currency'], 'د.ل')}';
     final prices = cfg['servicePrices'];
     // م162 — أنواع المختبر المختار وحده (لكل معمل تركيباته وأسعاره).
@@ -552,8 +563,20 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                   ],
                   onChanged: (v) => setState(() {
                     service = v ?? '';
-                    // م181 — المقفلة (تركيبات) سعرها متغيّر: لا ملء تلقائي.
-                    final p0 = kLockedServices.contains(service)
+                    // م253 — معالجةُ التوثيق («مراجعة»): صفرٌ مقفولٌ فوراً.
+                    //
+                    // 🔴 والتصفيرُ لا يُختصر بإخفاء الحقول: لو كان المستخدمُ
+                    // فعّل «تسجيل كدين» ثم بدّل النوعَ إلى مراجعة، فإخفاءُ
+                    // الحقلِ **لا يمسح قيمتَه** ⇒ يُنشأ **دَينٌ بصفر** في
+                    // الخزينة. فتُصفَّر الحالةُ صراحةً هنا.
+                    if (isDocumentationOnly(service)) {
+                      amountCtl.text = '0';
+                      isDebt = false;
+                      firstPayCtl.text = '';
+                      return;
+                    }
+                    // م181 — تركيبات سعرها متغيّر: لا ملء تلقائي.
+                    final p0 = kVariablePriceServices.contains(service)
                         ? null
                         : (prices is Map ? prices[service] : null);
                     if (jsNumOr0(p0) > 0) {
@@ -685,6 +708,8 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                 child: TextField(
                   key: const Key('qv-amount'),
                   controller: amountCtl,
+                  // م253 — سجلُّ التوثيق: القيمةُ صفرٌ لا تُحرَّر.
+                  enabled: !isDoc,
                   keyboardType: TextInputType.number,
                   style: const TextStyle(
                       fontSize: 13, fontWeight: FontWeight.w700),
@@ -696,7 +721,12 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
               ),
               const SizedBox(width: 10),
               // م236 — القائمةُ تظهر دائماً: `payments` مرتدَّةٌ فلا تفرغ.
-              Expanded(child: _payDropdown(payments)),
+              // م253 — إلا لسجلِّ التوثيق: لا دفعَ أصلاً، فشارةٌ مكانها.
+              Expanded(
+                child: isDoc
+                    ? const _DocBadge(key: Key('qv-doc-badge'))
+                    : _payDropdown(payments),
+              ),
             ]),
             const SizedBox(height: 10),
 
@@ -708,7 +738,10 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Expanded(child: _teethButton()),
-                  const SizedBox(width: 10),
+                  // م253 — تحديدُ الأسنان يبقى وحدَه بكامل العرض في سجلِّ
+                  // التوثيق: لا دَينَ على قيمةٍ صفر.
+                  if (!isDoc) const SizedBox(width: 10),
+                  if (!isDoc)
                   Expanded(
                     child: InkWell(
                       key: const Key('qv-debt'),
@@ -864,4 +897,28 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
       ),
     );
   }
+}
+
+/// م253 — شارةُ سجلِّ التوثيق مكان قائمة طريقة الدفع.
+///
+/// لماذا شارةٌ لا حقلٌ معطَّل: الحقلُ المعطَّلُ يوحي بأن الدفعَ **ممكنٌ
+/// لاحقاً**، والشارةُ تقول الحقيقةَ صريحةً — لا دفعَ في سجلِّ مراجعة.
+class _DocBadge extends StatelessWidget {
+  const _DocBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) => InputDecorator(
+        decoration: const InputDecoration(
+            labelText: 'طريقة الدفع', isDense: true, enabled: false),
+        child: Row(children: [
+          const Icon(Icons.assignment_turned_in_outlined,
+              size: 14, color: BrandColors.goldDark),
+          const SizedBox(width: 6),
+          Text(kZeroPriceLabel,
+              style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: BrandColors.goldDark)),
+        ]),
+      );
 }

@@ -14,6 +14,8 @@ library;
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/core/locked_services.dart'
+    show kLockedServices;
 import 'package:dental_clinic_flutter/features/auth/onboarding_service.dart';
 import 'package:dental_clinic_flutter/features/shell/app_shell.dart';
 import 'package:dental_clinic_flutter/main.dart';
@@ -138,7 +140,12 @@ void main() {
     final cfg = readCfg();
     expect(cfg['centerName'], 'مركز الصفوة');
     expect(cfg['clinics'], ['عيادة أ', 'عيادة ب']);
-    expect(cfg['services'], ['حشو', 'تنظيف', 'تركيبات']);
+    // م253 — يُقرأ من **مصدر الحقيقة** لا يُثبَّت حرفياً: المعالجاتُ
+    // المثبَّتةُ صارت اثنتين («تركيبات» ثم «مراجعة»)، وتثبيتُ القائمة
+    // هنا كان يُسقط الاختبارَ على **آليةٍ** تغيّرت لا على قرارٍ تغيّر
+    // (القرارُ المحروس: المعالجُ يكتب المفاتيحَ كلَّها ثم يختم).
+    // وبهذه الصياغة يبقى الحاجزُ صحيحاً لأيِّ مثبَّتةٍ تُضاف لاحقاً.
+    expect(cfg['services'], ['حشو', 'تنظيف', ...kLockedServices]);
     expect((cfg['servicePrices'] as Map)['حشو'], 150);
     expect((cfg['servicePrices'] as Map)['تنظيف'], 80);
     expect(cfg['labs'], ['مخبر النور']);
