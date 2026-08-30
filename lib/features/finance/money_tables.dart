@@ -43,6 +43,7 @@ import '../../app/providers.dart';
 import '../appointments/appointments_tab.dart' show apptRevProvider;
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import 'finance_screen.dart' show financeRevProvider;
+import 'profits_logic.dart' show profitYears;
 
 typedef MoneyTables = ({
   List<Map<String, Object?>> records,
@@ -84,7 +85,55 @@ final scopedMonthReadsProvider = Provider<bool>(
 /// عند الإطفاء يُعاد [moneyTablesProvider] نفسُه — لا نسخةٌ ولا مسارٌ
 /// موازٍ — فلا يمكن أن يتباعد السلوكان ما دام المفتاحُ مطفأً.
 final monthMoneyTablesProvider =
-    Provider.family<MoneyTables, String>((ref, month) {
+    Provider.autoDispose.family<MoneyTables, String>((ref, month) =>
+        ref.watch(rangeMoneyTablesProvider(monthRange(month))));
+
+/// مدىً نصفُ مفتوحٍ `[from, toExcl)` بصيغة `YYYY-MM` أو `YYYY-MM-DD`.
+///
+/// سجلٌّ (record) لا صنف: مساواتُه **بنيويةٌ** فيصلح مفتاحاً لعائلةِ مزوّدٍ
+/// بلا كتابةِ `==`/`hashCode` — ونسيانُهما كان سيُعيد القراءةَ كلَّ بناء.
+typedef MoneyRange = ({String from, String toExcl});
+
+/// مدى شهرٍ واحد.
+MoneyRange monthRange(String m) => (from: m, toExcl: _nextMonthOf(m));
+
+/// مدىً يغطّي [years] كلَّها — من أصغرِها إلى ما بعد أكبرِها.
+///
+/// شاشةُ الأرباح تحتاج السنةَ المختارة **والسابقة** (مقارنةُ العام بالعام)،
+/// فتُقرأان بمدىً واحدٍ لا باستعلامَين.
+MoneyRange yearsRange(Iterable<String> years) {
+  final ys = years.where((y) => y.length == 4).toList()..sort();
+  if (ys.isEmpty) return (from: '', toExcl: '');
+  final last = int.tryParse(ys.last) ?? 0;
+  if (last == 0) return (from: '', toExcl: '');
+  return (from: '${ys.first}-01', toExcl: '${last + 1}-01');
+}
+
+String _nextMonthOf(String month) {
+  final y = int.tryParse(month.length >= 4 ? month.substring(0, 4) : '') ?? 0;
+  final m = int.tryParse(month.length >= 7 ? month.substring(5, 7) : '') ?? 0;
+  if (y == 0 || m < 1 || m > 12) return month; // فاسدٌ ⇒ مدىً فارغ
+  final ny = m == 12 ? y + 1 : y;
+  final nm = m == 12 ? 1 : m + 1;
+  return '${ny.toString().padLeft(4, '0')}-${nm.toString().padLeft(2, '0')}';
+}
+
+/// م281/ي-1 — جداولُ المال **لمدىً زمنيٍّ**: السجلاتُ والتركيباتُ من
+/// الفهرس، **والديونُ كاملةٌ دائماً** (تُراجَع بالمعرّف · ولا تُبرَّد أبداً).
+///
+/// وعند إطفاء المفتاح يُعاد [moneyTablesProvider] **نفسُه حرفياً**.
+/// 🔴 **`autoDispose` مقصودٌ ولازم — لا زينة.**
+///
+/// عائلةُ مزوّدٍ **بلا** تخلُّصٍ تلقائيٍّ تحتفظ بمُدخلةٍ لكلِّ مفتاحٍ **إلى
+/// الأبد**. فمالكٌ يتنقّل بين شهورِ سنتين يُراكم 24 مُدخلةً، وبعد عشر سنين
+/// تعود القاعدةُ كلُّها إلى الذاكرة — **فيُبطَل المكسبُ من حيث جاء**، ويُنقض
+/// حارسُ م229/٥ («ذاكرتان لنفس البيانات») من بابٍ خفيّ.
+///
+/// وبـ`autoDispose` تُحرَّر مُدخلةُ الشهر السابق لحظةَ توقُّفِ الشاشة عن
+/// مراقبتها، فتبقى الذاكرةُ **ثابتةً بحجم النافذة المعروضة** لا بعددِ
+/// الشهور التي زارها المستخدم. وهذا شرطُ «لا ينمو مع الزمن» نفسُه.
+final rangeMoneyTablesProvider =
+    Provider.autoDispose.family<MoneyTables, MoneyRange>((ref, range) {
   if (!ref.watch(scopedMonthReadsProvider)) {
     return ref.watch(moneyTablesProvider);
   }
@@ -94,11 +143,36 @@ final monthMoneyTablesProvider =
   ref.watch(apptRevProvider);
   final repos = ref.watch(reposProvider);
   return (
-    records: repos.records.getForMonth(month).cast<Map<String, Object?>>(),
-    prosthetics:
-        repos.prosthetics.getForMonth(month).cast<Map<String, Object?>>(),
+    records: repos.records
+        .getForRange(range.from, range.toExcl)
+        .cast<Map<String, Object?>>(),
+    prosthetics: repos.prosthetics
+        .getForRange(range.from, range.toExcl)
+        .cast<Map<String, Object?>>(),
     debts: repos.debts.getAll().cast<Map<String, Object?>>(),
   );
+});
+
+/// م281/ي-1 — سنواتُ الأرباح من القاعدة بـ`DISTINCT` بدل مسحِ كلِّ الصفوف.
+///
+/// 🔴 **مطابقٌ لـ`profitYears` حرفياً**: اتحادُ سنواتِ السجلات والتركيبات
+/// **مع السنةِ الحالية دائماً** (وإلا اختفت سنةٌ جديدةٌ بلا بيانات من
+/// المنتقي فلم يستطع المالكُ اختيارَها)، ومرتَّبٌ **تنازلياً**.
+final profitYearsProvider = Provider<List<String>>((ref) {
+  if (!ref.watch(scopedMonthReadsProvider)) {
+    final src = ref.watch(moneyTablesProvider);
+    return profitYears(src.records, src.prosthetics);
+  }
+  ref.watch(patientsRevProvider);
+  ref.watch(financeRevProvider);
+  ref.watch(apptRevProvider);
+  final repos = ref.watch(reposProvider);
+  final ys = <String>{
+    ...repos.records.distinctYears(),
+    ...repos.prosthetics.distinctYears(),
+    '${DateTime.now().year}',
+  };
+  return ys.toList()..sort((a, b) => b.compareTo(a));
 });
 
 final moneyTablesProvider = Provider<MoneyTables>((ref) {

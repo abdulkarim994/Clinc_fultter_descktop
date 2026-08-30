@@ -138,10 +138,24 @@ void main() {
     ]) {
       expect(build.contains(t), isFalse, reason: 'قراءةٌ في البناء: $t');
     }
-    expect(build.contains('ref.watch(moneyTablesProvider)'), isTrue,
-        reason: 'المصدرُ الواحدُ المشترك — لا ذاكرةٌ ثانية');
+    // م281/ي-1 — المصدرُ صار **مقصوراً على المعروض** خلف مفتاحٍ مطفأ،
+    // وهو ملفوفٌ على `moneyTablesProvider` نفسِه: عند الإطفاء يُعيده
+    // حرفياً. فشرطُ «مصدرٌ مذكَّرٌ مشترك لا قراءةٌ في البناء» باقٍ كما هو،
+    // والمراقَبُ صار المزوّدَ المقصور.
+    // ⚠️ لا تُطابِق `ref.watch(xProvider(` كنصٍّ حرفيّ: المنسِّقُ يكسر
+    // السطرَ بين `ref.watch(` والمزوّد، فيسقط الحارسُ بلا عيبٍ حقيقيّ
+    // (وقع فعلاً). فالمطابقةُ على اسم المزوّد وحدَه.
+    expect(
+        build.contains('monthMoneyTablesProvider(') &&
+            build.contains('rangeMoneyTablesProvider('),
+        isTrue,
+        reason: 'المصدرُ المذكَّرُ المقصور — لا قراءةَ جدولٍ في البناء');
     // والحسابُ ما زال يجري (لم نحذف تقريراً).
-    expect(build.contains('profitYears(records, prosthetics)'), isTrue);
+    expect(build.contains('_yearlyBody(') && build.contains('_monthlyBody('),
+        isTrue,
+        reason: 'العرضان الشهريُّ والسنويُّ ما زالا يُحسبان');
+    expect(build.contains('profitYearsProvider'), isTrue,
+        reason: 'قائمةُ السنوات من القاعدة');
   });
 
   test('م229/٥ — مزوّدٌ واحدٌ لا اثنان: لا نسخةَ ثانيةً للجداول نفسِها', () {
@@ -151,7 +165,20 @@ void main() {
         .readAsStringSync();
     expect(profits.contains('final profitsSourceProvider'), isFalse,
         reason: 'لا مزوّدَ مصدرٍ ثانياً في شاشة الأرباح');
-    expect(profits.contains("show moneyTablesProvider"), isTrue);
+    // م281/ي-1 — الشاشةُ لا تُعرّف مزوّداً، بل تستورد المزوّداتِ من
+    // `money_tables.dart` (الملفُّ المحايدُ المشترك) — وهذا **جوهرُ** عقد
+    // م229/٥: لا مصدرَ يُولد داخل شاشة.
+    expect(profits.contains("import '../../finance/money_tables.dart'"),
+        isTrue,
+        reason: 'المصادرُ من الملفِّ المشترك لا من داخل الشاشة');
+    // ⚠️ **والحارسُ على مزوّدات البيانات وحدَها لا كلِّ مزوّد**: الشاشةُ
+    // تُعرّف `desktopProfitsViewProvider` وهو **حالةُ عرضٍ** (أيُّ حبّةٍ
+    // مفتوحة) لا نسخةً من الجداول. ومنعُ كلِّ المزوّدات حارسٌ فضفاضٌ يسقط
+    // بلا عيب (وقع فعلاً في م281). فالممنوعُ: مزوّدٌ يُنتج `MoneyTables`.
+    expect(RegExp(r'Provider<MoneyTables>|Provider\.autoDispose\.family<MoneyTables')
+            .hasMatch(profits),
+        isFalse,
+        reason: 'لا مزوّدَ جداولٍ يُولد داخل الشاشة — مصدرُها المشترك');
 
     // والمزوّدُ الوحيدُ يراقب نبضتي البيانات وحدَهما.
     final home = File('lib/features/finance/money_tables.dart')

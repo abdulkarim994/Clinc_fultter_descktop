@@ -23,7 +23,12 @@ import '../../finance/profits_section.dart' show frozenClinicProfitRows;
 import '../../finance/profits_tables.dart';
 import '../../finance/statement_section.dart' show StatementSection;
 import '../../print/treatment_tables.dart' show formatNumber;
-import '../../finance/money_tables.dart' show moneyTablesProvider;
+import '../../finance/money_tables.dart'
+    show
+        monthMoneyTablesProvider,
+        profitYearsProvider,
+        rangeMoneyTablesProvider,
+        yearsRange;
 
 typedef _JMap = Map<String, Object?>;
 
@@ -54,10 +59,12 @@ class _DesktopProfitsScreenState
     // بناء — تبديلُ العرض (شهري/سنوي/كشف) · منتقي الشهر · منتقي السنة ·
     // تغيّرُ العملة · مفتاحُ النسب. ولا واحدةٌ منها تُغيّر صفاً في القاعدة.
     // وقِيس أن القراءةَ ‎~70% من زمن الأرباح السنوية (190 م.ث من 271).
-    final src = ref.watch(moneyTablesProvider);
-    final records = src.records;
-    final prosthetics = src.prosthetics;
-    final debts = src.debts;
+    //
+    // م281/ي-1 — والمصدرُ صار **مقصوراً على ما يعرضه القسمُ المختار** خلف
+    // مفتاحٍ مطفأ، **في نفس الميلستون مع توأمِه `profits_section.dart`**
+    // (§17-٣): الشهريةُ شهرٌ واحد · والسنويةُ السنةُ المختارةُ والسابقةُ
+    // معاً (مقارنةُ العام بالعام) · وقائمةُ السنوات `DISTINCT` في القاعدة.
+    // والمفتاحُ مطفأٌ ⇒ يُعاد الكائنُ الكاملُ حرفياً فلا يتغيّر شيء.
     final cfg = ref.watch(appConfigProvider);
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
@@ -66,7 +73,7 @@ class _DesktopProfitsScreenState
     final ratesOn = ref.watch(ratesEnabledProvider);
     final doctorPct =
         ratesOn ? jsNumOr0(jsOr(cfg['doctorPct'], 50)) : 0;
-    final years = profitYears(records, prosthetics);
+    final years = ref.watch(profitYearsProvider);
     if (!years.contains(selectedYear)) selectedYear = years.first;
 
     final canProfits = financeSectionAllowed('profits');
@@ -176,10 +183,20 @@ class _DesktopProfitsScreenState
       Expanded(
         child: switch (view) {
           'statement' => const StatementSection(),
-          'yearly' => _yearlyBody(records, prosthetics, debts, cfg, cur,
-              clinics, doctorPct, ratesOn, years),
-          _ => _monthlyBody(records, prosthetics, debts, cfg, cur,
-              clinics, doctorPct, ratesOn),
+          'yearly' => () {
+              final prev = '${(int.tryParse(selectedYear) ?? 0) - 1}';
+              final tb = ref.watch(
+                  rangeMoneyTablesProvider(yearsRange([prev, selectedYear])));
+              return _yearlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
+                  cur, clinics, doctorPct, ratesOn, years);
+            }(),
+          _ => () {
+              final month =
+                  '$selectedYear-${'${monthIdx + 1}'.padLeft(2, '0')}';
+              final tb = ref.watch(monthMoneyTablesProvider(month));
+              return _monthlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
+                  cur, clinics, doctorPct, ratesOn);
+            }(),
         },
       ),
     ]);
