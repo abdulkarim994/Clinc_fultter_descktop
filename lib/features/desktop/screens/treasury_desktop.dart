@@ -24,7 +24,8 @@ import '../../../core/utils/js_compat.dart';
 import '../../expenses/expenses_report.dart' show expenseCategoryLabel;
 import '../../finance/analyses_filter.dart'
     show monthAnalysesRows, monthAnalysesTotals;
-import '../../finance/money_tables.dart' show moneyTablesProvider;
+import '../../finance/money_tables.dart'
+    show moneyTablesProvider, monthMoneyTablesProvider;
 import '../../finance/treasury_logic.dart';
 // م168 — رؤية الشهر المركزية للتحاليل (اختفاء شامل بعد تاريخ الإيقاف).
 import '../../settings/analyses3.dart' show triVisibleInMonth;
@@ -72,11 +73,16 @@ class _DesktopTreasuryScreenState
   /// والمزوّدُ يراقب النبضاتِ الثلاث (`patientsRev` · `financeRev` ·
   /// `apptRev`) — أي **تغطيةٌ أوسعُ** من `financeRev` وحدَه الذي كان هنا،
   /// فلا نفقد إبطالاً بل نكسبه.
+  /// م280/ي-1 — والمصدرُ صار **مقصوراً على الشهر المعروض** خلف مفتاحٍ مطفأ،
+  /// **في نفس الميلستون مع توأمِه `treasury_section.dart`** (§17-٣). وهذا
+  /// الملفُّ بالذات وقع فيه نقضُ قاعدة النظير مرّتين (م225 ثم م260)، فلا
+  /// يُترك لجولةٍ لاحقة.
   @override
   Widget build(BuildContext context) {
-    final tb = ref.watch(moneyTablesProvider);
+    final month = ref.watch(selectedMonthProvider);
+    final tb = ref.watch(monthMoneyTablesProvider(month));
     final s = TreasurySlice(
-      ref.watch(selectedMonthProvider),
+      month,
       records: tb.records,
       prosthetics: tb.prosthetics,
       debts: tb.debts,

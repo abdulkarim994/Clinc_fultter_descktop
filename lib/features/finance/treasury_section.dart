@@ -30,7 +30,8 @@ import '../settings/analyses3.dart' show triVisibleInMonth;
 // م170 — العيادات المؤرشفة (عرض تاريخي) واللقطات المجمدة للمحذوفة.
 import '../settings/clinic_admin.dart'
     show FrozenRow, archivedClinicsOf, frozenRowsForMonth, frozenTotalsForMonth;
-import 'money_tables.dart' show moneyTablesProvider;
+import 'money_tables.dart'
+    show MoneyTables, moneyTablesProvider, monthMoneyTablesProvider;
 import 'treasury_logic.dart';
 import 'treasury_tables.dart';
 
@@ -50,20 +51,29 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
   TreasurySlice _slice() {
     // م231 — المصدرُ المذكّر: صفرُ قراءةٍ عند تبديل «الإجمالي/التفصيل»
     // ومنتقي الشهر والعملة. (`financeRevProvider` يراقبه المزوّدُ نفسُه.)
-    final tb = ref.watch(moneyTablesProvider);
+    //
+    // م280/ي-1 — والمصدرُ صار **مقصوراً على الشهر المعروض** خلف مفتاحٍ
+    // مطفأ. وهذه الشاشةُ مؤهَّلةٌ لأن **كلَّ** ما تعرضه محسوبٌ على شهرٍ
+    // واحدٍ بالضبط: الشريحةُ نفسُها، و`monthAnalysesTotals(month:)`،
+    // و`monthExpenseTotals` (مفهرسةٌ بالشهر أصلاً). والمفتاحُ مطفأٌ ⇒
+    // يُعاد الكائنُ الكاملُ حرفياً فلا يتغيّر شيء.
     return TreasurySlice(
-      ref.watch(selectedMonthProvider),
-      records: tb.records,
-      prosthetics: tb.prosthetics,
-      debts: tb.debts,
+      _month,
+      records: _tables.records,
+      prosthetics: _tables.prosthetics,
+      debts: _tables.debts,
     );
   }
+
+  String get _month => ref.watch(selectedMonthProvider);
+  MoneyTables get _tables => ref.watch(monthMoneyTablesProvider(_month));
 
   @override
   Widget build(BuildContext context) {
     final s = _slice();
     final repos = ref.watch(reposProvider);
-    final records = ref.watch(moneyTablesProvider).records;
+    // نفسُ المصدر المقصور — و`monthAnalysesTotals` تُصفّي بالشهر نفسِه.
+    final records = _tables.records;
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
     final n = formatNumber;

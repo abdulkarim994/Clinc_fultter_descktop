@@ -50,6 +50,57 @@ typedef MoneyTables = ({
   List<Map<String, Object?>> debts,
 });
 
+/// م280/ي-1 — **مفتاحُ القراءة المقصورة على الشهر. مطفأٌ افتراضياً.**
+///
+/// قاعدةُ المالك: كلُّ ميزةٍ عاليةِ الأثر تُشحن مطفأةً حتى يأذن بعد تجريب.
+/// وإطفاؤه يُعيد السلوكَ القديمَ **لحظياً** بلا تحديثِ نسخة، لأن
+/// [monthMoneyTablesProvider] يرجع حينها إلى الجداول الكاملة نفسِها.
+///
+/// المصدر: `app.config.scopedMonthReads` — قيمةٌ صريحةٌ `true` وحدَها تُشغّل.
+bool scopedMonthReadsEnabled(Map<String, Object?> config) =>
+    config['scopedMonthReads'] == true;
+
+final scopedMonthReadsProvider = Provider<bool>(
+    (ref) => scopedMonthReadsEnabled(ref.watch(appConfigProvider)));
+
+/// م280/ي-1 — جداولُ المال **لشهرٍ واحد**: السجلاتُ والتركيباتُ من الفهرس،
+/// **والديونُ كاملةٌ دائماً**.
+///
+/// ## متى يُستعمل هذا بدل [moneyTablesProvider]
+///
+/// في شاشةٍ **كلُّ ما تعرضه محسوبٌ على شهرٍ واحد** (الخزينة مثلاً). ولا
+/// يُستعمل حيث يلزم مدىً أوسع: الأرشيفُ (كلُّ الشهور) · قائمةُ السنوات ·
+/// المواعيدُ · دفترُ اليوم.
+///
+/// ## 🔴 لماذا الديونُ كاملةٌ ولا تُقصَر
+///
+/// (١) يُراجَع إليها **بالمعرّف** لتصنيف صفٍّ (`isProsDebtPay`) وقد يكون
+/// الدَّينُ من شهرٍ آخرَ تماماً — فتقصيرُها يُغيّر أرقاماً (مُثبَتٌ في م279:
+/// **98 حقلاً**). و(٢) قاعدةُ المالك: **الديونُ لا تُبرَّد أبداً**.
+/// وجدولُها بلا عمود `date` أصلاً، فالتقصيرُ ممتنعٌ بنيوياً لا بشرطٍ يُنسى.
+///
+/// ## والإطفاءُ يعطي **نفسَ الكائن حرفياً**
+///
+/// عند الإطفاء يُعاد [moneyTablesProvider] نفسُه — لا نسخةٌ ولا مسارٌ
+/// موازٍ — فلا يمكن أن يتباعد السلوكان ما دام المفتاحُ مطفأً.
+final monthMoneyTablesProvider =
+    Provider.family<MoneyTables, String>((ref, month) {
+  if (!ref.watch(scopedMonthReadsProvider)) {
+    return ref.watch(moneyTablesProvider);
+  }
+  // نفسُ النبضات التي يراقبها المصدرُ الكامل — فلا يُفقد إبطالٌ.
+  ref.watch(patientsRevProvider);
+  ref.watch(financeRevProvider);
+  ref.watch(apptRevProvider);
+  final repos = ref.watch(reposProvider);
+  return (
+    records: repos.records.getForMonth(month).cast<Map<String, Object?>>(),
+    prosthetics:
+        repos.prosthetics.getForMonth(month).cast<Map<String, Object?>>(),
+    debts: repos.debts.getAll().cast<Map<String, Object?>>(),
+  );
+});
+
 final moneyTablesProvider = Provider<MoneyTables>((ref) {
   ref.watch(patientsRevProvider);
   ref.watch(financeRevProvider);
