@@ -1369,6 +1369,36 @@ pw.Widget _pwToothCross(ToothCrossModel m) {
   );
 }
 
+/// م276/ج — صفوفُ القسم الطبي **في المطبوع** (دالّةٌ نقيّةٌ تُختبَر بلا ورق).
+///
+/// 🔴 **الملاحظاتُ الطبيةُ لا تُطبع** (قرارُ المالك حرفياً: «الملاحظات
+/// الطبية لا تطبعها — خليها بملف المريض فقط»).
+///
+/// وهو قرارٌ سليمٌ لا تفضيلاً: الملاحظةُ نصٌّ حرٌّ يكتبه الطبيبُ لنفسه
+/// («يشكّ بكذا» · «راجع قبل التخدير» · انطباعاتٌ شخصية)، والورقةُ المطبوعةُ
+/// تخرج من العيادة إلى يد المريض أو مختبرٍ أو مؤمِّن. فما كُتب للطبيب يبقى
+/// للطبيب. والتشخيصُ يبقى: معلومةٌ سريريةٌ مقصودةٌ للمشاركة.
+///
+/// وأُخرجت دالّةً مستقلّةً كي يكون الحارسُ **سلوكياً**: حارسٌ نصّيٌّ على
+/// الشيفرة يُخدَع بإعادةِ تسميةِ متغيّر، وهذه تُنادى فتُجيب.
+List<(String, String)> medicalPrintRows(JMap? medical) {
+  final med = medical ?? const <String, Object?>{};
+  String join(Object? v) => '$v'
+      .split('\n')
+      .map((l) => l.trim())
+      .where((l) => l.isNotEmpty)
+      .join(' • ');
+  final conds = [
+    for (final c in (med['conditions'] as List? ?? const [])) '$c',
+  ];
+  final diag = join(med['diagnosis'] ?? '');
+  return [
+    if (conds.isNotEmpty) ('الأمراض العامة', conds.join('، ')),
+    if (diag.isNotEmpty) ('التشخيص', diag),
+    // لا سطرَ «ملاحظات» — انظر أعلاه.
+  ];
+}
+
 Future<Uint8List> patientFilePdf(
   PdfFonts fonts, {
   required String centerName,
@@ -1415,21 +1445,8 @@ Future<Uint8List> patientFilePdf(
   final med = medical ?? const <String, Object?>{};
   final medGender = '${med['gender'] ?? ''}'.trim();
   final medAge = '${med['age'] ?? ''}'.trim();
-  final medConds = [
-    for (final c in (med['conditions'] as List? ?? const [])) '$c',
-  ];
-  String medJoin(Object? v) => '$v'
-      .split('\n')
-      .map((l) => l.trim())
-      .where((l) => l.isNotEmpty)
-      .join(' • ');
-  final medDiag = medJoin(med['diagnosis'] ?? '');
-  final medNotes = medJoin(med['notes'] ?? '');
-  final hasMedical = medGender.isNotEmpty ||
-      medAge.isNotEmpty ||
-      medConds.isNotEmpty ||
-      medDiag.isNotEmpty ||
-      medNotes.isNotEmpty;
+  // م276/ج — الصفوفُ الطبيةُ من مصدرٍ واحدٍ نقيّ (لا ملاحظاتٍ فيه).
+  final medRows = medicalPrintRows(med);
 
   doc.addPage(pw.MultiPage(
     pageFormat: PdfPageFormat.a4,
@@ -1490,13 +1507,8 @@ Future<Uint8List> patientFilePdf(
           ('الجنس', medGender.isEmpty ? '—' : medGender, 'العمر',
               medAge.isEmpty ? '—' : medAge),
       ]),
-      if (hasMedical)
-        _pfFormTable2([
-          // م109 — التسمية الموحدة الجديدة (توأم حوار المعلومات الطبية).
-          if (medConds.isNotEmpty) ('الأمراض العامة', medConds.join('، ')),
-          if (medDiag.isNotEmpty) ('التشخيص', medDiag),
-          if (medNotes.isNotEmpty) ('ملاحظات', medNotes),
-        ]),
+      // م109 — التسمية الموحدة (توأم حوار المعلومات الطبية).
+      if (medRows.isNotEmpty) _pfFormTable2(medRows),
       pw.SizedBox(height: 6),
 
       // ── سجل الخدمات والمدفوعات ──

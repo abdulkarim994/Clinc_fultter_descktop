@@ -96,6 +96,12 @@ void showAppToast(
   String? actionLabel,
   VoidCallback? onAction,
 }) {
+  // م276/أ — **رسالةٌ فارغةٌ = لا إشعار.** قاعدةٌ عامةٌ مقصودة، لا حيلةٌ
+  // موضعية: صار للمُستدعين طريقٌ للقول «تمّ ولا شيءَ يُقال» — وهو ما
+  // يحتاجه إلغاءُ الطباعة (المستخدمُ رجع بإرادته فلا رسالةَ نجاحٍ ولا
+  // فشل). وبلا هذه القاعدة كان لا بدَّ من تعديل أكثرَ من عشرين موضعَ
+  // عرضٍ يدوياً — ونسيانُ واحدٍ منها يرسم شريطاً فارغاً للمستخدم.
+  if (message.trim().isEmpty) return;
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
   _insert(overlay, message, duration, actionLabel, onAction);

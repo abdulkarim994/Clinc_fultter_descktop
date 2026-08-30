@@ -15,6 +15,8 @@
 /// treasury.details كبقية المجاميع (م121/م125).
 library;
 
+import 'dart:async' show Timer;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -33,6 +35,7 @@ import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import 'analyses_filter.dart'
     show currentMonthTotal, filterAnalysesRows;
 import 'finance_screen.dart' show financeRevProvider;
+import 'money_tables.dart' show moneyTablesProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 typedef _JMap = Map<String, Object?>;
@@ -53,6 +56,27 @@ List<Map<String, Object?>> analysesRegistryRows(
   out.sort((a, b) => '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'));
   return out;
 }
+
+/// ══ م276/ح — 🔴 صفوفُ السجل **مذكَّرةٌ** لا مبنيّةٌ في كلِّ إطار ══
+///
+/// بلاغُ المالك على قاعدةٍ فيها ٢٠ ألف صف: «التحاليل الثلاثية وقت أفتحها
+/// أحسّ بثقلٍ كبير».
+///
+/// والقياسُ وجد خرقاً مزدوجاً لقاعدة §17-١ («لا `getAll()` في `build`»):
+/// `build` كانت تقرأ **جدولَ السجلات كلَّه** (٨٥١٥ صفاً) وتُرشّحه وتفرزه —
+/// ثم **تُعيد ذلك كلَّه مع كلِّ حرفٍ يُكتب في البحث** (`onChanged` ⇐
+/// `setState`) ومع كلِّ نقرةِ فلتر.
+///
+/// 🔴 والقراءةُ ليست أثقلَ ما فيها: **الفرزُ** `O(n log n)` على ثمانية آلاف
+/// صفٍّ يقع بين ضغطةِ حرفٍ وظهورِه — وهو ما يُحسّ «ثقلاً» لا بطءَ فتحٍ فقط.
+///
+/// والعلاجُ نمطُ م263/م271 نفسُه: مزوّدٌ مذكَّرٌ يقرأ من `moneyTablesProvider`
+/// (المصدرُ المذكَّرُ المشترك) فيُبنى **مرّةً لكلِّ نبضةِ بيانات** لا مرّةً
+/// لكلِّ إطار. والترشيحُ بالنصِّ يبقى في `build` — وهو مسحٌ خطّيٌّ رخيصٌ على
+/// صفوف **التحاليل** وحدَها (١٢ صفاً عند المالك) لا على الجدول كلِّه.
+final analysesRegistryRowsProvider = Provider<List<Map<String, Object?>>>((ref) {
+  return analysesRegistryRows(ref.watch(moneyTablesProvider).records);
+});
 
 /// م154 — شاشة «إيراد التحاليل الثلاثية» داخل السجلات (الهاتف): السجل
 /// الدائم الكامل بفلاتره — انتقل من الخزينة بقرار المالك، فالخزينة صارت
@@ -149,6 +173,15 @@ class AnalysesRegistryCard extends ConsumerStatefulWidget {
 class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   final _searchCtl = TextEditingController();
 
+  /// م276/ح — النصُّ المطبَّق على الترشيح (مؤجَّلٌ ٢٨٠ مث بعد آخر حرف).
+  ///
+  /// 🔴 والفصلُ بين «ما يُكتب» و«ما يُرشَّح به» ليس تجميلاً: بلا تأجيلٍ
+  /// يُعاد بناءُ الشجرة كلِّها مع كلِّ ضغطةِ مفتاح — والكاتبُ السريع يدفع
+  /// ثمنَ كلِّ حرفٍ مرّتين (بناءٌ ثم بناءٌ يُلغيه). ٢٨٠ مث هي القيمةُ
+  /// المعتمَدة في م263 لبحث المرضى — فالسلوكُ واحدٌ في الشاشتين.
+  String _query = '';
+  Timer? _searchDebounce;
+
   /// وضع فلتر الطريقة: 'all' | 'cash' | 'transfer'.
   String _mode = 'all';
 
@@ -157,8 +190,17 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchCtl.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String v) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 280), () {
+      if (!mounted) return;
+      setState(() => _query = v);
+    });
   }
 
   /// عيادة الصف للعرض (clinic ثم clinic_id احتياطاً — نفس اصطلاح الفلتر).
@@ -216,19 +258,17 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   @override
   Widget build(BuildContext context) {
     ref.watch(financeRevProvider);
-    final repos = ref.watch(reposProvider);
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
     final n = formatNumber;
     final today = getCurrentDate();
     final month = today.length >= 7 ? today.substring(0, 7) : today;
 
-    final allRows = analysesRegistryRows(
-      repos.records.getAll().cast<Map<String, Object?>>(),
-    );
+    // م276/ح — من المصدر المذكَّر: لا `getAll()` ولا فرزَ في كلِّ إطار.
+    final allRows = ref.watch(analysesRegistryRowsProvider);
     final visible = filterAnalysesRows(
       allRows,
-      query: _searchCtl.text,
+      query: _query,
       mode: _mode,
       clinic: _clinic,
     );
@@ -342,7 +382,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       ),
-      onChanged: (_) => setState(() {}),
+      onChanged: _onSearchChanged,
     );
     // نمط عنوان المقطع يُمرَّر على النص نفسه (يندمج مع النمط الموروث
     // فتبقى عائلة خط التطبيق) — لا عبر styleFrom(textStyle) الذي يستبدله.

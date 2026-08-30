@@ -280,6 +280,24 @@ SaveRecordResult saveNewRecord(
           ? f.incomeDate
           : null;
   final ip = isProsthetic(f.service);
+  // م276/د — 🔴 **سجلُّ «مراجعة» لا نوعَ دفعٍ له.**
+  //
+  // بلاغُ المالك: «الكاش والتحويل رمادي بدون خيار… حالياً بضيف صفر كاش
+  // وهذا خطأ — ما لازم يضيف شي بنوع الدفع».
+  //
+  // والواجهةُ كانت صادقةً (م253: شارةٌ مقفولةٌ «لا دفع — مراجعة»)، لكنّ
+  // **الكاتبَ لم يسمعها**: `f.payment` يصل بقيمته الافتراضية «كاش» فيُخزَّن
+  // صفٌّ بقيمةٍ صفرٍ ونوعِ دفعٍ «كاش». فما يُعرض على الشاشة يخالف ما يُكتب
+  // في القاعدة — وهو بالضبط النوعُ الذي يُكتشف متأخّراً في تقريرٍ يُصدَّر.
+  //
+  // 🔴 **ولا فلسَ يتحرّك بهذا الإصلاح**: `home_logic` يتخطّى معالجاتِ
+  // التوثيق أصلاً قبل أيِّ جمعٍ (الأسطر 205 · 298 · 695)، فالصفرُ لم يكن
+  // يدخل مجموعَ «كاش» أبداً. الخطأُ كان في **البيان** لا في الحساب:
+  // صفٌّ يقول «كاش» عن دفعةٍ لم تقع. والقراءةُ في كلِّ مكانٍ `?? ''`
+  // فالفراغُ آمنٌ سلوكياً (محروسٌ باختبار تساوٍ حقلاً بحقل).
+  final isDoc = isDocumentationOnly(f.service);
+  /// نوعُ الدفع المكتوب: فارغٌ لسجلِّ التوثيق · «دين» للمؤجَّل · وإلا المختار.
+  final payMethod = isDoc ? '' : (f.isDebt ? 'دين' : f.payment);
   final pid = isPhoneIdentityEnabled()
       ? patientKeyFor(name: name, phone: f.phone)
       : null;
@@ -320,7 +338,7 @@ SaveRecordResult saveNewRecord(
       'clinicShare': clinShare,
       'phone': f.phone.isEmpty ? null : f.phone,
       'phone2': f.phone2.isEmpty ? null : f.phone2,
-      'payment': f.isDebt ? 'دين' : f.payment,
+      'payment': payMethod,
       'incomeDate': ?incomeDay,
       'clinic': f.clinic,
       'clinic_id': f.clinic,
@@ -449,7 +467,7 @@ SaveRecordResult saveNewRecord(
       'clinic': f.clinic,
       'clinic_id': f.clinic,
       'service': f.service,
-      'payment': f.isDebt ? 'دين' : f.payment,
+      'payment': payMethod,
       'incomeDate': ?incomeDay,
       'isDebt': f.isDebt ? 1 : 0,
       'isPros': 0,
@@ -554,6 +572,7 @@ SaveRecordResult saveNewRecord(
   // تستبعده من الأرباح والخزينة والأرشيف وعدّادات المريض).
   final an = f.analysis;
   if (an != null) {
+    final allRows = repos.records.getAll().cast<Map<String, Object?>>();
     final aPrice = quantize(an.price);
     // م149 — حارس قاعدة التكرار الأخير: واجهة «زيارة جديدة» توقف الحفظ كله
     // برسالة الخطأ قبل الوصول هنا؛ هذا صمام أمانٍ إضافي يمنع كتابة صفٍّ
@@ -562,14 +581,35 @@ SaveRecordResult saveNewRecord(
     // م187 — صمام الأمان بدرجتَي البوابة: الحجب القاطع يمنع الكتابة
     // دائماً، والتحذير (اسمٌ مكرر بلا هاتف مميِّز) يمضي لأن الواجهة قد
     // أخذت موافقة الطبيب صراحةً قبل الوصول هنا (passTriGate).
+    // م276/و — 🔴 **الكاتبُ كان يحكم بهويةٍ غيرِ هويةِ البوابة.**
+    //
+    // القاعدةُ مكتوبةٌ في هذا الملف نفسِه (م189، السطر ~١٢٧): «يجب أن يحكم
+    // الكاتبُ والواجهةُ بنفس الهوية حتماً، وإلا صدّ الكاتبُ ما أجازته
+    // البوابة (أو العكس)». وهذا الموضعُ كان **الوحيدَ** المخالف: مرّر
+    // الهاتفَ ونسي `phoneOfRow`.
+    //
+    // والفرقُ ليس نظرياً: صفُّ تحليلٍ قديمٌ (قبل م189) بلا عمود هاتف يرث
+    // هاتفَ زيارته الأصل عند البوابة **ولا يرثه هنا**. فالبوابةُ ترى
+    // «هاتفان مختلفان ⇒ شخصان» وتُجيز، ويرى الكاتبُ «اسمٌ مجرّدٌ بلا
+    // هاتف» فيُصنّف التطابقَ تخميناً. اليومَ التخمينُ يمضي (تحذيرٌ لا
+    // حجب) فلا أثرَ ظاهر — وغداً تُشدَّد القاعدةُ فيسقط الصفُّ **صامتاً**
+    // بعد أن قال النظامُ للطبيب إنّ الإضافة مسموحة.
+    //
+    // (بلاغُ المالك عن السميَّين: القياسُ أثبت أن هاتفين صريحين مختلفين
+    //  يمرّان في المسارين — وهذا الإصلاحُ يُغلق الباب الذي كان سيُعيده.)
     final aGate = triRepeatGate(
       hit: lastTriAnalysisHit(
-        repos.records.getAll().cast<Map<String, Object?>>(),
+        allRows,
         patientId: pid,
         patientName: name,
         phone: f.phone,
         normalize: arNorm,
         normPhone: normPhone,
+        phoneOfRow: IdentityIndex(
+          allRows,
+          repos.prosthetics.getAll().cast<Map<String, Object?>>(),
+          repos.debts.getAll().cast<Map<String, Object?>>(),
+        ).phoneOf,
       ),
       today: getCurrentDate(),
       repeatMonths: triRepeatMonths(config),

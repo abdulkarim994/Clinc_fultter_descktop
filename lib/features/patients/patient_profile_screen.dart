@@ -3915,36 +3915,56 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       return '';
     }();
 
+    // ══ م276/ز — 🔴 بطءُ الطباعة: عملٌ مكرَّرٌ بلا داعٍ لا خوارزميةٌ بطيئة ══
+    //
+    // بلاغُ المالك: «الطباعة… فيه بطء شوي». والقياسُ وجد ضربتين اجتماعُهما
+    // يجعل الورقةَ تثقل مع كِبَر القاعدة لا مع كِبَر الملف:
+    //
+    //  ١) **مسحُ الديون لكلِّ صف**: الحلقةُ الداخلية `for (final d in debts)`
+    //     تجعل الكلفةَ (عددُ صفوف المريض × عددُ ديون العيادة كلِّها) —
+    //     ١٦٠٠ ديناً عند المالك، فملفٌ بأربعين صفاً = ٦٤ ألف مقارنة.
+    //     والفهرسُ يُبنى **مرّةً** فتصير الكلفةُ خطّية.
+    //
+    //  ٢) 🔴 **`_teethStructured(e)` كانت تُنادى مرّتين لكلِّ صف** (للمجموعات
+    //     الربعية ثم للشبكة الصليبية)، وكلُّ نداءٍ يدخل `_resolveTeeth`
+    //     فينادي `_linkedDebtOf` — ومسارُه القديم (`recordId`) **مسحٌ كامل
+    //     لجدول الديون**. أي مسحان كاملان لكلِّ صف، ونصفُهما هدرٌ صِرف:
+    //     النداءان متطابقا الدخل والخرج في نفس اللحظة.
+    //
+    // 🔴 ولا يُخالف هذا حارسَ م234 («ما يكتب يقرأ طازجاً»): التذكيرُ هنا
+    // عمرُه **بناءُ ورقةٍ واحدة** ولا كتابةَ داخله — لا مخبأٌ يعمّر بين
+    // النداءات، ولا صلةَ له بمسار `_openTeethSelector` الذي فرض تلك القاعدة.
+    final debtByRecord = <Object?, JMap>{};
+    final debtByPros = <Object?, JMap>{};
+    for (final d in debts) {
+      if (jsTruthy(d['recordId'])) {
+        debtByRecord.putIfAbsent(d['recordId'], () => d);
+      }
+      if (jsTruthy(d['prostheticId'])) {
+        debtByPros.putIfAbsent(d['prostheticId'], () => d);
+      }
+    }
+    final notation = ref.read(notationSystemProvider);
     final rows = [
       for (final e in entries)
         () {
           final isP = e['_kind'] == 'p';
-          JMap? debt;
-          for (final d in debts) {
-            if (isP ? d['prostheticId'] == e['id'] : d['recordId'] == e['id']) {
-              debt = d;
-              break;
-            }
-          }
+          final JMap? debt =
+              isP ? debtByPros[e['id']] : debtByRecord[e['id']];
           final amount = jsNumOr0(isP ? e['total'] : e['amount']);
           final paid = debt != null ? jsNumOr0(debt['paidAmount']) : amount;
+          // نداءٌ واحدٌ لكلِّ صف — والقائمتان أدناه تقرآن نتيجتَه.
+          final teeth = [
+            for (final t in _teethStructured(e)) (q: t.q, n: t.n, primary: t.p),
+          ];
           return (
             date: '${e['date'] ?? ''}',
             service: '${e['service'] ?? 'تركيبة'}',
-            teeth: summarizeTeethRefs(
-              // م104 — نفس تلخيص بطاقة الملف حرفياً في الورقة المطبوعة:
-              // مجموعات ربعية بالمدى، بنظام العرض المُزامَن.
-              [
-                for (final t in _teethStructured(e))
-                  (q: t.q, n: t.n, primary: t.p),
-              ],
-              system: ref.read(notationSystemProvider),
-            ),
+            // م104 — نفس تلخيص بطاقة الملف حرفياً في الورقة المطبوعة:
+            // مجموعات ربعية بالمدى، بنظام العرض المُزامَن.
+            teeth: summarizeTeethRefs(teeth, system: notation),
             // م105 — الشبكة الصليبية عند تعدد الأرباع (تتقدم على المجموعات).
-            cross: toothCrossModel([
-              for (final t in _teethStructured(e))
-                (q: t.q, n: t.n, primary: t.p),
-            ], system: ref.read(notationSystemProvider)),
+            cross: toothCrossModel(teeth, system: notation),
             payment: '${e['payment'] ?? ''}',
             paid: paid,
             debt: debt != null ? jsNumOr0(debt['remaining']) : 0,

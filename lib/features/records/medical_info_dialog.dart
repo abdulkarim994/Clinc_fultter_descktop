@@ -21,6 +21,27 @@ const medConditions = [
   'الغدة الدرقية', 'حساسية الأدوية', 'الربو', 'أمراض الكلى',
 ];
 
+/// م276/ب — حالاتٌ لا تنطبق على الذكر.
+///
+/// بلاغُ المالك: «عند اختيار جنس المريض ذكر يختفي خيار بالأمراض العامة:
+/// الحمل». والقائمةُ كانت ثابتةً بلا أيِّ نظرٍ إلى الجنس.
+const Set<String> kFemaleOnlyConditions = {'حمل'};
+
+/// الحالاتُ المعروضةُ لجنسٍ بعينه. الجنسُ الفارغ (لم يُحدَّد) يعرض الكلَّ —
+/// فلا نُخفي عن الطبيب خياراً قبل أن يقول لنا لمن هو.
+List<String> conditionsForGender(String gender) => [
+      for (final c in medConditions)
+        if (!(gender == 'ذكر' && kFemaleOnlyConditions.contains(c))) c,
+    ];
+
+/// م276/ب — 🔴 والتنقيةُ عند التبديل لازمةٌ لا تجميلية: من حدّد «حمل» ثم
+/// بدّل الجنسَ إلى ذكر كانت تبقى محفوظةً في البيانات **وتُطبع**، بينما
+/// اختفت من الشاشة. فحقيقةُ الملفِّ تخالف ما يراه الطبيب.
+Set<String> pruneConditionsFor(String gender, Set<String> current) =>
+    gender == 'ذكر'
+        ? {for (final c in current) if (!kFemaleOnlyConditions.contains(c)) c}
+        : current;
+
 /// يفتح المحرر ويعيد الخريطة المحفوظة أو null عند الإلغاء.
 Future<Map<String, Object?>?> showMedicalInfoDialog(
   BuildContext context, {
@@ -154,7 +175,11 @@ class _MedicalDialogState extends State<_MedicalDialog> {
         child: InkWell(
           key: Key('med-gender-$g'),
           borderRadius: BorderRadius.circular(10),
-          onTap: () => setState(() => gender = active ? '' : g),
+          onTap: () => setState(() {
+            gender = active ? '' : g;
+            // م276/ب — تنقيةٌ فوريةٌ: لا تبقى «حمل» محدَّدةً لذكرٍ خفيةً.
+            conditions = pruneConditionsFor(gender, conditions);
+          }),
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 9),
             decoration: BoxDecoration(
@@ -581,7 +606,8 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        for (final c in medConditions) _conditionChip(c),
+                        for (final c in conditionsForGender(gender))
+                          _conditionChip(c),
                       ],
                     ),
                     const SizedBox(height: 14),
