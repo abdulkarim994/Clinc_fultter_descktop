@@ -123,7 +123,11 @@ if git diff --cached --quiet; then
 fi
 
 echo "── الملفاتُ في هذا الالتزام ──"
-git diff --cached --name-status | sed 's/^/   /'
+# 🔴 `core.quotePath=false`: بدونها يهرّب git أسماءَ الملفات غير اللاتينية
+# إلى ثمانياتٍ (`"\330\247…"`) — فيبدو الاسمُ العربيُّ طلاسمَ في التقرير،
+# **ويعجز التحققُ الراجعُ أدناه عن إيجاد الملف فيُعلنه فاسداً وهو سليم.**
+# (وقع فعلاً على `الدليل_الشامل.md`: md5 متطابقٌ والحارسُ يقول «مختلف».)
+git -c core.quotePath=false diff --cached --name-status | sed 's/^/   /'
 
 git commit -q -m "$MSG" || { echo "❌ تعذّر الالتزام"; exit 1; }
 
@@ -144,7 +148,7 @@ trap 'rm -f "$ASKPASS" /tmp/ap_changed.txt /tmp/ap_dirty.txt /tmp/sw.err; rm -rf
 if git clone --depth 1 --branch "$BRANCH" -q "$REMOTE" "$VDIR" 2>&1 \
      | sed 's/gh[pousr]_[A-Za-z0-9]\{10,\}/[محجوب]/g'; then
   ok=0; bad=0
-  git diff --name-status HEAD~1 HEAD > /tmp/ap_changed.txt
+  git -c core.quotePath=false diff --name-status HEAD~1 HEAD > /tmp/ap_changed.txt
   while IFS=$'\t' read -r st f rest; do
     case "$st" in D*) continue;; esac
     [ -n "$rest" ] && f="$rest"   # إعادةُ تسمية: المسارُ الجديد
