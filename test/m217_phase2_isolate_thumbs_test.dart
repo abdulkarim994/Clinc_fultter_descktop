@@ -200,11 +200,25 @@ void main() {
 
   group('م217/٤ — المصدرُ: العزلةُ موصولةٌ فعلاً بالواجهة', () {
     test('مدخلُ الرفع ينادي ingestAsync لا ingest', () {
-      final src =
-          File('lib/features/xrays/xray_section.dart').readAsStringSync();
-      expect(src.contains('await store.ingestAsync('), isTrue);
-      expect(src.contains('store.ingest('), isFalse,
-          reason: 'المسارُ المتزامن لم يبقَ في الواجهة');
+      // م276/هـ — **مدخلُ الرفع انتقل** من `State` الشاشة إلى دالّةٍ حرّةٍ
+      // تعمّر أطولَ منها (`xray_ingest.dart`)، كي لا يُلغي الخروجُ من ملفِّ
+      // المريض دفعةَ صورٍ جارية. والنيّةُ المحروسةُ هنا لم تتغيّر: **العزلةُ
+      // موصولةٌ بالمسار الحيّ**. فالفحصُ صار على المدخل حيث هو، ومنعُ
+      // المسار المتزامن اتّسع ليشمل **الملفين معاً** — فلا يعود إلى أيِّهما.
+      const entry = 'lib/features/xrays/xray_ingest.dart';
+      const section = 'lib/features/xrays/xray_section.dart';
+      final src = File(entry).readAsStringSync();
+      expect(src.contains('await store.ingestAsync('), isTrue,
+          reason: 'مدخلُ الرفع لم يعد يمرّ بالعزلة');
+      for (final f in [entry, section]) {
+        expect(File(f).readAsStringSync().contains('store.ingest('), isFalse,
+            reason: 'عاد المسارُ المتزامن إلى $f — يتجمّد خيطُ الواجهة');
+      }
+      // وحارسٌ إضافيّ: الشاشةُ تنادي المدخلَ الوحيد ولا تُدخل بنفسها.
+      final sec = File(section).readAsStringSync();
+      expect(sec.contains('await ingestXrayBatch('), isTrue);
+      expect(sec.contains('store.ingestAsync('), isFalse,
+          reason: 'مسارُ إدخالٍ ثانٍ في الشاشة يُعيد ربطَ العمل بعمرها');
     });
 
     test('compute مستعملةٌ في المخزن (والاختباراتُ وحدَها تتجاوزها)', () {

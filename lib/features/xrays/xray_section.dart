@@ -33,6 +33,7 @@ import '../../data/sync/db_sync.dart'
     show getMetaJson, getMetaValue, setMetaJson;
 import '../patients/audit_trail.dart' show AuditAction, recordAudit;
 import 'storage_meter.dart' show StorageMeter, humanBytesAr;
+import 'xray_ingest.dart' show ingestXrayBatch;
 import 'xray_pipeline.dart'
     show enqueuePendingDelete, filterDeletedKeys, markXrayDeleted;
 import 'xray_store.dart';
@@ -330,94 +331,61 @@ class _XraySectionState extends ConsumerState<XraySection> {
 
   /// م172 — مسار إدخال البايتات المشترك (المنتقيات والكاميرا الداخلية):
   /// الحصة ثم الضغط والوسم والطابور — حرفياً كما كان داخل _upload.
+  /// م276/هـ — 🔴 **العملُ لا يعيش في عمر الشاشة.**
+  ///
+  /// بلاغُ المالك: «بمجرد الخروج يتوقف رفع الصور… برجع ما بلاقي ولا صورة».
+  /// والجذرُ أنّ هذه الدالّةَ كانت تحمل العملَ **وثلاثةَ حرّاسِ `mounted`**
+  /// تقتل الدفعةَ عند الخروج — أوّلُها بعد نداءِ شبكةٍ، أي **قبل إدخال
+  /// صورةٍ واحدة**، وهو تفسيرُ «ما بلاقي ولا صورة» حرفياً.
+  ///
+  /// فصار الدورُ هنا **العرضَ وحدَه**: تُلتقط الأدواتُ المملوكةُ للحاوية
+  /// قبل أوّل `await`، ويمضي العملُ في `ingestXrayBatch` حتى النهاية،
+  /// و`mounted` تسأل بعدها عن **إمكان العرض** لا عن جدوى العمل.
   Future<void> _ingestBytes(List<(String, Uint8List)> picked) async {
     if (picked.isEmpty || !mounted) return;
     if (!gateStaff(context, 'records.add')) return;
     setState(() => uploading = true);
+
+    // ── تُلتقط قبل أيِّ `await`: كلُّها مملوكةٌ لحاوية المزوّدات فتعمّر
+    //    أطولَ من هذه الشاشة، ولا تُقرأ من `ref` بعد موتها. ──
     final store = ref.read(xrayStoreProvider);
-    // م134 — حصة التخزين: نُحدِّث الحصة من الخادم عند الاتصال، ثم نمنع
-    // الإدخال إن كانت ممتلئةً أصلاً — قبل أي معالجة. الحجب عند 100٪ فقط؛
-    // 80/90 تحذيرٌ في الإعدادات لا منع هنا.
+    final repos = ref.read(reposProvider);
     final meter = ref.read(storageMeterProvider);
-    if (ref.read(syncContextProvider).isOnline()) {
-      await meter.refreshQuota();
-    }
+    final sync = ref.read(syncContextProvider);
+    final pipeline = ref.read(xrayPipelineProvider);
+    final rev = ref.read(configRevProvider.notifier);
+    final cfg = Map<String, Object?>.from(ref.read(appConfigProvider));
+
+    final out = await ingestXrayBatch(
+      store: store,
+      repos: repos,
+      meter: meter,
+      sync: sync,
+      pipeline: pipeline,
+      config: cfg,
+      patientName: widget.patientName,
+      picked: picked,
+      clinic: widget.clinic,
+      phone: widget.phone,
+      // نبضةُ الواجهة من مُشعِرِ الحاوية — لا `setState` تسقط بعد الموت.
+      onConfigChanged: () => rev.state++,
+    );
+
+    // ــ من هنا فصاعداً: عرضٌ فقط. الخروجُ يُسكِت الرسالةَ ولا يُلغي عملاً. ــ
     if (!mounted) return;
-    if (meter.check(0).usedBytes >= meter.quotaBytes) {
-      setState(() => uploading = false);
+    setState(() => uploading = false);
+    if (out.quotaBlocked) {
       await _showStorageFullDialog(meter);
       return;
     }
-    var cfg = Map<String, Object?>.from(ref.read(appConfigProvider));
-    var failed = 0;
-    var skippedFull = 0;
-    // ═══ م191/أ — الحجز بالحجم **بعد** الضغط (علة بلاغ المالك) ═══
-    // كان الشرط يقارن `bytes.length` الخام قبل التصغير، والتصغير داخل
-    // `ingest` يهبط بصورة الهاتف ثمانيةَ أضعافٍ فأكثر — والخطأ **تراكمي**
-    // فالصورة الخامسة تُحاكَم أمام أربع حجوزاتٍ منتفخة. بحصة 50م.ب
-    // ومستهلَكٍ 25، خمسُ صورٍ بستة ميغا تحجز ثلاثين أمام خمسٍ وعشرين
-    // متاحة، وأثرُها الحقيقي ثلاثة. لذلك ظهر في الدفعات وحدها.
-    //
-    // العلاج: نُدخل الصورة أولاً (فنعرف حجمها الحقيقي يقيناً لا تقديراً)
-    // ثم نحاكم؛ ومن تجاوز الحصة **يُتراجَع عنه** بحذف ما أُدخل. تقديرٌ
-    // مسبقٌ من نسبة ضغطٍ متوقَّعة كان سيبقى تخميناً — وهذا قياس.
-    final baseUsed = meter.usedBytes;
-    final quota = meter.quotaBytes;
-    var pending = 0;
-    for (final (name, bytes) in picked) {
-      try {
-        // الوسم بالعيادة دائم التفعيل (المرحلة H) — الترشيح وحده خلف العلم.
-        // م-عزل الهوية — الهاتف يُختم على الصف (معرّف هوياتي) والمعرض
-        // (سطل «اسم|هاتف») فتُعزل صورةُ السميّ عن سميّه.
-        // م217 — `ingestAsync`: الضغطُ يجري في **عزلة** فلا يتجمّد خيطُ
-        // الواجهة (كان فكُّ الترميز والتصغير وإعادةُ الترميز عليه —
-        // تدقيقُ م214: صفرُ عزلاتٍ في المشروع كلِّه).
-        final r = await store.ingestAsync(
-          widget.patientName,
-          name,
-          bytes,
-          clinic: widget.clinic,
-          phone: widget.phone,
-        );
-        if (baseUsed + pending + r.storedBytes > quota) {
-          store.deleteXray(r.key); // تراجعٌ كامل — لم يدخل المعرض أصلاً
-          skippedFull++;
-          continue;
-        }
-        cfg = addXrayKeyToConfig(
-          cfg,
-          widget.patientName,
-          r.key,
-          name,
-          clinic: widget.clinic,
-          phone: widget.phone,
-        );
-        pending += r.storedBytes;
-      } catch (_) {
-        failed++;
-      }
-    }
-    _writeConfig(cfg);
-    if (skippedFull > 0 && mounted) {
-      await _showStorageFullDialog(meter, skipped: skippedFull);
-    }
-    // متصل ⇒ تصريف الرفع فوراً؛ ما بقي معلقاً يقرر الرسالة (anyQueued).
-    var anyQueued = true;
-    final pipeline = ref.read(xrayPipelineProvider);
-    if (pipeline != null && ref.read(syncContextProvider).isOnline()) {
-      try {
-        final r = await pipeline.drainUploads();
-        anyQueued = r.kept > 0;
-      } catch (_) {
-        /* يبقى معلقاً — أفضل جهد */
-      }
+    if (out.skippedFull > 0) {
+      await _showStorageFullDialog(meter, skipped: out.skippedFull);
     }
     if (!mounted) return;
-    setState(() => uploading = false);
     _snack(
-      failed > 0
+      out.failed > 0
           ? 'خطأ في رفع الصورة'
-          : anyQueued
+          : out.anyQueued
           ? 'تم حفظ الصور — سيتم رفعها تلقائياً عند الاتصال'
           : 'تم رفع صور الأشعة بنجاح',
     );
