@@ -352,6 +352,23 @@ bool _isDupCol(Object e) =>
     w('phaseA2 identity backfill: $e');
   }
 
+  // ── 6.5) م279/ي-1: فهرسُ تاريخٍ **مفردٌ** للتركيبات ──────────────────
+  //
+  // 🔴 **لماذا فهرسٌ جديدٌ والعمودُ مفهرسٌ سلفاً**: الفهرسُ القائم
+  // `idx_pros_clinic_date` **مركّبٌ يبدأ بـ`clinic_id`**، وSQLite لا تقفز
+  // على عمودٍ ثانٍ بلا قيدٍ على الأول. فاستعلامُ «تركيباتُ هذا الشهر»
+  // (بلا عيادة) كان **مسحاً كاملاً للجدول** رغم وجود فهرسٍ يحمل اسمَ
+  // العمود — وهو بالضبط نوعُ الفهرس الذي يبدو موجوداً ولا يعمل.
+  //
+  // و`records` عندها `idx_records_date` مفردٌ سلفاً فلا تحتاج شيئاً.
+  // وإضافةُ فهرسٍ **لا تمسّ بياناً ولا رقماً**: أسوأُ أثرها مساحةٌ ووقتُ
+  // كتابةٍ ضئيلان — ولذلك تُشحن بلا مفتاحٍ خلافاً لبقية م279.
+  try {
+    db.exec('CREATE INDEX IF NOT EXISTS idx_pros_date ON prosthetics(date);');
+  } catch (e) {
+    w('م279 idx_pros_date: $e');
+  }
+
   // ── 7) Phase 4.2: FTS5 patient-name index + triggers + one-time populate ─
   try {
     for (final stmt in ftsStatements()) {
