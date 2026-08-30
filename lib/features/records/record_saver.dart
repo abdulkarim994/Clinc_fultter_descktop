@@ -24,7 +24,7 @@ import '../../core/utils/ar_normalize.dart' show arNorm, normPhone;
 import '../settings/analyses3.dart'
     show
         kTriAnalysesName,
-        lastTriAnalysisHit,
+        scanTriAnalyses,
         triAnalysesEnabled,
         triAnalysesPrice,
         triRepeatGate,
@@ -115,7 +115,7 @@ bool addAnalysisToVisit(
   // [overrideWarn] الصريح (الواجهة تضعه بعد موافقة الطبيب).
   final allRecs = repos.records.getAll().cast<Map<String, Object?>>();
   final gate = triRepeatGate(
-    hit: lastTriAnalysisHit(
+    scan: scanTriAnalyses(
       allRecs,
       patientId: patientId,
       patientName: patientName,
@@ -598,7 +598,7 @@ SaveRecordResult saveNewRecord(
     // (بلاغُ المالك عن السميَّين: القياسُ أثبت أن هاتفين صريحين مختلفين
     //  يمرّان في المسارين — وهذا الإصلاحُ يُغلق الباب الذي كان سيُعيده.)
     final aGate = triRepeatGate(
-      hit: lastTriAnalysisHit(
+      scan: scanTriAnalyses(
         allRows,
         patientId: pid,
         patientName: name,

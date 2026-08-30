@@ -136,21 +136,59 @@ String _rowPhone(Map<String, Object?> r, String Function(String) normPhoneFn) {
   return _pidPhone('${r['patient_id'] ?? ''}'.trim());
 }
 
-/// نتيجة فحص قاعدة التكرار: تاريخ آخر تحليل + **درجة تأكّد الهوية**.
+/// م277 — **كيف تطابق الصفُّ المخزَّن مع المريض الحاليّ؟**
+///
+/// كان القرارُ ثنائياً (`certain` صح/خطأ)، فاختفى تحته فارقٌ جوهريٌّ ظهر
+/// في الميدان: «نفسُ الهاتف» ليس نوعاً واحداً من التطابق بل نوعين
+/// مختلفَي الدلالة تماماً.
+enum TriMatchKind {
+  /// هويةٌ مطابقةٌ: نفسُ المعرّف الكامل (`p:هاتف:اسم`) أو نفسُ **الهاتف
+  /// والاسم معاً**. هذا هو الشخصُ نفسُه يقيناً ⇒ حجبٌ قاطع.
+  identity,
+
+  /// 🔴 نفسُ الهاتف و**اسمٌ آخر** — ولا يعني الشخصَ نفسَه إطلاقاً: خطُّ
+  /// هاتفٍ واحدٌ تتشاركه أسرةٌ كاملة أمرٌ عاديٌّ في العيادة ⇒ تحذير.
+  samePhoneOtherName,
+
+  /// نفسُ الاسم وأحدُ الطرفين بلا هاتفٍ مميِّز ⇒ تخمينٌ ⇒ تحذير.
+  sameNameNoPhone,
+}
+
+/// نتيجة فحص قاعدة التكرار: تاريخ آخر تحليل + **نوعُ التطابق**.
 ///
 /// م187 (قرار المالك) — القاعدة الحاكمة: **حجبٌ قاطع حين تكون الهوية
-/// مؤكَّدة، وتحذيرٌ قابل للتجاوز حين تكون تخميناً**:
-///  • [certain] = true ⇒ تطابقُ هاتفٍ صريح أو تطابقُ معرّفَي هوية ⇒ هو
-///    الشخص نفسه يقيناً ⇒ حجب.
-///  • [certain] = false ⇒ التطابق بالاسم وحده (أحد الطرفين بلا هاتف) ⇒
-///    تحذيرٌ يمضي بموافقة الطبيب («متابعة على مسؤوليتي») بدل رفضٍ يحبسه.
+/// مؤكَّدة، وتحذيرٌ قابل للتجاوز حين تكون تخميناً**.
 class TriRepeatHit {
-  const TriRepeatHit(this.date, {required this.certain});
+  const TriRepeatHit(this.date, {required this.kind, this.otherName = ''});
 
   final String date;
 
-  /// هل الهوية مؤكَّدة (هاتف/معرّف) أم تخمينٌ بالاسم؟
-  final bool certain;
+  /// نوعُ التطابق — وهو ما يحدّد الحجبَ من التحذير ونصَّ الرسالة.
+  final TriMatchKind kind;
+
+  /// اسمُ صاحب الصفِّ المطابق — يُذكر في رسالة التحذير كي يفهم الطبيبُ
+  /// **من** يحجبه بدل أن يواجه تاريخاً بلا سبب.
+  final String otherName;
+
+  /// هل الهوية مؤكَّدة؟ (يبقى للتوافق — مشتقٌّ من [kind] لا حقلٌ مستقلّ.)
+  bool get certain => kind == TriMatchKind.identity;
+}
+
+/// م277 — حصيلةُ مسحٍ واحد: أحدثُ تطابقٍ **وأحدثُ تطابقٍ مؤكَّد**.
+///
+/// 🔴 ولماذا اثنان لا واحد: كان المسحُ يُرجع الأحدثَ وحدَه، فتطابقٌ
+/// **مؤكَّدٌ قديم** يختفي خلف تطابقٍ **مظنونٍ أحدث** فيهبط الحجبُ إلى
+/// تحذير. والعكسُ (تفضيلُ المؤكَّد مطلقاً) يُسقط تحذيراً واقعاً داخل
+/// المدة خلف مؤكَّدٍ خارجَها. فالحلُّ أن يحمل المسحُ الاثنين، **والبوابةُ
+/// وحدَها** تعرف المدةَ فتقرّر.
+class TriRepeatScan {
+  const TriRepeatScan({this.newest, this.newestCertain});
+
+  /// أحدثُ تطابقٍ أياً كان نوعُه.
+  final TriRepeatHit? newest;
+
+  /// أحدثُ تطابقٍ **مؤكَّدِ الهوية** (إن وُجد).
+  final TriRepeatHit? newestCertain;
 }
 
 /// آخر تحليلٍ ثلاثيٍّ لهذا المريض — أو null إن لم يوجد.
@@ -173,6 +211,25 @@ TriRepeatHit? lastTriAnalysisHit(
   String phone = '',
   required String Function(String) normalize,
   required String Function(String) normPhone,
+  String Function(Map<String, Object?> row)? phoneOfRow,
+}) =>
+    scanTriAnalyses(records,
+            patientId: patientId,
+            patientName: patientName,
+            phone: phone,
+            normalize: normalize,
+            normPhone: normPhone,
+            phoneOfRow: phoneOfRow)
+        .newest;
+
+/// م277 — المسحُ الكامل: يعيد أحدثَ تطابقٍ وأحدثَ تطابقٍ مؤكَّد.
+TriRepeatScan scanTriAnalyses(
+  List<Map<String, Object?>> records, {
+  String? patientId,
+  required String patientName,
+  String phone = '',
+  required String Function(String) normalize,
+  required String Function(String) normPhone,
   /// م189 — حلّالُ هاتف الصفّ المخزَّن (اختياري): يُمرَّر من الواجهة
   /// كـ`IdentityIndex.phoneOf` فيرث الصفُّ هاتفَ **زيارته الأصل** عبر
   /// `analysisOf`. بدونه تبقى صفوفُ التحاليل المكتوبة قبل م189 (بلا عمود
@@ -187,6 +244,7 @@ TriRepeatHit? lastTriAnalysisHit(
       ? normPhone(phone)
       : _pidPhone(pid);
   TriRepeatHit? best;
+  TriRepeatHit? bestCertain;
   for (final r in records) {
     if (!_isTri(r['isAnalysis'])) continue;
     // التحليل الثلاثي حصراً — صفوف التحاليل الحرة من النظام القديم
@@ -220,15 +278,52 @@ TriRepeatHit? lastTriAnalysisHit(
     if (!sameName && !sameId && !samePhone) continue;
     final d = '${r['date'] ?? ''}'.trim();
     if (d.isEmpty || d == 'null') continue;
-    final certain = strongId || samePhone;
+
+    // ══ م277 — 🔴 **الهاتفُ وحدَه ليس هويةً** ══
+    //
+    // بلاغُ المالك (2026-08-30) بصورتين وقاعدةٍ حقيقية: «عماد المحمد»
+    // برقمٍ ينتهي 622 يُحجب حجباً قاطعاً، والحاجبُ **مريضٌ اسمُه «محمد
+    // علي حسين»** يتشارك معه الرقمَ. و«محمد احمد المحمد» (258) يحجبه
+    // مريضٌ اسمُه «محمد» بنفس الرقم — وهو تاريخُ ٢٠٢٦-٠٨-٠٩ الظاهرُ في
+    // صورته. فالعطلُ لم يكن في تشابه الأسماء كما بدا، بل في أنّ
+    // **الرقم المشترك اعتُبر برهانَ هوية**.
+    //
+    // 🔴 والقاعدةُ التي خُرقت هي قاعدةُ التطبيق نفسِه: الهويةُ مفتاحٌ
+    // مركَّبٌ `p:<هاتف>:<اسم>` (`patientKeyFor`) — **اسمٌ وهاتفٌ معاً**.
+    // وقائمةُ المرضى تعرضهم بطاقاتٍ منفصلة، فبوابةٌ تدمجهم تخالف كلَّ
+    // شاشةٍ أخرى في التطبيق.
+    //
+    // وفي العيادة خطُّ هاتفٍ واحدٍ لأسرةٍ كاملةٍ أمرٌ عاديّ: أبٌ وأمٌّ
+    // وثلاثةُ أبناء برقمٍ واحد. فتحليلُ ابنٍ كان **يقفل الأسرةَ كلَّها
+    // أربعة أشهر بحجبٍ لا يُتجاوَز**.
+    //
+    // فصار: **نفسُ الهاتف واسمٌ آخر ⇒ تحذيرٌ يذكر الاسمَ الآخر صراحةً**
+    // لا حجباً. والحجبُ يبقى لما هو حجبٌ حقاً: نفسُ المفتاح، أو نفسُ
+    // الهاتف والاسم معاً.
+    final TriMatchKind kind;
+    if (strongId || (samePhone && sameName)) {
+      kind = TriMatchKind.identity;
+    } else if (samePhone) {
+      kind = TriMatchKind.samePhoneOtherName;
+    } else {
+      kind = TriMatchKind.sameNameNoPhone;
+    }
+    final hit = TriRepeatHit(d,
+        kind: kind,
+        otherName: '${r['patient_name'] ?? r['name'] ?? ''}'.trim());
+
     // الأحدث أولاً؛ وعند تساوي التاريخ يفوز المؤكَّد (حجبٌ أدقّ).
     if (best == null ||
         d.compareTo(best.date) > 0 ||
-        (d == best.date && certain && !best.certain)) {
-      best = TriRepeatHit(d, certain: certain);
+        (d == best.date && hit.certain && !best.certain)) {
+      best = hit;
+    }
+    if (hit.certain &&
+        (bestCertain == null || d.compareTo(bestCertain.date) > 0)) {
+      bestCertain = hit;
     }
   }
-  return best;
+  return TriRepeatScan(newest: best, newestCertain: bestCertain);
 }
 
 /// توافقٌ خلفي (م149-م153): التاريخ وحده بلا درجة التأكّد.
@@ -315,22 +410,41 @@ class TriGate {
 /// التحليل في عيادةٍ أخرى بالمركز (قرار المالك: النطاق المركز كله).
 /// **التحذير** حين التطابق بالاسم وحده — فلا يُحبس الطبيب أمام سميٍّ.
 TriGate triRepeatGate({
-  required TriRepeatHit? hit,
+  required TriRepeatScan scan,
   required String today,
   required num repeatMonths,
 }) {
-  if (hit == null) return const TriGate.allowed();
   final months = repeatMonths.toInt();
   if (months <= 0) return const TriGate.allowed();
-  if (today.compareTo(addMonths(hit.date, months)) >= 0) {
-    return const TriGate.allowed();
-  }
-  if (hit.certain) {
+  bool inWindow(TriRepeatHit h) =>
+      today.compareTo(addMonths(h.date, months)) < 0;
+
+  // م277 — المؤكَّدُ أوّلاً **إن كان داخل المدة**. وترتيبُ الفحص هذا هو
+  // بيتُ القصيد: تفضيلُ المؤكَّد مطلقاً يُسقط تحذيراً واقعاً داخل المدة
+  // خلف مؤكَّدٍ خارجَها، وإهمالُه يُهبط حجباً إلى تحذيرٍ لأن مظنوناً
+  // أحدثَ منه سبقه في الترتيب.
+  final certain = scan.newestCertain;
+  if (certain != null && inWindow(certain)) {
     return TriGate(
       TriGateKind.blocked,
       'لا يمكن إجراء تحليل ثلاثي جديد لهذا المريض. '
-      'آخر تحليل تم بتاريخ ${hit.date}. '
+      'آخر تحليل تم بتاريخ ${certain.date}. '
       'يجب مرور $months أشهر على الأقل.',
+    );
+  }
+
+  final hit = scan.newest;
+  if (hit == null || !inWindow(hit)) return const TriGate.allowed();
+
+  // 🔴 م277 — رسالةٌ تقول **من** يحجب ولماذا. البلاغُ الميدانيُّ كان
+  // حجباً بتاريخٍ مجرَّدٍ لا يعرف الطبيبُ مصدرَه، فبدا عطلاً عشوائياً.
+  if (hit.kind == TriMatchKind.samePhoneOtherName) {
+    final who = hit.otherName.isEmpty ? 'مريضٍ آخر' : '«${hit.otherName}»';
+    return TriGate(
+      TriGateKind.warn,
+      'رقم الهاتف نفسه مسجَّل أيضاً باسم $who، وله تحليل ثلاثي '
+      'بتاريخ ${hit.date} (المدة $months أشهر). '
+      'إن كانا شخصين يتشاركان الرقم — أفراد أسرة مثلاً — فتابع.',
     );
   }
   return TriGate(

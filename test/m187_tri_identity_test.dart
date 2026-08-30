@@ -54,6 +54,22 @@ TriRepeatHit? hitFor(
         normalize: arNorm,
         normPhone: normPhone);
 
+// م277 — البوابةُ صارت تقرأ **المسحَ الكامل** (أحدثُ تطابقٍ + أحدثُ مؤكَّد)
+// بدل تطابقٍ واحد: مؤكَّدٌ قديمٌ كان يختفي خلف مظنونٍ أحدث فيهبط الحجبُ
+// إلى تحذير. والمساعدُ هنا يتبع التغيير كي يبقى يختبر ما تفعله الشاشة.
+TriRepeatScan scanFor(
+  List<JMap> rows, {
+  required String name,
+  String phone = '',
+  String? patientId,
+}) =>
+    scanTriAnalyses(rows,
+        patientId: patientId,
+        patientName: name,
+        phone: phone,
+        normalize: arNorm,
+        normPhone: normPhone);
+
 TriGate gateFor(
   List<JMap> rows, {
   required String name,
@@ -63,7 +79,7 @@ TriGate gateFor(
   num months = 6,
 }) =>
     triRepeatGate(
-        hit: hitFor(rows, name: name, phone: phone, patientId: patientId),
+        scan: scanFor(rows, name: name, phone: phone, patientId: patientId),
         today: today,
         repeatMonths: months);
 
