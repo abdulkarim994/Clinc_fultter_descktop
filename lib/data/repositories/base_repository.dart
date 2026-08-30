@@ -134,6 +134,59 @@ class BaseRepository {
     return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
+  /// م279/ي-1 — صفوفُ **شهرٍ واحدٍ** بالفهرس، بدل سحبِ الجدول كاملاً.
+  ///
+  /// 🔴 **لماذا هذا مكافئٌ رياضياً لتصفيةِ الشهر في Dart**: كلُّ مرشّحاتِ
+  /// الشهر المالية (`getMonthRecs` · `getMonthPros` · `getMonthRegDebtPays` ·
+  /// `getMonthPdPays`) وشريحةُ الخزينة تبدأ كلُّها بالشرط نفسِه —
+  /// `'${r['date']}'.startsWith(month)` — على **`date` وحدَه**. فما يُستبعد
+  /// هنا لا يمكن أن يدخل أيَّ مجموعٍ هناك.
+  ///
+  /// ⚠️ **وعمداً على `date` لا `incomeDate`**: دفترُ اليوم يحتسب بيوم وصول
+  /// المال (م101)، أمّا الأرباحُ والخزينةُ والأرشيفُ فتحتسب بـ`date`. فهذه
+  /// الدالّةُ لمساراتِ الشهر وحدَها، **ولا تُستعمل لدفتر اليوم** وإلا
+  /// اختفى مبلغٌ وصل في شهرٍ وسُجّل في آخر.
+  ///
+  /// و[month] بصيغة `YYYY-MM`. والمدى **نصفُ مفتوح** (`>= الشهر` و`< التالي`)
+  /// ليستعمل الفهرسَ بحثاً لا مسحاً — و`LIKE 'شهر%'` قد تسقط إلى مسحٍ كامل.
+  List<Row> getForMonth(String month) {
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM $tableName '
+      'WHERE date >= ? AND date < ? AND _deleted = 0${oc.sql}',
+      [month, _nextMonth(month), ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
+  /// السنواتُ التي فيها بياناتٌ فعلاً — `DISTINCT` في القاعدة بدل مسحِ
+  /// كلِّ الصفوف في Dart لبناء مجموعةِ سنوات.
+  List<String> distinctYears() {
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT DISTINCT substr(date, 1, 4) y FROM $tableName '
+      "WHERE _deleted = 0 AND date IS NOT NULL AND date <> ''${oc.sql} "
+      'ORDER BY y',
+      oc.params,
+    );
+    return [
+      for (final r in rows)
+        if ('${r['y'] ?? ''}'.length == 4) '${r['y']}',
+    ];
+  }
+
+  /// الشهرُ التالي بصيغة `YYYY-MM` — الحدُّ الأعلى غيرُ الشامل.
+  static String _nextMonth(String month) {
+    final y = int.tryParse(month.length >= 4 ? month.substring(0, 4) : '') ?? 0;
+    final m = int.tryParse(month.length >= 7 ? month.substring(5, 7) : '') ?? 0;
+    // شهرٌ غيرُ صالح ⇒ حدٌّ لا يطابق شيئاً. أأمنُ من مدىً مفتوحٍ يسحب الجدول.
+    if (y == 0 || m < 1 || m > 12) return month;
+    final ny = m == 12 ? y + 1 : y;
+    final nm = m == 12 ? 1 : m + 1;
+    return '${ny.toString().padLeft(4, '0')}-'
+        '${nm.toString().padLeft(2, '0')}';
+  }
+
   /// Get ALL records including soft-deleted tombstones (used by sync/backfill
   /// paths that must know about deleted rows to prevent resurrection).
   List<Row> getAllIncludingDeleted() {
