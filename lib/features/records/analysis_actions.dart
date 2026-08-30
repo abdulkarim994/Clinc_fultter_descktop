@@ -17,7 +17,7 @@ import '../patients/patients_logic.dart' show IdentityIndex;
 import '../settings/analyses3.dart'
     show
         TriGate,
-        lastTriAnalysisHit,
+        scanTriAnalyses,
         triAnalysesEnabled,
         triAnalysesPrice,
         triRepeatGate,
@@ -51,7 +51,7 @@ TriGate triRepeatGateFor(
     repos.debts.getAll().cast<Map<String, Object?>>(),
   );
   return triRepeatGate(
-    hit: lastTriAnalysisHit(
+    scan: scanTriAnalyses(
       records,
       patientId: patientId,
       patientName: patientName,
