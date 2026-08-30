@@ -149,12 +149,28 @@ class BaseRepository {
   ///
   /// و[month] بصيغة `YYYY-MM`. والمدى **نصفُ مفتوح** (`>= الشهر` و`< التالي`)
   /// ليستعمل الفهرسَ بحثاً لا مسحاً — و`LIKE 'شهر%'` قد تسقط إلى مسحٍ كامل.
-  List<Row> getForMonth(String month) {
+  List<Row> getForMonth(String month) =>
+      getForRange(month, _nextMonth(month));
+
+  /// م281/ي-1 — الأساسُ العامّ: صفوفُ **مدىً نصفِ مفتوح** `[from, toExcl)`.
+  ///
+  /// و[getForMonth] غلافٌ عليه. والمدى نصفُ المفتوح مقصود: يجعل الحدَّ
+  /// الأعلى **بدايةَ** الفترة التالية، فلا يلزم معرفةُ آخر يومٍ في الشهر
+  /// (28/29/30/31) ولا يتسرّب صفٌّ من الشهر التالي.
+  ///
+  /// وشاشةُ الأرباح تحتاج **سنتين** (المختارة والسابقة للمقارنة السنوية)،
+  /// فتُقرأان بمدىً واحدٍ لا باستعلامين.
+  List<Row> getForRange(String from, String toExcl) {
+    // مدىً مقلوبٌ أو فاسد ⇒ لا شيء. **أأمنُ من سحبِ الجدول كلِّه** عند
+    // مُدخلٍ غيرِ متوقّع.
+    if (from.isEmpty || toExcl.isEmpty || from.compareTo(toExcl) >= 0) {
+      return const [];
+    }
     final oc = db.ownerClause();
     final rows = db.query(
       'SELECT * FROM $tableName '
       'WHERE date >= ? AND date < ? AND _deleted = 0${oc.sql}',
-      [month, _nextMonth(month), ...oc.params],
+      [from, toExcl, ...oc.params],
     );
     return [for (final r in rows) parseRowDataInPlace(r)];
   }

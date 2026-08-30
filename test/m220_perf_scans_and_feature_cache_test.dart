@@ -255,8 +255,15 @@ void main() {
     test('الأرباح: دالةُ السنوات تُنادى مرةً واحدةً في البناء', () {
       final src = File('lib/features/desktop/screens/profits_desktop.dart')
           .readAsStringSync();
-      expect(_count(src, 'profitYears('), 1,
-          reason: 'كانت تُنادى في `build` وفي `_yearlyBody` معاً');
+      // م281/ي-1 — **الحارسُ اشتدَّ لا خفّ**: كان العقدُ «مرّةً واحدةً»
+      // (بدل مرّتين في `build` و`_yearlyBody`). وصار **صفراً**: القائمةُ
+      // تأتي من `profitYearsProvider` الذي يسأل القاعدةَ بـ`DISTINCT`
+      // بلا مسحِ أيِّ صفٍّ في Dart. فالنيّةُ نفسُها (لا مسحَ مكرَّر) محقَّقةٌ
+      // أكثر، والرقمُ تغيّر لأن المسحَ زال أصلاً.
+      expect(_count(src, 'profitYears('), 0,
+          reason: 'لا مسحَ سنواتٍ في Dart إطلاقاً — المصدرُ القاعدةُ');
+      expect(src.contains('profitYearsProvider'), isTrue,
+          reason: 'القائمةُ من المزوّد المذكَّر لا من مسحٍ محليّ');
       final yearly = _memberBody(src, 'Widget _yearlyBody(');
       expect(yearly.contains('List<String> years'), isTrue,
           reason: 'القائمةُ تُمرَّر بدل إعادةِ حسابها');

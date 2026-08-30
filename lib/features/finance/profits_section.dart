@@ -27,7 +27,12 @@ import 'profits_tables.dart';
 import 'statement_section.dart';
 // م170 — اللقطات المالية المجمدة للعيادات المحذوفة (تبقى بالسجل المالي).
 import '../settings/clinic_admin.dart' show frozenRowsForMonth;
-import 'money_tables.dart' show moneyTablesProvider;
+import 'money_tables.dart'
+    show
+        monthMoneyTablesProvider,
+        profitYearsProvider,
+        rangeMoneyTablesProvider,
+        yearsRange;
 
 /// م178 — صفوف اللقطات المجمدة لشهرٍ كصفوف أرباح (🔒 كما السابق).
 List<ClinicProfitRow> frozenClinicProfitRows(JMap cfg, String month) => [
@@ -62,10 +67,16 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     // وحدَهما — وفيهما `financeRevProvider` — فلا يُفقَد تحديثٌ ولا يتأخّر
     // رقمٌ لحظة. وسبقَ أن أُصلحت نظائرُ هذه الشاشات في نسخة المكتب (م225
     // و م229)، وبقيت نسخةُ الهاتف على العيب — وهذا ما سأل عنه المالك.
-    final src = ref.watch(moneyTablesProvider);
-    final records = src.records;
-    final prosthetics = src.prosthetics;
-    final debts = src.debts;
+    //
+    // م281/ي-1 — والمصدرُ صار **مقصوراً على ما تعرضه الحبّةُ المختارة**
+    // خلف مفتاحٍ مطفأ:
+    //   • الشهرية ⇒ شهرٌ واحد.
+    //   • السنوية ⇒ السنةُ المختارة **والسابقة** معاً (مقارنةُ العام
+    //     بالعام تقرأ السنتين، فمدىً واحدٌ لا استعلامان).
+    //   • كشفُ الحساب ⇒ شاشةٌ مستقلّةٌ بمصدرها.
+    // وقائمةُ السنوات صارت `DISTINCT` في القاعدة بدل مسحِ كلِّ الصفوف.
+    // والمفتاحُ مطفأٌ ⇒ يُعاد الكائنُ الكاملُ حرفياً فلا يتغيّر شيء.
+    final years = ref.watch(profitYearsProvider);
     final cfg = ref.watch(appConfigProvider);
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
@@ -74,7 +85,6 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     final ratesOn = ref.watch(ratesEnabledProvider);
     final doctorPct =
         ratesOn ? jsNumOr0(jsOr(cfg['doctorPct'], 50)) : 0;
-    final years = profitYears(records, prosthetics);
     if (!years.contains(selectedYear)) selectedYear = years.first;
 
     // م119/م178 — الحبب بصلاحيات أقسامها: الأرباح لحبتَي الشهرية/السنوية
@@ -145,10 +155,22 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       Expanded(
         child: switch (view) {
           'statement' => const StatementSection(),
-          'yearly' => _yearlyBody(records, prosthetics, debts, cfg, cur,
-              clinics, doctorPct, ratesOn),
-          _ => _monthlyBody(records, prosthetics, debts, cfg, cur,
-              clinics, doctorPct, ratesOn),
+          'yearly' => () {
+              // السنويةُ تقرأ السنةَ المختارة **والسابقة** (مقارنةُ العام
+              // بالعام) — فمدىً واحدٌ يغطّيهما.
+              final prev = '${(int.tryParse(selectedYear) ?? 0) - 1}';
+              final tb = ref.watch(
+                  rangeMoneyTablesProvider(yearsRange([prev, selectedYear])));
+              return _yearlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
+                  cur, clinics, doctorPct, ratesOn);
+            }(),
+          _ => () {
+              final month =
+                  '$selectedYear-${'${monthIdx + 1}'.padLeft(2, '0')}';
+              final tb = ref.watch(monthMoneyTablesProvider(month));
+              return _monthlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
+                  cur, clinics, doctorPct, ratesOn);
+            }(),
         },
       ),
     ]);
@@ -278,8 +300,12 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       frozenRowsOf: frozenOf,
     );
     // YoY: مقارنة بالسنة السابقة إن كانت ضمن سنوات البيانات.
+    //
+    // م281/ي-1 — قائمةُ السنوات من المزوّد لا من مسحِ القوائم: القوائمُ
+    // هنا **مقصورةٌ على سنتين**، فحسابُ السنوات منها كان سيُخفي سنواتٍ
+    // أقدمَ ⇒ تختفي المقارنةُ خطأً. والمزوّدُ يسأل القاعدةَ عن كلِّ السنوات.
     final prevYear = '${int.parse(selectedYear) - 1}';
-    final years = profitYears(records, prosthetics);
+    final years = ref.watch(profitYearsProvider);
     final prev = years.contains(prevYear)
         ? yearReport(
             prevYear,

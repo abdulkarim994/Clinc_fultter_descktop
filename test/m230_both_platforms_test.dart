@@ -78,8 +78,20 @@ void main() {
           expect(build.contains(t), isFalse,
               reason: 'قراءةٌ كاملةٌ في البناء (${e.value}): $t');
         }
-        expect(build.contains('moneyTablesProvider'), isTrue,
-            reason: 'يجب أن تقرأ من المصدر المذكّر المشترك');
+        // م281/ي-1 — المصادرُ المشتركةُ صارت ثلاثةً كلُّها في
+        // `money_tables.dart`: الكاملُ `moneyTablesProvider`، والمقصورُ
+        // على شهرٍ `monthMoneyTablesProvider`، والمقصورُ على مدىً
+        // `rangeMoneyTablesProvider` — والمقصوران **يُعيدان الكاملَ حرفياً
+        // عند إطفاء المفتاح**. فالعقدُ نفسُه: لا قراءةَ جدولٍ في البناء،
+        // والبياناتُ من الملفِّ المشتركِ المذكَّرِ لا من الشاشة.
+        expect(
+            const [
+              'moneyTablesProvider',
+              'monthMoneyTablesProvider',
+              'rangeMoneyTablesProvider',
+            ].any(build.contains),
+            isTrue,
+            reason: 'يجب أن تقرأ من أحد المصادر المذكَّرة المشتركة');
       });
     }
   });
