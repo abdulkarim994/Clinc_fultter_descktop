@@ -26,6 +26,7 @@ library;
 
 import 'dart:io';
 
+import 'package:dental_clinic_flutter/core/utils/ar_normalize.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/features/patients/patients_logic.dart';
@@ -168,6 +169,43 @@ WHERE (rowid % 100) < 85
     stdout.writeln('صفوفٌ **ترث** الهوية   : $inherited  ← هذه وحدَها تحتاج المشيَ');
     stdout.writeln('صفوفٌ بلا هاتفٍ إطلاقاً : $noPhone');
     stdout.writeln(bar);
+
+    // ── ٦) 🔴 **هل الهويةُ مخزَّنةٌ سلفاً؟** ──────────────────────────
+    //
+    // قبل بناء عمودٍ جديدٍ وترحيلٍ وتعبئةٍ رجعية: صفوفُ الأولاد تحمل
+    // `patient_id` (يُسَكُّ `p:<هاتف>:<اسم>` وتُعبّئه هجرةُ phaseA2). فإن
+    // كان مشتقُّه يطابق **الهويةَ المحلولةَ بالمشي** فالبندُ ي-7 **منجَزٌ
+    // في الغالب** ولم يبقَ إلا أن يُثق به بدل المشي — وذلك **بلا أيِّ
+    // تغييرٍ في شكل التخزين**، فيسقط قيدُ التقادم كلُّه.
+    var pidMatches = 0, pidMissing = 0, pidDiffers = 0;
+    final samples = <String>[];
+    for (final r in allRows) {
+      final walked = idx.phoneOf(r);
+      final pid = '${r['patient_id'] ?? ''}';
+      String fromPid = '';
+      if (pid.startsWith('p:')) {
+        final cut = pid.indexOf(':', 2);
+        fromPid = normPhone(cut < 0 ? pid.substring(2) : pid.substring(2, cut));
+      }
+      if (!pid.startsWith('p:')) {
+        pidMissing++;
+      } else if (fromPid == walked) {
+        pidMatches++;
+      } else {
+        pidDiffers++;
+        if (samples.length < 4) {
+          samples.add('${r['id']}: pid=«$fromPid» walked=«$walked»');
+        }
+      }
+    }
+    stdout.writeln('─' * 76);
+    stdout.writeln('٦) هل الهويةُ مخزَّنةٌ سلفاً في patient_id؟');
+    stdout.writeln('   يطابق المشيَ      : $pidMatches');
+    stdout.writeln('   لا يحمل p: أصلاً  : $pidMissing');
+    stdout.writeln('   يخالف المشيَ      : $pidDiffers');
+    for (final x in samples) {
+      stdout.writeln('     • $x');
+    }
 
     // لا بوّابةَ أداءٍ هنا — مسبارُ قرارٍ لا حارس.
     expect(buildFull, greaterThan(0));
