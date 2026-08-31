@@ -1,0 +1,245 @@
+/// م293 — حارسُ **إصلاحاتِ تدقيقِ م292 الأربعة**.
+///
+/// أبلغ المالكُ بعد م291 أنّ البطءَ باقٍ، فأُطلق تدقيقٌ شاملٌ (م292) على كلِّ
+/// شاشةٍ وكلِّ جدول. وأخرج **أربعةَ عيوبٍ قابلةٍ للإصلاح فوراً**:
+///
+///   ١) `_TreasuryDetailScreen` (الهاتف) بقي على المصدر الكامل — **وفات
+///      م280**، ونظيرُه المكتبيُّ مقصورٌ ⇒ خرقُ §17-٣ في الاتجاه المعاكس.
+///   ٢) المختبراتُ (الهاتفُ والمكتب) تمسح الجداولَ **في `build`** مع
+///      `onChanged → setState` بلا تأجيل ⇒ مسحٌ كاملٌ لكلِّ حرفٍ يُكتب.
+///   ٣) `_movesTable` في سجلِّ التحاليل تمسح الثلاثةَ في **كلِّ إطار** —
+///      فمكسبُ م291 ذهب إلى مزوّد الصفوف وبقي أثقلُ جزءٍ خارجَه.
+///   ٤) `expenses` بلا فهرسِ تاريخٍ مفرد ⇒ مجموعُ الشهر مسحٌ كامل.
+///
+/// ## 🔴 وأخطرُ ما في التدقيق: **لماذا لم يمسك حارسُ م280 العيبَ الأول**
+///
+/// حارسُ م280/٤ يفحص أنّ **الملفَّ** يحتوي `monthMoneyTablesProvider(` —
+/// وشاشةُ الملخّص في الملفِّ نفسِه تُشبعه. فبقي صنفٌ ثانٍ كاملَ القراءة في
+/// ملفٍّ «أخضر» بلا أن يُلاحظ. وهذا نمطُ **«حارسٌ يُطمئن ولا يحرس»** (§17-٤)،
+/// وهو أخطرُ من لا حارس. فحارسُ م293 يفحص **الصنفَ** لا الملف.
+library;
+
+import 'dart:io';
+
+import 'package:dental_clinic_flutter/features/finance/treasury_logic.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'money_db_fixture.dart' hide JMap;
+import 'money_fingerprint.dart' show diffMoney;
+
+/// الشيفرةُ الحيّةُ بلا تعليقات — فلا يُحسب ذكرُ المعرّف في تعليقٍ عربيٍّ
+/// استعمالاً (مصيدةٌ موثّقة في هذا المشروع: حارسٌ بقي أخضرَ لأن اسمَ الملف
+/// باقٍ في تعليق).
+String liveCode(String path) => File(path)
+    .readAsLinesSync()
+    .where((l) {
+      final t = l.trimLeft();
+      return !t.startsWith('//') && !t.startsWith('///');
+    })
+    .join('\n');
+
+/// جسمُ **صنفٍ** بعينه من الشيفرة الحيّة — لا الملفُّ كلُّه.
+///
+/// 🔴 هذه الدالةُ **جوهرُ م293**: الفحصُ على مستوى الملفِّ هو ما سمح للعيب
+/// الأول أن يعيش. تُقتطع من سطر `class <الاسم>` حتى `class` التالي.
+String classBody(String path, String className) {
+  final lines = liveCode(path).split('\n');
+  var start = -1;
+  for (var i = 0; i < lines.length; i++) {
+    if (RegExp('^class\\s+$className\\b').hasMatch(lines[i].trimLeft())) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) {
+    throw StateError('لم يُوجد الصنفُ «$className» في $path — '
+        'أُعيد تسميتُه؟ الحارسُ يجب أن يُحدَّث لا أن يُحذف.');
+  }
+  var end = lines.length;
+  for (var i = start + 1; i < lines.length; i++) {
+    if (RegExp(r'^class\s+\w+').hasMatch(lines[i].trimLeft())) {
+      end = i;
+      break;
+    }
+  }
+  return lines.sublist(start, end).join('\n');
+}
+
+const _treasuryMobile = 'lib/features/finance/treasury_section.dart';
+const _treasuryDesktop = 'lib/features/desktop/screens/treasury_desktop.dart';
+const _labsMobile = 'lib/features/labs/labs_tab.dart';
+const _labsDesktop = 'lib/features/desktop/screens/labs_desktop.dart';
+const _analyses = 'lib/features/finance/analyses_registry.dart';
+const _migrations = 'lib/data/db/migrations.dart';
+
+void main() {
+  group('م293 — إصلاحاتُ تدقيق م292', () {
+    late MoneyFixture fx;
+
+    setUpAll(() => fx = buildMoneyFixture());
+    tearDownAll(() => fx.dispose());
+
+    // ── ١) توأمُ الخزينة ────────────────────────────────────────────────
+    test('١ — 🔴 حارسٌ على **الصنف**: شاشةُ تفصيلِ الخزينة مقصورة', () {
+      final body = classBody(_treasuryMobile, '_TreasuryDetailScreenState');
+      expect(body.contains('monthMoneyTablesProvider(widget.month)'), isTrue,
+          reason: '🔴 شاشةُ التفصيل عادت إلى المصدر الكامل. وهذا ما فات '
+              'م280 سنةً كاملةً لأنّ حارسَه كان على الملفِّ لا الصنف');
+      // ولا يُبنى `TreasurySlice` من مصدرٍ كاملٍ في هذا الصنف.
+      expect(body.contains('ref.watch(moneyTablesProvider);'), isFalse,
+          reason: 'قراءةٌ كاملةٌ مُسندةٌ لمتغيّرٍ ⇒ الشريحةُ قد تُبنى منها');
+    });
+
+    test('٢ — 🔴 و`allPros`/`allDebts` تبقيان **كاملتين** في التوأمين', () {
+      // هذا الشاهدُ يحرس الاتجاهَ المعاكس: التقصيرُ هنا **يُخفي مالاً**.
+      // `prosCaseRows` تُخرج «حالاتِ الشهر + دفعاتِ ديونِ الشهور السابقة»
+      // (م157)، فدفعةُ اليومَ على تركيبةٍ من شهرٍ ماضٍ تحتاج التركيبةَ
+      // الأمَّ ودَينَها — وكلاهما خارجَ نافذةِ الشهر.
+      for (final f in [_treasuryMobile, _treasuryDesktop]) {
+        final code = liveCode(f);
+        expect(
+            code.contains('allPros: ref.watch(moneyTablesProvider).prosthetics'),
+            isTrue,
+            reason: '$f — `allPros` يجب أن تبقى من المصدر الكامل');
+        expect(code.contains('allDebts: ref.watch(moneyTablesProvider).debts'),
+            isTrue,
+            reason: '$f — `allDebts` يجب أن تبقى من المصدر الكامل');
+      }
+    });
+
+    test('٣ — 🔴 وصفرُ فرقٍ ماليّ: شريحةٌ مقصورةٌ = شريحةٌ كاملة', () {
+      // الإصلاحُ الوحيدُ في م293 الذي يمسّ مساراً ماليّاً هو توأمُ الخزينة.
+      // فيُثبَت حقلاً بحقلٍ على كلِّ شهرٍ وكلِّ عيادةٍ في العيّنة.
+      const pct = 40;
+      var compared = 0;
+      for (final month in fx.months) {
+        final scopedRecs = fx.repos.records.getForMonth(month).cast<JMap>();
+        final scopedPros = fx.repos.prosthetics.getForMonth(month).cast<JMap>();
+
+        final sFull = TreasurySlice(month,
+            records: fx.records, prosthetics: fx.prosthetics, debts: fx.debts);
+        final sScoped = TreasurySlice(month,
+            records: scopedRecs, prosthetics: scopedPros, debts: fx.debts);
+
+        for (final clinic in fx.clinics) {
+          // 🔴 و`allPros`/`allDebts` **كاملتان في الحالين** — كما في الكود.
+          final a = prosCaseRows(sFull, clinic,
+              allDebts: fx.debts, allPros: fx.prosthetics, doctorPct: pct);
+          final b = prosCaseRows(sScoped, clinic,
+              allDebts: fx.debts, allPros: fx.prosthetics, doctorPct: pct);
+
+          expect(b.length, a.length,
+              reason: '$month/$clinic — عددُ صفوفِ الحالات اختلف');
+          Map<String, int> fp(List<ProsCaseRow> rows) => {
+                for (final r in rows) ...{
+                  '${r.id}.total': (r.total * 100).round(),
+                  '${r.id}.paid': (r.paid * 100).round(),
+                  '${r.id}.remaining': (r.remaining * 100).round(),
+                  '${r.id}.labShare': (r.labShare * 100).round(),
+                  '${r.id}.units': (r.units * 100).round(),
+                  '${r.id}.isDebtPay': r.isDebtPay ? 1 : 0,
+                  '${r.id}.otherPays': r.otherMonthPays.length,
+                },
+              };
+          final d = diffMoney(fp(a), fp(b));
+          expect(d, isEmpty,
+              reason: '🔴 $month/$clinic — فرقٌ ماليّ: $d');
+          compared += a.length;
+        }
+      }
+      expect(compared, greaterThan(0),
+          reason: 'بلا صفوفِ حالاتٍ في العيّنة لا معنى للمقارنة');
+    });
+
+    // ── ٢) المختبرات ───────────────────────────────────────────────────
+    test('٤ — 🔴 المختبراتُ لا تمسح جدولاً في `build` (التوأمان)', () {
+      for (final f in [_labsMobile, _labsDesktop]) {
+        final code = liveCode(f);
+        for (final t in ['prosthetics', 'debts', 'records']) {
+          expect(code.contains('repos.$t.getAll()'), isFalse,
+              reason: '🔴 $f — `repos.$t.getAll()` رجع إلى `build`. '
+                  'وحقلُ البحث ينادي `setState` بلا تأجيل ⇒ مسحٌ كاملٌ '
+                  'لكلِّ حرفٍ (نقضُ §17-١ في موضعين معاً)');
+        }
+      }
+    });
+
+    test('٥ — 🔴 والمكتبُ **لا يُقصَر**: `labCases` بلا ترشيحِ شهرٍ إطلاقاً',
+        () {
+      // فرقٌ دلاليٌّ لا تحسينيّ: شاشةُ المكتب تعرض تاريخَ المختبر كلَّه،
+      // وتصل كلَّ تركيبةٍ بدَينها ودفعاتِه — عابرةً للشهور. فتقصيرُها يقلب
+      // حالةَ التحصيل من «محصّل» إلى «دَين» صامتاً.
+      final code = liveCode(_labsDesktop);
+      expect(code.contains('moneyTablesProvider'), isTrue,
+          reason: 'المكتبُ يجب أن يقرأ المصدرَ **الكامل** المذكَّر');
+      expect(code.contains('monthMoneyTablesProvider'), isFalse,
+          reason: '🔴 تقصيرُ المكتب يُخفي حالاتٍ ويقلب حالةَ التحصيل');
+      // والهاتفُ عكسُه: يُرشّح بالشهر أصلاً في `labMonthRows`.
+      expect(liveCode(_labsMobile).contains('monthMoneyTablesProvider'), isTrue,
+          reason: 'الهاتفُ يعرض شهراً فيقرأ شهراً');
+    });
+
+    // ── ٣) سجلُّ التحاليل ───────────────────────────────────────────────
+    test('٦ — 🔴 `_movesTable` و`_print` من المزوّد المذكَّر لا من مسحٍ', () {
+      final code = liveCode(_analyses);
+      // المسحُ الكاملُ الوحيدُ المسموحُ هو **داخل المزوّد** المذكَّر.
+      final inProvider = code.contains('analysesPhoneIndexProvider');
+      expect(inProvider, isTrue, reason: 'المزوّدُ المذكَّرُ مفقود');
+      // ولا مسحَ في أيِّ صنفِ واجهة.
+      for (final cls in [
+        '_AnalysesRegistryCardState',
+        '_AnalysesRegistryCard',
+      ]) {
+        String body;
+        try {
+          body = classBody(_analyses, cls);
+        } on StateError {
+          continue; // اسمٌ غيرُ موجودٍ في هذه النسخة — يفحصه التاليُ
+        }
+        for (final t in ['records', 'prosthetics', 'debts']) {
+          expect(body.contains('repos.$t.getAll()'), isFalse,
+              reason: '🔴 $cls يمسح `$t` — مكسبُ م291 يذهب هنا');
+        }
+      }
+    });
+
+    test('٧ — 🔴 والقوائمُ لا تُقصَر في التحاليل: الهويةُ تحتاج المشيَ (م181)',
+        () {
+      // صفُّ التحليل غالباً **بلا هاتف** (على قاعدة المالك: 106 من 8,693)،
+      // فهويتُه تُحلُّ بالمشي على `analysisOf` ⇐ `debtId` ⇐ `recordId`.
+      // وتقصيرُ القوائم يقطع السلسلةَ ⇒ الصفُّ يُنسب إلى **سميِّ صاحبه**.
+      // وهذا خطأُ **هويةِ مريضٍ** لا خطأُ سرعة.
+      final code = liveCode(_analyses);
+      expect(code.contains('records.getForMonth'), isFalse,
+          reason: '🔴 تقصيرُ السجلات يقطع سلسلةَ الهوية');
+      expect(code.contains('prosthetics.getForMonth'), isFalse,
+          reason: '🔴 تقصيرُ التركيبات يقطع سلسلةَ الهوية');
+      expect(code.contains('debts.getForMonth'), isFalse,
+          reason: '🔴 والديونُ لا تُقصَر أبداً — قاعدةُ المالك');
+      // و«الأوّلُ يفوز» في `rawByCanon` محفوظٌ حرفياً.
+      expect(code.contains('rawByCanon.putIfAbsent'), isTrue,
+          reason: '🔴 `[]=` تجعل **الأخيرَ** يفوز ⇒ يتغيّر الرقمُ المعروض');
+    });
+
+    // ── ٤) فهرسُ المصروفات ─────────────────────────────────────────────
+    test('٨ — فهرسُ تاريخٍ **مفردٌ** للمصروفات', () {
+      final code = liveCode(_migrations);
+      expect(code.contains('idx_expenses_date ON expenses(date)'), isTrue,
+          reason: '🔴 فهرسا المصروفات مركّبان (يبدآن بـ`clinic_id` أو '
+              '`category`)، وكلُّ استعلاماتِ المدى تقيّد التاريخَ وحدَه ⇒ '
+              'مسحٌ كامل. وهي م279 نفسُها في جدولٍ آخر');
+    });
+
+    test('٩ — والفهرسُ يُنشأ فعلاً في قاعدةٍ حقيقية', () {
+      // شاهدٌ تنفيذيٌّ لا نصّيّ: الفهرسُ موجودٌ في `sqlite_master` بعد
+      // الهجرات. فحارسٌ نصّيٌّ وحدَه يبقى أخضرَ لو فشلت الهجرةُ صامتةً.
+      final idx = fx.db
+          .query("SELECT name FROM sqlite_master WHERE type = 'index' "
+              "AND tbl_name = 'expenses'")
+          .map((r) => '${r['name']}')
+          .toSet();
+      expect(idx, contains('idx_expenses_date'),
+          reason: '🔴 الهجرةُ لم تُنشئ الفهرسَ — فهارسُ المصروفات: $idx');
+    });
+  });
+}

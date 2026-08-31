@@ -369,6 +369,32 @@ bool _isDupCol(Object e) =>
     w('م279 idx_pros_date: $e');
   }
 
+  // ── 6.6) م293 — **ونفسُ العلّةِ حرفياً في `expenses`** ────────────────
+  //
+  // كشفه تدقيقُ م292: فهرسا المصروفات كلاهما **مركّبٌ** —
+  // `idx_expenses_clinic_date(clinic_id, date)` و
+  // `idx_expenses_cat_date(category, date)` — ولا فهرسَ تاريخٍ مفرد.
+  // وكلُّ استعلاماتِ المدى في `expenses_repository.dart` (الأسطر 37 · 53 ·
+  // 66 · 83 · 130 · 147) تقيّد **التاريخَ وحدَه** بلا عيادةٍ ولا تصنيف:
+  //
+  //     WHERE _deleted = 0 AND date >= ? AND date < ?
+  //
+  // فلا تُستعمل بادئةُ أيِّ فهرسٍ ⇒ **مسحٌ كاملٌ للجدول**. ومنها
+  // `monthExpenseTotals` (السطر 147) الذي تناديه الخزينةُ والأرباحُ في
+  // **كلِّ** فتحةِ شهر — أي أثقلُ مسارٍ يمكن أن يخفيه فهرسٌ ناقص.
+  //
+  // وهذه هي **م279 نفسُها في جدولٍ آخر**: فهرسٌ يحمل اسمَ العمود ولا
+  // يخدم الاستعلام. والدرسُ العامّ: وجودُ `date` في اسمِ فهرسٍ ليس دليلَ
+  // خدمةٍ — **الترتيبُ هو الحكم**.
+  //
+  // وإضافةُ فهرسٍ **لا تمسّ بياناً ولا رقماً** (أسوأُ أثرها مساحةٌ ووقتُ
+  // كتابةٍ ضئيلان) ⇒ تُشحن بلا مفتاح، كنظيرها في م279.
+  try {
+    db.exec('CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);');
+  } catch (e) {
+    w('م293 idx_expenses_date: $e');
+  }
+
   // ── 7) Phase 4.2: FTS5 patient-name index + triggers + one-time populate ─
   try {
     for (final stmt in ftsStatements()) {
