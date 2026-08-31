@@ -113,9 +113,16 @@ String _pidPhone(JMap r) {
   return normPhone(ph);
 }
 
+/// م294 — العقدُ المشترك بين حلّالَي الهوية، فيقبلهما كلُّ مستدعٍ **بلا
+/// تفريعٍ ولا نسختين من منطقِ الهوية**.
+abstract interface class PhoneResolver {
+  /// هاتفُ هويةِ الصف، أو نصٌّ فارغٌ = «بلا رقم» حقيقةً.
+  String phoneOf(JMap r);
+}
+
 /// م181 — فهرس الروابط: يحلّ هوية الصفوف المرتبطة وراثةً من أصولها.
 /// يُبنى مرة واحدة لكل عملية تجميع/ترشيح من الجداول الثلاثة معاً.
-class IdentityIndex {
+class IdentityIndex implements PhoneResolver {
   IdentityIndex(List<JMap> records, List<JMap> prosthetics, List<JMap> debts)
       : _byId = {
           for (final r in records) '${r['id']}': r,
@@ -126,16 +133,20 @@ class IdentityIndex {
   final Map<String, JMap> _byId;
 
   /// روابط الأصل بترتيب القرب: دفعة→دينها، دين→سجله/تركيبته، تحليل→زيارته.
-  static const _linkKeys = ['debtId', 'recordId', 'prostheticId', 'analysisOf'];
+  ///
+  /// م294 — عامٌّ ليتقاسمَه [LazyIdentityResolver] **فلا تُكتب القائمةُ
+  /// مرّتين**: نسختان تفترقان يوماً ⇒ هويتان مختلفتان لنفس الصف.
+  static const linkKeys = ['debtId', 'recordId', 'prostheticId', 'analysisOf'];
 
   /// هاتف هوية الصف: الخام ← المسكوك ← الموروث عبر الروابط (عمق محدود
   /// بمجموعة زيارةٍ ضد أي دورة). فارغ = «بلا رقم» حقيقةً.
+  @override
   String phoneOf(JMap r, [Set<String>? seen]) {
     final own = rowIdentityPhone(r);
     if (own.isNotEmpty) return own;
     final minted = _pidPhone(r);
     if (minted.isNotEmpty) return minted;
-    for (final k in _linkKeys) {
+    for (final k in linkKeys) {
       final id = '${r[k] ?? ''}';
       if (id.isEmpty || id == 'null') continue;
       final parent = _byId[id];
@@ -149,9 +160,149 @@ class IdentityIndex {
   }
 }
 
+/// ══ م294 — 🔴 نفسُ الحلّال، **بلا قراءةِ الجداول الثلاثة** ══
+///
+/// ## القياسُ الذي أوجبه
+///
+/// بلاغُ المالك الثالثُ على شاشةٍ واحدة («إيرادُ التحاليل الثلاثية بالسجلات
+/// بطيء» — نسخة 2270). ومسبارُ م294 على شكلِ الإنتاج فصَّل زمنَ الفتح:
+///
+/// | الجزء | الزمن | النسبة |
+/// |---|---|---|
+/// | القراءاتُ الثلاثُ الكاملة | **180.5 مث** | **62%** |
+/// | بناءُ [IdentityIndex] وحدَه | 2.2 مث | 1% |
+/// | خريطةُ `rawByCanon` وحدَها | 3.2 مث | 1% |
+///
+/// 🔴 **فالثقلُ ليس الفهرسَ بل ثمنَ إحضارِ مادّته.** و[IdentityIndex] — عند
+/// قراءةِ كودِه لا وصفِه — **مجرّدُ خريطةِ «معرّف ← صف»**: `phoneOf` لا
+/// تستعمل من الجداول شيئاً إلا **البحثَ بالمعرّف** على الروابط. أي أنّ
+/// 11,500 صفٍّ تُقرأ وتُفكُّ كتلةُ JSON لكلٍّ منها، لأجلِ حِفنةِ بحثاتٍ
+/// بالمفتاح الأوّليّ — **وهو مفهرسٌ سلفاً**.
+///
+/// ودرسٌ منهجيّ: ثلاثةُ ميلستونات (م276 · م291 · م293) عالجت **متى** يُبنى
+/// هذا الفهرسُ، ولم يسأل أحدٌ **لماذا يحتاج بناؤه قراءةَ الجداول**. فالسؤالُ
+/// عن الحاجة أنفعُ من تحسين التنفيذ.
+///
+/// ## فهذا الحلّالُ **نفسُ الخوارزمية حرفياً**، ومصدرُ الآباء `getById`
+///
+/// ولا تُقصَر نافذةٌ ولا يُغيَّر ترتيبٌ ولا تُسقَط حالة:
+///
+///   • نفسُ الأسبقية: هاتفُ الصف ⇐ المسكوك (`p:`) ⇐ الموروثُ بالروابط.
+///   • نفسُ [IdentityIndex.linkKeys] وبنفسِ الترتيب (قائمةٌ واحدةٌ مشتركة).
+///   • نفسُ حارسِ الدورات (مجموعةُ `seen`) ونفسُ فحصِ `identical`.
+///
+/// 🔴 **وتفصيلٌ دقيقٌ يقرّر الصحّة**: [IdentityIndex] يبني خريطةً واحدةً من
+/// الثلاثة بترتيب `records` ثم `prosthetics` ثم `debts` — وفي حرفيّةِ Dart
+/// **المتأخّرُ يطغى** عند تكرار المعرّف. فلو تصادم معرّفٌ بين جدولين لفاز
+/// **صفُّ الديون**. ولذلك يبحث هذا الحلّالُ بالترتيب **المعاكس** (ديون ⇐
+/// تركيبات ⇐ سجلات) ويأخذ أوّلَ موجود — فيوافق الخريطةَ في الحالة الشاذّة
+/// كما يوافقها في العادية. ويُثبته حارسٌ على تصادمٍ مصنوع.
+///
+/// ⚠️ **وهو ليس بديلاً عن ي-7**: ي-7 يُلغي المشيَ أصلاً بتخزين الهوية، وهذا
+/// يُلغي **ثمنَ مادّةِ المشي** وحدَه — خطوةٌ آمنةٌ قبله لا مكانَه.
+class LazyIdentityResolver implements PhoneResolver {
+  LazyIdentityResolver({
+    required this.records,
+    required this.prosthetics,
+    required this.debts,
+  });
+
+  /// جالبُ صفٍّ بمعرّفه من كلِّ جدول — يُمرَّر من المستودعات في الإنتاج،
+  /// ومن خرائطَ في الاختبار.
+  final JMap? Function(String id) records;
+  final JMap? Function(String id) prosthetics;
+  final JMap? Function(String id) debts;
+
+  /// مخبأُ ما أُحضر — فلا يُقرأ صفٌّ مرّتين ولو تشاركته سلاسلُ عدّة.
+  /// و`null` قيمةٌ مخبَّأةٌ أيضاً («بحثتُ فلم أجد») فلا يُعاد الاستعلامُ
+  /// الفاشلُ لكلِّ صفٍّ يشير إلى معرّفٍ محذوف.
+  final Map<String, JMap?> _memo = {};
+
+  int _fetches = 0;
+
+  /// عددُ القراءاتِ الفعلية — للحرّاس والقياس لا للعرض.
+  int get fetchCount => _fetches;
+
+  JMap? _lookup(String id) {
+    if (_memo.containsKey(id)) return _memo[id];
+    _fetches++;
+    // الترتيبُ المعاكسُ بقصد — انظر شرحَ «المتأخّرُ يطغى» أعلاه.
+    final found = debts(id) ?? prosthetics(id) ?? records(id);
+    _memo[id] = found;
+    return found;
+  }
+
+  /// م294 — 🔴 **تعبئةٌ مسبقةٌ بدفعةٍ واحدة** — وهي مكسبُ البند لا الكسلُ.
+  ///
+  /// قياسُ م294: الكسلُ وحدَه أعطى **×1.1 فقط**، لأنّ جدولَ الشاشة يبني
+  /// **كلَّ** صفوفه (حلقةُ `for` لا `ListView.builder`) فألفُ بحثةٍ بالمفتاح
+  /// ≈ قراءةُ الجدول. أمّا استعلامٌ واحدٌ مجمَّعٌ للآباء المعروفين سلفاً
+  /// فأعطى **×5.8** على فهرسِ اليوم و**×2.3 على زمنِ الفتح كلِّه**.
+  ///
+  /// ⇒ **المكسبُ في عددِ الاستعلامات لا في تأجيلها.**
+  ///
+  /// ⚠️ ولا يغيّر هذا **مخرجاً**: `phoneOf` تعمل كما هي، والمخبأُ يجيبها
+  /// بنفسِ الصفوف التي كانت ستُقرأ فرديّاً. فالتعبئةُ **تسريعٌ بحت** — وإن
+  /// فشلت أو نقصت رجع البحثُ الفرديُّ تلقائياً، فلا يُنتج نقصُها خطأً.
+  void prefetch(
+    Iterable<JMap> rows, {
+    required List<JMap> Function(Iterable<String> ids) recordsBatch,
+    required List<JMap> Function(Iterable<String> ids) prostheticsBatch,
+    required List<JMap> Function(Iterable<String> ids) debtsBatch,
+  }) {
+    final want = <String>{};
+    for (final r in rows) {
+      for (final k in IdentityIndex.linkKeys) {
+        final id = '${r[k] ?? ''}';
+        if (id.isEmpty || id == 'null' || _memo.containsKey(id)) continue;
+        want.add(id);
+      }
+    }
+    if (want.isEmpty) return;
+    // نفسُ أسبقيةِ [_lookup]: ديونٌ ⇐ تركيبات ⇐ سجلات، والأوّلُ يفوز.
+    for (final load in [debtsBatch, prostheticsBatch, recordsBatch]) {
+      final remaining = [
+        for (final id in want)
+          if (_memo[id] == null) id,
+      ];
+      if (remaining.isEmpty) break;
+      _fetches++;
+      for (final row in load(remaining)) {
+        final id = '${row['id'] ?? ''}';
+        if (id.isEmpty) continue;
+        _memo[id] ??= row;
+      }
+    }
+    // وما لم يُوجد يُسجَّل غياباً صريحاً فلا يُعاد الاستعلامُ عنه لاحقاً.
+    for (final id in want) {
+      _memo.putIfAbsent(id, () => null);
+    }
+  }
+
+  /// توأمُ [IdentityIndex.phoneOf] حرفياً.
+  @override
+  String phoneOf(JMap r, [Set<String>? seen]) {
+    final own = rowIdentityPhone(r);
+    if (own.isNotEmpty) return own;
+    final minted = _pidPhone(r);
+    if (minted.isNotEmpty) return minted;
+    for (final k in IdentityIndex.linkKeys) {
+      final id = '${r[k] ?? ''}';
+      if (id.isEmpty || id == 'null') continue;
+      final parent = _lookup(id);
+      if (parent == null || identical(parent, r)) continue;
+      final visited = seen ?? {'${r['id']}'};
+      if (!visited.add(id)) continue;
+      final ph = phoneOf(parent, visited);
+      if (ph.isNotEmpty) return ph;
+    }
+    return '';
+  }
+}
+
 /// هوية الصفّ الفرعية داخل مجموعةٍ **منقسمة**: `p:<هاتف>` أو `none`.
 /// م181 — بالحلّال الموروث عند تمرير [idx] (المسار المعتمد في كل العرض).
-String identityOfRow(JMap r, [IdentityIndex? idx]) {
+String identityOfRow(JMap r, [PhoneResolver? idx]) {
   final ph = idx?.phoneOf(r) ?? rowIdentityPhone(r);
   return ph.isEmpty ? 'none' : 'p:$ph';
 }

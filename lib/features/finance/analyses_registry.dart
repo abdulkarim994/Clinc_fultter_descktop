@@ -30,7 +30,8 @@ import '../print/treatment_tables.dart' show formatNumber;
 import '../settings/analyses3.dart' show kTriAnalysesName, triAnalysesEnabled;
 import '../../core/utils/ar_normalize.dart' show normPhone;
 import '../patients/patient_profile_screen.dart' show PatientProfileScreen;
-import '../patients/patients_logic.dart' show IdentityIndex, identityOfRow;
+import '../patients/patients_logic.dart'
+    show LazyIdentityResolver, PhoneResolver, identityOfRow;
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import 'analyses_filter.dart'
@@ -142,32 +143,82 @@ final scopedAnalysesReadsProvider = Provider<bool>(
 ///
 /// ⚠️ ويُشارك هذا المزوّدَ مسارُ **الطباعة** (`_print`) الذي كان يُعيد بناءَ
 /// البِنى الثلاثِ نفسِها — فلا نسختان تفترقان.
-typedef AnalysesPhoneIndex = ({
-  Map<String, Map<String, Object?>> byId,
-  IdentityIndex idx,
-  Map<String, String> rawByCanon,
-});
+/// ══ م294 — 🔴 والفتحُ نفسُه: **لا قراءةَ جداولَ إطلاقاً** ══
+///
+/// م293 ذكَّر هذه البِنى فصارت تُبنى مرّةً لكلِّ نبضةٍ لا لكلِّ إطار — **وبقيت
+/// تلك المرّةُ هي زمنَ الفتح**، وهو ما يشكو منه المالك. ومسبارُ م294 على شكلِ
+/// الإنتاج (سجلاتٌ بلا هاتفٍ تقريباً — 1.2%) فصَّل الزمن:
+///
+/// | الجزء | الزمن | النسبة من الفتح |
+/// |---|---|---|
+/// | **القراءاتُ الثلاثُ الكاملة** | **180.5 مث** | **62%** |
+/// | بناءُ `IdentityIndex` وحدَه | 2.2 مث | 1% |
+/// | خريطةُ `rawByCanon` وحدَها | 3.2 مث | 1% |
+///
+/// ⇒ **الثقلُ ثمنُ المادّة لا العمل.** فيُستبدل الفهرسُ العالميُّ
+/// بـ[LazyIdentityResolver] — نفسُ الخوارزمية، والآباءُ بـ`getById`
+/// (مفتاحٌ أوّليٌّ مفهرس). ولا صفَّ يُقرأ إلا إن احتاجته سلسلةٌ فعلاً.
+///
+/// ## وثلاثةُ قراراتِ صحّةٍ في هذا المزوّد
+///
+/// ١) **`byId` سقط** — كان لهاتفِ «الزيارةِ الأصل» (`analysisOf`)، وهو الآن
+///    `getById` مباشرةً: نفسُ الصفِّ بنفسِ المصدر، بلا خريطةٍ لـ8,500 صف.
+///
+/// ٢) 🔴 **`rawByCanon` مؤجَّلةٌ لا محذوفة.** دلالتُها «أوّلُ صفٍّ في ترتيب
+///    (سجلات ⇒ تركيبات ⇒ ديون) يشارك الهويةَ» — ولا تُحاكى بقراءةٍ مفهرسة.
+///    فبقيت **كما هي حرفياً**، لكنها تُبنى **عند أوّل حاجةٍ فعلية** فقط.
+///    وعلى قاعدة المالك يرجع الحلّالُ فارغاً لأكثرِ الصفوف (1.2% تحمل
+///    هاتفاً) ⇒ **لا تُبنى إطلاقاً في الغالب**، وإن بُنيت فبنفسِ نتيجتها
+///    السابقة تماماً. أي: **صفرُ تغييرٍ في المخرَج، وصفرُ كلفةٍ في الشائع.**
+///
+/// ٣) والحلّالُ **مذكَّرٌ لكلِّ نبضة** فيتقاسم مخبأَه كلُّ صفوفِ الجدول —
+///    فسلسلتان تمرّان بأبٍ واحدٍ لا تقرآنه مرّتين.
+class AnalysesPhoneIndex {
+  AnalysesPhoneIndex(this.resolver, this._rawTables);
+
+  final LazyIdentityResolver resolver;
+
+  /// جالبُ الجداول الثلاثة — **يُنادى عند أوّل حاجةٍ فقط**.
+  final List<Map<String, Object?>> Function() _rawTables;
+
+  Map<String, String>? _raw;
+
+  /// م190 — قانونيٌّ ⇒ خام، ليُعرض الرقمُ بصفر البدء كما كتبه المالك.
+  /// وتُبنى **عند أوّل استعلامٍ حقيقيّ** لا عند إنشاء المزوّد.
+  Map<String, String> get rawByCanon {
+    final cached = _raw;
+    if (cached != null) return cached;
+    final out = <String, String>{};
+    for (final row in _rawTables()) {
+      final d = '${row['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
+      if (d.isEmpty) continue;
+      // `putIfAbsent` بقصد: **الأوّلُ يفوز** — نفسُ دلالةِ الكود السابق
+      // حرفياً. وتبديلُها بـ`[]=` يجعل الأخيرَ يفوز فيتغيّر الرقمُ المعروض.
+      out.putIfAbsent(normPhone(d), () => d);
+    }
+    return _raw = out;
+  }
+
+  /// هل بُنيت الخريطةُ فعلاً؟ — للحرّاس والقياس لا للعرض.
+  bool get rawWasBuilt => _raw != null;
+}
 
 final analysesPhoneIndexProvider = Provider<AnalysesPhoneIndex>((ref) {
   // نبضاتُ البيانات نفسُها التي يراقبها المصدرُ المشترك.
   ref.watch(financeRevProvider);
   ref.watch(patientsRevProvider);
   final repos = ref.watch(reposProvider);
-  final recs = repos.records.getAll().cast<Map<String, Object?>>();
-  final pros = repos.prosthetics.getAll().cast<Map<String, Object?>>();
-  final dbts = repos.debts.getAll().cast<Map<String, Object?>>();
-  final rawByCanon = <String, String>{};
-  for (final row in [...recs, ...pros, ...dbts]) {
-    final d = '${row['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
-    if (d.isEmpty) continue;
-    // `putIfAbsent` بقصد: **الأوّلُ يفوز** — نفسُ دلالةِ الكود السابق
-    // حرفياً. وتبديلُها بـ`[]=` يجعل الأخيرَ يفوز فيتغيّر الرقمُ المعروض.
-    rawByCanon.putIfAbsent(normPhone(d), () => d);
-  }
-  return (
-    byId: {for (final r in recs) '${r['id']}': r},
-    idx: IdentityIndex(recs, pros, dbts),
-    rawByCanon: rawByCanon,
+  return AnalysesPhoneIndex(
+    LazyIdentityResolver(
+      records: (id) => repos.records.getById(id),
+      prosthetics: (id) => repos.prosthetics.getById(id),
+      debts: (id) => repos.debts.getById(id),
+    ),
+    () => [
+      ...repos.records.getAll().cast<Map<String, Object?>>(),
+      ...repos.prosthetics.getAll().cast<Map<String, Object?>>(),
+      ...repos.debts.getAll().cast<Map<String, Object?>>(),
+    ],
   );
 });
 
@@ -324,26 +375,30 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   /// م190 — وحين لا يبقى إلا القانوني (بلا صفر البدء) يُردُّ شكلُه الخام من
   /// أي صفٍّ يشاركه الهوية ([rawByCanon]) — فلا يرى المالك رقماً ناقص
   /// الصفر أبداً (بلاغه: «يعرض رقم الهاتف بدون 0 — اجعله بصفر»).
-  String _rowPhoneText(_JMap r, Map<String, _JMap> byId, IdentityIndex idx,
-      Map<String, String> rawByCanon) {
+  String _rowPhoneText(_JMap r, AnalysesPhoneIndex ph) {
     String raw(Object? v) =>
         '${v ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
     final own = raw(r['phone']);
     if (own.isNotEmpty) return own;
-    final parent = byId['${r['analysisOf'] ?? ''}'];
-    if (parent != null) {
-      final p = raw(parent['phone']);
-      if (p.isNotEmpty) return p;
+    // م294 — الأبُ بقراءةٍ بالمفتاح الأوّليّ بدل خريطةٍ لكلِّ السجلات.
+    final parentId = '${r['analysisOf'] ?? ''}';
+    if (parentId.isNotEmpty && parentId != 'null') {
+      final parent = ref.read(reposProvider).records.getById(parentId);
+      if (parent != null) {
+        final p = raw(parent['phone']);
+        if (p.isNotEmpty) return p;
+      }
     }
-    final canon = idx.phoneOf(r);
+    final canon = ph.resolver.phoneOf(r);
+    // 🔴 الخريطةُ لا تُبنى إلا هنا — وهذا السطرُ لا يُنفَّذ لأكثرِ الصفوف.
     if (canon.isEmpty) return '—';
-    return rawByCanon[canon] ?? canon;
+    return ph.rawByCanon[canon] ?? canon;
   }
 
   /// م190 — فتح ملف المريض من السجل (طلب المالك) بهويته **الموروثة**:
   /// صفُّ التحليل قد يكون بلا هاتف، فتُحلّ هويته عن زيارته الأصل — وبها
   /// يفتح ملف صاحبه لا ملف سميّه. بلا عيادة لا ملف، فنكتفي بتنبيه.
-  void _openPatient(_JMap r, IdentityIndex idx) {
+  void _openPatient(_JMap r, PhoneResolver idx) {
     final name = '${r['name'] ?? r['patient_name'] ?? ''}'.trim();
     final clinic = _rowClinic(r);
     if (name.isEmpty || clinic.isEmpty) {
@@ -590,6 +645,23 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
 
   Widget _movesTable(
       List<_JMap> rows, String cur, String Function(Object?) n) {
+    // م294 — 🔴 **تعبئةُ الآباء بدفعةٍ واحدةٍ قبل بناءِ الصفوف.**
+    //
+    // الجدولُ يبني كلَّ صفوفه (حلقةُ `for`)، فبلا هذه السطور تصير الهويةُ
+    // ألفَ بحثةٍ بالمفتاح ⇒ **لا مكسبَ** (×1.1 مقيسٌ). ومعها استعلامٌ واحدٌ
+    // للآباء المعروفين سلفاً ⇒ ×2.3 على زمن الفتح.
+    {
+      final repos = ref.read(reposProvider);
+      ref.read(analysesPhoneIndexProvider).resolver.prefetch(
+            rows,
+            recordsBatch: (ids) =>
+                repos.records.getByIds(ids).cast<Map<String, Object?>>(),
+            prostheticsBatch: (ids) =>
+                repos.prosthetics.getByIds(ids).cast<Map<String, Object?>>(),
+            debtsBatch: (ids) =>
+                repos.debts.getByIds(ids).cast<Map<String, Object?>>(),
+          );
+    }
     // م168 — التعديل/الحذف بالتفعيل وحده: بعد الإيقاف عرضٌ تاريخي فقط.
     final triOn = triAnalysesEnabled(ref.read(appConfigProvider));
     final canEdit = triOn && staffAllowed('records.edit');
@@ -601,9 +673,6 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     // الزيارة الأصل) + الحلّال الموروث احتياطاً.
     // م293 — ومن **المزوّد المذكَّر** لا ثلاثةِ مسوحٍ في كلِّ إطار.
     final ph = ref.watch(analysesPhoneIndexProvider);
-    final byId = ph.byId;
-    final idIdx = ph.idx;
-    final rawByCanon = ph.rawByCanon;
     num visibleSum = 0;
     for (final r in rows) {
       visibleSum += jsNumOr0(r['amount']);
@@ -697,7 +766,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
               flex: _fName,
               child: InkWell(
                 key: Key('anal-reg-open-${rows[i]['id']}'),
-                onTap: () => _openPatient(rows[i], idIdx),
+                onTap: () => _openPatient(rows[i], ph.resolver),
                 child: Text(
                     '${rows[i]['name'] ?? rows[i]['patient_name'] ?? ''}',
                     maxLines: 1,
@@ -714,7 +783,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
             SizedBox(width: gap),
             Expanded(
               flex: _fPhone,
-              child: Text(_rowPhoneText(rows[i], byId, idIdx, rawByCanon),
+              child: Text(_rowPhoneText(rows[i], ph),
                   key: Key('anal-reg-phone-${rows[i]['id']}'),
                   textAlign: TextAlign.center,
                   maxLines: 1,
@@ -943,9 +1012,6 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     // م293 — من المزوّد المذكَّر نفسِه الذي يستعمله الجدول، فلا تفترق
     // أرقامُ الطباعة عن أرقام الشاشة ولا يُبنى الفهرسُ مرّتين.
     final ph = ref.read(analysesPhoneIndexProvider);
-    final byId = ph.byId;
-    final idIdx = ph.idx;
-    final rawByCanon = ph.rawByCanon;
     num sum = 0;
     final tableRows = <List<String>>[];
     for (final r in rows) {
@@ -955,7 +1021,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         '${r['date'] ?? ''}',
         '${r['name'] ?? r['patient_name'] ?? ''}',
         // م189 — الهاتف في الطباعة أيضاً (توأم عمود الشاشة).
-        _rowPhoneText(r, byId, idIdx, rawByCanon),
+        _rowPhoneText(r, ph),
         _rowClinic(r),
         '${r['payment'] ?? ''}',
         '${n(amt)} $cur',
