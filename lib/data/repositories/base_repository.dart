@@ -175,6 +175,56 @@ class BaseRepository {
     return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
+  /// م294/ي-8 — صفوفٌ بمعرّفاتٍ معروفةٍ سلفاً، **باستعلامٍ واحدٍ لا بحثةً
+  /// لكلِّ معرّف**.
+  ///
+  /// ## القياسُ الذي أوجبها
+  ///
+  /// شاشةُ سجلِّ التحاليل تحلّ هويةَ كلِّ صفٍّ بالمشي على الروابط، وآباؤها
+  /// **مجموعةٌ محدودةٌ معروفةٌ قبل البناء** (قيمُ `analysisOf` المميّزة).
+  /// وقياسُ م294 على 1,675 أباً:
+  ///
+  /// | الطريق | الزمن |
+  /// |---|---|
+  /// | ثلاثُ قراءاتٍ كاملةٍ + فهرسٌ عالميّ (اليوم) | 197.2 مث |
+  /// | بحثةٌ بالمفتاح لكلِّ صفٍّ (1,853 بحثة) | 187.2 مث — **لا مكسب** |
+  /// | **استعلامٌ واحدٌ مجمَّع** | **34.0 مث ⇒ ×5.8** |
+  ///
+  /// 🔴 **والدرسُ**: «الكسلُ» وحدَه لم يكسب شيئاً لأنّ الجدولَ يبني كلَّ
+  /// صفوفه (حلقةُ `for` لا `ListView.builder`)، فألفُ بحثةٍ بالمفتاح ≈
+  /// قراءةُ الجدول. المكسبُ في **عددِ الاستعلامات** لا في تأجيلها.
+  ///
+  /// ⚠️ **والتجزئةُ إلزاميةٌ لا تحسينية**: حدُّ متغيّرات SQLite الافتراضيُّ
+  /// 999 (`SQLITE_MAX_VARIABLE_NUMBER`)، فقائمةُ ألفِ معرّفٍ **تُفشل
+  /// الاستعلامَ بخطأِ تحضيرٍ** — لا ببطء. فيُقسَّم إلى دفعاتٍ من 500.
+  ///
+  /// وترتيبُ الناتج غيرُ مضمونٍ (كأيِّ `IN`) — فلا يُعتمد عليه، والمستدعي
+  /// يفهرسُه بالمعرّف.
+  List<Row> getByIds(Iterable<String> ids) {
+    final want = {
+      for (final id in ids)
+        if (id.isNotEmpty && id != 'null') id,
+    }.toList();
+    if (want.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final out = <Row>[];
+    const chunk = 500;
+    for (var i = 0; i < want.length; i += chunk) {
+      final slice = want.sublist(
+          i, i + chunk > want.length ? want.length : i + chunk);
+      final marks = List.filled(slice.length, '?').join(',');
+      final rows = db.query(
+        'SELECT * FROM $tableName '
+        'WHERE id IN ($marks) AND _deleted = 0${oc.sql}',
+        [...slice, ...oc.params],
+      );
+      for (final r in rows) {
+        out.add(parseRowDataInPlace(r));
+      }
+    }
+    return out;
+  }
+
   /// م291/ي-8 — الصفوفُ التي يحمل فيها **علمٌ في الكتلة** قيمةً، مرشَّحةً
   /// في القاعدة لا في Dart.
   ///
