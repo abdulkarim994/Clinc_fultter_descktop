@@ -297,6 +297,157 @@ class BaseRepository {
     return out;
   }
 
+  /// م303 — صفوفٌ بمعرّفاتٍ معروفةٍ، **مرتَّبةً بترتيبِ الجدول نفسِه**.
+  ///
+  /// ## 🔴 العلّةُ التي أوجبتها — وكشفها اختبارٌ لا قراءة
+  ///
+  /// [getByIds] و[getByJsonFieldIn] ترجعان بترتيبٍ **غيرِ مضمون** (كأيِّ
+  /// `IN`، وأشدُّ عند التجزئة). وكتبتُ أوّلاً قراءةً مقصورةً لدفتر اليوم
+  /// بهما، فجاء **العددُ نفسُه (874 صفّاً) والترتيبُ مختلفٌ عند الصفِّ
+  /// الرابع** — لأن `todayLedgerRows` يفرز بـ`createdAt` **وفكُّ التعادلِ
+  /// بترتيبِ الإدخال**. أي: لا رقمَ يتغيّر، **وترتيبُ سطورِ دفترِ المالك
+  /// يتغيّر** — تغييرٌ مرئيٌّ لم يطلبه.
+  ///
+  /// وأثرٌ ثانٍ أخفى: `home_logic` يبني `debtByPros` و`debtByRecord`
+  /// بالإسنادِ المباشر (**الأخيرُ يفوز**)، وخريطتا `treasury_logic` تأخذان
+  /// **أوّلَ** مطابقٍ (`break`). فترتيبُ الديون يحدّد **أيَّ صفٍّ يُختار**
+  /// عند تكرارِ `prostheticId` — وذاك بيانٌ شاذٌّ ممكنٌ لا مستحيل.
+  ///
+  /// ## والحلُّ: مرحلتان — كشفٌ نحيفٌ ثم إحضارٌ بالترتيب
+  ///
+  ///   ١) كشفٌ بلا كتلة: `SELECT rowid, id` للمعرّفات (رخيصٌ — لا `data`).
+  ///   ٢) ترتيبُ المعرّفات بـ`rowid` ثم إحضارُ الصفوف دفعاتٍ **مرتَّبةً**.
+  ///
+  /// فالتسلسلُ الناتجُ **مطابقٌ لترتيبِ المسحِ الكامل** (وهو ترتيبُ `rowid`)،
+  /// لأن الدفعاتَ نفسَها مبنيّةٌ على ترتيبِ `rowid`.
+  ///
+  /// 🔴 و`rowid` **لا يدخل الصفَّ المُرجَع**: يُقرأ في المرحلة الأولى وحدَها،
+  /// فلا مفتاحَ زائدٌ يظهر ولا تتغيّر مقارنةُ «مفتاحاً بمفتاح».
+  List<Row> getByIdsInTableOrder(Iterable<String> ids) {
+    final want = {
+      for (final id in ids)
+        if (id.isNotEmpty && id != 'null') id,
+    }.toList();
+    if (want.isEmpty) return const [];
+    final oc = db.ownerClause();
+    const chunk = 500;
+
+    // ── ١) كشفٌ نحيفٌ: المعرّفُ ورقمُ صفِّه، بلا كتلةِ JSON ──────────────
+    final rowidOf = <String, int>{};
+    for (var i = 0; i < want.length; i += chunk) {
+      final slice = want.sublist(
+          i, i + chunk > want.length ? want.length : i + chunk);
+      final marks = List.filled(slice.length, '?').join(',');
+      for (final r in db.query(
+        'SELECT rowid AS rid, id FROM $tableName '
+        'WHERE id IN ($marks) AND _deleted = 0${oc.sql}',
+        [...slice, ...oc.params],
+      )) {
+        final id = '${r['id']}';
+        final rid = r['rid'];
+        if (rid is int) rowidOf[id] = rid;
+      }
+    }
+    if (rowidOf.isEmpty) return const [];
+
+    // ── ٢) إحضارٌ بترتيبِ الجدول: الدفعاتُ نفسُها مرتَّبةٌ بـrowid ────────
+    final ordered = rowidOf.keys.toList()
+      ..sort((a, b) => rowidOf[a]!.compareTo(rowidOf[b]!));
+    final out = <Row>[];
+    for (var i = 0; i < ordered.length; i += chunk) {
+      final slice = ordered.sublist(
+          i, i + chunk > ordered.length ? ordered.length : i + chunk);
+      final marks = List.filled(slice.length, '?').join(',');
+      final rows = db.query(
+        'SELECT * FROM $tableName '
+        'WHERE id IN ($marks) AND _deleted = 0${oc.sql} ORDER BY rowid',
+        [...slice, ...oc.params],
+      );
+      for (final r in rows) {
+        out.add(parseRowDataInPlace(r));
+      }
+    }
+    return out;
+  }
+
+  /// م303 — صفوفُ **تاريخٍ واحدٍ بعينه** (`date = ?`)، بالفهرس.
+  ///
+  /// تختلف عن [getForIncomeDay] عن قصد: تلك بيومِ **احتسابِ المال** (م101)
+  /// لمساراتِ الدخل، وهذه بتاريخِ **الصفِّ** لما يُفهرَس بالتاريخ نفسِه
+  /// (مفتاحُ `byPatDay` في فهرسِ التحاليل: `الاسم|r['date']`).
+  List<Row> getForDateExact(String day) {
+    if (day.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM $tableName WHERE _deleted = 0 AND date = ?${oc.sql} '
+      'ORDER BY rowid',
+      [day, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
+  /// م303 — **معرّفاتُ** الصفوف التي حقلٌ في كتلتها يساوي إحدى قيمٍ معطاة.
+  ///
+  /// نظيرُ [getByJsonFieldIn] بلا كتلةِ `data` إطلاقاً: يُستعمل لـ**كشفِ**
+  /// المعرّفات قبل إحضارها بـ[getByIdsInTableOrder]. وبدونه يُحضَر الصفُّ
+  /// مرّتين — مرّةً ليُعرف معرّفُه ومرّةً بالترتيب.
+  Set<String> getIdsByJsonFieldIn(String jsonField, Iterable<String> values) {
+    if (!_identRe.hasMatch(jsonField)) {
+      throw ArgumentError('اسمُ حقلٍ غيرُ مقبول: «$jsonField»');
+    }
+    final want = {
+      for (final v in values)
+        if (v.isNotEmpty && v != 'null') v,
+    }.toList();
+    if (want.isEmpty) return const {};
+    final oc = db.ownerClause();
+    final out = <String>{};
+    const chunk = 500;
+    for (var i = 0; i < want.length; i += chunk) {
+      final slice = want.sublist(
+          i, i + chunk > want.length ? want.length : i + chunk);
+      final marks = List.filled(slice.length, '?').join(',');
+      for (final r in db.query(
+        'SELECT id FROM $tableName WHERE _deleted = 0 '
+        "AND json_extract(data, '\$.$jsonField') IN ($marks)${oc.sql}",
+        [...slice, ...oc.params],
+      )) {
+        out.add('${r['id']}');
+      }
+    }
+    return out;
+  }
+
+  /// م303 — صفوفُ **يومٍ واحدٍ** بيومِ احتسابِ المال، لا بتاريخِ الصفِّ وحدَه.
+  ///
+  /// ## 🔴 الفخُّ الذي تتجنّبه هذه الدالّةُ
+  ///
+  /// م101: يومُ الاحتساب `incomeDate` إن وُجد وإلا `date`. ولذلك حذّر م279
+  /// نصّاً من استعمالِ [getForMonth] لدفتر اليوم: «وإلا اختفى مبلغٌ وصل في
+  /// شهرٍ وسُجّل في آخر».
+  ///
+  /// فالشرطُ هنا **`date = اليوم` أو `incomeDate = اليوم`** — و**مجموعةٌ
+  /// أوسعُ** من `effDay == اليوم` لا أضيقُ: صفٌّ تاريخُه اليومَ وقبضُه في
+  /// يومٍ آخر **يُقرأ** ثم **يستبعده Dart** بمنطقِه الأصليِّ حرفياً.
+  ///
+  /// ⇒ **SQL يُضيّق، وDart يحكم** — نفسُ مبدأ م291. فلا حكمَ ينتقل إلى
+  /// الاستعلام، ولا صفَّ لازمٌ يسقط، ولا تُمسّ القيمةُ الحارسةُ
+  /// `kNoIncomeDay` (لا تطابق يوماً فلا تُقرأ ولا تُحسب — كما كانت).
+  ///
+  /// و`ORDER BY rowid` **شرطُ تكافؤٍ لا زينة**: `todayLedgerRows` يفكُّ
+  /// تعادلَ `createdAt` بترتيبِ الإدخال (انظر [getByIdsInTableOrder]).
+  List<Row> getForIncomeDay(String day) {
+    if (day.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM $tableName WHERE _deleted = 0 '
+      "AND (date = ? OR json_extract(data, '\$.incomeDate') = ?)"
+      '${oc.sql} ORDER BY rowid',
+      [day, day, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
   /// م302 — الصفوفُ التي **تاريخُها في الكتلة** يقع في المدى نصفِ المفتوح.
   ///
   /// لجداولَ بلا عمودِ تاريخ (`debts`). ويخدمُه `idx_debts_data_date`

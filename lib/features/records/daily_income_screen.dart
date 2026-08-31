@@ -42,7 +42,12 @@ import '../staff/staff_gate.dart'
     show gateStaff, requestAdminSignature, staffAllowed, staffSystemEnabled;
 import '../staff/staff_store.dart' show StaffStore;
 import '../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin;
-import '../finance/money_tables.dart' show moneyTablesProvider;
+import '../finance/money_tables.dart'
+    show
+        dayTablesFromFull,
+        dayTablesProvider,
+        moneyTablesProvider,
+        scopedDayReadsProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 // أوزان أعمدة جدول الدخل (تُستعمل في الرأس والصفوف معاً ليتطابق الرصف).
@@ -90,7 +95,13 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     // كلُّها `setState` لا تُغيّر صفاً. صار من المصدر المذكّر المشترك.
     // (والمزوّدُ يراقب `patientsRevProvider` و`financeRevProvider` معاً،
     //  فلم يُفقَد تحديثٌ بعد الحفظ من ورقة الإدخال.)
-    final src = ref.watch(moneyTablesProvider);
+    // م303/ي-9 — دفترُ اليوم يقرأ **يومَه** لا عشرَ سنين (مطفأٌ افتراضياً:
+    // عند الإطفاء يُعاد `moneyTablesProvider` نفسُه حرفياً).
+    // م303/ي-9 — عند الإطفاء (وهو المشحون) تُراقَب الجداولُ الكاملةُ
+    // **مباشرةً كما كان** — لا مزوّدَ وسيطاً (انظر [dayTablesProvider]).
+    final src = ref.watch(scopedDayReadsProvider)
+        ? ref.watch(dayTablesProvider)
+        : dayTablesFromFull(ref.watch(moneyTablesProvider));
     final cur = ref.watch(currencyProvider);
     final all = todayLedgerRows(
       src.records,
@@ -248,8 +259,12 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     // نقرةٍ على صف. كان `build` يقرأ من `moneyTablesProvider` (م230) بينما
     // هذا المسارُ عند الطلب بقي على القراءة المباشرة — فكلُّ فتحةِ قائمةٍ
     // تمسح السجلاتِ مرتين والتركيباتِ والديونَ مرةً لكلٍّ.
-    final tb = ref.read(moneyTablesProvider);
-    final analIndex = buildAnalysisIndex(tb.records);
+    final tb = ref.read(scopedDayReadsProvider)
+        ? ref.read(dayTablesProvider)
+        : dayTablesFromFull(ref.read(moneyTablesProvider));
+    // م303 — فهرسُ العلامات من `analysisRows`: صفوفُ اليوم وحدَها **لا
+    // تكفيه** (تحليلُ أمسِ لزيارةٍ وصل مالُها اليوم).
+    final analIndex = buildAnalysisIndex(tb.analysisRows);
     final dayRows = todayLedgerRows(tb.records, tb.prosthetics, tb.debts);
     final rowAnalyses =
         analysisRowMarks(dayRows, analIndex, getCurrentDate())[row.id] ??
