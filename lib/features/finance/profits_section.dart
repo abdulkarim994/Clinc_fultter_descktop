@@ -29,6 +29,7 @@ import 'statement_section.dart';
 import '../settings/clinic_admin.dart' show frozenRowsForMonth;
 import 'money_tables.dart'
     show
+        MoneyRange,
         monthMoneyTablesProvider,
         profitYearsProvider,
         rangeMoneyTablesProvider,
@@ -159,10 +160,12 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
               // السنويةُ تقرأ السنةَ المختارة **والسابقة** (مقارنةُ العام
               // بالعام) — فمدىً واحدٌ يغطّيهما.
               final prev = '${(int.tryParse(selectedYear) ?? 0) - 1}';
-              final tb = ref.watch(
-                  rangeMoneyTablesProvider(yearsRange([prev, selectedYear])));
+              // م297 — المدى يُحسب مرّةً ويُمرَّر مع الصفوف، فيستحيل أن
+              // يُقاس تقريرٌ بمدىً غيرِ الذي قرأ صفوفَه.
+              final range = yearsRange([prev, selectedYear]);
+              final tb = ref.watch(rangeMoneyTablesProvider(range));
               return _yearlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
-                  cur, clinics, doctorPct, ratesOn);
+                  cur, clinics, doctorPct, ratesOn, range);
             }(),
           _ => () {
               final month =
@@ -283,6 +286,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     List<String> clinics,
     num doctorPct,
     bool ratesOn,
+    MoneyRange sourceRange,
   ) {
     final repos = ref.read(reposProvider);
     final n = formatNumber;
@@ -298,6 +302,9 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       doctorPct: doctorPct,
       expensesOf: expensesOf,
       frozenRowsOf: frozenOf,
+      // م297 — المدى الذي جاءت منه الصفوف فعلاً، فيُرفع علَمُ النقص إن ضاق.
+      sourceFrom: sourceRange.from,
+      sourceToExcl: sourceRange.toExcl,
     );
     // YoY: مقارنة بالسنة السابقة إن كانت ضمن سنوات البيانات.
     //
@@ -315,6 +322,8 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
             doctorPct: doctorPct,
             expensesOf: expensesOf,
             frozenRowsOf: frozenOf,
+            sourceFrom: sourceRange.from,
+            sourceToExcl: sourceRange.toExcl,
           )
         : null;
 
@@ -332,6 +341,38 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       key: const Key('profits-year-section'),
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 90),
       children: [
+        // ── 🔴 م297 — تنبيهُ «السنةُ غيرُ مكتملة» قبل أيِّ رقم ──────────
+        //
+        // لا يُعرض إلا حين يضيق مدى القراءة عن السنة (اليوم: مستحيلٌ لأن
+        // المدى يُحسب من السنة نفسِها — فالبانرُ **حارسُ مستقبلٍ** يشتغل
+        // يومَ تُضيَّق النافذة في ي-9). والغرضُ ألّا يُقرأ رقمٌ ناقصٌ
+        // حقيقةً مطلقة.
+        if (!rep.complete)
+          Container(
+            key: const Key('prof-year-incomplete'),
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: BrandColors.red.withValues(alpha: .07),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: BrandColors.red.withValues(alpha: .35)),
+            ),
+            child: Row(children: [
+              Icon(Icons.warning_amber_rounded,
+                  size: 18, color: BrandColors.red),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'بياناتُ هذه السنة غيرُ مكتملة على هذا الجهاز — '
+                  'الأرقامُ أدناه قد تكون أقلَّ من الحقيقة.',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: BrandColors.red),
+                ),
+              ),
+            ]),
+          ),
         // ── مؤشرات السنة (شبكة عمودين) ──
         YearKpiCards(items: [
           // م180 — الميزة مطفأة: الصافي = الإيراد − المصروفات (كله
