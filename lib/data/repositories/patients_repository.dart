@@ -125,6 +125,34 @@ class PatientsRepository extends BaseRepository {
     }
   }
 
+  /// م307/ي-5 — نظيرُ [containsNamePids] يُرجع **الأسماءَ المطبَّعة** نفسَها
+  /// كما يحفظها الفهرس (`arNormSql` = `LOWER(TRIM(...))`).
+  ///
+  /// ولماذا الأسماءُ لا المعرّفات: خريطةُ المرضى مفاتيحُها (اسمٌ|عيادة)، فمن
+  /// الاسمِ يُوصَل إلى مجموعاته بفهرسِ أسماءَ مذكَّرٍ عليها (م307) — أمّا
+  /// المعرّفُ فيلزمه استعلامٌ ثانٍ ثم ربطٌ، بلا فائدة.
+  ///
+  /// ونفسُ عقدِ [containsNamePids] حرفياً: `null` تعني «لا أعرف» لا «لا أحد».
+  Set<String>? containsNormNames(String? query) {
+    final q = arNorm(query ?? '').trim();
+    if (q.length < 3) return null;
+    try {
+      final uid = db.getOwnerUid();
+      final ownerSql =
+          uid != null ? ' AND (p.owner_uid = ? OR p.owner_uid IS NULL)' : '';
+      final match = '"${q.replaceAll('"', '""')}"';
+      final rows = db.query(
+        'SELECT f.norm FROM patients_tri f '
+        'JOIN patients p ON p.rowid = f.rowid '
+        'WHERE f.norm MATCH ? AND p._deleted = 0$ownerSql',
+        uid != null ? [match, uid] : [match],
+      );
+      return {for (final r in rows) '${r['norm']}'};
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Search patients by name — FTS5 fast path with the normalised index,
   /// falling back to the LIKE scan on ANY failure (behaviour can only
   /// improve, never regress).

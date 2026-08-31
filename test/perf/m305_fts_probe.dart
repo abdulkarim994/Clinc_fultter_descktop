@@ -218,6 +218,26 @@ void main() {
       stdout.writeln('FTS لم يفقد شيئاً في هذه العيّنة — تُوسَّع العيّنةُ '
           'قبل أيِّ قرار.');
     }
+    // ── ج) م307 — المكسبُ **بعد الوصل**: نفسُ الدالّةِ بمسارَيها ─────────
+    //
+    // يُقاس على الدالّةِ المشحونةِ نفسِها لا على استعلامٍ موازٍ: مرّةً بلا
+    // مزوّدِ الأسماء (المسحُ الكامل) ومرّةً به (فهرسُ القاعدة + فهرسُ
+    // أسماءِ الخريطة). ونفسُ الاستعلامِ في الحالتين.
+    final q3 = queries.first.$2;
+    final slowUs = _timeMedian(
+        () => landingSearchResults(q3, patientMap: map, phoneMode: false));
+    final fastUs = _timeMedian(() => landingSearchResults(q3,
+        patientMap: map,
+        phoneMode: false,
+        normNamesOf: repos.patients.containsNormNames));
+    stdout.writeln('\nج) م307 — بعد الوصل، على «$q3»:');
+    stdout.writeln('  ${'المسحُ الكامل (كما كان)'.padRight(34)}'
+        '${_ms(slowUs)} مث'.padLeft(12));
+    stdout.writeln('  ${'فهرسُ القاعدة + فهرسُ الأسماء'.padRight(34)}'
+        '${_ms(fastUs)} مث'.padLeft(12));
+    stdout.writeln('  ${'⇒ التسريع'.padRight(34)}'
+        '×${(slowUs / fastUs).toStringAsFixed(1)}'.padLeft(12));
+
     stdout.writeln(bar);
 
     // حارسٌ واحدٌ: الفهرسُ معمورٌ فعلاً، وإلا فكلُّ ما فوقه بلا معنى.
