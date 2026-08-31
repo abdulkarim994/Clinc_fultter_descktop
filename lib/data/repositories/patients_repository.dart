@@ -153,6 +153,56 @@ class PatientsRepository extends BaseRepository {
     }
   }
 
+  /// م309/ي-8 — **صفوفُ ترتيبٍ نحيفةٌ لعيادةٍ واحدة**: الاسمُ والتاريخُ
+  /// و`_activityAt` **خامّةً**، بلا فكِّ كتلةٍ ولا بناءِ مجمِّعات.
+  ///
+  /// ## لماذا هكذا بالضبط
+  ///
+  /// م308 أسقط جدولَ المرضى مصدراً للترتيب (عمودٌ يتقادم · صفٌّ لكلِّ اسمٍ
+  /// لا لكلِّ عيادة · والفرزُ الافتراضيُّ لا عمودَ له · والدَّينُ يُنشئ
+  /// مجموعةً). فالمصدرُ الصحيحُ **صفوفُ العيادة نفسُها**.
+  ///
+  /// 🔴 **ولا يُحسب مفتاحُ الترتيب هنا**: تُرجَع الحقولُ الخامّةُ ويحسبها
+  /// `activityKeyOf` في Dart — **الدالّةُ نفسُها** التي يستعملها
+  /// `buildPatientMap` ⇒ فلا صيغتان تفترقان.
+  ///
+  /// ⚠️ **واختلافُ الجدولين مقصودٌ في الكود لا سهو**: `records` عمودُه
+  /// `clinic`، و`prosthetics` **لا عمودَ عيادةٍ فيه** (عمودُه `clinic_id`
+  /// وقيمةُ العرض في الكتلة) ⇒ فمرشِّحُ العيادةِ يختلف بينهما. وهذا ما
+  /// أسقط فكرةَ «مسحِ الأعمدة» أصلاً (م308/ب).
+  ///
+  /// و**الديونُ تدخل بأسمائها**: الدَّينُ يُنشئ مجموعةً في
+  /// `buildPatientMap`، ومجموعتُه بلا نشاطٍ (حلقةُ الديون لا تمسّ
+  /// `lastActivity`) ⇒ مفتاحُها صفرٌ فتأتي في الآخر. فلو أُسقطت أسماؤها
+  /// **نقص مريضٌ من القائمة** — لا تأخّر ترتيبه فقط.
+  List<({String name, Object? date, Object? activityAt})> clinicOrderRows(
+      String clinic) {
+    final oc = db.ownerClause();
+    final out = <({String name, Object? date, Object? activityAt})>[];
+    const nameX = "json_extract(data, '\$.name')";
+    const clinicX = "json_extract(data, '\$.clinic')";
+    const actX = "json_extract(data, '\$._activityAt')";
+    for (final (table, clinicExpr, withActivity) in const [
+      ('records', 'clinic', true),
+      ('prosthetics', clinicX, true),
+      // الدَّينُ يُنشئ مجموعةً ولا يمسّ `lastActivity` ⇒ مفتاحُه صفر.
+      ('debts', clinicX, false),
+    ]) {
+      final cols = withActivity ? 'date d, $actX a' : 'NULL d, NULL a';
+      final rows = db.query(
+        'SELECT $nameX nm, $cols '
+        'FROM $table WHERE _deleted = 0 AND $clinicExpr = ?${oc.sql}',
+        [clinic, ...oc.params],
+      );
+      for (final r in rows) {
+        final nm = '${r['nm'] ?? ''}'.trim();
+        if (nm.isEmpty) continue;
+        out.add((name: nm, date: r['d'], activityAt: r['a']));
+      }
+    }
+    return out;
+  }
+
   /// Search patients by name — FTS5 fast path with the normalised index,
   /// falling back to the LIKE scan on ANY failure (behaviour can only
   /// improve, never regress).
