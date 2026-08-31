@@ -405,6 +405,64 @@ class PatientAgg {
   final Set<String> allPhones = {};
 }
 
+/// م309/ي-8 — **صفحةُ أسماءٍ بترتيبِ «الأحدثِ نشاطاً»**، من صفوفٍ نحيفة.
+///
+/// ## العقد
+///
+/// تُعطى صفوفَ العيادةِ النحيفةَ (`clinicOrderRows`) فتُرجع **أسماءَ الصفحة
+/// الأولى** بنفسِ ترتيبِ الشاشة الافتراضيِّ — قبل بناءِ أيِّ مجمِّع.
+///
+/// و`limit` **بالأسماء لا بالبطاقات** (م298): الاسمُ الواحدُ يظهر في كلِّ
+/// عياداته وقد ينقسم بالهوية، فصفحةُ عشرين اسماً قد تُنتج بطاقاتٍ أكثر —
+/// وهو المقصود، وإلا انقسم مريضٌ بين صفحتين.
+///
+/// 🔴 **وفكُّ التعادلِ بالاسم مقصود**: مفاتيحُ النشاط تتساوى كثيراً (صفرٌ
+/// لكلِّ مجموعةِ دَينٍ مثلاً)، و`sort` في Dart **غيرُ مستقرّ** ⇒ بلا فكِّ
+/// تعادلٍ حتميٍّ تختلف الصفحةُ بين تشغيلين على نفسِ البيانات، فيستحيل
+/// إثباتُ التكافؤ. (نفسُ درسِ م307.)
+List<String> activityPageNames(
+  List<({String name, Object? date, Object? activityAt})> rows, {
+  int limit = 20,
+}) {
+  final byName = <String, num>{};
+  for (final r in rows) {
+    final k = activityKeyOf(activityAt: r.activityAt, date: r.date);
+    final cur = byName[r.name];
+    if (cur == null || k > cur) byName[r.name] = k;
+  }
+  final names = byName.keys.toList()
+    ..sort((a, b) {
+      final c = byName[b]!.compareTo(byName[a]!);
+      return c != 0 ? c : a.compareTo(b);
+    });
+  return names.take(limit).toList();
+}
+
+/// م309/ي-8 — **مفتاحُ ترتيبِ «الأحدثِ نشاطاً»** لصفٍّ واحد.
+///
+/// ## لماذا دالّةٌ منفصلة
+///
+/// ترقيمُ قائمةِ العيادة يحتاج «مَن أوّلُ عشرين» **قبل** بناءِ المجمِّعات —
+/// وإلا بُنيت كلُّها فلا مكسب. والمفتاحُ **لا يُولَّد في SQL**: إعادةُ
+/// إنتاجه هناك مصدرُ حقيقةٍ ثانٍ **للترتيب** يفترق صامتاً — وفرقُ المنطقةِ
+/// الزمنية بين `DateTime.parse` المحليِّ و`strftime` بـUTC وحدَه يكفي لقلبِ
+/// ترتيبِ مريضين.
+///
+/// ⇒ فـSQL يُرجع **الحقلين الخامَّين** (`_activityAt` و`date`)، و**هذه
+/// الدالّةُ** تحسب المفتاح — وهي **نفسُها** التي يناديها [buildPatientMap]
+/// ⇒ فمهما تغيّرت الصيغةُ لاحقاً تغيّرت في الطرفين معاً بحكمِ البنية، لا
+/// بانتباهِ من يعدّلها.
+///
+/// (والصيغةُ منقولةٌ حرفياً: `_activityAt` إن لم يكن صفراً، وإلا تاريخُ
+/// الصفِّ بالمللي، وإلا صفر.)
+num activityKeyOf({Object? activityAt, Object? date}) {
+  final act = jsNumOr0(activityAt);
+  if (act != 0) return act;
+  final d = '${date ?? ''}';
+  if (d.isEmpty) return 0;
+  return DateTime.tryParse(d)?.millisecondsSinceEpoch ?? 0;
+}
+
 /// buildPatientMap — النقل الحرفي الكامل.
 /// م35: التجميع الافتراضي بمفتاح (اسم|عيادة)؛ [groupByClinic]=false يعيد
 /// التجميع العالمي بالاسم (للتجميعة الشاملة عند فتح ملف بلا عيادة).
@@ -544,11 +602,9 @@ Map<String, PatientAgg> buildPatientMap(
     }
     final mod = jsNumOr0(r['_mod']);
     if (mod > agg.lastMod) agg.lastMod = mod;
-    final act = jsNumOr0(r['_activityAt']) != 0
-        ? jsNumOr0(r['_activityAt'])
-        : (date.isNotEmpty
-            ? (DateTime.tryParse(date)?.millisecondsSinceEpoch ?? 0)
-            : 0);
+    // م309 — **الصيغةُ في دالّةٍ واحدةٍ** يشاركها ترقيمُ القائمة، فلا
+    // تفترق نسختان من نفسِ الحساب.
+    final act = activityKeyOf(activityAt: r['_activityAt'], date: date);
     if (act > agg.lastActivity) agg.lastActivity = act;
     if (jsTruthy(r['service'])) agg.services.add('${r['service']}');
   }
