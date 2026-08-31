@@ -27,6 +27,28 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'staff_test_session.dart' show staffAdminSession;
 
+
+/// 🔴 تواريخُ الزرعِ **نسبيةٌ من اليوم** لا مثبَّتةٌ نصّاً.
+///
+/// كان الزرعُ بتواريخِ آب 2026 مثبَّتةً، وشاشةُ المختبرات مقيَّدةٌ بالشهر
+/// المختار (`selectedMonthProvider` — افتراضُه الشهرُ الحاليّ). فمرّت
+/// الاختباراتُ طوالَ آب **وسقطت عند منتصفِ ليلِ أوّلِ أيلول** بلا تغييرِ
+/// سطرٍ واحدٍ في الكود — عطلٌ زمنيٌّ لا برمجيّ، يعود كلَّ مطلعِ شهر.
+///
+/// (كُشف في م307 أثناء تشغيلِ الحزمة، وثبت بالمقارنة أنّه **سابقٌ** للتغيير:
+/// يسقط بالتغييرات وبدونها معاً.)
+/// ⚠️ **والطرحُ بالأيام لا يكفي**: جرّبتُه أوّلاً فبقي السقوطُ — لأن يومَ
+/// أمسِ في أوّلِ الشهر يقع في **الشهر السابق** فيخرج من المدى نفسِه.
+/// فالتاريخُ يُبنى من **الشهرِ الحاليِّ بيومٍ ثابت**، فيبقى داخلَ المدى
+/// في أيِّ يومٍ من أيِّ شهر.
+String _seedDay(int dayInMonth) {
+  final now = DateTime.now();
+  final day = dayInMonth < 1 ? 1 : dayInMonth;
+  return '${now.year.toString().padLeft(4, '0')}-'
+      '${now.month.toString().padLeft(2, '0')}-'
+      '${day.toString().padLeft(2, '0')}';
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory tmp;
@@ -223,7 +245,7 @@ void main() {
           'id': 'p-cash',
           'name': 'أحمد المحصّل',
           'clinic': 'ع1',
-          'date': '2026-08-01',
+          'date': _seedDay(1),
           'labName': 'مخبر النور',
           'prosType': 'تاج',
           'prosUnits': 1,
@@ -234,7 +256,7 @@ void main() {
           'id': 'p-debt',
           'name': 'سالم المدين',
           'clinic': 'ع1',
-          'date': '2026-08-05',
+          'date': _seedDay(1),
           'labName': 'مخبر النور',
           'prosType': 'زيركون',
           'prosUnits': 2,
@@ -246,7 +268,7 @@ void main() {
           'prostheticId': 'p-debt',
           'name': 'سالم المدين',
           'clinic': 'ع1',
-          'date': '2026-08-05',
+          'date': _seedDay(1),
           'status': 'active',
           'total': 300,
           'remaining': 300,
@@ -331,7 +353,7 @@ void main() {
         'id': 'test-pros-1',
         'name': 'محمد اختبار',
         'clinic': 'ع1',
-        'date': '2026-08-06',
+        'date': _seedDay(3),
         'labName': 'مختبر الاختبار',
         'prosType': 'تاج معدني',
         'prosUnits': 1,

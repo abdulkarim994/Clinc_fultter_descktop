@@ -340,6 +340,19 @@ bool scopedDayReadsEnabled(Map<String, Object?> config) {
 final scopedDayReadsProvider = Provider<bool>(
     (ref) => scopedDayReadsEnabled(ref.watch(appConfigProvider)));
 
+/// م307/ي-5 — مفتاحُ **بحثِ الأسماء من القاعدة** بدل المسحِ في الذاكرة.
+///
+/// نظيرُ [scopedDayReadsEnabled] في كلِّ شيء: الغيابُ إطفاءٌ، والنوعُ الذي
+/// لا نفهمه إطفاءٌ. المصدر: `app.config.dbNameSearch`.
+bool dbNameSearchEnabled(Map<String, Object?> config) {
+  final v = config['dbNameSearch'];
+  if (v is bool) return v;
+  return false;
+}
+
+final dbNameSearchProvider = Provider<bool>(
+    (ref) => dbNameSearchEnabled(ref.watch(appConfigProvider)));
+
 /// م303 — جداولُ **دفترِ اليوم**: صفوفُ اليومِ وديونُ مفاتيحِها، ومعها
 /// صفوفُ فهرسِ علامات التحاليل.
 ///

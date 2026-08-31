@@ -23,7 +23,8 @@ import '../print/treatment_tables.dart' show formatNumber;
 import 'archive_store.dart' show PatientArchiveStore;
 import 'clinic_scope.dart' show medicalScopedKey;
 import 'patient_profile_screen.dart' hide JMap;
-import '../finance/money_tables.dart' show moneyTablesProvider;
+import '../finance/money_tables.dart'
+    show dbNameSearchProvider, moneyTablesProvider;
 import 'patients_logic.dart';
 import '../finance/analyses_registry.dart'
     show AnalysesRegistryEntry, AnalysesRegistryScreen;
@@ -222,10 +223,16 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
       prosthetics: tb.prosthetics,
       debts: tb.debts,
     );
+    // م307/ي-5 — البحثُ من القاعدة حين يكفي، وإلا فالمسحُ القديم كما هو.
+    // (مطفأٌ افتراضياً: `dbNameSearch` — والغيابُ إطفاءٌ.)
+    final dbSearch = ref.watch(dbNameSearchProvider);
     final results = landingSearchResults(
       query,
       patientMap: ref.watch(patientMapProvider),
       phoneMode: phoneMode,
+      normNamesOf: dbSearch
+          ? (q) => ref.read(reposProvider).patients.containsNormNames(q)
+          : null,
     );
 
     return ListView(

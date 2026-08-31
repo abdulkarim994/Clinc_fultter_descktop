@@ -672,6 +672,35 @@ List<ClinicCard> clinicCards({
   ];
 }
 
+/// م307/ي-5 — فهرسُ **الاسمِ المطبَّع ⇒ مجموعاتُه** على خريطةِ المرضى،
+/// مذكَّرٌ بمرجعٍ ضعيفٍ كنظيرِه في م226.
+///
+/// ## لماذا يلزم
+///
+/// فهرسُ القاعدة (م306) يُرجع **أسماءً**، وخريطةُ المرضى مفاتيحُها
+/// (اسمٌ\|عيادة) — والاسمُ الواحدُ يظهر في كلِّ عياداته. فبلا هذا الفهرس
+/// يبقى الوصولُ من اسمٍ إلى مجموعاته **مسحاً على الخريطة كلِّها**، وهو
+/// عينُ ما نتخلّص منه (511 مث على 19,366 مجموعة — م305).
+///
+/// ويُبنى **مرّةً لكلِّ خريطة** (أي مرّةً لكلِّ نبضةِ بيانات) لا لكلِّ حرفٍ
+/// يُكتب. وحارسُ التقادمِ طولُ الخريطة، كما في م226.
+///
+/// ⚠️ والمفتاحُ **مشذَّبٌ** بعد التطبيع ليطابق `arNormSql` في القاعدة
+/// (`LOWER(TRIM(...))`) — وإلا لم يلتقِ الطرفان على اسمٍ حوله فراغ.
+final Expando<({int len, Map<String, List<PatientAgg>> byName})>
+    _nameIdxByMap = Expando('م307/فهرس-أسماء-الخريطة');
+
+Map<String, List<PatientAgg>> nameIndexOf(Map<String, PatientAgg> map) {
+  final c = _nameIdxByMap[map];
+  if (c != null && c.len == map.length) return c.byName;
+  final byName = <String, List<PatientAgg>>{};
+  for (final a in map.values) {
+    (byName[normAr(a.name).trim()] ??= []).add(a);
+  }
+  _nameIdxByMap[map] = (len: map.length, byName: byName);
+  return byName;
+}
+
 class LandingResult {
   const LandingResult(this.agg, this.clinic);
 
@@ -679,16 +708,81 @@ class LandingResult {
   final String clinic;
 }
 
+/// م307 — مقارِنُ ترتيبِ نتائج البحث: الدرجةُ أوّلاً **ثم الاسمُ فالعيادة**.
+///
+/// 🔴 **وفكُّ التعادلِ بالاسمِ تصحيحٌ مقصودٌ لا زينة**: `List.sort` في Dart
+/// **غيرُ مستقرّ**، وكان المقارِنُ يقايس الدرجةَ وحدَها — فترتيبُ المتعادلين
+/// كان **غيرَ محدَّدٍ أصلاً**، وقد يختلف بين تشغيلين على نفس البيانات.
+/// وبلا حتميّةٍ لا يمكن إثباتُ أنّ المسارَ السريعَ يُرجع ما يُرجعه القديم.
+/// فصار الترتيبُ حتميّاً في **المسارَين معاً** — وهو تغييرٌ مرئيٌّ صغيرٌ
+/// (ترتيبُ متعادلين) يُصحّح لا مواصفةً تُنقض.
+/// 🔴 **والدرجةُ تُحسب مرّةً لكلِّ مرشَّحٍ لا مرّةً لكلِّ مقارنة**: قِيس أنّ
+/// الترتيبَ كان يستهلك أكثرَ زمنِ البحث بعد الوصل (192 مث من 512)، لأن
+/// `fuzzyScore` **يُطبِّع الاسمَ في كلِّ نداء** — فترتيبُ ألفِ مرشَّحٍ يعني
+/// نحوَ عشرين ألفَ تطبيعٍ لنفسِ الأسماء. فتُحسب الدرجةُ سلفاً ثم يُرتَّب
+/// عليها (تزيينٌ ثم فرزٌ ثم تجريد). والنتيجةُ **مطابقةٌ حرفاً** — نفسُ
+/// الدرجةِ ونفسُ فكِّ التعادل — والمكسبُ يفيد **المسارَين معاً**.
+List<PatientAgg> _sortedByFuzzy(String q, List<PatientAgg> cand) {
+  final dec = [
+    for (final p in cand) (score: fuzzyScore(q, p.name), agg: p),
+  ]..sort((a, b) {
+      final s = a.score.compareTo(b.score);
+      if (s != 0) return s;
+      final n = a.agg.name.compareTo(b.agg.name);
+      return n != 0 ? n : a.agg.clinic.compareTo(b.agg.clinic);
+    });
+  return [for (final d in dec) d.agg];
+}
+
 /// searchResults — البحث الشامل حرفياً: وضع هاتف بالأرقام عبر phone
 /// المريض وقيوده، أو اسم ضبابي مرتباً بـ fuzzyScore؛ حد 15؛ العيادة
 /// من أول قيد.
+/// حدُّ ما يُعرض من نتائج البحث الشامل (كان رقماً حرفياً في الأصل).
+const kLandingLimit = 15;
+
 List<LandingResult> landingSearchResults(
   String query, {
   required Map<String, PatientAgg> patientMap,
   required bool phoneMode,
+  /// م307/ي-5 — **المسارُ السريع (اختياريٌّ ومطفأٌ افتراضياً)**: يُرجع
+  /// أسماءَ المرضى المطبَّعةَ التي تحتوي المقطعَ، من فهرسِ القاعدة.
+  ///
+  /// ## متى يُستعمل — والشرطُ الذي يجعله مكافئاً
+  ///
+  /// الفهرسُ يُرجع **بالضبط** مجموعةَ الاحتواء (م306)، وهي في `fuzzyScore`
+  /// كلُّ ما درجتُه **≤ 2** (تطابقٌ · بادئةٌ · احتواء). وذيلُ مسافةِ
+  /// التحرير درجتُه **3 فأعلى** فيأتي بعدها في الترتيب **دائماً**.
+  ///
+  /// ⇒ فإن بلغت نتائجُ الفهرس **حدَّ العرض** ([kLandingLimit]) فما يُعرض
+  /// مأخوذٌ منها كلِّه، **ويستحيل** أن يزحمه صفٌّ من الذيل. وإن لم تبلغه
+  /// فالذيلُ قد يظهر ⇒ **يُعاد المسحُ الكامل كما كان**، فلا نتيجةَ تُفقد.
+  ///
+  /// 🔴 و`null` تعني «لا أعرف» (استعلامٌ أقصرُ من ثلاثةِ أحرفٍ أو محرّكٌ
+  /// بلا `trigram`) ⇒ المسارُ القديم. وهي **ليست** مجموعةً فارغة.
+  Set<String>? Function(String q)? normNamesOf,
 }) {
   final q = query.trim();
   if (q.isEmpty) return const [];
+
+  // ── المسارُ السريع: فهرسُ القاعدة ثم فهرسُ أسماءِ الخريطة ─────────────
+  if (!phoneMode && normNamesOf != null) {
+    final names = normNamesOf(q);
+    if (names != null) {
+      final byName = nameIndexOf(patientMap);
+      final cand = <PatientAgg>[
+        for (final n in names) ...?byName[n],
+      ];
+      if (cand.length >= kLandingLimit) {
+        return [
+          for (final p in _sortedByFuzzy(q, cand).take(kLandingLimit))
+            LandingResult(
+                p, p.clinic.isNotEmpty ? p.clinic : (p.firstClinic ?? '')),
+        ];
+      }
+      // أقلُّ من حدِّ العرض ⇒ الذيلُ قد يظهر، فلا يُقصَّر المسح.
+    }
+  }
+
   List<PatientAgg> pts;
   if (phoneMode) {
     final digits = q.replaceAll(RegExp(r'[^0-9]'), '');
@@ -703,11 +797,10 @@ List<LandingResult> landingSearchResults(
           p,
     ];
   } else {
-    pts = [
+    pts = _sortedByFuzzy(q, [
       for (final p in patientMap.values)
         if (fuzzyMatch(q, p.name)) p,
-    ]..sort(
-        (a, b) => fuzzyScore(q, a.name).compareTo(fuzzyScore(q, b.name)));
+    ]);
   }
   return [
     // م35 — عيادة التجميعة نفسها (الهوية المركبة)، لا أول قيد.
