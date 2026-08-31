@@ -25,6 +25,7 @@ import '../../finance/statement_section.dart' show StatementSection;
 import '../../print/treatment_tables.dart' show formatNumber;
 import '../../finance/money_tables.dart'
     show
+        MoneyRange,
         monthMoneyTablesProvider,
         profitYearsProvider,
         rangeMoneyTablesProvider,
@@ -185,10 +186,11 @@ class _DesktopProfitsScreenState
           'statement' => const StatementSection(),
           'yearly' => () {
               final prev = '${(int.tryParse(selectedYear) ?? 0) - 1}';
-              final tb = ref.watch(
-                  rangeMoneyTablesProvider(yearsRange([prev, selectedYear])));
+              // م297 — المدى يُحسب مرّةً ويُمرَّر مع الصفوف (توأمُ الهاتف).
+              final range = yearsRange([prev, selectedYear]);
+              final tb = ref.watch(rangeMoneyTablesProvider(range));
               return _yearlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
-                  cur, clinics, doctorPct, ratesOn, years);
+                  cur, clinics, doctorPct, ratesOn, years, range);
             }(),
           _ => () {
               final month =
@@ -287,6 +289,8 @@ class _DesktopProfitsScreenState
     // دالةُ استخراجِ السنوات تُنادى مرتين في كلِّ إعادةِ بناءٍ للعرض
     // السنوي، وكلُّ نداءٍ مرورٌ كاملٌ على الجدولين. نفسُ القائمة.
     List<String> years,
+    // م297 — المدى الذي قرأ صفوفَ هذا التقرير، فيُرفع علَمُ النقص إن ضاق.
+    MoneyRange sourceRange,
   ) {
     final repos = ref.read(reposProvider);
     final n = formatNumber;
@@ -302,6 +306,9 @@ class _DesktopProfitsScreenState
       doctorPct: doctorPct,
       expensesOf: expensesOf,
       frozenRowsOf: frozenOf,
+      // م297 — المدى الذي جاءت منه الصفوف فعلاً، فيُرفع علَمُ النقص إن ضاق.
+      sourceFrom: sourceRange.from,
+      sourceToExcl: sourceRange.toExcl,
     );
     final prevYear = '${int.parse(selectedYear) - 1}';
     final prev = years.contains(prevYear)
@@ -313,6 +320,8 @@ class _DesktopProfitsScreenState
             doctorPct: doctorPct,
             expensesOf: expensesOf,
             frozenRowsOf: frozenOf,
+            sourceFrom: sourceRange.from,
+            sourceToExcl: sourceRange.toExcl,
           )
         : null;
     final clinicRows = yearlyClinicRows(
@@ -329,6 +338,33 @@ class _DesktopProfitsScreenState
       key: const Key('desk-prof-yearly-body'),
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
       children: [
+        // ── 🔴 م297 — تنبيهُ «السنةُ غيرُ مكتملة» — توأمُ الهاتف (§17-٣) ──
+        if (!rep.complete)
+          Container(
+            key: const Key('desk-prof-year-incomplete'),
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: BrandColors.red.withValues(alpha: .07),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: BrandColors.red.withValues(alpha: .35)),
+            ),
+            child: Row(children: [
+              Icon(Icons.warning_amber_rounded,
+                  size: 18, color: BrandColors.red),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'بياناتُ هذه السنة غيرُ مكتملة على هذا الجهاز — '
+                  'الأرقامُ أدناه قد تكون أقلَّ من الحقيقة.',
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: BrandColors.red),
+                ),
+              ),
+            ]),
+          ),
         // ── شريط المؤشرات الأفقي ──
         YearKpiCards(wide: true, items: [
           // م180 — الميزة مطفأة: الصافي = الإيراد − المصروفات (كله
