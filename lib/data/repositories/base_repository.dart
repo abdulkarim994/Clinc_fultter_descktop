@@ -258,6 +258,62 @@ class BaseRepository {
     return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
+  /// م302 — الصفوفُ التي **حقلٌ في كتلتها** يساوي إحدى قيمٍ معطاة.
+  ///
+  /// نظيرُ [getByIds] لمفتاحٍ داخلَ الكتلة (`prostheticId` مثلاً — ولا عمودَ
+  /// له في `debts`). ويخدمُه فهرسُ التعبير المضافُ في م302/6.7.
+  ///
+  /// ⚠️ نفسُ حدِّ متغيّراتِ SQLite (999) ⇒ التجزئةُ إلزاميةٌ لا تحسينية.
+  ///
+  /// 🔴 والصفُّ يُرجَع **بكتلته كاملةً** — لا إسقاطَ عمودٍ ولا اسمَ مستعار.
+  /// فالعقدان اللذان أسقطا ي-2 (م283: `installments as List?` تصير `null`
+  /// صامتاً · و`containsKey` ينقلب بالأسماء المستعارة) **لا يُلامسان هنا**:
+  /// هذا تضييقُ **صفوفٍ** لا تضييقُ **أعمدة**.
+  List<Row> getByJsonFieldIn(String jsonField, Iterable<String> values) {
+    if (!RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(jsonField)) {
+      throw ArgumentError('اسمُ حقلٍ غيرُ مقبول: «$jsonField»');
+    }
+    final want = {
+      for (final v in values)
+        if (v.isNotEmpty && v != 'null') v,
+    }.toList();
+    if (want.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final out = <Row>[];
+    const chunk = 500;
+    for (var i = 0; i < want.length; i += chunk) {
+      final slice = want.sublist(
+          i, i + chunk > want.length ? want.length : i + chunk);
+      final marks = List.filled(slice.length, '?').join(',');
+      final rows = db.query(
+        'SELECT * FROM $tableName WHERE _deleted = 0 '
+        "AND json_extract(data, '\$.$jsonField') IN ($marks)${oc.sql}",
+        [...slice, ...oc.params],
+      );
+      for (final r in rows) {
+        out.add(parseRowDataInPlace(r));
+      }
+    }
+    return out;
+  }
+
+  /// م302 — الصفوفُ التي **تاريخُها في الكتلة** يقع في المدى نصفِ المفتوح.
+  ///
+  /// لجداولَ بلا عمودِ تاريخ (`debts`). ويخدمُه `idx_debts_data_date`
+  /// **الموجودُ منذ م225** — نفسُ التعبيرِ حرفياً، فلا فهرسَ جديدٌ يُضاف.
+  /// والمدى نصفُ المفتوح `[from, toExcl)` **مقصودٌ** كنظيرِه في م279:
+  /// يجعل الحدَّ الأعلى بادئةَ شهرٍ فلا يحتاج آخرَ يومٍ ولا كبيسةً.
+  List<Row> getByJsonDateRange(String from, String toExcl) {
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM $tableName WHERE _deleted = 0 '
+      "AND json_extract(data, '\$.date') >= ? "
+      "AND json_extract(data, '\$.date') < ?${oc.sql}",
+      [from, toExcl, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
   /// السنواتُ التي فيها بياناتٌ فعلاً — `DISTINCT` في القاعدة بدل مسحِ
   /// كلِّ الصفوف في Dart لبناء مجموعةِ سنوات.
   List<String> distinctYears() {

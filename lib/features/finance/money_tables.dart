@@ -39,6 +39,7 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../data/repositories/repositories.dart' show Repositories;
 import '../../app/providers.dart';
 import '../appointments/appointments_tab.dart' show apptRevProvider;
 import '../patients/patients_tab.dart' show patientsRevProvider;
@@ -90,6 +91,97 @@ bool scopedMonthReadsEnabled(Map<String, Object?> config) {
 
 final scopedMonthReadsProvider = Provider<bool>(
     (ref) => scopedMonthReadsEnabled(ref.watch(appConfigProvider)));
+
+/// م302 — مفتاحُ **تضييقِ صفوفِ الديون** في شاشاتِ المال.
+///
+/// ## ما قاسه م302 ولماذا هذا البند موجودٌ أصلاً
+///
+/// بدأ القياسُ على «الجمعِ داخلَ SQL» (ي-1/ب · المرحلةُ ٦) فأسقطه: بعد
+/// تقصيرِ القراءةِ على الشهر (م279…م288) صار الجمعُ في Dart **1%** من زمنِ
+/// الشاشة والقراءةُ **99%** — و**92–94% من زمنِ الشاشة كلِّه قراءةُ جدولِ
+/// الديونِ كاملاً** (158 مث من 168 عند شكلِ العشر سنين). والصفوفُ اللازمةُ
+/// فعلاً **2.1%** من الجدول ⇒ **×65** في المسبار.
+///
+/// ## والصفوفُ اللازمةُ **مُغلَقةٌ برهاناً لا احتمالاً**
+///
+/// شاشاتُ المال لا تلمس الديونَ إلا في ثلاثةِ أبوابٍ كلُّها بحثٌ بمفتاح،
+/// **ومداخلُها كلُّها صفوفُ المدى نفسِه** الذي يقرأه المزوّد:
+///
+///   • `isProsDebtPay(r, debts)` — تُنادى على `r` من **صفوفِ المدى** حصراً،
+///     فتبحث بـ`r['debtId']`. ⇒ فبإحضارِ كلِّ `debtId` يحمله صفٌّ في المدى
+///     **يستحيل** أن يقصُر البحث.
+///   • `openDebts` — دَينٌ **تاريخُه في المدى** وحالتُه ليست `paid`.
+///   • `crossMonthPayments` و`getCasesWithPayments` — دَينٌ بـ`prostheticId`
+///     لتركيبةٍ **من تركيباتِ المدى**.
+///
+/// 🔴 **ولماذا الإغلاقُ شرطُ أمانٍ لا زينةُ برهان**: لو غاب دَينُ تركيبةٍ
+/// عن المُحضَر لأرجعت `isProsDebtPay` **false**، فتُصنَّف دفعةُ دَينِ
+/// تركيبةٍ **دفعةً عادية** — فينتقل مالٌ بين حصّةِ الطبيبِ والعيادةِ
+/// **صامتاً** بلا خطأٍ ولا شاشةٍ فارغةٍ تُنبّه. فالإغلاقُ **بنيويٌّ**:
+/// المجموعةُ مبنيّةٌ من الصفوفِ نفسِها التي ستُسأل عنها.
+///
+/// ## ولا شيءَ من ي-2 يُعاد فتحُه
+///
+/// هذا تضييقُ **صفوفٍ** لا تضييقُ **أعمدة**: الصفُّ يُرجَع بكتلته كاملةً،
+/// فعقدُ `installments as List?` وعقدُ `containsKey` (م283) **لا يُلامسان**.
+/// وخلاصةُ م284 بحرفها: «**المكسبُ في الصفوف لا في الأعمدة**».
+///
+/// ## 🔴 ويُشحن **مطفأً**
+///
+/// مسارُ مالٍ ⇒ قاعدةُ المالك: «أيُّ ميزةٍ عاليةِ الأثر تُشحن مطفأة حتى
+/// يأذن المالك». فالغيابُ **إطفاءٌ** هنا — عكسُ [scopedMonthReadsEnabled]
+/// الذي أذِن المالكُ بتشغيله في م288. وأيُّ نوعٍ لا نفهمه ⇒ إطفاءٌ أيضاً.
+///
+/// المصدر: `app.config.scopedDebtReads`.
+bool scopedDebtReadsEnabled(Map<String, Object?> config) {
+  final v = config['scopedDebtReads'];
+  if (v is bool) return v; // منطقيٌّ صريحٌ ⇒ يُحترم
+  return false; // غائبٌ أو نوعٌ لا نثق به ⇒ مطفأ
+}
+
+final scopedDebtReadsProvider = Provider<bool>(
+    (ref) => scopedDebtReadsEnabled(ref.watch(appConfigProvider)));
+
+/// م302 — صفوفُ الديونِ اللازمةُ لمدى شاشةِ مالٍ، **ولا صفَّ أكثر**.
+///
+/// اتحادُ الأبوابِ الثلاثةِ الموصوفةِ في [scopedDebtReadsEnabled]، مبنيّاً
+/// **من [records] و[prosthetics] نفسِها** التي ستُمرَّر إلى منطقِ المال ⇒
+/// فالإغلاقُ بنيويٌّ لا اتفاقيّ.
+///
+/// ⚠️ والدمجُ **بأولِ ظهورٍ يفوز** (`putIfAbsent`) لا بالإسناد: `debtsByIdIndex`
+/// (م226) يبني فهرسَه بأولِ ظهورٍ ليطابق المسحَ الخطّيَّ الأصليّ، فلو دمجنا
+/// هنا بـ«الأخيرُ يفوز» لأمكن أن يختلف الصفُّ المختارُ عند تكرارِ معرّفٍ.
+List<Map<String, Object?>> debtsForRange(
+  Repositories repos, {
+  required List<Map<String, Object?>> records,
+  required List<Map<String, Object?>> prosthetics,
+  required String from,
+  required String toExcl,
+}) {
+  final byId = <Object?, Map<String, Object?>>{};
+  void take(Iterable<Map<String, Object?>> rows) {
+    for (final d in rows) {
+      byId.putIfAbsent(d['id'], () => d);
+    }
+  }
+
+  take(repos.debts
+      .getByIds([
+        for (final r in records)
+          if (r['debtId'] != null) '${r['debtId']}',
+      ])
+      .cast<Map<String, Object?>>());
+  take(repos.debts
+      .getByJsonDateRange(from, toExcl)
+      .cast<Map<String, Object?>>());
+  take(repos.debts
+      .getByJsonFieldIn('prostheticId', [
+        for (final q in prosthetics)
+          if (q['id'] != null) '${q['id']}',
+      ])
+      .cast<Map<String, Object?>>());
+  return byId.values.toList();
+}
 
 /// م280/ي-1 — جداولُ المال **لشهرٍ واحد**: السجلاتُ والتركيباتُ من الفهرس،
 /// **والديونُ كاملةٌ دائماً**.
@@ -169,14 +261,25 @@ final rangeMoneyTablesProvider =
   ref.watch(financeRevProvider);
   ref.watch(apptRevProvider);
   final repos = ref.watch(reposProvider);
+  final records = repos.records
+      .getForRange(range.from, range.toExcl)
+      .cast<Map<String, Object?>>();
+  final prosthetics = repos.prosthetics
+      .getForRange(range.from, range.toExcl)
+      .cast<Map<String, Object?>>();
   return (
-    records: repos.records
-        .getForRange(range.from, range.toExcl)
-        .cast<Map<String, Object?>>(),
-    prosthetics: repos.prosthetics
-        .getForRange(range.from, range.toExcl)
-        .cast<Map<String, Object?>>(),
-    debts: repos.debts.getAll().cast<Map<String, Object?>>(),
+    records: records,
+    prosthetics: prosthetics,
+    // م302 — الأرضيةُ المقيسة: قراءةُ الديونِ كاملةً **92–94%** من زمنِ
+    // هذه الشاشة. ومطفأةٌ افتراضاً (مسارُ مال) — انظر
+    // [scopedDebtReadsEnabled] للبرهانِ على أنّ المجموعةَ مُغلقة.
+    debts: ref.watch(scopedDebtReadsProvider)
+        ? debtsForRange(repos,
+            records: records,
+            prosthetics: prosthetics,
+            from: range.from,
+            toExcl: range.toExcl)
+        : repos.debts.getAll().cast<Map<String, Object?>>(),
   );
 });
 
