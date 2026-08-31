@@ -181,7 +181,15 @@ void main() {
       // م230 — صار من **المصدر المشترك** لا من مزوّدٍ خاصٍّ بهذه الشاشة:
       // نسختان مذكّرتان لنفس الجدول تعنيان عملاً مضاعفاً واحتمالَ اختلافِ
       // شاشتين لحظةً. فالمزوّدُ الخاصُّ حُذف والمصدرُ واحد.
-      expect(build.contains('ref.watch(moneyTablesProvider)'), isTrue);
+      // م303 — صارت اللوحةُ تقرأ **مقصورَ اليوم** (`dayMoneyTablesProvider`)،
+      // وهو يُعيد `moneyTablesProvider` نفسَه حرفياً عند إطفاء مفتاحِه.
+      // فمكسبُ م225 (لا مسحَ في البناء · مصدرٌ مذكَّرٌ مشترك) قائمٌ كما هو —
+      // والحارسُ يقبل أيَّ مصدرٍ مذكَّرٍ من `money_tables.dart` ويرفض المسح.
+      expect(
+          const ['moneyTablesProvider', 'dayTablesProvider']
+              .any((n) => build.contains('ref.watch($n)')),
+          isTrue,
+          reason: 'اللوحةُ يجب أن تقرأ من مصدرٍ مذكَّرٍ مشترك');
       expect(src.contains('final desktopDebtsListProvider'), isFalse,
           reason: 'لا مزوّدَ ثانياً لنفس الجدول');
 
@@ -208,7 +216,15 @@ void main() {
       final src = File('lib/features/desktop/screens/home_desktop.dart')
           .readAsStringSync();
       final build = _memberBody(src, 'Widget build(BuildContext context)');
-      expect(build.contains('ref.watch(moneyTablesProvider)'), isTrue);
+      // م303 — صارت اللوحةُ تقرأ **مقصورَ اليوم** (`dayMoneyTablesProvider`)،
+      // وهو يُعيد `moneyTablesProvider` نفسَه حرفياً عند إطفاء مفتاحِه.
+      // فمكسبُ م225 (لا مسحَ في البناء · مصدرٌ مذكَّرٌ مشترك) قائمٌ كما هو —
+      // والحارسُ يقبل أيَّ مصدرٍ مذكَّرٍ من `money_tables.dart` ويرفض المسح.
+      expect(
+          const ['moneyTablesProvider', 'dayTablesProvider']
+              .any((n) => build.contains('ref.watch($n)')),
+          isTrue,
+          reason: 'اللوحةُ يجب أن تقرأ من مصدرٍ مذكَّرٍ مشترك');
       for (final t in ['records.getAll()', 'prosthetics.getAll()',
         'debts.getAll()']) {
         expect(build.contains(t), isFalse, reason: 'مسحٌ في البناء: $t');

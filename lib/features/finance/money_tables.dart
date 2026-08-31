@@ -39,6 +39,7 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../../data/repositories/repositories.dart' show Repositories;
 import '../../app/providers.dart';
 import '../appointments/appointments_tab.dart' show apptRevProvider;
@@ -51,6 +52,27 @@ typedef MoneyTables = ({
   List<Map<String, Object?>> prosthetics,
   List<Map<String, Object?>> debts,
 });
+
+/// م303 — جداولُ دفترِ اليوم: الثلاثةُ المعتادةُ **ومعها** صفوفُ فهرسِ
+/// علامات التحاليل، في **مزوّدٍ واحدٍ** (انظر [dayTablesProvider] للسبب).
+typedef DayTables = ({
+  List<Map<String, Object?>> records,
+  List<Map<String, Object?>> prosthetics,
+  List<Map<String, Object?>> debts,
+  List<Map<String, Object?>> analysisRows,
+});
+
+/// م303 — الجداولُ الكاملةُ في ثوبِ [DayTables]، **بلا نسخٍ ولا تغييرِ سلوك**.
+///
+/// مسارُ الإطفاء: نفسُ الكائناتِ الثلاثةِ بعينها، و`analysisRows` **هي
+/// قائمةُ السجلات نفسُها** — و`buildAnalysisIndex` يتجاهل غيرَ التحاليل
+/// أصلاً، فتمريرُ الجدولِ كلِّه **هو السلوكُ القديم حرفياً**.
+DayTables dayTablesFromFull(MoneyTables src) => (
+      records: src.records,
+      prosthetics: src.prosthetics,
+      debts: src.debts,
+      analysisRows: src.records,
+    );
 
 /// م280/ي-1 · **م288 — مُشغَّلٌ افتراضياً بإذن المالك.**
 ///
@@ -303,6 +325,148 @@ final profitYearsProvider = Provider<List<String>>((ref) {
     '${DateTime.now().year}',
   };
   return ys.toList()..sort((a, b) => b.compareTo(a));
+});
+
+/// م303/ي-9 — مفتاحُ **قراءةِ دفترِ اليوم يوماً واحداً** بدل عشرِ سنين.
+///
+/// نظيرُ [scopedDebtReadsEnabled] في كلِّ شيء: الغيابُ **إطفاءٌ** (مسارُ
+/// مال)، والنوعُ الذي لا نفهمه إطفاءٌ. المصدر: `app.config.scopedDayReads`.
+bool scopedDayReadsEnabled(Map<String, Object?> config) {
+  final v = config['scopedDayReads'];
+  if (v is bool) return v;
+  return false;
+}
+
+final scopedDayReadsProvider = Provider<bool>(
+    (ref) => scopedDayReadsEnabled(ref.watch(appConfigProvider)));
+
+/// م303 — جداولُ **دفترِ اليوم**: صفوفُ اليومِ وديونُ مفاتيحِها، ومعها
+/// صفوفُ فهرسِ علامات التحاليل.
+///
+/// ## القياسُ الذي أوجبها (المرحلةُ ٧)
+///
+/// جردتُ من يقرأ الجدولَ كاملاً **عند فتح الشاشة** فظهر أنّ
+/// [moneyTablesProvider] ما زال يُراقَب في **ثلاثةَ عشرَ شاشة** — والمفتاحُ
+/// `scopedMonthReads` **لا يحكمه**. فمكاسبُ م279…م302 مقصورةٌ على الأرباح
+/// والخزينة، وكلُّ شاشةٍ أخرى تحمل الجداولَ الثلاثةَ كلَّها.
+///
+/// ودفترُ اليوم أوضحُها تناقضاً: **يعرض يوماً ويقرأ عشرَ سنين** — 973.7 مث
+/// عند 42,500 صفٍّ، منها 918.8 قراءةً و55.0 بناءً ⇒ **×20.1**، والصفوفُ في
+/// الذاكرة 902 بدل 42,500 (`test/perf/m303_day_ledger_probe.dart`).
+///
+/// ## 🔴 ولماذا «قراءةٌ مقصورةٌ» لا «نافذةُ ذاكرةٍ» كما كُتب في ي-9
+///
+/// ي-9 يقترح نافذةً (الهاتف 180 يوماً · الكمبيوتر سنتان) على ما يُحمَّل.
+/// **ونافذةٌ على مزوّدٍ مشتركٍ تكسر ثلاثَ شاشاتٍ تُلزمها القاعدةُ بالكمال**:
+/// ملفُّ المريض (**طلبُ المالك الأولُ نصّاً**: «معرفةُ سجلِّ كلِّ مريضٍ حتى
+/// بعد سنوات») · الديونُ («لا تُبرَّد أبداً») · كشفُ الحساب. فالنافذةُ
+/// تُنقص تاريخاً أو رقماً **بلا أن يظهر شيء**.
+///
+/// ⇒ فالصوابُ **قراءةٌ مقصورةٌ لكلِّ شاشةٍ بمداها الدقيق** — كما فعل م279
+/// بالأرباح. وهذا أوّلُ تطبيقٍ لذلك المبدأ، ومقصورٌ على دفترِ اليوم وحدَه.
+///
+/// ## والصفوفُ اللازمةُ **مُغلقةٌ برهاناً** — ثلاثةُ أبوابٍ لكلِّ قائمة
+///
+///   • **السجلاتُ والتركيبات**: `date = اليوم` **أو** `incomeDate = اليوم`.
+///     مجموعةٌ **أوسعُ** من `effDay == اليوم` (م101) لا أضيقُ: صفٌّ تاريخُه
+///     اليومَ وقبضُه غداً **يُقرأ** ثم **يستبعده Dart** بمنطقِه الأصليّ.
+///     ⇒ **SQL يُضيّق وDart يحكم** — نفسُ مبدأ م291.
+///   • **الديون**: `todayLedgerRows` لا يلمسها إلا بثلاثِ خرائطَ بحثاً
+///     بمفتاح، ومفاتيحُها كلُّها من صفوفِ اليوم — `debtId` و`recordId`
+///     (م93: الرابطُ الحقيقيُّ على صفِّ الدَّين لا على السجل) و`prostheticId`.
+///   • **صفوفُ فهرسِ التحاليل**: `analysisRowMarks` يقرأ الفهرسَ بمفتاحين
+///     فقط — `byRecord[صفُّ اليوم.id]` و`byPatDay['الاسم|اليوم']`.
+///
+/// 🔴 **وصفوفُ اليوم وحدَها لا تكفي الفهرسَ** — وهي غلطةٌ كتبتُها أوّلاً
+/// وكشفها شاهدٌ سالب: زيارةٌ تاريخُها أمسِ ووصل مالُها اليومَ تظهر في
+/// الدفتر، وتحليلُها مكتوبٌ **بتاريخ أمس** ⇒ صفُّ التحليل ليس من صفوف
+/// اليوم ⇒ **تختفي علامةُ «التحاليل ✓»** بلا خطأٍ ولا رقمٍ يتغيّر. فلها
+/// بابُها الخاصُّ: `analysisOf ∈ معرّفاتِ صفوفِ اليوم` ∪ `date = اليوم`.
+///
+/// ## 🔴 ولماذا **مزوّدٌ واحدٌ** لا اثنان
+///
+/// كتبتُهما أوّلاً مزوّدَين، فأسقط ذلك اختبارَي تبديلِ الحساب (م32 · م36)
+/// بخطأِ الإطار **`setState() called during build`**. والسببُ **مُعيَّنٌ من
+/// أثرِ النداء لا مُخمَّن**: الشاشةُ تراقب المزوّدَين وكلاهما يراقب
+/// [moneyTablesProvider] ⇒ **مُعيَّنٌ ماسيٌّ (diamond)**. فعند تبديلِ
+/// الحساب يُبطَل `repos` أثناء البناء، فيُنظَّف السلفُ في أثناء `watch`
+/// (`_maybeRebuildDependencies` ← `flush` ← `_notifyListeners`) فيُبطل
+/// المزوّدُ الثاني نفسَه ⇒ `scheduleRefresh` داخلَ بناءٍ جارٍ.
+///
+/// ومزوّدٌ واحدٌ = **حدُّ مراقبةٍ واحدٌ** من الشاشة ⇒ لا مُعيَّنَ ماسيّاً.
+/// (وهذا نفسُ صنفِ العطل الذي أوقف وصلَ المرحلةِ ٣ — وهنا عُرف سببُه
+/// فأُزيل بالتصميم لا بالتراجع.)
+///
+/// ## 🔴 ولماذا **لا فرعَ إطفاءٍ داخلَ هذا المزوّد** — والسببُ مقيسٌ لا مُخمَّن
+///
+/// كتبتُه أوّلاً بفرعِ إطفاءٍ يُعيد `ref.watch(moneyTablesProvider)` — كما
+/// يفعل مقصورُ الشهر. **فأسقط اختبارَي تبديلِ الحساب (م32 · م36)** بخطأِ
+/// الإطار `setState() called during build`. وعزلتُ السببَ بالتجربة: ليس
+/// `appConfigProvider` (جرّبتُ إسقاطَه فبقي العطل)، بل **حدُّ التمريرِ
+/// نفسُه**: صارت الشاشةُ تراقب مزوّداً وسيطاً يمرّر [moneyTablesProvider]،
+/// فعند أوّلِ تركيبٍ (`mount`) يُنظَّف السلفُ الوسِخُ داخلَ `watch`
+/// (`_addListener` ← `flush` ← `_notifyListeners`) فيُبطل مستمعٌ آخرُ نفسَه
+/// ⇒ جدولةُ تحديثٍ داخلَ بناءٍ جارٍ. ودفترُ اليوم **أوّلُ شاشةٍ تُركَّب عند
+/// الإقلاع**، فهو أكثرُ ما يصادف هذه اللحظة.
+///
+/// ⇒ فالاختيارُ **في الشاشة** لا في المزوّد:
+///
+/// ```dart
+/// final src = ref.watch(scopedDayReadsProvider)
+///     ? ref.watch(dayTablesProvider)        // المقصورُ — لا يمسّ الكاملَ
+///     : dayTablesFromFull(ref.watch(moneyTablesProvider)); // كما كان حرفياً
+/// ```
+///
+/// فحينَ يكون المفتاحُ مطفأً — **وهو الافتراضُ المشحون** — تراقب الشاشةُ
+/// [moneyTablesProvider] **مباشرةً كما كانت قبل هذا البند**، فلا حدَّ جديدٌ
+/// ولا خطرَ جديد. وحينَ يُشغَّل، لا يلمس [dayTablesProvider] الكاملَ إطلاقاً.
+/// (وهذا نفسُ صنفِ العطل الذي أوقف وصلَ المرحلةِ ٣ — وهنا عُرف سببُه فأُزيل
+/// بالتصميم لا بالتراجع.)
+final dayTablesProvider = Provider<DayTables>((ref) {
+  // نفسُ النبضات التي يراقبها المصدرُ الكامل — فلا يُفقد إبطالٌ.
+  ref.watch(patientsRevProvider);
+  ref.watch(financeRevProvider);
+  ref.watch(apptRevProvider);
+  final repos = ref.watch(reposProvider);
+  final day = getCurrentDate();
+
+  final records =
+      repos.records.getForIncomeDay(day).cast<Map<String, Object?>>();
+  final prosthetics =
+      repos.prosthetics.getForIncomeDay(day).cast<Map<String, Object?>>();
+
+  // كشفُ المعرّفات بلا كتلةٍ، ثم إحضارٌ **بترتيبِ الجدول** — والترتيبُ
+  // شرطُ تكافؤٍ لا زينة: `todayLedgerRows` يفكُّ تعادلَ `createdAt` بترتيبِ
+  // الإدخال، و`debtByPros`/`debtByRecord` يُبنيان بالإسنادِ (الأخيرُ يفوز).
+  final debts = repos.debts
+      .getByIdsInTableOrder({
+        for (final r in records)
+          if (r['debtId'] != null) '${r['debtId']}',
+        ...repos.debts.getIdsByJsonFieldIn(
+            'recordId', [for (final r in records) '${r['id']}']),
+        ...repos.debts.getIdsByJsonFieldIn(
+            'prostheticId', [for (final q in prosthetics) '${q['id']}']),
+      })
+      .cast<Map<String, Object?>>();
+
+  final analysisById = <Object?, Map<String, Object?>>{};
+  for (final rows in [
+    repos.records
+        .getByJsonFieldIn('analysisOf', [for (final r in records) '${r['id']}'])
+        .cast<Map<String, Object?>>(),
+    repos.records.getForDateExact(day).cast<Map<String, Object?>>(),
+  ]) {
+    for (final r in rows) {
+      analysisById.putIfAbsent(r['id'], () => r);
+    }
+  }
+
+  return (
+    records: records,
+    prosthetics: prosthetics,
+    debts: debts,
+    analysisRows: analysisById.values.toList(),
+  );
 });
 
 final moneyTablesProvider = Provider<MoneyTables>((ref) {

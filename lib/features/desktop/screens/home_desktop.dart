@@ -59,7 +59,12 @@ import '../desktop_prefs.dart';
 import '../widgets/context_menu.dart';
 import '../widgets/desktop_dialogs.dart';
 import '../widgets/desktop_table.dart';
-import '../../finance/money_tables.dart' show moneyTablesProvider;
+import '../../finance/money_tables.dart'
+    show
+        dayTablesFromFull,
+        dayTablesProvider,
+        moneyTablesProvider,
+        scopedDayReadsProvider;
 import '../widgets/split_view.dart' show DetailHost;
 import '../../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -179,7 +184,12 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     // الآن: تبديلُ مرشّحٍ = **صفرُ قراءات**، والكتابةُ الحقيقية وحدَها
     // تُبطل الذاكرة. ونفسُ القوائم تصل `todayLedgerRows` و`buildAnalysisIndex`
     // و`dayAnalysesTotals` وخريطةَ الملاحظات ⇒ لا رقمَ يتغيّر.
-    final src = ref.watch(moneyTablesProvider);
+    // م303/ي-9 — دفترُ اليوم يقرأ **يومَه** لا عشرَ سنين (مطفأٌ افتراضياً).
+    // م303/ي-9 — عند الإطفاء (وهو المشحون) تُراقَب الجداولُ الكاملةُ
+    // **مباشرةً كما كان** — لا مزوّدَ وسيطاً (انظر [dayTablesProvider]).
+    final src = ref.watch(scopedDayReadsProvider)
+        ? ref.watch(dayTablesProvider)
+        : dayTablesFromFull(ref.watch(moneyTablesProvider));
     final records = src.records;
     final pros = src.prosthetics;
     final debts = src.debts;
@@ -192,7 +202,8 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
 
     // نظام «التحاليل» — فهرس ربط الصفوف بتحاليلها (عرضاً فقط؛ صفوف
     // التحاليل محروسةٌ خارج الجدول والمالية). يُبنى من كل السجلات مباشرة.
-    final analIndex = buildAnalysisIndex(records);
+    // م303 — من `analysisRows`: صفوفُ اليوم وحدَها لا تكفي الفهرسَ.
+    final analIndex = buildAnalysisIndex(src.analysisRows);
     final today = getCurrentDate();
     // م168 — رؤية التحاليل مركزياً: عمود «التحاليل» وفلترها يظهران حتى
     // يوم الإيقاف (عرض تاريخي) ويختفيان كلياً بعده؛ ومع الإخفاء يُعامل

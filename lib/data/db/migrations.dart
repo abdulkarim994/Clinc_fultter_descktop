@@ -429,6 +429,34 @@ bool _isDupCol(Object e) =>
     w('م302 idx_debts_jpros: $e');
   }
 
+  // ── 6.8) م303 — فهارسُ **يومِ احتسابِ المال** ووصلةِ السجلِّ ───────────
+  //
+  // دفترُ اليوم يعرض **يوماً** ويقرأ **عشرَ سنين** (مقيسٌ: 974.8 مث عند
+  // 42,500 صفٍّ على 120 شهراً). وقراءتُه المقصورةُ شرطُها `incomeDate`
+  // (م101 — يومُ وصولِ المال لا تاريخُ الصف) و`recordId` في جدول الديون
+  // (م93 — الرابطُ الحقيقيُّ يكتبه الحفظُ على صفِّ الدَّين لا على السجل).
+  // وكلاهما **داخلَ كتلةِ JSON** فلا يخدمهما فهرسُ عمود.
+  //
+  // ولا فهرسَ يُضاف لـ`prostheticId` هنا: أضافه م302 (6.7).
+  for (final ix in const [
+    'CREATE INDEX IF NOT EXISTS idx_records_jincome '
+        "ON records(json_extract(data, '\$.incomeDate'));",
+    'CREATE INDEX IF NOT EXISTS idx_pros_jincome '
+        "ON prosthetics(json_extract(data, '\$.incomeDate'));",
+    'CREATE INDEX IF NOT EXISTS idx_debts_jrecord '
+        "ON debts(json_extract(data, '\$.recordId'));",
+    // ووصلةُ التحليل بزيارتِه الأصل — يخدم فهرسَ علامات «التحاليل ✓»
+    // في دفتر اليوم بلا قراءةِ كلِّ السجلات.
+    'CREATE INDEX IF NOT EXISTS idx_records_janalysisof '
+        "ON records(json_extract(data, '\$.analysisOf'));",
+  ]) {
+    try {
+      db.exec(ix);
+    } catch (e) {
+      w('م303 فهرسُ تعبير: $e');
+    }
+  }
+
   // ── 7) Phase 4.2: FTS5 patient-name index + triggers + one-time populate ─
   try {
     for (final stmt in ftsStatements()) {
