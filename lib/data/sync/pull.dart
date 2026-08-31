@@ -20,6 +20,72 @@ import 'transport.dart';
 
 const cursorKey = 'sync.cursor.txid';
 
+/// ══ م301/ي-10 — 🔴 **علامةُ استئنافٍ داخلَ النافذة المثبَّتة** ══
+///
+/// ## العطلُ الذي تُصلحه — منحدرٌ بنيويٌّ لا بطءٌ
+///
+/// كشفه تدقيقُ م292 وأُكِّد بقراءةِ الكود: مؤشّرُ السحب ([cursorKey]) يُكتب في
+/// **موضعٍ واحدٍ فقط** — داخلَ فرعِ «الصفحةُ قصيرةٌ ⇒ النافذةُ استُنزفت
+/// كاملةً». وكلُّ `pullOnce` مسقوفٌ بـ`cycleTimeoutMs` (**20 ثانية** —
+/// `engine.dart`).
+///
+/// ⇒ فحسابٌ لا يكتمل استنزافُه في عشرين ثانية **لا يتقدّم مؤشرُه أبداً**:
+/// الصفوفُ تصل محلياً (الالتزامُ لكلِّ صفحة) لكنّ الدورةَ التالية — كلَّ 30
+/// ثانية — **تعيد سحبَ كلِّ شيءٍ من حيث بدأ**. إلى الأبد، حتى يصادف اتصالٌ
+/// سريعٌ ما يُنجز الاستنزافَ كلَّه تحت السقف.
+///
+/// وهذا **ليس فقدَ بيانات** بل **حرقُ نطاقٍ وبطاريةٍ بلا نهاية** + بقاءُ
+/// بوابةِ الدخول في «يرجى الانتظار». وحسابُ م222 (41 صفحةً) واقعٌ على الحدّ.
+///
+/// ## ولماذا **علامةُ استئنافٍ** لا تقديمُ المؤشِّر
+///
+/// 🔴 دلالةُ [cursorKey] صريحةٌ: **«كلُّ ما دونَه مُطبَّقٌ»**. فكتابتُه بـ`upto`
+/// قبل الاستنزاف **كذبٌ يفقد صفوفاً إلى الأبد** — الصفوفُ بين موضعِ التوقّف
+/// و`upto` لن تُطلب مرّةً أخرى.
+///
+/// فالعلامةُ **منفصلةٌ تماماً**: تحفظ موضعَ المفتاح (`txid`/`seq`) داخلَ
+/// النافذة المثبَّتة، ويبقى [cursorKey] لا يتقدّم إلا عند الاستنزاف الكامل.
+/// أي: **صحّةُ المؤشِّر لا تُمَسّ، والمكرَّرُ وحدَه يُلغى**.
+///
+/// ⚠️ وتُلغى العلامةُ إن تغيّر أيُّ شرطٍ تعتمد عليه:
+///
+///   • تغيّر [cursorKey] (تقدّم من مسارٍ آخر) ⇒ النافذةُ ليست نافذتَها.
+///   • أو اختلف `upto` المثبَّت ⇒ نافذةٌ أخرى، ولا يُستأنف في غيرِ نافذتِه.
+///
+/// وفي كلتا الحالتين يُبدأ من أوّل النافذة — ⇒ **أسوأُ أثرِ خطأٍ في العلامة
+/// هو السلوكُ القديم**، لا نقصُ صفوف.
+const pullResumeKey = 'sync.pull.resume';
+
+/// م301 — موضعُ الاستئناف: النافذةُ (`lower`,`upto`) وموضعُ المفتاح فيها.
+class PullResume {
+  const PullResume({
+    required this.lower,
+    required this.upto,
+    required this.pageTxid,
+    required this.pageSeq,
+  });
+
+  final int lower;
+  final int upto;
+  final int pageTxid;
+  final int pageSeq;
+
+  String encode() => '$lower|$upto|$pageTxid|$pageSeq';
+
+  /// يقرأ العلامةَ، و`null` عند أيِّ شكلٍ غيرِ متوقَّع — **فالفسادُ يُهمَل
+  /// ولا يُفسَّر**: قيمةٌ نصفُ مقروءةٍ أخطرُ من غائبة.
+  static PullResume? decode(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    final p = raw.split('|');
+    if (p.length != 4) return null;
+    final v = [for (final x in p) int.tryParse(x)];
+    if (v.any((x) => x == null)) return null;
+    if (v[1]! <= 0 || v[2]! < 0 || v[3]! < 0) return null;
+    return PullResume(
+        lower: v[0]!, upto: v[1]!, pageTxid: v[2]!, pageSeq: v[3]!);
+  }
+}
+
 /// م73 — أعلى txid حُذف بالأرشفة الباردة على الخادم. يكتبه السحب ويقرؤه
 /// مشغّل الأرشفة لكشف فجوة هذا الجهاز.
 const archiveHorizonKey = 'sync.archive.horizon';
@@ -118,6 +184,23 @@ Future<PullResult> pullOnce(SyncContext ctx) async {
   var pageSeq = 0;
   int? upto; // pinned safe watermark for this drain
 
+  // ── م301 — استئنافٌ من موضعِ التوقّف بدل البدءِ من أوّل النافذة ────────
+  //
+  // بلا هذا: كلُّ انقطاعٍ بسقفِ العشرين ثانية يُعيد سحبَ ما وصل سلفاً —
+  // **إلى الأبد** على حسابٍ كبير. ومع هذا: كلُّ دورةٍ تُقدّم العملَ.
+  //
+  // ⚠️ ولا تُصدَّق العلامةُ إلا إن كانت لـ**نفسِ النافذة**: نفسُ `lower`
+  // بالضبط. وإلا أُهملت — فالسلوكُ يعود إلى القديم بلا نقصِ صفّ.
+  final resumed = PullResume.decode('${getMetaValue(ctx.db, pullResumeKey) ?? ''}');
+  if (resumed != null && resumed.lower == lower) {
+    pageTxid = resumed.pageTxid;
+    pageSeq = resumed.pageSeq;
+    upto = resumed.upto;
+  } else if (resumed != null) {
+    // نافذةٌ قديمة ⇒ تُشطب فوراً فلا تُربك دورةً لاحقة.
+    setMetaValue(ctx.db, pullResumeKey, '');
+  }
+
   for (;;) {
     final page = await ctx.transport.pullChanges(
       lower: lower,
@@ -161,11 +244,26 @@ Future<PullResult> pullOnce(SyncContext ctx) async {
       batches++;
       pageTxid = rows.last.txid;
       pageSeq = rows.last.serverSeq;
+      // 🔴 م301 — يُحفظ الموضعُ **بعد** الدمج والالتزام، لا قبله: فلو
+      // انقطعت الدورةُ هنا فالصفوفُ مطبَّقةٌ فعلاً والعلامةُ تصفها بصدق.
+      // (وحفظُه قبل الدمج يُنتج تخطّياً لصفوفٍ لم تُطبَّق — فقدٌ صامت.)
+      setMetaValue(
+          ctx.db,
+          pullResumeKey,
+          PullResume(
+            lower: lower,
+            upto: upto,
+            pageTxid: pageTxid,
+            pageSeq: pageSeq,
+          ).encode());
     }
 
     // Short page ⇒ the pinned [cursor, safe) window is fully drained.
     if (rows.length < pageSize) {
       if (upto > lower) setMetaValue(ctx.db, cursorKey, '$upto');
+      // م301 — النافذةُ استُنزفت والمؤشرُ تقدّم ⇒ لا معنى للعلامة بعدها،
+      // وبقاؤها يجعل دورةً لاحقةً تستأنف في نافذةٍ منتهية.
+      setMetaValue(ctx.db, pullResumeKey, '');
       // م21 — مكنسة شفاء ما بعد السحب: صفوف وصلت قبل تطبيع الدمج (أو من
       // نسخ أقدم على هذا الجهاز) قد تحمل عمود ربط فارغاً؛ تحديثات
       // idempotent محروسة (لا تمس قيمة حاضرة) تشتق patient_name/patient_id
