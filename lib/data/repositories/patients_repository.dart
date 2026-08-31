@@ -86,6 +86,45 @@ class PatientsRepository extends BaseRepository {
   ColdPhoneSearch? coldPhoneSearch;
   bool Function() isOnline = () => false;
 
+  /// م306/ي-5 — **أسماءُ المرضى التي تحتوي المقطعَ في أيِّ موضع**، بفهرس
+  /// الثلاثيات بدل المرور على خريطةِ المرضى كلِّها.
+  ///
+  /// ## الدلالةُ المضمونة — وهي ما يجعل البندَ آمناً
+  ///
+  /// تُرجع **بالضبط** مجموعةَ `normAr(name).contains(normAr(query))`، وهي
+  /// عينُ الشرطِ الأولِ في `fuzzyMatch`. و`fuzzyScore` يعطي هذه المجموعةَ
+  /// الدرجاتِ 0 (تطابق) و1 (بادئة) و2 (احتواء) — أي **كلَّ ما درجتُه ≤ 2**.
+  /// فما تفقده هي فقط ذيلُ «مسافةِ التحرير» (درجة 3 فأعلى)، **وهو يأتي
+  /// بعدها في الترتيب دائماً**.
+  ///
+  /// ⇒ فالمستدعي يستطيع الاستغناءَ عن المسحِ الكامل **متى كفاه ما هنا**،
+  /// ويعود إليه حين لا يكفي. وهذا عقدٌ يُبنى عليه ترقيمُ القائمة (ي-8).
+  ///
+  /// 🔴 **وحدُّ الثلاثةِ أحرفٍ بنيويٌّ في FTS5**: استعلامٌ أقصرُ يعيد `null`
+  /// — **لا قائمةً فارغة**. والفرقُ جوهريّ: الفارغةُ تعني «لا أحد»،
+  /// و`null` تعني «لا أعرف، اسألِ المسارَ القديم». وخلطُهما يُخفي مرضى.
+  ///
+  /// وكذلك أيُّ فشلٍ (محرّكٌ بلا `trigram`) ⇒ `null` لا فراغ.
+  List<String>? containsNamePids(String? query) {
+    final q = arNorm(query ?? '').trim();
+    if (q.length < 3) return null; // أقصرُ من ثلاثيةٍ ⇒ لا يخدمه الفهرس
+    try {
+      final uid = db.getOwnerUid();
+      final ownerSql =
+          uid != null ? ' AND (p.owner_uid = ? OR p.owner_uid IS NULL)' : '';
+      final match = '"${q.replaceAll('"', '""')}"';
+      final rows = db.query(
+        'SELECT f.pid FROM patients_tri f '
+        'JOIN patients p ON p.rowid = f.rowid '
+        'WHERE f.norm MATCH ? AND p._deleted = 0$ownerSql',
+        uid != null ? [match, uid] : [match],
+      );
+      return [for (final r in rows) '${r['pid']}'];
+    } catch (_) {
+      return null; // لا أعرف ⇒ المسارُ القديم، لا فراغٌ كاذب
+    }
+  }
+
   /// Search patients by name — FTS5 fast path with the normalised index,
   /// falling back to the LIKE scan on ANY failure (behaviour can only
   /// improve, never regress).
