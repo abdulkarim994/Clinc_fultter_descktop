@@ -472,5 +472,27 @@ bool _isDupCol(Object e) =>
     w('phase4.2 FTS build: $e');
   }
 
+  // ── 7.1) م306/ي-5: فهرسُ **الثلاثيات** لبحثِ المقاطع ──────────────────
+  //
+  // نظيرُ 7 حرفاً بحرف، بمُقطِّعٍ آخر. انظر [patientsTrigramStatements]
+  // للسبب المقيس (م305: `unicode61` يفقد **كلَّ** مطابقاتِ وسطِ الكلمة).
+  //
+  // ⚠️ **يفشل بسلام**: `trigram` يلزمه SQLite ≥ 3.34 (ومحرّكُنا 3.49.1 —
+  // فُحص). وعلى محرّكٍ أقدمَ يُبتلع الخطأُ فيبقى البحثُ على مسارِه الحالي
+  // بلا نقصان — فالقارئُ الجديدُ **مطفأٌ بمفتاحه** أصلاً.
+  try {
+    for (final stmt in patientsTrigramStatements()) {
+      db.exec(stmt);
+    }
+    if (!db.flagExists(MigrationFlags.phase43)) {
+      db.exec('DELETE FROM patients_tri;');
+      db.exec('''INSERT INTO patients_tri(rowid, pid, norm)
+        SELECT rowid, id, ${arNormSql('name')} FROM patients WHERE name IS NOT NULL;''');
+      db.setFlag(MigrationFlags.phase43);
+    }
+  } catch (e) {
+    w('م306 phase4.3 trigram build: $e');
+  }
+
   return (syncColsPromoted: syncColsPromoted);
 }

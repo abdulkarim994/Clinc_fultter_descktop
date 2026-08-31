@@ -432,6 +432,51 @@ abstract final class MigrationFlags {
   static const phaseA = 'phoneA_identity_backfilled';
   static const phaseH = 'phaseH_clinic_scope_backfilled';
   static const phase42 = 'phase42_fts_built';
+
+  /// م306/ي-5 — فهرسُ الثلاثيات (بحثُ المقاطع في أيِّ موضع).
+  static const phase43 = 'phase43_trigram_built';
+}
+
+/// م306/ي-5 — فهرسُ **الثلاثيات** لأسماء المرضى: بحثُ مقطعٍ في أيِّ موضع.
+///
+/// ## لماذا فهرسٌ ثانٍ ولم يكفِ `patients_fts`
+///
+/// م305 قاس الفجوةَ على 7,500 مريضاً: `patients_fts` مبنيٌّ بـ`unicode61`
+/// فيطابق **بادئاتِ الكلمات** وحدَها. والبحثُ الحاليُّ أوّلُ شرطٍ فيه
+/// `n.contains(q)` — مقطعٌ في **أيِّ** موضع. فالفرقُ مقيسٌ لا متوقَّع:
+///
+/// | ما يكتبه المالك | الحالي | `unicode61` |
+/// |---|---|---|
+/// | بادئةُ الاسم | 758 | 758 ✅ |
+/// | **مقطعٌ من وسطِ كلمة** | 758 | **0** 🔴 |
+///
+/// ⇒ وصلُ الفهرس القائم كما هو **يُخفي مرضى موجودين**. ومُقطِّعُ الثلاثيات
+/// يطابق أيَّ مقطعٍ بطولِ ثلاثةٍ فأكثر — وهي **دلالةُ `contains` نفسُها**.
+///
+/// 🔴 **ولا يُلمس `patients_fts`**: يبقى كما هو لمن يستعمله، ويُضاف هذا
+/// إلى جانبه. وهما **مشتقّان من نفسِ العمود بنفسِ التطبيع** (`arNormSql`)
+/// وتبنيهما القاعدةُ بمحفّزاتها ⇒ **لا مصدرَ حقيقةٍ ثانياً يتقادم**.
+///
+/// ⚠️ **وحدُّ الثلاثة أحرفٍ بنيويٌّ في FTS5**: استعلامٌ أقصرُ لا يُخدَم
+/// بهذا الفهرس، فيبقى لمساره القديم. وذاك مطابقٌ للسلوك الحالي لا انتقاصٌ
+/// منه: `fuzzyMatch` نفسُها تفرّع عند `q.length <= 2`.
+List<String> patientsTrigramStatements() {
+  final norm = arNormSql('new.name');
+  return [
+    '''CREATE VIRTUAL TABLE IF NOT EXISTS patients_tri USING fts5(
+         pid UNINDEXED, norm, tokenize = 'trigram'
+       );''',
+    '''CREATE TRIGGER IF NOT EXISTS patients_tri_ai AFTER INSERT ON patients BEGIN
+         INSERT INTO patients_tri(rowid, pid, norm) VALUES (new.rowid, new.id, $norm);
+       END;''',
+    '''CREATE TRIGGER IF NOT EXISTS patients_tri_au AFTER UPDATE OF name, id ON patients BEGIN
+         DELETE FROM patients_tri WHERE rowid = old.rowid;
+         INSERT INTO patients_tri(rowid, pid, norm) VALUES (new.rowid, new.id, $norm);
+       END;''',
+    '''CREATE TRIGGER IF NOT EXISTS patients_tri_ad AFTER DELETE ON patients BEGIN
+         DELETE FROM patients_tri WHERE rowid = old.rowid;
+       END;''',
+  ];
 }
 
 /// Build the FTS5 DDL (virtual table + triggers) using the shared arNorm SQL.
