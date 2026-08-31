@@ -33,6 +33,71 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 good "كل حقول الاعتماد التسعة موجودة"
 
+# ── 0-ب) 🔴 وشكلُ كلِّ قيمةٍ لا وجودُها فقط ─────────────────────────────
+#
+# **عطلٌ وقع فعلاً (2026-08-31)**: بُنيت نسخةٌ موقَّعةٌ سليمةُ البصمة تماماً
+# (التحققاتُ الخمسُ كلُّها خضراء)، ثم **فشل الدخولُ عبر Supabase وحسابِ غوغل
+# عند المالك**. والسبب:
+#   • SUPABASE_ANON_KEY = 24 حرفاً بلا بادئة (الحقيقيُّ ~46).
+#   • SUPABASE_URL = 53 حرفاً بزوائد (الصحيحُ 40 بالضبط).
+#
+# وهذا السكربتُ **مرّ خضراءَ** لأنه كان يفحص الوجودَ وحجمَ المخزنِ والبصمةَ
+# وحدَها — فأُهدرت ساعتا بناءٍ ونسخةٌ لا تعمل. والدرس: **الوجودُ ليس صحّة.**
+#
+# ⚠️ ولا تُطبع قيمةٌ ولا جزءٌ منها — الفحصُ على الشكل والطول فقط.
+shape_fail=0
+shape_bad() { bad "$1"; say "   ↳ $2"; shape_fail=1; }
+
+case "$SUPABASE_URL" in
+  https://*.supabase.co) : ;;
+  *) shape_bad "SUPABASE_URL شكلُه غير متوقَّع (طول ${#SUPABASE_URL})" \
+       "المتوقَّع https://<ref>.supabase.co بلا مسافةٍ ولا / في الآخر" ;;
+esac
+[ "${#SUPABASE_URL}" -le 45 ] || shape_bad \
+  "SUPABASE_URL طويلٌ جداً (${#SUPABASE_URL}) — زائدةٌ أو مسافةٌ أو سطرٌ جديد" \
+  "المتوقَّع نحو 40 حرفاً"
+
+case "$SUPABASE_ANON_KEY" in
+  sb_publishable_*) : ;;
+  eyJ*) shape_bad "SUPABASE_ANON_KEY هو الـJWT القديم" \
+          "م84: استعمل المفتاحَ الحديث sb_publishable_…" ;;
+  *) shape_bad "SUPABASE_ANON_KEY بادئتُه غير معروفة (طول ${#SUPABASE_ANON_KEY})" \
+       "المتوقَّع أن يبدأ بـsb_publishable_" ;;
+esac
+[ "${#SUPABASE_ANON_KEY}" -ge 30 ] || shape_bad \
+  "SUPABASE_ANON_KEY قصيرٌ جداً (${#SUPABASE_ANON_KEY})" \
+  "الحقيقيُّ نحو 46 حرفاً — تأكّدْ أنك نسختَه كاملاً"
+
+case "$GOOGLE_WEB_CLIENT_ID" in
+  *.apps.googleusercontent.com) : ;;
+  *) shape_bad "GOOGLE_WEB_CLIENT_ID لا ينتهي بـ.apps.googleusercontent.com" \
+       "من Google Cloud ← Credentials ← OAuth Web client" ;;
+esac
+
+case "$R2_WORKER" in
+  https://*) : ;;
+  *) shape_bad "R2_WORKER ليس رابطاً يبدأ بـhttps://" \
+       "عاملُ الأشعة على workers.dev" ;;
+esac
+
+for v in PHONE_IDENTITY COLD_FETCH; do
+  case "${!v}" in
+    0|1) : ;;
+    *) shape_bad "$v يجب أن يكون 0 أو 1" \
+         "⚠️ ويطابقُ الإنتاج — تغييرُه يفصم هويةَ المرضى" ;;
+  esac
+done
+
+if [ "$shape_fail" -eq 1 ]; then
+  say ""
+  say "🔴 قيمةٌ أو أكثرُ شكلُها خاطئ — **لا تبنِ**."
+  say "   نسخةٌ تُبنى بمفتاحٍ خاطئٍ تُوقَّع بنجاحٍ (البصمةُ سليمة!) ثم **يفشل"
+  say "   الدخولُ عند المالك**، فتُهدَر ساعتا بناءٍ ولا يظهر السببُ في أيِّ سجلّ."
+  say "   صحّحِ القيمَ في بطاقة المهارة ثم أعد التشغيل."
+  exit 1
+fi
+good "شكلُ كلِّ القيم صحيح (بلا طبعِ أيِّ قيمة)"
+
 mkdir -p "$REPO/tool" "$REPO/android/app"
 
 # ── 1) tool/cloud.env — بتعليقاته الأصلية (توثيق قرارات لا ضجيج) ───────────
