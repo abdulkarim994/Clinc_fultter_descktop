@@ -33,6 +33,8 @@ import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
 import '../../labs/labs_logic.dart';
+// م293 — المصدرُ المالُّ المذكَّرُ المشترك (م260/ب-1).
+import '../../finance/money_tables.dart' show moneyTablesProvider;
 import '../../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../../print/reports.dart'
     show labMonthReportPdf, labsValuesPdf;
@@ -118,13 +120,29 @@ class _DesktopLabsScreenState extends ConsumerState<DesktopLabsScreen> {
     final labs = cfg['labs'] is List
         ? [for (final l in cfg['labs'] as List) '$l']
         : <String>[];
-    final repos = ref.watch(reposProvider);
     final cur = ref.watch(currencyProvider);
     // م161 — نطاق الشهر المختار (تصفير تلقائي مطلع كل شهر كالهاتف).
     final month = ref.watch(selectedMonthProvider);
-    final prosthetics = repos.prosthetics.getAll();
-    final debts = repos.debts.getAll();
-    final records = repos.records.getAll();
+    // ── م293 — 🔴 **ثلاثةُ مسوحٍ كاملةٍ لكلِّ حرفِ بحث** ⇒ المصدرُ المذكَّر ──
+    //
+    // كشفه تدقيقُ م292: كانت هنا ثلاثُ `getAll()` **داخل `build`**،
+    // و`onSearch` ينادي `setState` بلا تأجيل ⇒ **ثلاثةُ مسوحٍ كاملةٍ بين
+    // كلِّ ضغطةِ حرفٍ وظهورِه**. نفسُ عيبِ توأمِها الهاتفيّ.
+    //
+    // 🔴 **ولا تُقصَر هنا خلافاً للهاتف — والفرقُ دلاليٌّ لا تحسينيّ**:
+    // `labCases` (`labs_logic.dart:34`) تمرّ على **كلِّ** تركيبات المختبر
+    // **بلا أيِّ ترشيحٍ بالشهر** — فهذه الشاشةُ تعرض تاريخَ المختبر كلَّه
+    // لا شهراً. ثم تصل كلَّ تركيبةٍ بدَينها (`prostheticId`) ودفعاتِ ذلك
+    // الدَّين (`debtId`) — وكلُّها **عابرةٌ للشهور بطبيعتها**.
+    //
+    // فتقصيرُ أيٍّ من الثلاثة هنا يُخفي حالاتٍ ويقلب حالةَ التحصيل من
+    // «محصّل» إلى «دَين» **صامتاً**. ⇒ التصحيحُ **تذكيرٌ لا تضييق**: نفسُ
+    // الصفوف بالضبط، مبنيّةً مرّةً لكلِّ نبضةِ بيانات لا لكلِّ إطار.
+    // وهو نمطُ م260/ب-1 حرفياً («من المصدر المذكَّر لا قراءتين كاملتين»).
+    final tb = ref.watch(moneyTablesProvider);
+    final prosthetics = tb.prosthetics;
+    final debts = tb.debts;
+    final records = tb.records;
 
     // ── خلاصات المختبرات (عدّادات) — من labs_logic بلا تعديل ──
     final summaries = <_LabSummary>[];

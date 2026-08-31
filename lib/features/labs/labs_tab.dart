@@ -18,6 +18,8 @@ import '../print/treatment_tables.dart' show formatNumber;
 import 'lab_logo.dart';
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import 'labs_logic.dart';
+// م293 — المصدرُ المالُّ المذكَّرُ المقصور (م280/ي-1).
+import '../finance/money_tables.dart' show monthMoneyTablesProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 class LabsTab extends ConsumerWidget {
@@ -81,8 +83,25 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
     final month = ref.watch(selectedMonthProvider);
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
-    final repos = ref.watch(reposProvider);
-    final prosthetics = repos.prosthetics.getAll();
+    // ── م293 — 🔴 مسحٌ كاملٌ **لكلِّ حرفٍ يُكتب** ⇒ مصدرٌ مذكَّرٌ مقصور ──
+    //
+    // كشفه تدقيقُ م292: كان هنا `repos.prosthetics.getAll()` **داخل
+    // `build`**، و`onChanged` في حقل البحث ينادي `setState` بلا تأجيل ⇒
+    // مسحٌ كاملٌ للجدول **بين كلِّ ضغطةِ حرفٍ وظهورِه**. وهو نصُّ قاعدة
+    // §17-١ («لا `getAll()` في `build` ولا في `onChanged`») منقوضاً في
+    // الموضعين معاً، ونصُّ العيبِ الذي أُصلح في م225 لشاشةٍ أخرى.
+    //
+    // والتصحيحُ **بلا مزوّدٍ جديد**: `labCards`/`labMonthRows` تُرشّحان
+    // بـ`p['date'].startsWith(month)` — أي **بالشهر وبعمودِ `date` نفسِه**
+    // الذي بُني له `idx_pros_date` في م279. فالمصدرُ المقصورُ القائم يعطي
+    // **نفسَ الصفوف بالضبط**، مذكَّرةً مرّةً لكلِّ نبضةِ بيانات لا لكلِّ
+    // إطار. ولو كان مفتاحُ التقصير مطفأً رجع المصدرُ كاملاً — والترشيحُ
+    // بالشهر قائمٌ في `labMonthRows` على أيِّ حال، فالمخرَجُ واحدٌ في
+    // الحالين.
+    //
+    // ⚠️ والترشيحُ بالنصِّ يبقى في `build` على **البطاقات الجاهزة** (عددُ
+    // المختبرات، لا عددُ الصفوف) — مسحٌ خطّيٌّ رخيصٌ لا يمسّ القاعدة.
+    final prosthetics = ref.watch(monthMoneyTablesProvider(month)).prosthetics;
 
     final q = _searchCtl.text.trim();
     final cards = [
@@ -277,9 +296,11 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
     final month = ref.watch(selectedMonthProvider);
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
-    final repos = ref.watch(reposProvider);
+    // م293 — نظيرُ الإصلاح أعلاه في شاشةِ مختبرٍ واحد: نفسُ العيب (مسحٌ
+    // كاملٌ في `build` مع `onChanged → setState`) ونفسُ التصحيح.
     final allRows = labMonthRows(widget.lab,
-        prosthetics: repos.prosthetics.getAll(), month: month);
+        prosthetics: ref.watch(monthMoneyTablesProvider(month)).prosthetics,
+        month: month);
     final q = _searchCtl.text.trim();
     final rows = [
       for (final r in allRows)

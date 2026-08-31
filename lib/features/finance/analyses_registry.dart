@@ -94,9 +94,16 @@ List<Map<String, Object?>> analysesRegistryRows(
 ///     صفٍّ مفكوكٍ إلى الذاكرة أصلاً — وهو الأهمُّ على الهاتف.
 ///   • الخزينةُ ثم التحاليل ⇒ **زيادةُ ~43 مث** مرّةً لكلِّ نبضة.
 ///
-/// والمقايضةُ مقبولةٌ لأنّ الكلفةَ الثابتةَ تصير **متناسبةً مع المعروض**، فلا
-/// تنمو مع عمرِ العيادة — وهو غرضُ الحزمة ي كلِّها. ⚠️ ولو ظهر عكسُ ذلك عند
-/// المالك فالمخرجُ لحظيٌّ: `scopedAnalysesReads: false`.
+/// والمقايضةُ مقبولةٌ لأنّ الكلفةَ تصير **متناسبةً مع المعروض**. ⚠️ ولو ظهر
+/// عكسُ ذلك عند المالك فالمخرجُ لحظيٌّ: `scopedAnalysesReads: false`.
+///
+/// 🔴 **وتصحيحُ زعمٍ كتبتُه هنا (م293)**: كان مكتوباً «فلا تنمو مع عمرِ
+/// العيادة» — **وهذا غيرُ دقيق**، وأمسكه تدقيقُ م292. الترشيحُ على **علمٍ**
+/// (`isAnalysis`) لا على **تاريخ**: فنسبةُ صفوف التحاليل ثابتةٌ (11.6%) لكنّ
+/// **عددَها ينمو مع العمر** — نحو 70 ألف صفٍّ بعد عشر سنين. فالصحيح: تنمو
+/// **أبطأَ 8.6×**، لا «لا تنمو». والفرقُ ليس لفظياً: البندُ الذي «لا ينمو»
+/// يُشطب من الحزمة ي، والذي «ينمو أبطأ» يبقى فيها حتى يُقصَر بتاريخٍ أيضاً.
+/// ⇒ **ولا تُبشّر بمكسبٍ أوسعَ من قياسه** (قاعدةُ المالك ١٠).
 ///
 /// ⚠️ **ولا يُنقل الترشيحُ النصّيُّ ولا الفرزُ إلى القاعدة**: `jsTruthy` هو
 /// الحكمُ (قد تكون القيمةُ `true` أو `1` أو `"true"`)، ومنعُ التكرار
@@ -111,6 +118,58 @@ bool scopedAnalysesReadsEnabled(Map<String, Object?> config) {
 
 final scopedAnalysesReadsProvider = Provider<bool>(
     (ref) => scopedAnalysesReadsEnabled(ref.watch(appConfigProvider)));
+
+/// ══ م293 — 🔴 وجدولُ الحركات كان يمسح الثلاثةَ **في كلِّ إطار** ══
+///
+/// م291 ضيّق **مزوّدَ الصفوف** إلى 11.6%، وأعاد المالكُ البلاغَ. وكشف تدقيقُ
+/// م292 السبب: `_movesTable` — التي تُنادى من `build` — كانت تقرأ
+/// `records` + `prosthetics` + `debts` **كاملةً** وتبني فوقها `IdentityIndex`
+/// و`rawByCanon` في **كلِّ** إعادةِ بناء. فالمكسبُ ذهب إلى قراءةِ الصفوف
+/// وبقي أثقلُ جزءٍ خارجَه. **درسٌ منهجيّ: تضييقُ مزوّدٍ لا يعني تضييقَ
+/// الشاشة — تُقاس `build` نفسُها.**
+///
+/// 🔴 **ولا يُقصَر أيٌّ من الثلاثة — والسببُ دلاليٌّ محسوم (م181)**:
+/// `IdentityIndex` يحلّ هويةَ صفٍّ **بالمشي على الروابط** (`analysisOf` ⇐
+/// `debtId` ⇐ `recordId`)، وصفُّ التحليل غالباً **بلا هاتف** (على قاعدة
+/// المالك: 106 صفَّ سجلٍّ فقط من 8,693 يحمل هاتفاً). فتقصيرُ القوائم يقطع
+/// السلسلةَ ⇒ **الصفُّ يُنسب إلى سميِّ صاحبه أو يفقد هويته**، وهو خطأُ
+/// **هويةِ مريضٍ** لا خطأُ سرعة. و`rawByCanon` كذلك يحتاج «أيَّ صفٍّ يشارك
+/// الهوية» (م190) فهو عابرٌ للشهور بنيوياً.
+///
+/// ⇒ فالتصحيحُ **تذكيرٌ لا تضييق**: نفسُ البِنى بنفسِ المدخلات، تُبنى مرّةً
+/// لكلِّ نبضةِ بيانات. فتُدفع الكلفةُ عند الفتح مرّةً، **وتصير كلُّ نقرةِ
+/// فلترٍ وكلُّ حرفٍ مجانيةً** — وذاك ما يُحسّ «بطئاً» فعلاً.
+///
+/// ⚠️ ويُشارك هذا المزوّدَ مسارُ **الطباعة** (`_print`) الذي كان يُعيد بناءَ
+/// البِنى الثلاثِ نفسِها — فلا نسختان تفترقان.
+typedef AnalysesPhoneIndex = ({
+  Map<String, Map<String, Object?>> byId,
+  IdentityIndex idx,
+  Map<String, String> rawByCanon,
+});
+
+final analysesPhoneIndexProvider = Provider<AnalysesPhoneIndex>((ref) {
+  // نبضاتُ البيانات نفسُها التي يراقبها المصدرُ المشترك.
+  ref.watch(financeRevProvider);
+  ref.watch(patientsRevProvider);
+  final repos = ref.watch(reposProvider);
+  final recs = repos.records.getAll().cast<Map<String, Object?>>();
+  final pros = repos.prosthetics.getAll().cast<Map<String, Object?>>();
+  final dbts = repos.debts.getAll().cast<Map<String, Object?>>();
+  final rawByCanon = <String, String>{};
+  for (final row in [...recs, ...pros, ...dbts]) {
+    final d = '${row['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
+    if (d.isEmpty) continue;
+    // `putIfAbsent` بقصد: **الأوّلُ يفوز** — نفسُ دلالةِ الكود السابق
+    // حرفياً. وتبديلُها بـ`[]=` يجعل الأخيرَ يفوز فيتغيّر الرقمُ المعروض.
+    rawByCanon.putIfAbsent(normPhone(d), () => d);
+  }
+  return (
+    byId: {for (final r in recs) '${r['id']}': r},
+    idx: IdentityIndex(recs, pros, dbts),
+    rawByCanon: rawByCanon,
+  );
+});
 
 final analysesRegistryRowsProvider = Provider<List<Map<String, Object?>>>((ref) {
   if (!ref.watch(scopedAnalysesReadsProvider)) {
@@ -539,20 +598,12 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     final fs = widget.dense ? 11.5 : 12.5;
     final gap = widget.dense ? 8.0 : 10.0;
     // م189 — مصدر أرقام عمود الهاتف: صفوف السجلات بمعرّفاتها (للوراثة عن
-    // الزيارة الأصل) + الحلّال الموروث احتياطاً. يُبنى مرة واحدة للجدول.
-    final repos = ref.read(reposProvider);
-    final allRecs = repos.records.getAll().cast<Map<String, Object?>>();
-    final byId = {for (final r in allRecs) '${r['id']}': r};
-    final allPros = repos.prosthetics.getAll().cast<Map<String, Object?>>();
-    final allDebts = repos.debts.getAll().cast<Map<String, Object?>>();
-    final idIdx = IdentityIndex(allRecs, allPros, allDebts);
-    // م190 — قانوني ⇒ خام: ليُعرض الرقم بصفر البدء كما كتبه المالك.
-    final rawByCanon = <String, String>{};
-    for (final row in [...allRecs, ...allPros, ...allDebts]) {
-      final d = '${row['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
-      if (d.isEmpty) continue;
-      rawByCanon.putIfAbsent(normPhone(d), () => d);
-    }
+    // الزيارة الأصل) + الحلّال الموروث احتياطاً.
+    // م293 — ومن **المزوّد المذكَّر** لا ثلاثةِ مسوحٍ في كلِّ إطار.
+    final ph = ref.watch(analysesPhoneIndexProvider);
+    final byId = ph.byId;
+    final idIdx = ph.idx;
+    final rawByCanon = ph.rawByCanon;
     num visibleSum = 0;
     for (final r in rows) {
       visibleSum += jsNumOr0(r['amount']);
@@ -889,18 +940,12 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   Future<void> _print(List<_JMap> rows, String cur) async {
     final fonts = await loadPdfBrand(ref);
     final n = formatNumber;
-    final repos = ref.read(reposProvider);
-    final allRecs = repos.records.getAll().cast<Map<String, Object?>>();
-    final byId = {for (final r in allRecs) '${r['id']}': r};
-    final allPros = repos.prosthetics.getAll().cast<Map<String, Object?>>();
-    final allDebts = repos.debts.getAll().cast<Map<String, Object?>>();
-    final idIdx = IdentityIndex(allRecs, allPros, allDebts);
-    final rawByCanon = <String, String>{};
-    for (final row in [...allRecs, ...allPros, ...allDebts]) {
-      final d = '${row['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
-      if (d.isEmpty) continue;
-      rawByCanon.putIfAbsent(normPhone(d), () => d);
-    }
+    // م293 — من المزوّد المذكَّر نفسِه الذي يستعمله الجدول، فلا تفترق
+    // أرقامُ الطباعة عن أرقام الشاشة ولا يُبنى الفهرسُ مرّتين.
+    final ph = ref.read(analysesPhoneIndexProvider);
+    final byId = ph.byId;
+    final idIdx = ph.idx;
+    final rawByCanon = ph.rawByCanon;
     num sum = 0;
     final tableRows = <List<String>>[];
     for (final r in rows) {
