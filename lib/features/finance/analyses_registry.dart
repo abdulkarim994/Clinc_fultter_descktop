@@ -31,6 +31,7 @@ import '../settings/analyses3.dart' show kTriAnalysesName, triAnalysesEnabled;
 import '../../core/utils/ar_normalize.dart' show normPhone;
 import '../patients/patient_profile_screen.dart' show PatientProfileScreen;
 import '../patients/patients_logic.dart' show IdentityIndex, identityOfRow;
+import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import 'analyses_filter.dart'
     show currentMonthTotal, filterAnalysesRows;
@@ -74,8 +75,52 @@ List<Map<String, Object?>> analysesRegistryRows(
 /// (المصدرُ المذكَّرُ المشترك) فيُبنى **مرّةً لكلِّ نبضةِ بيانات** لا مرّةً
 /// لكلِّ إطار. والترشيحُ بالنصِّ يبقى في `build` — وهو مسحٌ خطّيٌّ رخيصٌ على
 /// صفوف **التحاليل** وحدَها (١٢ صفاً عند المالك) لا على الجدول كلِّه.
+/// ══ م291/ي-8 — 🔴 والترشيحُ نزل إلى القاعدة: **11.6% تُقرأ لا 100%** ══
+///
+/// م276 (فوق) أصلح «مرّةً لكلِّ إطار» ⇒ «مرّةً لكلِّ نبضة». وبقي أنّ النبضةَ
+/// الواحدةَ تقرأ **الجدولَ كلَّه**. وأعاد المالكُ البلاغَ بعد م288: «السجلاتُ
+/// والتحاليلُ عندما أفتحهم لحدِّ الآن فيها بطء».
+///
+/// والمقيسُ على قاعدته: **1,010 صفَّ تحليلٍ من 8,693** = 11.6%. فيُرشَّح في
+/// القاعدة: **142.4 مث ⇒ 42.8 مث · ×3.3**، وحارسُ التطابق يعطي **1,853 صفّاً
+/// من المسارين معاً** — لا «أسرعُ وأنقص».
+///
+/// 🔴 **وثمنٌ أُعلنه ولا أُخفيه**: `moneyTablesProvider` مصدرٌ **مشترَك**، فلو
+/// كانت الخزينةُ قد بنته سلفاً كانت التحاليلُ تقرأ منه **بلا كلفةٍ إطلاقاً**.
+/// وبعد هذا التغيير تدفع التحاليلُ استعلامَها الخاصَّ (~43 مث) **مرّةً لكلِّ
+/// نبضة** حتى في تلك الحالة. فالميزانُ:
+///
+///   • التحاليلُ أوّلاً (أو وحدَها) ⇒ **توفيرُ ~100 مث** وعدمُ تحميلِ 8,500
+///     صفٍّ مفكوكٍ إلى الذاكرة أصلاً — وهو الأهمُّ على الهاتف.
+///   • الخزينةُ ثم التحاليل ⇒ **زيادةُ ~43 مث** مرّةً لكلِّ نبضة.
+///
+/// والمقايضةُ مقبولةٌ لأنّ الكلفةَ الثابتةَ تصير **متناسبةً مع المعروض**، فلا
+/// تنمو مع عمرِ العيادة — وهو غرضُ الحزمة ي كلِّها. ⚠️ ولو ظهر عكسُ ذلك عند
+/// المالك فالمخرجُ لحظيٌّ: `scopedAnalysesReads: false`.
+///
+/// ⚠️ **ولا يُنقل الترشيحُ النصّيُّ ولا الفرزُ إلى القاعدة**: `jsTruthy` هو
+/// الحكمُ (قد تكون القيمةُ `true` أو `1` أو `"true"`)، ومنعُ التكرار
+/// بالمعرّف والفرزُ يبقيان في Dart **حرفياً** — فالتغييرُ يضيّق **ما يُقرأ**
+/// ولا يمسّ **كيف يُحكم**.
+bool scopedAnalysesReadsEnabled(Map<String, Object?> config) {
+  final v = config['scopedAnalysesReads'];
+  if (v == null) return true; // غائبٌ ⇒ الافتراضُ الجديد
+  if (v is bool) return v; // منطقيٌّ صريحٌ ⇒ يُحترم (ومنه مخرجُ الطوارئ)
+  return false; // نوعٌ لا نثق به ⇒ السلوكُ القديم (درسُ م288)
+}
+
+final scopedAnalysesReadsProvider = Provider<bool>(
+    (ref) => scopedAnalysesReadsEnabled(ref.watch(appConfigProvider)));
+
 final analysesRegistryRowsProvider = Provider<List<Map<String, Object?>>>((ref) {
-  return analysesRegistryRows(ref.watch(moneyTablesProvider).records);
+  if (!ref.watch(scopedAnalysesReadsProvider)) {
+    return analysesRegistryRows(ref.watch(moneyTablesProvider).records);
+  }
+  // نبضةُ البيانات نفسُها التي يراقبها المصدرُ المشترك — فلا يتقادم السجل.
+  ref.watch(financeRevProvider);
+  ref.watch(patientsRevProvider);
+  return analysesRegistryRows(
+      ref.watch(reposProvider).records.getWhereJsonFlagPresent('isAnalysis'));
 });
 
 /// م154 — شاشة «إيراد التحاليل الثلاثية» داخل السجلات (الهاتف): السجل
