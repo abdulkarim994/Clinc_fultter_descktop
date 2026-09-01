@@ -21,6 +21,8 @@ import 'dart:io';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/license/clinic_access.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
+import 'package:dental_clinic_flutter/features/auth/license_service.dart'
+    show LicenseService;
 import 'package:dental_clinic_flutter/features/settings/clinic_admin.dart';
 import 'package:dental_clinic_flutter/features/settings/clinic_write_guard.dart';
 import 'package:dental_clinic_flutter/features/settings/settings_actions.dart'
@@ -129,6 +131,18 @@ void main() {
 
       expect(renameClinicCascade(repos, 'ب', 'ب المحدثة'), 1);
       expect(repos.records.getById('r1')?['clinic'], 'ب المحدثة');
+
+      // 🔴 م318 — وإعادةُ التسمية **عمليةٌ من شقّين**: كنسُ الصفوف
+      // والإعدادات، ثم حملُ الاسم إلى `active_clinics`. والشاشةُ تفعلهما
+      // معاً (`_carryActiveClinicRename`).
+      //
+      // وبلا الشقِّ الثاني تبقى القائمةُ النشطةُ على الاسم القديم فتبطل —
+      // وهو **بلاغُ المالك نفسُه**: «بصير عيادتين نشطات بدل وحدة». وكان
+      // ذلك يفتح الحدَّ كلَّه؛ وبعد الفشلِ الآمن صار يُعيد الحسمَ إلى
+      // أوّلِ `max` بالترتيب ⇒ «ب المحدثة» ليست النشطةَ فتُرفض تسميتُها.
+      //
+      // فيُستدعى الشقُّ الثاني هنا كما تفعل الشاشةُ حرفياً.
+      expect(LicenseService(db).renameActiveClinic('ب', 'ب المحدثة'), isTrue);
 
       expect(renameClinicNewOnly(repos, 'ب المحدثة', 'ب الأحدث'), isTrue);
       final cfg =

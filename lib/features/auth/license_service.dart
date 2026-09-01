@@ -405,6 +405,51 @@ class LicenseService {
     ];
   }
 
+  /// ══ م318 — إعادةُ تسميةِ عيادةٍ **تحمل معها اختيارَ النشطة** ══
+  ///
+  /// `active_clinics` تعيش في حمولة الترخيص، وإعادةُ التسمية تكنس الصفوفَ
+  /// والإعداداتِ ولا تمسّها ⇒ يبقى الاختيارُ على الاسم القديم فيبطل
+  /// (`hasValidActive == false`). وقد كان ذلك **يفتح الحدَّ كلَّه** (م318 في
+  /// `clinic_access.dart`)؛ وبعد الفشلِ الآمن صار يُغلقه ويطلب اختياراً
+  /// جديداً — وكلاهما إزعاجٌ لا داعيَ له، فالمالكُ **لم يغيّر اختياره** بل
+  /// غيّر اسماً.
+  ///
+  /// فتُعاد التسميةُ **داخل التخبئة** فوراً (تعمل أوفلاين)، ويتكفّل
+  /// [setActiveClinics] بإبلاغ الخادم حين يتوفّر اتصال.
+  ///
+  /// 🔴 ولا تُنشئ خانةً ولا تُوسّع الحدّ: **استبدالُ اسمٍ باسمٍ** لا غير —
+  /// فلو لم يكن القديمُ نشطاً لم يتغيّر شيء، ولا يزيد الطولُ بحال.
+  /// يعيد `true` إن كان الاسمُ القديمُ ضمن النشطة فعلاً.
+  bool renameActiveClinic(String oldName, String newName) {
+    final from = oldName.trim();
+    final to = newName.trim();
+    if (from.isEmpty || to.isEmpty || from == to) return false;
+    final cache = Map<String, Object?>.from(_cache);
+    final f = cache['features'];
+    if (f is! Map) return false;
+    final feats = Map<String, Object?>.from(f);
+    final a = feats['active_clinics'];
+    if (a is! List) return false;
+    var hit = false;
+    final next = <String>[];
+    for (final e in a) {
+      final s = '$e'.trim();
+      if (s.isEmpty) continue;
+      if (s == from) {
+        hit = true;
+        // الاسمُ الجديدُ قد يكون نشطاً سلفاً (دمجُ اسمين) ⇒ لا يُكرَّر.
+        if (!next.contains(to)) next.add(to);
+      } else if (!next.contains(s)) {
+        next.add(s);
+      }
+    }
+    if (!hit) return false;
+    feats['active_clinics'] = next;
+    cache['features'] = feats;
+    _writeMeta(_kCache, jsonencodeSafe(cache));
+    return true;
+  }
+
   /// مسح تخبئة الترخيص (تبديل حساب).
   void reset() {
     for (final k in [_kCache, _kCacheAt, _kLastServer]) {

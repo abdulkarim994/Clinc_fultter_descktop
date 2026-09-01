@@ -105,6 +105,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     with WidgetsBindingObserver {
   _GateState _state = _GateState.loading;
   bool _welcomeOut = false;
+  /// م318/ب — أثناء تنفيذ «إصلاح واستعادة».
+  bool _repairing = false;
   // المرحلة هـ — لقطةٌ واحدةٌ لتسلسل إشعارات فتح التطبيق: تشتعل مرةً فقط
   // عند أول عبورٍ لحالة `done` في عمر هذه البوابة (لا تتكرر مع إعادة البناء).
   bool _notifShown = false;
@@ -1739,6 +1741,63 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   ///  معالجَ الإعداد — فيُطلب من صاحب حسابٍ فيه خمسُ عيادات أن يكتبها من
   ///  جديد، وما يكتبه يستبدل الحقيقة ويُدفع للخادم فتُمحى من هاتفه أيضاً.
   ///  الصوابُ أن نصارحه: حسابُك موجود، وهذا اسمُه وعددُ عياداته، وننتظر.
+
+  /// ══ م318/ب — 🔴 مخرجٌ من «إعداداتك لم تُكتمل تحميلاً» ══
+  ///
+  /// **بلاغُ المالك**: بعد الخروج والدخول تظهر هذه الشاشةُ أحياناً،
+  /// و«إعادة المحاولة» لا تُخرج منها — **ولم يَحُلَّها إلا مسحُ بيانات
+  /// التطبيق**.
+  ///
+  /// ⚠️ **ولم أُثبت السببَ الجذريَّ بعد.** فُحصت أربعُ فرضياتٍ وسقطت كلُّها
+  /// بالقراءة: مؤشّرُ السحبِ يُمسح مع بيانات الحساب (`sync.%`)، وعلامةُ
+  /// الاستئناف كذلك، ومخبأُ الإعدادات يُبطَل بتغيّرِ الجدول، وحارسُ التبديل
+  /// يمسح عند اختلاف الحساب. **ولا يُشحن إصلاحٌ لعلّةٍ لم تُشخَّص** — ولا
+  /// يُترك المالكُ عالقاً بانتظار التشخيص.
+  ///
+  /// فيُشحن أمران:
+  ///
+  ///   ١) **مخرجٌ آمنٌ يفعل ما فعله مسحُ البيانات — بلا مسحِ بيانات**:
+  ///      يُصفَّر مؤشّرُ السحب وعلامةُ الاستئناف فتُعاد قراءةُ كلِّ شيءٍ من
+  ///      الخادم من أوّله. ولا يُحذف صفٌّ محليٌّ ولا تعديلٌ لم يُدفع بعد.
+  ///   ٢) **سطرُ حالةٍ يُقرأ من لقطة شاشة**: يقول أين توقّف الحسمُ بالضبط
+  ///      (أوصلت الإعدادات؟ كم عيادة؟ أَعَلَمُ الإكمال مضبوط؟ أمعالجٌ
+  ///      عالقٌ في منتصفه؟) — فأوّلُ تكرارٍ للعطل يُشخّصه نهائياً.
+  Future<void> _repairAndRefetch() async {
+    final r = _r;
+    setState(() {
+      _verifyError = '';
+      _verifyAttempt = 0;
+      _repairing = true;
+    });
+    try {
+      // تصفيرُ موضعِ القراءة من الخادم — نظيرُ ما يفعله مسحُ البيانات،
+      // بلا حذفِ صفٍّ واحد.
+      for (final k in const ['sync.cursor.txid', 'sync.pull.resume']) {
+        try {
+          r.db.execute('DELETE FROM metadata WHERE key = ?', [k]);
+        } catch (_) {/* أفضل جهد */}
+      }
+    } finally {
+      if (mounted) setState(() => _repairing = false);
+    }
+    if (!mounted) return;
+    await _decide();
+  }
+
+  /// سطرُ التشخيص — حقائقُ لا تخميناتٌ، ولا اسمَ مريضٍ فيه ولا سرّ.
+  String _verifyDiagnostics() {
+    final r = _r;
+    final cfg = _configFresh();
+    final clinics = (cfg['clinics'] as List? ?? const []).length;
+    final center = '${cfg['centerName'] ?? ''}'.trim();
+    final step = setupStepOf(cfg);
+    return 'الحالة: إعدادات ${cfg.isEmpty ? 'لم تصل' : 'وصلت'}'
+        ' · مركز ${center.isEmpty ? '—' : '✓'}'
+        ' · عيادات $clinics'
+        ' · علم ${isSetupFlagSet(r.db, r.uid) ? '✓' : '—'}'
+        ' · خطوة $step';
+  }
+
   Widget _verifyCard() {
     final known = _verifyCenter.trim().isNotEmpty;
     final retrying = _verifyError.isEmpty;
@@ -1800,16 +1859,47 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               width: double.infinity,
               child: FilledButton.icon(
                 key: const Key('gate-verify-retry'),
-                onPressed: () {
-                  setState(() {
-                    _verifyError = '';
-                    _verifyAttempt = 0;
-                  });
-                  unawaited(_decide());
-                },
+                onPressed: _repairing
+                    ? null
+                    : () {
+                        setState(() {
+                          _verifyError = '';
+                          _verifyAttempt = 0;
+                        });
+                        unawaited(_decide());
+                      },
                 icon: const Icon(Icons.refresh_rounded, size: 18),
                 label: const Text('إعادة المحاولة'),
               ),
+            ),
+            // م318/ب — المخرجُ حين لا تنفع الإعادة: قراءةٌ كاملةٌ من أوّلها.
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                key: const Key('gate-verify-repair'),
+                onPressed: _repairing ? null : () => unawaited(_repairAndRefetch()),
+                icon: const Icon(Icons.cloud_download_rounded, size: 18),
+                label: Text(_repairing
+                    ? 'جارٍ الإصلاح...'
+                    : 'إصلاح واستعادة من الخادم'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'يعيد تحميل كل شيء من الخادم من أوله. **لا يحذف أيَّ بيانات '
+              'على جهازك** — ولا حتى تعديلاً لم يُرفع بعد.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 10.5, height: 1.6, color: _ink.withValues(alpha: .6)),
+            ),
+            const SizedBox(height: 10),
+            SelectableText(
+              _verifyDiagnostics(),
+              key: const Key('gate-verify-diag'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 10.5, color: _ink.withValues(alpha: .55)),
             ),
           ],
         ],
