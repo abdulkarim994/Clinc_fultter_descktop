@@ -2242,9 +2242,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void _readOnlyClinicNotice() => showReadOnlyClinicNotice(context);
 
   /// م170 — «كامل السجل»: الكنس القائم + نسخ نسب الطبيب للاسم الجديد.
+
+  /// م318 — إعادةُ التسمية تحمل معها **اختيارَ العيادات النشطة**.
+  ///
+  /// بلاغُ المالك: «لو حوّلتها لاسمٍ ثانٍ بصير عيادتين نشطات بدل وحدة».
+  /// السببُ أنّ `active_clinics` تبقى على الاسم القديم فيبطل الاختيار.
+  ///
+  ///   ١) تُعاد التسميةُ في التخبئة فوراً — فتعمل أوفلاين ويبقى اختيارُ
+  ///      المالك كما هو (لم يغيّر اختياره، غيّر اسماً).
+  ///   ٢) ويُبلَّغ الخادمُ **أفضلَ جهد**: فشلُه لا يفتح شيئاً — الفشلُ
+  ///      الآمن في `clinic_access` يُبقي ما زاد عن الحدِّ محميّاً، ونافذةُ
+  ///      الاختيار تُعرض. وحارسُ الخادم يبقى على قائمته حتى تصل.
+  void _carryActiveClinicRename(String oldName, String newName) {
+    final lic = ref.read(licenseServiceProvider);
+    if (!lic.renameActiveClinic(oldName, newName)) return;
+    ref.read(clinicAccessRevProvider.notifier).state++;
+    unawaited(() async {
+      try {
+        await lic.setActiveClinics(lic.cachedActiveClinics());
+        if (!mounted) return;
+        ref.read(clinicAccessRevProvider.notifier).state++;
+      } catch (_) {
+        // أوفلاين أو رفضٌ — لا شيءَ يُفتح، والاختيارُ المحليُّ قائم.
+      }
+    }());
+  }
+
   void _applyRenameAll(String oldName, String newName) {
     final repos = ref.read(reposProvider);
     renameClinicCascade(repos, oldName, newName);
+    _carryActiveClinicRename(oldName, newName); // م318
     // م204 — النِّسَب ورقةً واحدة بالنية الصريحة (كانت لقطةً كاملة بلا
     // configBase — نفسُ فئة العطل الذي أسقط إعادة التسمية بصمت).
     final v = repos.settings.get('app.config');
@@ -2273,6 +2300,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _snack('تعذر التعديل — تحقق من الاسم');
       return;
     }
+    _carryActiveClinicRename(oldName, newName); // م318
     ref.read(configRevProvider.notifier).state++;
     ref.read(patientsRevProvider.notifier).state++;
     setState(() => editingClinicIdx = null);
