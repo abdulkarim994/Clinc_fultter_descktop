@@ -638,6 +638,12 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     // (هذا الصف مشترك عبر _MasterPanel).
     final readonly =
         ref.watch(readonlyClinicsProvider).contains(c.name.trim());
+    // م319 — **اسمٌ قديمٌ مؤرشف**: يُعرض للاطّلاع التاريخيّ (م170) وكان
+    // يظهر **بلا أيِّ علامة** فيبدو عيادةً نشطةً كغيرها — وهو ما جعل
+    // المالكَ يعدّ ثمانَ عياداتٍ في السجلات وخمساً في الإعدادات.
+    final archived = archivedClinicsOf(ref.watch(appConfigProvider))
+        .map((e) => e.trim())
+        .contains(c.name.trim());
     return Material(
       color: readonly
           ? BrandColors.ink.withValues(alpha: .04)
@@ -691,6 +697,23 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                                   ? BrandColors.ink.withValues(alpha: .55)
                                   : BrandColors.brandText)),
                     ),
+                    if (archived) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        key: Key('clinic-archived-badge-${c.name}'),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: BrandColors.line.withValues(alpha: .6),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text('مؤرشفة',
+                            style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                color: BrandColors.mut)),
+                      ),
+                    ],
                     if (readonly) ...[
                       const SizedBox(width: 6),
                       Container(
