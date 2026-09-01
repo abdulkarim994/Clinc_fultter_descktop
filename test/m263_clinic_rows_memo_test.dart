@@ -202,23 +202,34 @@ void main() {
     const desktop = 'lib/features/desktop/screens/records_desktop.dart';
 
     test('🔴 لا استدعاءَ مباشرٌ لـ clinicPatients في أيِّ من التوأمين', () {
-      // النداءُ المشروعُ **واحدٌ** ووحيد: جسمُ `clinicRowsProvider` نفسِه.
-      // فالفحصُ على **العدد** لا على الوجود — وإلا لسقط الحارسُ على
-      // التعريف الذي هو الإصلاح.
+      // النداءُ المشروعُ **داخلَ مزوّدٍ مذكَّر** لا في مسارِ الرسم.
+      // وصارا **اثنين** بعد م310: `clinicRowsProvider` (القائمةُ الكاملة)
+      // و`clinicPageRowsProvider` (الصفحةُ الأولى) — وكلاهما مزوّدٌ مذكَّر،
+      // والاختيارُ بينهما في الشاشة بشروطٍ (درسُ م303).
+      //
+      // 🔴 والفحصُ يبقى على **العدد** لا الوجود: أيُّ نداءٍ ثالثٍ يعني
+      // غالباً عودةَ البناء إلى `build` — وهو جذرُ م263 نفسُه.
       final hits = 'clinicPatients('.allMatches(liveCode(phone)).length;
-      expect(hits, 1,
-          reason: 'المسموحُ نداءٌ واحدٌ داخل المزوّد — وُجد $hits؛ '
+      expect(hits, 2,
+          reason: 'المسموحُ نداءان داخل مزوّدَين مذكَّرَين — وُجد $hits؛ '
               'أيُّ زيادةٍ تعني عودةَ البناء إلى `build`');
       expect(liveCode(desktop).contains('clinicPatients('), isFalse,
           reason: 'توأمُ المكتب يبني الصفوفَ في كلِّ رسمٍ — جذرُ م263');
     });
 
-    test('والنداءُ الوحيدُ داخل المزوّد لا داخل build', () {
+    test('وكلُّ نداءٍ داخل جسمِ مزوّدِه لا داخل build', () {
       final live = liveCode(phone);
-      final iProv = live.indexOf('final clinicRowsProvider');
-      final iCall = live.indexOf('clinicPatients(');
-      expect(iProv >= 0 && iCall > iProv && iCall - iProv < 900, isTrue,
-          reason: 'النداءُ خارج جسم المزوّد ⇒ عاد البناءُ إلى مسار الرسم');
+      // لكلِّ مزوّدٍ نداؤه، وقُربُ الموضعِ يُثبت أنه **في جسمه**.
+      for (final prov in const [
+        'final clinicRowsProvider',
+        'final clinicPageRowsProvider',
+      ]) {
+        final iProv = live.indexOf(prov);
+        expect(iProv, greaterThanOrEqualTo(0), reason: '$prov غائب');
+        final iCall = live.indexOf('clinicPatients(', iProv);
+        expect(iCall > iProv && iCall - iProv < 1600, isTrue,
+            reason: 'نداءُ $prov خارج جسمه ⇒ عاد البناءُ إلى مسار الرسم');
+      }
     });
 
     test('وكلاهما يقرأ من المزوّد المذكَّر نفسِه (§17-٣)', () {

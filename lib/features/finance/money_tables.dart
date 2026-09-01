@@ -353,6 +353,17 @@ bool dbNameSearchEnabled(Map<String, Object?> config) {
 final dbNameSearchProvider = Provider<bool>(
     (ref) => dbNameSearchEnabled(ref.watch(appConfigProvider)));
 
+/// م310/ي-8 — مفتاحُ **صفحةِ قائمةِ المرضى**. نظيرُ إخوته: الغيابُ إطفاءٌ،
+/// والنوعُ الذي لا نفهمه إطفاءٌ. المصدر: `app.config.patientsPage`.
+bool patientsPageEnabled(Map<String, Object?> config) {
+  final v = config['patientsPage'];
+  if (v is bool) return v;
+  return false;
+}
+
+final patientsPageEnabledProvider = Provider<bool>(
+    (ref) => patientsPageEnabled(ref.watch(appConfigProvider)));
+
 /// م303 — جداولُ **دفترِ اليوم**: صفوفُ اليومِ وديونُ مفاتيحِها، ومعها
 /// صفوفُ فهرسِ علامات التحاليل.
 ///
