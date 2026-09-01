@@ -42,6 +42,12 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 
 typedef _JMap = Map<String, Object?>;
 
+/// م316 — عددُ سطورِ السجلِّ المرسومةِ في الدفعة الواحدة.
+///
+/// خمسون تملأ أكثرَ من شاشةٍ على الهاتف وعلى الكمبيوتر معاً، فلا يظنُّ
+/// المالكُ أنّ سجلَّه قُصّ — والزرُّ تحتها يقول كم بقي بالضبط.
+const kAnalysesDrawStep = 50;
+
 /// صفوف السجل النقية — م154: **الأرشيف الكامل** (كل الشهور) مرتباً الأحدث
 /// أولاً بمنع تكرارٍ بالمعرّف — السجل الدائم في «السجلات» لا يصفر أبداً؛
 /// التصفير الشهري صار شأن الخزينة الجديدة وحدها.
@@ -306,6 +312,7 @@ class AnalysesRegistryCard extends ConsumerStatefulWidget {
     this.showIndex = false,
     this.showDate = false,
     this.inlineTotal = false,
+    this.drawStep,
   });
 
   /// true = قائمة الهاتف المكثفة؛ false = جدول سطح المكتب الكامل.
@@ -319,6 +326,13 @@ class AnalysesRegistryCard extends ConsumerStatefulWidget {
 
   /// م155 — صف «الإجمالي» ختاماً داخل الجدول (مجموع الظاهر بعد الفلاتر).
   final bool inlineTotal;
+
+  /// م316 — حجمُ دفعةِ الرسم. `null` = [kAnalysesDrawStep].
+  ///
+  /// 🔴 **موجودٌ لأجلِ القياس**: بلا وسيلةٍ لرسمِ السجلِّ كلَّه لا يمكن
+  /// إثباتُ أنّ الطيَّ نفع — و«قياسُ ما قبلُ» بعد التغيير مستحيلٌ بلا مقبض.
+  /// ولا تمرّره الشاشاتُ الحيّة.
+  final int? drawStep;
 
   @override
   ConsumerState<AnalysesRegistryCard> createState() =>
@@ -343,6 +357,26 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   /// فلتر العيادة — فارغ = كل العيادات.
   String _clinic = '';
 
+  // ── م316 — 🔴 السجلُّ يُرسم على دفعات ────────────────────────────────────
+  //
+  // **بلاغُ المالك (الثالثُ على هذه الشاشة)**: «بطيء بالفتح». وم276 ضيّق
+  // البناءَ المتكرِّر، وم293 أسقط ثلاثةَ مسوحٍ في كلِّ إطار — وبقي البطء.
+  //
+  // والقياسُ (م316) دلّ على الطبقةِ التي لم تُلمس: القراءةُ **31.6 مث** على
+  // عشرين ألفَ صفٍّ و**160.8 مث** على مئةِ ألف — لكنّ الجدولَ يبني
+  // **990** ثم **5,036** سطراً ودجاتٍ **دفعةً واحدةً** في `Column` (لا
+  // قائمةً كسولة). فالثقلُ في الرسم لا في القراءة.
+  //
+  // ⚠️ **وفهرسُ التعبير جُرِّب فسقط**: خطةُ SQLite بقيت `SCAN records`
+  // (`IS NOT NULL` لا ينتقي فهرساً هنا) والزمنُ لم يتغيّر — فلم يُضَف.
+  // (ولا يُضاف فهرسٌ لا يُقاس أثرُه — درسُ الفهرس المكرَّر في م302.)
+  //
+  // 🔴 **والطيُّ عرضٌ لا ترشيح**: المجموعُ وعددُ البنود والطباعةُ تبقى على
+  // **كلِّ** الصفوف. فلا رقمَ مالِيٌّ يتغيّر بقرش.
+
+  /// كم سطراً يُرسم الآن. يكبر بزرِّ «عرض المزيد».
+  late int _drawLimit = widget.drawStep ?? kAnalysesDrawStep;
+
   @override
   void dispose() {
     _searchDebounce?.cancel();
@@ -354,7 +388,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     _searchDebounce?.cancel();
     _searchDebounce = Timer(const Duration(milliseconds: 280), () {
       if (!mounted) return;
-      setState(() => _query = v);
+      setState(() {
+        _query = v;
+        _drawLimit = widget.drawStep ?? kAnalysesDrawStep; // فلترٌ جديدٌ ⇒ من أوّله
+      });
     });
   }
 
@@ -564,7 +601,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
             value: 'transfer', label: Text('تحويل', style: segTxt)),
       ],
       selected: {_mode},
-      onSelectionChanged: (s) => setState(() => _mode = s.first),
+      onSelectionChanged: (s) => setState(() {
+        _mode = s.first;
+        _drawLimit = widget.drawStep ?? kAnalysesDrawStep;
+      }),
     );
     final clinicDd = DropdownButtonFormField<String>(
       key: const Key('anal-reg-clinic'),
@@ -593,7 +633,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                   style: TextStyle(
                       fontSize: 12, color: BrandColors.strong))),
       ],
-      onChanged: (v) => setState(() => _clinic = v ?? ''),
+      onChanged: (v) => setState(() {
+        _clinic = v ?? '';
+        _drawLimit = widget.drawStep ?? kAnalysesDrawStep;
+      }),
     );
 
     // الهاتف: البحث سطرٌ ثم العيادة سطرٌ ثم الطريقة — رصٌّ عمودي لأن عرض
@@ -650,10 +693,13 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     // الجدولُ يبني كلَّ صفوفه (حلقةُ `for`)، فبلا هذه السطور تصير الهويةُ
     // ألفَ بحثةٍ بالمفتاح ⇒ **لا مكسبَ** (×1.1 مقيسٌ). ومعها استعلامٌ واحدٌ
     // للآباء المعروفين سلفاً ⇒ ×2.3 على زمن الفتح.
+    // م316 — وتعبئةُ الآباء **للمرسومِ وحدَه**: الهويةُ تُحلّ لسطرٍ يُرسم،
+    // فتعبئتُها لآلافٍ مطويّةٍ عملٌ لا يراه أحد.
+    final drawn = rows.length < _drawLimit ? rows.length : _drawLimit;
     {
       final repos = ref.read(reposProvider);
       ref.read(analysesPhoneIndexProvider).resolver.prefetch(
-            rows,
+            rows.take(drawn).toList(),
             recordsBatch: (ids) =>
                 repos.records.getByIds(ids).cast<Map<String, Object?>>(),
             prostheticsBatch: (ids) =>
@@ -673,6 +719,8 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     // الزيارة الأصل) + الحلّال الموروث احتياطاً.
     // م293 — ومن **المزوّد المذكَّر** لا ثلاثةِ مسوحٍ في كلِّ إطار.
     final ph = ref.watch(analysesPhoneIndexProvider);
+    // 🔴 م316 — والمجموعُ والعدُّ يُحسبان على **كلِّ** الصفوف لا المرسومةِ
+    // منها: الطيُّ عرضٌ لا ترشيح، فلا قرشَ يتغيّر (قاعدةُ المالك ٩).
     num visibleSum = 0;
     for (final r in rows) {
       visibleSum += jsNumOr0(r['amount']);
@@ -732,7 +780,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         ]),
       ),
       Divider(height: 1, color: BrandColors.line),
-      for (var i = 0; i < rows.length; i++) ...[
+      for (var i = 0; i < drawn; i++) ...[
         Padding(
           padding: EdgeInsets.symmetric(
               horizontal: 8, vertical: widget.dense ? 5 : 6),
@@ -858,6 +906,25 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         ),
         Divider(height: 1, color: BrandColors.line),
       ],
+      // ── م316 — زرُّ «عرض المزيد» حين تُطوى بقيّةُ السطور ────────────────
+      if (drawn < rows.length)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Center(
+            child: TextButton.icon(
+              key: const Key('anal-reg-more'),
+              onPressed: () => setState(() => _drawLimit += widget.drawStep ?? kAnalysesDrawStep),
+              icon: Icon(Icons.expand_more_rounded,
+                  size: 18, color: BrandColors.brandIcon),
+              label: Text(
+                  'عرض المزيد — بقي ${rows.length - drawn} من ${rows.length}',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: BrandColors.brandText)),
+            ),
+          ),
+        ),
       // م155 — صف الإجمالي ختاماً داخل الجدول (مواصفة المالك) — بهوية
       // تذييل الحركات: كبسولة خضراء ورقمٌ جدوليّ.
       if (widget.inlineTotal)
