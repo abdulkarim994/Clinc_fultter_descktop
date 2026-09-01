@@ -203,16 +203,17 @@ void main() {
 
     test('🔴 لا استدعاءَ مباشرٌ لـ clinicPatients في أيِّ من التوأمين', () {
       // النداءُ المشروعُ **داخلَ مزوّدٍ مذكَّر** لا في مسارِ الرسم.
-      // وصارا **اثنين** بعد م310: `clinicRowsProvider` (القائمةُ الكاملة)
-      // و`clinicPageRowsProvider` (الصفحةُ الأولى) — وكلاهما مزوّدٌ مذكَّر،
-      // والاختيارُ بينهما في الشاشة بشروطٍ (درسُ م303).
+      // وصاروا **ثلاثةً**: `clinicRowsProvider` (القائمةُ الكاملة) ·
+      // `clinicPageRowsProvider` (صفحةُ عيادةٍ — الهاتف) ·
+      // `clinicsPageRowsProvider` (صفحةُ نطاقٍ مدموج — المكتب، م317).
+      // وكلُّهم مزوّدٌ مذكَّر، والاختيارُ بينهم في الشاشة بشروطٍ (م303).
       //
-      // 🔴 والفحصُ يبقى على **العدد** لا الوجود: أيُّ نداءٍ ثالثٍ يعني
+      // 🔴 والفحصُ يبقى على **العدد** لا الوجود: أيُّ نداءٍ رابعٍ يعني
       // غالباً عودةَ البناء إلى `build` — وهو جذرُ م263 نفسُه.
       final hits = 'clinicPatients('.allMatches(liveCode(phone)).length;
-      expect(hits, 2,
-          reason: 'المسموحُ نداءان داخل مزوّدَين مذكَّرَين — وُجد $hits؛ '
-              'أيُّ زيادةٍ تعني عودةَ البناء إلى `build`');
+      expect(hits, 3,
+          reason: 'المسموحُ ثلاثةُ نداءاتٍ داخل مزوّداتٍ مذكَّرة — وُجد '
+              '$hits؛ وأيُّ زيادةٍ تعني عودةَ البناء إلى `build`');
       expect(liveCode(desktop).contains('clinicPatients('), isFalse,
           reason: 'توأمُ المكتب يبني الصفوفَ في كلِّ رسمٍ — جذرُ م263');
     });
@@ -223,6 +224,7 @@ void main() {
       for (final prov in const [
         'final clinicRowsProvider',
         'final clinicPageRowsProvider',
+        'final clinicsPageRowsProvider',
       ]) {
         final iProv = live.indexOf(prov);
         expect(iProv, greaterThanOrEqualTo(0), reason: '$prov غائب');

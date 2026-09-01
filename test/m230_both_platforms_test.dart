@@ -179,4 +179,65 @@ void main() {
           .readAsStringSync(), contains('archiveMonthsProvider'));
     });
   });
+
+  // ══ م317 — 🔴 وقائمةُ المرضى: **الترقيمُ على الجهازين** ══
+  //
+  // أعاد المالكُ سؤالَ م230 نفسَه على حزمةٍ أخرى: «كلُّ التحسينات شملت
+  // الهاتف والكمبيوتر صح؟» — فكان الجوابُ **لا**. فالحارسُ يتوسّع: لا
+  // يكفي أن تُصلَح الشاشتان الماليّتان، بل **قائمةُ المرضى** كذلك.
+  //
+  // ⚠️ وهذا حارسُ **وصولٍ لا سرعة**: يُثبت أنّ النسختين تنادِيان مسارَ
+  // الصفحةِ وتفتحان له باباً ينمو — لا أنّ إحداهما «أسرع».
+  group('م317 — ترقيمُ قائمةِ المرضى على النسختين', () {
+    const screens = <String, String>{
+      'lib/features/patients/patients_tab.dart': 'الهاتف — قائمةُ المرضى',
+      'lib/features/desktop/screens/records_desktop.dart':
+          'المكتب — لوحُ السجلات',
+    };
+
+    for (final e in screens.entries) {
+      group(e.value, () {
+        late String src;
+        setUpAll(() => src = File(e.key).readAsStringSync());
+
+        test('تنادي مسارَ الصفحة', () {
+          expect(
+              src.contains('clinicPageRowsProvider') ||
+                  src.contains('clinicsPageRowsProvider'),
+              isTrue,
+              reason: '🔴 ${e.value} لا يُرقَّم ⇒ الفجوةُ عادت: تحسينٌ '
+                  'وصل جهازاً ونُسي الآخر (وهو عينُ ما كشفه المالكُ مرّتين)');
+        });
+
+        test('🔴 وللصفحةِ بابٌ ينمو — وإلا صار الترقيمُ حجباً (م315)', () {
+          expect(src.contains('ScrollController'), isTrue,
+              reason: '🔴 لا مُتحكِّمَ تمريرٍ ⇒ لا وسيلةَ لبلوغِ ما بعد '
+                  'الصفحة الأولى');
+          expect(src.contains('_pageLimit += kClinicPageSize'), isTrue,
+              reason: '🔴 الحدُّ لا يكبر ⇒ ${e.value} يُخفي مرضى كما فعلت '
+                  'نسخةُ 2283 بالهاتف');
+          expect(src.contains('maxScrollExtent'), isTrue,
+              reason: '🔴 التوسيعُ لا يُربط بقاعِ القائمة');
+        });
+
+        test('والعدُّ المعروضُ يُصرّح بالكامل ما بقيت صفحات', () {
+          expect(src.contains('من \$'), isTrue,
+              reason: '🔴 العددُ المعروضُ وحدَه يقول للمالك إنّ عيادتَه '
+                  'أصغرُ ممّا هي — وهو نصفُ بلاغِ «20 اسم بس»');
+        });
+      });
+    }
+
+    test('ومزوّدا الصفحةِ في الملفِّ المشترك لا في شاشةِ منصّة', () {
+      final shared =
+          File('lib/features/patients/patients_tab.dart').readAsStringSync();
+      expect(shared.contains('final clinicPageRowsProvider'), isTrue);
+      expect(shared.contains('final clinicsPageRowsProvider'), isTrue);
+      final desk =
+          File('lib/features/desktop/screens/records_desktop.dart')
+              .readAsStringSync();
+      expect(desk.contains('final clinicsPageRowsProvider'), isFalse,
+          reason: '🔴 المزوّدُ يُعرَّف مرّةً واحدةً في الملفِّ المشترك (م230)');
+    });
+  });
 }
