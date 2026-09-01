@@ -171,6 +171,22 @@ final patientMapProvider = Provider<Map<String, PatientAgg>>((ref) {
 /// ⚠️ و[totalNames] **بالأسماء لا بالبطاقات**: الاسمُ قد ينقسم بالهوية
 /// (م90) فيُنتج بطاقتين ⇒ العددان يفترقان بحقٍّ. ولهذا لا يُعرض بديلاً عن
 /// عدّ البطاقات بل **إلى جانبه** حتى تنتهي الصفحات.
+/// 🔴 **وم317/ب — عيبٌ أمسكه حارسُ المكتب، وكان شاحناً منذ 2283**
+///
+/// `clinicRowsProvider` يمرّر `archivedKeys` إلى [clinicPatients] فتُوسَم
+/// البطاقةُ `archived`، ثم يحجبها `filterClinicPatients` حين
+/// `showArchived == false`. ومسارُ الصفحةِ (م310) **لم يمرّرها** ⇒ الوسمُ
+/// يبقى `false` للجميع ⇒ **المؤرشفون يظهرون في القائمة** بينما المفتاحُ
+/// مطفأ. وشرطُ الترقيمِ `!showArchived` يعني أنّ الخطأَ يقع **في الحالة
+/// الافتراضية بالضبط** لا في حالةٍ نادرة.
+///
+/// ولم يُمسكه اختبارُ الهاتف لأنّ حرّاسَ م310 قارنوا **بطاقةً ببطاقةٍ** مع
+/// مسارٍ كاملٍ بُني هو أيضاً **بلا** `archivedKeys` — فالمرجعُ كان مصاباً
+/// بنفسِ العيب، فسكت الطرفان. وأمسكَه `desktop_records_test` القائمُ حين
+/// صار المكتبُ يُرقَّم.
+///
+/// ⚠️ **الدرسُ**: مرجعٌ يُبنى بنفسِ نقصِ المسارِ المُختبَر لا يُثبت شيئاً —
+/// وحارسُ سلوكٍ من شاشةٍ حقيقيةٍ أمسكَ ما فاتَ حارسَ تكافؤٍ حسابيّ.
 typedef ClinicPageKey = ({String clinic, int limit});
 
 /// حجمُ الصفحةِ الواحدة — تكبر الشاشةُ حدَّها بمضاعفاته.
@@ -196,7 +212,93 @@ final clinicPageRowsProvider = Provider.family<
   final map = buildPatientMap(recs, pros, dbts, collectEntries: false);
   return (
     rows: clinicPatients(key.clinic,
-        patientMap: map, records: recs, prosthetics: pros, debts: dbts),
+        patientMap: map,
+        records: recs,
+        prosthetics: pros,
+        debts: dbts,
+        // 🔴 م317/ب — بلا هذا يظهر المؤرشفون والمفتاحُ مطفأ (انظر أعلاه).
+        archivedKeys: PatientArchiveStore(repos.settings).archivedKeys()),
+    totalNames: totalNames,
+  );
+});
+
+/// ══ م317/ي-8ج — **والمكتبُ يُرقَّم أيضاً** (قاعدةُ المنصّتين) ══
+///
+/// 🔴 تدقيقٌ بعد بلاغِ المالك «كل التحسينات شملت الهاتف والكمبيوتر صح؟»
+/// كشف أنّ الجواب **لا**: `records_desktop` يبقى على `clinicRowsProvider`
+/// لكلِّ عيادةٍ في النطاق. فالمكتبُ **لم يُخفِ مريضاً قطُّ** (ولا وقع عليه
+/// عطلُ م315) — لكنه لم يَنَل ×15.8 كذلك. وقاعدةُ المالك صريحة: كلُّ تغييرٍ
+/// يصل الجهازين في الميلستون نفسِه. فهذا سدُّ ثغرةٍ لا ميزةٌ جديدة.
+///
+/// ## والفرقُ البنيويُّ عن الهاتف: **دمجُ عياداتٍ**
+///
+/// «كلُّ العيادات» تدمج نطاقاً كاملاً. فتُدمج صفوفُ الترتيب النحيفةُ من كلِّ
+/// عيادةٍ ثم تُنادى [activityPageNames] **نفسُها** على المجموع — فمصدرُ
+/// الترتيب واحدٌ للجهازين حرفياً، ولا تُكتب صيغةٌ ثانيةٌ تفترق صامتةً.
+///
+/// ## 🔴 وبرهانُ أنّ الصفحةَ لا تُفوّت بطاقةً تستحقُّ الظهور
+///
+/// الترقيمُ **بالأسماء** والعرضُ **بالبطاقات**، والاسمُ قد يُنتج بطاقاتٍ
+/// عدّةً (عيادتان · انقسامُ هوية). فهل تسقط بطاقةٌ من أوائلِ البطاقات لأنّ
+/// اسمَها خارجُ أوائلِ الأسماء؟ **لا** — والحجّةُ:
+///
+///   مفتاحُ الاسمِ = **أقصى** نشاطٍ لبطاقاته. فلو رتّبت بطاقةٌ فوقَ العتبةِ
+///   `X`، فمفتاحُ اسمِها ≥ X. ولو سبقَ اسمَها `limit` اسماً، فلكلٍّ منها
+///   بطاقةٌ نشاطُها ≥ مفتاحه > X ⇒ **`limit` بطاقةً على الأقلِّ فوقَها** ⇒
+///   ليست من أوائلِ `limit` بطاقةً. عكسُ النقيض: **كلُّ بطاقةٍ من أوائلِ
+///   `limit` بطاقةً اسمُها في أوائلِ `limit` اسماً.**
+///
+/// ⇒ فالصفحةُ **تحوي أوائلَ البطاقات كلَّها** وقد تضمّ معها بطاقةً أقدمَ
+/// لاسمٍ نشيطٍ — زيادةٌ لا نقص. وهذا مُختبَرٌ في م317 لا مُدَّعىً هنا.
+///
+/// ⚠️ والمفتاحُ نصٌّ لأنّ عائلةَ Riverpod تحتاج تكافؤاً بنيوياً، و`List`
+/// لا يُقايس بمحتواه. فالعياداتُ تُوصل بـ` ` (لا يقع في اسمِ عيادة).
+typedef ClinicsPageKey = ({String clinicsJoined, int limit});
+
+/// فاصلُ مفتاحِ العائلة — محرفٌ لا يُكتب في اسمِ عيادة.
+const kClinicsKeySep = ' ';
+
+String clinicsPageKeyOf(List<String> clinics) => clinics.join(kClinicsKeySep);
+
+final clinicsPageRowsProvider = Provider.family<
+    ({List<ClinicPatientRow> rows, int totalNames}),
+    ClinicsPageKey>((ref, key) {
+  ref.watch(patientsRevProvider);
+  final repos = ref.watch(reposProvider);
+
+  final clinics = key.clinicsJoined.isEmpty
+      ? const <String>[]
+      : key.clinicsJoined.split(kClinicsKeySep);
+  if (clinics.isEmpty) {
+    return (rows: const <ClinicPatientRow>[], totalNames: 0);
+  }
+
+  final archived = PatientArchiveStore(repos.settings).archivedKeys();
+  final merged = <({String name, Object? date, Object? activityAt})>[];
+  for (final c in clinics) {
+    merged.addAll(repos.patients.clinicOrderRows(c));
+  }
+  final totalNames = {for (final r in merged) r.name}.length;
+  final names = activityPageNames(merged, limit: key.limit);
+  if (names.isEmpty) return (rows: const <ClinicPatientRow>[], totalNames: 0);
+
+  // جلبةٌ واحدةٌ لكلِّ الأسماء، ثم ترشيحُ العيادةِ داخلَ `clinicPatients`
+  // كما في الهاتف — فلا صفٌّ يُقرأ مرّتين ولا حلّالُ هويةٍ يُقطع.
+  final recs = repos.records.getByBlobNames(names).cast<JMap>();
+  final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
+  final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
+  final map = buildPatientMap(recs, pros, dbts, collectEntries: false);
+  return (
+    rows: <ClinicPatientRow>[
+      for (final c in clinics)
+        ...clinicPatients(c,
+            patientMap: map,
+            records: recs,
+            prosthetics: pros,
+            debts: dbts,
+            // 🔴 م317/ب — نفسُ وسمِ الأرشفة الذي يمرّره المسارُ الكامل.
+            archivedKeys: archived),
+    ],
     totalNames: totalNames,
   );
 });

@@ -27,7 +27,8 @@ import '../../patients/archive_store.dart' show PatientArchiveStore;
 import '../../patients/clinic_scope.dart' show medicalScopedKey;
 import '../../patients/patient_profile_screen.dart'
     show PatientProfileScreen;
-import '../../finance/money_tables.dart' show moneyTablesProvider;
+import '../../finance/money_tables.dart'
+    show moneyTablesProvider, patientsPageEnabledProvider;
 import '../../patients/patients_logic.dart'
     show
         ClinicCard,
@@ -43,7 +44,10 @@ import '../../patients/patients_tab.dart'
     show
         addVisitDraftProvider,
         clinicRowsProvider,
+        clinicsPageKeyOf,
+        clinicsPageRowsProvider,
         homeJumpProvider,
+        kClinicPageSize,
         patientsRevProvider;
 import '../../appointments/appointments_tab.dart'
     show apptBookDraftProvider;
@@ -162,14 +166,48 @@ class _DesktopRecordsScreenState
   /// فهرس البند المحدد لوحياً (عبر أسهم ↑/↓) — null = لا تحديد لوحي.
   int? _keyboardIndex;
 
+  // ── م317/ي-8ج — نموُّ الصفحة بالتمرير على المكتب ─────────────────────────
+  //
+  // نفسُ سلوكِ الهاتف (م315): الحدُّ يكبر ولا يصغر ما دامت الشاشةُ مفتوحةً،
+  // فما ظهر لا يختفي تحت مؤشّرِ المالك.
+
+  final _listCtl = ScrollController();
+
+  /// سقفُ **الأسماء** المطلوبةُ الآن (لا البطاقات — م298).
+  int _pageLimit = kClinicPageSize;
+
+  /// أسماءُ النطاقِ كلِّه — للعرض ولمعرفةِ متى نقف. `null` خارجَ الترقيم.
+  int? _totalNames;
+
+  /// هل بقيت صفحاتٌ؟ يُحدَّث في البناء ويقرؤه مستمعُ التمرير.
+  bool _hasMore = false;
+
+  void _onListScroll() {
+    if (!_hasMore || !_listCtl.hasClients) return;
+    final pos = _listCtl.position;
+    if (pos.pixels < pos.maxScrollExtent - 600) return;
+    setState(() => _pageLimit += kClinicPageSize);
+  }
+
+  /// تبديلُ الفلاتر أو العيادةِ يعيد الصفحةَ إلى أوّلها — وإلا حُمل نطاقٌ
+  /// جديدٌ بحدٍّ ورثَه عن نطاقٍ آخر.
+  void _resetPage() => _pageLimit = kClinicPageSize;
+
   /// تجاوزٌ محليٌّ لحالة طيّ شريط العيادات — null = اتبع المحفوظ (توأم نمط
   /// split_view: التجاوز المحلي يتقدّم على القرص كي يبين الأثر فوراً بلا
   /// وميض، والافتراضي المطويّ حين لا محفوظ ولا تجاوز).
   bool? _clinicStripExpanded;
 
   @override
+  void initState() {
+    super.initState();
+    _listCtl.addListener(_onListScroll);
+  }
+
+  @override
   void dispose() {
     _searchDebounce?.cancel();
+    _listCtl.dispose();
     _searchCtl.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -199,9 +237,37 @@ class _DesktopRecordsScreenState
     // صفرُ بناءٍ لكلِّ إعادةِ رسم. والعائلةُ بمفتاح العيادة، فتُذكَّر كلُّ
     // عيادةٍ على حدة ولا يُعاد بناءُ الجميع عند تبديل الفلتر.
     final scope = _clinicFilter != null ? [_clinicFilter!] : clinics;
-    final rows = <ClinicPatientRow>[
-      for (final c in scope) ...ref.watch(clinicRowsProvider(c)),
-    ];
+
+    // م317/ي-8ج — **والمكتبُ يُرقَّم أيضاً** (قاعدةُ المنصّتين).
+    //
+    // وبنفسِ شروطِ الهاتف حرفياً — وهي شرطُ تكافؤٍ لا تحفّظ: الفرزُ
+    // الافتراضيُّ وحدَه (بقيةُ المفاتيح غيرُ مفتاحِ الصفحة، و«الإجمالي»
+    // **مالٌ** فلا يُرقَّم أبداً) · وبلا بحثٍ (البحثُ يمشي على القائمة
+    // فيختفي مطابقٌ صامتاً) · وبلا فلترِ دَينٍ ولا مؤرشفين (كلاهما يقع
+    // **بعد** البناء فيُنقص مرضى).
+    //
+    // 🔴 والاختيارُ **هنا في الشاشة** لا في مزوّدٍ وسيطٍ يمرّر — درسُ م303.
+    final canPage = ref.watch(patientsPageEnabledProvider) &&
+        _sortBy == 'activity' &&
+        _query.trim().isEmpty &&
+        !_phoneMode &&
+        !_debtOnly &&
+        !_showArchived;
+
+    final List<ClinicPatientRow> rows;
+    if (canPage) {
+      final page = ref.watch(clinicsPageRowsProvider(
+          (clinicsJoined: clinicsPageKeyOf(scope), limit: _pageLimit)));
+      rows = page.rows;
+      _totalNames = page.totalNames;
+      _hasMore = _pageLimit < page.totalNames;
+    } else {
+      rows = <ClinicPatientRow>[
+        for (final c in scope) ...ref.watch(clinicRowsProvider(c)),
+      ];
+      _totalNames = null;
+      _hasMore = false;
+    }
 
     // نفس دالة الهاتف: بحث ضبابي/هاتف أولاً، وإلا الفرز المختار، مع
     // فلتري الدين والمؤرشفين. عند «كل العيادات» نحافظ على ترتيب الدمج
@@ -650,6 +716,9 @@ class _DesktopRecordsScreenState
             debtOnly: _debtOnly,
             showArchived: _showArchived,
             rows: rows,
+            listController: _listCtl,
+            moreToLoad: _hasMore,
+            totalNames: _totalNames,
             selectedAgg: _selectedAgg,
             keyboardIndex: _keyboardIndex,
             selectMode: _selectMode,
@@ -657,6 +726,7 @@ class _DesktopRecordsScreenState
             onClinicChanged: (c) => setState(() {
               _clinicFilter = c;
               _keyboardIndex = null;
+              _resetPage(); // نطاقٌ جديدٌ ⇒ صفحةٌ من أوّلها
             }),
             onToggleClinicStrip: () {
               final next = !clinicStripExpanded;
@@ -664,10 +734,22 @@ class _DesktopRecordsScreenState
               saveDesktopPref(ref, _kClinicStripExpandedKey, next);
             },
             onSearch: _onSearchChanged,
-            onPhoneMode: (v) => setState(() => _phoneMode = v),
-            onSortBy: (v) => setState(() => _sortBy = v),
-            onDebtOnly: (v) => setState(() => _debtOnly = v),
-            onShowArchived: (v) => setState(() => _showArchived = v),
+            onPhoneMode: (v) => setState(() {
+              _phoneMode = v;
+              _resetPage();
+            }),
+            onSortBy: (v) => setState(() {
+              _sortBy = v;
+              _resetPage();
+            }),
+            onDebtOnly: (v) => setState(() {
+              _debtOnly = v;
+              _resetPage();
+            }),
+            onShowArchived: (v) => setState(() {
+              _showArchived = v;
+              _resetPage();
+            }),
             onSelect: (p) => _select(p.agg),
             onToggleSelect: _toggleSelect,
             onEnterSelect: _enterSelect,
@@ -736,6 +818,9 @@ class _MasterPanel extends StatelessWidget {
     required this.debtOnly,
     required this.showArchived,
     required this.rows,
+    required this.listController,
+    required this.moreToLoad,
+    required this.totalNames,
     required this.selectedAgg,
     required this.keyboardIndex,
     required this.selectMode,
@@ -775,6 +860,16 @@ class _MasterPanel extends StatelessWidget {
   final bool debtOnly;
   final bool showArchived;
   final List<ClinicPatientRow> rows;
+
+  /// م317 — مُتحكِّمُ القائمة: الشاشةُ تسمعه فتوسّع الصفحةَ عند القاع.
+  final ScrollController listController;
+
+  /// هل بقيت صفحاتٌ (فيُرسم سطرُ الانتظارِ ويُعرض العدُّ الكامل)؟
+  final bool moreToLoad;
+
+  /// أسماءُ النطاقِ كلِّه — `null` خارجَ الترقيم.
+  final int? totalNames;
+
   final PatientAgg? selectedAgg;
   final int? keyboardIndex;
   final bool selectMode;
@@ -871,7 +966,12 @@ class _MasterPanel extends StatelessWidget {
                                   fontWeight: FontWeight.w800,
                                   color: BrandColors.brandText)),
                           const SizedBox(height: 1),
-                          Text('${rows.length} مريض',
+                          // م317 — «٢٠ من ٥٥» ما بقيت صفحاتٌ: العددُ المعروضُ
+                          // وحدَه يقول للمالك إنّ نطاقَه أصغرُ ممّا هو.
+                          Text(
+                              moreToLoad
+                                  ? '${rows.length} من ${totalNames ?? rows.length} مريض'
+                                  : '${rows.length} مريض',
                               style: TextStyle(
                                   fontSize: 10,
                                   height: 1.1,
@@ -974,10 +1074,23 @@ class _MasterPanel extends StatelessWidget {
             child: rows.isEmpty
                 ? _EmptyList(hasQuery: searchCtl.text.isNotEmpty)
                 : ListView.builder(
+                    controller: listController,
                     // أداء مضمون: الارتفاع ثابت لكل بند.
                     itemExtent: _kItemHeight,
-                    itemCount: rows.length,
+                    // م317 — سطرٌ أخيرٌ يدور ما بقيت صفحات.
+                    itemCount: rows.length + (moreToLoad ? 1 : 0),
                     itemBuilder: (ctx, i) {
+                      if (i >= rows.length) {
+                        return const Center(
+                          key: Key('dr-patients-more'),
+                          child: SizedBox(
+                            width: 18,
+                            height: 18,
+                            child:
+                                CircularProgressIndicator(strokeWidth: 2.2),
+                          ),
+                        );
+                      }
                       final p = rows[i];
                       final agg = p.agg;
                       final isSelected =

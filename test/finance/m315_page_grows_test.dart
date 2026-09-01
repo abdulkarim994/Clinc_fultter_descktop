@@ -25,6 +25,8 @@ import 'package:dental_clinic_flutter/core/utils/js_compat.dart'
     show jsNumOr0;
 import 'package:dental_clinic_flutter/features/finance/analyses_registry.dart'
     show analysesRegistryRows, kAnalysesDrawStep;
+import 'package:dental_clinic_flutter/features/patients/archive_store.dart'
+    show PatientArchiveStore;
 import 'package:dental_clinic_flutter/features/patients/patients_logic.dart';
 import 'package:dental_clinic_flutter/features/patients/patients_tab.dart'
     show clinicPageRowsProvider, kClinicPageSize;
@@ -135,6 +137,55 @@ void main() {
                 'القائمةُ ترتجف تحت إصبع المالك');
         prev = now;
       }
+    });
+
+    test('٥ — 🔴 المؤرشفُ **موسومٌ** في الصفحة كما في القائمة (م317/ب)', () {
+      // العيبُ الذي شُحن في 2283: مسارُ الصفحة لم يمرّر `archivedKeys` ⇒
+      // بقيت البطاقةُ `archived == false` ⇒ **ظهر المؤرشفون** والمفتاحُ
+      // مطفأ. وشرطُ الترقيمِ `!showArchived` يجعل الخطأَ في الحالةِ
+      // الافتراضية بالضبط.
+      //
+      // 🔴 ولا يُقارَن بمسارٍ كاملٍ يُبنى بلا `archivedKeys` — فذاك مرجعٌ
+      // مصابٌ بنفسِ العيب، وهو سببُ سكوتِ حرّاسِ م310.
+      final cl = fx.clinics.first;
+      final c = boot();
+      final page = c.read(clinicPageRowsProvider((clinic: cl, limit: 1 << 30)));
+      expect(page.rows, isNotEmpty);
+
+      final store = PatientArchiveStore(fx.repos.settings);
+      final victim = page.rows.first;
+      store.archive(victim.agg.name, victim.agg.clinic, victim.agg.phone);
+      addTearDown(() =>
+          store.unarchive(victim.agg.name, victim.agg.clinic, victim.agg.phone));
+
+      final c2 = ProviderContainer(
+          overrides: [reposProvider.overrideWithValue(fx.repos)]);
+      addTearDown(c2.dispose);
+      final after =
+          c2.read(clinicPageRowsProvider((clinic: cl, limit: 1 << 30)));
+      final same = after.rows.where((r) =>
+          r.agg.name == victim.agg.name &&
+          r.agg.clinic == victim.agg.clinic &&
+          r.agg.identity == victim.agg.identity);
+      expect(same, isNotEmpty, reason: 'المريضُ اختفى من المصدر ⇒ لا شيءَ يُفحص');
+      expect(same.every((r) => r.archived), isTrue,
+          reason: '🔴 المؤرشفُ غيرُ موسومٍ في مسار الصفحة ⇒ يظهر في القائمة '
+              'والمفتاحُ مطفأ (عيبُ 2283)');
+
+      // وشاهدُ الحجب: نفسُ فلترِ الشاشة يُخفيه فعلاً.
+      final shown = filterClinicPatients(after.rows,
+          query: '',
+          phoneMode: false,
+          sortBy: 'activity',
+          debtOnly: false,
+          showArchived: false);
+      expect(
+          shown.any((r) =>
+              r.agg.name == victim.agg.name &&
+              r.agg.clinic == victim.agg.clinic &&
+              r.agg.identity == victim.agg.identity),
+          isFalse,
+          reason: '🔴 المؤرشفُ ما زال معروضاً بعد الفلتر');
     });
 
     test('٤ — 🔴 العدُّ المعروضُ صادقٌ: أسماءُ العيادة كلُّها', () {
