@@ -24,7 +24,7 @@ import 'archive_store.dart' show PatientArchiveStore;
 import 'clinic_scope.dart' show medicalScopedKey;
 import 'patient_profile_screen.dart' hide JMap;
 import '../finance/money_tables.dart'
-    show dbNameSearchProvider, moneyTablesProvider;
+    show dbNameSearchProvider, moneyTablesProvider, patientsPageEnabledProvider;
 import 'patients_logic.dart';
 import '../finance/analyses_registry.dart'
     show AnalysesRegistryEntry, AnalysesRegistryScreen;
@@ -134,6 +134,46 @@ final patientMapProvider = Provider<Map<String, PatientAgg>>((ref) {
 /// ## الإبطال
 /// يُبطَل عند نبضة البيانات (عبر `moneyTablesProvider` و`patientMapProvider`)
 /// **وعند الأرشفة** (`patientsRevProvider` — تنبضه الأرشفةُ وإلغاؤها).
+/// م310/ي-8 — **صفوفُ الصفحةِ الأولى لعيادةٍ**، بلا بناءِ خريطةِ المرضى.
+///
+/// ## المسار
+///
+///   ١) `clinicOrderRows` — صفوفٌ نحيفةٌ للترتيب (م309).
+///   ٢) `activityPageNames` — أسماءُ الصفحة، بالمفتاحِ المشترك.
+///   ٣) صفوفُ **هؤلاء الأسماء وحدَهم** عبر عياداتهم كلِّها ⇒ خريطةٌ صغيرةٌ
+///      ثم `clinicPatients` كما هي.
+///
+/// المقيس (م308/ب · أكثفُ عيادةٍ · 16,580 صفّاً): **3,700.6 ← 234.8 مث**
+/// ⇒ **×15.8**.
+///
+/// ## 🔴 لماذا تُجلب صفوفُ المريض من **كلِّ** عياداته
+///
+/// قرارُ انقسامِ الهوية (م90) يُتَّخذ من صفوفِ المريضِ كلِّها. فجلبُ صفوفِ
+/// العيادةِ الحاليةِ وحدَها يقلب القرارَ ⇒ **شارةُ دَينٍ خاطئةٌ أو مريضٌ
+/// منقسمٌ زوراً**. والترشيحُ بالعيادةِ يبقى حيث هو: داخلَ `clinicPatients`.
+///
+/// ## ⚠️ وحدودُه المعلنة — يُنادى من الشاشة **بشروطٍ** لا مطلقاً
+///
+/// صالحٌ **للفرز الافتراضيّ وحدَه** («الأحدثُ نشاطاً») وبلا بحثٍ وبلا فلترِ
+/// «عليه دين». وفرزُ «الإجمالي» **لا يُرقَّم أبداً**: مفتاحُه مالٌ يُجمَّع
+/// من الصفوف، وترتيبٌ من مصدرٍ آخر يعني قائمةً مختلفة.
+final clinicPageRowsProvider =
+    Provider.family<List<ClinicPatientRow>, String>((ref, clinic) {
+  // نفسُ نبضةِ `patientMapProvider` حرفياً — فلا يُفقد إبطالٌ ولا يُزاد
+  // اعتمادٌ (درسُ م219 وم234: كلُّ تبعيةٍ زائدةٍ تُبطل بلا داعٍ أو تُقادِم).
+  ref.watch(patientsRevProvider);
+  final repos = ref.watch(reposProvider);
+
+  final names = activityPageNames(repos.patients.clinicOrderRows(clinic));
+  if (names.isEmpty) return const [];
+  final recs = repos.records.getByBlobNames(names).cast<JMap>();
+  final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
+  final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
+  final map = buildPatientMap(recs, pros, dbts, collectEntries: false);
+  return clinicPatients(clinic,
+      patientMap: map, records: recs, prosthetics: pros, debts: dbts);
+});
+
 final clinicRowsProvider =
     Provider.family<List<ClinicPatientRow>, String>((ref, clinic) {
   final tb = ref.watch(moneyTablesProvider);
@@ -665,7 +705,29 @@ class _ClinicPatientsScreenState
     final n = formatNumber;
 
     // م263/ج-1 — من المصدر المذكَّر: صفرُ بناءٍ لكلِّ إعادةِ رسم.
-    final rows = ref.watch(clinicRowsProvider(widget.clinicName));
+    //
+    // م310/ي-8 — والصفحةُ الأولى وحدَها **حين يصحّ ذلك**، وإلا القائمةُ
+    // كاملةً كما كانت. والشروطُ ليست تحفّظاً بل شرطُ تكافؤ:
+    //
+    //   • الفرزُ **الافتراضيُّ** وحدَه: بقيةُ الفرزات مفاتيحُها غيرُ
+    //     المفتاحِ الذي رُتِّبت به الصفحة — و«الإجمالي» **مالٌ** فلا يُرقَّم
+    //     أبداً (ترتيبٌ من مصدرٍ آخر = قائمةٌ مختلفة).
+    //   • **بلا بحث**: البحثُ يمشي على القائمة، فصفحةٌ + بحثٌ = نتيجةٌ
+    //     تختفي صامتةً (م299).
+    //   • **بلا فلترِ «عليه دين»**: شارةٌ محسوبةٌ بعد البناء، فترشيحُها على
+    //     صفحةٍ يُنقص مرضى.
+    //   • **وبلا «إظهار المؤرشفين»**: الإخفاءُ يقع بعد البناء أيضاً.
+    //
+    // 🔴 والاختيارُ **هنا في الشاشة** لا في مزوّدٍ وسيطٍ يمرّر — درسُ م303:
+    // حدُّ تمريرٍ جديدٌ عند أوّلِ تركيبٍ يُسقط `setState during build`.
+    final canPage = ref.watch(patientsPageEnabledProvider) &&
+        sortBy == 'activity' &&
+        _query.trim().isEmpty &&
+        !debtOnly &&
+        !showArchived;
+    final rows = canPage
+        ? ref.watch(clinicPageRowsProvider(widget.clinicName))
+        : ref.watch(clinicRowsProvider(widget.clinicName));
     final filtered = filterClinicPatients(
       rows,
       query: _query,

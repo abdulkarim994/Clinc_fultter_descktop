@@ -370,6 +370,51 @@ class BaseRepository {
     return out;
   }
 
+  /// م310/ي-8 — صفوفُ **أسماءِ مرضىً بعينهم**، عبر عياداتهم كلِّها.
+  ///
+  /// ## 🔴 ولماذا بلا مرشِّحِ عيادةٍ عمداً
+  ///
+  /// `IdentityIndex` يحلّ هاتفَ الصفِّ **بالمشي على الروابط** (`debtId` ·
+  /// `analysisOf` …)، وقد يقع الصفُّ الأصلُ في **عيادةٍ أخرى**. فترشيحُ
+  /// الجلبِ بالعيادةِ قد يقطع سلسلةَ الوراثة فيُحلَّ هاتفٌ مختلف.
+  ///
+  /// ⚠️ **وتصحيحُ ما كتبتُه أوّلاً**: قلتُ إنّ قرارَ الانقسام (م90) نفسَه
+  /// يُتَّخذ من صفوفِ المريضِ **عبر عياداته** — وذاك خطأ: `groupPhones`
+  /// مفتاحُه `clinicScopedKey(اسم، عيادة)` ⇒ **القرارُ لكلِّ عيادةٍ على
+  /// حدة**. وشاهدي السالبُ لم يسقط، فصُحِّح النصُّ بدل تجميله (م310).
+  ///
+  /// ⇒ فالمعيارُ **الاسمُ لا العيادة** احتياطاً لسلسلةِ الوراثة، والترشيحُ
+  /// بالعيادةِ يبقى حيث هو اليوم: في `clinicPatients` بعد البناء.
+  ///
+  /// و**الاسمُ من الكتلة** (`$.name`) لا من العمود: `buildPatientMap` يجمع
+  /// بـ`r['name']`، و`records` عمودُه `patient_name` وقد يختلف. فالمصدرُ
+  /// واحدٌ في القراءةِ والتجميع.
+  List<Row> getByBlobNames(Iterable<String> names, {String? column}) {
+    final want = {
+      for (final n in names)
+        if (n.trim().isNotEmpty) n.trim(),
+    }.toList();
+    if (want.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final expr = column ?? "json_extract(data, '\$.name')";
+    final out = <Row>[];
+    const chunk = 500;
+    for (var i = 0; i < want.length; i += chunk) {
+      final slice = want.sublist(
+          i, i + chunk > want.length ? want.length : i + chunk);
+      final marks = List.filled(slice.length, '?').join(',');
+      final rows = db.query(
+        'SELECT * FROM $tableName WHERE _deleted = 0 '
+        'AND $expr IN ($marks)${oc.sql} ORDER BY rowid',
+        [...slice, ...oc.params],
+      );
+      for (final r in rows) {
+        out.add(parseRowDataInPlace(r));
+      }
+    }
+    return out;
+  }
+
   /// م303 — صفوفُ **تاريخٍ واحدٍ بعينه** (`date = ?`)، بالفهرس.
   ///
   /// تختلف عن [getForIncomeDay] عن قصد: تلك بيومِ **احتسابِ المال** (م101)
