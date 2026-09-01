@@ -702,6 +702,10 @@ class _DesktopRecordsScreenState
             // فالمنطق يعمل (الكتابة تُرفض في الطبقة الدنيا) والدلالةُ
             // البصرية غائبة: عيادةٌ محمية تبدو عاديةً تماماً.
             readonlyClinics: ref.watch(readonlyClinicsProvider),
+            // م319 — الأسماءُ المؤرشفةُ تُوسم «مؤرشفة» بدل أن تبدو نشطة.
+            archivedClinics: archivedClinicsOf(ref.watch(appConfigProvider))
+                .map((e) => e.trim())
+                .toSet(),
             // م155 — مدخل التحاليل الثلاثية الثابت (خلف علم الميزة).
             // م168 — أو بوجود تاريخٍ ظاهر قبل الإيقاف (عرضٌ تاريخي فقط).
             showAnalysesEntry: triHasVisibleHistory(
@@ -809,6 +813,7 @@ class _MasterPanel extends StatelessWidget {
     required this.currency,
     required this.clinicFilter,
     required this.readonlyClinics,
+    required this.archivedClinics,
     required this.showAnalysesEntry,
     required this.analysesSelected,
     required this.onOpenAnalyses,
@@ -851,6 +856,9 @@ class _MasterPanel extends StatelessWidget {
 
   /// م205 — أسماء عيادات القراءة-فقط (من [readonlyClinicsProvider]).
   final Set<String> readonlyClinics;
+
+  /// م319 — أسماءٌ قديمةٌ مؤرشفة (م170) — عرضٌ تاريخيٌّ لا عيادةٌ نشطة.
+  final Set<String> archivedClinics;
   final bool showAnalysesEntry;
   final bool analysesSelected;
   final VoidCallback onOpenAnalyses;
@@ -1054,6 +1062,7 @@ class _MasterPanel extends StatelessWidget {
               currency: currency,
               selected: clinicFilter,
               readonly: readonlyClinics,
+              archived: archivedClinics,
               expanded: clinicStripExpanded,
               onChanged: onClinicChanged,
               onToggleExpand: onToggleClinicStrip,
@@ -1395,6 +1404,7 @@ class _ClinicStrip extends StatelessWidget {
     required this.currency,
     required this.selected,
     required this.readonly,
+    required this.archived,
     required this.expanded,
     required this.onChanged,
     required this.onToggleExpand,
@@ -1406,6 +1416,9 @@ class _ClinicStrip extends StatelessWidget {
 
   /// م205 — أسماء القراءة-فقط: تصل الرقائقَ والبطاقات معاً.
   final Set<String> readonly;
+
+  /// م319 — أسماءٌ مؤرشفة (م170).
+  final Set<String> archived;
   final bool expanded;
   final ValueChanged<String?> onChanged;
   final VoidCallback onToggleExpand;
@@ -1426,12 +1439,14 @@ class _ClinicStrip extends StatelessWidget {
                   currency: currency,
                   selected: selected,
                   readonly: readonly,
+                  archived: archived,
                   onChanged: onChanged,
                 )
               : _CollapsedChips(
                   cards: cards,
                   selected: selected,
                   readonly: readonly,
+                  archived: archived,
                   onChanged: onChanged,
                 ),
         ),
@@ -1475,12 +1490,16 @@ class _CollapsedChips extends StatelessWidget {
     required this.cards,
     required this.selected,
     required this.readonly,
+    required this.archived,
     required this.onChanged,
   });
 
   final List<ClinicCard> cards;
   final String? selected;
   final Set<String> readonly;
+
+  /// م319 — أسماءٌ مؤرشفة (م170).
+  final Set<String> archived;
   final ValueChanged<String?> onChanged;
 
   @override
@@ -1612,6 +1631,7 @@ class _ExpandedCards extends StatelessWidget {
     required this.currency,
     required this.selected,
     required this.readonly,
+    required this.archived,
     required this.onChanged,
   });
 
@@ -1619,6 +1639,9 @@ class _ExpandedCards extends StatelessWidget {
   final String currency;
   final String? selected;
   final Set<String> readonly;
+
+  /// م319 — أسماءٌ مؤرشفة (م170).
+  final Set<String> archived;
   final ValueChanged<String?> onChanged;
 
   @override
@@ -1643,6 +1666,7 @@ class _ExpandedCards extends StatelessWidget {
               currency: currency,
               selected: selected == c.name,
               readonly: readonly.contains(c.name.trim()),
+              archived: archived.contains(c.name.trim()),
               onTap: () =>
                   onChanged(selected == c.name ? null : c.name),
             ),
@@ -1719,6 +1743,7 @@ class _ClinicCard extends StatelessWidget {
     required this.currency,
     required this.selected,
     required this.onTap,
+    this.archived = false,
     this.readonly = false,
   });
 
@@ -1729,6 +1754,10 @@ class _ClinicCard extends StatelessWidget {
 
   /// م205 — قراءة-فقط: مفردةُ الهاتف نفسها (رمادي + قفل + «قراءة فقط»).
   final bool readonly;
+
+  /// م319 — اسمٌ قديمٌ مؤرشف (عرضٌ تاريخيٌّ — م170). كان يظهر بلا علامةٍ
+  /// فيبدو عيادةً نشطة.
+  final bool archived;
 
   @override
   Widget build(BuildContext context) {
@@ -1791,6 +1820,23 @@ class _ClinicCard extends StatelessWidget {
                                   ? BrandColors.ink.withValues(alpha: .55)
                                   : BrandColors.brandText)),
                     ),
+                    if (archived) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        key: Key('dr-clinic-arch-badge-${card.name}'),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: BrandColors.line.withValues(alpha: .6),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text('مؤرشفة',
+                            style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                color: BrandColors.mut)),
+                      ),
+                    ],
                     if (readonly) ...[
                       const SizedBox(width: 6),
                       Container(
