@@ -32,7 +32,7 @@ import '../print/reports.dart' show simpleTablePdf;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'debt_actions.dart' hide JMap;
-import 'money_tables.dart' show moneyTablesProvider;
+import 'money_tables.dart' show debtsOnlyProvider;
 import 'installment_dialog.dart'
     show showDebtPaymentsDialog, showInstallmentDialog;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
@@ -139,7 +139,10 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     // وهنا العيبُ كان أشدَّ: حقلُ البحث `onChanged: (_) => setState(() {})`
     // ⇒ **مسحٌ كاملٌ للجدول مع كلِّ حرفٍ يُكتب** (قِيس على المكتب: 12,800
     // صفاً لثمانية أحرف · 244.9 ← 46.7 م.ث).
-    final debts = ref.watch(moneyTablesProvider).debts;
+    // م311 — الديونُ وحدَها: هذه الشاشةُ لا تلمس السجلاتِ ولا
+    // التركيبات، فقراءتُهما هدرٌ محض. ونفسُ الصفوفِ ونفسُ الترتيبِ
+    // ونفسُ النبضات ⇒ لا رقمَ يمكن أن يختلف.
+    final debts = ref.watch(debtsOnlyProvider);
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
     final clinicFilter = ref.watch(debtsClinicFilterProvider);

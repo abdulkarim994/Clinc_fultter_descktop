@@ -93,6 +93,10 @@ void main() {
               'monthMoneyTablesProvider',
               'rangeMoneyTablesProvider',
               'dayTablesProvider',
+              // م311 — ومصدرُ الديونِ وحدَها: مُعرَّفٌ في الملفِّ المشترك،
+              // يراقب نفسَ النبضات، ويُرجع نتيجةَ `getAll()` نفسَها. فهو
+              // مصدرٌ مذكَّرٌ مشروعٌ لا نسخةٌ ثانيةٌ قد تتقادم.
+              'debtsOnlyProvider',
             ].any(build.contains),
             isTrue,
             reason: 'يجب أن تقرأ من أحد المصادر المذكَّرة المشتركة');

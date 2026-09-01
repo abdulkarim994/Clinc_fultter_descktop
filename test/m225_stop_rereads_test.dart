@@ -185,9 +185,15 @@ void main() {
       // وهو يُعيد `moneyTablesProvider` نفسَه حرفياً عند إطفاء مفتاحِه.
       // فمكسبُ م225 (لا مسحَ في البناء · مصدرٌ مذكَّرٌ مشترك) قائمٌ كما هو —
       // والحارسُ يقبل أيَّ مصدرٍ مذكَّرٍ من `money_tables.dart` ويرفض المسح.
+      // م311 — وصارت تقرأ **الديونَ وحدَها** (`debtsOnlyProvider`): مصدرٌ
+      // مذكَّرٌ في الملفِّ المشترك بنفسِ النبضات ونفسِ نتيجةِ `getAll()`،
+      // والفرقُ في **ما لا يُقرأ** (السجلاتُ والتركيباتُ بلا مستهلك).
       expect(
-          const ['moneyTablesProvider', 'dayTablesProvider']
-              .any((n) => build.contains('ref.watch($n)')),
+          const [
+            'moneyTablesProvider',
+            'dayTablesProvider',
+            'debtsOnlyProvider',
+          ].any((n) => build.contains('ref.watch($n)')),
           isTrue,
           reason: 'اللوحةُ يجب أن تقرأ من مصدرٍ مذكَّرٍ مشترك');
       expect(src.contains('final desktopDebtsListProvider'), isFalse,

@@ -25,7 +25,8 @@ import '../../../core/widgets/double_confirm.dart' show confirmDelete;
 import '../../archive/month_stats.dart' show sortByDateNewest;
 import '../../finance/debt_actions.dart' hide JMap;
 import '../../finance/debts_section.dart' show debtsClinicFilterProvider;
-import '../../finance/money_tables.dart' show moneyTablesProvider;
+import '../../finance/money_tables.dart'
+    show debtsOnlyProvider;
 import '../../finance/installment_dialog.dart'
     show showDebtPaymentsDialog, showInstallmentDialog;
 import '../../finance/treasury_logic.dart' show activeInstallments;
@@ -102,7 +103,10 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
     // م230 — من **المصدرِ المذكّرِ المشترك** لا من مزوّدٍ خاصٍّ بهذه الشاشة:
     // نسختان في الذاكرة لنفس الجدول تعنيان عملاً مضاعفاً عند كلِّ نبضة،
     // واحتمالَ أن تُبطَل إحداهما دون الأخرى فتختلف شاشتان لحظةً.
-    final debts = ref.watch(moneyTablesProvider).debts;
+    // م311 — الديونُ وحدَها: هذه الشاشةُ لا تلمس السجلاتِ ولا
+    // التركيبات، فقراءتُهما هدرٌ محض. ونفسُ الصفوفِ ونفسُ الترتيبِ
+    // ونفسُ النبضات ⇒ لا رقمَ يمكن أن يختلف.
+    final debts = ref.watch(debtsOnlyProvider);
     final cur = ref.watch(currencyProvider);
     final clinicFilter = ref.watch(debtsClinicFilterProvider);
     final clinics = ref.watch(clinicsProvider);
