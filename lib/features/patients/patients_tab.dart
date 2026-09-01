@@ -157,21 +157,48 @@ final patientMapProvider = Provider<Map<String, PatientAgg>>((ref) {
 /// صالحٌ **للفرز الافتراضيّ وحدَه** («الأحدثُ نشاطاً») وبلا بحثٍ وبلا فلترِ
 /// «عليه دين». وفرزُ «الإجمالي» **لا يُرقَّم أبداً**: مفتاحُه مالٌ يُجمَّع
 /// من الصفوف، وترتيبٌ من مصدرٍ آخر يعني قائمةً مختلفة.
-final clinicPageRowsProvider =
-    Provider.family<List<ClinicPatientRow>, String>((ref, clinic) {
+/// ## 🔴 م315 — والصفحةُ **تنمو بالتمرير**، وإلا صار الترقيمُ سقفاً
+///
+/// م310 شحن الصفحةَ الأولى بلا وسيلةٍ لبلوغ ما بعدها: فرأى المالكُ عشرين
+/// مريضاً في عيادةٍ فيها خمسةٌ وخمسون — **مرضى مخفيّون لا قائمةٌ أسرع**.
+/// وهذا عيبٌ في الشحن لا في القياس: البندُ أُثبت تكافؤُه على **صفحةٍ**، ولم
+/// يُثبت أنّ صفحةً واحدةً تكفي.
+///
+/// فصار [limit] **جزءاً من مفتاحِ العائلة**: تكبر الشاشةُ حدَّها عند
+/// التمرير فيُعاد الحسابُ لصفحةٍ أوسع. والحدُّ يُقارَن بـ[totalNames]
+/// (عددُ الأسماءِ المميّزةِ في العيادة) فتعرف الشاشةُ **متى تقف**.
+///
+/// ⚠️ و[totalNames] **بالأسماء لا بالبطاقات**: الاسمُ قد ينقسم بالهوية
+/// (م90) فيُنتج بطاقتين ⇒ العددان يفترقان بحقٍّ. ولهذا لا يُعرض بديلاً عن
+/// عدّ البطاقات بل **إلى جانبه** حتى تنتهي الصفحات.
+typedef ClinicPageKey = ({String clinic, int limit});
+
+/// حجمُ الصفحةِ الواحدة — تكبر الشاشةُ حدَّها بمضاعفاته.
+const kClinicPageSize = 20;
+
+final clinicPageRowsProvider = Provider.family<
+    ({List<ClinicPatientRow> rows, int totalNames}),
+    ClinicPageKey>((ref, key) {
   // نفسُ نبضةِ `patientMapProvider` حرفياً — فلا يُفقد إبطالٌ ولا يُزاد
   // اعتمادٌ (درسُ م219 وم234: كلُّ تبعيةٍ زائدةٍ تُبطل بلا داعٍ أو تُقادِم).
   ref.watch(patientsRevProvider);
   final repos = ref.watch(reposProvider);
 
-  final names = activityPageNames(repos.patients.clinicOrderRows(clinic));
-  if (names.isEmpty) return const [];
+  final orderRows = repos.patients.clinicOrderRows(key.clinic);
+  // نفسُ مفاتيحِ `activityPageNames` حرفياً (الاسمُ كما هو) ⇒ العدُّ يطابق
+  // ما تُرقّمه فعلاً، فلا «تحميلُ المزيد» يقف قبل الأوان ولا يدور فارغاً.
+  final totalNames = {for (final r in orderRows) r.name}.length;
+  final names = activityPageNames(orderRows, limit: key.limit);
+  if (names.isEmpty) return (rows: const <ClinicPatientRow>[], totalNames: 0);
   final recs = repos.records.getByBlobNames(names).cast<JMap>();
   final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
   final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
   final map = buildPatientMap(recs, pros, dbts, collectEntries: false);
-  return clinicPatients(clinic,
-      patientMap: map, records: recs, prosthetics: pros, debts: dbts);
+  return (
+    rows: clinicPatients(key.clinic,
+        patientMap: map, records: recs, prosthetics: pros, debts: dbts),
+    totalNames: totalNames,
+  );
 });
 
 final clinicRowsProvider =
@@ -654,6 +681,34 @@ class _ClinicPatientsScreenState
       },
     );
   }
+
+  // ── م315 — نموُّ الصفحة بالتمرير ────────────────────────────────────────
+  //
+  // 🔴 **بلاغُ المالك**: «عم يعرض 20 اسم بس» في عيادةٍ فيها 55. وم310 شحن
+  // صفحةً أولى بلا بابٍ إلى ما بعدها ⇒ الترقيمُ صار **حجباً**.
+  //
+  // والحدُّ يكبر ولا يصغر ما دامت الشاشةُ مفتوحةً: فما ظهر لا يختفي تحت
+  // إصبعِ المالك وهو يمرّر.
+
+  final _listCtl = ScrollController();
+
+  /// سقفُ **الأسماء** المطلوبةُ الآن (لا البطاقات — م298).
+  int _pageLimit = kClinicPageSize;
+
+  /// عددُ أسماءِ العيادة كلِّها — للعرض ولمعرفةِ متى نقف. `null` خارجَ
+  /// وضعِ الترقيم.
+  int? _totalNames;
+
+  /// هل بقيت صفحاتٌ؟ يُحدَّث في `build` ويقرؤه مستمعُ التمرير.
+  bool _hasMore = false;
+
+  void _onListScroll() {
+    if (!_hasMore || !_listCtl.hasClients) return;
+    final pos = _listCtl.position;
+    // 🔴 والتوسيعُ **قبل** بلوغِ القاع بشاشةٍ تقريباً، فلا يرى المالكُ وقفةً.
+    if (pos.pixels < pos.maxScrollExtent - 600) return;
+    setState(() => _pageLimit += kClinicPageSize);
+  }
   bool phoneMode = false;
   String sortBy = 'activity';
   bool debtOnly = false; // م64 — فلتر «عليه دين/متبقٍ»
@@ -664,8 +719,15 @@ class _ClinicPatientsScreenState
   final Set<String> selected = {}; // مفاتيح (اسم|عيادة) المحدَّدين
 
   @override
+  void initState() {
+    super.initState();
+    _listCtl.addListener(_onListScroll);
+  }
+
+  @override
   void dispose() {
     _searchDebounce?.cancel();
+    _listCtl.dispose();
     searchCtl.dispose();
     super.dispose();
   }
@@ -725,9 +787,30 @@ class _ClinicPatientsScreenState
         _query.trim().isEmpty &&
         !debtOnly &&
         !showArchived;
-    final rows = canPage
-        ? ref.watch(clinicPageRowsProvider(widget.clinicName))
-        : ref.watch(clinicRowsProvider(widget.clinicName));
+    // م315 — والصفحةُ تنمو بالتمرير: بلا هذا كان الترقيمُ **يُخفي مرضى**.
+    var moreToLoad = false;
+    List<ClinicPatientRow> rows;
+    if (canPage) {
+      final page = ref.watch(clinicPageRowsProvider(
+          (clinic: widget.clinicName, limit: _pageLimit)));
+      rows = page.rows;
+      _totalNames = page.totalNames;
+      moreToLoad = _pageLimit < page.totalNames;
+    } else {
+      rows = ref.watch(clinicRowsProvider(widget.clinicName));
+      _totalNames = null;
+    }
+    _hasMore = moreToLoad;
+    // 🔴 وإن كانت الصفحةُ **أقصرَ من الشاشة** (نافذةٌ عريضةٌ على الكمبيوتر)
+    // فلا تمريرَ يقع ⇒ لا مستمعَ يُنادى ⇒ يقف العدُّ عند العشرين إلى الأبد.
+    // فتُوسَّع بعد أوّلِ إطارٍ حتى تملأ الشاشةَ ويصير التمريرُ ممكناً.
+    if (moreToLoad) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_hasMore || !_listCtl.hasClients) return;
+        if (_listCtl.position.maxScrollExtent > 0) return;
+        setState(() => _pageLimit += kClinicPageSize);
+      });
+    }
     final filtered = filterClinicPatients(
       rows,
       query: _query,
@@ -775,7 +858,13 @@ class _ClinicPatientsScreenState
                             fontSize: 13.5,
                             fontWeight: FontWeight.w800,
                             color: BrandColors.brandText)),
-                    Text('${filtered.length} مريض',
+                    // م315 — «٢٠ من ٥٥» ما دامت صفحاتٌ باقيةً: العددُ
+                    // المعروضُ وحدَه كان يقول للمالك إنّ عيادتَه أصغرُ
+                    // ممّا هي.
+                    Text(
+                        moreToLoad
+                            ? '${filtered.length} من ${_totalNames ?? filtered.length} مريض'
+                            : '${filtered.length} مريض',
                         style: TextStyle(
                             fontSize: 10.5, color: BrandColors.mut2)),
                   ],
@@ -922,10 +1011,24 @@ class _ClinicPatientsScreenState
                 ),
               )
             : ListView.builder(
+                controller: _listCtl,
                 padding: const EdgeInsets.fromLTRB(14, 4, 14, 90),
-                itemCount: filtered.length,
-                itemBuilder: (context, i) =>
-                    _patientRow(filtered[i], cur, n),
+                // م315 — سطرٌ أخيرٌ يقول «جارٍ تحميل المزيد» ما بقيت صفحات.
+                itemCount: filtered.length + (moreToLoad ? 1 : 0),
+                itemBuilder: (context, i) => i < filtered.length
+                    ? _patientRow(filtered[i], cur, n)
+                    : const Padding(
+                        key: Key('patients-more'),
+                        padding: EdgeInsets.symmetric(vertical: 18),
+                        child: Center(
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child:
+                                CircularProgressIndicator(strokeWidth: 2.2),
+                          ),
+                        ),
+                      ),
               ),
       ),
     ]);
