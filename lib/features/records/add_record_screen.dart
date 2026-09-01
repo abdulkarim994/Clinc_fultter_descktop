@@ -29,7 +29,12 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../../data/rates/rate_snapshot.dart';
 import '../../core/utils/ar_normalize.dart' show normPhone;
-import '../finance/money_tables.dart' show moneyTablesProvider;
+import '../finance/money_tables.dart'
+    show
+        dayTablesFromFull,
+        dayTablesProvider,
+        moneyTablesProvider,
+        scopedDayReadsProvider;
 import '../patients/patients_logic.dart'
     show IdentityIndex, distinctIdentityPhones;
 import '../patients/patients_tab.dart'
@@ -884,7 +889,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         : const <String>['كاش', 'تحويل'];
     _applyDefaults(clinics, services, payments);
 
-    final tb = ref.watch(moneyTablesProvider);
+    // م312/ي-9ب — هذه الشاشةُ لا تعرض من الجداول إلا **أرقامَ اليوم**
+    // (`todayPatients` · `todayIncome` · `todayDebt`)، فتقرأ **يومَها**.
+    // والاختيارُ هنا في الشاشة لا في مزوّدٍ وسيط (درسُ م303).
+    final tb = ref.watch(scopedDayReadsProvider)
+        ? ref.watch(dayTablesProvider)
+        : dayTablesFromFull(ref.watch(moneyTablesProvider));
     final records = tb.records;
     final prosthetics = tb.prosthetics;
     final debts = tb.debts;
