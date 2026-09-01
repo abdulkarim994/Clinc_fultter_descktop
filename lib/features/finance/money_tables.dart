@@ -462,6 +462,23 @@ final dayTablesProvider = Provider<DayTables>((ref) {
   // كشفُ المعرّفات بلا كتلةٍ، ثم إحضارٌ **بترتيبِ الجدول** — والترتيبُ
   // شرطُ تكافؤٍ لا زينة: `todayLedgerRows` يفكُّ تعادلَ `createdAt` بترتيبِ
   // الإدخال، و`debtByPros`/`debtByRecord` يُبنيان بالإسنادِ (الأخيرُ يفوز).
+  // م312 — **وبابٌ رابع: دَينٌ تاريخُه اليوم**.
+  //
+  // 🔴 كشفه فحصُ شاشةِ «إضافة سجل» قبل وصلِها: `todayDebt` تجمع
+  // `d['date'] == اليوم` — أي **بتاريخِ الدَّين نفسِه**، لا بارتباطه بصفٍّ.
+  // فدَينٌ سُجّل اليومَ بلا دفعةٍ ولا تركيبةٍ **لا يمرّ بأيٍّ من الأبواب
+  // الثلاثة** ⇒ كان سيغيب فيظهر «دَينُ اليوم» **أقلَّ من الحقيقة**.
+  //
+  // وزيادتُه لا تضرّ دفترَ اليوم: خرائطُه بحثٌ بمفتاح، وصفٌّ زائدٌ لا
+  // يُنادى. والتكافؤُ مُثبَتٌ في م303 بعد الإضافة لا مزعوم.
+  final nextDay = () {
+    final d = DateTime.tryParse(day);
+    if (d == null) return day;
+    final n = d.add(const Duration(days: 1));
+    return '${n.year.toString().padLeft(4, '0')}-'
+        '${n.month.toString().padLeft(2, '0')}-'
+        '${n.day.toString().padLeft(2, '0')}';
+  }();
   final debts = repos.debts
       .getByIdsInTableOrder({
         for (final r in records)
@@ -470,6 +487,8 @@ final dayTablesProvider = Provider<DayTables>((ref) {
             'recordId', [for (final r in records) '${r['id']}']),
         ...repos.debts.getIdsByJsonFieldIn(
             'prostheticId', [for (final q in prosthetics) '${q['id']}']),
+        for (final d in repos.debts.getByJsonDateRange(day, nextDay))
+          '${d['id']}',
       })
       .cast<Map<String, Object?>>();
 
