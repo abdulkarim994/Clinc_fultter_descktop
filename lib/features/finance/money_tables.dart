@@ -155,10 +155,21 @@ final scopedMonthReadsProvider = Provider<bool>(
 /// الذي أذِن المالكُ بتشغيله في م288. وأيُّ نوعٍ لا نفهمه ⇒ إطفاءٌ أيضاً.
 ///
 /// المصدر: `app.config.scopedDebtReads`.
+/// ## ✅ **مُشغَّلٌ افتراضياً بإذن المالك (2026-09-01)**
+///
+/// أذِن بتفعيل التحسينات كلِّها بعد اكتمال إثباتاتها. والصيغةُ نظيرُ
+/// [scopedMonthReadsEnabled] حرفياً (م288):
+///
+///   • غائبٌ            ⇒ **مُشغَّل** (الأجهزةُ القائمةُ لا تحمل المفتاح،
+///     فلو بقي `== true` لبقيت الميزةُ مطفأةً عليها إلى الأبد).
+///   • `true` / `false` ⇒ يُحترم — و`false` **مخرجُ الطوارئ** يعمل لحظياً
+///     بلا تحديثِ نسخة، ولا يُنزَع.
+///   • أيُّ نوعٍ آخر     ⇒ **مطفأ** (عند الشكِّ اسقُطْ إلى السلوك القديم).
 bool scopedDebtReadsEnabled(Map<String, Object?> config) {
   final v = config['scopedDebtReads'];
-  if (v is bool) return v; // منطقيٌّ صريحٌ ⇒ يُحترم
-  return false; // غائبٌ أو نوعٌ لا نثق به ⇒ مطفأ
+  if (v == null) return true; // غائبٌ ⇒ الافتراضُ الجديد (إذنُ المالك)
+  if (v is bool) return v; // منطقيٌّ صريحٌ ⇒ يُحترم (ومنه مخرجُ الطوارئ)
+  return false; // نوعٌ لا نثق به ⇒ السلوكُ القديم
 }
 
 final scopedDebtReadsProvider = Provider<bool>(
@@ -333,8 +344,9 @@ final profitYearsProvider = Provider<List<String>>((ref) {
 /// مال)، والنوعُ الذي لا نفهمه إطفاءٌ. المصدر: `app.config.scopedDayReads`.
 bool scopedDayReadsEnabled(Map<String, Object?> config) {
   final v = config['scopedDayReads'];
-  if (v is bool) return v;
-  return false;
+  if (v == null) return true; // غائبٌ ⇒ الافتراضُ الجديد (إذنُ المالك)
+  if (v is bool) return v; // منطقيٌّ صريحٌ ⇒ يُحترم (ومنه مخرجُ الطوارئ)
+  return false; // نوعٌ لا نثق به ⇒ السلوكُ القديم
 }
 
 final scopedDayReadsProvider = Provider<bool>(
@@ -346,8 +358,9 @@ final scopedDayReadsProvider = Provider<bool>(
 /// لا نفهمه إطفاءٌ. المصدر: `app.config.dbNameSearch`.
 bool dbNameSearchEnabled(Map<String, Object?> config) {
   final v = config['dbNameSearch'];
-  if (v is bool) return v;
-  return false;
+  if (v == null) return true; // غائبٌ ⇒ الافتراضُ الجديد (إذنُ المالك)
+  if (v is bool) return v; // منطقيٌّ صريحٌ ⇒ يُحترم (ومنه مخرجُ الطوارئ)
+  return false; // نوعٌ لا نثق به ⇒ السلوكُ القديم
 }
 
 final dbNameSearchProvider = Provider<bool>(
@@ -357,8 +370,9 @@ final dbNameSearchProvider = Provider<bool>(
 /// والنوعُ الذي لا نفهمه إطفاءٌ. المصدر: `app.config.patientsPage`.
 bool patientsPageEnabled(Map<String, Object?> config) {
   final v = config['patientsPage'];
-  if (v is bool) return v;
-  return false;
+  if (v == null) return true; // غائبٌ ⇒ الافتراضُ الجديد (إذنُ المالك)
+  if (v is bool) return v; // منطقيٌّ صريحٌ ⇒ يُحترم (ومنه مخرجُ الطوارئ)
+  return false; // نوعٌ لا نثق به ⇒ السلوكُ القديم
 }
 
 final patientsPageEnabledProvider = Provider<bool>(

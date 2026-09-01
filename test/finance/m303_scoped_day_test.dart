@@ -334,9 +334,9 @@ void main() {
       expect(compared, greaterThan(0));
     });
 
-    group('٨ — المفتاحُ يُشحن مطفأً، والنوعُ الغريبُ يُطفئ', () {
+    group('٨ — المفتاحُ مُشغَّلٌ بإذن المالك، والنوعُ الغريبُ يُطفئ', () {
       for (final c in <(String, Object?, bool)>[
-        ('غائبٌ ⇒ مطفأ (قاعدةُ المالك)', null, false),
+        ('غائبٌ ⇒ **مُشغَّل** (إذنُ المالك 2026-09-01)', null, true),
         ('true ⇒ مُشغَّل', true, true),
         ('false ⇒ مطفأ', false, false),
         ("نصُّ 'true' ⇒ مطفأ", 'true', false),

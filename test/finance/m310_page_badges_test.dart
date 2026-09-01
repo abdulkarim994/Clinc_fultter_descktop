@@ -184,9 +184,9 @@ void main() {
           '${clinics.join(" · ")}');
     });
 
-    group('٤ — المفتاحُ يُشحن مطفأً', () {
+    group('٤ — المفتاحُ مُشغَّلٌ بإذن المالك', () {
       for (final c in <(String, Object?, bool)>[
-        ('غائبٌ ⇒ مطفأ', null, false),
+        ('غائبٌ ⇒ **مُشغَّل** (إذنُ المالك 2026-09-01)', null, true),
         ('true ⇒ مُشغَّل', true, true),
         ('false ⇒ مطفأ', false, false),
         ("نصُّ 'true' ⇒ مطفأ", 'true', false),
