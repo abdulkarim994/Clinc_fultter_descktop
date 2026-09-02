@@ -26,6 +26,8 @@ library;
 
 import 'package:dental_clinic_flutter/features/finance/money_tables.dart'
     show patientsPageEnabled;
+import 'package:dental_clinic_flutter/features/patients/archive_store.dart'
+    show PatientArchiveStore;
 import 'package:dental_clinic_flutter/features/patients/patients_logic.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -82,6 +84,14 @@ void main() {
     });
     tearDownAll(() => fx.dispose());
 
+    /// م323 — 🔴 **مفاتيحُ الأرشفة الحقيقية** لا مجموعةٌ فارغةٌ ضمنية.
+    ///
+    /// كان الطرفان (المرجعُ ومسارُ الصفحة) ينادِيان `clinicPatients` **بلا**
+    /// `archivedKeys` ⇒ `archived == false` على كليهما ⇒ الحارسُ يقارن
+    /// حقلاً **مُجمَّداً** فيتطابق الطرفان **على الخطأ**. وهي العلّةُ التي
+    /// شُحنت فعلاً في 2283/2284 (§3/٤) وسكت عنها هذا الحارسُ بالضبط.
+    Set<String> archived() => PatientArchiveStore(fx.repos.settings).archivedKeys();
+
     /// المسارُ الكامل — ما تعرضه الشاشةُ اليوم.
     List<ClinicPatientRow> fullRows(String clinic) {
       final r = fx.repos.records.getAll();
@@ -92,7 +102,8 @@ void main() {
           patientMap: map,
           records: r.cast<JMap>(),
           prosthetics: q.cast<JMap>(),
-          debts: d.cast<JMap>());
+          debts: d.cast<JMap>(),
+          archivedKeys: archived());
     }
 
     /// مسارُ الصفحة — **نفسُ منطقِ المزوّد حرفاً بحرف**.
@@ -105,7 +116,11 @@ void main() {
       final dbts = fx.repos.debts.getByBlobNames(page).cast<JMap>();
       final map = buildPatientMap(recs, pros, dbts, collectEntries: false);
       return clinicPatients(clinic,
-          patientMap: map, records: recs, prosthetics: pros, debts: dbts);
+          patientMap: map,
+          records: recs,
+          prosthetics: pros,
+          debts: dbts,
+          archivedKeys: archived());
     }
 
     test('٠ — العيّنةُ فيها ما يُقارَن', () {

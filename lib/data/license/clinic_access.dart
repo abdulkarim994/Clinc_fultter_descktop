@@ -42,11 +42,37 @@ class ClinicAccess {
   /// هل عدد العيادات يتجاوز الحد الموجب؟
   bool get overLimit => maxClinics > 0 && allClinics.length > maxClinics;
 
+  /// ══ م323 — القائمةُ النشطةُ **بلا تكرار** ══
+  ///
+  /// كلُّ حسابٍ للسعة يقوم على **عددِ العيادات النشطة**، لا على طولِ القائمة
+  /// التي تصفها. والفرقُ بينهما ليس نظرياً: تكرارُ اسمٍ في `active_clinics`
+  /// يجعل عيادةً واحدةً تستهلك **خانتين** ⇒ `remainingSlots` يُرجع صفراً
+  /// والخطةُ فيها خانةٌ حرّةٌ فعلاً ⇒ `needsPick` كاذبةٌ فلا تُعرض نافذةُ
+  /// الاختيار ⇒ **المالكُ يدفع ثمنَ عيادتين، يكتب في واحدة، ولا بابَ له**.
+  /// وهو نقضُ قاعدة «حجبٌ بلا مخرجٍ ممنوع» بعطلِ بياناتٍ لا بقرار.
+  ///
+  /// 🔴 **ولماذا هنا لا في [clinicAccessOf] وحدَها**: الصفُّ المُطهَّر عند
+  /// القراءة يحمي المسارَ الحقيقيَّ فقط، وهذه الحالةُ تُبنى أيضاً باستدعاءٍ
+  /// مباشرٍ للصانع (الاختباراتُ · لوحةُ التحكّم · أيُّ منفذٍ يأتي غداً).
+  /// فالثابتُ يُصان **في النوع** لا في نقطةِ دخولٍ واحدة.
+  ///
+  /// و`Set` الحرفيّ في دارت يحفظ ترتيبَ الإدخال، فقاعدةُ «أوّلُ `max`
+  /// بترتيبِ الحساب» (م318) تبقى كما هي حرفياً.
+  ///
+  /// والمسارُ المشروعُ لا يُنتج تكراراً أصلاً — `set_active_clinics` و
+  /// `admin_set_active_clinics` (0068) يُطهّران بـ`jsonb_agg(distinct …)` —
+  /// فهذا صدٌّ لحالةٍ تالفةٍ تصل من تحريرِ `limits_override` مباشرةً.
+  List<String> get _distinctActive => <String>{...activeClinics}.toList();
+
   /// هل القائمة النشطة صالحة؟ (غير فارغة، ضمن الحد، وكلها عيادات موجودة)
+  ///
+  /// م323 — بالمتمايزِ لا بالطول: قائمةٌ فيها اسمٌ مكرَّرٌ ثلاثاً على خطةِ
+  /// عيادتين كانت **تبطل** بالطول (3 > 2) فتُعامَل معاملةَ العطل، وهي في
+  /// الحقيقة اختيارٌ صالحٌ لعيادةٍ واحدة.
   bool get hasValidActive =>
-      activeClinics.isNotEmpty &&
-      activeClinics.length <= maxClinics &&
-      activeClinics.every(allClinics.contains);
+      _distinctActive.isNotEmpty &&
+      _distinctActive.length <= maxClinics &&
+      _distinctActive.every(allClinics.contains);
 
   /// م194 — **الخانات المتبقية** = حدّ الخطة الحالية − النشطة الآن.
   /// هذا هو مصدر الحقيقة الوحيد للسعة: الحدّ يقرّره الاشتراك الحالي، لا
@@ -79,13 +105,16 @@ class ClinicAccess {
   ///
   /// (وفي حالةِ إعادة التسمية تحديداً يقع الاختيارُ الصحيحُ غالباً بحكمِ
   /// الترتيب: الاسمُ الجديدُ يحلّ محلَّ القديم في موضعه.)
+  /// م323 — والمُرجَعُ **متمايزٌ دائماً**: هو مصدرُ [remainingSlots] و
+  /// [readonlyClinics] و[inactiveClinics] جميعاً، فتكرارٌ فيه يتسرّب إلى
+  /// حسابِ السعة كلِّه.
   List<String> get effectiveActive {
     if (maxClinics <= 0) return allClinics;
     if (!hasValidActive) {
       if (allClinics.length <= maxClinics) return allClinics;
       return allClinics.take(maxClinics).toList();
     }
-    return activeClinics;
+    return _distinctActive;
   }
 
   /// م194 — عياداتٌ موجودة وغير نشطة (قراءة-فقط الآن) يمكن تفعيلها لو

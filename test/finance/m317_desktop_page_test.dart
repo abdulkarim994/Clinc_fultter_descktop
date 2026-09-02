@@ -21,6 +21,8 @@
 library;
 
 import 'package:dental_clinic_flutter/app/providers.dart' show reposProvider;
+import 'package:dental_clinic_flutter/features/patients/archive_store.dart'
+    show PatientArchiveStore;
 import 'package:dental_clinic_flutter/features/patients/patients_logic.dart';
 import 'package:dental_clinic_flutter/features/patients/patients_tab.dart'
     show clinicsPageKeyOf, clinicsPageRowsProvider, kClinicPageSize;
@@ -38,6 +40,9 @@ String _card(ClinicPatientRow r) => [
       r.hasDebt,
       r.hasPros,
       r.hasReport,
+      // م323 — 🔴 **الحقلُ الذي كان غائباً عن البصمة**: تراجعُ وسمِ
+      // الأرشفة على مسار صفحة **المكتب** لم يكن يمسكه حارسٌ واحد.
+      r.archived,
       r.phones,
       (r.agg.total * 100).round(),
       (r.agg.grossTotal * 100).round(),
@@ -62,13 +67,17 @@ void main() {
       final d = fx.repos.debts.getAll();
       final map = buildPatientMap(r, q, d, collectEntries: false);
       // نفسُ دمجِ `records_desktop` حرفياً: عيادةً بعد عيادةٍ بترتيبها.
+      // م323 — المرجعُ يمرّر `archivedKeys` الحقيقية (كما المزوّد).
+      final archivedKeys =
+          PatientArchiveStore(fx.repos.settings).archivedKeys();
       fullMerged = <ClinicPatientRow>[
         for (final c in fx.clinics)
           ...clinicPatients(c,
               patientMap: map,
               records: r.cast<JMap>(),
               prosthetics: q.cast<JMap>(),
-              debts: d.cast<JMap>()),
+              debts: d.cast<JMap>(),
+              archivedKeys: archivedKeys),
       ];
     });
     tearDownAll(() => fx.dispose());
