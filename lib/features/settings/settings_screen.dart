@@ -70,6 +70,7 @@ import 'clinic_admin.dart'
         jsonDeepCopy,
         deleteClinicCascade,
         kArchivedClinicsKey,
+        renameMonthAlignedEnabled,
         renameClinicNewOnly;
 // م210 — نصُّ تنبيه العيادة المحميّة: مفردةٌ واحدة للمنصّتين.
 import 'clinic_write_guard.dart' show kReadOnlyClinicTitle;
@@ -2213,11 +2214,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context: context,
       builder: (dCtx) => AlertDialog(
         title: const Text('نطاق تعديل الاسم', style: TextStyle(fontSize: 14)),
+        // ══ م324 — الحوارُ يُصارح بالنتيجةِ كاملةً ══
+        //
+        // كان يقول «القديمة تبقى باسم … عرضاً تاريخياً» **ولا يقول أين
+        // يذهب الاسمُ القديم**، فيظهر للمالك بعد الموافقة اسمٌ مؤرشفٌ في
+        // الإعدادات كأنه مفاجأة. وبلاغُه حرفياً: «أحسّه تعقيداً زائداً».
+        // فالعلاجُ إفصاحٌ لا حذفُ ميزة: الاسمُ القديم **مفتاحُ قراءةٍ حيّ**
+        // (لا معرِّفَ للعيادة في القاعدة — الاسمُ نفسُه هو المفتاح)، فحذفُ
+        // المفهوم يعني إمّا فقدَ التاريخ أو حالةً خفيّةً بلا إصلاح.
         content: Text(
           '«$oldName» ← «$newName»\n\n'
-          '• كامل السجل: كل السجلات القديمة تُنقل للاسم الجديد.\n'
-          '• الجديدة فقط: القديمة تبقى باسم «$oldName» (عرضاً تاريخياً في '
-          'السجلات والمالية) وكل الجديد على «$newName».',
+          '• الجديدة فقط (الموصى به): '
+          '${_monthAligned ? 'سجلاتُ هذا الشهر تنتقل للاسم الجديد، و' : ''}'
+          'الأشهرُ السابقة تبقى باسم «$oldName» عرضاً تاريخياً في السجلات '
+          'والمالية.'
+          '${_monthAligned ? ' والمواعيدُ القادمةُ وقائمةُ الدور تنتقل كلُّها.' : ''}'
+          '\n  ويبقى «$oldName» ظاهراً لك تحت «الأسماء السابقة» — منه '
+          'تستعيده لو أخطأت.\n\n'
+          '• كامل السجل: ⚠️ يُعيد كتابةَ التاريخ — اسمُ العيادة يتغيّر '
+          'في تقارير الأشهر والسنوات السابقة أيضاً، ولا رجعةَ إلا بتسميةٍ '
+          'معاكسة.',
           style: const TextStyle(fontSize: 12.5),
         ),
         actions: [
@@ -2225,21 +2241,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             onPressed: () => Navigator.pop(dCtx),
             child: const Text('إلغاء'),
           ),
+          // م324 — «كامل السجل» صار **ثانوياً**: هو الخيارُ الذي يُعيد كتابةَ
+          // تاريخٍ ماليٍّ وطبّيّ، فلا يجوز أن يكون الزرَّ الأبرزَ في الشاشة.
           TextButton(
-            key: const Key('clinic-rename-newonly'),
-            onPressed: () {
-              Navigator.pop(dCtx);
-              _applyRenameNewOnly(oldName, newName);
-            },
-            child: const Text('الجديدة فقط'),
-          ),
-          FilledButton(
             key: const Key('clinic-rename-all'),
             onPressed: () {
               Navigator.pop(dCtx);
               _applyRenameAll(oldName, newName);
             },
             child: const Text('كامل السجل'),
+          ),
+          FilledButton(
+            key: const Key('clinic-rename-newonly'),
+            onPressed: () {
+              Navigator.pop(dCtx);
+              _applyRenameNewOnly(oldName, newName);
+            },
+            child: const Text('الجديدة فقط'),
           ),
         ],
       ),
@@ -2344,6 +2362,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ],
     );
   }
+
+  /// م324 — هل محاذاةُ الشهر مُشغَّلة؟ يُقرأ من الإعدادات المُركَّبة، فنصُّ
+  /// الحوار يصف **ما سيحدث فعلاً** لا ما قد يحدث. (الغيابُ إطفاءٌ — انظر
+  /// `renameMonthAlignedEnabled`.)
+  bool get _monthAligned =>
+      renameMonthAlignedEnabled(ref.read(appConfigProvider));
 
   /// م319 — استعادةُ اسمٍ مؤرشفٍ إلى العيادات النشطة.
   ///

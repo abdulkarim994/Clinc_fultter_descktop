@@ -137,7 +137,7 @@ JMap copyClinicRates(JMap cfg, String oldName, String newName) {
 /// م210 — ويرفض العيادةَ القراءة-فقط قبل أي كتابة: كان هذا المسارُ هو
 /// الثغرة، إذ يعطّل الحوارُ «كامل السجل» ويترك «الجديدة فقط» يكتب.
 bool renameClinicNewOnly(
-    Repositories repos, String oldName, String newName) {
+    Repositories repos, String oldName, String newName, {DateTime? now}) {
   final n = newName.trim();
   if (n.isEmpty) return false;
   // م210 — الحارسُ في المنطق لا في الزر: أرشفةُ الاسم القديم وإضافةُ
@@ -177,7 +177,108 @@ bool renameClinicNewOnly(
       );
     }
   }
+
+  // ══ م324 — 🔴 **محاذاةُ الشهر ونقلُ ما لم يمضِ** ══
+  //
+  // ## بلاغُ المالك ونموذجُه الذهنيّ
+  //
+  // «عند إعادة التسمية يعطي تنبيه أنه **من هذا الشهر** سيتم تغييرُ الاسم،
+  // وسجلاتُ الأشهر السابقة تبقى بنفس الاسم».
+  //
+  // وهذا **ليس** ما كان يحدث: الدالّةُ أعلاه لا تلمس صفاً واحداً، فالفاصلُ
+  // كان **لحظةَ التعديل** لا **حدَّ الشهر**. ⇒ تسميةٌ في الخامسَ عشرَ تُبقي
+  // أربعةَ عشرَ يوماً على الاسم القديم وتضع الباقيَ على الجديد، فيظهر في
+  // **تقرير الشهر الواحد عيادتان لعيادةٍ واحدة**.
+  //
+  // ## وعلّتان أخريان كشفهما الفحصُ — وهما سببُ توسيع القاعدة
+  //
+  // 🔴 **المواعيدُ المستقبليةُ تُتَيَّم**: كلُّ منتقِيات المواعيد وفلاترِها
+  // تقرأ `clinicsOf(cfg)` = **النشطةَ وحدَها** (`appointments_tab.dart`
+  // 121/276/345/1751 · `appointments_desktop.dart:141`). فموعدُ الأسبوع
+  // القادم على الاسم القديم **يبقى في البيانات ويغيب عن كلِّ شاشة**.
+  // ⇒ فالمواعيدُ تنتقل **كلُّها من اليوم فصاعداً** لا شهرَها فقط: هي
+  // **عملٌ لم يحدث بعد**، لا تاريخٌ يُحفظ.
+  //
+  // 🔴 **والدورُ حاضرٌ لا تاريخ**: `queue_patients` صفوفُ يومٍ جارٍ ⇒ تنتقل
+  // كاملةً.
+  //
+  // ## القاعدة
+  //
+  //     التاريخُ يبقى · والحاضرُ والمستقبلُ ينتقلان.
+  //
+  // | الكيان | ما ينتقل |
+  // |---|---|
+  // | records · prosthetics · debts · xrays | صفوفُ **الشهر الجاري** |
+  // | appointments | **كلُّ ما تاريخُه ≥ اليوم** (أيَّ شهرٍ كان) |
+  // | queue_patients | **الكلّ** |
+  //
+  // 💰 **وأثرُه على الأرقام — بصراحة**: مجموعُ الشهر **لا يتغيّر بقرش**؛
+  // الذي يتغيّر **توزيعُه بين اسمين**، وهو المقصودُ بعينه. والشاهدُ في
+  // `test/m324_rename_month_aligned_test.dart` يُثبت ثباتَ المجموع.
+  //
+  // ## 🔴 ولماذا يُشحن **مطفأً** خلافاً لأخوته
+  //
+  // مفاتيحُ م288/م314 تقول «غائبٌ ⇒ مُشغَّل»، وذلك **لميزاتٍ أذن بها المالك
+  // بعد تجريبها**. وهذه تُغيّر **نسبةَ عيادةٍ في تقريرٍ ماليّ**، فتسري
+  // عليها القاعدةُ السابعة: «أيُّ ميزةٍ عاليةِ الأثر تُشحن مطفأة حتى يأذن
+  // المالكُ بعد تجريبها على عدّة أجهزة». ⇒ **غائبٌ ⇒ مطفأ** هنا.
+  if (renameMonthAlignedEnabled(cfg)) {
+    _sweepPresentAndFuture(repos, rawOld, n, now: now ?? DateTime.now());
+  }
   return true;
+}
+
+/// م324 — مفتاحُ محاذاةِ الشهر. المصدر: `app.config.renameMonthAligned`.
+///
+/// 🔴 **الغيابُ إطفاءٌ** — خلافاً لأخوته في م288/م314 (انظر الشرحَ في
+/// [renameClinicNewOnly]): هذه تمسّ توزيعَ رقمٍ ماليٍّ بين عيادتين، فلا
+/// تُشحن مُشغَّلةً بلا إذنٍ صريحٍ بعد تجريب.
+bool renameMonthAlignedEnabled(JMap config) {
+  final v = config['renameMonthAligned'];
+  if (v == null) return false; // غائبٌ ⇒ **مطفأ** (القاعدةُ السابعة)
+  if (v is bool) return v; // منطقيٌّ صريحٌ ⇒ يُحترم (ومنه مخرجُ الطوارئ)
+  return false; // نوعٌ لا نثق به ⇒ السلوكُ القديم
+}
+
+/// م324 — نقلُ صفوفِ الحاضرِ والمستقبل من [oldName] إلى [newName].
+///
+/// [now] مُمرَّرةٌ لا مقروءةٌ من الساعة: اختبارٌ يبني تواريخَه بنفسه (ودرسُ
+/// «اختبارٌ بتاريخٍ ثابتٍ قنبلةٌ موقوتة» يقتضي حقنَ الساعة لا تثبيتَها).
+void _sweepPresentAndFuture(
+  Repositories repos,
+  String oldName,
+  String newName, {
+  required DateTime now,
+}) {
+  String p2(int v) => v.toString().padLeft(2, '0');
+  final month = '${now.year}-${p2(now.month)}'; // YYYY-MM
+  final today = '$month-${p2(now.day)}'; // YYYY-MM-DD
+  final cl = oldName.trim();
+
+  bool mine(JMap r) => '${r['clinic'] ?? ''}'.trim() == cl;
+  String dateOf(JMap r) => '${r['date'] ?? ''}';
+
+  void sweep(List<JMap> rows, void Function(JMap) save,
+      bool Function(JMap) take) {
+    for (final r in rows) {
+      if (mine(r) && take(r)) save({...r, 'clinic': newName});
+    }
+  }
+
+  // التاريخُ يبقى: الشهرُ الجاري وحدَه ينتقل.
+  bool thisMonth(JMap r) => dateOf(r).startsWith(month);
+  sweep(repos.records.getAll(), repos.records.upsertLocal, thisMonth);
+  sweep(repos.prosthetics.getAll(), repos.prosthetics.upsertLocal, thisMonth);
+  sweep(repos.debts.getAll(), repos.debts.upsertLocal, thisMonth);
+  sweep(repos.xrays.getAll(), repos.xrays.upsertLocal, thisMonth);
+
+  // 🔴 المستقبلُ ينتقل كلُّه: موعدٌ على اسمٍ مؤرشفٍ يغيب عن كلِّ منتقٍ.
+  // (والمقارنةُ نصّيةٌ صالحةٌ لأنّ الصيغةَ `YYYY-MM-DD` مرتَّبةٌ معجمياً.)
+  sweep(repos.appointments.getAll(), repos.appointments.upsertLocal,
+      (r) => dateOf(r).compareTo(today) >= 0);
+
+  // والحاضر: الدورُ صفوفُ يومٍ جارٍ.
+  sweep(repos.queue.getAll(), repos.queue.upsertLocal, (_) => true);
 }
 
 /// جرد ما سيُحذف مع العيادة — أرقامٌ فعلية لحوار التأكيد الخطير.
