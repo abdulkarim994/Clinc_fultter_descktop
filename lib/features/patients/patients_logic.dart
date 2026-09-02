@@ -379,7 +379,41 @@ class PatientAgg {
   int visitCount = 0;
   String lastDate = '';
   num lastMod = 0;
+
+  /// مفتاحُ «الأحدثِ نشاطاً» — **أقصى** [activityKeyOf] على صفوف المجموعة.
+  ///
+  /// ══ م323 — البذرةُ صفرٌ والمفتاحُ قد يكون سالباً ══
+  ///
+  /// كان الطيُّ `if (act > lastActivity)` على بذرةِ **صفر** ⇒ **يرفض كلَّ
+  /// مفتاحٍ سالب**. و[activityKeyOf] تُرجع سالباً فعلاً: `jsNumOr0` تمرّر
+  /// السوالبَ كما هي (تُصفّر NaN والصفرَ وحدَهما)، و
+  /// `DateTime.parse('1959-03-02').millisecondsSinceEpoch` سالبٌ — ولا حارسَ
+  /// في المشروع يمنع تاريخاً قبل 1970 (خطأُ إدخالٍ واقعيّ: تاريخُ ميلادٍ في
+  /// خانةِ التاريخ).
+  ///
+  /// 🔴 وأثرُه **افتراقُ ترتيبين**: جانبُ الصفحة ([activityPageNames]) يبذر
+  /// بـ`null` فيقبل السالب، وهذا الجانبُ يبذر بصفرٍ فيرفضه ⇒ المريضُ يهبط
+  /// في الصفحة **تحت** مرضى الدَّينِ المجرّد ويتساوى معهم في العرض.
+  ///
+  /// ⚠️ **والدرسُ أعمُّ من الحالة**: مشاركةُ [activityKeyOf] بين الطرفين
+  /// توحّد **الصيغة** ولا توحّد **الطيَّ فوقها**. الحجّةُ البنيويةُ في م309
+  /// صحيحةٌ لنصفِ المسافة.
   num lastActivity = 0;
+
+  /// م323 — هل طُوي مفتاحُ نشاطٍ واحدٌ على الأقل؟ فبلا هذا يستحيل التمييزُ
+  /// بين «لا صفوفَ أصلاً» (المفتاحُ صفرٌ بحقّ) و«صفٌّ مفتاحُه سالب».
+  bool sawActivity = false;
+
+  /// م323 — طيُّ مفتاحٍ واحدٍ بالقاعدة الصحيحة: أوّلُ مفتاحٍ يُبذَر كما هو،
+  /// ثم **الأقصى**. يُنادى من مسارِ السجلات ومن مسارِ الديون معاً فلا
+  /// يفترق حسابان.
+  void foldActivity(num key) {
+    if (!sawActivity || key > lastActivity) {
+      lastActivity = key;
+      sawActivity = true;
+    }
+  }
+
   final Set<String> services = {};
   num debtTotal = 0;
   num debtRemaining = 0;
@@ -431,11 +465,70 @@ List<String> activityPageNames(
     if (cur == null || k > cur) byName[r.name] = k;
   }
   final names = byName.keys.toList()
-    ..sort((a, b) {
-      final c = byName[b]!.compareTo(byName[a]!);
-      return c != 0 ? c : a.compareTo(b);
-    });
+    // م323 — **المقارِنُ المشترك**: هو نفسُه الذي يرتّب البطاقاتَ في
+    // [filterClinicPatients]، فلا ترتيبان على نفسِ البيانات.
+    ..sort((a, b) => compareByActivity(
+          keyA: byName[a]!,
+          nameA: a,
+          keyB: byName[b]!,
+          nameB: b,
+        ));
   return names.take(limit).toList();
+}
+
+/// ══ م323 — 🔴 **مقارِنُ «الأحدثِ نشاطاً» الوحيد** ══
+///
+/// ## العلّةُ التي يسدّها
+///
+/// كان لكلِّ طرفٍ فاكُّ تعادلٍ خاصّ:
+///
+/// | الطرف | المفتاح | فكُّ التعادل |
+/// |---|---|---|
+/// | اختيارُ الصفحة ([activityPageNames]) | `activityKeyOf` | **الاسمُ تصاعداً** |
+/// | عرضُ الشاشة ([filterClinicPatients]) | `agg.lastActivity` | **`lastDate` تنازلاً** |
+///
+/// وبرهانُ «لا بطاقةَ تُفوَّت» (م315/م317) يقوم **ضمناً** على أنّ الترتيبَ
+/// الكلّيَّ واحدٌ على الطرفين. فاسمان متعادلان على **حدِّ الصفحة** بالضبط ⇒
+/// جانبُ الأسماء يُبقي الأسبقَ أبجدياً، وجانبُ العرضِ كان سيُقدّم الأحدثَ
+/// تاريخاً ⇒ **البطاقةُ التي يضعها ترتيبُ الشاشةِ داخلَ أوّلِ `limit` قد لا
+/// تكون في الصفحة المجلوبة**.
+///
+/// (والأثرُ مُخفَّفٌ لا منعدم: م315 يُنمّي الصفحةَ حتى `totalNames` فلا
+/// اختفاءَ **دائم** — لكنّ ترتيبَ الصفحة الأولى يفترق عن ترتيبِ الشاشة غيرِ
+/// المرقّمة، وهو عينُ نقضِ ادّعاءِ التكافؤ.)
+///
+/// ## 🔴 ولماذا الاسمُ لا التاريخ
+///
+/// لا يكفي «توحيدُ المقارِنَين» أيّاً كان — يجب أن يكون المفتاحُ **قابلاً
+/// للحساب على الطرفين بنفس القيمة**. وهذا يُخرج `lastDate`:
+///
+/// * مفتاحُ النشاطِ للاسم = **أقصى** مفاتيحِ صفوفه. والأقصى **تجميعيّ**
+///   (`max(max(a),max(b)) == max(a∪b)`) ⇒ قيمتُه على جانب الصفوف تساوي
+///   قيمتَها على جانب البطاقات **حتماً**، ولو تعدّدت بطاقاتُ الاسم.
+/// * أمّا `lastDate` فأقصى **مستقلٌّ** عن أقصى النشاط: بطاقةٌ قد تحمل أعلى
+///   نشاطٍ وأخرى أعلى تاريخ ⇒ زوجُ (نشاط، تاريخ) على مستوى **الاسم** لا
+///   يساوي زوجَ أفضلِ **بطاقة**. فالتاريخُ فاكُّ تعادلٍ **غيرُ قابلٍ
+///   للبرهان** عبر الطرفين، والاسمُ نصٌّ واحدٌ لا يختلف.
+///
+/// ⇒ الترتيبُ الموحَّد: **النشاطُ تنازلاً ثم الاسمُ تصاعداً**. فيصير
+/// «أوّلُ `limit` اسماً في ترتيب العرض» مساوياً حرفياً لمُخرَج
+/// [activityPageNames] — برهانٌ لا ادّعاء.
+///
+/// ## وما ثمنُ إسقاط التاريخ من فكِّ التعادل
+///
+/// **لا شيءَ يُخسر، وحتميّةٌ تُكسب.** التعادلُ في مفتاح النشاط يقع غالباً
+/// حين يكون `_activityAt` صفراً فيُرتدّ إلى التاريخ نفسِه ⇒ الطرفان
+/// متعادلان في التاريخ أيضاً ⇒ فاكُّ التعادلِ القديمُ **لا يفكّ شيئاً**،
+/// و`List.sort` في دارت **غيرُ مستقرّ** ⇒ الترتيبُ كان **عشوائياً بين
+/// تشغيلين**. فاستبدالُ عشوائيٍّ بأبجديٍّ تحسينٌ صريح.
+int compareByActivity({
+  required num keyA,
+  required String nameA,
+  required num keyB,
+  required String nameB,
+}) {
+  final c = keyB.compareTo(keyA); // الأحدثُ نشاطاً أولاً
+  return c != 0 ? c : nameA.compareTo(nameB); // ثم الاسمُ — حتميٌّ دائماً
 }
 
 /// م309/ي-8 — **مفتاحُ ترتيبِ «الأحدثِ نشاطاً»** لصفٍّ واحد.
@@ -605,7 +698,7 @@ Map<String, PatientAgg> buildPatientMap(
     // م309 — **الصيغةُ في دالّةٍ واحدةٍ** يشاركها ترقيمُ القائمة، فلا
     // تفترق نسختان من نفسِ الحساب.
     final act = activityKeyOf(activityAt: r['_activityAt'], date: date);
-    if (act > agg.lastActivity) agg.lastActivity = act;
+    agg.foldActivity(act); // م323 — طيٌّ يقبل السالب (انظر PatientAgg)
     if (jsTruthy(r['service'])) agg.services.add('${r['service']}');
   }
 
@@ -615,6 +708,23 @@ Map<String, PatientAgg> buildPatientMap(
     final cl = groupByClinic ? '${d['clinic'] ?? ''}'.trim() : '';
     // م90 — الدين يُنسب لهوية هاتفه هو (نفس قاعدة الانقسام).
     final agg = aggFor(d, nm, cl);
+    // ══ م323 — 🔴 **مرآةُ `clinicOrderRows` حرفياً** ══
+    //
+    // مصدرُ ترتيبِ الصفحة يُصدر لجدول `debts` **`NULL d, NULL a` عمداً**
+    // (`patients_repository.dart` — الدَّينُ يُنشئ مجموعةً ولا نشاطَ له)
+    // ⇒ `activityKeyOf(null, null) == 0`، فكلُّ اسمٍ له دَينٌ **يُطوى فيه
+    // صفرٌ** على ذلك الجانب.
+    //
+    // وهذا الجانبُ لم يكن يطوي شيئاً في حلقة الديون ⇒ الطرفان يتفقان على
+    // مريضِ الدَّينِ المجرَّد (صفرٌ هنا وصفرٌ هناك) **ويفترقان** حين يجتمع
+    // للاسمِ صفٌّ بمفتاحٍ سالبٍ ودَينٌ: الصفحةُ `max(سالب, 0) = 0` وهذا
+    // الجانبُ يبقى على السالب.
+    //
+    // ⇒ نطوي الصفرَ لكلِّ دَينٍ **قبل** فحص `matchedDebtIds`، تماماً كما
+    // يُصدره `clinicOrderRows` لكلِّ صفِّ دَينٍ بلا استثناء. فيصير المفتاحُ
+    // على الطرفين: `max({مفاتيحُ السجلات} ∪ {0 لكلِّ دَين})` — تعريفٌ واحدٌ
+    // لا تعريفان.
+    agg.foldActivity(0);
     agg.debtTotal += jsNumOr0(jsOr(d['totalAmount'], d['total']));
     agg.debtRemaining += jsNumOr0(d['remaining']);
     if (d['type'] == 'prosthetic') {
@@ -1025,20 +1135,39 @@ List<ClinicPatientRow> filterClinicPatients(
         .compareTo(fuzzyScore(q, b.agg.name)));
     return named;
   }
+  // ══ م323 — كلُّ فرزٍ يفكُّ تعادلَه بالاسم ══
+  //
+  // `List.sort` في دارت **غيرُ مستقرّ**، فأيُّ فرزٍ بمفتاحٍ قابلٍ للتعادل
+  // (المبلغُ · التاريخُ · زمنُ التعديل) كان يُعطي ترتيباً **يختلف بين
+  // تشغيلين على نفسِ البيانات** — والمالكُ يقرأ هذه القائمة. والاسمُ فاكُّ
+  // تعادلٍ حتميٌّ ومجانيّ.
   switch (sortBy) {
     case 'name':
       out.sort((a, b) => a.agg.name.compareTo(b.agg.name));
     case 'amount':
-      out.sort((a, b) => b.agg.total.compareTo(a.agg.total));
-    case 'date':
-      out.sort((a, b) => b.agg.lastDate.compareTo(a.agg.lastDate));
-    case 'modified':
-      out.sort((a, b) => b.agg.lastMod.compareTo(a.agg.lastMod));
-    default: // activity
       out.sort((a, b) {
-        final c = b.agg.lastActivity.compareTo(a.agg.lastActivity);
-        return c != 0 ? c : b.agg.lastDate.compareTo(a.agg.lastDate);
+        final c = b.agg.total.compareTo(a.agg.total);
+        return c != 0 ? c : a.agg.name.compareTo(b.agg.name);
       });
+    case 'date':
+      out.sort((a, b) {
+        final c = b.agg.lastDate.compareTo(a.agg.lastDate);
+        return c != 0 ? c : a.agg.name.compareTo(b.agg.name);
+      });
+    case 'modified':
+      out.sort((a, b) {
+        final c = b.agg.lastMod.compareTo(a.agg.lastMod);
+        return c != 0 ? c : a.agg.name.compareTo(b.agg.name);
+      });
+    default: // activity
+      // 🔴 **المقارِنُ المشترك** — نفسُه الذي يختار أسماءَ الصفحة في
+      // [activityPageNames]. فلا يمكن أن يفترق الترتيبان بنيوياً.
+      out.sort((a, b) => compareByActivity(
+            keyA: a.agg.lastActivity,
+            nameA: a.agg.name,
+            keyB: b.agg.lastActivity,
+            nameB: b.agg.name,
+          ));
   }
   return out;
 }
