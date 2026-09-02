@@ -65,11 +65,10 @@ import '../auth/lock_prefs.dart';
 import '../auth/pin_setup.dart';
 import 'clinic_admin.dart'
     show
-        archivedClinicsOf,
         clinicDeleteInventory,
         jsonDeepCopy,
         deleteClinicCascade,
-        kArchivedClinicsKey,
+        renameMonthAlignedEnabled,
         renameClinicNewOnly;
 // م210 — نصُّ تنبيه العيادة المحميّة: مفردةٌ واحدة للمنصّتين.
 import 'clinic_write_guard.dart' show kReadOnlyClinicTitle;
@@ -1516,7 +1515,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               // فقط» (م170). وكانت تُعرض في السجلات للاطّلاع التاريخيّ
               // **ولا مدخلَ لها في الإعدادات إطلاقاً** ⇒ لا حذفَ ولا
               // استعادة. أي أنّ الأرشفةَ كانت **طريقاً باتجاهٍ واحد**.
-              _archivedClinicsBlock(),
+              // ══ م324 — قرارُ المالك (2026-09-02): قسمُ «العيادات
+              // المؤرشفة» **أُلغي**.
+              //
+              // بلاغُه: «أحسّه تعقيداً زائداً … الغِ خيار عيادات مؤرشفة».
+              // وإعادةُ التسمية صارت **فعلاً واحداً** ينقل كلَّ شيءٍ للاسم
+              // الجديد، فلا يبقى اسمٌ قديمٌ يُدار أصلاً.
+              //
+              // 🔴 وما زال `archivedClinicsOf` مقروءاً في الخزينة وبطاقات
+              // المكتب (عرضُ أشهرٍ قديمة) — تُرك عمداً: قائمةٌ فارغةٌ لا
+              // تضرّ، وحذفُه يكسر عرضَ حساباتٍ قديمةٍ إن وُجدت.
               const SizedBox(height: 4),
               _inputSave(
                 const Key('new-clinic-input'),
@@ -2212,12 +2220,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     showDialog<void>(
       context: context,
       builder: (dCtx) => AlertDialog(
-        title: const Text('نطاق تعديل الاسم', style: TextStyle(fontSize: 14)),
+        title: const Text('تأكيد تعديل الاسم', style: TextStyle(fontSize: 14)),
+        // ══ م324 — قرارُ المالك (2026-09-02): **خيارٌ واحدٌ لا خياران** ══
+        //
+        // بلاغُه: «إعادةُ التسمية تبقى المواعيدُ وكلُّ شيءٍ على حاله، لكن
+        // تنتقل السجلاتُ القديمة للاسم الجديد … الغِ خيار عيادات مؤرشفة».
+        // ومرحلتُه الآن **تجريبيةٌ بلا بياناتٍ حقيقية** (نصُّه)، فلا معنى
+        // لتقسيمِ التاريخ.
+        //
+        // ⇒ الحوارُ صار **تأكيداً** لا اختياراً، والفعلُ واحد: كلُّ شيءٍ
+        // ينتقل. ولا اسمَ قديماً يُؤرشَف ⇒ لا قسمَ يُدار ⇒ اختفى «التعقيدُ
+        // الزائد» من جذره لا من واجهته.
+        //
+        // 🔴 **ومسارُ المستقبل مبنيٌّ ومُختبَرٌ وجاهز**: مفتاحُ
+        // `renameMonthAligned` (م324) يقلب السلوكَ إلى «الأشهرُ السابقة
+        // تبقى باسمها» — وهو ما قاله المالك حرفياً: «مستقبلاً رح تضلّ
+        // بالاسم القديم». فيومَ تدخل بياناتٌ حقيقيةٌ يُشغَّل المفتاح، بلا
+        // كتابةِ سطرٍ جديد.
         content: Text(
-          '«$oldName» ← «$newName»\n\n'
-          '• كامل السجل: كل السجلات القديمة تُنقل للاسم الجديد.\n'
-          '• الجديدة فقط: القديمة تبقى باسم «$oldName» (عرضاً تاريخياً في '
-          'السجلات والمالية) وكل الجديد على «$newName».',
+          _monthAligned
+              ? '«$oldName» ← «$newName»\n\n'
+                  'سجلاتُ هذا الشهر تنتقل للاسم الجديد، والأشهرُ السابقة '
+                  'تبقى باسم «$oldName» في التقارير.\n'
+                  'والمواعيدُ القادمةُ وقائمةُ الدور تنتقل كلُّها.'
+              : '«$oldName» ← «$newName»\n\n'
+                  'كلُّ شيءٍ ينتقل للاسم الجديد: السجلاتُ والتركيباتُ '
+                  'والديونُ والمواعيدُ والأشعةُ وقائمةُ الدور.\n\n'
+                  '⚠️ وتقاريرُ الأشهر والسنوات السابقة ستُظهر الاسمَ '
+                  'الجديد أيضاً — لا رجعةَ إلا بتسميةٍ معاكسة.',
           style: const TextStyle(fontSize: 12.5),
         ),
         actions: [
@@ -2225,21 +2255,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             onPressed: () => Navigator.pop(dCtx),
             child: const Text('إلغاء'),
           ),
-          TextButton(
-            key: const Key('clinic-rename-newonly'),
-            onPressed: () {
-              Navigator.pop(dCtx);
-              _applyRenameNewOnly(oldName, newName);
-            },
-            child: const Text('الجديدة فقط'),
-          ),
           FilledButton(
+            // المفتاحان محفوظان: حرّاسٌ قائمةٌ تشير إليهما، والفعلُ واحدٌ
+            // الآن يقرّره المفتاحُ لا زرّان.
             key: const Key('clinic-rename-all'),
             onPressed: () {
               Navigator.pop(dCtx);
-              _applyRenameAll(oldName, newName);
+              if (_monthAligned) {
+                _applyRenameNewOnly(oldName, newName);
+              } else {
+                _applyRenameAll(oldName, newName);
+              }
             },
-            child: const Text('كامل السجل'),
+            child: const Text('تأكيد التعديل'),
           ),
         ],
       ),
@@ -2256,124 +2284,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   /// م170 — «كامل السجل»: الكنس القائم + نسخ نسب الطبيب للاسم الجديد.
 
-  /// ══ م319 — كتلةُ العيادات المؤرشفة (عرضٌ تاريخيٌّ + إدارة) ══
-  ///
-  /// تظهر **فقط** إن وُجدت مؤرشفة، فلا تُثقل الشاشةَ على من لم يُرشِّف قط.
-  /// ولكلِّ اسمٍ خياران:
-  ///
-  ///   • **استعادة**: يعود اسماً نشطاً — بشرطِ حدِّ الخطة (فلا تُستعاد
-  ///     عيادةٌ لتتجاوز الاشتراكَ من بابٍ خلفيّ).
-  ///   • **حذف نهائي**: نفسُ مسارِ الحذف الخطير القائم بجردِه وتأكيده
-  ///     وتجميدِ لقطته المالية — لا مسارٌ ثانٍ أضعفُ حراسة.
-  Widget _archivedClinicsBlock() {
-    final archived = archivedClinicsOf(_readConfig());
-    if (archived.isEmpty) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 10),
-        Row(children: [
-          Icon(Icons.inventory_2_outlined, size: 14, color: BrandColors.mut),
-          const SizedBox(width: 6),
-          Text('أسماء قديمة مؤرشفة (${archived.length})',
-              style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  color: BrandColors.mut)),
-        ]),
-        const SizedBox(height: 2),
-        Text(
-          'تظهر في السجلات والمالية لعرض تاريخها فقط، ولا تُحسب من خطتك '
-          'ولا تقبل إدخالاً جديداً.',
-          style: TextStyle(fontSize: 10.5, height: 1.5, color: BrandColors.mut2),
-        ),
-        for (var i = 0; i < archived.length; i++)
-          Container(
-            margin: const EdgeInsets.symmetric(vertical: 2),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: BrandColors.surface,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: BrandColors.line),
-            ),
-            child: Row(children: [
-              Expanded(
-                child: Text(archived[i],
-                    style: TextStyle(fontSize: 12.5, color: BrandColors.mut)),
-              ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: BrandColors.line.withValues(alpha: .5),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text('مؤرشفة',
-                    style: TextStyle(fontSize: 10, color: BrandColors.mut)),
-              ),
-              PopupMenuButton<String>(
-                key: Key('arch-clinic-menu-$i'),
-                tooltip: 'خيارات العيادة المؤرشفة',
-                icon: Icon(Icons.more_vert_rounded,
-                    size: 17, color: BrandColors.mut),
-                onSelected: (v) {
-                  if (v == 'restore') {
-                    _restoreArchivedClinic(archived[i]);
-                  } else if (v == 'delete') {
-                    _confirmDeleteClinic(archived[i]);
-                  }
-                },
-                itemBuilder: (_) => [
-                  PopupMenuItem(
-                    key: Key('arch-clinic-restore-$i'),
-                    value: 'restore',
-                    child: const Text('استعادتها عيادةً نشطة',
-                        style: TextStyle(fontSize: 12)),
-                  ),
-                  PopupMenuItem(
-                    key: Key('arch-clinic-del-$i'),
-                    value: 'delete',
-                    child: const Text('حذفها نهائياً',
-                        style: TextStyle(
-                            fontSize: 12, color: BrandColors.red)),
-                  ),
-                ],
-              ),
-            ]),
-          ),
-      ],
-    );
-  }
 
-  /// م319 — استعادةُ اسمٍ مؤرشفٍ إلى العيادات النشطة.
-  ///
-  /// 🔴 **وحدُّ الخطة يُفحص أوّلاً**: الأرشفةُ لا تُحسب من الحدّ (م170)،
-  /// فاستعادةٌ بلا فحصٍ كانت ستكون بابَ تجاوزٍ خلفياً — وهو عينُ ما حذّر
-  /// منه المالكُ في م318.
-  void _restoreArchivedClinic(String name) {
-    final repos = ref.read(reposProvider);
-    final cfg = _readConfig();
-    final clinics = [
-      for (final c in (cfg['clinics'] as List? ?? const [])) '$c',
-    ];
-    if (clinics.map((c) => c.trim()).contains(name.trim())) {
-      _snack('«$name» موجودة أصلاً في عياداتك');
-      return;
-    }
-    final max = ref.read(licenseServiceProvider).cachedMaxClinics();
-    if (max > 0 && clinics.length >= max) {
-      _snack('خطتك تسمح بـ$max ${max == 1 ? 'عيادة واحدة' : 'عيادات'} فقط. '
-          'رقِّ خطتك أو احذف عيادةً قبل الاستعادة.');
-      return;
-    }
-    repos.settings.configAddItem(const ['clinics'], name);
-    repos.settings.configRemoveItem(const [kArchivedClinicsKey], name);
-    ref.read(configRevProvider.notifier).state++;
-    ref.read(clinicAccessRevProvider.notifier).state++;
-    ref.read(patientsRevProvider.notifier).state++;
-    setState(() {});
-    _snack('عادت «$name» عيادةً نشطة');
-  }
+  /// م324 — هل محاذاةُ الشهر مُشغَّلة؟ يُقرأ من الإعدادات المُركَّبة، فنصُّ
+  /// الحوار يصف **ما سيحدث فعلاً** لا ما قد يحدث. (الغيابُ إطفاءٌ — انظر
+  /// `renameMonthAlignedEnabled`.)
+  bool get _monthAligned =>
+      renameMonthAlignedEnabled(ref.read(appConfigProvider));
+
 
   /// م318 — إعادةُ التسمية تحمل معها **اختيارَ العيادات النشطة**.
   ///

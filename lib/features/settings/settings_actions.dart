@@ -47,6 +47,23 @@ int renameClinicCascade(
   sweep(repos.prosthetics.getAll(), repos.prosthetics.upsertLocal);
   sweep(repos.debts.getAll(), repos.debts.upsertLocal);
   sweep(repos.appointments.getAll(), repos.appointments.upsertLocal);
+  // ══ م324 — 🔴 **كيانان كان الاكتساحُ يفوتهما** ══
+  //
+  // «كامل السجل» يعني **كلَّ** السجل. وكان يكنس أربعةَ كياناتٍ من ستّةٍ
+  // تحمل حقلَ عيادة (`patientLinkedEntities` في `conflict.dart` ستّة:
+  // records · prosthetics · debts · appointments · **xrays** ·
+  // **queue_patients**، و`schema_sql.dart:257` يُثبت عمودَ `clinic` في
+  // الدور).
+  //
+  // ⇒ فبعد إعادةِ تسميةٍ «كاملة» كانت صورُ الأشعة وصفوفُ الدور تبقى على
+  // الاسم القديم — واسمٌ لا وجودَ له في `clinics` **يغيب عن كلِّ منتقٍ
+  // وفلتر** (كلُّها تقرأ `clinicsOf` النشطة). أي صورُ مريضٍ حاضرةٌ في
+  // القاعدة وغائبةٌ عن الشاشة، بلا رسالةٍ ولا أثر.
+  //
+  // وهذا **إصلاحُ عطلٍ لا ميزةٌ** ⇒ بلا مفتاح: السلوكُ الحاليُّ ناقصٌ
+  // بالتعريف، ولا حالةَ يكون فيها تركُ الصفوف على اسمٍ ميّتٍ صحيحاً.
+  sweep(repos.xrays.getAll(), repos.xrays.upsertLocal);
+  sweep(repos.queue.getAll(), repos.queue.upsertLocal);
 
   // م204 — القائمة بالنوايا الصريحة لا بلقطةٍ كاملة: شاهدةٌ للقيمة
   // المخزَّنة حرفياً (مطابقةً بالتشذيب فلا تفلت مسافةٌ خفية) + صفُّ

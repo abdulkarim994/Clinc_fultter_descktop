@@ -58,7 +58,6 @@ import '../../print/treatment_tables.dart' show formatNumber;
 // م168 — مدخل السجل يظهر بالتفعيل أو بوجود تاريخٍ ظاهر (قبل الإيقاف).
 import '../../settings/analyses3.dart' show triHasVisibleHistory;
 // م170 — بطاقات العيادات المؤرشفة (عرض تاريخي).
-import '../../settings/clinic_admin.dart' show archivedClinicsOf;
 import '../../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../desktop_prefs.dart'
     show desktopPrefsProvider, saveDesktopPref;
@@ -635,7 +634,8 @@ class _DesktopRecordsScreenState
     final cards = clinicCards(
       clinics: [
         ...clinics,
-        for (final a in archivedClinicsOf(ref.watch(appConfigProvider)))
+        // م326 — ذاتُ التاريخ وحدَها: الفارغةُ بطاقةٌ شبحيةٌ بلا معنى.
+        for (final a in ref.watch(archivedClinicsShownProvider))
           if (!clinics.contains(a)) a,
       ],
       month: month,
@@ -703,7 +703,8 @@ class _DesktopRecordsScreenState
             // البصرية غائبة: عيادةٌ محمية تبدو عاديةً تماماً.
             readonlyClinics: ref.watch(readonlyClinicsProvider),
             // م319 — الأسماءُ المؤرشفةُ تُوسم «مؤرشفة» بدل أن تبدو نشطة.
-            archivedClinics: archivedClinicsOf(ref.watch(appConfigProvider))
+            archivedClinics: ref
+                .watch(archivedClinicsShownProvider)
                 .map((e) => e.trim())
                 .toSet(),
             // م155 — مدخل التحاليل الثلاثية الثابت (خلف علم الميزة).

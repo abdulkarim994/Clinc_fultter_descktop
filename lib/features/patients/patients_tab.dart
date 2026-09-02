@@ -31,7 +31,6 @@ import '../finance/analyses_registry.dart'
 // م168 — مدخل السجل يظهر بالتفعيل أو بوجود تاريخٍ ظاهر (قبل الإيقاف).
 import '../settings/analyses3.dart' show triHasVisibleHistory;
 // م170 — بطاقات العيادات المؤرشفة (عرض تاريخي).
-import '../settings/clinic_admin.dart' show archivedClinicsOf;
 import '../appointments/appointments_tab.dart'
     show apptBookDraftProvider;
 import '../shell/app_shell.dart' show activeTabProvider;
@@ -384,7 +383,8 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     final cards = clinicCards(
       clinics: [
         ...clinics,
-        for (final a in archivedClinicsOf(ref.watch(appConfigProvider)))
+        // م326 — ذاتُ التاريخ وحدَها: الفارغةُ بطاقةٌ شبحيةٌ بلا معنى.
+        for (final a in ref.watch(archivedClinicsShownProvider))
           if (!clinics.contains(a)) a,
       ],
       month: month,
@@ -641,7 +641,8 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     // م319 — **اسمٌ قديمٌ مؤرشف**: يُعرض للاطّلاع التاريخيّ (م170) وكان
     // يظهر **بلا أيِّ علامة** فيبدو عيادةً نشطةً كغيرها — وهو ما جعل
     // المالكَ يعدّ ثمانَ عياداتٍ في السجلات وخمساً في الإعدادات.
-    final archived = archivedClinicsOf(ref.watch(appConfigProvider))
+    final archived = ref
+        .watch(archivedClinicsShownProvider)
         .map((e) => e.trim())
         .contains(c.name.trim());
     return Material(
