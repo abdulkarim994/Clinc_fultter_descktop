@@ -670,8 +670,8 @@ class _DesktopSidebar extends ConsumerWidget {
                 children: [
                   Icon(
                     collapsed
-                        ? Icons.keyboard_double_arrow_left_rounded
-                        : Icons.keyboard_double_arrow_right_rounded,
+                        ? Icons.keyboard_double_arrow_right_rounded
+                        : Icons.keyboard_double_arrow_left_rounded,
                     size: 18,
                     color: BrandColors.mut2,
                   ),

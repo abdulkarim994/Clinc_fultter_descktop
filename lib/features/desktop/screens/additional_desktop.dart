@@ -280,7 +280,7 @@ class _ToolCardState extends State<_ToolCard> {
               ),
               const SizedBox(width: 8),
               Icon(
-                widget.actionIcon ?? Icons.chevron_left_rounded,
+                widget.actionIcon ?? Icons.chevron_right_rounded,
                 size: 20,
                 color: BrandColors.gold,
               ),

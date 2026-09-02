@@ -1225,7 +1225,7 @@ class _EmployeeCard extends StatelessWidget {
                   ],
                 ),
               const SizedBox(width: 4),
-              const Icon(Icons.chevron_left_rounded, color: BrandColors.gold),
+              const Icon(Icons.chevron_right_rounded, color: BrandColors.gold),
             ],
           ),
         ),

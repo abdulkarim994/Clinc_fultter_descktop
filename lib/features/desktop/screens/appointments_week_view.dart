@@ -530,7 +530,7 @@ class _WeekNav extends StatelessWidget {
           visualDensity: VisualDensity.compact,
           tooltip: 'الأسبوع السابق',
           onPressed: onPrev,
-          icon: const Icon(Icons.chevron_right_rounded, size: 22),
+          icon: const Icon(Icons.chevron_left_rounded, size: 22),
         ),
         OutlinedButton.icon(
           key: const Key('appt-week-today'),
@@ -546,7 +546,7 @@ class _WeekNav extends StatelessWidget {
           visualDensity: VisualDensity.compact,
           tooltip: 'الأسبوع التالي',
           onPressed: onNext,
-          icon: const Icon(Icons.chevron_left_rounded, size: 22),
+          icon: const Icon(Icons.chevron_right_rounded, size: 22),
         ),
         const SizedBox(width: 8),
         Expanded(

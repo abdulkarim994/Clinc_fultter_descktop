@@ -246,7 +246,7 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
                     color: BrandColors.goldDark,
                     fontFeatures: [FontFeature.tabularFigures()])),
             const SizedBox(width: 4),
-            Icon(Icons.chevron_left_rounded, size: 17, color: BrandColors.mut),
+            Icon(Icons.chevron_right_rounded, size: 17, color: BrandColors.mut),
           ]),
         ),
       ),

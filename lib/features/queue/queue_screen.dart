@@ -557,7 +557,7 @@ class _ClinicSelect extends ConsumerWidget {
                           ? BrandColors.red
                           : null),
                 ),
-                trailing: const Icon(Icons.chevron_left_rounded),
+                trailing: const Icon(Icons.chevron_right_rounded),
               ),
             ),
       ],
@@ -1030,7 +1030,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
         child: Row(children: [
-          sq(const Key('queue-day-prev'), Icons.chevron_right_rounded,
+          sq(const Key('queue-day-prev'), Icons.chevron_left_rounded,
               () => ref.read(queueViewProvider.notifier).shiftDay(-1),
               h: 32),
           Expanded(
@@ -1053,7 +1053,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
                             : BrandColors.goldDark)),
             ]),
           ),
-          sq(const Key('queue-day-next'), Icons.chevron_left_rounded,
+          sq(const Key('queue-day-next'), Icons.chevron_right_rounded,
               () => ref.read(queueViewProvider.notifier).shiftDay(1),
               h: 32),
         ]),

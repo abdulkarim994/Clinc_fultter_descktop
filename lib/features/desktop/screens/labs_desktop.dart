@@ -601,7 +601,7 @@ class _LabTileState extends State<_LabTile> {
               ],
             ),
             const SizedBox(width: 4),
-            Icon(Icons.chevron_left_rounded,
+            Icon(Icons.chevron_right_rounded,
                 size: 18, color: BrandColors.mut2),
           ]),
         ),

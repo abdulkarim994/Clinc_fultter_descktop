@@ -483,7 +483,7 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
                       key: const Key('xv-prev'),
                       tooltip: 'السابق',
                       onPressed: idx > 0 ? () => _go(-1) : null,
-                      icon: const Icon(Icons.chevron_right_rounded,
+                      icon: const Icon(Icons.chevron_left_rounded,
                           color: Colors.white70),
                     ),
                     IconButton(
@@ -538,7 +538,7 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
                       onPressed: idx < widget.keys_.length - 1
                           ? () => _go(1)
                           : null,
-                      icon: const Icon(Icons.chevron_left_rounded,
+                      icon: const Icon(Icons.chevron_right_rounded,
                           color: Colors.white70),
                     ),
                   ],

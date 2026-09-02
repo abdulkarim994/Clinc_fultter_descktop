@@ -2624,7 +2624,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       '${services.where((s) => !isProsthetic(s)).length} معالجة + التركيبات',
                       style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
                     ),
-                    trailing: const Icon(Icons.chevron_left_rounded, size: 18),
+                    trailing: const Icon(Icons.chevron_right_rounded, size: 18),
                     onTap: () => _openClinicRatesSheet(cli),
                   ),
                 ),

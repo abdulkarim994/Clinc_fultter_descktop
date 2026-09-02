@@ -758,7 +758,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                       color: BrandColors.goldDark,
                       fontFeatures: [FontFeature.tabularFigures()])),
             const SizedBox(width: 4),
-            Icon(Icons.chevron_left_rounded,
+            Icon(Icons.chevron_right_rounded,
                 size: 17, color: BrandColors.mut),
           ]),
         ),
