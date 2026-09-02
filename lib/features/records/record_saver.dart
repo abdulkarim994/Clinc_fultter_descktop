@@ -18,7 +18,9 @@ import '../../data/rates/rate_snapshot.dart';
 import '../../data/repositories/repositories.dart';
 import '../../data/sync/feature_flags.dart';
 import '../patients/archive_store.dart' show PatientArchiveStore;
-import '../patients/patients_logic.dart' show IdentityIndex;
+// م329 — الحلُّ الكسولُ للهوية: صفوفُ الربط بـgetById عند الحاجة لا فهرسٌ
+// من ثلاثةِ جداولَ كاملةٍ مع كلِّ حفظ (مقيس: 348 صفاً لهويّةِ صفٍّ واحد).
+import '../patients/patients_logic.dart' show LazyIdentityResolver;
 import '../staff/staff_session.dart' show staffCreatedBy;
 import '../../core/utils/ar_normalize.dart' show arNorm, normPhone;
 import '../settings/analyses3.dart'
@@ -125,10 +127,10 @@ bool addAnalysisToVisit(
       // م189 — الحلّال الموروث في الكاتب أيضاً (دفاعٌ في العمق): يجب أن
       // يحكم الكاتبُ والواجهةُ بنفس الهوية حتماً، وإلا صدّ الكاتبُ ما
       // أجازته البوابة (أو العكس).
-      phoneOfRow: IdentityIndex(
-        allRecs,
-        repos.prosthetics.getAll().cast<Map<String, Object?>>(),
-        repos.debts.getAll().cast<Map<String, Object?>>(),
+      phoneOfRow: LazyIdentityResolver(
+        records: repos.records.getById,
+        prosthetics: repos.prosthetics.getById,
+        debts: repos.debts.getById,
       ).phoneOf,
     ),
     today: getCurrentDate(),
@@ -605,11 +607,11 @@ SaveRecordResult saveNewRecord(
         phone: f.phone,
         normalize: arNorm,
         normPhone: normPhone,
-        phoneOfRow: IdentityIndex(
-          allRows,
-          repos.prosthetics.getAll().cast<Map<String, Object?>>(),
-          repos.debts.getAll().cast<Map<String, Object?>>(),
-        ).phoneOf,
+        phoneOfRow: LazyIdentityResolver(
+        records: repos.records.getById,
+        prosthetics: repos.prosthetics.getById,
+        debts: repos.debts.getById,
+      ).phoneOf,
       ),
       today: getCurrentDate(),
       repeatMonths: triRepeatMonths(config),
