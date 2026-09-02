@@ -10,6 +10,15 @@ import sys
 import zipfile
 from pathlib import Path
 
+# ⚠️ ويندوز يفتح المخرجَ بترميزٍ محلّيٍّ (cp1252) لا يعرف العربية، فأوّلُ
+# سطرِ طباعةٍ يرمي UnicodeEncodeError ويُسقط الخطوة. (وقع فعلاً في CI —
+# تشغيل 33583130828.) نُثبّت UTF-8 صراحةً فيعمل الفاحصُ على المنصّتين.
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding='utf-8')  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
 MIN = 6
 ASCII_RE = re.compile(rb'[\x20-\x7e]{%d,}' % MIN)
 UTF16_RE = re.compile(rb'(?:[\x20-\x7e]\x00){%d,}' % MIN)

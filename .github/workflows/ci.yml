@@ -289,6 +289,8 @@ jobs:
       # لحالة التعمية على المكتب، لا استنتاج.
       - name: فحصُ حزمة ويندوز (استخراجُ نصوص)
         shell: bash
+        env:
+          PYTHONIOENCODING: utf-8 # حزامٌ ثانٍ مع تثبيت الترميز في السكربت
         run: python tool/scan_bundle.py build/windows/x64/runner/Release/data/app.so
 
       # لفّ الناتج حزمةَ MSIX من msix_config. الحزمة غير موقَّعة هنا
