@@ -167,7 +167,7 @@ class StaffUsersScreen extends ConsumerWidget {
                         fontWeight: FontWeight.w800,
                         color: BrandColors.red)),
               ),
-            Icon(Icons.chevron_left_rounded,
+            Icon(Icons.chevron_right_rounded,
                 size: 20, color: BrandColors.mut),
           ]),
         ),

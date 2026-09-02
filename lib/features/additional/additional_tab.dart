@@ -162,7 +162,7 @@ class _ExtraCard extends StatelessWidget {
                 ),
               ),
               // RTL: السهم لليسار يدل على «فتح/دخول».
-              const Icon(Icons.chevron_left_rounded, color: BrandColors.gold),
+              const Icon(Icons.chevron_right_rounded, color: BrandColors.gold),
             ],
           ),
         ),

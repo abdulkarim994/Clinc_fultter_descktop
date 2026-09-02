@@ -1047,7 +1047,7 @@ class _MasterPanel extends StatelessWidget {
                           style: TextStyle(
                               fontSize: 10.5, color: BrandColors.mut2)),
                       const SizedBox(width: 4),
-                      Icon(Icons.chevron_left_rounded,
+                      Icon(Icons.chevron_right_rounded,
                           size: 17, color: BrandColors.mut),
                     ]),
                   ),

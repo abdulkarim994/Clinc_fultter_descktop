@@ -1503,18 +1503,18 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
           ),
           const SizedBox(width: 10),
           // RTL: «التالي» يذهب يساراً بصرياً — الأسهم بالاتجاه المنطقي.
-          btn(Icons.last_page_rounded, 'الأولى',
+          btn(Icons.first_page_rounded, 'الأولى',
               _page == 0 ? null : () => setState(() => _page = 0)),
-          btn(Icons.chevron_right_rounded, 'السابقة',
+          btn(Icons.chevron_left_rounded, 'السابقة',
               _page == 0 ? null : () => setState(() => _page--)),
           btn(
-              Icons.chevron_left_rounded,
+              Icons.chevron_right_rounded,
               'التالية',
               _page >= pages - 1
                   ? null
                   : () => setState(() => _page++)),
           btn(
-              Icons.first_page_rounded,
+              Icons.last_page_rounded,
               'الأخيرة',
               _page >= pages - 1
                   ? null

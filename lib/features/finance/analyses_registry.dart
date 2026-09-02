@@ -295,7 +295,7 @@ class AnalysesRegistryEntry extends StatelessWidget {
             Text('السجل الكامل',
                 style: TextStyle(fontSize: 11, color: BrandColors.mut2)),
             const SizedBox(width: 4),
-            Icon(Icons.chevron_left_rounded,
+            Icon(Icons.chevron_right_rounded,
                 size: 18, color: BrandColors.mut),
           ]),
         ),

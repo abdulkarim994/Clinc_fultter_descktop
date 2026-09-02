@@ -229,7 +229,7 @@ class _FinCard extends StatelessWidget {
                   ],
                 ),
               ),
-              Icon(Icons.chevron_left_rounded,
+              Icon(Icons.chevron_right_rounded,
                   color: BrandColors.mut, size: 22),
             ],
           ),
