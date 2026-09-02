@@ -69,6 +69,10 @@ void main() {
       return c;
     }
 
+    /// م323 — المرجعُ يمرّر `archivedKeys` **كما يمرّرها المزوّد**.
+    /// بلا ذلك يقارن الفحصانِ 2-4 حقلَ `archived` وهو `false` على الطرفين
+    /// دائماً ⇒ تراجعُ وسمِ الأرشفة على مسار الصفحة لا يمسكه شيء. (والفحصُ
+    /// ٥ كان الوحيدَ المُحصَّن، لأنه يبني مرجعَه من `PatientArchiveStore`.)
     List<ClinicPatientRow> fullRows(String clinic) {
       final r = fx.repos.records.getAll();
       final q = fx.repos.prosthetics.getAll();
@@ -77,7 +81,8 @@ void main() {
           patientMap: buildPatientMap(r, q, d, collectEntries: false),
           records: r.cast<JMap>(),
           prosthetics: q.cast<JMap>(),
-          debts: d.cast<JMap>());
+          debts: d.cast<JMap>(),
+          archivedKeys: PatientArchiveStore(fx.repos.settings).archivedKeys());
     }
 
     test('٠ — العيّنةُ فيها عيادةٌ أكبرُ من صفحةٍ واحدة', () {
