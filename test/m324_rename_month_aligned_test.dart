@@ -82,7 +82,7 @@ class _Fx {
     var i = 0;
     void rec(String date, num amount) {
       repos.records.upsertLocal({
-        'id': 'r${i++}', 'name': 'مريض ${i}', 'clinic': _old,
+        'id': 'r${i++}', 'name': 'مريض $i', 'clinic': _old,
         'date': date, 'amount': amount, '_fullAmount': amount,
         'isDebt': 0, 'isPros': 0, 'isDebtPayment': 0, '_t': 'r',
       });
