@@ -43,50 +43,50 @@ String _live(String path) => io.File(path)
     .join('\n');
 
 void main() {
-  group('م319/أ — الإعداداتُ تعرض المؤرشفةَ وتديرها', () {
+  // ══ م324 — 🔴 **قرارُ المالك (2026-09-02): القسمُ أُلغي** ══
+  //
+  // بلاغُه حرفياً: «خيارٌ بالإعدادات اسمه العيادات المؤرشفة — أحسّه
+  // تعقيداً زائداً … الغِ خيار عيادات مؤرشفة». وإعادةُ التسمية صارت فعلاً
+  // واحداً ينقل كلَّ شيءٍ للاسم الجديد، فلا اسمَ قديماً يُؤرشَف أصلاً.
+  //
+  // ⚠️ **ولم أحذف الحارسَ بل قلبتُه**: قاعدةُ المشروع «اتبع النيّة ولا
+  // تحذف حارساً سقط» تعني ألّا يُحذف حارسٌ لأنه أزعجك. وهنا **النيّةُ
+  // نفسُها تقاعدت بقرارِ المالك**، فالحارسُ يتقاعد معها — ويُستبدَل بحارسٍ
+  // يمنع **عودتَها** بلا قرارٍ جديد. (وحارسا §ب و§ج باقيان: الوسمُ
+  // والفخُّ ما زالا صحيحين لبياناتٍ قديمةٍ قد تحمل أسماءً مؤرشفة.)
+  group('م324/أ — قسمُ «العيادات المؤرشفة» أُزيل من الإعدادات', () {
     late String src;
     setUpAll(
         () => src = _live('lib/features/settings/settings_screen.dart'));
 
-    test('🔴 كتلةُ المؤرشفة موصولةٌ بقائمة العيادات فعلاً', () {
-      expect(src.contains('Widget _archivedClinicsBlock()'), isTrue);
-      expect(src.contains('_archivedClinicsBlock()'), isTrue,
-          reason: '🔴 كتلةٌ معرَّفةٌ غيرُ منادَاة = لا شيءَ يراه المالك');
-      // والنداءُ داخلَ بناءِ الشاشة لا داخلَ تعريفها وحدَه.
-      final calls = '_archivedClinicsBlock()'.allMatches(src).length;
-      expect(calls, greaterThanOrEqualTo(2),
-          reason: '🔴 تعريفٌ بلا نداء');
+    test('🔴 لا كتلةَ ولا استعادةَ ولا قراءةَ للقائمة في الإعدادات', () {
+      for (final gone in const [
+        '_archivedClinicsBlock',
+        '_restoreArchivedClinic',
+        "archivedClinicsOf(_readConfig())",
+      ]) {
+        expect(src.contains(gone), isFalse,
+            reason: '🔴 «$gone» عاد إلى شاشة الإعدادات — والمالكُ ألغى '
+                'القسمَ صراحةً في 2026-09-02. لا يعود إلا بقرارٍ جديد.');
+      }
     });
 
-    test('وتقرأ المصدرَ نفسَه الذي تعرضه السجلات (لا قائمةً ثانية)', () {
-      expect(src.contains('archivedClinicsOf(_readConfig())'), isTrue,
-          reason: '🔴 مصدرُ حقيقةٍ ثانٍ للمؤرشفة ⇒ شاشتان تفترقان');
+    test('🔴 وإعادةُ التسمية فعلٌ واحدٌ لا خياران', () {
+      expect(src.contains("Text('تأكيد التعديل')"), isTrue,
+          reason: 'الحوارُ صار تأكيداً لا اختياراً');
+      expect(src.contains("Text('الجديدة فقط')"), isFalse,
+          reason: '🔴 الخيارُ الذي كان يُنشئ الاسمَ المؤرشف — أُزيل');
+      expect(src.contains("Text('كامل السجل')"), isFalse,
+          reason: 'ولا زرَّ ثانيَ بجانبه');
     });
 
-    test('🔴 ولكلِّ مؤرشفةٍ حذفٌ واستعادة', () {
-      expect(src.contains("value: 'restore'"), isTrue);
-      expect(src.contains('_restoreArchivedClinic('), isTrue);
-      // الحذفُ يمرّ بمسارِ الحذف الخطير القائم — لا مسارٌ ثانٍ أضعف.
-      final i = src.indexOf('Widget _archivedClinicsBlock()');
-      final blk = src.substring(i, i + 3200);
-      expect(blk.contains('_confirmDeleteClinic('), isTrue,
-          reason: '🔴 حذفٌ بمسارٍ ثانٍ بلا جردٍ ولا تجميدٍ ماليّ');
-    });
-
-    test('🔴 والاستعادةُ تفحص حدَّ الخطة — لا بابٌ خلفيٌّ للتجاوز', () {
-      final i = src.indexOf('void _restoreArchivedClinic(');
-      expect(i, greaterThan(0));
-      final fn = src.substring(i, i + 1400);
-      expect(fn.contains('cachedMaxClinics()'), isTrue,
-          reason: '🔴 استعادةٌ بلا فحصِ حدٍّ = عيادةٌ إضافيةٌ مجاناً — وهو '
-              'عينُ ما حذّر منه المالكُ في م318');
-      expect(fn.contains('clinics.length >= max'), isTrue);
-      // يُنزع الاسمُ من قائمة المؤرشفة وإلا ظهر في القائمتين معاً.
-      expect(fn.contains('configRemoveItem'), isTrue);
-      expect(fn.contains('kArchivedClinicsKey'), isTrue);
-      expect(fn.contains("configAddItem(const ['clinics']"), isTrue);
+    test('ومسارُ المستقبل باقٍ خلف مفتاحه (لا يُحذف عملٌ مُختبَر)', () {
+      expect(src.contains('_monthAligned'), isTrue,
+          reason: 'قولُ المالك: «مستقبلاً رح تضلّ بالاسم القديم» — '
+              'المسارُ مبنيٌّ ومُختبَرٌ ويُشغَّل بمفتاحٍ لا بكتابةِ كود');
     });
   });
+
 
   group('م319/ب — الوسمُ ظاهرٌ على المنصّتين', () {
     test('الهاتف: شارةُ «مؤرشفة» على بطاقة العيادة', () {
