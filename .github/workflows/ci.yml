@@ -214,6 +214,27 @@ jobs:
             --dart-define=COLD_FETCH="${{ secrets.COLD_FETCH }}" \
             --dart-define=GOOGLE_WEB_CLIENT_ID="${{ secrets.GOOGLE_WEB_CLIENT_ID }}"
 
+      # م323 — فحصُ الحزمة المبنيّة: ما يمكن استخراجُه منها نصّاً.
+      #
+      # 🔴 ما يُثبته وما لا يُثبته — بصراحة:
+      #   • يُثبت أنّ ثوابتَ `--dart-define` **تصل الثنائيَّ نصّاً** (وهذا
+      #     مستقلٌّ عن وضع البناء: التعميةُ تُبدّل **الأسماء** ولا تُشفّر
+      #     **النصوص**).
+      #   • **ولا يُثبت** حالةَ التعمية: هذه الوظيفة تبني `--debug` (لا مخزنَ
+      #     توقيعٍ في المستودع بالتصميم) ⇒ الرموزُ ظاهرةٌ هنا بحكم وضع
+      #     البناء لا بحكم غياب `--obfuscate`. قياسُ التعميةِ يحتاج حزمةَ
+      #     `--release` من جهاز المالك.
+      - name: فحصُ حزمة أندرويد (استخراجُ نصوص)
+        run: python3 tool/scan_bundle.py build/app/outputs/flutter-apk/*.apk
+
+      - name: رفع حزمة أندرويد (للفحص لا للتوزيع — debug غيرُ موقَّعة)
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-for-scan
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
   # ==========================================================================
   #  بناء ويندوز (إثبات ترجمة + حزمة MSIX)
   # ==========================================================================
@@ -262,6 +283,13 @@ jobs:
             --dart-define=PHONE_IDENTITY="${{ secrets.PHONE_IDENTITY }}" \
             --dart-define=COLD_FETCH="${{ secrets.COLD_FETCH }}" \
             --dart-define=GOOGLE_WEB_CLIENT_ID="${{ secrets.GOOGLE_WEB_CLIENT_ID }}"
+
+      # م323 — فحصُ حزمة الويندوز: الثوابتُ المستخرَجة **ورموزُ المشروع**.
+      # 🔴 هذه الوظيفة تبني `--release` فعلاً ⇒ النتيجةُ هنا **قياسٌ حقيقيّ**
+      # لحالة التعمية على المكتب، لا استنتاج.
+      - name: فحصُ حزمة ويندوز (استخراجُ نصوص)
+        shell: bash
+        run: python tool/scan_bundle.py build/windows/x64/runner/Release/data/app.so
 
       # لفّ الناتج حزمةَ MSIX من msix_config. الحزمة غير موقَّعة هنا
       # (install_certificate=false) فتصلح للفحص لا للتوزيع.
