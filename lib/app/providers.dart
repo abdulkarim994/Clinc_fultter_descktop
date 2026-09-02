@@ -58,6 +58,9 @@ import '../features/finance/finance_screen.dart' show financeRevProvider;
 import '../features/patients/patients_tab.dart' show patientsRevProvider;
 import '../features/queue/queue_screen.dart'
     show queueRevProvider, queueViewProvider;
+// م326 — عرضُ المؤرشفةِ ذاتِ التاريخ وحدَها.
+import '../features/settings/clinic_admin.dart'
+    show archivedClinicsWithHistory, clinicNamesWithRows;
 import '../features/xrays/storage_meter.dart';
 import '../features/xrays/xray_pipeline.dart';
 import '../features/xrays/xray_store.dart';
@@ -988,6 +991,26 @@ final ratesEnabledProvider = Provider<bool>(
 
 /// نبضة إعادة قراءة للإعدادات (تزيد بعد كل كتابة).
 final configRevProvider = StateProvider<int>((ref) => 0);
+
+/// م326 — الأسماءُ المؤرشفةُ **المعروضة**: ذاتُ التاريخ وحدَها.
+///
+/// الاسمُ المؤرشفُ الفارغُ بطاقةٌ شبحيةٌ بلا معنى (بلاغُ المالك بلقطتين:
+/// أربعُ بطاقاتٍ بـ٠ مريض · ٠ زيارة · ٠ د.ل). والحسمُ **بالقياس**:
+/// يُعرض إن حمل صفّاً، ويختفي إن كان فارغاً. لا حذفَ ولا هجرة — القائمةُ
+/// في `config` كما هي، والتغييرُ عرضٌ بحتٌ قابلٌ للرجوع.
+///
+/// 🔴 **ولماذا مزوّدٌ لا نداءٌ في `build`**: ستُّ قراءاتِ `getAll`. هنا
+/// تُحسب مرّةً وتُخبَّأ حتى تتغيّر نبضةُ بيانات — لا مرّةً لكلِّ حرفٍ في
+/// حقل البحث (قواعدُ الأداء §17: `Provider` مخبوءٌ لا حسابٌ في الشجرة).
+final archivedClinicsShownProvider = Provider<List<String>>((ref) {
+  ref.watch(patientsRevProvider);
+  ref.watch(financeRevProvider);
+  ref.watch(apptRevProvider);
+  return archivedClinicsWithHistory(
+    ref.watch(appConfigProvider),
+    clinicNamesWithRows(ref.watch(reposProvider)),
+  );
+});
 
 final clinicsProvider = Provider<List<String>>((ref) {
   final cfg = ref.watch(appConfigProvider);
