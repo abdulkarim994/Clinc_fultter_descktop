@@ -136,11 +136,40 @@ printf '%s' "$DENTAL_DEV_JKS_BASE64" | tr -d '[:space:]' | base64 -d > "$REPO/an
   || bad "فشل فك base64 للمخزن — الحقل DENTAL_DEV_JKS_BASE64 تالف؟"
 chmod 600 "$REPO/android/app/dental_dev.jks"
 
+# ── 4) م332 — مفتاحُ الإصدار (اختياريّ حتى يملأه المالك) ───────────────────
+#
+#  🔴 الفرقُ عن مخزن التطوير: هذا يوقّع الحزمةَ التي يثبّتها **الأصدقاءُ في
+#  عياداتهم**، واسمُ حزمتها `com.dental.clinic` بلا لاحقة. ومَن يملكه يستطيع
+#  صناعةَ تحديثٍ تقبله أجهزتُهم — ومَن يفقده لا يستطيع تحديثَها أبداً.
+#
+#  والحقولُ الثلاثةُ **اختياريةٌ**: غيابُها لا يُفشل الاستعادة، فبناءُ
+#  `trial` لا يحتاجها. وغيابُ `android/key.properties` وحدَه هو ما يجعل
+#  Gradle يسقط عند `release` — برسالةٍ صريحةٍ لا بصمت.
+if [ -n "${DENTAL_RELEASE_JKS_BASE64:-}" ] \
+   && [ -n "${DENTAL_RELEASE_STORE_PASSWORD:-}" ] \
+   && [ -n "${DENTAL_RELEASE_KEY_PASSWORD:-}" ]; then
+  printf '%s' "$DENTAL_RELEASE_JKS_BASE64" | tr -d '[:space:]' | base64 -d \
+    > "$REPO/android/app/dental_release.jks" 2>/dev/null \
+    || bad "فشل فك base64 لمخزن الإصدار — الحقل DENTAL_RELEASE_JKS_BASE64 تالف؟"
+  chmod 600 "$REPO/android/app/dental_release.jks"
+  cat > "$REPO/android/key.properties" <<KP
+# م332 — مفتاح توقيع الإصدار. ⚠ مستثنى من git — لا يُشارك ولا يُرفع.
+storeFile=dental_release.jks
+storePassword=${DENTAL_RELEASE_STORE_PASSWORD}
+keyAlias=dental
+keyPassword=${DENTAL_RELEASE_KEY_PASSWORD}
+KP
+  chmod 600 "$REPO/android/key.properties"
+  good "مفتاحُ الإصدار مستعاد — بناءُ release متاح"
+else
+  say "ℹ️  حقولُ مفتاح الإصدار غائبة — بناءُ trial وحدَه متاح (طبيعيٌّ قبل إعدادها)"
+fi
+
 say ""
 say "── التحقق ─────────────────────────────────────────────────────────────"
 
 # أحجام
-for f in tool/cloud.env tool/dev_keystore.env android/app/dental_dev.jks; do
+for f in tool/cloud.env tool/dev_keystore.env android/app/dental_dev.jks $( [ -f "$REPO/android/key.properties" ] && echo "android/key.properties android/app/dental_release.jks" ); do
   if [ -s "$REPO/$f" ]; then good "$f — $(wc -c < "$REPO/$f") بايت"; else bad "$f فارغ أو غير موجود"; fi
 done
 

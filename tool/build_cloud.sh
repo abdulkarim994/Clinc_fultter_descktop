@@ -101,3 +101,26 @@ case "$MODE" in
   windows) flutter build windows "${VER[@]}" "${DEFINES[@]}" ;;
   *) echo "الاستخدام: $0 [trial|debug|release|windows] <رقم_البناء>"; exit 1 ;;
 esac
+
+# ── م332 — أرشفةُ رموز التعمية ─────────────────────────────────────────────
+#
+#  🔴 بلا هذه الخطوة، الأخطاءُ التي يرفعها م331 تصل **بمواضعَ معمّاة**.
+#  `--obfuscate` يستبدل أسماءَ الدوالِّ برموزٍ قصيرة، و`--split-debug-info`
+#  يكتب خريطةَ العكس في `build/symbols`. وتلك الخريطةُ **خاصّةٌ ببناءٍ واحد**:
+#  بناءٌ تالٍ يُنتج خريطةً مختلفةً تماماً، ويدهس السابقةَ في المجلد نفسه.
+#
+#  ⇒ خريطةُ بناءٍ ضاعت = أخطاءُ ذلك البناء **طلاسمُ إلى الأبد**، ولو وصلت
+#  كاملةً إلى الخادم. فتُؤرشَف هنا برقم البناء، لحظةَ إنتاجها.
+#
+#  وفكُّ العكس لاحقاً:
+#      flutter symbolize -i <ملف_الأثر> -d build/symbols_<رقم>/app.android-arm64.symbols
+if [[ "$MODE" == "trial" || "$MODE" == "release" ]]; then
+  if compgen -G "build/symbols/*" > /dev/null; then
+    SYM="build/symbols_$BUILD_NUM.tar.gz"
+    tar -czf "$SYM" -C build symbols
+    echo "🔑 رموزُ التعمية: $SYM ($(stat -c%s "$SYM") بايت) — احفظها مع الحزمة."
+    echo "   بدونها تصل مواضعُ الأخطاء معمّاةً ولا تُفكّ."
+  else
+    echo "⚠️  build/symbols فارغٌ — لم تُنتَج رموزٌ لهذا البناء." >&2
+  fi
+fi
