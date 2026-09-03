@@ -102,10 +102,19 @@ jobs:
         shell: bash
         run: echo "BUILD_NUM=$(cat tool/build_number.txt | tr -dc '0-9')" >> $GITHUB_ENV
 
-      - name: بناء ويندوز release (موصول بالسحابة)
+      # ── م333 — 🔴 التعميةُ تصل الويندوز ────────────────────────────────
+      #
+      #  كان يُبنى عارياً: `--obfuscate` مُمرَّرٌ للأندرويد منذ زمن ولا شيءَ
+      #  هنا. فمنطقُ Dart في نسخة الويندوز مقروءٌ لمن يفتح `data/app.so`،
+      #  والمعيارُ يجب أن يكون واحداً للمنصّتين.
+      #
+      #  🔴 و`--split-debug-info` **ليس اختيارياً معه**: بدونه لا تُكتب
+      #  خريطةُ العكس إطلاقاً، فتصل أخطاءُ م331 من الويندوز طلاسمَ للأبد.
+      - name: بناء ويندوز release (موصول بالسحابة · مُعمّىً)
         shell: bash
         run: |
           flutter build windows --release \
+            --obfuscate --split-debug-info=build/symbols \
             --build-name="1.0.${BUILD_NUM}" --build-number="${BUILD_NUM}" \
             --dart-define=SUPABASE_URL="${{ secrets.SUPABASE_URL }}" \
             --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}" \
@@ -114,10 +123,136 @@ jobs:
             --dart-define=COLD_FETCH="${{ secrets.COLD_FETCH }}" \
             --dart-define=GOOGLE_WEB_CLIENT_ID="${{ secrets.GOOGLE_WEB_CLIENT_ID }}"
 
+      # ── م333 — 🔴 أرشفةُ خريطة العكس، وإلا فالتعميةُ خسارةٌ صافية ──────
+      #
+      #  الخريطةُ تُكتب في `build/symbols` داخلَ عاملِ CI — و**العاملُ يُدمَّر
+      #  بعد دقائق**. فبلا رفعِها أثراً مستقلاً، أخطاءُ هذه النسخة تصل
+      #  الخادمَ كاملةً ومواضعُها لا تُفكّ أبداً.
+      #
+      #  والاسمُ يحمل رقمَ البناء: كلُّ بناءٍ خريطتُه، ولا تلتبسان.
+      - name: أرشفة رموز التعمية
+        shell: bash
+        run: |
+          if [ -z "$(ls -A build/symbols 2>/dev/null)" ]; then
+            echo "✖ build/symbols فارغٌ رغم تمرير --split-debug-info" >&2
+            echo "  نسخةٌ مُعمّاةٌ بلا خريطةٍ = أخطاءٌ لا تُفكّ. لا تُسلَّم." >&2
+            exit 1
+          fi
+          echo "✓ رموزٌ حاضرة: $(ls build/symbols | tr '\n' ' ')"
+
+      - name: رفع أرشيف الرموز
+        uses: actions/upload-artifact@v4
+        with:
+          name: dental-windows-symbols-${{ env.BUILD_NUM }}
+          path: build/symbols/
+          if-no-files-found: error
+          # م333/هـ — 14 لا 90: حصّةُ الأثريات على الخطة المجانية 0.5 ج.ب،
+          # وقد امتلأت فعلاً (10.49 ج.ب مقيسة 2026-09-03) فسقط رفعُ كلِّ
+          # أثرٍ — بما فيها **النسخةُ الاحتياطيةُ اليومية**. والرموزُ صغيرة،
+          # لكنّ الحدَّ يُضبط حيث يُضبط أخواتُه.
+          retention-days: 14
+
+      # ── م333/ج — 🔴 حزمةُ MSIX: موقَّعةٌ أو مُسمّاةٌ بلا توقيع ──────────
+      #
+      #  كان الناتجُ مجلَّدَ `Release/` خاماً: يُنسخ يدوياً، بلا مُثبِّتٍ ولا
+      #  تحديث. والحزمةُ تحلّ ذلك — لكنّ غيرَ الموقَّعةِ تُثبَّت بتحذيرِ
+      #  «ناشرٌ مجهول».
+      #
+      #  🔴 وأخطرُ من التحذير: حزمةٌ غيرُ موقَّعةٍ تصل وكأنها جاهزةٌ للنشر.
+      #  فالاسمُ هنا **يقول الحقيقةَ دائماً**: `UNSIGNED` حين تغيب الشهادة.
+      #
+      #  ⚠️ ولا تُطبع قيمةُ سرٍّ ولا جزءٌ منها — الحضورُ فقط.
+      - name: تحضير شهادة التوقيع (إن وُجدت)
+        id: cert
+        shell: bash
+        env:
+          CERT_B64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+        run: |
+          if [ -z "$CERT_B64" ]; then
+            echo "signed=false" >> $GITHUB_OUTPUT
+            echo "ℹ️  لا شهادة — تُبنى حزمةٌ غيرُ موقَّعةٍ باسمٍ يقول ذلك."
+            exit 0
+          fi
+          # 🔴 خارجَ شجرة المستودع: حارسُ «لا ملفات مفاتيح» يفحص الشجرة.
+          out="$RUNNER_TEMP/dental_signing.pfx"
+          echo "$CERT_B64" | base64 -d > "$out" 2>/dev/null || {
+            echo "✖ WINDOWS_CERT_BASE64 ليس base64 صالحاً" >&2; exit 1; }
+          sz=$(stat -c%s "$out")
+          if [ "$sz" -lt 500 ]; then
+            echo "✖ الشهادةُ $sz بايت — قيمةٌ مبتورةٌ أو خاطئة (المتوقَّع آلاف)" >&2
+            echo "  حاجزٌ يُطمئن كذباً أسوأُ من لا حاجز: البناءُ يتوقّف هنا." >&2
+            exit 1
+          fi
+          echo "✓ شهادةٌ حاضرة ($sz بايت)"
+
+          # ── 🔴 الحاجزُ الذي لا يستطيع الوكيلُ الاستغناءَ عنه ────────────
+          #
+          #  موضوعُ الشهادة و`publisher` في `pubspec.yaml` يجب أن يتطابقا
+          #  **حرفاً**؛ وأيُّ اختلافٍ — مسافةٌ أو ترتيبُ حقل — يجعل ويندوز
+          #  يرفض التثبيتَ برسالةٍ عامّةٍ مضلِّلة. والوكيلُ يبني على لينكس
+          #  ولا يملك جهازاً يجرّب عليه ⇒ الحاجزُ هنا بديلُ التجربة.
+          #
+          #  ⚠️ الموضوعُ والبصمةُ **ليسا سرّين** — وهما وسيلةُ التحقّق.
+          #  والكلمةُ لا تُطبع ولا جزءٌ منها.
+          subj=$(openssl pkcs12 -in "$out" -passin pass:"${{ secrets.WINDOWS_CERT_PASSWORD }}" \
+                   -nokeys 2>/dev/null \
+                 | openssl x509 -noout -subject 2>/dev/null \
+                 | sed 's/^subject=//; s/^ *//')
+          want=$(grep -E '^\s*publisher:' pubspec.yaml | head -1 | sed 's/.*publisher: *//; s/ *$//')
+          if [ -z "$subj" ]; then
+            echo "✖ تعذّر قراءةُ موضوع الشهادة — الكلمةُ خاطئةٌ أو الملفُّ تالف" >&2
+            exit 1
+          fi
+          if [ "$subj" != "$want" ]; then
+            echo "✖ موضوعُ الشهادة لا يطابق publisher في pubspec.yaml" >&2
+            echo "   الشهادة : $subj" >&2
+            echo "   pubspec : $want" >&2
+            echo "   ⇒ ويندوز سيرفض التثبيتَ برسالةٍ عامّة. صحِّح أحدَهما." >&2
+            exit 1
+          fi
+          echo "✓ الموضوع يطابق publisher: $subj"
+
+          echo "signed=true" >> $GITHUB_OUTPUT
+          echo "path=$out"  >> $GITHUB_OUTPUT
+
+      - name: بناء حزمة MSIX
+        shell: bash
+        env:
+          CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          dart pub global activate msix
+          if [ "${{ steps.cert.outputs.signed }}" = "true" ]; then
+            dart pub global run msix:create \
+              --certificate-path "${{ steps.cert.outputs.path }}" \
+              --certificate-password "$CERT_PASS" \
+              --version "1.0.${BUILD_NUM}.0"
+          else
+            dart pub global run msix:create --version "1.0.${BUILD_NUM}.0"
+          fi
+          ls -la build/windows/x64/runner/Release/*.msix
+
+      - name: محو الشهادة من العامل
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/dental_signing.pfx" || true
+
+      - name: رفع حزمة MSIX
+        uses: actions/upload-artifact@v4
+        with:
+          name: >-
+            dental-windows-msix-${{ env.BUILD_NUM }}${{
+            steps.cert.outputs.signed == 'true' && '-signed' || '-UNSIGNED' }}
+          path: build/windows/x64/runner/Release/*.msix
+          if-no-files-found: error
+          retention-days: 14
+
       - name: رفع نسخة التشغيل
         uses: actions/upload-artifact@v4
         with:
           name: dental-windows-release
           path: build/windows/x64/runner/Release/
           if-no-files-found: error
-          retention-days: 30
+          # 🔴 هذا وحدَه 195 أثراً و4.37 ج.ب مقيسةً — أكبرُ مستهلكٍ للحصّة.
+          # 30 يوماً × دمجٍ يوميٍّ = تراكمٌ لا يتوقّف. و7 تكفي: مَن أراد
+          # نسخةً أقدمَ يُعيد تشغيلَ البناء من الالتزام نفسِه.
+          retention-days: 7
