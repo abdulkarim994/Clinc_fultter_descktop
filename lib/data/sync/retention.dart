@@ -43,6 +43,9 @@ class RetentionPolicy {
     this.appointmentsDays = 7,
     this.tombstoneRetainDays = 30,
     this.purgeEveryDays = 7,
+    this.auditRetainMonths = 24,
+    this.vacuumMinFreePages = 2000,
+    this.vacuumEveryDays = 30,
   });
 
   /// عمر الموعد الماضي قبل الشطب (بتاريخ الموعد).
@@ -53,20 +56,51 @@ class RetentionPolicy {
 
   /// تواتر نداء الحذف الفعلي.
   final int purgeEveryDays;
+
+  /// م335 — عمرُ قيدِ التدقيق **المدفوع** قبل حذفه من الجهاز.
+  ///
+  /// 24 شهراً — **نفسُ رقم الخادم** في `0086_audit_log_ttl_monthly.sql`
+  /// (قرارُ المالك). ولو تباعد الرقمان لصار للجهاز ذاكرةٌ أطولَ أو أقصرَ
+  /// من السجلِّ القانونيّ بلا أن يلاحظ أحد — وشاهدٌ يقرأ الملفّين معاً
+  /// يمنع ذلك.
+  ///
+  /// 🔴 والمدفوعُ وحدَه: القيدُ الذي لم يصل الخادمَ هو **النسخةُ الوحيدة**.
+  final int auditRetainMonths;
+
+  /// م335 — أدنى عددِ صفحاتٍ حرّةٍ يستحقّ `VACUUM`.
+  ///
+  /// الكنسُ يُعيد كتابةَ الملفِّ كلِّه، فتشغيلُه بلا شيءٍ يُحرَّر تجميدٌ بلا
+  /// مقابل. و2000 صفحةٍ ≈ 8 م.ب على صفحةِ 4 ك.ب.
+  final int vacuumMinFreePages;
+
+  /// م335 — أقلُّ فاصلٍ بين كنستين.
+  final int vacuumEveryDays;
 }
 
 class RetentionSweepResult {
-  const RetentionSweepResult({required this.swept, required this.purged});
+  const RetentionSweepResult({
+    required this.swept,
+    required this.purged,
+    this.auditPruned = 0,
+    this.vacuumed = false,
+  });
 
   /// مواعيد شُطبت في هذه الكنسة.
   final int swept;
 
   /// شواهد حُذفت فعلياً من الخادم (null = لم يحن موعد النداء أو لا منفذ).
   final int? purged;
+
+  /// م335 — قيودُ تدقيقٍ **مدفوعةٌ** حُذفت من الجهاز في هذه الكنسة.
+  final int auditPruned;
+
+  /// م335 — هل جرى `VACUUM` فعلاً (لا «هل حان موعدُه»).
+  final bool vacuumed;
 }
 
 String _dayKey(String uid) => 'retention_day_$uid';
 String _purgeKey(String uid) => 'retention_purge_ms_$uid';
+String _vacuumKey(String uid) => 'retention_vacuum_ms_$uid';
 
 class RetentionSweeper {
   RetentionSweeper({
@@ -132,7 +166,81 @@ class RetentionSweeper {
       }
     }
 
-    return RetentionSweepResult(swept: swept, purged: purged);
+    // ── ٣) م335 — سقفُ سجلِّ التدقيق على الجهاز — بوابةُ اليوم نفسِها ────
+    //
+    //  🔴 لم يكن في المشروع كلِّه `DELETE` واحدٌ على `audit_events`: كلُّ
+    //  فتحةِ ملفِّ مريضٍ تُضيف قيداً يبقى إلى الأبد على جهاز الصديق.
+    //  والخادمُ يقلّم بعد 24 شهراً (0086) — فالجهازُ يلحق بالرقم نفسِه.
+    var auditPruned = 0;
+    if (force || lastDay != today) {
+      auditPruned = _pruneAudit();
+    }
+
+    // ── ٤) م335 — الكنسُ الفعليّ — بوابةُ شهرٍ وعتبةُ صفحاتٍ حرّة ─────────
+    //
+    //  🔴 الحذفُ وحدَه **لا يحرّر بايتاً**: SQLite يُفرّغ الصفحاتِ ويُبقي
+    //  حجمَ الملفّ. فبلا كنسٍ تكبر قاعدةُ الجهاز في اتجاهٍ واحدٍ فقط مهما
+    //  حذفنا. والكنسُ ثمنُه إعادةُ كتابةِ الملفِّ كلِّه ⇒ بوّابتان معاً:
+    //  الزمنُ (شهر) **والجدوى** (صفحاتٌ حرّةٌ تستحقّ).
+    final vacuumed = _maybeVacuum(force: force);
+
+    return RetentionSweepResult(
+      swept: swept,
+      purged: purged,
+      auditPruned: auditPruned,
+      vacuumed: vacuumed,
+    );
+  }
+
+  /// يحذف قيودَ التدقيق **المدفوعة** الأقدمَ من [RetentionPolicy.auditRetainMonths].
+  ///
+  /// 🔴 `pushed = 1` شرطٌ لا زينة: القيدُ الذي لم يصل الخادمَ هو **النسخةُ
+  /// الوحيدة**، وحذفُه ثقبٌ في سجلٍّ طبّيٍّ قانونيّ. وجهازٌ بلا إنترنتَ
+  /// شهوراً حالةٌ واقعيةٌ لا فرضيّة.
+  ///
+  /// ولا `ownerClause` هنا: `audit_events` جدولٌ محلّيٌّ بلا عمود مالك،
+  /// وقيودُه تُدفع بمعرّف الفاعل. (فحصٌ على البنية لا افتراض.)
+  int _pruneAudit() {
+    final cutoff = DateTime(
+      _now().year,
+      _now().month - policy.auditRetainMonths,
+      _now().day,
+    ).millisecondsSinceEpoch;
+    final n = ctx.db.queryFirst(
+      'SELECT COUNT(*) AS n FROM audit_events WHERE pushed = 1 AND at < ?',
+      [cutoff],
+    );
+    final count = (n?['n'] as int?) ?? 0;
+    if (count == 0) return 0;
+    ctx.db.execute(
+      'DELETE FROM audit_events WHERE pushed = 1 AND at < ?',
+      [cutoff],
+    );
+    return count;
+  }
+
+  /// `VACUUM` حين يستحقّ — ويعيد **هل جرى فعلاً** لا «هل حان موعدُه».
+  ///
+  /// 🔴 خارجَ أيِّ معاملة: SQLite يرمي «cannot VACUUM from within a
+  /// transaction». ولذلك يُنادى هنا في آخرِ الكنسة، بعد أن أُغلقت كلُّ
+  /// معاملاتِ الشطب.
+  bool _maybeVacuum({bool force = false}) {
+    final lastMs =
+        int.tryParse('\${getMetaValue(ctx.db, _vacuumKey(_uid)) ?? ''}') ?? 0;
+    final due = _now().millisecondsSinceEpoch - lastMs >
+        policy.vacuumEveryDays * 24 * 60 * 60 * 1000;
+    if (!force && !due) return false;
+
+    // الجدوى: صفحاتٌ حرّةٌ تستحقّ إعادةَ الكتابة. وبدونها الكنسُ تجميدٌ
+    // بلا مقابلٍ عند كلِّ دورةِ مزامنةٍ مكتملة.
+    final free = ctx.db.queryFirst('PRAGMA freelist_count');
+    final pages = (free?.values.first as int?) ?? 0;
+    if (pages < policy.vacuumMinFreePages) return false;
+
+    ctx.db.execute('VACUUM');
+    setMetaValue(
+        ctx.db, _vacuumKey(_uid), '\${_now().millisecondsSinceEpoch}', _uid);
+    return true;
   }
 
   /// شطب المواعيد التقليدية الأقدم من [RetentionPolicy.appointmentsDays].
