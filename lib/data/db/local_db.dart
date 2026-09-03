@@ -18,11 +18,11 @@
 library;
 
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:sqlite3/sqlite3.dart' as sq;
 
 import '../../core/utils/js_compat.dart';
+import '../../core/utils/uid.dart' show secureSuffix;
 import '../sync/hlc.dart';
 import 'bootstrap.dart';
 
@@ -302,9 +302,8 @@ class LocalDb {
       );
       return sd;
     }
-    final rnd = Random();
-    final id = 'd${jsNow().toRadixString(36)}'
-        '${List.generate(8, (_) => '0123456789abcdefghijklmnopqrstuvwxyz'[rnd.nextInt(36)]).join()}';
+    // م335 — المصدرُ الآمنُ المشترك (`Random.secure`) لا `Random()` عارياً.
+    final id = 'd${jsNow().toRadixString(36)}${secureSuffix()}';
     db.execute(
       'INSERT OR REPLACE INTO metadata(key, value, updated_at) '
       "VALUES (?, ?, datetime('now'))",

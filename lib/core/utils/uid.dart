@@ -26,6 +26,15 @@ Random _secureRandom() {
 
 const _chars = '0123456789abcdefghijklmnopqrstuvwxyz';
 
+/// م335 — لاحقةٌ عشوائيةٌ من **المصدر الآمن نفسِه**.
+///
+/// كان `local_db._loadOrCreateDeviceId` يبني لاحقتَه بـ`Random()` عارياً:
+/// م330 أصلحت `genId` وفاتها توأمُه. ومعرّفُ الجهاز ليس سرّاً، لكنه يسافر
+/// مع **كلِّ تقرير خطأ** (م331) و**كلِّ قيد تدقيق** — فتوقُّعُه يعني تخمينَ
+/// معرّفات أجهزةِ عيادةٍ أخرى. والمصدرُ واحدٌ فلا يتباعد المولّدان ثانيةً.
+String secureSuffix([int n = 8]) =>
+    List.generate(n, (_) => _chars[_rand.nextInt(36)]).join();
+
 String genId() {
   final t = DateTime.now().millisecondsSinceEpoch.toRadixString(36);
   final r = List.generate(8, (_) => _chars[_rand.nextInt(36)]).join();
