@@ -146,7 +146,11 @@ jobs:
           name: dental-windows-symbols-${{ env.BUILD_NUM }}
           path: build/symbols/
           if-no-files-found: error
-          retention-days: 90
+          # م333/هـ — 14 لا 90: حصّةُ الأثريات على الخطة المجانية 0.5 ج.ب،
+          # وقد امتلأت فعلاً (10.49 ج.ب مقيسة 2026-09-03) فسقط رفعُ كلِّ
+          # أثرٍ — بما فيها **النسخةُ الاحتياطيةُ اليومية**. والرموزُ صغيرة،
+          # لكنّ الحدَّ يُضبط حيث يُضبط أخواتُه.
+          retention-days: 14
 
       # ── م333/ج — 🔴 حزمةُ MSIX: موقَّعةٌ أو مُسمّاةٌ بلا توقيع ──────────
       #
@@ -240,7 +244,7 @@ jobs:
             steps.cert.outputs.signed == 'true' && '-signed' || '-UNSIGNED' }}
           path: build/windows/x64/runner/Release/*.msix
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 14
 
       - name: رفع نسخة التشغيل
         uses: actions/upload-artifact@v4
@@ -248,4 +252,7 @@ jobs:
           name: dental-windows-release
           path: build/windows/x64/runner/Release/
           if-no-files-found: error
-          retention-days: 30
+          # 🔴 هذا وحدَه 195 أثراً و4.37 ج.ب مقيسةً — أكبرُ مستهلكٍ للحصّة.
+          # 30 يوماً × دمجٍ يوميٍّ = تراكمٌ لا يتوقّف. و7 تكفي: مَن أراد
+          # نسخةً أقدمَ يُعيد تشغيلَ البناء من الالتزام نفسِه.
+          retention-days: 7
