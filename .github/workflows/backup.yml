@@ -1,0 +1,84 @@
+# ============================================================================
+#  م330 — نسخةٌ احتياطيةٌ يوميةٌ **مشفَّرة** لقاعدة Supabase
+# ============================================================================
+#
+#  لماذا
+#  ─────
+#  الخطةُ المجانيةُ بلا نسخٍ آليّ ولا PITR (docs/DISASTER_RECOVERY_AR.md §1).
+#  السكربتُ `tool/agent/backup_supabase.sh` مُجرَّبُ الاستعادة (2026-08-29)
+#  لكنّه كان يدوياً — وكلُّ ما بعد آخر تشغيلٍ يدويٍّ ضائعٌ عند كارثة.
+#
+#  🔴 المستودعُ عامّ: artifact في مستودعٍ عامٍّ يقرؤه أيُّ من يملك حسابَ GitHub.
+#  فالأرشيفُ يُشفَّر (AES-256، PBKDF2) **قبل** أيِّ رفع، ويُفكّ فوراً للتحقّق من
+#  أنّه قابلٌ للفكّ بالكلمة نفسِها، ثم يُحذف الخامُّ. الكلمةُ عند المالك وحدَه.
+#
+#  السرّان (Settings → Secrets and variables → Actions):
+#    SUPABASE_MGMT_TOKEN   مفتاحُ واجهة الإدارة (يقرأ الجداول صفحةً صفحة)
+#    BACKUP_PASSPHRASE     كلمةُ تشفير الأرشيف — ضياعُها = ضياعُ النسخ
+#
+#  الاستعادة: docs/DISASTER_RECOVERY_AR.md §6.
+#  ⚠️ GitHub يوقف الجداولَ المؤقَّتةَ في مستودعٍ بلا التزاماتٍ 60 يوماً.
+
+name: نسخة احتياطية يومية (مشفّرة)
+
+on:
+  schedule:
+    - cron: '40 3 * * *'   # يومياً 03:40 UTC — بعد تقليم applied_ops (03:15)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: نسخٌ مشفَّرٌ لـSupabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: التحقق من السرّين
+        run: |
+          if [ -z "${{ secrets.SUPABASE_MGMT_TOKEN }}" ] || [ -z "${{ secrets.BACKUP_PASSPHRASE }}" ]; then
+            echo "✖ أضف SUPABASE_MGMT_TOKEN وBACKUP_PASSPHRASE في Settings → Secrets → Actions" >&2
+            exit 1
+          fi
+          echo "✓ السرّان حاضران"
+
+      - name: تشغيل سكربت النسخ المُجرَّب
+        env:
+          SUPABASE_MGMT_TOKEN: ${{ secrets.SUPABASE_MGMT_TOKEN }}
+        run: |
+          set -euo pipefail
+          bash tool/agent/backup_supabase.sh "$RUNNER_TEMP/bk"
+          ls -l "$RUNNER_TEMP"/bk/backup_*.tar.gz
+
+      - name: تشفير الأرشيف قبل أي رفع (وفكٌّ فوريّ للتحقّق)
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          TAR=$(ls "$RUNNER_TEMP"/bk/backup_*.tar.gz | head -1)
+          [ -s "$TAR" ] || { echo "✖ لا أرشيفَ ناتج" >&2; exit 1; }
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt \
+            -pass env:BACKUP_PASSPHRASE -in "$TAR" -out "$RUNNER_TEMP/backup.tar.gz.enc"
+          # 🔴 أرشيفٌ لا يُفكّ بالكلمة نفسِها لا يُرفع — الفحصُ قبل الرفع لا بعده.
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 \
+            -pass env:BACKUP_PASSPHRASE -in "$RUNNER_TEMP/backup.tar.gz.enc" | tar -tzf - > /dev/null
+          sha256sum "$RUNNER_TEMP/backup.tar.gz.enc" | tee "$RUNNER_TEMP/backup.sha256"
+          # يُحذف كلُّ خامٍّ قبل خطوة الرفع.
+          rm -rf "$RUNNER_TEMP/bk"
+          echo "✓ مشفَّرٌ ومُتحقَّقٌ: $(stat -c%s "$RUNNER_TEMP/backup.tar.gz.enc") بايت"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dentshine-backup-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/backup.tar.gz.enc
+            ${{ runner.temp }}/backup.sha256
+          retention-days: 90
+          if-no-files-found: error
