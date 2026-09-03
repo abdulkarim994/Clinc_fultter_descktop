@@ -212,6 +212,8 @@ void main() {
     final rect = tester.getRect(find.byType(AddRecordSidePanel));
     expect(rect.top, greaterThan(0));
     // م167/ب — اللوح صار أعرض (~840) لاستغلال الشاشة؛ يبقى أضيق منها.
-    expect(rect.width, lessThan(900));
+    // م342 — العرضُ صار .60 بسقف 1040 بقرار المالك («مضغوطة شوية»)؛
+    // المقصدُ باقٍ: اللوحُ لا يملأ الشاشة.
+    expect(rect.width, lessThan(1100));
   });
 }
