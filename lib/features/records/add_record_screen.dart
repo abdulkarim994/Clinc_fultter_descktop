@@ -20,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/error_log.dart' show recordError;
 import '../../core/widgets/locked_field.dart' show LockedField;
+import 'record_entry_pins.dart';
 import '../../core/locked_services.dart'
     show
         isDocumentationOnly,
@@ -50,6 +51,7 @@ import 'default_treatment.dart';
 import 'home_logic.dart' hide JMap;
 import 'income_day_dialog.dart' show askIncomeDay;
 import 'medical_info_dialog.dart';
+import 'medical_conditions.dart';
 import 'mini_calculator.dart' show showMiniCalculator;
 import 'record_saver.dart';
 import 'tooth_report_dialog.dart' show showToothReportDialog, teethKeysOf;
@@ -332,6 +334,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   String date = getCurrentDate();
   String clinic = '';
+
+  /// م341 — تركيزُ الاسم بعد «حفظ وإضافة أخرى»، وعلمُ تطبيق التثبيت مرّةً.
+  final nameFocus = FocusNode();
+  bool _pinsApplied = false;
   String service = '';
   String payment = '';
   bool isDebt = false;
@@ -376,6 +382,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     ]) {
       c.dispose();
     }
+    nameFocus.dispose();
     super.dispose();
   }
 
@@ -438,6 +445,14 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     List<String> payments,
   ) {
     if (clinic.isEmpty && clinics.isNotEmpty) clinic = clinics.first;
+    // م341 — التثبيتُ (جلسةُ التطبيق): يُطبَّق مرّةً عند بناء شاشةٍ **جديدة**
+    // لا عند تعديل سجلٍّ قائم — فالتعديلُ يحمل تاريخَه وعيادتَه.
+    if (!_pinsApplied && widget.editEntry == null) {
+      _pinsApplied = true;
+      final pins = ref.read(recordEntryPinsProvider);
+      date = pins.startDate(date);
+      clinic = pins.startClinic(clinics, clinic);
+    }
     // م34 — المعالجة الافتراضية: آخر اختيار للمستخدم ← المُعدّة في
     // الإعدادات ← أول القائمة (توأم defaultService في الأصل).
     if (service.isEmpty && services.isNotEmpty) {
@@ -553,6 +568,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       context,
       patientName: nm,
       initial: saved is Map ? Map<String, Object?>.from(saved) : const {},
+      conditions: medConditionsOf(cfg),
     );
     if (result == null || !mounted) return;
     final repos = ref.read(reposProvider);
@@ -694,7 +710,71 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     }
   }
 
-  Future<void> _save() async {
+  /// م341 — يُحدّث حالةَ الجلسة بما هو مثبَّت (التاريخُ/العيادةُ الحاليان)
+  /// كي تستعيدَه الشاشةُ التاليةُ بعد الإغلاق وإعادةِ الفتح.
+  void _syncPins() {
+    final n = ref.read(recordEntryPinsProvider.notifier);
+    final p = n.state;
+    if (p.pinDate && p.date != date) n.state = n.state.copyWith(date: date);
+    if (p.pinClinic && p.clinic != clinic) {
+      n.state = n.state.copyWith(clinic: clinic);
+    }
+  }
+
+  void _togglePinDate() {
+    final n = ref.read(recordEntryPinsProvider.notifier);
+    final on = !n.state.pinDate;
+    n.state = n.state.copyWith(pinDate: on, date: on ? date : '');
+    setState(() {});
+  }
+
+  void _togglePinClinic() {
+    final n = ref.read(recordEntryPinsProvider.notifier);
+    final on = !n.state.pinClinic;
+    n.state = n.state.copyWith(pinClinic: on, clinic: on ? clinic : '');
+    setState(() {});
+  }
+
+  /// مشبكُ التثبيت — ذهبيٌّ مملوءٌ حين مثبَّت، رماديٌّ مفرَّغٌ حين لا.
+  Widget _pinBtn({required bool date}) {
+    final pins = ref.watch(recordEntryPinsProvider);
+    final on = date ? pins.pinDate : pins.pinClinic;
+    return IconButton(
+      key: Key(date ? 'rec-pin-date' : 'rec-pin-clinic'),
+      tooltip: on
+          ? (date ? 'التاريخُ مثبَّت — اضغط للإطلاق' : 'العيادةُ مثبَّتة — اضغط للإطلاق')
+          : (date
+              ? 'تثبيتُ هذا التاريخ للإدخالات التالية'
+              : 'تثبيتُ هذه العيادة للإدخالات التالية'),
+      visualDensity: VisualDensity.compact,
+      onPressed: date ? _togglePinDate : _togglePinClinic,
+      icon: Icon(
+        on ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+        size: 17,
+        color: on ? BrandColors.gold : BrandColors.mut,
+      ),
+    );
+  }
+
+  /// «حفظ وإضافة أخرى» — يحفظ ولا يُغلق، ويُعيد التركيزَ إلى الاسم.
+  Widget _saveMoreBtn({bool fullWidth = true}) => OutlinedButton.icon(
+        key: const Key('rec-save-more'),
+        onPressed: () => _save(keepOpen: true),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: BrandColors.brand700,
+          // 🔴 Size.fromHeight = عرضٌ لا نهائيّ: داخل Row (التخطيطُ الأفقيّ)
+          //    يرمي performLayout — وقع فعلاً في أوّل تشغيلٍ لشاهد المكتب.
+          minimumSize: fullWidth ? const Size.fromHeight(44) : const Size(0, 44),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12)),
+        ),
+        icon: const Icon(Icons.playlist_add_rounded, size: 18),
+        label: const Text('حفظ وإضافة أخرى',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+      );
+
+  Future<void> _save({bool keepOpen = false}) async {
+    _syncPins();
     // م167/ب — رقم هاتف ناقص (غير فارغ وأقل من 10 أرقام) يوقف الحفظ؛
     // الفارغ يمر كما كان (الحقل اختياري — لا كسر للبيانات القديمة).
     for (final ctl in [phoneCtl, phone2Ctl]) {
@@ -841,7 +921,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         showPhone2 = false;
         selectedPatient = '';
         suggestions = const [];
-        date = getCurrentDate();
+        // م341 — التاريخُ المثبَّتُ يبقى؛ وإلا فاليوم (السلوكُ القديم حرفاً).
+        date = ref.read(recordEntryPinsProvider).startDate(getCurrentDate());
         hasReport = false;
         reportEntries = [];
         reportMeta = {};
@@ -855,7 +936,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       });
       // في الورقة السفلية: تُغلق بعد حفظٍ ناجح (جدول الدخل يتحدّث عبر
       // patientsRevProvider). خارج الورقة (onSaved == null) لا أثر.
-      widget.onSaved?.call();
+      if (keepOpen) {
+        // م341 — «حفظ وإضافة أخرى»: الشاشةُ تبقى، والتركيزُ يعود للاسم.
+        nameFocus.requestFocus();
+      } else {
+        widget.onSaved?.call();
+      }
     } on ArgumentError catch (e) {
       // تحقّق مدخلات — رسالة عربية جاهزة للمستخدم.
       _snack('${e.message}');
@@ -1172,7 +1258,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         child: InputDecorator(
                           decoration: dec('').copyWith(
                             // م167/ب — «اليوم» أيقونة داخل الحقل (يساره).
-                            suffixIcon: IconButton(
+                            suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+                              _pinBtn(date: true),
+                              IconButton(
                               key: const Key('rec-today'),
                               tooltip: 'اليوم',
                               visualDensity: VisualDensity.compact,
@@ -1185,8 +1273,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               icon: Icon(Icons.today_rounded,
                                   size: 17, color: BrandColors.brand700),
                             ),
+                            ]),
                             suffixIconConstraints: const BoxConstraints(
-                                minWidth: 36, minHeight: 36),
+                                minWidth: 84, minHeight: 36),
                           ),
                           child: Center(
                             child: Text(
@@ -1206,18 +1295,24 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   Expanded(
                     child: labeled(
                       'العيادة',
-                      DropdownButtonFormField<String>(
-                        isExpanded: true,
-                        key: const Key('rec-clinic'),
-                        icon: const SizedBox.shrink(),
-                        initialValue: clinic.isEmpty ? null : clinic,
-                        decoration: dec(''),
-                        items: [
-                          for (final c in clinics)
-                            DropdownMenuItem(value: c, child: Text(c)),
-                        ],
-                        onChanged: (v) => setState(() => clinic = v ?? ''),
-                      ),
+                      Row(children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            isExpanded: true,
+                            key: const Key('rec-clinic'),
+                            icon: const SizedBox.shrink(),
+                            initialValue: clinic.isEmpty ? null : clinic,
+                            decoration: dec(''),
+                            items: [
+                              for (final c in clinics)
+                                DropdownMenuItem(value: c, child: Text(c)),
+                            ],
+                            onChanged: (v) => setState(() => clinic = v ?? ''),
+                          ),
+                        ),
+                        // م341 — مشبكُ تثبيت العيادة (suffixIcon لا يُرسم في القائمة).
+                        _pinBtn(date: false),
+                      ]),
                     ),
                   ),
                 ],
@@ -1234,6 +1329,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                       'اسم المريض',
                       TextField(
                         key: const Key('rec-name'),
+                        focusNode: nameFocus,
                         controller: nameCtl,
                         decoration: dec('ابحث أو أدخل اسماً'),
                         onChanged: _refreshNameSuggestions,
@@ -1836,6 +1932,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   ),
                 ),
               ),
+              if (widget.editEntry == null) ...[
+                const SizedBox(height: 8),
+                _saveMoreBtn(),
+              ],
             ],
           ),
         ),
@@ -1926,7 +2026,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       child: InputDecorator(
         decoration: ddec('التاريخ').copyWith(
           // م167/ب — «اليوم» أيقونة فقط داخل الحقل (يساره).
-          suffixIcon: IconButton(
+          suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+            _pinBtn(date: true),
+            IconButton(
             key: const Key('rec-today'),
             tooltip: 'اليوم',
             visualDensity: VisualDensity.compact,
@@ -1934,8 +2036,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             icon: Icon(Icons.today_rounded,
                 size: 17, color: BrandColors.brand700),
           ),
+          ]),
           suffixIconConstraints: const BoxConstraints(
-            minWidth: 36,
+            minWidth: 84,
             minHeight: 32,
           ),
         ),
@@ -1952,17 +2055,23 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       ),
     );
 
-    final clinicField = DropdownButtonFormField<String>(
-      isExpanded: true,
-      key: const Key('rec-clinic'),
-      icon: const SizedBox.shrink(),
-      initialValue: clinic.isEmpty ? null : clinic,
-      decoration: ddec('العيادة'),
-      items: [
-        for (final c in clinics) DropdownMenuItem(value: c, child: Text(c)),
-      ],
-      onChanged: (v) => setState(() => clinic = v ?? ''),
-    );
+    final clinicField = Row(children: [
+      Expanded(
+        child: DropdownButtonFormField<String>(
+        isExpanded: true,
+        key: const Key('rec-clinic'),
+        icon: const SizedBox.shrink(),
+        initialValue: clinic.isEmpty ? null : clinic,
+        decoration: ddec('العيادة'),
+        items: [
+          for (final c in clinics) DropdownMenuItem(value: c, child: Text(c)),
+        ],
+        onChanged: (v) => setState(() => clinic = v ?? ''),
+      ),
+      ),
+      // م341 — مشبكُ تثبيت العيادة (suffixIcon لا يُرسم في القائمة).
+      _pinBtn(date: false),
+    ]);
 
     // م167 — حقلان مفردان لشبكة الأرباع؛ زر الرقم الثاني suffix داخل
     // حقل الهاتف (كان مربعاً عائماً يكسر تساوي الأعمدة).
@@ -1994,6 +2103,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
     final nameField = TextField(
       key: const Key('rec-name'),
+      focusNode: nameFocus,
       controller: nameCtl,
       style: const TextStyle(fontSize: 14),
       decoration: ddec('اسم المريض', hint: 'ابحث أو أدخل اسماً'),
@@ -2753,6 +2863,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           children: [
             Expanded(child: notesField),
             const SizedBox(width: 12),
+            if (widget.editEntry == null) ...[
+              SizedBox(
+                  width: 186,
+                  height: 46,
+                  child: _saveMoreBtn(fullWidth: false)),
+              const SizedBox(width: 8),
+            ],
             SizedBox(width: 158, height: 46, child: saveBtn),
           ],
         ),
