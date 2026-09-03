@@ -112,26 +112,44 @@ void main() {
       );
     });
 
-    test('وقيدٌ مدفوعٌ حديثٌ يبقى (الحدُّ 24 شهراً كالخادم)', () async {
+    test('وقيدٌ مدفوعٌ حديثٌ يبقى (السقفُ سقفٌ لا مسح)', () async {
+      // م336 — كان الحدُّ 24 شهراً فكانت الحافّةُ 2024-10؛ ونزّله المالكُ
+      // إلى 12، فالحافّةُ تتحرّك معه. **حركةُ سياسةٍ بقرارِ مالكٍ لا
+      // إضعافُ حارس** — والشاهدُ التالي صار يقرأ الرقمَ الفعليَّ من
+      // الهجرة ويقارنه عدداً، وهو أقوى من صياغته الأولى.
       addAudit('recent', DateTime(2026, 6, 1), pushed: true);
-      addAudit('edge', DateTime(2024, 10, 1), pushed: true); // ~23 شهراً
+      addAudit('edge', DateTime(2025, 12, 1), pushed: true); // ~9 أشهر
       await sweeper().sweep(force: true);
       expect(has('recent'), isTrue);
       expect(has('edge'), isTrue, reason: 'دون الحدِّ ⇒ يبقى');
     });
 
-    test('والسقفُ المحلّيُّ يساوي الخادميَّ نصّاً (0086) — لا رقمان', () {
-      final sql = File('supabase/migrations/0086_audit_log_ttl_monthly.sql')
-          .readAsStringSync();
+    test('🔴 والسقفُ المحلّيُّ = رقمُ الخادم **عدداً** لا مجرَّدَ وجودِ اسم',
+        () {
+      // 🔴 صياغتي الأولى فحصت أنّ 0086 يحوي نصَّ «24 months» وأنّ
+      //    `retention.dart` يحوي **اسمَ** `auditRetainMonths` — فمرّت وهي
+      //    عمياءُ عن القيمة. وحين نزّل المالكُ السقفَ إلى 12 بقيت خضراءَ
+      //    والرقمان مفترقان. حاجزٌ يُطمئن كذباً.
+      //
+      //    الآن: أحدثُ هجرةِ سقفٍ تُقرأ، ورقمُها يُستخرج، ويُقارَن
+      //    **عدداً** بسياسة الجهاز.
+      final migs = Directory('supabase/migrations')
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.contains('audit_log_ttl'))
+          .toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      expect(migs, isNotEmpty, reason: '🔴 لا هجرةَ سقفٍ للتدقيق إطلاقاً');
+
+      final latest = migs.last.readAsStringSync();
+      final m = RegExp(r"interval '(\d+) months'").firstMatch(latest);
+      expect(m, isNotNull, reason: '🔴 أحدثُ هجرةٍ بلا مدّةٍ مفهومة');
       expect(
-        sql.contains("interval '24 months'"),
-        isTrue,
-        reason: 'مرجعُ الرقم: قرارُ المالك 24 شهراً على الخادم',
-      );
-      expect(
-        _live('lib/data/sync/retention.dart').contains('auditRetainMonths'),
-        isTrue,
-        reason: '🔴 رقمٌ مبثوثٌ في الكود يتباعد عن الخادم بلا أن يلاحظه أحد',
+        int.parse(m!.group(1)!),
+        const RetentionPolicy().auditRetainMonths,
+        reason:
+            '🔴 رقمُ الخادم (${migs.last.path.split('/').last}) لا يساوي '
+            'رقمَ الجهاز ⇒ ذاكرتان مختلفتان لسجلٍّ واحد',
       );
     });
   });
