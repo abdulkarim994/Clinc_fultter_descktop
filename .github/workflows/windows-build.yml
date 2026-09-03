@@ -180,6 +180,34 @@ jobs:
             exit 1
           fi
           echo "✓ شهادةٌ حاضرة ($sz بايت)"
+
+          # ── 🔴 الحاجزُ الذي لا يستطيع الوكيلُ الاستغناءَ عنه ────────────
+          #
+          #  موضوعُ الشهادة و`publisher` في `pubspec.yaml` يجب أن يتطابقا
+          #  **حرفاً**؛ وأيُّ اختلافٍ — مسافةٌ أو ترتيبُ حقل — يجعل ويندوز
+          #  يرفض التثبيتَ برسالةٍ عامّةٍ مضلِّلة. والوكيلُ يبني على لينكس
+          #  ولا يملك جهازاً يجرّب عليه ⇒ الحاجزُ هنا بديلُ التجربة.
+          #
+          #  ⚠️ الموضوعُ والبصمةُ **ليسا سرّين** — وهما وسيلةُ التحقّق.
+          #  والكلمةُ لا تُطبع ولا جزءٌ منها.
+          subj=$(openssl pkcs12 -in "$out" -passin pass:"${{ secrets.WINDOWS_CERT_PASSWORD }}" \
+                   -nokeys 2>/dev/null \
+                 | openssl x509 -noout -subject 2>/dev/null \
+                 | sed 's/^subject=//; s/^ *//')
+          want=$(grep -E '^\s*publisher:' pubspec.yaml | head -1 | sed 's/.*publisher: *//; s/ *$//')
+          if [ -z "$subj" ]; then
+            echo "✖ تعذّر قراءةُ موضوع الشهادة — الكلمةُ خاطئةٌ أو الملفُّ تالف" >&2
+            exit 1
+          fi
+          if [ "$subj" != "$want" ]; then
+            echo "✖ موضوعُ الشهادة لا يطابق publisher في pubspec.yaml" >&2
+            echo "   الشهادة : $subj" >&2
+            echo "   pubspec : $want" >&2
+            echo "   ⇒ ويندوز سيرفض التثبيتَ برسالةٍ عامّة. صحِّح أحدَهما." >&2
+            exit 1
+          fi
+          echo "✓ الموضوع يطابق publisher: $subj"
+
           echo "signed=true" >> $GITHUB_OUTPUT
           echo "path=$out"  >> $GITHUB_OUTPUT
 

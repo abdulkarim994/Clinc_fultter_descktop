@@ -182,4 +182,50 @@ void main() {
       expect(ig.contains('*.p12'), isTrue);
     });
   });
+
+  // ══════════════════════════════════════════════════════════════════════
+  //  §د — 🔴 موضوعُ الشهادة و`publisher`: تطابقٌ أو رفضُ تثبيت
+  // ══════════════════════════════════════════════════════════════════════
+  group('م333/د — 🔴 تطابقُ الناشر', () {
+    /// موضوعُ الشهادة المُسلَّمة للمالك (2026-09-03). **ليس سرّاً** — هو
+    /// نصفُ العقد بين الحزمة والشهادة، والسرُّ هو المفتاحُ الخاصُّ وكلمتُه.
+    const certSubject = 'CN=DENTSHINE, O=Dental Clinic, C=LY';
+
+    test('🔴 `publisher` يطابق موضوعَ الشهادة حرفاً', () {
+      final line = _read('pubspec.yaml')
+          .split('\n')
+          .firstWhere((l) => l.trimLeft().startsWith('publisher:'));
+      final value = line.split('publisher:').last.trim();
+      expect(
+        value,
+        certSubject,
+        reason:
+            '🔴 اختلافُ مسافةٍ أو ترتيبِ حقلٍ ⇒ **ويندوز يرفض التثبيتَ** '
+            'برسالةٍ عامّةٍ مضلِّلة. والقيمةُ النائبةُ القديمة '
+            '«CN=Dental Clinic» كانت تضمن الرفض.',
+      );
+    });
+
+    test('🔴 وحارسٌ في CI يقارنهما قبل البناء — لا ثقةَ بالتزامن اليدويّ', () {
+      final yml = _read('.github/workflows/windows-build.yml');
+      expect(
+        yml.contains('-noout -subject'),
+        isTrue,
+        reason:
+            '🔴 الوكيلُ يبني على لينكس ولا جهازَ ويندوز يجرّب عليه ⇒ '
+            'الحاجزُ في CI هو بديلُ التجربة الوحيد.',
+      );
+      expect(
+        yml.contains(r"grep -E '^\s*publisher:' pubspec.yaml"),
+        isTrue,
+        reason: '🔴 الحارسُ يقرأ pubspec نفسَه — لا قيمةً منسوخةً تتقادم',
+      );
+      // ولا تُطبع الكلمةُ في رسالة الفشل — الموضوعُ فقط.
+      expect(
+        RegExp(r'echo.*CERT_PASS|echo.*WINDOWS_CERT_PASSWORD').hasMatch(yml),
+        isFalse,
+        reason: '🔴 كلمةُ الشهادة في سجلِّ CI = سرٌّ عامٌّ إلى الأبد',
+      );
+    });
+  });
 }
