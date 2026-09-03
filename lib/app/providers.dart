@@ -58,9 +58,9 @@ import '../features/finance/finance_screen.dart' show financeRevProvider;
 import '../features/patients/patients_tab.dart' show patientsRevProvider;
 import '../features/queue/queue_screen.dart'
     show queueRevProvider, queueViewProvider;
-// م326 — عرضُ المؤرشفةِ ذاتِ التاريخ وحدَها.
+// م326/م329 — عرضُ المؤرشفةِ ذاتِ التاريخ وحدَها، باستعلامِ وجود.
 import '../features/settings/clinic_admin.dart'
-    show archivedClinicsWithHistory, clinicNamesWithRows;
+    show archivedClinicsHavingRows;
 import '../features/xrays/storage_meter.dart';
 import '../features/xrays/xray_pipeline.dart';
 import '../features/xrays/xray_store.dart';
@@ -999,16 +999,17 @@ final configRevProvider = StateProvider<int>((ref) => 0);
 /// يُعرض إن حمل صفّاً، ويختفي إن كان فارغاً. لا حذفَ ولا هجرة — القائمةُ
 /// في `config` كما هي، والتغييرُ عرضٌ بحتٌ قابلٌ للرجوع.
 ///
-/// 🔴 **ولماذا مزوّدٌ لا نداءٌ في `build`**: ستُّ قراءاتِ `getAll`. هنا
-/// تُحسب مرّةً وتُخبَّأ حتى تتغيّر نبضةُ بيانات — لا مرّةً لكلِّ حرفٍ في
-/// حقل البحث (قواعدُ الأداء §17: `Provider` مخبوءٌ لا حسابٌ في الشجرة).
+/// 🔴 م329 — **استعلامُ وجودٍ لا قراءةٌ كاملة**: صيغةُ م326 قرأت ستّةَ جداولَ
+/// كاملةً عند كلِّ نبضة (**11.4 ثانية** عند عشر سنوات — مقيس). وهذه تسأل
+/// SQLite بـ`LIMIT 1` لكلِّ (اسم، كيان) فلا تنمو مع حجم القاعدة. ويبقى
+/// مزوّداً مخبوءاً بالنبضات لا حساباً في `build` (قواعدُ الأداء §17).
 final archivedClinicsShownProvider = Provider<List<String>>((ref) {
   ref.watch(patientsRevProvider);
   ref.watch(financeRevProvider);
   ref.watch(apptRevProvider);
-  return archivedClinicsWithHistory(
+  return archivedClinicsHavingRows(
+    ref.watch(reposProvider).db,
     ref.watch(appConfigProvider),
-    clinicNamesWithRows(ref.watch(reposProvider)),
   );
 });
 

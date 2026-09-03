@@ -79,33 +79,66 @@ List<String> archivedClinicsOf(JMap cfg) => cfg[kArchivedClinicsKey] is List
 //  المالُ وحدَه — لاختفى اسمٌ يحمل مواعيدَ أو أشعّةً أو صفوفَ دورٍ
 //  حقيقية، وهو فقدُ تاريخٍ لا تنظيف.)
 
-/// أسماءُ العيادات التي تحمل **صفّاً واحداً على الأقل** في أيِّ كيان.
+/// م329 — 🔴 **استعلامُ وجودٍ لا قراءةٌ كاملة.**
 ///
-/// ⚠️ ستُّ قراءاتِ `getAll` — تُنادى من مزوّدٍ مخبوءٍ بنبضةِ البيانات
-/// لا من `build` مباشرةً (قواعدُ الأداء §17).
-Set<String> clinicNamesWithRows(Repositories repos) {
-  final out = <String>{};
-  void scan(List<JMap> rows) {
-    for (final r in rows) {
-      final c = r['clinic'];
-      if (c is String && c.trim().isNotEmpty) out.add(c.trim());
-    }
+/// الصيغةُ الأولى (م326 — عملي أمس) كانت ستَّ قراءاتِ `getAll` عند كلِّ نبضةِ
+/// بيانات: صحيحةٌ منطقياً وخاطئةٌ سعوياً — **11.4 ثانية** عند عشر سنوات
+/// (مقيس في م328). وهذه تسأل SQLite «هل يوجد صفٌّ واحد؟» بـ`LIMIT 1` لكلِّ
+/// (اسم، كيان) فتتوقّف عند أوّل إصابةٍ ولا تفكّ JSON صفٍّ واحدٍ في Dart.
+///
+/// ## 🔴 أين تسكن العيادةُ فعلاً — قاعدةُ `prepareForStorage` لا الظنّ
+///
+/// `prepareForStorage` يكتب **الأعمدةَ المعروفةَ في أعمدتها وما سواها في
+/// JSON** — فمفتاحُ `clinic` له مكانٌ واحدٌ لا اثنان لكلِّ جدول:
+///
+/// | الجدول | أين `clinic` | الفهرس |
+/// |---|---|---|
+/// | السجلات · المواعيد · الدور | **عمودُ `clinic`** (معروفٌ ⇒ لا يدخل JSON قطّ) | `idx_records_clinic` · `idx_appts_clinic` · `idx_queue_scope` |
+/// | التركيبات · الأشعة · الديون | **JSON** (`clinic` ليس عموداً معروفاً فيها) | فهارسُ تعبيرٍ `idx_*_jclinic` |
+///
+/// وعمودُ `clinic_id` في التركيبات والأشعة **ليس مصدرَ حقيقة**: لا مرادفٌ
+/// يملؤه من `clinic` (`_columnAliases` لا تعرفه)، فكتابةٌ عامّةٌ — كاكتساحِ
+/// إعادة التسمية `{...r, 'clinic': newName}` — تُحدّث JSON وتترك العمودَ
+/// على الاسم القديم. ⇒ الاستعلامُ عليه **يكذب** بعد إعادة التسمية، لا يبطئ
+/// فقط. (مُبلَّغٌ عنه في PR م329 كخللٍ قائمٍ خارجَ نطاق هذا الإصلاح.)
+///
+/// ## ولماذا استعلامٌ واحدٌ مُفهرَسٌ لكلِّ جدولٍ بلا سقوطٍ ولا `OR`
+///
+/// صيغتي الثانيةُ (قبل المسبار) سألت عمودين بـ`OR` ثمّ سقطت إلى JSON حين
+/// يفرغ العمود؛ فقاس المسبارُ عند 847 ألف صف **4.4 ثانية** لخمسة أسماء:
+/// `OR` بين عمودين يُسقط المخطِّطَ إلى `SCAN`، وسقوطُ JSON يقيّم
+/// `json_extract` على كلِّ صف (50 م.ث لكلِّ 34 ألف). ولمّا كان لكلِّ جدولٍ
+/// مكانٌ واحدٌ للعيادة، فالسقوطُ لا يحرس شيئاً — يبطئ فقط.
+bool clinicHasRows(LocalDb db, String clinic) {
+  final c = clinic.trim();
+  if (c.isEmpty) return false;
+  final oc = db.ownerClause();
+  const byColumn = ['records', 'appointments', 'queue_patients'];
+  const byJson = ['prosthetics', 'xrays', 'debts'];
+  for (final t in byColumn) {
+    final hit = db.queryFirst(
+      'SELECT 1 FROM $t WHERE _deleted = 0 AND clinic = ?${oc.sql} LIMIT 1',
+      [c, ...oc.params],
+    );
+    if (hit != null) return true;
   }
-
-  scan(repos.records.getAll());
-  scan(repos.prosthetics.getAll());
-  scan(repos.debts.getAll());
-  scan(repos.appointments.getAll());
-  scan(repos.xrays.getAll());
-  scan(repos.queue.getAll());
-  return out;
+  for (final t in byJson) {
+    final hit = db.queryFirst(
+      "SELECT 1 FROM $t WHERE _deleted = 0 AND json_extract(data, '\$.clinic') = ?"
+      '${oc.sql} LIMIT 1',
+      [c, ...oc.params],
+    );
+    if (hit != null) return true;
+  }
+  return false;
 }
 
 /// الأسماءُ المؤرشفةُ التي **لها تاريخٌ فعليّ** — وهي وحدَها تُعرض.
-List<String> archivedClinicsWithHistory(JMap cfg, Set<String> namesWithRows) =>
-    [
+///
+/// التكلفةُ ≤ 11 استعلامَ وجودٍ لكلِّ اسمٍ مؤرشف، لا تنمو مع حجم القاعدة.
+List<String> archivedClinicsHavingRows(LocalDb db, JMap cfg) => [
       for (final a in archivedClinicsOf(cfg))
-        if (namesWithRows.contains(a.trim())) a,
+        if (clinicHasRows(db, a)) a,
     ];
 
 /// اللقطات المالية المجمدة للعيادات المحذوفة.

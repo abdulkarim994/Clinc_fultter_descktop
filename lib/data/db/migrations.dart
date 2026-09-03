@@ -449,6 +449,17 @@ bool _isDupCol(Object e) =>
     // في دفتر اليوم بلا قراءةِ كلِّ السجلات.
     'CREATE INDEX IF NOT EXISTS idx_records_janalysisof '
         "ON records(json_extract(data, '\$.analysisOf'));",
+    // م329 — حسمُ «هل للعيادة صفٌّ؟» باستعلامِ وجودٍ مُفهرَس (clinicHasRows).
+    // العيادةُ عمودٌ حيث `clinic` عمودٌ معروف (سجلات · مواعيد · دور)، وJSON
+    // حيث ليس كذلك (تركيبات · أشعة · ديون) — قاعدةُ prepareForStorage.
+    'CREATE INDEX IF NOT EXISTS idx_records_clinic ON records(clinic);',
+    'CREATE INDEX IF NOT EXISTS idx_appts_clinic ON appointments(clinic);',
+    'CREATE INDEX IF NOT EXISTS idx_pros_jclinic '
+        "ON prosthetics(json_extract(data, '\$.clinic'));",
+    'CREATE INDEX IF NOT EXISTS idx_xrays_jclinic '
+        "ON xrays(json_extract(data, '\$.clinic'));",
+    'CREATE INDEX IF NOT EXISTS idx_debts_jclinic '
+        "ON debts(json_extract(data, '\$.clinic'));",
   ]) {
     try {
       db.exec(ix);

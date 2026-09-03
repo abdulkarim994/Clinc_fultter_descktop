@@ -328,12 +328,21 @@ bool rowMatchesIdentity(JMap r, String identity, [IdentityIndex? idx]) {
 /// شاشة: الديون، دخل اليوم، سطح المكتب…): تُبنى الفهرسة من الجداول
 /// الثلاثة فيرث الصفُّ المرتبط هويةَ أصله — **كل مسارات الفتح تمرّ من
 /// هنا** فلا يفتح مسارٌ ملفاً بهويةٍ خاطئة تخلط سميّاً بسميّه.
+/// م329 — 🔴 **هويّةُ صفٍّ واحدٍ بقراءاتٍ معدودة، لا بفهرسِ الجداول كلِّها.**
+///
+/// كانت تبني [IdentityIndex] من `getAll()` **ثلاثِ مرّات** لتعرف هاتفَ صفٍّ
+/// واحدٍ عند النقر — ستّةُ مواضعَ استدعاءٍ (الديون · اللوحة · دفترُ اليوم ·
+/// الأقساط). مقيسٌ في م328: 5.9 ثانية و+953 ميغابايت لقراءةِ السجلات وحدَها
+/// عند عشر سنوات. و[LazyIdentityResolver] (م310) يسير خوارزميةَ `phoneOf`
+/// نفسَها حرفاً — بترتيبِ الأسبقيةِ نفسِه (الديونُ ثم التركيباتُ ثم السجلات)
+/// — لكنّه يجلب الصفَّ المرتبطَ **عند الحاجة** بـ`getById`. والتكافؤُ مُثبَتٌ
+/// لكلِّ صفٍّ في `m329_bounded_hot_paths_test.dart`.
 String navIdentityOf(dynamic repos, JMap row) => identityOfRow(
       row,
-      IdentityIndex(
-        (repos.records.getAll() as List).cast<JMap>(),
-        (repos.prosthetics.getAll() as List).cast<JMap>(),
-        (repos.debts.getAll() as List).cast<JMap>(),
+      LazyIdentityResolver(
+        records: (id) => repos.records.getById(id) as JMap?,
+        prosthetics: (id) => repos.prosthetics.getById(id) as JMap?,
+        debts: (id) => repos.debts.getById(id) as JMap?,
       ),
     );
 
