@@ -72,6 +72,7 @@ import 'clinic_admin.dart'
         renameClinicNewOnly;
 // م210 — نصُّ تنبيه العيادة المحميّة: مفردةٌ واحدة للمنصّتين.
 import 'clinic_write_guard.dart' show kReadOnlyClinicTitle;
+import '../records/medical_conditions.dart';
 // م212 — الودجةُ المشتركة للتنبيه (الإعدادات + مداخل الحجز).
 import 'readonly_notice.dart' show showReadOnlyClinicNotice;
 import 'analyses3.dart'
@@ -222,6 +223,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   int? editingClinicIdx;
   final renameClinicCtl = TextEditingController();
 
+  // م345 — قائمةُ الأمراض العامة: إضافةٌ وتعديلٌ بالموضع.
+  int? editingMedIdx;
+  final medCondAddCtl = TextEditingController();
+  final medCondEditCtl = TextEditingController();
+
   // أسعار المعالجات ومدد التأكيد — متحكمات ثابتة عبر إعادة البناء.
   final svcPriceCtls = <String, TextEditingController>{};
   final dcDurCtls = <String, TextEditingController>{};
@@ -301,6 +307,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       triAnalPriceCtl,
       triAnalRepeatCtl,
       renameClinicCtl,
+      medCondAddCtl,
+      medCondEditCtl,
     ]) {
       c.dispose();
     }
@@ -957,6 +965,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: _clinicBody,
     ),
     (
+      id: 'medical',
+      icon: Icons.medical_information_rounded,
+      iconColor: null,
+      title: 'الملف الطبي',
+      sub: 'قائمةُ الأمراض العامة في بطاقة المريض — إضافةٌ وتعديلٌ وحذف',
+      body: _medicalBody,
+    ),
+    (
       id: 'rates',
       icon: Icons.percent_rounded,
       iconColor: null,
@@ -1368,6 +1384,169 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   // ═══ 2) العيادات والمعالجات ═══
+
+  /// م345 — **الأمراضُ العامة قابلةٌ للتعديل** (طلبُ المالك 2026-09-03).
+  ///
+  /// كانت ثابتةً في الكود (8 عناصر). صارت في `config.medConditions` وتتزامن
+  /// كقائمةٍ واحدة (LWW — فالحذفُ يصل الأجهزةَ الأخرى). أوّلُ تعديلٍ يبدأ من
+  /// الافتراضيات الثمانية فلا يفقد المالكُ شيئاً. وحذفُ مرضٍ من القائمة **لا
+  /// يمحو ما سُجّل للمرضى**: يبقى في بطاقتهم موسوماً «سابق».
+  void _writeMedConditions(JMap cfg, List<String> list) {
+    final repos = ref.read(reposProvider);
+    repos.settings.set('app.config', {
+      ...cfg,
+      kMedConditionsCfgKey: list,
+    }, configBase: cfg);
+    _configRev?.state++;
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  Widget _medicalBody(JMap cfg) {
+    final list = medConditionsOf(cfg);
+    Widget row(Widget content, {required List<Widget> actions}) => Container(
+          margin: const EdgeInsets.symmetric(vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: BrandColors.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: BrandColors.line),
+          ),
+          child: Row(children: [Expanded(child: content), ...actions]),
+        );
+
+    return Column(
+      children: [
+        _glass(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _secH('الأمراض العامة'),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'تظهر رقائقَ في بطاقة «المعلومات الطبية» للمريض. حذفُ مرضٍ '
+                  'من هنا لا يمحوه ممّن سُجّل له — يبقى في بطاقته موسوماً «سابق».',
+                  style: TextStyle(fontSize: 11.5, color: BrandColors.mut),
+                ),
+              ),
+              for (var i = 0; i < list.length; i++)
+                editingMedIdx == i
+                    ? row(
+                        TextField(
+                          key: const Key('medcond-edit'),
+                          controller: medCondEditCtl,
+                          autofocus: true,
+                          style: const TextStyle(fontSize: 12),
+                          decoration: const InputDecoration(isDense: true),
+                          onSubmitted: (_) => _commitMedRename(cfg, list, i),
+                        ),
+                        actions: [
+                          TextButton(
+                            key: const Key('medcond-edit-save'),
+                            onPressed: () => _commitMedRename(cfg, list, i),
+                            child: const Text('حفظ',
+                                style: TextStyle(fontSize: 11)),
+                          ),
+                          TextButton(
+                            onPressed: () =>
+                                setState(() => editingMedIdx = null),
+                            child: const Text('إلغاء',
+                                style: TextStyle(fontSize: 11)),
+                          ),
+                        ],
+                      )
+                    : row(
+                        Text(list[i],
+                            style: const TextStyle(fontSize: 12.5)),
+                        actions: [
+                          IconButton(
+                            key: Key('medcond-edit-${list[i]}'),
+                            tooltip: 'تعديل الاسم',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => setState(() {
+                              editingMedIdx = i;
+                              medCondEditCtl.text = list[i];
+                            }),
+                            icon: Icon(Icons.edit_rounded,
+                                size: 16, color: BrandColors.mut),
+                          ),
+                          IconButton(
+                            key: Key('medcond-del-${list[i]}'),
+                            tooltip: 'حذف من القائمة',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => _writeMedConditions(cfg, [
+                              for (var j = 0; j < list.length; j++)
+                                if (j != i) list[j],
+                            ]),
+                            icon: const Icon(Icons.close_rounded,
+                                size: 16, color: BrandColors.red),
+                          ),
+                        ],
+                      ),
+              const SizedBox(height: 6),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('medcond-add'),
+                    controller: medCondAddCtl,
+                    style: const TextStyle(fontSize: 12.5),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: 'مرضٌ جديد…',
+                    ),
+                    onSubmitted: (_) => _commitMedAdd(cfg, list),
+                  ),
+                ),
+                TextButton(
+                  key: const Key('medcond-add-btn'),
+                  onPressed: () => _commitMedAdd(cfg, list),
+                  child: const Text('إضافة', style: TextStyle(fontSize: 12)),
+                ),
+              ]),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  key: const Key('medcond-reset'),
+                  onPressed: () => _writeMedConditions(cfg, kDefaultMedConditions),
+                  icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                  label: const Text('استعادة القائمة الافتراضية',
+                      style: TextStyle(fontSize: 11.5)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _commitMedAdd(JMap cfg, List<String> list) {
+    final v = medCondAddCtl.text.trim();
+    if (v.isEmpty) return;
+    if (list.contains(v)) {
+      _snack('«$v» موجودٌ في القائمة');
+      return;
+    }
+    medCondAddCtl.clear();
+    _writeMedConditions(cfg, [...list, v]);
+  }
+
+  void _commitMedRename(JMap cfg, List<String> list, int i) {
+    final v = medCondEditCtl.text.trim();
+    if (v.isEmpty || v == list[i]) {
+      setState(() => editingMedIdx = null);
+      return;
+    }
+    if (list.contains(v)) {
+      _snack('«$v» موجودٌ في القائمة');
+      return;
+    }
+    editingMedIdx = null;
+    _writeMedConditions(cfg, [
+      for (var j = 0; j < list.length; j++) j == i ? v : list[j],
+    ]);
+  }
 
   Widget _clinicBody(JMap cfg) {
     final clinics = _list(cfg, 'clinics');
