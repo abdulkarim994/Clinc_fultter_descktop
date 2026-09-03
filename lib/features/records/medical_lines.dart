@@ -1,0 +1,60 @@
+/// م344 — **تاريخُ الإنشاء بجوار سطر التشخيص والملاحظة الطبية**
+///
+/// ## طلبُ المالك (2026-09-03)
+///
+/// «الملاحظات الطبية والتشخيص لازم يكتب جنبها تاريخ الإنشاء عند حفظه لو
+/// أردنا الرجوع إليها مستقبلاً بسرعة».
+///
+/// ## 🔴 لماذا يُلحَق التاريخُ بالسطر نفسِه لا في حقلٍ موازٍ
+///
+/// `config.patientMedical[الاسم].diagnosis` و`.notes` نصّان بأسطرٍ يقرؤهما
+/// **أربعةُ مستهلكين** كما هما: الحوارُ الطبيّ · تقريرُ الأسنان (`reports.dart`
+/// موضعان) · حوارُ تقرير السنّ (`tooth_report_dialog.dart` ينسخهما إلى
+/// التقرير) · و`home_logic.dart` (وجودٌ فقط). وحقلٌ موازٍ (`diagnosisAt: [...]`)
+/// يتباعد عن الأسطر عند الحذف أو الدمج بين جهازين — سطرٌ يُحذف هنا وتاريخٌ
+/// يبقى هناك. أمّا التاريخُ **داخلَ السطر** فيسافر معه حيث سافر، ويُدمج معه،
+/// ويُحذف معه: لا حالةَ يمكن أن تفترق.
+///
+/// ## الصيغة
+///
+/// `نصُّ السطر ⟨2026-09-03⟩` — فاصلٌ لا يظهر في نصٍّ طبّيٍّ عاديّ. السطرُ
+/// القديمُ بلا فاصلٍ يبقى كما هو ويُعرض بلا تاريخ (**لا هجرةَ بيانات**)،
+/// والمستهلكون يمرّون على [medLineText] فلا يطبعون القوسَين أبداً.
+library;
+
+const String kMedDateOpen = '⟨';
+const String kMedDateClose = '⟩';
+
+final RegExp _tail = RegExp(r'\s*⟨(\d{4}-\d{2}-\d{2})⟩\s*$');
+
+/// نصُّ السطر بلا تاريخه.
+String medLineText(String line) => line.replaceFirst(_tail, '').trimRight();
+
+/// تاريخُ الإنشاء إن وُجد (`YYYY-MM-DD`)، وإلا فارغ.
+String medLineDate(String line) => _tail.firstMatch(line)?.group(1) ?? '';
+
+String _today() {
+  final d = DateTime.now();
+  return '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+}
+
+/// يختم سطراً جديداً بتاريخ اليوم (أو [date] إن مُرِّر) — ولا يختم فارغاً
+/// ولا يُكرّر ختماً موجوداً (إعادةُ الختم تُزوّر تاريخَ الإنشاء).
+String stampMedLine(String text, {String? date}) {
+  final t = text.trim();
+  if (t.isEmpty) return '';
+  if (medLineDate(t).isNotEmpty) return t;
+  return '$t $kMedDateOpen${date ?? _today()}$kMedDateClose';
+}
+
+/// نصٌّ متعدّدُ الأسطر → الأسطرُ بلا تواريخها، للطباعة والتقارير.
+List<String> medLinesPlain(Object? multiline) {
+  final s = '${multiline ?? ''}';
+  if (s.trim().isEmpty) return const [];
+  return [
+    for (final l in s.split('\n'))
+      if (medLineText(l).trim().isNotEmpty) medLineText(l).trim(),
+  ];
+}
