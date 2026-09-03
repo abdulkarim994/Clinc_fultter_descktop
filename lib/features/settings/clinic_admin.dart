@@ -86,52 +86,51 @@ List<String> archivedClinicsOf(JMap cfg) => cfg[kArchivedClinicsKey] is List
 /// (مقيس في م328). وهذه تسأل SQLite «هل يوجد صفٌّ واحد؟» بـ`LIMIT 1` لكلِّ
 /// (اسم، كيان) فتتوقّف عند أوّل إصابةٍ ولا تفكّ JSON صفٍّ واحدٍ في Dart.
 ///
-/// ## خطوتان لكلِّ كيانٍ لا استعلامٌ واحدٌ بـ`OR`
+/// ## 🔴 أين تسكن العيادةُ فعلاً — قاعدةُ `prepareForStorage` لا الظنّ
 ///
-/// العمودُ المرقّى أوّلاً (`clinic` أو `clinic_id` — مُفهرَسٌ في التركيبات
-/// والمواعيد والأشعة والدور، وصار مُفهرَساً في السجلات بـ`idx_records_clinic`)،
-/// ثمّ **إن لم يُصَب** سقوطٌ إلى `json_extract` **على الصفوف التي عمودُها
-/// فارغٌ وحدَها** (صفوفٌ قديمةٌ قبل ترقية العمود). فُصلا لأنّ `OR` مع طرفٍ
-/// غيرِ قابلٍ للفهرسة يُسقط المخطِّطَ إلى مسحٍ كامل. والديونُ بلا عمودِ
-/// عيادةٍ فتُسأل من JSON وحدَه — وصار له فهرسُ تعبيرٍ `idx_debts_jclinic`.
+/// `prepareForStorage` يكتب **الأعمدةَ المعروفةَ في أعمدتها وما سواها في
+/// JSON** — فمفتاحُ `clinic` له مكانٌ واحدٌ لا اثنان لكلِّ جدول:
 ///
-/// `clinic_id` في المواعيد والتركيبات والأشعة هو الاسمُ مشذَّباً
-/// (`clinicKeyFor` = `trim`)، فالمقارنةُ بالاسم المشذَّب صحيحة.
+/// | الجدول | أين `clinic` | الفهرس |
+/// |---|---|---|
+/// | السجلات · المواعيد · الدور | **عمودُ `clinic`** (معروفٌ ⇒ لا يدخل JSON قطّ) | `idx_records_clinic` · `idx_appts_clinic` · `idx_queue_scope` |
+/// | التركيبات · الأشعة · الديون | **JSON** (`clinic` ليس عموداً معروفاً فيها) | فهارسُ تعبيرٍ `idx_*_jclinic` |
+///
+/// وعمودُ `clinic_id` في التركيبات والأشعة **ليس مصدرَ حقيقة**: لا مرادفٌ
+/// يملؤه من `clinic` (`_columnAliases` لا تعرفه)، فكتابةٌ عامّةٌ — كاكتساحِ
+/// إعادة التسمية `{...r, 'clinic': newName}` — تُحدّث JSON وتترك العمودَ
+/// على الاسم القديم. ⇒ الاستعلامُ عليه **يكذب** بعد إعادة التسمية، لا يبطئ
+/// فقط. (مُبلَّغٌ عنه في PR م329 كخللٍ قائمٍ خارجَ نطاق هذا الإصلاح.)
+///
+/// ## ولماذا استعلامٌ واحدٌ مُفهرَسٌ لكلِّ جدولٍ بلا سقوطٍ ولا `OR`
+///
+/// صيغتي الثانيةُ (قبل المسبار) سألت عمودين بـ`OR` ثمّ سقطت إلى JSON حين
+/// يفرغ العمود؛ فقاس المسبارُ عند 847 ألف صف **4.4 ثانية** لخمسة أسماء:
+/// `OR` بين عمودين يُسقط المخطِّطَ إلى `SCAN`، وسقوطُ JSON يقيّم
+/// `json_extract` على كلِّ صف (50 م.ث لكلِّ 34 ألف). ولمّا كان لكلِّ جدولٍ
+/// مكانٌ واحدٌ للعيادة، فالسقوطُ لا يحرس شيئاً — يبطئ فقط.
 bool clinicHasRows(LocalDb db, String clinic) {
   final c = clinic.trim();
   if (c.isEmpty) return false;
   final oc = db.ownerClause();
-  // الأعمدةُ كما هي فعلاً بعد الإقلاع (المخطّطُ + أعمدةُ الهجرة): الأشعةُ
-  // بلا عمودِ `clinic` أصلاً — `clinic_id` وحدَه (م329: خطئي الأوّلُ هنا
-  // كان افتراضَ عمودٍ من قراءةٍ عابرةٍ للمخطّط، فأسقط ستّةَ شواهدَ بـ«no
-  // such column»؛ الجردُ بالنصّ الفعليِّ للجداول لا بـgrep حول أسطرها).
-  const cols = <String, List<String>>{
-    'records': ['clinic'],
-    'appointments': ['clinic', 'clinic_id'],
-    'xrays': ['clinic_id'],
-    'queue_patients': ['clinic', 'clinic_id'],
-    'prosthetics': ['clinic_id'],
-  };
-  for (final e in cols.entries) {
-    final where = e.value.map((k) => '$k = ?').join(' OR ');
+  const byColumn = ['records', 'appointments', 'queue_patients'];
+  const byJson = ['prosthetics', 'xrays', 'debts'];
+  for (final t in byColumn) {
     final hit = db.queryFirst(
-      'SELECT 1 FROM ${e.key} WHERE _deleted = 0 AND ($where)${oc.sql} LIMIT 1',
-      [for (final _ in e.value) c, ...oc.params],
-    );
-    if (hit != null) return true;
-    final legacy = db.queryFirst(
-      'SELECT 1 FROM ${e.key} WHERE _deleted = 0 AND ${e.value.first} IS NULL '
-      "AND json_extract(data, '\$.clinic') = ?${oc.sql} LIMIT 1",
+      'SELECT 1 FROM $t WHERE _deleted = 0 AND clinic = ?${oc.sql} LIMIT 1',
       [c, ...oc.params],
     );
-    if (legacy != null) return true;
+    if (hit != null) return true;
   }
-  final debt = db.queryFirst(
-    "SELECT 1 FROM debts WHERE _deleted = 0 AND json_extract(data, '\$.clinic') = ?"
-    '${oc.sql} LIMIT 1',
-    [c, ...oc.params],
-  );
-  return debt != null;
+  for (final t in byJson) {
+    final hit = db.queryFirst(
+      "SELECT 1 FROM $t WHERE _deleted = 0 AND json_extract(data, '\$.clinic') = ?"
+      '${oc.sql} LIMIT 1',
+      [c, ...oc.params],
+    );
+    if (hit != null) return true;
+  }
+  return false;
 }
 
 /// الأسماءُ المؤرشفةُ التي **لها تاريخٌ فعليّ** — وهي وحدَها تُعرض.

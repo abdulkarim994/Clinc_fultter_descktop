@@ -208,35 +208,41 @@ void main() {
       },
     );
 
-    test('والصفُّ الذي عمودُه المرقّى فارغٌ يُحسَم من JSON (مسارُ السقوط)', () {
-      // 🔴 لماذا الأشعةُ لا السجلات: `prepareForStorage` يكتب في `data` **ما
-      // ليس عموداً فقط** — فالسجلاتُ (عمودُ `clinic` منذ المخطّط الأوّل) لا
-      // تحمل العيادةَ في JSON قطّ، وإفراغُ عمودها يجعلها بلا عيادةٍ فعلاً
-      // (وكان توقّعي الأوّلُ هنا خاطئاً: false هي الإجابةُ الصحيحة). أمّا
-      // الأشعةُ فاسمُ العيادة عندها في JSON و`clinic_id` عمودٌ مُهاجَر —
-      // فهي الحالةُ الحقيقيةُ التي كُتب لها مسارُ السقوط.
-      final fx = _Db();
-      try {
-        fx.repos.xrays.upsertLocal({
-          'id': 'x-legacy',
-          'name': 'أ',
-          'clinic': _liveOld,
-          'date': '2025-01-05',
-        });
-        fx.db.execute('UPDATE xrays SET clinic_id = NULL WHERE id = ?', [
-          'x-legacy',
-        ]);
-        expect(
-          clinicHasRows(fx.db, _liveOld),
-          isTrue,
-          reason:
-              '🔴 صفُّ أشعّةٍ قديمٌ بلا clinic_id وJSON يحمل العيادةَ — يجب '
-              'أن يُحسَب، وإلا اختفى تاريخُ نسخةٍ سابقة.',
-        );
-      } finally {
-        fx.dispose();
-      }
-    });
+    test(
+      'والأشعةُ والتركيباتُ تُحسَمان من JSON — عمودُ clinic_id ليس حقيقة',
+      () {
+        // 🔴 `prepareForStorage` يكتب في `data` **ما ليس عموداً معروفاً فقط**:
+        // فالسجلاتُ (عمودُ `clinic`) لا تحمل العيادةَ في JSON قطّ، والأشعةُ
+        // والتركيباتُ (لا عمودَ `clinic` عندهما) تحملها في JSON **وحدَه**.
+        // و`clinic_id` لا يملؤه مرادفٌ عند الكتابة العامّة، فقد يكون فارغاً
+        // أو قديماً بعد إعادة تسمية — والحسمُ من JSON لا يتأثّر به.
+        final fx = _Db();
+        try {
+          fx.repos.xrays.upsertLocal({
+            'id': 'x-json',
+            'name': 'أ',
+            'clinic': _liveOld,
+            'date': '2025-01-05',
+          });
+          fx.db.execute(
+            "UPDATE xrays SET clinic_id = 'اسمٌ قديمٌ لم يُحدَّث' WHERE id = ?",
+            ['x-json'],
+          );
+          expect(
+            clinicHasRows(fx.db, _liveOld),
+            isTrue,
+            reason: '🔴 العيادةُ في JSON هي الحقيقة — عمودٌ قديمٌ لا يُخفيها',
+          );
+          expect(
+            clinicHasRows(fx.db, 'اسمٌ قديمٌ لم يُحدَّث'),
+            isFalse,
+            reason: '🔴 ولا يُحيي عمودٌ قديمٌ اسماً انتقلت صفوفُه عنه',
+          );
+        } finally {
+          fx.dispose();
+        }
+      },
+    );
   });
 
   // ════════════════════════════════════════════════════════════════════════
