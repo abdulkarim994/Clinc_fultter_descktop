@@ -1,0 +1,162 @@
+# ============================================================================
+#  م338 — إنذارُ حجمِ الخادم قبل أن يتوقّف عن قبول البيانات
+# ============================================================================
+#
+#  🔴 العطلُ الذي يمنعه
+#  ────────────────────
+#  الخطةُ المجانيةُ سقفُها **500 م.ب**، وعند تجاوزه يدخل المشروعُ **وضعَ
+#  قراءةٍ فقط**: كلُّ `INSERT` يُرفض. فالعيادةُ تكتب سجلاً فلا يُحفظ على
+#  الخادم — **بلا إنذارٍ سابقٍ ولا رسالةٍ مفهومة**.
+#
+#  والمقيسُ اليوم (2026-09-03): **58 م.ب = 11.6%**. فالإنذارُ يُبنى الآن
+#  لأنّ بناءَه بعد الامتلاء لا معنى له.
+#
+#  🔴 ولماذا وظيفةٌ في CI لا فحصٌ داخلَ التطبيق
+#  ────────────────────────────────────────────
+#  الحجمُ خصيصةُ **المشروع** لا المستخدم، وقراءتُه تحتاج رمزَ إدارةٍ لا
+#  يصحّ أن يحمله عميلٌ يُوزَّع على أجهزة. ونظيرُ ذلك مُجرَّبٌ ويعمل:
+#  `error-digest.yml` — فهذا محاكاةٌ له لا نمطٌ جديد.
+#
+#  🔴 وحاجزٌ لا يكذب
+#  ─────────────────
+#  لو أخفقت القراءةُ (رمزٌ منتهٍ · مشروعٌ موقوف · شبكة) **تسقط الوظيفةُ
+#  صريحاً**. مراقبٌ يخرج أخضرَ وهو عاجزٌ عن القراءة أسوأُ من لا مراقب —
+#  فهو يُطمئن كذباً بينما القاعدةُ تمتلئ.
+#
+#  السرُّ المطلوب: SUPABASE_MGMT_TOKEN (نفسُه المستعملُ في النسخ والملخّص).
+
+name: إنذار حجم الخادم
+
+on:
+  schedule:
+    # يومياً 05:00 UTC — بعد النسخ (03:40) وتقليم الأثريات (04:10) وقبل
+    # ملخّص الأخطاء (06:00). فالترتيبُ مقصودٌ: لا وظيفتان تتنازعان.
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      # تشغيلٌ فوريٌّ عند تعديل هذا الملفِّ نفسِه — فالإنذارُ يُثبت أنه
+      # يعمل يومَ دمجِه لا بعد سنةٍ حين يلزم. (نمطُ م333/و نفسُه.)
+      - '.github/workflows/db-size-alert.yml'
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: db-size-alert
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: قياس حجم القاعدة مقابل سقف الخطة
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: التحقق من السرّ
+        run: |
+          if [ -z "${{ secrets.SUPABASE_MGMT_TOKEN }}" ]; then
+            echo "✖ أضف SUPABASE_MGMT_TOKEN في Settings → Secrets → Actions" >&2
+            exit 1
+          fi
+
+      - name: قياس الحجم
+        env:
+          SUPABASE_MGMT_TOKEN: ${{ secrets.SUPABASE_MGMT_TOKEN }}
+        run: |
+          set -euo pipefail
+          REF=qajgqatflmiiwqznxfha
+          # أكبرُ خمسةِ جداولَ معها الحجمُ الكلّيّ — فالإنذارُ يقول **أين**
+          # ذهبت المساحةُ لا أنها نفدت فقط.
+          cat > /tmp/q.json <<'JSON'
+          {"query":"select round(pg_database_size(current_database())/1048576.0) as total_mb, (select string_agg(t, ' · ') from (select relname || ' ' || round(pg_total_relation_size(c.oid)/1048576.0) || 'م.ب' as t from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' order by pg_total_relation_size(c.oid) desc limit 5) s) as top_tables"}
+          JSON
+          code=$(curl -sS -o /tmp/size.json -w '%{http_code}' -X POST \
+            "https://api.supabase.com/v1/projects/$REF/database/query" \
+            -H "Authorization: Bearer $SUPABASE_MGMT_TOKEN" \
+            -H "Content-Type: application/json" --data-binary @/tmp/q.json)
+          # 🔴 السقوطُ الصريحُ شرطٌ: مراقبٌ أخضرُ عاجزٌ عن القراءة يُطمئن كذباً.
+          [ "$code" = "200" ] || [ "$code" = "201" ] || {
+            echo "✖ تعذّرت قراءةُ حجم القاعدة (HTTP $code)" >&2
+            echo "  الأرجح: رمزُ الإدارة منتهٍ، أو المشروعُ موقوفٌ لخمولِ أسبوع." >&2
+            cat /tmp/size.json >&2; exit 1; }
+
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, os
+          LIMIT_MB = 500       # سقفُ الخطة المجانية
+          WARN_MB  = 350       # 70% — وقتٌ للتحرّك
+          CRIT_MB  = 425       # 85% — تحرّكْ الآن
+          rows = json.load(open('/tmp/size.json'))
+          if not isinstance(rows, list) or not rows:
+              raise SystemExit('✖ الاستعلامُ رجع بلا صفوف — لا يُقرأ صفراً')
+          mb = float(rows[0]['total_mb'])
+          top = rows[0].get('top_tables') or ''
+          pct = 100.0 * mb / LIMIT_MB
+          level = 'crit' if mb >= CRIT_MB else 'warn' if mb >= WARN_MB else 'ok'
+          icon = {'ok': '✅', 'warn': '🟠', 'crit': '🔴'}[level]
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write(f'DB_MB={mb:.0f}\nDB_PCT={pct:.1f}\nDB_LEVEL={level}\n')
+          print(f'## {icon} حجمُ القاعدة: **{mb:.0f} م.ب** من {LIMIT_MB} '
+                f'({pct:.1f}%)\n')
+          print(f'| العتبة | القيمة | الحالة |')
+          print(f'|---|---|---|')
+          print(f'| تنبيه | {WARN_MB} م.ب | {"⚠️ تُجوّزت" if mb >= WARN_MB else "سليم"} |')
+          print(f'| حرِج | {CRIT_MB} م.ب | {"🔴 تُجوّزت" if mb >= CRIT_MB else "سليم"} |')
+          print(f'\n**أكبرُ الجداول:** {top}\n')
+          if level == 'ok':
+              print('لا إجراء. وعند التجاوز تُفتح مسألةٌ يصلك إشعارُها.')
+          else:
+              print('**ماذا يعني التجاوز**: عند 500 م.ب يدخل المشروعُ وضعَ '
+                    '**قراءةٍ فقط** — العيادةُ تكتب فلا يُحفظ على الخادم.')
+          PY
+
+      - name: فتح مسألة أو تحديثها عند التجاوز
+        if: env.DB_LEVEL != 'ok'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const mb = process.env.DB_MB, pct = process.env.DB_PCT;
+            const crit = process.env.DB_LEVEL === 'crit';
+            const url = `${context.serverUrl}/${context.repo.owner}/` +
+                        `${context.repo.repo}/actions/runs/${context.runId}`;
+            const LABEL = 'حجم-الخادم';
+            const body = [
+              `${crit ? '🔴 **حرِج**' : '🟠 تنبيه'} — حجمُ القاعدة **${mb} م.ب** (${pct}% من 500).`,
+              ``,
+              `**ماذا يحدث عند 500**: المشروعُ يدخل وضعَ **قراءةٍ فقط** —`,
+              `كلُّ حفظٍ جديدٍ يُرفض، والعيادةُ لا ترى سبباً مفهوماً.`,
+              ``,
+              `**الطرقُ الثلاث**: تشغيلُ الأرشيف البارد · أو الانتقالُ إلى`,
+              `خطة Pro (8 غ.ب) · أو حذفُ بياناتٍ تجريبيةٍ إن بقيت.`,
+              ``,
+              `التفصيلُ وأكبرُ الجداول: ${url}`,
+            ].join('\n');
+
+            // 🔴 لا مسألةٌ جديدةٌ كلَّ يوم: مسألةٌ واحدةٌ تُحدَّث بتعليق.
+            //    وإلّا صار الإنذارُ ضجيجاً يُتجاهَل — وحاجزٌ يُتجاهل أسوأُ
+            //    من لا حاجز.
+            const open = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: 'open', labels: LABEL, per_page: 5,
+            });
+            if (open.data.length > 0) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: open.data[0].number, body,
+              });
+              core.info(`أُضيف تعليقٌ إلى المسألة #${open.data[0].number}`);
+              return;
+            }
+            try {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner, repo: context.repo.repo,
+                name: LABEL, color: 'd93f0b',
+                description: 'إنذارُ حجم قاعدة Supabase',
+              });
+            } catch (e) { /* موجودةٌ سلفاً */ }
+            await github.rest.issues.create({
+              owner: context.repo.owner, repo: context.repo.repo,
+              title: `${crit ? '🔴' : '🟠'} حجمُ القاعدة ${mb} م.ب (${pct}% من 500)`,
+              labels: [LABEL], body,
+            });
