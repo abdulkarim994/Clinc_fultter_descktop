@@ -43,6 +43,9 @@ class RetentionPolicy {
     this.appointmentsDays = 7,
     this.tombstoneRetainDays = 30,
     this.purgeEveryDays = 7,
+    this.auditRetainMonths = 24,
+    this.vacuumMinFreePages = 2000,
+    this.vacuumEveryDays = 30,
   });
 
   /// عمر الموعد الماضي قبل الشطب (بتاريخ الموعد).
@@ -53,16 +56,46 @@ class RetentionPolicy {
 
   /// تواتر نداء الحذف الفعلي.
   final int purgeEveryDays;
+
+  /// م335 — عمرُ قيدِ التدقيق **المدفوع** قبل حذفه من الجهاز.
+  ///
+  /// 24 شهراً — **نفسُ رقم الخادم** في `0086_audit_log_ttl_monthly.sql`
+  /// (قرارُ المالك). ولو تباعد الرقمان لصار للجهاز ذاكرةٌ أطولَ أو أقصرَ
+  /// من السجلِّ القانونيّ بلا أن يلاحظ أحد — وشاهدٌ يقرأ الملفّين معاً
+  /// يمنع ذلك.
+  ///
+  /// 🔴 والمدفوعُ وحدَه: القيدُ الذي لم يصل الخادمَ هو **النسخةُ الوحيدة**.
+  final int auditRetainMonths;
+
+  /// م335 — أدنى عددِ صفحاتٍ حرّةٍ يستحقّ `VACUUM`.
+  ///
+  /// الكنسُ يُعيد كتابةَ الملفِّ كلِّه، فتشغيلُه بلا شيءٍ يُحرَّر تجميدٌ بلا
+  /// مقابل. و2000 صفحةٍ ≈ 8 م.ب على صفحةِ 4 ك.ب.
+  final int vacuumMinFreePages;
+
+  /// م335 — أقلُّ فاصلٍ بين كنستين.
+  final int vacuumEveryDays;
 }
 
 class RetentionSweepResult {
-  const RetentionSweepResult({required this.swept, required this.purged});
+  const RetentionSweepResult({
+    required this.swept,
+    required this.purged,
+    this.auditPruned = 0,
+    this.vacuumed = false,
+  });
 
   /// مواعيد شُطبت في هذه الكنسة.
   final int swept;
 
   /// شواهد حُذفت فعلياً من الخادم (null = لم يحن موعد النداء أو لا منفذ).
   final int? purged;
+
+  /// م335 — قيودُ تدقيقٍ **مدفوعةٌ** حُذفت من الجهاز في هذه الكنسة.
+  final int auditPruned;
+
+  /// م335 — هل جرى `VACUUM` فعلاً (لا «هل حان موعدُه»).
+  final bool vacuumed;
 }
 
 String _dayKey(String uid) => 'retention_day_$uid';
