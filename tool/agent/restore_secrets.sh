@@ -11,6 +11,9 @@ set -uo pipefail
 
 REPO="${1:-/agent/workspace/repo}"
 JKS_SHA1_EXPECTED="01:77:DE:51:F8:65:7A:62:A0:44:A0:B6:51:04:0C:7D:89:0F:B0:EB"
+# م332 — بصمةُ مفتاح الإصدار (ليست سرّاً: بها يُتحقَّق أنّ حزمةً موقَّعةٌ به).
+RELEASE_JKS_SHA1_EXPECTED="9E:EF:65:B8:D7:FA:2D:E6:6E:9A:D5:22:3F:12:EF:F8:05:8F:DD:18"
+RELEASE_JKS_BYTES_EXPECTED=3816
 JKS_BYTES_EXPECTED=2616
 fail=0
 
@@ -136,12 +139,44 @@ printf '%s' "$DENTAL_DEV_JKS_BASE64" | tr -d '[:space:]' | base64 -d > "$REPO/an
   || bad "فشل فك base64 للمخزن — الحقل DENTAL_DEV_JKS_BASE64 تالف؟"
 chmod 600 "$REPO/android/app/dental_dev.jks"
 
+# ── 4) م332 — مفتاحُ الإصدار (اختياريّ حتى يملأه المالك) ───────────────────
+#
+#  🔴 الفرقُ عن مخزن التطوير: هذا يوقّع الحزمةَ التي يثبّتها **الأصدقاءُ في
+#  عياداتهم**، واسمُ حزمتها `com.dental.clinic` بلا لاحقة. ومَن يملكه يستطيع
+#  صناعةَ تحديثٍ تقبله أجهزتُهم — ومَن يفقده لا يستطيع تحديثَها أبداً.
+#
+#  والحقولُ الثلاثةُ **اختياريةٌ**: غيابُها لا يُفشل الاستعادة، فبناءُ
+#  `trial` لا يحتاجها. وغيابُ `android/key.properties` وحدَه هو ما يجعل
+#  Gradle يسقط عند `release` — برسالةٍ صريحةٍ لا بصمت.
+if [ -n "${DENTAL_RELEASE_JKS_BASE64:-}" ] \
+   && [ -n "${DENTAL_RELEASE_STORE_PASSWORD:-}" ] \
+   && [ -n "${DENTAL_RELEASE_KEY_PASSWORD:-}" ]; then
+  printf '%s' "$DENTAL_RELEASE_JKS_BASE64" | tr -d '[:space:]' | base64 -d \
+    > "$REPO/android/app/dental_release.jks" 2>/dev/null \
+    || bad "فشل فك base64 لمخزن الإصدار — الحقل DENTAL_RELEASE_JKS_BASE64 تالف؟"
+  chmod 600 "$REPO/android/app/dental_release.jks"
+  cat > "$REPO/android/key.properties" <<KP
+# م332 — مفتاح توقيع الإصدار. ⚠ مستثنى من git — لا يُشارك ولا يُرفع.
+storeFile=dental_release.jks
+storePassword=${DENTAL_RELEASE_STORE_PASSWORD}
+keyAlias=dental
+keyPassword=${DENTAL_RELEASE_KEY_PASSWORD}
+KP
+  chmod 600 "$REPO/android/key.properties"
+  say "ℹ️  حقولُ مفتاح الإصدار حاضرة — التحقّقُ من البصمة أدناه هو الفصل"
+else
+  say "ℹ️  حقولُ مفتاح الإصدار غائبة — بناءُ trial وحدَه متاح (طبيعيٌّ قبل إعدادها)"
+fi
+
 say ""
 say "── التحقق ─────────────────────────────────────────────────────────────"
 
 # أحجام
-for f in tool/cloud.env tool/dev_keystore.env android/app/dental_dev.jks; do
-  if [ -s "$REPO/$f" ]; then good "$f — $(wc -c < "$REPO/$f") بايت"; else bad "$f فارغ أو غير موجود"; fi
+for f in tool/cloud.env tool/dev_keystore.env android/app/dental_dev.jks $( [ -f "$REPO/android/key.properties" ] && echo "android/key.properties android/app/dental_release.jks" ); do
+  n=$(wc -c < "$REPO/$f" 2>/dev/null || echo 0)
+  if [ "$n" -gt 100 ]; then good "$f — $n بايت";
+  elif [ "$n" -gt 0 ]; then bad "$f — $n بايت فقط (محتوىً مبتورٌ أو خاطئ)";
+  else bad "$f فارغ أو غير موجود"; fi
 done
 
 # حجم المخزن يجب أن يطابق المعروف بالبايت
@@ -173,6 +208,34 @@ if [ -n "$KT" ]; then
   fi
 else
   say "⚠️  keytool غير متاح — تُخطّى بصمة SHA-1 (شغّل setup_toolchain.sh لتثبيت JDK)"
+fi
+
+# ── م332 — 🔴 تحقّقٌ حقيقيٌّ من مفتاح الإصدار ─────────────────────────────
+#
+#  الصياغةُ الأولى اكتفت بـ`[ -s ]` (غيرُ فارغ) فطبعت ✅ على مخزنٍ **بايتُه
+#  واحد**: قيمةُ base64 كانت ملصوقةً خطأً، و`base64 -d` أنتج بايتاً واحداً.
+#  «حاجزٌ يُتجاهل أسوأُ من لا حاجز» — فالفحصُ الآن حجمٌ وبصمةٌ كنظيره.
+if [ -f "$REPO/android/app/dental_release.jks" ]; then
+  rel_bytes=$(wc -c < "$REPO/android/app/dental_release.jks" 2>/dev/null || echo 0)
+  if [ "$rel_bytes" -lt 1000 ]; then
+    bad "مخزنُ الإصدار $rel_bytes بايت — القيمةُ الملصوقةُ في DENTAL_RELEASE_JKS_BASE64 ليست المخزن"
+    say "   المتوقع: ~$RELEASE_JKS_BYTES_EXPECTED بايت (base64 نحو 5,088 حرفاً)"
+    say "   الصحيح: **كامل** محتوى dental_release.jks.base64.txt — سطرٌ واحدٌ طويلٌ بلا نقطتين"
+  elif [ -n "$KT" ]; then
+    rgot=$("$KT" -list -v -keystore "$REPO/android/app/dental_release.jks" \
+           -storepass "${DENTAL_RELEASE_STORE_PASSWORD:-}" 2>/dev/null \
+           | grep -oE 'SHA1: [0-9A-F:]+' | head -1 | sed 's/SHA1: //')
+    if [ -z "$rgot" ]; then
+      bad "keytool لم يقرأ مخزنَ الإصدار — كلمةُ المرور خاطئة أو الملف تالف"
+    elif [ "$rgot" = "$RELEASE_JKS_SHA1_EXPECTED" ]; then
+      good "بصمةُ مفتاح الإصدار مطابقة: $rgot"
+    else
+      bad "بصمةُ مفتاح الإصدار مختلفة!"
+      say "   المتوقع: $RELEASE_JKS_SHA1_EXPECTED"
+      say "   الموجود: $rgot"
+      say "   ⚠️ مفتاحٌ مختلفٌ ⇒ أجهزةُ الأصدقاء ترفض التحديثَ فوق نسختها."
+    fi
+  fi
 fi
 
 # ── 4) حارس: الثلاثة يجب أن يكونوا مستثنين من git ──────────────────────────
