@@ -75,6 +75,7 @@ class AddRecordSidePanel extends ConsumerStatefulWidget {
   const AddRecordSidePanel({
     super.key,
     required this.request,
+    this.growFromBottom = false,
     this.onDrag,
     this.onDragEnd,
   });
@@ -82,6 +83,12 @@ class AddRecordSidePanel extends ConsumerStatefulWidget {
   final AddRecordDockRequest request;
 
   /// م167/ج — سحب اللوح من رأسه (تمرران من صدفة سطح المكتب).
+  /// م340 — اللوحُ المُرسى بقاعه (الموضعُ الافتراضيُّ أسفلَ الوسط) ينمو
+  /// **للأعلى**، فتحريكُ الحجم يُثبِّت القاعَ لا القمّة — وإلا قفز المحتوى
+  /// أثناء التوسّع (كشفُ «الدفعة الأولى») وانزاحت مناطقُ اللمس عن رسمها.
+  /// واللوحُ المسحوبُ إلى موضعٍ مطلق (مُرسى بقمّته) يبقى ينمو للأسفل.
+  final bool growFromBottom;
+
   final void Function(Offset delta)? onDrag;
   final VoidCallback? onDragEnd;
 
@@ -127,7 +134,9 @@ class _AddRecordSidePanelState extends ConsumerState<AddRecordSidePanel> {
       child: AnimatedSize(
         duration: const Duration(milliseconds: 200),
         curve: Curves.easeOutCubic,
-        alignment: Alignment.topCenter,
+        alignment: widget.growFromBottom
+            ? Alignment.bottomCenter
+            : Alignment.topCenter,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxH),
           child: Container(
