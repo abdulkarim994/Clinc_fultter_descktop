@@ -46,7 +46,17 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const KEEP_DAYS = 7;               // ناتجُ بناءٍ أقدمُ ⇒ يُحذف
+            // 🔴 قاعدةُ العمر وحدَها **لا تكفي** — مُقاسٌ لا مُفترَض.
+            //    أوّلُ تشغيلٍ (2026-09-03T12:02) بـKEEP_DAYS=7 وحدَها حذف
+            //    95 أثراً = 2.10 ج.ب، **وأبقى 305 = 8.36 ج.ب** لأنّ معظمَ
+            //    المتراكم أُنتج داخلَ الأيام السبعة (دمجٌ كثيفٌ هذا الأسبوع).
+            //    فالحصّةُ بقيت ممتلئةً والعطلُ قائماً.
+            //
+            //    ⇒ الميزانيةُ هي الحاكمُ الأخير: العمرُ يقرّر **الترتيب**،
+            //    والحجمُ يقرّر **أين نتوقّف**. حارسٌ يُحرّر 2 من 10 ولا
+            //    يرفع الحجبَ = حاجزٌ يُطمئن كذباً.
+            const KEEP_DAYS = 7;               // الأقدمُ يُحذف أوّلاً
+            const BUDGET = 0.30e9;             // 0.30 من أصل 0.5 ج.ب
             const now = Date.now();
             const arts = await github.paginate(
               github.rest.actions.listArtifactsForRepo,
@@ -63,17 +73,32 @@ jobs:
               const k = a.name.replace(/[0-9]/g, '').replace(/-+$/, '');
               (groups.get(k) ?? groups.set(k, []).get(k)).push(a);
             }
+            // ── الطبقةُ الأولى: ما لا يُحذف مهما كانت الميزانية ──────────
             const keep = new Set();
+            const optional = [];
             for (const [k, v] of groups) {
               v.sort((x, y) => new Date(y.created_at) - new Date(x.created_at));
-              // 🔴 النسخُ الاحتياطيةُ بكاملها — بياناتٌ لا ناتجُ بناء.
+              // 🔴 النسخُ الاحتياطيةُ بكاملها — بياناتٌ لا ناتجُ بناء،
+              //    ولا يُعاد إنتاجُها بإعادة تشغيل. لا تدخل الميزانيةَ ولا
+              //    تُوزَن فيها: تُحجز أوّلاً وتُخصم من السقف.
               if (/backup/i.test(k)) { v.forEach(a => keep.add(a.id)); continue; }
-              keep.add(v[0].id);                       // أحدثُ ما بُني
-              for (const a of v) {                     // والحديثُ زمنياً
+              keep.add(v[0].id);                       // أحدثُ ما بُني لكلِّ نوع
+              for (const a of v.slice(1)) {
                 const ageDays = (now - new Date(a.created_at)) / 86400000;
-                if (ageDays < KEEP_DAYS) keep.add(a.id);
+                if (ageDays < KEEP_DAYS) optional.push(a);
               }
             }
+
+            // ── الطبقةُ الثانية: الحديثُ يُبقى بقدرِ ما تتّسع الميزانية ───
+            let used = live.filter(a => keep.has(a.id))
+                           .reduce((s, a) => s + a.size_in_bytes, 0);
+            optional.sort((x, y) => new Date(y.created_at) - new Date(x.created_at));
+            for (const a of optional) {
+              if (used + a.size_in_bytes > BUDGET) continue;   // لا نتجاوز السقف
+              keep.add(a.id);
+              used += a.size_in_bytes;
+            }
+            core.info(`المحجوزُ بعد الميزانية: ${gb(used)} ج.ب من سقفِ ${gb(BUDGET)}`);
 
             const drop = live.filter(a => !keep.has(a.id));
             core.info(`يُحذف: ${drop.length} = ${gb(drop.reduce((s,a)=>s+a.size_in_bytes,0))} ج.ب`);
