@@ -19,7 +19,8 @@
 /// فتحَين. والمزوّدُ يعيش ما عاش التطبيق، وهو **المصدرُ الواحدُ** للمنصّتين.
 library;
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+// Riverpod 3: StateProvider في legacy.dart (كما في add_record_dock.dart).
+import 'package:flutter_riverpod/legacy.dart';
 
 class RecordEntryPins {
   const RecordEntryPins({

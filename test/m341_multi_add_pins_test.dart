@@ -23,11 +23,10 @@
 ///
 /// ## ما يحرسه هذا الملف
 ///
-/// §أ «حفظ وإضافة أخرى» يحفظ **ولا يُغلق** ويُفرغ الاسمَ ويُبقي التركيز.
+/// §أ «حفظ وإضافة أخرى» يحفظ **ولا يُغلق** ويُفرغ الاسمَ — على الجهازين.
 /// §ب بلا تثبيتٍ يعود التاريخُ إلى اليوم بعد الحفظ (السلوكُ القديم حرفاً).
 /// §ج مع تثبيت التاريخ يبقى التاريخُ المختار بعد الحفظ **وبعد إعادة الفتح**.
 /// §د مع تثبيت العيادة تبقى العيادةُ المختارة بعد إعادة الفتح.
-/// §هـ الشاشتان معاً: الهاتفُ (الورقة) والمكتبُ (اللوحُ لا يُغلق).
 library;
 
 import 'dart:io';
@@ -42,6 +41,7 @@ import 'package:dental_clinic_flutter/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'staff_test_session.dart' show staffAdminSession;
@@ -194,10 +194,21 @@ void main() {
       await t.ensureVisible(find.byKey(const Key('rec-save-more')));
       await t.tap(find.byKey(const Key('rec-save-more')));
       await t.pumpAndSettle();
+      // تاريخٌ غيرُ اليوم ⇒ يسأل التطبيقُ عن يوم الدخل (م101) — نختار تاريخَ
+      // الوثيقة كما يفعل المستخدم. (أوّلُ صياغةٍ لم تُجب فبقي الحوارُ مفتوحاً
+      // ولم يُحفظ شيء — عيبُ الشاهد لا الكود.)
+      final incomeDoc = find.byKey(const Key('income-day-doc'));
+      if (incomeDoc.evaluate().isNotEmpty) {
+        await t.tap(incomeDoc);
+        await t.pumpAndSettle();
+      }
       expect(shownDate(t), contains('2026/08/01'),
           reason: '🔴 التاريخُ عاد إلى اليوم رغم التثبيت');
-      final saved = probe.read(reposProvider).records.getAll().last;
-      expect('${saved['date']}', '2026-08-01',
+      // بالاستعلام المباشر: حاويةُ الفحص بلا نطاقِ مالكٍ فـgetAll تعود فارغة.
+      final last = probe
+          .read(localDbProvider)
+          .queryFirst('SELECT date FROM records ORDER BY rowid DESC LIMIT 1');
+      expect('${last?['date']}', '2026-08-01',
           reason: 'السجلُّ حُفظ بالتاريخ المثبَّت');
     });
 
