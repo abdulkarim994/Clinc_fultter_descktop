@@ -98,7 +98,10 @@ case "$MODE" in
   trial)   ORG_GRADLE_PROJECT_trialSuffix=true flutter build apk --release --split-per-abi "${VER[@]}" "${DEFINES[@]}" "${OBFUSCATE[@]}" ;;
   debug)   flutter build apk --debug --split-per-abi "${VER[@]}" "${DEFINES[@]}" ;;
   release) flutter build apk --release --split-per-abi "${VER[@]}" "${DEFINES[@]}" "${OBFUSCATE[@]}" ;;
-  windows) flutter build windows "${VER[@]}" "${DEFINES[@]}" ;;
+  # م333 — الويندوز يُعمّى كالأندرويد. كان يُبنى عارياً: منطقُ Dart في
+  #   `data/app.so` مقروءٌ لمن يفتحه، بينما الأندرويد مُعمّى منذ زمن.
+  #   معيارٌ واحدٌ للمنصّتين أو لا معيار.
+  windows) flutter build windows --release "${VER[@]}" "${DEFINES[@]}" "${OBFUSCATE[@]}" ;;
   *) echo "الاستخدام: $0 [trial|debug|release|windows] <رقم_البناء>"; exit 1 ;;
 esac
 
@@ -114,9 +117,18 @@ esac
 #
 #  وفكُّ العكس لاحقاً:
 #      flutter symbolize -i <ملف_الأثر> -d build/symbols_<رقم>/app.android-arm64.symbols
-if [[ "$MODE" == "trial" || "$MODE" == "release" ]]; then
+#
+#  م333 — والويندوز انضمّ: صار يُعمَّى، **فوجب أن يُؤرشَف**. تعميةٌ بلا
+#  أرشفةٍ خسارةٌ صافية — تخسر قراءةَ الأثر ولا تكسب خريطةً تحتفظ بها.
+#  واسمُه منفصلٌ لأنّ رقمَ البناء مشتركٌ بين المنصّتين (مصدرٌ واحد)،
+#  فأرشيفان بالاسم نفسِه يدهس أحدُهما الآخر.
+if [[ "$MODE" == "trial" || "$MODE" == "release" || "$MODE" == "windows" ]]; then
   if compgen -G "build/symbols/*" > /dev/null; then
-    SYM="build/symbols_$BUILD_NUM.tar.gz"
+    if [[ "$MODE" == "windows" ]]; then
+      SYM="build/symbols_windows_$BUILD_NUM.tar.gz"
+    else
+      SYM="build/symbols_$BUILD_NUM.tar.gz"
+    fi
     tar -czf "$SYM" -C build symbols
     echo "🔑 رموزُ التعمية: $SYM ($(stat -c%s "$SYM") بايت) — احفظها مع الحزمة."
     echo "   بدونها تصل مواضعُ الأخطاء معمّاةً ولا تُفكّ."
