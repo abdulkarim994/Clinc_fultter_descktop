@@ -13,6 +13,7 @@ import 'package:http/http.dart' as http;
 
 import '../sync/archive/cold_archive.dart' show ArchiveTransport;
 import '../sync/audit_push.dart' show AuditTransport;
+import '../sync/error_push.dart' show ErrorTransport;
 import '../sync/retention.dart' show TombstonePurge;
 import '../sync/transport.dart';
 
@@ -32,6 +33,7 @@ class SupabaseTransport
         ArchiveTransport,
         TombstonePurge,
         AuditTransport,
+        ErrorTransport,
         StorageTransport,
         LicenseTransport,
         NotificationsTransport,
@@ -138,8 +140,7 @@ class SupabaseTransport
           applied: r['applied'] == null && r['skipped'] == null
               ? null // خادمٌ أقدم لا يُرسل شيئاً ⇒ السلوكُ القديم
               : r['applied'] == true,
-          appliedHlc:
-              r['applied_hlc'] == null ? null : '${r['applied_hlc']}',
+          appliedHlc: r['applied_hlc'] == null ? null : '${r['applied_hlc']}',
         ),
     ];
   }
@@ -207,6 +208,14 @@ class SupabaseTransport
   @override
   Future<int> pushAudit(List<Map<String, Object?>> events) async {
     final data = await _rpc('push_audit', {'p_events': events});
+    return (data is num) ? data.toInt() : 0;
+  }
+
+  /// م331 — دفعُ أخطاء العميل. أفضلُ جهدٍ كنظيره: فشلُه لا يعطّل مزامنةً،
+  /// والعلامةُ لا تتقدّم إلا بعد النجاح فتُعاد المحاولةُ في الدورة التالية.
+  @override
+  Future<int> pushClientErrors(List<Map<String, Object?>> rows) async {
+    final data = await _rpc('push_client_errors', {'p_rows': rows});
     return (data is num) ? data.toInt() : 0;
   }
 

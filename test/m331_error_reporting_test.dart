@@ -187,7 +187,16 @@ void main() {
         version: 'v',
         platform: 'android',
       );
-      final blob = j.values.join(' ');
+      // 🔴 تُفحص **الحقولُ النصّيةُ المشتقّةُ من الخطأ** وحدَها. أوّلُ صياغةٍ
+      // لهذا الشاهد فحصت `j.values` كلَّها فسقطت على `at` و`id` — وفيهما
+      // طابعُ الوقت `1788393600000` (١٣ رقماً) وليس فيهما بياناتُ مريض.
+      // شاهدٌ يسقط لسببٍ خاطئ لا يُثبت شيئاً — وهذا موضعُ سقوطه.
+      final blob = [
+        j['type'],
+        j['context'],
+        j['message'],
+        j['stack'],
+      ].join(' ');
       expect(
         RegExp(r'[؀-ۿ]').hasMatch(blob),
         isFalse,
@@ -196,8 +205,10 @@ void main() {
       expect(
         RegExp(r'\d{4,}').hasMatch(blob),
         isFalse,
-        reason: '🔴 أربعةُ أرقامٍ متتاليةٍ = هاتفٌ أو مبلغ',
+        reason: '🔴 أربعةُ أرقامٍ متتاليةٍ في نصِّ الخطأ = هاتفٌ أو مبلغ',
       );
+      // والحقولُ الآليةُ تبقى كما هي: الزمنُ رقمٌ بطبيعته.
+      expect(j['at'], isA<int>());
     });
   });
 
@@ -265,6 +276,46 @@ void main() {
         isFalse,
         reason: '🔴 لا تلمس السجلَّ الطبّيَّ القانونيّ',
       );
+    });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════
+  //  §و — الملخّصُ اليوميّ: يُبلّغ ولا يَنشر
+  // ══════════════════════════════════════════════════════════════════════
+  group('م331/و — workflow الملخّص اليومي', () {
+    test('🔴 موجودٌ ويقرأ التجميعَ لا الصفوفَ الخام', () {
+      final f = File('.github/workflows/error-digest.yml');
+      expect(
+        f.existsSync(),
+        isTrue,
+        reason: '🔴 جدولٌ لا يُقرأ لا يُنبّه أحداً',
+      );
+      final y = f.readAsStringSync();
+      expect(y.contains('schedule:'), isTrue);
+      expect(
+        y.contains('admin_errors_digest'),
+        isTrue,
+        reason: 'التجميعُ بالنوع — لا `select * from client_errors`',
+      );
+      expect(
+        RegExp(r'from\s+public\.client_errors').hasMatch(y),
+        isFalse,
+        reason: '🔴 قراءةُ الصفوف الخام تُخرج نصَّ الأخطاء إلى تشغيلٍ عامّ',
+      );
+    });
+
+    test('🔴 ولا يَنشر نصَّ رسالةٍ ولا أثرَ مكدّسٍ في مسألةٍ عامّة', () {
+      final y = File('.github/workflows/error-digest.yml').readAsStringSync();
+      final issueAt = y.indexOf('issues.create');
+      expect(issueAt, greaterThan(0), reason: 'المسألةُ هي قناةُ التنبيه');
+      final body = y.substring(issueAt);
+      for (final leak in const ["r.get('message'", "r.get('stack'", 'sample']) {
+        expect(
+          body.contains(leak),
+          isFalse,
+          reason: '🔴 «$leak» في جسم مسألةٍ بمستودعٍ عامّ',
+        );
+      }
     });
   });
 }

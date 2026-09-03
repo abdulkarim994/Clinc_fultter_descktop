@@ -1,0 +1,109 @@
+# ============================================================================
+#  م331 — ملخّصٌ يوميٌّ لأخطاء العملاء (قرارُ المالك 2026-09-03)
+# ============================================================================
+#
+#  لماذا
+#  ─────
+#  الأخطاءُ ترتفع إلى `client_errors` مع كلِّ مزامنة، لكنّ جدولاً لا يُقرأ
+#  لا يُنبّه أحداً. والمالكُ اختار: «ملخّصٌ يوميٌّ يصلني».
+#
+#  ما يفعله
+#  ────────
+#  يستدعي `admin_errors_digest(24)` — تجميعٌ بالنوع لا صفوفٌ خام — ويكتبه
+#  في **ملخّص التشغيل** (Job Summary) الذي يظهر في تبويب Actions، ويفتح
+#  **مسألةً (issue)** حين يظهر خطأٌ جديدٌ لم يُر أمس.
+#
+#  🔴 ولماذا لا بريد: البريدُ يحتاج سرّاً ثالثاً ومزوّداً؛ وGitHub يُرسل
+#  إشعارَ المسألة إلى بريدك تلقائياً. فالنتيجةُ نفسُها بسرٍّ أقلّ.
+#
+#  🔴 وما لا يُنشر: المحتوى منقّىً على الجهاز أصلاً (`redactPhi`)، ومع ذلك
+#  يقتصر المنشورُ على **النوعِ والعددِ والنسخةِ وعددِ الأجهزة** — لا نصَّ
+#  رسالةٍ ولا أثرَ مكدّس. فالمسألةُ في مستودعٍ عامّ.
+#
+#  السرُّ المطلوب: SUPABASE_MGMT_TOKEN (نفسُه المستعملُ في النسخ الاحتياطي).
+
+name: ملخّص الأخطاء اليومي
+
+on:
+  schedule:
+    - cron: '0 6 * * *'   # يومياً 06:00 UTC — بعد نسخة 03:40 بوقتٍ كافٍ
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: error-digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    name: تجميع أخطاء آخر ٢٤ ساعة
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: التحقق من السرّ
+        run: |
+          if [ -z "${{ secrets.SUPABASE_MGMT_TOKEN }}" ]; then
+            echo "✖ أضف SUPABASE_MGMT_TOKEN في Settings → Secrets → Actions" >&2
+            exit 1
+          fi
+
+      - name: جلب الملخّص
+        id: fetch
+        env:
+          SUPABASE_MGMT_TOKEN: ${{ secrets.SUPABASE_MGMT_TOKEN }}
+        run: |
+          set -euo pipefail
+          REF=qajgqatflmiiwqznxfha
+          printf '%s' '{"query":"select * from public.admin_errors_digest(24)"}' > /tmp/q.json
+          code=$(curl -sS -o /tmp/digest.json -w '%{http_code}' -X POST \
+            "https://api.supabase.com/v1/projects/$REF/database/query" \
+            -H "Authorization: Bearer $SUPABASE_MGMT_TOKEN" \
+            -H "Content-Type: application/json" --data-binary @/tmp/q.json)
+          [ "$code" = "200" ] || [ "$code" = "201" ] || {
+            echo "✖ الاستعلام أخفق (HTTP $code)" >&2; cat /tmp/digest.json >&2; exit 1; }
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, os
+          rows = json.load(open('/tmp/digest.json'))
+          rows = rows if isinstance(rows, list) else []
+          total = sum(int(r.get('n', 0)) for r in rows)
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write(f'ERR_TOTAL={total}\n')
+              env.write(f'ERR_KINDS={len(rows)}\n')
+          if not rows:
+              print('## ✅ لا أخطاء في آخر ٢٤ ساعة')
+              raise SystemExit(0)
+          print(f'## 🔴 {total} خطأً من {len(rows)} نوعاً في آخر ٢٤ ساعة\n')
+          print('| النوع | العدد | أجهزة | النسخ | آخر ظهور |')
+          print('|---|---|---|---|---|')
+          for r in rows:
+              print(f"| `{r.get('type','?')}` | {r.get('n')} | "
+                    f"{r.get('devices')} | {r.get('versions','')} | {r.get('last_at','')} |")
+          PY
+
+      - name: فتح مسألة عند وجود أخطاء
+        if: env.ERR_TOTAL != '0'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const total = process.env.ERR_TOTAL, kinds = process.env.ERR_KINDS;
+            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}` +
+                        `/actions/runs/${context.runId}`;
+            const today = new Date().toISOString().slice(0, 10);
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `🔴 ${total} خطأً من ${kinds} نوعاً — ${today}`,
+              body: [
+                `أخطاءٌ من أجهزة التجربة في آخر ٢٤ ساعة.`,
+                ``,
+                `**الجدولُ الكامل في ملخّص التشغيل:** ${url}`,
+                ``,
+                `> المحتوى منقّىً على الجهاز (\`redactPhi\`)، ولا يُنشر هنا`,
+                `> نصُّ رسالةٍ ولا أثرُ مكدّس — المستودعُ عامّ.`,
+              ].join('\n'),
+            });

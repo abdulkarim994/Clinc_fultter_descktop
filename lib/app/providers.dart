@@ -4,7 +4,7 @@
 library;
 
 import 'dart:convert' show utf8;
-import 'dart:io' show Directory, File;
+import 'dart:io' show Directory, File, Platform;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:crypto/crypto.dart' show sha256;
@@ -16,7 +16,8 @@ import 'package:path/path.dart' as p;
 
 import '../core/auth/auth_contracts.dart'
     show RegisterOutcome, SdkSessionBridge;
-import '../core/error_log.dart' show recordError;
+import '../core/app_version.dart' show appVersion;
+import '../core/error_log.dart' show errorLogFile, recordError;
 import '../core/app_build.dart' show kAppStage;
 import '../data/cloud/cloud_config.dart';
 import '../data/cloud/gotrue_client.dart';
@@ -32,13 +33,20 @@ import '../data/cloud/supabase_auth_service.dart';
 import '../data/cloud/supabase_transport.dart';
 import '../data/license/clinic_access.dart';
 import '../data/db/blob_vault.dart' show closeVaultsIn;
-import '../data/db/db_boot.dart'
-    show dbFactoryResetInProgress, kDbFileName;
+import '../data/db/db_boot.dart' show dbFactoryResetInProgress, kDbFileName;
 import '../data/db/db_key.dart' show DbKeyStore, MemoryDbKeyStore;
 import '../data/db/local_db.dart';
 import '../data/repositories/repositories.dart';
 import '../data/sync/archive/cold_archive.dart';
 import '../data/sync/audit_push.dart' show AuditPusher, AuditTransport;
+import '../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
+// م331 — أخطاءُ العميل تصل إلى المالك بعد كلِّ مزامنةٍ ناجحة.
+import '../data/sync/error_push.dart'
+    show
+        ErrorPusher,
+        ErrorTransport,
+        errorReportingEnabled,
+        kErrorPushMarkerKey;
 import '../data/sync/context.dart';
 import '../data/sync/engine.dart';
 import '../data/sync/retention.dart';
@@ -59,8 +67,7 @@ import '../features/patients/patients_tab.dart' show patientsRevProvider;
 import '../features/queue/queue_screen.dart'
     show queueRevProvider, queueViewProvider;
 // م326/م329 — عرضُ المؤرشفةِ ذاتِ التاريخ وحدَها، باستعلامِ وجود.
-import '../features/settings/clinic_admin.dart'
-    show archivedClinicsHavingRows;
+import '../features/settings/clinic_admin.dart' show archivedClinicsHavingRows;
 import '../features/xrays/storage_meter.dart';
 import '../features/xrays/xray_pipeline.dart';
 import '../features/xrays/xray_store.dart';
@@ -86,8 +93,7 @@ final dbEncryptionKeyProvider = Provider<String?>((ref) => null);
 /// [MemoryDbKeyStore] كي تبقى الاختبارات بلا منصّة عاملةً؛ ومسارُ الإنتاج
 /// يتجاوزه بـ[SecureDbKeyStore] في الإقلاع. يُقرأ في مسار «الخروج المصنعي»
 /// لسطح المكتب لحذف مفتاح القاعدة نهائياً — انظر `factory_reset.dart`.
-final dbKeyStoreProvider =
-    Provider<DbKeyStore>((ref) => MemoryDbKeyStore());
+final dbKeyStoreProvider = Provider<DbKeyStore>((ref) => MemoryDbKeyStore());
 
 final localDbProvider = Provider<LocalDb>((ref) {
   ref.watch(dbEpochProvider);
@@ -155,7 +161,9 @@ void writeDeviceIdSidecar(String dir, String deviceId) {
     final f = File(p.join(dir, kDeviceIdSidecarFile));
     if (f.existsSync() && f.readAsStringSync().trim() == deviceId) return;
     f.writeAsStringSync(deviceId, flush: true);
-  } catch (_) {/* أفضل جهد — غيابه يعني معرّفاً جديداً لا عطلاً */}
+  } catch (_) {
+    /* أفضل جهد — غيابه يعني معرّفاً جديداً لا عطلاً */
+  }
 }
 
 /// م219 (Phase 4) — **بذرةُ جهازٍ لكل (تنصيبٍ × حساب).**
@@ -378,8 +386,9 @@ final networkStatusProvider = Provider<NetworkStatus>((ref) {
   svc.listeners.add((v) {
     ref.read(onlineProvider.notifier).state = v;
     // م208 — الطورُ يُحسم مع أول بلاغٍ حقيقي، فلا يبقى «يتحقّق» معلّقاً.
-    ref.read(netPhaseProvider.notifier).state =
-        v ? NetPhase.online : NetPhase.offline;
+    ref.read(netPhaseProvider.notifier).state = v
+        ? NetPhase.online
+        : NetPhase.offline;
   });
   svc.start();
   ref.onDispose(svc.dispose);
@@ -543,12 +552,16 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     try {
       await ref.read(licenseServiceProvider).evaluate();
       ref.read(clinicAccessRevProvider.notifier).state++;
-    } catch (_) {/* أوفلاين — التخبئة تحكم */}
+    } catch (_) {
+      /* أوفلاين — التخبئة تحكم */
+    }
   };
   engine.onReadonlyRejected = (count) async {
     try {
       await ref.read(licenseServiceProvider).evaluate();
-    } catch (_) {/* أوفلاين — التخبئة القائمة تبقى */}
+    } catch (_) {
+      /* أوفلاين — التخبئة القائمة تبقى */
+    }
     ref.read(clinicAccessRevProvider.notifier).state++;
     ref.read(readonlyRejectedNoticeProvider.notifier).state = count;
   };
@@ -600,6 +613,31 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     },
   );
   engine.statusListeners.add(auditPusher.onEngineStatus);
+
+  // م331 — رفعُ الأخطاء: نفسُ نبضة `AuditPusher` ونفسُ فلسفته (أفضلُ جهد،
+  // لا يعطّل مزامنةً). والملفُّ هو الطابور — انظر رأس `error_push.dart`.
+  //
+  // 🔴 `logText` تُقرأ **عند كلِّ دورة** لا مرّةً: الملفُّ ينمو ويُقصّ بين
+  // الدورات، ونسخةٌ محفوظةٌ منه تُجمّد الأخطاءَ عند لحظةِ التركيب.
+  final errorDb = ref.read(localDbProvider);
+  final errorPusher = ErrorPusher(
+    logText: () {
+      final f = errorLogFile(ref.read(dbDirProvider));
+      return (f != null && f.existsSync()) ? f.readAsStringSync() : '';
+    },
+    transportOf: () {
+      final t = ref.read(transportProvider);
+      return t is ErrorTransport ? t as ErrorTransport : null;
+    },
+    markerOf: () => '${getMetaValue(errorDb, kErrorPushMarkerKey) ?? ''}',
+    saveMarker: (v) => setMetaValue(errorDb, kErrorPushMarkerKey, v),
+    deviceId: errorDb.deviceId,
+    version: appVersion,
+    platform: Platform.operatingSystem,
+    enabled: () => errorReportingEnabled(ref.read(appConfigProvider)),
+  );
+  engine.statusListeners.add(errorPusher.onEngineStatus);
+
   ref.onDispose(engine.stopEngine);
   return engine;
 });
@@ -878,11 +916,9 @@ class AuthController extends Notifier<AuthState> {
     required String password,
     bool remember = true,
   }) async {
-    final user = await ref.read(authServiceProvider).confirmSignup(
-          email: email,
-          code: code,
-          remember: remember,
-        );
+    final user = await ref
+        .read(authServiceProvider)
+        .confirmSignup(email: email, code: code, remember: remember);
     _afterSignIn(user, password);
   }
 
@@ -925,7 +961,9 @@ class AuthController extends Notifier<AuthState> {
             .releaseDevice(ref.read(localDbProvider).deviceId)
             .timeout(const Duration(seconds: 4));
       }
-    } catch (_) {/* أفضل جهد — المقعد يُستصلح آلياً بعد الخمول */}
+    } catch (_) {
+      /* أفضل جهد — المقعد يُستصلح آلياً بعد الخمول */
+    }
     await ref.read(authServiceProvider).logout();
     ref.read(localDbProvider).setOwnerUid(null);
     // إصلاح تبديل الحساب: إبطال خدمتَي التخزين والترخيص كي يعيد الدخول
@@ -987,7 +1025,8 @@ final clinicLogoProvider = Provider<String>((ref) {
 /// عند الإطفاء تختفي حصة الطبيب من كل الشاشات والطباعة، والإجمالي كله
 /// للعيادة. المصدر الواحد: ratesFeatureEnabled في rate_snapshot.
 final ratesEnabledProvider = Provider<bool>(
-    (ref) => ratesFeatureEnabled(ref.watch(appConfigProvider)));
+  (ref) => ratesFeatureEnabled(ref.watch(appConfigProvider)),
+);
 
 /// نبضة إعادة قراءة للإعدادات (تزيد بعد كل كتابة).
 final configRevProvider = StateProvider<int>((ref) => 0);
