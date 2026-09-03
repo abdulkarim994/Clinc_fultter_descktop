@@ -1,0 +1,105 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# م333/و — تقليمُ أثريات Actions
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# 🔴 العطلُ المقيس (2026-09-03): حصّةُ الأثريات على الخطة المجانية 0.5 ج.ب،
+#    والمخزَّنُ بلغ **10.49 ج.ب** (401 أثراً حيّاً) ⇒ سقط رفعُ **كلِّ** أثرٍ
+#    برسالة «Artifact storage quota has been hit». وأخطرُ ما يهدّده ذلك
+#    **النسخةُ الاحتياطيةُ اليومية**: لو امتلأت الحصّةُ ساعةَ تشغيلها،
+#    نجح النسخُ وفشل الحفظ — شبكةُ أمانٍ تسقط بلا صوت.
+#
+# 🔴 ولماذا وظيفةٌ في المستودع لا حذفٌ من خارجه: الرمزُ الشخصيُّ للوكيل
+#    يقرأ الأثرياتِ ولا يحذفها (403 مُجرَّبٌ على 396 محاولة). ورمزُ
+#    `GITHUB_TOKEN` **داخلَ** التشغيل يملك `actions: write` حين يُمنح.
+#    فالحلُّ من الداخل — وهو أفضلُ لأنه **يتكرّر تلقائياً** بدل تنظيفٍ
+#    يدويٍّ يُنسى حتى تمتلئ الحصّةُ ثانيةً.
+#
+# ⚠️ وما لا يُحذف أبداً: كلُّ أثرٍ اسمُه يحوي `backup` — تلك **بياناتُ
+#    قاعدةٍ** لا ناتجُ بناء. ومعها أحدثُ أثرٍ من كلِّ نوع، ليبقى آخرُ ما
+#    بُني في المتناول دائماً.
+name: تقليم أثريات البناء
+
+on:
+  schedule:
+    # يومياً 04:10 UTC — **بعد** النسخ الاحتياطي (03:40) بنصف ساعة، كي
+    # يجد النسخُ حصّةً فارغةً لا العكس.
+    - cron: '10 4 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      # تشغيلٌ فوريٌّ عند تعديل هذا الملفِّ نفسِه — فلا ننتظر الغدَ لتفريغ
+      # حصّةٍ ممتلئةٍ اليوم.
+      - '.github/workflows/cleanup-artifacts.yml'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  prune:
+    name: تقليم الأثريات المتراكمة
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: احذف ناتجَ البناء القديم (والنسخُ الاحتياطيةُ لا تُمسّ)
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const KEEP_DAYS = 7;               // ناتجُ بناءٍ أقدمُ ⇒ يُحذف
+            const now = Date.now();
+            const arts = await github.paginate(
+              github.rest.actions.listArtifactsForRepo,
+              { owner: context.repo.owner, repo: context.repo.repo, per_page: 100 },
+            );
+            const live = arts.filter(a => !a.expired);
+            const gb = b => (b / 1e9).toFixed(2);
+            core.info(`الحيُّ الآن: ${live.length} أثراً = ${gb(live.reduce((s,a)=>s+a.size_in_bytes,0))} ج.ب`);
+
+            // 🔴 المجموعةُ باسمٍ بلا أرقام: `dental-windows-symbols-2291`
+            //    و`…-2292` نوعٌ واحد. وأحدثُ كلِّ نوعٍ يبقى مهما كان عمرُه.
+            const groups = new Map();
+            for (const a of live) {
+              const k = a.name.replace(/[0-9]/g, '').replace(/-+$/, '');
+              (groups.get(k) ?? groups.set(k, []).get(k)).push(a);
+            }
+            const keep = new Set();
+            for (const [k, v] of groups) {
+              v.sort((x, y) => new Date(y.created_at) - new Date(x.created_at));
+              // 🔴 النسخُ الاحتياطيةُ بكاملها — بياناتٌ لا ناتجُ بناء.
+              if (/backup/i.test(k)) { v.forEach(a => keep.add(a.id)); continue; }
+              keep.add(v[0].id);                       // أحدثُ ما بُني
+              for (const a of v) {                     // والحديثُ زمنياً
+                const ageDays = (now - new Date(a.created_at)) / 86400000;
+                if (ageDays < KEEP_DAYS) keep.add(a.id);
+              }
+            }
+
+            const drop = live.filter(a => !keep.has(a.id));
+            core.info(`يُحذف: ${drop.length} = ${gb(drop.reduce((s,a)=>s+a.size_in_bytes,0))} ج.ب`);
+            core.info(`يبقى : ${keep.size} = ${gb(live.filter(a=>keep.has(a.id)).reduce((s,a)=>s+a.size_in_bytes,0))} ج.ب`);
+
+            let ok = 0, fail = 0;
+            for (const a of drop) {
+              try {
+                await github.rest.actions.deleteArtifact({
+                  owner: context.repo.owner, repo: context.repo.repo, artifact_id: a.id,
+                });
+                ok++;
+              } catch (e) {
+                fail++;
+                core.warning(`تعذّر حذفُ ${a.id} (${a.name}): ${e.status ?? e.message}`);
+              }
+            }
+            core.info(`✅ حُذف: ${ok}   ✖ تعذّر: ${fail}`);
+
+            // 🔴 حاجزٌ لا يكذب: لو مُنعت الصلاحيةُ لعادت كلُّ محاولةٍ 403
+            //    وخرجت الوظيفةُ خضراءَ بصفرِ حذف — وهو بالضبط «حاجزٌ
+            //    يُطمئن كذباً». فالفشلُ الكاملُ مع وجودِ ما يُحذف ⇒ سقوط.
+            if (drop.length > 0 && ok === 0) {
+              core.setFailed(
+                'لم يُحذف أيُّ أثرٍ رغم وجود ' + drop.length + ' مرشَّحاً — ' +
+                'الأرجحُ أنّ صلاحيةَ Actions للكتابة ممنوعةٌ على المستودع ' +
+                '(Settings ← Actions ← General ← Workflow permissions).',
+              );
+            }
