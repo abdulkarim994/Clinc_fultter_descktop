@@ -14,13 +14,12 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import 'medical_conditions.dart';
 import 'medical_lines.dart';
 
 /// القائمة الحرفية — MED_CONDITIONS.
-const medConditions = [
-  'السكري', 'ضغط الدم', 'حمل', 'أمراض القلب',
-  'الغدة الدرقية', 'حساسية الأدوية', 'الربو', 'أمراض الكلى',
-];
+/// م345 — صارت الافتراضياتَ فقط؛ الفعليةُ من الإعدادات (`medConditionsOf`).
+const medConditions = kDefaultMedConditions;
 
 /// م276/ب — حالاتٌ لا تنطبق على الذكر.
 ///
@@ -30,8 +29,10 @@ const Set<String> kFemaleOnlyConditions = {'حمل'};
 
 /// الحالاتُ المعروضةُ لجنسٍ بعينه. الجنسُ الفارغ (لم يُحدَّد) يعرض الكلَّ —
 /// فلا نُخفي عن الطبيب خياراً قبل أن يقول لنا لمن هو.
-List<String> conditionsForGender(String gender) => [
-      for (final c in medConditions)
+List<String> conditionsForGender(String gender,
+        [List<String> all = kDefaultMedConditions]) =>
+    [
+      for (final c in all)
         if (!(gender == 'ذكر' && kFemaleOnlyConditions.contains(c))) c,
     ];
 
@@ -48,11 +49,17 @@ Future<Map<String, Object?>?> showMedicalInfoDialog(
   BuildContext context, {
   required String patientName,
   Map<String, Object?> initial = const {},
+  // م345 — قائمةُ الأمراض من الإعدادات (`medConditionsOf(cfg)`)؛ الغيابُ
+  // يعني الافتراضياتَ الثمانية.
+  List<String>? conditions,
 }) {
   return showDialog<Map<String, Object?>>(
     context: context,
-    builder: (_) =>
-        _MedicalDialog(patientName: patientName, initial: initial),
+    builder: (_) => _MedicalDialog(
+      patientName: patientName,
+      initial: initial,
+      conditionsList: conditions ?? kDefaultMedConditions,
+    ),
   );
 }
 
@@ -68,10 +75,17 @@ List<String> _splitLines(Object? v) {
 }
 
 class _MedicalDialog extends StatefulWidget {
-  const _MedicalDialog({required this.patientName, required this.initial});
+  const _MedicalDialog({
+    required this.patientName,
+    required this.initial,
+    required this.conditionsList,
+  });
 
   final String patientName;
   final Map<String, Object?> initial;
+
+  /// م345 — القائمةُ المضبوطةُ في الإعدادات.
+  final List<String> conditionsList;
 
   @override
   State<_MedicalDialog> createState() => _MedicalDialogState();
@@ -218,6 +232,8 @@ class _MedicalDialogState extends State<_MedicalDialog> {
 
   Widget _conditionChip(String c) {
     final active = conditions.contains(c);
+    // م345 — مرضٌ مسجَّلٌ للمريض حُذف من قائمة الإعدادات: يبقى ظاهراً موسوماً.
+    final legacy = !widget.conditionsList.contains(c);
     return InkWell(
       key: Key('med-cond-$c'),
       borderRadius: BorderRadius.circular(20),
@@ -246,7 +262,7 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                 size: 13, color: BrandColors.red),
             const SizedBox(width: 3),
           ],
-          Text(c,
+          Text(legacy ? '$c (سابق)' : c,
               style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
@@ -630,7 +646,12 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        for (final c in conditionsForGender(gender))
+                        // م345 — المضبوطةُ + المحفوظُ للمريض ولم يبقَ فيها
+                        //  (يُعرض «سابق» فلا يختفي مرضٌ مسجَّل).
+                        for (final c in conditionsForGender(
+                            gender,
+                            medConditionsForPatient(
+                                widget.conditionsList, conditions)))
                           _conditionChip(c),
                       ],
                     ),

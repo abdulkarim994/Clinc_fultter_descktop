@@ -54,6 +54,7 @@ import '../records/analysis_actions.dart' show promptAddAnalysisToVisit;
 import '../records/day_close_store.dart' show confirmClosedDayWrite;
 import '../records/income_day_dialog.dart' show askIncomeDay;
 import '../records/medical_info_dialog.dart';
+import '../records/medical_conditions.dart';
 import '../records/tooth_notation.dart' show ToothLabel;
 import '../records/tooth_label_widget.dart';
 import '../records/tooth_summary.dart';
@@ -3857,6 +3858,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       context,
       patientName: name,
       initial: saved is Map ? Map<String, Object?>.from(saved) : const {},
+      conditions: medConditionsOf(cfg),
     );
     if (result == null || !mounted) return;
     final repos = ref.read(reposProvider);

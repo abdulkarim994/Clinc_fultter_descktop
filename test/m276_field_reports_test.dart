@@ -142,9 +142,13 @@ void main() {
       final body = live.substring(i, i + 260);
       expect(body.contains('pruneConditionsFor(gender, conditions)'), isTrue,
           reason: 'الدالّةُ معرَّفةٌ ولا تُنادى ⇒ الحالةُ تبقى محفوظةً خفية');
-      expect(live.contains('for (final c in conditionsForGender(gender))'),
-          isTrue,
+      // م345 — القائمةُ صارت من الإعدادات (وسيطٌ ثانٍ)، والمقصدُ باقٍ:
+      // الرقائقُ تُبنى عبر المرشِّح بالجنس لا من ثابتٍ مباشرةً.
+      final chips = live.indexOf('for (final c in conditionsForGender(');
+      expect(chips >= 0, isTrue,
           reason: 'قائمةُ الرقائق ما زالت تُبنى من الثابت بلا نظرٍ للجنس');
+      expect(live.substring(chips, chips + 120).contains('gender'), isTrue,
+          reason: 'المرشِّحُ يُنادى بلا الجنس ⇒ لا نظرَ للجنس');
     });
 
     test('والقائمةُ المخفيةُ مُعلَنةٌ صراحةً — لا نصٌّ مبثوث', () {
