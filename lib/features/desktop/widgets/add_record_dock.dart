@@ -67,8 +67,9 @@ final addRecordDockProvider = StateProvider<AddRecordDockRequest?>(
 final addRecordDockPosProvider = StateProvider<Offset?>((ref) => null);
 
 /// عرض اللوح — دالة مشتركة (اللوح نفسه وصدفة سطح المكتب للقص الذكي).
+/// م342 — أرحب: كان .52 بسقف 840 (832 على 1600) — «أحسها مضغوطة شوية».
 double addRecordPanelWidth(Size screen) =>
-    (screen.width * .52).clamp(640.0, 840.0);
+    (screen.width * .60).clamp(760.0, 1040.0);
 
 /// اللوح الجانبي العائم — يُبنى فقط حين [addRecordDockProvider] غير null.
 class AddRecordSidePanel extends ConsumerStatefulWidget {
@@ -171,7 +172,7 @@ class _AddRecordSidePanelState extends ConsumerState<AddRecordSidePanel> {
                     title: req.isEdit ? 'تعديل السجل' : 'زيارة جديدة',
                     subtitle: req.isEdit
                         ? 'عدّل ما تشاء ثم احفظ — يستبدل السجل الأصلي'
-                        : 'كل خيارات الإدخال — تُحفظ فوراً',
+                        : 'Enter للحقل التالي · Ctrl+Enter حفظ · Ctrl+Shift+Enter حفظٌ وإضافة',
                     onClose: _close,
                   ),
                   // المحتوى يعانَق بارتفاعه الطبيعي؛ Flexible يسمح بالتمرير

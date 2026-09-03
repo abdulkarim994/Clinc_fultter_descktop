@@ -11,6 +11,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/add_record_dock.dart'
@@ -1988,8 +1989,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // م146 — زخرفة «كثيفة»: المسمى يعوم داخل إطار الحقل بدل سطرٍ مستقل
     // فوقه (نمط النماذج المكتبية الحديث) — يوفّر ~25 نقطة لكل صف، وهو
     // جوهر ميزانية اللاتمرير على شاشة 768.
+    // م342 — حشوٌ أرحبُ للمكتب وحدَه (الهاتفُ على dec الأصليّ): 13 ← 16
+    //    عمودياً، والتلميحُ 12.5 ← 13.5. «أحسها مضغوطة شوية» — قرارُ المالك.
+    InputDecoration hdec(String hint) => dec(hint).copyWith(
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+          hintStyle: TextStyle(fontSize: 13.5, color: BrandColors.faint),
+        );
+
     InputDecoration ddec(String label, {String hint = ''}) =>
-        dec(hint).copyWith(
+        hdec(hint).copyWith(
           labelText: label,
           floatingLabelBehavior: FloatingLabelBehavior.always,
           floatingLabelStyle: TextStyle(
@@ -2077,6 +2086,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // حقل الهاتف (كان مربعاً عائماً يكسر تساوي الأعمدة).
     final phoneField = TextField(
       key: const Key('rec-phone'),
+      textInputAction: TextInputAction.next,
       controller: phoneCtl,
       style: const TextStyle(fontSize: 14),
       keyboardType: TextInputType.phone,
@@ -2103,6 +2113,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
     final nameField = TextField(
       key: const Key('rec-name'),
+      textInputAction: TextInputAction.next,
       focusNode: nameFocus,
       controller: nameCtl,
       style: const TextStyle(fontSize: 14),
@@ -2256,6 +2267,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           )
         : TextField(
       key: const Key('rec-amount'),
+      textInputAction: TextInputAction.next,
       controller: amountCtl,
       style: const TextStyle(fontSize: 14),
       keyboardType: TextInputType.number,
@@ -2719,7 +2731,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
     // فاصل قسمٍ رقيق — إيقاعٌ بصري موحد بين الأقسام.
     Widget sectionGap() => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 16),
       child: Container(
         height: 1,
         color: BrandColors.line.withValues(alpha: .45),
@@ -2744,7 +2756,18 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // الميزانية الرأسية مضبوطة لأقصر شاشةٍ مكتبيةٍ شائعة (‎768) بلا تمرير
     // حتى مع فتح التركيبات والدين والتحاليل معاً؛ وSingleChildScrollView
     // في اللوح المضيف حارسُ طوارئ للشاشات الأقصر فحسب.
-    return Column(
+    // م342 — الحفظُ من لوحة المفاتيح: Ctrl+Enter كالزرّ، Ctrl+Shift+Enter
+    //    «حفظٌ وإضافة أخرى». والتركيزُ داخلَ الحقول فالاختصارُ يُلتقط هنا.
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): () =>
+            _save(),
+        const SingleActivator(LogicalKeyboardKey.enter,
+            control: true, shift: true): () => _save(keepOpen: true),
+        const SingleActivator(LogicalKeyboardKey.numpadEnter, control: true):
+            () => _save(),
+      },
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -2874,7 +2897,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           ],
         ),
       ],
-    );
+    ));
   }
 
   /// م94 — غلاف البطاقة: في المضغوط (ورقة الإدخال) تُرسم الحقول على سطح
