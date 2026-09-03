@@ -101,8 +101,23 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
 
   void _snack(String msg) => showAppToast(context, msg);
 
+  // م343 — 🔴 الفرزُ **مرّةً لكلِّ قائمةِ ديونٍ جديدة** لا مع كلِّ حرفٍ في البحث.
+  //
+  // كان `_filtered` يفرز في `build` — والبحثُ يُعيد البناءَ لكلِّ حرف ⇒ 1,600
+  // دَينٍ تُفرز مع كلِّ ضغطة (قِيس على المكتب: 335 مث للحرف). والترشيحُ
+  // يحفظ الترتيبَ النسبيَّ فالنتيجةُ هي هي. توأمُ المكتب (قاعدةُ المنصّتين).
+  List<JMap>? _sortedSrc;
+  List<JMap>? _sortedCache;
+  List<JMap> _sortedDebts(List<JMap> debts) {
+    if (_sortedCache == null || !identical(debts, _sortedSrc)) {
+      _sortedSrc = debts;
+      _sortedCache = sortByDateNewest(debts);
+    }
+    return _sortedCache!;
+  }
+
   List<JMap> _filtered(List<JMap> debts) {
-    var list = debts;
+    var list = _sortedDebts(debts);
     // م261 — النصُّ **المُطبَّق** بعد المهلة، لا محتوى الحقل لحظةَ الكتابة.
     final q = _query.trim();
     if (q.isNotEmpty) {
@@ -125,7 +140,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     // أُزيلت): القائمة نشطة دائماً، وصفوف المسدد تبقى بالقاعدة تاريخاً.
     list = [for (final d in list) if (d['status'] != 'paid') d];
     // م113 — بالتاريخ أولاً (الأحدث أعلى).
-    return sortByDateNewest(list);
+    return list; // مفروزةٌ سلفاً — انظر _sortedDebts
   }
 
   @override

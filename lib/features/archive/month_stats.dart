@@ -48,8 +48,28 @@ int byDateNewestFirst(JMap a, JMap b) {
   return byNewestFirst(a, b);
 }
 
-List<JMap> sortByDateNewest(List<JMap> arr) =>
-    [...arr]..sort(byDateNewestFirst);
+/// م343 — **المفتاحُ يُحسب مرّةً لكلِّ صفٍّ لا مرّتين لكلِّ مقارنة.**
+///
+/// كان `[...arr]..sort(byDateNewestFirst)`: المقارِنُ يستدعي `DateTime.tryParse`
+/// على الطرفين في **كلِّ** مقارنة — ~35 ألفَ تحليلٍ نصّيٍّ لفرز 1,600 دَين،
+/// قِيست **112 مث** للفرزة (بلاغُ بطء تبويب الديون على المكتب، حساب
+/// `ibabd981`). فتُحسب المفاتيحُ (التاريخُ · النشاطُ · المعرّف) مرّةً لكلِّ
+/// صفّ، ثمّ يُفرز بها بالمعيار نفسِه حرفاً: التاريخُ تنازلياً، ثمّ
+/// `_activityAt`، ثمّ المعرّفُ تنازلياً — فالترتيبُ هو هو (حارسُ م343/أ
+/// يقارنه بالمقارِن القديم على 2,000 صفٍّ بتعادلاتٍ وتواريخَ فارغة).
+List<JMap> sortByDateNewest(List<JMap> arr) {
+  final keyed = <(num, num, String, JMap)>[
+    for (final r in arr)
+      (dateKeyOf(r), activityKey(r), '${r['id'] ?? ''}', r),
+  ];
+  keyed.sort((a, b) {
+    if (a.$1 != b.$1) return b.$1.compareTo(a.$1);
+    if (a.$2 != b.$2) return b.$2.compareTo(a.$2);
+    final c = a.$3.compareTo(b.$3);
+    return c < 0 ? 1 : (c > 0 ? -1 : 0);
+  });
+  return [for (final k in keyed) k.$4];
+}
 
 /// م226 — فهرسُ الديون بالمعرّف، **مُلحَقٌ بالقائمة نفسِها**.
 ///

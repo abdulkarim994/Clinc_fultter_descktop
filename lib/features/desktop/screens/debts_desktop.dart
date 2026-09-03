@@ -73,8 +73,25 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
   void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1400));
 
   /// منطق الفلترة — نفس _filtered في debts_section.dart حرفياً.
+  // م343 — 🔴 الفرزُ **مرّةً لكلِّ قائمةِ ديونٍ جديدة** لا مع كلِّ حرفٍ في البحث.
+  //
+  // كان `_filtered` يفرز في `build` — وحقلُ البحث يُعيد البناءَ لكلِّ حرف ⇒
+  // 1,600 دَينٍ تُفرز مع كلِّ ضغطةٍ (قِيس: 335 مث للحرف على حجم `ibabd981`).
+  // والترشيحُ يحفظ الترتيبَ النسبيَّ، فـ(فرزٌ ثمّ ترشيح) = (ترشيحٌ ثمّ فرز)
+  // بالمعيار نفسِه — لا يتغيّر صفٌّ ولا موضعُه. والمطابقةُ بالهوية
+  // (`identical`) لأنّ المزوّدَ يُنتج قائمةً جديدةً مع كلِّ نبضةِ بيانات.
+  List<_JMap>? _sortedSrc;
+  List<_JMap>? _sortedCache;
+  List<_JMap> _sortedDebts(List<_JMap> debts) {
+    if (_sortedCache == null || !identical(debts, _sortedSrc)) {
+      _sortedSrc = debts;
+      _sortedCache = sortByDateNewest(debts).cast<_JMap>();
+    }
+    return _sortedCache!;
+  }
+
   List<_JMap> _filtered(List<_JMap> debts) {
-    var list = debts;
+    var list = _sortedDebts(debts);
     final q = _searchCtl.text.trim();
     if (q.isNotEmpty) {
       final qDigits = q.replaceAll(RegExp(r'[^0-9]'), '');
@@ -93,7 +110,7 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
       list = [for (final d in list) if (d['clinic'] == clinic) d];
     }
     list = [for (final d in list) if (d['status'] != 'paid') d];
-    return sortByDateNewest(list);
+    return list; // مفروزةٌ سلفاً — انظر _sortedDebts
   }
 
   @override
