@@ -6,6 +6,7 @@
 /// (المصدر الوحيد: config.patientMedical[name]).
 library;
 
+import 'medical_lines.dart' show medLinesPlain;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
@@ -188,8 +189,8 @@ class _ToothReportBodyState extends State<_ToothReportBody> {
     ];
     final rm = widget.initialMeta;
     meta = {
-      'notes': jsOr(rm['notes'], ''),
-      'diagnosis': jsOr(rm['diagnosis'], ''),
+      'notes': medLinesPlain(rm['notes']).join('\n'),
+      'diagnosis': medLinesPlain(rm['diagnosis']).join('\n'),
       'name': jsOr(rm['name'], widget.patientName),
       'phone': jsOr(rm['phone'], widget.patientPhone),
       'age': jsOr(rm['age'], ''),
@@ -205,8 +206,10 @@ class _ToothReportBodyState extends State<_ToothReportBody> {
       if (med['conditions'] is List) {
         meta['conditions'] = [...med['conditions'] as List];
       }
-      meta['diagnosis'] = med['diagnosis'] ?? meta['diagnosis'];
-      meta['notes'] = med['notes'] ?? meta['notes'];
+      // م344 — بلا ختمِ التاريخ: التقريرُ يُطبع للمريض.
+      meta['diagnosis'] =
+          medLinesPlain(med['diagnosis'] ?? meta['diagnosis']).join('\n');
+      meta['notes'] = medLinesPlain(med['notes'] ?? meta['notes']).join('\n');
     }
     selected = teethKeysOf(entries);
     // م100/7 — فتحٌ ذكي: ملفٌ كل أسنانه الموثقة لبنية (طفل) يفتح على

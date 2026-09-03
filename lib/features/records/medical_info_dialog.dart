@@ -14,6 +14,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import 'medical_lines.dart';
 
 /// القائمة الحرفية — MED_CONDITIONS.
 const medConditions = [
@@ -257,6 +258,9 @@ class _MedicalDialogState extends State<_MedicalDialog> {
 
   /// صف سطر قابل للتحرير — نقطة + حقل + زر حذف.
   Widget _listRow(List<String> lines, int i, String hint, String keyBase) {
+    // م344 — السطرُ يُعرض بلا ختمه، والتحريرُ يحفظ تاريخَ الإنشاء الأصليَّ
+    // (سطرٌ قديمٌ بلا تاريخٍ يبقى بلا تاريخ — لا نزوّر إنشاءَه اليوم).
+    final date = medLineDate(lines[i]);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(children: [
@@ -270,7 +274,7 @@ class _MedicalDialogState extends State<_MedicalDialog> {
         Expanded(
           child: TextFormField(
             key: Key('$keyBase-$i'),
-            initialValue: lines[i],
+            initialValue: medLineText(lines[i]),
             style: const TextStyle(fontSize: 12.5),
             decoration: InputDecoration(
               isDense: true,
@@ -280,9 +284,11 @@ class _MedicalDialogState extends State<_MedicalDialog> {
               border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(9)),
             ),
-            onChanged: (v) => lines[i] = v,
+            onChanged: (v) => lines[i] =
+                date.isEmpty ? v : stampMedLine(v, date: date),
           ),
         ),
+        if (date.isNotEmpty) _dateChip(date, key: Key('$keyBase-date-$i')),
         IconButton(
           key: Key('$keyBase-del-$i'),
           visualDensity: VisualDensity.compact,
@@ -294,7 +300,20 @@ class _MedicalDialogState extends State<_MedicalDialog> {
     );
   }
 
-  /// صف الإضافة السفلي — أيقونة + حقل + زر «إضافة».
+  /// م344 — شارةُ تاريخ الإنشاء بجوار السطر.
+  Widget _dateChip(String date, {Key? key}) => Padding(
+        key: key,
+        padding: const EdgeInsets.only(right: 6, left: 2),
+        child: Text(
+          date,
+          textDirection: TextDirection.ltr,
+          style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: BrandColors.mut),
+        ),
+      );
+
   Widget _addRow(TextEditingController ctl, List<String> lines,
       String hint, String keyName) {
     return Row(children: [
@@ -328,7 +347,8 @@ class _MedicalDialogState extends State<_MedicalDialog> {
     final v = ctl.text.trim();
     if (v.isEmpty) return;
     setState(() {
-      lines.add(v);
+      // م344 — تاريخُ الإنشاء يُختم داخلَ السطر لحظةَ إضافته (قرارُ المالك).
+      lines.add(stampMedLine(v));
       ctl.clear();
     });
   }
@@ -382,21 +402,25 @@ class _MedicalDialogState extends State<_MedicalDialog> {
       );
 
   /// سطر مرقّم/بنقطة للتشخيص والملاحظات.
-  Widget _sheetBullet(String glyph, String text, Color color) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(glyph,
-              style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  color: color)),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(text,
-                style: const TextStyle(fontSize: 12.5, height: 1.5)),
-          ),
-        ]),
-      );
+  Widget _sheetBullet(String glyph, String line, Color color) {
+    // م344 — في وضع العرض: النصُّ بلا ختمه، والتاريخُ شارةٌ صغيرةٌ بجواره.
+    final date = medLineDate(line);
+    final text = medLineText(line);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 5),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(glyph,
+            style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w800, color: color)),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(text,
+              style: const TextStyle(fontSize: 12.5, height: 1.4)),
+        ),
+        if (date.isNotEmpty) _dateChip(date),
+      ]),
+    );
+  }
 
   Widget _sheetBody() {
     final age = ageCtl.text.trim();

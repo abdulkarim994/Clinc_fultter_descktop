@@ -9,6 +9,8 @@
 /// البناة دوال نقية (بايتات خطوط ← بايتات PDF) — قابلة للاختبار بلا منصة.
 library;
 
+import '../records/medical_lines.dart'
+    show medLinesPlain;
 import 'dart:typed_data';
 
 import 'package:pdf/pdf.dart';
@@ -1118,9 +1120,9 @@ Future<Uint8List> toothReportPdf(
       ]),
     ),
     pw.SizedBox(height: 10),
-    pw.Text('التشخيص: ${jsOr(meta['diagnosis'], '—')}',
+    pw.Text('التشخيص: ${medPlainOrDash(meta['diagnosis'])}',
         style: const pw.TextStyle(fontSize: 10)),
-    pw.Text('ملاحظات: ${jsOr(meta['notes'], '—')}',
+    pw.Text('ملاحظات: ${medPlainOrDash(meta['notes'])}',
         style: const pw.TextStyle(fontSize: 10)),
     pw.Text(
         'الأمراض المزمنة: ${(conds == null || conds.isEmpty) ? 'لا يوجد' : conds}',
@@ -1383,15 +1385,10 @@ pw.Widget _pwToothCross(ToothCrossModel m) {
 /// الشيفرة يُخدَع بإعادةِ تسميةِ متغيّر، وهذه تُنادى فتُجيب.
 List<(String, String)> medicalPrintRows(JMap? medical) {
   final med = medical ?? const <String, Object?>{};
-  String join(Object? v) => '$v'
-      .split('\n')
-      .map((l) => l.trim())
-      .where((l) => l.isNotEmpty)
-      .join(' • ');
   final conds = [
     for (final c in (med['conditions'] as List? ?? const [])) '$c',
   ];
-  final diag = join(med['diagnosis'] ?? '');
+  final diag = medLinesPlain(med['diagnosis']).join(' • ');
   return [
     if (conds.isNotEmpty) ('الأمراض العامة', conds.join('، ')),
     if (diag.isNotEmpty) ('التشخيص', diag),
@@ -1733,4 +1730,12 @@ Future<Uint8List> shiftReportPdf(
           style: const pw.TextStyle(fontSize: 10)),
     ]),
   ]);
+}
+
+
+/// م344 — سطورُ التشخيص/الملاحظة بلا ختمِ التاريخ، أو شَرطةٌ حين تفرغ.
+/// (الختمُ «⟨YYYY-MM-DD⟩» للحوار الطبيّ لا لورقةٍ تُسلَّم للمريض.)
+String medPlainOrDash(Object? v) {
+  final ls = medLinesPlain(v);
+  return ls.isEmpty ? '—' : ls.join(' • ');
 }
