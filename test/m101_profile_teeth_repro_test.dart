@@ -16,6 +16,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'staff_test_session.dart' show staffAdminSession;
 
+/// م358 — قيودُ التقرير بشكلَيه: {entries} القانونيّ أو المصفوفةُ القديمة.
+List<Object?> _entriesOf(Object? report) {
+  if (report is List) return report;
+  if (report is Map && report['entries'] is List) return report['entries'] as List;
+  return const [];
+}
+
 void main() {
   late Directory tmp;
 
@@ -176,7 +183,9 @@ void main() {
     );
     addTearDown(chk.dispose);
     final rec = chk.read(reposProvider).records.getAll().single;
-    final report = rec['report'] as List;
+    // م358 — محرّرُ الملف يكتب الشكلَ القانونيَّ {entries, meta} (كان مصفوفةً
+    // عاريةً تذوب في الدمج الحقليّ فتختفي الأسنانُ بعد المزامنة).
+    final report = _entriesOf(rec['report']);
     final teeth = [
       for (final e in report)
         for (final t in ((e as Map)['teeth'] as List? ?? const []))
@@ -284,7 +293,9 @@ void main() {
     );
     addTearDown(chk.dispose);
     final rec = chk.read(reposProvider).records.getAll().single;
-    final report = rec['report'] as List;
+    // م358 — محرّرُ الملف يكتب الشكلَ القانونيَّ {entries, meta} (كان مصفوفةً
+    // عاريةً تذوب في الدمج الحقليّ فتختفي الأسنانُ بعد المزامنة).
+    final report = _entriesOf(rec['report']);
     expect(report, hasLength(2), reason: 'قيدا التقرير باقيان');
   });
 }

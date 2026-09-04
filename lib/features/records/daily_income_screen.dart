@@ -80,8 +80,19 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   LedgerPeriod? _period; // null = كل اليوم
   bool _showExpenses = false;
 
+  /// م358 — الحاويُ يُلتقط هنا لأن `ref` لا يُقرأ أثناء `dispose`.
+  late final ProviderContainer _ledgerContainer;
+
+  @override
+  void initState() {
+    super.initState();
+    _ledgerContainer = ProviderScope.containerOf(context, listen: false);
+  }
+
   @override
   void dispose() {
+    // م358 — الخروجُ من التبويب/الشاشة يعيد اليومَ الحقيقيَّ ويُطفئ التسليح.
+    resetLedgerDay(_ledgerContainer);
     _searchCtl.dispose();
     super.dispose();
   }
