@@ -30,6 +30,8 @@ import 'package:dental_clinic_flutter/core/locked_services.dart'
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart'
     show Repositories;
+import 'package:dental_clinic_flutter/features/finance/statement_logic.dart'
+    show financialStatement;
 import 'package:dental_clinic_flutter/features/records/home_logic.dart';
 import 'package:dental_clinic_flutter/features/records/record_saver.dart'
     hide JMap;
@@ -172,7 +174,7 @@ void main() {
             '${g.clinic}=${g.total}',
         ],
         'statement': [
-          for (final g in financialStatement(recs, pros,
+          for (final g in financialStatement(recs, pros, debts,
               from: today, to: today))
             '${g.clinic}=${g.total}',
         ],
