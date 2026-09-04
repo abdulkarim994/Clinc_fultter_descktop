@@ -39,7 +39,7 @@ import 'audit_log.dart' show appendAudit, hasAudit;
 import 'audit_trail.dart' show AuditAction, recordAudit;
 import '../xrays/xray_camera_screen.dart' show XrayCameraScreen;
 import '../xrays/xray_section.dart';
-import '../xrays/xray_store.dart' show xrayKeysFor;
+import '../xrays/xray_gallery_keys.dart' show galleryXrayKeys;
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../appointments/appointments_tab.dart'
     show BookingFullScreen, apptBookDraftProvider, apptGoDayProvider;
@@ -3007,7 +3007,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // م142 — عدد صور الأشعة (يُحسب قبل تجريد config كي يطابق الفعلي المحذوف).
     // م-عزل الهوية — بمعرض الهوية (سطل «اسم|هاتف») + الاسم القديم.
     final cfg = ref.read(appConfigProvider);
-    final imgs = xrayKeysFor(cfg, name, phone: idPhone).length;
+    // م355/ب — المصدرُ نفسُه الذي يعرضه القسم (الجدولُ خلف المفتاح).
+    final imgs = galleryXrayKeys(
+      xrays: repos.xrays,
+      db: ref.read(localDbProvider),
+      cfg: cfg,
+      patient: name,
+      phone: idPhone,
+    ).length;
     final ok = await confirmDelete(
       context,
       config: cfg,

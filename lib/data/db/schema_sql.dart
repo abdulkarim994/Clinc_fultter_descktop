@@ -385,6 +385,9 @@ const List<String> migrationIndexes = [
   'CREATE INDEX IF NOT EXISTS idx_settings_owner ON settings(owner_uid)',
   'CREATE INDEX IF NOT EXISTS idx_appts_clinic_date ON appointments(clinic_id, date)',
   'CREATE INDEX IF NOT EXISTS idx_xrays_clinic ON xrays(clinic_id)',
+  // م355/أ — قراءةُ المصغّرة من الصف (`getThumbnail`) وحرّاسُ الرفع يسألون
+  // `WHERE file_key = ?` بلا فهرسٍ ⇒ مسحٌ كاملٌ لكل بلاطة. إضافةٌ آمنة.
+  'CREATE INDEX IF NOT EXISTS idx_xrays_file_key ON xrays(file_key)',
 ];
 
 /// Phase 1b: entities whose sync flags are promoted from the `data` blob.

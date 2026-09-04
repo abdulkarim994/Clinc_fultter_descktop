@@ -106,6 +106,49 @@ List<String> isolationFilteredKeys(
   ];
 }
 
+/// م355 — اسمُ العرض من اسم الملف: بلا اللاحقة (ما كتبه [addXrayKeyToConfig]
+/// في `xrayMeta.name` دائماً) — يُكتب الآن في الصف أيضاً (`addXray(name:)`).
+String xrayDisplayName(String fileName) =>
+    fileName.replaceFirst(RegExp(r'\.[^.]+$'), '');
+
+/// م355/ب — **مفتاحُ مصدر المعرض** `app.config.xrayRowsSource` (صيغةُ م288):
+/// غائبٌ ⇒ **مُشغَّل** (القراءةُ من جدول `xrays`) · `false` مخرجُ طوارئ
+/// يعيد القراءةَ من الإعدادات فوراً بلا تحديثِ نسخة · أيُّ نوعٍ آخر ⇒ مطفأ
+/// (عند الشكِّ السلوكُ القديم). الكتابةُ مزدوجةٌ في الحالَين فلا فقدَ في
+/// أيٍّ من الاتجاهَين.
+bool xrayRowsSourceEnabled(JMap cfg) {
+  final v = cfg['xrayRowsSource'];
+  if (v == null) return true;
+  if (v is bool) return v;
+  return false;
+}
+
+/// م355/ب — بياناتُ صورةٍ: **الصفُّ أوّلاً** (الاسمُ، والتاريخُ حين تخلو
+/// الإعداداتُ منه) ثم `xrayMeta` تراجعاً — فلا تختفي بياناتُ صورةٍ قديمةٍ
+/// لم يصلها الردمُ بعد. مع المفتاح مطفأً تعود [xrayMetaFor] حرفياً.
+JMap xrayMetaOf(XraysRepository xrays, JMap cfg, String key) {
+  final meta = xrayMetaFor(cfg, key);
+  if (!xrayRowsSourceEnabled(cfg)) return meta;
+  final row = xrays.getById(key);
+  if (row == null) return meta;
+  final name = '${row['name'] ?? ''}'.trim();
+  final ts = meta['createdAt'];
+  final rowTs =
+      DateTime.tryParse('${row['created_at'] ?? ''}')?.millisecondsSinceEpoch ?? 0;
+  return {
+    ...meta,
+    if (name.isNotEmpty) 'name': name,
+    if (ts is! num && rowTs > 0) 'createdAt': rowTs,
+  };
+}
+
+/// م355/أ — إعادةُ التسمية تصل **الصفَّ والإعداداتَ معاً** (كتابةٌ مزدوجة
+/// حتى تكتمل المرحلة ج). تعيد الإعداداتَ الجديدةَ ليكتبها المنادي.
+JMap applyXrayRename(XraysRepository xrays, JMap cfg, String key, String newName) {
+  xrays.setName(key, newName);
+  return renameXrayInConfig(cfg, key, newName);
+}
+
 /// إضافة مفتاح للمعرض + بياناته — نفس onXrayUpload (بدون إعادة هيكلة البنية).
 /// م-عزل الهوية — الكتابة تذهب لمفتاح الهوية «اسم|عيادة|هاتف» وحده
 /// (نسخ-عند-الكتابة): صورةُ سميٍّ لا تُلحق ببطاقة سميّه.
@@ -125,7 +168,7 @@ JMap addXrayKeyToConfig(
   final meta = Map<String, Object?>.from(
       cfg['xrayMeta'] is Map ? cfg['xrayMeta'] as Map : {});
   meta[key] = {
-    'name': displayName.replaceFirst(RegExp(r'\.[^.]+$'), ''),
+    'name': xrayDisplayName(displayName),
     'createdAt': jsNow(),
     'clinic': clinic,
   };
@@ -410,6 +453,7 @@ class XrayStore {
       phone: phone,
       // م197 — حجمُ ما كُتب فعلاً بعد الضغط (لا حجم الأصل) — هو ما يُرفع.
       bytes: fullBytes.length,
+      name: xrayDisplayName(fileName), // م355/أ
     );
     return XrayIngestResult(
       key: key,
@@ -457,6 +501,7 @@ class XrayStore {
       clinic: clinic,
       phone: phone,
       bytes: out.full.length,
+      name: xrayDisplayName(fileName), // م355/أ
     );
     return XrayIngestResult(
       key: key,

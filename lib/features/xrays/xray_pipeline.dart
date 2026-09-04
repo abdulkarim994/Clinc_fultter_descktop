@@ -216,6 +216,8 @@ class XrayPipeline {
         'patient_id': current['patient_id'],
         // م197 — الحجم الحقيقي يسافر مع الصف الجديد أيضاً.
         'bytes': bytes.length,
+        // م355/أ — والاسمُ ينتقل مع الصف الجديد (كما ينتقل في الإعدادات).
+        if ('${current['name'] ?? ''}'.trim().isNotEmpty) 'name': current['name'],
       });
       // إعادة تخطيط الإعدادات أولاً — فشلها يبقي العنصر معلقاً.
       if (remapConfigKey != null) {
