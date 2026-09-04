@@ -53,6 +53,8 @@ Future<void> showQuickVisitSheet(
   required String clinic,
   String phone = '',
   required VoidCallback onFullOptions,
+  // م356 — تاريخُ الإدخال الافتراضي (اليومُ المفتوحُ في دفتر اليوم)؛ null = اليوم.
+  String? initialDate,
 }) {
   // نسخة الكمبيوتر: نفس ورقة الزيارة السريعة داخل حوار مركزي بدل
   // الورقة السفلية — مسار الهاتف أدناه لا يتغير بحرف.
@@ -67,6 +69,7 @@ Future<void> showQuickVisitSheet(
           clinic: clinic,
           phone: phone,
           onFullOptions: onFullOptions,
+          initialDate: initialDate,
         ),
       ),
     );
@@ -84,6 +87,7 @@ Future<void> showQuickVisitSheet(
         clinic: clinic,
         phone: phone,
         onFullOptions: onFullOptions,
+        initialDate: initialDate,
       ),
     ),
   );
@@ -95,12 +99,14 @@ class _QuickVisitSheet extends ConsumerStatefulWidget {
     required this.clinic,
     required this.phone,
     required this.onFullOptions,
+    this.initialDate,
   });
 
   final String name;
   final String clinic;
   final String phone;
   final VoidCallback onFullOptions;
+  final String? initialDate;
 
   @override
   ConsumerState<_QuickVisitSheet> createState() =>
@@ -110,7 +116,8 @@ class _QuickVisitSheet extends ConsumerStatefulWidget {
 class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
   String service = '';
   String payment = '';
-  String date = getCurrentDate();
+  // م356 — اليومُ المفتوحُ في دفتر اليوم إن مُرِّر، وإلا اليومُ الحقيقي.
+  late String date = widget.initialDate ?? getCurrentDate();
   bool isDebt = false;
   final amountCtl = TextEditingController();
   final firstPayCtl = TextEditingController();

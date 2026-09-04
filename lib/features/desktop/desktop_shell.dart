@@ -27,6 +27,7 @@ import 'package:flutter_riverpod/legacy.dart';
 import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../records/add_record_screen.dart' show openAddRecordSheet;
+import '../records/ledger_day.dart' show ledgerDayProvider, ledgerOpenDayOrNull;
 import 'desktop_prefs.dart' show desktopPrefsProvider, saveDesktopPref;
 import 'widgets/add_record_dock.dart'
     show
@@ -144,8 +145,10 @@ class DesktopShell extends ConsumerWidget {
     }
   }
 
-  void _newVisit(BuildContext context) {
-    openAddRecordSheet(context);
+  void _newVisit(BuildContext context, WidgetRef ref) {
+    // م356 — زرُّ +/Ctrl+N يفتح بتاريخ اليوم المفتوح في دفتر اليوم.
+    openAddRecordSheet(context,
+        initialDate: ledgerOpenDayOrNull(ref.read(ledgerDayProvider)));
   }
 
   @override
@@ -196,7 +199,7 @@ class DesktopShell extends ConsumerWidget {
                   visibleTabs[i].id,
         // Ctrl+N — زيارة جديدة.
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
-            _newVisit(context),
+            _newVisit(context, ref),
         // Esc — إغلاق لوح «زيارة جديدة» المرسى حين يكون مفتوحاً.
         if (dock != null)
           const SingleActivator(LogicalKeyboardKey.escape): () =>
@@ -222,7 +225,7 @@ class DesktopShell extends ConsumerWidget {
                       active: active,
                       onNewVisit: (staffU == null ||
                               staffCan(staffU, 'records.add'))
-                          ? () => _newVisit(context)
+                          ? () => _newVisit(context, ref)
                           : null,
                     ),
                     Container(

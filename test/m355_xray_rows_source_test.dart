@@ -124,14 +124,14 @@ void main() {
       expect(c.read(reposProvider).xrays.getById(r.key)!['name'], 'IMG_9');
     });
 
-    test('applyXrayRename يصل الصفَّ والإعداداتَ معاً', () async {
+    test('applyXrayRename يصل الصفَّ — ولا يكتب الإعداداتَ بعد م355/ج', () async {
       final c = await boot();
       addTearDown(c.dispose);
       final repos = c.read(reposProvider);
       repos.xrays.addXray('سالم', 'k1', clinic: 'ع1', phone: '0911', name: 'IMG_1');
       var cfg = addXrayKeyToConfig({}, 'سالم', 'k1', 'IMG_1.jpg', clinic: 'ع1', phone: '0911');
       cfg = applyXrayRename(repos.xrays, cfg, 'k1', 'ذروية');
-      expect(xrayMetaFor(cfg, 'k1')['name'], 'ذروية');
+      expect(xrayMetaFor(cfg, 'k1')['name'], 'IMG_1', reason: 'الإعداداتُ لا تُمسّ (ج)');
       expect(repos.xrays.getById('k1')!['name'], 'ذروية');
     });
 
@@ -199,13 +199,8 @@ void main() {
       expect(repos.xrays.getById(kD), isNull, reason: 'الشاهدةُ لا تُنقض');
       final r2 = backfillXrayRows(db: db, repos: repos, cfg: cfg);
       expect((r2.created, r2.named), (0, 0), reason: 'التكرارُ لا يكتب شيئاً');
-
-      expect(runXrayBackfillIfNeeded(db: db, repos: repos, cfg: cfg, uid: 'u1'), isNotNull);
-      expect(runXrayBackfillIfNeeded(db: db, repos: repos, cfg: cfg, uid: 'u1'), isNull,
-          reason: 'البصمةُ ثابتة ⇒ صفرُ كلفة');
-      final cfg2 = {...cfg, 'patientXrays': {...px, 'سالم|0911': [kA, kB, kC, kE]}};
-      expect(runXrayBackfillIfNeeded(db: db, repos: repos, cfg: cfg2, uid: 'u1')?.created, 1,
-          reason: 'صورةٌ جديدةٌ من جهازٍ قديم ⇒ يُعاد الردم');
+      // (بصمةُ الدخول من صفوف الإعدادات النائمة — تحرسها m355c.)
+      expect(kE, isNotEmpty);
     });
 
     test('فهرسُ file_key موجود', () async {

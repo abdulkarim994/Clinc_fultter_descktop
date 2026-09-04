@@ -114,6 +114,8 @@ Future<void> openAddRecordSheet(
   Map<String, Object?>? editEntry,
   String editKind = 'r',
   Map<String, Object?>? editDebt,
+  // م356 — تاريخُ الإدخال الافتراضي (اليومُ المفتوحُ في دفتر اليوم)؛ null = اليوم.
+  String? initialDate,
 }) {
   // م119 — حارس دفاعي مركزي: الإضافة تتطلب صلاحيتها، والتعديل صلاحيته
   // (كل المسارات — الزر العائم، الزيارة السريعة، قوائم الصفوف — تمر هنا).
@@ -131,6 +133,7 @@ Future<void> openAddRecordSheet(
       editEntry: editEntry,
       editKind: editKind,
       editDebt: editDebt,
+      initialDate: initialDate,
     );
     return Future.value();
   }
@@ -181,6 +184,7 @@ Future<void> openAddRecordSheet(
                       editEntry: editEntry,
                       editKind: editKind,
                       editDebt: editDebt,
+                      initialDate: initialDate,
                       onSaved: () => Navigator.of(sheetCtx).pop(),
                     ),
                   ],
@@ -205,7 +209,12 @@ class AddRecordScreen extends ConsumerStatefulWidget {
     this.editEntry,
     this.editKind = 'r',
     this.editDebt,
+    this.initialDate,
   });
+
+  /// م356 — تاريخُ الإدخال الافتراضي (اليومُ المفتوحُ في دفتر اليوم). null =
+  /// اليومُ الحقيقي كما كان. وضعُ التعديل يتجاهله (تاريخُ السجل الأصلي).
+  final String? initialDate;
 
   /// يُستدعى بعد حفظٍ ناجح — تمرّره الورقة السفلية لإغلاقها؛ null = لا شيء.
   final VoidCallback? onSaved;
@@ -333,7 +342,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   final prosUnitsCtl = TextEditingController(text: '1');
   final prosUnitPriceCtl = TextEditingController();
 
-  String date = getCurrentDate();
+  // م356 — اليومُ المفتوحُ في دفتر اليوم إن مُرِّر، وإلا اليومُ الحقيقي.
+  late String date = widget.initialDate ?? getCurrentDate();
   String clinic = '';
 
   /// م341 — تركيزُ الاسم بعد «حفظ وإضافة أخرى»، وعلمُ تطبيق التثبيت مرّةً.

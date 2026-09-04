@@ -724,8 +724,10 @@ List<LedgerRow> todayLedgerRows(
     // م132 — الدمج بالدين سلوكٌ دائم (قرار المالك النهائي): دفعات نفس
     // الدين في اليوم سطرٌ واحد تتحدث قيمه، وكل دينٍ آخر سطرٌ مستقل.
     // العلم يبقى للاختبارات التي توثق سلوك السطر المفرد.
-    {bool mergeDebtPays = true}) {
-  final today = getCurrentDate();
+    {bool mergeDebtPays = true,
+    // م356 — اليومُ المطلوب (`YYYY-MM-DD`)؛ `null` = اليومُ الحقيقي كما كان.
+    String? day}) {
+  final today = day ?? getCurrentDate();
   num timeOf(JMap r) =>
       jsNumOr0(jsOr(r['createdAt'], jsOr(r['_activityAt'], r['_mod'])));
   num remOf(JMap d) => jsNumOr0(d['remaining']);

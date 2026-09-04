@@ -29,6 +29,8 @@
 /// قوائمُ بترتيبٍ صريح · وعلامةُ «قائمةٌ فارغة».
 library;
 
+// م355/ج — «xrayMeta» تقاعدت من الإعدادات (تُستثنى من التركيب)؛ عيّنةُ الأوراق هنا «sampleMeta» — مفتاحٌ محايدٌ بنفس الشكل.
+
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
@@ -86,23 +88,23 @@ void main() {
       final s = c.read(reposProvider).settings;
       s.setBaseline('app.config', {
         'centerName': 'القديم',
-        'xrayMeta': {'x1': 'من الكتلة', 'x2': 'يبقى'},
+        'sampleMeta': {'x1': 'من الكتلة', 'x2': 'يبقى'},
       });
-      s.configSetLeaf(['xrayMeta', 'x1'], 'من الورقة');
+      s.configSetLeaf(['sampleMeta', 'x1'], 'من الورقة');
       s.configSetLeaf(['centerName'], 'الجديد');
       final cfg = s.assembledConfig();
-      expect((cfg['xrayMeta'] as Map)['x1'], 'من الورقة');
-      expect((cfg['xrayMeta'] as Map)['x2'], 'يبقى',
+      expect((cfg['sampleMeta'] as Map)['x1'], 'من الورقة');
+      expect((cfg['sampleMeta'] as Map)['x2'], 'يبقى',
           reason: 'قيمةٌ من الكتلة لم تُلمس يجب أن تنجو');
       expect(cfg['centerName'], 'الجديد');
     });
 
     test('وشاهدُ القبر يُزيل مدخلَه وتبقى الخريطةُ الحاوية', () {
       final s = c.read(reposProvider).settings;
-      s.configSetLeaf(['xrayMeta', 'a'], 1);
-      s.configSetLeaf(['xrayMeta', 'b'], 2);
-      s.configRemoveLeaf(['xrayMeta', 'a']);
-      final m = c.read(reposProvider).settings.assembledConfig()['xrayMeta']
+      s.configSetLeaf(['sampleMeta', 'a'], 1);
+      s.configSetLeaf(['sampleMeta', 'b'], 2);
+      s.configRemoveLeaf(['sampleMeta', 'a']);
+      final m = c.read(reposProvider).settings.assembledConfig()['sampleMeta']
           as Map;
       expect(m.containsKey('a'), isFalse);
       expect(m['b'], 2);
@@ -138,17 +140,17 @@ void main() {
             overrides: [dbDirProvider.overrideWithValue(t.path)]);
         final s = cc.read(reposProvider).settings;
         for (var i = 0; i < n; i++) {
-          s.configSetLeaf(['xrayMeta', 'x$i'], {'w': 1, 'n': 'ص$i'});
+          s.configSetLeaf(['sampleMeta', 'x$i'], {'w': 1, 'n': 'ص$i'});
         }
         // إبطالُ المخبوء قبل كلِّ قياس — وإلا قِيست إصابةٌ لا بناء.
         final sw = Stopwatch()..start();
         for (var i = 0; i < 3; i++) {
           s.db.execute('UPDATE settings SET _mod = _mod + 1 '
-              "WHERE id = 'cfg:s:xrayMeta.x0'");
+              "WHERE id = 'cfg:s:sampleMeta.x0'");
           s.assembledConfig();
         }
         sw.stop();
-        expect((s.assembledConfig()['xrayMeta'] as Map).length, n);
+        expect((s.assembledConfig()['sampleMeta'] as Map).length, n);
         cc.dispose();
         t.deleteSync(recursive: true);
         return sw.elapsedMicroseconds ~/ 3;

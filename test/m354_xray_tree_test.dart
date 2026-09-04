@@ -130,14 +130,16 @@ void main() {
       kS3: {'name': 'ع2-سالم', 'createdAt': 1_700_200_000_000, 'clinic': 'ع2'},
       kOld: {'name': '', 'createdAt': 1_600_000_000_000, 'clinic': ''},
     };
-    void row(String name, String key, String clinic, String phone, int ts, int bytes) {
-      repos.xrays.addXray(name, key, clinic: clinic, phone: phone, bytes: bytes);
+    // م355/ج — الاسمُ في الصف (الإعداداتُ تقاعدت من المعرض).
+    void row(String name, String key, String clinic, String phone, int ts, int bytes,
+        {String title = ''}) {
+      repos.xrays.addXray(name, key, clinic: clinic, phone: phone, bytes: bytes, name: title);
       db.execute('UPDATE xrays SET created_at = ? WHERE id = ?', [_iso(ts), key]);
     }
-    row('سالم', kS1, 'ع1', '0911', 1_700_000_000_000, 1000);
-    row('سالم', kS2, 'ع1', '0911', 1_700_100_000_000, 3000);
-    row('هند', kH1, 'ع1', '', 1_700_050_000_000, 500);
-    row('سالم', kS3, 'ع2', '0911', 1_700_200_000_000, 700);
+    row('سالم', kS1, 'ع1', '0911', 1_700_000_000_000, 1000, title: 'بانوراما');
+    row('سالم', kS2, 'ع1', '0911', 1_700_100_000_000, 3000, title: 'ذروية');
+    row('هند', kH1, 'ع1', '', 1_700_050_000_000, 500, title: 'هند-1');
+    row('سالم', kS3, 'ع2', '0911', 1_700_200_000_000, 700, title: 'ع2-سالم');
     row('قديم', kOld, '', '', 1_600_000_000_000, 0);
     // صفُّ المريض يحمل الهاتفَ كما كُتب (0911) — للعرض وللسطل.
     db.execute(
@@ -147,7 +149,7 @@ void main() {
     if (manyPatients) {
       for (var i = 0; i < 65; i++) {
         final k = 'xray/u/م$i/9${i.toString().padLeft(3, '0')}_x.jpg';
-        row('مريض $i', k, 'ع3', '', 1_690_000_000_000 + i * 1000, 100);
+        row('مريض $i', k, 'ع3', '', 1_690_000_000_000 + i * 1000, 100, title: 'م$i');
         px['مريض $i'] = [k];
         meta[k] = {'name': 'م$i', 'createdAt': 1_690_000_000_000 + i * 1000, 'clinic': 'ع3'};
       }
@@ -156,7 +158,7 @@ void main() {
       final keys = <String>[];
       for (var i = 0; i < 120; i++) {
         final k = 'xray/u/كثير/8${i.toString().padLeft(3, '0')}_x.jpg';
-        row('كثير', k, 'ع1', '0922', 1_695_000_000_000 + i * 1000, 100);
+        row('كثير', k, 'ع1', '0922', 1_695_000_000_000 + i * 1000, 100, title: 'ك$i');
         keys.add(k);
         meta[k] = {'name': 'ك$i', 'createdAt': 1_695_000_000_000 + i * 1000, 'clinic': 'ع1'};
         remote.store[k] = _png(); // في السحابة وحدَها — لا نسخةَ محلية
@@ -197,11 +199,13 @@ void main() {
 
   XrayTreeSource srcOf(ProviderContainer c) {
     final cfg = c.read(appConfigProvider);
+    // م355/ج — الإعداداتُ المركَّبة لم تعد تحمل xrayMeta؛ الاسمُ من الصف.
+    final meta = cfg['xrayMeta'];
     return XrayTreeSource(
       c.read(localDbProvider),
-      nameOf: (k) => '${(cfg['xrayMeta'] as Map)[k]?['name'] ?? ''}',
+      nameOf: (k) => meta is Map ? '${(meta[k] as Map?)?['name'] ?? ''}' : '',
       metaTsOf: (k) {
-        final m = (cfg['xrayMeta'] as Map)[k];
+        final m = meta is Map ? meta[k] : null;
         final ts = m is Map ? m['createdAt'] : null;
         return ts is num ? ts.toInt() : 0;
       },
@@ -411,11 +415,9 @@ void main() {
       final del = fresh((c) => c.read(localDbProvider).queryFirst(
           'SELECT _deleted FROM xrays WHERE id = ?', [kS1]));
       expect(del?['_deleted'], 1, reason: 'شاهدةٌ على الصف');
-      final keys = fresh((c) {
-        final cfg = c.read(reposProvider).settings.get('app.config') as Map;
-        return ((cfg['patientXrays'] as Map)['سالم|0911'] as List).cast<String>();
-      });
-      expect(keys, [kS2, kS3], reason: 'السطلُ الحقيقيُّ في الإعدادات (0911 لا 911)');
+      // م355/ج — المعرضُ في الجدول: الشاهدةُ على الصف هي الحذف (لا إعدادات).
+      expect(fresh((c) => c.read(reposProvider).xrays.getById(kS2)), isNotNull);
+      expect(fresh((c) => c.read(reposProvider).xrays.getById(kS3)), isNotNull);
       expect(fresh((c) => c.read(xrayStoreProvider).fileBytes(kS1)), isNull, reason: 'الخزنة');
       // العودةُ إلى العيادة: العدُّ تحدّث بلا إعادة استعلامٍ كامل.
       await t.binding.handlePopRoute();
@@ -474,14 +476,18 @@ void main() {
     });
   });
 
-  group('م354/د — حارسُ التوافق', () {
-    testWidgets('مفتاحٌ في الإعدادات بلا صفٍّ ⇒ تنبيهٌ يُبلغ ولا يحجب', (t) async {
+  group('م354/د — بعد م355/ج: الإعداداتُ لا تحمل المعرض', () {
+    testWidgets('مفتاحُ إعداداتٍ قديمٌ بلا صفٍّ لا يُعرض ولا يُنبَّه عليه — الجدولُ وحدَه المصدر',
+        (t) async {
       await seed(extraConfigKey: 'xray/u/شبح/1_ghost.jpg');
       await pumpExplorer(t);
-      expect(find.byKey(const Key('xe-gap-note')), findsOneWidget);
-      expect(find.textContaining('1 صورة قديمة بلا سجلٍّ'), findsOneWidget);
+      expect(find.byKey(const Key('xe-gap-note')), findsNothing);
       expect(find.byKey(const Key('xe-clinic-ع1')), findsOneWidget, reason: 'العرضُ مستمرّ');
-      expect(xrayConfigKeyCount(fresh((c) => c.read(appConfigProvider))), 6);
+      // الإعداداتُ المركَّبة لم تعد تحمل خريطتَي المعرض (م355/ج).
+      final cfg = fresh((c) => c.read(appConfigProvider));
+      expect(cfg.containsKey('patientXrays'), isFalse);
+      expect(cfg.containsKey('xrayMeta'), isFalse);
+      expect(xrayConfigKeyCount(cfg), 0);
     });
   });
 }

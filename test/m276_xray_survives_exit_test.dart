@@ -27,8 +27,6 @@ import 'dart:typed_data';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/features/xrays/xray_ingest.dart';
-import 'package:dental_clinic_flutter/features/xrays/xray_store.dart'
-    show xrayGalleryKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -136,12 +134,12 @@ void main() {
       );
       // 🔴 الإدخالُ بلا كتابةِ المعرض = صورةٌ في القاعدة لا يراها أحد،
       // وهو بالضبط شعورُ المالك «برجع ما بلاقي ولا صورة».
-      final cfg = repos.settings.assembledConfig();
-      final px = cfg['patientXrays'];
-      expect(px, isA<Map>());
-      final bucket = xrayGalleryKey('سعاد', phone: '0911');
-      expect((px! as Map)[bucket], hasLength(1),
-          reason: 'سطلُ المريض فارغٌ ⇒ الصورةُ مكتوبةٌ وغيرُ مرئية');
+      // م355/ج — المعرضُ في جدول xrays (الإعداداتُ تقاعدت): صفُّ الهوية هو
+      // ما يراه ملفُّ المريض عند العودة.
+      final rows = repos.xrays.galleryRows('', 'سعاد', phone: '0911');
+      expect(rows, hasLength(1),
+          reason: 'صفُّ المريض غائبٌ ⇒ الصورةُ مكتوبةٌ وغيرُ مرئية');
+      expect('${rows.single['name']}', 'a', reason: 'الاسمُ في الصف (بلا لاحقة)');
     });
 
     test('🔴 ودفعةٌ فارغةٌ لا تكتب ولا تنبض', () async {

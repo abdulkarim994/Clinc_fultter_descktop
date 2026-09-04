@@ -142,11 +142,11 @@ JMap xrayMetaOf(XraysRepository xrays, JMap cfg, String key) {
   };
 }
 
-/// م355/أ — إعادةُ التسمية تصل **الصفَّ والإعداداتَ معاً** (كتابةٌ مزدوجة
-/// حتى تكتمل المرحلة ج). تعيد الإعداداتَ الجديدةَ ليكتبها المنادي.
+/// م355/أ — إعادةُ التسمية تصل الصفَّ. **م355/ج**: الإعداداتُ تقاعدت من
+/// المعرض فلا تُكتب بعدُ — تُعاد [cfg] كما هي (التوقيعُ ثابتٌ للمنادين).
 JMap applyXrayRename(XraysRepository xrays, JMap cfg, String key, String newName) {
   xrays.setName(key, newName);
-  return renameXrayInConfig(cfg, key, newName);
+  return cfg;
 }
 
 /// إضافة مفتاح للمعرض + بياناته — نفس onXrayUpload (بدون إعادة هيكلة البنية).

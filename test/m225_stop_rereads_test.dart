@@ -226,9 +226,14 @@ void main() {
       // وهو يُعيد `moneyTablesProvider` نفسَه حرفياً عند إطفاء مفتاحِه.
       // فمكسبُ م225 (لا مسحَ في البناء · مصدرٌ مذكَّرٌ مشترك) قائمٌ كما هو —
       // والحارسُ يقبل أيَّ مصدرٍ مذكَّرٍ من `money_tables.dart` ويرفض المسح.
+      // م356 — الدفترُ يتنقّل بين الأيام: المصدرُ المقصورُ صار عائلةً
+      // `dayTablesForProvider(day)` (نفسُ الجسم حرفياً) — والحارسُ يقبلها.
       expect(
-          const ['moneyTablesProvider', 'dayTablesProvider']
-              .any((n) => build.contains('ref.watch($n)')),
+          const [
+            'ref.watch(moneyTablesProvider)',
+            'ref.watch(dayTablesProvider)',
+            'ref.watch(dayTablesForProvider(day))',
+          ].any(build.contains),
           isTrue,
           reason: 'اللوحةُ يجب أن تقرأ من مصدرٍ مذكَّرٍ مشترك');
       for (final t in ['records.getAll()', 'prosthetics.getAll()',
@@ -236,7 +241,7 @@ void main() {
         expect(build.contains(t), isFalse, reason: 'مسحٌ في البناء: $t');
       }
       // والقوائمُ ما زالت تصل الحسابات نفسَها — لم نحذف حساباً.
-      expect(build.contains('todayLedgerRows(records, pros, debts)'), isTrue);
+      expect(build.contains('todayLedgerRows(records, pros, debts, day: day)'), isTrue);
 
       // م230 — المزوّدُ انتقل إلى ملفٍ مشتركٍ باسمٍ محايد (`money_tables.dart`)
       // لأن نسخةَ الهاتف كانت محرومةً منه. فالحارسُ يقرؤه من موضعه الجديد.
