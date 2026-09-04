@@ -42,6 +42,7 @@ import '../staff/staff_gate.dart' show gateStaff;
 import '../staff/staff_session.dart'
     show currentStaffProvider, staffCan, staffIsAdmin;
 import '../xrays/pending_uploads_dialog.dart';
+import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import 'desktop_prefs.dart';
 import 'security/temp_cleaner.dart' show sweepEphemeral;
 import 'widgets/desktop_dialogs.dart';
@@ -403,7 +404,9 @@ class _DesktopHeader extends ConsumerWidget {
     final month = ref.watch(selectedMonthProvider);
     final syncUi = ref.watch(syncUiProvider);
     final phase = ref.watch(netPhaseProvider); // م208 — الطورُ الثلاثي
-    final pendingX = ref.watch(pendingXrayUploadsProvider);
+    // م352 — تختفي شارةُ الرفع المعلّق كلياً حين تُوقَف الأشعةُ للحساب.
+    final pendingX =
+        ref.watch(xrayAllowedProvider) ? ref.watch(pendingXrayUploadsProvider) : 0;
 
     return Container(
       decoration:

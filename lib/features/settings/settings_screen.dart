@@ -46,6 +46,8 @@ import '../labs/lab_logo.dart';
 import 'app_update_card.dart' show AppUpdateCard;
 import 'data_export_card.dart' show DataExportCard;
 import '../xrays/xray_pipeline.dart' show pendingDeletes;
+import '../xrays/xray_explorer_screen.dart' show openXrayExplorer;
+import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../xrays/storage_meter.dart'
     show StorageMeter, StorageLevel, humanBytesAr;
 import '../../core/utils/js_compat.dart';
@@ -4072,7 +4074,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       children: [
         // م134 — بطاقة حصة تخزين صور الأشعة (المرحلة ٣): شريط الاستهلاك
         // وتحذيرات 80/90/100٪. تُعرض في الوضع السحابي فقط (الحصة تُدار سحابياً).
-        if (ref.read(cloudConfigProvider) != null) _StorageQuotaCard(),
+        // م352 — وتختفي كلياً حين تُوقَف الأشعةُ للحساب (من الخطة أو اللوحة):
+        // لا حصةَ تُعرض لميزةٍ لا يملكها (لقطة المالك).
+        if (ref.read(cloudConfigProvider) != null &&
+            ref.watch(xrayAllowedProvider))
+          _StorageQuotaCard(),
         _glass(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -5184,6 +5190,18 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
             'المتبقّي ${humanBytesAr((quota - used).clamp(0, quota))} · '
             '${meter.fileCount} صورة',
             style: TextStyle(fontSize: 11, color: BrandColors.mut),
+          ),
+          // م352 — مستكشفُ الأشعة: كلُّ صور الحساب مجلداتٍ بأسماء المرضى،
+          // بعرضِ قائمةٍ أو مصغّرات، وحذفٍ حقيقيٍّ ومشاركةٍ zip (هاتف ومكتب).
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const Key('storage-open-explorer'),
+              onPressed: () => openXrayExplorer(context),
+              icon: const Icon(Icons.folder_copy_rounded, size: 18),
+              label: const Text('استعراض كل صور الأشعة'),
+            ),
           ),
           // م198 — حذفٌ لم يبلغ الجذر بعد. الطابور يعاود في كل دورة (كل
           // 30ث · عودة الاتصال · مزامنة يدوية)، لكن فشلاً دائماً كان
