@@ -316,19 +316,22 @@ class XrayTreeSource {
       final key = '${r['file_key'] ?? r['id'] ?? ''}';
       if (key.isEmpty || !seen.add(key)) continue;
       var bytes = 0;
+      var rowName = '';
       final raw = r['data'];
       if (raw is String && raw.isNotEmpty) {
         try {
           final d = jsonDecode(raw);
           final b = d is Map ? d['bytes'] : null;
           if (b is num) bytes = b.toInt();
-        } catch (_) {/* كتلةٌ تالفة — الحجمُ من العدّاد */}
+          // م355 — الاسمُ من الصف أوّلاً (الكتابةُ مزدوجة)، ثم الإعدادات تراجعاً.
+          if (d is Map) rowName = '${d['name'] ?? ''}'.trim();
+        } catch (_) {/* كتلةٌ تالفة — الحجمُ من العدّاد والاسمُ من الإعدادات */}
       }
       if (bytes <= 0) bytes = sizeOf(key);
       final metaTs = metaTsOf(key);
       out.add(XrayItem(
         key: key,
-        name: nameOf(key),
+        name: rowName.isNotEmpty ? rowName : nameOf(key),
         createdAt: metaTs > 0 ? metaTs : xrayCreatedMs(r['created_at']),
         clinic: '${r['clinic_id'] ?? ''}'.trim(),
         bytes: bytes,

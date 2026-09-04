@@ -70,6 +70,7 @@ import '../features/queue/queue_screen.dart'
 import '../features/settings/clinic_admin.dart' show archivedClinicsHavingRows;
 import '../features/xrays/storage_meter.dart';
 import '../features/xrays/xray_pipeline.dart';
+import '../features/xrays/xray_rows_backfill.dart' show runXrayBackfillIfNeeded;
 import '../features/xrays/xray_store.dart';
 
 /// مسار مجلد البيانات — يُحقن عند الإقلاع (التطبيق: مجلد الدعم؛ الاختبارات: مؤقت).
@@ -690,6 +691,21 @@ void applyAutoSync(dynamic ref) {
     queue?.start();
   } else {
     queue?.stop();
+  }
+  // م355/أ — ردمُ جدول الأشعة من الإعدادات (اسمُ الصورة + الصفوفُ الغائبة)
+  // مرةً لكل (حساب، بصمةِ الإعدادات) — في كل الأوضاع لا السحابيِّ وحدَه،
+  // وبلا أن يُسقط الإقلاعَ إن رمى (أفضلُ جهد).
+  if (signedIn) {
+    try {
+      final auth = ref.read(authProvider) as SignedIn;
+      runXrayBackfillIfNeeded(
+        db: ref.read(localDbProvider) as LocalDb,
+        repos: ref.read(reposProvider) as Repositories,
+        cfg: Map<String, Object?>.from(cfg),
+        uid: auth.user.uid,
+        meter: ref.read(storageMeterProvider) as StorageMeter,
+      );
+    } catch (_) {/* لا يمسّ الإقلاع */}
   }
   if (signedIn && cloud && wantAuto) {
     engine.startEngine();

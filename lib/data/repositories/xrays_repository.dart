@@ -101,22 +101,74 @@ class XraysRepository extends BaseRepository {
   ///  دوال JSON في SQL كي لا نعلّق على وجود json1 في بناء sqlcipher.
   void setBytes(String id, int bytes) {
     if (bytes <= 0) return;
+    _setDataKey(id, 'bytes', bytes);
+  }
+
+  /// م355/أ — **اسمُ الصورة في الصف** (كتلة `data`): كان الاسمُ يعيش في
+  /// `config.xrayMeta` وحدَها (0 من 514 صفاً على الخادم فيه اسم)، فلا
+  /// يستطيع قارئٌ أن يستغني عن الإعدادات. يُختم `_dirty=1` فيتزامن كأيِّ
+  /// تعديلٍ محليّ (الدمجُ الحقليُّ مفعَّلٌ لكيان `xrays`).
+  void setName(String id, String name) {
+    final n = name.trim();
+    if (n.isEmpty) return;
+    _setDataKey(id, 'name', n);
+  }
+
+  /// مفتاحٌ واحدٌ في كتلة `data` — بلا استبدال الكتلة (انظر [setBytes])
+  /// وبلا كتابةٍ عبثية حين القيمةُ هي هي. يعيد هل كُتب شيء.
+  bool _setDataKey(String id, String key, Object? value) {
     final row = db.queryFirst('SELECT data FROM xrays WHERE id = ?', [id]);
-    if (row == null) return;
+    if (row == null) return false;
     final raw = row['data'];
     Map<String, Object?> blob = {};
     if (raw is String && raw.trim().isNotEmpty) {
       try {
         final d = jsonDecode(raw);
         if (d is Map) blob = Map<String, Object?>.from(d);
-      } catch (_) {/* كتلةٌ تالفة — لا نُسقط الحجم بسببها */}
+      } catch (_) {/* كتلةٌ تالفة — لا نُسقط القيمة بسببها */}
     }
-    if (blob['bytes'] == bytes) return; // لا كتابةَ عبثية ولا نبضةَ مزامنة
-    blob['bytes'] = bytes;
+    if (blob[key] == value) return false; // لا كتابةَ عبثية ولا نبضةَ مزامنة
+    blob[key] = value;
     db.execute(
       'UPDATE xrays SET data = ?, _dirty = 1, _mod = ? WHERE id = ?',
       [jsonEncode(blob), jsNow(), id],
     );
+    return true;
+  }
+
+  /// م355/ب — **صورُ معرض المريض من الجدول** بدلالة الإعدادات نفسِها
+  /// (`xrayKeysFor` + `isolationFilteredKeys`) حرفياً:
+  /// * هويةُ الملف `p:هاتف:اسم` (أو `n:اسم` بلا هاتف)، **و**السطلُ القديمُ
+  ///   بالاسم: صفوفٌ معرّفُها الاسمُ المشذَّب (ردمُ المرحلة 4.1) أو صفوفٌ
+  ///   بلا معرّفٍ باسمها، **و**صفوفُ الهويةِ بلا هاتفٍ لنفس الاسم (صورةٌ
+  ///   التُقطت قبل تسجيل الهاتف — كانت تظهر من سطل الاسم).
+  /// * [clinic] غيرُ الفارغة ⇒ صورُ العيادة + غيرُ الموسومة (عزلُ العيادة);
+  ///   الفارغةُ ⇒ كلُّ العيادات.
+  /// الترتيبُ زمنيٌّ تصاعديٌّ كترتيب الإلحاق في قائمة الإعدادات.
+  List<Row> galleryRows(String? clinic, String patientName, {Object? phone}) {
+    final nm = patientName.trim();
+    if (nm.isEmpty) return const [];
+    final cid = clinicKeyFor(clinic);
+    final ids = <String>{
+      patientKeyFor(name: nm, phone: '${phone ?? ''}') ?? nm,
+      patientKeyFor(name: nm, phone: '') ?? nm,
+      nm,
+    };
+    final params = <Object?>[...ids, nm];
+    final marks = List.filled(ids.length, '?').join(',');
+    var where = '_deleted = 0 AND (patient_id IN ($marks) '
+        "OR (IFNULL(patient_id,'') = '' AND TRIM(IFNULL(patient_name,'')) = ?))";
+    if (cid.isNotEmpty) {
+      where += " AND (clinic_id = ? OR IFNULL(clinic_id,'') = '')";
+      params.add(cid);
+    }
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM xrays WHERE $where${oc.sql} '
+      "ORDER BY IFNULL(created_at,'') ASC, id ASC",
+      [...params, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Add an xray entry with metadata, stamping the stable link keys (Phase H).
@@ -133,6 +185,8 @@ class XraysRepository extends BaseRepository {
     String patientId = '',
     Object? phone,
     int? bytes,
+    // م355/أ — اسمُ العرض (اسمُ الملف بلا لاحقة) يسكن الصفَّ أيضاً.
+    String name = '',
   }) {
     final xray = <String, Object?>{
       'id': fileKey,
@@ -150,6 +204,7 @@ class XraysRepository extends BaseRepository {
       // `data` فيسافر مع الحِمل، والخادم يجمع الصفوف بدل الوثوق بتقرير
       // آخرِ جهاز.
       if (bytes != null && bytes > 0) 'bytes': bytes,
+      if (name.trim().isNotEmpty) 'name': name.trim(),
     };
     upsert(xray);
     return xray;

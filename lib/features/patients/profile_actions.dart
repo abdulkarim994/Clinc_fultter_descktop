@@ -304,10 +304,16 @@ int deletePatientData(
       ? repos.xrays.getByPatient(nm)
       : repos.xrays.getByClinicPatient(cl.isEmpty ? null : cl, nm,
           phone: idPhone);
+  // م355/ب — مفاتيحُ الصفوف المحذوفة تدخل تعطّفَ R2/الحصة/الحارس أدناه
+  // اتحاداً مع مفاتيح الإعدادات: الجدولُ مصدرٌ كاملٌ فلا صورةَ في R2 بلا
+  // مالكٍ لأنها غابت عن سطل الإعدادات.
+  final rowXrayKeys = <String>{};
   for (final x in xrayRows) {
     final xc = '${x['clinic_id'] ?? x['clinic'] ?? ''}'.trim();
     if (cl.isEmpty || xc.isEmpty || xc == cl) {
       repos.xrays.delete('${x['id']}');
+      final rk = '${x['file_key'] ?? x['id'] ?? ''}'.trim();
+      if (rk.isNotEmpty && !rk.startsWith('data:')) rowXrayKeys.add(rk);
       touched++;
     }
   }
@@ -371,7 +377,7 @@ int deletePatientData(
     nm,
     if (idPhone.isNotEmpty) xrayGalleryKey(nm, phone: idPhone),
   };
-  final removedXrayKeys = <String>{};
+  final removedXrayKeys = <String>{...rowXrayKeys}; // م355/ب — اتحادُ المصدرَين
   for (final galleryKey in const ['xrays', 'patientXrays']) {
     if (cfg[galleryKey] is! Map) continue;
     final xr = Map<String, Object?>.from(cfg[galleryKey] as Map);

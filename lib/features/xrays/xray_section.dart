@@ -33,8 +33,8 @@ import '../../data/sync/db_sync.dart'
     show getMetaJson, getMetaValue, setMetaJson;
 import '../patients/audit_trail.dart' show AuditAction, recordAudit;
 import 'storage_meter.dart' show StorageMeter, humanBytesAr;
+import 'xray_gallery_keys.dart' show galleryXrayKeys;
 import 'xray_ingest.dart' show ingestXrayBatch;
-import 'xray_pipeline.dart' show filterDeletedKeys;
 import 'xray_store.dart';
 import 'xray_viewer.dart';
 import '../staff/staff_gate.dart' show gateStaff;
@@ -244,13 +244,15 @@ class _XraySectionState extends ConsumerState<XraySection> {
   // ── القائمة المرئية: مفاتيح الإعدادات − المحذوف، + ترشيح العزل ──
   // م-عزل الهوية — القراءة المتدرجة بهاتف الهوية (سطل «اسم|هاتف») + الاسم
   // القديم: صورُ السميّ الجديدة (تحت هاتفه) لا تظهر هنا، والقديمة تبقى.
-  List<String> _visibleKeys(Map<String, Object?> cfg) => isolationFilteredKeys(
-    cfg,
-    filterDeletedKeys(
-      ref.read(localDbProvider),
-      xrayKeysFor(cfg, widget.patientName, phone: widget.phone),
-    ),
-    widget.clinic,
+  // م355/ب — المصدرُ جدولُ `xrays` خلف مفتاح `xrayRowsSource` (الافتراضُ
+  // مُشغَّل)، ومطفأً يعود مسارُ الإعدادات حرفياً — انظر galleryXrayKeys.
+  List<String> _visibleKeys(Map<String, Object?> cfg) => galleryXrayKeys(
+    xrays: ref.read(reposProvider).xrays,
+    db: ref.read(localDbProvider),
+    cfg: cfg,
+    patient: widget.patientName,
+    phone: widget.phone,
+    clinic: widget.clinic,
   );
 
   /// م39 — مصدر الصور: ورقة سفلية بخيارين (توأم خيارات النظام التي
@@ -576,7 +578,9 @@ class _XraySectionState extends ConsumerState<XraySection> {
     // م191/ب-٢ — تسمية صورة الأشعة كانت بلا أي فحص.
     if (!gateStaff(context, 'xrays.manage')) return;
     final cfg = Map<String, Object?>.from(ref.read(appConfigProvider));
-    _writeConfig(renameXrayInConfig(cfg, key, renameCtl.text));
+    // م355/أ — الاسمُ يصل الصفَّ والإعداداتَ معاً (كتابةٌ مزدوجة).
+    _writeConfig(applyXrayRename(
+        ref.read(reposProvider).xrays, cfg, key, renameCtl.text));
     setState(() => editingKey = null);
     _snack('تم حفظ الاسم');
   }
@@ -596,6 +600,8 @@ class _XraySectionState extends ConsumerState<XraySection> {
       entityId: index >= 0 && index < keys.length ? keys[index] : null,
       detail: {'count': keys.length},
     );
+    // م355/ب — بياناتُ الصورة من الصف أوّلاً ثم الإعدادات (xrayMetaOf).
+    final xr = ref.read(reposProvider).xrays;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => XrayViewerScreen(
@@ -603,13 +609,13 @@ class _XraySectionState extends ConsumerState<XraySection> {
           startIndex: index,
           bytesOf: store.fullImageBytes,
           nameOf: (k) {
-            final n = '${xrayMetaFor(cfg, k)['name'] ?? ''}';
+            final n = '${xrayMetaOf(xr, cfg, k)['name'] ?? ''}';
             return n.isEmpty ? 'أشعة' : n;
           },
           // م174 — ختم التاريخ (العارض والمقارنة) + ترتيب قبل/بعد.
-          dateOf: (k) => _arDateLabel(xrayMetaFor(cfg, k)),
+          dateOf: (k) => _arDateLabel(xrayMetaOf(xr, cfg, k)),
           tsOf: (k) {
-            final ts = xrayMetaFor(cfg, k)['createdAt'];
+            final ts = xrayMetaOf(xr, cfg, k)['createdAt'];
             return ts is num ? ts.toInt() : 0;
           },
           patientName: widget.patientName,
@@ -1161,7 +1167,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
     int i,
   ) {
     final key = keys[i];
-    final meta = xrayMetaFor(cfg, key);
+    final meta = xrayMetaOf(xraysRepo, cfg, key); // م355/ب — الصفُّ أوّلاً
     final row = xraysRepo.getById(key);
     final uploaded = '${row?['upload_status']}' == 'uploaded';
     final name = '${meta['name'] ?? ''}';
