@@ -500,6 +500,19 @@ class XrayStore {
     return dataUrlBytes(repos.xrays.getThumbnail(key));
   }
 
+  /// م354 — المصغّرةُ من **المخبأ المحلي وحدَه** (الذاكرةُ ثم ملفُ الخزنة) —
+  /// بلا تراجعٍ إلى صفِّ القاعدة (`WHERE file_key = ?` بلا فهرسٍ = مسحٌ كامل
+  /// لكل أيقونةِ مجلدٍ ظاهرة) وبلا أي طلبٍ من السحابة. لمعايناتِ مجلدات
+  /// المستكشف: تظهر إن كانت هنا، وإلا أيقونةُ مجلدٍ عادية.
+  Uint8List? localThumbnailBytes(String key) {
+    if (key.isEmpty) return null;
+    final hit = _thumbCache[key];
+    if (hit != null) return hit;
+    final fromVault = _vault.read(_thumbNameOf(key));
+    if (fromVault != null) _cacheThumb(key, fromVault);
+    return fromVault;
+  }
+
   /// حذف صورة: شاهدة على صف xrays (يتزامن) + حذف الملفين المحليين.
   /// (طابور حذف R2 السحابي في م5.)
   void deleteXray(String key) {

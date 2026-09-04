@@ -30,6 +30,8 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart' show ZipDecoder;
 import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/data/repositories/patients_repository.dart'
+    show patientKeyFor;
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
 import 'package:dental_clinic_flutter/features/xrays/xray_explorer_model.dart';
 import 'package:dental_clinic_flutter/features/xrays/xray_explorer_screen.dart';
@@ -59,9 +61,13 @@ Map<String, Object?> _cfg() => {
   'xrayMeta': {
     kA: {'name': 'بانوراما', 'createdAt': 1_700_000_000_000, 'clinic': 'ع1'},
     kB: {'name': 'ذروية', 'createdAt': 1_700_100_000_000, 'clinic': 'ع1'},
-    kC: {'name': '', 'createdAt': 1_600_000_000_000, 'clinic': ''},
+    kC: {'name': '', 'createdAt': 1_600_000_000_000, 'clinic': 'ع1'},
   },
 };
+
+// م354 — مجلداتُ المرضى تُفتح داخل مجلد العيادة، ومفتاحُها معرّفُ المريض.
+final fSalem = Key('xe-folder-${patientKeyFor(name: 'سالم', phone: '0911')}');
+final fHind = Key('xe-folder-${patientKeyFor(name: 'هند', phone: '')}');
 
 Uint8List _png() => Uint8List.fromList(
   img.encodePng(img.Image(width: 8, height: 8)..clear(img.ColorRgb8(200, 30, 30))),
@@ -145,6 +151,15 @@ void main() {
       await auth.register('doc@clinic.ly', 'secret12');
       await auth.login('doc@clinic.ly', 'secret12', remember: true);
       s.read(reposProvider).settings.set('app.config', _cfg());
+      // م354 — الشجرةُ تُقرأ من جدول xrays: صفٌّ لكل صورة داخل عيادة ع1.
+      final repos = s.read(reposProvider);
+      repos.xrays.addXray('سالم', kA, clinic: 'ع1', phone: '0911', bytes: 1000);
+      repos.xrays.addXray('سالم', kB, clinic: 'ع1', phone: '0911', bytes: 3000);
+      repos.xrays.addXray('هند', kC, clinic: 'ع1', bytes: 500);
+      s.read(localDbProvider).execute(
+        'INSERT OR REPLACE INTO patients (id, name, phone, patient_id, _deleted) VALUES (?,?,?,?,0)',
+        ['p-salem', 'سالم', '0911', patientKeyFor(name: 'سالم', phone: '0911')],
+      );
       final store = s.read(xrayStoreProvider);
       final meter = s.read(storageMeterProvider);
       final png = _png();
@@ -155,6 +170,13 @@ void main() {
       }
       s.dispose();
       probe = ProviderContainer(overrides: ov());
+    }
+
+    /// م354 — الجذرُ مجلداتُ العيادات؛ مجلداتُ المرضى داخل «ع1».
+    Future<void> enterClinic(WidgetTester t) async {
+      expect(find.byKey(const Key('xe-clinic-ع1')), findsOneWidget);
+      await t.tap(find.byKey(const Key('xe-clinic-ع1')));
+      await t.pumpAndSettle();
     }
 
     Future<void> pumpExplorer(WidgetTester t, {bool desktop = false}) async {
@@ -201,10 +223,11 @@ void main() {
       await seed();
       await pumpExplorer(t);
       expect(find.byKey(const Key('xe-storage-bar')), findsOneWidget);
-      expect(find.byKey(const Key('xe-grid')), findsOneWidget, reason: 'الهاتفُ يبدأ بالمصغّرات');
-      expect(find.byKey(const Key('xe-folder-سالم|0911')), findsOneWidget,
-          reason: '🔴 لا مجلدَ لملف المريض');
-      expect(find.byKey(const Key('xe-folder-هند')), findsOneWidget);
+      expect(find.byKey(const Key('xe-clinic-grid')), findsOneWidget, reason: 'الهاتفُ يبدأ بالمصغّرات');
+      await enterClinic(t);
+      expect(find.byKey(const Key('xe-grid')), findsOneWidget);
+      expect(find.byKey(fSalem), findsOneWidget, reason: '🔴 لا مجلدَ لملف المريض');
+      expect(find.byKey(fHind), findsOneWidget);
       expect(find.byKey(const Key('xe-folder-فارغ')), findsNothing);
       expect(find.textContaining('2 صورة'), findsWidgets);
 
@@ -218,15 +241,16 @@ void main() {
       await t.pumpAndSettle();
       await t.enterText(find.byKey(const Key('xe-search')), 'هند');
       await t.pumpAndSettle();
-      expect(find.byKey(const Key('xe-folder-هند')), findsOneWidget);
-      expect(find.byKey(const Key('xe-folder-سالم|0911')), findsNothing);
+      expect(find.byKey(fHind), findsOneWidget);
+      expect(find.byKey(fSalem), findsNothing);
     });
 
     testWidgets('🔴 حذفُ صورةٍ من المجلد يصل الإعداداتَ والخزنةَ والحصة — والإلغاءُ لا يحذف',
         (t) async {
       await seed();
       await pumpExplorer(t);
-      await t.tap(find.byKey(const Key('xe-folder-سالم|0911')));
+      await enterClinic(t);
+      await t.tap(find.byKey(fSalem));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('xe-title')), findsOneWidget);
       expect(find.text('سالم'), findsWidgets);
@@ -261,16 +285,16 @@ void main() {
     testWidgets('🔴 حذفُ المجلد كاملاً يعود إلى الجذر ويُفرغ السطل', (t) async {
       await seed();
       await pumpExplorer(t);
-      await t.tap(find.byKey(const Key('xe-folder-هند')));
+      await enterClinic(t);
+      await t.tap(find.byKey(fHind));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('xe-delete-folder')));
       await t.pumpAndSettle();
       expect(find.textContaining('حذف مجلد'), findsOneWidget);
       await t.tap(find.byKey(const Key('xe-confirm-ok')));
       await t.pumpAndSettle();
-      expect(find.byKey(const Key('xe-folder-هند')), findsNothing,
-          reason: '🔴 المجلدُ باقٍ بعد حذفه');
-      expect(find.byKey(const Key('xe-folder-سالم|0911')), findsOneWidget);
+      expect(find.byKey(fHind), findsNothing, reason: '🔴 المجلدُ باقٍ بعد حذفه');
+      expect(find.byKey(fSalem), findsOneWidget);
       expect(bucketKeys('هند'), isEmpty);
       expect(fresh((c) => c.read(xrayStoreProvider).fileBytes)(kC), isNull);
       expect(t.takeException(), isNull);
@@ -279,10 +303,12 @@ void main() {
     testWidgets('§د المكتب: قائمةُ تفاصيلٍ افتراضياً وقائمةُ زرٍّ أيمن', (t) async {
       await seed();
       await pumpExplorer(t, desktop: true);
-      expect(find.byKey(const Key('xe-list')), findsOneWidget,
+      expect(find.byKey(const Key('xe-clinic-list')), findsOneWidget,
           reason: 'المكتبُ يبدأ بقائمة التفاصيل (كما في ويندوز)');
+      await enterClinic(t);
+      expect(find.byKey(const Key('xe-list')), findsOneWidget);
       expect(find.text('آخر تعديل'), findsOneWidget, reason: 'عمودٌ مكتبيٌّ إضافي');
-      final folder = find.byKey(const Key('xe-folder-هند'));
+      final folder = find.byKey(fHind);
       final c = t.getCenter(folder);
       final g = await t.startGesture(c, buttons: kSecondaryButton);
       await g.up();
@@ -328,7 +354,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const Key('xe-desktop')), findsOneWidget);
       expect(find.byType(Dialog), findsOneWidget);
-      expect(find.byKey(const Key('xe-folder-سالم|0911')), findsOneWidget);
+      expect(find.byKey(const Key('xe-clinic-ع1')), findsOneWidget);
     });
   });
 

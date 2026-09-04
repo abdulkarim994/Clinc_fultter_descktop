@@ -17,6 +17,8 @@ import 'dart:typed_data';
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/data/cloud/r2_client.dart'
     show R2HeadResult, XrayRemote;
+import 'package:dental_clinic_flutter/data/repositories/patients_repository.dart'
+    show patientKeyFor;
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
 import 'package:dental_clinic_flutter/features/xrays/xray_explorer_screen.dart';
 import 'package:flutter/material.dart';
@@ -96,6 +98,10 @@ void main() {
         kCloudOnly: {'name': '1000300533', 'createdAt': 1_700_200_000_000, 'clinic': 'ع1'},
       },
     });
+    // م354 — الشجرةُ من جدول xrays: صفٌّ لكل صورة داخل ع1.
+    for (final k in [kA, kB, kCloudOnly]) {
+      s.read(reposProvider).xrays.addXray('عماد المحمد', k, clinic: 'ع1', phone: '0912', bytes: 900);
+    }
     final store = s.read(xrayStoreProvider);
     final png = _png();
     for (final k in [kA, kB]) {
@@ -125,9 +131,12 @@ void main() {
     );
     await t.pump();
     await t.pump(const Duration(milliseconds: 300));
+    // م354 — الجذرُ مجلداتُ العيادات؛ ندخل «ع1» لنصل إلى مجلدات المرضى.
+    await t.tap(find.byKey(const Key('xe-clinic-ع1')));
+    await t.pumpAndSettle();
   }
 
-  const folderKey = Key('xe-folder-عماد المحمد|0912');
+  final folderKey = Key('xe-folder-${patientKeyFor(name: 'عماد المحمد', phone: '0912')}');
 
   testWidgets('🔴 ١) السهمُ إلى اليمين (arrow_back في RTL) والعدُّ في سطرٍ ثانٍ لا يزاحم الاسم',
       (t) async {
@@ -151,7 +160,8 @@ void main() {
   testWidgets('🔴 ٢) الصورةُ الغائبةُ محلياً تُسترجع من R2 فورَ دخول المجلد', (t) async {
     await seed();
     await pumpExplorer(t);
-    // (أيقونةُ المجلد نفسُها قد تطلب معاينةَ أوّل صورةٍ من الجذر — مقصود.)
+    // م354 — مستوياتُ المجلدات لا تطلب شيئاً من السحابة (معايناتٌ محلية فقط).
+    expect(remote.fetches, 0);
     await t.tap(find.byKey(folderKey));
     await t.pump(); // إطارُ الدخول — الطلبُ صدر
     expect(remote.fetches, greaterThan(0),
