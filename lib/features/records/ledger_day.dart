@@ -1,22 +1,28 @@
-/// م356 — **اليومُ المفتوحُ في «دخل اليوم» — هاتفٌ ومكتبٌ بودجةٍ واحدة**
+/// م356/م357 — **اليومُ المفتوحُ في «دخل اليوم» — هاتفٌ ومكتبٌ بودجاتٍ مشتركة**
 ///
 /// ## بلاغُ المالك (2026-09-04)
 ///
-/// «التاريخُ بدل أن يكتب السنة: الشهرُ وتاريخُ اليوم وجنبهم اليوم، والسنةُ
-/// فقط حين ننتقل إلى سنةٍ ماضية · نقرتان على البطاقة (نقرتان بالماوس على
-/// المكتب) ⇒ تتوهّج وتسمح بالسحب يميناً/يساراً (أو الأسهم على المكتب)
-/// للتنقّل بين إدخالات الأيام الماضية · لا يمكن التقدّمُ بعد اليوم الحقيقي ·
-/// نقرةٌ واحدة تُثبِّت اليومَ المختار ويتوقّف التوهّج · زرُّ + يفتح بتاريخ
-/// اليوم المفتوح · ضغطٌ مطوّل يعود فوراً لليوم».
+/// م356: «التاريخُ بدل أن يكتب السنة … نقرتان على البطاقة ⇒ تتوهّج وتسمح
+/// بالتنقّل بين الأيام الماضية · لا تقدّمَ بعد اليوم الحقيقي · نقرةٌ تُثبِّت ·
+/// زرُّ + بتاريخ اليوم المفتوح · ضغطٌ مطوّل يعود لليوم».
+///
+/// م357 (بعد تجربة 2298): «التوهّجُ قويٌّ جداً — اجعله بسيطاً حول حافة المربّع ·
+/// السحبُ ليس على المربّع بل على وسط الشاشة (بين البحث وشريط التنقّل) · اعكس
+/// الأسهمَ · تعليماتُ «اسحب للتنقّل» إشعارٌ ثانيتَين وسط الشاشة من الأسفل ·
+/// التاريخُ: الشهر رقم - اليوم رقم - اليوم كتابة».
 ///
 /// ## التصميم
 ///
 /// * **مصدرٌ واحد** [ledgerDayProvider] (`YYYY-MM-DD`) تقرؤه شاشتا الهاتف
 ///   والمكتب وزرُّ + وورقةُ الزيارة السريعة؛ و[ledgerDayArmedProvider] حالةُ
-///   التوهّج (التسليح).
-/// * **الاتجاه**: السحبُ يميناً / السهمُ الأيمن ⇒ يومٌ **أقدم** (الرجوعُ في
-///   العربية يميناً — كسهم الرجوع في م353)، والسحبُ يساراً / السهمُ الأيسر ⇒
-///   يومٌ أحدث بسقف اليوم الحقيقي ([shiftLedgerDay] لا تتجاوزه أبداً).
+///   التسليح.
+/// * **البطاقةُ** ([LedgerDayGestures]): نقرتان ⇒ تسليحٌ + إشعارُ تلميحٍ ثانيتَين
+///   + إطارٌ ذهبيٌّ رفيعٌ حول الحافة؛ نقرةٌ ⇒ تثبيت؛ ضغطٌ مطوّل ⇒ اليوم؛ وعلى
+///   المكتب تلتقط الأسهم.
+/// * **منطقةُ السحب** ([LedgerSwipeArea]) تُلبس جدولَ اليوم (وسطُ الشاشة) لا
+///   البطاقةَ: حين مُسلَّحاً، **سحبٌ يساراً / السهمُ الأيسر ⇒ يومٌ أقدم**،
+///   **سحبٌ يميناً / السهمُ الأيمن ⇒ يومٌ أحدث** بسقف اليوم الحقيقي
+///   ([shiftLedgerDay] لا تتجاوزه أبداً).
 /// * الدوالُّ نقيّةٌ ([ledgerDayLabel] · [shiftLedgerDay]) كي تُختبر وحدَها.
 library;
 
@@ -28,21 +34,26 @@ import 'package:flutter_riverpod/legacy.dart' show StateProvider;
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart' show getCurrentDate;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// أيامُ الأسبوع بفهرس `DateTime.weekday` (1 = الاثنين … 7 = الأحد).
 const List<String> kLedgerWeekdays = [
   'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد',
 ];
 
-const List<String> kLedgerMonths = [
-  'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
-  'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
-];
+/// نصُّ إشعار التلميح عند التسليح (الهاتف).
+const String kLedgerSwipeHint = 'اسحب يساراً للأيام السابقة ويميناً للعودة';
+
+/// نصُّ إشعار التلميح عند التسليح (المكتب).
+const String kLedgerArrowsHint = 'السهمُ الأيسر للأيام السابقة والأيمن للعودة';
+
+/// مدةُ إشعار التلميح.
+const Duration kLedgerHintDuration = Duration(seconds: 2);
 
 /// اليومُ المفتوحُ في دفتر اليوم — الافتراضُ اليومُ الحقيقي.
 final ledgerDayProvider = StateProvider<String>((_) => getCurrentDate());
 
-/// التسليح (التوهّج): بعد نقرتَين تسمح البطاقةُ بالتنقّل بين الأيام.
+/// التسليح: بعد نقرتَين تسمح منطقةُ السحب/الأسهم بالتنقّل بين الأيام.
 final ledgerDayArmedProvider = StateProvider<bool>((_) => false);
 
 String _two(int v) => v.toString().padLeft(2, '0');
@@ -50,13 +61,15 @@ String _two(int v) => v.toString().padLeft(2, '0');
 /// `YYYY-MM-DD` من تاريخ.
 String ymdOf(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${_two(d.month)}-${_two(d.day)}';
 
-/// «الجمعة 4 سبتمبر» — والسنةُ **فقط** حين تختلف عن سنة [today].
+/// «09-04 - الجمعة» (الشهر - اليوم - اسمُ اليوم)، والسنةُ **فقط** حين تختلف
+/// عن سنة [today]: «2025-12-31 - الأربعاء».
 String ledgerDayLabel(String ymd, {required String today}) {
   final d = DateTime.tryParse(ymd);
   if (d == null) return ymd;
   final t = DateTime.tryParse(today);
-  final base = '${kLedgerWeekdays[d.weekday - 1]} ${d.day} ${kLedgerMonths[d.month - 1]}';
-  return (t != null && t.year == d.year) ? base : '$base ${d.year}';
+  final md = '${_two(d.month)}-${_two(d.day)}';
+  final datePart = (t != null && t.year == d.year) ? md : '${d.year}-$md';
+  return '$datePart - ${kLedgerWeekdays[d.weekday - 1]}';
 }
 
 /// «دخل اليوم» لليوم الحقيقي، و«دخل يوم» لما سواه.
@@ -76,7 +89,14 @@ String shiftLedgerDay(String ymd, int delta, {required String today}) {
 /// زرّ + وورقة الزيارة السريعة)، وإلا `null` = السلوكُ القائم.
 String? ledgerOpenDayOrNull(String day) => day == getCurrentDate() ? null : day;
 
-/// غلافُ إيماءات البطاقة الخضراء — يُلبس بطاقةَ الهاتف وبطاقةَ المكتب معاً.
+/// يزيح اليومَ المفتوح (حين مُسلَّحاً): سالبٌ = أقدم، موجبٌ = أحدث بسقف اليوم.
+void shiftLedgerDayBy(WidgetRef ref, int delta) {
+  final n = ref.read(ledgerDayProvider.notifier);
+  n.state = shiftLedgerDay(n.state, delta, today: getCurrentDate());
+}
+
+/// غلافُ البطاقة الخضراء — نقرتان (تسليح + تلميح + إطارٌ رفيع) · نقرةٌ (تثبيت)
+/// · ضغطٌ مطوّل (اليوم) · الأسهمُ على المكتب. **لا سحبَ هنا** (م357).
 class LedgerDayGestures extends ConsumerStatefulWidget {
   const LedgerDayGestures({
     super.key,
@@ -109,14 +129,15 @@ class _LedgerDayGesturesState extends ConsumerState<LedgerDayGestures> {
   void _arm() {
     ref.read(ledgerDayArmedProvider.notifier).state = true;
     _focus.requestFocus();
+    // م357 — التعليماتُ إشعارٌ ثانيتَين وسط الشاشة من الأسفل، لا شريطاً في البطاقة.
+    showAppToast(
+      context,
+      widget.desktop ? kLedgerArrowsHint : kLedgerSwipeHint,
+      duration: kLedgerHintDuration,
+    );
   }
 
   void _disarm() => ref.read(ledgerDayArmedProvider.notifier).state = false;
-
-  void _shift(int delta) {
-    final n = ref.read(ledgerDayProvider.notifier);
-    n.state = shiftLedgerDay(n.state, delta, today: getCurrentDate());
-  }
 
   void _backToToday() {
     ref.read(ledgerDayProvider.notifier).state = getCurrentDate();
@@ -126,12 +147,13 @@ class _LedgerDayGesturesState extends ConsumerState<LedgerDayGestures> {
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
     if (!_armed) return KeyEventResult.ignored;
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
-    if (e.logicalKey == LogicalKeyboardKey.arrowRight) {
-      _shift(-1); // → الأقدم (اتجاهُ الرجوع في العربية)
+    // م357 — مقلوبٌ بطلب المالك: الأيسرُ أقدم، الأيمنُ أحدث (بسقف اليوم).
+    if (e.logicalKey == LogicalKeyboardKey.arrowLeft) {
+      shiftLedgerDayBy(ref, -1);
       return KeyEventResult.handled;
     }
-    if (e.logicalKey == LogicalKeyboardKey.arrowLeft) {
-      _shift(1); // ← الأحدث بسقف اليوم
+    if (e.logicalKey == LogicalKeyboardKey.arrowRight) {
+      shiftLedgerDayBy(ref, 1);
       return KeyEventResult.handled;
     }
     if (e.logicalKey == LogicalKeyboardKey.escape) {
@@ -139,15 +161,6 @@ class _LedgerDayGesturesState extends ConsumerState<LedgerDayGestures> {
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
-  }
-
-  void _onSwipe(DragEndDetails d) {
-    final v = d.primaryVelocity ?? 0;
-    if (v > 120) {
-      _shift(-1); // سحبٌ يميناً ⇒ يومٌ أقدم
-    } else if (v < -120) {
-      _shift(1); // سحبٌ يساراً ⇒ يومٌ أحدث (بسقف اليوم)
-    }
   }
 
   @override
@@ -163,60 +176,61 @@ class _LedgerDayGesturesState extends ConsumerState<LedgerDayGestures> {
         onDoubleTap: _arm,
         onTap: armed ? _disarm : null,
         onLongPress: _backToToday,
-        onHorizontalDragEnd: armed ? _onSwipe : null,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
-          decoration: BoxDecoration(
-            borderRadius: r,
-            boxShadow: armed
-                ? [
-                    BoxShadow(
-                      color: BrandColors.gold.withValues(alpha: .85),
-                      blurRadius: 18,
-                      spreadRadius: 1.5,
-                    ),
-                  ]
-                : const [],
-          ),
-          child: Stack(
-            children: [
-              widget.child,
-              if (armed)
-                Positioned(
-                  key: const Key('ledger-day-armed'),
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: IgnorePointer(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      decoration: BoxDecoration(
-                        color: const Color.fromRGBO(0, 0, 0, .28),
-                        borderRadius: BorderRadius.vertical(
-                          bottom: Radius.circular(widget.radius),
+        child: Stack(
+          children: [
+            widget.child,
+            // م357 — توهّجٌ بسيطٌ حول الحافة: إطارٌ ذهبيٌّ رفيعٌ وظلٌّ خفيف —
+            // كان ظلاً ذهبياً كثيفاً يغمر البطاقة.
+            if (armed)
+              Positioned.fill(
+                key: const Key('ledger-day-armed'),
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: r,
+                      border: Border.all(color: BrandColors.gold, width: 1.4),
+                      boxShadow: [
+                        BoxShadow(
+                          color: BrandColors.gold.withValues(alpha: .35),
+                          blurRadius: 6,
                         ),
-                      ),
-                      child: Text(
-                        widget.desktop
-                            ? '◂ ▸ الأسهم تنقّل بين الأيام · نقرة للتثبيت · ضغط مطوّل لليوم'
-                            : '◂ ▸ اسحب للتنقّل بين الأيام · نقرة للتثبيت · ضغط مطوّل لليوم',
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: BrandColors.goldLight,
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
+                      ],
                     ),
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
+    );
+  }
+}
+
+/// منطقةُ السحب — تُلبس جدولَ اليوم (وسطُ الشاشة بين البحث وشريط التنقّل):
+/// حين مُسلَّحاً، سحبٌ يساراً ⇒ يومٌ أقدم، وسحبٌ يميناً ⇒ يومٌ أحدث بسقف اليوم.
+/// غيرَ مُسلَّحٍ لا تلتقط شيئاً (التمريرُ العموديُّ للجدول لا يُمسّ في الحالَين).
+class LedgerSwipeArea extends ConsumerWidget {
+  const LedgerSwipeArea({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final armed = ref.watch(ledgerDayArmedProvider);
+    return GestureDetector(
+      key: const Key('ledger-swipe-area'),
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragEnd: armed
+          ? (d) {
+              final v = d.primaryVelocity ?? 0;
+              if (v < -120) {
+                shiftLedgerDayBy(ref, -1); // يساراً ⇒ أقدم
+              } else if (v > 120) {
+                shiftLedgerDayBy(ref, 1); // يميناً ⇒ أحدث (بسقف اليوم)
+              }
+            }
+          : null,
+      child: child,
     );
   }
 }

@@ -163,17 +163,20 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         _toolbar(clinicOpts, payOpts),
         _periodBar(),
         if (_activeFilters > 0) _activeChips(),
+        // م357 — منطقةُ السحب بين الأيام هي الجدولُ (وسطُ الشاشة) لا البطاقة.
         Expanded(
-          child: (all.isEmpty && expenseRows.isEmpty)
-              ? _empty(
-                  day == getCurrentDate()
-                      ? 'لا دخل مسجّل اليوم'
-                      : 'لا دخل مسجّل في هذا اليوم',
-                  'اضغط زر «+» لإضافة زيارة أو دفعة.',
-                )
-              : (rows.isEmpty
-                    ? _empty('لا نتائج', 'جرّب تعديل البحث أو الفلاتر.')
-                    : _LedgerTable(rows: rows, onRowMenu: _openRowMenu)),
+          child: LedgerSwipeArea(
+            child: (all.isEmpty && expenseRows.isEmpty)
+                ? _empty(
+                    day == getCurrentDate()
+                        ? 'لا دخل مسجّل اليوم'
+                        : 'لا دخل مسجّل في هذا اليوم',
+                    'اضغط زر «+» لإضافة زيارة أو دفعة.',
+                  )
+                : (rows.isEmpty
+                      ? _empty('لا نتائج', 'جرّب تعديل البحث أو الفلاتر.')
+                      : _LedgerTable(rows: rows, onRowMenu: _openRowMenu)),
+          ),
         ),
       ],
     );
