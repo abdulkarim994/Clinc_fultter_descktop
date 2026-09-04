@@ -169,6 +169,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
             cur: cur,
             showExpenses: _showExpenses,
             closed: _isDayClosed(day),
+            // م359 — الهالةُ على حافة البطاقة نفسِها.
+            armed: ref.watch(ledgerDayArmedProvider),
           ),
         ),
         _toolbar(clinicOpts, payOpts),
@@ -1663,6 +1665,7 @@ class _Header extends StatelessWidget {
     required this.cur,
     this.showExpenses = false,
     this.closed = false,
+    this.armed = false,
   });
   final String date;
   final LedgerTotals tot;
@@ -1671,6 +1674,9 @@ class _Header extends StatelessWidget {
 
   /// م104 — اليوم مُقفل (شارة في سطر العنوان).
   final bool closed;
+
+  /// م356/م359 — مُسلَّحةٌ للتنقّل بين الأيام: خطٌّ ذهبيٌّ رفيع على الحافة.
+  final bool armed;
 
   @override
   Widget build(BuildContext context) {
@@ -1709,11 +1715,15 @@ class _Header extends StatelessWidget {
       ),
     );
     return Container(
+      key: armed ? const Key('ledger-day-armed') : null,
       margin: const EdgeInsets.fromLTRB(12, 12, 12, 6),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         gradient: BrandColors.brandGradient,
         borderRadius: BorderRadius.circular(16),
+        // م359 — الهالةُ على الحافة نفسِها (لا طبقةً فوق البطاقة).
+        border: ledgerArmedBorder(armed),
+        boxShadow: ledgerArmedShadow(armed),
       ),
       child: Column(
         children: [

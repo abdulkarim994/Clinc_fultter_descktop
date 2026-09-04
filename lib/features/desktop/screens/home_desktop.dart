@@ -1688,6 +1688,8 @@ class _DeskDashboard extends ConsumerWidget {
                 count: tot.count,
                 closed: closed,
                 debt: '${n(tot.remaining)} $cur',
+                // م359 — الهالةُ على حافة البطاقة نفسِها.
+                armed: ref.watch(ledgerDayArmedProvider),
               ),
             ),
             const SizedBox(width: 8),
@@ -1910,11 +1912,15 @@ class _HeroCard extends StatelessWidget {
     required this.count,
     required this.closed,
     required this.debt,
+    this.armed = false,
   });
 
   final String date;
   final int count;
   final bool closed;
+
+  /// م356/م359 — مُسلَّحةٌ للتنقّل بين الأيام: خطٌّ ذهبيٌّ رفيع على الحافة.
+  final bool armed;
 
   /// الدين المتبقي اليوم — انتقل من بطاقة مستقلة إلى هنا فصار ظاهراً
   /// دائماً (كان يختفي عند عرض المصروفات في الترتيب القديم).
@@ -1926,11 +1932,15 @@ class _HeroCard extends StatelessWidget {
     final today = getCurrentDate();
     final dayLabel = appDigits(ledgerDayLabel(date, today: today));
     return Container(
+      key: armed ? const Key('ledger-day-armed') : null,
       width: 250,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         gradient: BrandColors.brandGradient,
         borderRadius: BorderRadius.circular(14),
+        // م359 — الهالةُ على الحافة نفسِها (لا طبقةً فوق البطاقة).
+        border: ledgerArmedBorder(armed),
+        boxShadow: ledgerArmedShadow(armed),
       ),
       // م146/ملحق — كانت الأسطر الثلاثة بارتفاعاتٍ صلبة تفيض بكسلاتٍ قليلة
       // مع مقاييس خطوطٍ مختلفة (كشفتها لقطات م146). FittedBox ينكمش
