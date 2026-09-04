@@ -949,21 +949,11 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> logout() async {
-    // م192/أ — حرّر مقعد هذا الجهاز على الخادم **قبل** إسقاط الجلسة (بعدها
-    // لا رمز وصول). أفضل جهد بسقف 4 ثوانٍ: فشله لا يؤخّر الخروج ولا يمنعه —
-    // الخادم يستصلح المقاعد الخاملة آلياً. يغطي كل مسارات الخروج (الإعدادات
-    // هاتفاً وكمبيوتر، شاشة التفعيل، الإعداد الإجباري، قفل الخمول) لأنها
-    // كلها تمرّ من هنا.
-    try {
-      final t = ref.read(transportProvider);
-      if (t is LicenseTransport) {
-        await (t as LicenseTransport)
-            .releaseDevice(ref.read(localDbProvider).deviceId)
-            .timeout(const Duration(seconds: 4));
-      }
-    } catch (_) {
-      /* أفضل جهد — المقعد يُستصلح آلياً بعد الخمول */
-    }
+    // م346 — 🔴 الخروجُ **لا يحرّر** مقعدَ الجهاز (كان م192/أ ينادي
+    // `release_my_device` هنا). قرارُ المالك: مقاعدُ الاشتراك للأجهزة
+    // الفيزيائية نفسِها مهما تكرّر الخروجُ والدخولُ وإعادةُ التثبيت، ولا
+    // تتحرّر إلا من لوحة التحكم (إبطالُ جهازٍ أو إعادةُ تعيين). والخادمُ
+    // (هجرة 0090) جعل `release_my_device` بلا أثرٍ للنسخ القديمة أيضاً.
     await ref.read(authServiceProvider).logout();
     ref.read(localDbProvider).setOwnerUid(null);
     // إصلاح تبديل الحساب: إبطال خدمتَي التخزين والترخيص كي يعيد الدخول

@@ -39,6 +39,7 @@ import 'xray_pipeline.dart'
 import 'xray_store.dart';
 import 'xray_viewer.dart';
 import '../staff/staff_gate.dart' show gateStaff;
+import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../../core/widgets/app_toast.dart' show captureAppToast, showAppToast;
 
 typedef XrayPick = Future<List<(String, Uint8List)>> Function();
@@ -313,7 +314,18 @@ class _XraySectionState extends ConsumerState<XraySection> {
   );
 
   // ── الرفع بدلالات anyQueued: متصل ⇒ تصريف فوري ──
+  /// م348 — رفعُ الأشعة موقوفٌ للحساب (من الخطة أو من اللوحة)؟ دفاعٌ ثانٍ
+  /// خلف إخفاء التبويب والأزرار — والخادمُ (storage_can_upload) ثالث.
+  bool _xrayBlocked() {
+    if (ref.read(xrayAllowedProvider)) return false;
+    if (mounted) {
+      showAppToast(context, 'رفع صور الأشعة غير متاح في خطتك الحالية.');
+    }
+    return true;
+  }
+
   Future<void> _upload() async {
+    if (_xrayBlocked()) return;
     final source = await _pickSource();
     if (source == null || !mounted) return;
     // م127 — إضافة صور الأشعة ضمن صلاحية إضافة الزيارات.
@@ -343,6 +355,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
   /// و`mounted` تسأل بعدها عن **إمكان العرض** لا عن جدوى العمل.
   Future<void> _ingestBytes(List<(String, Uint8List)> picked) async {
     if (picked.isEmpty || !mounted) return;
+    if (_xrayBlocked()) return; // م348 — يغطي مسارَ الكاميرا أيضاً
     if (!gateStaff(context, 'records.add')) return;
     setState(() => uploading = true);
 

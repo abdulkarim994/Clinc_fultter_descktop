@@ -15,6 +15,7 @@ library;
 import 'dart:convert';
 import 'dart:io' show Platform;
 
+import '../../core/device/hardware_id.dart' show HardwareId;
 import '../../data/db/local_db.dart';
 import '../../data/sync/transport.dart' show LicenseTransport;
 
@@ -57,6 +58,10 @@ class LicenseSnapshot {
   final bool deviceAllowed;
 
   bool get allowed => result == LicenseGateResult.allowed;
+
+  /// م348 — هل رفعُ صور الأشعة متاح؟ `allow_xray` الصريحةُ `false` وحدَها
+  /// توقفه؛ الغيابُ = مسموح (خططٌ قديمةٌ بلا المفتاح لا تتغيّر).
+  bool get xrayAllowed => features['allow_xray'] != false;
 
   /// حد العيادات الفعّال — 0 يعني بلا حدّ (غير معرّف).
   int get maxClinics => int.tryParse('${features['max_clinics'] ?? ''}') ?? 0;
@@ -144,15 +149,21 @@ class LicenseService {
   }
 
   /// حمولة الجهاز لـverify_license/activate_code.
-  Map<String, Object?> _device() => {
-    'device_id': _db.deviceId,
-    'platform': 'android',
-    'app_version': _appVersion,
-    // المرحلة ج — إثراء الجهاز لإدارته من اللوحة. os_version من dart:io بلا
-    // اعتمادية (يغطي «إصدار أندرويد»). model/brand يملؤهما تعزيزٌ لاحق
-    // (device_info_plus) إن لزم — والبنية تدعمهما أصلاً.
-    'os_version': _osVersion(),
-  };
+  Map<String, Object?> _device() {
+    // م346 — هويةُ المقعد: بصمةُ الجهاز الفيزيائيّ مهشَّرةً بالحساب. تُحذف
+    // حين لا بصمة (فشلٌ آمن: يعود الخادم إلى هوية التنصيب كما كان).
+    final hw = HardwareId.seatId(_db.getOwnerUid());
+    return {
+      'device_id': _db.deviceId,
+      'hw_id': ?hw,
+      'platform': 'android',
+      'app_version': _appVersion,
+      // المرحلة ج — إثراء الجهاز لإدارته من اللوحة. os_version من dart:io بلا
+      // اعتمادية (يغطي «إصدار أندرويد»). model/brand يملؤهما تعزيزٌ لاحق
+      // (device_info_plus) إن لزم — والبنية تدعمهما أصلاً.
+      'os_version': _osVersion(),
+    };
+  }
 
   static String _osVersion() {
     try {
@@ -372,6 +383,14 @@ class LicenseService {
     final f = _cache['features'];
     if (f is Map) return int.tryParse('${f['max_clinics'] ?? ''}') ?? 0;
     return 0;
+  }
+
+  /// م348 — رفعُ الأشعة من التخبئة (قبل أوّل حسمٍ حيّ أو أوفلاين).
+  /// نفسُ قاعدة [LicenseSnapshot.xrayAllowed]: `false` الصريحةُ وحدَها توقف.
+  bool cachedXrayAllowed() {
+    final f = _cache['features'];
+    if (f is Map) return f['allow_xray'] != false;
+    return true;
   }
 
   /// م192/ب — اختيار العيادات النشطة على الخادم ثم تحديث التخبئة بإعادة

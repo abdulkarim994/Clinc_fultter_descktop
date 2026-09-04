@@ -21,6 +21,7 @@ import '../../features/auth/license_service.dart';
 import '../../features/auth/clinic_pick_dialog.dart'
     show maybeShowClinicPick;
 import '../../features/xrays/storage_meter.dart';
+import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 class SubscriptionSection extends ConsumerStatefulWidget {
@@ -208,8 +209,12 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
             ),
           ),
           const SizedBox(height: 10),
-          _storageCard(meter),
-          const SizedBox(height: 10),
+          // م348 — شريطُ التخزين لا معنى له حين رفعُ الأشعة موقوفٌ للحساب
+          // (من الخطة أو من اللوحة) — فيُخفى معه.
+          if (ref.watch(xrayAllowedProvider)) ...[
+            _storageCard(meter),
+            const SizedBox(height: 10),
+          ],
           _card(
             title: 'تفاصيل الترخيص',
             child: Wrap(

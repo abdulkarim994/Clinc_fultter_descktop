@@ -221,9 +221,9 @@ abstract interface class LicenseTransport {
   /// فارغة يمسح الاختيار (يُلغي وضع القراءة-فقط حين يعود العدد ضمن الحد).
   Future<Map<String, Object?>> setActiveClinics(List<String> clinics);
 
-  /// م192/أ — release_my_device(device_id): تحرير مقعد هذا الجهاز عند
-  /// تسجيل الخروج، فلا يبقى صفّه فعّالاً يُحسب على حدّ الخطة بعد رحيله.
-  /// أفضل جهد: فشله لا يمنع الخروج (المقعد يُستصلح آلياً بعد الخمول).
+  /// release_my_device(device_id) — **لم يعد يُنادى من التطبيق** (م346):
+  /// المقاعدُ لا تتحرّر إلا من لوحة التحكم، والخادمُ (0090) جعل الدالةَ بلا
+  /// أثرٍ للنسخ القديمة. يبقى في العقد لتوافق المزوّرات، ويعيد false.
   Future<bool> releaseDevice(String deviceId);
 }
 
