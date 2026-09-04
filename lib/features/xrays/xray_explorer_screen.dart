@@ -1,4 +1,4 @@
-/// م352 — **مستكشفُ صور الأشعة — كلُّ صور الحساب بضغطةٍ واحدة**
+/// م352/م353 — **مستكشفُ صور الأشعة — كلُّ صور الحساب بضغطةٍ واحدة**
 ///
 /// ## بلاغُ المالك (2026-09-04)
 ///
@@ -8,6 +8,11 @@
 /// إمكانيةُ الحذف الحقيقيّ من داخل النافذة مع شريطٍ يوضّح المساحة المستخدمة
 /// والمتبقية … حذفُ المجلد كاملاً أو مشاركتُه zip … على الكمبيوتر والهاتف».
 ///
+/// وبعد أوّل تجربةٍ حيّة (م353): «السهمُ لازم يتّجه لليمين · الأزرارُ والخطُّ
+/// أصغر كي لا يُقطع الاسم · الصورُ تتحمّل بمجرد دخول المجلد (كانت مكسورةً حتى
+/// يُفتح قسمُ أشعة المريض) · مشاركةٌ متعددة كالمعرض لا zip فقط · زرُّ الرجوع
+/// يعود مستوىً واحداً».
+///
 /// ## التصميم
 ///
 /// * **ودجةٌ واحدةٌ للمنصّتين**: الهاتفُ يفتحها شاشةً كاملة، والمكتبُ نافذةً
@@ -15,18 +20,22 @@
 ///   (قائمةُ زرٍّ أيمن على المكتب، ورقةٌ سفلية على الهاتف)، لا في المنطق.
 /// * الحقيقةُ من `appConfigProvider` (يُعاد البناءُ مع كلِّ نبضةِ إعدادات
 ///   أو أشعة) عبر [buildXrayFolders] — لا حالةَ مكرَّرة.
+/// * **المصغّراتُ الغائبةُ محلياً تُسترجع من R2** بنفس آلية قسم الأشعة
+///   (`XrayThumbRestorer`): سبينرٌ ← صورةٌ، وتُطلب كلُّها فورَ دخول المجلد.
 /// * الحذفُ بالدلالة الكاملة المشتركة ([applyXrayDeletes]) خلف تأكيدٍ صريحٍ
 ///   وبوابةِ صلاحية `records.delete` — لا نافذةَ تراجعٍ هنا: المستكشفُ مكانُ
 ///   الحذف المتعمَّد لا العرَضيّ.
-/// * المشاركةُ zip: تُبنى في عزلةٍ (`compute`) ثم الهاتفُ يشارك والمكتبُ يحفظ
-///   حيث يختار — نفسُ نمط تصدير البيانات.
+/// * المشاركةُ بخيارَين: **zip واحد** أو **صورٌ متعددة** (كالمعرض) — الهاتفُ
+///   يشارك، والمكتبُ يحفظ حيث يختار (zip أو مجلد). النسخُ الكاملةُ الغائبةُ
+///   تُجلب من R2 قبل المشاركة، ولا تُستبدل بالمصغّرة إلا حين يتعذّر الجلب.
+/// * زرُّ الرجوع (النظام) يعود مستوىً واحداً: تحديدٌ ← مجلدٌ ← الجذر ← خروج.
 library;
 
-import 'dart:io' show File;
+import 'dart:io' show Directory, File;
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart'
-    show FileSaveLocation, XTypeGroup, getSaveLocation;
+    show FileSaveLocation, XTypeGroup, getDirectoryPath, getSaveLocation;
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -69,6 +78,9 @@ Future<void> openXrayExplorer(BuildContext context) {
   );
 }
 
+/// طريقةُ المشاركة التي يختارها المستخدم.
+enum XrayShareMode { zip, files }
+
 class XrayExplorerScreen extends ConsumerStatefulWidget {
   const XrayExplorerScreen({super.key, this.embedded = false});
 
@@ -81,6 +93,7 @@ class XrayExplorerScreen extends ConsumerStatefulWidget {
 
 class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
   XrayView _view = XrayView.grid;
+  bool _viewTouched = false;
   XraySort _sort = XraySort.newest;
   String _query = '';
   String? _openBucket; // null = جذرُ المجلدات
@@ -126,6 +139,40 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
       if (!mounted) return;
       ref.read(configRevProvider.notifier).state++;
       ref.read(xrayVersionProvider.notifier).state++;
+    });
+  }
+
+  /// م353 — فتحُ مجلدٍ يطلب فوراً استرجاعَ كلِّ مصغّراته الغائبة (لا انتظارَ
+  /// بناءِ كلِّ بلاطةٍ على حدة، ولا الذهابَ إلى ملف المريض أوّلاً).
+  void _openFolder(XrayFolder f) {
+    setState(() {
+      _openBucket = f.bucket;
+      _selected.clear();
+    });
+    _prefetchThumbs(f);
+  }
+
+  void _prefetchThumbs(XrayFolder f) {
+    final store = ref.read(xrayStoreProvider);
+    final restorer = ref.read(xrayThumbRestorerProvider);
+    if (restorer == null) return;
+    final online = ref.read(syncContextProvider).isOnline();
+    for (final it in f.items) {
+      if (store.thumbnailBytes(it.key) == null) {
+        restorer.request(it.key, online: online);
+      }
+    }
+  }
+
+  /// زرُّ الرجوع (النظام/الإيماءة) يعود **مستوىً واحداً**: تحديدٌ ← مجلدٌ ←
+  /// الجذر ← خروجٌ من الشاشة (كان يُغلق المستكشفَ كلَّه من داخل المجلد).
+  void _backOneLevel() {
+    setState(() {
+      if (_selected.isNotEmpty) {
+        _selected.clear();
+      } else {
+        _openBucket = null;
+      }
     });
   }
 
@@ -207,46 +254,160 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     _bump();
   }
 
-  // ── المشاركة zip ──────────────────────────────────────────────────────────
+  // ── المشاركة ─────────────────────────────────────────────────────────────
 
-  Future<void> _shareFolder(XrayFolder f) async {
+  /// يختار المستخدمُ طريقةَ المشاركة: zip واحد، أو صورٌ متعددة (كالمعرض).
+  /// على المكتب: حفظُ zip، أو حفظُ الصور في مجلد.
+  Future<XrayShareMode?> _pickShareMode(int count, bool desktop) {
+    return showDialog<XrayShareMode>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        key: const Key('xe-share-mode'),
+        title: Text(
+          desktop ? 'حفظ $count صورة' : 'مشاركة $count صورة',
+          style: const TextStyle(fontSize: 16),
+        ),
+        children: [
+          SimpleDialogOption(
+            key: const Key('xe-share-as-files'),
+            onPressed: () => Navigator.pop(c, XrayShareMode.files),
+            child: Row(
+              children: [
+                const Icon(Icons.photo_library_outlined, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    desktop
+                        ? 'حفظ الصور كملفاتٍ منفصلة في مجلد'
+                        : 'صورٌ متعددة — كما تُشارك من المعرض (واتساب وغيره)',
+                    style: const TextStyle(fontSize: 13.5),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SimpleDialogOption(
+            key: const Key('xe-share-as-zip'),
+            onPressed: () => Navigator.pop(c, XrayShareMode.zip),
+            child: Row(
+              children: [
+                const Icon(Icons.folder_zip_outlined, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    desktop ? 'حفظ ملف zip واحد' : 'ملف zip واحد',
+                    style: const TextStyle(fontSize: 13.5),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// النسخُ الكاملةُ للصور: محلياً، وإلا من R2 (وتُحفظ محلياً)، وإلا المصغّرة.
+  Future<(List<(String, Uint8List)> files, int lowRes, int missing)>
+      _collectFull(List<XrayItem> items) async {
+    final store = ref.read(xrayStoreProvider);
+    final remote = ref.read(r2ClientProvider);
+    final online = ref.read(syncContextProvider).isOnline();
+    final files = <(String, Uint8List)>[];
+    var lowRes = 0, missing = 0;
+    for (final (i, it) in items.indexed) {
+      Uint8List? b = store.fileBytes(it.key);
+      if (b == null && remote != null && online) {
+        try {
+          b = await remote.fetchBytes(it.key, thumb: false);
+          if (b != null && b.isNotEmpty) store.writeFileBytes(it.key, b);
+        } catch (_) {
+          b = null;
+        }
+      }
+      if (b == null || b.isEmpty) {
+        b = store.thumbnailBytes(it.key);
+        if (b != null) lowRes++;
+      }
+      if (b == null || b.isEmpty) {
+        missing++;
+        continue;
+      }
+      files.add((xrayZipEntryName(it, i), b));
+    }
+    return (files, lowRes, missing);
+  }
+
+  Future<void> _share(XrayFolder f, {List<String>? only}) async {
     if (_busy) return;
     if (!gateStaff(context, 'xrays.manage')) return;
+    final items = only == null
+        ? f.items
+        : [for (final i in f.items) if (only.contains(i.key)) i];
+    if (items.isEmpty) return;
+    final desktop = isDesktopUi(context);
+    final mode = await _pickShareMode(items.length, desktop);
+    if (mode == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      final store = ref.read(xrayStoreProvider);
-      final files = <(String, Uint8List)>[];
-      for (final (i, it) in f.items.indexed) {
-        final b = store.fullImageBytes(it.key);
-        if (b != null) files.add((xrayZipEntryName(it, i), b));
-      }
+      final (files, lowRes, missing) = await _collectFull(items);
+      if (!mounted) return;
       if (files.isEmpty) {
-        _toast('لا صورَ متاحةً محلياً في هذا المجلد للمشاركة.');
+        _toast('لا صورَ متاحةً — تحقّق من الاتصال ثم أعد المحاولة.');
         return;
       }
-      final zip = await compute(buildXrayZip, files);
-      final name = xrayZipFileName(f);
-      if (!mounted) return;
-      if (isDesktopUi(context)) {
-        final FileSaveLocation? loc = await getSaveLocation(
-          suggestedName: name,
-          acceptedTypeGroups: const [
-            XTypeGroup(label: 'ZIP', extensions: ['zip']),
-          ],
-        );
-        if (loc == null) return; // ألغى المستخدم — لا رسالةَ خطأ
-        var path = loc.path;
-        if (!path.toLowerCase().endsWith('.zip')) path = '$path.zip';
-        await File(path).writeAsBytes(zip, flush: true);
-        _toast('حُفظ ${files.length} صورة في $path');
+      final note = [
+        if (lowRes > 0) '$lowRes بدقةٍ منخفضة (تعذّر جلب الأصل)',
+        if (missing > 0) '$missing غيرُ متاحة',
+      ].join(' · ');
+      if (mode == XrayShareMode.zip) {
+        final zip = await compute(buildXrayZip, files);
+        final name = xrayZipFileName(f);
+        if (!mounted) return;
+        if (desktop) {
+          final FileSaveLocation? loc = await getSaveLocation(
+            suggestedName: name,
+            acceptedTypeGroups: const [
+              XTypeGroup(label: 'ZIP', extensions: ['zip']),
+            ],
+          );
+          if (loc == null) return; // ألغى المستخدم — لا رسالةَ خطأ
+          var path = loc.path;
+          if (!path.toLowerCase().endsWith('.zip')) path = '$path.zip';
+          await File(path).writeAsBytes(zip, flush: true);
+          _toast('حُفظ ${files.length} صورة في $path${note.isEmpty ? '' : ' — $note'}');
+        } else {
+          final dir = await getTemporaryDirectory();
+          final path = p.join(dir.path, name);
+          await File(path).writeAsBytes(zip, flush: true);
+          if (note.isNotEmpty) _toast(note);
+          await Share.shareXFiles(
+            [XFile(path, mimeType: 'application/zip')],
+            subject: 'صور أشعة — ${f.title}',
+          );
+        }
       } else {
-        final dir = await getTemporaryDirectory();
-        final path = p.join(dir.path, name);
-        await File(path).writeAsBytes(zip, flush: true);
-        await Share.shareXFiles(
-          [XFile(path, mimeType: 'application/zip')],
-          subject: 'صور أشعة — ${f.title}',
-        );
+        if (desktop) {
+          final dir = await getDirectoryPath();
+          if (dir == null) return;
+          for (final (name, bytes) in files) {
+            await File(p.join(dir, name)).writeAsBytes(bytes, flush: true);
+          }
+          _toast('حُفظت ${files.length} صورة في $dir${note.isEmpty ? '' : ' — $note'}');
+        } else {
+          final tmp = await getTemporaryDirectory();
+          final dir = Directory(
+            p.join(tmp.path, 'xray_share_${DateTime.now().millisecondsSinceEpoch}'),
+          )..createSync(recursive: true);
+          final xfiles = <XFile>[];
+          for (final (name, bytes) in files) {
+            final path = p.join(dir.path, name);
+            await File(path).writeAsBytes(bytes, flush: true);
+            xfiles.add(XFile(path, mimeType: 'image/jpeg'));
+          }
+          if (note.isNotEmpty) _toast(note);
+          await Share.shareXFiles(xfiles, subject: 'صور أشعة — ${f.title}');
+        }
       }
     } catch (e) {
       _toast('تعذّرت المشاركة: $e');
@@ -261,30 +422,21 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     final store = ref.read(xrayStoreProvider);
     final cfg = ref.read(appConfigProvider);
     final keys = [for (final i in f.items) i.key];
+    XrayItem? itemOf(String k) {
+      for (final i in f.items) {
+        if (i.key == k) return i;
+      }
+      return null;
+    }
     Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute(
         builder: (_) => XrayViewerScreen(
           keys_: keys,
           startIndex: index,
           bytesOf: store.fullImageBytes,
-          nameOf: (k) {
-            for (final i in f.items) {
-              if (i.key == k) return i.displayName;
-            }
-            return 'أشعة';
-          },
-          dateOf: (k) {
-            for (final i in f.items) {
-              if (i.key == k) return xrayDateLabel(i.createdAt);
-            }
-            return '';
-          },
-          tsOf: (k) {
-            for (final i in f.items) {
-              if (i.key == k) return i.createdAt;
-            }
-            return 0;
-          },
+          nameOf: (k) => itemOf(k)?.displayName ?? 'أشعة',
+          dateOf: (k) => xrayDateLabel(itemOf(k)?.createdAt ?? 0),
+          tsOf: (k) => itemOf(k)?.createdAt ?? 0,
           patientName: f.title,
           centerName: '${cfg['centerName'] ?? 'المركز'}',
           onDelete: (k) => _deleteItems(f, [k]),
@@ -316,7 +468,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           PopupMenuItem(
             key: Key('xe-ctx-share'),
             value: 'share',
-            child: Text('مشاركة المجلد (zip)'),
+            child: Text('مشاركة / حفظ الصور'),
           ),
           PopupMenuItem(
             key: Key('xe-ctx-delete'),
@@ -335,7 +487,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
               ListTile(
                 title: Text(f.title,
                     style: const TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: Text('${f.count} صورة · ${humanBytesAr(f.bytes)}'),
+                subtitle: Text(_countLabel(f)),
               ),
               ListTile(
                 key: const Key('xe-act-open'),
@@ -346,7 +498,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
               ListTile(
                 key: const Key('xe-act-share'),
                 leading: const Icon(Icons.ios_share_rounded),
-                title: const Text('مشاركة المجلد (zip)'),
+                title: const Text('مشاركة الصور (zip أو متعددة)'),
                 onTap: () => Navigator.pop(c, 'share'),
               ),
               ListTile(
@@ -365,16 +517,16 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     if (!mounted) return;
     switch (choice) {
       case 'open':
-        setState(() {
-          _openBucket = f.bucket;
-          _selected.clear();
-        });
+        _openFolder(f);
       case 'share':
-        await _shareFolder(f);
+        await _share(f);
       case 'delete':
         await _deleteFolder(f);
     }
   }
+
+  String _countLabel(XrayFolder f) =>
+      '${f.count} صورة${f.bytes > 0 ? ' · ${humanBytesAr(f.bytes)}' : ''}';
 
   // ── البناء ───────────────────────────────────────────────────────────────
 
@@ -417,20 +569,48 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
         ],
       ],
     );
+    // م353 — الرجوعُ مستوىً واحداً: يُلتقط زرُّ النظام ما دام هناك مستوىً أعلى.
+    final scoped = PopScope(
+      canPop: _openBucket == null && _selected.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _backOneLevel();
+      },
+      child: body,
+    );
     if (widget.embedded) {
-      return Material(color: BrandColors.surface, child: body);
+      return Material(color: BrandColors.surface, child: scoped);
     }
-    return Scaffold(backgroundColor: BrandColors.surface, body: SafeArea(child: body));
+    return Scaffold(
+      backgroundColor: BrandColors.surface,
+      body: SafeArea(child: scoped),
+    );
   }
 
-  bool _viewTouched = false;
+  /// زرٌّ مدمجٌ لشريط الأدوات — أصغرُ من الافتراضي كي تتّسع الأزرارُ الستّة
+  /// بجوار اسم المريض على الهاتف بلا قصّ (بلاغ المالك).
+  Widget _iconBtn({
+    required Key key,
+    required String tooltip,
+    required Widget icon,
+    VoidCallback? onPressed,
+  }) {
+    return IconButton(
+      key: key,
+      tooltip: tooltip,
+      icon: icon,
+      iconSize: 20,
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+      onPressed: onPressed,
+    );
+  }
 
   Widget _topBar(XrayFolder? cur, bool desktop) {
     final inFolder = cur != null;
-    final title = inFolder ? cur.title : 'صور الأشعة';
     return Container(
       key: const Key('xe-topbar'),
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+      padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(bottom: BorderSide(color: BrandColors.line)),
@@ -440,18 +620,19 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
         children: [
           Row(
             children: [
-              IconButton(
+              // م353 — `arrow_back` تنعكس في RTL فتشير إلى اليمين (اتجاهُ
+              // الرجوع في العربية) — كانت `arrow_forward` تشير إلى اليسار.
+              _iconBtn(
                 key: const Key('xe-back'),
                 tooltip: inFolder ? 'المجلدات' : (widget.embedded ? 'إغلاق' : 'رجوع'),
-                icon: Icon(inFolder
-                    ? Icons.arrow_forward_rounded
-                    : (widget.embedded ? Icons.close_rounded : Icons.arrow_forward_rounded)),
+                icon: Icon(
+                  !inFolder && widget.embedded
+                      ? Icons.close_rounded
+                      : Icons.arrow_back_rounded,
+                ),
                 onPressed: () {
                   if (inFolder) {
-                    setState(() {
-                      _openBucket = null;
-                      _selected.clear();
-                    });
+                    _backOneLevel();
                   } else {
                     Navigator.of(context).maybePop();
                   }
@@ -468,44 +649,37 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                           isDense: true,
                           border: InputBorder.none,
                         ),
+                        style: const TextStyle(fontSize: 13.5),
                         onChanged: (v) => setState(() => _query = v),
                       )
                     : Row(
                         children: [
                           if (inFolder) ...[
                             Text('صور الأشعة',
-                                style: TextStyle(fontSize: 12.5, color: BrandColors.mut)),
+                                style: TextStyle(fontSize: 11, color: BrandColors.mut)),
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 4),
-                              child: Icon(Icons.chevron_left_rounded, size: 16, color: BrandColors.mut),
+                              padding: const EdgeInsets.symmetric(horizontal: 2),
+                              child: Icon(Icons.chevron_left_rounded,
+                                  size: 14, color: BrandColors.mut),
                             ),
                           ],
                           Flexible(
                             child: Text(
-                              title,
+                              inFolder ? cur.title : 'صور الأشعة',
                               key: const Key('xe-title'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                            ),
-                          ),
-                          if (inFolder)
-                            Flexible(
-                              child: Padding(
-                                padding: const EdgeInsetsDirectional.only(start: 8),
-                                child: Text(
-                                  '${cur.count} صورة · ${humanBytesAr(cur.bytes)}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11.5, color: BrandColors.mut),
-                                ),
+                              style: TextStyle(
+                                fontSize: inFolder ? 14 : 15.5,
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
+                          ),
                         ],
                       ),
               ),
               if (!inFolder)
-                IconButton(
+                _iconBtn(
                   key: const Key('xe-search-toggle'),
                   tooltip: 'بحث',
                   icon: Icon(_searching ? Icons.search_off_rounded : Icons.search_rounded),
@@ -520,7 +694,9 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
               PopupMenuButton<XraySort>(
                 key: const Key('xe-sort'),
                 tooltip: 'ترتيب',
-                icon: const Icon(Icons.sort_rounded),
+                icon: const Icon(Icons.sort_rounded, size: 20),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                 initialValue: _sort,
                 onSelected: (s) => setState(() => _sort = s),
                 itemBuilder: (_) => const [
@@ -530,7 +706,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                   PopupMenuItem(value: XraySort.count, child: Text('عدد الصور')),
                 ],
               ),
-              IconButton(
+              _iconBtn(
                 key: const Key('xe-view-toggle'),
                 tooltip: _view == XrayView.grid ? 'عرض قائمة' : 'عرض مصغّرات',
                 icon: Icon(_view == XrayView.grid
@@ -542,17 +718,17 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                 }),
               ),
               if (inFolder) ...[
-                IconButton(
+                _iconBtn(
                   key: const Key('xe-share-zip'),
-                  tooltip: 'مشاركة المجلد (zip)',
+                  tooltip: 'مشاركة الصور (zip أو متعددة)',
                   icon: _busy
                       ? const SizedBox(
-                          width: 18, height: 18,
+                          width: 16, height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.ios_share_rounded),
-                  onPressed: _busy ? null : () => _shareFolder(cur),
+                  onPressed: _busy ? null : () => _share(cur),
                 ),
-                IconButton(
+                _iconBtn(
                   key: const Key('xe-delete-folder'),
                   tooltip: 'حذف المجلد كاملاً',
                   icon: const Icon(Icons.delete_forever_rounded, color: BrandColors.red),
@@ -561,11 +737,24 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
               ],
             ],
           ),
+          // م353 — عدُّ الصور وحجمُها سطرٌ ثانٍ صغير، لا يزاحم الاسمَ في السطر
+          // الأوّل (كان يُقصّ الاسمُ إلى «عما…»).
+          if (inFolder)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 40, bottom: 2),
+              child: Text(
+                _countLabel(cur),
+                key: const Key('xe-subtitle'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: BrandColors.mut),
+              ),
+            ),
           if (inFolder && _selected.isNotEmpty)
             Container(
               key: const Key('xe-selection-bar'),
               margin: const EdgeInsets.only(top: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
                 color: BrandColors.red.withValues(alpha: .08),
                 borderRadius: BorderRadius.circular(10),
@@ -576,24 +765,34 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                     child: Text('${_selected.length} محددة',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w800, color: BrandColors.red)),
+                        style: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w800, color: BrandColors.red)),
                   ),
                   const SizedBox(width: 4),
                   TextButton(
                     key: const Key('xe-select-all'),
+                    style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact, textStyle: const TextStyle(fontSize: 12)),
                     onPressed: () => setState(() {
                       _selected
                         ..clear()
                         ..addAll(cur.items.map((i) => i.key));
                     }),
-                    child: const Text('تحديد الكل'),
+                    child: const Text('الكل'),
                   ),
-                  TextButton(
+                  _iconBtn(
+                    key: const Key('xe-share-selected'),
+                    tooltip: 'مشاركة المحدد',
+                    icon: const Icon(Icons.ios_share_rounded),
+                    onPressed: _busy ? null : () => _share(cur, only: _selected.toList()),
+                  ),
+                  _iconBtn(
                     key: const Key('xe-delete-selected'),
+                    tooltip: 'حذف المحدد',
+                    icon: const Icon(Icons.delete_outline_rounded, color: BrandColors.red),
                     onPressed: () => _deleteItems(cur, _selected.toList()),
-                    child: const Text('حذف المحدد', style: TextStyle(color: BrandColors.red)),
                   ),
-                  IconButton(
+                  _iconBtn(
                     key: const Key('xe-selection-clear'),
                     tooltip: 'إلغاء التحديد',
                     icon: const Icon(Icons.close_rounded, size: 18),
@@ -620,14 +819,14 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     };
     return Container(
       key: const Key('xe-storage-bar'),
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
       color: Colors.white,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Icon(Icons.sd_storage_rounded, size: 16, color: BrandColors.mut),
+              Icon(Icons.sd_storage_rounded, size: 15, color: BrandColors.mut),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
@@ -635,7 +834,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                   key: const Key('xe-storage-used'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                 ),
               ),
               const SizedBox(width: 8),
@@ -645,7 +844,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                   key: const Key('xe-storage-remaining'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w700),
+                  style: TextStyle(fontSize: 11.5, color: color, fontWeight: FontWeight.w700),
                 ),
               ),
             ],
@@ -655,7 +854,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
             borderRadius: BorderRadius.circular(6),
             child: LinearProgressIndicator(
               value: ratio,
-              minHeight: 8,
+              minHeight: 7,
               backgroundColor: BrandColors.line,
               color: color,
             ),
@@ -678,11 +877,61 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
         ),
       );
 
+  // ── المصغّرات بثلاث حالات (كما في قسم الأشعة): صورة / سبينر / فشل ──────
+
+  /// بايتاتُ المصغّرة إن كانت محليةً؛ وإلا تُطلب من R2 (خلفياً) وتعود `null`.
+  Uint8List? _thumbOrRequest(String key) {
+    final store = ref.read(xrayStoreProvider);
+    final bytes = store.thumbnailBytes(key);
+    if (bytes != null) return bytes;
+    final restorer = ref.read(xrayThumbRestorerProvider);
+    if (restorer != null) {
+      restorer.request(key, online: ref.read(syncContextProvider).isOnline());
+    }
+    return null;
+  }
+
+  /// بلاطةُ مصغّرةٍ تملأ مساحتَها: صورةٌ، أو سبينرُ استرجاع، أو فشلٌ.
+  Widget _thumbTile(String key, {BorderRadius? radius}) {
+    final bytes = _thumbOrRequest(key);
+    if (bytes != null) {
+      return ClipRRect(
+        borderRadius: radius ?? BorderRadius.zero,
+        child: Image.memory(
+          bytes,
+          key: Key('xe-thumb-$key'),
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        ),
+      );
+    }
+    final restorer = ref.read(xrayThumbRestorerProvider);
+    final failed = restorer == null || restorer.isFailed(key);
+    return Container(
+      key: Key(failed ? 'xe-thumb-failed-$key' : 'xe-thumb-loading-$key'),
+      decoration: BoxDecoration(
+        color: failed
+            ? const Color.fromRGBO(239, 68, 68, .08)
+            : const Color.fromRGBO(27, 94, 71, .06),
+        borderRadius: radius,
+      ),
+      alignment: Alignment.center,
+      child: failed
+          ? const Icon(Icons.broken_image_outlined,
+              size: 22, color: Color.fromRGBO(239, 68, 68, .55))
+          : const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+    );
+  }
+
   // ── المجلدات ─────────────────────────────────────────────────────────────
 
   Widget _folderIcon(XrayFolder f, double size) {
-    final store = ref.read(xrayStoreProvider);
-    final thumb = f.items.isEmpty ? null : store.thumbnailBytes(f.items.first.key);
+    final first = f.items.isEmpty ? null : f.items.first.key;
+    final thumb = first == null ? null : _thumbOrRequest(first);
     return SizedBox(
       width: size,
       height: size,
@@ -719,10 +968,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
       child: InkWell(
         key: Key('xe-folder-${f.bucket}'),
         borderRadius: BorderRadius.circular(12),
-        onTap: () => setState(() {
-          _openBucket = f.bucket;
-          _selected.clear();
-        }),
+        onTap: () => _openFolder(f),
         onLongPress: () => _folderMenu(f),
         child: child,
       ),
@@ -765,7 +1011,9 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${f.count} صورة · ${humanBytesAr(f.bytes)}',
+                  _countLabel(f),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 10.5, color: BrandColors.mut),
                 ),
               ],
@@ -783,10 +1031,10 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           color: BrandColors.surface2,
           child: Row(
             children: [
-              Expanded(flex:5, child: Text('الاسم', style: _hdr)),
-              Expanded(flex:2, child: Text('الصور', style: _hdr)),
-              Expanded(flex:2, child: Text('الحجم', style: _hdr)),
-              if (desktop) Expanded(flex:3, child: Text('آخر تعديل', style: _hdr)),
+              Expanded(flex: 5, child: Text('الاسم', style: _hdr)),
+              Expanded(flex: 2, child: Text('الصور', style: _hdr)),
+              Expanded(flex: 2, child: Text('الحجم', style: _hdr)),
+              if (desktop) Expanded(flex: 3, child: Text('آخر تعديل', style: _hdr)),
               const SizedBox(width: 40),
             ],
           ),
@@ -835,7 +1083,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                       Expanded(
                         flex: 2,
                         child: Text(
-                          f.unsized > 0 && f.bytes == 0 ? 'تقديري' : humanBytesAr(f.bytes),
+                          f.bytes > 0 ? humanBytesAr(f.bytes) : 'تقديري',
                           style: _cell,
                         ),
                       ),
@@ -843,7 +1091,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                         Expanded(flex: 3, child: Text(xrayDateLabel(f.latestTs), style: _cell)),
                       SizedBox(
                         width: 40,
-                        child: IconButton(
+                        child: _iconBtn(
                           key: Key('xe-folder-menu-${f.bucket}'),
                           tooltip: 'خيارات',
                           icon: const Icon(Icons.more_vert_rounded, size: 18),
@@ -874,8 +1122,12 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     }
   }
 
+  String _itemCaption(XrayItem it) {
+    final d = xrayDateLabel(it.createdAt).split(' ').first;
+    return it.bytes > 0 ? '$d · ${humanBytesAr(it.bytes)}' : d;
+  }
+
   Widget _itemGrid(XrayFolder f, bool desktop) {
-    final store = ref.read(xrayStoreProvider);
     return GridView.builder(
       key: const Key('xe-items-grid'),
       padding: const EdgeInsets.all(12),
@@ -889,7 +1141,6 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
       itemBuilder: (_, i) {
         final it = f.items[i];
         final sel = _selected.contains(it.key);
-        final thumb = store.thumbnailBytes(it.key);
         return InkWell(
           key: Key('xe-item-${it.key}'),
           borderRadius: BorderRadius.circular(12),
@@ -908,14 +1159,9 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      ClipRRect(
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
-                        child: thumb == null
-                            ? ColoredBox(
-                                color: const Color(0xFFEDEFEE),
-                                child: Icon(Icons.image_not_supported_outlined, color: BrandColors.mut),
-                              )
-                            : Image.memory(thumb, fit: BoxFit.cover, gaplessPlayback: true),
+                      _thumbTile(
+                        it.key,
+                        radius: const BorderRadius.vertical(top: Radius.circular(11)),
                       ),
                       if (_selected.isNotEmpty)
                         Positioned(
@@ -940,8 +1186,9 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                       Text(
-                        '${xrayDateLabel(it.createdAt).split(' ').first} · '
-                        '${it.bytes > 0 ? humanBytesAr(it.bytes) : 'تقديري'}',
+                        _itemCaption(it),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 10.5, color: BrandColors.mut),
                       ),
                     ],
@@ -956,7 +1203,6 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
   }
 
   Widget _itemList(XrayFolder f, bool desktop) {
-    final store = ref.read(xrayStoreProvider);
     return Column(
       children: [
         Container(
@@ -965,12 +1211,12 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           color: BrandColors.surface2,
           child: Row(
             children: [
-              const SizedBox(width: 30),
-              Expanded(flex:5, child: Text('الاسم', style: _hdr)),
-              Expanded(flex:3, child: Text('التاريخ', style: _hdr)),
-              if (desktop) Expanded(flex:3, child: Text('العيادة', style: _hdr)),
-              Expanded(flex:2, child: Text('الحجم', style: _hdr)),
-              const SizedBox(width: 40),
+              const SizedBox(width: 36),
+              Expanded(flex: 5, child: Text('الاسم', style: _hdr)),
+              Expanded(flex: 3, child: Text('التاريخ', style: _hdr)),
+              if (desktop) Expanded(flex: 3, child: Text('العيادة', style: _hdr)),
+              Expanded(flex: 2, child: Text('الحجم', style: _hdr)),
+              const SizedBox(width: 36),
             ],
           ),
         ),
@@ -982,7 +1228,6 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
             itemBuilder: (_, i) {
               final it = f.items[i];
               final sel = _selected.contains(it.key);
-              final thumb = store.thumbnailBytes(it.key);
               return InkWell(
                 key: Key('xe-item-${it.key}'),
                 onTap: () => _onItemTap(f, i),
@@ -994,17 +1239,13 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                     children: [
                       SizedBox(
                         width: 30,
+                        height: 30,
                         child: _selected.isNotEmpty
                             ? Checkbox(
                                 value: sel,
                                 onChanged: (_) => _onItemTap(f, i),
                               )
-                            : ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: thumb == null
-                                    ? const Icon(Icons.image_outlined, size: 20)
-                                    : Image.memory(thumb, width: 26, height: 26, fit: BoxFit.cover),
-                              ),
+                            : _thumbTile(it.key, radius: BorderRadius.circular(4)),
                       ),
                       const SizedBox(width: 6),
                       Expanded(
@@ -1022,8 +1263,8 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                         child: Text(it.bytes > 0 ? humanBytesAr(it.bytes) : 'تقديري', style: _cell),
                       ),
                       SizedBox(
-                        width: 40,
-                        child: IconButton(
+                        width: 36,
+                        child: _iconBtn(
                           key: Key('xe-item-delete-${it.key}'),
                           tooltip: 'حذف الصورة',
                           icon: const Icon(Icons.delete_outline_rounded, size: 18, color: BrandColors.red),
