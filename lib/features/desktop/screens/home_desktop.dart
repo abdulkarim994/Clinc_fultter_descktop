@@ -1931,16 +1931,21 @@ class _HeroCard extends StatelessWidget {
     // م356 — «الجمعة 4 سبتمبر» (والسنةُ فقط حين تختلف عن سنة اليوم).
     final today = getCurrentDate();
     final dayLabel = appDigits(ledgerDayLabel(date, today: today));
-    return Container(
-      key: armed ? const Key('ledger-day-armed') : null,
-      width: 250,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        gradient: BrandColors.brandGradient,
-        borderRadius: BorderRadius.circular(14),
-        // م359 — الهالةُ على الحافة نفسِها (لا طبقةً فوق البطاقة).
-        border: ledgerArmedBorder(armed),
-        boxShadow: ledgerArmedShadow(armed),
+    // م361 — الهالةُ نابضةٌ حين التسليح (توأمُ الهاتف حرفياً).
+    return LedgerArmedGlow(
+      armed: armed,
+      builder: (context, border, shadow, child) => Container(
+        key: armed ? const Key('ledger-day-armed') : null,
+        width: 250,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          gradient: BrandColors.brandGradient,
+          borderRadius: BorderRadius.circular(14),
+          // م359 — الهالةُ على الحافة نفسِها (لا طبقةً فوق البطاقة).
+          border: border,
+          boxShadow: shadow,
+        ),
+        child: child,
       ),
       // م146/ملحق — كانت الأسطر الثلاثة بارتفاعاتٍ صلبة تفيض بكسلاتٍ قليلة
       // مع مقاييس خطوطٍ مختلفة (كشفتها لقطات م146). FittedBox ينكمش

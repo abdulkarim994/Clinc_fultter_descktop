@@ -201,19 +201,141 @@ class _LedgerDayGesturesState extends ConsumerState<LedgerDayGestures> {
 }
 
 /// م359 — هالةُ التسليح **على حافة البطاقة نفسِها**: خطٌّ ذهبيٌّ رفيع يتبع
-/// زوايا البطاقة، وظلٌّ ذهبيٌّ خفيفٌ جداً يلتصق بالحافة (لا يغمرها).
-/// تستعملها زخرفةُ بطاقة الهاتف وبطاقة المكتب مباشرةً.
-Border? ledgerArmedBorder(bool armed) =>
-    armed ? Border.all(color: BrandColors.gold, width: 1.2) : null;
+/// زوايا البطاقة، وظلٌّ ذهبيٌّ يلتصق بالحافة (لا يغمرها).
+///
+/// م361 — بلاغُ المالك: «اجعلها نابضةً خفيفة، هي الآن غير مبيَّنةٍ كثيراً».
+/// [t] شدّةُ النبضة (0 = أخفت ما تكون · 1 = أوضحها): تُغيّر **شفافيةَ**
+/// الخطِّ وسَعةَ الظلِّ وحدها — أمّا **سماكةُ الخطِّ فثابتة** (1.4) لأنها
+/// تدخل قياسَ الحاوية، فلو نبضت لاهتزّ محتوى البطاقةَ كلَّ إطار.
+Border? ledgerArmedBorder(bool armed, [double t = 1]) => armed
+    ? Border.all(
+        color: BrandColors.gold.withValues(alpha: .5 + .5 * t),
+        width: 1.4,
+      )
+    : null;
 
-List<BoxShadow>? ledgerArmedShadow(bool armed) => armed
+List<BoxShadow>? ledgerArmedShadow(bool armed, [double t = 1]) => armed
     ? [
         BoxShadow(
-          color: BrandColors.gold.withValues(alpha: .55),
-          blurRadius: 3,
+          color: BrandColors.gold.withValues(alpha: .20 + .45 * t),
+          blurRadius: 2 + 8 * t,
+          spreadRadius: .5 * t,
         ),
       ]
     : null;
+
+/// م361 — عددُ «الأنفاس» قبل أن تستقرَّ الهالةُ على أوضح حالاتها.
+///
+/// 🔴 **ولماذا منتهيةٌ لا أبدية**: رسمٌ متكرِّرٌ بلا نهايةٍ يعني إطاراً
+/// مجدولاً دائماً، فـ`pumpAndSettle` في اختبارات الودجات **لا يستقرُّ
+/// أبداً** ⇒ مهلةُ عشر دقائقَ وسقوطٌ كاذبٌ في كلِّ اختبارٍ يفتح البطاقةَ
+/// مسلَّحة (م356 وم358 يستعملانه حرفياً في ثمانية مواضع). فالنبضُ يلفت
+/// النظرَ ثمّ **يستقرُّ ظاهراً** — لا يخبو ولا يبقى يرمش إلى الأبد.
+const int kLedgerPulseBreaths = 5;
+
+/// زمنُ نصفِ النبضة (سطوعٌ أو خبوت) — النَّفَسُ الكاملُ ضِعفُه.
+const Duration kLedgerPulseHalf = Duration(milliseconds: 800);
+
+/// باني بطاقةٍ يتلقّى هالةَ النبضة الحاليّة (`null` حين لا تسليح).
+typedef LedgerGlowBuilder =
+    Widget Function(
+      BuildContext context,
+      Border? border,
+      List<BoxShadow>? shadow,
+      Widget? child,
+    );
+
+/// م361 — نبضةُ هالة التسليح: تُلبس **زخرفةَ** البطاقة (لا طبقةً فوقها،
+/// انظر م359) فتتبع حافتَها وزواياها تماماً. [child] يُمرَّر كما هو عبر
+/// [AnimatedBuilder] فلا يُعاد بناءُ محتوى البطاقة مع كلِّ إطارِ نبضة —
+/// المتغيّرُ هو الحاويةُ الخارجيةُ وحدَها (قاعدةُ الأداء الأولى).
+class LedgerArmedGlow extends StatefulWidget {
+  const LedgerArmedGlow({
+    super.key,
+    required this.armed,
+    required this.builder,
+    this.child,
+  });
+
+  final bool armed;
+  final LedgerGlowBuilder builder;
+  final Widget? child;
+
+  @override
+  State<LedgerArmedGlow> createState() => _LedgerArmedGlowState();
+}
+
+class _LedgerArmedGlowState extends State<LedgerArmedGlow>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+
+  /// عدَّادُ الأنفاس المكتملة — يوقف النبضَ عند [kLedgerPulseBreaths].
+  int _breaths = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(vsync: this, duration: kLedgerPulseHalf)
+      ..addStatusListener(_onStatus);
+    if (widget.armed) _start();
+  }
+
+  @override
+  void didUpdateWidget(LedgerArmedGlow old) {
+    super.didUpdateWidget(old);
+    if (widget.armed == old.armed) return;
+    if (widget.armed) {
+      _start();
+    } else {
+      _c.stop();
+      _breaths = 0;
+      // يستقرُّ عند الأوضح كي لا يبدأ التسليحُ القادمُ بوميضٍ مفاجئ
+      // (البدايةُ من الصفر تجعله يظهر تدريجاً — انظر [_start]).
+      _c.value = 1;
+    }
+  }
+
+  void _start() {
+    _breaths = 0;
+    _c.forward(from: 0);
+  }
+
+  void _onStatus(AnimationStatus s) {
+    if (!mounted || !widget.armed) return;
+    if (s == AnimationStatus.completed) {
+      _breaths++;
+      if (_breaths < kLedgerPulseBreaths) _c.reverse();
+    } else if (s == AnimationStatus.dismissed) {
+      _c.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.armed) {
+      return widget.builder(context, null, null, widget.child);
+    }
+    return AnimatedBuilder(
+      animation: _c,
+      child: widget.child,
+      builder: (context, child) {
+        final t = Curves.easeInOut.transform(_c.value);
+        return widget.builder(
+          context,
+          ledgerArmedBorder(true, t),
+          ledgerArmedShadow(true, t),
+          child,
+        );
+      },
+    );
+  }
+}
 
 /// منطقةُ السحب — تُلبس جدولَ اليوم (وسطُ الشاشة بين البحث وشريط التنقّل):
 /// حين مُسلَّحاً، سحبٌ يساراً ⇒ يومٌ أقدم، وسحبٌ يميناً ⇒ يومٌ أحدث بسقف اليوم.

@@ -37,6 +37,18 @@ void main() {
   final year = '${DateTime.now().year}';
   final month = '${DateTime.now().month}'.padLeft(2, '0');
 
+  /// 🔴 قنبلةُ تاريخٍ انفجرت (2026-09-05، رصدُها في م361): الأيامُ كانت
+  /// مثبَّتةً 05/06/07 من الشهر الجاري بنيّة «أيامٍ ماضية». وحين صار
+  /// **اليومُ** أحدَها دخل صفُّ الشهر في المدى الافتراضي لكشف الحساب
+  /// (اليومُ وحدَه) فسقط اختباران بلا أيِّ تغييرٍ في الكود — ثلاثةُ أيامٍ
+  /// من كلِّ شهرٍ كانت حمراءَ كذباً. الأيامُ الآن **بعيدةٌ عن اليوم دائماً
+  /// وفي الشهر نفسِه**: 01–03 عادةً، و26–28 لو كنّا في أوّل ثلاثة أيام
+  /// (كلُّها موجودةٌ في كلِّ شهرٍ حتى شباط) — فأرقامُ الشهرية
+  /// (1400 إيراد · 700 طبيب · 700 عيادة · 100 مصروف) كما هي حرفياً.
+  final dayBase = DateTime.now().day <= 3 ? 26 : 1;
+  String pastDay(int i) =>
+      '$year-$month-${(dayBase + i).toString().padLeft(2, '0')}';
+
   Future<void> boot(WidgetTester tester, {bool todayRow = false}) async {
     final c = ProviderContainer(
       overrides: [
@@ -57,7 +69,7 @@ void main() {
       config(),
       SaveRecordInput(
         name: 'أحمد',
-        date: '$year-$month-05',
+        date: pastDay(0),
         amount: 1000,
         clinic: 'ع1',
         service: 'حشو',
@@ -69,7 +81,7 @@ void main() {
       config(),
       SaveRecordInput(
         name: 'هدى',
-        date: '$year-$month-06',
+        date: pastDay(1),
         amount: 400,
         clinic: 'ع2',
         service: 'حشو',
@@ -78,7 +90,7 @@ void main() {
     );
     repos.expenses.upsert({
       'id': 'exp-1',
-      'date': '$year-$month-07',
+      'date': pastDay(2),
       'amount': 100,
       'category': 'كهرباء',
       'payment': 'كاش',
