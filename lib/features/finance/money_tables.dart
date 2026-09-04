@@ -460,13 +460,18 @@ final patientsPageEnabledProvider = Provider<bool>(
 /// ولا خطرَ جديد. وحينَ يُشغَّل، لا يلمس [dayTablesProvider] الكاملَ إطلاقاً.
 /// (وهذا نفسُ صنفِ العطل الذي أوقف وصلَ المرحلةِ ٣ — وهنا عُرف سببُه فأُزيل
 /// بالتصميم لا بالتراجع.)
-final dayTablesProvider = Provider<DayTables>((ref) {
+final dayTablesProvider = Provider<DayTables>(
+    (ref) => ref.watch(dayTablesForProvider(getCurrentDate())));
+
+/// م356 — نفسُ [dayTablesProvider] **ليومٍ محدَّد** (`YYYY-MM-DD`): دفترُ
+/// اليوم صار يتنقّل بين الأيام الماضية، فالقراءةُ المقصورةُ تُقصَر على اليوم
+/// المفتوح لا على اليوم الحقيقي وحدَه. الجسمُ هو هو حرفياً.
+final dayTablesForProvider = Provider.family<DayTables, String>((ref, day) {
   // نفسُ النبضات التي يراقبها المصدرُ الكامل — فلا يُفقد إبطالٌ.
   ref.watch(patientsRevProvider);
   ref.watch(financeRevProvider);
   ref.watch(apptRevProvider);
   final repos = ref.watch(reposProvider);
-  final day = getCurrentDate();
 
   final records =
       repos.records.getForIncomeDay(day).cast<Map<String, Object?>>();

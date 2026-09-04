@@ -211,12 +211,9 @@ void main() {
       }
     }
 
-    List<String> bucketKeys(String bucket) => fresh((c) {
-      final cfg = c.read(reposProvider).settings.get('app.config');
-      final px = cfg is Map ? cfg['patientXrays'] : null;
-      final l = px is Map ? px[bucket] : null;
-      return l is List ? l.map((e) => '$e').toList() : const [];
-    });
+    // م355/ج — المعرضُ في جدول xrays: الحذفُ شاهدةٌ على الصف (لا إعدادات).
+    Object? rowOf(String key) =>
+        fresh((c) => c.read(reposProvider).xrays.getById(key));
 
     testWidgets('🔴 المجلداتُ بأسماء المرضى، وشريطُ المساحة، وتبديلُ العرض والبحث',
         (t) async {
@@ -266,7 +263,7 @@ void main() {
       expect(find.byKey(const Key('xe-confirm-delete')), findsOneWidget);
       await t.tap(find.byKey(const Key('xe-confirm-cancel')));
       await t.pumpAndSettle();
-      expect(bucketKeys('سالم|0911'), [kA, kB], reason: 'الإلغاءُ لا يحذف شيئاً');
+      expect(rowOf(kA), isNotNull, reason: 'الإلغاءُ لا يحذف شيئاً');
 
       // تأكيد ⇒ حذفٌ حقيقيٌّ في المواضع الثلاثة.
       await t.tap(find.byKey(const Key('xe-item-delete-$kA')));
@@ -275,7 +272,8 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const Key('xe-item-$kA')), findsNothing,
           reason: '🔴 الصورةُ باقيةٌ في العرض بعد الحذف');
-      expect(bucketKeys('سالم|0911'), [kB], reason: 'الإعدادات');
+      expect(rowOf(kA), isNull, reason: 'شاهدةٌ على صف الجدول (م355/ج)');
+      expect(rowOf(kB), isNotNull);
       expect(fresh((c) => c.read(xrayStoreProvider).fileBytes)(kA), isNull, reason: 'الخزنة');
       expect(fresh((c) => c.read(storageMeterProvider).sizeOf(kA)), 0, reason: 'الحصة');
       expect(fresh((c) => c.read(xrayStoreProvider).fileBytes)(kB), isNotNull,
@@ -295,7 +293,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(fHind), findsNothing, reason: '🔴 المجلدُ باقٍ بعد حذفه');
       expect(find.byKey(fSalem), findsOneWidget);
-      expect(bucketKeys('هند'), isEmpty);
+      expect(rowOf(kC), isNull, reason: 'شاهدةٌ على الصف');
       expect(fresh((c) => c.read(xrayStoreProvider).fileBytes)(kC), isNull);
       expect(t.takeException(), isNull);
     });
@@ -385,7 +383,9 @@ void main() {
           reason: 'الدلالةُ خرجت من القسم إلى xray_delete.dart');
       expect(explorer.contains('enqueuePendingDelete('), isFalse);
       final shared = _live('lib/features/xrays/xray_delete.dart');
-      for (final s in ['removeXrayKeyFromConfig(', 'store.deleteXray(', 'meter.removeKey(', 'markXrayDeleted(', 'enqueuePendingDelete(', 'meter.reportUp()', 'drainNow()']) {
+      // م355/ج — لا كتابةَ إعداداتٍ في الحذف (المعرضُ في الجدول).
+      expect(shared.contains('removeXrayKeyFromConfig('), isFalse);
+      for (final s in ['store.deleteXray(', 'meter.removeKey(', 'markXrayDeleted(', 'enqueuePendingDelete(', 'meter.reportUp()', 'drainNow()']) {
         expect(shared, contains(s), reason: 'خطوةُ الحذف «$s» غائبةٌ من الدالة المشتركة');
       }
     });

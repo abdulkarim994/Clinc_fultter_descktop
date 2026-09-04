@@ -41,7 +41,11 @@ class AddRecordDockRequest {
     this.editEntry,
     this.editKind = 'r',
     this.editDebt,
+    this.initialDate,
   });
+
+  /// م356 — تاريخُ الإدخال الافتراضي (اليومُ المفتوحُ في دفتر اليوم).
+  final String? initialDate;
 
   /// وضع التعديل: السجل/التركيبة الأصلية (null = زيارة جديدة).
   final Map<String, Object?>? editEntry;
@@ -184,13 +188,14 @@ class _AddRecordSidePanelState extends ConsumerState<AddRecordSidePanel> {
                         // مفتاحٌ مقترن بهوية الطلب: تبديل «جديد↔تعديل» أو
                         // سجلٍ لآخر يعيد إنشاء حالة النموذج بلا تسرّب حقول.
                         key: ValueKey(
-                          'panel-${req.isEdit ? '${req.editKind}-${req.editEntry!['id']}' : 'new'}',
+                          'panel-${req.isEdit ? '${req.editKind}-${req.editEntry!['id']}' : 'new-${req.initialDate ?? ''}'}',
                         ),
                         compact: true,
                         horizontal: true,
                         editEntry: req.editEntry,
                         editKind: req.editKind,
                         editDebt: req.editDebt,
+                        initialDate: req.initialDate,
                         onSaved: _close,
                       ),
                     ),

@@ -18,7 +18,6 @@ import '../core/auth/auth_contracts.dart'
     show RegisterOutcome, SdkSessionBridge;
 import '../core/app_version.dart' show appVersion;
 import '../core/error_log.dart' show errorLogFile, recordError;
-import '../core/app_build.dart' show kAppStage;
 import '../data/cloud/cloud_config.dart';
 import '../data/cloud/gotrue_client.dart';
 import '../data/cloud/session_store.dart' show SessionStore;
@@ -340,7 +339,10 @@ final licenseServiceProvider = Provider<LicenseService>((ref) {
   return LicenseService(
     ref.watch(localDbProvider),
     cloud: t is LicenseTransport ? t as LicenseTransport : null,
-  )..appVersion = kAppStage;
+  // م355/ج-2 — النسخةُ الحقيقيةُ المثبَّتة (كانت `kAppStage` المجمَّدة على
+  // «v78» — فكلُّ أجهزة الخادم تقول v78 ولا يُعرف من حُدِّث). في الاختبارات
+  // (بلا `initAppVersion`) تسقط إلى `kAppStage` كما كان حرفياً.
+  )..appVersion = appVersion;
 });
 
 // ── الشبكة الموحدة (م25 — توأم network.service.js) ─────────────────────────
@@ -450,15 +452,10 @@ final xrayPipelineProvider = Provider<XrayPipeline?>((ref) {
     store: ref.watch(xrayStoreProvider),
     remote: remote,
     meter: ref.watch(storageMeterProvider), // م134 — حارس ومحاسب الحصة
+    // م355/ج — لا إعادةَ تخطيطٍ في الإعدادات بعدُ (المعرضُ في جدول xrays
+    // والصفُّ الجديدُ يحمل المفتاحَ والاسم) — نبضةُ عرضٍ فقط.
     remapConfigKey: (tempKey, serverKey, patient) {
-      final repos = ref.read(reposProvider);
-      final v = repos.settings.get('app.config');
-      final cfg = v is Map ? Map<String, Object?>.from(v) : <String, Object?>{};
-      repos.settings.set(
-        'app.config',
-        remapXrayKeyInConfig(cfg, patient, tempKey, serverKey),
-      );
-      ref.read(configRevProvider.notifier).state++;
+      ref.read(xrayVersionProvider.notifier).state++;
     },
   );
 });
@@ -701,7 +698,6 @@ void applyAutoSync(dynamic ref) {
       runXrayBackfillIfNeeded(
         db: ref.read(localDbProvider) as LocalDb,
         repos: ref.read(reposProvider) as Repositories,
-        cfg: Map<String, Object?>.from(cfg),
         uid: auth.user.uid,
         meter: ref.read(storageMeterProvider) as StorageMeter,
       );

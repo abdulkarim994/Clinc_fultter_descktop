@@ -34,6 +34,7 @@ import 'add_record_screen.dart' show openAddRecordSheet;
 import 'analysis_actions.dart' show promptAddAnalysisToVisit;
 import 'day_close_store.dart' show DayCloseStore, confirmClosedDayWrite;
 import 'home_logic.dart' hide JMap;
+import 'ledger_day.dart';
 import 'pay_breakdown_dialog.dart' show MixedPayCell;
 // م168 — حارسا الرؤية المركزيان للتحاليل الثلاثية (اختفاء شامل عند الإيقاف).
 import '../settings/analyses3.dart'
@@ -44,8 +45,8 @@ import '../staff/staff_store.dart' show StaffStore;
 import '../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin;
 import '../finance/money_tables.dart'
     show
+        dayTablesForProvider,
         dayTablesFromFull,
-        dayTablesProvider,
         moneyTablesProvider,
         scopedDayReadsProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -99,14 +100,17 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     // عند الإطفاء يُعاد `moneyTablesProvider` نفسُه حرفياً).
     // م303/ي-9 — عند الإطفاء (وهو المشحون) تُراقَب الجداولُ الكاملةُ
     // **مباشرةً كما كان** — لا مزوّدَ وسيطاً (انظر [dayTablesProvider]).
+    // م356 — اليومُ المفتوح (نقرتان على البطاقة ثم سحبٌ/أسهم للتنقّل).
+    final day = ref.watch(ledgerDayProvider);
     final src = ref.watch(scopedDayReadsProvider)
-        ? ref.watch(dayTablesProvider)
+        ? ref.watch(dayTablesForProvider(day))
         : dayTablesFromFull(ref.watch(moneyTablesProvider));
     final cur = ref.watch(currencyProvider);
     final all = todayLedgerRows(
       src.records,
       src.prosthetics,
       src.debts,
+      day: day,
     );
     final clinicOpts = (<String>{for (final r in all) r.clinic}.toList())
       ..sort();
@@ -125,7 +129,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       _sort,
     );
     final expenseRows = _showExpenses
-        ? _todayExpenseRows(_period, _query)
+        ? _todayExpenseRows(_period, _query, day)
         : const <LedgerRow>[];
     final rows = [...income, ...expenseRows];
     // م151 — قيم التحاليل تدخل ملخص اليوم مرةً واحدة (من صفوفها المالية
@@ -136,6 +140,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       dayAnalysesTotals(
         // م230 — نفسُ القائمةِ المذكّرةِ أعلاه (كانت مسحاً رابعاً كاملاً).
         src.records,
+        day: day,
         nameQuery: _query,
         clinics: _clinics,
         payments: _payments,
@@ -146,12 +151,14 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
 
     return Column(
       children: [
-        _Header(
-          date: getCurrentDate(),
-          tot: tot,
-          cur: cur,
-          showExpenses: _showExpenses,
-          closed: _isTodayClosed(),
+        LedgerDayGestures(
+          child: _Header(
+            date: day,
+            tot: tot,
+            cur: cur,
+            showExpenses: _showExpenses,
+            closed: _isDayClosed(day),
+          ),
         ),
         _toolbar(clinicOpts, payOpts),
         _periodBar(),
@@ -159,7 +166,9 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         Expanded(
           child: (all.isEmpty && expenseRows.isEmpty)
               ? _empty(
-                  'لا دخل مسجّل اليوم',
+                  day == getCurrentDate()
+                      ? 'لا دخل مسجّل اليوم'
+                      : 'لا دخل مسجّل في هذا اليوم',
                   'اضغط زر «+» لإضافة زيارة أو دفعة.',
                 )
               : (rows.isEmpty
@@ -171,9 +180,10 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   }
 
   /// صفوف مصروفات اليوم (خصمٌ من الدخل) — تُلحَق بالجدول حين تُفعّل.
-  List<LedgerRow> _todayExpenseRows(LedgerPeriod? period, String query) {
+  List<LedgerRow> _todayExpenseRows(LedgerPeriod? period, String query,
+      [String? day]) {
     final repos = ref.read(reposProvider);
-    final today = getCurrentDate();
+    final today = day ?? _day; // م356 — اليومُ المفتوح
     final q = query.trim();
     final out = <LedgerRow>[];
     for (final e in repos.expenses.getByDay(today)) {
@@ -260,20 +270,21 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     // هذا المسارُ عند الطلب بقي على القراءة المباشرة — فكلُّ فتحةِ قائمةٍ
     // تمسح السجلاتِ مرتين والتركيباتِ والديونَ مرةً لكلٍّ.
     final tb = ref.read(scopedDayReadsProvider)
-        ? ref.read(dayTablesProvider)
+        ? ref.read(dayTablesForProvider(_day))
         : dayTablesFromFull(ref.read(moneyTablesProvider));
     // م303 — فهرسُ العلامات من `analysisRows`: صفوفُ اليوم وحدَها **لا
     // تكفيه** (تحليلُ أمسِ لزيارةٍ وصل مالُها اليوم).
     final analIndex = buildAnalysisIndex(tb.analysisRows);
-    final dayRows = todayLedgerRows(tb.records, tb.prosthetics, tb.debts);
+    final dayRows =
+        todayLedgerRows(tb.records, tb.prosthetics, tb.debts, day: _day);
     final rowAnalyses =
-        analysisRowMarks(dayRows, analIndex, getCurrentDate())[row.id] ??
+        analysisRowMarks(dayRows, analIndex, _day)[row.id] ??
             const <AnalysisLink>[];
     // م168 — حارسا الرؤية المركزيان: العرض («التحاليل ✓») تاريخيٌّ حتى
     // يوم الإيقاف، والإضافة/الحذف بالتفعيل وحده فيختفيان فور الإيقاف.
     final triCfg = ref.read(appConfigProvider);
     final triOn = triAnalysesEnabled(triCfg);
-    final triSee = triVisibleOnDate(triCfg, getCurrentDate());
+    final triSee = triVisibleOnDate(triCfg, _day);
     Widget item({
       required IconData icon,
       required String label,
@@ -380,7 +391,10 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                       name: row.name,
                       clinic: row.clinic == kNoClinic ? '' : row.clinic,
                       phone: row.phone,
-                      onFullOptions: () => openAddRecordSheet(context),
+                      // م356 — بتاريخ اليوم المفتوح في الدفتر.
+                      initialDate: ledgerOpenDayOrNull(_day),
+                      onFullOptions: () => openAddRecordSheet(context,
+                          initialDate: ledgerOpenDayOrNull(_day)),
                     );
                   },
                 ),
@@ -627,7 +641,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       patientName: row.name,
       patientId: rec?['patient_id'] as String?,
       clinic: row.clinic == kNoClinic ? '' : row.clinic,
-      date: '${rec?['date'] ?? getCurrentDate()}',
+      date: '${rec?['date'] ?? _day}',
       incomeDate: rec?['incomeDate'] as String?,
     );
     if (added && mounted) setState(() {});
@@ -746,7 +760,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         !await confirmClosedDayWrite(
           context,
           repos.settings,
-          getCurrentDate(),
+          _day,
         )) {
       return;
     }
@@ -1053,13 +1067,14 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   /// (username فارغ = الكل)، بإجمالياتٍ توأم تقرير قفل اليوم.
   Future<void> _printShiftReport(String username, String display) async {
     final repos = ref.read(reposProvider);
-    final today = getCurrentDate();
+    final today = _day; // م356 — اليومُ المفتوح في الدفتر
     // م262/ب-5 — المصدرُ المذكَّر بدل ثلاثِ قراءاتٍ كاملةٍ لكلِّ تقرير.
     final tbRep = ref.read(moneyTablesProvider);
     final all = todayLedgerRows(
       tbRep.records,
       tbRep.prosthetics,
       tbRep.debts,
+      day: _day, // م356 — تقاريرُ اليوم المفتوح
     ).reversed.toList();
     final rowsAll = [...all, ..._todayExpenseRows(null, '').reversed];
     final rows = username.isEmpty
@@ -1080,6 +1095,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       dayAnalysesTotals(
         // م230 — نفسُ القائمةِ المذكّرةِ أعلاه (كانت مسحاً رابعاً كاملاً).
         ref.read(moneyTablesProvider).records,
+        day: _day, // م356
         by: username,
       ),
     );
@@ -1167,12 +1183,16 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
 
   // ═══ م104 — قفل اليوم ═══
 
-  bool _isTodayClosed() => DayCloseStore(
-    ref.read(reposProvider).settings,
-  ).isClosed(getCurrentDate());
+  /// م356 — اليومُ المفتوحُ في الدفتر (الافتراضُ اليومُ الحقيقي).
+  String get _day => ref.read(ledgerDayProvider);
+
+  bool _isDayClosed(String day) =>
+      DayCloseStore(ref.read(reposProvider).settings).isClosed(day);
+
+  bool _isTodayClosed() => _isDayClosed(_day);
 
   Future<void> _onLockTap() async {
-    final today = getCurrentDate();
+    final today = _day; // م356 — اليومُ المفتوح في الدفتر
     final store = DayCloseStore(ref.read(reposProvider).settings);
     if (store.isClosed(today)) {
       // م119 — إعادة فتح يومٍ مقفول صلاحية مستقلة (افتراضياً للإدارة).
@@ -1263,6 +1283,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       tbRep.records,
       tbRep.prosthetics,
       tbRep.debts,
+      day: _day, // م356 — تقاريرُ اليوم المفتوح
     ).reversed.toList();
     final rows = [...all, ..._todayExpenseRows(null, '').reversed];
     // م151 — قيم التحاليل تدخل إجماليات التقفيل ولقطته مرةً واحدة
@@ -1272,6 +1293,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       dayAnalysesTotals(
         // م230 — نفسُ القائمةِ المذكّرةِ أعلاه (كانت مسحاً رابعاً كاملاً).
         ref.read(moneyTablesProvider).records,
+        day: _day, // م356
       ),
     );
     final n = formatNumber;
@@ -1639,6 +1661,9 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final n = formatNumber;
+    // م356 — «الجمعة 4 سبتمبر» (والسنةُ فقط حين تختلف عن سنة اليوم).
+    final today = getCurrentDate();
+    final dayLabel = appDigits(ledgerDayLabel(date, today: today));
     // م95 — خانات تتحمل 4 أعمدة بصفٍّ واحد: التسمية سطرٌ واحد،
     // والقيمة تنكمش بدل الفيضان (FittedBox).
     Widget stat(String label, String value, Color color) => Expanded(
@@ -1695,7 +1720,8 @@ class _Header extends StatelessWidget {
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
-                      'دخل اليوم • ${appDigits(date)}',
+                      '${ledgerTitleFor(date, today: today)} • $dayLabel',
+                      key: const Key('ledger-day-label'),
                       maxLines: 1,
                       style: const TextStyle(
                         color: BrandColors.goldLight,

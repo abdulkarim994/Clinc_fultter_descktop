@@ -112,14 +112,18 @@ XrayBackfillResult backfillXrayRows({
 }
 
 /// يُشغَّل عند الدخول؛ `null` = لا حاجةَ (البصمةُ لم تتغيّر).
+///
+/// م355/ج — المصدرُ **العرضُ القديمُ** من صفوف الإعدادات النائمة
+/// (`retiredXrayConfigView`) لا الإعداداتُ المركَّبة (التي لم تعد تحمل
+/// المعرض): جهازٌ يقفز من نسخةٍ قديمةٍ مباشرةً إلى ما بعد ج يجد صورَه هنا.
 XrayBackfillResult? runXrayBackfillIfNeeded({
   required LocalDb db,
   required Repositories repos,
-  required Map<String, Object?> cfg,
   required String uid,
   StorageMeter? meter,
 }) {
   final key = xrayBackfillMetaKey(uid);
+  final cfg = repos.settings.retiredXrayConfigView();
   final fp = '${xrayConfigKeyCount(cfg)}';
   if ('${getMetaValue(db, key) ?? ''}' == fp) return null;
   final r = backfillXrayRows(db: db, repos: repos, cfg: cfg, meter: meter);

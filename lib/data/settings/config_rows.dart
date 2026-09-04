@@ -42,6 +42,23 @@ const Set<String> kUnmanagedConfigKeys = {
   '_tombs',
 };
 
+/// م355/ج — **مفاتيحُ معرض الأشعة المتقاعدة**: انتقل المعرضُ إلى جدول
+/// `xrays` (م355/أ+ب)، فلا تُكتب هذه المفاتيحُ بعدُ ([diffConfigToRows]
+/// يتجاهلها) ولا تُقرأ في تركيب الإعدادات (تُستثنى صفوفُها في SQL —
+/// [kRetiredConfigRowPrefixes] — وتُنزع من الكتلة القديمة). صفوفُها تبقى
+/// **نائمةً** في القاعدة للتراجع وللردم ([SettingsRepository.retiredXrayConfigView]).
+const Set<String> kRetiredConfigKeys = {'patientXrays', 'xrayMeta', 'xrays'};
+
+/// بادئاتُ صفوف المفاتيح المتقاعدة (ورقةً وعناصرَ قائمة).
+const List<String> kRetiredConfigRowPrefixes = [
+  '${kCfgLeafPrefix}xrayMeta',
+  '${kCfgLeafPrefix}patientXrays',
+  '${kCfgLeafPrefix}xrays.',
+  '${kCfgItemPrefix}patientXrays',
+  '${kCfgItemPrefix}xrays.',
+  '${kCfgItemPrefix}xrayMeta',
+];
+
 // ── ترميز المسارات (اسم قد يحتوي نقطة أو نقطتين أو ~) ──────────────────
 String encSeg(String s) =>
     s.replaceAll('~', '~0').replaceAll('.', '~1').replaceAll(':', '~2');
@@ -293,7 +310,9 @@ List<CfgWrite> diffConfigToRows(
   final out = <CfgWrite>[];
 
   void walk(List<String> segs, Object? b, Object? a) {
-    if (segs.isNotEmpty && kUnmanagedConfigKeys.contains(segs.first)) {
+    if (segs.isNotEmpty &&
+        (kUnmanagedConfigKeys.contains(segs.first) ||
+            kRetiredConfigKeys.contains(segs.first))) {
       return;
     }
     final path = joinCfgPath(segs);
@@ -377,7 +396,9 @@ List<CfgWrite> diffConfigToRows(
 
   final keys = <String>{...before.keys, ...after.keys};
   for (final k in keys) {
-    if (kUnmanagedConfigKeys.contains(k)) continue;
+    if (kUnmanagedConfigKeys.contains(k) || kRetiredConfigKeys.contains(k)) {
+      continue;
+    }
     walk([k], before[k], after[k]);
   }
   return out;

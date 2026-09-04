@@ -314,9 +314,9 @@ void main() {
           chk.read(reposProvider).settings.get('app.config') as Map,
         );
         expect(cfg['xrayViewMode'], 'details');
-        // الوسم بالعيادة دائم التفعيل (المرحلة H).
-        final key = xrayKeysFor(cfg, 'هدى').single;
-        expect(xrayMetaFor(cfg, key)['clinic'], 'ع1');
+        // الوسم بالعيادة دائم التفعيل (المرحلة H). م355/ج — من الصف.
+        final row = chk.read(reposProvider).xrays.getByPatient('هدى').single;
+        expect(row['clinic_id'], 'ع1');
       },
     );
 
@@ -377,11 +377,12 @@ void main() {
       expect(find.text('2 محددة'), findsOneWidget);
 
       // مفاتيح قبل الحذف — للتحقق من الشواهد والطوابير.
+      // م355/ج — المعرضُ في جدول xrays (الإعداداتُ تقاعدت).
       var chk = container();
-      var cfg = Map<String, Object?>.from(
-        chk.read(reposProvider).settings.get('app.config') as Map,
-      );
-      final keys = xrayKeysFor(cfg, 'هدى');
+      final keys = [
+        for (final r in chk.read(reposProvider).xrays.getByPatient('هدى'))
+          '${r['file_key']}',
+      ];
       expect(keys, hasLength(2));
       chk.dispose();
 
@@ -395,12 +396,7 @@ void main() {
       expect(find.text('سيُحذف بعد 3 ثوانٍ'), findsOneWidget);
       var probe = container();
       expect(
-        xrayKeysFor(
-          Map<String, Object?>.from(
-            probe.read(reposProvider).settings.get('app.config') as Map,
-          ),
-          'هدى',
-        ),
+        probe.read(reposProvider).xrays.getByPatient('هدى'),
         hasLength(2),
         reason: 'لم يُحذف شيء قبل انقضاء المؤقت',
       );
@@ -412,10 +408,8 @@ void main() {
 
       chk = container();
       addTearDown(chk.dispose);
-      cfg = Map<String, Object?>.from(
-        chk.read(reposProvider).settings.get('app.config') as Map,
-      );
-      expect(xrayKeysFor(cfg, 'هدى'), isEmpty);
+      expect(chk.read(reposProvider).xrays.getByPatient('هدى'), isEmpty,
+          reason: 'شاهدتان على الصفَّين');
       final db = chk.read(localDbProvider);
       for (final k in keys) {
         expect(isXrayDeleted(db, k), isTrue); // حارس المحذوف
@@ -472,11 +466,9 @@ void main() {
 
       final chk = container();
       addTearDown(chk.dispose);
-      final cfg = Map<String, Object?>.from(
-        chk.read(reposProvider).settings.get('app.config') as Map,
-      );
-      final key = xrayKeysFor(cfg, 'هدى').single;
-      expect(xrayMetaFor(cfg, key)['name'], 'بانوراما سفلية');
+      // م355/ج — إعادةُ التسمية تصل الصفَّ (الإعداداتُ تقاعدت من المعرض).
+      final row = chk.read(reposProvider).xrays.getByPatient('هدى').single;
+      expect(row['name'], 'بانوراما سفلية');
     });
   });
 }

@@ -702,11 +702,12 @@ void main() {
       final row = chk.read(reposProvider).xrays.getByPatient('هدى').single;
       expect(row['upload_status'], 'pending');
       final key = '${row['id']}';
-      var cfg = Map<String, Object?>.from(
-        chk.read(reposProvider).settings.get('app.config') as Map,
+      // م355/ج — المعرضُ في جدول xrays (الإعداداتُ تقاعدت): الصفُّ باسمه.
+      expect(
+        chk.read(reposProvider).xrays.getByPatient('هدى').map((r) => r['file_key']),
+        [key],
       );
-      expect(xrayKeysFor(cfg, 'هدى'), [key]);
-      expect(xrayMetaFor(cfg, key)['name'], 'scan');
+      expect(chk.read(reposProvider).xrays.getById(key)!['name'], 'scan');
       chk.dispose();
 
       // العرض التفصيلي: إعادة التسمية تصل config.xrayMeta.
@@ -738,10 +739,8 @@ void main() {
           dbDirProvider.overrideWithValue(tmp.path),
         ],
       );
-      cfg = Map<String, Object?>.from(
-        chk.read(reposProvider).settings.get('app.config') as Map,
-      );
-      expect(xrayMetaFor(cfg, key)['name'], 'بانوراما');
+      expect(chk.read(reposProvider).xrays.getById(key)!['name'], 'بانوراما',
+          reason: 'م355/ج — إعادةُ التسمية تصل الصفَّ');
       chk.dispose();
 
       // العارض: فتح من الشبكة ثم حذف بتأكيد.
@@ -777,11 +776,8 @@ void main() {
         ],
       );
       addTearDown(chk.dispose);
-      cfg = Map<String, Object?>.from(
-        chk.read(reposProvider).settings.get('app.config') as Map,
-      );
-      expect(xrayKeysFor(cfg, 'هدى'), isEmpty);
-      expect(chk.read(reposProvider).xrays.getByPatient('هدى'), isEmpty);
+      expect(chk.read(reposProvider).xrays.getByPatient('هدى'), isEmpty,
+          reason: 'م355/ج — الحذفُ شاهدةٌ على الصف');
       expect(
         Directory('${tmp.path}/xray_images').listSync().whereType<File>(),
         isEmpty,

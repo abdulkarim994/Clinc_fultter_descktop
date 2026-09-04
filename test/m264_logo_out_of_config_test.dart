@@ -32,6 +32,8 @@
 /// تحليلَ النصِّ كاملاً أولاً، وهو الثمنُ عينُه.
 library;
 
+// م355/ج — «xrayMeta» تقاعدت من الإعدادات (تُستثنى من التركيب)؛ عيّنةُ الأوراق هنا «sampleMeta» — مفتاحٌ محايدٌ بنفس الشكل.
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -78,7 +80,7 @@ void main() {
       if (logo) 'logo': bigLogo,
     });
     for (var i = 0; i < leaves; i++) {
-      s.configSetLeaf(['xrayMeta', 'x$i'], {'w': 1200, 'h': 900, 'n': 'ص$i'});
+      s.configSetLeaf(['sampleMeta', 'x$i'], {'w': 1200, 'h': 900, 'n': 'ص$i'});
     }
   }
 
@@ -144,7 +146,7 @@ void main() {
       expect(asm['clinics'], ['ع1', 'ع2']);
       expect(asm['services'], ['حشو', 'قلع']);
       expect(asm['payments'], ['كاش', 'تحويل']);
-      expect((asm['xrayMeta'] as Map).length, 300,
+      expect((asm['sampleMeta'] as Map).length, 300,
           reason: 'أوراقُ الإعدادات الأخرى تُقرأ كما كانت');
       expect(asm.containsKey('logo'), isFalse,
           reason: 'الشعارُ خرج من التركيبة بقصد — بابُه `logoDataUrl()`');

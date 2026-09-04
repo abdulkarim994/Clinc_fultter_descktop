@@ -123,7 +123,7 @@ Future<XrayIngestOutcome> ingestXrayBatch({
         ingested: 0);
   }
 
-  var cfg = Map<String, Object?>.from(config);
+  // م355/ج — لا كتابةَ إعداداتٍ بعدُ: الصفُّ في جدول `xrays` (باسمه) هو المعرض.
   var failed = 0;
   var skippedFull = 0;
   var ingested = 0;
@@ -142,8 +142,6 @@ Future<XrayIngestOutcome> ingestXrayBatch({
         skippedFull++;
         continue;
       }
-      cfg = addXrayKeyToConfig(cfg, patientName, r.key, name,
-          clinic: clinic, phone: phone);
       pending += r.storedBytes;
       ingested++;
     } catch (_) {
@@ -154,7 +152,6 @@ Future<XrayIngestOutcome> ingestXrayBatch({
   // 🔴 والمقتلُ الثاني: `_writeConfig` كانت تنادي `setState` بعد الكتابة،
   // فترمي لو ماتت الشاشةُ **فيُقطع ما بعدها** — أي التصريف. هنا الكتابةُ
   // كتابةٌ، والنبضةُ نداءٌ اختياريٌّ لا يملك أن يُسقط الدفعة.
-  repos.settings.set('app.config', cfg);
   try {
     onConfigChanged?.call();
   } catch (_) {/* نبضةُ واجهةٍ لا تُسقط عملاً مكتملاً */}

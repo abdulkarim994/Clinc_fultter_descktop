@@ -30,6 +30,7 @@ import '../appointments/appointments_tab.dart';
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../patients/clinic_scope.dart' show migrateMedicalKeys;
 import '../records/add_record_screen.dart' show openAddRecordSheet;
+import '../records/ledger_day.dart' show ledgerDayProvider, ledgerOpenDayOrNull;
 import '../staff/staff_login_screen.dart' show StaffLoginScreen;
 import '../staff/staff_account_screen.dart' show StaffAccountScreen;
 import '../staff/staff_session.dart'
@@ -356,7 +357,8 @@ class AppShellScreen extends ConsumerWidget {
     ref.listen(homeJumpProvider, (prev, next) {
       // مسار «إضافة زيارة» صار يفتح نموذج الإدخال كورقة سفلية بدل تبويب.
       if (!gateStaff(context, 'records.add')) return;
-      openAddRecordSheet(context);
+      openAddRecordSheet(context,
+          initialDate: ledgerOpenDayOrNull(ref.read(ledgerDayProvider)));
     });
     final staffU = ref.watch(currentStaffProvider);
     var active = ref.watch(activeTabProvider);
@@ -608,7 +610,10 @@ class AppShellScreen extends ConsumerWidget {
                   child: ShinyFab(
                     key: const Key('fab-add'),
                     tooltip: 'زيارة جديدة',
-                    onTap: () => openAddRecordSheet(context),
+                    // م356 — بتاريخ اليوم المفتوح في دفتر اليوم (إن لم يكن اليوم).
+                    onTap: () => openAddRecordSheet(context,
+                        initialDate:
+                            ledgerOpenDayOrNull(ref.read(ledgerDayProvider))),
                   ),
                 ),
               'calendar' => Padding(

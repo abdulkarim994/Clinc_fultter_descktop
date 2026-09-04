@@ -31,6 +31,8 @@ import 'package:dental_clinic_flutter/features/patients/profile_actions.dart'
 import 'package:dental_clinic_flutter/features/staff/staff_session.dart'
     show kCurrentStaff;
 import 'package:dental_clinic_flutter/features/xrays/storage_meter.dart';
+import 'package:dental_clinic_flutter/features/xrays/xray_gallery_keys.dart'
+    show galleryXrayKeys;
 import 'package:dental_clinic_flutter/features/xrays/xray_pipeline.dart'
     show XrayPipeline, enqueuePendingDelete, isXrayDeleted, pendingDeletes;
 import 'package:dental_clinic_flutter/features/xrays/xray_section.dart';
@@ -237,10 +239,12 @@ void main() {
       }
       expect(meter.usedBytes, 0, reason: 'الحصة نقصت بكل مفتاح');
       // المعرض جُرّد من config.
+      // م355/ج — الإعداداتُ لا تحمل المعرضَ بعدُ (قد تكون فارغةً تماماً هنا).
       final after = Map<String, Object?>.from(
-        repos.settings.get('app.config') as Map,
+        (repos.settings.get('app.config') as Map?) ?? const {},
       );
       expect(xrayKeysFor(after, 'سالم'), isEmpty);
+      expect(repos.xrays.getByPatient('سالم'), isEmpty, reason: 'شاهدتان على الصفَّين');
     });
   });
 
@@ -302,12 +306,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     }
 
-    List<String> keysOf(ProviderContainer c) {
-      final cfg = Map<String, Object?>.from(
-        c.read(reposProvider).settings.get('app.config') as Map,
-      );
-      return xrayKeysFor(cfg, 'هدى');
-    }
+    // م355/ج — المعرضُ في جدول xrays (الإعداداتُ تقاعدت): نفسُ مصدرِ القسم.
+    List<String> keysOf(ProviderContainer c) => galleryXrayKeys(
+          xrays: c.read(reposProvider).xrays,
+          db: c.read(localDbProvider),
+          cfg: const {},
+          patient: 'هدى',
+        );
 
     testWidgets('(أ) الافتراضي 3: شريط «سيُحذف بعد 3 ثوانٍ» يظهر ولا يُحذف بعد', (
       tester,

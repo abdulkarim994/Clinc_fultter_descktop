@@ -629,22 +629,16 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     Widget level;
     if (clinic == null) {
       final clinics = _sortedClinics(src.clinics());
-      final gap = clinics.isEmpty ? 0 : xrayConfigKeyCount(cfg) - src.countAll();
+      // (م355/ج — حارسُ التوافق مع الإعدادات زال مع تقاعد معرض الإعدادات؛
+      //  الجدولُ هو المصدرُ الوحيد.)
       level = clinics.isEmpty
           ? _empty(_query.isEmpty
               ? 'لا صورَ أشعةٍ في هذا الحساب بعد.'
               : 'لا نتائجَ لـ«$_query».')
           : Expanded(
-              child: Column(
-                children: [
-                  if (gap > 0) _gapNote(gap),
-                  Expanded(
-                    child: _view == XrayView.grid
-                        ? _clinicGrid(clinics, desktop)
-                        : _clinicList(clinics, desktop),
-                  ),
-                ],
-              ),
+              child: _view == XrayView.grid
+                  ? _clinicGrid(clinics, desktop)
+                  : _clinicList(clinics, desktop),
             );
     } else if (patient == null) {
       final page = src.patients(
@@ -694,32 +688,6 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
       body: SafeArea(child: scoped),
     );
   }
-
-  /// حارسُ التوافق: صورٌ في الإعدادات بلا صفٍّ في الجدول — يُبلغ ولا يحجب.
-  Widget _gapNote(int gap) => Container(
-        key: const Key('xe-gap-note'),
-        margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFFF7E6),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: const Color(0xFFF3D9A4)),
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.info_outline_rounded, size: 15, color: Color(0xFF9A6700)),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                '$gap صورة قديمة بلا سجلٍّ في القاعدة — تظهر من ملف المريض فقط.',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11, color: Color(0xFF9A6700)),
-              ),
-            ),
-          ],
-        ),
-      );
 
   /// زرٌّ مدمجٌ لشريط الأدوات — أصغرُ من الافتراضي كي تتّسع الأزرارُ الستّة
   /// بجوار اسم المريض على الهاتف بلا قصّ (بلاغ المالك).

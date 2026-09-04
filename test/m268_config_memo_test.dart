@@ -25,6 +25,8 @@
 /// كلُّ بابٍ يُجرَّب فعلاً، بما فيه SQL الخام.
 library;
 
+// م355/ج — «xrayMeta» تقاعدت من الإعدادات (تُستثنى من التركيب)؛ عيّنةُ الأوراق هنا «sampleMeta» — مفتاحٌ محايدٌ بنفس الشكل.
+
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
@@ -55,7 +57,7 @@ void main() {
       'payments': ['كاش', 'تحويل'],
     });
     for (var i = 0; i < 200; i++) {
-      s.configSetLeaf(['xrayMeta', 'x$i'], {'w': 1200, 'n': 'ص$i'});
+      s.configSetLeaf(['sampleMeta', 'x$i'], {'w': 1200, 'n': 'ص$i'});
     }
   });
 
@@ -71,10 +73,10 @@ void main() {
       final b = s.assembledConfig();
       // الخريطةُ العليا نسخةٌ سطحيةٌ دفاعية، فالبرهانُ على **القيم
       // المتداخلة**: بقاؤها نفسَ الكائن يعني أن الشجرةَ لم تُبنَ ثانيةً.
-      expect(identical(a['xrayMeta'], b['xrayMeta']), isTrue,
+      expect(identical(a['sampleMeta'], b['sampleMeta']), isTrue,
           reason: 'أُعيد بناءُ الشجرة رغم أن شيئاً لم يتغيّر');
       expect(identical(a['clinics'], b['clinics']), isTrue);
-      expect((a['xrayMeta'] as Map).length, 200);
+      expect((a['sampleMeta'] as Map).length, 200);
     });
 
     test('🔴 والنسخةُ العليا دفاعيةٌ: تعديلُ المُستدعي لا يُفسد المخبوء', () {
@@ -101,7 +103,7 @@ void main() {
       final one = s1.assembledConfig();
       expect(db.cfgCache, isNotNull);
       final s2 = c.read(reposProvider).settings;
-      expect(identical(one['xrayMeta'], s2.assembledConfig()['xrayMeta']),
+      expect(identical(one['sampleMeta'], s2.assembledConfig()['sampleMeta']),
           isTrue);
     });
   });
@@ -117,17 +119,17 @@ void main() {
 
     test('عبر `configSetLeaf` — ورقةٌ جديدة', () {
       final s = c.read(reposProvider).settings;
-      expect((s.assembledConfig()['xrayMeta'] as Map).length, 200);
-      s.configSetLeaf(['xrayMeta', 'جديد'], {'w': 1});
-      expect((s.assembledConfig()['xrayMeta'] as Map).length, 201);
+      expect((s.assembledConfig()['sampleMeta'] as Map).length, 200);
+      s.configSetLeaf(['sampleMeta', 'جديد'], {'w': 1});
+      expect((s.assembledConfig()['sampleMeta'] as Map).length, 201);
     });
 
     test('عبر `softDelete` — شاهدُ قبرٍ يُخفي المفتاح', () {
       final s = c.read(reposProvider).settings;
-      expect((s.assembledConfig()['xrayMeta'] as Map).containsKey('x5'),
+      expect((s.assembledConfig()['sampleMeta'] as Map).containsKey('x5'),
           isTrue);
-      s.configRemoveLeaf(['xrayMeta', 'x5']);
-      expect((s.assembledConfig()['xrayMeta'] as Map).containsKey('x5'),
+      s.configRemoveLeaf(['sampleMeta', 'x5']);
+      expect((s.assembledConfig()['sampleMeta'] as Map).containsKey('x5'),
           isFalse,
           reason: 'الحذفُ لم يصل القراءةَ — مفتاحٌ محذوفٌ ما زال يُعرض');
     });

@@ -96,14 +96,51 @@ class SettingsRepository {
 
     final raw = _rawValue('app.config', omitJsonPaths: const [r'$.logo']);
     final blob = raw is Map ? Map<String, Object?>.from(raw) : <String, Object?>{};
+    // م355/ج — معرضُ الأشعة تقاعد من الإعدادات: صفوفُه تُستثنى في SQL
+    // ومفاتيحُه تُنزع من الكتلة القديمة — فلا تُجمَّع آلافُ صفوفٍ لا يقرؤها
+    // أحد (الجذرُ المقيس: ~2.7 صفٍّ لكل صورة في كلِّ قراءةِ إعدادات).
+    for (final k in kRetiredConfigKeys) {
+      blob.remove(k);
+    }
     final out = assembleConfig(
       blob: blob,
-      leafRows: rowsWithPrefix(kCfgLeafPrefix, exclude: const {kLogoLeafKey}),
-      itemRows: rowsWithPrefix(kCfgItemPrefix),
+      leafRows: rowsWithPrefix(kCfgLeafPrefix,
+          exclude: const {kLogoLeafKey},
+          excludePrefixes: kRetiredConfigRowPrefixes),
+      itemRows: rowsWithPrefix(kCfgItemPrefix,
+          excludePrefixes: kRetiredConfigRowPrefixes),
     );
     db.cfgCache = out;
     db.cfgStamp = stamp;
     return Map<String, Object?>.from(out);
+  }
+
+  /// م355/ج — **عرضُ الأشعة القديم** (`patientXrays` + `xrayMeta`) من صفوفه
+  /// النائمة والكتلة القديمة — **للردم وحدَه** ([runXrayBackfillIfNeeded]):
+  /// جهازٌ يقفز من نسخةٍ قديمةٍ مباشرةً إلى ما بعد ج يجد صورَه القديمةَ
+  /// هنا فيُكمل صفوفَها. لا يُخبَّأ (نداءٌ نادر) ولا يُكتب إليه أحد.
+  Map<String, Object?> retiredXrayConfigView() {
+    final raw = _rawValue('app.config', omitJsonPaths: const [r'$.logo']);
+    final blob = <String, Object?>{};
+    if (raw is Map) {
+      for (final k in kRetiredConfigKeys) {
+        if (raw[k] is Map) blob[k] = raw[k];
+      }
+    }
+    final leaf = <String, CfgRow>{};
+    final items = <String, CfgRow>{};
+    for (final p in kRetiredConfigRowPrefixes) {
+      if (p.startsWith(kCfgLeafPrefix)) {
+        leaf.addAll(rowsWithPrefix(p));
+      } else {
+        items.addAll(rowsWithPrefix(p));
+      }
+    }
+    final out = assembleConfig(blob: blob, leafRows: leaf, itemRows: items);
+    return {
+      for (final k in kRetiredConfigKeys)
+        if (out[k] is Map) k: out[k],
+    };
   }
 
   /// م264/د-8أ — الشعارُ وحدَه، بقراءةِ صفٍّ واحد. يُفضَّل صفُّ الورقة
@@ -136,14 +173,24 @@ class SettingsRepository {
   /// [exclude] — مفاتيحُ تُستبعد من القراءة نفسِها (لا بعدها): استبعادُها
   /// بعد الجلب يدفع ثمنَ التحليل كاملاً وهو الثمنُ المقصودُ تجنّبُه.
   Map<String, CfgRow> rowsWithPrefix(String prefix,
-      {Set<String> exclude = const {}}) {
+      {Set<String> exclude = const {},
+      // م355/ج — بادئاتٌ تُستثنى في SQL (المفاتيحُ المتقاعدة) — لا تُحمَّل أصلاً.
+      List<String> excludePrefixes = const []}) {
     final oc = db.ownerClause();
     final notIn = exclude.isEmpty
         ? ''
         : ' AND id NOT IN (${List.filled(exclude.length, '?').join(',')})';
+    final notLike = excludePrefixes.isEmpty
+        ? ''
+        : List.filled(excludePrefixes.length, ' AND id NOT LIKE ?').join();
     final rows = db.query(
-      'SELECT id, value, _deleted FROM settings WHERE id LIKE ?$notIn${oc.sql}',
-      ['$prefix%', ...exclude, ...oc.params],
+      'SELECT id, value, _deleted FROM settings WHERE id LIKE ?$notIn$notLike${oc.sql}',
+      [
+        '$prefix%',
+        ...exclude,
+        for (final p in excludePrefixes) '$p%',
+        ...oc.params,
+      ],
     );
     final out = <String, CfgRow>{};
     for (final r in rows) {

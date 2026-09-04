@@ -27,6 +27,8 @@ import 'package:dental_clinic_flutter/data/sync/transport.dart'
 import 'package:dental_clinic_flutter/features/staff/staff_session.dart'
     show kCurrentStaff;
 import 'package:dental_clinic_flutter/features/xrays/storage_meter.dart';
+import 'package:dental_clinic_flutter/features/xrays/xray_gallery_keys.dart'
+    show galleryXrayKeys;
 import 'package:dental_clinic_flutter/features/xrays/xray_pipeline.dart'
     show pendingDeletes;
 import 'package:dental_clinic_flutter/features/xrays/xray_section.dart';
@@ -195,10 +197,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     }
 
-    List<String> keysOf(ProviderContainer c) => xrayKeysFor(
-          Map<String, Object?>.from(
-              c.read(reposProvider).settings.get('app.config') as Map),
-          'هدى',
+    // م355/ج — المعرضُ في جدول xrays (الإعداداتُ تقاعدت): نفسُ مصدرِ القسم.
+    List<String> keysOf(ProviderContainer c) => galleryXrayKeys(
+          xrays: c.read(reposProvider).xrays,
+          db: c.read(localDbProvider),
+          cfg: const {},
+          patient: 'هدى',
         );
 
     testWidgets('خمسُ صورٍ تدخل كلها والحصة تسعها بعد الضغط لا قبله',

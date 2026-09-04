@@ -18,7 +18,7 @@ import '../../data/sync/context.dart' show SyncContext;
 import 'storage_meter.dart' show StorageMeter;
 import 'xray_pipeline.dart'
     show XrayUploadQueue, enqueuePendingDelete, markXrayDeleted;
-import 'xray_store.dart' show XrayStore, removeXrayKeyFromConfig;
+import 'xray_store.dart' show XrayStore;
 
 /// صورةٌ تُحذف: مفتاحُها، واسمُ مريضها وهاتفُه (لتحديد سطلَي الهوية والاسم).
 typedef XrayDeleteTarget = ({String key, String patient, Object? phone});
@@ -36,19 +36,14 @@ int applyXrayDeletes({
   required List<XrayDeleteTarget> targets,
 }) {
   if (targets.isEmpty) return 0;
-  final raw = repos.settings.get('app.config');
-  var cfg = raw is Map ? Map<String, Object?>.from(raw) : <String, Object?>{};
-  for (final t in targets) {
-    // م-عزل الهوية — الحذف عابرٌ لسطلي الهوية والاسم القديم (بالقيمة).
-    cfg = removeXrayKeyFromConfig(cfg, t.patient, t.key, phone: t.phone);
-  }
+  // م355/ج — لا كتابةَ إعداداتٍ بعدُ: المعرضُ في جدول `xrays` (الشاهدةُ على
+  // الصف هي الحذفُ المتزامن)، والحارسُ يبقى ضدّ صفٍّ يعود من جهازٍ قديم.
   for (final t in targets) {
     store.deleteXray(t.key);
     meter.removeKey(t.key); // تحرير مساحة الحصة (نقصٌ دقيق)
     markXrayDeleted(db, t.key); // حارس المحذوف (لا بعث عبر دمج الإعدادات)
     enqueuePendingDelete(db, t.key); // طابور حذف R2
   }
-  repos.settings.set('app.config', cfg);
   unawaited(meter.reportUp());
   // متصل ⇒ تصريف طابور الحذف فوراً (drainNow يشغّل drainDeletes داخلياً)
   // فيُحذف كائن R2 الآن؛ أوفلاين يبقى المفتاح مصفوفاً ويُصرَّف عند عودة

@@ -43,6 +43,7 @@ import '../../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../../print/reports.dart' show dayClosePdf, shiftReportPdf;
 import '../../print/treatment_tables.dart' show formatNumber;
 import '../../records/add_record_screen.dart' show openAddRecordSheet;
+import '../../records/ledger_day.dart';
 import '../../records/analysis_actions.dart' show promptAddAnalysisToVisit;
 import '../../records/day_close_store.dart'
     show DayCloseStore, confirmClosedDayWrite;
@@ -61,8 +62,8 @@ import '../widgets/desktop_dialogs.dart';
 import '../widgets/desktop_table.dart';
 import '../../finance/money_tables.dart'
     show
+        dayTablesForProvider,
         dayTablesFromFull,
-        dayTablesProvider,
         moneyTablesProvider,
         scopedDayReadsProvider;
 import '../widgets/split_view.dart' show DetailHost;
@@ -117,9 +118,9 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
 
   /// توأم _todayExpenseRows في DailyIncomeScreen (بلا فلتر البحث —
   /// البحث الفوري من عدة الجدول).
-  List<LedgerRow> _todayExpenseRows(LedgerPeriod? period) {
+  List<LedgerRow> _todayExpenseRows(LedgerPeriod? period, [String? day]) {
     final repos = ref.read(reposProvider);
-    final today = getCurrentDate();
+    final today = day ?? _day; // م356 — اليومُ المفتوح
     final out = <LedgerRow>[];
     for (final e in repos.expenses.getByDay(today)) {
       final ms =
@@ -156,9 +157,13 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     return out;
   }
 
-  bool _isTodayClosed() => DayCloseStore(
-    ref.read(reposProvider).settings,
-  ).isClosed(getCurrentDate());
+  /// م356 — اليومُ المفتوحُ في الدفتر (الافتراضُ اليومُ الحقيقي).
+  String get _day => ref.read(ledgerDayProvider);
+
+  bool _isDayClosed(String day) =>
+      DayCloseStore(ref.read(reposProvider).settings).isClosed(day);
+
+  bool _isTodayClosed() => _isDayClosed(_day);
 
   // ── البناء ──
 
@@ -187,14 +192,16 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     // م303/ي-9 — دفترُ اليوم يقرأ **يومَه** لا عشرَ سنين (مطفأٌ افتراضياً).
     // م303/ي-9 — عند الإطفاء (وهو المشحون) تُراقَب الجداولُ الكاملةُ
     // **مباشرةً كما كان** — لا مزوّدَ وسيطاً (انظر [dayTablesProvider]).
+    // م356 — اليومُ المفتوح (نقرتان على البطاقة ثم الأسهم/السحب للتنقّل).
+    final day = ref.watch(ledgerDayProvider);
     final src = ref.watch(scopedDayReadsProvider)
-        ? ref.watch(dayTablesProvider)
+        ? ref.watch(dayTablesForProvider(day))
         : dayTablesFromFull(ref.watch(moneyTablesProvider));
     final records = src.records;
     final pros = src.prosthetics;
     final debts = src.debts;
 
-    final all = todayLedgerRows(records, pros, debts);
+    final all = todayLedgerRows(records, pros, debts, day: day);
     final clinicOpts = (<String>{for (final r in all) r.clinic}.toList())
       ..sort();
     // م-تكافؤ — خيارات الدفع الموحّدة (تشمل طرق الأجزاء المختلطة).
@@ -204,7 +211,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     // التحاليل محروسةٌ خارج الجدول والمالية). يُبنى من كل السجلات مباشرة.
     // م303 — من `analysisRows`: صفوفُ اليوم وحدَها لا تكفي الفهرسَ.
     final analIndex = buildAnalysisIndex(src.analysisRows);
-    final today = getCurrentDate();
+    final today = day; // م356 — «اليوم» هنا هو اليومُ المفتوح في الدفتر
     // م168 — رؤية التحاليل مركزياً: عمود «التحاليل» وفلترها يظهران حتى
     // يوم الإيقاف (عرض تاريخي) ويختفيان كلياً بعده؛ ومع الإخفاء يُعامل
     // الفلتر كأنه «الكل» فلا تُحجب صفوفٌ بحالةٍ قديمةٍ عالقة.
@@ -250,7 +257,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
         if (analOk(r)) r,
     ];
     final expenseRows = _showExpenses
-        ? _todayExpenseRows(_period)
+        ? _todayExpenseRows(_period, day)
         : const <LedgerRow>[];
     final rows = [...income, ...expenseRows];
     // م151 — الحساب المالي للتحاليل من صفوفها المستقلة حصراً (منع تكرار
@@ -258,6 +265,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     // الحساب فوراً مع كل تغيير. علامات ✓ وعدد الصفوف ليسا مصدراً أبداً.
     final anal = dayAnalysesTotals(
       records,
+      day: day,
       clinics: _clinics,
       payments: _payments,
       period: _period,
@@ -289,7 +297,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       final n = '${p['notes'] ?? ''}'.trim();
       if (n.isNotEmpty && n != 'null') notes['p:${p['id']}'] = n;
     }
-    for (final e in repos.expenses.getByDay(getCurrentDate())) {
+    for (final e in repos.expenses.getByDay(day)) {
       final n = '${e['note'] ?? e['notes'] ?? ''}'.trim();
       if (n.isNotEmpty && n != 'null') notes['e:${e['id']}'] = n;
     }
@@ -308,8 +316,8 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
         _DeskDashboard(
           tot: tot,
           cur: cur,
-          date: getCurrentDate(),
-          closed: _isTodayClosed(),
+          date: day,
+          closed: _isDayClosed(day),
           showExpenses: _showExpenses,
         ),
         Expanded(
@@ -772,7 +780,10 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
               name: row.name,
               clinic: row.clinic == kNoClinic ? '' : row.clinic,
               phone: row.phone,
-              onFullOptions: () => openAddRecordSheet(context),
+              // م356 — بتاريخ اليوم المفتوح في الدفتر.
+              initialDate: ledgerOpenDayOrNull(_day),
+              onFullOptions: () => openAddRecordSheet(context,
+                  initialDate: ledgerOpenDayOrNull(_day)),
             ),
           ),
         if (staffAllowed('records.edit'))
@@ -951,7 +962,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
         !await confirmClosedDayWrite(
           context,
           repos.settings,
-          getCurrentDate(),
+          _day,
         )) {
       return;
     }
@@ -1038,7 +1049,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       patientName: row.name,
       patientId: rec?['patient_id'] as String?,
       clinic: row.clinic == kNoClinic ? '' : row.clinic,
-      date: '${rec?['date'] ?? getCurrentDate()}',
+      date: '${rec?['date'] ?? _day}',
       incomeDate: rec?['incomeDate'] as String?,
     );
     if (added && mounted) setState(() {});
@@ -1166,7 +1177,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
 
   Future<void> _printShiftReport(String username, String display) async {
     final repos = ref.read(reposProvider);
-    final today = getCurrentDate();
+    final today = _day; // م356 — اليومُ المفتوح في الدفتر
     // م220 — جدولُ السجلات كان يُمسح **مرتين** في هذا النداء (هنا وفي
     // `dayAnalysesTotals` أدناه). قراءةٌ واحدةٌ تُشارَك: نفسُ الصفوف ⇒ نفسُ
     // الأرقام، ومسحٌ أقلُّ في كلِّ طبعةِ ورديّة.
@@ -1175,6 +1186,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       recs,
       repos.prosthetics.getAll().cast<Map<String, Object?>>(),
       repos.debts.getAll().cast<Map<String, Object?>>(),
+      day: _day, // م356 — تقاريرُ اليوم المفتوح
     ).reversed.toList();
     final rowsAll = [...all, ..._todayExpenseRows(null).reversed];
     final rows = username.isEmpty
@@ -1190,7 +1202,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     // المستقلة، منسوبةً للموظف عند تقرير موظفٍ بعينه — قرار المالك).
     final tot = totalsWithAnalyses(
       ledgerTotals(rows),
-      dayAnalysesTotals(recs, by: username), // م220 — القراءةُ المشتركة
+      dayAnalysesTotals(recs, day: _day, by: username), // م220 — القراءةُ المشتركة
     );
     final n = formatNumber;
     final cfg = ref.read(appConfigProvider);
@@ -1277,7 +1289,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
   // ═══ م104 — قفل اليوم (توأم حرفي لتدفق الهاتف) ═══
 
   Future<void> _onLockTap() async {
-    final today = getCurrentDate();
+    final today = _day; // م356 — اليومُ المفتوح في الدفتر
     final store = DayCloseStore(ref.read(reposProvider).settings);
     if (store.isClosed(today)) {
       if (!gateStaff(context, 'dayreopen')) return;
@@ -1363,13 +1375,14 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       recs,
       repos.prosthetics.getAll().cast<Map<String, Object?>>(),
       repos.debts.getAll().cast<Map<String, Object?>>(),
+      day: _day, // م356 — تقاريرُ اليوم المفتوح
     ).reversed.toList();
     final rows = [...all, ..._todayExpenseRows(null).reversed];
     // م151 — قيم التحاليل تدخل إجماليات التقفيل ولقطته مرةً واحدة
     // (من صفوفها المستقلة حصراً — قرار المالك).
     final tot = totalsWithAnalyses(
       ledgerTotals(rows),
-      dayAnalysesTotals(recs),
+      dayAnalysesTotals(recs, day: _day),
     );
     final n = formatNumber;
     final cfg = ref.read(appConfigProvider);
@@ -1652,11 +1665,16 @@ class _DeskDashboard extends ConsumerWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _HeroCard(
-              date: date,
-              count: tot.count,
-              closed: closed,
-              debt: '${n(tot.remaining)} $cur',
+            // م356 — نقرتان بالماوس ⇒ توهّجٌ وأسهمٌ للتنقّل بين الأيام.
+            LedgerDayGestures(
+              desktop: true,
+              radius: 14,
+              child: _HeroCard(
+                date: date,
+                count: tot.count,
+                closed: closed,
+                debt: '${n(tot.remaining)} $cur',
+              ),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -1890,6 +1908,9 @@ class _HeroCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // م356 — «الجمعة 4 سبتمبر» (والسنةُ فقط حين تختلف عن سنة اليوم).
+    final today = getCurrentDate();
+    final dayLabel = appDigits(ledgerDayLabel(date, today: today));
     return Container(
       width: 250,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -1923,7 +1944,8 @@ class _HeroCard extends StatelessWidget {
                       fit: BoxFit.scaleDown,
                       alignment: AlignmentDirectional.centerStart,
                       child: Text(
-                        'دخل اليوم • ${appDigits(date)}',
+                        '${ledgerTitleFor(date, today: today)} • $dayLabel',
+                        key: const Key('ledger-day-label'),
                         maxLines: 1,
                         style: const TextStyle(
                           color: BrandColors.goldLight,
