@@ -181,7 +181,10 @@ class _LedgerDayGesturesState extends ConsumerState<LedgerDayGestures> {
   @override
   Widget build(BuildContext context) {
     final armed = ref.watch(ledgerDayArmedProvider);
-    final r = BorderRadius.circular(widget.radius);
+    // م359 — لا طبقةَ هالةٍ هنا: كانت تُرسم على مساحة الغلاف كلِّها (بهامش
+    // البطاقة) فبدت إطاراً سميكاً فوقها. الهالةُ صارت جزءاً من زخرفة
+    // البطاقة نفسِها ([ledgerArmedBorder]/[ledgerArmedShadow]) فتتبع حافتَها
+    // وزواياها تماماً.
     return Focus(
       focusNode: _focus,
       onKeyEvent: _onKey,
@@ -191,35 +194,26 @@ class _LedgerDayGesturesState extends ConsumerState<LedgerDayGestures> {
         onDoubleTap: _arm,
         onTap: armed ? _disarm : null,
         onLongPress: _backToToday,
-        child: Stack(
-          children: [
-            widget.child,
-            // م357 — توهّجٌ بسيطٌ حول الحافة: إطارٌ ذهبيٌّ رفيعٌ وظلٌّ خفيف —
-            // كان ظلاً ذهبياً كثيفاً يغمر البطاقة.
-            if (armed)
-              Positioned.fill(
-                key: const Key('ledger-day-armed'),
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: r,
-                      border: Border.all(color: BrandColors.gold, width: 1.4),
-                      boxShadow: [
-                        BoxShadow(
-                          color: BrandColors.gold.withValues(alpha: .35),
-                          blurRadius: 6,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
+        child: widget.child,
       ),
     );
   }
 }
+
+/// م359 — هالةُ التسليح **على حافة البطاقة نفسِها**: خطٌّ ذهبيٌّ رفيع يتبع
+/// زوايا البطاقة، وظلٌّ ذهبيٌّ خفيفٌ جداً يلتصق بالحافة (لا يغمرها).
+/// تستعملها زخرفةُ بطاقة الهاتف وبطاقة المكتب مباشرةً.
+Border? ledgerArmedBorder(bool armed) =>
+    armed ? Border.all(color: BrandColors.gold, width: 1.2) : null;
+
+List<BoxShadow>? ledgerArmedShadow(bool armed) => armed
+    ? [
+        BoxShadow(
+          color: BrandColors.gold.withValues(alpha: .55),
+          blurRadius: 3,
+        ),
+      ]
+    : null;
 
 /// منطقةُ السحب — تُلبس جدولَ اليوم (وسطُ الشاشة بين البحث وشريط التنقّل):
 /// حين مُسلَّحاً، سحبٌ يساراً ⇒ يومٌ أقدم، وسحبٌ يميناً ⇒ يومٌ أحدث بسقف اليوم.

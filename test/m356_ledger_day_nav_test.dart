@@ -283,7 +283,7 @@ void main() {
       await t.tap(card);
       await t.pumpAndSettle();
       expect(c.read(ledgerDayArmedProvider), isTrue);
-      expect(find.byKey(const Key('ledger-day-armed')), findsOneWidget);
+      // (م359 — الهالةُ صارت في زخرفة البطاقة نفسِها؛ هنا ودجةُ إيماءاتٍ عارية.)
       expect(find.text(kLedgerArrowsHint), findsOneWidget, reason: 'إشعارُ تلميح المكتب');
 
       // م357 — مقلوب: الأيسرُ أقدم، الأيمنُ أحدث.
