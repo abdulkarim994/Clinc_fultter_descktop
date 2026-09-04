@@ -1,34 +1,36 @@
-/// م352/م353 — **مستكشفُ صور الأشعة — كلُّ صور الحساب بضغطةٍ واحدة**
+/// م352–م354 — **مستكشفُ صور الأشعة — عيادةٌ ← مريضٌ ← صور، بتحميلٍ كسول**
 ///
 /// ## بلاغُ المالك (2026-09-04)
 ///
-/// «الدخولُ على كامل صور الأشعة لهذا الحساب: عند الضغط تفتح شاشةٌ فيها مجلداتٌ
-/// أنيقةٌ ومرتّبة (المجلد باسم ملف المريض) شبيهةٌ بويندوز 11 … قائمةٌ أو
-/// مصغّرات (زرُّ تغيير العرض) + القائمةُ تعطي تفاصيلَ مثل الويندوز تماماً …
-/// إمكانيةُ الحذف الحقيقيّ من داخل النافذة مع شريطٍ يوضّح المساحة المستخدمة
-/// والمتبقية … حذفُ المجلد كاملاً أو مشاركتُه zip … على الكمبيوتر والهاتف».
+/// م352: «الدخولُ على كامل صور الأشعة لهذا الحساب: مجلداتٌ أنيقةٌ ومرتّبة
+/// (المجلد باسم ملف المريض) شبيهةٌ بويندوز 11 … قائمةٌ أو مصغّرات … الحذفُ
+/// الحقيقيُّ مع شريط المساحة … حذفُ المجلد كاملاً أو مشاركتُه zip … الكمبيوتر
+/// والهاتف». م353: «السهمُ لليمين · أزرارٌ أصغر · الصورُ تتحمّل بمجرد دخول
+/// المجلد · مشاركةٌ متعددة · الرجوعُ مستوىً واحداً».
 ///
-/// وبعد أوّل تجربةٍ حيّة (م353): «السهمُ لازم يتّجه لليمين · الأزرارُ والخطُّ
-/// أصغر كي لا يُقطع الاسم · الصورُ تتحمّل بمجرد دخول المجلد (كانت مكسورةً حتى
-/// يُفتح قسمُ أشعة المريض) · مشاركةٌ متعددة كالمعرض لا zip فقط · زرُّ الرجوع
-/// يعود مستوىً واحداً».
+/// م354: «اجعل الفرزَ أوّل شيءٍ حسب العيادة على شكل مجلدٍ شكلُه مختلف وداخله
+/// مجلداتُ المرضى … لا تحمّل كلَّ صور الأشعة مرةً واحدة من السحابة، حمّل فقط
+/// المجلدَ الذي أفتحه … وطريقةُ عرض المجلدات ما لازم يحمّل كلَّ المجلدات مرةً
+/// وحدة — نفس سلوك سجل المرضى … يتحمّل 10 سنوات».
 ///
 /// ## التصميم
 ///
-/// * **ودجةٌ واحدةٌ للمنصّتين**: الهاتفُ يفتحها شاشةً كاملة، والمكتبُ نافذةً
-///   واسعة فوق الصدفة ([openXrayExplorer]). الفرقُ في الاستضافة والتفاصيل
-///   (قائمةُ زرٍّ أيمن على المكتب، ورقةٌ سفلية على الهاتف)، لا في المنطق.
-/// * الحقيقةُ من `appConfigProvider` (يُعاد البناءُ مع كلِّ نبضةِ إعدادات
-///   أو أشعة) عبر [buildXrayFolders] — لا حالةَ مكرَّرة.
-/// * **المصغّراتُ الغائبةُ محلياً تُسترجع من R2** بنفس آلية قسم الأشعة
-///   (`XrayThumbRestorer`): سبينرٌ ← صورةٌ، وتُطلب كلُّها فورَ دخول المجلد.
-/// * الحذفُ بالدلالة الكاملة المشتركة ([applyXrayDeletes]) خلف تأكيدٍ صريحٍ
-///   وبوابةِ صلاحية `records.delete` — لا نافذةَ تراجعٍ هنا: المستكشفُ مكانُ
-///   الحذف المتعمَّد لا العرَضيّ.
-/// * المشاركةُ بخيارَين: **zip واحد** أو **صورٌ متعددة** (كالمعرض) — الهاتفُ
-///   يشارك، والمكتبُ يحفظ حيث يختار (zip أو مجلد). النسخُ الكاملةُ الغائبةُ
-///   تُجلب من R2 قبل المشاركة، ولا تُستبدل بالمصغّرة إلا حين يتعذّر الجلب.
-/// * زرُّ الرجوع (النظام) يعود مستوىً واحداً: تحديدٌ ← مجلدٌ ← الجذر ← خروج.
+/// * **ودجةٌ واحدةٌ للمنصّتين**: الهاتفُ شاشةٌ كاملة، والمكتبُ نافذةٌ واسعة
+///   ([openXrayExplorer]).
+/// * **ثلاثةُ مستويات**: الجذرُ مجلداتُ العيادات (شكلٌ مميّز: لونُ العلامة
+///   وشارةُ عيادة) ← مجلداتُ المرضى داخل العيادة ← صورُ المريض. الصورُ القديمةُ
+///   بلا عيادة في مجلد «بلا عيادة».
+/// * **الحقيقةُ من جدول `xrays` بـSQL** ([XrayTreeSource]) لا من الإعدادات:
+///   استعلاماتٌ مجمَّعةٌ مفهرسة، وترقيمٌ بنموّ الحدّ (60) كسجلّ المرضى — حجمُ
+///   ما يُقرأ يتبع ما على الشاشة لا حجمَ الأرشيف. الاسمُ وحدَه من `xrayMeta`.
+/// * **تحميلٌ كسولٌ صارم**: لا شيءَ يُطلب من السحابة إلا مصغّراتُ البلاطات
+///   **المبنيّة** (الظاهرة) داخل مجلد المريض المفتوح؛ لا استرجاعٌ مسبقٌ لكلِّ
+///   المجلد، ومعايناتُ أيقونات المجلدات من المخبأ المحلي فقط.
+/// * الحذفُ بالدلالة المشتركة ([applyXrayDeletes]) على السطل الحقيقيّ في
+///   الإعدادات ([xrayBucketOfKey]) خلف تأكيدٍ صريحٍ وبوابةِ `records.delete`.
+/// * المشاركةُ بخيارَين (zip / صورٌ متعددة)؛ النسخُ الكاملةُ الغائبةُ تُجلب من
+///   R2 قبل المشاركة.
+/// * زرُّ الرجوع يعود مستوىً واحداً: تحديدٌ ← مريضٌ ← عيادةٌ ← الجذر ← خروج.
 library;
 
 import 'dart:io' show Directory, File;
@@ -51,6 +53,8 @@ import '../staff/staff_gate.dart' show gateStaff;
 import 'storage_meter.dart' show StorageLevel, humanBytesAr;
 import 'xray_delete.dart' show applyXrayDeletes;
 import 'xray_explorer_model.dart';
+import 'xray_store.dart' show xrayMetaFor;
+import 'xray_tree_source.dart';
 import 'xray_viewer.dart' show XrayViewerScreen;
 
 /// يفتح المستكشف: شاشةً كاملةً على الهاتف، ونافذةً واسعةً على المكتب.
@@ -96,11 +100,19 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
   bool _viewTouched = false;
   XraySort _sort = XraySort.newest;
   String _query = '';
-  String? _openBucket; // null = جذرُ المجلدات
-  final Set<String> _selected = {};
-  bool _busy = false;
   bool _searching = false;
   final _searchCtl = TextEditingController();
+
+  /// المستوى: `_clinic == null` الجذر؛ ثم مرضى العيادة؛ ثم صورُ `_patient`.
+  XrayClinicNode? _clinic;
+  XrayPatientNode? _patient;
+
+  /// سقفُ ما يُطلب الآن من المرضى/الصور — يكبر عند نهاية التمرير (م354).
+  int _patientLimit = kXrayPageSize;
+  int _itemLimit = kXrayPageSize;
+
+  final Set<String> _selected = {};
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -110,23 +122,34 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
 
   // ── البيانات ─────────────────────────────────────────────────────────────
 
-  List<XrayFolder> _folders() {
-    final cfg = ref.watch(appConfigProvider);
-    ref.watch(xrayVersionProvider);
+  XrayTreeSource _source(Map<String, Object?> cfg) {
     final meter = ref.read(storageMeterProvider);
-    return sortFolders(
-      searchFolders(buildXrayFolders(cfg, meter.sizeOf), _query),
-      _sort,
+    return XrayTreeSource(
+      ref.read(localDbProvider),
+      nameOf: (k) => '${xrayMetaFor(cfg, k)['name'] ?? ''}',
+      metaTsOf: (k) {
+        final ts = xrayMetaFor(cfg, k)['createdAt'];
+        return ts is num ? ts.toInt() : 0;
+      },
+      sizeOf: meter.sizeOf,
     );
   }
 
-  XrayFolder? _current(List<XrayFolder> all) {
-    final b = _openBucket;
-    if (b == null) return null;
-    for (final f in all) {
-      if (f.bucket == b) return f;
-    }
-    return null;
+  List<XrayClinicNode> _sortedClinics(List<XrayClinicNode> all) {
+    final q = _query.trim().toLowerCase();
+    final list = [
+      for (final c in all)
+        if (q.isEmpty || c.title.toLowerCase().contains(q)) c,
+    ];
+    list.sort((a, b) {
+      final c = switch (_sort) {
+        XraySort.newest => b.latestTs.compareTo(a.latestTs),
+        XraySort.name => a.title.compareTo(b.title),
+        XraySort.size || XraySort.count => b.images.compareTo(a.images),
+      };
+      return c != 0 ? c : a.title.compareTo(b.title);
+    });
+    return list;
   }
 
   void _toast(String msg) {
@@ -142,38 +165,60 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     });
   }
 
-  /// م353 — فتحُ مجلدٍ يطلب فوراً استرجاعَ كلِّ مصغّراته الغائبة (لا انتظارَ
-  /// بناءِ كلِّ بلاطةٍ على حدة، ولا الذهابَ إلى ملف المريض أوّلاً).
-  void _openFolder(XrayFolder f) {
+  // ── التنقّل بين المستويات ────────────────────────────────────────────────
+
+  void _openClinic(XrayClinicNode c) {
     setState(() {
-      _openBucket = f.bucket;
+      _clinic = c;
+      _patient = null;
+      _patientLimit = kXrayPageSize;
       _selected.clear();
+      _closeSearch();
     });
-    _prefetchThumbs(f);
   }
 
-  void _prefetchThumbs(XrayFolder f) {
-    final store = ref.read(xrayStoreProvider);
-    final restorer = ref.read(xrayThumbRestorerProvider);
-    if (restorer == null) return;
-    final online = ref.read(syncContextProvider).isOnline();
-    for (final it in f.items) {
-      if (store.thumbnailBytes(it.key) == null) {
-        restorer.request(it.key, online: online);
-      }
-    }
+  /// م354 — فتحُ مجلدِ مريض لا يطلب شيئاً مسبقاً: البلاطاتُ **المبنيّة** وحدَها
+  /// تطلب مصغّراتَها الغائبة ([_thumbTile])، والصفحةُ الأولى 60 صورة.
+  void _openFolder(XrayPatientNode f) {
+    setState(() {
+      _patient = f;
+      _itemLimit = kXrayPageSize;
+      _selected.clear();
+      _closeSearch();
+    });
   }
 
-  /// زرُّ الرجوع (النظام/الإيماءة) يعود **مستوىً واحداً**: تحديدٌ ← مجلدٌ ←
-  /// الجذر ← خروجٌ من الشاشة (كان يُغلق المستكشفَ كلَّه من داخل المجلد).
+  void _closeSearch() {
+    _searching = false;
+    _searchCtl.clear();
+    _query = '';
+  }
+
+  /// زرُّ الرجوع (النظام/الإيماءة) يعود **مستوىً واحداً**: تحديدٌ ← مريضٌ ←
+  /// عيادةٌ ← الجذر ← خروجٌ من الشاشة.
   void _backOneLevel() {
     setState(() {
       if (_selected.isNotEmpty) {
         _selected.clear();
+      } else if (_patient != null) {
+        _patient = null;
       } else {
-        _openBucket = null;
+        _clinic = null;
+        _patientLimit = kXrayPageSize;
       }
     });
+  }
+
+  /// نموُّ الحدّ عند ظهور بلاطة «المزيد» — حارسٌ ضد التكرار في الإطار نفسِه:
+  /// لا نموَّ إن كان الحدُّ يسبق المحمَّلَ أصلاً (طلبٌ قائم).
+  void _growPatients(int loaded) {
+    if (_patientLimit > loaded) return;
+    setState(() => _patientLimit += kXrayPageSize);
+  }
+
+  void _growItems(int loaded) {
+    if (_itemLimit > loaded) return;
+    setState(() => _itemLimit += kXrayPageSize);
   }
 
   // ── الحذف ────────────────────────────────────────────────────────────────
@@ -203,7 +248,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     return ok == true;
   }
 
-  Future<void> _deleteItems(XrayFolder f, List<String> keys) async {
+  Future<void> _deleteItems(XrayPatientNode f, List<String> keys) async {
     if (keys.isEmpty) return;
     if (!gateStaff(context, 'records.delete')) return;
     final n = keys.length;
@@ -216,29 +261,61 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     }
     if (!mounted) return;
     _applyDelete(f, keys);
-    setState(() => _selected.clear());
+    setState(() {
+      _selected.clear();
+      _patient = _shrink(f, n);
+      _clinic = _shrinkClinic(n, patients: 0);
+    });
     _toast(n == 1 ? 'حُذفت الصورة' : 'حُذفت $n صور');
   }
 
-  Future<void> _deleteFolder(XrayFolder f) async {
+  Future<void> _deleteFolder(XrayPatientNode f) async {
     if (!gateStaff(context, 'records.delete')) return;
     if (!await _confirm(
       'حذف مجلد «${f.title}» كاملاً؟',
-      'تُحذف ${f.count} صورة نهائياً من هذا الجهاز ومن السحابة ومن كل '
+      'تُحذف ${f.images} صورة نهائياً من هذا الجهاز ومن السحابة ومن كل '
       'الأجهزة — ولا يمكن التراجع. ملفُّ المريض نفسُه لا يُمسّ.',
     )) {
       return;
     }
     if (!mounted) return;
-    _applyDelete(f, [for (final i in f.items) i.key]);
+    final cfg = ref.read(appConfigProvider);
+    final keys = [
+      for (final i in _source(cfg).allItems(f.clinicId, f.pk)) i.key,
+    ];
+    _applyDelete(f, keys);
     setState(() {
       _selected.clear();
-      if (_openBucket == f.bucket) _openBucket = null;
+      if (_patient?.pk == f.pk) _patient = null;
+      _clinic = _shrinkClinic(keys.length, patients: 1);
     });
-    _toast('حُذف المجلد «${f.title}» (${f.count} صورة)');
+    _toast('حُذف المجلد «${f.title}» (${keys.length} صورة)');
   }
 
-  void _applyDelete(XrayFolder f, List<String> keys) {
+  XrayPatientNode _shrink(XrayPatientNode f, int n) => XrayPatientNode(
+        clinicId: f.clinicId,
+        pk: f.pk,
+        name: f.name,
+        phone: f.phone,
+        images: (f.images - n).clamp(0, f.images),
+        bytes: 0, // الحجمُ يُعاد حسابُه بالاستعلام عند العودة للمستوى الأعلى
+        latestTs: f.latestTs,
+        latestKey: f.latestKey,
+      );
+
+  XrayClinicNode? _shrinkClinic(int images, {required int patients}) {
+    final c = _clinic;
+    if (c == null) return null;
+    return XrayClinicNode(
+      clinicId: c.clinicId,
+      patients: (c.patients - patients).clamp(0, c.patients),
+      images: (c.images - images).clamp(0, c.images),
+      latestTs: c.latestTs,
+    );
+  }
+
+  void _applyDelete(XrayPatientNode f, List<String> keys) {
+    final cfg = ref.read(appConfigProvider);
     applyXrayDeletes(
       repos: ref.read(reposProvider),
       store: ref.read(xrayStoreProvider),
@@ -248,7 +325,11 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
       queue: ref.read(xrayUploadQueueProvider),
       targets: [
         for (final k in keys)
-          (key: k, patient: f.name, phone: f.phone.isEmpty ? null : f.phone),
+          () {
+            // السطلُ الحقيقيُّ في الإعدادات (هاتفُه كما كُتب) وإلا ما نعرفه.
+            final (name, phone) = xrayBucketOfKey(cfg, k) ?? (f.name, f.phone);
+            return (key: k, patient: name, phone: phone.isEmpty ? null : phone);
+          }(),
       ],
     );
     _bump();
@@ -338,12 +419,13 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     return (files, lowRes, missing);
   }
 
-  Future<void> _share(XrayFolder f, {List<String>? only}) async {
+  /// يشارك [only] من المحمَّل، أو **كلَّ** صور المجلد (استعلامٌ كامل — لا
+  /// الصفحةَ الظاهرةَ وحدَها).
+  Future<void> _share(XrayPatientNode f, {List<XrayItem>? only}) async {
     if (_busy) return;
     if (!gateStaff(context, 'xrays.manage')) return;
-    final items = only == null
-        ? f.items
-        : [for (final i in f.items) if (only.contains(i.key)) i];
+    final items = only ??
+        _source(ref.read(appConfigProvider)).allItems(f.clinicId, f.pk);
     if (items.isEmpty) return;
     final desktop = isDesktopUi(context);
     final mode = await _pickShareMode(items.length, desktop);
@@ -362,7 +444,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
       ].join(' · ');
       if (mode == XrayShareMode.zip) {
         final zip = await compute(buildXrayZip, files);
-        final name = xrayZipFileName(f);
+        final name = xrayZipFileNameFor(f.title, f.phone);
         if (!mounted) return;
         if (desktop) {
           final FileSaveLocation? loc = await getSaveLocation(
@@ -418,12 +500,12 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
 
   // ── العارض ───────────────────────────────────────────────────────────────
 
-  void _openViewer(XrayFolder f, int index) {
+  void _openViewer(XrayPatientNode f, List<XrayItem> items, int index) {
     final store = ref.read(xrayStoreProvider);
     final cfg = ref.read(appConfigProvider);
-    final keys = [for (final i in f.items) i.key];
+    final keys = [for (final i in items) i.key];
     XrayItem? itemOf(String k) {
-      for (final i in f.items) {
+      for (final i in items) {
         if (i.key == k) return i;
       }
       return null;
@@ -447,7 +529,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
 
   // ── القوائم السياقية ─────────────────────────────────────────────────────
 
-  Future<void> _folderMenu(XrayFolder f, {Offset? at}) async {
+  Future<void> _folderMenu(XrayPatientNode f, {Offset? at}) async {
     final desktop = isDesktopUi(context);
     String? choice;
     if (desktop && at != null) {
@@ -525,53 +607,80 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     }
   }
 
-  String _countLabel(XrayFolder f) =>
-      '${f.count} صورة${f.bytes > 0 ? ' · ${humanBytesAr(f.bytes)}' : ''}';
+  String _countLabel(XrayPatientNode f) =>
+      '${f.images} صورة${f.bytes > 0 ? ' · ${humanBytesAr(f.bytes)}' : ''}';
 
   // ── البناء ───────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    final all = _folders();
-    final cur = _current(all);
+    final cfg = ref.watch(appConfigProvider);
+    ref.watch(xrayVersionProvider);
+    final src = _source(cfg);
     final desktop = isDesktopUi(context);
     if (_view == XrayView.grid && desktop && !_viewTouched) {
       // المكتبُ يبدأ بقائمة التفاصيل (كما في ويندوز)، والهاتفُ بالمصغّرات.
       _view = XrayView.list;
       _viewTouched = true;
     }
+    final clinic = _clinic;
+    final patient = _patient;
+
+    Widget level;
+    if (clinic == null) {
+      final clinics = _sortedClinics(src.clinics());
+      final gap = clinics.isEmpty ? 0 : xrayConfigKeyCount(cfg) - src.countAll();
+      level = clinics.isEmpty
+          ? _empty(_query.isEmpty
+              ? 'لا صورَ أشعةٍ في هذا الحساب بعد.'
+              : 'لا نتائجَ لـ«$_query».')
+          : Expanded(
+              child: Column(
+                children: [
+                  if (gap > 0) _gapNote(gap),
+                  Expanded(
+                    child: _view == XrayView.grid
+                        ? _clinicGrid(clinics, desktop)
+                        : _clinicList(clinics, desktop),
+                  ),
+                ],
+              ),
+            );
+    } else if (patient == null) {
+      final page = src.patients(
+        clinic.clinicId,
+        sort: _sort,
+        query: _query,
+        limit: _patientLimit,
+      );
+      level = page.items.isEmpty
+          ? _empty(_query.isEmpty ? 'لا مجلداتَ في هذه العيادة.' : 'لا نتائجَ لـ«$_query».')
+          : Expanded(
+              child: _view == XrayView.grid
+                  ? _folderGrid(page, desktop)
+                  : _folderList(page, desktop),
+            );
+    } else {
+      final page = src.items(clinic.clinicId, patient.pk, limit: _itemLimit);
+      level = page.items.isEmpty
+          ? _empty('المجلد فارغ.')
+          : Expanded(
+              child: _view == XrayView.grid
+                  ? _itemGrid(patient, page, desktop)
+                  : _itemList(patient, page, desktop),
+            );
+    }
+
     final body = Column(
       children: [
-        _topBar(cur, desktop),
+        _topBar(desktop),
         _storageBar(),
-        if (cur == null) ...[
-          if (all.isEmpty)
-            _empty(
-              _query.isEmpty
-                  ? 'لا صورَ أشعةٍ في هذا الحساب بعد.'
-                  : 'لا نتائجَ لـ«$_query».',
-            )
-          else
-            Expanded(
-              child: _view == XrayView.grid
-                  ? _folderGrid(all, desktop)
-                  : _folderList(all, desktop),
-            ),
-        ] else ...[
-          if (cur.items.isEmpty)
-            _empty('المجلد فارغ.')
-          else
-            Expanded(
-              child: _view == XrayView.grid
-                  ? _itemGrid(cur, desktop)
-                  : _itemList(cur, desktop),
-            ),
-        ],
+        level,
       ],
     );
-    // م353 — الرجوعُ مستوىً واحداً: يُلتقط زرُّ النظام ما دام هناك مستوىً أعلى.
+    // الرجوعُ مستوىً واحداً: يُلتقط زرُّ النظام ما دام هناك مستوىً أعلى.
     final scoped = PopScope(
-      canPop: _openBucket == null && _selected.isEmpty,
+      canPop: _clinic == null && _selected.isEmpty,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _backOneLevel();
       },
@@ -585,6 +694,32 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
       body: SafeArea(child: scoped),
     );
   }
+
+  /// حارسُ التوافق: صورٌ في الإعدادات بلا صفٍّ في الجدول — يُبلغ ولا يحجب.
+  Widget _gapNote(int gap) => Container(
+        key: const Key('xe-gap-note'),
+        margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF7E6),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFF3D9A4)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.info_outline_rounded, size: 15, color: Color(0xFF9A6700)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '$gap صورة قديمة بلا سجلٍّ في القاعدة — تظهر من ملف المريض فقط.',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11, color: Color(0xFF9A6700)),
+              ),
+            ),
+          ],
+        ),
+      );
 
   /// زرٌّ مدمجٌ لشريط الأدوات — أصغرُ من الافتراضي كي تتّسع الأزرارُ الستّة
   /// بجوار اسم المريض على الهاتف بلا قصّ (بلاغ المالك).
@@ -606,8 +741,18 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     );
   }
 
-  Widget _topBar(XrayFolder? cur, bool desktop) {
-    final inFolder = cur != null;
+  Widget _topBar(bool desktop) {
+    final clinic = _clinic;
+    final patient = _patient;
+    final atRoot = clinic == null;
+    final inFolder = patient != null;
+    final canSearch = !inFolder;
+    // (داخل مجلدِ مريضٍ ⇒ العيادةُ معلومةٌ دائماً — `?.` إرضاءً للمحلّل.)
+    final crumb = inFolder ? (clinic?.title ?? '') : (atRoot ? null : 'صور الأشعة');
+    final title = inFolder ? patient.title : (atRoot ? 'صور الأشعة' : clinic.title);
+    final subtitle = inFolder
+        ? _countLabel(patient)
+        : (atRoot ? null : clinic.countLabel);
     return Container(
       key: const Key('xe-topbar'),
       padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
@@ -620,18 +765,17 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
         children: [
           Row(
             children: [
-              // م353 — `arrow_back` تنعكس في RTL فتشير إلى اليمين (اتجاهُ
-              // الرجوع في العربية) — كانت `arrow_forward` تشير إلى اليسار.
+              // `arrow_back` تنعكس في RTL فتشير إلى اليمين (اتجاهُ الرجوع).
               _iconBtn(
                 key: const Key('xe-back'),
-                tooltip: inFolder ? 'المجلدات' : (widget.embedded ? 'إغلاق' : 'رجوع'),
+                tooltip: !atRoot ? 'رجوع مستوى' : (widget.embedded ? 'إغلاق' : 'رجوع'),
                 icon: Icon(
-                  !inFolder && widget.embedded
+                  atRoot && widget.embedded
                       ? Icons.close_rounded
                       : Icons.arrow_back_rounded,
                 ),
                 onPressed: () {
-                  if (inFolder) {
+                  if (!atRoot) {
                     _backOneLevel();
                   } else {
                     Navigator.of(context).maybePop();
@@ -639,24 +783,40 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                 },
               ),
               Expanded(
-                child: _searching && !inFolder
+                child: _searching && canSearch
                     ? TextField(
                         key: const Key('xe-search'),
                         controller: _searchCtl,
                         autofocus: true,
-                        decoration: const InputDecoration(
-                          hintText: 'ابحث باسم المريض أو هاتفه…',
+                        decoration: InputDecoration(
+                          hintText: atRoot
+                              ? 'ابحث باسم العيادة…'
+                              : 'ابحث باسم المريض أو هاتفه…',
                           isDense: true,
                           border: InputBorder.none,
                         ),
                         style: const TextStyle(fontSize: 13.5),
-                        onChanged: (v) => setState(() => _query = v),
+                        onChanged: (v) => setState(() {
+                          _query = v;
+                          _patientLimit = kXrayPageSize;
+                        }),
                       )
                     : Row(
                         children: [
-                          if (inFolder) ...[
-                            Text('صور الأشعة',
-                                style: TextStyle(fontSize: 11, color: BrandColors.mut)),
+                          if (crumb != null) ...[
+                            Flexible(
+                              flex: 0,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 110),
+                                child: Text(
+                                  crumb,
+                                  key: const Key('xe-crumb'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11, color: BrandColors.mut),
+                                ),
+                              ),
+                            ),
                             Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 2),
                               child: Icon(Icons.chevron_left_rounded,
@@ -665,12 +825,12 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                           ],
                           Flexible(
                             child: Text(
-                              inFolder ? cur.title : 'صور الأشعة',
+                              title,
                               key: const Key('xe-title'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: inFolder ? 14 : 15.5,
+                                fontSize: atRoot ? 15.5 : 14,
                                 fontWeight: FontWeight.w800,
                               ),
                             ),
@@ -678,7 +838,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                         ],
                       ),
               ),
-              if (!inFolder)
+              if (canSearch)
                 _iconBtn(
                   key: const Key('xe-search-toggle'),
                   tooltip: 'بحث',
@@ -688,6 +848,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                     if (!_searching) {
                       _searchCtl.clear();
                       _query = '';
+                      _patientLimit = kXrayPageSize;
                     }
                   }),
                 ),
@@ -698,7 +859,10 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                 initialValue: _sort,
-                onSelected: (s) => setState(() => _sort = s),
+                onSelected: (s) => setState(() {
+                  _sort = s;
+                  _patientLimit = kXrayPageSize;
+                }),
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: XraySort.newest, child: Text('الأحدث')),
                   PopupMenuItem(value: XraySort.name, child: Text('الاسم')),
@@ -726,84 +890,100 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                           width: 16, height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.ios_share_rounded),
-                  onPressed: _busy ? null : () => _share(cur),
+                  onPressed: _busy ? null : () => _share(patient),
                 ),
                 _iconBtn(
                   key: const Key('xe-delete-folder'),
                   tooltip: 'حذف المجلد كاملاً',
                   icon: const Icon(Icons.delete_forever_rounded, color: BrandColors.red),
-                  onPressed: () => _deleteFolder(cur),
+                  onPressed: () => _deleteFolder(patient),
                 ),
               ],
             ],
           ),
-          // م353 — عدُّ الصور وحجمُها سطرٌ ثانٍ صغير، لا يزاحم الاسمَ في السطر
-          // الأوّل (كان يُقصّ الاسمُ إلى «عما…»).
-          if (inFolder)
+          // عدُّ الصور وحجمُها سطرٌ ثانٍ صغير، لا يزاحم الاسمَ في السطر الأوّل.
+          if (subtitle != null)
             Padding(
               padding: const EdgeInsetsDirectional.only(start: 40, bottom: 2),
               child: Text(
-                _countLabel(cur),
+                subtitle,
                 key: const Key('xe-subtitle'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 11, color: BrandColors.mut),
               ),
             ),
-          if (inFolder && _selected.isNotEmpty)
-            Container(
-              key: const Key('xe-selection-bar'),
-              margin: const EdgeInsets.only(top: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: BrandColors.red.withValues(alpha: .08),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                children: [
-                  Flexible(
-                    child: Text('${_selected.length} محددة',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w800, color: BrandColors.red)),
-                  ),
-                  const SizedBox(width: 4),
-                  TextButton(
-                    key: const Key('xe-select-all'),
-                    style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact, textStyle: const TextStyle(fontSize: 12)),
-                    onPressed: () => setState(() {
-                      _selected
-                        ..clear()
-                        ..addAll(cur.items.map((i) => i.key));
-                    }),
-                    child: const Text('الكل'),
-                  ),
-                  _iconBtn(
-                    key: const Key('xe-share-selected'),
-                    tooltip: 'مشاركة المحدد',
-                    icon: const Icon(Icons.ios_share_rounded),
-                    onPressed: _busy ? null : () => _share(cur, only: _selected.toList()),
-                  ),
-                  _iconBtn(
-                    key: const Key('xe-delete-selected'),
-                    tooltip: 'حذف المحدد',
-                    icon: const Icon(Icons.delete_outline_rounded, color: BrandColors.red),
-                    onPressed: () => _deleteItems(cur, _selected.toList()),
-                  ),
-                  _iconBtn(
-                    key: const Key('xe-selection-clear'),
-                    tooltip: 'إلغاء التحديد',
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    onPressed: () => setState(_selected.clear),
-                  ),
-                ],
-              ),
-            ),
+          if (inFolder && _selected.isNotEmpty) _selectionBar(patient),
         ],
       ),
     );
+  }
+
+  Widget _selectionBar(XrayPatientNode patient) {
+    return Container(
+      key: const Key('xe-selection-bar'),
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: BrandColors.red.withValues(alpha: .08),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text('${_selected.length} محددة',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 12.5, fontWeight: FontWeight.w800, color: BrandColors.red)),
+          ),
+          const SizedBox(width: 4),
+          TextButton(
+            key: const Key('xe-select-all'),
+            style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact, textStyle: const TextStyle(fontSize: 12)),
+            onPressed: () {
+              // «الكل» = كلُّ صور المجلد (استعلامٌ كامل)، لا الصفحةَ الظاهرةَ وحدَها.
+              final all = _source(ref.read(appConfigProvider))
+                  .allItems(patient.clinicId, patient.pk);
+              setState(() {
+                _selected
+                  ..clear()
+                  ..addAll(all.map((i) => i.key));
+              });
+            },
+            child: const Text('الكل'),
+          ),
+          _iconBtn(
+            key: const Key('xe-share-selected'),
+            tooltip: 'مشاركة المحدد',
+            icon: const Icon(Icons.ios_share_rounded),
+            onPressed: _busy ? null : () => _shareSelected(patient),
+          ),
+          _iconBtn(
+            key: const Key('xe-delete-selected'),
+            tooltip: 'حذف المحدد',
+            icon: const Icon(Icons.delete_outline_rounded, color: BrandColors.red),
+            onPressed: () => _deleteItems(patient, _selected.toList()),
+          ),
+          _iconBtn(
+            key: const Key('xe-selection-clear'),
+            tooltip: 'إلغاء التحديد',
+            icon: const Icon(Icons.close_rounded, size: 18),
+            onPressed: () => setState(_selected.clear),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _shareSelected(XrayPatientNode patient) {
+    final all = _source(ref.read(appConfigProvider))
+        .allItems(patient.clinicId, patient.pk);
+    return _share(patient, only: [
+      for (final i in all)
+        if (_selected.contains(i.key)) i,
+    ]);
   }
 
   /// شريطُ المساحة: المستخدم من الحصة والمتبقّي — يتحدّث مع كلِّ حذف.
@@ -877,9 +1057,45 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
         ),
       );
 
+  /// بلاطةُ «المزيد»: تُبنى فقط حين تصل إلى مدى الرؤية (بناءٌ كسول) فتطلب
+  /// الصفحةَ التالية بعد الإطار — وتُنقر أيضاً. هذا هو «حمّل ما أفتحه فقط».
+  Widget _moreTile(Key key, VoidCallback grow, {bool row = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) grow();
+    });
+    final child = Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const SizedBox(
+          width: 14,
+          height: 14,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text('تحميل المزيد…',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: BrandColors.mut)),
+        ),
+      ],
+    );
+    return InkWell(
+      key: key,
+      onTap: grow,
+      child: Container(
+        alignment: Alignment.center,
+        padding: EdgeInsets.symmetric(vertical: row ? 10 : 0),
+        child: child,
+      ),
+    );
+  }
+
   // ── المصغّرات بثلاث حالات (كما في قسم الأشعة): صورة / سبينر / فشل ──────
 
   /// بايتاتُ المصغّرة إن كانت محليةً؛ وإلا تُطلب من R2 (خلفياً) وتعود `null`.
+  /// تُنادى من البلاطات **المبنيّة** وحدَها ⇒ الطلباتُ تتبع ما على الشاشة.
   Uint8List? _thumbOrRequest(String key) {
     final store = ref.read(xrayStoreProvider);
     final bytes = store.thumbnailBytes(key);
@@ -927,11 +1143,162 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     );
   }
 
-  // ── المجلدات ─────────────────────────────────────────────────────────────
+  // ── المستوى الأوّل: مجلداتُ العيادات (شكلٌ مميّز) ────────────────────────
 
-  Widget _folderIcon(XrayFolder f, double size) {
-    final first = f.items.isEmpty ? null : f.items.first.key;
-    final thumb = first == null ? null : _thumbOrRequest(first);
+  /// مجلدٌ بلون العلامة وشارةِ عيادةٍ بيضاء — يُفرَّق بنظرةٍ عن مجلدات المرضى
+  /// الذهبية. لا معاينةَ صورٍ (لا شيءَ يُطلب من السحابة هنا).
+  Widget _clinicIcon(double size, {bool untagged = false}) {
+    final color = untagged ? const Color(0xFF6B7C76) : BrandColors.brand600;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Icon(Icons.folder_rounded, size: size, color: color),
+          Positioned(
+            bottom: size * .2,
+            child: Container(
+              width: size * .42,
+              height: size * .42,
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                untagged ? Icons.help_outline_rounded : Icons.local_hospital_rounded,
+                size: size * .28,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _clinicTap(XrayClinicNode c, Widget child) => InkWell(
+        key: Key('xe-clinic-${c.widgetKey}'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _openClinic(c),
+        child: child,
+      );
+
+  Widget _clinicGrid(List<XrayClinicNode> all, bool desktop) {
+    return GridView.builder(
+      key: const Key('xe-clinic-grid'),
+      padding: const EdgeInsets.all(12),
+      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: desktop ? 190 : 150,
+        mainAxisExtent: desktop ? 176 : 158,
+        crossAxisSpacing: 8,
+        mainAxisSpacing: 8,
+      ),
+      itemCount: all.length,
+      itemBuilder: (_, i) {
+        final c = all[i];
+        return _clinicTap(
+          c,
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: BrandColors.brand600.withValues(alpha: .04),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: BrandColors.brand600.withValues(alpha: .35)),
+            ),
+            child: Column(
+              children: [
+                _clinicIcon(desktop ? 76 : 64, untagged: c.untagged),
+                const SizedBox(height: 6),
+                Text(
+                  c.title,
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, height: 1.25),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  c.countLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 10.5, color: BrandColors.mut),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _clinicList(List<XrayClinicNode> all, bool desktop) {
+    return Column(
+      children: [
+        Container(
+          key: const Key('xe-clinic-header'),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          color: BrandColors.surface2,
+          child: Row(
+            children: [
+              Expanded(flex: 5, child: Text('العيادة', style: _hdr)),
+              Expanded(flex: 2, child: Text('المرضى', style: _hdr)),
+              Expanded(flex: 2, child: Text('الصور', style: _hdr)),
+              if (desktop) Expanded(flex: 3, child: Text('آخر تعديل', style: _hdr)),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            key: const Key('xe-clinic-list'),
+            itemCount: all.length,
+            separatorBuilder: (_, _) => Divider(height: 1, color: BrandColors.line),
+            itemBuilder: (_, i) {
+              final c = all[i];
+              return _clinicTap(
+                c,
+                Container(
+                  color: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: Row(
+                          children: [
+                            _clinicIcon(30, untagged: c.untagged),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(c.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(flex: 2, child: Text('${c.patients}', style: _cell)),
+                      Expanded(flex: 2, child: Text('${c.images}', style: _cell)),
+                      if (desktop)
+                        Expanded(flex: 3, child: Text(xrayDateLabel(c.latestTs), style: _cell)),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ── المستوى الثاني: مجلداتُ المرضى داخل العيادة ──────────────────────────
+
+  /// أيقونةُ مجلد المريض مع معاينةِ أحدثِ صورةٍ **من المخبأ المحلي فقط** —
+  /// لا طلبَ من السحابة لأيقونات المجلدات (م354).
+  Widget _folderIcon(XrayPatientNode f, double size) {
+    final thumb = ref.read(xrayStoreProvider).localThumbnailBytes(f.latestKey);
     return SizedBox(
       width: size,
       height: size,
@@ -959,14 +1326,14 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
   }
 
   Widget _folderTap({
-    required XrayFolder f,
+    required XrayPatientNode f,
     required Widget child,
     required bool desktop,
   }) {
     return GestureDetector(
       onSecondaryTapDown: desktop ? (d) => _folderMenu(f, at: d.globalPosition) : null,
       child: InkWell(
-        key: Key('xe-folder-${f.bucket}'),
+        key: Key('xe-folder-${f.pk}'),
         borderRadius: BorderRadius.circular(12),
         onTap: () => _openFolder(f),
         onLongPress: () => _folderMenu(f),
@@ -975,7 +1342,8 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     );
   }
 
-  Widget _folderGrid(List<XrayFolder> all, bool desktop) {
+  Widget _folderGrid(XrayPage<XrayPatientNode> page, bool desktop) {
+    final all = page.items;
     return GridView.builder(
       key: const Key('xe-grid'),
       padding: const EdgeInsets.all(12),
@@ -985,8 +1353,11 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
         crossAxisSpacing: 8,
         mainAxisSpacing: 8,
       ),
-      itemCount: all.length,
+      itemCount: all.length + (page.hasMore ? 1 : 0),
       itemBuilder: (_, i) {
+        if (i >= all.length) {
+          return _moreTile(const Key('xe-more-patients'), () => _growPatients(all.length));
+        }
         final f = all[i];
         return _folderTap(
           f: f,
@@ -1024,7 +1395,8 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     );
   }
 
-  Widget _folderList(List<XrayFolder> all, bool desktop) {
+  Widget _folderList(XrayPage<XrayPatientNode> page, bool desktop) {
+    final all = page.items;
     Widget header() => Container(
           key: const Key('xe-list-header'),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -1045,9 +1417,13 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
         Expanded(
           child: ListView.separated(
             key: const Key('xe-list'),
-            itemCount: all.length,
+            itemCount: all.length + (page.hasMore ? 1 : 0),
             separatorBuilder: (_, _) => Divider(height: 1, color: BrandColors.line),
             itemBuilder: (_, i) {
+              if (i >= all.length) {
+                return _moreTile(const Key('xe-more-patients'),
+                    () => _growPatients(all.length), row: true);
+              }
               final f = all[i];
               return _folderTap(
                 f: f,
@@ -1079,7 +1455,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                           ],
                         ),
                       ),
-                      Expanded(flex: 2, child: Text('${f.count}', style: _cell)),
+                      Expanded(flex: 2, child: Text('${f.images}', style: _cell)),
                       Expanded(
                         flex: 2,
                         child: Text(
@@ -1092,7 +1468,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                       SizedBox(
                         width: 40,
                         child: _iconBtn(
-                          key: Key('xe-folder-menu-${f.bucket}'),
+                          key: Key('xe-folder-menu-${f.pk}'),
                           tooltip: 'خيارات',
                           icon: const Icon(Icons.more_vert_rounded, size: 18),
                           onPressed: () => _folderMenu(f),
@@ -1109,16 +1485,16 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     );
   }
 
-  // ── الصور داخل مجلد ──────────────────────────────────────────────────────
+  // ── المستوى الثالث: صورُ المريض ──────────────────────────────────────────
 
-  void _onItemTap(XrayFolder f, int index) {
-    final k = f.items[index].key;
+  void _onItemTap(XrayPatientNode f, List<XrayItem> items, int index) {
+    final k = items[index].key;
     if (_selected.isNotEmpty) {
       setState(() {
         if (!_selected.remove(k)) _selected.add(k);
       });
     } else {
-      _openViewer(f, index);
+      _openViewer(f, items, index);
     }
   }
 
@@ -1127,7 +1503,8 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     return it.bytes > 0 ? '$d · ${humanBytesAr(it.bytes)}' : d;
   }
 
-  Widget _itemGrid(XrayFolder f, bool desktop) {
+  Widget _itemGrid(XrayPatientNode f, XrayPage<XrayItem> page, bool desktop) {
+    final items = page.items;
     return GridView.builder(
       key: const Key('xe-items-grid'),
       padding: const EdgeInsets.all(12),
@@ -1137,14 +1514,17 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
         crossAxisSpacing: 8,
         mainAxisSpacing: 8,
       ),
-      itemCount: f.items.length,
+      itemCount: items.length + (page.hasMore ? 1 : 0),
       itemBuilder: (_, i) {
-        final it = f.items[i];
+        if (i >= items.length) {
+          return _moreTile(const Key('xe-more-items'), () => _growItems(items.length));
+        }
+        final it = items[i];
         final sel = _selected.contains(it.key);
         return InkWell(
           key: Key('xe-item-${it.key}'),
           borderRadius: BorderRadius.circular(12),
-          onTap: () => _onItemTap(f, i),
+          onTap: () => _onItemTap(f, items, i),
           onLongPress: () => setState(() => _selected.add(it.key)),
           child: Container(
             decoration: BoxDecoration(
@@ -1202,7 +1582,8 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     );
   }
 
-  Widget _itemList(XrayFolder f, bool desktop) {
+  Widget _itemList(XrayPatientNode f, XrayPage<XrayItem> page, bool desktop) {
+    final items = page.items;
     return Column(
       children: [
         Container(
@@ -1223,14 +1604,18 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
         Expanded(
           child: ListView.separated(
             key: const Key('xe-items-list'),
-            itemCount: f.items.length,
+            itemCount: items.length + (page.hasMore ? 1 : 0),
             separatorBuilder: (_, _) => Divider(height: 1, color: BrandColors.line),
             itemBuilder: (_, i) {
-              final it = f.items[i];
+              if (i >= items.length) {
+                return _moreTile(const Key('xe-more-items'),
+                    () => _growItems(items.length), row: true);
+              }
+              final it = items[i];
               final sel = _selected.contains(it.key);
               return InkWell(
                 key: Key('xe-item-${it.key}'),
-                onTap: () => _onItemTap(f, i),
+                onTap: () => _onItemTap(f, items, i),
                 onLongPress: () => setState(() => _selected.add(it.key)),
                 child: Container(
                   color: sel ? BrandColors.red.withValues(alpha: .06) : Colors.white,
@@ -1243,7 +1628,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                         child: _selected.isNotEmpty
                             ? Checkbox(
                                 value: sel,
-                                onChanged: (_) => _onItemTap(f, i),
+                                onChanged: (_) => _onItemTap(f, items, i),
                               )
                             : _thumbTile(it.key, radius: BorderRadius.circular(4)),
                       ),

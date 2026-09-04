@@ -166,10 +166,44 @@ String xrayZipEntryName(XrayItem item, int index) {
 }
 
 /// اسمُ مجلدٍ آمنٌ للملف المضغوط.
-String xrayZipFileName(XrayFolder f) {
-  final base = f.title.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '-');
-  final ph = f.phone.isEmpty ? '' : '-${f.phone}';
+String xrayZipFileName(XrayFolder f) => xrayZipFileNameFor(f.title, f.phone);
+
+/// م354 — نفسُه من (عنوان، هاتف) — لعقد الشجرة التي لا تحمل قائمةَ الصور.
+String xrayZipFileNameFor(String title, String phone) {
+  final base = title.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '-');
+  final ph = phone.isEmpty ? '' : '-$phone';
   return 'اشعة-$base$ph.zip';
+}
+
+/// م354 — السطلُ الذي يحوي [key] فعلاً في الإعدادات ⇒ (اسم، هاتف)، أو `null`.
+///
+/// لماذا: `patient_id` يحمل الهاتفَ مطبَّعاً (`911`) بينما سطلُ الإعدادات يحمل
+/// أرقامَه كما كُتبت (`0911`) — فدلالةُ الحذف المشتركة تحتاج السطلَ الحقيقيَّ
+/// كي لا تبقى صورةٌ شبحيةٌ في ملف المريض. مسحٌ خطيٌّ **عند الحذف فقط**.
+(String name, String phone)? xrayBucketOfKey(JMap cfg, String key) {
+  final px = cfg['patientXrays'];
+  if (px is! Map) return null;
+  for (final e in px.entries) {
+    final v = e.value;
+    if (v is List && v.contains(key)) return splitBucket('${e.key}');
+  }
+  return null;
+}
+
+/// م354 — عددُ مفاتيح الصور في الإعدادات (لحارس التوافق مع جدول `xrays`):
+/// إن زاد على صفوف الجدول فهناك صورٌ قديمةٌ بلا سجلٍّ تظهر من ملف المريض فقط.
+int xrayConfigKeyCount(JMap cfg) {
+  final px = cfg['patientXrays'];
+  if (px is! Map) return 0;
+  final seen = <String>{};
+  for (final v in px.values) {
+    if (v is List) {
+      for (final k in v) {
+        if (k is String && k.isNotEmpty) seen.add(k);
+      }
+    }
+  }
+  return seen.length;
 }
 
 /// يبني ملفَ zip من (اسمُ المدخل، بايتات) — يصلح للتشغيل في عزلةٍ (compute).
