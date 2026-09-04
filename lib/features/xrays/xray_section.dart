@@ -15,7 +15,7 @@
 /// والترشيح خلف علم CLINIC_XRAY_ISOLATION (القديمة غير الموسومة تظهر دائماً).
 library;
 
-import 'dart:async' show Timer, unawaited;
+import 'dart:async' show Timer;
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
@@ -34,12 +34,12 @@ import '../../data/sync/db_sync.dart'
 import '../patients/audit_trail.dart' show AuditAction, recordAudit;
 import 'storage_meter.dart' show StorageMeter, humanBytesAr;
 import 'xray_ingest.dart' show ingestXrayBatch;
-import 'xray_pipeline.dart'
-    show enqueuePendingDelete, filterDeletedKeys, markXrayDeleted;
+import 'xray_pipeline.dart' show filterDeletedKeys;
 import 'xray_store.dart';
 import 'xray_viewer.dart';
 import '../staff/staff_gate.dart' show gateStaff;
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
+import 'xray_delete.dart' show applyXrayDeletes;
 import '../../core/widgets/app_toast.dart' show captureAppToast, showAppToast;
 
 typedef XrayPick = Future<List<(String, Uint8List)>> Function();
@@ -555,33 +555,20 @@ class _XraySectionState extends ConsumerState<XraySection> {
     final queue = ref.read(xrayUploadQueueProvider);
     return (keys) {
       if (keys.isEmpty) return;
-      final raw = repos.settings.get('app.config');
-      var cfg = raw is Map
-          ? Map<String, Object?>.from(raw)
-          : <String, Object?>{};
-      for (final key in keys) {
-        // م-عزل الهوية — الحذف عابرٌ لسطلي الهوية والاسم القديم (بالقيمة).
-        cfg = removeXrayKeyFromConfig(
-          cfg,
-          widget.patientName,
-          key,
-          phone: widget.phone,
-        );
-      }
-      for (final key in keys) {
-        store.deleteXray(key);
-        meter.removeKey(key); // تحرير مساحة الحصة (نقصٌ دقيق)
-        markXrayDeleted(db, key); // حارس المحذوف (لا بعث عبر دمج الإعدادات)
-        enqueuePendingDelete(db, key); // طابور حذف R2
-      }
-      repos.settings.set('app.config', cfg);
-      unawaited(meter.reportUp());
-      // متصل ⇒ تصريف طابور الحذف فوراً (drainNow يشغّل drainDeletes
-      // داخلياً) فيُحذف كائن R2 الآن؛ أوفلاين يبقى المفتاح مصفوفاً
-      // ويُصرَّف عند عودة الاتصال. لا يُنزع مفتاح مصفوف إلا بعد نجاح R2.
-      if (syncCtx.isOnline()) {
-        unawaited(queue?.drainNow() ?? Future.value());
-      }
+      // م352 — الدلالةُ الكاملةُ للحذف في دالةٍ مشتركة (`xray_delete.dart`)
+      // يستعملها مستكشفُ الأشعة أيضاً — فلا يفترق حذفُ الموضعَين أبداً.
+      applyXrayDeletes(
+        repos: repos,
+        store: store,
+        db: db,
+        meter: meter,
+        syncCtx: syncCtx,
+        queue: queue,
+        targets: [
+          for (final k in keys)
+            (key: k, patient: widget.patientName, phone: widget.phone),
+        ],
+      );
     };
   }
 

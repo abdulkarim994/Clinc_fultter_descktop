@@ -42,6 +42,7 @@ import '../settings/settings_screen.dart';
 import '../queue/queue_add_sheet.dart' show showQueueAddSheet;
 import '../queue/queue_screen.dart';
 import '../xrays/pending_uploads_dialog.dart';
+import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../../core/utils/js_compat.dart';
 import 'net_chip.dart' show NetChip, syncNowWithProbe;
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -406,7 +407,9 @@ class AppShellScreen extends ConsumerWidget {
     // م208 — الطورُ الثلاثي: قبل أول حسمٍ لا نُدّعي اتصالاً.
     final phase = ref.watch(netPhaseProvider);
     // م26 — عدد الصور بانتظار الرفع (أيقونة بجانب زر المزامنة).
-    final pendingX = ref.watch(pendingXrayUploadsProvider);
+    // م352 — تختفي الشارةُ كلياً حين تُوقَف الأشعةُ للحساب.
+    final pendingX =
+        ref.watch(xrayAllowedProvider) ? ref.watch(pendingXrayUploadsProvider) : 0;
 
     final body = switch (active) {
       'home' => const DailyIncomeScreen(),
