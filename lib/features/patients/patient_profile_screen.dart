@@ -40,6 +40,7 @@ import 'audit_trail.dart' show AuditAction, recordAudit;
 import '../xrays/xray_camera_screen.dart' show XrayCameraScreen;
 import '../xrays/xray_section.dart';
 import '../xrays/xray_store.dart' show xrayKeysFor;
+import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../appointments/appointments_tab.dart'
     show BookingFullScreen, apptBookDraftProvider, apptGoDayProvider;
 import '../shell/app_shell.dart' show activeTabProvider;
@@ -1555,11 +1556,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         'المواعيد${_patientAppts().isNotEmpty ? ' (${_patientAppts().length})' : ''}',
                         Icons.event_note_rounded,
                       ),
-                      _secTab(
-                        'xrays',
-                        'الأشعة',
-                        Icons.add_circle_outline_rounded,
-                      ),
+                      // م348 — تبويبُ الأشعة يتبع الخطة: `allow_xray=false`
+                      // (من الخطة أو من اللوحة) يُخفيه على الهاتف والمكتب معاً.
+                      if (ref.watch(xrayAllowedProvider))
+                        _secTab(
+                          'xrays',
+                          'الأشعة',
+                          Icons.add_circle_outline_rounded,
+                        )
+                      else
+                        _leaveXraysIfOpen(),
                       _secTab('plan', 'خطة العلاج', Icons.check_box_outlined),
                     ],
                   ),
@@ -1819,7 +1825,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     ),
 
                   // ── صور الأشعة ──
-                  if (activeSection == 'xrays')
+                  if (activeSection == 'xrays' && ref.watch(xrayAllowedProvider))
                     _Section(
                       title: 'صور الأشعة',
                       // العيادة تُمرَّر لوسم الصور الجديدة (المرحلة H — دائم)
@@ -2676,6 +2682,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         );
       case 'xrays':
         // الأشعة — زران متراصان: «تصوير مباشر» (هاتف فقط) فوق «رفع».
+        // م348 — لا أزرارَ حين رفعُ الأشعة موقوفٌ للحساب.
+        if (!ref.watch(xrayAllowedProvider)) return null;
         if (!staffAllowed('records.add')) return null;
         return Column(
           mainAxisSize: MainAxisSize.min,
@@ -3275,6 +3283,20 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         ),
       ),
     );
+  }
+
+  /// م348 — كان المستخدمُ على تبويب الأشعة لحظةَ إيقافه (نبضةٌ من اللوحة)
+  /// ⇒ ننقله إلى الزيارات بعد الإطار (لا setState داخل build)، ولا يبقى
+  /// على قسمٍ اختفى تبويبُه.
+  Widget _leaveXraysIfOpen() {
+    if (activeSection == 'xrays') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && activeSection == 'xrays') {
+          setState(() => activeSection = 'visits');
+        }
+      });
+    }
+    return const SizedBox.shrink();
   }
 
   Widget _secTab(String id, String label, IconData icon) {

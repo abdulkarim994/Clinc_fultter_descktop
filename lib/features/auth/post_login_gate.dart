@@ -16,7 +16,7 @@
 /// النظيفة قبل أي حكم.
 library;
 
-import 'dart:async' show unawaited;
+import 'dart:async' show StreamSubscription, Timer, unawaited;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,6 +24,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../data/sync/transport.dart' show AccountProbeTransport;
 import '../../data/license/clinic_access.dart';
+import '../../data/license/license_state.dart'
+    show currentLicenseProvider, kLicenseRecheckEvery, licensePokeSourceProvider;
 import '../xrays/storage_meter.dart' show humanBytesAr;
 import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../core/locked_services.dart'
@@ -174,7 +176,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // م54 — البوابة حية طوال الجلسة الموقّعة: مراقبة دورة الحياة منها
     // تجعل العودة من الخلفية تركل مزامنة فورية (انظر أدناه).
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _decide());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _decide();
+      _attachLicenseWatch();
+    });
   }
 
   /// م54 — استئناف التطبيق = لحظة نظر المستخدم: دورة مزامنة فورية تلتقط
@@ -185,33 +190,99 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     if (state == AppLifecycleState.resumed && mounted) {
       kickPresenceSync(ref);
       // م135 — إعادة التحقق من الترخيص عند العودة: حظرٌ/تجميدٌ من اللوحة
-      // أو انتهاءُ صلاحيةٍ يُغلق الوصول عند «التحقق التالي» (مطلب المالك)،
-      // لكن فقط ونحن داخل الصدفة (done) — لا نقاطع إعداداً أو ترحيباً.
-      if (_state == _GateState.done) _recheckLicenseOnResume();
+      // أو انتهاءُ صلاحيةٍ يُغلق الوصول عند «التحقق التالي» (مطلب المالك).
+      // م347 — وصار الفحصُ نفسُه يُفرض فوراً أيضاً بنبضة realtime.
+      _recheckLicense();
     }
   }
 
-  /// إعادة تقييم الترخيص خلفيّاً؛ فإن مُنع الآن نقفز لشاشة التفعيل.
-  Future<void> _recheckLicenseOnResume() async {
+  // ═══ م347 — القناةُ الفورية: تغييرٌ من اللوحة يُرى في اللحظة نفسِها ═══
+  //
+  // بلاغُ المالك: «بتطلع شاشة إجبارية بنفس اللحظة … مو لحتى يسجّل خروج أو
+  // يغلق التطبيق». الخادمُ (0090) ينشر صفَّ الاشتراك والحصة، وهنا نستمع
+  // ونعيد **التقييمَ الرسميَّ كاملاً** (لا نثق بمحتوى الحدث). والفحصُ الدوريُّ
+  // احتياطٌ حين تسقط القناة (شبكةٌ متقطّعة، مكتبٌ نائم).
+  StreamSubscription<void>? _pokeSub;
+  Timer? _pokeDebounce;
+  Timer? _periodicRecheck;
+
+  void _attachLicenseWatch() {
+    if (!mounted) return;
+    final src = ref.read(licensePokeSourceProvider);
+    final uid = ref.read(localDbProvider).getOwnerUid();
+    if (src != null && uid != null && uid.isNotEmpty) {
+      _pokeSub = src.pokes(uid).listen((_) => _onLicensePoke(),
+          onError: (Object _) {/* القناةُ سقطت — الفحصُ الدوريُّ يغطّي */});
+    }
+    _periodicRecheck = Timer.periodic(kLicenseRecheckEvery, (_) {
+      if (_state == _GateState.done) _recheckLicense();
+    });
+  }
+
+  /// نبضاتُ realtime قد تتوالى (تحديثُ صفَّين متتاليَين) ⇒ تجميعٌ قصير.
+  void _onLicensePoke() {
+    _pokeDebounce?.cancel();
+    _pokeDebounce = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) _recheckLicense();
+    });
+  }
+
+  /// إعادةُ تقييم الرخصة أثناء الجلسة (عودةٌ من الخلفية · نبضةٌ · دوريّ)
+  /// وتطبيقُ نتيجتها **فوراً**: خروجٌ عند الإبطال، شاشةُ التفعيل عند المنع،
+  /// نافذةُ اختيار العيادات الإلزامية عند تخفيض/تغيير الخطة، والعودةُ إلى
+  /// الصدفة حين يزول السبب (تجديدٌ من اللوحة وهو على شاشة التفعيل).
+  Future<void> _recheckLicense() async {
+    if (!mounted) return;
+    // لا نقاطع الإعدادَ الأوّل ولا الترحيبَ ولا شاشةَ التحديث الإلزامي.
+    const live = {
+      _GateState.done,
+      _GateState.clinicsPick,
+      _GateState.activation,
+    };
+    if (!live.contains(_state)) return;
     final snap = await ref.read(licenseServiceProvider).evaluate();
     if (!mounted) return;
+    _license = snap;
+    ref.read(currentLicenseProvider.notifier).state = snap;
     // م194 — إبطالٌ إداريّ اكتُشف أثناء الاستعمال ⇒ خروجٌ فوري.
     if (snap.result == LicenseGateResult.sessionRevoked) {
       await ref.read(authProvider.notifier).logout();
       return;
     }
     if (!snap.allowed) {
-      setState(() {
-        _license = snap;
-        _activationError = '';
-        _state = _GateState.activation;
-      });
+      if (_state != _GateState.activation) {
+        setState(() {
+          _activationError = '';
+          _state = _GateState.activation;
+        });
+      }
+      return;
+    }
+    if (_state == _GateState.activation) {
+      // كان ممنوعاً وصار مسموحاً (تجديدٌ أو رفعُ تجميدٍ من اللوحة) ⇒ المسارُ
+      // الكاملُ من أوّله كي لا نتخطّى فحوصَ الإعداد والعيادات.
+      await _decide();
+      return;
+    }
+    final access = clinicAccessOf(ref.read(localDbProvider));
+    if (access.needsPick) {
+      // تخفيضٌ/تغييرٌ يوجب الاختيار ⇒ النافذةُ الإلزامية الآن. وإن كانت
+      // مفتوحةً أصلاً فلا نُصفّر اختيارَ المستخدم الجاري.
+      if (_state != _GateState.clinicsPick) _checkClinicsWithinPlan();
+      return;
+    }
+    if (_state == _GateState.clinicsPick) {
+      // زال السببُ (رُفع الحدُّ من اللوحة) ⇒ عودةٌ إلى الصدفة بلا اختيار.
+      setState(() => _state = _GateState.done);
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _pokeSub?.cancel();
+    _pokeDebounce?.cancel();
+    _periodicRecheck?.cancel();
     _centerCtl.dispose();
     // م180/ج — متحكمات خطوتَي المعالجات والمختبرات.
     for (final (a, b) in _svcCtls) {
@@ -553,6 +624,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     if (!mounted) return false;
     // نُبقي اللقطة دائماً (حتى عند السماح) كي تقرأ شاشة الإعداد حدّ العيادات.
     _license = snap;
+    // م348 — وتُنشر للواجهات (تبويبُ الأشعة وشريطُ التخزين يتبعان الخطة).
+    ref.read(currentLicenseProvider.notifier).state = snap;
     // م194 — أبطلت الإدارة الجلسات: **خروجٌ فعلي** (إسقاط الجلسة المحلية)
     // لا مجرد شاشة — فلا يبقى رمز وصولٍ صالحاً يعمل حتى انتهائه. البيانات
     // المحلية لا تُمسّ (خروجٌ عادي لا مسحٌ مصنعي).
@@ -1328,10 +1401,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       case LicenseGateResult.deviceLimit:
         return (
           title: 'تجاوزت حدّ الأجهزة',
+          // م346 — لا «إزالةَ جهازٍ» من داخل التطبيق: المقاعدُ تُحرَّر من
+          // الإدارة وحدها (قرارُ المالك)، فالنصُّ يقول ما يستطيعه المستخدم فعلاً.
           body:
-              'خطتك تسمح بعددٍ محدود من الأجهزة، وهذا جهازٌ إضافي. أزِل جهازاً '
-              'قديماً من لوحة الاشتراك أو اطلب من الإدارة إعادة تعيين أجهزتك '
-              'أو رفع الحد، ثم أعد المحاولة.',
+              'خطتك تسمح بعددٍ محدود من الأجهزة، وهذا جهازٌ إضافي. اطلب من '
+              'الإدارة إعادة تعيين أجهزتك أو رفع الحد، ثم أعد المحاولة. '
+              'أجهزتك المسجَّلة تبقى كما هي مهما أعدتَ التثبيت أو الدخول.',
           icon: Icons.devices_other_rounded,
           tint: _softRed,
         );
@@ -1602,7 +1677,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           for (final c in all)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
-              child: CheckboxListTile(
+              // م347 — Material شفّافٌ حول البند: بطاقةُ الزجاج فوقه ملوّنةٌ
+              // (DecoratedBox) فيُطلق Flutter تحذيرَ «حبرُ ListTile قد لا
+              // يُرى» — كان صامتاً في الإصدار وظهر أوّلَ ما رُسمت النافذةُ
+              // في اختبارٍ. لا تغييرَ بصرياً.
+              child: Material(
+                type: MaterialType.transparency,
+                child: CheckboxListTile(
                 key: Key('clinics-pick-$c'),
                 dense: true,
                 controlAffinity: ListTileControlAffinity.leading,
@@ -1638,6 +1719,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                         }
                         _clinicsPickError = '';
                       }),
+                ),
               ),
             ),
           // م194 — سطر الخانات: «متبقٍ س من ص» صريحٌ دائماً (طلب المالك).

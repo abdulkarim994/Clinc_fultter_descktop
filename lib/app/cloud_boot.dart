@@ -20,6 +20,8 @@ import '../core/error_log.dart' show recordError;
 import '../data/cloud/cloud_config.dart';
 import '../data/cloud/session_store.dart';
 import '../data/cloud/supabase_boot.dart';
+import '../data/cloud/supabase_license_pokes.dart' show SupabaseLicensePokes;
+import '../data/license/license_state.dart' show licensePokeSourceProvider;
 import '../features/auth/supabase_oauth_signin.dart';
 import 'providers.dart';
 
@@ -51,7 +53,10 @@ Future<List<Override>> buildCloudAuthOverrides(String dataDir) async {
       // م88/ج — تمرير معرّف عميل الويب يفعّل نافذة حسابات الجهاز الأصلية
       // على أندرويد (بلا متصفح)، ويبقى المتصفح سقوطاً رشيقاً.
       ..add(oauthSignInProvider.overrideWithValue(
-          SupabaseSdkOAuthSignIn(serverClientId: cfg.googleWebClientId)));
+          SupabaseSdkOAuthSignIn(serverClientId: cfg.googleWebClientId)))
+      // م347 — قناةُ «تغيّر الاشتراك» الفورية فوق Realtime الحزمة نفسِها:
+      // تغييرٌ من اللوحة (خطة/حدود/حصة) يُعاد تقييمُه في اللحظة نفسِها.
+      ..add(licensePokeSourceProvider.overrideWithValue(SupabaseLicensePokes()));
   } catch (e, st) {
     recordError(e, st, context: 'cloud-boot:supabase-sdk');
   }

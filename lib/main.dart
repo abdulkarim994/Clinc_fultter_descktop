@@ -16,6 +16,7 @@ import 'app/providers.dart';
 import 'core/error_log.dart' show initErrorLog, recordError;
 import 'core/theme/font_calibration.dart';
 import 'core/app_version.dart' show initAppVersion;
+import 'core/device/hardware_id.dart' show HardwareId;
 import 'core/theme/app_theme.dart';
 import 'data/cloud/cloud_config.dart' show applyBuildTimeFlags;
 import 'data/db/db_boot.dart';
@@ -69,6 +70,9 @@ Future<void> main() async {
   // م196 — النسخة الحقيقية المثبَّتة (تُعرض في «حول التطبيق» ويقارن بها
   // نظامُ إشعار التحديث). أفضل جهد: فشلُها يُبقي السقوط إلى kAppStage.
   await initAppVersion();
+  // م346 — بصمةُ الجهاز الفيزيائيّ لمقاعد الاشتراك (أندرويد ANDROID_ID ·
+  // ويندوز MachineGuid). أفضل جهد بسقف ثانيتين: غيابُها لا يمنع الإقلاع.
+  await HardwareId.resolve();
 
     final prev = FlutterError.onError;
     FlutterError.onError = (details) {
