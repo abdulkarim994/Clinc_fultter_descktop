@@ -163,7 +163,11 @@ void main() {
       await t.tap(card);
       await t.pump(const Duration(milliseconds: 60));
       await t.tap(card);
-      await t.pumpAndSettle();
+      // م361 — نبضةُ الهالة (نحو 7 ثوانٍ ثمّ تستقرّ) تجعل `pumpAndSettle`
+      // هنا يتخطّى عمرَ إشعار التلميح (ثانيتان) فيختفي قبل التحقّق منه.
+      // فالانتظارُ صار بمقدارِ مهلةِ تمييز النقرة وحدَها — والتأكيداتُ
+      // المحروسةُ (ظهورُ الإشعار ثمّ انقضاؤه) كما هي حرفياً.
+      await t.pump(const Duration(milliseconds: 350));
     }
 
     testWidgets('🔴 نقرتان ⇒ إطارٌ رفيعٌ + إشعارُ تلميح؛ سحبُ الجدول يساراً ⇒ أمس؛ يميناً ⇒ اليوم؛ ولا يتجاوزه',

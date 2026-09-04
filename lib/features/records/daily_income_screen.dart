@@ -1714,16 +1714,21 @@ class _Header extends StatelessWidget {
         ],
       ),
     );
-    return Container(
-      key: armed ? const Key('ledger-day-armed') : null,
-      margin: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        gradient: BrandColors.brandGradient,
-        borderRadius: BorderRadius.circular(16),
-        // م359 — الهالةُ على الحافة نفسِها (لا طبقةً فوق البطاقة).
-        border: ledgerArmedBorder(armed),
-        boxShadow: ledgerArmedShadow(armed),
+    // م361 — الهالةُ نابضةٌ حين التسليح (نَفَسٌ خفيفٌ ثمّ تستقرُّ ظاهرة).
+    return LedgerArmedGlow(
+      armed: armed,
+      builder: (context, border, shadow, child) => Container(
+        key: armed ? const Key('ledger-day-armed') : null,
+        margin: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          gradient: BrandColors.brandGradient,
+          borderRadius: BorderRadius.circular(16),
+          // م359 — الهالةُ على الحافة نفسِها (لا طبقةً فوق البطاقة).
+          border: border,
+          boxShadow: shadow,
+        ),
+        child: child,
       ),
       child: Column(
         children: [
