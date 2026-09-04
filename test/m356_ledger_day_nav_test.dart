@@ -45,11 +45,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('م356/أ — الدوالُّ النقيّة', () {
-    test('🔴 التسمية: اليومُ + اليومُ من الشهر + الشهر، والسنةُ فقط حين تختلف', () {
-      expect(ledgerDayLabel('2026-09-04', today: '2026-09-04'), 'الجمعة 4 سبتمبر');
-      expect(ledgerDayLabel('2026-01-01', today: '2026-09-04'), 'الخميس 1 يناير',
+    test('🔴 التسمية (م357): الشهر رقم - اليوم رقم - اليوم كتابة، والسنةُ فقط حين تختلف', () {
+      expect(ledgerDayLabel('2026-09-04', today: '2026-09-04'), '09-04 - الجمعة');
+      expect(ledgerDayLabel('2026-01-01', today: '2026-09-04'), '01-01 - الخميس',
           reason: 'نفسُ السنة ⇒ بلا سنة');
-      expect(ledgerDayLabel('2025-12-31', today: '2026-09-04'), 'الأربعاء 31 ديسمبر 2025',
+      expect(ledgerDayLabel('2025-12-31', today: '2026-09-04'), '2025-12-31 - الأربعاء',
           reason: '🔴 سنةٌ ماضية ⇒ تُكتب السنة');
       expect(ledgerDayLabel('سيّئ', today: '2026-09-04'), 'سيّئ', reason: 'تاريخٌ تالفٌ يُعاد كما هو');
       expect(ledgerTitleFor('2026-09-04', today: '2026-09-04'), 'دخل اليوم');
@@ -155,6 +155,8 @@ void main() {
 
     final card = find.byKey(const Key('ledger-day-card'));
     final armed = find.byKey(const Key('ledger-day-armed'));
+    // م357 — السحبُ على الجدول (وسطُ الشاشة) لا على البطاقة.
+    final swipe = find.byKey(const Key('ledger-swipe-area'));
     String label(WidgetTester t) => t.widget<Text>(find.byKey(const Key('ledger-day-label'))).data!;
 
     Future<void> doubleTap(WidgetTester t) async {
@@ -164,7 +166,8 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    testWidgets('🔴 نقرتان ⇒ توهّج؛ سحبٌ يميناً ⇒ أمس؛ يساراً ⇒ اليوم؛ ولا يتجاوزه', (t) async {
+    testWidgets('🔴 نقرتان ⇒ إطارٌ رفيعٌ + إشعارُ تلميح؛ سحبُ الجدول يساراً ⇒ أمس؛ يميناً ⇒ اليوم؛ ولا يتجاوزه',
+        (t) async {
       await seed();
       await pump(t);
       final today = getCurrentDate();
@@ -174,31 +177,45 @@ void main() {
       expect(label(t), startsWith('دخل اليوم • '));
       expect(label(t).contains(today.substring(0, 4)), isFalse,
           reason: '🔴 كانت تكتب السنةَ والشهرَ رقمياً');
+      expect(label(t), endsWith(kLedgerWeekdays[DateTime.parse(today).weekday - 1]),
+          reason: 'م357 — الشهر - اليوم - اليومُ كتابةً');
       expect(armed, findsNothing);
+      expect(swipe, findsOneWidget, reason: 'م357 — منطقةُ السحب هي الجدول');
 
-      // سحبٌ قبل التسليح لا يفعل شيئاً.
-      await t.fling(card, const Offset(300, 0), 1200);
+      // سحبٌ قبل التسليح لا يفعل شيئاً — لا على الجدول ولا على البطاقة.
+      await t.fling(swipe, const Offset(-300, 0), 1200);
       await t.pumpAndSettle();
       expect(container.read(ledgerDayProvider), today, reason: 'لا تنقّلَ بلا نقرتَين');
 
       await doubleTap(t);
-      expect(armed, findsOneWidget, reason: '🔴 لا توهّج');
+      expect(armed, findsOneWidget, reason: '🔴 لا إطارَ تسليح');
       expect(container.read(ledgerDayArmedProvider), isTrue);
+      expect(find.text(kLedgerSwipeHint), findsOneWidget,
+          reason: '🔴 م357 — التعليماتُ إشعارٌ لا شريطٌ داخل البطاقة');
+      await t.pump(const Duration(milliseconds: 2600));
+      await t.pumpAndSettle();
+      expect(find.text(kLedgerSwipeHint), findsNothing, reason: 'إشعارُ ثانيتَين ثم يختفي');
+      expect(armed, findsOneWidget, reason: 'التسليحُ باقٍ بعد اختفاء الإشعار');
 
-      await t.fling(card, const Offset(300, 0), 1200); // يميناً ⇒ أقدم
+      // م357 — السحبُ على البطاقة نفسِها لا يُحرّك اليوم.
+      await t.fling(card, const Offset(-300, 0), 1200);
+      await t.pumpAndSettle();
+      expect(container.read(ledgerDayProvider), today, reason: 'البطاقةُ ليست منطقةَ السحب');
+
+      await t.fling(swipe, const Offset(-300, 0), 1200); // يساراً ⇒ أقدم (م357 مقلوب)
       await t.pumpAndSettle();
       expect(container.read(ledgerDayProvider), y);
       expect(find.text('عمرو الأمسي'), findsOneWidget, reason: '🔴 صفوفُ أمس لا تظهر');
       expect(find.text('زيد اليومي'), findsNothing);
       expect(label(t), startsWith('دخل يوم • '));
-      expect(armed, findsOneWidget, reason: 'التوهّجُ يبقى أثناء التنقّل');
+      expect(armed, findsOneWidget, reason: 'التسليحُ يبقى أثناء التنقّل');
 
-      await t.fling(card, const Offset(-300, 0), 1200); // يساراً ⇒ أحدث
+      await t.fling(swipe, const Offset(300, 0), 1200); // يميناً ⇒ أحدث
       await t.pumpAndSettle();
       expect(container.read(ledgerDayProvider), today);
       expect(find.text('زيد اليومي'), findsOneWidget);
 
-      await t.fling(card, const Offset(-300, 0), 1200);
+      await t.fling(swipe, const Offset(300, 0), 1200);
       await t.pumpAndSettle();
       expect(container.read(ledgerDayProvider), today, reason: '🔴 تجاوزَ اليومَ الحقيقي');
       expect(t.takeException(), isNull);
@@ -210,18 +227,18 @@ void main() {
       final today = getCurrentDate();
       final y = shiftLedgerDay(today, -1, today: today);
       await doubleTap(t);
-      await t.fling(card, const Offset(300, 0), 1200);
+      await t.fling(swipe, const Offset(-300, 0), 1200);
       await t.pumpAndSettle();
       expect(container.read(ledgerDayProvider), y);
 
       await t.tap(card);
       await t.pumpAndSettle(const Duration(milliseconds: 400)); // مهلةُ تمييز النقرة المفردة
-      expect(armed, findsNothing, reason: '🔴 التوهّجُ لم يتوقّف');
+      expect(armed, findsNothing, reason: '🔴 التسليحُ لم يتوقّف');
       expect(container.read(ledgerDayProvider), y, reason: 'اليومُ المختارُ ثابت');
       expect(ledgerOpenDayOrNull(container.read(ledgerDayProvider)), y,
           reason: 'زرُّ + سيفتح بتاريخ اليوم المفتوح');
 
-      await t.fling(card, const Offset(-300, 0), 1200);
+      await t.fling(swipe, const Offset(300, 0), 1200);
       await t.pumpAndSettle();
       expect(container.read(ledgerDayProvider), y, reason: 'بعد التثبيت لا سحبَ يُحرّك اليوم');
 
@@ -257,7 +274,7 @@ void main() {
       final y = shiftLedgerDay(today, -1, today: today);
       final card = find.byKey(const Key('ledger-day-card'));
 
-      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await t.pump();
       expect(c.read(ledgerDayProvider), today, reason: 'بلا تسليحٍ لا تنقّل');
 
@@ -267,16 +284,19 @@ void main() {
       await t.pumpAndSettle();
       expect(c.read(ledgerDayArmedProvider), isTrue);
       expect(find.byKey(const Key('ledger-day-armed')), findsOneWidget);
+      expect(find.text(kLedgerArrowsHint), findsOneWidget, reason: 'إشعارُ تلميح المكتب');
 
+      // م357 — مقلوب: الأيسرُ أقدم، الأيمنُ أحدث.
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.pump();
+      expect(c.read(ledgerDayProvider), y, reason: '🔴 السهمُ الأيسر ⇒ يومٌ أقدم');
       await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await t.pump();
-      expect(c.read(ledgerDayProvider), y, reason: '🔴 السهمُ الأيمن ⇒ يومٌ أقدم');
-      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-      await t.pump();
       expect(c.read(ledgerDayProvider), today);
-      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await t.pump();
       expect(c.read(ledgerDayProvider), today, reason: '🔴 تجاوزَ اليوم');
+      await t.pump(const Duration(seconds: 3)); // انقضاءُ إشعار التلميح
       await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await t.pump();
       expect(c.read(ledgerDayArmedProvider), isFalse);
@@ -292,11 +312,13 @@ void main() {
       expect(desk, contains('ledgerOpenDayOrNull(ref.read(ledgerDayProvider))'));
       final phone = _live('lib/features/records/daily_income_screen.dart');
       expect(phone, contains('LedgerDayGestures('));
+      expect(phone, contains('LedgerSwipeArea('), reason: 'م357 — السحبُ على الجدول');
       expect(phone, contains('initialDate: ledgerOpenDayOrNull(_day)'));
       expect(phone.contains('getCurrentDate(),\n        )) {'), isFalse,
           reason: 'حارسُ اليوم المقفل على اليوم المفتوح');
       final home = _live('lib/features/desktop/screens/home_desktop.dart');
       expect(home, contains('LedgerDayGestures('));
+      expect(home, contains('LedgerSwipeArea('), reason: 'م357 — السحبُ على الجدول');
       expect(home, contains('initialDate: ledgerOpenDayOrNull(_day)'));
       expect(home, contains('dayTablesForProvider(day)'));
       expect(phone, contains('dayTablesForProvider(day)'));

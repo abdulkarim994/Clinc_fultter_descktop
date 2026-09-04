@@ -320,8 +320,10 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
           closed: _isDayClosed(day),
           showExpenses: _showExpenses,
         ),
+        // م357 — منطقةُ السحب بين الأيام هي الجدولُ (وسطُ الشاشة) لا البطاقة.
         Expanded(
-          child: DesktopDataTable<LedgerRow>(
+          child: LedgerSwipeArea(
+            child: DesktopDataTable<LedgerRow>(
             tableId: 'home.ledger',
             controller: _tableCtl,
             rows: rows,
@@ -569,6 +571,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
               // (قرار المالك) عمود «المُدخِل» أُزيل نهائياً — غير مستخدم.
               // بيانات created_by تبقى في قاعدة البيانات للتدقيق؛ الحذف عرضيّ.
             ],
+          ),
           ),
         ),
       ],
