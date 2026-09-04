@@ -95,6 +95,21 @@ void shiftLedgerDayBy(WidgetRef ref, int delta) {
   n.state = shiftLedgerDay(n.state, delta, today: getCurrentDate());
 }
 
+/// م358 — الخروجُ من شاشة الدفتر (تبويبٌ آخر أو شاشةٌ أخرى) يعيد اليومَ
+/// الحقيقيَّ ويُطفئ التسليحَ: يُنادى من `dispose` الشاشتَين (هاتف ومكتب)
+/// **بحاوٍ التُقط في `initState`** — `ref` لا يُقرأ أثناء `dispose`.
+/// أفضلُ جهد: لا يرمي إن كان الحاويُ قد أُغلق.
+void resetLedgerDay(ProviderContainer container) {
+  // بعد الإطار: نزعُ الشاشة يقع أثناء بناء الإطار، وتغييرُ مزوّدٍ حينها يوسم
+  // ودجاتٍ تُنزَع للبناء فيُرمى — فالإعادةُ تُؤجَّل إلى ما بعد الإطار.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    try {
+      container.read(ledgerDayArmedProvider.notifier).state = false;
+      container.read(ledgerDayProvider.notifier).state = getCurrentDate();
+    } catch (_) {/* الحاويُ أُغلق مع الشاشة — لا شيءَ يُعاد */}
+  });
+}
+
 /// غلافُ البطاقة الخضراء — نقرتان (تسليح + تلميح + إطارٌ رفيع) · نقرةٌ (تثبيت)
 /// · ضغطٌ مطوّل (اليوم) · الأسهمُ على المكتب. **لا سحبَ هنا** (م357).
 class LedgerDayGestures extends ConsumerStatefulWidget {

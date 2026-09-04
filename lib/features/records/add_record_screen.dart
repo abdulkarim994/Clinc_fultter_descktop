@@ -1288,14 +1288,22 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                             suffixIconConstraints: const BoxConstraints(
                                 minWidth: 84, minHeight: 36),
                           ),
+                          // م358 — كان النصُّ يُقصّ خلف أيقونتَي التثبيت واليوم
+                          // على الهاتف («2026/08/2» بدل «2026/08/29») فظنّه
+                          // المالكُ تاريخاً آخر. ينكمش بدل أن يُقصّ.
                           child: Center(
-                            child: Text(
-                              _enDate(date),
-                              maxLines: 1,
-                              textDirection: TextDirection.ltr,
-                              style: const TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w800),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                _enDate(date),
+                                key: const Key('rec-date-text'),
+                                maxLines: 1,
+                                softWrap: false,
+                                textDirection: TextDirection.ltr,
+                                style: const TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800),
+                              ),
                             ),
                           ),
                         ),

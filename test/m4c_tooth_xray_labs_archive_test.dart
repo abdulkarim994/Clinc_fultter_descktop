@@ -622,16 +622,19 @@ void main() {
           .getAll()
           .where((r) => jsNumOr0(r['isDebtPayment']) != 1)
           .single;
-      // ملف المريض يخزن التقرير مصفوفةً (كما في Vue) لا {entries}.
-      final report = original['report'] as List;
+      // م358 — محرّرُ الملف يكتب الشكلَ القانونيَّ {entries, meta} (كان يكتب
+      // مصفوفةً عاريةً كما في Vue، فيذوب التقريرُ في الدمج الحقليّ بعد أوّل
+      // دورةِ مزامنة — «تظهر الأسنانُ ثانيتَين ثم تختفي»).
+      final report = (original['report'] as Map)['entries'] as List;
       expect(
         ((report[0] as Map)['teeth'] as List).single,
         containsPair('q', 'LR'),
       );
-      // النسخة القانونية على الدين المرتبط أيضاً.
+      // النسخة القانونية على الدين المرتبط أيضاً — بالشكل نفسِه.
       final debt = repos.debts.getAll().single;
-      expect(debt['report'], isA<List>());
-      expect(((debt['report'] as List)[0] as Map)['teeth'], hasLength(1));
+      expect(debt['report'], isA<Map>());
+      final debtEntries = (debt['report'] as Map)['entries'] as List;
+      expect((debtEntries[0] as Map)['teeth'], hasLength(1));
       // تعديل إداري: الصف مقذّر للمزامنة.
       final raw = chk.read(localDbProvider).queryFirst(
         'SELECT _dirty FROM records WHERE id = ?',

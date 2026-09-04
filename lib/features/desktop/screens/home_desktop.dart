@@ -102,8 +102,19 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
 
   @override
   void dispose() {
+    // م358 — الخروجُ من الشاشة يعيد اليومَ الحقيقيَّ ويُطفئ التسليح.
+    resetLedgerDay(_ledgerContainer);
     _tableCtl.dispose();
     super.dispose();
+  }
+
+  /// م358 — الحاويُ يُلتقط هنا لأن `ref` لا يُقرأ أثناء `dispose`.
+  late final ProviderContainer _ledgerContainer;
+
+  @override
+  void initState() {
+    super.initState();
+    _ledgerContainer = ProviderScope.containerOf(context, listen: false);
   }
 
   void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1600));

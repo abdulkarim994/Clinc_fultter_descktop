@@ -428,8 +428,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // «تحديد الأسنان: N سن ← M سن».
     final oldCount = teethKeysOf(report).length;
     final newCount = teethKeysOf(result.entries).length;
+    // م358 — 🔴 الشكلُ القانونيُّ للتقرير `{entries, meta}` (كما يكتبه
+    // record_saver ويصفه واصفُ الدمج `records.report`). كان يُكتب هنا
+    // **مصفوفةً عارية** فيعبر الدمجُ الحقليُّ (واصفُ كائن على غير كائن) ويسقط
+    // التقريرُ بعد أوّل دورة مزامنة — «تظهر ثانيتَين ثم تختفي» (بلاغ المالك).
+    final canonical = <String, Object?>{
+      'entries': result.entries,
+      'meta': result.meta,
+    };
     final patch = {
-      'report': result.entries,
+      'report': canonical,
       'reportMeta': result.meta,
       'updated_at': ts,
       '_edited': true,
@@ -455,7 +463,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     if (debt != null) {
       repos.debts.upsertLocal({
         ...debt,
-        'report': result.entries,
+        'report': canonical,
         'reportMeta': result.meta,
       }, base: debt);
       // م103 — وإن كان الصفُّ المحرَّر بطاقةَ «دفعة» ظاهرة، فالحقيقة
@@ -469,7 +477,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         if (or0 != null) {
           repos.records.upsertLocal({
             ...or0,
-            'report': result.entries,
+            'report': canonical,
             'reportMeta': result.meta,
             'updated_at': ts,
           }, base: or0);
@@ -478,7 +486,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           if (op0 != null) {
             repos.prosthetics.upsertLocal({
               ...op0,
-              'report': result.entries,
+              'report': canonical,
               'reportMeta': result.meta,
               'updated_at': ts,
             }, base: op0);
