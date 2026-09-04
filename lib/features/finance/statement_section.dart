@@ -8,8 +8,13 @@
 ///  وبحثٍ بالاسم، وإجماليٍ أسفل، وطباعةٍ/تصدير PDF — بنفس هوية تفصيل
 ///  الخزينة (الكاش والتحويل).
 ///
-///  المنطق كلُّه في `home_logic.financialStatement` (نقيٌّ ومختبَر)؛
+///  المنطق كلُّه في `statement_logic.financialStatement` (نقيٌّ ومختبَر)؛
 ///  هذا الملف واجهةٌ صرفة فوقه، والأحدثُ إضافةً أولاً.
+///
+///  م360 — «كشف الحساب = كلُّ ما يدخل الخزينة» (قرار المالك): التركيبات
+///  بكامل قيمتها ودفعاتُ ديونها والتحاليل صارت في الكشف بقواعد الخزينة
+///  نفسها، والفلاتر بُعدان (طريقة الدفع + النوع)، وسطرُ تفصيلٍ تحت
+///  الإجمالي (كاش/تحويل/منها تحاليل). الأعمدةُ الستة كما هي.
 library;
 
 import 'dart:async';
@@ -25,9 +30,21 @@ import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../print/reports.dart' show simpleTablePdf;
 import '../print/treatment_tables.dart' show formatNumber;
-import '../records/home_logic.dart' show financialStatement, kNoClinic;
+import '../records/home_logic.dart' show kNoClinic;
 import 'money_tables.dart' show moneyTablesProvider;
+import 'statement_logic.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
+
+/// صفُّ الجدول المسطّح (م178/ب) + النوع (م360).
+typedef _StRow = ({
+  String clinic,
+  String date,
+  String name,
+  String payment,
+  String service,
+  String kind,
+  num amount,
+});
 
 class StatementSection extends ConsumerStatefulWidget {
   const StatementSection({super.key});
@@ -157,7 +174,11 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
               _chipRow('العيادة', _clinicOptions, _clinics, 'st-clinic',
                   refresh: () => setSheet(() {})),
               const SizedBox(height: 8),
-              _chipRow('الفئة', _catOptions, _cats, 'st-cat',
+              // م360 — بُعدان في مجموعةٍ واحدة (_cats): طريقةُ الدفع والنوع.
+              _chipRow('طريقة الدفع', _payOptions, _cats, 'st-cat',
+                  refresh: () => setSheet(() {})),
+              const SizedBox(height: 8),
+              _chipRow('النوع', kStatementKinds, _cats, 'st-cat',
                   refresh: () => setSheet(() {})),
               const SizedBox(height: 8),
             ],
@@ -174,17 +195,13 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     ];
   }
 
-  List<String> get _catOptions {
+  /// طرقُ الدفع المُعرَّفة في الإعدادات (رقائق البُعد الأول).
+  /// م360 — «تركيبات/دين» لم تعد هنا: النوعُ بُعدٌ مستقل ([kStatementKinds]).
+  List<String> get _payOptions {
     final cfg = ref.read(appConfigProvider);
-    final pays = [
+    return {
       if (cfg['payments'] is List)
         for (final p in cfg['payments'] as List) '$p',
-    ];
-    // فئات ثابتة يضمنها الكشف: تركيبات + دين — مع طرق الدفع المُعرَّفة.
-    return {
-      ...pays,
-      'تركيبات',
-      'دين',
     }.toList();
   }
 
@@ -201,39 +218,50 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
       final groups = financialStatement(
         repos.records.getAll(),
         repos.prosthetics.getAll(),
+        repos.debts.getAll(),
         from: _from,
         to: _to,
         clinics: _clinics,
         categories: _cats,
         nameQuery: _nameQuery,
       );
-      final rows = <List<String>>[];
-      num grand = 0;
-      for (final g in groups) {
-        grand += g.total;
-        for (final p in g.patients) {
-          rows.add([
-            p.date,
-            p.name,
-            g.clinic,
-            p.payment,
-            '${n(p.amount)} $cur',
-          ]);
-        }
-      }
+      final tot = statementTotals(groups);
+      final rows = <List<String>>[
+        for (final g in groups)
+          for (final p in g.patients)
+            [
+              p.date,
+              p.name,
+              g.clinic,
+              p.kind,
+              p.payment,
+              '${n(p.amount)} $cur',
+            ],
+      ];
       final fonts = await loadPdfBrand(ref);
       final filters = <String>[
         if (_clinics.isNotEmpty) 'العيادات: ${_clinics.join('، ')}',
         if (_cats.isNotEmpty) 'الفئات: ${_cats.join('، ')}',
         if (_nameQuery.trim().isNotEmpty) 'بحث: ${_nameQuery.trim()}',
       ];
+      final breakdown = 'كاش ${n(tot.cash)} • تحويل ${n(tot.xfer)}'
+          '${tot.analyses > 0 ? ' • منها تحاليل ${n(tot.analyses)}' : ''}';
       final bytes = await simpleTablePdf(
         fonts,
         title: 'كشف مالي من $_from إلى $_to',
-        subtitle: filters.isEmpty ? 'كل العيادات وطرق الدفع' : filters.join('  •  '),
-        headers: const ['التاريخ', 'الاسم', 'العيادة', 'الفئة', 'المبلغ'],
+        subtitle: filters.isEmpty
+            ? 'كل ما يدخل الخزينة — كل العيادات والأنواع وطرق الدفع'
+            : filters.join('  •  '),
+        headers: const [
+          'التاريخ',
+          'الاسم',
+          'العيادة',
+          'النوع',
+          'طريقة الدفع',
+          'المبلغ',
+        ],
         rows: rows,
-        totRow: ['الإجمالي', '', '', '', '${n(grand)} $cur'],
+        totRow: ['الإجمالي', breakdown, '', '', '', '${n(tot.grand)} $cur'],
       );
       if (!mounted) return;
       final msg = await printOrSharePdf(
@@ -264,27 +292,20 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     final groups = financialStatement(
       src.records,
       src.prosthetics,
+      src.debts,
       from: _from,
       to: _to,
       clinics: _clinics,
       categories: _cats,
       nameQuery: _nameQuery,
     );
-    num grand = 0;
-    for (final g in groups) {
-      grand += g.total;
-    }
+    // م360 — المجاميع بالقروش الصحيحة مع توزيعها (كاش/تحويل/منها تحاليل).
+    final tot = statementTotals(groups);
+    final grand = tot.grand;
     // م178/ب — تسطيح المجموعات إلى صفوفٍ مفردة (العيادة عمود): ترتيب
     // المجموعات وصفوفها محفوظ كما يعيده financialStatement (الأحدث
     // إنشاءً أولاً) — العرضُ وحده تغيّر لا المنطق.
-    final rows = <({
-      String clinic,
-      String date,
-      String name,
-      String payment,
-      String service,
-      num amount
-    })>[
+    final rows = <_StRow>[
       for (final g in groups)
         for (final p in g.patients)
           (
@@ -293,6 +314,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
             name: p.name,
             payment: p.payment,
             service: p.service,
+            kind: p.kind,
             amount: p.amount,
           ),
     ];
@@ -432,10 +454,30 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
             border: Border(top: BorderSide(color: BrandColors.line)),
           ),
           child: Row(children: [
-            const Expanded(
-                child: Text('الإجمالي',
-                    style: TextStyle(
-                        fontSize: 13, fontWeight: FontWeight.w900))),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('الإجمالي',
+                      style: TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w900)),
+                  // م360 — تفصيلُ ما يدخل الخزينة (يتبع الفلاتر نفسها).
+                  if (groups.isNotEmpty)
+                    Text(
+                      'كاش ${n(tot.cash)} • تحويل ${n(tot.xfer)}'
+                      '${tot.analyses > 0 ? ' • منها تحاليل ${n(tot.analyses)}' : ''}',
+                      key: const Key('st-breakdown'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: BrandColors.mut2),
+                    ),
+                ],
+              ),
+            ),
             Text('${n(grand)} $cur',
                 key: const Key('st-total'),
                 style: const TextStyle(
@@ -453,8 +495,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
   /// بحشوة (8,5) وفواصل بينها، رقاقة دفعٍ ملوّنة، قيمة خضراء بأرقام
   /// جدولية، وتذييل مجموعٍ أخضر) — والكمبيوتر يعانق اليمين بعرضٍ محدود.
   Widget _resultsTable(
-    List<({String clinic, String date, String name, String payment,
-        String service, num amount})> rows,
+    List<_StRow> rows,
     String cur,
     String Function(num) n,
   ) {
@@ -558,7 +599,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                 SizedBox(width: gap),
                 Expanded(
                   flex: 3,
-                  child: cell(r.service.isEmpty ? '—' : r.service,
+                  // م360 — البيانُ يحمل النوعَ حين لا خدمة (تركيبات/تحاليل/…).
+                  child: cell(r.service.isEmpty ? r.kind : r.service,
                       size: fs - .5, color: BrandColors.strong),
                 ),
                 SizedBox(width: gap),
