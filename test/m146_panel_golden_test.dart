@@ -135,6 +135,12 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
+    // م370 — نبضةٌ ثانيةٌ تُتمّ حركةَ انزلاق اللوح. مقيسٌ على 1366×768:
+    // بعد النبضة الأولى يكون اللوح ما زال داخلاً فمركزُ `rec-service` على
+    // x = -18.2 (و`rec-save` كلُّه سالبٌ) ⇒ أيُّ نقرةٍ تقع خارج الشاشة.
+    // يستقرّ عند x = 636.5 بعد ~300ms إضافية. ونبضةٌ صريحةٌ لا
+    // `pumpAndSettle` — فالأخيرةُ لا تعود مع أيِّ حركةٍ دائمةٍ في الشجرة.
+    await tester.pump(const Duration(milliseconds: 400));
   }
 
   Future<void> pickDebt(WidgetTester tester) async {
