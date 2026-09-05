@@ -49,6 +49,43 @@ String stampMedLine(String text, {String? date}) {
   return '$t $kMedDateOpen${date ?? _today()}$kMedDateClose';
 }
 
+/// م362 — 🔴 **العودةُ من محرِّرٍ يعرض الأسطرَ مجرَّدةً**: يُعيد ختمَ كلِّ
+/// سطرٍ إلى **ختمِه الأصليّ** بمطابقة نصِّه المجرَّد مع [stampedSource].
+///
+/// الحاجةُ إليها مقيسةٌ: حوارُ تقرير السنّ يجرّد التشخيصَ والملاحظاتِ عند
+/// الفتح (صوابٌ — التقريرُ يُطبع للمريض)، وزرُّ «حفظ معلومات المريض» كان
+/// يكتب **المجرَّدَ** فوق `config.patientMedical` ⇒ تُمحى تواريخُ إنشاء كلِّ
+/// الأسطر بضغطةٍ واحدة، وهي عينُ ما طلبه المالكُ في م344.
+///
+/// القواعد: السطرُ الموجودُ يستعيد سطرَه الأصليَّ حرفياً (فالقديمُ بلا ختمٍ
+/// يبقى بلا ختم — «لا هجرةَ بيانات») · والسطرُ الجديدُ أو المعدَّلُ نصُّه
+/// يُختم بـ[date] أو باليوم · والمحذوفُ لا يعود · والترتيبُ ترتيبُ المحرِّر ·
+/// وتكرارُ النصِّ نفسِه يستهلك ختماً واحداً لكلِّ سطرٍ لا يُعيد الأوّلَ مرّتين.
+String restampMedLines(
+  Object? plainMultiline,
+  Object? stampedSource, {
+  String? date,
+}) {
+  final originals = <String, List<String>>{};
+  for (final l in '${stampedSource ?? ''}'.split('\n')) {
+    final key = medLineText(l).trim();
+    if (key.isEmpty) continue;
+    (originals[key] ??= []).add(l.trim());
+  }
+  final out = <String>[];
+  for (final l in '${plainMultiline ?? ''}'.split('\n')) {
+    final key = medLineText(l).trim();
+    if (key.isEmpty) continue;
+    final pool = originals[key];
+    if (pool != null && pool.isNotEmpty) {
+      out.add(pool.removeAt(0));
+    } else {
+      out.add(stampMedLine(l, date: date));
+    }
+  }
+  return out.join('\n');
+}
+
 /// نصٌّ متعدّدُ الأسطر → الأسطرُ بلا تواريخها، للطباعة والتقارير.
 List<String> medLinesPlain(Object? multiline) {
   final s = '${multiline ?? ''}';

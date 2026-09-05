@@ -6,7 +6,7 @@
 /// (المصدر الوحيد: config.patientMedical[name]).
 library;
 
-import 'medical_lines.dart' show medLinesPlain;
+import 'medical_lines.dart' show medLinesPlain, restampMedLines;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
@@ -653,8 +653,18 @@ class _ToothReportBodyState extends State<_ToothReportBody> {
                                 'conditions': [
                                   ...?(m['conditions'] as List?)
                                 ],
-                                'diagnosis': jsOr(m['diagnosis'], ''),
-                                'notes': jsOr(m['notes'], ''),
+                                // م362 — الأسطرُ هنا **مجرَّدةٌ** (جُرِّدت عند
+                                // الفتح كي لا يُطبع الختمُ للمريض)، فالكتابةُ
+                                // الخامّةُ كانت تمحو تواريخَ الإنشاء كلَّها.
+                                // الآن يستعيد كلُّ سطرٍ ختمَه، والجديدُ يُختم.
+                                'diagnosis': restampMedLines(
+                                  jsOr(m['diagnosis'], ''),
+                                  widget.patientMedical?['diagnosis'],
+                                ),
+                                'notes': restampMedLines(
+                                  jsOr(m['notes'], ''),
+                                  widget.patientMedical?['notes'],
+                                ),
                               });
                               _snack('تم حفظ معلومات المريض');
                             },
