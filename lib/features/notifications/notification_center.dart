@@ -27,6 +27,7 @@ import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
 import '../../data/sync/transport.dart' show NotificationsTransport;
+import '../shell/subscription_banner.dart' show maybeShowSubscriptionWarning;
 
 const String _kShowUpdateButtonKey = 'notif.show_update_button';
 
@@ -72,6 +73,13 @@ Future<void> showPendingNotifications(
   if (t is! NotificationsTransport) return;
   final notif = t as NotificationsTransport;
   final db = ref.read(localDbProvider);
+
+  // م371 — **قبل كلِّ شيء**: تحذيرُ قرب انتهاء الاشتراك (٧ ثمّ ٣ ثمّ يوم ثمّ
+  // الانتهاء)، مرةً واحدةً لكلِّ عتبة. أُقدِّم على إشعارات الخادم لأنّه
+  // محكومٌ بوقتٍ ينقضي: تحصيلُ الديون المستحقّة قبل تحوّل التطبيق إلى وضع
+  // القراءة. وحسابُه محليٌّ من `expiresAt` فيعمل أوفلاين وبلا نداءِ خادم.
+  await maybeShowSubscriptionWarning(context, ref);
+  if (!context.mounted) return;
 
   // ١) الإشعارات غير المقروءة — بالترتيب (الأقدم أولاً).
   List<Map<String, Object?>> items = const [];

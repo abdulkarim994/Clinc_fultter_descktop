@@ -34,3 +34,17 @@ final xrayAllowedProvider = Provider<bool>((ref) {
   if (snap != null) return snap.xrayAllowed;
   return ref.watch(licenseServiceProvider).cachedXrayAllowed();
 });
+
+/// م371 — الأيامُ الباقيةُ للاشتراك من اللقطة الحيّة، أو `null` حين لا انتهاءَ
+/// معروفٌ (خطةٌ بلا حدٍّ، أو قبل أوّل حسمٍ للبوابة).
+///
+/// 🔴 **الصيغةُ مقصودةٌ مطابقةٌ حرفياً** لِما يعرضه قسمُ الاشتراك في الإعدادات
+/// (`subscription_section.dart`: `expires.difference(DateTime.now()).inDays`)
+/// — فلو حسبناها هنا بتقريبٍ مختلفٍ (تقريبٌ لأعلى، أو فرقُ منتصفِ ليلٍ) لظهر
+/// **رقمان مختلفان لنفس الاشتراك** في شاشتين، وذلك بلاغُ عطلٍ مضمون.
+/// و`inDays` يقصّ الكسر: فما بقي 30 ساعةً = «يوم».
+final licenseDaysLeftProvider = Provider<int?>((ref) {
+  final expires = ref.watch(currentLicenseProvider)?.expiresAt;
+  if (expires == null) return null;
+  return expires.difference(DateTime.now()).inDays;
+});
