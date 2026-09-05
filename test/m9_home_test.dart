@@ -15,6 +15,8 @@ import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/theme/app_theme.dart';
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart';
 import 'package:dental_clinic_flutter/features/records/home_logic.dart';
+import 'package:dental_clinic_flutter/features/records/medical_lines.dart'
+    show medLineDate, medLineText;
 import 'package:dental_clinic_flutter/features/records/record_saver.dart'
     hide JMap;
 import 'package:dental_clinic_flutter/main.dart';
@@ -516,7 +518,16 @@ void main() {
         expect(med['gender'], 'ذكر');
         expect(med['age'], '45');
         expect((med['conditions'] as List), containsAll(['السكري', 'الربو']));
-        expect(med['diagnosis'], 'التهاب لثة');
+        // م362 — التوقّعُ كان النصَّ عارياً فسقط منذ م344 (#205) الذي يختم
+        // كلَّ سطرِ تشخيصٍ بتاريخ إنشائه `⟨YYYY-MM-DD⟩` بطلب المالك. الحراسةُ
+        // الآن **أقوى** لا أضعف: النصُّ المجرَّدُ كما هو، **ومعه** ختمٌ
+        // بصيغةٍ صحيحة. (لا نقارن الختمَ بتاريخِ اليوم المحسوبِ في
+        // الاختبار: تشغيلٌ يعبر منتصفَ الليل بين الحفظ والمقارنة يصير
+        // أحمرَ كذباً — قنبلةُ التاريخ التي انفجرت في م178 الليلة.)
+        expect(medLineText('${med['diagnosis']}'), 'التهاب لثة');
+        expect(medLineDate('${med['diagnosis']}'),
+            matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')),
+            reason: '🔴 م344 — سطرُ التشخيص يُحفظ مختوماً بتاريخ إنشائه');
         // المفتاح مفعّل الآن (البيانات حقيقية + مريض محدد) — م12: Switch.
         final sw = tester.widget<Switch>(
           find.byKey(const Key('rec-medical-tgl')),
