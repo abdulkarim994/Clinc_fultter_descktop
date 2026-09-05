@@ -38,6 +38,7 @@ import 'widgets/add_record_dock.dart'
         addRecordPanelWidth;
 import '../settings/settings_screen.dart';
 import '../shell/app_shell.dart' show LocalModeBanner;
+import '../shell/subscription_banner.dart' show SubscriptionBanner;
 import '../staff/staff_account_screen.dart' show StaffAccountScreen;
 import '../staff/staff_gate.dart' show gateStaff;
 import '../staff/staff_session.dart'
@@ -215,6 +216,8 @@ class DesktopShell extends ConsumerWidget {
               const _LifecycleSweeper(),
               _DesktopHeader(onPickMonth: () => _pickMonth(context, ref)),
               const LocalModeBanner(),
+              // م371 — نفسُ شريط الاشتراك بعينه (ودجةٌ واحدةٌ للمنصّتين).
+              const SubscriptionBanner(),
               Expanded(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,

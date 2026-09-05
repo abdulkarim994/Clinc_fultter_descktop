@@ -46,6 +46,7 @@ import '../xrays/pending_uploads_dialog.dart';
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../../core/utils/js_compat.dart';
 import 'net_chip.dart' show NetChip, syncNowWithProbe;
+import 'subscription_banner.dart' show SubscriptionBanner;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 class ShellTab {
@@ -569,6 +570,11 @@ class AppShellScreen extends ConsumerWidget {
 
           // م78 — شريط «الوضع المحلي». يظهر فقط حين لا يوجد إعداد سحابي.
           const LocalModeBanner(),
+
+          // م371 — شريطُ قرب انتهاء الاشتراك. يظهر في السبعة أيامٍ الأخيرة
+          // وبعد الانتهاء، ويغيب فيما عدا ذلك وفي الوضع المحليّ. جارُ الشريط
+          // أعلاه ومثلُه: ودجةٌ واحدةٌ تخدم الهاتفَ والمكتبَ معاً (م240).
+          const SubscriptionBanner(),
 
           if (!tabBottom) tabBar,
 
