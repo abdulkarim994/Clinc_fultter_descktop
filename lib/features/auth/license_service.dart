@@ -16,77 +16,16 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 
 import '../../core/device/hardware_id.dart' show HardwareId;
+import '../../core/license/license_contract.dart';
 import '../../data/db/local_db.dart';
 import '../../data/sync/transport.dart' show LicenseTransport;
 
-/// حالة الاشتراك كما يراها العميل بعد الحسم.
-enum LicenseGateResult {
-  allowed, // ادخل
-  needsActivation, // منتهٍ/بلا اشتراك ⇒ شاشة التفعيل
-  frozen, // جمّدته الإدارة
-  banned, // حظرته الإدارة
-  offlineExpired, // انقطع الاتصال وتجاوزنا فترة السماح
-  clockTampered, // رجعت ساعة الجهاز خلف آخر وقت خادمٍ موقَّت
-  deviceLimit, // تجاوز عدد الأجهزة المسموح (المرحلة ج) — يقرّره الخادم
-  sessionRevoked, // م194 — أبطلت الإدارة الجلسات (ارتفعت حقبة الجلسة)
-}
-
-/// لقطة الترخيص المحسومة (للعرض والقرار).
-class LicenseSnapshot {
-  const LicenseSnapshot({
-    required this.result,
-    required this.status,
-    required this.planCode,
-    required this.enforce,
-    required this.expiresAt,
-    required this.fromCache,
-    this.features = const {},
-    this.deviceAllowed = true,
-  });
-  final LicenseGateResult result;
-  final String status;
-  final String planCode;
-  final bool enforce;
-  final DateTime? expiresAt;
-  final bool fromCache; // حُسمت من التخبئة (بلا اتصال)؟
-
-  /// المزايا الفعّالة من حمولة verify_license (max_clinics/max_devices/…)
-  /// — مصدر حدود الواجهة. المرحلة ب تقرأ max_clinics منها.
-  final Map<String, Object?> features;
-
-  /// هل عدد أجهزة الحساب ضمن الحد؟ (يحسبه الخادم في verify_license) — م ج.
-  final bool deviceAllowed;
-
-  bool get allowed => result == LicenseGateResult.allowed;
-
-  /// م348 — هل رفعُ صور الأشعة متاح؟ `allow_xray` الصريحةُ `false` وحدَها
-  /// توقفه؛ الغيابُ = مسموح (خططٌ قديمةٌ بلا المفتاح لا تتغيّر).
-  bool get xrayAllowed => features['allow_xray'] != false;
-
-  /// حد العيادات الفعّال — 0 يعني بلا حدّ (غير معرّف).
-  int get maxClinics => int.tryParse('${features['max_clinics'] ?? ''}') ?? 0;
-
-  /// حد الأجهزة الفعّال — 0 يعني بلا حدّ.
-  int get maxDevices => int.tryParse('${features['max_devices'] ?? ''}') ?? 0;
-
-  /// م195 — تحذير المساحة **بعد** تفعيلٍ ناجح (لا منع): يحمل
-  /// {used, quota, over} أو null. التفعيل نجح والاشتراك فعّال؛ رفعُ الصور
-  /// وحده يبقى مصدوداً حتى يحرّر المستخدم مساحة أو يطلب إضافية.
-  Map<String, Object?>? get storageOverAfter {
-    final v = features['__storage_over_after'];
-    return v is Map ? v.cast<String, Object?>() : null;
-  }
-
-  /// م192/ب — العيادات النشطة المختارة (فارغة = لم تُختَر/لا تخفيض).
-  List<String> get activeClinics {
-    final a = features['active_clinics'];
-    if (a is! List) return const [];
-    return [
-      for (final e in a)
-        if ('$e'.trim().isNotEmpty) '$e'.trim(),
-    ];
-  }
-}
+/// م370 — العقدُ (`LicenseGateResult` + `LicenseSnapshot`) انتقل إلى
+/// `core/license/license_contract.dart` كي تستورده الطبقتان من محايدٍ واحد
+/// (مخالفةُ م82: `data/` كانت تستورده صعوداً من هنا).
+/// وإعادةُ التصدير أدناه تُبقي كلَّ مستوردي هذا الملفِّ يعملون بلا تعديل.
+export '../../core/license/license_contract.dart'
+    show LicenseGateResult, LicenseSnapshot;
 
 const _kCache = 'license.cache'; // آخر حمولة verify_license (JSON)
 const _kCacheAt = 'license.cache_at'; // مللي عند آخر تحقق ناجح (ساعة الجهاز)

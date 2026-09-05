@@ -14,7 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart' show StateProvider;
 
 import '../../app/providers.dart' show licenseServiceProvider;
-import '../../features/auth/license_service.dart' show LicenseSnapshot;
+import '../../core/license/license_contract.dart' show LicenseSnapshot;
 import 'license_pokes.dart';
 
 export 'license_pokes.dart' show LicensePokeSource;

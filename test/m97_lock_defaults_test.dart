@@ -55,23 +55,14 @@ Future<void> _pump(
   await tester.pump(const Duration(milliseconds: 400));
 }
 
-Finder _vScroll() => find
-    .byWidgetPredicate(
-      (w) =>
-          w is Scrollable &&
-          axisDirectionToAxis(w.axisDirection) == Axis.vertical,
-    )
-    .first;
-
 Future<void> _openProtect(WidgetTester tester) async {
   await tester.tap(find.byTooltip('الإعدادات'));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
-  await tester.scrollUntilVisible(
-    find.byKey(const Key('group-protect')),
-    300,
-    scrollable: _vScroll(),
-  );
+  // م370 — القائمةُ غيرُ كسولةٍ فالودجةُ موجودةٌ دائماً ⇒ `scrollUntilVisible`
+  // يعود فوراً بلا تمريرٍ فتقع النقرةُ خارج النافذة. `ensureVisible` يمرّر فعلاً.
+  await tester.ensureVisible(find.byKey(const Key('group-protect')));
+  await tester.pump();
   await tester.tap(find.byKey(const Key('group-protect')));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
@@ -169,11 +160,9 @@ void main() {
         isFalse,
         reason: 'م97: البصمة مطفأة افتراضاً',
       );
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('set-biometric')),
-        200,
-        scrollable: _vScroll(),
-      );
+      // م370 — نفسُ الجذر: تمريرٌ حقيقيٌّ لا انتظارُ وجود.
+      await tester.ensureVisible(find.byKey(const Key('set-biometric')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('set-biometric')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));

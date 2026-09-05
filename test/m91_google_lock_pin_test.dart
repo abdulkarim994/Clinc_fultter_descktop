@@ -513,11 +513,11 @@ void main() {
       await tester.tap(find.byTooltip('الإعدادات'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('group-protect')),
-        300,
-        scrollable: vScrollable(),
-      );
+      // م370 — القائمةُ غيرُ كسولةٍ فالودجةُ موجودةٌ دائماً ⇒ `scrollUntilVisible`
+      // يعود فوراً بلا تمريرٍ فتقع النقرةُ خارج النافذة. `ensureVisible` يمرّر
+      // فعلاً — وهو المستعملُ سلفاً في هذا الملفِّ نفسِه لزرِّ دخول Google.
+      await tester.ensureVisible(find.byKey(const Key('group-protect')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('group-protect')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));

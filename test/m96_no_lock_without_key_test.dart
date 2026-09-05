@@ -73,14 +73,6 @@ Future<void> _pump(
   await tester.pump(const Duration(milliseconds: 400));
 }
 
-Finder _vScroll() => find
-    .byWidgetPredicate(
-      (w) =>
-          w is Scrollable &&
-          axisDirectionToAxis(w.axisDirection) == Axis.vertical,
-    )
-    .first;
-
 void main() {
   group('م96/أ — الخمول يحترم وجود وسيلة الفتح', () {
     late Directory tmp;
@@ -142,11 +134,13 @@ void main() {
       await tester.tap(find.byTooltip('الإعدادات'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('group-protect')),
-        300,
-        scrollable: _vScroll(),
-      );
+      // م370 — قائمةُ الإعدادات `ListView(children: [...])` **غيرُ كسولة**:
+      // كلُّ بنودها مبنيّةٌ دائماً ولو كانت تحت الطيّة. و`scrollUntilVisible`
+      // يتوقّف حين **توجد** الودجة — فتوجد من أوّل لحظةٍ ⇒ يعود بلا تمريرٍ
+      // إطلاقاً، فتقع النقرةُ على y=621 خارج نافذة 800×600.
+      // `ensureVisible` يمرّرها فعلاً عبر Scrollable الحاضنِ لها نفسِه.
+      await tester.ensureVisible(find.byKey(const Key('group-protect')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('group-protect')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
