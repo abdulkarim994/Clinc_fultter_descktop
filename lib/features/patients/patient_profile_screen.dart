@@ -66,7 +66,8 @@ import 'patients_logic.dart'
         PatientAgg,
         TreatmentCardGroup,
         distinctIdentityPhones,
-        editPatientCascade,
+        editPatientCascadeDetailed,
+        showDebtOrigin,
         patientForClinic,
         rowMatchesIdentity,
         treatmentCards;
@@ -1064,7 +1065,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               // نظام «التحاليل» — صف التحليل معزولٌ عن قائمة سجلات الملف
               // (لا يظهر كسجلٍ علاجي؛ دخله المخبري خارج المالية العامة).
               .where((r) =>
-                  !jsTruthy(r['isDebt']) && !jsTruthy(r['isAnalysis']))
+                  !jsTruthy(r['isAnalysis']) && showDebtOrigin(r, debts, [
+                    ...records,
+                    ...pros,
+                  ]))
               .toList()
           // م113 — بالتاريخ أولاً (الأحدث أعلى) ثم الأحدث نشاطاً ضمن اليوم.
           ..sort(byDateNewestFirst);
@@ -2344,6 +2348,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   if (isP) topBadge('تركيبات', BrandColors.goldDark),
                   if (linkedDebt != null && linkedDebt['status'] != 'paid')
                     topBadge('دين', BrandColors.red),
+                  // م380/هـ — 🔴 **وسمُ «مسدَّد» للدَّين المدفوع بالكامل.**
+                  //
+                  //   صارت هذه الصفوفُ تُعرض (قرارُ المالك: الخيار «أ»)
+                  //   بعد أن كانت تختفي من التبويبَين معاً بينما تحسبها
+                  //   الترويسة. وبلا وسمٍ يقرؤها الطبيبُ **دَيناً قائماً**
+                  //   فيطالب مريضاً سدّد — وذلك أسوأُ من إخفائها.
+                  if (linkedDebt != null && linkedDebt['status'] == 'paid')
+                    topBadge('مسدَّد', BrandColors.brandIcon,
+                        key: Key('rr-debt-paid-$i')),
                 ],
               ),
             ),
@@ -2952,7 +2965,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       ),
     );
     if (ok != true) return;
-    editPatientCascade(
+    final res = editPatientCascadeDetailed(
       repos,
       origName: name,
       newName: nameCtl.text,
@@ -2991,7 +3004,28 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     } else {
       setState(() {});
     }
-    _snackMsg('تم تحديث بيانات المريض');
+    // 🔴 م380/د — **العددُ يُقال، والصفرُ يُشرح.**
+    //
+    //   كان الإشعارُ «تم تحديث بيانات المريض» بلا عدد (والمكتبُ يذكره منذ
+    //   البداية). فحين لا يُنقل صفٌّ واحد — وهو ما وقع فعلاً في بلاغ
+    //   المالك — يقرأ «تم» ويكتشف الضياعَ بعد فوات الأوان. والآن:
+    //   ينجح ⇒ العدد؛ وصفرٌ مع تغيّرِ الاسم ⇒ **تحذيرٌ يقول ما العمل**
+    //   (قاعدةُ «لا حجبَ ولا إخفاقَ بلا مخرج»).
+    final renamed = nameCtl.text.trim() != name;
+    // 🔴 وصفوفٌ بلا هاتفٍ وسط انقسامِ سميَّين: **لا تُضمّ تخميناً ولا
+    //   تُخفى**. تُذكر بعددها فيقرّر المالكُ بنفسه — لا نخمّن على بيانات
+    //   مريض (درسُ م181)، ولا نتركه يكتشف النقصَ بالصدفة.
+    final extra = res.skippedNoPhone > 0
+        ? ' · ${res.skippedNoPhone} صفاً بلا رقم هاتف لم يُنقل — راجعه'
+        : '';
+    if (res.rows > 0) {
+      _snackMsg('تم تحديث بيانات المريض (${res.rows} صفاً)$extra');
+    } else if (renamed) {
+      _snackMsg('تم تغيير الاسم — لكن لم يُنقل أيُّ سجلّ$extra. أعد الاسم '
+          'القديم لتظهر السجلات، وأبلغ الدعم.');
+    } else {
+      _snackMsg('تم تحديث بيانات المريض');
+    }
   }
 
   /// حذف المريض — deletePatientData حرفياً بعدّاد حماية المرضى.
