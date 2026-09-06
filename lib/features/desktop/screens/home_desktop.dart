@@ -52,6 +52,7 @@ import '../../records/pay_breakdown_dialog.dart' show MixedPayCell;
 // م168 — حارسا الرؤية المركزيان للتحاليل الثلاثية (اختفاء شامل عند الإيقاف).
 import '../../settings/analyses3.dart'
     show triAnalysesEnabled, triVisibleOnDate;
+import '../../settings/readonly_notice.dart' show blockedByReadOnly;
 import '../../staff/staff_gate.dart'
     show gateStaff, requestAdminSignature, staffAllowed, staffSystemEnabled;
 import '../../staff/staff_session.dart' show kCurrentStaff, staffIsAdmin;
@@ -358,8 +359,13 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
             toolbarLeading: _filtersBar(clinicOpts, payOpts, triSee),
             toolbarTrailing: _dayActions(),
             rowTagOf: (r) => tags[_rowKey(r)],
-            onTagRows: (list, tag) =>
-                setRowTags(ref, [for (final r in list) _rowKey(r)], tag),
+            // م376 — الوسمُ يكتب `app.config` كاملاً عبر مستودع الإعدادات،
+            // فهو **كتابةٌ تُزامَن** لا تفضيلَ عرضٍ محلياً — يمنعه الحارسُ
+            // المركزيّ. فيُقال السببُ بدل صمتِ استثناءٍ مبتلَع.
+            onTagRows: (list, tag) {
+              if (blockedByReadOnly(context, ref)) return;
+              setRowTags(ref, [for (final r in list) _rowKey(r)], tag);
+            },
             onOpen: _openProfile,
             onDelete: (list) {
               if (list.length > 1) {
@@ -833,7 +839,10 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       CtxItem.divider,
       CtxTagRow(
         current: currentTag,
-        onPick: (tag) => setRowTag(ref, _rowKey(row), tag),
+        onPick: (tag) {
+          if (blockedByReadOnly(context, ref)) return; // م376
+          setRowTag(ref, _rowKey(row), tag);
+        },
       ),
       CtxItem.divider,
       // م147 — بند «إضافة التحاليل»: يظهر للصفوف غير المصروفية التي لا
@@ -961,6 +970,9 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
   /// م117/م119 — توأم _deleteRow حرفياً (بوابات، توقيع الإدارة للمصروف،
   /// حوار الحذف المزدوج، الحذف المتسلسل، التدقيق، النبضات).
   Future<void> _deleteRow(LedgerRow row) async {
+    // م376 — قبل أيِّ تأكيدٍ أو توقيعِ مسؤول: لا نطلب من الطبيب أن يؤكّد
+    // حذفاً سيُرفض في المستودع ثم يبتلعه حدُّ الأخطاء بلا كلمة.
+    if (blockedByReadOnly(context, ref)) return;
     if (row.id.isEmpty) {
       _snack('تعذّر تحديد الصف');
       return;
@@ -1076,6 +1088,9 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
   ) async {
     final links = getAnalOf(row);
     if (links.isEmpty) return;
+    // م376 — وضعُ القراءة قبل صلاحية الموظّف: الأعمُّ أوّلاً (الحسابُ كلُّه
+    // مصدودٌ، فلا معنى لإخبارِه أنّ صلاحيتَه ناقصة).
+    if (blockedByReadOnly(context, ref)) return;
     // م191/ب-١ — توأم الهاتف: حراسةٌ في الفعل.
     if (!gateStaff(context, 'records.delete')) return;
     // حساب إجمالي قيمة التحاليل لعرضه في الحوار.
