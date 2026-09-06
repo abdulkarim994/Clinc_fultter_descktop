@@ -23,6 +23,7 @@ import 'expenses_report.dart' show expenseIsCash;
 import 'payment_picker.dart';
 import '../staff/staff_session.dart' show staffCreatedBy;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../settings/readonly_notice.dart' show blockedByReadOnly;
 
 String _money(num v) => v.toStringAsFixed(2);
 double _numOf(Object? v) =>
@@ -142,6 +143,9 @@ class ExpenseListSection extends ConsumerWidget {
 
   Future<void> _itemDialog(BuildContext context, WidgetRef ref,
       {Map<String, Object?>? existing}) async {
+    // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
+    // بدل زرٍّ يُضغط فلا يحدث شيء.
+    if (blockedByReadOnly(context, ref)) return;
     // م119 — إضافة/تعديل المصروفات صلاحية مستقلة.
     if (!gateStaff(context, 'expenses.add')) return;
     final month = ref.read(selectedMonthProvider);
@@ -278,6 +282,9 @@ class ExpenseListSection extends ConsumerWidget {
 
   Future<void> _delete(
       BuildContext context, WidgetRef ref, Map<String, Object?> e) async {
+    // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
+    // بدل زرٍّ يُضغط فلا يحدث شيء.
+    if (blockedByReadOnly(context, ref)) return;
     // م119 — حذف المصروف صلاحية مستقلة.
     // م201 — وللإدارة فقط بقرار المالك: «لا تسمح للموظف العادي بحذف
     // المصروفات». (التوقيعُ الإداري أدناه يبقى — طبقتان لا واحدة.)

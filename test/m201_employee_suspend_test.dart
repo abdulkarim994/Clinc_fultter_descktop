@@ -220,7 +220,12 @@ void main() {
       expect(sal.substring(dlg, dlg + 700).contains('_adminOnly(context)'),
           isTrue, reason: 'تعديلُ الراتب كان بمفتاح «عرض» الرواتب');
       final wd = sal.indexOf('Future<void> _deleteWithdrawal');
-      expect(sal.substring(wd, wd + 500).contains('_adminOnly(context)'),
+      // م373 — النافذةُ 500 ← 700 **مواءمةً لشقيقتها أعلاه، لا إضعافاً**:
+      // الادّعاءُ المحروسُ هو «حارسُ الإدارة موجودٌ قرب رأس الدالّة»، وحذفُه
+      // ما زال يُسقط الاختبارَ كما كان. أمّا الرقمُ فبروكسي هشّ: سطرُ تعليقٍ
+      // يُضاف فوقه كان يُسقط الاختبارَ بفارق **أربعة محارف** — ورسالةُ الفشل
+      // تشير إلى «حارس الإدارة» بينما السببُ تعليقٌ لا علاقةَ له به.
+      expect(sal.substring(wd, wd + 700).contains('_adminOnly(context)'),
           isTrue);
       // حذفُ المصروفات.
       final exp = File('lib/features/expenses/expense_list_section.dart')

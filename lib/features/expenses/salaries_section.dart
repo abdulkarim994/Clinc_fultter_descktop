@@ -41,6 +41,7 @@ import 'payment_picker.dart';
 import 'salaries_logic.dart';
 import '../staff/staff_session.dart' show staffCreatedBy;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../settings/readonly_notice.dart' show blockedByReadOnly;
 
 String _money(num v) => v.toStringAsFixed(2);
 double _numOf(Object? v) => (v is num) ? v.toDouble() : (double.tryParse('${v ?? ''}') ?? 0);
@@ -416,6 +417,9 @@ class SalariesSection extends ConsumerWidget {
   // ── إضافة/تعديل موظف ───────────────────────────────────────────────────
   Future<void> _employeeDialog(BuildContext context, WidgetRef ref,
       {Map<String, Object?>? existing}) async {
+    // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
+    // بدل زرٍّ يُضغط فلا يحدث شيء.
+    if (blockedByReadOnly(context, ref)) return;
     // م201 — إضافةُ الموظفين وتعديلُ رواتبهم **للإدارة فقط** (قرار المالك).
     // كانت محكومةً بـ`salaries.view` — مفتاحُ عرضٍ يحرس كتابة، فموظفٌ يملك
     // رؤيةَ الرواتب كان يملك تعديلَها.
@@ -556,6 +560,9 @@ class SalariesSection extends ConsumerWidget {
   ///  الربط: لا صلاحيةَ تتغير ولا كلمةَ مرورٍ تُمَس ولا حسابَ يُوقَف.
   Future<void> _linkLoginDialog(BuildContext context, WidgetRef ref,
       Map<String, Object?> emp) async {
+    // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
+    // بدل زرٍّ يُضغط فلا يحدث شيء.
+    if (blockedByReadOnly(context, ref)) return;
     if (!_adminOnly(context)) return;
     final repos = ref.read(reposProvider);
     final store = StaffStore(repos.settings);
@@ -693,6 +700,9 @@ class SalariesSection extends ConsumerWidget {
   ///  يُصرَّح بأنه تخمين — لا رابطاً خفياً ولا فعلاً صامتاً.
   Future<void> _suspendEmployee(BuildContext context, WidgetRef ref,
       Map<String, Object?> emp, BuildContext sheetCtx) async {
+    // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
+    // بدل زرٍّ يُضغط فلا يحدث شيء.
+    if (blockedByReadOnly(context, ref)) return;
     if (!_adminOnly(context)) return;
     final repos = ref.read(reposProvider);
     final id = '${emp['id']}';
@@ -791,6 +801,9 @@ class SalariesSection extends ConsumerWidget {
   ///  م209 — والحسابُ يُعرف بالربط الصريح أولاً كما في الإيقاف تماماً.
   Future<void> _reactivateEmployee(BuildContext context, WidgetRef ref,
       Map<String, Object?> emp, BuildContext sheetCtx) async {
+    // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
+    // بدل زرٍّ يُضغط فلا يحدث شيء.
+    if (blockedByReadOnly(context, ref)) return;
     if (!_adminOnly(context)) return;
     final repos = ref.read(reposProvider);
     final id = '${emp['id']}';
@@ -872,6 +885,9 @@ class SalariesSection extends ConsumerWidget {
   ///  الإيقافُ يحفظ المعرّف فلا تُصفَّر — ولذلك هو الخيار المفضَّل.
   Future<void> _deleteEmployee(BuildContext context, WidgetRef ref,
       Map<String, Object?> emp, BuildContext sheetCtx) async {
+    // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
+    // بدل زرٍّ يُضغط فلا يحدث شيء.
+    if (blockedByReadOnly(context, ref)) return;
     if (!_adminOnly(context)) return;
     if (!gateStaff(context, 'expenses.delete')) return;
     final repos = ref.read(reposProvider);
@@ -940,6 +956,9 @@ class SalariesSection extends ConsumerWidget {
   // ── سحب من الراتب ──────────────────────────────────────────────────────
   Future<void> _withdrawDialog(BuildContext context, WidgetRef ref, Map<String, Object?> emp,
       String month, double remaining) async {
+    // م373 — وضعُ القراءة (اشتراكٌ منتهٍ) ⇒ إشعارٌ يشرح ويدلّ على التجديد،
+    // بدل زرٍّ يُضغط فلا يحدث شيء.
+    if (blockedByReadOnly(context, ref)) return;
     // م119 — تسجيل السحب ضمن صلاحية إضافة المصروفات.
     if (!gateStaff(context, 'expenses.add')) return;
     final amountC = TextEditingController();
@@ -1074,6 +1093,8 @@ class SalariesSection extends ConsumerWidget {
 
   Future<void> _deleteWithdrawal(
       BuildContext context, WidgetRef ref, Map<String, Object?> w) async {
+    // م373 — القراءة: انظر `_employeeDialog`.
+    if (blockedByReadOnly(context, ref)) return;
     // م119 — حذف السحب صلاحية مستقلة + توقيع الإدارة (منع التلاعب).
     // م201 — وللإدارة فقط بقرار المالك: «لا تسمح للموظف العادي بحذف
     // المسحوبات». التوقيعُ كان يكفي حين يكون الموقّع إدارةً، لكن الزرَّ
