@@ -244,12 +244,30 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     if (!mounted) return;
     _license = snap;
     ref.read(currentLicenseProvider.notifier).state = snap;
+    // 🔴 م372 — **نبضةُ إعادة الحسم بعد كلِّ تقييمٍ ناجح.**
+    //
+    // عطبٌ كامنٌ **سابقٌ** لهذه الدفعة كشفه اختبارُ م347/§ج: هذا المسارُ لم
+    // يرفع `clinicAccessRevProvider` قطّ، وهو المزوّدُ الذي يُعيد حسابَ
+    // `clinicAccessProvider` (ومنه `readonlyClinicsProvider` و
+    // `subscriptionReadOnlyProvider`). فكانت الواجهةُ تقرأ لقطةً **قديمة**
+    // بعد كلِّ نبضة، وستره أنّ هذا المسارَ يقرأ `clinicAccessOf(db)` **قراءةً
+    // مباشرة** لحساب `needsPick` فلا يمرّ بالمزوّد.
+    //
+    // وأثرُه على م372 صريح: مشتركٌ يجدّد من اللوحة **يبقى بوضع القراءة حتى
+    // يُعيد تشغيلَ التطبيق** — وهو بعينه العطبُ الذي وُجد هذا الاختبارُ
+    // لحراسته («كان يلزمه إعادةُ تشغيل»). وأثرُه القديمُ نفسُ الشيء لحدود
+    // العيادات: ترقيةٌ من اللوحة لا تُلوَّن في الواجهة حتى إعادةِ تشغيل.
+    ref.read(clinicAccessRevProvider.notifier).state++;
     // م194 — إبطالٌ إداريّ اكتُشف أثناء الاستعمال ⇒ خروجٌ فوري.
     if (snap.result == LicenseGateResult.sessionRevoked) {
       await ref.read(authProvider.notifier).logout();
       return;
     }
-    if (!snap.allowed) {
+    // م372 — والتقييمُ الحيُّ يتبع القاعدةَ نفسَها: انتهاءُ الاشتراك أثناء
+    // العمل **لا يرمي الموظفةَ خارجَ الشاشة** وهي تُسجّل مريضاً — يتحوّل
+    // التطبيقُ إلى وضع القراءة والشريطُ الأحمرُ يشرح (م371). أمّا الحظرُ
+    // والتجميدُ فيبقيان جداراً فورياً كما كانا.
+    if (!snap.allowed && !snap.readOnlyEntry) {
       if (_state != _GateState.activation) {
         setState(() {
           _activationError = '';
@@ -626,6 +644,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     _license = snap;
     // م348 — وتُنشر للواجهات (تبويبُ الأشعة وشريطُ التخزين يتبعان الخطة).
     ref.read(currentLicenseProvider.notifier).state = snap;
+    // م372 — ونبضةُ إعادة الحسم هنا أيضاً (انظر التفصيل في `_recheckLicense`):
+    // تقييمٌ ناجحٌ يعني لقطةً جديدةً، فلا تبقى الواجهةُ على القديمة.
+    ref.read(clinicAccessRevProvider.notifier).state++;
     // م194 — أبطلت الإدارة الجلسات: **خروجٌ فعلي** (إسقاط الجلسة المحلية)
     // لا مجرد شاشة — فلا يبقى رمز وصولٍ صالحاً يعمل حتى انتهائه. البيانات
     // المحلية لا تُمسّ (خروجٌ عادي لا مسحٌ مصنعي).
@@ -633,7 +654,23 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       await ref.read(authProvider.notifier).logout();
       return false;
     }
-    if (snap.allowed) return true;
+    // م372 — 🔴 **المنتهي يدخل في وضع القراءة، لا يُحجز على جدار التفعيل.**
+    //
+    // كان الشرطُ `snap.allowed` وحدَه ⇒ من انتهى اشتراكُه **لا يرى سجلاتِ
+    // مرضاه إطلاقاً** ولا يُصدّرها. وذلك يخالف ثلاثةَ أمورٍ معاً: قرارَ
+    // المالك («يبقى العرضُ والتصديرُ وحفظُ الصور») · و**رسالةَ الخادم
+    // نفسِها** التي تَعِد حرفياً `renew to sync (read/export remain
+    // available)` · وأنّ منعَ طبيبٍ من قراءة سجلاتِ مرضاه أثقلُ من أن يكون
+    // أداةَ تحصيل.
+    //
+    // والكتابةُ **مصدودةٌ بالكامل** لا بإخفاء أزرار: `clinicAccessOf` تُرجع
+    // كلَّ العيادات قراءةً فقط، وحارسٌ على مستوى الحساب في منفذ الكتابة
+    // يصدّ حتى `settings` والصفوفَ التي لا عيادةَ لها. فلا كتابةٌ تنجح
+    // محلياً ثمّ يرفضها الخادمُ (وهو التباينُ الصامتُ الذي نتجنّبه).
+    //
+    // والحظرُ والتجميدُ وتلاعبُ الساعة وحدُّ الأجهزة **تبقى جُدُراً** كما
+    // كانت — انظر `LicenseSnapshot.readOnlyEntry`.
+    if (snap.allowed || snap.readOnlyEntry) return true;
     setState(() {
       _activationError = '';
       _state = _GateState.activation;

@@ -192,12 +192,31 @@ void main() {
         t,
         _payload(maxClinics: 3, status: 'expired'),
       );
+      final container = ProviderScope.containerOf(
+        t.element(find.byType(DentalApp)),
+      );
+
+      // ══ م372 — تصحيحُ ادّعاءٍ لا إضعافُ اختبار ══
+      //
+      // كان هذا السطرُ يحرس `findsNothing` مع «منتهٍ ⇒ لا صدفة» — أي أنّه
+      // كان يحرس **السياسةَ القديمة**: المنتهي يُحجز على جدار التفعيل فلا
+      // يرى سجلاتِ مرضاه. وقرارُ المالك (م372) عكسَها: **يدخل في وضع
+      // القراءة**، ويبقى العرضُ والتصديرُ وحفظُ الصور.
+      //
+      // ولو تركنا الادّعاءَ القديمَ لسقط الاختبارُ على سلوكٍ **صحيح**؛ ولو
+      // حذفناه لضاعت قيمتُه. فالمُميِّزُ تبدّل من «صدفةٌ أم جدار» إلى
+      // **«قراءةٌ أم كتابة»** — وهو أدقُّ ممّا كان: يُثبت أنّ النبضةَ نقلت
+      // التجديدَ حيّاً *وأنّ* وضعَ القراءة رُفع فعلاً.
       expect(
         find.byKey(const Key('fab-add')),
-        findsNothing,
-        reason: 'منتهٍ ⇒ لا صدفة',
+        findsOneWidget,
+        reason: '🔴 م372: المنتهي يدخل الصدفةَ (قراءةً) لا جدارَ التفعيل',
       );
-      expect(find.textContaining('تفعيل الاشتراك'), findsWidgets);
+      expect(
+        container.read(subscriptionReadOnlyProvider),
+        isTrue,
+        reason: '🔴 دخل — لكن الكتابةُ مصدودةٌ فعلاً (لا دخولٌ بلا حراسة)',
+      );
 
       cloud.payload = _payload(maxClinics: 3); // جُدِّد من اللوحة
       await poke(t, pokes);
@@ -205,7 +224,13 @@ void main() {
       expect(
         find.byKey(const Key('fab-add')),
         findsOneWidget,
-        reason: '🔴 بقي على شاشة التفعيل رغم التجديد — كان يلزمه إعادةُ تشغيل',
+        reason: 'بقي في الصدفة بعد التجديد',
+      );
+      expect(
+        container.read(subscriptionReadOnlyProvider),
+        isFalse,
+        reason: '🔴 التجديدُ من اللوحة لم يرفع وضعَ القراءة — كان يلزمه '
+            'إعادةُ تشغيل',
       );
     },
   );

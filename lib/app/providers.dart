@@ -1085,8 +1085,20 @@ final clinicAccessProvider = Provider<ClinicAccess>((ref) {
 });
 
 /// م192/ب — العيادات القراءة-فقط (فارغة حين لا تخفيض) — للتلوين والتعطيل.
+///
+/// م372 — وحين ينتهي الاشتراكُ تُرجع **كلَّ** العيادات، فيعمل كلُّ فاحصٍ
+/// استباقيٍّ في الواجهة (أربعةَ عشرَ موضعاً) بلا تعديلِ واحدٍ منها.
 final readonlyClinicsProvider = Provider<Set<String>>(
   (ref) => ref.watch(clinicAccessProvider).readonlyClinics,
+);
+
+/// م372 — هل الحسابُ كلُّه بوضع القراءة لانتهاء الاشتراك؟
+///
+/// يفرّق **سببَ** الصدّ: عيادةٌ فوق حدِّ الخطة (مخرجُها «راجع مزوّد الخدمة»)
+/// مقابل اشتراكٍ منتهٍ (مخرجُه **التجديدُ بكودٍ بيدك**) — فالإشعارُ الواحدُ
+/// يقول الحقيقةَ الصحيحةَ لكلِّ حالة.
+final subscriptionReadOnlyProvider = Provider<bool>(
+  (ref) => ref.watch(clinicAccessProvider).subscriptionExpired,
 );
 
 /// م192/ب — العيادات القابلة للكتابة وحدها — خيارات الإضافة في زرَّي «+»
