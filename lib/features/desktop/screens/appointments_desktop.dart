@@ -26,7 +26,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/providers.dart';
 // م212 — تنبيهُ العيادة المحميّة الموحّد (مصدرُه م210).
-import '../../settings/readonly_notice.dart' show showReadOnlyClinicNotice;
+import '../../settings/readonly_notice.dart'
+    show blockedByReadOnly, showReadOnlyClinicNotice;
 import '../../staff/staff_gate.dart' show gateStaff;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
@@ -709,6 +710,18 @@ class _DesktopAppointmentsScreenState
     // التبويبُ العلوي يبقى يعرض المحميّةَ للتاريخ، لكن النموذجَ لا
     // يقترحها هدفاً. وتحريرُ حجزٍ قائمٍ في محميّةٍ يُخبَر برفضه قبل فتح
     // النموذج — الحفظُ مرفوضٌ في المستودع (م192) والخادمِ أصلاً.
+    // م376 — 🔴 **قبل** حارس م212، وللإنشاء والتحرير معاً.
+    //
+    //   م372 جعلت `readonlyClinics` تعيد **كلَّ** العيادات عند انتهاء
+    //   الاشتراك — وهي الحيلةُ التي استنفرت حرّاسَ م212 كلَّها آلياً. لكنّها
+    //   خلقت حالةً لم تكن ممكنةً قبلها: `formClinics` أدناه تصير **فارغة**،
+    //   فيُفتح النموذجُ بلا حقلِ عيادةٍ أصلاً (فرعاه `length > 1` و
+    //   `length == 1` لا يُرسم أيٌّ منهما) ثم يرفض `_validate` الحفظَ بـ
+    //   «اختر العيادة أولاً» — **طريقٌ مسدود**، وهو «حجبٌ بلا مخرج» بعينه.
+    //
+    //   فالفحصُ هنا يُخبر بالسبب الصحيح (انتهاءُ الاشتراك) ومخرجِه
+    //   (التجديد) قبل فتح أيِّ نموذج. وحدُّ العيادات يبقى لحارس م212 أدناه.
+    if (blockedByReadOnly(context, ref)) return;
     final roSet = ref.read(readonlyClinicsProvider);
     if (editing != null &&
         roSet.contains('${editing['clinic'] ?? ''}'.trim())) {

@@ -24,7 +24,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
 // م212 — تنبيهُ العيادة المحميّة الموحّد (مصدرُه م210).
-import '../settings/readonly_notice.dart' show showReadOnlyClinicNotice;
+import '../settings/readonly_notice.dart'
+    show blockedByReadOnly, showReadOnlyClinicNotice;
 import '../staff/staff_gate.dart' show gateStaff;
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
@@ -1739,6 +1740,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     // م192/ب نفسُها التي تحكم زرَّي «+»): كانت القائمةُ الكاملةُ تُعرض
     // فيختار المستخدمُ عيادةً محميّةً ثم يُرفض حفظُه في المستودع (م192)
     // وفي الخادم — وعدٌ كاذبٌ في الواجهة. العرضُ والمرشحاتُ لم تُمَس.
+    // م376 — توأمُ المكتب (`appointments_desktop._openForm`): الفحصُ **قبل**
+    // حارس م212 وللإنشاء والتحرير معاً. بعد م372 تصير `clinics` أدناه فارغةً
+    // عند انتهاء الاشتراك، فيُعرض حقلُ العيادة شرطةً `—` ولا يُحفظ شيء —
+    // مسدودٌ بلا مخرج. وهنا يُقال السببُ (الاشتراك) والمخرجُ (التجديد).
+    if (blockedByReadOnly(context, ref)) return;
     final roSet = ref.read(readonlyClinicsProvider);
     if (edit != null &&
         roSet.contains('${edit['clinic'] ?? ''}'.trim())) {
