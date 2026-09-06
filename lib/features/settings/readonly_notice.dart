@@ -5,30 +5,59 @@
 ///  فخرج إلى ملفٍّ مشترك بدل نسخةٍ في كل شاشة (درسُ م205: حين يكون
 ///  السلوكُ واحداً فالمفردةُ ملفٌّ واحد). النصُّ نفسُه من
 ///  `clinic_write_guard.dart` — مصدرُ حقيقةٍ واحدٌ للنص والحكم معاً.
+///
+///  ══ م372 — سببان لا سببٌ واحد ══
+///
+///  صار الصدُّ يقع لسببين مختلفَين، **ومخرجُ كلٍّ منهما مختلف**:
+///    • **عيادةٌ فوق حدِّ الخطة** ⇒ «راجع مزوّد الخدمة» (ليس بيد المستخدم).
+///    • **اشتراكٌ منتهٍ** ⇒ «جدِّد بكودٍ» (بيده الآن).
+///  فإشعارٌ واحدٌ يقول «راجع مزوّد الخدمة» لمن ينقصه تجديدٌ يفعله بنفسه
+///  **حجبٌ بلا مخرجٍ عملياً** — والقاعدة تمنعه.
+///
+///  🔴 **ولا توقيعَ جديداً**: يقرأ السببَ بـ`Consumer` **داخل** الحوار، فسياقُ
+///  `showDialog` واقعٌ تحت `ProviderScope` أصلاً. فالمداخلُ الأربعةَ عشرَ
+///  تنادي `showReadOnlyClinicNotice(context)` كما كانت حرفياً — ولا موضعَ
+///  يُنسى ولا نسختان تتباعدان.
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/providers.dart' show subscriptionReadOnlyProvider;
 import '../../core/theme/app_theme.dart';
+import '../../data/license/clinic_access.dart'
+    show kSubscriptionReadOnlyMessage;
 import 'clinic_write_guard.dart' show kReadOnlyClinicBody, kReadOnlyClinicTitle;
+
+/// م372 — عنوانُ حالةِ انتهاء الاشتراك (مقابلُ [kReadOnlyClinicTitle]).
+const String kReadOnlySubsTitle = 'انتهى الاشتراك — وضع القراءة';
 
 /// إخبارٌ لا خيار: عنوانُ المالك ونصُّه وزرٌّ وحيد «إغلاق».
 void showReadOnlyClinicNotice(BuildContext context) {
   showDialog<void>(
     context: context,
-    builder: (dCtx) => AlertDialog(
-      key: const Key('clinic-readonly-notice'),
-      title: const Text(kReadOnlyClinicTitle,
-          style: TextStyle(fontSize: 14, color: BrandColors.red)),
-      content: const Text(kReadOnlyClinicBody,
-          style: TextStyle(fontSize: 12.5, height: 1.7)),
-      actions: [
-        TextButton(
-          key: const Key('clinic-readonly-close'),
-          onPressed: () => Navigator.pop(dCtx),
-          child: const Text('إغلاق'),
-        ),
-      ],
+    builder: (dCtx) => Consumer(
+      builder: (cCtx, ref, _) {
+        // انتهاءُ الاشتراك يسبق حدَّ العيادات في الترتيب: فهو يشمل الحسابَ
+        // كلَّه، ولا معنى لإخبار المستخدم عن عيادةٍ بعينها وكلُّها مصدودة.
+        final subs = ref.watch(subscriptionReadOnlyProvider);
+        return AlertDialog(
+          key: const Key('clinic-readonly-notice'),
+          title: Text(subs ? kReadOnlySubsTitle : kReadOnlyClinicTitle,
+              style: const TextStyle(fontSize: 14, color: BrandColors.red)),
+          content: SingleChildScrollView(
+            child: Text(subs ? kSubscriptionReadOnlyMessage : kReadOnlyClinicBody,
+                style: const TextStyle(fontSize: 12.5, height: 1.7)),
+          ),
+          actions: [
+            TextButton(
+              key: const Key('clinic-readonly-close'),
+              onPressed: () => Navigator.pop(dCtx),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        );
+      },
     ),
   );
 }

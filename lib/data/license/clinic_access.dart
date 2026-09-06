@@ -28,7 +28,18 @@ class ClinicAccess {
     required this.maxClinics,
     required this.activeClinics,
     required this.allClinics,
+    this.subscriptionExpired = false,
   });
+
+  /// م372 — الاشتراكُ منتهٍ والإجبارُ مُشغَّل ⇒ **الحسابُ كلُّه قراءةٌ فقط**.
+  ///
+  /// وضِعت هنا لا في نظامٍ موازٍ عمداً: أربعةَ عشرَ موضعاً في الواجهة
+  /// وحارسا طبقةِ البيانات كلُّهم يسألون سؤالاً واحداً — `isReadonly(clinic)`.
+  /// فجعلُ الانتهاءِ يعني «كلُّ العيادات قراءةً فقط» يجعلهم يعملون جميعاً
+  /// **بلا لمسِ واحدٍ منهم**. ولو بنينا وضعَ قراءةٍ ثانياً لتفرّق النظامان:
+  /// يُصلَح أحدُهما يوماً ويُنسى الآخر (درسُ المشروع: أصلحتَ نسخةً فابحث عن
+  /// نظيرها فوراً).
+  final bool subscriptionExpired;
 
   /// حد الخطة — 0 يعني بلا حدّ.
   final int maxClinics;
@@ -137,6 +148,12 @@ class ClinicAccess {
   ///   • **أو** توجد خانةٌ حرّة وعيادةٌ غير نشطة تنتظرها ⇒ اختيارٌ متاح
   ///     فوراً (هذا ما يفتح الترقية).
   bool get needsPick {
+    // م372 — 🔴 اشتراكٌ منتهٍ ⇒ **لا اختيارَ إلزاميّ**. وسببان:
+    //  ① الاختيارُ **كتابةٌ** (`set_active_clinics`) والخادمُ يرفض كتابةَ
+    //     المنتهي ⇒ نافذةٌ إلزاميةٌ لا تُتجاوز = **حجبٌ بلا مخرج** بعينه.
+    //  ② وهي تسبق وضعَ القراءة في البوابة، فتحجز المنتهيَ قبل أن يرى
+    //     سجلاته — وهو نقيضُ قرار المالك.
+    if (subscriptionExpired) return false;
     if (maxClinics <= 0) return false;
     if (overLimit && !hasValidActive) return true;
     return remainingSlots > 0 && inactiveClinics.isNotEmpty;
@@ -163,9 +180,12 @@ class ClinicAccess {
   ///
   /// وحين يكون الاختيارُ صالحاً فالنتيجةُ **حرفياً كما كانت**:
   /// `effectiveActive == activeClinics`.
-  Set<String> get readonlyClinics => overLimit
-      ? allClinics.toSet().difference(effectiveActive.toSet())
-      : const <String>{};
+  /// م372 — والانتهاءُ يسبق كلَّ حسابِ حدود: **كلُّ العيادات** قراءةٌ فقط.
+  Set<String> get readonlyClinics => subscriptionExpired
+      ? allClinics.toSet()
+      : overLimit
+          ? allClinics.toSet().difference(effectiveActive.toSet())
+          : const <String>{};
 
   /// م318 — حالةٌ لا نعرف فيها مَن النشط رغم سريان الحدّ (اختيارٌ باطلٌ —
   /// أشهرُ أسبابها إعادةُ تسميةِ عيادةٍ نشطة). تُعامَل **بتحفّظ** لا بتساهل.
@@ -176,8 +196,10 @@ class ClinicAccess {
   /// 🔴 م318 — وحين يكون الاختيارُ باطلاً فـ[remainingSlots] يحسب على
   /// «لا نشطَ أصلاً» فيبدو الحدُّ فارغاً ⇒ **خانةٌ حرّةٌ من عطل**. فتُمنع
   /// الإضافةُ حتى يُحسم الاختيار (و[needsPick] تعرضه في الحال).
+  /// م372 — والمنتهي لا يُنشئ عيادةً (إنشاءٌ = كتابةٌ يرفضها الخادم).
   bool get canAddClinic =>
-      maxClinics <= 0 || (!enforcementUnresolved && remainingSlots > 0);
+      !subscriptionExpired &&
+      (maxClinics <= 0 || (!enforcementUnresolved && remainingSlots > 0));
 
   /// هل هذه العيادة قراءةٌ فقط؟
   bool isReadonly(String clinic) => readonlyClinics.contains(clinic.trim());
@@ -198,6 +220,58 @@ class ClinicReadonlyException implements Exception {
   String toString() => message;
 }
 
+/// م372 — رسالةُ وضعِ القراءة بعد انتهاء الاشتراك.
+///
+/// 🔴 **تعطي مخرجاً** (قاعدةُ المالك: كلُّ حارسٍ يمنع يجب أن يقول ما العمل) —
+/// وهي تفترق عن رسالة العيادة قصداً: مخرجُ تلك «راجع مزوّد الخدمة»، ومخرجُ
+/// هذه **التجديدُ بكودٍ بيدك**.
+const String kSubscriptionReadOnlyMessage =
+    'انتهى اشتراكك — التطبيق الآن بوضع القراءة.\n\n'
+    '• كل السجلات والصور محفوظة وظاهرة، والتصدير وحفظ الصور يعملان.\n'
+    '• يتوقّف الإضافة والرفع وتعديل الإعدادات.\n\n'
+    'للتجديد: الإعدادات ← «الاشتراك والترخيص» ← «تجديد الاشتراك»، '
+    'وأدخل كوداً جديداً.';
+
+/// يُرمى عند محاولة كتابةٍ والاشتراكُ منتهٍ — حدُّ أمانٍ في منفذ الكتابة.
+class SubscriptionReadOnlyException implements Exception {
+  const SubscriptionReadOnlyException();
+  String get message => kSubscriptionReadOnlyMessage;
+  @override
+  String toString() => message;
+}
+
+/// م372 — هل الحسابُ في وضع القراءة لانتهاء اشتراكه؟ يُقرأ من التخبئة
+/// المحلية فيعمل **أوفلاين** (نفسُ مصدر [clinicAccessOf]).
+///
+/// 🔴 **مطابقٌ حرفياً لحارس الخادم** `public.license_allows_sync`:
+/// ```sql
+/// if not gate.enforce then return true;            -- الإجبارُ مطفأ ⇒ اسمح
+/// return exists (select 1 from subscriptions
+///   where status in ('active','trial')
+///     and (expires_at is null or expires_at > now()));
+/// ```
+/// والمطابقةُ **شرطٌ لا تجميل**: لو كان العميلُ **أشدَّ** من الخادم لمنع
+/// مشتركاً دافعاً؛ ولو كان **أرخى** لسمح بكتابةٍ يرفضها الخادمُ فتبقى الصفوفُ
+/// قذرةً وتُحجَر بعد ثماني دوراتٍ ⇒ **تباينٌ صامت** بين الجهاز والسحابة.
+bool subscriptionReadOnly(LocalDb db) =>
+    _expiredFromCache(_licenseCacheOf(db));
+
+/// حمولةُ `license.cache` المفكوكة، أو خريطةٌ فارغةٌ إن غابت أو تلفت.
+Map<String, Object?> _licenseCacheOf(LocalDb db) {
+  final row = db.queryFirst(
+    'SELECT value FROM metadata WHERE key = ?',
+    const ['license.cache'],
+  );
+  final raw = '${row?['value'] ?? ''}';
+  if (raw.isEmpty) return const {};
+  try {
+    final m = jsonDecode(raw);
+    return m is Map ? m.cast<String, Object?>() : const {};
+  } catch (_) {
+    return const {}; // تخبئةٌ تالفة = لا حكم
+  }
+}
+
 /// حسم الوصول من القاعدة المحلية مباشرة (بلا Riverpod — يصلح لطبقة البيانات).
 ///
 /// رخيص عمداً: يقرأ صف تخبئة الترخيص أولاً (قراءة مفهرسة واحدة)، ولا يلمس
@@ -210,13 +284,21 @@ ClinicAccess clinicAccessOf(LocalDb db) {
     const ['license.cache'],
   );
   final raw = '${row?['value'] ?? ''}';
+  // م372 — نفكّ الحمولةَ **مرةً واحدة** ونشتقّ منها الميزاتَ *وحالةَ
+  // الاشتراك* معاً. (وهذا سببُ عدم استعمال `subscriptionReadOnly` هنا: هي
+  // تقرأ الصفَّ بنفسها، ونداؤها لكان قراءةً ثانيةً في مسارٍ ساخنٍ يُنفَّذ
+  // عند كلِّ كتابةٍ وكلِّ بناءِ واجهة. والحكمُ نفسُه — والاختبارُ يحرس
+  // تطابقَهما.)
+  Map<String, Object?> cache = const {};
   if (raw.isNotEmpty) {
     try {
       final m = jsonDecode(raw);
+      if (m is Map) cache = m.cast<String, Object?>();
       final f = m is Map ? m['features'] : null;
       if (f is Map) features = f.cast<String, Object?>();
     } catch (_) {/* تخبئة تالفة = بلا حدود */}
   }
+  final expired = _expiredFromCache(cache);
   final maxClinics = int.tryParse('${features['max_clinics'] ?? ''}') ?? 0;
   final activeRaw = features['active_clinics'];
   final active = activeRaw is List
@@ -227,7 +309,14 @@ ClinicAccess clinicAccessOf(LocalDb db) {
       : const <String>[];
 
   // بلا حدٍّ موجب لا حاجة لقراءة الإعدادات أصلاً.
-  if (maxClinics <= 0) {
+  //
+  // 🔴 م372 — **إلا حين يكون الاشتراكُ منتهياً**: وقتها نحتاج قائمةَ
+  // العيادات كلَّها كي تصير `readonlyClinics` = الكلّ. وخطةُ المنتهي قد
+  // تأتي بلا `max_clinics` إطلاقاً، فالاكتفاءُ بالشرط القديم كان يعيد
+  // قائمةً **فارغةً** ⇒ `isReadonly(any)` تعيد `false` ⇒ **وضعُ القراءة
+  // لا يُنفَّذ في أيٍّ من المواضع الأربعةَ عشر**. أي أنّ الحدَّ الغائبَ
+  // كان يُلغي الحمايةَ كلَّها.
+  if (maxClinics <= 0 && !expired) {
     return ClinicAccess(
       maxClinics: 0,
       activeClinics: active,
@@ -248,5 +337,18 @@ ClinicAccess clinicAccessOf(LocalDb db) {
     maxClinics: maxClinics,
     activeClinics: active,
     allClinics: all,
+    subscriptionExpired: expired,
   );
+}
+
+/// م372 — حكمُ الانتهاء من حمولةٍ مفكوكةٍ سلفاً (بلا قراءةِ قاعدةٍ ثانية).
+/// و[subscriptionReadOnly] غلافُها الذي يقرأ الصفَّ — والحكمُ واحد.
+bool _expiredFromCache(Map<String, Object?> cache) {
+  if (cache.isEmpty) return false;
+  if (cache['enforce'] != true) return false;
+  final status = '${cache['status'] ?? ''}';
+  if (status != 'active' && status != 'trial') return true;
+  final expires = DateTime.tryParse('${cache['expires_at'] ?? ''}');
+  if (expires == null) return false;
+  return !expires.isAfter(DateTime.now());
 }

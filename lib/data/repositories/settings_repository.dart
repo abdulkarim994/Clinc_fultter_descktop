@@ -14,6 +14,8 @@ import '../settings/config_rows.dart';
 
 import '../../core/utils/js_compat.dart';
 import '../db/local_db.dart';
+import '../license/clinic_access.dart'
+    show SubscriptionReadOnlyException, subscriptionReadOnly;
 
 const seedHlc = '0:0:seed';
 
@@ -267,6 +269,17 @@ class SettingsRepository {
     /// فلا تُرجَع قيمة قديمة فوق تعديل وصل من جهاز آخر بين القراءة والحفظ.
     Map<String, Object?>? configBase,
   }) {
+    // م372 — الحسابُ بوضع القراءة (اشتراكٌ منتهٍ) ⇒ صدٌّ في المنفذ نفسِه.
+    //
+    // 🔴 **ولماذا هنا لا في `BaseRepository` وحدَه**: هذا المستودعُ **لا
+    // يمرّ** بـ`upsertLocal` — يكتب بـSQL خامٍّ مباشرةً. فحارسُ القاعدة
+    // هناك لا يراه إطلاقاً، وقرارُ المالك أنّ **كلَّ الإعدادات** بوضع
+    // القراءة. (كشفه اختبارُ م372/د — ولولاه لبقيت الإعداداتُ مكتوبةً.)
+    //
+    // والمزامنةُ الواردةُ غيرُ متأثّرة: صفوفُ الخادم تنزل عبر
+    // `sync/conflict.dart` لا عبر هذا المنفذ. و`setBaseline` تكتب
+    // `_dirty = 0` فلا تصعد أصلاً ⇒ لا يرفضها خادمٌ ولا تُحرَس.
+    if (subscriptionReadOnly(db)) throw const SubscriptionReadOnlyException();
     // كل مستدعيات set في التطبيق الأصلي تمرر hlc/origin صراحةً
     // (writeThrough: hlc: tick(deviceId())). نجعل ذلك الافتراضي هنا حتى لا
     // يعلق صف إعدادات بلا ساعة فلا يُمسح علمه بعد الإقرار أبداً.
@@ -364,6 +377,8 @@ class SettingsRepository {
   /// v29 — حذف ناعم يتزامن: شاهد قبر بساعة جديدة (الحذف يصل كل الأجهزة
   /// حتماً ولا يُبعث، بعكس «غياب عنصر من كتلة» الذي لا يمكن تمييزه).
   bool softDelete(String key, {String? hlc, String? origin}) {
+    // م372 — الحذفُ كتابةٌ (`_dirty = 1`) فيُصدّ كنظيره في `set`.
+    if (subscriptionReadOnly(db)) throw const SubscriptionReadOnlyException();
     hlc ??= db.hlc.tick(db.deviceId);
     origin ??= db.deviceId;
     final oc = db.ownerClause();
