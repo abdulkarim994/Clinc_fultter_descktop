@@ -123,7 +123,9 @@ class _DataExportCardState extends ConsumerState<DataExportCard> {
       }
     } catch (e) {
       if (!mounted) return;
-      showAppToast(context, 'تعذّر التصدير: $e');
+      showAppToast(context,
+          // م377 — بلا `$e` (قاعدةُ م94).
+          'تعذّر التصدير — تأكّد من وجود مساحةٍ كافيةٍ وأعد المحاولة.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

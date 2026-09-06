@@ -256,7 +256,23 @@ var index_default = {
         const blocked = await quotaGate(env, token, body.byteLength, cors);
         if (blocked) return blocked;
 
-        const key = `${userId}/${patientName}/${Date.now()}_${fileName}`;
+        // م378 — 🔴 **مفتاحٌ حتميٌّ بلا `Date.now()`.**
+        //
+        //   كان: `${userId}/${patientName}/${Date.now()}_${fileName}` ⇒ كلُّ
+        //   طلبٍ يسكّ مفتاحاً جديداً، فرفعتان لنفس البايتات **كائنان**
+        //   قطعاً ولا تصادمَ ممكن. وذلك جذرُ تكرار الصور المُبلَّغ عنه:
+        //   إعادةُ المحاولة (يدويّةً أو من مؤقّت 30 ثانية أو من إعادةِ طلبِ
+        //   العميل الثلاثية) كانت تُنتج نسخةً في كلِّ مرّة.
+        //
+        //   و`fileName` يحمل أصلاً طابعاً زمنياً **من العميل** (بنيةُ معرّف
+        //   الصفّ `<ملي>_<الملف>`) ⇒ التفرّدُ محفوظٌ بلا طابعِ الخادم،
+        //   والحتميّةُ تجعل إعادةَ الرفع **تدهس الكائنَ نفسَه**: إدمپوتنسيّةٌ
+        //   بنيويّةٌ لا مُدارة.
+        //
+        //   ⚠️ والمقطعان مُنقَّحان بـ`safeSegment` سلفاً (‏[A-Za-z0-9._-] وسقفُ
+        //   120): `patientName` بصمةٌ سداسيّةٌ من 16 خانةً (لا اسمٌ خامّ)
+        //   فلا خطرَ اقتطاعٍ ولا تصادمَ أسماء.
+        const key = `${userId}/${patientName}/${fileName}`;
         await env.XRAY_BUCKET.put(key, body, {
           customMetadata: {
             patientName,

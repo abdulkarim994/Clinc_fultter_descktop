@@ -51,6 +51,8 @@ import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../xrays/storage_meter.dart'
     show StorageMeter, StorageLevel, humanBytesAr;
 import '../../core/utils/js_compat.dart';
+import '../../data/sync/archive/cold_archive.dart'
+    show ArchiveRestoreResult;
 import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/rates/rate_snapshot.dart';
 import '../../data/license/clinic_access.dart';
@@ -437,13 +439,53 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     setState(() {});
   }
 
-  void _snack(String msg) {
+  /// م377 — [actionLabel]/[onAction] تمريرٌ محضٌ إلى قناةٍ **موجودةٍ سلفاً**
+  /// في `AppToastHandle.show` و`showAppToast` ولم تكن مستعملةً هنا. فصار
+  /// «أعد المحاولة» **زرّاً يُضغط** لا كلمةً في نصّ — وهو أنفعُ استعمالٍ
+  /// لعلم النجاح من تلوينٍ يقتضي تعديلَ ودجةٍ مشتركة.
+  void _snack(String msg, {String? actionLabel, VoidCallback? onAction}) {
     final h = _messenger;
     if (h != null) {
-      h.show(msg);
+      h.show(msg, actionLabel: actionLabel, onAction: onAction);
     } else {
-      showAppToast(context, msg);
+      showAppToast(context, msg,
+          actionLabel: actionLabel, onAction: onAction);
     }
+  }
+
+  /// م377 — استرجاعُ الأرشيف البارد. **استُخرج من `onPressed`** لسببٍ واحد:
+  /// زرُّ «إعادة المحاولة» في الإشعار يحتاج أن ينادي المسارَ نفسَه — ونسخُه
+  /// في موضعَين يجعل النسختين تتباعدان (درسُ م205/م212 في هذا المشروع).
+  Future<void> _restoreArchive() async {
+    final arch = ref.read(coldArchiveProvider);
+    if (arch == null) return;
+    _snack('جاري الاسترجاع من الأرشيف…');
+    // 🔴 كان النداءُ بلا حرسٍ: أيُّ استثناءٍ يخرج من `restore()` (كتابةُ
+    // حالةٍ، قاعدةٌ مقفولة) يترك المستخدمَ على «جاري الاسترجاع…» **بلا
+    // نهايةٍ ولا خبر** — طريقٌ مسدودٌ صامتٌ، وهو أسوأُ «الحجب بلا مخرج».
+    ArchiveRestoreResult? r;
+    try {
+      r = await arch.restore();
+    } catch (_) {
+      // لا نطبع نصَّ الاستثناء: يحمل تفاصيلَ بنيةٍ لا تعني المستخدمَ
+      // (قاعدةُ م94)، والتشخيصُ يذهب إلى مساره لا إلى الشاشة.
+    }
+    if (!mounted) return;
+    // ترطيبُ صفوفٍ يستوجب تحديثَ الإسقاطات (كما بعد السحب).
+    ref.read(patientsRevProvider.notifier).state++;
+    ref.read(configRevProvider.notifier).state++;
+    ref.read(_archiveRev.notifier).state++;
+    if (r == null) {
+      _snack('تعذّر إتمام الاسترجاع. أعد تشغيل التطبيق ثمّ أعد المحاولة.',
+          actionLabel: 'إعادة المحاولة', onAction: _restoreArchive);
+      return;
+    }
+    // `r.ok` كان **لا يُقرأ إطلاقاً**: الفشلُ يُرسم بنفس الشريط المحايد
+    // تماماً كالنجاح. والآن يحمل الفشلُ **زرَّ إعادةٍ حقيقياً** — مخرجٌ
+    // يُضغط لا كلمةٌ تُقرأ (والقناةُ موجودةٌ في `showAppToast` سلفاً).
+    _snack(r.reason,
+        actionLabel: r.ok ? null : 'إعادة المحاولة',
+        onAction: r.ok ? null : _restoreArchive);
   }
 
   List<String> _list(JMap cfg, String key) =>
@@ -4042,15 +4084,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             width: double.infinity,
             child: OutlinedButton.icon(
               key: const Key('archive-restore'),
-              onPressed: () async {
-                _snack('جاري الاسترجاع من الأرشيف…');
-                final r = await arch.restore();
-                // ترطيب صفوف يستوجب تحديث الإسقاطات (كما بعد السحب).
-                ref.read(patientsRevProvider.notifier).state++;
-                ref.read(configRevProvider.notifier).state++;
-                ref.read(_archiveRev.notifier).state++;
-                _snack(r.reason);
-              },
+              onPressed: _restoreArchive,
               icon: const Icon(Icons.unarchive_rounded, size: 15),
               label: const Text(
                 'استرجاع الأرشيف',
