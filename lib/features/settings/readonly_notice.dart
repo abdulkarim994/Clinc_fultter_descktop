@@ -32,6 +32,27 @@ import 'clinic_write_guard.dart' show kReadOnlyClinicBody, kReadOnlyClinicTitle;
 /// م372 — عنوانُ حالةِ انتهاء الاشتراك (مقابلُ [kReadOnlyClinicTitle]).
 const String kReadOnlySubsTitle = 'انتهى الاشتراك — وضع القراءة';
 
+/// م373 — **الفحصُ الاستباقيُّ الموحَّد**: هل الكتابةُ ممنوعةٌ على الحساب الآن؟
+///
+/// يُظهر الإشعارَ ويعيد `true` حين تُمنع، فيصير كلُّ مدخلِ كتابةٍ سطراً واحداً:
+/// ```dart
+/// if (blockedByReadOnly(context, ref)) return;
+/// ```
+///
+/// **ولماذا استباقيٌّ والحارسُ المركزيُّ يمنع أصلاً؟** لأنّ الحارسَ يرمي
+/// استثناءً، وحدُّ الأخطاء العامُّ **يسجّله ويبتلعه** ⇒ المستخدمُ يضغط الزرَّ
+/// **فلا يحدث شيء**. وذلك «حجبٌ بلا مخرج» بعينه: لا يعرف لماذا امتنع ولا ما
+/// العمل. فالحارسُ المركزيُّ **حدُّ أمانٍ** يمنع التباينَ مع الخادم، وهذا
+/// **مسارُ التجربة** الذي يشرح ويدلّ على التجديد.
+///
+/// (والدالّةُ مقصودةٌ في هذا الملفّ لا في كلِّ شاشة: النصُّ والحكمُ من مصدرٍ
+/// واحد — درسُ م205/م212.)
+bool blockedByReadOnly(BuildContext context, WidgetRef ref) {
+  if (!ref.read(subscriptionReadOnlyProvider)) return false;
+  showReadOnlyClinicNotice(context);
+  return true;
+}
+
 /// إخبارٌ لا خيار: عنوانُ المالك ونصُّه وزرٌّ وحيد «إغلاق».
 void showReadOnlyClinicNotice(BuildContext context) {
   showDialog<void>(
