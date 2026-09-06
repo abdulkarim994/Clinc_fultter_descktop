@@ -1187,7 +1187,37 @@ List<ClinicPatientRow> filterClinicPatients(
 /// م35 (قرار مالك): [clinic] غير الفارغة تحصر الاكتساح بصفوف تلك العيادة
 /// — مريض العيادة الأخرى بنفس الاسم لا يُمس؛ وتُهاجر مفاتيح الخطة
 /// العلاجية والبطاقة الطبية المركبة (اسم|عيادة) معه.
+/// م380 — نتيجةُ الاكتساح: كم صفّاً نُقل، وكم صفّاً **تُرك بحقٍّ** لأنّه
+/// بلا هاتفٍ وسط انقسامِ سميَّين (مجهولُ الانتماء — لا نخمّن عليه).
+/// * [touched] — العددُ التاريخيُّ كما كان: صفوفٌ **زائداً** وحدةَ ترحيلِ
+///   خطةِ العلاج/البطاقة الطبية إن تغيّرت. يبقى كما هو فلا يُكسر مستدعٍ.
+/// * [rows] — 🔴 **الصفوفُ وحدَها**. وهو ما يُعرض للمالك: رقمٌ يقرؤه ويثق
+///   به يجب أن يعني ما يقوله — «3 صفاً» بينما نُقل صفّان كذبةٌ صغيرة.
+/// * [skippedNoPhone] — صفوفٌ تُركت بحقٍّ (بلا هاتفٍ وسط انقسامِ سميَّين).
+typedef CascadeResult = ({int touched, int rows, int skippedNoPhone});
+
+/// م380 — الغلافُ المتوافق: يعيد العددَ وحدَه كما كان، فلا يُكسر مستدعٍ.
 int editPatientCascade(
+  dynamic repos, {
+  required String origName,
+  required String newName,
+  String phone = '',
+  String phone2 = '',
+  String clinic = '',
+  String identity = '',
+}) =>
+    editPatientCascadeDetailed(
+      repos,
+      origName: origName,
+      newName: newName,
+      phone: phone,
+      phone2: phone2,
+      clinic: clinic,
+      identity: identity,
+    ).touched;
+
+/// م380 — الاكتساحُ بنتيجةٍ مفصّلة (انظر [CascadeResult]).
+CascadeResult editPatientCascadeDetailed(
   dynamic repos, {
   required String origName,
   required String newName,
@@ -1200,7 +1230,7 @@ int editPatientCascade(
   String identity = '',
 }) {
   final nm = newName.trim();
-  if (nm.isEmpty) return 0;
+  if (nm.isEmpty) return (touched: 0, rows: 0, skippedNoPhone: 0);
   final cl = clinic.trim();
   final allRecs = repos.records.getAll() as List<JMap>;
   final allPros = repos.prosthetics.getAll() as List<JMap>;
@@ -1208,15 +1238,63 @@ int editPatientCascade(
   // م181 — نطاق الهوية بالحلّال الموروث: دفعات ما قبل م181 بلا هاتفٍ
   // تتبع دينَها فتُكتسح مع صاحبها لا مع «بلا رقم».
   final idx = IdentityIndex(allRecs, allPros, allDebts);
+  // 🔴 والتشذيبُ مع التطبيع: `normAr` تطوي الهمزةَ والتاءَ المربوطة لكنّها
+  //   **لا تشذّب المسافات** — ومسافةٌ طرفيةٌ واحدةٌ كانت تكفي لتيتيم الصفّ.
+  String nameKey(Object? v) => normAr('${v ?? ''}'.trim()).trim();
+  final origNorm = nameKey(origName);
   bool inScope(JMap r) =>
-      r['name'] == origName &&
+      // 🔴 م380/أ — **تطبيعٌ عربيٌّ لا مقارنةٌ حرفية.** كان `==` خامّاً بينما
+      //   القراءةُ تطبّع (`arNormSql`/`normAr`) ⇒ صفوفٌ **تراها** القراءةُ
+      //   ولا **يمسّها** المسح: مسافةٌ طرفيةٌ أو «أ» مقابل «ا» تكفي لتيتيم
+      //   الصفِّ عند إعادة التسمية.
+      // 🔴 والمطابقةُ تقبل الحقلَ **أو** العمود: الأشعّةُ لا تحمل اسمَ
+      //   المريض في `name` إطلاقاً، فالبحثُ به وحدَه كان يُسقطها كلَّها.
+      (nameKey(r['name']) == origNorm ||
+          nameKey(r['patient_name']) == origNorm) &&
       (cl.isEmpty || '${r['clinic'] ?? ''}'.trim() == cl) &&
+      // 🔴 م380 — **فلترُ الهويّة يبقى صارماً كما هو، عن قصد.**
+      //
+      //   جرّبتُ توسيعَه ليضمّ الصفوفَ **بلا هاتف** حين يكون للملفّ هاتف —
+      //   ثمّ أسقط القياسُ الحجّةَ: `_identityNow()` لا تُعيد هويّةً إلا حين
+      //   يحمل المريضُ **هاتفَين مختلفَين** (`distinctIdentityPhones` تستبعد
+      //   الفارغ ⇒ هاتفٌ واحدٌ + صفوفٌ بلا هاتف = هويّةٌ فارغةٌ = الكلُّ في
+      //   النطاق أصلاً). فالحالةُ الوحيدةُ التي يعمل فيها الفلترُ هي
+      //   **انقسامٌ حقيقيٌّ بين سميَّين** — وفيها صفٌّ بلا هاتفٍ **مجهولُ
+      //   الانتماء بحقّ**، وضمُّه لأحدهما تخمينٌ يخلط بيانات مريضَين.
+      //
+      //   وذلك أخطرُ من تركه: م181 بُني بعد حادثةٍ حقيقيةٍ من هذا النوع.
+      //   فالقاعدةُ هنا **لا نخمّن على بياناتِ مريض** — بل نُبلغ (انظر
+      //   `skippedNoPhone` أدناه).
       rowMatchesIdentity(r, identity, idx);
+
+  /// 🔴 م380 — صفوفٌ **بلا هاتف** تحت الاسم والعيادة نفسِهما تركها فلترُ
+  /// الهويّة. لا نضمّها (تخمينٌ على بيانات مريض) **ولا نُخفيها**: تُعدّ
+  /// وتُبلَّغ، فيقرّر المالكُ بنفسه.
+  var skippedNoPhone = 0;
+  var rowsTouched = 0;
+  bool ambiguousNoPhone(JMap r) =>
+      identity.isNotEmpty &&
+      identity != 'none' &&
+      nameKey(r['name']) == origNorm &&
+      (cl.isEmpty || '${r['clinic'] ?? ''}'.trim() == cl) &&
+      idx.phoneOf(r).isEmpty;
+
   var touched = 0;
+  /// [patientNameKey] — 🔴 **معنى الحقل يختلف بالجدول.** في `records` و
+  /// `prosthetics` و`debts` و`appointments` و`queue` الحقلُ `name` هو اسمُ
+  /// المريض. أمّا في `xrays` فـ`name` **عنوانُ الصورة** («أ»، «ب») واسمُ
+  /// المريض يسكن العمودَ `patient_name` وحدَه — وكتابةُ الاسم في `name`
+  /// هناك تدهس عنوانَ الصورة (أسقط ذلك `m355_xray_rows_source` فعلاً).
   void sweep(List<JMap> rows, void Function(JMap) save,
-      {bool withPhone2 = true, bool withPid = true}) {
+      {bool withPhone2 = true,
+      bool withPid = true,
+      bool patientNameKey = true}) {
     for (final r in rows) {
-      if (inScope(r)) {
+      if (!inScope(r)) {
+        if (ambiguousNoPhone(r)) skippedNoPhone++;
+        continue;
+      }
+      {
         // م181 — إعادة سكّ معرّف المريض مع كل اكتساح: الهوية المسكوكة
         // تلاحق الاسم/الهاتف الجديدين (هاتف النموذج وإلا هاتف الصف) —
         // فلا يبقى معرّفٌ قديم يشدّ الصف لهوية ما قبل التعديل.
@@ -1224,7 +1302,12 @@ int editPatientCascade(
             phone.isNotEmpty ? phone : '${r['phone'] ?? ''}';
         final pid = patientKeyFor(name: nm, phone: effPhone);
         final changes = <String, Object?>{
-          'name': nm,
+          // 🔴 م380 — **العمودُ صراحةً**: هو ما تستعلم به شاشاتُ المريض
+          //   (`WHERE patient_name = ?`)، و`base_repository` يملؤه مرّةً
+          //   واحدةً فقط فلا يتبع إعادةَ التسمية. وبلا هذا السطر تبقى
+          //   التسميةُ «نصفَ إعادة»: الخزينةُ ترى الجديدَ والسجلاتُ القديم.
+          'patient_name': nm,
+          if (patientNameKey) 'name': nm,
           if (phone.isNotEmpty) 'phone': phone,
           if (withPhone2 && phone2.isNotEmpty) 'phone2': phone2,
           if (withPid && pid != null) 'patient_id': pid,
@@ -1237,6 +1320,7 @@ int editPatientCascade(
           '_audit': appendAudit(r, changes),
         });
         touched++;
+        rowsTouched++;
       }
     }
   }
@@ -1246,6 +1330,23 @@ int editPatientCascade(
   sweep(allDebts, (r) => repos.debts.upsertLocal(r));
   sweep(repos.appointments.getAll() as List<JMap>,
       (r) => repos.appointments.upsertLocal(r),
+      withPhone2: false);
+  // 🔴 م380/ج — **الأشعّةُ والحجزُ بالدور كانا خارجَ المسح تماماً.**
+  //
+  //   طلبُ المالك حرفياً: «يبقى نفس الملفّ بس يتغير الاسم بكل مكان
+  //   (السجلات · الديون · الحجز · الأشعة · خطة العلاج)». والأربعةُ الأولى
+  //   كانت تُمسح؛ **والأشعّةُ والدورُ لم يُمسحا قطُّ منذ كُتب هذا الكود** —
+  //   فكلُّ مريضٍ أُعيدت تسميتُه سابقاً فقد رابطَ أشعّته وحجزِه بصمت.
+  //   (وخطةُ العلاج والبطاقةُ الطبيةُ تُهاجران أدناه عبر مفاتيح النطاق.)
+  //
+  //   ولا هاتفَ ثانياً فيهما (`withPhone2: false`) كالمواعيد: عمودُهما
+  //   `phone` واحدٌ لا اثنان.
+  sweep(repos.xrays.getAll() as List<JMap>,
+      (r) => repos.xrays.upsertLocal(r),
+      withPhone2: false,
+      patientNameKey: false); // `name` هنا عنوانُ الصورة لا اسمُ المريض
+  sweep(repos.queue.getAll() as List<JMap>,
+      (r) => repos.queue.upsertLocal(r),
       withPhone2: false);
 
   // ترحيل الخطة العلاجية والبطاقة الطبية مع تغيير الاسم — بمفاتيح النطاق
@@ -1306,7 +1407,11 @@ int editPatientCascade(
     TreatmentPlanStore(repos.settings).moveTo(origName, nm, cl,
         phone: rowPhone);
   }
-  return touched;
+  return (
+    touched: touched,
+    rows: rowsTouched,
+    skippedNoPhone: skippedNoPhone,
+  );
 }
 
 bool _sameKeys(Map a, Map b) =>
