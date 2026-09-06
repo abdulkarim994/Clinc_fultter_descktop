@@ -18,6 +18,8 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../patients/open_patient_profile.dart'
+    show openPatientProfileByName;
 import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
@@ -1356,13 +1358,33 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                         runSpacing: 1,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Text(c.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: dense ? fs - 1 : fs,
-                                  fontWeight: FontWeight.w800,
-                                  color: BrandColors.brandText)),
+                          // م379 — 🔴 **الاسمُ يفتح ملفَّ المريض** (طلبُ
+                          //   المالك). ونقرةُ الصفِّ تبقى كما هي (تفتح
+                          //   تفاصيلَ المعالجة): الاسمُ نقرةٌ **داخلية**
+                          //   تسبق نقرةَ الصفِّ المحيطة، فلا يُكسر سلوكٌ
+                          //   قائمٌ ولا تُضاف نقرةٌ ثالثة.
+                          //
+                          //   وعيادةُ الصفِّ تُمرَّر صريحةً — حكمةُ م89: بلا
+                          //   تمريرها يخطف سميٌّ في عيادةٍ أخرى الوجهةَ.
+                          InkWell(
+                            key: Key('tr2-pros-name-$i'),
+                            onTap: () => openPatientProfileByName(
+                                context, ref, c.name,
+                                clinic: c.clinic),
+                            child: Text(c.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: dense ? fs - 1 : fs,
+                                    fontWeight: FontWeight.w800,
+                                    // خطٌّ سفليٌّ خفيف: العلامةُ الوحيدةُ
+                                    // التي تقول «هذا يُنقر» بلا ضجيج.
+                                    decoration: TextDecoration.underline,
+                                    decorationColor:
+                                        BrandColors.brandText.withValues(
+                                            alpha: .35),
+                                    color: BrandColors.brandText)),
+                          ),
                           if (c.isDebtPay)
                             Container(
                               key: Key('tr2-pros-debtpay-$i'),

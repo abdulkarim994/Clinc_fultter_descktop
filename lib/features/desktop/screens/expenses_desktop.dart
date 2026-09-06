@@ -364,7 +364,9 @@ class _DeskExpensesSidebar extends ConsumerWidget {
       }
     } catch (e) {
       if (context.mounted) {
-        showAppToast(context, 'تعذّرت الطباعة: $e');
+        showAppToast(context,
+            // م377 — بلا `$e`: نصُّ الاستثناء تفاصيلُ بنيةٍ (قاعدةُ م94).
+            'تعذّرت الطباعة — تأكّد من وجود مساحةٍ كافيةٍ وأعد المحاولة.');
       }
     }
   }
@@ -401,7 +403,9 @@ class _DeskExpensesSidebar extends ConsumerWidget {
       }
     } catch (e) {
       if (context.mounted) {
-        showAppToast(context, 'تعذّرت الطباعة: $e');
+        showAppToast(context,
+            // م377 — بلا `$e`: نصُّ الاستثناء تفاصيلُ بنيةٍ (قاعدةُ م94).
+            'تعذّرت الطباعة — تأكّد من وجود مساحةٍ كافيةٍ وأعد المحاولة.');
       }
     }
   }

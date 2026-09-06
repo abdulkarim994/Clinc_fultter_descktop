@@ -2,9 +2,8 @@
 /// وxray-delete-queue.service:
 ///
 ///  • تصريف الرفع المعلق: لكل صف xrays بحالة pending — رفعٌ يعيد المفتاح
-///    الفعلي الذي سكّه العامل (قد يختلف عن المؤقت)، **يُحجز فوراً** في
-///    البيانات الوصفية كي لا تكرر أي محاولة لاحقة الرفع (إصلاح التكرار
-///    الموثق في الأصل)، ثم تحقق-قبل-التنظيف (HEAD معلوماتي + مقارنة SHA-256
+///    الفعلي الذي سكّه العامل (قد يختلف عن المؤقت)، يُحجز في البيانات
+///    الوصفية كي لا تكرر أي محاولة لاحقة الرفع، ثم تحقق-قبل-التنظيف (HEAD معلوماتي + مقارنة SHA-256
 ///    الكاملة؛ **التعارض القاطع وحده يُفشل** ويبقي العنصر معلقاً)، ثم إعادة
 ///    تخطيط: بايتات وصفّ ومصغرة تحت المفتاح الفعلي + شاهدة الصف المؤقت +
 ///    علامة «استُبدل» + إعادة تخطيط config عبر معالج قابل للحقن (نظير
@@ -12,6 +11,14 @@
 ///  • حارسا الحذف والاستبدال (دائمان في metadata بسقف 5000): يصفّيان القراءة
 ///    كي لا «يبعث» جهاز قديم مفتاحاً محذوفاً عبر دمج الإعدادات.
 ///  • طابور حذف R2: حذفٌ أوفلاين يُصفّ ويُصرَّف عند الاتصال؛ 404/410 نجاح.
+///
+/// 🔴 **م378 — تصحيحُ وصفٍ كان يَعِد بما لا يقع.** كان أعلاه «**يُحجز فوراً**
+/// … (إصلاح التكرار الموثق في الأصل)». والقياسُ أثبت أنّ الحجزَ يُكتب **بعد**
+/// `await remote.upload` لا قبله، فمدّةُ الرفع كلُّها (حتى 363 ثانية على
+/// شبكةٍ ضعيفة) نافذةٌ لا أثرَ فيها لأنّ محاولةً بدأت. والخادمُ كان يسكّ
+/// مفتاحاً جديداً بـ`Date.now()` لكلِّ طلب ⇒ كائنٌ وصفٌّ لكلِّ رحلة. فالآن:
+/// **سجلُّ نيّةٍ قبل الرحلة** + **قفلُ تزامنٍ في الأنبوب** + **مفتاحٌ حتميٌّ
+/// في العامل** — ثلاثتُها معاً، وكلٌّ منها يكفي حالةً لا تكفيها الأخرى.
 library;
 
 import 'dart:async';
@@ -20,6 +27,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
 
+import '../../core/utils/js_compat.dart' show jsNow;
 import '../../data/cloud/r2_client.dart' show XrayRemote;
 import '../../data/db/local_db.dart';
 import '../../data/license/clinic_access.dart';
@@ -32,6 +40,15 @@ const _deletedGuardKey = 'dental_deleted_xray_keys';
 const _supersededKey = 'dental_superseded_xray_keys';
 const _pendingDeletesKey = 'dental_xray_pending_deletes';
 const _reservedPrefix = 'xray.upload.reserved.';
+
+/// م378 — **سجلُّ النيّة**: يُكتب **قبل** رحلة الرفع ويُرفع بعد نتيجةٍ
+/// موثوقة. وهو الأثرُ الذي كان مفقوداً تماماً: قبله لم يكن في القاعدة أيُّ
+/// دليلٍ على أنّ محاولةً بدأت، فحالةُ `pending` تعني «لم يبدأ» و«جارٍ الآن»
+/// و«ضاعت استجابتُه» معاً — والالتباسُ هو ما جعل كلَّ مُنادٍ يبدأ من الصفر.
+///
+/// 🔴 وهو **دائمٌ في القاعدة** لا في الذاكرة بقصد: قتلُ العملية (خروجُ
+/// المستخدم من التطبيق أثناء الرفع) هو الحالةُ التي نحرسها بعينها.
+const _intentPrefix = 'xray.upload.attempt.';
 const _guardMax = 5000;
 
 List<String> _readList(LocalDb db, String key) {
@@ -98,6 +115,7 @@ class XrayPipeline {
     this.remapConfigKey,
     this.verifyChecksum = true,
     this.meter,
+    this.findUploaded,
   });
 
   final LocalDb db;
@@ -118,10 +136,48 @@ class XrayPipeline {
 
   final bool verifyChecksum;
 
+  /// م378 — يبحث في التخزين السحابيّ عن كائنٍ رُفع سلفاً لهذا الصفّ:
+  /// `(patientName, fileName) -> serverKey?`.
+  ///
+  /// **دالّةٌ محقونةٌ لا عضوُ واجهة** (نمطُ [remapConfigKey] نفسُه): إضافتُها
+  /// إلى `XrayRemote` كانت تُلزم أربعةَ عشرَ مزيّفاً في الاختبارات بتنفيذها
+  /// وهي حاجةُ مسارٍ واحد. وبلا سحابةٍ تبقى `null` فلا تبنّيَ ولا كلفة.
+  ///
+  /// والمطابقةُ بـ`fileName` **الحتميّ** (مشتقٌّ من معرّف الصفّ) لا بالمفتاح:
+  /// فالمفتاحَ يسكّه الخادمُ ولا يعرفه العميلُ قبل أن يعود.
+  final Future<String?> Function(String patientName, String fileName)?
+      findUploaded;
+
+  /// م378 — 🔴 **حارسُ التزامن حيث يجب أن يكون: في الأنبوب لا في الطابور.**
+  ///
+  ///  ثلاثةُ مُنادين يعملون على الصفِّ نفسِه، **واثنان يتجاوزان الطابور**:
+  ///   ١) `xray_ingest.dart` بعد اختيار الصور ← `drainUploads()` مباشرةً.
+  ///   ٢) مؤقّتُ الثلاثين ثانية ← `XrayUploadQueue.drainNow()` (محروس).
+  ///   ٣) زرُّ «إعادة المحاولة» ← `reconcileOne()` مباشرةً.
+  ///  وحارسُ أحاديّةِ الرحلة يسكن `XrayUploadQueue.drainNow()` فيحرس `_run`
+  ///  **الخاصَّ به وحده** ولا يرى ① و③.
+  ///
+  ///  والنتيجةُ المقيسة: على شبكةٍ ضعيفةٍ يبلغ احتجازُ الرحلة **363 ثانية**
+  ///  (مهلةٌ 120 × ثلاثِ محاولات) ⇒ مؤقّتُ الثلاثين يفيق **إحدى عشرةَ مرّةً**
+  ///  خلال رفعةٍ واحدة، وكلُّ إفاقةٍ تبدأ رفعةً جديدةً لأنّ الحجزَ لا يُكتب
+  ///  إلا **بعد** عودة الاستجابة. والخادمُ يسكّ مفتاحاً جديداً لكلِّ طلب ⇒
+  ///  كائنٌ وصفٌّ لكلِّ رحلة.
+  ///
+  ///  🔴 وهنا **الأنبوبُ نفسُه** يمنع أيَّ رحلتَين متزامنتَين على `id` واحد —
+  ///  فيحرس المنادينَ الثلاثة معاً بلا أن يُعاد توجيهُ أيٍّ منهم.
+  final Set<String> _inFlight = <String>{};
+
   String _sha256Hex(Uint8List bytes) => sha256.convert(bytes).toString();
 
   String? _reserved(String id) {
     final v = getMetaValue(db, '$_reservedPrefix$id');
+    final s = '${v ?? ''}';
+    return s.isEmpty ? null : s;
+  }
+
+  /// م378 — هل بدأت رحلةٌ لهذا الصفِّ ولم نعرف نتيجتَها؟
+  String? _intent(String id) {
+    final v = getMetaValue(db, '$_intentPrefix$id');
     final s = '${v ?? ''}';
     return s.isEmpty ? null : s;
   }
@@ -156,6 +212,19 @@ class XrayPipeline {
   /// يعيد true عند اكتمال التوفيق (لم يعد معلقاً).
   Future<bool> reconcileOne(Row row) async {
     final id = '${row['id']}';
+    // م378 — رحلةٌ جاريةٌ على هذا الصفِّ الآن ⇒ لا نبدأ ثانيةً. والقفلُ في
+    // الأنبوب فيغطّي المنادينَ الثلاثة (انظر [_inFlight]).
+    if (!_inFlight.add(id)) return false;
+    try {
+      return await _reconcileOneLocked(id);
+    } finally {
+      _inFlight.remove(id);
+    }
+  }
+
+  /// جسمُ [reconcileOne] بعد إحرازِ القفل — مفصولٌ كي يبقى `finally` واحداً
+  /// لا يُنسى عند كلِّ `return` في الجسم (وفيه ستّةُ مخارج).
+  Future<bool> _reconcileOneLocked(String id) async {
     // إعادة قراءة الحالة الموثوقة (منع التكرار): قد يكون اكتمل في مسار آخر.
     final current = repos.xrays.getById(id);
     if (current == null || '${current['upload_status']}' != 'pending') {
@@ -167,7 +236,30 @@ class XrayPipeline {
 
     final patient = '${current['patient_name'] ?? ''}';
 
+    final fileName = id.split('/').last;
     var serverKey = _reserved(id);
+    if (serverKey == null) {
+      // م378 — 🔴 **تبنّي كائنٍ رُفع ولم يُسجَّل نجاحُه.**
+      //
+      //   علامةُ النيّة تُكتب **قبل** الرحلة (أدناه)، فوجودُها بلا حجزٍ يعني
+      //   قطعاً: «رحلةٌ سابقةٌ بدأت ولم نعرف نتيجتَها» — إمّا قُتلت العمليةُ
+      //   وإمّا ضاعت الاستجابةُ بعد أن استقبل الخادمُ البايتات. والرفعُ
+      //   الأعمى وقتها **يخلق كائناً ثانياً** لأنّ الخادمَ يسكّ مفتاحاً
+      //   جديداً لكلِّ طلب.
+      //
+      //   والجسرُ كان **مبنيّاً وغيرَ مستعمَل**: الخادمُ يعرض قائمةً تعيد
+      //   لكلِّ كائنٍ اسمَ ملفِّه، والعميلُ يرسل `fileName` **حتميّاً**
+      //   مشتقّاً من معرّف الصفّ. فمطابقتُهما تكشف الكائنَ السابقَ بلا رفع.
+      final finder = findUploaded;
+      if (_intent(id) != null && finder != null) {
+        final found = await finder(patient, fileName);
+        if (found != null) {
+          serverKey = found;
+          setMetaValue(db, '$_reservedPrefix$id', serverKey);
+          setMetaValue(db, '$_intentPrefix$id', null);
+        }
+      }
+    }
     if (serverKey == null) {
       // م134 — حارس الحصة قبل الرفع: صورةٌ تتجاوز الحصة تبقى معلقةً بلا
       // رفع (لا نتخطّى حدّ R2 ولو امتلأ الطابور دون اتصال). الحجز يعني أنها
@@ -176,15 +268,23 @@ class XrayPipeline {
       if (m != null && !m.check(bytes.length).allowed) {
         return false; // يبقى معلقاً حتى تحرَّر مساحة أو تُرقّى الحصة
       }
+      // م378 — 🔴 **النيّةُ قبل الرحلة لا بعدها.** كان الحجزُ يُكتب بعد
+      //   `await` والتعليقُ يسمّيه «الحجز الفوري» — وهو ليس فوريّاً: مدّةُ
+      //   الرفع كلُّها (حتى 363 ثانية) نافذةٌ لا يوجد فيها في القاعدة **أيُّ
+      //   أثرٍ لأنّ محاولةً بدأت**. فـ`pending` كانت تعني «لم يبدأ» و«جارٍ
+      //   الآن» و«ضاعت استجابتُه» معاً — وهذا الالتباسُ هو الذي جعل كلَّ
+      //   مُنادٍ يبدأ من الصفر.
+      setMetaValue(db, '$_intentPrefix$id', '${jsNow()}');
       serverKey = await remote.upload(
         bytes,
         id,
         patientName: patient,
-        fileName: id.split('/').last,
+        fileName: fileName,
         contentType: 'image/jpeg',
       );
-      // الحجز الفوري — أي محاولة لاحقة تعيد استخدام المفتاح نفسه.
+      // الحجز — وعلامةُ النيّة تُرفع بعده (صار لدينا نتيجةٌ موثوقة).
       setMetaValue(db, '$_reservedPrefix$id', serverKey);
+      setMetaValue(db, '$_intentPrefix$id', null);
       // محاسبة الاستهلاك بالبايتات الفعلية والمفتاح النهائي (رفعٌ جديد فقط،
       // لا عند إعادة استخدام حجزٍ سابق) + تبليغ الخادم أفضل جهد.
       m?.addUpload(serverKey.isEmpty ? id : serverKey, bytes.length);

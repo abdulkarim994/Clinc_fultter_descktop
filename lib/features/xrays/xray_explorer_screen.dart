@@ -492,7 +492,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
         }
       }
     } catch (e) {
-      _toast('تعذّرت المشاركة: $e');
+      _toast('تعذّرت المشاركة — أعد المحاولة.'); // م377
     } finally {
       if (mounted) setState(() => _busy = false);
     }

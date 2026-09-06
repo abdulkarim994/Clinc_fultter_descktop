@@ -457,6 +457,21 @@ final xrayPipelineProvider = Provider<XrayPipeline?>((ref) {
     remapConfigKey: (tempKey, serverKey, patient) {
       ref.read(xrayVersionProvider.notifier).state++;
     },
+    // م378 — تبنّي كائنٍ رُفع ولم يُسجَّل نجاحُه (استجابةٌ ضائعة أو عمليةٌ
+    // قُتلت). التهشيرُ يقع داخل `R2Client.list` كما في `upload` — مصدرُ
+    // حقيقةٍ واحدٌ للبصمة، فلا يتباعد مسارُ الرفع عن مسار البحث.
+    // (المزوّدُ يُعلَن بنوع الواجهة `XrayRemote?` كي تزيّفه الاختباراتُ،
+    // و`list` خارجَها بقصد — فالتبنّي يعمل حين يكون الطرفُ عميلاً حقيقياً
+    // وحدَه، ويبقى `null` في الوضع المحليّ فلا كلفةَ ولا سلوكَ جديد.)
+    findUploaded: remote is! R2Client
+        ? null
+        : (patient, fileName) async {
+            if (fileName.isEmpty) return null;
+            for (final it in await remote.list(patient)) {
+              if (it.name == fileName && it.key.isNotEmpty) return it.key;
+            }
+            return null;
+          },
   );
 });
 

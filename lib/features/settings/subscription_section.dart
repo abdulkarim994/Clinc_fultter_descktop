@@ -79,7 +79,10 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = 'تعذّر تحميل بيانات الاشتراك: $e';
+        // م377 — كان `$e` يُمرّر نصَّ طبقةِ الخادم حرفياً إلى `Text` معروض
+        // (رسائلُ PostgREST وpostgres). قاعدةُ م94: لا أسماءَ بنيةٍ للمستخدم.
+        _error = 'تعذّر تحميل بيانات الاشتراك — تأكّد من الإنترنت وأعد '
+            'المحاولة.';
         _loading = false;
       });
     }

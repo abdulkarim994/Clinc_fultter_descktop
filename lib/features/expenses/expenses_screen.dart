@@ -251,7 +251,9 @@ Future<void> _printMonth(BuildContext context, WidgetRef ref) async {
     }
   } catch (e) {
     if (context.mounted) {
-      showAppToast(context, 'تعذّرت الطباعة: $e');
+      showAppToast(context,
+          // م377 — بلا `$e` (قاعدةُ م94).
+          'تعذّرت الطباعة — تأكّد من وجود مساحةٍ كافيةٍ وأعد المحاولة.');
     }
   }
 }
@@ -289,7 +291,9 @@ Future<void> _printToday(BuildContext context, WidgetRef ref) async {
     }
   } catch (e) {
     if (context.mounted) {
-      showAppToast(context, 'تعذّرت الطباعة: $e');
+      showAppToast(context,
+          // م377 — بلا `$e` (قاعدةُ م94).
+          'تعذّرت الطباعة — تأكّد من وجود مساحةٍ كافيةٍ وأعد المحاولة.');
     }
   }
 }

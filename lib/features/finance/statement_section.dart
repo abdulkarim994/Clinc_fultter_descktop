@@ -274,7 +274,10 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
         context: context);
       if (mounted) _snack(msg);
     } catch (e) {
-      if (mounted) _snack('تعذّرت الطباعة: $e');
+      if (mounted) {
+        // م377 — بلا `$e` (قاعدةُ م94).
+        _snack('تعذّرت الطباعة — تأكّد من وجود مساحةٍ كافيةٍ وأعد المحاولة.');
+      }
     } finally {
       if (mounted) setState(() => _printing = false);
     }

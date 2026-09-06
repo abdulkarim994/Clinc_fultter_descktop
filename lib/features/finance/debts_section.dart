@@ -24,13 +24,12 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../../core/widgets/double_confirm.dart';
 import '../archive/month_stats.dart' show sortByDateNewest;
-import '../patients/patient_profile_screen.dart' show PatientProfileScreen;
+import '../patients/open_patient_profile.dart'
+    show openPatientProfileByName;
 import '../patients/patients_logic.dart' show navIdentityOf;
-import '../patients/patients_tab.dart' show patientSearchProvider;
 import '../print/print_service.dart';
 import '../print/reports.dart' show simpleTablePdf;
 import '../print/treatment_tables.dart' show formatNumber;
-import '../shell/app_shell.dart' show activeTabProvider;
 import 'debt_actions.dart' hide JMap;
 import 'money_tables.dart' show debtsOnlyProvider;
 import 'installment_dialog.dart'
@@ -844,43 +843,12 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
   ///
   /// م90 — [identity] هوية صفّ الدين (هاتفه): تفرّق السميّين داخل العيادة
   /// الواحدة. شاشةُ الملف تُهملها تلقائياً إن لم تكن المجموعة منقسمة.
-  void _goPatient(String name, {String clinic = '', String identity = ''}) {
-    if (name.isEmpty) return;
-    final repos = ref.read(reposProvider);
-    if (clinic.isEmpty) {
-      for (final d in repos.debts.getAll()) {
-        if ('${d['name'] ?? ''}' == name && jsTruthy(d['clinic'])) {
-          clinic = '${d['clinic']}';
-          break;
-        }
-      }
-    }
-    if (clinic.isEmpty) {
-      for (final r in repos.records.getAll()) {
-        if ('${r['name'] ?? ''}' == name && jsTruthy(r['clinic'])) {
-          clinic = '${r['clinic']}';
-          break;
-        }
-      }
-    }
-    if (clinic.isEmpty) {
-      for (final p in repos.prosthetics.getAll()) {
-        if ('${p['name'] ?? ''}' == name && jsTruthy(p['clinic'])) {
-          clinic = '${p['clinic']}';
-          break;
-        }
-      }
-    }
-    if (clinic.isNotEmpty) {
-      Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => PatientProfileScreen(
-              patientName: name, clinic: clinic, identity: identity)));
-    } else {
-      // لا عيادة معروفة — تبويب السجلات مع تعبئة البحث (حرفية الأصل).
-      ref.read(patientSearchProvider.notifier).state = name;
-      ref.read(activeTabProvider.notifier).state = 'clinics';
-    }
-  }
+  /// م379 — صار الجسمُ في `patients/open_patient_profile.dart` كي تشترك
+  /// فيه شاشةُ الخزينة (طلبُ المالك: النقرُ على أيِّ اسمٍ يفتح الملفَّ).
+  /// وحكمةُ م89/م90 محفوظةٌ هناك حرفياً — ولا نسختان تتباعدان (درسُ م205).
+  void _goPatient(String name, {String clinic = '', String identity = ''}) =>
+      openPatientProfileByName(context, ref, name,
+          clinic: clinic, identity: identity);
 
   /// رسالة تذكير الدين للواتساب — حرفية DebtCard.debtWaLink.
   String _debtWaLink(JMap d) {

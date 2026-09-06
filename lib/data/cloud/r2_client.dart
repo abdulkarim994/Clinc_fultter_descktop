@@ -73,8 +73,22 @@ class R2HeadResult {
   final bool notFound;
 }
 
+/// م378 — عنصرُ قائمةِ التخزين. [name] هو `fileName` الذي أرسله العميلُ عند
+/// الرفع — وهو **حتميٌّ** مشتقٌّ من معرّف الصفّ، بخلاف [key] الذي يسكّه
+/// الخادمُ ولا يعرفه العميلُ قبل عودة الاستجابة. فـ[name] هو **الجسرُ** بين
+/// الاثنين، وبه نكشف كائناً رُفع ولم يُسجَّل نجاحُه.
+class R2ListItem {
+  const R2ListItem({required this.key, required this.name});
+  final String key;
+  final String name;
+}
+
 /// واجهة الطرف البعيد للصور — R2Client ينفذها والاختبارات تزيّفها،
 /// فيبقى خط أنابيب الأشعة قابلاً للاختبار بلا شبكة (نفس فلسفة SyncTransport).
+///
+/// 🔴 م378 — **`list` مقصودةٌ خارجَ هذه الواجهة**: إضافتُها كانت تُلزم أربعةَ
+/// عشرَ مزيّفاً في الاختبارات بتنفيذها، وهي حاجةُ مسارٍ واحد. فتُحقن دالّةً
+/// في `XrayPipeline` بنمط `remapConfigKey` نفسِه — أقلُّ ما يكفي.
 abstract interface class XrayRemote {
   Future<String> upload(Uint8List bytes, String key,
       {String patientName, String fileName, String contentType});
@@ -172,6 +186,40 @@ class R2Client implements XrayRemote {
       }).timeout(fetchTimeout);
     } catch (_) {
       return null;
+    }
+  }
+
+  /// م378 — قائمةُ كائنات المريض. **تفشل مفتوحةً** (قائمةٌ فارغةٌ عند أيِّ
+  /// تعذّر) فلا يُمنع رفعٌ بسبب عطلِ قائمة — ونتيجتُها تُستعمل للتبنّي لا
+  /// للحجب.
+  Future<List<R2ListItem>> list(String patientName) async {
+    try {
+      return await Future<List<R2ListItem>>(() async {
+        // 🔴 **البصمةُ لا الاسم** — كما يفعل [upload] حرفياً في ترويسة
+        //   `X-Patient-Name`. والعاملُ يبني بادئةَ التخزين من تلك القيمة،
+        //   فإرسالُ الاسم الخامِّ هنا كان يعطي بادئةً **لا تطابق شيئاً**
+        //   فلا يُكتشف أيُّ كائنٍ سابق. والاتّساقُ محفوظٌ بأن يقع تهشيرُ
+        //   الاسم في هذا الملفِّ وحدَه (مصدرُ حقيقةٍ واحد).
+        final res = await _http.get(
+          Uri.parse(
+              '$workerUrl/list/${Uri.encodeComponent(patientRef(patientName))}'),
+          headers: await _auth(),
+        );
+        if (res.statusCode >= 400) return const <R2ListItem>[];
+        final body = jsonDecode(res.body);
+        final items = body is Map ? body['items'] : null;
+        if (items is! List) return const <R2ListItem>[];
+        return [
+          for (final e in items)
+            if (e is Map)
+              R2ListItem(
+                key: '${e['key'] ?? ''}',
+                name: '${e['name'] ?? ''}',
+              ),
+        ];
+      }).timeout(fetchTimeout);
+    } catch (_) {
+      return const <R2ListItem>[];
     }
   }
 

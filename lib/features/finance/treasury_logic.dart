@@ -163,6 +163,7 @@ class ProsCaseRow {
     required this.paid,
     required this.remaining,
     required this.labShare,
+    this.clinic = '',
     this.isDebtPay = false,
     this.otherMonthPays = const [],
   });
@@ -177,6 +178,12 @@ class ProsCaseRow {
   /// تاريخ إنشاء الحالة (أو تاريخ الدفعة لصف دفعة الدين).
   final String date;
   final String name;
+
+  /// م379 — عيادةُ الصفِّ **صريحةً**. لازمةٌ لفتح ملفِّ المريض من الاسم:
+  /// حكمةُ م89 أنّ استنتاجَ العيادة بمسح الأسماء يتوقّف عند أوّل تطابقٍ
+  /// فيخطف سميٌّ في عيادةٍ أخرى الوجهةَ. والقيمةُ في اليد أصلاً عند البناء
+  /// (الصفوفُ مُرشَّحةٌ بالعيادة)، فتمريرُها مجانيٌّ وتركُها ثغرةٌ مقصودة.
+  final String clinic;
 
   /// اسم المعمل.
   final String lab;
@@ -253,6 +260,7 @@ List<ProsCaseRow> prosCaseRows(
     final debt = isDebt ? debtOfPros(p['id']) : null;
     final total = jsNumOr0(p['total']);
     out.add(ProsCaseRow(
+      clinic: cli, // م379
       id: '${p['id'] ?? ''}',
       debtId: '${debt?['id'] ?? ''}',
       date: '${p['date'] ?? ''}',
@@ -286,6 +294,7 @@ List<ProsCaseRow> prosCaseRows(
         .trim()
         .replaceAll('null', '');
     out.add(ProsCaseRow(
+      clinic: cli, // م379
       id: '${r['id'] ?? ''}',
       debtId: '${r['debtId'] ?? ''}',
       date: '${r['date'] ?? ''}',
