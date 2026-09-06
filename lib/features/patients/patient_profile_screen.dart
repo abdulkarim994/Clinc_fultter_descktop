@@ -67,6 +67,7 @@ import 'patients_logic.dart'
         TreatmentCardGroup,
         distinctIdentityPhones,
         editPatientCascadeDetailed,
+        showDebtOrigin,
         patientForClinic,
         rowMatchesIdentity,
         treatmentCards;
@@ -1064,7 +1065,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               // نظام «التحاليل» — صف التحليل معزولٌ عن قائمة سجلات الملف
               // (لا يظهر كسجلٍ علاجي؛ دخله المخبري خارج المالية العامة).
               .where((r) =>
-                  !jsTruthy(r['isDebt']) && !jsTruthy(r['isAnalysis']))
+                  !jsTruthy(r['isAnalysis']) && showDebtOrigin(r, debts, [
+                    ...records,
+                    ...pros,
+                  ]))
               .toList()
           // م113 — بالتاريخ أولاً (الأحدث أعلى) ثم الأحدث نشاطاً ضمن اليوم.
           ..sort(byDateNewestFirst);
@@ -2344,6 +2348,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   if (isP) topBadge('تركيبات', BrandColors.goldDark),
                   if (linkedDebt != null && linkedDebt['status'] != 'paid')
                     topBadge('دين', BrandColors.red),
+                  // م380/هـ — 🔴 **وسمُ «مسدَّد» للدَّين المدفوع بالكامل.**
+                  //
+                  //   صارت هذه الصفوفُ تُعرض (قرارُ المالك: الخيار «أ»)
+                  //   بعد أن كانت تختفي من التبويبَين معاً بينما تحسبها
+                  //   الترويسة. وبلا وسمٍ يقرؤها الطبيبُ **دَيناً قائماً**
+                  //   فيطالب مريضاً سدّد — وذلك أسوأُ من إخفائها.
+                  if (linkedDebt != null && linkedDebt['status'] == 'paid')
+                    topBadge('مسدَّد', BrandColors.brandIcon,
+                        key: Key('rr-debt-paid-$i')),
                 ],
               ),
             ),

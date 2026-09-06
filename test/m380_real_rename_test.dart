@@ -32,7 +32,7 @@ import 'dart:io';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/features/patients/patients_logic.dart'
-    show editPatientCascade, editPatientCascadeDetailed;
+    show editPatientCascade, editPatientCascadeDetailed, showDebtOrigin;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -226,6 +226,76 @@ void main() {
           .length;
       expect(rows, 1,
           reason: '🔴 «الحجز» ذكره المالكُ بالاسم — ولم يكن في المسح.');
+    });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════
+  group('م380/هـ — 🔴 الدَّينُ المسدَّدُ يظهر، وبلا ازدواجِ عدّ', () {
+    // بلاغُ «إيمان»: الترويسةُ 4,250 والسجلاتُ المعروضةُ 3,000 ⇒ 1,250
+    // محسوبةٌ ولا تُرى. وقرارُ المالك: الخيار «أ» — تظهر في الزيارات.
+
+    test('🔴 دَينٌ مسدَّدٌ بلا صفِّ دفعةٍ ⇒ **يُعرض**', () {
+      final origin = {
+        'id': 'rec1',
+        'name': 'إيمان',
+        'amount': 1250,
+        'isDebt': 1,
+        'debtId': 'd1',
+      };
+      final debts = [
+        {'id': 'd1', 'recordId': 'rec1', 'status': 'paid'},
+      ];
+      expect(showDebtOrigin(origin, debts, [origin]), isTrue,
+          reason: '🔴 هذا هو الـ1,250 المفقودة: كانت تختفي من الزيارات '
+              '(أصلُ دَين) ومن قسم الديون (مسدَّدة) بينما تحسبها الترويسة.');
+    });
+
+    test('🔴 ودَينٌ **له صفُّ دفعةٍ** ⇒ يبقى مخفياً (منعُ ازدواجِ العدّ)', () {
+      // 🔴 أخطرُ ما يحرسه هذا الملفّ: دَينُ تركيبةٍ له «دفعة 1» و«دفعة 2»
+      //   معروضتان؛ فلو عُرض أصلُه أيضاً لصار مجموعُ ما يراه المالكُ
+      //   **أكبرَ من الترويسة** — وذلك أسوأُ من الاختفاء، لأنّه يجعله
+      //   يشكّ في أرقامه كلِّها.
+      final origin = {
+        'id': 'pr1',
+        'name': 'إيمان',
+        'total': 3000,
+        'isDebt': 1,
+        'debtId': 'd2',
+      };
+      final pay1 = {
+        'id': 'p1', 'name': 'إيمان', 'amount': 1000,
+        'isDebtPayment': 1, 'debtId': 'd2',
+      };
+      final pay2 = {
+        'id': 'p2', 'name': 'إيمان', 'amount': 2000,
+        'isDebtPayment': 1, 'debtId': 'd2',
+      };
+      final debts = [
+        {'id': 'd2', 'prostheticId': 'pr1', 'status': 'paid'},
+      ];
+      expect(showDebtOrigin(origin, debts, [origin, pay1, pay2]), isFalse,
+          reason: '🔴 الدفعتان تُعرضان — فعرضُ الأصلِ معهما يُضاعف 3,000');
+      expect(showDebtOrigin(pay1, debts, [origin, pay1, pay2]), isTrue,
+          reason: 'والدفعاتُ نفسُها تُعرض كما كانت');
+    });
+
+    test('وصفٌّ عاديٌّ (ليس أصلَ دَين) يُعرض كما كان — لا انحدار', () {
+      final plain = {'id': 'r9', 'name': 'إيمان', 'amount': 500};
+      expect(showDebtOrigin(plain, const [], [plain]), isTrue);
+    });
+
+    test('🔴 ودَينٌ **قائمٌ** بلا دفعاتٍ يُعرض أيضاً — فلا يختفي مالٌ', () {
+      // الاختفاءُ لم يكن مقصوراً على المسدَّد: أيُّ أصلِ دَينٍ بلا صفِّ
+      // دفعةٍ كان يغيب عن الزيارات. والقائمُ يظهر في قسم الديون فلا يُفقد
+      // تماماً — لكن ظهورَه في الزيارات يجعل المجموعَ المرئيَّ = الترويسة.
+      final origin = {
+        'id': 'rec2', 'name': 'إيمان', 'amount': 700,
+        'isDebt': 1, 'debtId': 'd3',
+      };
+      final debts = [
+        {'id': 'd3', 'recordId': 'rec2', 'status': 'open'},
+      ];
+      expect(showDebtOrigin(origin, debts, [origin]), isTrue);
     });
   });
 
