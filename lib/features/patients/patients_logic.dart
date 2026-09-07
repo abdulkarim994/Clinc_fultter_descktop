@@ -1194,7 +1194,20 @@ List<ClinicPatientRow> filterClinicPatients(
 /// * [rows] — 🔴 **الصفوفُ وحدَها**. وهو ما يُعرض للمالك: رقمٌ يقرؤه ويثق
 ///   به يجب أن يعني ما يقوله — «3 صفاً» بينما نُقل صفّان كذبةٌ صغيرة.
 /// * [skippedNoPhone] — صفوفٌ تُركت بحقٍّ (بلا هاتفٍ وسط انقسامِ سميَّين).
-typedef CascadeResult = ({int touched, int rows, int skippedNoPhone});
+/// م387 — أُضيف [fileCodeMoved] و[fileCodeBlocked] لأنّ ترحيلَ صفِّ المريض
+/// له **ثلاثُ نتائجَ** لا نتيجةٌ واحدة، ولكلٍّ منها ما يُقال للمستخدم:
+///  • `moved: true`   — الرقمُ تبع الاسمَ الجديد (الحالةُ الطبيعية).
+///  • `blocked: true`  — 🔴 الاسمُ الجديدُ له ملفٌّ ورقمٌ سلفاً ⇒ **لم يُدمج
+///    شيءٌ ولم يُنقل رقم**، ويجب أن يُخبَر المستخدمُ لأنّ بطاقةَ الرقم
+///    القديمِ ستتوقّف عن فتح شيء.
+///  • كلاهما `false`   — لا رقمَ أصلاً، أو الاسمُ لم يتغيّر.
+typedef CascadeResult = ({
+  int touched,
+  int rows,
+  int skippedNoPhone,
+  bool fileCodeMoved,
+  bool fileCodeBlocked,
+});
 
 /// م380 — الغلافُ المتوافق: يعيد العددَ وحدَه كما كان، فلا يُكسر مستدعٍ.
 int editPatientCascade(
@@ -1230,7 +1243,15 @@ CascadeResult editPatientCascadeDetailed(
   String identity = '',
 }) {
   final nm = newName.trim();
-  if (nm.isEmpty) return (touched: 0, rows: 0, skippedNoPhone: 0);
+  if (nm.isEmpty) {
+    return (
+      touched: 0,
+      rows: 0,
+      skippedNoPhone: 0,
+      fileCodeMoved: false,
+      fileCodeBlocked: false,
+    );
+  }
   final cl = clinic.trim();
   final allRecs = repos.records.getAll() as List<JMap>;
   final allPros = repos.prosthetics.getAll() as List<JMap>;
@@ -1407,10 +1428,90 @@ CascadeResult editPatientCascadeDetailed(
     TreatmentPlanStore(repos.settings).moveTo(origName, nm, cl,
         phone: rowPhone);
   }
+  // ══════════════════════════════════════════════════════════════════════
+  //  م387 — 🔴 **ترحيلُ صفِّ المريضِ نفسِه — ومعه رقمُ ملفِّه**
+  // ══════════════════════════════════════════════════════════════════════
+  //
+  //  ## العطبُ المقيسُ الذي يُصلحه هذا
+  //
+  //  كان هذا المسارُ يُحدّث **الجداولَ الأبناءَ وحدَها** (السجلات · التركيبات
+  //  · الديون · المواعيد · الأشعة · الدور) **ولا يلمس جدولَ المرضى إطلاقاً**.
+  //  فبعد تصحيحِ اسمٍ كانت النتيجةُ المقيسةُ بتجربةٍ حقيقية:
+  //
+  //    قبل:  id=زينب · name=زينب · code=102AB
+  //    بعد:  id=زينب · name=زينب · code=102AB   ← لم يتغيّر شيء
+  //
+  //  والقائمةُ تُبنى من صفوف الأبناء فتُظهر الاسمَ الجديد — **وصفُّ المرضى
+  //  الذي يحمل الرقمَ باقٍ على الاسم القديم**. ⇒ تُفتح الملفَّ بالاسم الجديد
+  //  فلا ترى رقماً، وتبحث بالرقم فيفتح اسماً لم يبقَ له سجلّ. أي أنّ
+  //  **بطاقةَ المريض المطبوعةَ تصير ورقةً لا تفتح شيئاً** — وهو مطلبُ المالك
+  //  الصريح: «عند إعادة تسمية مريضٍ يبقى الكودُ الخاصُّ فيه باسمه الجديد».
+  //
+  //  ## ولماذا لا يُدمج عند التصادم — قرارٌ صريح
+  //
+  //  إن كان الاسمُ الجديدُ له صفُّ مرضى **وله رقمٌ خاصٌّ به**، فالنقلُ يعني
+  //  اختيارَ أحدِ الرقمَين وإهدارَ الآخر — أي **دمجَ ملفَّين ضمناً**. وقرارُ
+  //  المالك: «دون دمجٍ تلقائيٍّ للملفّات». ⇒ يُمتنع، ويُرفع علمُ
+  //  [CascadeResult.fileCodeBlocked] ليُخبر المستخدمَ صريحاً.
+  //
+  //  🔴 **ولا حذفَ صلباً**: الصفُّ القديمُ يُختم بشاهدِ قبرٍ عبر `delete`
+  //  (`_deleted = 1` مع طابعٍ جديد) فينتشر الحذفُ على كلِّ الأجهزة. وحذفٌ
+  //  صلبٌ هنا كان سيُعيد الصفَّ من أوّل مزامنةٍ من جهازٍ آخر.
+  var fileCodeMoved = false;
+  var fileCodeBlocked = false;
+  if (nm != origName) {
+    try {
+      final oldRow = repos.patients.getById(origName) as JMap?;
+      if (oldRow != null) {
+        final oldCode = '${oldRow['file_code'] ?? ''}'.trim();
+        final target = repos.patients.getById(nm) as JMap?;
+        final targetCode = '${target?['file_code'] ?? ''}'.trim();
+
+        if (target != null && targetCode.isNotEmpty && oldCode.isNotEmpty) {
+          // 🔴 رقمان مختلفان ⇒ امتناعٌ تامّ: لا نقلَ ولا شاهدَ قبر.
+          //  فالصفّان يبقيان كما هما، ولا يُهدر رقمٌ بلا علمِ المالك.
+          fileCodeBlocked = true;
+        } else {
+          // الحالةُ الطبيعية: يُنقل ما يحمله الصفُّ القديمُ إلى الاسم الجديد.
+          //
+          //  والأعمدةُ المنقولةُ **بياناتُ مريضٍ أصليةٌ لا تُشتقّ من غيرها**:
+          //  الرقمُ والهاتفُ والملاحظاتُ وآخرُ زيارة. ولا يُنقل `id` ولا
+          //  `_hlc` ولا `server_seq` — تلك ملكُ الصفِّ الجديد.
+          final moved = <String, Object?>{'id': nm, 'name': nm};
+          if (oldCode.isNotEmpty && targetCode.isEmpty) {
+            moved['file_code'] = oldCode;
+          }
+          for (final k in const ['phone', 'phone2', 'notes', 'last_visit']) {
+            final v = oldRow[k];
+            // لا يُدهس حقلٌ مملوءٌ في الصفِّ الجديد بفارغٍ من القديم.
+            final has = '${target?[k] ?? ''}'.trim().isNotEmpty;
+            if (v != null && '$v'.trim().isNotEmpty && !has) moved[k] = v;
+          }
+          // والهاتفُ المُدخَلُ في الحوار يسبق القديمَ (المستخدمُ صحّحه الآن).
+          if (phone.trim().isNotEmpty) moved['phone'] = phone.trim();
+          if (phone2.trim().isNotEmpty) moved['phone2'] = phone2.trim();
+
+          repos.patients.upsertLocal(moved);
+          fileCodeMoved = oldCode.isNotEmpty && targetCode.isEmpty;
+
+          // شاهدُ قبرٍ للصفِّ القديم — فقد انتقل كلُّ ما فيه.
+          repos.patients.delete(origName);
+        }
+      }
+    } catch (_) {
+      // ترحيلُ صفِّ المرضى **لا يُسقط إعادةَ التسمية كلَّها**: الأبناءُ
+      // نُقلوا سلفاً وهم الأهمّ (المالُ والسجلات). وفشلُ هذا الجزء يعني
+      // «الرقمُ لم ينتقل» لا «التسميةُ فشلت» — والعلمُ يبقى false فيُخبر
+      // المستخدمَ بالحقيقة.
+    }
+  }
+
   return (
     touched: touched,
     rows: rowsTouched,
     skippedNoPhone: skippedNoPhone,
+    fileCodeMoved: fileCodeMoved,
+    fileCodeBlocked: fileCodeBlocked,
   );
 }
 
