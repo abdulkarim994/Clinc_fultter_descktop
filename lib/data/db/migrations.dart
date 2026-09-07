@@ -83,6 +83,26 @@ bool _isDupCol(Object e) =>
     if (!_isDupCol(e)) w('migrate expenses.payment: $e');
   }
 
+  // ── م383) patients.file_code — رقمُ الملفِّ المطبوعُ على اللاصقة ─────────
+  //  إضافةٌ محضة: العمودُ الغائبُ يعني «هذا المريضُ بلا رقمِ ملفٍّ بعد»، وهي
+  //  حالةٌ مشروعةٌ دائمة (كلُّ مرضى العيادة القدامى كذلك حتى يُطبع لهم).
+  //  ⇒ لا ترقيمَ جماعيٌّ ولا تعبئةٌ رجعية: الرقمُ يُمنح حين يُطلب لا قبله.
+  //
+  //  🔴 وعمودٌ حقيقيٌّ لا مفتاحٌ داخل `data`: حمولةُ `data` تُعاد كتابتُها
+  //  كاملةً في كلِّ حفظ (`prepareForStorage`)، فحفظٌ لا يحمل المفتاحَ يمحوه.
+  //  والعمودُ الحقيقيُّ لا يُمحى إلا بكتابةٍ صريحةٍ عليه.
+  try {
+    db.exec('ALTER TABLE patients ADD COLUMN file_code TEXT;');
+  } catch (e) {
+    if (!_isDupCol(e)) w('migrate patients.file_code: $e');
+  }
+  try {
+    db.exec('CREATE INDEX IF NOT EXISTS idx_patients_file_code '
+        'ON patients(file_code);');
+  } catch (e) {
+    w('migrate idx_patients_file_code: $e');
+  }
+
   // ── م265/د-1) أعمدةُ الطبقات المحلية — لا تسافر أبداً ────────────────────
   //  إضافةٌ محضة: العمودُ الغائبُ يعني «حارّ» (`IFNULL(_tier,0)=0`) فكلُّ
   //  قاعدةٍ قائمةٍ تبقى كما هي حرفياً حتى تُشغَّل النافذة. والعقدُ كلُّه في

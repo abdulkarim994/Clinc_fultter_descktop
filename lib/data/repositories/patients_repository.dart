@@ -8,6 +8,7 @@
 ///  PHONE_IDENTITY gate defaulting to the legacy TRIM(name) key).
 library;
 
+import '../../core/file_code.dart';
 import '../../core/utils/ar_normalize.dart';
 import '../db/local_db.dart';
 import '../sync/feature_flags.dart';
@@ -18,6 +19,10 @@ const _columns = [
   'created_at', 'updated_at', '_mod', '_deleted', 'data', 'owner_uid',
   '_hlc', '_dirty', '_origin', 'server_seq', 'clinic_id',
   'patient_id',
+  // م383 — 🔴 وجودُه في هذه القائمة هو ما يجعله عموداً حقيقياً. لو غاب عنها
+  //  لسقط إلى كتلة `data` التي تُعاد كتابتُها كاملةً في كلِّ حفظ ⇒ يُمحى
+  //  الرقمُ صامتاً عند أوّلِ تعديلٍ لا يحمله.
+  'file_code',
 ];
 
 /// Phase C4 — only reach for the server when the local search returns FEWER
@@ -151,6 +156,129 @@ class PatientsRepository extends BaseRepository {
     } catch (_) {
       return null;
     }
+  }
+
+  /// م383 — **المرضى الحاملون رقمَ الملفِّ هذا بالضبط**.
+  ///
+  /// ## لماذا تُرجع قائمةً لا صفّاً واحداً
+  ///
+  /// لاحقةُ الجهاز تُقلّل التصادمَ ولا تُلغيه (حرفان = 529 احتمالاً). فلو
+  /// أعادت هذه المفردةُ «أوّلَ مطابق» لفتحت **ملفَّ مريضٍ خاطئ** في اليوم
+  /// الذي يقع فيه التصادم — وهو أسوأُ عطبٍ ممكنٍ في هذه الميزة كلِّها.
+  ///
+  /// ⇒ تُرجع **كلَّ** المطابقين، وعلى الواجهة أن تعرضهم حين يزيدون على واحد.
+  ///
+  /// والبحثُ **مطابقةٌ تامّةٌ** لا احتواء: رقمُ ملفٍّ ليس اسماً يُبحث بمقطعٍ
+  /// منه، و`102AB` يجب ألّا يطابق `1102AB`.
+  List<Row> byFileCode(String? code) {
+    final c = (code ?? '').trim().toUpperCase();
+    if (c.isEmpty) return const [];
+    try {
+      final uid = db.getOwnerUid();
+      final ownerSql =
+          uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+      return db.query(
+        'SELECT * FROM patients '
+        'WHERE file_code = ? AND _deleted = 0$ownerSql',
+        uid != null ? [c, uid] : [c],
+      );
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م383 — أعلى تسلسلٍ مُنح في هذا الحساب، أو `null` إن لم يُمنح رقمٌ بعد.
+  ///
+  /// 🔴 **يشمل المحذوفين عمداً**: رقمُ مريضٍ حُذف ملفُّه **لا يُعاد منحُه**.
+  /// لو أُعيد لصارت لاصقةٌ مطبوعةٌ قديمةٌ في يد مريضٍ تفتح ملفَّ مريضٍ آخر —
+  /// والورقُ المطبوعُ لا يُستدعى من الجيوب.
+  int? highestFileCodeSeq() {
+    try {
+      final uid = db.getOwnerUid();
+      final ownerSql =
+          uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+      final rows = db.query(
+        'SELECT file_code FROM patients '
+        'WHERE file_code IS NOT NULL AND file_code <> \'\'$ownerSql',
+        uid != null ? [uid] : const [],
+      );
+      int? best;
+      for (final r in rows) {
+        final parts = parseFileCode(normalizeFileCode('${r['file_code']}'));
+        if (parts == null) continue;
+        if (best == null || parts.seq > best) best = parts.seq;
+      }
+      return best;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// م383 — هل الرقمُ مأخوذٌ **بأيِّ حال**، حتى على ملفٍّ محذوف؟
+  ///
+  /// يختلف عن [byFileCode] عمداً: ذاك للبحث (فلا يُظهر المحذوفين)، وهذا
+  /// للمنح (فلا يمنح رقمَ محذوفٍ لأنّ بطاقتَه المطبوعةَ ما زالت في جيبٍ ما).
+  bool fileCodeTaken(String code) {
+    try {
+      final uid = db.getOwnerUid();
+      final ownerSql =
+          uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+      final rows = db.query(
+        'SELECT 1 FROM patients WHERE file_code = ?$ownerSql LIMIT 1',
+        uid != null ? [code, uid] : [code],
+      );
+      return rows.isNotEmpty;
+    } catch (_) {
+      // 🔴 عند تعذُّرِ القراءة نقول «مأخوذ» لا «حرّ»: منحُ رقمٍ مكرَّرٍ أسوأُ
+      //  من تخطّي رقمٍ حرّ، فالأرقامُ لا تنفد والملفَّ الخاطئ يُفتح مرّة.
+      return true;
+    }
+  }
+
+  /// م383 — **يمنح المريضَ رقمَ ملفٍّ إن لم يكن له واحد، ويعيده.**
+  ///
+  /// ## خاصّيّتان تُحدّدان صحّةَ هذه المفردة
+  ///
+  /// ١. **لا تمنح رقماً ثانياً أبداً.** من له رقمٌ يُعاد رقمُه كما هو مهما
+  ///    تكرّر النداء — فإعادةُ فتحِ الملفِّ أو طبعُ البطاقة مرّةً ثانيةً
+  ///    **لا تولّد رقماً جديداً**. ولولا ذلك لحمل المريضُ بطاقتين.
+  ///
+  /// ٢. **عدمُ التكرار مصدرُه [highestFileCodeSeq] لا الحلقة.** المرشَّحُ
+  ///    هو «أعلى تسلسلٍ موجودٍ + ١» — وأعلى الموجودِ يشمل **المحذوفين**،
+  ///    فالرقمُ الجديدُ أعلى من كلِّ رقمٍ مُنح على هذا الجهاز، ولا يمكن أن
+  ///    يكون مأخوذاً.
+  ///
+  ///    🔴 **وقُيس أنّ فرعَ [fileCodeTaken] أدناه غيرُ قابلٍ للبلوغ اليوم**
+  ///    من هذا المسار (لا يوجد صفٌّ عند «الأعلى + ١» لأنّ الأعلى هو الأعلى).
+  ///    أربعةُ شواهدَ سالبةٍ عليه **لم تسقط**، فصُحّح الادّعاءُ ولم يُضعَّف
+  ///    الاختبار. ويبقى الفحصُ **شبكةَ انحدار**: لو رشّح أحدٌ يوماً المحذوفين
+  ///    من [highestFileCodeSeq] لعاد التكرارُ ممكناً، وعندها يمسكه هذا
+  ///    الفحص. والدالّةُ نفسُها مُختبَرةٌ مباشرةً.
+  ///
+  /// تُعيد `null` إن لم يوجد المريضُ أو تعذّر إيجادُ رقمٍ حرّ.
+  String? assignFileCode(
+    String patientId, {
+    required String fingerprint,
+    int maxTries = 64,
+  }) {
+    final row = getById(patientId);
+    if (row == null) return null;
+
+    final existing = normalizeFileCode('${row['file_code'] ?? ''}');
+    if (existing != null) return existing;
+
+    final suffix = fileCodeSuffixFor(fingerprint);
+    var seq = highestFileCodeSeq();
+
+    for (var i = 0; i < maxTries; i++) {
+      final candidate = nextFileCode(highestSeq: seq, suffix: suffix);
+      if (!fileCodeTaken(candidate.code)) {
+        updateLocal(patientId, {'file_code': candidate.code});
+        return candidate.code;
+      }
+      seq = candidate.seq; // مأخوذ ⇒ الذي يليه
+    }
+    return null;
   }
 
   /// م309/ي-8 — **صفوفُ ترتيبٍ نحيفةٌ لعيادةٍ واحدة**: الاسمُ والتاريخُ
