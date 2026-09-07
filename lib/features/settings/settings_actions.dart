@@ -239,6 +239,20 @@ Future<void> writeBackupJson(Repositories repos, IOSink sink) async {
   }
 
   sink.write('{\n');
+  // م384 — 🔴 جدولُ المرضى كان **غائباً عن النسخة كلِّها**، ومعه رقمُ الملفّ.
+  //
+  //  اكتشفه اختبارُ م384/ب: استعادةٌ تُعيد السجلاتَ والمالَ سليمةً **وتُفقد
+  //  كلَّ أرقام الملفات** — فبطاقةُ QR في يد المريض تصير ورقةً لا تفتح شيئاً،
+  //  ولا رسالةَ خطأٍ تقول ذلك.
+  //
+  //  ولم يكن الغيابُ سهواً وقتَه: جدولُ المرضى كان **مخبأً مشتقّاً** من
+  //  السجلات (`cacheFromRecords`) فلا معنى لحفظِ مشتقّ. لكنّه صار يحمل
+  //  **بياناتٍ أصليةً لا تُشتقّ من شيء** — رقمَ الملفِّ والهاتفَ والملاحظات.
+  //  ⇒ فحفظُه لازمٌ الآن.
+  //
+  //  والمفتاحُ الجديدُ **متوافقٌ رجعياً**: نسخةٌ قديمةٌ لا تحويه تُستعاد كما
+  //  كانت (`importList` تتجاهل ما ليس قائمة).
+  writeTable('patients', repos.patients.getAll());
   writeTable('records', repos.records.getAll());
   writeTable('prosthetics', repos.prosthetics.getAll());
   writeTable('debts', repos.debts.getAll());
@@ -253,6 +267,10 @@ Future<void> writeBackupJson(Repositories repos, IOSink sink) async {
 String buildBackupJson(Repositories repos) {
   final v = repos.settings.get('app.config');
   return const JsonEncoder.withIndent('  ').convert({
+    // م384 — التوأمُ الثاني للنسخة: صيغتان لنفس الملفِّ يجب أن تحملا نفسَ
+    //  الجداول، وإلا كان مسارٌ يحفظ الأرقامَ ومسارٌ يُفقدها بحسب الزرِّ
+    //  المضغوط — وهو أسوأُ من غيابهما معاً لأنه غيرُ متوقَّع.
+    'patients': repos.patients.getAll(),
     'records': repos.records.getAll(),
     'prosthetics': repos.prosthetics.getAll(),
     'debts': repos.debts.getAll(),
@@ -278,6 +296,9 @@ int restoreBackupJson(Repositories repos, String jsonText) {
     }
   }
 
+  // م384 — المرضى **أوّلاً**: صفوفُ السجلات ترتبط بالمريض، فاستعادتُه قبلها
+  //  تجعل الرابطَ قائماً لحظةَ وصولِ أوّلِ سجلّ. والترتيبُ هنا حكمٌ لا زينة.
+  importList(data['patients'], repos.patients.upsertLocal);
   importList(data['records'], repos.records.upsertLocal);
   importList(data['prosthetics'], repos.prosthetics.upsertLocal);
   importList(data['debts'], repos.debts.upsertLocal);

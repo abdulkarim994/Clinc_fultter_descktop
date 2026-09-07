@@ -34,6 +34,7 @@ library;
 import '../../core/file_code.dart';
 import '../../data/db/local_db.dart' show Row;
 import '../../data/repositories/patients_repository.dart';
+import '../../data/sync/transport.dart' show FileCodeSearchTransport;
 
 /// أنواعُ نتيجةِ البحث برقمِ الملفّ.
 enum FileCodeLookupKind {
@@ -42,6 +43,20 @@ enum FileCodeLookupKind {
 
   /// رقمٌ صحيحُ الصيغة ولا يطابق أحداً محلياً.
   none,
+
+  /// م384 — 🔴 **مطابقٌ على الخادم لا على هذا الجهاز**.
+  ///
+  /// حالةٌ حقيقيةٌ لا نظرية: ملفٌّ أُنشئ على جهازٍ آخر ولم تكتمل مزامنتُه
+  /// هنا · أو صفٌّ أُرشف بارداً قبل أن يصل هذا الجهاز. والمستخدمُ يُخبَر
+  /// أنّ الملفَّ **موجودٌ** وأنّ عليه إكمالَ المزامنة — لا أنّه غيرُ موجود.
+  onServer,
+
+  /// م384 — 🔴 **لم أستطع سؤالَ الخادم** (شبكةٌ أو خطأُ نداء).
+  ///
+  /// مطلبُ المالك حرفياً: «تعذُّرُ الاتصال لا يعني أنّ الملفَّ غيرُ موجود».
+  /// فهذه **ليست** [none]: قولُ «لا يوجد» هنا كذبٌ يدفع الموظّفةَ إلى إنشاء
+  /// ملفٍّ ثانٍ لمريضٍ له ملفّ.
+  unreachable,
 
   /// مريضٌ واحدٌ — الحالةُ الطبيعيّة.
   one,
@@ -52,7 +67,21 @@ enum FileCodeLookupKind {
 
 /// نتيجةُ البحث برقمِ الملفّ.
 class FileCodeLookupResult {
-  const FileCodeLookupResult(this.kind, {this.code, this.rows = const []});
+  const FileCodeLookupResult(
+    this.kind, {
+    this.code,
+    this.rows = const [],
+    this.serverNames = const [],
+  });
+
+  /// م384 — أسماءُ المرضى المطابقين **على الخادم** حين [kind] هو
+  /// [FileCodeLookupKind.onServer].
+  ///
+  /// 🔴 منفصلةٌ عن [rows] عمداً: تلك صفوفٌ محليّةٌ كاملةٌ يُفتح بها الملفّ،
+  /// وهذه **مجرّدُ أسماءٍ لملفٍّ لم يصل الجهازَ بعد** — فلا يُفتح، ولا يجوز
+  /// أن يُمرَّر أحدُهما مكانَ الآخر. ولو كانا حقلاً واحداً لأمكن أن يحاول
+  /// مستدعٍ فتحَ ملفٍّ لا وجودَ له محلياً فيرى شاشةً فارغة.
+  final List<String> serverNames;
 
   final FileCodeLookupKind kind;
 
@@ -97,6 +126,64 @@ FileCodeLookupResult lookupFileCode(
   return FileCodeLookupResult(FileCodeLookupKind.many, code: code, rows: rows);
 }
 
+/// م384 — **البحثُ الكامل: محلياً أوّلاً ثمّ الخادمَ عند عدم العثور محلياً.**
+///
+/// ## الترتيبُ حكمٌ لا تحسينُ أداء
+///
+/// المحليُّ أوّلاً لأنّه **فوريٌّ ويعمل بلا شبكة** — والمريضُ واقفٌ ينتظر.
+/// ولا يُسأل الخادمُ إلا حين لا يجد المحليُّ شيئاً: فسؤالُه عند كلِّ مسحةٍ
+/// ناجحةٍ يُبطئ العملَ اليوميَّ بلا فائدة.
+///
+/// 🔴 **وثلاثُ نتائجَ مختلفةٍ لا نتيجتان** — وهذا جوهرُ ما نبّه إليه المالك:
+///   • [FileCodeLookupKind.none] — سُئل الخادمُ **وأجاب** أنّه لا يعرفه.
+///   • [FileCodeLookupKind.onServer] — موجودٌ هناك ولم يصل هنا بعد.
+///   • [FileCodeLookupKind.unreachable] — **لم نستطع السؤالَ**، فلا نعلم.
+///
+/// وخلطُ الثالثة بالأولى هو العطبُ بعينه: «لا يوجد» عن ملفٍّ موجودٍ يدفع
+/// إلى إنشاء ملفٍّ ثانٍ لمريضٍ واحدٍ فيُوزَّع حسابُه بين ملفّين.
+///
+/// [transport] يُمرَّر `null` في الوضع المحليِّ أو حين لا يدعم الخادمُ
+/// الدالّةَ ⇒ يبقى السلوكُ محلياً بحتاً كما كان (فشلٌ آمن).
+Future<FileCodeLookupResult> lookupFileCodeFull(
+  PatientsRepository patients,
+  String? query, {
+  Object? transport,
+}) async {
+  final local = lookupFileCode(patients, query);
+  // مطابقٌ محلياً أو ليس رقماً ⇒ لا سؤالَ للخادم.
+  if (local.kind != FileCodeLookupKind.none) return local;
+
+  if (transport is! FileCodeSearchTransport) return local;
+
+  final List<Map<String, Object?>> rows;
+  try {
+    rows = await transport.searchPatientsByFileCode(local.code!);
+  } catch (_) {
+    // 🔴 لا نُرجع `none`: لم نعرف الجوابَ فلا ندّعي معرفتَه.
+    return FileCodeLookupResult(
+      FileCodeLookupKind.unreachable,
+      code: local.code,
+    );
+  }
+
+  if (rows.isEmpty) return local; // سُئل وأجاب: لا يعرفه ⇒ `none` حقيقيّة.
+
+  // أسماءُ المرضى من حمولةِ صفوف الخادم (`SETOF sync_rows` ⇒ `payload`).
+  final names = <String>[];
+  for (final r in rows) {
+    final pl = r['payload'];
+    final n = pl is Map ? '${pl['name'] ?? ''}'.trim() : '';
+    if (n.isNotEmpty && !names.contains(n)) names.add(n);
+  }
+  if (names.isEmpty) return local;
+
+  return FileCodeLookupResult(
+    FileCodeLookupKind.onServer,
+    code: local.code,
+    serverNames: names,
+  );
+}
+
 /// رسالةٌ للمستخدم تشرح النتيجةَ **وتعطي مخرجاً** في كلِّ حالة.
 ///
 /// 🔴 لا حالةَ تعيد نصّاً فارغاً أو غامضاً: «لا يوجد» بلا سببٍ تجعل الموظّفةَ
@@ -106,9 +193,15 @@ String fileCodeLookupMessage(FileCodeLookupResult r) {
     case FileCodeLookupKind.notACode:
       return 'هذا ليس رقم ملف — اكتب الرقم كما هو على البطاقة (مثل 102AB)';
     case FileCodeLookupKind.none:
-      return 'لا يوجد مريض بالرقم ${r.code} على هذا الجهاز. '
-          'إن كان الملف أُنشئ على جهاز آخر فتأكد من اكتمال المزامنة، '
-          'أو أنشئ مريضاً جديداً بهذا الرقم';
+      return 'لا يوجد مريض بالرقم ${r.code} — لا على هذا الجهاز ولا على '
+          'الحساب في السحابة. تأكد من الرقم، أو أنشئ ملفاً جديداً به';
+    case FileCodeLookupKind.onServer:
+      return 'الرقم ${r.code} موجود في حسابك (${r.serverNames.join(" · ")}) '
+          'ولم يصل هذا الجهاز بعد — أكمل المزامنة ثم أعد المحاولة. '
+          'ولا تنشئ ملفاً جديداً: الملف موجود';
+    case FileCodeLookupKind.unreachable:
+      return 'تعذّر سؤال السحابة عن الرقم ${r.code} — وهذا لا يعني أن الملف '
+          'غير موجود. تحقق من الاتصال وأعد المحاولة قبل إنشاء ملف جديد';
     case FileCodeLookupKind.one:
       return 'الرقم ${r.code}: ${r.soleName}';
     case FileCodeLookupKind.many:
