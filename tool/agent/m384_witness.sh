@@ -148,5 +148,71 @@ sed -i "s/          key: const Key('file-code-info-close'),/          key: const
 check "⑱ زرُّ إنشاءٍ مع ملفٍّ موجودٍ على الخادم ⇒ صاحبان للرقم الواحد"
 cp /tmp/fs.bak lib/features/patients/file_code_scan.dart
 
-echo "── الحاصلُ النهائيّ: $PASS سقطت كما يجب · $FAIL لم تسقط ──"
+
+# ═══ المرحلةُ الرابعة (م385): شواهدُ كاميرا الهاتف ═══
+echo "══ شواهدُ كاميرا الهاتف ══"
+
+# ⑲ نزعُ زرِّ المسحِ من الواجهة ⇒ الكاميرا كودٌ لا يبلغه المستخدم
+T=test/m385_camera_screen_test.dart
+cp lib/features/patients/patients_tab.dart /tmp/pt.bak
+sed -i "s/              key: const Key('scan-file-code'),/              key: const Key('x-removed'),/" lib/features/patients/patients_tab.dart
+check "⑲ لا زرَّ مسحٍ ⇒ الكاميرا ميّتةٌ وهي تبدو موجودة"
+cp /tmp/pt.bak lib/features/patients/patients_tab.dart
+
+# ⑳ نزعُ تركيزِ الحقلِ عند طلبِ الكتابةِ اليدويّة ⇒ وعدٌ لا يُنفَّذ
+cp lib/features/patients/patients_tab.dart /tmp/pt.bak
+sed -i 's/onManualEntry: () => searchFocus.requestFocus(),//' lib/features/patients/patients_tab.dart
+check "⑳ «أكتب الرقم بيدي» لا يُركّز حقلاً ⇒ لا يعرف المستخدمُ أين يكتب"
+cp /tmp/pt.bak lib/features/patients/patients_tab.dart
+
+# ㉑ 🔴 رفعُ الحارسِ **الفعليّ** — تعطيلُ الزرِّ في أثناء القراءة
+#
+#  تصحيحُ شاهد: استهدفتُ أوّلاً القفلَ داخل `_shoot` فلم يسقط الاختبار،
+#  لأنّ الزرَّ **مُعطَّلٌ أصلاً** عند `_busy` فلا تصل الضغطةُ الثانيةُ
+#  إلى الدالّة. فالحارسُ الذي يمنع الفتحَ المتكرّر هو تعطيلُ الزرّ،
+#  والقفلُ الداخليُّ طبقةٌ ثانيةٌ لا تُقاس من الواجهة. ⇒ يُستهدف الفعليّ.
+cp lib/features/patients/file_code_camera_screen.dart /tmp/cs.bak
+sed -i 's/                        onPressed: (_busy || _error != null) ? null : _shoot,/                        onPressed: _shoot,/' lib/features/patients/file_code_camera_screen.dart
+check "㉑ الزرُّ لا يُعطَّل في أثناء القراءة ⇒ ضغطتان تفتحان الملفَّ مرّتين"
+cp /tmp/cs.bak lib/features/patients/file_code_camera_screen.dart
+
+# ㉒ عدمُ تمييزِ «اكتب بيدي» عن «أُغلقت»
+cp lib/features/patients/file_code_camera_screen.dart /tmp/cs.bak
+python3 - <<'PY'
+p='lib/features/patients/file_code_camera_screen.dart'
+s=open(p,encoding='utf-8').read()
+s=s.replace("""    Navigator.of(context)
+        .pop(const FileCodeCameraResult.exit(FileCodeCameraExit.manualEntry));""",
+"""    Navigator.of(context).pop();""")
+open(p,'w',encoding='utf-8').write(s)
+PY
+check "㉒ الخروجُ لا يُميَّز ⇒ زرُّ الكتابةِ اليدويّةِ مخرجٌ زائف"
+cp /tmp/cs.bak lib/features/patients/file_code_camera_screen.dart
+
+# ㉓ 🔴 قبولُ أيِّ رمزٍ بلا التحقّقِ أنّه رقمُ ملفّ
+T=test/m385_qr_decode_test.dart
+cp lib/features/patients/file_code_qr_decode.dart /tmp/qd.bak
+python3 - <<'PY'
+p='lib/features/patients/file_code_qr_decode.dart'
+s=open(p,encoding='utf-8').read()
+s=s.replace("""    final code = normalizeFileCode(text);
+    if (code != null) {""","""    final code = text;
+    if (code != null) {""")
+open(p,'w',encoding='utf-8').write(s)
+PY
+check "㉓ أيُّ رمزٍ يُقبل كرقمِ ملفّ ⇒ رابطٌ يفتح ملفاً عشوائياً"
+cp /tmp/qd.bak lib/features/patients/file_code_qr_decode.dart
+
+# ㉔ 🔴 قلبُ ترتيبِ المحاولات ⇒ تُقرأ بطاقةُ الحاشيةِ لا بطاقةُ المستخدم
+#
+#  تصحيحُ شاهد: استهدفتُ أوّلاً **نزعَ** القصّ بادّعاءِ أنّ الخلفيةَ الداكنةَ
+#  تُفسد حدَّ السواد — فلم يسقط الاختبار، والقياسُ كذّب الادّعاء. ثمّ أظهر
+#  القياسُ العطبَ الحقيقيّ: **ترتيبُ** المحاولات هو ما يحدّد أيَّ بطاقةٍ
+#  تُقرأ حين تكون في الإطار بطاقتان. ⇒ الشاهدُ يقلب الترتيبَ.
+cp lib/features/patients/file_code_qr_decode.dart /tmp/qd.bak
+sed -i 's/  for (final candidate in \[_centerCrop(prepared), prepared\]) {/  for (final candidate in [prepared, _centerCrop(prepared)]) {/' lib/features/patients/file_code_qr_decode.dart
+check "㉔ الإطارُ الكاملُ أوّلاً ⇒ بطاقتان في المشهد تفتحان ملفَّ غيرِ المقصود"
+cp /tmp/qd.bak lib/features/patients/file_code_qr_decode.dart
+
+echo "── الحاصلُ الشامل: $PASS سقطت كما يجب · $FAIL لم تسقط ──"
 [ "$FAIL" -eq 0 ] || exit 1

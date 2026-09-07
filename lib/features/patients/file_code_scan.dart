@@ -51,6 +51,8 @@ import '../../core/file_code.dart' show normalizeFileCode;
 import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
+import 'file_code_camera_screen.dart'
+    show FileCodeCameraExit, openFileCodeCamera;
 import 'file_code_lookup.dart';
 import 'open_patient_profile.dart' show openPatientProfileByName;
 import 'patients_tab.dart' show patientsRevProvider;
@@ -417,6 +419,32 @@ Future<void> _createWithCode(
   }
   ref.read(patientsRevProvider.notifier).state++;
   say('أُنشئ ملف «$name» بالرقم $code');
+}
+
+/// م385 — **يفتح كاميرا الهاتف لمسح البطاقة، ثمّ يقود النتيجةَ كما لو كُتبت.**
+///
+/// 🔴 والنقطةُ الجوهريّةُ أنّ المسحَ **لا مسلكَ خاصّاً له**: الرقمُ المقروءُ
+/// يُمرَّر على [handleFileCodeSubmit] نفسِها التي تخدم لوحةَ المفاتيح وقارئَ
+/// USB. ⇒ التعارضُ يُعرض، و«لا مطابق» يسأل السحابة، و«لم نستطع السؤال» لا
+/// يُقال عنه «لا يوجد» — كلُّ ذلك **مجّاناً** ولا مسلكَ ثانٍ يتباعد عند أوّل
+/// إصلاح. (درسُ م205/م212: حين يكون السلوكُ واحداً فالمفردةُ ملفٌّ واحد.)
+///
+/// [onManualEntry] يُنادى حين يطلب المستخدمُ الكتابةَ بيده — فيُركّز المستدعي
+/// حقلَ بحثه. 🔴 وبلا ذلك يصير زرُّ «أكتب الرقم بيدي» **وعداً لا يُنفَّذ**:
+/// تُغلق الشاشةُ ولا يحدث شيء، والمستخدمُ لا يعرف أين يكتب.
+Future<void> scanFileCodeWithCamera(
+  BuildContext context,
+  WidgetRef ref, {
+  VoidCallback? onManualEntry,
+}) async {
+  final res = await openFileCodeCamera(context);
+  if (res == null || !context.mounted) return;
+
+  if (res.isScanned) {
+    handleFileCodeSubmit(context, ref, res.code!);
+    return;
+  }
+  if (res.exit == FileCodeCameraExit.manualEntry) onManualEntry?.call();
 }
 
 /// نصُّ التلميحِ لحقلِ بحثٍ يقبل الرقمَ أيضاً — مصدرٌ واحدٌ لكلِّ الشاشات،

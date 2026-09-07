@@ -35,7 +35,7 @@ import '../appointments/appointments_tab.dart'
     show apptBookDraftProvider;
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'file_code_scan.dart'
-    show handleFileCodeSubmit, kFileCodeSearchHint;
+    show handleFileCodeSubmit, kFileCodeSearchHint, scanFileCodeWithCamera;
 import 'quick_visit_sheet.dart' show showQuickVisitSheet;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -353,6 +353,13 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   bool phoneMode = false;
   late final TextEditingController searchCtl;
 
+  /// م385 — يُركّز حقلَ البحث حين يطلب المستخدمُ الكتابةَ بيده بعد تعذُّر
+  ///  المسح. 🔴 وبلا هذا يصير زرُّ «أكتب الرقم بيدي» **وعداً لا يُنفَّذ**:
+  ///  تُغلق الكاميرا ولا يحدث شيءٌ، فلا يعرف المستخدمُ أين يكتب.
+  ///  و**ملكيّتُه للحالة** (initState/dispose) لا للبناء — عقدةٌ تُنشأ في
+  ///  `build` تُفقد التركيزَ عند كلِّ إعادةِ رسم.
+  final FocusNode searchFocus = FocusNode();
+
   @override
   void initState() {
     super.initState();
@@ -362,6 +369,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
 
   @override
   void dispose() {
+    searchFocus.dispose();
     searchCtl.dispose();
     super.dispose();
   }
@@ -419,6 +427,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
               child: TextField(
                 key: const Key('patient-search'),
                 controller: searchCtl,
+                focusNode: searchFocus,
                 keyboardType: phoneMode
                     ? TextInputType.phone
                     : TextInputType.text,
@@ -465,6 +474,38 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                     ref.read(patientSearchProvider.notifier).state = '';
                   },
                 ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          // م385 — 🔴 **زرُّ مسحِ بطاقة المريض** — وهو ربطُ الكاميرا بالواجهة.
+          //
+          //  بلا هذا الزرِّ تبقى الشاشةُ والفاكُّ كوداً لا يبلغه المستخدمُ
+          //  أبداً — وهو بعينه ما وقع للبحث السحابيِّ القديم فصار ميّتاً وهو
+          //  يبدو موجوداً. ولذلك يحرسه اختبارُ مصدرٍ صريح.
+          //
+          //  ويقع **بجانب حقل البحث**: فالمسحُ والكتابةُ طريقان إلى الشيء
+          //  نفسِه، فيرى المستخدمُ البديلَ حيث يقف.
+          Material(
+            color: BrandColors.brand600.withValues(alpha: .08),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: BorderSide(
+                  color: BrandColors.brand600.withValues(alpha: .3)),
+            ),
+            child: IconButton(
+              key: const Key('scan-file-code'),
+              tooltip: 'مسح بطاقة المريض',
+              iconSize: 18,
+              constraints: const BoxConstraints(minWidth: 38, minHeight: 36),
+              padding: EdgeInsets.zero,
+              icon: Icon(Icons.qr_code_scanner_rounded,
+                  color: BrandColors.brand600),
+              onPressed: () => scanFileCodeWithCamera(
+                context,
+                ref,
+                // تعذّر المسحُ ⇒ يُركّز الحقلُ فيكتب الرقمَ حيث يقف.
+                onManualEntry: () => searchFocus.requestFocus(),
               ),
             ),
           ),
