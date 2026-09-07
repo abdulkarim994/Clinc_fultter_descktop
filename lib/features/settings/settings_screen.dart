@@ -62,6 +62,7 @@ import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../records/default_treatment.dart' show clearLastTreatment;
 import '../records/record_saver.dart' show isProsthetic;
 import 'settings_actions.dart';
+import '../patients/file_code_duplicates.dart' show FileCodesSection;
 import 'account_section.dart';
 import 'subscription_section.dart';
 import '../auth/idle_lock.dart' show hasLockVerifier;
@@ -1072,6 +1073,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       title: 'المظهر والعرض',
       sub: 'المظهر، حجم الخط، شريط التبويبات، الزر العائم، شارة الديون',
       body: _themeBody,
+    ),
+    // م388 — «أرقام الملفّات»: كم بلا رقم، وأيُّ رقمٍ تكرّر. **إخبارٌ لا
+    //  حسم** — قرارُ المالك: «دون دمجٍ تلقائيٍّ للملفّات».
+    (
+      id: 'filecodes',
+      icon: Icons.qr_code_2_rounded,
+      iconColor: null,
+      title: 'أرقام الملفات',
+      sub: 'الملفات بلا رقم، والأرقام المتكررة بين ملفين',
+      body: (_) => const FileCodesSection(),
     ),
     (
       id: 'storage',

@@ -376,6 +376,140 @@ class PatientsRepository extends BaseRepository {
     return granted;
   }
 
+  /// م388 — **يمنح المريضَ رقماً يختاره المالكُ بنفسه** (لا رقماً تلقائياً).
+  ///
+  /// ## لماذا لزمت مفردةٌ مستقلّةٌ عن [assignFileCode]
+  ///
+  /// تلك تمنح **الرقمَ التالي في التسلسل** ولا تقبل رقماً معطًى، وترفض
+  /// المنحَ لمن له رقمٌ سلفاً. ومطلبُ المالك مختلفٌ في الاثنين:
+  ///  • عنده بطاقاتٌ **مطبوعةٌ سلفاً** بأرقامٍ يريد ربطَها بمرضاها.
+  ///  • ويريد **تعديلَ** رقمٍ قائمٍ («يمكن تعديل الكود لسبب»).
+  ///
+  /// 🔴 وتُعيد سببَ الرفضِ لا `bool`: «الصيغةُ خطأ» و«الرقمُ مأخوذٌ لمريضٍ
+  /// آخر» و«لا مريضَ بهذا الاسم» ثلاثةُ أخطاءٍ **مختلفةُ العلاج**، ودمجُها
+  /// في «فشل» يجعل المالكَ يجرّب عشواءً.
+  SetFileCodeOutcome setFileCodeManually(String patientId, String rawCode) {
+    final code = normalizeFileCode(rawCode);
+    if (code == null) return SetFileCodeOutcome.badFormat;
+
+    final row = getById(patientId);
+    if (row == null) return SetFileCodeOutcome.noSuchPatient;
+
+    final current = normalizeFileCode('${row['file_code'] ?? ''}');
+    if (current == code) return SetFileCodeOutcome.unchanged;
+
+    // 🔴 **مأخوذٌ لمريضٍ آخر ⇒ رفضٌ تامّ.** والفحصُ يشمل المحذوفين عمداً
+    //  (`fileCodeTaken`): بطاقةُ مريضٍ حُذف ملفُّه **ما زالت في جيبٍ ما**،
+    //  فإعادةُ منحِ رقمها تجعل ورقةً مطبوعةً تفتح ملفَّ شخصٍ آخر.
+    if (fileCodeTaken(code)) {
+      // ...إلا إن كان الحاملُ **هو هذا المريضُ نفسُه** في صفٍّ محذوف: مالكٌ
+      //  حذف ملفاً ثمّ أعاد إنشاءه بالاسم نفسِه له الحقُّ في رقمِه القديم.
+      //
+      // 🔴 **وقُيس أنّ هذا الفرعَ غيرُ قابلٍ للبلوغ اليوم** (مِسبارٌ حقيقيّ
+      //  لا قراءةُ كود): `upsertLocal` لا يُعيد `_deleted` إلى صفر، فالمريضُ
+      //  المُعادُ بالاسم نفسِه يُرَدُّ بـ`noSuchPatient` قبل الوصولِ هنا.
+      //  ⇒ يبقى الفرعُ **عمداً**: إن أُصلح ذلك الجذرُ (وهو حزمةٌ مستقلّةٌ
+      //  أُبلغ بها) صار هذا هو السلوكَ الصحيحَ بلا تعديلٍ آخر — ولو حُذف
+      //  اليومَ لعاد الرفضُ الخاطئُ حينها بلا أن يلاحظه أحد.
+      //
+      // 🔴 والاستعلامُ هنا مباشرٌ لا عبر [byFileCode]: تلك **تُخفي
+      //  المحذوفين** (وذلك صحيحٌ لوظيفتها — البحث)، فلو اعتمدتُها لعادت
+      //  دائماً فارغةً في هذه الحالةِ بعينها فيُرفض المالكُ بلا سبب.
+      var onlySelf = false;
+      try {
+        final uid = db.getOwnerUid();
+        final ownerSql =
+            uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+        final holders = db.query(
+          'SELECT DISTINCT id FROM patients WHERE file_code = ?$ownerSql',
+          uid != null ? [code, uid] : [code],
+        );
+        onlySelf =
+            holders.length == 1 && '${holders.first['id']}' == patientId;
+      } catch (_) {
+        onlySelf = false; // تعذّرت القراءةُ ⇒ نقول «مأخوذ» لا «حرّ».
+      }
+      if (!onlySelf) return SetFileCodeOutcome.taken;
+    }
+
+    try {
+      updateLocal(patientId, {'file_code': code});
+    } on SubscriptionReadOnlyException {
+      return SetFileCodeOutcome.readOnly;
+    } catch (_) {
+      return SetFileCodeOutcome.writeFailed;
+    }
+    return current == null
+        ? SetFileCodeOutcome.assigned
+        : SetFileCodeOutcome.replaced;
+  }
+
+  /// م388 — **الأرقامُ التي يحملها أكثرُ من مريضٍ واحد** — إخبارٌ لا حسم.
+  ///
+  /// ## لماذا يقع التكرارُ أصلاً
+  ///
+  /// لاحقةُ الجهاز تُقلّل التصادمَ ولا تُلغيه (٥٢٩ احتمالاً)، وجهازان
+  /// مقطوعان عن الشبكة قد يمنحان الرقمَ نفسَه. ويقع أيضاً حين يُدخل المالكُ
+  /// رقماً يدوياً على جهازٍ ويصل من جهازٍ آخرَ رقمٌ مثلُه.
+  ///
+  /// 🔴 **ولا دمجَ ولا حسمَ هنا إطلاقاً** — قرارُ المالك: «دون دمجٍ تلقائيٍّ
+  /// للملفّات». فوظيفةُ هذه الدالّةِ **أن يرى المالكُ الحالاتَ** فيقرّر هو.
+  /// والدمجُ مرحلةٌ لاحقةٌ مستقلّةٌ بتأكيدِه وبقابليّةِ فكّ.
+  ///
+  /// تُعيد: الرقمَ ← أسماءَ حاملِيه (اثنان أو أكثر)، مرتَّبةً بالرقم فيبقى
+  /// الترتيبُ ثابتاً بين العروض فلا تتراقص القائمةُ أمام المالك.
+  Map<String, List<String>> duplicateFileCodes() {
+    try {
+      final uid = db.getOwnerUid();
+      final ownerSql =
+          uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+      final rows = db.query(
+        'SELECT id, file_code, name, phone FROM patients '
+        "WHERE file_code IS NOT NULL AND file_code <> '' "
+        'AND _deleted = 0$ownerSql',
+        uid != null ? [uid] : const [],
+      );
+      // 🔴 **التمايزُ بالمعرّفِ لا بالاسم — تصحيحُ خطأٍ منّي كشفه شاهدٌ سالب.**
+      //  كتبتُ أوّلاً توحيداً بالأسماء بحجّةِ «صفّان لمريضٍ واحدٍ ليسا
+      //  تعارضاً». والقياسُ أظهر العكس: مع هويّةِ الهاتف يكون **للسميَّين**
+      //  صفّان بمعرّفَين (`p:091:سالم` و`p:092:سالم`) — وهما مريضان
+      //  مختلفان. فتوحيدُ الأسماء كان **سيُخفي تعارضاً حقيقياً** بين سميَّين
+      //  يتقاسمان رقماً، وهو بعينه أخطرُ ما يريد المالكُ رؤيته.
+      //  والمعرّفُ فريدٌ في الجدول ⇒ التمايزُ به قاطعٌ بلا اجتهاد.
+      final byCode = <String, Map<String, ({String name, String phone})>>{};
+      for (final r in rows) {
+        final c = normalizeFileCode('${r['file_code']}');
+        if (c == null) continue;
+        final id = '${r['id'] ?? ''}';
+        final n = '${r['name'] ?? ''}'.trim();
+        if (id.isEmpty || n.isEmpty) continue;
+        (byCode[c] ??= {})[id] =
+            (name: n, phone: '${r['phone'] ?? ''}'.trim());
+      }
+      final out = <String, List<String>>{};
+      for (final e in byCode.entries) {
+        if (e.value.length < 2) continue;
+        // ⚠️ وحين يتشابه الاسمُ بين حاملَين تُلحق آخرُ أربعةٍ من الهاتف:
+        //  «سالم · سالم» لا يُميّز شيئاً أمام المالك، فيُظنّ عرضاً مكرّراً.
+        final names = e.value.values.map((v) => v.name).toList();
+        final labels = <String>[];
+        for (final v in e.value.values) {
+          final same = names.where((n) => n == v.name).length > 1;
+          final tail = v.phone.length > 4
+              ? v.phone.substring(v.phone.length - 4)
+              : v.phone;
+          labels.add(same && tail.isNotEmpty ? '${v.name} ($tail)' : v.name);
+        }
+        labels.sort();
+        out[e.key] = labels;
+      }
+      final keys = out.keys.toList()..sort();
+      return {for (final k in keys) k: out[k]!};
+    } catch (_) {
+      return const {};
+    }
+  }
+
   /// م309/ي-8 — **صفوفُ ترتيبٍ نحيفةٌ لعيادةٍ واحدة**: الاسمُ والتاريخُ
   /// و`_activityAt` **خامّةً**، بلا فكِّ كتلةٍ ولا بناءِ مجمِّعات.
   ///
