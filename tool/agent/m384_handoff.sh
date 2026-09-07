@@ -60,8 +60,19 @@ tar -czf "$OUT" -C "$TMP" tree m384.patch "README-استعادة.md"
 LEAK=0
 while read -r f; do
   case "$f" in
-    *.db|*.db-wal|*.db-shm|*.jks|*.pfx|*.keystore|*cloud.env|*secrets*|*.p12)
-      echo "🔴 نمطُ ملفٍّ محظورٌ في الحزمة: $f"; LEAK=1 ;;
+    # 🔴 حمولاتٌ لا أسماء: أوّلُ صياغةٍ حجبت `*secrets*` فأسقطت
+    #  `tool/agent/restore_secrets.sh` — وهو **سكربتٌ متتبَّعٌ** لا سرّ.
+    #  ⇒ الفحصُ على الامتداداتِ الحاملةِ للأسرار، وعلى ملفاتِ البيئةِ
+    #  والمفاتيحِ بأيِّ اسم. (والضمانُ الأوّلُ يبقى `git archive`: المتتبَّعُ
+    #  وحدَه، والأسرارُ في `.gitignore`.)
+    *.db|*.db-wal|*.db-shm|*.jks|*.pfx|*.p12|*.keystore|*.pem|*.key)
+      echo "🔴 امتدادٌ محظورٌ في الحزمة: $f"; LEAK=1 ;;
+    # قالبٌ متتبَّعٌ بقيمٍ نائبةٍ — لا سرّ. (إيجابٌ كاذبٌ ثانٍ أسقط الحزمةَ:
+    #  `tool/cloud.env.example`. وأُبقي الاستثناءَ ضيّقاً على `.example`
+    #  وحدَه، فلا يفتح باباً لملفِّ بيئةٍ حقيقيّ.)
+    *.example) ;;
+    *.env|*.env.*)
+      echo "🔴 ملفُّ بيئةٍ في الحزمة: $f"; LEAK=1 ;;
   esac
 done < <(tar -tzf "$OUT")
 
