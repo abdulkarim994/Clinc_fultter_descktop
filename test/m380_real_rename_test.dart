@@ -32,7 +32,7 @@ import 'dart:io';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/features/patients/patients_logic.dart'
-    show editPatientCascade, editPatientCascadeDetailed, showDebtOrigin;
+    show editPatientCascade, editPatientCascadeDetailed;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -230,72 +230,79 @@ void main() {
   });
 
   // ══════════════════════════════════════════════════════════════════════
-  group('م380/هـ — 🔴 الدَّينُ المسدَّدُ يظهر، وبلا ازدواجِ عدّ', () {
-    // بلاغُ «إيمان»: الترويسةُ 4,250 والسجلاتُ المعروضةُ 3,000 ⇒ 1,250
-    // محسوبةٌ ولا تُرى. وقرارُ المالك: الخيار «أ» — تظهر في الزيارات.
+  group('م382 — 🔴 السجلاتُ: الدفعاتُ فقط · وإصلاحُ ما انكسر سابقاً', () {
+    // 🔴 **خطأٌ منّي شُحن إلى الإنتاج ثمّ أُرجع بأمر المالك.**
+    //
+    //   في م380/هـ أظهرتُ «أصلَ الدَّين» في قائمة الزيارات ظنّاً أنّه
+    //   يُغلق فجوةَ الـ1,250. وأظهرت الحزمةُ 2308 عندَ المالك أنّني:
+    //     • أظهرتُ **الصفَّ الخطأ**: دَينَ تركيبةٍ بـ3,000 **ومعه دفعتاه**
+    //       (1,000 و2,000) ⇒ **ازدواجُ العدّ الذي زعمتُ أنّي أحرسه**.
+    //     • ولم أُظهر الـ1,250 المطلوبة.
+    //
+    //   **وجذرُ عطبي**: قرأتُ `row['debtId']` — وهو **فارغٌ في أصل
+    //   الدَّين**؛ فالربطُ من جهة الدَّين (`d['prostheticId'] == e['id']`)
+    //   لا من جهة الصفّ. ومرّرتُ `debts` إلى دالّتي **ولم أستعملها**.
+    //   ⇒ درسٌ: **بارامترٌ مُمرَّرٌ ولا يُستعمل = علامةُ خطرٍ**، لا زينة.
+    //
+    //   **وقرارُ المالك**: «بالسجلات تظهر الدفعاتُ فقط».
 
-    test('🔴 دَينٌ مسدَّدٌ بلا صفِّ دفعةٍ ⇒ **يُعرض**', () {
-      final origin = {
-        'id': 'rec1',
-        'name': 'إيمان',
-        'amount': 1250,
-        'isDebt': 1,
-        'debtId': 'd1',
-      };
-      final debts = [
-        {'id': 'd1', 'recordId': 'rec1', 'status': 'paid'},
-      ];
-      expect(showDebtOrigin(origin, debts, [origin]), isTrue,
-          reason: '🔴 هذا هو الـ1,250 المفقودة: كانت تختفي من الزيارات '
-              '(أصلُ دَين) ومن قسم الديون (مسدَّدة) بينما تحسبها الترويسة.');
+    String live(String p) => File(p)
+        .readAsLinesSync()
+        .where((l) {
+          final t = l.trimLeft();
+          return !t.startsWith('//') && !t.startsWith('///');
+        })
+        .join('\n');
+
+    test('🔴 قائمةُ الزيارات تستبعد أصلَ الدَّين — كما كانت', () {
+      // 🔴 **الحارسُ يقرأ الموضعَ لا الملفَّ كلَّه.** أوّلُ نسخةٍ لي بحثت
+      //   في المصدر كاملاً — والنصُّ يظهر فيه **ثلاثَ مرّاتٍ** لأغراضٍ
+      //   أخرى، فمرّ الحارسُ وأنا أُسقط المرشِّحَ عمداً. وهو الفخُّ نفسُه
+      //   الذي وقعتُ فيه في م373 وم379: **موضعُ الادّعاء لا وجودُ النصّ**.
+      final src = live('lib/features/patients/patient_profile_screen.dart');
+      final i = src.indexOf('final allEntries');
+      expect(i, isNot(-1), reason: 'باني قائمة الزيارات');
+      final block = src.substring(i, (i + 500).clamp(0, src.length));
+      expect(block, contains("!jsTruthy(r['isDebt'])"),
+          reason: '🔴 قرارُ المالك: قيمةُ الدَّين الكاملةُ لا تُعرض في '
+              'السجلات — الدفعاتُ وحدَها. وعرضُها معها يجعل المجموعَ '
+              'المرئيَّ أكبرَ من الملخّص.');
+      expect(src.contains('showDebtOrigin'), isFalse,
+          reason: '🔴 حارسٌ يمنع عودةَ القاعدة الملغاة');
     });
 
-    test('🔴 ودَينٌ **له صفُّ دفعةٍ** ⇒ يبقى مخفياً (منعُ ازدواجِ العدّ)', () {
-      // 🔴 أخطرُ ما يحرسه هذا الملفّ: دَينُ تركيبةٍ له «دفعة 1» و«دفعة 2»
-      //   معروضتان؛ فلو عُرض أصلُه أيضاً لصار مجموعُ ما يراه المالكُ
-      //   **أكبرَ من الترويسة** — وذلك أسوأُ من الاختفاء، لأنّه يجعله
-      //   يشكّ في أرقامه كلِّها.
-      final origin = {
-        'id': 'pr1',
-        'name': 'إيمان',
-        'total': 3000,
-        'isDebt': 1,
-        'debtId': 'd2',
-      };
-      final pay1 = {
-        'id': 'p1', 'name': 'إيمان', 'amount': 1000,
-        'isDebtPayment': 1, 'debtId': 'd2',
-      };
-      final pay2 = {
-        'id': 'p2', 'name': 'إيمان', 'amount': 2000,
-        'isDebtPayment': 1, 'debtId': 'd2',
-      };
-      final debts = [
-        {'id': 'd2', 'prostheticId': 'pr1', 'status': 'paid'},
-      ];
-      expect(showDebtOrigin(origin, debts, [origin, pay1, pay2]), isFalse,
-          reason: '🔴 الدفعتان تُعرضان — فعرضُ الأصلِ معهما يُضاعف 3,000');
-      expect(showDebtOrigin(pay1, debts, [origin, pay1, pay2]), isTrue,
-          reason: 'والدفعاتُ نفسُها تُعرض كما كانت');
+    test('🔴 وإصلاحُ عمود الاسم: صفٌّ كُسر قبل 2308 يصير مرئياً', () {
+      // نُحاكي الحالةَ الحقيقيّة: حمولةٌ بالاسم الجديد وعمودٌ بالقديم —
+      // وهو ما تُنتجه إعادةُ تسميةٍ وقعت قبل م380.
+      repos.records.upsertLocal(
+          {'id': 'old1', 'name': 'إيمان مجيحيد', 'clinic': cl, 'amount': 1250});
+      // نُفسد العمودَ يدوياً كما كان الواقعُ قبل الإصلاح:
+      db.execute(
+          "UPDATE records SET patient_name = 'إيمان عبدالحميد' WHERE id = 'old1'");
+      expect((repos.records.getByPatient('إيمان مجيحيد') as List), isEmpty,
+          reason: 'هذه هي الحالةُ المكسورةُ — والملخّصُ يراها والسجلاتُ لا');
+
+      // الإصلاح: العمودُ يتبع الحمولةَ (منطقُ هجرة م382 نفسُه).
+      db.execute("""UPDATE records
+         SET patient_name = TRIM(json_extract(data,'\$.name'))
+         WHERE data IS NOT NULL
+           AND TRIM(COALESCE(json_extract(data,'\$.name'),'')) <> ''
+           AND TRIM(COALESCE(patient_name,''))
+               <> TRIM(json_extract(data,'\$.name'));""");
+
+      expect((repos.records.getByPatient('إيمان مجيحيد') as List), hasLength(1),
+          reason: '🔴 بعد الإصلاح تظهر الـ1,250 في سجلات المريضة');
+      expect(repos.records.getById('old1')?['amount'], 1250,
+          reason: '🔴 والمبلغُ لم يُمسّ — الإصلاحُ عمودُ بحثٍ لا حساب');
     });
 
-    test('وصفٌّ عاديٌّ (ليس أصلَ دَين) يُعرض كما كان — لا انحدار', () {
-      final plain = {'id': 'r9', 'name': 'إيمان', 'amount': 500};
-      expect(showDebtOrigin(plain, const [], [plain]), isTrue);
-    });
-
-    test('🔴 ودَينٌ **قائمٌ** بلا دفعاتٍ يُعرض أيضاً — فلا يختفي مالٌ', () {
-      // الاختفاءُ لم يكن مقصوراً على المسدَّد: أيُّ أصلِ دَينٍ بلا صفِّ
-      // دفعةٍ كان يغيب عن الزيارات. والقائمُ يظهر في قسم الديون فلا يُفقد
-      // تماماً — لكن ظهورَه في الزيارات يجعل المجموعَ المرئيَّ = الترويسة.
-      final origin = {
-        'id': 'rec2', 'name': 'إيمان', 'amount': 700,
-        'isDebt': 1, 'debtId': 'd3',
-      };
-      final debts = [
-        {'id': 'd3', 'recordId': 'rec2', 'status': 'open'},
-      ];
-      expect(showDebtOrigin(origin, debts, [origin]), isTrue);
+    test('🔴 والهجرةُ موجودةٌ بعَلَمٍ يمنع تكرارَها', () {
+      final m = live('lib/data/db/migrations.dart');
+      expect(m, contains('MigrationFlags.phase382'));
+      expect(m, contains('queue_patients'),
+          reason: 'الجداولُ الستّةُ كلُّها — ونسيانُ واحدٍ يترك صفوفَه مكسورة');
+      final sc = live('lib/data/db/schema_sql.dart');
+      expect(sc, contains('phase382_patient_name_column_repaired'));
     });
   });
 
