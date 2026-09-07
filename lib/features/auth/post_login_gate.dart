@@ -39,6 +39,7 @@ import 'license_service.dart'
         StorageOverLimitException;
 import 'idle_lock.dart' show IdleLockScope, lockedProvider, hasLockVerifier;
 import 'lock_prefs.dart' show biometricEnabled, lockOnStartEnabled;
+import '../../core/device/hardware_id.dart' show HardwareId;
 import '../../data/db/local_db.dart' show LocalDb;
 import '../appointments/appointments_tab.dart'
     show apptRevProvider, followUpDraftProvider;
@@ -399,6 +400,17 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // قائمة نشطة صالحة ⇒ نافذةٌ إلزامية لا تُتجاوز حتى يختار المستخدم
     // عياداته النشطة (الباقي قراءةً فقط — لا حذف ولا فقدان بيانات).
     if (!_checkClinicsWithinPlan()) return;
+    // م384 — الترقيمُ التلقائيّ: كلُّ ملفٍّ بلا رقمٍ يُمنح رقمَه هنا.
+    //
+    //  **ولماذا في هذا الموضع بعينه** — ثلاثةُ أسبابٍ مقيسةٍ لا تفضيلُ ذوق:
+    //   ① `PostLoginGate` **المدخلُ الوحيدُ للمنصّتين** (`main.dart:205`)،
+    //      و`DesktopShell` تُبنى **داخلَه** ⇒ توأمٌ مشتركٌ بسطرٍ واحد،
+    //      ولا نسختان تفترقان (م240).
+    //   ② **بعد** بوابة الترخيص والعيادات: فلا نكتب صفّاً قبل أن نعرف أنّ
+    //      الحسابَ مأذونٌ له بالكتابة أصلاً.
+    //   ③ **خارج معاملة المال** تماماً: `record_saver` يولّد المريضَ داخل
+    //      معاملةٍ تُكتب فيها مبالغ، وهذا يجري بعدها بجلسةٍ كاملة.
+    _sweepFileCodes();
     final r = _r;
     // ١) مكتمل محلياً (قديم/نفس الجهاز) ⇒ ترحيب (إن كان دخولاً صريحاً)
     //    أو الرئيسية مباشرة عند استعادة الجلسة.
@@ -633,6 +645,29 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       _state = _GateState.mustUpdate;
     });
     return false;
+  }
+
+  /// م384 — يمنح كلَّ ملفٍّ بلا رقمٍ رقمَه، مرّةً في كلِّ جلسة.
+  ///
+  /// **صامتٌ عمداً**: هذا ليس عملاً طلبه المستخدمُ الآن، بل تهيئةُ بياناتٍ
+  /// خلفية. فنجاحُه لا يُخبر عنه (شريطٌ يقول «مُنح 40 رقماً» عند كلِّ إقلاعٍ
+  /// ضجيجٌ لا معلومة)، وفشلُه لا يُوقف الدخول — الملفُّ يُفتح بالاسم كما كان
+  /// دائماً، والرقمُ راحةٌ إضافيةٌ لا شرطُ عمل.
+  ///
+  /// 🔴 **ولا استثناءَ يصعد من هنا**: هذه دالّةٌ في مسار الإقلاع، واستثناءٌ
+  /// غيرُ ملتقَطٍ فيها **يمنع الدخولَ إلى التطبيق كلِّه** — أي «حجبٌ بلا
+  /// مخرج» بسبب ميزةِ راحة. فكلُّ شيءٍ داخلَ `try`.
+  void _sweepFileCodes() {
+    try {
+      ref.read(reposProvider).patients.assignMissingFileCodes(
+        // بصمةُ **الجهاز** لا الحساب: المطلوبُ أن يفترق جهازان، وهي نفسُ
+        // البصمة التي يستعملها المنحُ اليدويّ ⇒ لاحقةٌ واحدةٌ للجهاز مهما
+        // كان مصدرُ المنح، فلا يحمل جهازٌ لاحقتين.
+        fingerprint: HardwareId.raw ?? '',
+      );
+    } catch (_) {
+      /* تهيئةٌ خلفيةٌ — لا تُعطّل دخولاً */
+    }
   }
 
   Future<bool> _checkLicense() async {

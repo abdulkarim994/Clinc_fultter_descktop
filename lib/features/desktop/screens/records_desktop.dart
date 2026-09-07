@@ -25,6 +25,8 @@ import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../patients/archive_store.dart' show PatientArchiveStore;
 import '../../patients/clinic_scope.dart' show medicalScopedKey;
+import '../../patients/file_code_scan.dart'
+    show handleFileCodeSubmit, kFileCodeSearchHint;
 import '../../patients/patient_profile_screen.dart'
     show PatientProfileScreen;
 import '../../finance/money_tables.dart'
@@ -1187,7 +1189,13 @@ class _PanelHeader extends StatelessWidget {
 
 // ── حقل البحث الفوري + قمع الأدوات ────────────────────────────────────────────
 
-class _SearchField extends StatelessWidget {
+/// م384 — 🔴 صار `ConsumerWidget` لسببٍ واحدٍ: استقبالُ رقمِ الملفّ.
+///
+///  البديلُ كان تمريرَ `onSubmitted` من الأب — ورُفض لأنّ الأبَ يمرّر
+///  اثنَي عشرَ وسيطاً سلفاً، وإضافةُ ثالثَ عشرَ لمجرّد الوصول إلى `ref`
+///  تُبعد الربطَ عن الحقل الذي يستقبل المسحَ فعلاً. والحقلُ هو صاحبُ
+///  السلوك ⇒ فالربطُ فيه.
+class _SearchField extends ConsumerWidget {
   const _SearchField({
     required this.controller,
     required this.focusNode,
@@ -1215,7 +1223,7 @@ class _SearchField extends StatelessWidget {
   final ValueChanged<bool> onShowArchived;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
       child: Row(children: [
@@ -1224,13 +1232,29 @@ class _SearchField extends StatelessWidget {
             controller: controller,
             focusNode: focusNode,
             onChanged: (_) => onChanged(),
+            // م384 — مسحةُ قارئ USB تنتهي بـEnter، فهي **نفسُ** حدثِ
+            //  الإرسال الذي تنتجه لوحةُ المفاتيح ⇒ مسلكٌ واحدٌ للاثنين،
+            //  وهو ما يجعل «الإدخالَ اليدويَّ بديلاً» مجّانياً لا ميزةً
+            //  ثانيةً تُبنى. والتركيزُ يُعاد للحقل بعده فتصحّ المسحةُ
+            //  التالية بلا نقرة.
+            textInputAction: TextInputAction.search,
+            onSubmitted: (v) => handleFileCodeSubmit(
+              context,
+              ref,
+              v,
+              onConsumed: () {
+                controller.clear();
+                onChanged();
+                focusNode.requestFocus();
+              },
+            ),
             keyboardType:
                 phoneMode ? TextInputType.phone : TextInputType.text,
             textDirection: TextDirection.rtl,
             decoration: InputDecoration(
               hintText: phoneMode
                   ? 'بحث برقم الهاتف…'
-                  : 'بحث بالاسم أو الهاتف…',
+                  : kFileCodeSearchHint,
               hintStyle:
                   TextStyle(fontSize: 12.5, color: BrandColors.faint),
               prefixIcon: Icon(Icons.search_rounded,

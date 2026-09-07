@@ -10,6 +10,8 @@ import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/main.dart';
 import 'package:flutter/material.dart' hide Row;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:dental_clinic_flutter/features/patients/file_code_scan.dart'
+    show kFileCodeSearchHint;
 import 'package:flutter_test/flutter_test.dart';
 import 'staff_test_session.dart' show staffAdminSession;
 
@@ -106,7 +108,8 @@ void main() {
   ) async {
     await boot(tester);
     expect(find.byKey(const Key('patient-search')), findsOneWidget);
-    expect(find.text('بحث في كل العيادات...'), findsOneWidget);
+    // م384 — المصدرُ الواحدُ للتلميح (صار يذكر رقمَ الملفِّ أيضاً).
+    expect(find.text(kFileCodeSearchHint), findsOneWidget);
     // قائمة نمط البحث (زر الفلتر الذهبي).
     await tester.tap(find.byKey(const Key('search-phone-mode')));
     await tester.pumpAndSettle();

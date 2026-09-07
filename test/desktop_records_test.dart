@@ -32,6 +32,8 @@ import 'package:dental_clinic_flutter/main.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart' hide Row;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:dental_clinic_flutter/features/patients/file_code_scan.dart'
+    show kFileCodeSearchHint;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'staff_test_session.dart' show staffAdminSession;
@@ -205,7 +207,10 @@ void main() {
 
     // حقل البحث بـ hintText معروف — نُدخل اسم المريض الأول.
     final searchField = find.byWidgetPredicate(
-      (w) => w is TextField && w.decoration?.hintText == 'بحث بالاسم أو الهاتف…',
+      // م384 — التلميحُ صار يذكر رقمَ الملفِّ أيضاً. والفحصُ يقرأ **المصدرَ
+      //  الواحد** لا نسخةً حرفيةً: اختبارٌ يكسره تغييرُ صياغةِ عرضٍ يقيس
+      //  النصَّ لا السلوك.
+      (w) => w is TextField && w.decoration?.hintText == kFileCodeSearchHint,
     );
     expect(searchField, findsOneWidget,
         reason: 'حقل البحث يجب أن يكون موجوداً');
@@ -418,7 +423,10 @@ void main() {
     await boot(tester);
 
     final searchField = find.byWidgetPredicate(
-      (w) => w is TextField && w.decoration?.hintText == 'بحث بالاسم أو الهاتف…',
+      // م384 — التلميحُ صار يذكر رقمَ الملفِّ أيضاً. والفحصُ يقرأ **المصدرَ
+      //  الواحد** لا نسخةً حرفيةً: اختبارٌ يكسره تغييرُ صياغةِ عرضٍ يقيس
+      //  النصَّ لا السلوك.
+      (w) => w is TextField && w.decoration?.hintText == kFileCodeSearchHint,
     );
 
     // «الزبير» بحرف مقلوب («الزبير» → «الزبيير») — خطأ إملائي بسيط

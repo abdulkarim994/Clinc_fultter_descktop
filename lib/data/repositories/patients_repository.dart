@@ -11,6 +11,7 @@ library;
 import '../../core/file_code.dart';
 import '../../core/utils/ar_normalize.dart';
 import '../db/local_db.dart';
+import '../license/clinic_access.dart' show SubscriptionReadOnlyException;
 import '../sync/feature_flags.dart';
 import 'base_repository.dart';
 
@@ -279,6 +280,83 @@ class PatientsRepository extends BaseRepository {
       seq = candidate.seq; // مأخوذ ⇒ الذي يليه
     }
     return null;
+  }
+
+  /// م384 — **الترقيمُ التلقائيّ**: يمنح كلَّ ملفٍّ بلا رقمٍ رقمَه.
+  ///
+  /// ## لماذا اكتساحٌ لا منحٌ عند الإنشاء
+  ///
+  /// المريضُ في هذا التطبيق **لا يُنشأ بشاشةٍ خاصّة** — يولد صفُّه ضمنياً عند
+  /// أوّلِ حفظِ سجلٍّ، **داخل معاملةٍ تُكتب فيها أرقامٌ مالية** (`record_saver`).
+  /// فحقنُ منحِ الرقم هناك يضع كتابةً غيرَ مالية في مسار المال، وأيُّ استثناءٍ
+  /// منها يُسقط المعاملةَ **فيضيع المبلغ**. والقاعدةُ الأولى في هذا المشروع
+  /// أنّ رقماً مالياً لا يتغيّر بقرش.
+  ///
+  /// ⇒ الاكتساحُ يجري **بعد** المعاملة لا داخلَها. والنتيجةُ عند المالك هي
+  /// المطلوبةُ حرفياً: **كلُّ ملفٍّ يحمل رقماً بلا أن يضغط أحدٌ زرّاً** — ولا
+  /// قرشَ في مسار المال يمسّه هذا العمل.
+  ///
+  /// ## وهو نفسُه علاجُ الملفّات القديمة
+  ///
+  /// الملفُّ القديمُ بلا رقمٍ والملفُّ الجديدُ بلا رقمٍ **حالةٌ واحدةٌ** لهذا
+  /// الاستعلام: `file_code IS NULL OR file_code = ''`. فمطلبان بميكانيزمٍ
+  /// واحدٍ لا اثنين — ولا مسارَ ترحيلٍ لمرّةٍ واحدةٍ يُنسى صيانتُه.
+  ///
+  /// ## ثلاثُ خصائصَ تُحدّد صحّتَها
+  ///
+  /// ١. **متكرّرةُ الأمان**: نداؤها مرّتين لا يمنح رقماً ثانياً لأحد — من له
+  ///    رقمٌ لا يظهر في الاستعلام أصلاً.
+  /// ٢. **التسلسلُ يُحسب مرّةً واحدةً** ويُزاد في الذاكرة. ولو نُوديت
+  ///    [assignFileCode] لكلِّ مريضٍ لأعادت مسحَ الجدول كلِّه في كلِّ مرّة
+  ///    (تربيعيّة) — فعيادةٌ بألفَي مريضٍ تُجمِّد التطبيق.
+  /// ٣. 🔴 **تتوقّف بهدوءٍ في وضع القراءة**: الحسابُ المنتهيُّ يرمي
+  ///    [SubscriptionReadOnlyException] من منفذ الكتابة، ولو تُركت لصعدت إلى
+  ///    الواجهة **فأُغلقت الشاشةُ على مريضٍ ينتظر**. فالمنحُ تحسينُ راحةٍ لا
+  ///    ضرورةَ عملٍ ⇒ يُهجر صامتاً ويُستأنف عند التجديد.
+  ///
+  /// [limit] سقفُ الدفعة — فلا يشغل الإقلاعَ مسحُ ألفٍ. ويعيد عددَ ما مُنح.
+  int assignMissingFileCodes({
+    required String fingerprint,
+    int limit = 200,
+  }) {
+    if (limit <= 0) return 0;
+    final List<Row> pending;
+    try {
+      final uid = db.getOwnerUid();
+      final ownerSql =
+          uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+      pending = db.query(
+        'SELECT id FROM patients '
+        "WHERE (file_code IS NULL OR file_code = '') "
+        'AND _deleted = 0$ownerSql LIMIT ?',
+        uid != null ? [uid, limit] : [limit],
+      );
+    } catch (_) {
+      return 0; // قراءةٌ متعذّرة ⇒ لا منحَ. لا يُعطَّل شيءٌ آخر.
+    }
+    if (pending.isEmpty) return 0;
+
+    final suffix = fileCodeSuffixFor(fingerprint);
+    var seq = highestFileCodeSeq(); // مرّةً واحدةً — لا في الحلقة.
+    var granted = 0;
+
+    for (final r in pending) {
+      final id = '${r['id'] ?? ''}';
+      if (id.isEmpty) continue;
+      final candidate = nextFileCode(highestSeq: seq, suffix: suffix);
+      seq = candidate.seq;
+      try {
+        updateLocal(id, {'file_code': candidate.code});
+        granted++;
+      } on SubscriptionReadOnlyException {
+        // وضعُ القراءة: يُهجر الاكتساحُ كلُّه — لا صفٌّ بعده سينجح.
+        return granted;
+      } catch (_) {
+        // صفٌّ عصيٌّ (عيادةٌ محميّة مثلاً) ⇒ يُتخطّى ولا يُوقف الدفعة.
+        continue;
+      }
+    }
+    return granted;
   }
 
   /// م309/ي-8 — **صفوفُ ترتيبٍ نحيفةٌ لعيادةٍ واحدة**: الاسمُ والتاريخُ

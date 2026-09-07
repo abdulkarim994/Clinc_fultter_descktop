@@ -34,6 +34,8 @@ import '../settings/analyses3.dart' show triHasVisibleHistory;
 import '../appointments/appointments_tab.dart'
     show apptBookDraftProvider;
 import '../shell/app_shell.dart' show activeTabProvider;
+import 'file_code_scan.dart'
+    show handleFileCodeSubmit, kFileCodeSearchHint;
 import 'quick_visit_sheet.dart' show showQuickVisitSheet;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -425,7 +427,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                   isDense: true,
                   hintText: phoneMode
                       ? 'بحث برقم الهاتف...'
-                      : 'بحث في كل العيادات...',
+                      : kFileCodeSearchHint,
                   hintStyle:
                       TextStyle(fontSize: 12, color: BrandColors.mut2),
                   prefixIcon: Icon(Icons.search_rounded,
@@ -447,6 +449,22 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                 ),
                 onChanged: (v) =>
                     ref.read(patientSearchProvider.notifier).state = v,
+                // م384 — الإرسالُ (Enter أو مسحةُ قارئ USB) يجرّب الرقمَ
+                //  أوّلاً. وإن لم يكن رقماً **فلا شيءَ يحدث** ويبقى بحثُ
+                //  الأسماء كما كان حرفياً — الميزةُ تُضاف ولا تحلّ محلَّ شيء.
+                textInputAction: TextInputAction.search,
+                onSubmitted: (v) => handleFileCodeSubmit(
+                  context,
+                  ref,
+                  v,
+                  onConsumed: () {
+                    // يُفرَّغ الحقلُ بعد استهلاكِ الرقم: فلا يبقى رقمُ
+                    // المريض السابق فيه فيُرشِّح القائمةَ إلى فراغ، ولا
+                    // تلتصق مسحتان.
+                    searchCtl.clear();
+                    ref.read(patientSearchProvider.notifier).state = '';
+                  },
+                ),
               ),
             ),
           ),
