@@ -22,6 +22,7 @@ import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import '../../core/utils/js_compat.dart';
 import '../../core/file_code.dart';
+import 'file_code_card_sheet.dart' show showFileCodeCard;
 import '../../core/device/hardware_id.dart' show HardwareId;
 import '../../data/rates/rate_snapshot.dart' show resolveDoctorPct;
 import '../../core/widgets/double_confirm.dart';
@@ -3943,15 +3944,28 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final code = normalizeFileCode('${patient?['file_code'] ?? ''}');
 
     if (code != null) {
+      // لمسُ الرقم يفتح البطاقةَ — ولذلك أيقونةُ طابعةٍ تُفصح عن الفعل،
+      // فلا يبقى الرقمُ نصاً يبدو غيرَ قابلٍ للمس.
       return Padding(
         padding: const EdgeInsets.only(top: 2),
-        child: Text(
-          'ملف $code',
+        child: InkWell(
           key: const Key('pp-file-code'),
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
-            color: BrandColors.brandIcon,
+          onTap: () => showFileCodeCard(context, code),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'ملف $code',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: BrandColors.brandIcon,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.local_printshop_rounded,
+                  size: 13, color: BrandColors.brandIcon),
+            ],
           ),
         ),
       );
