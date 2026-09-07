@@ -483,6 +483,44 @@ bool _isDupCol(Object e) =>
     w('phase4.2 FTS build: $e');
   }
 
+  // ── 7.05) م382 — إصلاحُ عمودِ الاسم المتخلّف (لِما انكسر قبل 2308) ────
+  //
+  //  🔴 **المصدرُ الموثوقُ هو حقلُ `name` في الحمولة** — لا العمود. ودليلُه
+  //  من الكود نفسِه: `base_repository` و`pull.dart` كلاهما يشتقّ العمودَ
+  //  **من الحمولة** (ولمرّةٍ واحدةٍ فقط). فالحمولةُ هي ما يكتبه التطبيقُ
+  //  وما يعرضه لكلِّ شاشة؛ والعمودُ **مشتقٌّ منها** ومتخلّفٌ عنها.
+  //
+  //  ⚠️ ولا يُمسّ صفٌّ **بلا حمولةِ اسمٍ** ولا صفٌّ متطابقٌ سلفاً — فالشرطُ
+  //  ضيّقٌ: حمولةٌ غيرُ فارغةٍ **وتخالف** العمودَ.
+  //
+  //  🔴 **وصفرُ مسٍّ لأيِّ مبلغ**: تحديثُ عمودِ بحثٍ نصّيٍّ لا حسابيّ.
+  try {
+    if (!db.flagExists(MigrationFlags.phase382)) {
+      for (final tbl in const [
+        'records',
+        'prosthetics',
+        'debts',
+        'appointments',
+        'xrays',
+        'queue_patients',
+      ]) {
+        try {
+          db.exec("""UPDATE $tbl
+             SET patient_name = TRIM(json_extract(data,'\$.name'))
+             WHERE data IS NOT NULL
+               AND TRIM(COALESCE(json_extract(data,'\$.name'),'')) <> ''
+               AND TRIM(COALESCE(patient_name,''))
+                   <> TRIM(json_extract(data,'\$.name'));""");
+        } catch (e) {
+          w('phase382 $tbl: $e');
+        }
+      }
+      db.setFlag(MigrationFlags.phase382);
+    }
+  } catch (e) {
+    w('phase382 repair: $e');
+  }
+
   // ── 7.1) م306/ي-5: فهرسُ **الثلاثيات** لبحثِ المقاطع ──────────────────
   //
   // نظيرُ 7 حرفاً بحرف، بمُقطِّعٍ آخر. انظر [patientsTrigramStatements]

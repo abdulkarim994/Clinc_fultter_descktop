@@ -67,7 +67,6 @@ import 'patients_logic.dart'
         TreatmentCardGroup,
         distinctIdentityPhones,
         editPatientCascadeDetailed,
-        showDebtOrigin,
         patientForClinic,
         rowMatchesIdentity,
         treatmentCards;
@@ -1064,11 +1063,18 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           ]
               // نظام «التحاليل» — صف التحليل معزولٌ عن قائمة سجلات الملف
               // (لا يظهر كسجلٍ علاجي؛ دخله المخبري خارج المالية العامة).
+              // 🔴 م382 — **أُرجع كما كان بأمر المالك**: «قيمةُ 3,000
+              //   الدَّينُ الحقيقيُّ لا تضيفها بالسجلات — بالسجلات تظهر
+              //   الدفعاتُ فقط».
+              //
+              //   وقاعدتي في م380/هـ كانت **معطوبةً أصلاً**: قرأت
+              //   `row['debtId']` وهو **فارغٌ في أصل الدَّين** — فالربطُ من
+              //   جهة الدَّين (`d['prostheticId'] == e['id']`، انظر :1903)
+              //   لا من جهة الصفّ. ⇒ ظنّت «لا دفعاتَ له» فأظهرت دَينَ
+              //   3,000 **ومعه دفعتاه** = ازدواجُ العدّ الذي زعمتُ حراستَه.
+              //   (ومرّرتُ `debts` إلى الدالّة **ولم أستعملها** إطلاقاً.)
               .where((r) =>
-                  !jsTruthy(r['isAnalysis']) && showDebtOrigin(r, debts, [
-                    ...records,
-                    ...pros,
-                  ]))
+                  !jsTruthy(r['isDebt']) && !jsTruthy(r['isAnalysis']))
               .toList()
           // م113 — بالتاريخ أولاً (الأحدث أعلى) ثم الأحدث نشاطاً ضمن اليوم.
           ..sort(byDateNewestFirst);
