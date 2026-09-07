@@ -214,5 +214,143 @@ sed -i 's/  for (final candidate in \[_centerCrop(prepared), prepared\]) {/  for
 check "㉔ الإطارُ الكاملُ أوّلاً ⇒ بطاقتان في المشهد تفتحان ملفَّ غيرِ المقصود"
 cp /tmp/qd.bak lib/features/patients/file_code_qr_decode.dart
 
+
+# ═══ المرحلةُ الخامسة (م386): شواهدُ الطباعة المباشرة ═══
+echo "══ شواهدُ الطباعة المباشرة ══"
+
+# ㉕ 🔴 قلبُ بايتَي الطول في ESC/POS ⇒ عرضٌ خاطئٌ ⇒ ورقٌ أسود
+T=test/m386_thermal_protocol_test.dart
+cp lib/features/printing/thermal_protocol.dart /tmp/tp.bak
+sed -i 's/      bpr & 0xFF, (bpr >> 8) & 0xFF, \/\/ العرضُ بالبايتات — الأدنى أوّلاً/      (bpr >> 8) \& 0xFF, bpr \& 0xFF,/' lib/features/printing/thermal_protocol.dart
+check "㉕ بايتا الطولِ مقلوبان ⇒ الطابعةُ تطبع عرضاً خاطئاً"
+cp /tmp/tp.bak lib/features/printing/thermal_protocol.dart
+
+# ㉖ 🔴 CRC على الإطار كلِّه لا على الحمولة ⇒ الطابعةُ تُهمل كلَّ أمرٍ بصمت
+cp lib/features/printing/thermal_protocol.dart /tmp/tp.bak
+python3 - <<'PY'
+p='lib/features/printing/thermal_protocol.dart'
+s=open(p,encoding='utf-8').read()
+s=s.replace("  b.add([crc8(payload), 0xFF]);","  b.add([crc8(b.toBytes()), 0xFF]);")
+open(p,'w',encoding='utf-8').write(s)
+PY
+check "㉖ CRC على الإطار ⇒ كلُّ أمرٍ يُهمَل بصمتٍ تامّ"
+cp /tmp/tp.bak lib/features/printing/thermal_protocol.dart
+
+# ㉗ 🔴 عدمُ عكسِ البتّات لعائلةِ «القطّة» ⇒ رمزٌ مرآةٌ لا يُقرأ
+cp lib/features/printing/thermal_protocol.dart /tmp/tp.bak
+sed -i 's/      for (var i = 0; i < bpr; i++) reverseBits(raster.bits\[row \* bpr + i\]),/      for (var i = 0; i < bpr; i++) raster.bits[row * bpr + i],/' lib/features/printing/thermal_protocol.dart
+check "㉗ بتّاتٌ غيرُ معكوسةٍ ⇒ رمزٌ مرآةٌ لا يقرؤه ماسح"
+cp /tmp/tp.bak lib/features/printing/thermal_protocol.dart
+
+# ㉘ 🔴 تخمينُ البروتوكولِ عند الجهل ⇒ قد يُتلف رولَ ورقٍ كامل
+cp lib/features/printing/thermal_protocol.dart /tmp/tp.bak
+python3 - <<'PY'
+p='lib/features/printing/thermal_protocol.dart'
+s=open(p,encoding='utf-8').read()
+s=s.replace("""    case PrinterFamily.unknown:
+      return null;
+  }
+}""","""    case PrinterFamily.unknown:
+      return encodeEscPos(raster);
+  }
+}""")
+open(p,'w',encoding='utf-8').write(s)
+PY
+check "㉘ يُخمَّن البروتوكولُ عند الجهل ⇒ ورقٌ أسودُ أو طابعةٌ معلَّقة"
+cp /tmp/tp.bak lib/features/printing/thermal_protocol.dart
+
+# ㉙ 🔴 إعلانُ نجاحٍ لمطبوعٍ ناقص — أخطرُ عطبٍ في البند
+T=test/m386_thermal_transport_test.dart
+cp lib/features/printing/thermal_transport.dart /tmp/tt.bak
+python3 - <<'PY'
+p='lib/features/printing/thermal_transport.dart'
+s=open(p,encoding='utf-8').read()
+s=s.replace("""    return PrintReport(
+      PrintOutcome.partial,
+      chunksSent: sent,
+      chunksTotal: chunks.length,
+      deviceName: device.name,
+    );""","""    return PrintReport(
+      PrintOutcome.sent,
+      chunksSent: sent,
+      chunksTotal: chunks.length,
+      deviceName: device.name,
+    );""")
+open(p,'w',encoding='utf-8').write(s)
+PY
+check "㉙ انقطاعٌ يُعلَن نجاحاً ⇒ بطاقةٌ نصفُ رمزٍ تُلصق على ملفّ"
+cp /tmp/tt.bak lib/features/printing/thermal_transport.dart
+
+# ㉚ 🔴 عدمُ إغلاقِ الاتصال ⇒ طابعةٌ محجوزةٌ لا تستجيب حتى تُطفأ
+cp lib/features/printing/thermal_transport.dart /tmp/tt.bak
+python3 - <<'PY'
+p='lib/features/printing/thermal_transport.dart'
+s=open(p,encoding='utf-8').read()
+s=s.replace("""  } finally {
+    try {
+      await link.close();
+    } catch (_) {""","""  } finally {
+    try {
+      if (sent < 0) await link.close();
+    } catch (_) {""")
+open(p,'w',encoding='utf-8').write(s)
+PY
+check "㉚ الاتصالُ لا يُغلق ⇒ الطابعةُ محجوزةٌ عن المحاولة التالية"
+cp /tmp/tt.bak lib/features/printing/thermal_transport.dart
+
+# ㉛ 🔴 الكتابةُ في خدمةٍ قياسيّةٍ عامّة ⇒ تُقبل ولا يخرج ورق
+T=test/m386_ble_uuids_test.dart
+cp lib/features/printing/ble_uuids.dart /tmp/bu.bak
+sed -i 's/    if (kGenericBleServices.contains(normalizeUuid(s.uuid))) continue;//' lib/features/printing/ble_uuids.dart
+check "㉛ خدماتٌ قياسيّةٌ غيرُ مستثناةٍ ⇒ يُكتب فيها ولا يخرج ورق"
+cp /tmp/bu.bak lib/features/printing/ble_uuids.dart
+
+# ㉜ 🔴 نزعُ الاحتياطِ ⇒ موديلٌ جديدٌ يعمل يصير «غيرَ مدعوم»
+cp lib/features/printing/ble_uuids.dart /tmp/bu.bak
+python3 - <<'PY'
+p='lib/features/printing/ble_uuids.dart'
+s=open(p,encoding='utf-8').read()
+s=s.replace("""  for (final s in services) {
+    if (kGenericBleServices.contains(normalizeUuid(s.uuid))) continue;
+    for (final c in s.characteristics) {
+      if (c.writable) {
+        return BleWriteTarget(
+            s.uuid, c.uuid, 'أول خاصية كتابة متاحة (نوع غير مسجَّل)');
+      }
+    }
+  }
+  return null;""","""  return null;""")
+open(p,'w',encoding='utf-8').write(s)
+PY
+check "㉜ لا احتياطَ ⇒ «التوافقُ مع أنواعٍ كثيرة» وعدٌ لا يُنفَّذ"
+cp /tmp/bu.bak lib/features/printing/ble_uuids.dart
+
+# ㉝ 🔴 تطبيعُ المعرّفاتِ مرفوعٌ ⇒ الطابعةُ تعمل على منصّةٍ لا أخرى
+cp lib/features/printing/ble_uuids.dart /tmp/bu.bak
+python3 - <<'PY'
+p='lib/features/printing/ble_uuids.dart'
+s=open(p,encoding='utf-8').read()
+s=s.replace("""  if (u.length == 36 && u.endsWith(suffix) && u.startsWith('0000')) {
+    return u.substring(4, 8);
+  }
+  return u;""","""  return u;""")
+open(p,'w',encoding='utf-8').write(s)
+PY
+check "㉝ بلا تطبيعِ معرّفٍ ⇒ نفسُ الجهازِ مجهولٌ على منصّةٍ أخرى"
+cp /tmp/bu.bak lib/features/printing/ble_uuids.dart
+
+# ㉞ 🔴 نزعُ زرِّ الطباعةِ المباشرةِ من البطاقة
+T=test/m386_printer_picker_test.dart
+cp lib/features/patients/file_code_card_sheet.dart /tmp/cd.bak
+sed -i "s/              key: const Key('fc-direct'),/              key: const Key('x-gone'),/" lib/features/patients/file_code_card_sheet.dart
+check "㉞ لا زرَّ طباعةٍ مباشرةٍ ⇒ الطبقةُ كلُّها لا يبلغها المستخدم"
+cp /tmp/cd.bak lib/features/patients/file_code_card_sheet.dart
+
+# ㉟ 🔴 إزاحةُ البدائلِ التي تعمل دائماً
+cp lib/features/patients/file_code_card_sheet.dart /tmp/cd.bak
+sed -i "s/              key: const Key('fc-share'),/              key: const Key('x-share'),/" lib/features/patients/file_code_card_sheet.dart
+check "㉟ أُزيح بديلُ المشاركةِ ⇒ خسارةٌ صافيةٌ لمسارٍ يعمل دائماً"
+cp /tmp/cd.bak lib/features/patients/file_code_card_sheet.dart
+
 echo "── الحاصلُ الشامل: $PASS سقطت كما يجب · $FAIL لم تسقط ──"
 [ "$FAIL" -eq 0 ] || exit 1

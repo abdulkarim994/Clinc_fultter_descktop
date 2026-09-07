@@ -1,4 +1,8 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<!-- م386 — أُضيف فضاءُ `tools` لأجل `tools:targetApi` على صلاحيّاتِ البلوتوث
+     (أندرويد 12+). وبدونه يفشل دمجُ الـmanifest في البناء بخطأٍ عن بادئةٍ
+     غيرِ معروفة — وهو فشلٌ في وقت البناء لا في التشغيل، فيُكتشف مبكّراً. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- إلزامي لوضع السحابة (مزامنة Supabase ورفع R2) في نسخة release -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- م87 — الدخول بالبصمة (بديل أسرع للرمز) -->
@@ -15,6 +19,35 @@
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32"/>
+    <!-- م386 — الطباعةُ المباشرةُ على طابعةٍ حراريّةٍ صغيرةٍ بالبلوتوث.
+         الصلاحياتُ الأربعُ ليست تكراراً: أندرويد قسم صلاحيةَ البلوتوث
+         مرّتين، ولكلِّ مدًى صلاحيّتُه، وغيابُ أيٍّ منها يُسقط الميزةَ على
+         شريحةٍ من الأجهزة **بلا رسالةٍ مفهومة**.
+
+         • BLUETOOTH_SCAN / BLUETOOTH_CONNECT — أندرويد 12 (API 31) وما بعده.
+           وتظهران للمستخدم باسمٍ واحدٍ هو «الأجهزة القريبة».
+         • BLUETOOTH / BLUETOOTH_ADMIN — أندرويد 11 وما قبله (maxSdkVersion
+           30)، فلا تُطلبان على الأجهزة الحديثة بلا داعٍ.
+
+         🔴 و`neverForLocation` على البحث **مقصودٌ ولازم**: بدونه يطلب
+         أندرويد إذنَ **الموقع الجغرافيّ** لمجرّد البحث عن طابعة — وذاك
+         إذنٌ لا يحتاجه التطبيقُ ولا يجوز طلبُه من عيادةٍ تحفظ بياناتِ
+         مرضى، فضلاً عن أنّه يُخيف المستخدمَ فيرفض الميزةَ كلَّها. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="31"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"
+        tools:targetApi="31"/>
+    <uses-permission android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30"/>
+    <!-- 🔴 `required="false"` — التطبيقُ يعمل كاملاً بلا بلوتوث (المشاركةُ
+         وطباعةُ النظام بديلان دائمان). ولو كانت `true` لأخفى متجرُ Play
+         التطبيقَ عن كلِّ جهازٍ بلا بلوتوث — أي حجبُ تطبيقِ عيادةٍ كاملٍ
+         لأجل ميزةِ طباعةٍ ثانوية. -->
+    <uses-feature android:name="android.hardware.bluetooth_le"
+        android:required="false"/>
     <!-- م68/دفعة ثانٍ-أ — تقوية الخصوصية:
 
          allowBackup: كانت الخاصية **غائبة**، وغيابها يعني true. فمجلد

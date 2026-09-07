@@ -40,13 +40,19 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../printing/printer_picker.dart' show showDirectPrintSheet;
 import 'file_code_label.dart';
 
 /// يعرض بطاقةَ رقمِ الملفِّ ومسالكَ إخراجِها.
 Future<void> showFileCodeCard(BuildContext context, String code) async {
   final FileCodeLabel label;
+  final ThermalRaster thermal;
   try {
     label = renderFileCodeLabel(code, modulePx: 12);
+    // م386 — الصورةُ الحراريّةُ بمقاس رأسِ الطابعة الحقيقيّ (384 نقطة لورق
+    //  57/58مم). وهي **مختلفةٌ عن `label.png`**: تلك للعرض والمشاركة، وهذه
+    //  بتّاتٌ خامّةٌ يفهمها الرأسُ الحراريّ.
+    thermal = renderFileCodeThermal(code);
   } catch (_) {
     showAppToast(context, 'رقم الملف غير صالح — أعد منحه من ترويسة الملف');
     return;
@@ -56,15 +62,23 @@ Future<void> showFileCodeCard(BuildContext context, String code) async {
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    builder: (_) => _FileCodeCardSheet(code: code, label: label),
+    builder: (_) =>
+        _FileCodeCardSheet(code: code, label: label, thermal: thermal),
   );
 }
 
 class _FileCodeCardSheet extends StatefulWidget {
-  const _FileCodeCardSheet({required this.code, required this.label});
+  const _FileCodeCardSheet({
+    required this.code,
+    required this.label,
+    required this.thermal,
+  });
 
   final String code;
   final FileCodeLabel label;
+
+  /// م386 — البتّاتُ الخامّةُ للطباعة المباشرة (لا `png` العرض).
+  final ThermalRaster thermal;
 
   @override
   State<_FileCodeCardSheet> createState() => _FileCodeCardSheetState();
@@ -180,6 +194,16 @@ class _FileCodeCardSheetState extends State<_FileCodeCardSheet> {
                 padding: EdgeInsets.symmetric(vertical: 8),
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
+            // م386 — 🔴 **الطباعةُ المباشرة**: أوّلُ خيارٍ لأنّه مطلبُ المالك
+            //  الأصليّ، وما تحته **بدائلُ تعمل دائماً** لا تُزاح ولا تُخفى.
+            //  فأيُّ فشلٍ في المباشر يجد المستخدمُ تحته مخرجَين جاهزَين.
+            _action(
+              key: const Key('fc-direct'),
+              icon: Icons.bluetooth_rounded,
+              title: 'طباعة مباشرة على الطابعة',
+              subtitle: 'بلوتوث — للطابعات الحرارية الصغيرة',
+              onTap: () => showDirectPrintSheet(context, widget.thermal),
+            ),
             _action(
               key: const Key('fc-save'),
               icon: Icons.photo_library_rounded,
