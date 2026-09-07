@@ -27,11 +27,18 @@ CREATE TABLE IF NOT EXISTS patients (
   updated_at TEXT DEFAULT (datetime('now')),
   _mod INTEGER DEFAULT 0,
   _deleted INTEGER DEFAULT 0,
-  data TEXT
+  data TEXT,
+  file_code TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_patients_name ON patients(name);
 CREATE INDEX IF NOT EXISTS idx_patients_last_visit ON patients(last_visit);
+-- م383 — رقمُ الملفّ: فهرسٌ **غيرُ فريد** عمداً.
+--   القيدُ الفريدُ كان سيرمي استثناءً حين تصل من المزامنة صفٌّ يحمل رقماً
+--   استُعمل هنا (تصادمُ لاحقتَي جهازين) ⇒ **تعطُّلُ المزامنة كلِّها** بسبب
+--   رقمِ بحثٍ لا يمسّ مالاً. والقرارُ: يُقبل التصادمُ في التخزين، **وتكشفه
+--   طبقةُ البحث** فتعرض المرشَّحين بدل أن تفتح ملفاً بعينه.
+CREATE INDEX IF NOT EXISTS idx_patients_file_code ON patients(file_code);
 
 CREATE TABLE IF NOT EXISTS appointments (
   id TEXT PRIMARY KEY,

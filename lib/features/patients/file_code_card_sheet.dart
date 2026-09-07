@@ -1,0 +1,227 @@
+/// ============================================================================
+///  م383 — بطاقةُ المريض: ثلاثةُ مسالكَ للطباعة
+/// ============================================================================
+///
+///  لماذا ثلاثةٌ ولا إرسالٌ مباشرٌ بالبلوتوث بعد
+///  ─────────────────────────────────────────────
+///  طابعةُ المالك من فئةٍ **عامّةٍ (Generic)** تُباع باسمٍ واحدٍ وفيها ثلاثُ
+///  عائلاتِ بروتوكولٍ لا تتكلّم بعضها. والاسمُ التجاريُّ ورقمُ الموديل في
+///  إعلانِ البيع **لا يحدّدان البروتوكول** — وقاعدةُ المشروع صريحة: لا
+///  يُفترض بروتوكولُ BLE من شكل الطابعة أو اسمها.
+///
+///  ⇒ فبدل تنفيذٍ مخمَّنٍ يفشل عند أوّل تجربة، تُعطى **مسالكُ تعمل مع كلِّ
+///  طابعاتِ الفئة**:
+///
+///  ① **حفظٌ في الصور** — ثمّ تُفتح صورةُ اللاصقة من تطبيق الطابعة نفسِه.
+///     وكلُّ طابعاتِ هذه الفئة تُشحن بتطبيقٍ يطبع صورةً من المعرض.
+///  ② **مشاركة** — تُسلّم الصورةَ إلى تطبيق الطابعة مباشرةً بلا مرورٍ
+///     بالمعرض (أسرعُ نقرةً).
+///  ③ **طباعةُ النظام / PDF** — لطابعةٍ مسجَّلةٍ في النظام أو لحفظ ملفٍّ
+///     يُطبع دفعةً واحدة.
+///
+///  🔴 والإرسالُ المباشرُ يبقى **مطلباً معلَّقاً** لا مُسقَطاً: يلزمه اسمُ
+///  البلوتوث الذي تُعلنه الطابعةُ لتحديد عائلتها، ثمّ حزمةُ BLE، ثمّ تجربةٌ
+///  على الجهاز. ولا يُعلن مكتملاً قبل ذلك.
+///
+///  ولا يُدَّعى أنّ المشاركةَ لا تفشل
+///  ─────────────────────────────────
+///  كلُّ مسلكٍ هنا **يقول نتيجتَه**: النجاحُ يُخبر، والفشلُ يشرح ويعطي
+///  البديل. فزرٌّ يُضغط فلا يحدث شيءٌ هو العطبُ الذي تُمنع الشاشةُ منه.
+library;
+
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
+import 'file_code_label.dart';
+
+/// يعرض بطاقةَ رقمِ الملفِّ ومسالكَ إخراجِها.
+Future<void> showFileCodeCard(BuildContext context, String code) async {
+  final FileCodeLabel label;
+  try {
+    label = renderFileCodeLabel(code, modulePx: 12);
+  } catch (_) {
+    showAppToast(context, 'رقم الملف غير صالح — أعد منحه من ترويسة الملف');
+    return;
+  }
+
+  if (!context.mounted) return;
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => _FileCodeCardSheet(code: code, label: label),
+  );
+}
+
+class _FileCodeCardSheet extends StatefulWidget {
+  const _FileCodeCardSheet({required this.code, required this.label});
+
+  final String code;
+  final FileCodeLabel label;
+
+  @override
+  State<_FileCodeCardSheet> createState() => _FileCodeCardSheetState();
+}
+
+class _FileCodeCardSheetState extends State<_FileCodeCardSheet> {
+  bool _busy = false;
+
+  Uint8List get _png => widget.label.png;
+
+  void _say(String msg) {
+    if (mounted) showAppToast(context, msg);
+  }
+
+  /// يشغّل عملاً ويضمن **خبراً في كلِّ نهاية** — نجاحاً أو فشلاً.
+  Future<void> _run(Future<void> Function() job) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await job();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _saveToGallery() => _run(() async {
+        try {
+          await Gal.putImageBytes(_png, name: 'file_${widget.code}');
+          _say('حُفظت بطاقة ${widget.code} في الصور — '
+              'افتحها الآن من تطبيق الطابعة واطبعها');
+        } catch (_) {
+          _say('تعذّر الحفظ في الصور — تحقّق من إذن الوصول للصور، '
+              'أو استعمل «مشاركة» بدلاً منه');
+        }
+      });
+
+  Future<void> _share() => _run(() async {
+        try {
+          await Share.shareXFiles(
+            [
+              XFile.fromData(_png,
+                  mimeType: 'image/png', name: 'file_${widget.code}.png'),
+            ],
+            subject: 'بطاقة ملف ${widget.code}',
+          );
+          // 🔴 لا يُدَّعى أنّ الطابعةَ طبعت: المشاركةُ تسلّم الصورةَ فقط.
+          _say('سُلّمت البطاقة — اختر تطبيق الطابعة لإتمام الطباعة');
+        } catch (_) {
+          _say('تعذّرت المشاركة — استعمل «حفظ في الصور» ثم اطبع من '
+              'تطبيق الطابعة');
+        }
+      });
+
+  Future<void> _printPdf() => _run(() async {
+        try {
+          // صفحةٌ بمقاس اللاصقة نفسِها لا A4 — وإلا خرج رمزٌ ضائعٌ في ورقة.
+          final wPt = widget.label.width / kThermalDpi * 72;
+          final hPt = widget.label.height / kThermalDpi * 72;
+          final doc = pw.Document();
+          doc.addPage(
+            pw.Page(
+              pageFormat: PdfPageFormat(wPt, hPt, marginAll: 0),
+              build: (_) => pw.Center(
+                child: pw.Image(pw.MemoryImage(_png), fit: pw.BoxFit.contain),
+              ),
+            ),
+          );
+          final bytes = await doc.save();
+          final ok = await Printing.layoutPdf(
+            onLayout: (_) => bytes,
+            name: 'file_${widget.code}',
+          );
+          _say(ok
+              ? 'أُرسلت البطاقة إلى الطباعة'
+              : 'أُلغيت الطباعة — البطاقة ما زالت هنا');
+        } catch (_) {
+          _say('تعذّرت الطباعة على هذا الجهاز — '
+              'استعمل «حفظ في الصور» ثم اطبع من تطبيق الطابعة');
+        }
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'بطاقة ملف ${widget.code}',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w900,
+                color: BrandColors.brandText,
+              ),
+            ),
+            const SizedBox(height: 10),
+            // معاينةٌ لِما سيُطبع حرفياً — لا رسمٌ تقريبيّ.
+            Container(
+              padding: const EdgeInsets.all(8),
+              color: Colors.white,
+              child: Image.memory(_png, width: 150, filterQuality: FilterQuality.none),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'الرمز والرقم فقط — بلا اسم ولا هاتف',
+              style: TextStyle(fontSize: 11, color: BrandColors.mut),
+            ),
+            const SizedBox(height: 14),
+            if (_busy)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            _action(
+              key: const Key('fc-save'),
+              icon: Icons.photo_library_rounded,
+              title: 'حفظ في الصور',
+              subtitle: 'ثم اطبعها من تطبيق الطابعة',
+              onTap: _saveToGallery,
+            ),
+            _action(
+              key: const Key('fc-share'),
+              icon: Icons.share_rounded,
+              title: 'مشاركة',
+              subtitle: 'أرسلها إلى تطبيق الطابعة مباشرة',
+              onTap: _share,
+            ),
+            _action(
+              key: const Key('fc-print'),
+              icon: Icons.print_rounded,
+              title: 'طباعة النظام أو PDF',
+              subtitle: 'لطابعة مسجَّلة في الجهاز',
+              onTap: _printPdf,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _action({
+    required Key key,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) =>
+      ListTile(
+        key: key,
+        enabled: !_busy,
+        leading: Icon(icon, color: BrandColors.brandIcon),
+        title: Text(title,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+        subtitle: Text(subtitle,
+            style: TextStyle(fontSize: 11, color: BrandColors.mut)),
+        onTap: onTap,
+      );
+}

@@ -21,6 +21,9 @@ import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import '../../core/utils/js_compat.dart';
+import '../../core/file_code.dart';
+import 'file_code_card_sheet.dart' show showFileCodeCard;
+import '../../core/device/hardware_id.dart' show HardwareId;
 import '../../data/rates/rate_snapshot.dart' show resolveDoctorPct;
 import '../../core/widgets/double_confirm.dart';
 import '../archive/month_stats.dart' show byDateNewestFirst;
@@ -1152,6 +1155,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                   color: BrandColors.mut,
                                 ),
                               ),
+                            // ── م383 — رقمُ الملفّ ────────────────────────
+                            //  يُعرض إن وُجد، وإلا فزرُّ منحٍ **ظاهرٌ لا
+                            //  مخفيّ** (قرارُ المالك: لا إخفاءَ صامتاً).
+                            //  والصفُّ مشترَكٌ بين المنصّتين لأنّ المكتبَ
+                            //  يضمّن هذه الشاشةَ نفسَها.
+                            _fileCodeLine(patient),
                           ],
                         ),
                       ),
@@ -3917,6 +3926,98 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   void _snackMsg(String msg) =>
       showAppToast(context, msg);
+
+  // ══════════════════════════════════════════════════════════════════════
+  //  م383 — رقمُ الملفّ في الترويسة
+  //
+  //  ## لماذا المنحُ **عند الطلب** لا تلقائياً عند إنشاء المريض
+  //
+  //  قِيس أنّ التطبيقَ **لا يملك شاشةَ «إضافة مريض» إطلاقاً**: المريضُ يولد
+  //  ضمنياً في `record_saver` عند أوّلِ حفظِ سجلّ — وهو مسارٌ يجري داخل
+  //  معاملةٍ **يكتب فيها المالُ**. ووضعُ مسحِ «أعلى تسلسل» على كلِّ حفظِ
+  //  سجلٍّ يثقّل أسخنَ مسارٍ في التطبيق ويقرّب الميزةَ من المال بلا داعٍ.
+  //
+  //  ⇒ الرقمُ يُمنح **حين يُطلب** (فتحُ الملفِّ ولمسُ الزرّ)، فتبقى الميزةُ
+  //  **صفرَ مساسٍ** بمسار الحفظ والمال. ولا ترقيمَ جماعيَّ للقدامى.
+  // ══════════════════════════════════════════════════════════════════════
+  Widget _fileCodeLine(Map<String, Object?>? patient) {
+    final code = normalizeFileCode('${patient?['file_code'] ?? ''}');
+
+    if (code != null) {
+      // لمسُ الرقم يفتح البطاقةَ — ولذلك أيقونةُ طابعةٍ تُفصح عن الفعل،
+      // فلا يبقى الرقمُ نصاً يبدو غيرَ قابلٍ للمس.
+      return Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: InkWell(
+          key: const Key('pp-file-code'),
+          onTap: () => showFileCodeCard(context, code),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'ملف $code',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: BrandColors.brandIcon,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.local_printshop_rounded,
+                  size: 13, color: BrandColors.brandIcon),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (patient == null) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: InkWell(
+        key: const Key('pp-file-code-assign'),
+        onTap: _assignFileCode,
+        child: Text(
+          'منح رقم ملف',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            decoration: TextDecoration.underline,
+            color: BrandColors.mut,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// م383 — يمنح المريضَ رقمَ ملفٍّ ويخبر المستخدمَ بالنتيجة.
+  ///
+  /// 🔴 كلُّ مسارٍ هنا **يقول شيئاً**: النجاحُ يعرض الرقم، والفشلُ يشرح
+  /// السببَ ويعطي مخرجاً. زرٌّ يُضغط فلا يحدث شيءٌ هو العطبُ الذي مُنع.
+  void _assignFileCode() {
+    final repos = ref.read(reposProvider);
+    // بصمةُ الجهاز نفسِه (لا الحساب): المطلوبُ أن يفترق **جهازان**.
+    // وتعذُّرُ قراءتها يعطي سلسلةً فارغةً ⇒ لاحقةٌ ثابتةٌ مشتركة، وذاك
+    // مقبولٌ لأنّ كشفَ التعارض في البحث يمسك ما ينجو منها.
+    final fingerprint = HardwareId.raw ?? '';
+    try {
+      final code = repos.patients.assignFileCode(
+        name,
+        fingerprint: fingerprint,
+      );
+      if (code == null) {
+        _snackMsg('تعذّر منح رقم ملف — أعد فتح الملف وحاول مرة أخرى، '
+            'وإن تكرر فأبلغ الدعم');
+        return;
+      }
+      ref.read(patientsRevProvider.notifier).state++;
+      setState(() {});
+      _snackMsg('رقم الملف: $code');
+    } catch (_) {
+      _snackMsg('تعذّر حفظ رقم الملف — تحقق من مساحة الجهاز ثم أعد المحاولة');
+    }
+  }
 
   /// المعلومات الطبية — نفس محرر الرئيسية على config.patientMedical.
   Future<void> _openMedical() async {
