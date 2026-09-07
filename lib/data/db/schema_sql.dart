@@ -349,6 +349,32 @@ CREATE INDEX IF NOT EXISTS idx_expenses_cat_date ON expenses(category, date);
 CREATE INDEX IF NOT EXISTS idx_expenses_employee ON expenses(employee_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_dirty ON expenses(_dirty);
 CREATE INDEX IF NOT EXISTS idx_expenses_owner ON expenses(owner_uid);
+
+-- ══════════════════════════════════════════════════════════════════════
+--  م389 — سجلُّ دمجِ الملفّات: اللقطةُ التي يُفكّ بها الدمج
+-- ══════════════════════════════════════════════════════════════════════
+--
+--  🔴 **جدولٌ محليٌّ غيرُ متزامنٍ عن قصد** — وليس في `syncEntities`:
+--   ① صفرُ تغييرٍ على الخادم (ولا إذنَ لتغييره).
+--   ② صفرُ استهلاكٍ لمساحةِ حسابِ المالك (864.8ك من 1.0م — 86٪ مقيسٌ).
+--   ③ ونتيجةُ الدمجِ نفسُها تتزامن طبيعياً كصفوفٍ أُعيدت تسميتُها.
+--  ⚠️ واللازمُ المصرَّحُ به: فكُّ الدمج يعمل **من الجهاز الذي دمج** وحدَه.
+--
+--  و`payload` لقطةٌ JSON فيها: معرّفاتُ الصفوف المنقولةِ لكلِّ جدول ·
+--  صفُّ الملفِّ الذاهبِ كاملاً · رقما الملفَّين قبل الدمج · وشريحتا
+--  البطاقةِ الطبيةِ والخطةِ العلاجية للملفَّين.
+CREATE TABLE IF NOT EXISTS merge_log (
+  id TEXT PRIMARY KEY,
+  created_at TEXT DEFAULT (datetime('now')),
+  from_name TEXT,
+  into_name TEXT,
+  kept_code TEXT,
+  payload TEXT,
+  undone INTEGER DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_merge_log_undone ON merge_log(undone);
+
 ''';
 
 /// The 15 relational tables created by [schemaSql] (used by parity tests).

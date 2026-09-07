@@ -31,6 +31,8 @@ import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
 import 'open_patient_profile.dart' show openPatientProfileByName;
+import 'patient_merge.dart' show MergeEntry, listMerges;
+import 'patient_merge_ui.dart' show confirmUnmerge, showMergeSheet;
 import 'patients_tab.dart' show patientsRevProvider;
 
 /// لوحةُ أرقام الملفّات — تُركَّب في الإعدادات على المنصّتين معاً.
@@ -45,6 +47,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
   Map<String, List<String>> _dups = const {};
   int _missing = 0;
   bool _busy = false;
+  List<MergeEntry> _merges = const [];
 
   @override
   void initState() {
@@ -67,6 +70,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
       setState(() {
         _dups = dups;
         _missing = missing;
+        _merges = listMerges(repos);
       });
     } catch (_) {
       // لوحةُ عرضٍ — تعذُّرُ القراءةِ لا يُسقط الإعدادات كلَّها.
@@ -103,6 +107,16 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
       showAppToast(context,
           'تعذّر الترقيم — تحقق من مساحة الجهاز ثم أعد المحاولة');
     }
+  }
+
+  /// 🔴 يُزيل لصيقةَ الهاتف «سالم (1234)» فيعود الاسمُ كما هو في القاعدة.
+  ///
+  /// اللصيقةُ للعرضِ وحدَه (تُميّز سميَّين)، وتمريرُها إلى الدمج أو إلى فتحِ
+  /// الملفِّ يبحث عن اسمٍ لا وجودَ له ⇒ «لا ملفَّ بهذا الاسم» بلا سببٍ ظاهر.
+  static String _plainName(String label) {
+    final i = label.lastIndexOf(' (');
+    if (i <= 0 || !label.endsWith(')')) return label;
+    return label.substring(0, i);
   }
 
   @override
@@ -193,8 +207,11 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
             Text(
               'يحدث هذا حين يمنح جهازان الرقم نفسه وهما مقطوعان عن الشبكة، '
               'أو حين تُدخل رقماً يدوياً موجوداً على جهاز آخر.\n\n'
-              'لم يُدمج شيء ولن يُدمج تلقائياً. افتح أحد الملفين وغيّر رقمه '
-              'من «تعديل رقم الملف»، واطبع له بطاقة جديدة.',
+              'لم يُدمج شيء ولن يُدمج تلقائياً — أنت من يقرر.\n'
+              'إن كانا مريضين مختلفين: افتح أحدهما وغيّر رقمه من «تعديل رقم '
+              'الملف» واطبع له بطاقة جديدة.\n'
+              'وإن كانا نفس المريض بملفين: اضغط «دمج الملفين» واختر أيهما '
+              'يبقى وأي رقم يبقى — والدمج قابل للفك.',
               key: const Key('fc-dup-note'),
               style: t,
             ),
@@ -220,7 +237,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                     for (final n in e.value)
                       InkWell(
                         onTap: () =>
-                            openPatientProfileByName(context, ref, n),
+                            openPatientProfileByName(context, ref, _plainName(n)),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 3),
                           child: Row(
@@ -239,6 +256,120 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                             ],
                           ),
                         ),
+                      ),
+                    // 🔴 الدمجُ يُعرض **حين يكون الحاملان اثنين بالضبط**:
+                    //  بثلاثةٍ لا يُعرف أيُّهما يُدمج في أيّ، وتخمينُ ذلك
+                    //  على بياناتِ مريضٍ ممنوعٌ. ⇒ يُطلب من المالك أن يفرّق
+                    //  الثالثَ أوّلاً بتغيير رقمه، فتصير الحالةُ ثنائيةً.
+                    // 🔴 **ولا يُعرض لسميَّين — قياسٌ لا احتراز.**
+                    //
+                    //  حين يحمل الرقمَ **مريضان اسمُهما واحدٌ** (صفّان
+                    //  بمعرّفَي هويّةٍ هاتفيّة `p:هاتف:اسم`) فالدمجُ هنا
+                    //  **لا يستطيع التفريقَ بينهما**: مفرداتُه تعمل بالاسم
+                    //  (`getById(name)`)، والاسمُ واحد. ⇒ عرضُ زرٍّ في هذه
+                    //  الحالة يعني دمجاً على ملفٍّ يُختار بالحظّ.
+                    //  فيُحجب **ويُقال ما العمل** — لا حجبٌ صامت.
+                    if (e.value.length == 2 &&
+                        _plainName(e.value[0]) !=
+                            _plainName(e.value[1]))
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton(
+                          key: Key('fc-merge-${e.key}'),
+                          onPressed: () => showMergeSheet(
+                            context,
+                            ref,
+                            nameA: _plainName(e.value[0]),
+                            nameB: _plainName(e.value[1]),
+                            onDone: _measure,
+                          ),
+                          child: const Text('دمج الملفين'),
+                        ),
+                      )
+                    else if (e.value.length == 2)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          'ملفان بنفس الاسم ونفس الرقم — الدمج التلقائي لا '
+                          'يفرّق بينهما. غيّر اسم أحدهما ليتضح (مثلاً بإضافة '
+                          'اسم الأب)، ثم ادمج.',
+                          key: Key('fc-samename-${e.key}'),
+                          style: TextStyle(
+                              fontSize: 11.5, height: 1.6,
+                              color: BrandColors.mut),
+                        ),
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          'ثلاثة ملفات أو أكثر بنفس الرقم — غيّر رقم أحدها '
+                          'أولاً ليصبح الدمج ممكناً بين ملفين واضحين.',
+                          style: TextStyle(
+                              fontSize: 11.5, color: BrandColors.mut),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 6),
+          ],
+
+          // ══════════════════════════════════════════════════════════════
+          //  ③ عمليّاتُ الدمجِ على هذا الجهاز — ومسلكُ الفكّ
+          // ══════════════════════════════════════════════════════════════
+          if (_merges.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Divider(height: 1, color: BrandColors.line),
+            const SizedBox(height: 14),
+            const Text('عمليات الدمج',
+                key: Key('fc-merges-title'),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Text(
+              'فك الدمج يعمل من الجهاز الذي دمجت عليه — لأن سجل الدمج '
+              'يبقى على هذا الجهاز ولا يُرفع، فلا يشغل من مساحة حسابك شيئاً.',
+              style: TextStyle(fontSize: 11.5, height: 1.6, color: BrandColors.mut),
+            ),
+            const SizedBox(height: 8),
+            for (final m in _merges)
+              Container(
+                key: Key('fc-merge-row-${m.id}'),
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: BrandColors.surface2,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: BrandColors.line),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('«${m.fromName}» ← «${m.intoName}»',
+                              style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w900)),
+                          const SizedBox(height: 2),
+                          Text(
+                            m.undone
+                                ? 'مفكوك'
+                                : 'الرقم الباقي: '
+                                    '${m.keptCode.isEmpty ? "بلا رقم" : m.keptCode}',
+                            style: TextStyle(
+                                fontSize: 11.5, color: BrandColors.mut),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!m.undone)
+                      TextButton(
+                        key: Key('fc-unmerge-${m.id}'),
+                        onPressed: () => confirmUnmerge(context, ref,
+                            entry: m, onDone: _measure),
+                        child: const Text('فك الدمج'),
                       ),
                   ],
                 ),
