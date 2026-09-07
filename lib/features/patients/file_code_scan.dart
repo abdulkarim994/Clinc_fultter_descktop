@@ -41,6 +41,8 @@
 ///  فالكسبُ (مسحٌ من أيِّ مكان) لا يوازي الخطرَ (تلويثُ نموذجٍ ماليّ).
 library;
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -98,9 +100,118 @@ FileCodeSubmitOutcome handleFileCodeSubmit(
 
     case FileCodeLookupKind.none:
       onConsumed?.call();
-      _showNotFound(context, ref, res.code!);
+      // م384 — 🔴 **لا يُقال «لا يوجد» قبل سؤال الخادم.** المحليُّ لم يجد،
+      //  فيُسأل الحسابُ في السحابة — والحوارُ يُبنى على جوابه لا على غيابه.
+      //  (وهذا نصُّ مطلبِ المالك: «لا تكتفِ بالبحث المحليِّ وتعتبره إكمالاً».)
+      unawaited(_askServerThenTell(context, ref, res.code!));
+      return FileCodeSubmitOutcome.handled;
+
+    // الحالتان السحابيّتان لا تصلان من [lookupFileCode] المحليّة — تُنتَجان
+    // في [lookupFileCodeFull] داخل `_askServerThenTell`. وذكرُهما هنا يجعل
+    // المُصرِّفَ يمنع نسيانَ فرعٍ لو أُعيد ترتيبُ المسالك يوماً.
+    case FileCodeLookupKind.onServer:
+    case FileCodeLookupKind.unreachable:
+      onConsumed?.call();
+      _showFileCodeInfo(context, res);
       return FileCodeSubmitOutcome.handled;
   }
+}
+
+/// يسأل الخادمَ ثمّ يعرض الجوابَ الصحيح — بثلاثِ نتائجَ لا واحدة.
+///
+/// 🔴 **وشريطُ انتظارٍ لازمٌ لا زينة**: النداءُ الشبكيُّ قد يأخذ ثوانيَ،
+/// وبلا مؤشِّرٍ يظنّ المستخدمُ أنّ المسحَ لم يُقرأ **فيمسح ثانيةً**.
+Future<void> _askServerThenTell(
+  BuildContext context,
+  WidgetRef ref,
+  String code,
+) async {
+  final repos = ref.read(reposProvider);
+  Object? transport;
+  try {
+    transport = ref.read(transportProvider);
+  } catch (_) {
+    transport = null; // وضعٌ محليٌّ أو مزوّدٌ غيرُ مهيَّأ ⇒ محليٌّ بحت.
+  }
+
+  // حوارُ انتظارٍ غيرُ قابلٍ للإلغاء بالنقر خارجَه (فلا يُترك معلَّقاً).
+  var dialogOpen = true;
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => const AlertDialog(
+      key: Key('file-code-asking'),
+      content: Row(children: [
+        SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+        SizedBox(width: 12),
+        Expanded(
+          child: Text('أسأل السحابة عن الرقم…',
+              style: TextStyle(fontSize: 12.5)),
+        ),
+      ]),
+    ),
+  ).then((_) => dialogOpen = false);
+
+  final res = await lookupFileCodeFull(repos.patients, code,
+      transport: transport);
+
+  if (!context.mounted) return;
+  if (dialogOpen) Navigator.of(context, rootNavigator: true).pop();
+  if (!context.mounted) return;
+
+  switch (res.kind) {
+    case FileCodeLookupKind.one:
+      // وصل الصفُّ بمزامنةٍ في أثناء السؤال — حالةٌ سعيدةٌ نادرة.
+      openPatientProfileByName(context, ref, res.soleName!);
+    case FileCodeLookupKind.many:
+      await _showConflict(context, ref, res);
+    case FileCodeLookupKind.none:
+      await _showNotFound(context, ref, res.code ?? code);
+    case FileCodeLookupKind.onServer:
+    case FileCodeLookupKind.unreachable:
+      _showFileCodeInfo(context, res);
+    case FileCodeLookupKind.notACode:
+      break; // لا يقع: الرقمُ طُبّع سلفاً.
+  }
+}
+
+/// 🔴 **إخبارٌ بلا زرِّ إنشاء** — وهذا هو الفرقُ الذي يمنع الملفَّ المكرَّر.
+///
+/// في الحالتين المعروضتين هنا (موجودٌ على الخادم · أو لم نستطع السؤال) لا
+/// يُقدَّم «إنشاءُ ملفٍّ بهذا الرقم» إطلاقاً:
+///   • **موجودٌ على الخادم** ⇒ الإنشاءُ يصنع ملفاً ثانياً لمريضٍ له ملفّ،
+///     ثمّ تصل المزامنةُ فيصير للرقم صاحبان — وهو التعارضُ الذي نتجنّبه.
+///   • **لم نستطع السؤال** ⇒ لا نعلم، والإنشاءُ على جهلٍ **مقامرة**.
+/// والمخرجُ في كلتيهما فعلٌ حقيقيّ: أكمل المزامنةَ · أو تحقّق من الاتصال.
+void _showFileCodeInfo(BuildContext context, FileCodeLookupResult res) {
+  final onServer = res.kind == FileCodeLookupKind.onServer;
+  showDialog<void>(
+    context: context,
+    builder: (dCtx) => AlertDialog(
+      key: Key(onServer ? 'file-code-on-server' : 'file-code-unreachable'),
+      title: Text(
+        onServer
+            ? 'الملف موجود في حسابك ولم يصل هذا الجهاز'
+            : 'تعذّر سؤال السحابة',
+        style: const TextStyle(fontSize: 14),
+      ),
+      content: SingleChildScrollView(
+        child: Text(fileCodeLookupMessage(res),
+            style: const TextStyle(fontSize: 12.5, height: 1.7)),
+      ),
+      actions: [
+        TextButton(
+          key: const Key('file-code-info-close'),
+          onPressed: () => Navigator.pop(dCtx),
+          child: const Text('حسناً'),
+        ),
+      ],
+    ),
+  );
 }
 
 /// حوارُ التعارض — 🔴 **يُعرض ولا يُحسم**.

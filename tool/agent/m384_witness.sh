@@ -99,5 +99,54 @@ sed -i 's/  if (blockedByReadOnly(context, ref)) return;//' lib/features/patient
 check "⑫ الإنشاءُ بلا حراسةِ قراءةٍ ⇒ زرٌّ يُضغط فلا يحدث شيء"
 cp /tmp/fs.bak lib/features/patients/file_code_scan.dart
 
-echo "── الحاصلُ الكلّي: $PASS سقطت كما يجب · $FAIL لم تسقط ──"
+
+# ═══ المرحلةُ الثالثة: شواهدُ المسار السحابيّ ═══
+T=test/m384_cloud_file_code_test.dart
+echo "══ شواهدُ البحثِ السحابيّ ══"
+
+# ⑬ 🔴 خلطُ «تعذّر الاتصال» بـ«لا يوجد» — عطبُ المالكِ بعينه
+cp lib/features/patients/file_code_lookup.dart /tmp/fl.bak
+python3 - <<'PY'
+p='lib/features/patients/file_code_lookup.dart'
+s=open(p,encoding='utf-8').read()
+s=s.replace("""    return FileCodeLookupResult(
+      FileCodeLookupKind.unreachable,
+      code: local.code,
+    );""","    return local;")
+open(p,'w',encoding='utf-8').write(s)
+PY
+check "⑬ انقطاعُ الشبكة يُقال «لا يوجد» ⇒ ملفٌّ ثانٍ لمريضٍ له ملفّ"
+cp /tmp/fl.bak lib/features/patients/file_code_lookup.dart
+
+# ⑭ نزعُ سؤالِ الخادمِ كلِّه ⇒ محليٌّ فقط (ما رفضه المالك)
+cp lib/features/patients/file_code_lookup.dart /tmp/fl.bak
+sed -i 's/^  if (transport is! FileCodeSearchTransport) return local;/  return local;/' lib/features/patients/file_code_lookup.dart
+check "⑭ لا سؤالَ للخادم ⇒ «اكتفى بالبحث المحليّ»"
+cp /tmp/fl.bak lib/features/patients/file_code_lookup.dart
+
+# ⑮ الرقمُ يُرسل خامّاً لا مطبَّعاً ⇒ لا يطابق شيئاً على الخادم
+cp lib/features/patients/file_code_lookup.dart /tmp/fl.bak
+sed -i 's/await transport.searchPatientsByFileCode(local.code!)/await transport.searchPatientsByFileCode(query ?? "")/' lib/features/patients/file_code_lookup.dart
+check "⑮ رقمٌ غيرُ مطبَّعٍ يُرسل ⇒ بحثٌ سحابيٌّ لا يجد شيئاً أبداً"
+cp /tmp/fl.bak lib/features/patients/file_code_lookup.dart
+
+# ⑯ نزعُ ربطِ النقلِ من الواجهة ⇒ خطّافٌ ميّتٌ (الدرسُ المدفوعُ ثمنُه)
+cp lib/features/patients/file_code_scan.dart /tmp/fs.bak
+sed -i 's/transport = ref.read(transportProvider);/transport = null;/' lib/features/patients/file_code_scan.dart
+check "⑯ النقلُ لا يُقرأ من المزوّد ⇒ المسارُ يبدو موجوداً وهو ميّت"
+cp /tmp/fs.bak lib/features/patients/file_code_scan.dart
+
+# ⑰ NoImplement: نزعُ الواجهةِ من النقل الحقيقيّ
+cp lib/data/cloud/supabase_transport.dart /tmp/st.bak
+sed -i 's/^        FileCodeSearchTransport {/        {/' lib/data/cloud/supabase_transport.dart
+check "⑰ SupabaseTransport لا يُنفّذ الواجهةَ ⇒ فحصُ is يفشل دائماً"
+cp /tmp/st.bak lib/data/cloud/supabase_transport.dart
+
+# ⑱ إضافةُ زرِّ إنشاءٍ في حالةِ «موجودٌ على الخادم» ⇒ ملفٌّ مكرَّر
+cp lib/features/patients/file_code_scan.dart /tmp/fs.bak
+sed -i "s/          key: const Key('file-code-info-close'),/          key: const Key('file-code-create'),/" lib/features/patients/file_code_scan.dart
+check "⑱ زرُّ إنشاءٍ مع ملفٍّ موجودٍ على الخادم ⇒ صاحبان للرقم الواحد"
+cp /tmp/fs.bak lib/features/patients/file_code_scan.dart
+
+echo "── الحاصلُ النهائيّ: $PASS سقطت كما يجب · $FAIL لم تسقط ──"
 [ "$FAIL" -eq 0 ] || exit 1

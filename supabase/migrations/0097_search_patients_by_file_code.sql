@@ -72,6 +72,21 @@ comment on function public.search_patients_by_file_code(text) is
   'م384 — بحثُ مريضٍ برقمِ الملفِّ مطابقةً تامّة. INVOKER فوق sync_rows بفلتر '
   'auth.uid()، على نمط search_patients_by_phone حرفياً. قراءةٌ فقط.';
 
--- المنحُ نفسُه الذي لدى نظيرتها بالهاتف — ولا أوسع.
+-- المنحُ: `authenticated` وحدَه.
+--
+-- 🔴 و`revoke ... from public` **لا تكفي** — قياسٌ لا نظر: بعد تطبيق هذه
+--  الهجرة بها وحدَها قِيس `has_function_privilege('anon', …) = true`. والسببُ
+--  أنّ صلاحيات Supabase الافتراضيةَ (`alter default privileges`) تمنح `anon`
+--  **صراحةً** عند إنشاء الدالّة، وسحبُ حقِّ الدور الزائف `public` لا يمسّ
+--  منحةً صريحةً لدورٍ باسمه. ⇒ يلزم سحبٌ باسم `anon`.
+--
+-- ⚠️ وأثرُ ذلك عملياً محدود: الدالّةُ تفلتر بـ`auth.uid()` وهي `null` لدور
+--  `anon` ⇒ صفرُ صفوفٍ على أيِّ حال. فهذا **نظافةُ منحٍ** (تقليلُ سطح
+--  التعرُّض) لا إغلاقُ ثغرةٍ مستغَلّة.
+--
+-- 📌 وملاحظةٌ للمالك: نظيرتُها القائمةُ `search_patients_by_phone`
+--  **ما زالت مكشوفةً لـ`anon`** (مقيسٌ 2026-09-07). لم أُصلحها هنا لأنّها
+--  خارج نطاق ما أُذن به — والبلاغُ مُسجَّل.
 revoke all on function public.search_patients_by_file_code(text) from public;
+revoke all on function public.search_patients_by_file_code(text) from anon;
 grant execute on function public.search_patients_by_file_code(text) to authenticated;

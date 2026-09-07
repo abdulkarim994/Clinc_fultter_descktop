@@ -37,7 +37,8 @@ class SupabaseTransport
         StorageTransport,
         LicenseTransport,
         NotificationsTransport,
-        AccountProbeTransport {
+        AccountProbeTransport,
+        FileCodeSearchTransport {
   SupabaseTransport({
     required this.baseUrl,
     required this.anonKey,
@@ -334,5 +335,27 @@ class SupabaseTransport
   Future<Map<String, Object?>> getAppUpdate() async {
     final data = await _rpc('get_app_update', const {});
     return data is Map ? data.cast<String, Object?>() : const {};
+  }
+
+  /// م384 — `search_patients_by_file_code(p_code)` (هجرة 0097).
+  ///
+  /// 🔴 **لا تلتقط الاستثناءَ هنا**: تعذُّرُ الشبكة يجب أن يصل المستدعيَ كي
+  /// يقول للمستخدم «لم أستطع السؤال» بدل «لا يوجد». والقاعدةُ المقيسةُ في
+  /// هذا المشروع أنّ `catch` صامتاً في طبقة النقل يُحوّل الفشلَ إلى نتيجةٍ
+  /// فارغةٍ تبدو جواباً — وهو بعينه ما نبّه إليه المالك.
+  ///
+  /// وتعيد `SETOF sync_rows` ⇒ لكلِّ عنصرٍ `payload` هي حمولةُ صفِّ المريض،
+  /// وهي ما يعنينا (`name` و`file_code`). ويُترك التسويةُ إلى الطبقة الأعلى.
+  @override
+  Future<List<Map<String, Object?>>> searchPatientsByFileCode(
+      String code) async {
+    final data = await _rpc('search_patients_by_file_code', {'p_code': code});
+    if (data is List) {
+      return [
+        for (final e in data)
+          if (e is Map) e.cast<String, Object?>(),
+      ];
+    }
+    return const [];
   }
 }
