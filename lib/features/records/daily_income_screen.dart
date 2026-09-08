@@ -117,6 +117,9 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         ? ref.watch(dayTablesForProvider(day))
         : dayTablesFromFull(ref.watch(moneyTablesProvider));
     final cur = ref.watch(currencyProvider);
+    // إعادة التصميم الهاتفية قابلة للعكس فوراً من الإعدادات؛ الغياب = التصميم الجديد.
+    final config = ref.watch(appConfigProvider);
+    final mobileDailyCards = config['mobileDailyCards'] != false;
     final all = todayLedgerRows(
       src.records,
       src.prosthetics,
@@ -188,7 +191,9 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                   )
                 : (rows.isEmpty
                       ? _empty('لا نتائج', 'جرّب تعديل البحث أو الفلاتر.')
-                      : _LedgerTable(rows: rows, onRowMenu: _openRowMenu)),
+                      : (mobileDailyCards
+                          ? _LedgerCardList(rows: rows, onRowMenu: _openRowMenu)
+                          : _LedgerTable(rows: rows, onRowMenu: _openRowMenu))),
           ),
         ),
       ],
@@ -1865,6 +1870,212 @@ class _Header extends StatelessWidget {
   }
 }
 
+/// بطاقات دخل اليوم للهاتف: كل حركة تبقى مستقلة، مع عرضٍ مختصر قابل للمس.
+class _LedgerCardList extends StatelessWidget {
+  const _LedgerCardList({required this.rows, this.onRowMenu});
+
+  final List<LedgerRow> rows;
+  final void Function(LedgerRow row)? onRowMenu;
+
+  @override
+  Widget build(BuildContext context) {
+    final seqs = <String>[];
+    var count = 0;
+    for (final row in rows) {
+      if (row.isExpense) {
+        seqs.add('—');
+      } else {
+        count++;
+        seqs.add('$count');
+      }
+    }
+    return ListView.separated(
+      key: const Key('daily-card-list'),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+      itemCount: rows.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 7),
+      itemBuilder: (_, index) => _LedgerCardTile(
+        row: rows[index],
+        seq: seqs[index],
+        n: formatNumber,
+        onMenu: onRowMenu,
+      ),
+    );
+  }
+}
+
+class _LedgerCardTile extends StatelessWidget {
+  const _LedgerCardTile({
+    required this.row,
+    required this.seq,
+    required this.n,
+    this.onMenu,
+  });
+
+  final LedgerRow row;
+  final String seq;
+  final String Function(num) n;
+  final void Function(LedgerRow row)? onMenu;
+
+  @override
+  Widget build(BuildContext context) {
+    final exp = row.isExpense;
+    final muted = BrandColors.mut2;
+    final payment = row.isMixedPay
+        ? MixedPayCell(row: row)
+        : row.kind == 'dp'
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _PayChip(
+                row.effectiveMethod.isEmpty ? row.payment : row.effectiveMethod,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                row.remaining <= 0 ? 'دفعة نهائية' : 'دفعة دين',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: muted,
+                ),
+              ),
+            ],
+          )
+        : _PayChip(row.payment);
+
+    Widget amount(String label, String value, Color color) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(fontSize: 10, color: muted)),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            textDirection: TextDirection.ltr,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: color,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return GestureDetector(
+      key: Key('daily-card-$seq'),
+      onLongPress: onMenu == null ? null : () => onMenu!(row),
+      onSecondaryTapUp: onMenu == null ? null : (_) => onMenu!(row),
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: exp ? const Color(0x337E1F1F) : BrandColors.line,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 25,
+                  height: 25,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: exp
+                        ? const Color.fromRGBO(192, 57, 43, .10)
+                        : const Color.fromRGBO(184, 134, 11, .10),
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: Text(
+                    seq,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: exp ? BrandColors.red : BrandColors.goldDark,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    row.name,
+                    maxLines: 2,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.2,
+                      fontWeight: FontWeight.w800,
+                      color: exp ? BrandColors.red : BrandColors.brandText,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  formatClock(row.timeMs),
+                  textDirection: TextDirection.ltr,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: muted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(Icons.location_on_outlined, size: 14, color: muted),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: Text(
+                    row.clinic,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: muted),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Flexible(child: payment),
+              ],
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 9),
+              child: Divider(height: 1, color: Color(0x14000000)),
+            ),
+            Row(
+              children: [
+                amount(
+                  'القيمة',
+                  exp ? '-${n(row.value)}' : n(row.value),
+                  exp ? BrandColors.red : BrandColors.ink,
+                ),
+                amount('المدفوع', exp ? '—' : n(row.paid), BrandColors.green),
+                amount(
+                  'المتبقي',
+                  exp ? '—' : n(row.remaining),
+                  exp
+                      ? muted
+                      : row.remaining > 0
+                      ? BrandColors.red
+                      : muted,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// جدول يملأ عرض الشاشة (أعمدة بأوزان مرنة، بلا تمرير أفقي) برأسٍ ثابت
 /// أعلاه والصفوف تُمرَّر رأسياً وحدها.
 class _LedgerTable extends StatelessWidget {
@@ -1889,6 +2100,7 @@ class _LedgerTable extends StatelessWidget {
       }
     }
     return Column(
+      key: const Key('daily-table-old'),
       children: [
         const _HeaderRow(),
         Expanded(
