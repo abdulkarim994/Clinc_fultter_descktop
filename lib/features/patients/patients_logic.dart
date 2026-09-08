@@ -876,6 +876,65 @@ Map<String, List<PatientAgg>> nameIndexOf(Map<String, PatientAgg> map) {
   return byName;
 }
 
+/// م392 — هل يبدو ما كُتب **بدايةَ رقمِ ملفّ**؟
+///
+/// مطلبُ المالك: «عند كتابة كود يعطي اقتراحات حسب رقم الكود».
+///
+/// 🔴 والتمييزُ عن رقمِ الهاتف مقصودٌ ومقيس: أرقامُ الملفات تبدأ من **100**
+/// فلا تبدأ بصفرٍ أبداً، وأرقامُ الهواتف هنا تبدأ بـ`09`. ⇒ اشتراطُ أن يكون
+/// أوّلُ محرفٍ رقماً **غيرَ صفر** يفصل الحالتين بلا التباس. ولولاه لظهرت
+/// اقتراحاتُ أرقامِ ملفاتٍ لمن يكتب رقمَ هاتف.
+bool looksLikeFileCodePrefix(String query) {
+  final q = query.trim();
+  if (q.length < 2) return false;
+  var digits = 0;
+  for (var i = 0; i < q.length; i++) {
+    final c = q.codeUnitAt(i);
+    final isDigit = c >= 0x30 && c <= 0x39;
+    if (isDigit) {
+      if (i == 0 && c == 0x30) return false; // يبدأ بصفر ⇒ هاتفٌ لا رقمُ ملفّ
+      if (digits == i) digits++; // الأرقامُ متّصلةٌ من البداية
+      continue;
+    }
+    // بعد الأرقام: أحرفٌ لاتينيّةٌ فقط (لاحقةُ الجهاز).
+    final up = q[i].toUpperCase();
+    final isAlpha = up.codeUnitAt(0) >= 0x41 && up.codeUnitAt(0) <= 0x5A;
+    if (!isAlpha) return false;
+  }
+  return digits >= 2;
+}
+
+/// م392 — نتائجُ البحثِ **برقم الملفّ**، مبنيّةٌ من صفوفِ المرضى المطابقة.
+///
+/// 🔴 **ولا تُوحَّد المكرَّرات**: مطلبُ المالك «مرات يكون مكرر» — فإخفاءُ
+/// الثاني يجعله يفتح ملفاً ويظنّه الوحيد، وهو أخطرُ ما في هذه الميزة.
+///
+/// وتُبنى من خريطةِ المرضى نفسِها لتُعرض بالبطاقةِ ذاتِها (مبلغٌ وزياراتٌ
+/// وآخرُ تاريخ) بلا مسلكِ عرضٍ ثانٍ يفترق عن الأوّل.
+List<LandingResult> fileCodeSearchResults(
+  Iterable<Map<String, Object?>> codeRows, {
+  required Map<String, PatientAgg> patientMap,
+}) {
+  final byName = nameIndexOf(patientMap);
+  final out = <LandingResult>[];
+  final seen = <String>{};
+  for (final r in codeRows) {
+    final nm = '${r['name'] ?? ''}'.trim();
+    if (nm.isEmpty) continue;
+    final aggs = byName[normAr(nm)] ?? const <PatientAgg>[];
+    if (aggs.isEmpty) continue;
+    for (final a in aggs) {
+      // مفتاحُ تفرقةٍ يشمل الهويّةَ والعيادة: سميّان أو ملفّان في عيادتين
+      // يظهران معاً، ولا يتكرّر الصفُّ الواحدُ مرّتين.
+      final key = '${a.name}|${a.identity}|${a.clinic}';
+      if (!seen.add(key)) continue;
+      out.add(LandingResult(
+          a, a.clinic.isNotEmpty ? a.clinic : (a.firstClinic ?? '')));
+    }
+  }
+  return out;
+}
+
 class LandingResult {
   const LandingResult(this.agg, this.clinic);
 

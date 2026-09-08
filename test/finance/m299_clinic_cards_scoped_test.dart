@@ -302,11 +302,21 @@ void main() {
       // أسوأُ من البطء. فيُمنع الترقيمُ حتى ينزل البحثُ إلى القاعدة (ي-5).
       //
       // وهذا الشاهدُ يسقط يومَ يُرقَّم شيءٌ قبل البحث، فيُذكّر بالترتيب.
+      // 🔴 **تحديثُ صياغةٍ لا إضعافُ حارس (م392)**: كان يفحص السطرَ حرفياً
+      //  `patientMap: ref.watch(patientMapProvider)`. وم392 استخرجت الخريطةَ
+      //  إلى متغيّرٍ لأنّ **اقتراحاتِ رقمِ الملفّ** تحتاجها أيضاً — فتغيّر
+      //  الإملاءُ والخاصّيّةُ المحروسةُ كما هي: القراءةُ للخريطة **كاملةً**
+      //  ثمّ تمريرُها للبحث بلا تقصير. ⇒ يُفحص الأمران معاً.
       final code = liveCode(_mobile);
-      expect(code.contains('patientMap: ref.watch(patientMapProvider)'), isTrue,
+      expect(code.contains('ref.watch(patientMapProvider)'), isTrue,
+          reason: '🔴 لم تُقرأ خريطةُ المرضى كاملةً');
+      expect(code.contains('patientMap: patientMap'), isTrue,
           reason: '🔴 البحثُ الشاملُ لم يعد على الخريطة الكاملة ⇒ إن كان '
               'ذلك ترقيماً فهو **يفقد نتائجَ بحثٍ صامتاً**؛ ولا يجوز قبل '
               'وصلِ `patients_fts` (ي-5)');
+      // ولا تقصيرَ تسلّل بين القراءةِ والتمرير.
+      expect(code.contains('patientMapProvider).take('), isFalse,
+          reason: '🔴 ترقيمٌ على الخريطة قبل نزولِ البحث إلى القاعدة');
     });
   });
 }

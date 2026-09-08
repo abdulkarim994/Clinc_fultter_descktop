@@ -152,7 +152,8 @@ void main() {
           child: const MaterialApp(
             home: Directionality(
               textDirection: TextDirection.rtl,
-              child: Scaffold(body: AddRecordScreen()),
+              // المسلكُ الذي يفتحه المالكُ فعلاً: الورقةُ المضغوطةُ على الهاتف.
+              child: Scaffold(body: AddRecordScreen(compact: true)),
             ),
           ),
         ),

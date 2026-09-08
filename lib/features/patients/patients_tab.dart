@@ -405,14 +405,39 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     // م307/ي-5 — البحثُ من القاعدة حين يكفي، وإلا فالمسحُ القديم كما هو.
     // (مطفأٌ افتراضياً: `dbNameSearch` — والغيابُ إطفاءٌ.)
     final dbSearch = ref.watch(dbNameSearchProvider);
-    final results = landingSearchResults(
+    final patientMap = ref.watch(patientMapProvider);
+    final nameResults = landingSearchResults(
       query,
-      patientMap: ref.watch(patientMapProvider),
+      patientMap: patientMap,
       phoneMode: phoneMode,
       normNamesOf: dbSearch
           ? (q) => ref.read(reposProvider).patients.containsNormNames(q)
           : null,
     );
+    // ══════════════════════════════════════════════════════════════════
+    //  م392 — **اقتراحاتٌ برقم الملفّ** (مطلبُ المالك)
+    // ══════════════════════════════════════════════════════════════════
+    //
+    //  حين يبدو المكتوبُ بدايةَ رقمِ ملفّ، تُعرض الملفاتُ المطابقةُ **قبل**
+    //  نتائج الاسم — فهو يبحث برقمٍ لا باسم. و**المكرَّرُ يظهر كلُّه**:
+    //  «مرات يكون مكرر» بحرفه، وإخفاءُ الثاني يجعله يفتح ملفاً ويظنّه
+    //  الوحيدَ — وذاك أخطرُ ما في هذه الميزة.
+    final codeResults = (!phoneMode && looksLikeFileCodePrefix(query))
+        ? fileCodeSearchResults(
+            ref.read(reposProvider).patients.byFileCodePrefix(query),
+            patientMap: patientMap,
+          )
+        : const <LandingResult>[];
+    // ولا يتكرّر صفٌّ ظهر في الاقتراحات ثمّ في نتائج الاسم.
+    final codeKeys = {
+      for (final r in codeResults) '${r.agg.name}|${r.agg.identity}|${r.clinic}'
+    };
+    final results = <LandingResult>[
+      ...codeResults,
+      for (final r in nameResults)
+        if (!codeKeys.contains('${r.agg.name}|${r.agg.identity}|${r.clinic}'))
+          r,
+    ];
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 90),
@@ -493,19 +518,27 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
               side: BorderSide(
                   color: BrandColors.brand600.withValues(alpha: .3)),
             ),
-            child: IconButton(
+            // 🔴 م392 — **بنيةُ زرِّ الفلتر حرفياً** لا `IconButton`.
+            //
+            //  بلاغُ المالك: «أيقونة الـQR صغيرة مقارنةً بالمربّع». والسبب
+            //  أنّ `IconButton` يضيف حشوَ كثافةٍ بصريّةٍ خاصّاً به، فيتّسع
+            //  المربّعُ وتبقى الأيقونةُ صغيرةً داخله — بينما زرُّ الفلتر
+            //  `SizedBox(38×36)` عارٍ. ⇒ تُوحَّد البنيةُ فيتطابق المربّعان
+            //  ويكبر الرمزُ ليملأه.
+            child: InkWell(
               key: const Key('scan-file-code'),
-              tooltip: 'مسح بطاقة المريض',
-              iconSize: 18,
-              constraints: const BoxConstraints(minWidth: 38, minHeight: 36),
-              padding: EdgeInsets.zero,
-              icon: Icon(Icons.qr_code_scanner_rounded,
-                  color: BrandColors.brand600),
-              onPressed: () => scanFileCodeWithCamera(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => scanFileCodeWithCamera(
                 context,
                 ref,
                 // تعذّر المسحُ ⇒ يُركّز الحقلُ فيكتب الرقمَ حيث يقف.
                 onManualEntry: () => searchFocus.requestFocus(),
+              ),
+              child: SizedBox(
+                width: 38,
+                height: 36,
+                child: Icon(Icons.qr_code_scanner_rounded,
+                    size: 22, color: BrandColors.brand600),
               ),
             ),
           ),
@@ -562,7 +595,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                 width: 38,
                 height: 36,
                 child: Icon(Icons.filter_alt_outlined,
-                    size: 16, color: BrandColors.goldDark),
+                    size: 22, color: BrandColors.goldDark),
               ),
             ),
           ),

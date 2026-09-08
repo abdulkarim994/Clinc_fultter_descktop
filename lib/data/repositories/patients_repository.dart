@@ -456,6 +456,32 @@ class PatientsRepository extends BaseRepository {
         : SetFileCodeOutcome.replaced;
   }
 
+  /// م392 — المرضى الذين يبدأ رقمُ ملفِّهم بـ[prefix] — **لاقتراحاتِ البحث**.
+  ///
+  /// 🔴 وتُعيد **كلَّ** المطابقين بلا توحيد: مطلبُ المالك «مرات يكون مكرر»،
+  /// فإخفاءُ الثاني يجعله يفتح ملفاً ويظنّه الوحيد. والحدُّ [limit] يمنع
+  /// قائمةً لا تنتهي حين يكتب رقماً قصيراً.
+  List<Row> byFileCodePrefix(String prefix, {int limit = 25}) {
+    final pfx = prefix.trim().toUpperCase();
+    if (pfx.isEmpty) return const [];
+    try {
+      final uid = db.getOwnerUid();
+      final ownerSql =
+          uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+      // ⚠️ تُهرَّب محارفُ LIKE: مريضٌ رقمُه يحوي `%` مستحيلٌ بصيغتنا، لكنّ
+      //  الإفلاتَ من التهريب عادةٌ سيّئةٌ تُورث.
+      final esc = pfx.replaceAll('%', r'\%').replaceAll('_', r'\_');
+      return db.query(
+        'SELECT * FROM patients '
+        "WHERE file_code LIKE ? ESCAPE '\\' AND _deleted = 0$ownerSql "
+        'ORDER BY file_code LIMIT ?',
+        uid != null ? ['$esc%', uid, limit] : ['$esc%', limit],
+      );
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// م388 — **الأرقامُ التي يحملها أكثرُ من مريضٍ واحد** — إخبارٌ لا حسم.
   ///
   /// ## لماذا يقع التكرارُ أصلاً
