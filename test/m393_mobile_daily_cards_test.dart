@@ -47,16 +47,14 @@ void main() {
     expect(code, contains('children: [for (final column in columns) cell(column)]'));
   });
 
-  test('م395 — زر المتبقي لا يغيّر الفلاتر ويظهر للمختصر فقط', () {
+  test('م396 — زر المتبقي لا يغيّر الفلاتر ويظهر للمختصر فقط', () {
     final code = _live(screen);
     final period = code.substring(code.indexOf('Widget _periodBar'), code.indexOf('Widget _toolbar'));
     expect(period, contains('if (compact)'));
     expect(period, contains("Key('daily-remaining-column')"));
-    expect(period, contains("Text('المتبقي'"));
-    expect(period, contains("Text('المصروفات'"));
-    expect(period, isNot(contains('avatar: Icon(')),
-        reason: '🔴 أيقونة المصروفات تقص الاسم في عرض الهاتف الثابت RTL');
-    expect(period, contains('setState(() => _showRemainingColumn = v)'));
+    expect(period, contains("label: 'المتبقي'"));
+    expect(period, contains("label: 'المصروفات'"));
+    expect(period, contains('() => _showRemainingColumn = !_showRemainingColumn'));
     expect(code, contains('bool _showRemainingColumn = false;'));
   });
 
@@ -88,18 +86,28 @@ void main() {
     expect(row, contains(r"label: 'الاسم الكامل: ${row.name}'"));
   });
 
-  test('م395 — شريط الفترة ثابت ويضم كل أدواته عند المختصر', () {
+  test('م396 — شريط الفترة ثابت بأزرار موحدة ويضم كل أدواته عند المختصر', () {
     final code = _live(screen);
     final period = code.substring(code.indexOf('Widget _periodBar'), code.indexOf('Widget _toolbar'));
+    final button = code.substring(code.indexOf('class _PeriodActionButton'), code.indexOf('class _ToolBtnShell'));
     expect(period, isNot(contains('SingleChildScrollView')));
     expect(period, isNot(contains('Axis.horizontal')));
+    expect(period, isNot(contains('ChoiceChip')));
+    expect(period, isNot(contains('FilterChip')));
     expect(period, contains('padding: const EdgeInsets.symmetric(horizontal: 8)'));
-    expect(period, contains("Expanded(child: seg('كل اليوم', null))"));
-    expect(period, contains("Expanded(child: seg('صباحي', LedgerPeriod.morning))"));
-    expect(period, contains("Expanded(child: seg('مسائي', LedgerPeriod.evening))"));
+    expect(period, contains("periodButton('كل اليوم', null)"));
+    expect(period, contains("periodButton('صباحي', LedgerPeriod.morning)"));
+    expect(period, contains("periodButton('مسائي', LedgerPeriod.evening)"));
+    expect(period, contains('onTap: () => setState(() => _period = period)'));
+    expect(period, contains('() => _showExpenses = !_showExpenses'));
     expect(period, contains('if (compact)'));
     expect(period, contains("Key('daily-remaining-column')"));
     expect(period, contains("Key('daily-expenses-toggle')"));
+    expect(button, contains('height: 36'));
+    expect(button, contains('width: 16'));
+    expect(button, contains('selected ? selectedColor : BrandColors.surface'));
+    expect(button, contains('textAlign: TextAlign.center'));
+    expect(button, contains('Icons.check_rounded'));
   });
 
   test('م395 — بطاقة الرأس بهامش هاتف صغير وفواصل مريحة للمقاييس', () {

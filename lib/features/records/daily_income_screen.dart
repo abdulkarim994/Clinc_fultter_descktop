@@ -865,49 +865,42 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   }
 
   Widget _periodBar({required bool compact}) {
-    Widget seg(String label, LedgerPeriod? p) {
-      final on = _period == p;
-      return Padding(
-        padding: const EdgeInsets.only(left: 6),
-        child: ChoiceChip(
-          label: Text(label, style: const TextStyle(fontSize: 12)),
-          selected: on,
-          onSelected: (_) => setState(() => _period = p),
-        ),
+    Widget periodButton(String label, LedgerPeriod? period) {
+      return _PeriodActionButton(
+        label: label,
+        selected: _period == period,
+        onTap: () => setState(() => _period = period),
       );
     }
 
-    // م395 — توزيع ثابت للهاتف: لا تمرير أفقي، وكل أدوات الفترة متوازنة.
+    // م396 — صف واحد ثابت: كل زر يستعمل الغلاف نفسه ويحجز موضع علامة الاختيار.
     return SizedBox(
       height: 44,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
         child: Row(
           children: [
-            Expanded(child: seg('كل اليوم', null)),
-            Expanded(child: seg('صباحي', LedgerPeriod.morning)),
-            Expanded(child: seg('مسائي', LedgerPeriod.evening)),
+            Expanded(child: periodButton('كل اليوم', null)),
+            Expanded(child: periodButton('صباحي', LedgerPeriod.morning)),
+            Expanded(child: periodButton('مسائي', LedgerPeriod.evening)),
             if (compact)
               Expanded(
-                child: FilterChip(
+                child: _PeriodActionButton(
                   key: const Key('daily-remaining-column'),
-                  label: const Text('المتبقي', style: TextStyle(fontSize: 10.5)),
+                  label: 'المتبقي',
                   selected: _showRemainingColumn,
-                  onSelected: (v) => setState(() => _showRemainingColumn = v),
+                  onTap: () => setState(
+                    () => _showRemainingColumn = !_showRemainingColumn,
+                  ),
                 ),
               ),
             Expanded(
-              child: FilterChip(
+              child: _PeriodActionButton(
                 key: const Key('daily-expenses-toggle'),
-                // م395/ج — الأيقونة كانت تقص أول «المصروفات» في RTL داخل العرض الثابت.
-                label: const Text('المصروفات', style: TextStyle(fontSize: 10.5)),
+                label: 'المصروفات',
                 selected: _showExpenses,
                 selectedColor: BrandColors.red,
-                labelStyle: TextStyle(
-                  color: _showExpenses ? Colors.white : BrandColors.ink,
-                  fontWeight: FontWeight.w700,
-                ),
-                onSelected: (v) => setState(() => _showExpenses = v),
+                onTap: () => setState(() => _showExpenses = !_showExpenses),
               ),
             ),
           ],
@@ -1631,6 +1624,78 @@ class _ToolBtn extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// م396 — زر موحّد لفترات اليوم وإجراءات صف الهاتف؛ يبقى موضع العلامة ثابتاً.
+class _PeriodActionButton extends StatelessWidget {
+  const _PeriodActionButton({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.selectedColor = BrandColors.brand,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Color selectedColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = selected ? Colors.white : BrandColors.ink;
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: 3, end: 3),
+      child: Material(
+        color: selected ? selectedColor : BrandColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: selected ? selectedColor : BrandColors.line),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: SizedBox(
+            height: 36,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
+                children: [
+                  // حجز متماثل: يبقى النص في موضعه سواء ظهرت العلامة أم لا.
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: foreground,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 16,
+                    child: selected
+                        ? const Icon(
+                            Icons.check_rounded,
+                            size: 14,
+                            color: Colors.white,
+                          )
+                        : null,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
