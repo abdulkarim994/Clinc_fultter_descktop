@@ -899,11 +899,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
             Expanded(
               child: FilterChip(
                 key: const Key('daily-expenses-toggle'),
-                avatar: Icon(
-                  Icons.receipt_long_rounded,
-                  size: 14,
-                  color: _showExpenses ? Colors.white : BrandColors.mut,
-                ),
+                // م395/ج — الأيقونة كانت تقص أول «المصروفات» في RTL داخل العرض الثابت.
                 label: const Text('المصروفات', style: TextStyle(fontSize: 10.5)),
                 selected: _showExpenses,
                 selectedColor: BrandColors.red,
