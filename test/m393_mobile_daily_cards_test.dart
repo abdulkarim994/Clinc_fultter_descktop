@@ -1,7 +1,4 @@
-/// م393 — تصميم إدخال اليوم الجديد للهاتف: قائمة بطاقات قابلة للرجوع.
-///
-/// يحرس أن العرض الجديد لا يبدّل حساب الصفوف ولا يفقد القيمة أو المدفوع
-/// أو المتبقي، وأن التصميم القديم يبقى الافتراضي حتى يفعّل المالك البطاقات.
+/// م394 — حراس الجدول المختصر الاختياري للهاتف.
 library;
 
 import 'dart:io';
@@ -17,42 +14,61 @@ void main() {
   const screen = 'lib/features/records/daily_income_screen.dart';
   const settings = 'lib/features/settings/settings_screen.dart';
 
-  test('م393 — الغياب يبقي الجدول القديم وtrue وحدها تشغّل بطاقات الهاتف', () {
+  test('م394 — حُذفت البطاقات ومفتاحها، والغياب يبقي الجدول القديم', () {
     final code = _live(screen);
-    expect(code, contains("config['mobileDailyCards'] == true"));
-    expect(code, contains('mobileDailyCards\n                          ? _LedgerCardList'));
-    expect(code, contains(': _LedgerTable(rows: rows, onRowMenu: _openRowMenu)'));
-    expect(code, contains("Key('daily-card-list')"));
-    expect(code, contains("Key('daily-table-old')"));
+    final settingsCode = _live(settings);
+    expect(code, isNot(contains('_LedgerCardList')));
+    expect(code, isNot(contains('_LedgerCardTile')));
+    expect(code, isNot(contains('mobileDailyCards')));
+    expect(settingsCode, isNot(contains('mobileDailyCards')));
+    expect(settingsCode, isNot(contains('تصميم إدخال اليوم الجديد (الهاتف)')));
+    expect(code, contains("config['mobileDailyCompactTable'] == true"));
+    expect(code, contains("Key(compact ? 'daily-table-compact' : 'daily-table-old')"));
   });
 
-  test('م393 — البطاقة تعرض كل قيم السجل ولا تقص الاسم إلى سطر واحد', () {
-    final code = _live(screen);
-    final card = code.substring(
-      code.indexOf('class _LedgerCardTile'),
-      code.indexOf('class _LedgerTable'),
-    );
-    final nameBlock = card.substring(
-      card.indexOf('row.name'),
-      card.indexOf("const SizedBox(width: 8),", card.indexOf('row.name')),
-    );
-    expect(nameBlock, contains('maxLines: 2'));
-    expect(nameBlock, isNot(contains('overflow: TextOverflow.ellipsis')),
-        reason: '🔴 الاسم في بطاقة الهاتف لا يعود مقصوصاً كسطر الجدول القديم');
-    expect(card, contains("'القيمة'"));
-    expect(card, contains("'المدفوع'"));
-    expect(card, contains("'المتبقي'"));
-    expect(card, contains('row.value'));
-    expect(card, contains('row.paid'));
-    expect(card, contains('row.remaining'));
-    expect(card, contains('onLongPress: onMenu == null ? null : () => onMenu!(row)'));
-  });
-
-  test('م393 — مفتاح تجربة ظاهر في الإعدادات ويحفظ false أو true فقط', () {
+  test('م394 — الإعداد الهاتفي الدقيق يحفظ خيار الجدول المختصر', () {
     final code = _live(settings);
-    expect(code, contains('تصميم إدخال اليوم الجديد (الهاتف)'));
-    expect(code, contains('فعّله لتجربة بطاقات الهاتف الجديدة؛ الجدول السابق هو الافتراضي.'));
-    expect(code, contains("cfg['mobileDailyCards'] == true"));
-    expect(code, contains("'mobileDailyCards': v"));
+    expect(code, contains('الجدول المختصر لإدخال اليوم (الهاتف)'));
+    expect(code, contains('فعّله لتقليل الأعمدة؛ الجدول القديم هو الافتراضي.'));
+    expect(code, contains("cfg['mobileDailyCompactTable'] == true"));
+    expect(code, contains("'mobileDailyCompactTable': v"));
+  });
+
+  test('م394 — الأعمدة الموحدة: المختصر سبعة والمتبقي مشروط فقط فيه', () {
+    final code = _live(screen);
+    final columns = code.substring(code.indexOf('List<_LedgerColumn> _ledgerColumns'), code.indexOf('int _ledgerFlex'));
+    expect(columns, contains('if (!compact || showRemaining) _LedgerColumn.remaining'));
+    for (final column in const ['number', 'time', 'name', 'clinic', 'payment', 'value', 'paid']) {
+      expect(columns, contains('_LedgerColumn.$column'));
+    }
+    expect(columns.indexOf('_LedgerColumn.name'), lessThan(columns.indexOf('_LedgerColumn.clinic')));
+    expect(code, contains("compact ? 'الإجمالي' : 'القيمة'"));
+    expect(code, contains('_HeaderRow(columns: columns, compact: compact)'));
+    expect(code, contains('children: [for (final column in columns) cell(column)]'));
+  });
+
+  test('م394 — زر المتبقي لا يغيّر الفلاتر ويظهر للمختصر فقط', () {
+    final code = _live(screen);
+    final period = code.substring(code.indexOf('Widget _periodBar'), code.indexOf('Widget _toolbar'));
+    expect(period, contains('if (compact)'));
+    expect(period, contains("Key('daily-remaining-column')"));
+    expect(period, contains("Text('المتبقي'"));
+    expect(period, contains('setState(() => _showRemainingColumn = v)'));
+    expect(code, contains('bool _showRemainingColumn = false;'));
+  });
+
+  test('م394 — قيم الجدول والإجراءات تبقى كاملة وبوزن موحد', () {
+    final code = _live(screen);
+    final row = code.substring(code.indexOf('class _LedgerRowTile'), code.indexOf('class _PayChip'));
+    expect(row, contains('MixedPayCell(row: row)'));
+    expect(row, contains("row.remaining <= 0 ? 'دفعة نهائية' : 'دفعة دين'"));
+    expect(row, contains(r"exp ? '- ${n(row.value)}' : n(row.value)"));
+    expect(row, contains(r"exp ? '—' : n(row.paid)"));
+    expect(row, contains(r"exp ? '—' : n(row.remaining)"));
+    expect(row, contains('onLongPress: onMenu == null ? null : () => onMenu!(row)'));
+    expect(row, contains('onSecondaryTapUp: onMenu == null ? null : (_) => onMenu!(row)'));
+    expect(row, contains('textAlign: TextAlign.center'));
+    expect(row, contains('fontWeight: FontWeight.w700'));
+    expect(code, contains('fontWeight: FontWeight.w700, color: fg'));
   });
 }
