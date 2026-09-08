@@ -1034,6 +1034,21 @@ class _ShellTabBar extends ConsumerWidget {
         onSelect: (tab) => _selectTab(ref, tab),
       );
     }
+    // م398 — الشريط الكلاسيكي الفاتح في الهاتف فقط: كبسولة عائمة ذات
+    // مؤشر واحد يتحرك منطقياً مع اتجاه النص. لا يمس هذا فرع الزجاج أو
+    // الكلاسيكي الداكن أو موضع «أعلى» الذي يبقى مطابقاً للتخطيط السابق.
+    if (bottom && !BrandColors.darkMode) {
+      final staff = ref.watch(currentStaffProvider);
+      final tabs = shellTabs
+          .where((tab) => shellTabAllowed(staff, tab.id))
+          .toList();
+      final selected = shellTabAllowed(staff, active) ? active : 'home';
+      return _ClassicSpringTabBar(
+        tabs: tabs,
+        active: selected,
+        onSelect: (tab) => _selectTab(ref, tab),
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         color: Colors.white, // --surface
@@ -1068,6 +1083,147 @@ class _ShellTabBar extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// م398 — نسخة الهاتف الفاتحة فقط. لا تستخدم هذا المكوّن للزجاج أو الداكن؛
+/// لهذين الفرعين مظهرهما وسلوكهما المستقران في [_GlassTabBar] و[_TabItem].
+class _ClassicSpringTabBar extends StatelessWidget {
+  const _ClassicSpringTabBar({
+    required this.tabs,
+    required this.active,
+    required this.onSelect,
+  });
+
+  final List<ShellTab> tabs;
+  final String active;
+  final ValueChanged<ShellTab> onSelect;
+
+  static const _pillKey = Key('classic-spring-active-pill');
+  static const _navKey = Key('classic-spring-nav');
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 450);
+    final selectedIndex = tabs.indexWhere((tab) => tab.id == active);
+    // A stale permission state is corrected by the shell; retaining a safe
+    // visual fallback also avoids an invalid directional offset for one frame.
+    final index = selectedIndex < 0 ? 0 : selectedIndex;
+    return Container(
+      key: _navKey,
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+      constraints: const BoxConstraints(minHeight: 72),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color.fromRGBO(27, 94, 71, .18)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color.fromRGBO(10, 48, 36, .14),
+            blurRadius: 18,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: SizedBox(
+        height: 72,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final tabWidth = constraints.maxWidth / tabs.length;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                // One moving active surface — using `start` keeps its target
+                // correct for both RTL and LTR without mirroring arithmetic.
+                AnimatedPositionedDirectional(
+                  key: _pillKey,
+                  duration: duration,
+                  curve: Curves.easeOutBack,
+                  start: tabWidth * index,
+                  top: 5,
+                  bottom: 5,
+                  width: tabWidth,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE4F2E9),
+                        borderRadius: BorderRadius.circular(19),
+                        border: Border.all(
+                          color: const Color.fromRGBO(201, 162, 75, .72),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    for (final tab in tabs)
+                      Expanded(
+                        child: Semantics(
+                          button: true,
+                          selected: active == tab.id,
+                          label: tab.label,
+                          child: InkWell(
+                            key: Key('classic-spring-tab-${tab.id}'),
+                            onTap: () => onSelect(tab),
+                            borderRadius: BorderRadius.circular(19),
+                            child: _ClassicSpringTabItem(
+                              tab: tab,
+                              active: active == tab.id,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _ClassicSpringTabItem extends StatelessWidget {
+  const _ClassicSpringTabItem({required this.tab, required this.active});
+
+  final ShellTab tab;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 48),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          TabIcon(
+            tab.id,
+            size: 25,
+            color: active ? _ShellTabBar._brand : _ShellTabBar._ink72,
+          ),
+          const SizedBox(height: 3),
+          Text(
+            tab.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.1,
+              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+              color: active ? _ShellTabBar._brand : _ShellTabBar._ink72,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _TabItem extends ConsumerWidget {
