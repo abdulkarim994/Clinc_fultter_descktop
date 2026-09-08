@@ -245,7 +245,9 @@ void main() {
 
       final n = repos.patients.assignMissingFileCodes(fingerprint: 'dev-1');
 
-      expect(n, 1600, reason: '🔴 بقي ${1600 - n} ملفاً بلا رقم');
+      expect(n.granted, 1600,
+          reason: '🔴 بقي ${1600 - n.granted} ملفاً بلا رقم');
+      expect(n.blocked, 0);
       expect(codeOf('م0'), isNotNull);
       expect(codeOf('م1599'), isNotNull);
     });
@@ -271,9 +273,11 @@ void main() {
         db.upsertRecord('patients', {'id': 'ك$i', 'name': 'ك$i'},
             const ['id', 'name']);
       }
-      expect(repos.patients.assignMissingFileCodes(fingerprint: 'd'), 300);
-      expect(repos.patients.assignMissingFileCodes(fingerprint: 'd'), 0,
-          reason: 'متكرّرةُ الأمان: لا عملَ بعد التقارب');
+      expect(repos.patients.assignMissingFileCodes(fingerprint: 'd').granted,
+          300);
+      final again = repos.patients.assignMissingFileCodes(fingerprint: 'd');
+      expect(again.granted, 0, reason: 'متكرّرةُ الأمان: لا عملَ بعد التقارب');
+      expect(again.blocked, 0, reason: 'ولا صفَّ عصيّ — فهو «تمّ» حقيقيّ');
     });
   });
 

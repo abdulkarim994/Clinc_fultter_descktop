@@ -42,6 +42,9 @@ import '../settings/analyses3.dart' show triAnalysesEnabled, triAnalysesPrice;
 import 'patients_tab.dart' show patientsRevProvider;
 import '../staff/staff_gate.dart' show gateStaff;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../../core/device/hardware_id.dart' show HardwareId;
+import 'file_code_field.dart'
+    show FileCodeBox, applyFileCodeAfterSave, suggestedFileCode;
 import '../../core/widgets/locked_field.dart' show LockedField;
 
 /// يفتح ورقة الزيارة السريعة لمريض معلوم الهوية والعيادة.
@@ -122,6 +125,11 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
   final amountCtl = TextEditingController();
   final firstPayCtl = TextEditingController();
 
+  // ── م390 — رقمُ الملفّ يُرى ويُعدَّل قبل الحفظ (نفسُ وحدةِ نموذج الإضافة
+  //  حرفياً، فلا يفترق سلوكُ المسلكين بعد أوّلِ تعديل) ──
+  final fileCodeCtl = TextEditingController();
+  bool fileCodeEdited = false;
+
   // ── نظام «التحاليل الثلاثية» — تحليلٌ واحدٌ ثابتُ الاسم والسعر (معزول مالياً) ──
   bool hasAnalysis = false;
   String analysisPay = 'كاش';
@@ -155,6 +163,16 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
   @override
   void initState() {
     super.initState();
+    // م390 — المرشَّحُ أو رقمُه القائم، بعد أوّل إطار (يحتاج ref).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() => fileCodeCtl.text = suggestedFileCode(
+            ref.read(reposProvider),
+            name: widget.name,
+            phone: widget.phone,
+            fingerprint: HardwareId.raw ?? '',
+          ));
+    });
     final cfg = ref.read(appConfigProvider);
     // م236 — الافتراضُ من القائمة الفعّالة (المرتدَّة عند الفراغ)، فلا
     // يبقى `payment` نصاً فارغاً حين تخلو الإعدادات.
@@ -344,11 +362,22 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
       _snack(e is ArgumentError ? '${e.message}' : 'تعذّر الحفظ');
       return;
     }
+    // ── م390 — تثبيتُ رقمِ الملفِّ بعد نجاحِ الحفظ لا قبله ──
+    final codeOut = applyFileCodeAfterSave(
+      ref.read(reposProvider),
+      name: widget.name,
+      phone: widget.phone,
+      typed: fileCodeCtl.text,
+      edited: fileCodeEdited,
+      fingerprint: HardwareId.raw ?? '',
+    );
     // نبضات الإسقاط: الملف والقوائم والمالية تتحدث فوراً.
     ref.read(patientsRevProvider.notifier).state++;
     ref.read(financeRevProvider.notifier).state++;
     Navigator.of(context).pop();
-    _snack(isDebt ? 'أُضيفت الزيارة وسُجل الدين' : 'تمت إضافة الزيارة');
+    final base = isDebt ? 'أُضيفت الزيارة وسُجل الدين' : 'تمت إضافة الزيارة';
+    // لا تُغيَّر الرسالةُ حين لا شيءَ يُقال (انظر التعليقَ في نموذج الإضافة).
+    _snack(codeOut.message.isNotEmpty ? codeOut.message : base);
   }
 
   /// حقل التاريخ (منتقٍ) — مشترك بين التخطيطات.
@@ -550,6 +579,14 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                 ),
               ),
             ]),
+            // ── م390 — رقمُ الملفّ **بالأعلى تحت الهويّة**، بنفس شكلِ
+            //  نموذجِ الإضافة تماماً فيتطابق المسلكان بصرياً ──
+            const SizedBox(height: 10),
+            FileCodeBox(
+              controller: fileCodeCtl,
+              fieldKey: const Key('qv-file-code'),
+              onChanged: (_) => fileCodeEdited = true,
+            ),
             const SizedBox(height: 14),
 
             // ── صف 1: المعالجة | التاريخ ──

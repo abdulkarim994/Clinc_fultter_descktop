@@ -332,11 +332,19 @@ class PatientsRepository extends BaseRepository {
   ///
   /// والسقفُ يبقى موجوداً لا يُلغى: حسابٌ بمئاتِ الآلاف يبقى محكوماً،
   /// وتكملُ البقيّةُ في الدورة التالية بلا أن تتوقّف الميزةُ عند أحد.
-  int assignMissingFileCodes({
+  ///
+  /// 🔴 **م390 — تُعيد حصيلةً لا عدداً واحداً.** بلاغُ المالك المقيس بصورة:
+  /// الشاشةُ تكتب «ملفات بلا رقم: 1010» ثمّ تقول «كل الملفات لها أرقام —
+  /// لا شيء ينتظر». والسبب أنّ هذه المفردةَ كانت تُعيد **صفراً** في ثلاث
+  /// حالاتٍ مختلفةٍ تماماً: لا شيءَ ينتظر · وضعُ القراءة صدَّها · وكلُّ
+  /// الصفوف عصيّة. فقرأ المُنادي الصفرَ على أنه «تمّ» — وهو ادّعاءٌ كاذب.
+  /// ⇒ الفصلُ هنا في المصدر، والرسالةُ عند المُنادي تُبنى على الحصيلة.
+  FileCodeSweep assignMissingFileCodes({
     required String fingerprint,
     int limit = 5000,
   }) {
-    if (limit <= 0) return 0;
+    const empty = (granted: 0, blocked: 0, readOnly: false);
+    if (limit <= 0) return empty;
     final List<Row> pending;
     try {
       final uid = db.getOwnerUid();
@@ -349,13 +357,14 @@ class PatientsRepository extends BaseRepository {
         uid != null ? [uid, limit] : [limit],
       );
     } catch (_) {
-      return 0; // قراءةٌ متعذّرة ⇒ لا منحَ. لا يُعطَّل شيءٌ آخر.
+      return empty; // قراءةٌ متعذّرة ⇒ لا منحَ. لا يُعطَّل غيرُه.
     }
-    if (pending.isEmpty) return 0;
+    if (pending.isEmpty) return empty;
 
     final suffix = fileCodeSuffixFor(fingerprint);
     var seq = highestFileCodeSeq(); // مرّةً واحدةً — لا في الحلقة.
     var granted = 0;
+    var blocked = 0;
 
     for (final r in pending) {
       final id = '${r['id'] ?? ''}';
@@ -367,13 +376,16 @@ class PatientsRepository extends BaseRepository {
         granted++;
       } on SubscriptionReadOnlyException {
         // وضعُ القراءة: يُهجر الاكتساحُ كلُّه — لا صفٌّ بعده سينجح.
-        return granted;
+        return (granted: granted, blocked: pending.length - granted,
+            readOnly: true);
       } catch (_) {
-        // صفٌّ عصيٌّ (عيادةٌ محميّة مثلاً) ⇒ يُتخطّى ولا يُوقف الدفعة.
+        // صفٌّ عصيٌّ (عيادةٌ غيرُ مفعّلةٍ مثلاً) ⇒ يُتخطّى ولا يُوقف الدفعة،
+        // **ويُعدّ** — فصفرُ الممنوحِ مع عصيٍّ ليس «لا شيء ينتظر».
+        blocked++;
         continue;
       }
     }
-    return granted;
+    return (granted: granted, blocked: blocked, readOnly: false);
   }
 
   /// م388 — **يمنح المريضَ رقماً يختاره المالكُ بنفسه** (لا رقماً تلقائياً).

@@ -27,6 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/device/hardware_id.dart' show HardwareId;
+import '../../core/file_code.dart' show FileCodeSweep;
 import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
@@ -34,6 +35,38 @@ import 'open_patient_profile.dart' show openPatientProfileByName;
 import 'patient_merge.dart' show MergeEntry, listMerges;
 import 'patient_merge_ui.dart' show confirmUnmerge, showMergeSheet;
 import 'patients_tab.dart' show patientsRevProvider;
+
+/// 🔴 م390 — نصُّ ما يُقال بعد الترقيم — **ولا يقول «تمّ» إلا إن تمّ**.
+///
+/// بلاغُ المالك المقيس بصورة: «ملفات بلا رقم: 1010» وتحتها «كل الملفات لها
+/// أرقام — لا شيء ينتظر». والسببُ أنّ الرسالةَ كانت تُبنى على «صفرُ ممنوح»
+/// وحدَه، وهو يقع أيضاً حين **يُمنع** الترقيم. ⇒ تُبنى الآن على الحصيلة
+/// كاملةً وعلى ما بقي فعلاً على الشاشة.
+String sweepMessage(FileCodeSweep out, {required int remaining}) {
+  if (out.readOnly) {
+    return 'لم يُرقَّم شيء — الاشتراك منتهٍ والتطبيق في وضع القراءة. '
+        'جدّد الاشتراك ليعود الترقيم، والقراءة والتصدير يعملان الآن';
+  }
+  if (out.granted > 0 && out.blocked == 0) {
+    return 'مُنح رقم لـ${out.granted} ملفاً. وإن بقي شيء فأعد الضغط';
+  }
+  if (out.granted > 0) {
+    return 'مُنح رقم لـ${out.granted} ملفاً، و${out.blocked} ملفاً لم يُقبل '
+        'الكتابة عليه — غالباً عيادة غير مفعّلة في خطتك. فعّلها من الاشتراك '
+        'ثم أعد الضغط';
+  }
+  if (out.blocked > 0) {
+    return 'لم يُرقَّم شيء: ${out.blocked} ملفاً لم يُقبل الكتابة عليه — '
+        'غالباً عيادة غير مفعّلة في خطتك. فعّلها من الاشتراك ثم أعد الضغط';
+  }
+  // صفرُ ممنوحٍ وصفرُ عصيٍّ: إمّا لا شيءَ ينتظر فعلاً، وإمّا بقي شيءٌ
+  // ولم يُلمس — ولا يُقال «تمّ» في الثانية.
+  if (remaining > 0) {
+    return 'لم يتغيّر شيء ولا يزال $remaining ملفاً بلا رقم — '
+        'أعد فتح الصفحة، وإن تكرر فأبلغ الدعم';
+  }
+  return 'كل الملفات لها أرقام — لا شيء ينتظر';
+}
 
 /// لوحةُ أرقام الملفّات — تُركَّب في الإعدادات على المنصّتين معاً.
 class FileCodesSection extends ConsumerStatefulWidget {
@@ -84,29 +117,24 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
   Future<void> _assignRest() async {
     if (blockedByReadOnly(context, ref)) return;
     setState(() => _busy = true);
-    var n = 0;
+    FileCodeSweep? out;
     try {
-      n = ref.read(reposProvider).patients.assignMissingFileCodes(
+      out = ref.read(reposProvider).patients.assignMissingFileCodes(
             fingerprint: HardwareId.raw ?? '',
           );
     } catch (_) {
-      n = -1;
+      out = null;
     }
     if (!mounted) return;
     setState(() => _busy = false);
-    if (n >= 0) {
-      ref.read(patientsRevProvider.notifier).state++;
-      _measure();
-      showAppToast(
-        context,
-        n == 0
-            ? 'كل الملفات لها أرقام — لا شيء ينتظر'
-            : 'مُنح رقم لـ$n ملفاً. وإن بقي شيء فأعد الضغط',
-      );
-    } else {
+    if (out == null) {
       showAppToast(context,
-          'تعذّر الترقيم — تحقق من مساحة الجهاز ثم أعد المحاولة');
+          'تعذّر الترقيم — أعد المحاولة، وإن تكرر فأبلغ الدعم');
+      return;
     }
+    ref.read(patientsRevProvider.notifier).state++;
+    _measure();
+    showAppToast(context, sweepMessage(out, remaining: _missing));
   }
 
   /// 🔴 يُزيل لصيقةَ الهاتف «سالم (1234)» فيعود الاسمُ كما هو في القاعدة.

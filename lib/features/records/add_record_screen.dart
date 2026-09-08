@@ -14,6 +14,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import '../desktop/desktop_gate.dart' show isDesktopUi;
+import '../../core/device/hardware_id.dart' show HardwareId;
+import '../patients/file_code_field.dart'
+    show FileCodeBox, applyFileCodeAfterSave, suggestedFileCode;
 import '../desktop/widgets/add_record_dock.dart'
     show addRecordDockProvider, AddRecordDockRequest;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -254,6 +257,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   @override
   void initState() {
     super.initState();
+    // م390 — المرشَّحُ يظهر فورَ فتحِ النموذج (بعد أوّل إطار: يحتاج ref).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(_refreshFileCode);
+    });
     // م100 — وضع التعديل: تعبئة النموذج من السجل الأصلي فوراً.
     final e = widget.editEntry;
     if (e != null) _prefillFromEntry(e, widget.editDebt);
@@ -334,6 +341,31 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   final nameCtl = TextEditingController();
   final phoneCtl = TextEditingController();
+
+  // ══════════════════════════════════════════════════════════════════
+  //  م390 — رقمُ الملفِّ **يُرى قبل الحفظ** (مطلبُ المالك)
+  // ══════════════════════════════════════════════════════════════════
+  //
+  //  🔴 والمعروضُ **مرشَّحٌ لا محجوز**: لو كُتب في القاعدة عند فتح النموذج
+  //  لضاع كلَّما أُغلق النموذجُ بلا حفظ، فتتقطّع الأرقامُ بلا سبب.
+  //  ⇒ يُثبَّت عند الحفظ وحدَه عبر [applyFileCodeAfterSave].
+  final fileCodeCtl = TextEditingController();
+
+  /// هل كتب المستخدمُ رقماً بيده؟ يفرّق «لم يطلب رقماً بعينه» عن «طلبه».
+  bool fileCodeEdited = false;
+
+  /// يُحدّث المرشَّحَ حين يتغيّر الاسمُ أو الهاتف — **ولا يدهس ما كتبه**.
+  void _refreshFileCode() {
+    if (widget.editEntry != null) return; // تعديلُ سجلٍّ لا يُرقّم من جديد
+    if (fileCodeEdited) return;
+    final next = suggestedFileCode(
+      ref.read(reposProvider),
+      name: nameCtl.text,
+      phone: phoneCtl.text,
+      fingerprint: HardwareId.raw ?? '',
+    );
+    if (next != fileCodeCtl.text) fileCodeCtl.text = next;
+  }
   final phone2Ctl = TextEditingController();
   final amountCtl = TextEditingController();
   final firstPayCtl = TextEditingController();
@@ -478,6 +510,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   // ── الاقتراحات (الهاتف أولاً + الاسم) ──
   void _refreshNameSuggestions(String q) {
+    _refreshFileCode();
     // م231 — المصدرُ المذكّرُ المشترك بدل ثلاثِ قراءاتٍ كاملةٍ **لكلِّ حرف**.
     final tb = ref.read(moneyTablesProvider);
     setState(() {
@@ -497,6 +530,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   }
 
   void _refreshPhoneSuggestions(String phone) {
+    _refreshFileCode();
     // م167/ب — مريضٌ مربوط فعلاً ⇒ كتابة الهاتف لا تفتح اقتراحات جديدة
     // (اختيار الاسم يلغي اقتراحات الهاتف والعكس — مصدرٌ واحدٌ نشط).
     if (selectedPatient.isNotEmpty) {
@@ -916,7 +950,22 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       }
 
       final result = saveNewRecord(repos, config, input);
-      _snack(result.message);
+      // ── م390 — تثبيتُ رقمِ الملفِّ **بعد** حفظِ الزيارة لا قبلها ──
+      //  الترتيبُ مقصود: لو أُوقف حفظُ زيارةٍ لأنّ رقمَ ملفٍّ مأخوذ لتعطّلت
+      //  العيادةُ على مريضٍ واقف. والرقمُ مفتاحُ بحثٍ لا مال.
+      final codeOut = applyFileCodeAfterSave(
+        repos,
+        name: input.name,
+        phone: input.phone,
+        typed: fileCodeCtl.text,
+        edited: fileCodeEdited,
+        fingerprint: HardwareId.raw ?? '',
+      );
+      // 🔴 **ولا تُغيَّر رسالةُ الحفظ حين لا شيءَ يُقال.** ألحقتُ الرقمَ
+      //  بها أوّلاً فكسرتُ نصّاً تعتمده اختباراتٌ قائمة (م90) — والأهمُّ
+      //  أنّ الرقمَ **مرئيٌّ في الحقلِ قبل الحفظ** أصلاً، فإلحاقُه ضجيجٌ.
+      //  ⇒ لا يُقال شيءٌ إلا حين يختلف الواقعُ عمّا رآه المستخدم.
+      _snack(codeOut.message.isNotEmpty ? codeOut.message : result.message);
       // م34 — تذكّر آخر معالجة اختارها المستخدم (تفضيل محلي فوري).
       rememberTreatment(ref.read(localDbProvider), service);
       ref.read(patientsRevProvider.notifier).state++;
@@ -924,6 +973,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         nameCtl.clear();
         phoneCtl.clear();
         phone2Ctl.clear();
+        // م390 — الرقمُ التالي للمريض القادم، وعلمُ التعديل يُصفَّر.
+        fileCodeEdited = false;
+        fileCodeCtl.clear();
         amountCtl.clear();
         firstPayCtl.clear();
         labValueCtl.clear();
@@ -945,6 +997,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         hasAnalysis = false;
         analysisPay = 'كاش';
       });
+      _refreshFileCode(); // مرشَّحُ المريض القادم
       // في الورقة السفلية: تُغلق بعد حفظٍ ناجح (جدول الدخل يتحدّث عبر
       // patientsRevProvider). خارج الورقة (onSaved == null) لا أثر.
       if (keepOpen) {
@@ -1388,6 +1441,20 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   ),
                 ],
               ),
+              // ── م390 — رقمُ الملفّ: **صفٌّ مستقلٌّ تحت الهويّة مباشرةً** ──
+              //
+              //  🔴 ولماذا صفٌّ مستقلٌّ لا عمودٌ خامسٌ في الشبكة: شبكةُ
+              //  الأرباع/الأنصاف مضبوطةٌ بعنايةٍ (م167)، وحشرُ حقلٍ خامسٍ
+              //  يضغط الاسمَ والهاتفَ على الهاتف المحمول. والصفُّ المستقلُّ
+              //  **واحدٌ في المنصّتين** فيتطابق شكلُهما بلا اجتهاد.
+              if (widget.editEntry == null) ...[
+                const SizedBox(height: 10),
+                FileCodeBox(
+                  controller: fileCodeCtl,
+                  fieldKey: const Key('rec-file-code'),
+                  onChanged: (_) => fileCodeEdited = true,
+                ),
+              ],
               if (showPhone2) ...[
                 const SizedBox(height: 8),
                 Row(
@@ -2802,6 +2869,20 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             Expanded(child: nameField),
             const SizedBox(width: 12),
             Expanded(child: phoneField),
+            // 🔴 م390 — رقمُ الملفِّ **عمودٌ خامسٌ ضيّقٌ داخل صفِّ الهويّة**
+            //  لا صفّاً مستقلاً: لوحُ المكتب يجب أن يسع في 1366×768 بلا
+            //  تمرير (م146)، والصفُّ المستقلُّ أخرج زرَّ الحفظ 48 بكسل فوق
+            //  الميزانية — قِيس بسقوطِ حارسِها. وعرضُه ثابتٌ صغيرٌ فلا
+            //  يزاحم الأرباعَ الأربعة.
+            if (widget.editEntry == null) ...[
+              const SizedBox(width: 12),
+              FileCodeBox(
+                controller: fileCodeCtl,
+                fieldKey: const Key('rec-file-code'),
+                compact: true,
+                onChanged: (_) => fileCodeEdited = true,
+              ),
+            ],
           ],
         ),
         if (showPhone2) ...[const SizedBox(height: 8), phone2Row],
