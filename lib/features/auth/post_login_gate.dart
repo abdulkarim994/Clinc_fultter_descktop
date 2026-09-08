@@ -16,6 +16,8 @@
 /// النظيفة قبل أي حكم.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
+
 import 'dart:async' show StreamSubscription, Timer, unawaited;
 
 import 'package:flutter/material.dart';
@@ -25,9 +27,11 @@ import '../../app/providers.dart';
 import '../../data/sync/transport.dart' show AccountProbeTransport;
 import '../../data/license/clinic_access.dart';
 import '../../data/license/license_state.dart'
-    show currentLicenseProvider, kLicenseRecheckEvery, licensePokeSourceProvider;
+    show
+        currentLicenseProvider,
+        kLicenseRecheckEvery,
+        licensePokeSourceProvider;
 import '../xrays/storage_meter.dart' show humanBytesAr;
-import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../core/locked_services.dart'
     show
         kLockedServices,
@@ -35,7 +39,10 @@ import '../../core/locked_services.dart'
         kVariablePriceServices,
         kZeroPriceLabel;
 import 'license_service.dart'
-    show LicenseGateResult, LicenseSnapshot, LicenseException,
+    show
+        LicenseGateResult,
+        LicenseSnapshot,
+        LicenseException,
         StorageOverLimitException;
 import 'idle_lock.dart' show IdleLockScope, lockedProvider, hasLockVerifier;
 import 'lock_prefs.dart' show biometricEnabled, lockOnStartEnabled;
@@ -52,7 +59,8 @@ import '../patients/patients_tab.dart'
         patientSearchProvider,
         patientsRevProvider;
 import '../queue/queue_screen.dart' show queueRevProvider;
-import '../notifications/notification_center.dart' show showPendingNotifications;
+import '../notifications/notification_center.dart'
+    show showPendingNotifications;
 import '../shell/app_shell.dart';
 import 'onboarding_service.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -108,6 +116,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     with WidgetsBindingObserver {
   _GateState _state = _GateState.loading;
   bool _welcomeOut = false;
+
   /// م318/ب — أثناء تنفيذ «إصلاح واستعادة».
   bool _repairing = false;
   // المرحلة هـ — لقطةٌ واحدةٌ لتسلسل إشعارات فتح التطبيق: تشتعل مرةً فقط
@@ -928,14 +937,22 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           children: [
             Icon(
               Icons.sd_storage_rounded,
-              color: activated ? _gold : _softRed,
+              color: activated
+                  ? (GlassColors.active(dctx)
+                        ? GlassColors.of(dctx).gold
+                        : _gold)
+                  : (GlassColors.active(dctx)
+                        ? GlassColors.of(dctx).red
+                        : _softRed),
               size: 22,
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(activated
-                  ? 'فُعّل الاشتراك — لكن المساحة ممتلئة'
-                  : 'المساحة أكبر من الخطة الجديدة'),
+              child: Text(
+                activated
+                    ? 'فُعّل الاشتراك — لكن المساحة ممتلئة'
+                    : 'المساحة أكبر من الخطة الجديدة',
+              ),
             ),
           ],
         ),
@@ -946,11 +963,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             Text(
               activated
                   ? 'تم تفعيل اشتراكك بنجاح وحدودُ خطتك الجديدة سارية. '
-                    'لكن مساحتك المستخدمة تتجاوز حصة الخطة، فرفعُ صورٍ '
-                    'جديدة سيبقى متوقفاً حتى تحرّر مساحة. بياناتك كلها '
-                    'سليمة ولن يُحذف منها شيء تلقائياً.'
+                        'لكن مساحتك المستخدمة تتجاوز حصة الخطة، فرفعُ صورٍ '
+                        'جديدة سيبقى متوقفاً حتى تحرّر مساحة. بياناتك كلها '
+                        'سليمة ولن يُحذف منها شيء تلقائياً.'
                   : 'لم يُفعَّل الكود ولم يتغيّر اشتراكك — بياناتك كلها '
-                    'سليمة ولن يُحذف منها شيء تلقائياً.',
+                        'سليمة ولن يُحذف منها شيء تلقائياً.',
               style: const TextStyle(fontSize: 12.5, height: 1.7),
             ),
             const SizedBox(height: 10),
@@ -959,22 +976,24 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             row(
               'الزائد عن الحصة',
               humanBytesAr(e.overBytes),
-              color: _softRed,
+              color: (GlassColors.active(dctx)
+                  ? GlassColors.of(dctx).red
+                  : _softRed),
             ),
             const SizedBox(height: 10),
             Text(
               activated
                   ? 'أمامك خياران:\n'
-                    '١) حرّر مساحة: احذف صوراً لا تحتاجها فيعود الرفع '
-                    'تلقائياً.\n'
-                    '٢) مساحة إضافية: راجع مزوّد الخدمة لإضافة مساحةٍ '
-                    'فوق حصة خطتك.'
+                        '١) حرّر مساحة: احذف صوراً لا تحتاجها فيعود الرفع '
+                        'تلقائياً.\n'
+                        '٢) مساحة إضافية: راجع مزوّد الخدمة لإضافة مساحةٍ '
+                        'فوق حصة خطتك.'
                   : 'أمامك خياران:\n'
-                    '١) حرّر مساحة: احذف صوراً لا تحتاجها من التطبيق حتى '
-                    'يصير استهلاكك ضمن الحصة الجديدة، ثم أدخل الكود نفسه '
-                    'مجدداً (ما زال صالحاً).\n'
-                    '٢) مساحة إضافية: راجع مزوّد الخدمة لإضافة مساحةٍ فوق '
-                    'الخطة، ثم أعد المحاولة.',
+                        '١) حرّر مساحة: احذف صوراً لا تحتاجها من التطبيق حتى '
+                        'يصير استهلاكك ضمن الحصة الجديدة، ثم أدخل الكود نفسه '
+                        'مجدداً (ما زال صالحاً).\n'
+                        '٢) مساحة إضافية: راجع مزوّد الخدمة لإضافة مساحةٍ فوق '
+                        'الخطة، ثم أعد المحاولة.',
               style: const TextStyle(fontSize: 12.5, height: 1.8),
             ),
           ],
@@ -1332,17 +1351,21 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           children: [
             // ── login-bg: التدرج 160° بثلاث محطات — حرفياً ──
             Positioned.fill(
-              child: DecoratedBox(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment(-0.34, -0.94),
-                    end: Alignment(0.34, 0.94),
-                    stops: [0.0, 0.6, 1.0],
-                    colors: [
-                      Color(0xFF15604A),
-                      Color(0xFF0A3024),
-                      Color(0xFF071E16),
-                    ],
+              child: GlassBackdrop(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: GlassColors.active(context)
+                        ? null
+                        : const LinearGradient(
+                            begin: Alignment(-0.34, -0.94),
+                            end: Alignment(0.34, 0.94),
+                            stops: [0.0, 0.6, 1.0],
+                            colors: [
+                              Color(0xFF15604A),
+                              Color(0xFF0A3024),
+                              Color(0xFF071E16),
+                            ],
+                          ),
                   ),
                 ),
               ),
@@ -1350,7 +1373,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             // ── login-header-pattern: النقش الهندسي الذهبي (شفافية 7%) ──
             Positioned.fill(
               child: IgnorePointer(
-                child: CustomPaint(painter: _GoldPatternPainter()),
+                child: CustomPaint(
+                  painter: GlassColors.active(context)
+                      ? null
+                      : _GoldPatternPainter(),
+                ),
               ),
             ),
             // المحتوى — بطاقة متوسطة (padding: 24px 16px كالأصل).
@@ -1390,33 +1417,46 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     required Widget child,
     double maxWidth = 360,
     EdgeInsets padding = const EdgeInsets.fromLTRB(28, 40, 28, 40),
-  }) => Container(
+  }) => ConstrainedBox(
     constraints: BoxConstraints(maxWidth: maxWidth),
-    width: double.infinity,
-    padding: padding,
-    decoration: BoxDecoration(
-      color: Colors.white,
+    child: GlassPanel(
       borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: const Color.fromRGBO(20, 80, 59, .12)),
-      boxShadow: const [
-        BoxShadow(
-          color: Color.fromRGBO(10, 48, 36, .06),
-          blurRadius: 8,
-          offset: Offset(0, 2),
-        ),
-      ],
+      child: Container(
+        width: double.infinity,
+        padding: padding,
+        decoration: GlassColors.active(context)
+            ? null
+            : BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(
+                  color: const Color.fromRGBO(20, 80, 59, .12),
+                ),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color.fromRGBO(10, 48, 36, .06),
+                    blurRadius: 8,
+                    offset: Offset(0, 2),
+                  ),
+                ],
+              ),
+        child: child,
+      ),
     ),
-    child: child,
   );
 
   // ── .pg-spinner: حلقة 44px بسماكة 3 — مسار ذهبي 22% ورأس ذهبي ─────────────
-  Widget _pgSpinner() => const SizedBox(
+  Widget _pgSpinner() => SizedBox(
     width: 44,
     height: 44,
     child: CircularProgressIndicator(
       strokeWidth: 3,
-      color: _gold,
-      backgroundColor: Color.fromRGBO(201, 162, 75, .22),
+      color: (GlassColors.active(context)
+          ? GlassColors.of(context).gold
+          : _gold),
+      backgroundColor: (GlassColors.active(context)
+          ? GlassColors.of(context).gold.withValues(alpha: .22)
+          : const Color.fromRGBO(201, 162, 75, .22)),
     ),
   );
 
@@ -1432,7 +1472,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               'أُوقف هذا الحساب من الإدارة. للتواصل أو رفع الحظر راجع مزوّد '
               'الخدمة — لا يمكن استخدام التطبيق حتى فكّ الحظر.',
           icon: Icons.block_rounded,
-          tint: _softRed,
+          tint: (GlassColors.active(context)
+              ? GlassColors.of(context).red
+              : _softRed),
         );
       case LicenseGateResult.frozen:
         return (
@@ -1441,7 +1483,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               'جُمّد اشتراكك مؤقتاً من الإدارة. إلغاء التجميد يعيد الوصول '
               'فوراً — أو فعّل بكودٍ جديد.',
           icon: Icons.ac_unit_rounded,
-          tint: _gold,
+          tint: (GlassColors.active(context)
+              ? GlassColors.of(context).gold
+              : _gold),
         );
       case LicenseGateResult.offlineExpired:
         return (
@@ -1450,7 +1494,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               'مضت فترة السماح دون اتصال بالخادم. اتصل بالإنترنت مرةً '
               'ليتحقق التطبيق من اشتراكك، أو أدخل كود تفعيل.',
           icon: Icons.wifi_off_rounded,
-          tint: _gold,
+          tint: (GlassColors.active(context)
+              ? GlassColors.of(context).gold
+              : _gold),
         );
       case LicenseGateResult.clockTampered:
         return (
@@ -1459,7 +1505,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               'ساعة الجهاز أقدم مما ينبغي. اضبط تاريخ الجهاز ووقته على '
               'الصحيح ثم أعد المحاولة، أو اتصل بالإنترنت للتحقق.',
           icon: Icons.schedule_rounded,
-          tint: _softRed,
+          tint: (GlassColors.active(context)
+              ? GlassColors.of(context).red
+              : _softRed),
         );
       case LicenseGateResult.sessionRevoked:
         return (
@@ -1468,7 +1516,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               'أنهت الإدارة جلسات هذا الحساب على كل الأجهزة. بياناتك محفوظة '
               'كما هي — سجّل الدخول من جديد للمتابعة.',
           icon: Icons.logout_rounded,
-          tint: _softRed,
+          tint: (GlassColors.active(context)
+              ? GlassColors.of(context).red
+              : _softRed),
         );
       case LicenseGateResult.deviceLimit:
         return (
@@ -1480,7 +1530,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               'الإدارة إعادة تعيين أجهزتك أو رفع الحد، ثم أعد المحاولة. '
               'أجهزتك المسجَّلة تبقى كما هي مهما أعدتَ التثبيت أو الدخول.',
           icon: Icons.devices_other_rounded,
-          tint: _softRed,
+          tint: (GlassColors.active(context)
+              ? GlassColors.of(context).red
+              : _softRed),
         );
       default: // needsActivation / none / expired
         return (
@@ -1489,7 +1541,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               'أدخل كود التفعيل لبدء استخدام التطبيق. إن انتهى اشتراكك '
               'فأدخل كوداً جديداً لتجديده.',
           icon: Icons.vpn_key_rounded,
-          tint: _gold,
+          tint: (GlassColors.active(context)
+              ? GlassColors.of(context).gold
+              : _gold),
         );
     }
   }
@@ -1503,8 +1557,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(Icons.system_update_rounded,
-              size: 42, color: BrandColors.brand700),
+          Icon(
+            Icons.system_update_rounded,
+            size: 42,
+            color: (GlassColors.active(context)
+                ? GlassColors.of(context).brandIcon
+                : GlassColors.of(context).brand700),
+          ),
           const SizedBox(height: 12),
           const Text(
             'تحديثٌ مطلوب للمتابعة',
@@ -1516,14 +1575,20 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             'هذه النسخة لم تعد مدعومة. حدِّث التطبيق للاستمرار — '
             'بياناتُك كلُّها محفوظةٌ على جهازك ولن يضيع منها شيء.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12.5, color: BrandColors.mut),
+            style: TextStyle(
+              fontSize: 12.5,
+              color: GlassColors.of(context).mut,
+            ),
           ),
           if (_minVersion.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text(
               'أدنى نسخة مدعومة: $_minVersion · نسختك: $appVersion',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: GlassColors.of(context).mut2,
+              ),
             ),
           ],
           const SizedBox(height: 14),
@@ -1531,8 +1596,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             FilledButton.icon(
               key: const Key('must-update-download'),
               onPressed: () => unawaited(
-                  launchUrl(Uri.parse(_updateUrl),
-                      mode: LaunchMode.externalApplication)),
+                launchUrl(
+                  Uri.parse(_updateUrl),
+                  mode: LaunchMode.externalApplication,
+                ),
+              ),
               icon: const Icon(Icons.download_rounded, size: 18),
               label: const Text('تحميل التحديث'),
             ),
@@ -1566,10 +1634,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           Text(
             c.title,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.w800,
-              color: _brand700,
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).brandText
+                  : _brand700),
             ),
           ),
           const SizedBox(height: 8),
@@ -1579,7 +1649,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             style: TextStyle(
               fontSize: 12.5,
               height: 1.6,
-              color: _ink.withValues(alpha: .8),
+              color:
+                  (GlassColors.active(context)
+                          ? GlassColors.of(context).ink
+                          : _ink)
+                      .withValues(alpha: .8),
             ),
           ),
           const SizedBox(height: 18),
@@ -1593,27 +1667,38 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             decoration: InputDecoration(
               hintText: 'DENT-XXXX-XXXX-XXXX',
               hintStyle: TextStyle(
-                color: _ink.withValues(alpha: .35),
+                color:
+                    (GlassColors.active(context)
+                            ? GlassColors.of(context).ink
+                            : _ink)
+                        .withValues(alpha: .35),
                 letterSpacing: 1.5,
                 fontFamily: 'monospace',
               ),
               filled: true,
-              fillColor: Colors.white,
+              fillColor: (GlassColors.active(context)
+                  ? GlassColors.of(context).surface
+                  : Colors.white),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 14,
                 vertical: 14,
               ),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: BrandColors.line),
+                borderSide: BorderSide(color: GlassColors.of(context).line),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: BrandColors.line),
+                borderSide: BorderSide(color: GlassColors.of(context).line),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: _brand, width: 1.6),
+                borderSide: BorderSide(
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).brand600
+                      : _brand),
+                  width: 1.6,
+                ),
               ),
             ),
             style: const TextStyle(
@@ -1630,8 +1715,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               _activationError,
               key: const Key('activation-error'),
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: _softRed,
+              style: TextStyle(
+                color: (GlassColors.active(context)
+                    ? GlassColors.of(context).red
+                    : _softRed),
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
               ),
@@ -1643,7 +1730,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             child: FilledButton(
               key: const Key('activation-submit'),
               style: FilledButton.styleFrom(
-                backgroundColor: _brand,
+                backgroundColor: (GlassColors.active(context)
+                    ? GlassColors.of(context).brand600
+                    : _brand),
                 foregroundColor: Colors.white,
                 minimumSize: const Size.fromHeight(48),
               ),
@@ -1673,7 +1762,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             child: Text(
               'تسجيل الخروج',
               style: TextStyle(
-                color: _ink.withValues(alpha: .6),
+                color:
+                    (GlassColors.active(context)
+                            ? GlassColors.of(context).ink
+                            : _ink)
+                        .withValues(alpha: .6),
                 fontSize: 12.5,
               ),
             ),
@@ -1705,44 +1798,56 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               height: 56,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: _gold.withValues(alpha: .16),
+                color:
+                    (GlassColors.active(context)
+                            ? GlassColors.of(context).gold
+                            : _gold)
+                        .withValues(alpha: .16),
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.storefront_rounded,
                 size: 28,
-                color: _gold,
+                color: (GlassColors.active(context)
+                    ? GlassColors.of(context).gold
+                    : _gold),
               ),
             ),
           ),
           const SizedBox(height: 14),
-          const Text(
+          Text(
             'اختر عياداتك النشطة',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.w800,
-              color: _brand700,
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).brandText
+                  : _brand700),
             ),
           ),
           const SizedBox(height: 8),
           Text(
             all.length > max
                 ? 'خطتك الحالية تسمح بـ$max '
-                    '${max == 1 ? 'عيادة نشطة' : 'عيادات نشطة'} '
-                    'ولديك ${all.length}. اختر ما يبقى نشطاً للكتابة؛ '
-                    'العيادات الأخرى تتحول للقراءة فقط: بياناتها القديمة '
-                    'محفوظة ومتاحة للعرض والبحث، ولا يمكن إضافة بيانات '
-                    'جديدة فيها. لا يُحذف أي شيء.'
+                      '${max == 1 ? 'عيادة نشطة' : 'عيادات نشطة'} '
+                      'ولديك ${all.length}. اختر ما يبقى نشطاً للكتابة؛ '
+                      'العيادات الأخرى تتحول للقراءة فقط: بياناتها القديمة '
+                      'محفوظة ومتاحة للعرض والبحث، ولا يمكن إضافة بيانات '
+                      'جديدة فيها. لا يُحذف أي شيء.'
                 // م194 — الحدّ اتّسع (ترقية): لا زائد هنا، بل خاناتٌ حرّة.
                 : 'خطتك الحالية تسمح بـ$max '
-                    '${max == 1 ? 'عيادة نشطة' : 'عيادات نشطة'} '
-                    'ولديك ${all.length}. فعّل ما تشاء منها ضمن الحدّ — '
-                    'ويمكنك إضافة عياداتٍ جديدة ما دامت هناك خانةٌ حرّة.',
+                      '${max == 1 ? 'عيادة نشطة' : 'عيادات نشطة'} '
+                      'ولديك ${all.length}. فعّل ما تشاء منها ضمن الحدّ — '
+                      'ويمكنك إضافة عياداتٍ جديدة ما دامت هناك خانةٌ حرّة.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 12.5,
               height: 1.7,
-              color: _ink.withValues(alpha: .8),
+              color:
+                  (GlassColors.active(context)
+                          ? GlassColors.of(context).ink
+                          : _ink)
+                      .withValues(alpha: .8),
             ),
           ),
           const SizedBox(height: 14),
@@ -1756,41 +1861,46 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               child: Material(
                 type: MaterialType.transparency,
                 child: CheckboxListTile(
-                key: Key('clinics-pick-$c'),
-                dense: true,
-                controlAffinity: ListTileControlAffinity.leading,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  side: BorderSide(
-                    color: _pickedClinics.contains(c)
-                        ? _gold
-                        : _ink.withValues(alpha: .15),
+                  key: Key('clinics-pick-$c'),
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: BorderSide(
+                      color: _pickedClinics.contains(c)
+                          ? (GlassColors.active(context)
+                                ? GlassColors.of(context).gold
+                                : _gold)
+                          : (GlassColors.active(context)
+                                    ? GlassColors.of(context).ink
+                                    : _ink)
+                                .withValues(alpha: .15),
+                    ),
                   ),
-                ),
-                title: Text(
-                  c,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
+                  title: Text(
+                    c,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-                value: _pickedClinics.contains(c),
-                onChanged: _savingClinicsPick
-                    ? null
-                    : (v) => setState(() {
-                        if (v == true) {
-                          if (max > 0 && _pickedClinics.length >= max) {
-                            _clinicsPickError =
-                                'خطتك تسمح باختيار $max فقط — أزل اختياراً '
-                                'أولاً.';
-                            return;
+                  value: _pickedClinics.contains(c),
+                  onChanged: _savingClinicsPick
+                      ? null
+                      : (v) => setState(() {
+                          if (v == true) {
+                            if (max > 0 && _pickedClinics.length >= max) {
+                              _clinicsPickError =
+                                  'خطتك تسمح باختيار $max فقط — أزل اختياراً '
+                                  'أولاً.';
+                              return;
+                            }
+                            _pickedClinics.add(c);
+                          } else {
+                            _pickedClinics.remove(c);
                           }
-                          _pickedClinics.add(c);
-                        } else {
-                          _pickedClinics.remove(c);
-                        }
-                        _clinicsPickError = '';
-                      }),
+                          _clinicsPickError = '';
+                        }),
                 ),
               ),
             ),
@@ -1804,8 +1914,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               fontSize: 12.5,
               fontWeight: FontWeight.w800,
               color: remaining > 0
-                  ? _brand700
-                  : _ink.withValues(alpha: .65),
+                  ? (GlassColors.active(context)
+                        ? GlassColors.of(context).brandText
+                        : _brand700)
+                  : (GlassColors.active(context)
+                            ? GlassColors.of(context).ink
+                            : _ink)
+                        .withValues(alpha: .65),
             ),
           ),
           // م194 — إضافة عيادةٍ جديدة ما دامت هناك خانةٌ حرّة: يغطي
@@ -1818,8 +1933,16 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               icon: const Icon(Icons.add_rounded, size: 18),
               label: const Text('إضافة عيادة جديدة'),
               style: OutlinedButton.styleFrom(
-                foregroundColor: _brand700,
-                side: BorderSide(color: _gold.withValues(alpha: .6)),
+                foregroundColor: (GlassColors.active(context)
+                    ? GlassColors.of(context).brandText
+                    : _brand700),
+                side: BorderSide(
+                  color:
+                      (GlassColors.active(context)
+                              ? GlassColors.of(context).gold
+                              : _gold)
+                          .withValues(alpha: .6),
+                ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
                 ),
@@ -1833,7 +1956,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             style: TextStyle(
               fontSize: 11.5,
               height: 1.6,
-              color: _ink.withValues(alpha: .6),
+              color:
+                  (GlassColors.active(context)
+                          ? GlassColors.of(context).ink
+                          : _ink)
+                      .withValues(alpha: .6),
             ),
           ),
           if (_clinicsPickError.isNotEmpty) ...[
@@ -1842,9 +1969,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               _clinicsPickError,
               key: const Key('clinics-pick-error'),
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
-                color: _softRed,
+                color: (GlassColors.active(context)
+                    ? GlassColors.of(context).red
+                    : _softRed),
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -1855,7 +1984,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             child: FilledButton(
               key: const Key('clinics-pick-save'),
               style: FilledButton.styleFrom(
-                backgroundColor: _brand700,
+                backgroundColor: (GlassColors.active(context)
+                    ? GlassColors.of(context).brand600
+                    : _brand700),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -1887,7 +2018,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               child: Text(
                 'تسجيل الخروج',
                 style: TextStyle(
-                  color: _ink.withValues(alpha: .6),
+                  color:
+                      (GlassColors.active(context)
+                              ? GlassColors.of(context).ink
+                              : _ink)
+                          .withValues(alpha: .6),
                   fontSize: 12.5,
                 ),
               ),
@@ -1969,17 +2104,27 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (retrying) _pgSpinner() else
-            const Icon(Icons.cloud_off_rounded, size: 40, color: _goldL),
+          if (retrying)
+            _pgSpinner()
+          else
+            Icon(
+              Icons.cloud_off_rounded,
+              size: 40,
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).goldLight
+                  : _goldL),
+            ),
           const SizedBox(height: 18),
           Text(
             known ? 'جارٍ تحميل إعدادات حسابك' : 'جارٍ التحقق من حسابك',
             key: const Key('gate-verify-title'),
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.bold,
-              color: _goldL,
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).goldLight
+                  : _goldL),
             ),
           ),
           if (known) ...[
@@ -1989,32 +2134,40 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               '${_verifyClinics == 1 ? 'عيادة' : 'عيادات'}',
               key: const Key('gate-verify-account'),
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-              ),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
             ),
           ],
           const SizedBox(height: 8),
           Text(
             _verifyError.isNotEmpty
                 ? '$_verifyError لن نطلب منك إعداد الحساب من جديد — '
-                    'إعداداتك محفوظة على الخادم وتصل عند أول اتصالٍ ناجح.'
+                      'إعداداتك محفوظة على الخادم وتصل عند أول اتصالٍ ناجح.'
                 : 'حسابك مُهيَّأ مسبقاً، ونحضر إعداداته الآن. '
-                    'لن يُطلب منك إدخالها من جديد.',
+                      'لن يُطلب منك إدخالها من جديد.',
             key: const Key('gate-verify-msg'),
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 12,
               height: 1.7,
-              color: _ink.withValues(alpha: .75),
+              color:
+                  (GlassColors.active(context)
+                          ? GlassColors.of(context).ink
+                          : _ink)
+                      .withValues(alpha: .75),
             ),
           ),
           if (_verifyAttempt > 1 && retrying) ...[
             const SizedBox(height: 6),
             Text(
               'المحاولة $_verifyAttempt من 3',
-              style: TextStyle(fontSize: 11, color: _ink.withValues(alpha: .6)),
+              style: TextStyle(
+                fontSize: 11,
+                color:
+                    (GlassColors.active(context)
+                            ? GlassColors.of(context).ink
+                            : _ink)
+                        .withValues(alpha: .6),
+              ),
             ),
           ],
           if (!retrying) ...[
@@ -2042,11 +2195,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               width: double.infinity,
               child: OutlinedButton.icon(
                 key: const Key('gate-verify-repair'),
-                onPressed: _repairing ? null : () => unawaited(_repairAndRefetch()),
+                onPressed: _repairing
+                    ? null
+                    : () => unawaited(_repairAndRefetch()),
                 icon: const Icon(Icons.cloud_download_rounded, size: 18),
-                label: Text(_repairing
-                    ? 'جارٍ الإصلاح...'
-                    : 'إصلاح واستعادة من الخادم'),
+                label: Text(
+                  _repairing ? 'جارٍ الإصلاح...' : 'إصلاح واستعادة من الخادم',
+                ),
               ),
             ),
             const SizedBox(height: 8),
@@ -2055,7 +2210,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               'على جهازك** — ولا حتى تعديلاً لم يُرفع بعد.',
               textAlign: TextAlign.center,
               style: TextStyle(
-                  fontSize: 10.5, height: 1.6, color: _ink.withValues(alpha: .6)),
+                fontSize: 10.5,
+                height: 1.6,
+                color:
+                    (GlassColors.active(context)
+                            ? GlassColors.of(context).ink
+                            : _ink)
+                        .withValues(alpha: .6),
+              ),
             ),
             const SizedBox(height: 10),
             SelectableText(
@@ -2063,7 +2225,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               key: const Key('gate-verify-diag'),
               textAlign: TextAlign.center,
               style: TextStyle(
-                  fontSize: 10.5, color: _ink.withValues(alpha: .55)),
+                fontSize: 10.5,
+                color:
+                    (GlassColors.active(context)
+                            ? GlassColors.of(context).ink
+                            : _ink)
+                        .withValues(alpha: .55),
+              ),
             ),
           ],
         ],
@@ -2080,10 +2248,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         Text(
           msg,
           textAlign: TextAlign.center,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.bold,
-            color: _goldL,
+            color: (GlassColors.active(context)
+                ? GlassColors.of(context).goldLight
+                : _goldL),
           ),
         ),
         if (sub != null) ...[
@@ -2091,7 +2261,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           Text(
             sub,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12, color: _ink.withValues(alpha: .75)),
+            style: TextStyle(
+              fontSize: 12,
+              color:
+                  (GlassColors.active(context)
+                          ? GlassColors.of(context).ink
+                          : _ink)
+                      .withValues(alpha: .75),
+            ),
           ),
         ],
       ],
@@ -2139,7 +2316,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 14,
-                    color: _goldL.withValues(alpha: .9),
+                    color:
+                        (GlassColors.active(context)
+                                ? GlassColors.of(context).goldLight
+                                : _goldL)
+                            .withValues(alpha: .9),
                   ),
                 ),
               ),
@@ -2150,11 +2331,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                   _centerName,
                   key: const Key('gate-welcome-name'),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 24,
                     height: 1.25,
                     fontWeight: FontWeight.w900,
-                    color: _goldL,
+                    color: (GlassColors.active(context)
+                        ? GlassColors.of(context).goldLight
+                        : _goldL),
                   ),
                 ),
               ),
@@ -2166,7 +2349,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 12,
-                    color: _ink.withValues(alpha: .7),
+                    color:
+                        (GlassColors.active(context)
+                                ? GlassColors.of(context).ink
+                                : _ink)
+                            .withValues(alpha: .7),
                   ),
                 ),
                 targetOpacity: 0.7,
@@ -2183,16 +2370,24 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   // ── .sec-h: شريط ذهبي يمين 3px + نص أخضر داكن عريض ────────────────────────
   Widget _secH(String s) => Row(
     children: [
-      Container(width: 3, height: 16, color: _gold),
+      Container(
+        width: 3,
+        height: 16,
+        color: (GlassColors.active(context)
+            ? GlassColors.of(context).gold
+            : _gold),
+      ),
       const SizedBox(width: 10),
       Flexible(
         child: Text(
           s,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w800,
-            color: _brand700,
+            color: (GlassColors.active(context)
+                ? GlassColors.of(context).brandText
+                : _brand700),
             letterSpacing: .3,
           ),
         ),
@@ -2211,21 +2406,40 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     controller: ctl,
     textAlign: TextAlign.right,
     onSubmitted: onSubmitted,
-    style: const TextStyle(fontSize: 15, color: _ink),
+    style: TextStyle(
+      fontSize: 15,
+      color: (GlassColors.active(context) ? GlassColors.of(context).ink : _ink),
+    ),
     decoration: InputDecoration(
       hintText: hint,
-      hintStyle: TextStyle(fontSize: 15, color: _ink.withValues(alpha: .5)),
+      hintStyle: TextStyle(
+        fontSize: 15,
+        color:
+            (GlassColors.active(context) ? GlassColors.of(context).ink : _ink)
+                .withValues(alpha: .5),
+      ),
       filled: true,
-      fillColor: Colors.white,
+      fillColor: (GlassColors.active(context)
+          ? GlassColors.of(context).surface
+          : Colors.white),
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: Color.fromRGBO(20, 80, 59, .14)),
+        borderSide: BorderSide(
+          color: (GlassColors.active(context)
+              ? GlassColors.of(context).line
+              : const Color.fromRGBO(20, 80, 59, .14)),
+        ),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: _brand, width: 1.4),
+        borderSide: BorderSide(
+          color: (GlassColors.active(context)
+              ? GlassColors.of(context).brand600
+              : _brand),
+          width: 1.4,
+        ),
       ),
     ),
   );
@@ -2243,14 +2457,20 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: const Color.fromRGBO(248, 113, 113, .35),
+                color: (GlassColors.active(context)
+                    ? GlassColors.of(context).red.withValues(alpha: .35)
+                    : const Color.fromRGBO(248, 113, 113, .35)),
               ),
-              color: const Color.fromRGBO(248, 113, 113, .08),
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).red.withValues(alpha: .08)
+                  : const Color.fromRGBO(248, 113, 113, .08)),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.delete_outline_rounded,
               size: 17,
-              color: _softRed,
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).red
+                  : _softRed),
             ),
           ),
         ),
@@ -2260,58 +2480,72 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   /// مؤشر التقدم: ثلاث حبّات ذهبية — المكتملة والحالية ممتلئتان.
   Widget _stepDots() => Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          for (var i = 0; i < 3; i++) ...[
-            if (i > 0)
-              Container(
-                width: 22,
-                height: 2,
-                color: i <= _step
-                    ? const Color.fromRGBO(201, 162, 75, .7)
-                    : const Color.fromRGBO(20, 80, 59, .14),
-              ),
-            Container(
-              key: Key('gate-step-dot-$i'),
-              width: 9,
-              height: 9,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: i <= _step
-                    ? _goldD
-                    : const Color.fromRGBO(20, 80, 59, .16),
-              ),
-            ),
-          ],
-        ],
-      );
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      for (var i = 0; i < 3; i++) ...[
+        if (i > 0)
+          Container(
+            width: 22,
+            height: 2,
+            color: i <= _step
+                ? (GlassColors.active(context)
+                      ? GlassColors.of(context).gold.withValues(alpha: .7)
+                      : const Color.fromRGBO(201, 162, 75, .7))
+                : (GlassColors.active(context)
+                      ? GlassColors.of(context).line
+                      : const Color.fromRGBO(20, 80, 59, .14)),
+          ),
+        Container(
+          key: Key('gate-step-dot-$i'),
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: i <= _step
+                ? (GlassColors.active(context)
+                      ? GlassColors.of(context).goldDark
+                      : _goldD)
+                : (GlassColors.active(context)
+                      ? GlassColors.of(context).line
+                      : const Color.fromRGBO(20, 80, 59, .16)),
+          ),
+        ),
+      ],
+    ],
+  );
 
   /// ترويسة خطوة: عنوان ذهبي + سطر شرح + مؤشر التقدم.
   Widget _stepHead(String title, String sub) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 22,
-              height: 1.25,
-              fontWeight: FontWeight.w900,
-              color: _goldL,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            sub,
-            textAlign: TextAlign.center,
-            style:
-                TextStyle(fontSize: 12, color: _ink.withValues(alpha: .75)),
-          ),
-          const SizedBox(height: 12),
-          _stepDots(),
-          const SizedBox(height: 18),
-        ],
-      );
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(
+        title,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 22,
+          height: 1.25,
+          fontWeight: FontWeight.w900,
+          color: (GlassColors.active(context)
+              ? GlassColors.of(context).goldLight
+              : _goldL),
+        ),
+      ),
+      const SizedBox(height: 6),
+      Text(
+        sub,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 12,
+          color:
+              (GlassColors.active(context) ? GlassColors.of(context).ink : _ink)
+                  .withValues(alpha: .75),
+        ),
+      ),
+      const SizedBox(height: 12),
+      _stepDots(),
+      const SizedBox(height: 18),
+    ],
+  );
 
   /// الزر الأخضر الرئيسي (نفس كبسولة «بدء تجهيز الحساب» حرفياً).
   Widget _primaryBtn(String label, VoidCallback? onTap, {required Key key}) =>
@@ -2325,14 +2559,23 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           child: Ink(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(50),
-              gradient: const LinearGradient(
+              gradient: LinearGradient(
                 begin: Alignment(-0.34, -0.94),
                 end: Alignment(0.34, 0.94),
-                colors: [Color(0xFF15604A), Color(0xFF0A3024)],
+                colors: [
+                  (GlassColors.active(context)
+                      ? GlassColors.of(context).brand600
+                      : const Color(0xFF15604A)),
+                  (GlassColors.active(context)
+                      ? GlassColors.of(context).brand900
+                      : const Color(0xFF0A3024)),
+                ],
               ),
-              boxShadow: const [
+              boxShadow: [
                 BoxShadow(
-                  color: Color.fromRGBO(10, 48, 36, .25),
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).brand900.withValues(alpha: .25)
+                      : const Color.fromRGBO(10, 48, 36, .25)),
                   blurRadius: 12,
                   offset: Offset(0, 4),
                 ),
@@ -2358,7 +2601,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// كبسولة «إضافة …» بحد ذهبي (توأم «إضافة عيادة»).
   Widget _addBtn(String label, VoidCallback onTap, {required Key key}) =>
       Material(
-        color: const Color.fromRGBO(201, 162, 75, .08),
+        color: (GlassColors.active(context)
+            ? GlassColors.of(context).gold.withValues(alpha: .08)
+            : const Color.fromRGBO(201, 162, 75, .08)),
         borderRadius: BorderRadius.circular(50),
         child: InkWell(
           key: key,
@@ -2368,20 +2613,31 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             padding: const EdgeInsets.symmetric(vertical: 10),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(50),
-              border:
-                  Border.all(color: const Color.fromRGBO(201, 162, 75, .3)),
+              border: Border.all(
+                color: (GlassColors.active(context)
+                    ? GlassColors.of(context).gold.withValues(alpha: .3)
+                    : const Color.fromRGBO(201, 162, 75, .3)),
+              ),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.add_rounded, size: 15, color: _goldD),
+                Icon(
+                  Icons.add_rounded,
+                  size: 15,
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).goldDark
+                      : _goldD),
+                ),
                 const SizedBox(width: 5),
                 Text(
                   label,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
-                    color: _goldD,
+                    color: (GlassColors.active(context)
+                        ? GlassColors.of(context).goldDark
+                        : _goldD),
                   ),
                 ),
               ],
@@ -2398,175 +2654,223 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             _formError,
             key: const Key('gate-error'),
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 12, color: Color(0xFFEF4444)),
+            style: TextStyle(
+              fontSize: 12,
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).red
+                  : const Color(0xFFEF4444)),
+            ),
           ),
         );
 
   /// م180/ج — الخطوة ٢: المعالجات وأسعارها.
   Widget _servicesCard() => _glass(
-        maxWidth: 400,
-        padding: const EdgeInsets.fromLTRB(26, 32, 26, 26),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _stepHead('المعالجات وأسعارها',
-                'أضِف معالجات عيادتك وسعر كلٍّ منها — يملأ السعر قيمة '
-                'السجل تلقائياً عند اختيار المعالجة.'),
-            _secH('المعالجات'),
-            const SizedBox(height: 8),
-            for (var i = 0; i < _svcCtls.length; i++)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: _inp(_svcCtls[i].$1, 'اسم المعالجة',
-                          key: Key('gate-svc-name-$i')),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: _inp(_svcCtls[i].$2, 'السعر',
-                          key: Key('gate-svc-price-$i')),
-                    ),
-                    const SizedBox(width: 8),
-                    _pgDel(
-                      enabled: _svcCtls.length > 1,
-                      onTap: () => _removeService(i),
-                    ),
-                  ],
-                ),
-              ),
-            // م181 — صف «تركيبات» المثبت: معالجة نظامية تُكتب دائماً،
-            // بلا اسم يحرَّر ولا حقل سعر ولا حذف — سعرها متغيّر بطبيعته
-            // (وحدات × سعر نوع المختبر) فيُدخل مع كل حالة لا هنا.
-            for (final locked in kLockedServices)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Container(
-                  key: Key('gate-svc-locked-$locked'),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-                  decoration: BoxDecoration(
-                    color: BrandColors.gold.withValues(alpha: .06),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                        color: BrandColors.gold.withValues(alpha: .30),
-                        width: .8),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.lock_rounded,
-                          size: 14, color: BrandColors.goldDark),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(locked,
-                            style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: BrandColors.brandText)),
-                      ),
-                      Text(
-                          // م253 — «تركيبات» سعرٌ متغيّر · «مراجعة» صفرٌ دائم.
-                          kVariablePriceServices.contains(locked)
-                              ? kVariablePriceLabel
-                              : kZeroPriceLabel,
-                          style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              color: BrandColors.goldDark)),
-                    ],
-                  ),
-                ),
-              ),
-            _addBtn('إضافة معالجة', _addService,
-                key: const Key('gate-add-service')),
-            _errorLine(),
-            const SizedBox(height: 18),
-            _primaryBtn('حفظ ومتابعة', _saving ? null : _submitServices,
-                key: const Key('gate-services-next')),
-          ],
+    maxWidth: 400,
+    padding: const EdgeInsets.fromLTRB(26, 32, 26, 26),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _stepHead(
+          'المعالجات وأسعارها',
+          'أضِف معالجات عيادتك وسعر كلٍّ منها — يملأ السعر قيمة '
+              'السجل تلقائياً عند اختيار المعالجة.',
         ),
-      );
+        _secH('المعالجات'),
+        const SizedBox(height: 8),
+        for (var i = 0; i < _svcCtls.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: _inp(
+                    _svcCtls[i].$1,
+                    'اسم المعالجة',
+                    key: Key('gate-svc-name-$i'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: _inp(
+                    _svcCtls[i].$2,
+                    'السعر',
+                    key: Key('gate-svc-price-$i'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _pgDel(
+                  enabled: _svcCtls.length > 1,
+                  onTap: () => _removeService(i),
+                ),
+              ],
+            ),
+          ),
+        // م181 — صف «تركيبات» المثبت: معالجة نظامية تُكتب دائماً،
+        // بلا اسم يحرَّر ولا حقل سعر ولا حذف — سعرها متغيّر بطبيعته
+        // (وحدات × سعر نوع المختبر) فيُدخل مع كل حالة لا هنا.
+        for (final locked in kLockedServices)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Container(
+              key: Key('gate-svc-locked-$locked'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              decoration: BoxDecoration(
+                color: GlassColors.of(context).gold.withValues(alpha: .06),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: GlassColors.of(context).gold.withValues(alpha: .30),
+                  width: .8,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.lock_rounded,
+                    size: 14,
+                    color: GlassColors.of(context).goldDark,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      locked,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: GlassColors.of(context).brandText,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    // م253 — «تركيبات» سعرٌ متغيّر · «مراجعة» صفرٌ دائم.
+                    kVariablePriceServices.contains(locked)
+                        ? kVariablePriceLabel
+                        : kZeroPriceLabel,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: GlassColors.of(context).goldDark,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        _addBtn(
+          'إضافة معالجة',
+          _addService,
+          key: const Key('gate-add-service'),
+        ),
+        _errorLine(),
+        const SizedBox(height: 18),
+        _primaryBtn(
+          'حفظ ومتابعة',
+          _saving ? null : _submitServices,
+          key: const Key('gate-services-next'),
+        ),
+      ],
+    ),
+  );
 
   /// م180/ج — الخطوة ٣: المختبرات وأنواعها (اختيارية) ⇒ حفظ وإنهاء.
   Widget _labsCard() => _glass(
-        maxWidth: 400,
-        padding: const EdgeInsets.fromLTRB(26, 32, 26, 26),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // م191/ز — النص يصارح بالإلزام بدل أن يدعو للتخطي.
-            _stepHead('المختبرات التي تتعامل معها',
-                'أضِف كل مختبر وأنواع التركيبات وأسعارها لديه — مختبرٌ '
-                'واحد على الأقل، ولكلِّ مختبرٍ تركيبةٌ واحدة على الأقل. '
-                'وتستطيع إضافة المزيد لاحقاً من الإعدادات.'),
-            for (var li = 0; li < _labCtls.length; li++)
-              Container(
-                key: Key('gate-lab-$li'),
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color.fromRGBO(20, 80, 59, .03),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                      color: const Color.fromRGBO(20, 80, 59, .12)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+    maxWidth: 400,
+    padding: const EdgeInsets.fromLTRB(26, 32, 26, 26),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // م191/ز — النص يصارح بالإلزام بدل أن يدعو للتخطي.
+        _stepHead(
+          'المختبرات التي تتعامل معها',
+          'أضِف كل مختبر وأنواع التركيبات وأسعارها لديه — مختبرٌ '
+              'واحد على الأقل، ولكلِّ مختبرٍ تركيبةٌ واحدة على الأقل. '
+              'وتستطيع إضافة المزيد لاحقاً من الإعدادات.',
+        ),
+        for (var li = 0; li < _labCtls.length; li++)
+          Container(
+            key: Key('gate-lab-$li'),
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).surface2.withValues(alpha: .6)
+                  : const Color.fromRGBO(20, 80, 59, .03)),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: (GlassColors.active(context)
+                    ? GlassColors.of(context).line
+                    : const Color.fromRGBO(20, 80, 59, .12)),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _inp(_labCtls[li].name, 'اسم المختبر',
-                              key: Key('gate-lab-name-$li')),
-                        ),
-                        const SizedBox(width: 8),
-                        _pgDel(enabled: true, onTap: () => _removeLab(li)),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    for (var ti = 0; ti < _labCtls[li].types.length; ti++)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: _inp(_labCtls[li].types[ti].$1,
-                                  'نوع التركيبة',
-                                  key: Key('gate-labtype-$li-$ti')),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              flex: 2,
-                              child: _inp(_labCtls[li].types[ti].$2, 'السعر',
-                                  key: Key('gate-labprice-$li-$ti')),
-                            ),
-                            const SizedBox(width: 8),
-                            _pgDel(
-                              enabled: _labCtls[li].types.length > 1,
-                              onTap: () => _removeLabType(li, ti),
-                            ),
-                          ],
-                        ),
+                    Expanded(
+                      child: _inp(
+                        _labCtls[li].name,
+                        'اسم المختبر',
+                        key: Key('gate-lab-name-$li'),
                       ),
-                    _addBtn('إضافة نوع', () => _addLabType(li),
-                        key: Key('gate-add-labtype-$li')),
+                    ),
+                    const SizedBox(width: 8),
+                    _pgDel(enabled: true, onTap: () => _removeLab(li)),
                   ],
                 ),
-              ),
-            _addBtn('إضافة مختبر', _addLab, key: const Key('gate-add-lab')),
-            _errorLine(),
-            const SizedBox(height: 18),
-            _primaryBtn('حفظ وإنهاء', _saving ? null : _submitLabs,
-                key: const Key('gate-labs-finish')),
-          ],
+                const SizedBox(height: 10),
+                for (var ti = 0; ti < _labCtls[li].types.length; ti++)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: _inp(
+                            _labCtls[li].types[ti].$1,
+                            'نوع التركيبة',
+                            key: Key('gate-labtype-$li-$ti'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 2,
+                          child: _inp(
+                            _labCtls[li].types[ti].$2,
+                            'السعر',
+                            key: Key('gate-labprice-$li-$ti'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _pgDel(
+                          enabled: _labCtls[li].types.length > 1,
+                          onTap: () => _removeLabType(li, ti),
+                        ),
+                      ],
+                    ),
+                  ),
+                _addBtn(
+                  'إضافة نوع',
+                  () => _addLabType(li),
+                  key: Key('gate-add-labtype-$li'),
+                ),
+              ],
+            ),
+          ),
+        _addBtn('إضافة مختبر', _addLab, key: const Key('gate-add-lab')),
+        _errorLine(),
+        const SizedBox(height: 18),
+        _primaryBtn(
+          'حفظ وإنهاء',
+          _saving ? null : _submitLabs,
+          key: const Key('gate-labs-finish'),
         ),
-      );
+      ],
+    ),
+  );
 
   // ── شاشة الإعداد الإجباري (setup) — توأم القالب حرفياً ─────────────────────
   Widget _setupCard() => _glass(
@@ -2577,21 +2881,30 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // العنوان: مرحباً بك + لنبدأ بإعداد حسابك.
-        const Text(
+        Text(
           'مرحباً بك',
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 24,
             height: 1.25,
             fontWeight: FontWeight.w900,
-            color: _goldL,
+            color: (GlassColors.active(context)
+                ? GlassColors.of(context).goldLight
+                : _goldL),
           ),
         ),
         const SizedBox(height: 6),
         Text(
           'لنبدأ بإعداد حسابك.',
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 12, color: _ink.withValues(alpha: .75)),
+          style: TextStyle(
+            fontSize: 12,
+            color:
+                (GlassColors.active(context)
+                        ? GlassColors.of(context).ink
+                        : _ink)
+                    .withValues(alpha: .75),
+          ),
         ),
         const SizedBox(height: 12),
         // م180/ج — مؤشر خطوات المعالج (١ المركز · ٢ المعالجات · ٣ المختبرات).
@@ -2634,7 +2947,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           ),
         // .btn-o: إضافة عيادة — كبسولة بحد ذهبي وخلفية ذهبية 8%.
         Material(
-          color: const Color.fromRGBO(201, 162, 75, .08),
+          color: (GlassColors.active(context)
+              ? GlassColors.of(context).gold.withValues(alpha: .08)
+              : const Color.fromRGBO(201, 162, 75, .08)),
           borderRadius: BorderRadius.circular(50),
           child: InkWell(
             key: const Key('gate-add-clinic'),
@@ -2645,20 +2960,30 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(50),
                 border: Border.all(
-                  color: const Color.fromRGBO(201, 162, 75, .3),
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).gold.withValues(alpha: .3)
+                      : const Color.fromRGBO(201, 162, 75, .3)),
                 ),
               ),
-              child: const Row(
+              child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.add_rounded, size: 15, color: _goldD),
+                  Icon(
+                    Icons.add_rounded,
+                    size: 15,
+                    color: (GlassColors.active(context)
+                        ? GlassColors.of(context).goldDark
+                        : _goldD),
+                  ),
                   SizedBox(width: 5),
                   Text(
                     'إضافة عيادة',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: _goldD,
+                      color: (GlassColors.active(context)
+                          ? GlassColors.of(context).goldDark
+                          : _goldD),
                     ),
                   ),
                 ],
@@ -2673,7 +2998,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             _formError,
             key: const Key('gate-error'),
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 12, color: Color(0xFFEF4444)),
+            style: TextStyle(
+              fontSize: 12,
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).red
+                  : const Color(0xFFEF4444)),
+            ),
           ),
         ],
         const SizedBox(height: 18),
@@ -2689,14 +3019,25 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             child: Ink(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(50),
-                gradient: const LinearGradient(
+                gradient: LinearGradient(
                   begin: Alignment(-0.34, -0.94),
                   end: Alignment(0.34, 0.94),
-                  colors: [Color(0xFF15604A), Color(0xFF0A3024)],
+                  colors: [
+                    (GlassColors.active(context)
+                        ? GlassColors.of(context).brand600
+                        : const Color(0xFF15604A)),
+                    (GlassColors.active(context)
+                        ? GlassColors.of(context).brand900
+                        : const Color(0xFF0A3024)),
+                  ],
                 ),
-                boxShadow: const [
+                boxShadow: [
                   BoxShadow(
-                    color: Color.fromRGBO(10, 48, 36, .25),
+                    color: (GlassColors.active(context)
+                        ? GlassColors.of(
+                            context,
+                          ).brand900.withValues(alpha: .25)
+                        : const Color.fromRGBO(10, 48, 36, .25)),
                     blurRadius: 12,
                     offset: Offset(0, 4),
                   ),
@@ -2734,9 +3075,17 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                 'تسجيل الخروج',
                 style: TextStyle(
                   fontSize: 11,
-                  color: _ink.withValues(alpha: .55),
+                  color:
+                      (GlassColors.active(context)
+                              ? GlassColors.of(context).ink
+                              : _ink)
+                          .withValues(alpha: .55),
                   decoration: TextDecoration.underline,
-                  decorationColor: _ink.withValues(alpha: .35),
+                  decorationColor:
+                      (GlassColors.active(context)
+                              ? GlassColors.of(context).ink
+                              : _ink)
+                          .withValues(alpha: .35),
                 ),
               ),
             ),

@@ -25,11 +25,11 @@
 ///  صريحاً أنّ رقمَه مأخوذٌ ولا يُبدَّل عنه في صمت.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 
 import '../../core/file_code.dart';
-import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../data/repositories/patients_repository.dart' show patientKeyFor;
 
 /// معرّفُ صفِّ المريض **باحترام هويّة الهاتف**.
@@ -260,11 +260,11 @@ class FileCodeBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (compact) return _field(width: 118);
+    if (compact) return _field(context, width: 118);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        _field(width: 132),
+        _field(context, width: 132),
         const SizedBox(width: 10),
         Expanded(
           child: Text(
@@ -272,7 +272,7 @@ class FileCodeBox extends StatelessWidget {
             style: TextStyle(
               fontSize: 11.5,
               height: 1.5,
-              color: BrandColors.mut,
+              color: GlassColors.of(context).mut,
             ),
           ),
         ),
@@ -280,7 +280,7 @@ class FileCodeBox extends StatelessWidget {
     );
   }
 
-  Widget _field({required double width}) => SizedBox(
+  Widget _field(BuildContext context, {required double width}) => SizedBox(
           width: width,
           child: TextField(
             key: fieldKey,
@@ -297,8 +297,14 @@ class FileCodeBox extends StatelessWidget {
               labelText: 'رقم الملف',
               hintText: '102AB',
               isDense: true,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+              // The candidate arrives after the first frame. Keep the glass
+              // label floated from the outset, clear of the centered code.
+              floatingLabelBehavior: GlassColors.active(context)
+                  ? FloatingLabelBehavior.always
+                  : null,
+              contentPadding: GlassColors.active(context)
+                  ? const EdgeInsets.fromLTRB(10, 18, 10, 12)
+                  : const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
               ),

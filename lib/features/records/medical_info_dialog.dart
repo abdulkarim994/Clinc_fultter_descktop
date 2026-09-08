@@ -11,9 +11,9 @@
 /// diagnosis, notes} — يقرؤه تقرير الأسنان وطباعة الملف كما هو.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart';
 import 'medical_conditions.dart';
 import 'medical_lines.dart';
 
@@ -153,30 +153,30 @@ class _MedicalDialogState extends State<_MedicalDialog> {
             width: 3,
             height: 15,
             decoration: BoxDecoration(
-              color: BrandColors.gold,
+              color: GlassColors.of(context).gold,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
           const SizedBox(width: 6),
           Text(title,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w800,
-                  color: BrandColors.brand700)),
+                  color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
           if (count != null && count > 0) ...[
             const SizedBox(width: 6),
             Container(
               padding:
                   const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
               decoration: BoxDecoration(
-                color: BrandColors.brand600.withValues(alpha: .12),
+                color: GlassColors.of(context).brand600.withValues(alpha: .12),
                 borderRadius: BorderRadius.circular(9),
               ),
               child: Text('$count',
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.brand600)),
+                      color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600))),
             ),
           ],
         ]),
@@ -199,11 +199,11 @@ class _MedicalDialogState extends State<_MedicalDialog> {
             padding: const EdgeInsets.symmetric(vertical: 9),
             decoration: BoxDecoration(
               color: active
-                  ? BrandColors.gold.withValues(alpha: .16)
-                  : BrandColors.surface2,
+                  ? GlassColors.of(context).gold.withValues(alpha: .16)
+                  : GlassColors.of(context).surface2,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                  color: active ? BrandColors.gold : BrandColors.line,
+                  color: active ? GlassColors.of(context).gold : GlassColors.of(context).line,
                   width: active ? 1.3 : .8),
             ),
             child: Row(
@@ -212,16 +212,16 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                 Icon(icon,
                     size: 15,
                     color: active
-                        ? BrandColors.goldDark
-                        : BrandColors.mut2),
+                        ? GlassColors.of(context).goldDark
+                        : GlassColors.of(context).mut2),
                 const SizedBox(width: 5),
                 Text(g,
                     style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
                         color: active
-                            ? BrandColors.goldDark
-                            : BrandColors.ink)),
+                            ? GlassColors.of(context).goldDark
+                            : GlassColors.of(context).ink)),
               ],
             ),
           ),
@@ -248,25 +248,25 @@ class _MedicalDialogState extends State<_MedicalDialog> {
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
           color: active
-              ? BrandColors.red.withValues(alpha: .12)
-              : BrandColors.surface2,
+              ? GlassColors.of(context).red.withValues(alpha: .12)
+              : GlassColors.of(context).surface2,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
               color: active
-                  ? BrandColors.red.withValues(alpha: .55)
-                  : BrandColors.line),
+                  ? GlassColors.of(context).red.withValues(alpha: .55)
+                  : GlassColors.of(context).line),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           if (active) ...[
-            const Icon(Icons.check_rounded,
-                size: 13, color: BrandColors.red),
+             Icon(Icons.check_rounded,
+                size: 13, color: GlassColors.of(context).red),
             const SizedBox(width: 3),
           ],
           Text(legacy ? '$c (سابق)' : c,
               style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
-                  color: active ? BrandColors.red : BrandColors.ink)),
+                  color: active ? GlassColors.of(context).red : GlassColors.of(context).ink)),
         ]),
       ),
     );
@@ -284,8 +284,8 @@ class _MedicalDialogState extends State<_MedicalDialog> {
           width: 5,
           height: 5,
           margin: const EdgeInsets.symmetric(horizontal: 6),
-          decoration: const BoxDecoration(
-              color: BrandColors.gold, shape: BoxShape.circle),
+          decoration: BoxDecoration(
+              color: GlassColors.of(context).gold, shape: BoxShape.circle),
         ),
         Expanded(
           child: TextFormField(
@@ -309,8 +309,8 @@ class _MedicalDialogState extends State<_MedicalDialog> {
           key: Key('$keyBase-del-$i'),
           visualDensity: VisualDensity.compact,
           onPressed: () => setState(() => lines.removeAt(i)),
-          icon: const Icon(Icons.close_rounded,
-              size: 16, color: BrandColors.red),
+          icon: Icon(Icons.close_rounded,
+              size: 16, color: GlassColors.of(context).red),
         ),
       ]),
     );
@@ -326,14 +326,14 @@ class _MedicalDialogState extends State<_MedicalDialog> {
           style: TextStyle(
               fontSize: 10.5,
               fontWeight: FontWeight.w700,
-              color: BrandColors.mut),
+              color: GlassColors.of(context).mut),
         ),
       );
 
   Widget _addRow(TextEditingController ctl, List<String> lines,
       String hint, String keyName) {
     return Row(children: [
-      const Icon(Icons.add_rounded, size: 16, color: BrandColors.brand600),
+       Icon(Icons.add_rounded, size: 16, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
       const SizedBox(width: 4),
       Expanded(
         child: TextField(
@@ -382,15 +382,15 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                 width: 3,
                 height: 14,
                 decoration: BoxDecoration(
-                    color: BrandColors.gold,
+                    color: GlassColors.of(context).gold,
                     borderRadius: BorderRadius.circular(2)),
               ),
               const SizedBox(width: 6),
               Text(title,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.brand700)),
+                      color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
             ]),
           ),
           ...body,
@@ -404,11 +404,11 @@ class _MedicalDialogState extends State<_MedicalDialog> {
         decoration: BoxDecoration(
           border: Border(
               bottom: BorderSide(
-                  color: BrandColors.line, width: .8)),
+                  color: GlassColors.of(context).line, width: .8)),
         ),
         child: Row(children: [
           Text('$label: ',
-              style: TextStyle(fontSize: 12, color: BrandColors.mut2)),
+              style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2)),
           Expanded(
             child: Text(value,
                 style: const TextStyle(
@@ -450,9 +450,9 @@ class _MedicalDialogState extends State<_MedicalDialog> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         decoration: BoxDecoration(
-          color: BrandColors.surface2,
+          color: GlassColors.of(context).surface2,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: BrandColors.line),
+          border: Border.all(color: GlassColors.of(context).line),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -471,17 +471,17 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 4),
                           decoration: BoxDecoration(
-                            color: BrandColors.red.withValues(alpha: .1),
+                            color: GlassColors.of(context).red.withValues(alpha: .1),
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(
                                 color:
-                                    BrandColors.red.withValues(alpha: .3)),
+                                    GlassColors.of(context).red.withValues(alpha: .3)),
                           ),
                           child: Text(c,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
-                                  color: BrandColors.red)),
+                                  color: GlassColors.of(context).red)),
                         ),
                   ],
                 ),
@@ -490,12 +490,12 @@ class _MedicalDialogState extends State<_MedicalDialog> {
               _sheetSection('التشخيص', [
                 for (var i = 0; i < diagnosisLines.length; i++)
                   _sheetBullet('${i + 1}.', diagnosisLines[i],
-                      BrandColors.brand600),
+                      GlassColors.of(context).brand600),
               ]),
             if (notesLines.isNotEmpty)
               _sheetSection('ملاحظات طبية', [
                 for (final ln in notesLines)
-                  _sheetBullet('•', ln, BrandColors.goldDark),
+                  _sheetBullet('•', ln, GlassColors.of(context).goldDark),
               ]),
           ],
         ),
@@ -510,7 +510,7 @@ class _MedicalDialogState extends State<_MedicalDialog> {
           const EdgeInsets.symmetric(horizontal: 18, vertical: 32),
       shape:
           RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      backgroundColor: BrandColors.surface,
+      backgroundColor: GlassColors.of(context).surface,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460, maxHeight: 620),
         child: Column(
@@ -524,11 +524,11 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                   width: 38,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: BrandColors.brand600.withValues(alpha: .1),
+                    color: GlassColors.of(context).brand600.withValues(alpha: .1),
                     borderRadius: BorderRadius.circular(11),
                   ),
-                  child: const Icon(Icons.medical_information_rounded,
-                      size: 21, color: BrandColors.brand600),
+                  child: Icon(Icons.medical_information_rounded,
+                      size: 21, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -541,16 +541,16 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                               : 'المعلومات الطبية',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
-                              color: BrandColors.brand700)),
+                              color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
                       Text(
                           viewMode
                               ? 'اضغط القلم للتعديل'
                               : 'تُحفظ ضمن ملف المريض وتتزامن تلقائياً',
                           style: TextStyle(
-                              fontSize: 11.5, color: BrandColors.mut2)),
+                              fontSize: 11.5, color: GlassColors.of(context).mut2)),
                     ],
                   ),
                 ),
@@ -561,8 +561,8 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                     tooltip: 'تعديل',
                     visualDensity: VisualDensity.compact,
                     onPressed: () => setState(() => viewMode = false),
-                    icon: const Icon(Icons.edit_rounded,
-                        size: 19, color: BrandColors.goldDark),
+                    icon: Icon(Icons.edit_rounded,
+                        size: 19, color: GlassColors.of(context).goldDark),
                   ),
                 IconButton(
                   key: const Key('med-close'),
@@ -597,7 +597,7 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                               Text('العمر',
                                   style: TextStyle(
                                       fontSize: 11,
-                                      color: BrandColors.mut2)),
+                                      color: GlassColors.of(context).mut2)),
                               const SizedBox(height: 4),
                               TextField(
                                 key: const Key('med-age'),
@@ -626,7 +626,7 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                               Text('الجنس',
                                   style: TextStyle(
                                       fontSize: 11,
-                                      color: BrandColors.mut2)),
+                                      color: GlassColors.of(context).mut2)),
                               const SizedBox(height: 4),
                               Row(children: [
                                 _genderBtn('ذكر', Icons.male_rounded),
@@ -685,7 +685,7 @@ class _MedicalDialogState extends State<_MedicalDialog> {
                   child: FilledButton.icon(
                     key: const Key('med-save'),
                     style: FilledButton.styleFrom(
-                      backgroundColor: BrandColors.brand600,
+                      backgroundColor: GlassColors.of(context).brand600,
                       padding: const EdgeInsets.symmetric(vertical: 13),
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12)),

@@ -8,6 +8,7 @@
 ///  [expensesRefreshProvider] بعد كل تعديل ليُعاد بناء الشاشة ورأس الإجمالي.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -17,7 +18,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../../core/utils/uid.dart' show genId;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
@@ -128,7 +128,7 @@ class SalariesSection extends ConsumerWidget {
                   style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.brandText)),
+                      color: GlassColors.of(context).brandText)),
               const Spacer(),
               // م201 — عدّادُ الموقوفين ومفتاحُ إظهارهم (للإدارة وحدها).
               if (_isAdminUser && suspendedCount > 0)
@@ -157,7 +157,7 @@ class SalariesSection extends ConsumerWidget {
               FilledButton.icon(
                 key: const Key('emp-add'),
                 style: FilledButton.styleFrom(
-                    backgroundColor: BrandColors.brand,
+                    backgroundColor: GlassColors.of(context).brand,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(
                         horizontal: 12, vertical: 8)),
@@ -170,7 +170,7 @@ class SalariesSection extends ConsumerWidget {
         ),
         Expanded(
           child: employees.isEmpty
-              ? _empty(month)
+              ? _empty(context, month)
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(14, 6, 14, 20),
                   itemCount: employees.length,
@@ -196,24 +196,24 @@ class SalariesSection extends ConsumerWidget {
     );
   }
 
-  Widget _empty(String month) => Center(
+  Widget _empty(BuildContext context, String month) => Center(
         child: Padding(
           padding: const EdgeInsets.all(28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.groups_rounded, size: 46, color: BrandColors.faint),
+              Icon(Icons.groups_rounded, size: 46, color: GlassColors.of(context).faint),
               const SizedBox(height: 12),
               Text('لا يوجد موظفون بعد',
                   style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.brandText)),
+                      color: GlassColors.of(context).brandText)),
               const SizedBox(height: 6),
               Text('أضف موظفاً براتبه الأساسي لتتمكّن من تسجيل سحوباته الشهرية.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                      fontSize: 12.5, height: 1.6, color: BrandColors.mut)),
+                      fontSize: 12.5, height: 1.6, color: GlassColors.of(context).mut)),
             ],
           ),
         ),
@@ -245,7 +245,7 @@ class SalariesSection extends ConsumerWidget {
                         width: 40,
                         height: 4,
                         decoration: BoxDecoration(
-                            color: BrandColors.line,
+                            color: GlassColors.of(context).line,
                             borderRadius: BorderRadius.circular(2))),
                   ),
                 if (!desk) const SizedBox(height: 12),
@@ -253,13 +253,13 @@ class SalariesSection extends ConsumerWidget {
                     style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w900,
-                        color: BrandColors.brandText)),
+                        color: GlassColors.of(context).brandText)),
                 if ('${emp['role'] ?? ''}'.trim().isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text('${emp['role']}',
                         style:
-                            TextStyle(fontSize: 12.5, color: BrandColors.mut)),
+                            TextStyle(fontSize: 12.5, color: GlassColors.of(context).mut)),
                   ),
                 // م209 — سطرُ حساب الدخول المرتبط (ورقةٌ واحدة للمنصّتين).
                 _loginLinkTile(ctx, ref2, emp),
@@ -275,7 +275,7 @@ class SalariesSection extends ConsumerWidget {
                     child: Text(
                         'ترحيل مُفعَّل — المتبقّي تراكمي منذ ${v.startMonth} (${v.months} شهر).',
                         style:
-                            TextStyle(fontSize: 11, color: BrandColors.mut)),
+                            TextStyle(fontSize: 11, color: GlassColors.of(context).mut)),
                   ),
                 const SizedBox(height: 12),
                 Row(
@@ -284,7 +284,7 @@ class SalariesSection extends ConsumerWidget {
                       child: FilledButton.icon(
                         key: const Key('emp-withdraw'),
                         style: FilledButton.styleFrom(
-                            backgroundColor: BrandColors.brand,
+                            backgroundColor: GlassColors.of(context).brand,
                             foregroundColor: Colors.white),
                         onPressed: remaining > 0
                             ? () => _withdrawDialog(
@@ -305,8 +305,8 @@ class SalariesSection extends ConsumerWidget {
                         tooltip: 'تعديل الموظف',
                         onPressed: () =>
                             _employeeDialog(ctx, ref2, existing: emp),
-                        icon: const Icon(Icons.edit_rounded,
-                            color: BrandColors.brand),
+                        icon: Icon(Icons.edit_rounded,
+                            color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand)),
                       ),
                     // م201 — الإيقافُ هو الفعلُ الأساسي، والحذفُ مُبعَدٌ
                     // في قائمةٍ فرعية: «اجعل إيقاف الموظف هو الخيار
@@ -319,30 +319,30 @@ class SalariesSection extends ConsumerWidget {
                               tooltip: 'إعادة تفعيل',
                               onPressed: () => _reactivateEmployee(
                                   ctx, ref2, emp, sheetCtx),
-                              icon: const Icon(
+                              icon: Icon(
                                   Icons.play_circle_outline_rounded,
-                                  color: BrandColors.brand),
+                                  color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand)),
                             )
                           : IconButton(
                               key: const Key('emp-suspend'),
                               tooltip: 'إيقاف الموظف',
                               onPressed: () =>
                                   _suspendEmployee(ctx, ref2, emp, sheetCtx),
-                              icon: const Icon(Icons.pause_circle_outline,
-                                  color: BrandColors.goldDark),
+                              icon: Icon(Icons.pause_circle_outline,
+                                  color: GlassColors.of(context).goldDark),
                             ),
                     if (_isAdminUser)
                       PopupMenuButton<String>(
                         key: const Key('emp-more'),
                         tooltip: 'المزيد',
                         icon: Icon(Icons.more_vert_rounded,
-                            color: BrandColors.mut),
+                            color: GlassColors.of(context).mut),
                         itemBuilder: (_) => [
                           PopupMenuItem(
                             value: 'delete',
                             child: Text('حذف الموظف نهائياً',
                                 style: TextStyle(
-                                    fontSize: 12.5, color: BrandColors.red)),
+                                    fontSize: 12.5, color: GlassColors.of(context).red)),
                           ),
                         ],
                         onSelected: (v) {
@@ -358,7 +358,7 @@ class SalariesSection extends ConsumerWidget {
                     style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
-                        color: BrandColors.brandText)),
+                        color: GlassColors.of(context).brandText)),
                 const SizedBox(height: 6),
                 if (draws.isEmpty)
                   Padding(
@@ -366,7 +366,7 @@ class SalariesSection extends ConsumerWidget {
                     child: Text('لا سحوبات في هذا الشهر.',
                         textAlign: TextAlign.center,
                         style:
-                            TextStyle(fontSize: 12.5, color: BrandColors.mut)),
+                            TextStyle(fontSize: 12.5, color: GlassColors.of(context).mut)),
                   )
                 else
                   for (final w in draws)
@@ -407,7 +407,7 @@ class SalariesSection extends ConsumerWidget {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: BrandColors.surface,
+      backgroundColor: GlassColors.of(context).surface,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: sheetContent,
@@ -528,7 +528,7 @@ class SalariesSection extends ConsumerWidget {
                 ? Icons.link_rounded
                 : Icons.link_off_rounded,
             size: 16,
-            color: acc != null ? BrandColors.brand : BrandColors.mut,
+            color: acc != null ? GlassColors.of(context).brand : GlassColors.of(context).mut,
           ),
           const SizedBox(width: 6),
           Expanded(
@@ -538,7 +538,7 @@ class SalariesSection extends ConsumerWidget {
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
-                color: acc != null ? BrandColors.brandText : BrandColors.mut,
+                color: acc != null ? GlassColors.of(context).brandText : GlassColors.of(context).mut,
               ),
             ),
           ),
@@ -608,8 +608,8 @@ class SalariesSection extends ConsumerWidget {
                               : Icons.radio_button_unchecked,
                           size: 18,
                           color: chosen == null
-                              ? BrandColors.brand
-                              : BrandColors.mut,
+                              ? GlassColors.of(context).brand
+                              : GlassColors.of(context).mut,
                         ),
                         title: const Text('بلا ربط',
                             style: TextStyle(fontSize: 12.5)),
@@ -626,8 +626,8 @@ class SalariesSection extends ConsumerWidget {
                                 : Icons.radio_button_unchecked,
                             size: 18,
                             color: chosen == '${u['id']}'
-                                ? BrandColors.brand
-                                : BrandColors.mut,
+                                ? GlassColors.of(context).brand
+                                : GlassColors.of(context).mut,
                           ),
                           title: Text(
                             '${u['name'] ?? ''} (${u['username'] ?? ''})'
@@ -641,7 +641,7 @@ class SalariesSection extends ConsumerWidget {
                           child: Text(
                             'كلُّ الحسابات مرتبطةٌ بموظفين آخرين.',
                             style: TextStyle(
-                                fontSize: 12, color: BrandColors.mut),
+                                fontSize: 12, color: GlassColors.of(context).mut),
                           ),
                         ),
                     ],
@@ -983,7 +983,7 @@ class SalariesSection extends ConsumerWidget {
                     style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
-                        color: BrandColors.brandText)),
+                        color: GlassColors.of(context).brandText)),
               ),
               const SizedBox(height: 6),
               TextField(
@@ -1111,7 +1111,7 @@ class SalariesSection extends ConsumerWidget {
               onPressed: () => Navigator.pop(dctx, false),
               child: const Text('إلغاء')),
           FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
+              style: FilledButton.styleFrom(backgroundColor: (GlassColors.active(context) ? const Color(0xFFB42345) : GlassColors.of(context).red)),
               onPressed: () => Navigator.pop(dctx, true),
               child: const Text('حذف')),
         ],
@@ -1174,9 +1174,9 @@ class _EmployeeCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: BrandColors.surface,
+        color: GlassColors.of(context).surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -1197,8 +1197,8 @@ class _EmployeeCard extends StatelessWidget {
                                 fontSize: 14.5,
                                 fontWeight: FontWeight.w800,
                                 color: suspended
-                                    ? BrandColors.mut
-                                    : BrandColors.brandText)),
+                                    ? GlassColors.of(context).mut
+                                    : GlassColors.of(context).brandText)),
                       ),
                       if (suspended) ...[
                         const SizedBox(width: 6),
@@ -1207,16 +1207,16 @@ class _EmployeeCard extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 6, vertical: 1),
                           decoration: BoxDecoration(
-                            color: const Color.fromRGBO(239, 68, 68, .1),
+                            color: (GlassColors.active(context) ? GlassColors.of(context).red.withValues(alpha: .1) : const Color.fromRGBO(239, 68, 68, .1)),
                             border: Border.all(
-                                color: const Color.fromRGBO(239, 68, 68, .25)),
+                                color: (GlassColors.active(context) ? GlassColors.of(context).red.withValues(alpha: .25) : const Color.fromRGBO(239, 68, 68, .25))),
                             borderRadius: BorderRadius.circular(6),
                           ),
-                          child: const Text('موقوف',
+                          child: Text('موقوف',
                               style: TextStyle(
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w800,
-                                  color: BrandColors.red)),
+                                  color: GlassColors.of(context).red)),
                         ),
                       ],
                     ]),
@@ -1225,7 +1225,7 @@ class _EmployeeCard extends StatelessWidget {
                       '${role.trim().isEmpty ? '' : '$role • '}'
                       '${showSalary ? 'الراتب ${_money(base)} • ' : ''}'
                       'مسحوب ${_money(withdrawn)}',
-                      style: TextStyle(fontSize: 11.5, color: BrandColors.mut),
+                      style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
                     ),
                   ],
                 ),
@@ -1236,17 +1236,17 @@ class _EmployeeCard extends StatelessWidget {
                   children: [
                     Text(carryover ? 'المتبقّي (ترحيل)' : 'المتبقّي',
                         style:
-                            TextStyle(fontSize: 10, color: BrandColors.mut)),
+                            TextStyle(fontSize: 10, color: GlassColors.of(context).mut)),
                     Text(_money(remaining),
                         style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w900,
                             color:
-                                none ? BrandColors.red : BrandColors.green)),
+                                none ? GlassColors.of(context).red : GlassColors.of(context).green)),
                   ],
                 ),
               const SizedBox(width: 4),
-              const Icon(Icons.chevron_right_rounded, color: BrandColors.gold),
+               Icon(Icons.chevron_right_rounded, color: GlassColors.of(context).gold),
             ],
           ),
         ),
@@ -1274,7 +1274,7 @@ class _StatRow extends StatelessWidget {
           child: Column(
             children: [
               Text(label,
-                  style: TextStyle(fontSize: 10.5, color: BrandColors.mut)),
+                  style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut)),
               const SizedBox(height: 2),
               Text(_money(v),
                   style: TextStyle(
@@ -1285,17 +1285,17 @@ class _StatRow extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
       decoration: BoxDecoration(
-        color: BrandColors.surface2,
+        color: GlassColors.of(context).surface2,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       child: Row(
         children: [
-          if (showSalary) cell('الراتب', base, BrandColors.brandText),
-          cell('المسحوب', withdrawn, BrandColors.goldDark),
+          if (showSalary) cell('الراتب', base, GlassColors.of(context).brandText),
+          cell('المسحوب', withdrawn, GlassColors.of(context).goldDark),
           if (showSalary)
             cell('المتبقّي', remaining,
-                remaining <= 0.0001 ? BrandColors.red : BrandColors.green),
+                remaining <= 0.0001 ? GlassColors.of(context).red : GlassColors.of(context).green),
         ],
       ),
     );
@@ -1323,9 +1323,9 @@ class _WithdrawalRow extends StatelessWidget {
       margin: const EdgeInsets.symmetric(vertical: 3),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: BrandColors.surface2,
+        color: GlassColors.of(context).surface2,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       child: Row(
         children: [
@@ -1336,12 +1336,12 @@ class _WithdrawalRow extends StatelessWidget {
                   style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.goldDark)),
+                      color: GlassColors.of(context).goldDark)),
               Text(pay,
                   style: TextStyle(
                       fontSize: 9.5,
                       fontWeight: FontWeight.w700,
-                      color: BrandColors.mut2)),
+                      color: GlassColors.of(context).mut2)),
             ],
           ),
           const SizedBox(width: 10),
@@ -1351,10 +1351,10 @@ class _WithdrawalRow extends StatelessWidget {
               children: [
                 Text(date,
                     style:
-                        TextStyle(fontSize: 11.5, color: BrandColors.brandText)),
+                        TextStyle(fontSize: 11.5, color: GlassColors.of(context).brandText)),
                 if (note.trim().isNotEmpty)
                   Text(note,
-                      style: TextStyle(fontSize: 11, color: BrandColors.mut)),
+                      style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut)),
               ],
             ),
           ),
@@ -1364,8 +1364,8 @@ class _WithdrawalRow extends StatelessWidget {
               visualDensity: VisualDensity.compact,
               tooltip: 'حذف',
               onPressed: onDelete,
-              icon: const Icon(Icons.close_rounded,
-                  size: 18, color: BrandColors.red),
+              icon: Icon(Icons.close_rounded,
+                  size: 18, color: GlassColors.of(context).red),
             ),
         ],
       ),
@@ -1441,9 +1441,9 @@ class _DeleteEmployeeDialogState extends State<_DeleteEmployeeDialog> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: const Color.fromRGBO(239, 68, 68, .06),
+                  color: (GlassColors.active(context) ? GlassColors.of(context).red.withValues(alpha: .06) : const Color.fromRGBO(239, 68, 68, .06)),
                   border:
-                      Border.all(color: const Color.fromRGBO(239, 68, 68, .2)),
+                      Border.all(color: (GlassColors.active(context) ? GlassColors.of(context).red.withValues(alpha: .2) : const Color.fromRGBO(239, 68, 68, .2))),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
@@ -1468,7 +1468,7 @@ class _DeleteEmployeeDialogState extends State<_DeleteEmployeeDialog> {
               style: TextStyle(
                 fontSize: 11.5,
                 height: 1.6,
-                color: BrandColors.ink.withValues(alpha: .7),
+                color: GlassColors.of(context).ink.withValues(alpha: .7),
               ),
             ),
           ],
@@ -1490,7 +1490,7 @@ class _DeleteEmployeeDialogState extends State<_DeleteEmployeeDialog> {
           ),
         FilledButton(
           key: const Key('emp-delete-purge'),
-          style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
+          style: FilledButton.styleFrom(backgroundColor: (GlassColors.active(context) ? const Color(0xFFB42345) : GlassColors.of(context).red)),
           onPressed:
               armed ? () => Navigator.pop(context, has ? 'purge' : 'keep') : null,
           child: Text(armed

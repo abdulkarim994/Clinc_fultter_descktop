@@ -10,6 +10,7 @@
 ///     العلاج، طباعة PDF).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -17,7 +18,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../print/treatment_tables.dart' show formatNumber;
 import 'archive_store.dart' show PatientArchiveStore;
@@ -463,22 +463,22 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                       ? 'بحث برقم الهاتف...'
                       : kFileCodeSearchHint,
                   hintStyle:
-                      TextStyle(fontSize: 12, color: BrandColors.mut2),
+                      TextStyle(fontSize: 12, color: GlassColors.of(context).mut2),
                   prefixIcon: Icon(Icons.search_rounded,
-                      size: 16, color: BrandColors.mut2),
+                      size: 16, color: GlassColors.of(context).mut2),
                   filled: true,
-                  fillColor: BrandColors.surface,
+                  fillColor: GlassColors.of(context).surface,
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 10),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                        color: BrandColors.line, width: .8),
+                        color: GlassColors.of(context).line, width: .8),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                        color: BrandColors.line, width: .8),
+                        color: GlassColors.of(context).line, width: .8),
                   ),
                 ),
                 onChanged: (v) =>
@@ -512,11 +512,11 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
           //  ويقع **بجانب حقل البحث**: فالمسحُ والكتابةُ طريقان إلى الشيء
           //  نفسِه، فيرى المستخدمُ البديلَ حيث يقف.
           Material(
-            color: BrandColors.brand600.withValues(alpha: .08),
+            color: GlassColors.of(context).brand600.withValues(alpha: .08),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
               side: BorderSide(
-                  color: BrandColors.brand600.withValues(alpha: .3)),
+                  color: GlassColors.of(context).brand600.withValues(alpha: .3)),
             ),
             // 🔴 م392 — **بنيةُ زرِّ الفلتر حرفياً** لا `IconButton`.
             //
@@ -538,18 +538,18 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                 width: 38,
                 height: 36,
                 child: Icon(Icons.qr_code_scanner_rounded,
-                    size: 22, color: BrandColors.brand600),
+                    size: 22, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
               ),
             ),
           ),
           const SizedBox(width: 8),
           // زر نمط البحث — مربع ذهبي 38×36 (عائلة قمع الديون).
           Material(
-            color: BrandColors.gold.withValues(alpha: .08),
+            color: GlassColors.of(context).gold.withValues(alpha: .08),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
               side: BorderSide(
-                  color: BrandColors.gold.withValues(alpha: .3)),
+                  color: GlassColors.of(context).gold.withValues(alpha: .3)),
             ),
             child: PopupMenuButton<bool>(
               key: const Key('search-phone-mode'),
@@ -562,8 +562,8 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                     Icon(Icons.search_rounded,
                         size: 15,
                         color: !phoneMode
-                            ? BrandColors.brand600
-                            : BrandColors.mut2),
+                            ? GlassColors.of(context).brand600
+                            : GlassColors.of(context).mut2),
                     const SizedBox(width: 8),
                     Text('الاسم',
                         style: TextStyle(
@@ -579,8 +579,8 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                     Icon(Icons.dialpad_rounded,
                         size: 15,
                         color: phoneMode
-                            ? BrandColors.brand600
-                            : BrandColors.mut2),
+                            ? GlassColors.of(context).brand600
+                            : GlassColors.of(context).mut2),
                     const SizedBox(width: 8),
                     Text('رقم الهاتف',
                         style: TextStyle(
@@ -591,11 +591,11 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                   ]),
                 ),
               ],
-              child: const SizedBox(
+              child: SizedBox(
                 width: 38,
                 height: 36,
                 child: Icon(Icons.filter_alt_outlined,
-                    size: 22, color: BrandColors.goldDark),
+                    size: 22, color: GlassColors.of(context).goldDark),
               ),
             ),
           ),
@@ -609,7 +609,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
               child: Center(
                 child: Text('لا توجد نتائج',
                     style: TextStyle(
-                        fontSize: 12.5, color: BrandColors.mut2)),
+                        fontSize: 12.5, color: GlassColors.of(context).mut2)),
               ),
             )
           else
@@ -631,9 +631,9 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                   leading: CircleAvatar(
                     radius: 16,
                     backgroundColor:
-                        BrandColors.brand600.withValues(alpha: .12),
-                    child: const Icon(Icons.person_rounded,
-                        size: 17, color: BrandColors.brand600),
+                        GlassColors.of(context).brand600.withValues(alpha: .12),
+                    child: Icon(Icons.person_rounded,
+                        size: 17, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
                   ),
                   title: Row(children: [
                     Flexible(
@@ -651,7 +651,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                   fontSize: 11.5,
-                                  color: BrandColors.brandText)),
+                                  color: GlassColors.of(context).brandText)),
                         ),
                       ),
                   ]),
@@ -660,12 +660,12 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                       '${r.agg.identity.isEmpty ? '' : '${r.agg.phone.isEmpty ? 'بلا رقم' : r.agg.phone} • '}'
                       '${r.agg.visitCount} زيارة • آخر: ${r.agg.lastDate.isEmpty ? '—' : r.agg.lastDate}',
                       style: TextStyle(
-                          fontSize: 11.5, color: BrandColors.mut2)),
+                          fontSize: 11.5, color: GlassColors.of(context).mut2)),
                   trailing: Text('${n(r.agg.total)} $cur',
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
-                          color: BrandColors.goldDark)),
+                          color: GlassColors.of(context).goldDark)),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
                         builder: (_) => PatientProfileScreen(
@@ -703,7 +703,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                   'لا توجد عيادات — أضِفها من الإعدادات ← العيادات والمعالجات',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                      fontSize: 12.5, color: BrandColors.mut2)),
+                      fontSize: 12.5, color: GlassColors.of(context).mut2)),
             ),
           )
         else ...[
@@ -739,11 +739,11 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         .contains(c.name.trim());
     return Material(
       color: readonly
-          ? BrandColors.ink.withValues(alpha: .04)
-          : BrandColors.surface,
+          ? GlassColors.of(context).ink.withValues(alpha: .04)
+          : GlassColors.of(context).surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: BrandColors.line, width: .8),
+        side: BorderSide(color: GlassColors.of(context).line, width: .8),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -760,7 +760,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
               height: 30,
               decoration: BoxDecoration(
                 color: readonly
-                    ? BrandColors.ink.withValues(alpha: .08)
+                    ? GlassColors.of(context).ink.withValues(alpha: .08)
                     : const Color.fromRGBO(27, 94, 71, .1),
                 borderRadius: BorderRadius.circular(9),
               ),
@@ -769,7 +769,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                       ? Icons.lock_outline_rounded
                       : Icons.home_work_outlined,
                   size: 16,
-                  color: readonly ? BrandColors.mut : BrandColors.brand),
+                  color: readonly ? GlassColors.of(context).mut : GlassColors.of(context).brand),
             ),
             const SizedBox(width: 9),
             // ② الاسم + سطر الإحصاء الخفيف (مرضى · زيارات الشهر).
@@ -787,8 +787,8 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                               fontWeight: FontWeight.w800,
                               letterSpacing: .3,
                               color: readonly
-                                  ? BrandColors.ink.withValues(alpha: .55)
-                                  : BrandColors.brandText)),
+                                  ? GlassColors.of(context).ink.withValues(alpha: .55)
+                                  : GlassColors.of(context).brandText)),
                     ),
                     if (archived) ...[
                       const SizedBox(width: 6),
@@ -797,14 +797,14 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: BrandColors.line.withValues(alpha: .6),
+                          color: GlassColors.of(context).line.withValues(alpha: .6),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text('مؤرشفة',
                             style: TextStyle(
                                 fontSize: 9,
                                 fontWeight: FontWeight.w800,
-                                color: BrandColors.mut)),
+                                color: GlassColors.of(context).mut)),
                       ),
                     ],
                     if (readonly) ...[
@@ -814,7 +814,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: BrandColors.ink.withValues(alpha: .07),
+                          color: GlassColors.of(context).ink.withValues(alpha: .07),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text('قراءة فقط',
@@ -822,7 +822,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                                 fontSize: 9,
                                 fontWeight: FontWeight.w800,
                                 color:
-                                    BrandColors.ink.withValues(alpha: .6))),
+                                    GlassColors.of(context).ink.withValues(alpha: .6))),
                       ),
                     ],
                   ]),
@@ -836,7 +836,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                           fontSize: 10.5,
                           height: 1.1,
                           color:
-                              BrandColors.ink.withValues(alpha: .65))),
+                              GlassColors.of(context).ink.withValues(alpha: .65))),
                 ],
               ),
             ),
@@ -845,14 +845,14 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             if (staffAllowed('clinics.sums'))
               Text('${n(c.income)} $cur',
                   textDirection: TextDirection.ltr,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.goldDark,
+                      color: GlassColors.of(context).goldDark,
                       fontFeatures: [FontFeature.tabularFigures()])),
             const SizedBox(width: 4),
             Icon(Icons.chevron_right_rounded,
-                size: 17, color: BrandColors.mut),
+                size: 17, color: GlassColors.of(context).mut),
           ]),
         ),
       ),
@@ -1046,7 +1046,7 @@ class _ClinicPatientsScreenState
         child: Row(children: [
             // زر رجوع مدوّر بصبغة العلامة.
             Material(
-              color: BrandColors.brand600.withValues(alpha: .08),
+              color: GlassColors.of(context).brand600.withValues(alpha: .08),
               borderRadius: BorderRadius.circular(10),
               child: InkWell(
                 key: const Key('clinic-back'),
@@ -1057,7 +1057,7 @@ class _ClinicPatientsScreenState
                   width: 38,
                   height: 36,
                   child: Icon(Icons.arrow_back_rounded,
-                      size: 18, color: BrandColors.brandIcon),
+                      size: 18, color: GlassColors.of(context).brandIcon),
                 ),
               ),
             ),
@@ -1075,7 +1075,7 @@ class _ClinicPatientsScreenState
                         style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w800,
-                            color: BrandColors.brandText)),
+                            color: GlassColors.of(context).brandText)),
                     // م315 — «٢٠ من ٥٥» ما دامت صفحاتٌ باقيةً: العددُ
                     // المعروضُ وحدَه كان يقول للمالك إنّ عيادتَه أصغرُ
                     // ممّا هي.
@@ -1084,7 +1084,7 @@ class _ClinicPatientsScreenState
                             ? '${filtered.length} من ${_totalNames ?? filtered.length} مريض'
                             : '${filtered.length} مريض',
                         style: TextStyle(
-                            fontSize: 10.5, color: BrandColors.mut2)),
+                            fontSize: 10.5, color: GlassColors.of(context).mut2)),
                   ],
                 ),
               ),
@@ -1107,22 +1107,22 @@ class _ClinicPatientsScreenState
                         ? 'بحث برقم الهاتف...'
                         : 'بحث عن مريض...',
                     hintStyle: TextStyle(
-                        fontSize: 12, color: BrandColors.mut2),
+                        fontSize: 12, color: GlassColors.of(context).mut2),
                     prefixIcon: Icon(Icons.search_rounded,
-                        size: 16, color: BrandColors.mut2),
+                        size: 16, color: GlassColors.of(context).mut2),
                     filled: true,
-                    fillColor: BrandColors.surface,
+                    fillColor: GlassColors.of(context).surface,
                     contentPadding:
                         const EdgeInsets.symmetric(horizontal: 10),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                       borderSide: BorderSide(
-                          color: BrandColors.line, width: .8),
+                          color: GlassColors.of(context).line, width: .8),
                     ),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                       borderSide: BorderSide(
-                          color: BrandColors.line, width: .8),
+                          color: GlassColors.of(context).line, width: .8),
                     ),
                   ),
                   onChanged: _onSearchChanged,
@@ -1135,14 +1135,14 @@ class _ClinicPatientsScreenState
             // بالأحمر حين يكون فلتر الدين فعالاً. ──
             Material(
               color: debtOnly
-                  ? BrandColors.red.withValues(alpha: .12)
-                  : BrandColors.gold.withValues(alpha: .08),
+                  ? GlassColors.of(context).red.withValues(alpha: .12)
+                  : GlassColors.of(context).gold.withValues(alpha: .08),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
                 side: BorderSide(
                     color: debtOnly
-                        ? BrandColors.red.withValues(alpha: .4)
-                        : BrandColors.gold.withValues(alpha: .3)),
+                        ? GlassColors.of(context).red.withValues(alpha: .4)
+                        : GlassColors.of(context).gold.withValues(alpha: .3)),
               ),
               child: PopupMenuButton<String>(
                 key: const Key('cp-tools'),
@@ -1204,8 +1204,8 @@ class _ClinicPatientsScreenState
                           : Icons.filter_alt_outlined,
                       size: 16,
                       color: debtOnly
-                          ? BrandColors.red
-                          : BrandColors.goldDark),
+                          ? GlassColors.of(context).red
+                          : GlassColors.of(context).goldDark),
                 ),
               ),
             ),
@@ -1225,7 +1225,7 @@ class _ClinicPatientsScreenState
                       ? 'لا توجد نتائج'
                       : 'لا يوجد مرضى في هذه العيادة',
                   style: TextStyle(
-                      fontSize: 13, color: BrandColors.mut2),
+                      fontSize: 13, color: GlassColors.of(context).mut2),
                 ),
               )
             : ListView.builder(
@@ -1259,7 +1259,7 @@ class _ClinicPatientsScreenState
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
       // م75 — تمييز الصف المحدَّد بخلفية خفيفة.
-      color: isSel ? BrandColors.brand600.withValues(alpha: .08) : null,
+      color: isSel ? GlassColors.of(context).brand600.withValues(alpha: .08) : null,
       child: InkWell(
         // م90 — الهوية تدخل المفتاح عند انقسام السميّين (وإلا كما كان).
         key: Key('patient-card-$name'
@@ -1290,15 +1290,15 @@ class _ClinicPatientsScreenState
                       ? Icons.check_circle_rounded
                       : Icons.radio_button_unchecked_rounded,
                   size: 22,
-                  color: isSel ? BrandColors.brand600 : BrandColors.mut2,
+                  color: isSel ? GlassColors.of(context).brand600 : GlassColors.of(context).mut2,
                 ),
               ),
             CircleAvatar(
               radius: 17,
               backgroundColor:
-                  BrandColors.brand600.withValues(alpha: .1),
-              child: const Icon(Icons.person_rounded,
-                  size: 17, color: BrandColors.brand600),
+                  GlassColors.of(context).brand600.withValues(alpha: .1),
+              child: Icon(Icons.person_rounded,
+                  size: 17, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
             ),
             const SizedBox(width: 9),
             Expanded(
@@ -1322,13 +1322,13 @@ class _ClinicPatientsScreenState
                         padding: const EdgeInsets.symmetric(
                             horizontal: 6, vertical: 1),
                         decoration: BoxDecoration(
-                          color: BrandColors.mut2.withValues(alpha: .15),
+                          color: GlassColors.of(context).mut2.withValues(alpha: .15),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text('مؤرشف',
                             style: TextStyle(
                                 fontSize: 9.5,
-                                color: BrandColors.mut2,
+                                color: GlassColors.of(context).mut2,
                                 fontWeight: FontWeight.w600)),
                       ),
                     ],
@@ -1338,7 +1338,7 @@ class _ClinicPatientsScreenState
                     '${p.agg.identity.isEmpty ? '' : '${p.agg.phone.isEmpty ? 'بلا رقم' : p.agg.phone} • '}'
                     '${p.agg.visitCount} زيارة • آخر: ${p.agg.lastDate.isEmpty ? '—' : p.agg.lastDate}',
                     style: TextStyle(
-                        fontSize: 11, color: BrandColors.mut2),
+                        fontSize: 11, color: GlassColors.of(context).mut2),
                   ),
                 ],
               ),
@@ -1347,13 +1347,13 @@ class _ClinicPatientsScreenState
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(n(p.agg.total),
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
-                        color: BrandColors.goldDark)),
+                        color: GlassColors.of(context).goldDark)),
                 Text(cur,
                     style: TextStyle(
-                        fontSize: 11.5, color: BrandColors.mut2)),
+                        fontSize: 11.5, color: GlassColors.of(context).mut2)),
               ],
             ),
             // م75 — في وضع التحديد نُخفي ⋮ (الأفعال تصير جماعية من الشريط).
@@ -1363,7 +1363,7 @@ class _ClinicPatientsScreenState
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _openMore(p),
                 icon: Icon(Icons.more_vert_rounded,
-                    size: 17, color: BrandColors.mut2),
+                    size: 17, color: GlassColors.of(context).mut2),
               ),
           ]),
         ),
@@ -1380,7 +1380,7 @@ class _ClinicPatientsScreenState
       margin: const EdgeInsets.fromLTRB(14, 0, 14, 6),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
-        color: BrandColors.brand600.withValues(alpha: .1),
+        color: GlassColors.of(context).brand600.withValues(alpha: .1),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(children: [
@@ -1399,7 +1399,7 @@ class _ClinicPatientsScreenState
           FilledButton.icon(
             key: const Key('sel-unarchive'),
             style: FilledButton.styleFrom(
-                backgroundColor: BrandColors.brand600,
+                backgroundColor: GlassColors.of(context).brand600,
                 visualDensity: VisualDensity.compact),
             onPressed:
                 sel.isEmpty ? null : () => _unarchiveSelected(visible),
@@ -1411,7 +1411,10 @@ class _ClinicPatientsScreenState
           FilledButton.icon(
             key: const Key('sel-archive'),
             style: FilledButton.styleFrom(
-                backgroundColor: BrandColors.red,
+                backgroundColor: GlassColors.of(context).red,
+                foregroundColor: GlassColors.active(context)
+                    ? GlassColors.of(context).inkInverse
+                    : null,
                 visualDensity: VisualDensity.compact),
             onPressed: sel.isEmpty ? null : () => _archiveSelected(visible),
             icon: const Icon(Icons.archive_rounded, size: 16),
@@ -1441,7 +1444,7 @@ class _ClinicPatientsScreenState
           key: key,
           dense: true,
           leading:
-              Icon(icon, size: 18, color: BrandColors.brandIcon),
+              Icon(icon, size: 18, color: GlassColors.of(context).brandIcon),
           title: Text(label,
               style: const TextStyle(
                   fontSize: 13, fontWeight: FontWeight.w600)),
@@ -1453,7 +1456,7 @@ class _ClinicPatientsScreenState
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: BrandColors.surface,
+      backgroundColor: GlassColors.of(context).surface,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       // م75 — قابلة للتمرير: بعد إضافة فعل الأرشفة صارت العناصر قد تتجاوز
@@ -1469,10 +1472,10 @@ class _ClinicPatientsScreenState
               child: Row(children: [
                 Expanded(
                   child: Text(name,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
-                          color: BrandColors.goldDark)),
+                          color: GlassColors.of(context).goldDark)),
                 ),
                 IconButton(
                     onPressed: () => Navigator.pop(context),
@@ -1550,7 +1553,12 @@ class _ClinicPatientsScreenState
               child: const Text('إلغاء')),
           FilledButton(
             key: const Key('archive-confirm'),
-            style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
+            style: FilledButton.styleFrom(
+              backgroundColor: GlassColors.of(context).red,
+              foregroundColor: GlassColors.active(context)
+                  ? GlassColors.of(context).inkInverse
+                  : null,
+            ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('أرشفة'),
           ),

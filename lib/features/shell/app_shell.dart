@@ -5,6 +5,8 @@
 /// عناصرها بعد نقله من تبويب سفلي مستقل (انظر additional_tab.dart).
 library;
 
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -15,6 +17,7 @@ import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../../core/locked_services.dart'
     show ensuredPinnedServices, kLockedServices;
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/phone_glass_theme.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/desktop_shell.dart' show DesktopShell;
 import '../finance/debts_section.dart' show debtsClinicFilterProvider;
@@ -373,7 +376,7 @@ class AppShellScreen extends ConsumerWidget {
     applyDisplayPrefs(cfg);
     // م179 (قرار المالك): شريط التبويبات **أسفل افتراضياً** — الغياب
     // يعني أسفل، ولا يصعد إلا باختيارٍ صريح 'top' من الإعدادات.
-    final tabBottom = cfg['tabBarPosition'] != 'top';
+    final classicTabBottom = cfg['tabBarPosition'] != 'top';
     // تفعيل/إيقاف المزامنة التلقائية بعد الإطار (خارج البناء — آمن).
     WidgetsBinding.instance
         .addPostFrameCallback((_) => applyAutoSync(ref));
@@ -403,6 +406,9 @@ class AppShellScreen extends ConsumerWidget {
     // تخطيط الهاتف أدناه **دون أي تغيير** — انظر desktop_gate.dart.
     if (isDesktopUi(context)) return const DesktopShell();
 
+    // Read the route's inherited theme, never mutate the saved classic preference.
+    final glass = GlassColors.active(context);
+    final tabBottom = glass || classicTabBottom;
     final centerName = ref.watch(centerNameProvider);
     final month = ref.watch(selectedMonthProvider);
     final syncUi = ref.watch(syncUiProvider);
@@ -412,8 +418,7 @@ class AppShellScreen extends ConsumerWidget {
     final phase = ref.watch(netPhaseProvider);
     // م26 — عدد الصور بانتظار الرفع (أيقونة بجانب زر المزامنة).
     // م352 — تختفي الشارةُ كلياً حين تُوقَف الأشعةُ للحساب.
-    final pendingX =
-        ref.watch(xrayAllowedProvider) ? ref.watch(pendingXrayUploadsProvider) : 0;
+    final pendingX = ref.watch(xrayAllowedProvider) ? ref.watch(pendingXrayUploadsProvider) : 0;
 
     final body = switch (active) {
       'home' => const DailyIncomeScreen(),
@@ -423,9 +428,10 @@ class AppShellScreen extends ConsumerWidget {
       // بوابة الحجوزات — توأم BookingsTab: التبديل حيّ من الإعدادات
       // بلا إعادة تحميل، وكلا النظامين يحتفظ ببياناته.
       // م164 — bookingSystemOf: المصدرُ الوحيد لقراءة نوع الحجز.
-      _ => bookingSystemOf(cfg) == 'queue'
-          ? const QueueScreen()
-          : const AppointmentsTab(),
+      _ =>
+        bookingSystemOf(cfg) == 'queue'
+            ? const QueueScreen()
+            : const AppointmentsTab(),
     };
     final tabBar = _ShellTabBar(bottom: tabBottom);
 
@@ -448,12 +454,50 @@ class AppShellScreen extends ConsumerWidget {
         ref.read(activeTabProvider.notifier).state = 'home';
       },
       child: Scaffold(
-      body: Column(
-        children: [
-          // ── هيدر العلامة — توأم .brand-header حرفياً: تدرج 160deg مع
-          // نقش معيّنات ذهبي بشفافية 6% (brand-header-pattern)، أزرار
-          // دائرية 44px بخلفية بيضاء 8% وحد ذهبي 20% وأيقونات ذهبية
-          // فاتحة (brand-hdr-btn)، وشريحة شهر بنص ذهبي (brand-hdr-inp).
+        backgroundColor: glass ? Colors.transparent : null,
+        // A real layout slot (not an overlay) reserves the full adaptive nav height.
+        bottomNavigationBar: glass
+            ? SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+                  child: tabBar,
+                ),
+              )
+            : null,
+        body: Column(
+          children: [
+            // ── هيدر العلامة — توأم .brand-header حرفياً: تدرج 160deg مع
+            // نقش معيّنات ذهبي بشفافية 6% (brand-header-pattern)، أزرار
+            // دائرية 44px بخلفية بيضاء 8% وحد ذهبي 20% وأيقونات ذهبية
+            // فاتحة (brand-hdr-btn)، وشريحة شهر بنص ذهبي (brand-hdr-inp).
+            if (glass)
+              _GlassShellHeader(
+                centerName: centerName,
+                connection: NetChip(phase: phase, fontSize: 10),
+                month: month,
+                settingsTooltip: staffIsAdmin(staffU) || staffU == null
+                    ? 'الإعدادات'
+                    : 'حساب الموظف',
+                onSettings: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => staffIsAdmin(staffU) || staffU == null
+                        ? const SettingsScreen()
+                        : const StaffAccountScreen(),
+                  ),
+                ),
+                syncing: syncUi.syncing,
+                onSync: syncUi.syncing
+                    ? null
+                    : () => syncNowWithProbe(context, ref),
+                pendingUploads: pendingX,
+                onPendingUploads: () => showPendingUploadsDialog(context),
+                onMonth: () {
+                  if (!gateStaff(context, 'months.nav')) return;
+                  _pickMonth(context, ref);
+                },
+              )
+            else
           Container(
             decoration:
                 const BoxDecoration(gradient: BrandColors.brandGradient),
@@ -569,62 +613,71 @@ class AppShellScreen extends ConsumerWidget {
             ),
           ),
 
-          // م78 — شريط «الوضع المحلي». يظهر فقط حين لا يوجد إعداد سحابي.
-          const LocalModeBanner(),
+            // م78 — شريط «الوضع المحلي». يظهر فقط حين لا يوجد إعداد سحابي.
+            const LocalModeBanner(),
 
-          // م371 — شريطُ قرب انتهاء الاشتراك. يظهر في السبعة أيامٍ الأخيرة
-          // وبعد الانتهاء، ويغيب فيما عدا ذلك وفي الوضع المحليّ. جارُ الشريط
-          // أعلاه ومثلُه: ودجةٌ واحدةٌ تخدم الهاتفَ والمكتبَ معاً (م240).
-          const SubscriptionBanner(),
+            // م371 — شريطُ قرب انتهاء الاشتراك. يظهر في السبعة أيامٍ الأخيرة
+            // وبعد الانتهاء، ويغيب فيما عدا ذلك وفي الوضع المحليّ. جارُ الشريط
+            // أعلاه ومثلُه: ودجةٌ واحدةٌ تخدم الهاتفَ والمكتبَ معاً (م240).
+            const SubscriptionBanner(),
 
-          if (!tabBottom) tabBar,
+            if (!tabBottom) tabBar,
 
-          // ── محتوى التبويب — خلفية body الحرفية: paper + تدرجان
-          // شعاعيان خافتان (أخضر 4% أعلى اليمين وذهبي 3% أسفل اليسار
-          // في RTL) يعطيان عمق الأصل بدل اللون المسطح. ──
-          Expanded(
-            child: Container(
-              color: BrandColors.paper,
-              child: CustomPaint(
-                painter: BrandColors.darkMode
-                    ? null
-                    : const _PaperGlowPainter(),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 640),
-                    child: body,
+            // ── محتوى التبويب — خلفية body الحرفية: paper + تدرجان
+            // شعاعيان خافتان (أخضر 4% أعلى اليمين وذهبي 3% أسفل اليسار
+            // في RTL) يعطيان عمق الأصل بدل اللون المسطح. ──
+            Expanded(
+              child: Container(
+                color: glass ? Colors.transparent : BrandColors.paper,
+                child: CustomPaint(
+                  painter: glass || BrandColors.darkMode
+                      ? null
+                      : const _PaperGlowPainter(),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 640),
+                      // The Scaffold already reserves the navigation slot.
+                      // FAB clearance belongs to the tab's scrollable content,
+                      // not a second fixed lane that also squeezes its summary.
+                      child: body,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
 
-          if (tabBottom)
-            SafeArea(top: false, child: tabBar),
-        ],
-      ),
-      // الزر العائم — م107: دائرة ShinyFab الخضراء الموحدة، يساراً دائماً.
-      // م172 (قرار المالك): سياقيٌّ بالتبويب — «+» في الرئيسية (إدخال
-      // اليوم) فقط، «إضافة حجز» دائري في الحجوزات، ولا زر في البقية.
-      // م179 — الزر العائم **ظاهر دائماً** (خيار fabVisible أُلغي): يبقى
-      // حارس الصلاحية وحده (من لا يملك إضافة السجلات لا يراه).
-      floatingActionButton: !(staffU == null ||
-              staffCan(staffU, 'records.add'))
-          ? null
-          : switch (active) {
-              'home' => Padding(
-                  padding: EdgeInsets.only(bottom: tabBottom ? 66 : 6),
+            if (tabBottom && !glass) SafeArea(top: false, child: tabBar),
+          ],
+        ),
+        // الزر العائم — م107: دائرة ShinyFab الخضراء الموحدة، يساراً دائماً.
+        // م172 (قرار المالك): سياقيٌّ بالتبويب — «+» في الرئيسية (إدخال
+        // اليوم) فقط، «إضافة حجز» دائري في الحجوزات، ولا زر في البقية.
+        // م179 — الزر العائم **ظاهر دائماً** (خيار fabVisible أُلغي): يبقى
+        // حارس الصلاحية وحده (من لا يملك إضافة السجلات لا يراه).
+        floatingActionButton:
+            !(staffU == null || staffCan(staffU, 'records.add'))
+            ? null
+            : switch (active) {
+                'home' => Padding(
+                  padding: EdgeInsets.only(
+                    bottom: glass ? 6 : (tabBottom ? 66 : 6),
+                  ),
                   child: ShinyFab(
                     key: const Key('fab-add'),
                     tooltip: 'زيارة جديدة',
                     // م356 — بتاريخ اليوم المفتوح في دفتر اليوم (إن لم يكن اليوم).
-                    onTap: () => openAddRecordSheet(context,
-                        initialDate:
-                            ledgerOpenDayOrNull(ref.read(ledgerDayProvider))),
+                    onTap: () => openAddRecordSheet(
+                      context,
+                      initialDate: ledgerOpenDayOrNull(
+                        ref.read(ledgerDayProvider),
+                      ),
+                    ),
                   ),
                 ),
-              'calendar' => Padding(
-                  padding: EdgeInsets.only(bottom: tabBottom ? 66 : 6),
+                'calendar' => Padding(
+                  padding: EdgeInsets.only(
+                    bottom: glass ? 6 : (tabBottom ? 66 : 6),
+                  ),
                   child: ShinyFab(
                     key: const Key('fab-book-appt'),
                     tooltip: 'إضافة حجز',
@@ -638,19 +691,287 @@ class AppShellScreen extends ConsumerWidget {
                         if (ref.read(queueViewProvider).clinic != null) {
                           showQueueAddSheet(context);
                         } else {
-                          showAppToast(context, 'افتح عيادةً أولاً — ثم أضف من زر الحجز داخل لوحتها');
+                          showAppToast(
+                            context,
+                            'افتح عيادةً أولاً — ثم أضف من زر الحجز داخل لوحتها',
+                          );
                         }
                         return;
                       }
-                      ref
-                          .read(apptBookDraftProvider.notifier)
-                          .state = <String, Object?>{};
+                      ref.read(apptBookDraftProvider.notifier).state =
+                          <String, Object?>{};
                     },
                   ),
                 ),
-              _ => null,
-            },
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+                _ => null,
+              },
+        floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+      ),
+    );
+  }
+}
+
+/// Phone glass chrome only. The center name/status and every existing header
+/// action remain real, with a second wrapping line for the month at large text.
+class _GlassShellHeader extends StatelessWidget {
+  const _GlassShellHeader({
+    required this.centerName,
+    required this.connection,
+    required this.month,
+    required this.settingsTooltip,
+    required this.onSettings,
+    required this.syncing,
+    required this.onSync,
+    required this.pendingUploads,
+    required this.onPendingUploads,
+    required this.onMonth,
+  });
+
+  final String centerName;
+  final Widget connection;
+  final String month;
+  final String settingsTooltip;
+  final VoidCallback onSettings;
+  final bool syncing;
+  final VoidCallback? onSync;
+  final int pendingUploads;
+  final VoidCallback onPendingUploads;
+  final VoidCallback onMonth;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = GlassColors.of(context);
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: SafeArea(
+        bottom: false,
+        child: GlassPanel(
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      centerName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colors.ink,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  if (pendingUploads > 0)
+                    IconButton(
+                      key: const Key('pending-uploads-icon'),
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      tooltip: '$pendingUploads صور بانتظار الرفع',
+                      onPressed: onPendingUploads,
+                      icon: Badge(
+                        label: Text('$pendingUploads'),
+                        child: Icon(
+                          Icons.cloud_upload_rounded,
+                          color: colors.ink,
+                        ),
+                      ),
+                    ),
+                  _HdrCircleBtn(
+                    tooltip: 'مزامنة',
+                    icon: Icons.sync_rounded,
+                    spinning: syncing,
+                    onTap: onSync,
+                  ),
+                  const SizedBox(width: 4),
+                  _HdrCircleBtn(
+                    tooltip: settingsTooltip,
+                    icon: Icons.settings_rounded,
+                    onTap: onSettings,
+                  ),
+                ],
+              ),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                children: [
+                  connection,
+                  TextButton.icon(
+                    onPressed: onMonth,
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                      foregroundColor: colors.ink,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    icon: Icon(
+                      Icons.calendar_month_rounded,
+                      color: colors.brandIcon,
+                      size: 19,
+                    ),
+                    label: Text(month, textDirection: TextDirection.ltr),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One horizontal capsule in its own Scaffold slot. Labels wrap inside their
+/// equal-width touch tiles, never move destinations onto a second row or scale
+/// down the user's text. The tested phone/text sizes need only 80–92px.
+class _GlassTabBar extends StatelessWidget {
+  const _GlassTabBar({
+    required this.tabs,
+    required this.active,
+    required this.onSelect,
+  });
+
+  final List<ShellTab> tabs;
+  final String active;
+  final ValueChanged<ShellTab> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = GlassColors.of(context);
+    final labelStyle =
+        (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
+          color: colors.ink,
+          fontSize: 10.5,
+          height: 1.15,
+          fontWeight: FontWeight.w700,
+        );
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.accessibleNavigationOf(context);
+    final opaque =
+        MediaQuery.highContrastOf(context) ||
+        MediaQuery.disableAnimationsOf(context);
+    final radius = BorderRadius.circular(28);
+    final panel = DecoratedBox(
+      decoration: BoxDecoration(
+        // Only the root nav is more translucent; other GlassPanels stay intact.
+        color: opaque ? colors.surface : colors.surface.withValues(alpha: .62),
+        borderRadius: radius,
+        border: Border.all(color: colors.mut.withValues(alpha: .24)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(6),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final tileWidth = constraints.maxWidth / tabs.length;
+            var labelHeight = 0.0;
+            for (final tab in tabs) {
+              final painter = TextPainter(
+                text: TextSpan(text: tab.label, style: labelStyle),
+                textDirection: TextDirection.rtl,
+                textScaler: MediaQuery.textScalerOf(context),
+              )..layout(maxWidth: tileWidth - 4);
+              if (painter.height > labelHeight) labelHeight = painter.height;
+              painter.dispose();
+            }
+            // 40px circle + 3px gap + natural scaled label + 4px inner padding.
+            // 68px tiles + the panel's 12px padding give an 80px capsule.
+            // Let exceptionally large accessibility text grow, never clip it.
+            final tileHeight = (47 + labelHeight).clamp(68.0, double.infinity);
+            return SizedBox(
+              height: tileHeight,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final tab in tabs)
+                    Expanded(
+                      child: Semantics(
+                        button: true,
+                        selected: active == tab.id,
+                        label: tab.label,
+                        onTap: () => onSelect(tab),
+                        excludeSemantics: true,
+                        child: Tooltip(
+                          message: tab.label,
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(24),
+                              onTap: () => onSelect(tab),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minWidth: 48,
+                                  minHeight: 48,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(2),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      AnimatedContainer(
+                                        duration: reduceMotion
+                                            ? Duration.zero
+                                            : const Duration(milliseconds: 180),
+                                        width: 40,
+                                        height: 40,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: active == tab.id
+                                              ? colors.brandIcon
+                                              : Colors.transparent,
+                                        ),
+                                        child: Icon(
+                                          tab.id == 'home'
+                                              ? Icons.home_outlined
+                                              : tab.icon,
+                                          size: 23,
+                                          color: active == tab.id
+                                              ? colors.inkInverse
+                                              : colors.ink,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      SizedBox(
+                                        height: labelHeight,
+                                        child: Text(
+                                          tab.label,
+                                          textAlign: TextAlign.center,
+                                          softWrap: true,
+                                          style: labelStyle,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: ClipRRect(
+        borderRadius: radius,
+        child: opaque
+            ? panel
+            : BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                child: panel,
+              ),
       ),
     );
   }
@@ -671,25 +992,65 @@ class _ShellTabBar extends ConsumerWidget {
   static const _brand = Color(0xFF1B5E47); // .tab-b.on
   static const _gold = Color(0xFFC9A24B);
 
+  static void _selectTab(WidgetRef ref, ShellTab tab) {
+    // م179 — مغادرة المالية تعيد قسمها للخزينة **دائماً**:
+    // خيار keepTabState أُلغي نهائياً (قرار المالك)، والسلوك
+    // مُثبَّت على ما كان سارياً افتراضياً (إعادة الضبط).
+    final leavingFinance =
+        ref.read(activeTabProvider) == 'finance' && tab.id != 'finance';
+    if (leavingFinance) {
+      ref.read(financeSectionProvider.notifier).state = 'menu';
+      // توأم onDeactivated في DebtsTab: فلتر عيادة
+      // الديون يُصفَّر أيضاً.
+      ref.read(debtsClinicFilterProvider.notifier).state = '';
+    }
+    // ══════════════════════════════════════════════════
+    //  م392 — **مغادرةُ السجلات تمسح البحث** (طلبُ المالك:
+    //  «بمجرّد الخروج من التبويب يمسح البحث»).
+    // ══════════════════════════════════════════════════
+    //
+    //  والسببُ العمليّ: نصُّ البحث في مزوّدٍ **عامّ** يبقى
+    //  بعد مغادرة التبويب، فيعود المستخدمُ فيجد قائمةً
+    //  مرشَّحةً برقمٍ نسيَه — ويظنّ أنّ مرضاه اختفوا.
+    //  (توأمُ سلوكِ «مغادرةُ المالية تُصفّر قسمَها» أعلاه.)
+    if (ref.read(activeTabProvider) == 'clinics' && tab.id != 'clinics') {
+      ref.read(patientSearchProvider.notifier).state = '';
+    }
+    ref.read(activeTabProvider.notifier).state = tab.id;
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final active = ref.watch(activeTabProvider);
+    if (GlassColors.active(context)) {
+      final staff = ref.watch(currentStaffProvider);
+      final tabs = shellTabs
+          .where((tab) => shellTabAllowed(staff, tab.id))
+          .toList();
+      final selected = shellTabAllowed(staff, active) ? active : 'home';
+      return _GlassTabBar(
+        tabs: tabs,
+        active: selected,
+        onSelect: (tab) => _selectTab(ref, tab),
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         color: Colors.white, // --surface
         border: bottom
             ? const Border(
-                top: BorderSide(
-                    color: Color.fromRGBO(27, 94, 71, .1)))
+                top: BorderSide(color: Color.fromRGBO(27, 94, 71, .1)),
+              )
             : const Border(
-                bottom: BorderSide(
-                    color: Color.fromRGBO(20, 80, 59, .08))),
+                bottom: BorderSide(color: Color.fromRGBO(20, 80, 59, .08)),
+              ),
         boxShadow: bottom
             ? const [
                 BoxShadow(
-                    color: Color.fromRGBO(0, 0, 0, .22),
-                    blurRadius: 24,
-                    offset: Offset(0, -6)),
+                  color: Color.fromRGBO(0, 0, 0, .22),
+                  blurRadius: 24,
+                  offset: Offset(0, -6),
+                ),
               ]
             : null,
       ),
@@ -697,46 +1058,12 @@ class _ShellTabBar extends ConsumerWidget {
         children: [
           for (final tab in shellTabs)
             if (shellTabAllowed(ref.watch(currentStaffProvider), tab.id))
-            Expanded(
-              child: InkWell(
-                onTap: () {
-                  // م179 — مغادرة المالية تعيد قسمها للخزينة **دائماً**:
-                  // خيار keepTabState أُلغي نهائياً (قرار المالك)، والسلوك
-                  // مُثبَّت على ما كان سارياً افتراضياً (إعادة الضبط).
-                  final leavingFinance =
-                      ref.read(activeTabProvider) == 'finance' &&
-                          tab.id != 'finance';
-                  if (leavingFinance) {
-                    ref
-                        .read(financeSectionProvider.notifier)
-                        .state = 'menu';
-                    // توأم onDeactivated في DebtsTab: فلتر عيادة
-                    // الديون يُصفَّر أيضاً.
-                    ref
-                        .read(debtsClinicFilterProvider.notifier)
-                        .state = '';
-                  }
-                  // ══════════════════════════════════════════════════
-                  //  م392 — **مغادرةُ السجلات تمسح البحث** (طلبُ المالك:
-                  //  «بمجرّد الخروج من التبويب يمسح البحث»).
-                  // ══════════════════════════════════════════════════
-                  //
-                  //  والسببُ العمليّ: نصُّ البحث في مزوّدٍ **عامّ** يبقى
-                  //  بعد مغادرة التبويب، فيعود المستخدمُ فيجد قائمةً
-                  //  مرشَّحةً برقمٍ نسيَه — ويظنّ أنّ مرضاه اختفوا.
-                  //  (توأمُ سلوكِ «مغادرةُ المالية تُصفّر قسمَها» أعلاه.)
-                  if (ref.read(activeTabProvider) == 'clinics' &&
-                      tab.id != 'clinics') {
-                    ref.read(patientSearchProvider.notifier).state = '';
-                  }
-                  ref.read(activeTabProvider.notifier).state = tab.id;
-                },
-                child: _TabItem(
-                  tab: tab,
-                  active: active == tab.id,
+              Expanded(
+                child: InkWell(
+                  onTap: () => _selectTab(ref, tab),
+                  child: _TabItem(tab: tab, active: active == tab.id),
                 ),
               ),
-            ),
         ],
       ),
     );
@@ -962,31 +1289,43 @@ class _HdrCircleBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final glass = GlassColors.active(context);
+    final colors = GlassColors.of(context);
+    final reduceMotion =
+        glass &&
+        (MediaQuery.disableAnimationsOf(context) ||
+            MediaQuery.accessibleNavigationOf(context));
     return Tooltip(
       message: tooltip,
       child: Material(
         color: Colors.white.withValues(alpha: .08),
         shape: CircleBorder(
           side: BorderSide(
-              color: const Color.fromRGBO(201, 162, 75, .2)),
+            color: glass ? colors.line : const Color.fromRGBO(201, 162, 75, .2),
+          ),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           child: SizedBox(
-            width: 44,
-            height: 44,
-            child: spinning
-                ? const Center(
+            width: glass ? 48 : 44,
+            height: glass ? 48 : 44,
+            child: spinning && !reduceMotion
+                ? Center(
                     child: SizedBox(
                       width: 17,
                       height: 17,
                       child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: BrandColors.goldLight),
+                        strokeWidth: 2,
+                        color: glass ? colors.ink : BrandColors.goldLight,
+                      ),
                     ),
                   )
-                : Icon(icon, size: 20, color: BrandColors.goldLight),
+                : Icon(
+                    icon,
+                    size: 20,
+                    color: glass ? colors.ink : BrandColors.goldLight,
+                  ),
           ),
         ),
       ),

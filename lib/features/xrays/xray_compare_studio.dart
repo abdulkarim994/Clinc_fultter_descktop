@@ -29,6 +29,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
 import '../../app/providers.dart' show clinicLogoProvider, dbDirProvider;
+import '../../core/theme/phone_glass_theme.dart';
 import '../../core/theme/app_theme.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../print/print_service.dart' show printOrSharePdf;
@@ -314,7 +315,7 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
     final desktop = isDesktopUi(context);
     final tpls = templatesOf(widget.family);
     return Scaffold(
-      backgroundColor: const Color(0xFF0B1220),
+      backgroundColor: (GlassColors.active(context) ? GlassColors.of(context).paper : const Color(0xFF0B1220)),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         foregroundColor: Colors.white,
@@ -372,7 +373,7 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
                   ? 'اسحب بالفأرة وكبّر بعجلتها داخل أي صورة — والأسهم و +/− للفتحة المحددة'
                   : 'اسحب بإصبعك داخل أي صورة لضبط القص وقرّب بإصبعين — لا حواف سوداء',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+              style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
             ),
             const SizedBox(height: 10),
             // ── أدوات النص ──
@@ -452,8 +453,8 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
                   child: FilledButton.icon(
                     key: const Key('cs-save'),
                     style: FilledButton.styleFrom(
-                      backgroundColor: BrandColors.gold,
-                      foregroundColor: BrandColors.brand900,
+                      backgroundColor: GlassColors.of(context).gold,
+                      foregroundColor: GlassColors.of(context).brand900,
                       padding: const EdgeInsets.symmetric(vertical: 11),
                     ),
                     onPressed: _busy ? null : _saveToPhone,
@@ -473,7 +474,7 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
                 child: FilledButton.icon(
                   key: const Key('cs-share'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: BrandColors.brand600,
+                    backgroundColor: GlassColors.of(context).brand600,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 11),
                   ),
@@ -523,14 +524,14 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
     bool gold = false,
   }) {
     final bg = active
-        ? BrandColors.gold
+        ? GlassColors.of(context).gold
         : gold
-            ? BrandColors.gold.withValues(alpha: .16)
+            ? GlassColors.of(context).gold.withValues(alpha: .16)
             : Colors.white.withValues(alpha: .08);
     final fg = active
-        ? BrandColors.brand900
+        ? GlassColors.of(context).brand900
         : gold
-            ? BrandColors.gold
+            ? GlassColors.of(context).gold
             : Colors.white.withValues(alpha: .88);
     return Material(
       color: bg,
@@ -538,7 +539,7 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(
             color: active || gold
-                ? BrandColors.gold.withValues(alpha: .7)
+                ? GlassColors.of(context).gold.withValues(alpha: .7)
                 : Colors.white24),
       ),
       clipBehavior: Clip.antiAlias,

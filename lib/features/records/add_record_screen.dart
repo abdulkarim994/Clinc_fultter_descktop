@@ -10,6 +10,7 @@
 /// المنقول حرفياً (لقطات النِّسَب المجمدة واشتقاق الدين).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
@@ -31,7 +32,6 @@ import '../../core/locked_services.dart'
         isDocumentationOnly,
         kVariablePriceServices,
         visibleServices;
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../../data/rates/rate_snapshot.dart';
 import '../../core/utils/ar_normalize.dart' show normPhone;
@@ -153,13 +153,13 @@ Future<void> openAddRecordSheet(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: media.size.height * 0.9),
           child: Material(
-            color: BrandColors.surface,
+            color: GlassColors.of(context).surface,
             clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
               borderRadius: const BorderRadius.vertical(
                 top: Radius.circular(22),
               ),
-              side: const BorderSide(color: Color.fromRGBO(201, 162, 75, .25)),
+              side: BorderSide(color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .25) : const Color.fromRGBO(201, 162, 75, .25))),
             ),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
@@ -175,7 +175,7 @@ Future<void> openAddRecordSheet(
                         height: 4,
                         margin: const EdgeInsets.only(bottom: 10),
                         decoration: BoxDecoration(
-                          color: BrandColors.line,
+                          color: GlassColors.of(context).line,
                           borderRadius: BorderRadius.circular(4),
                         ),
                       ),
@@ -730,12 +730,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Row(
+        title: Row(
           children: [
             Icon(
               Icons.people_alt_rounded,
               size: 16,
-              color: BrandColors.goldDark,
+              color: GlassColors.of(context).goldDark,
             ),
             SizedBox(width: 6),
             Text(
@@ -743,7 +743,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w800,
-                color: BrandColors.goldDark,
+                color: GlassColors.of(context).goldDark,
               ),
             ),
           ],
@@ -826,7 +826,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       icon: Icon(
         on ? Icons.push_pin_rounded : Icons.push_pin_outlined,
         size: 17,
-        color: on ? BrandColors.gold : BrandColors.mut,
+        color: on ? GlassColors.of(context).gold : GlassColors.of(context).mut,
       ),
     );
   }
@@ -836,7 +836,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         key: const Key('rec-save-more'),
         onPressed: () => _save(keepOpen: true),
         style: OutlinedButton.styleFrom(
-          foregroundColor: BrandColors.brand700,
+          foregroundColor: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700),
           // 🔴 Size.fromHeight = عرضٌ لا نهائيّ: داخل Row (التخطيطُ الأفقيّ)
           //    يرمي performLayout — وقع فعلاً في أوّل تشغيلٍ لشاهد المكتب.
           minimumSize: fullWidth ? const Size.fromHeight(44) : const Size(0, 44),
@@ -1119,14 +1119,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         );
     InputDecoration dec(String hint) => InputDecoration(
       hintText: hint,
-      hintStyle: TextStyle(fontSize: 12.5, color: BrandColors.faint),
+      hintStyle: TextStyle(fontSize: 12.5, color: GlassColors.of(context).faint),
       isDense: true,
       filled: true,
-      fillColor: BrandColors.ink.withValues(alpha: .045),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-      enabledBorder: fieldBorder(BrandColors.line, .7),
-      focusedBorder: fieldBorder(BrandColors.brand600, 1.3),
-      border: fieldBorder(BrandColors.line, .7),
+      fillColor: GlassColors.of(context).ink.withValues(alpha: .045),
+      contentPadding: EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: GlassColors.active(context) ? 8 : 13,
+      ),
+      enabledBorder: fieldBorder(GlassColors.of(context).line, .7),
+      focusedBorder: fieldBorder(GlassColors.of(context).brand600, 1.3),
+      border: fieldBorder(GlassColors.of(context).line, .7),
     );
     // م167/ب — ملصق عائم داخل الحقل (للأقسام المتمددة: تركيبات/دين).
     InputDecoration vdec(String label, {String hint = ''}) =>
@@ -1136,7 +1139,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           floatingLabelStyle: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w800,
-            color: BrandColors.brandText,
+            color: GlassColors.of(context).brandText,
           ),
         );
     // م167 — إيقاع موحد: ملصق 10.5 فوق الحقل وارتفاع ثابت 46 لكل صف.
@@ -1152,11 +1155,19 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             style: TextStyle(
               fontSize: 10.5,
               fontWeight: FontWeight.w800,
-              color: BrandColors.mut,
+              color: GlassColors.of(context).mut,
             ),
           ),
         ),
-        SizedBox(height: 46, child: field),
+        // Glass follows the scaled text's intrinsic height instead of
+        // clipping it to the classic 46px row. The outer sheet still scrolls.
+        if (GlassColors.active(context))
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 46),
+            child: field,
+          )
+        else
+          SizedBox(height: 46, child: field),
       ],
     );
 
@@ -1220,7 +1231,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w800,
-                  color: BrandColors.brandText,
+                  color: GlassColors.of(context).brandText,
                 ),
               ),
               // المربّعُ في الوسط بهامشٍ من الطرفين — لا ملتصقاً بأيِّهما.
@@ -1245,21 +1256,21 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 color: const Color.fromRGBO(201, 162, 75, .1),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(
-                    color: Color.fromRGBO(201, 162, 75, .3),
+                  side: BorderSide(
+                    color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .3) : const Color.fromRGBO(201, 162, 75, .3)),
                   ),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
                   key: const Key('rec-calc'),
                   onTap: _openCalcInsert,
-                  child: const SizedBox(
+                  child: SizedBox(
                     width: 40,
                     height: 40,
                     child: Icon(
                       Icons.calculate_rounded,
                       size: 20,
-                      color: BrandColors.goldDark,
+                      color: GlassColors.of(context).goldDark,
                     ),
                   ),
                 ),
@@ -1274,10 +1285,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           Container(
             margin: const EdgeInsets.only(bottom: 8),
             decoration: BoxDecoration(
-              color: BrandColors.surface2,
+              color: GlassColors.of(context).surface2,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                color: BrandColors.line.withValues(alpha: .5),
+                color: GlassColors.of(context).line.withValues(alpha: .5),
                 width: .6,
               ),
             ),
@@ -1300,7 +1311,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   key: const Key('today-debt'),
                   value: tDebt > 0 ? n(tDebt) : '—',
                   label: 'دين اليوم',
-                  color: tDebt > 0 ? BrandColors.red : BrandColors.goldDark,
+                  color: tDebt > 0 ? GlassColors.of(context).red : GlassColors.of(context).goldDark,
                   onTap: () => _openSheet('debt'),
                 ),
               ],
@@ -1322,7 +1333,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     Icon(
                       Icons.edit_rounded,
                       size: 15,
-                      color: BrandColors.brandIcon,
+                      color: GlassColors.of(context).brandIcon,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
@@ -1331,7 +1342,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 13.5,
-                          color: BrandColors.brandText,
+                          color: GlassColors.of(context).brandText,
                         ),
                       ),
                     ),
@@ -1382,7 +1393,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                     .state = getCurrentDate().substring(0, 7);
                               },
                               icon: Icon(Icons.today_rounded,
-                                  size: 17, color: BrandColors.brand700),
+                                  size: 17, color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700)),
                             ),
                             ]),
                             suffixIconConstraints: const BoxConstraints(
@@ -1417,6 +1428,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                       Row(children: [
                         Expanded(
                           child: DropdownButtonFormField<String>(
+                            isDense: !GlassColors.active(context),
                             isExpanded: true,
                             key: const Key('rec-clinic'),
                             icon: const SizedBox.shrink(),
@@ -1476,7 +1488,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                   icon: Icon(
                                     Icons.add_rounded,
                                     size: 16,
-                                    color: BrandColors.brand700,
+                                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700),
                                   ),
                                 ),
                           suffixIconConstraints: const BoxConstraints(
@@ -1525,10 +1537,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         showPhone2 = false;
                         phone2Ctl.clear();
                       }),
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.close_rounded,
                         size: 15,
-                        color: BrandColors.red,
+                        color: GlassColors.of(context).red,
                       ),
                     ),
                     const Spacer(),
@@ -1542,10 +1554,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   margin: const EdgeInsets.only(top: 6),
                   padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(
-                    color: BrandColors.gold.withValues(alpha: .06),
+                    color: GlassColors.of(context).gold.withValues(alpha: .06),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: BrandColors.gold.withValues(alpha: .25),
+                      color: GlassColors.of(context).gold.withValues(alpha: .25),
                     ),
                   ),
                   child: Column(
@@ -1584,7 +1596,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                             s.clinic,
                                             style: TextStyle(
                                               fontSize: 11,
-                                              color: BrandColors.brandText,
+                                              color: GlassColors.of(context).brandText,
                                             ),
                                           ),
                                         ),
@@ -1597,7 +1609,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                     textDirection: TextDirection.ltr,
                                     style: TextStyle(
                                       fontSize: 11,
-                                      color: BrandColors.mut2,
+                                      color: GlassColors.of(context).mut2,
                                     ),
                                   ),
                               ],
@@ -1617,6 +1629,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     child: labeled(
                       'المعالجة',
                       DropdownButtonFormField<String>(
+                        isDense: !GlassColors.active(context),
                         isExpanded: true,
                         key: const Key('rec-service'),
                         icon: const SizedBox.shrink(),
@@ -1662,6 +1675,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         : labeled(
                       'طريقة الدفع',
                       DropdownButtonFormField<String>(
+                        isDense: !GlassColors.active(context),
                         isExpanded: true,
                         key: const Key('rec-payment'),
                         icon: const SizedBox.shrink(),
@@ -1708,10 +1722,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                       'خيارات',
                       Container(
                         decoration: BoxDecoration(
-                          color: BrandColors.ink.withValues(alpha: .045),
+                          color: GlassColors.of(context).ink.withValues(alpha: .045),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                              color: BrandColors.line, width: .7),
+                              color: GlassColors.of(context).line, width: .7),
                         ),
                         padding:
                             const EdgeInsets.symmetric(horizontal: 8),
@@ -1731,8 +1745,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w800,
                                 color: isDebt
-                                    ? BrandColors.goldDark
-                                    : BrandColors.mut,
+                                    ? GlassColors.of(context).goldDark
+                                    : GlassColors.of(context).mut,
                               ),
                             ),
                           ],
@@ -1751,10 +1765,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: BrandColors.surface2,
+                    color: GlassColors.of(context).surface2,
                     borderRadius: BorderRadius.circular(12),
                     border:
-                        Border.all(color: BrandColors.line, width: .7),
+                        Border.all(color: GlassColors.of(context).line, width: .7),
                   ),
                   child: TextField(
                     key: const Key('rec-firstpay'),
@@ -1773,10 +1787,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: BrandColors.surface2,
+                    color: GlassColors.of(context).surface2,
                     borderRadius: BorderRadius.circular(12),
                     border:
-                        Border.all(color: BrandColors.line, width: .7),
+                        Border.all(color: GlassColors.of(context).line, width: .7),
                   ),
                   child: Column(
                     children: [
@@ -1784,6 +1798,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         children: [
                           Expanded(
                             child: DropdownButtonFormField<String>(
+                              isDense: !GlassColors.active(context),
                               isExpanded: true,
                               key: const Key('rec-labname'),
                               initialValue: labName.isEmpty ? null : labName,
@@ -1808,6 +1823,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: DropdownButtonFormField<String>(
+                              isDense: !GlassColors.active(context),
                               isExpanded: true,
                               key: const Key('rec-prostype'),
                               initialValue: prosType.isEmpty ? null : prosType,
@@ -1868,7 +1884,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                       _previewRow(
                         'صافي الربح:',
                         n(prosNet),
-                        BrandColors.goldDark,
+                        GlassColors.of(context).goldDark,
                         key: const Key('pros-net'),
                       ),
                       // م180 — الميزة مطفأة ⇒ صفا النسب يختفيان
@@ -1877,13 +1893,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         _previewRow(
                           'نسبة الطبيب (${prosPctLive.toStringAsFixed(0)}%):',
                           n(prosDocShare),
-                          const Color(0xFF065F46),
+                          (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46)),
                           key: const Key('pros-doc'),
                         ),
                         _previewRow(
                           'نسبة العيادة (${(100 - prosPctLive).toStringAsFixed(0)}%):',
                           n(prosClinShare),
-                          const Color(0xFF047857),
+                          (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF047857)),
                           key: const Key('pros-clin'),
                         ),
                       ],
@@ -1902,13 +1918,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   height: 44,
                   decoration: BoxDecoration(
                     color: hasAnalysis
-                        ? BrandColors.green.withValues(alpha: .08)
-                        : BrandColors.ink.withValues(alpha: .045),
+                        ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .08)
+                        : GlassColors.of(context).ink.withValues(alpha: .045),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: hasAnalysis
-                          ? BrandColors.green.withValues(alpha: .45)
-                          : BrandColors.line,
+                          ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .45)
+                          : GlassColors.of(context).line,
                       width: hasAnalysis ? 1 : .7,
                     ),
                   ),
@@ -1932,10 +1948,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     child: Container(
                       height: 42,
                       decoration: BoxDecoration(
-                        color: BrandColors.ink.withValues(alpha: .045),
+                        color: GlassColors.of(context).ink.withValues(alpha: .045),
                         borderRadius: BorderRadius.circular(12),
                         border:
-                            Border.all(color: BrandColors.line, width: .7),
+                            Border.all(color: GlassColors.of(context).line, width: .7),
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       child: Row(
@@ -1970,8 +1986,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
                                   color: hasReport
-                                      ? BrandColors.brandText
-                                      : BrandColors.mut,
+                                      ? GlassColors.of(context).brandText
+                                      : GlassColors.of(context).mut,
                                 ),
                               ),
                             ),
@@ -1985,10 +2001,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     child: Container(
                       height: 42,
                       decoration: BoxDecoration(
-                        color: BrandColors.ink.withValues(alpha: .045),
+                        color: GlassColors.of(context).ink.withValues(alpha: .045),
                         borderRadius: BorderRadius.circular(12),
                         border:
-                            Border.all(color: BrandColors.line, width: .7),
+                            Border.all(color: GlassColors.of(context).line, width: .7),
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       child: Row(
@@ -2012,8 +2028,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
                                   color: _hasMedical
-                                      ? BrandColors.brandText
-                                      : BrandColors.mut,
+                                      ? GlassColors.of(context).brandText
+                                      : GlassColors.of(context).mut,
                                 ),
                               ),
                             ),
@@ -2047,7 +2063,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 key: const Key('rec-save'),
                 onPressed: _save,
                 style: FilledButton.styleFrom(
-                  backgroundColor: BrandColors.brand600,
+                  backgroundColor: GlassColors.of(context).brand600,
                   foregroundColor: Colors.white,
                   minimumSize: const Size.fromHeight(48),
                   shape: RoundedRectangleBorder(
@@ -2129,7 +2145,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     InputDecoration hdec(String hint) => dec(hint).copyWith(
           contentPadding:
               const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-          hintStyle: TextStyle(fontSize: 13.5, color: BrandColors.faint),
+          hintStyle: TextStyle(fontSize: 13.5, color: GlassColors.of(context).faint),
         );
 
     InputDecoration ddec(String label, {String hint = ''}) =>
@@ -2139,7 +2155,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           floatingLabelStyle: TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w800,
-            color: BrandColors.brandText,
+            color: GlassColors.of(context).brandText,
           ),
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(
@@ -2178,7 +2194,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             visualDensity: VisualDensity.compact,
             onPressed: setToday,
             icon: Icon(Icons.today_rounded,
-                size: 17, color: BrandColors.brand700),
+                size: 17, color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700)),
           ),
           ]),
           suffixIconConstraints: const BoxConstraints(
@@ -2202,6 +2218,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     final clinicField = Row(children: [
       Expanded(
         child: DropdownButtonFormField<String>(
+          isDense: !GlassColors.active(context),
         isExpanded: true,
         key: const Key('rec-clinic'),
         icon: const SizedBox.shrink(),
@@ -2237,7 +2254,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 icon: Icon(
                   Icons.add_rounded,
                   size: 16,
-                  color: BrandColors.brand700,
+                  color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700),
                 ),
               ),
         suffixIconConstraints:
@@ -2275,10 +2292,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             showPhone2 = false;
             phone2Ctl.clear();
           }),
-          icon: const Icon(
+          icon: Icon(
             Icons.close_rounded,
             size: 15,
-            color: BrandColors.red,
+            color: GlassColors.of(context).red,
           ),
         ),
         const Spacer(),
@@ -2291,9 +2308,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       margin: const EdgeInsets.only(top: 6),
       padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
-        color: BrandColors.gold.withValues(alpha: .06),
+        color: GlassColors.of(context).gold.withValues(alpha: .06),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: BrandColors.gold.withValues(alpha: .25)),
+        border: Border.all(color: GlassColors.of(context).gold.withValues(alpha: .25)),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 126),
@@ -2332,7 +2349,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                     s.clinic,
                                     style: TextStyle(
                                       fontSize: 11,
-                                      color: BrandColors.brandText,
+                                      color: GlassColors.of(context).brandText,
                                     ),
                                   ),
                                 ),
@@ -2345,7 +2362,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                             textDirection: TextDirection.ltr,
                             style: TextStyle(
                               fontSize: 11,
-                              color: BrandColors.mut2,
+                              color: GlassColors.of(context).mut2,
                             ),
                           ),
                       ],
@@ -2412,10 +2429,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           tooltip: 'الحاسبة',
           onPressed: _openCalcInsert,
           visualDensity: VisualDensity.compact,
-          icon: const Icon(
+          icon: Icon(
             Icons.calculate_rounded,
             size: 19,
-            color: BrandColors.goldDark,
+            color: GlassColors.of(context).goldDark,
           ),
         ),
         suffixIconConstraints: const BoxConstraints(
@@ -2439,17 +2456,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       Key? clearKey,
       VoidCallback? onClear,
     }) {
-      final fg = active ? BrandColors.brandText : BrandColors.mut;
+      final fg = active ? GlassColors.of(context).brandText : GlassColors.of(context).mut;
       return Material(
         color: active
-            ? BrandColors.brand600.withValues(alpha: .10)
-            : BrandColors.surface2,
+            ? GlassColors.of(context).brand600.withValues(alpha: .10)
+            : GlassColors.of(context).surface2,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
           side: BorderSide(
             color: active
-                ? BrandColors.brand600.withValues(alpha: .45)
-                : BrandColors.line,
+                ? GlassColors.of(context).brand600.withValues(alpha: .45)
+                : GlassColors.of(context).line,
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -2480,7 +2497,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     child: Icon(
                       Icons.close_rounded,
                       size: 14,
-                      color: BrandColors.mut2,
+                      color: GlassColors.of(context).mut2,
                     ),
                   ),
                 ] else
@@ -2502,14 +2519,14 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           : 'تحديد الأسنان',
       child: Material(
         color: teethActive
-            ? BrandColors.brand600.withValues(alpha: .10)
-            : BrandColors.surface2,
+            ? GlassColors.of(context).brand600.withValues(alpha: .10)
+            : GlassColors.of(context).surface2,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(
             color: teethActive
-                ? BrandColors.brand600.withValues(alpha: .45)
-                : BrandColors.line,
+                ? GlassColors.of(context).brand600.withValues(alpha: .45)
+                : GlassColors.of(context).line,
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -2535,7 +2552,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 Icon(
                   Icons.grid_view_rounded,
                   size: 18,
-                  color: teethActive ? BrandColors.brandText : BrandColors.mut,
+                  color: teethActive ? GlassColors.of(context).brandText : GlassColors.of(context).mut,
                 ),
                 if (teethActive)
                   PositionedDirectional(
@@ -2547,7 +2564,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         vertical: 1,
                       ),
                       decoration: BoxDecoration(
-                        color: BrandColors.brand600,
+                        color: GlassColors.of(context).brand600,
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
@@ -2586,11 +2603,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     final paySelected = segPays.contains(payment) ? payment : segPays.first;
     final segStyle = SegmentedButton.styleFrom(
       visualDensity: VisualDensity.compact,
-      backgroundColor: BrandColors.surface2,
-      foregroundColor: BrandColors.mut,
-      selectedBackgroundColor: BrandColors.brand600,
+      backgroundColor: GlassColors.of(context).surface2,
+      foregroundColor: GlassColors.of(context).mut,
+      selectedBackgroundColor: GlassColors.of(context).brand600,
       selectedForegroundColor: Colors.white,
-      side: BorderSide(color: BrandColors.line),
+      side: BorderSide(color: GlassColors.of(context).line),
       // لا textStyle هنا: يرث خط العلامة من الثيم (تحديده يدوياً كان
       // يطمس عائلة الخط فتُرسم التسميات بخطٍ غريب).
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
@@ -2604,11 +2621,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       key: const Key('rec-debt-toggle'),
       style: SegmentedButton.styleFrom(
         visualDensity: VisualDensity.compact,
-        backgroundColor: BrandColors.surface2,
-        foregroundColor: BrandColors.goldDark,
-        selectedBackgroundColor: BrandColors.goldDark,
+        backgroundColor: GlassColors.of(context).surface2,
+        foregroundColor: GlassColors.of(context).goldDark,
+        selectedBackgroundColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).goldDark),
         selectedForegroundColor: Colors.white,
-        side: BorderSide(color: BrandColors.gold.withValues(alpha: .45)),
+        side: BorderSide(color: GlassColors.of(context).gold.withValues(alpha: .45)),
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
       ),
       showSelectedIcon: false,
@@ -2629,7 +2646,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w800,
-              color: BrandColors.brandText,
+              color: GlassColors.of(context).brandText,
             ),
           ),
         ),
@@ -2654,13 +2671,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
               color: hasAnalysis
-                  ? BrandColors.green.withValues(alpha: .10)
-                  : BrandColors.surface2,
+                  ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .10)
+                  : GlassColors.of(context).surface2,
               borderRadius: BorderRadius.circular(18),
               border: Border.all(
                 color: hasAnalysis
-                    ? BrandColors.green.withValues(alpha: .50)
-                    : BrandColors.line,
+                    ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .50)
+                    : GlassColors.of(context).line,
               ),
             ),
             child: _analToggle(config),
@@ -2699,7 +2716,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     final prosSection = Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: BrandColors.surface2,
+        color: GlassColors.of(context).surface2,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
@@ -2708,6 +2725,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             children: [
               Expanded(
                 child: DropdownButtonFormField<String>(
+                  isDense: !GlassColors.active(context),
                   isExpanded: true,
                   key: const Key('rec-labname'),
                   initialValue: labName.isEmpty ? null : labName,
@@ -2722,6 +2740,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: DropdownButtonFormField<String>(
+                  isDense: !GlassColors.active(context),
                   isExpanded: true,
                   key: const Key('rec-prostype'),
                   initialValue: prosType.isEmpty ? null : prosType,
@@ -2787,7 +2806,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 child: _previewRow(
                   'صافي الربح:',
                   n(prosNet),
-                  BrandColors.goldDark,
+                  GlassColors.of(context).goldDark,
                   key: const Key('pros-net'),
                 ),
               ),
@@ -2796,7 +2815,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 child: _previewRow(
                   'الطبيب (${prosPctLive.toStringAsFixed(0)}%):',
                   n(prosDocShare),
-                  const Color(0xFF065F46),
+                  (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46)),
                   key: const Key('pros-doc'),
                 ),
               ),
@@ -2805,7 +2824,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 child: _previewRow(
                   'العيادة (${(100 - prosPctLive).toStringAsFixed(0)}%):',
                   n(prosClinShare),
-                  const Color(0xFF047857),
+                  (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF047857)),
                   key: const Key('pros-clin'),
                 ),
               ),
@@ -2829,7 +2848,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       key: const Key('rec-save'),
       onPressed: _save,
       style: FilledButton.styleFrom(
-        backgroundColor: BrandColors.brand600,
+        backgroundColor: GlassColors.of(context).brand600,
         foregroundColor: Colors.white,
         minimumSize: const Size.fromHeight(46),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -2846,7 +2865,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       padding: EdgeInsets.only(bottom: pad ? 8 : 0),
       child: Row(
         children: [
-          Icon(icon, size: 15, color: BrandColors.brandIcon),
+          Icon(icon, size: 15, color: GlassColors.of(context).brandIcon),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
@@ -2856,7 +2875,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               style: TextStyle(
                 fontWeight: FontWeight.w800,
                 fontSize: 13.5,
-                color: BrandColors.brandText,
+                color: GlassColors.of(context).brandText,
               ),
             ),
           ),
@@ -2869,7 +2888,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       padding: const EdgeInsets.symmetric(vertical: 16),
       child: Container(
         height: 1,
-        color: BrandColors.line.withValues(alpha: .45),
+        color: GlassColors.of(context).line.withValues(alpha: .45),
       ),
     );
 
@@ -2993,7 +3012,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,
-                          color: BrandColors.brandText,
+                          color: GlassColors.of(context).brandText,
                         ),
                       ),
                     ),
@@ -3001,12 +3020,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                       key: const Key('rec-analysis-pay'),
                       style: SegmentedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
-                        backgroundColor: BrandColors.surface2,
-                        foregroundColor: BrandColors.mut,
-                        selectedBackgroundColor: BrandColors.green,
+                        backgroundColor: GlassColors.of(context).surface2,
+                        foregroundColor: GlassColors.of(context).mut,
+                        selectedBackgroundColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).green),
                         selectedForegroundColor: Colors.white,
                         side: BorderSide(
-                          color: BrandColors.green.withValues(alpha: .40),
+                          color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .40),
                         ),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -3079,7 +3098,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           child: Checkbox(
             key: const Key('rec-analysis-toggle'),
             value: hasAnalysis,
-            activeColor: BrandColors.green,
+            activeColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).green),
             visualDensity: VisualDensity.compact,
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             onChanged: (v) => setState(() {
@@ -3097,7 +3116,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w800,
-              color: hasAnalysis ? BrandColors.green : BrandColors.mut,
+              color: hasAnalysis ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green) : GlassColors.of(context).mut,
             )),
       ],
     );
@@ -3113,11 +3132,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     return Container(
       padding: EdgeInsets.all(dense ? 8 : 11),
       decoration: BoxDecoration(
-        color: BrandColors.surface2,
+        color: GlassColors.of(context).surface2,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: BrandColors.green.withValues(alpha: .35)),
+        border: Border.all(color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .35)),
       ),
       child: DropdownButtonFormField<String>(
+        isDense: !GlassColors.active(context),
         isExpanded: true,
         key: Key('$keyPrefix-analysis-pay'),
         initialValue: analysisPay,
@@ -3145,10 +3165,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         key: key,
         value: value,
         onChanged: onChanged,
-        activeTrackColor: BrandColors.brand600,
+        activeTrackColor: GlassColors.of(context).brand600,
         thumbColor: const WidgetStatePropertyAll(Colors.white),
-        inactiveTrackColor: BrandColors.faint2.withValues(alpha: .25),
-        trackOutlineColor: WidgetStatePropertyAll(BrandColors.line),
+        inactiveTrackColor: GlassColors.of(context).faint2.withValues(alpha: .25),
+        trackOutlineColor: WidgetStatePropertyAll(GlassColors.of(context).line),
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
     );
@@ -3170,7 +3190,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           decoration: BoxDecoration(
             border: Border(
               right: BorderSide(
-                color: BrandColors.line.withValues(alpha: .35),
+                color: GlassColors.of(context).line.withValues(alpha: .35),
                 width: .5,
               ),
             ),
@@ -3184,15 +3204,15 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   fontWeight: FontWeight.w900,
                   // الفارغ «—» ذهبي كما الأصل.
                   color: value == '—'
-                      ? BrandColors.goldDark
-                      : (color ?? BrandColors.brandText),
+                      ? GlassColors.of(context).goldDark
+                      : (color ?? GlassColors.of(context).brandText),
                 ),
               ),
               Text(
                 label,
                 style: TextStyle(
                   fontSize: 11.5,
-                  color: (color ?? BrandColors.brandText).withValues(
+                  color: (color ?? GlassColors.of(context).brandText).withValues(
                     alpha: .72,
                   ),
                 ),
@@ -3217,7 +3237,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           Expanded(
             child: Text(
               label,
-              style: TextStyle(fontSize: 11.5, color: BrandColors.mut),
+              style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
             ),
           ),
           Text(
@@ -3260,7 +3280,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
-        backgroundColor: BrandColors.surface,
+        backgroundColor: GlassColors.of(context).surface,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
@@ -3280,7 +3300,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: BrandColors.surface,
+      backgroundColor: GlassColors.of(context).surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -3292,7 +3312,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               Icon(
                 Icons.local_hospital_rounded,
                 size: 14,
-                color: BrandColors.brandIcon,
+                color: GlassColors.of(context).brandIcon,
               ),
               const SizedBox(width: 5),
               Text(
@@ -3300,7 +3320,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
-                  color: BrandColors.brandText,
+                  color: GlassColors.of(context).brandText,
                 ),
               ),
             ],
@@ -3311,9 +3331,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           margin: const EdgeInsets.symmetric(vertical: 2),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
-            color: BrandColors.surface2,
+            color: GlassColors.of(context).surface2,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: BrandColors.line),
+            border: Border.all(color: GlassColors.of(context).line),
           ),
           child: child,
         );
@@ -3347,7 +3367,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                 p.services.join('، '),
                                 style: TextStyle(
                                   fontSize: 11,
-                                  color: BrandColors.mut2,
+                                  color: GlassColors.of(context).mut2,
                                 ),
                               ),
                           ],
@@ -3357,7 +3377,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         '${p.visits} زيارة',
                         style: TextStyle(
                           fontSize: 11.5,
-                          color: BrandColors.mut,
+                          color: GlassColors.of(context).mut,
                         ),
                       ),
                     ],
@@ -3394,7 +3414,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               'الإجمالي ${n(p.total)} · المدفوع ${n(p.paid)}',
                               style: TextStyle(
                                 fontSize: 11,
-                                color: BrandColors.mut2,
+                                color: GlassColors.of(context).mut2,
                               ),
                             ),
                           ],
@@ -3402,10 +3422,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                       ),
                       Text(
                         '${n(p.remaining)} $cur',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
-                          color: BrandColors.red,
+                          color: GlassColors.of(context).red,
                         ),
                       ),
                     ],
@@ -3421,15 +3441,15 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     Expanded(
                       child: Text(
                         'إجمالي ${g.clinic}',
-                        style: TextStyle(fontSize: 11, color: BrandColors.mut),
+                        style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
                       ),
                     ),
                     Text(
                       '${n(g.total)} $cur',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
-                        color: BrandColors.red,
+                        color: GlassColors.of(context).red,
                       ),
                     ),
                   ],
@@ -3449,7 +3469,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   width: 42,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: BrandColors.faint2,
+                    color: GlassColors.of(context).faint2,
                     borderRadius: BorderRadius.circular(3),
                   ),
                 ),
@@ -3464,8 +3484,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                           : Icons.error_outline_rounded,
                       size: 17,
                       color: kind == 'debt'
-                          ? BrandColors.red
-                          : BrandColors.brandIcon,
+                          ? GlassColors.of(context).red
+                          : GlassColors.of(context).brandIcon,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
@@ -3503,7 +3523,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   Widget _sheetEmpty(String msg) => Padding(
     padding: const EdgeInsets.all(18),
     child: Center(
-      child: Text(msg, style: TextStyle(fontSize: 12, color: BrandColors.mut2)),
+      child: Text(msg, style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2)),
     ),
   );
 }
@@ -3603,21 +3623,21 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: BrandColors.surface2,
+          color: GlassColors.of(context).surface2,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: BrandColors.line),
+          border: Border.all(color: GlassColors.of(context).line),
         ),
         child: Row(
           children: [
             Icon(
               Icons.calendar_month_rounded,
               size: 14,
-              color: BrandColors.brandIcon,
+              color: GlassColors.of(context).brandIcon,
             ),
             const SizedBox(width: 5),
             Text(
               '$label: ',
-              style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+              style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
             ),
             Expanded(
               child: Text(
@@ -3647,9 +3667,9 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
     child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
-        color: BrandColors.surface2,
+        color: GlassColors.of(context).surface2,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String?>(
@@ -3660,11 +3680,11 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
           style: TextStyle(
             fontSize: 11.5,
             fontWeight: FontWeight.w700,
-            color: BrandColors.ink,
+            color: GlassColors.of(context).ink,
           ),
           hint: Text(
             '$label: الكل',
-            style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+            style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
           ),
           items: [
             DropdownMenuItem<String?>(
@@ -3722,7 +3742,7 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
           Icon(
             Icons.local_hospital_rounded,
             size: 14,
-            color: BrandColors.brandIcon,
+            color: GlassColors.of(context).brandIcon,
           ),
           const SizedBox(width: 5),
           Text(
@@ -3730,7 +3750,7 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w800,
-              color: BrandColors.brandText,
+              color: GlassColors.of(context).brandText,
             ),
           ),
         ],
@@ -3741,9 +3761,9 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
       margin: const EdgeInsets.symmetric(vertical: 2),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
-        color: BrandColors.surface2,
+        color: GlassColors.of(context).surface2,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       child: child,
     );
@@ -3756,7 +3776,7 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
           child: Center(
             child: Text(
               _isToday ? 'لا دخل اليوم' : 'لا دخل في المدى المحدد',
-              style: TextStyle(fontSize: 12, color: BrandColors.mut2),
+              style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2),
             ),
           ),
         ),
@@ -3790,7 +3810,7 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
                           sub,
                           style: TextStyle(
                             fontSize: 11,
-                            color: BrandColors.mut2,
+                            color: GlassColors.of(context).mut2,
                           ),
                         ),
                     ],
@@ -3798,10 +3818,10 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
                 ),
                 Text(
                   '${n(p.amount)} $cur',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
-                    color: BrandColors.goldDark,
+                    color: GlassColors.of(context).goldDark,
                   ),
                 ),
               ],
@@ -3817,7 +3837,7 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
               Expanded(
                 child: Text(
                   'إجمالي ${g.clinic}',
-                  style: TextStyle(fontSize: 11, color: BrandColors.mut),
+                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
                 ),
               ),
               Text(
@@ -3846,10 +3866,10 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
             Text(
               '${n(grand)} $cur',
               key: const Key('sheet-income-total'),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w900,
-                color: BrandColors.goldDark,
+                color: GlassColors.of(context).goldDark,
               ),
             ),
           ],
@@ -3867,7 +3887,7 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
               width: 42,
               height: 4,
               decoration: BoxDecoration(
-                color: BrandColors.faint2,
+                color: GlassColors.of(context).faint2,
                 borderRadius: BorderRadius.circular(3),
               ),
             ),
@@ -3877,7 +3897,7 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
                 Icon(
                   Icons.credit_card_rounded,
                   size: 17,
-                  color: BrandColors.brandIcon,
+                  color: GlassColors.of(context).brandIcon,
                 ),
                 const SizedBox(width: 6),
                 Expanded(

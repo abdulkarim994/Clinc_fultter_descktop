@@ -8,11 +8,11 @@
 ///  المطول في الإدخال اليومي (هاتف)، وقائمة السياق بجدول المكتب.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../app/data_revision.dart' show bumpDataRevision;
 import '../../data/audit/audit_trail.dart' show recordAudit;
 import '../staff/staff_gate.dart' show staffAllowed;
@@ -138,12 +138,12 @@ class _QuickInfoDialogState extends State<_QuickInfoDialog> {
       textDirection: TextDirection.rtl,
       child: AlertDialog(
         key: const Key('quick-info-dialog'),
-        backgroundColor: BrandColors.paper,
+        backgroundColor: GlassColors.of(context).paper,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
             Icon(Icons.sticky_note_2_rounded,
-                size: 20, color: BrandColors.goldDark),
+                size: 20, color: GlassColors.of(context).goldDark),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -151,7 +151,7 @@ class _QuickInfoDialogState extends State<_QuickInfoDialog> {
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w900,
-                  color: BrandColors.brandText,
+                  color: GlassColors.of(context).brandText,
                 ),
               ),
             ),
@@ -167,7 +167,7 @@ class _QuickInfoDialogState extends State<_QuickInfoDialog> {
                 'ملاحظة مرتبطة بهذه الزيارة/الدفعة وحدها — لا تظهر في أي '
                 'مكان آخر.',
                 style: TextStyle(
-                    fontSize: 11, height: 1.5, color: BrandColors.mut),
+                    fontSize: 11, height: 1.5, color: GlassColors.of(context).mut),
               ),
               const SizedBox(height: 10),
               TextField(
@@ -195,7 +195,7 @@ class _QuickInfoDialogState extends State<_QuickInfoDialog> {
             FilledButton.icon(
               key: const Key('quick-info-save'),
               style: FilledButton.styleFrom(
-                backgroundColor: BrandColors.brand600,
+                backgroundColor: GlassColors.of(context).brand600,
               ),
               onPressed: () => Navigator.of(context).pop(ctl.text),
               icon: const Icon(Icons.check_rounded, size: 17),

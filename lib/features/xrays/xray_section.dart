@@ -28,6 +28,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart' show jsOr;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
+import '../../core/theme/phone_glass_theme.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/sync/db_sync.dart'
     show getMetaJson, getMetaValue, setMetaJson;
@@ -279,9 +280,9 @@ class _XraySectionState extends ConsumerState<XraySection> {
       children: [
         ListTile(
           key: const Key('xr-src-gallery'),
-          leading: const Icon(
+          leading: Icon(
             Icons.photo_library_rounded,
-            color: BrandColors.brand600,
+            color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : BrandColors.brand600),
           ),
           title: const Text(
             'من المعرض',
@@ -296,9 +297,9 @@ class _XraySectionState extends ConsumerState<XraySection> {
         ),
         ListTile(
           key: const Key('xr-src-files'),
-          leading: const Icon(
+          leading: Icon(
             Icons.folder_open_rounded,
-            color: BrandColors.gold,
+            color: GlassColors.of(context).gold,
           ),
           title: const Text(
             'من الملفات',
@@ -434,9 +435,9 @@ class _XraySectionState extends ConsumerState<XraySection> {
             Text(
               'المستهلك ${humanBytesAr(meter.usedBytes)} من '
               '${humanBytesAr(meter.quotaBytes)}.',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
-                color: Color(0xFF6B7E77),
+                color: (GlassColors.active(context) ? GlassColors.of(context).mut : Color(0xFF6B7E77)),
                 height: 1.5,
               ),
             ),
@@ -672,7 +673,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
         height: size,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: BrandColors.line),
+          border: Border.all(color: GlassColors.of(context).line),
         ),
         clipBehavior: Clip.antiAlias,
         child: Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true),
@@ -693,7 +694,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
         decoration: BoxDecoration(
           color: const Color.fromRGBO(239, 68, 68, .08),
           borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: BrandColors.line),
+          border: Border.all(color: GlassColors.of(context).line),
         ),
         child: const Icon(
           Icons.broken_image_outlined,
@@ -708,7 +709,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
       decoration: BoxDecoration(
         color: const Color.fromRGBO(27, 94, 71, .08),
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       child: const Center(
         child: SizedBox(
@@ -734,8 +735,8 @@ class _XraySectionState extends ConsumerState<XraySection> {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: const Color.fromRGBO(27, 94, 71, .04),
-        border: Border.all(color: const Color.fromRGBO(27, 94, 71, .13)),
+        color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .04) : const Color.fromRGBO(27, 94, 71, .04)),
+        border: Border.all(color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .13) : const Color.fromRGBO(27, 94, 71, .13))),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -758,10 +759,10 @@ class _XraySectionState extends ConsumerState<XraySection> {
                   Expanded(
                     child: Text(
                       '${selected.length} محددة',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
-                        color: BrandColors.brand700,
+                        color: (GlassColors.active(context) ? GlassColors.of(context).brandText : BrandColors.brand700),
                       ),
                     ),
                   ),
@@ -777,9 +778,9 @@ class _XraySectionState extends ConsumerState<XraySection> {
                   _msBtn(
                     key: const Key('xray-ms-cancel'),
                     label: 'إلغاء',
-                    bg: BrandColors.ink.withValues(alpha: .04),
-                    border: BrandColors.line,
-                    color: BrandColors.brand700,
+                    bg: GlassColors.of(context).ink.withValues(alpha: .04),
+                    border: GlassColors.of(context).line,
+                    color: GlassColors.of(context).brand700,
                     onTap: () => setState(() {
                       msMode = false;
                       selected.clear();
@@ -801,7 +802,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
                           Icon(
                             Icons.add_circle_outline_rounded,
                             size: 11,
-                            color: BrandColors.ink,
+                            color: GlassColors.of(context).ink,
                           ),
                           const SizedBox(width: 4),
                           // م176 — قصاصة رشيقة مع خط المساحة الجديد.
@@ -813,7 +814,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
-                                color: BrandColors.ink,
+                                color: GlassColors.of(context).ink,
                               ),
                             ),
                           ),
@@ -829,9 +830,9 @@ class _XraySectionState extends ConsumerState<XraySection> {
                   Container(
                     padding: const EdgeInsets.all(2),
                     decoration: BoxDecoration(
-                      color: BrandColors.ink.withValues(alpha: .04),
+                      color: GlassColors.of(context).ink.withValues(alpha: .04),
                       border: Border.all(
-                        color: BrandColors.ink.withValues(alpha: .08),
+                        color: GlassColors.of(context).ink.withValues(alpha: .08),
                       ),
                       borderRadius: BorderRadius.circular(9),
                     ),
@@ -867,7 +868,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
                 child: Text(
                   'لا توجد صور أشعة',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: BrandColors.ink),
+                  style: TextStyle(fontSize: 12, color: GlassColors.of(context).ink),
                 ),
               ),
             )
@@ -904,11 +905,11 @@ class _XraySectionState extends ConsumerState<XraySection> {
                                 height: 18,
                                 decoration: BoxDecoration(
                                   color: selected.contains(keys[i])
-                                      ? const Color.fromRGBO(27, 94, 71, .9)
+                                      ? (GlassColors.active(context) ? GlassColors.of(context).brand600.withValues(alpha: .9) : const Color.fromRGBO(27, 94, 71, .9))
                                       : Colors.white.withValues(alpha: .7),
                                   border: Border.all(
                                     color: selected.contains(keys[i])
-                                        ? BrandColors.brand
+                                        ? GlassColors.of(context).brand
                                         : Colors.black.withValues(alpha: .3),
                                     width: 1.5,
                                   ),
@@ -945,11 +946,11 @@ class _XraySectionState extends ConsumerState<XraySection> {
             Container(
               padding: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
-                color: const Color.fromRGBO(27, 94, 71, .12),
-                border: Border.all(color: const Color.fromRGBO(27, 94, 71, .3)),
+                color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .12) : const Color.fromRGBO(27, 94, 71, .12)),
+                border: Border.all(color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .3) : const Color.fromRGBO(27, 94, 71, .3))),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Row(
+              child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   SizedBox(
@@ -957,7 +958,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
                     height: 16,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: BrandColors.brand700,
+                      color: GlassColors.of(context).brand700,
                     ),
                   ),
                   SizedBox(width: 8),
@@ -966,7 +967,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: BrandColors.brand700,
+                      color: (GlassColors.active(context) ? GlassColors.of(context).brandText : BrandColors.brand700),
                     ),
                   ),
                 ],
@@ -989,7 +990,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
     required bool on,
     required VoidCallback onTap,
   }) => Material(
-    color: on ? const Color.fromRGBO(27, 94, 71, .95) : Colors.transparent,
+    color: on ? (GlassColors.active(context) ? GlassColors.of(context).brand600.withValues(alpha: .95) : const Color.fromRGBO(27, 94, 71, .95)) : Colors.transparent,
     borderRadius: BorderRadius.circular(7),
     child: InkWell(
       key: key,
@@ -1001,7 +1002,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
         child: Icon(
           icon,
           size: 15,
-          color: on ? Colors.white : const Color(0xFF6B7280),
+          color: on ? Colors.white : (GlassColors.active(context) ? GlassColors.of(context).mut : const Color(0xFF6B7280)),
         ),
       ),
     ),
@@ -1046,10 +1047,10 @@ class _XraySectionState extends ConsumerState<XraySection> {
     Color? bg,
     Color? border,
   }) => Material(
-    color: bg ?? BrandColors.ink.withValues(alpha: .03),
+    color: bg ?? GlassColors.of(context).ink.withValues(alpha: .03),
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(8),
-      side: BorderSide(color: border ?? BrandColors.ink.withValues(alpha: .08)),
+      side: BorderSide(color: border ?? GlassColors.of(context).ink.withValues(alpha: .08)),
     ),
     child: InkWell(
       key: key,
@@ -1067,10 +1068,10 @@ class _XraySectionState extends ConsumerState<XraySection> {
     final quota = meter.quotaBytes;
     final ratio = quota <= 0 ? 0.0 : (used / quota).clamp(0.0, 1.0);
     final color = switch (ratio) {
-      >= 0.95 => const Color(0xFFC0392B),
-      >= 0.9 => BrandColors.goldDark,
-      >= 0.8 => BrandColors.gold,
-      _ => BrandColors.brand,
+      >= 0.95 => (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFC0392B)),
+      >= 0.9 => GlassColors.of(context).goldDark,
+      >= 0.8 => GlassColors.of(context).gold,
+      _ => GlassColors.of(context).brand,
     };
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1087,7 +1088,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
               style: TextStyle(
                 fontSize: 9,
                 fontWeight: FontWeight.w700,
-                color: BrandColors.mut,
+                color: GlassColors.of(context).mut,
               ),
             ),
           ),
@@ -1195,12 +1196,12 @@ class _XraySectionState extends ConsumerState<XraySection> {
         padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
           color: msMode && picked
-              ? const Color.fromRGBO(27, 94, 71, .12)
-              : const Color.fromRGBO(27, 94, 71, .04),
+              ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .12) : const Color.fromRGBO(27, 94, 71, .12))
+              : (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .04) : const Color.fromRGBO(27, 94, 71, .04)),
           border: Border.all(
             color: msMode && picked
-                ? BrandColors.brand
-                : const Color.fromRGBO(27, 94, 71, .1),
+                ? GlassColors.of(context).brand
+                : (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .1) : const Color.fromRGBO(27, 94, 71, .1)),
           ),
           borderRadius: BorderRadius.circular(12),
         ),
@@ -1213,11 +1214,11 @@ class _XraySectionState extends ConsumerState<XraySection> {
                 height: 20,
                 decoration: BoxDecoration(
                   color: picked
-                      ? const Color.fromRGBO(27, 94, 71, .9)
+                      ? (GlassColors.active(context) ? GlassColors.of(context).brand600.withValues(alpha: .9) : const Color.fromRGBO(27, 94, 71, .9))
                       : Colors.white,
                   border: Border.all(
                     color: picked
-                        ? BrandColors.brand
+                        ? GlassColors.of(context).brand
                         : Colors.black.withValues(alpha: .25),
                     width: 1.5,
                   ),
@@ -1248,9 +1249,9 @@ class _XraySectionState extends ConsumerState<XraySection> {
                             controller: renameCtl,
                             autofocus: true,
                             maxLength: 60,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
-                              color: BrandColors.brand700,
+                              color: (GlassColors.active(context) ? GlassColors.of(context).brandText : BrandColors.brand700),
                             ),
                             onSubmitted: (_) => _saveRename(key),
                             decoration: InputDecoration(
@@ -1258,21 +1259,21 @@ class _XraySectionState extends ConsumerState<XraySection> {
                               counterText: '',
                               hintText: 'اسم الصورة',
                               filled: true,
-                              fillColor: BrandColors.surface,
+                              fillColor: GlassColors.of(context).surface,
                               contentPadding: const EdgeInsets.symmetric(
                                 horizontal: 8,
                                 vertical: 6,
                               ),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(8),
-                                borderSide: const BorderSide(
-                                  color: Color.fromRGBO(17, 74, 56, .45),
+                                borderSide: BorderSide(
+                                  color: (GlassColors.active(context) ? GlassColors.of(context).line : Color.fromRGBO(17, 74, 56, .45)),
                                 ),
                               ),
                               enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(8),
-                                borderSide: const BorderSide(
-                                  color: Color.fromRGBO(17, 74, 56, .45),
+                                borderSide: BorderSide(
+                                  color: (GlassColors.active(context) ? GlassColors.of(context).line : Color.fromRGBO(17, 74, 56, .45)),
                                 ),
                               ),
                             ),
@@ -1298,7 +1299,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
                             '✕',
                             style: TextStyle(
                               fontSize: 12,
-                              color: BrandColors.mut,
+                              color: GlassColors.of(context).mut,
                             ),
                           ),
                         ),
@@ -1314,10 +1315,10 @@ class _XraySectionState extends ConsumerState<XraySection> {
                                 name.isEmpty ? 'أشعة' : name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700,
-                                  color: BrandColors.brand700,
+                                  color: (GlassColors.active(context) ? GlassColors.of(context).brandText : BrandColors.brand700),
                                 ),
                               ),
                             ),
@@ -1351,7 +1352,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 11.5,
-                                      color: BrandColors.ink,
+                                      color: GlassColors.of(context).ink,
                                     ),
                                   ),
                                 ),
@@ -1381,10 +1382,10 @@ class _XraySectionState extends ConsumerState<XraySection> {
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Icon(
+                                    Icon(
                                       Icons.schedule_rounded,
                                       size: 9,
-                                      color: Color(0xFFB8860B),
+                                      color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : Color(0xFFB8860B)),
                                     ),
                                     const SizedBox(width: 3),
                                     Text(
@@ -1392,7 +1393,7 @@ class _XraySectionState extends ConsumerState<XraySection> {
                                       style: TextStyle(
                                         fontSize: 11.5,
                                         fontWeight: FontWeight.w700,
-                                        color: const Color(0xFFB8860B),
+                                        color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : const Color(0xFFB8860B)),
                                       ),
                                     ),
                                   ],
@@ -1412,12 +1413,12 @@ class _XraySectionState extends ConsumerState<XraySection> {
               // (قرار المالك) — بنفس مفاتيح الاختبارات على عنصرَي القائمة.
               MenuAnchor(
                 style: MenuStyle(
-                  backgroundColor: WidgetStatePropertyAll(BrandColors.surface),
+                  backgroundColor: WidgetStatePropertyAll(GlassColors.of(context).surface),
                   elevation: const WidgetStatePropertyAll(6),
                   shape: WidgetStatePropertyAll(
                     RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(color: BrandColors.line),
+                      side: BorderSide(color: GlassColors.of(context).line),
                     ),
                   ),
                 ),
@@ -1428,13 +1429,13 @@ class _XraySectionState extends ConsumerState<XraySection> {
                       editingKey = key;
                       renameCtl.text = name;
                     }),
-                    child: const Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
                           Icons.edit_rounded,
                           size: 15,
-                          color: Color(0xFF6B7280),
+                          color: (GlassColors.active(context) ? GlassColors.of(context).mut : Color(0xFF6B7280)),
                         ),
                         SizedBox(width: 8),
                         Text('تعديل الاسم', style: TextStyle(fontSize: 12.5)),
@@ -1469,10 +1470,10 @@ class _XraySectionState extends ConsumerState<XraySection> {
                   onTap: () => controller.isOpen
                       ? controller.close()
                       : controller.open(),
-                  child: const Icon(
+                  child: Icon(
                     Icons.more_vert_rounded,
                     size: 15,
-                    color: Color(0xFF6B7280),
+                    color: (GlassColors.active(context) ? GlassColors.of(context).mut : Color(0xFF6B7280)),
                   ),
                 ),
               ),

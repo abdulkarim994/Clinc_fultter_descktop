@@ -31,13 +31,13 @@
 ///  يُرفض (`fileCodeTaken`) — إلا إن كان حاملُه هذا المريضَ نفسَه.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/file_code.dart';
-import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
 import 'patients_tab.dart' show patientsRevProvider;
@@ -144,7 +144,7 @@ Future<void> showManualFileCodeSheet(
                   'ليصبح لكل ملف رقمه.',
                   key: const Key('file-code-manual-dup'),
                   style: TextStyle(
-                      fontSize: 12, height: 1.6, color: BrandColors.red),
+                      fontSize: 12, height: 1.6, color: GlassColors.of(context).red),
                 ),
               ),
             const Text(

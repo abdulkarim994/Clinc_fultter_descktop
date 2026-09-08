@@ -7,6 +7,8 @@
 ///  فالعرض يبني ملخصاً من الحقول الناجية (المبالغ، أسماء الدخول، النوع).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
+
 import 'dart:convert' show jsonDecode;
 
 import 'package:flutter/material.dart';
@@ -14,7 +16,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/display_prefs.dart' show appDigits, formatClockHm;
-import '../../core/theme/app_theme.dart';
 import 'staff_store.dart';
 
 /// فئات الفلترة — بادئات أفعال سجل التدقيق.
@@ -92,17 +93,15 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
   Widget build(BuildContext context) {
     final repos = ref.watch(reposProvider);
     final staff = StaffStore(repos.settings).listAll();
-    final nameOf = {
-      for (final u in staff) '${u['username']}': '${u['name']}'
-    };
+    final nameOf = {for (final u in staff) '${u['username']}': '${u['name']}'};
 
     // القراءة: مدى زمني + حد سخي ثم فلترة الفئة/الموظف في الذاكرة
     // (بضع مئات القيود — أرخص من فهارس إضافية).
     final since = daysBack == 0
         ? 0
         : DateTime.now()
-            .subtract(Duration(days: daysBack))
-            .millisecondsSinceEpoch;
+              .subtract(Duration(days: daysBack))
+              .millisecondsSinceEpoch;
     final rows = repos.db.query(
       'SELECT * FROM audit_events WHERE at >= ? ORDER BY at DESC LIMIT 600',
       [since],
@@ -111,8 +110,7 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
     final filtered = <Map<String, Object?>>[];
     for (final r in rows) {
       final action = '${r['action'] ?? ''}';
-      if (cat.prefixes.isNotEmpty &&
-          !cat.prefixes.any(action.startsWith)) {
+      if (cat.prefixes.isNotEmpty && !cat.prefixes.any(action.startsWith)) {
         continue;
       }
       Map<String, Object?> detail = const {};
@@ -121,7 +119,9 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
         try {
           final d = jsonDecode(dRaw);
           if (d is Map) detail = Map<String, Object?>.from(d);
-        } catch (_) {/* قيد قديم بغير JSON */}
+        } catch (_) {
+          /* قيد قديم بغير JSON */
+        }
       }
       final by = '${detail['by'] ?? ''}';
       if (staffFilter.isNotEmpty && by != staffFilter) continue;
@@ -129,11 +129,11 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
     }
 
     return Scaffold(
-      backgroundColor: BrandColors.paper,
+      backgroundColor: GlassColors.of(context).paper,
       appBar: AppBar(
         title: const Text('سجل النشاط'),
-        backgroundColor: BrandColors.brand,
-        foregroundColor: BrandColors.goldLight,
+        backgroundColor: GlassColors.of(context).brand,
+        foregroundColor: GlassColors.of(context).goldLight,
       ),
       body: Center(
         child: ConstrainedBox(
@@ -145,55 +145,66 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
                 child: Column(
                   children: [
-                    Row(children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          key: const Key('act-staff-filter'),
-                          isExpanded: true,
-                          initialValue: staffFilter,
-                          decoration:
-                              const InputDecoration(labelText: 'الموظف'),
-                          items: [
-                            const DropdownMenuItem(
-                                value: '', child: Text('كل الموظفين')),
-                            for (final u in staff)
-                              DropdownMenuItem(
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            key: const Key('act-staff-filter'),
+                            isExpanded: true,
+                            initialValue: staffFilter,
+                            decoration: const InputDecoration(
+                              labelText: 'الموظف',
+                            ),
+                            items: [
+                              const DropdownMenuItem(
+                                value: '',
+                                child: Text('كل الموظفين'),
+                              ),
+                              for (final u in staff)
+                                DropdownMenuItem(
                                   value: '${u['username']}',
-                                  child: Text('${u['name']}',
-                                      style: const TextStyle(
-                                          fontSize: 13))),
-                          ],
-                          onChanged: (v) =>
-                              setState(() => staffFilter = v ?? ''),
+                                  child: Text(
+                                    '${u['name']}',
+                                    style: const TextStyle(fontSize: 13),
+                                  ),
+                                ),
+                            ],
+                            onChanged: (v) =>
+                                setState(() => staffFilter = v ?? ''),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          key: const Key('act-cat-filter'),
-                          isExpanded: true,
-                          initialValue: catFilter,
-                          decoration:
-                              const InputDecoration(labelText: 'العملية'),
-                          items: [
-                            for (final c in kAuditCategories)
-                              DropdownMenuItem(
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            key: const Key('act-cat-filter'),
+                            isExpanded: true,
+                            initialValue: catFilter,
+                            decoration: const InputDecoration(
+                              labelText: 'العملية',
+                            ),
+                            items: [
+                              for (final c in kAuditCategories)
+                                DropdownMenuItem(
                                   value: c.id,
-                                  child: Text(c.label,
-                                      style: const TextStyle(
-                                          fontSize: 13))),
-                          ],
-                          onChanged: (v) =>
-                              setState(() => catFilter = v ?? 'all'),
+                                  child: Text(
+                                    c.label,
+                                    style: const TextStyle(fontSize: 13),
+                                  ),
+                                ),
+                            ],
+                            onChanged: (v) =>
+                                setState(() => catFilter = v ?? 'all'),
+                          ),
                         ),
-                      ),
-                    ]),
+                      ],
+                    ),
                     const SizedBox(height: 8),
                     SegmentedButton<int>(
                       key: const Key('act-range'),
                       style: SegmentedButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          textStyle: const TextStyle(fontSize: 11.5)),
+                        visualDensity: VisualDensity.compact,
+                        textStyle: const TextStyle(fontSize: 11.5),
+                      ),
                       segments: const [
                         ButtonSegment(value: 1, label: Text('اليوم')),
                         ButtonSegment(value: 7, label: Text('أسبوع')),
@@ -209,32 +220,43 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                child: Row(children: [
-                  Icon(Icons.verified_user_rounded,
-                      size: 13, color: BrandColors.mut2),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.verified_user_rounded,
+                      size: 13,
+                      color: GlassColors.of(context).mut2,
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
                         'قيود تُضاف ولا تُعدَّل ولا تُحذف — '
                         '${appDigits('${filtered.length}')} قيد',
                         style: TextStyle(
-                            fontSize: 10.5, color: BrandColors.mut2)),
-                  ),
-                ]),
+                          fontSize: 10.5,
+                          color: GlassColors.of(context).mut2,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               // ── القائمة ──
               Expanded(
                 child: filtered.isEmpty
                     ? Center(
-                        child: Text('لا قيود مطابقة للفلاتر',
-                            style: TextStyle(
-                                fontSize: 13, color: BrandColors.mut)))
+                        child: Text(
+                          'لا قيود مطابقة للفلاتر',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: GlassColors.of(context).mut,
+                          ),
+                        ),
+                      )
                     : ListView.builder(
-                        padding:
-                            const EdgeInsets.fromLTRB(14, 8, 14, 24),
+                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
                         itemCount: filtered.length,
-                        itemBuilder: (_, i) =>
-                            _entry(filtered[i], nameOf),
+                        itemBuilder: (_, i) => _entry(filtered[i], nameOf),
                       ),
               ),
             ],
@@ -253,7 +275,8 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
     final dt = DateTime.fromMillisecondsSinceEpoch(at);
     final date =
         '${dt.year}-${'${dt.month}'.padLeft(2, '0')}-${'${dt.day}'.padLeft(2, '0')}';
-    final destructive = action.contains('delete') ||
+    final destructive =
+        action.contains('delete') ||
         action.contains('fail') ||
         action == 'day.reopen';
     // ملخص الحقول الناجية من حاجب PHI (المبالغ، أسماء الدخول، الأنواع).
@@ -273,41 +296,47 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
-        color: BrandColors.surface,
+        color: GlassColors.of(context).surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       child: Row(
         children: [
           Icon(
-            destructive
-                ? Icons.warning_amber_rounded
-                : Icons.history_rounded,
+            destructive ? Icons.warning_amber_rounded : Icons.history_rounded,
             size: 18,
-            color: destructive ? BrandColors.red : BrandColors.goldDark,
+            color: destructive
+                ? GlassColors.of(context).red
+                : GlassColors.of(context).goldDark,
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(auditActionLabel(action),
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: destructive
-                            ? BrandColors.red
-                            : BrandColors.brandText)),
+                Text(
+                  auditActionLabel(action),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: destructive
+                        ? GlassColors.of(context).red
+                        : GlassColors.of(context).brandText,
+                  ),
+                ),
                 if (byName.isNotEmpty || bits.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
-                        [
-                          if (byName.isNotEmpty) 'الموظف: $byName',
-                          ...bits,
-                        ].join(' • '),
-                        style: TextStyle(
-                            fontSize: 11, color: BrandColors.mut)),
+                      [
+                        if (byName.isNotEmpty) 'الموظف: $byName',
+                        ...bits,
+                      ].join(' • '),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: GlassColors.of(context).mut,
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -315,14 +344,21 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text(formatClockHm('${dt.hour}:${dt.minute}'),
-                  style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: BrandColors.brandText)),
-              Text(appDigits(date),
-                  style:
-                      TextStyle(fontSize: 10, color: BrandColors.mut2)),
+              Text(
+                formatClockHm('${dt.hour}:${dt.minute}'),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: GlassColors.of(context).brandText,
+                ),
+              ),
+              Text(
+                appDigits(date),
+                style: TextStyle(
+                  fontSize: 10,
+                  color: GlassColors.of(context).mut2,
+                ),
+              ),
             ],
           ),
         ],

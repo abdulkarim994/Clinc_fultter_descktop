@@ -14,12 +14,13 @@
 ///    ٣) وإدارةٌ أخرى تُعيد التعيين إن وُجدت (عبر شاشة إدارة المستخدمين).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../data/audit/audit_trail.dart' show recordAudit;
 import 'staff_session.dart' show applyStaffSession, currentStaffProvider;
 import 'staff_store.dart';
@@ -34,11 +35,19 @@ Future<void> showRecoveryCodeDialog(BuildContext context, String code) {
     barrierDismissible: false,
     builder: (dctx) => AlertDialog(
       key: const Key('recovery-code-dialog'),
-      title: const Row(children: [
-        Icon(Icons.vpn_key_rounded, color: BrandColors.goldDark, size: 22),
-        SizedBox(width: 8),
-        Expanded(child: Text('رمز الاسترداد', style: TextStyle(fontSize: 16))),
-      ]),
+      title: Row(
+        children: [
+          Icon(
+            Icons.vpn_key_rounded,
+            color: GlassColors.of(dctx).goldDark,
+            size: 22,
+          ),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text('رمز الاسترداد', style: TextStyle(fontSize: 16)),
+          ),
+        ],
+      ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -46,16 +55,23 @@ Future<void> showRecoveryCodeDialog(BuildContext context, String code) {
           Text(
             'احفظ هذا الرمز في مكانٍ آمن (صوّره أو اطبعه). هو طريقك '
             'لاستعادة الدخول إن نسيت كلمة المرور — ولن يُعرض مرةً أخرى.',
-            style: TextStyle(fontSize: 12.5, height: 1.7, color: BrandColors.mut),
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.7,
+              color: GlassColors.of(dctx).mut,
+            ),
           ),
           const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
             decoration: BoxDecoration(
-              color: BrandColors.surface2,
+              color: GlassColors.of(dctx).surface2,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                  color: const Color.fromRGBO(201, 162, 75, .4)),
+                color: (GlassColors.active(dctx)
+                    ? GlassColors.of(dctx).gold.withValues(alpha: .4)
+                    : const Color.fromRGBO(201, 162, 75, .4)),
+              ),
             ),
             child: SelectableText(
               code,
@@ -65,7 +81,7 @@ Future<void> showRecoveryCodeDialog(BuildContext context, String code) {
                 fontSize: 22,
                 fontWeight: FontWeight.w900,
                 letterSpacing: 2,
-                color: BrandColors.brandText,
+                color: GlassColors.of(dctx).brandText,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
@@ -75,7 +91,11 @@ Future<void> showRecoveryCodeDialog(BuildContext context, String code) {
             key: const Key('recovery-copy'),
             onPressed: () {
               Clipboard.setData(ClipboardData(text: code));
-              showAppToast(dctx, 'نُسخ رمز الاسترداد', duration: Duration(milliseconds: 1200));
+              showAppToast(
+                dctx,
+                'نُسخ رمز الاسترداد',
+                duration: Duration(milliseconds: 1200),
+              );
             },
             icon: const Icon(Icons.copy_rounded, size: 17),
             label: const Text('نسخ الرمز'),
@@ -85,7 +105,9 @@ Future<void> showRecoveryCodeDialog(BuildContext context, String code) {
       actions: [
         FilledButton(
           key: const Key('recovery-saved'),
-          style: FilledButton.styleFrom(backgroundColor: BrandColors.brand600),
+          style: FilledButton.styleFrom(
+            backgroundColor: GlassColors.of(dctx).brand600,
+          ),
           onPressed: () => Navigator.pop(dctx),
           child: const Text('حفظتُه — متابعة'),
         ),
@@ -180,23 +202,31 @@ Future<bool> showForgotPasswordDialog(
 
         return AlertDialog(
           key: const Key('forgot-password-dialog'),
-          title: const Text('استعادة كلمة المرور',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+          title: const Text(
+            'استعادة كلمة المرور',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('الحساب: $displayName',
-                    style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: BrandColors.brandText)),
+                Text(
+                  'الحساب: $displayName',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: GlassColors.of(dctx).brandText,
+                  ),
+                ),
                 const SizedBox(height: 4),
                 Text(
                   'إعادة تعيين كلمة المرور لا تمسّ أي بيانات — بياناتك '
                   'محفوظةٌ ومشفّرة بمعزلٍ عن كلمة المرور.',
-                  style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: GlassColors.of(dctx).mut2,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 // مبدّل المسار (يظهر فقط حين يتاح المساران).
@@ -204,17 +234,18 @@ Future<bool> showForgotPasswordDialog(
                   SegmentedButton<bool>(
                     segments: const [
                       ButtonSegment(
-                          value: false,
-                          label: Text('رمز الاسترداد'),
-                          icon: Icon(Icons.vpn_key_rounded, size: 16)),
+                        value: false,
+                        label: Text('رمز الاسترداد'),
+                        icon: Icon(Icons.vpn_key_rounded, size: 16),
+                      ),
                       ButtonSegment(
-                          value: true,
-                          label: Text('الحساب السحابي'),
-                          icon: Icon(Icons.cloud_rounded, size: 16)),
+                        value: true,
+                        label: Text('الحساب السحابي'),
+                        icon: Icon(Icons.cloud_rounded, size: 16),
+                      ),
                     ],
                     selected: {useCloud},
-                    onSelectionChanged: (s) =>
-                        setSt(() => useCloud = s.first),
+                    onSelectionChanged: (s) => setSt(() => useCloud = s.first),
                   ),
                 if (hasCode && hasCloud) const SizedBox(height: 12),
                 if (!useCloud) ...[
@@ -224,10 +255,11 @@ Future<bool> showForgotPasswordDialog(
                       child: Text(
                         'لا يوجد رمز استردادٍ لهذا الحساب.'
                         '${hasCloud ? ' استخدم الحساب السحابي.' : ' راجع حساب إدارةٍ آخر أو إعادة التثبيت.'}',
-                        style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: BrandColors.red),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: GlassColors.of(dctx).red,
+                        ),
                       ),
                     ),
                   if (hasCode)
@@ -247,8 +279,9 @@ Future<bool> showForgotPasswordDialog(
                     controller: emailCtl,
                     keyboardType: TextInputType.emailAddress,
                     autofocus: true,
-                    decoration:
-                        const InputDecoration(labelText: 'البريد الإلكتروني السحابي'),
+                    decoration: const InputDecoration(
+                      labelText: 'البريد الإلكتروني السحابي',
+                    ),
                   ),
                   const SizedBox(height: 8),
                   TextField(
@@ -256,7 +289,8 @@ Future<bool> showForgotPasswordDialog(
                     controller: cloudPassCtl,
                     obscureText: true,
                     decoration: const InputDecoration(
-                        labelText: 'كلمة مرور الحساب السحابي'),
+                      labelText: 'كلمة مرور الحساب السحابي',
+                    ),
                   ),
                 ],
                 const SizedBox(height: 12),
@@ -266,43 +300,53 @@ Future<bool> showForgotPasswordDialog(
                   key: const Key('forgot-new-pass'),
                   controller: p1,
                   obscureText: true,
-                  decoration:
-                      const InputDecoration(labelText: 'كلمة المرور الجديدة'),
+                  decoration: const InputDecoration(
+                    labelText: 'كلمة المرور الجديدة',
+                  ),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   key: const Key('forgot-new-pass2'),
                   controller: p2,
                   obscureText: true,
-                  decoration:
-                      const InputDecoration(labelText: 'تأكيد كلمة المرور'),
+                  decoration: const InputDecoration(
+                    labelText: 'تأكيد كلمة المرور',
+                  ),
                 ),
                 if (error != null) ...[
                   const SizedBox(height: 10),
-                  Text(error!,
-                      style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: BrandColors.red)),
+                  Text(
+                    error!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: GlassColors.of(dctx).red,
+                    ),
+                  ),
                 ],
               ],
             ),
           ),
           actions: [
             TextButton(
-                onPressed: busy ? null : () => Navigator.pop(dctx, false),
-                child: const Text('إلغاء')),
+              onPressed: busy ? null : () => Navigator.pop(dctx, false),
+              child: const Text('إلغاء'),
+            ),
             FilledButton(
               key: const Key('forgot-submit'),
-              style:
-                  FilledButton.styleFrom(backgroundColor: BrandColors.brand600),
+              style: FilledButton.styleFrom(
+                backgroundColor: GlassColors.of(dctx).brand600,
+              ),
               onPressed: (busy || (!useCloud && !hasCode)) ? null : submit,
               child: busy
                   ? const SizedBox(
                       width: 18,
                       height: 18,
                       child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white))
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
                   : const Text('إعادة التعيين'),
             ),
           ],
@@ -326,7 +370,9 @@ Future<bool> showForgotPasswordDialog(
 /// ثم توليد رمز استردادٍ وعرضه، ثم الدخول بالحساب. يعيد true عند النجاح.
 /// يُستدعى من الإعدادات في الوضع الفردي (اختيارٌ لا فرض).
 Future<bool> showEnableStaffSystemDialog(
-    BuildContext context, WidgetRef ref) async {
+  BuildContext context,
+  WidgetRef ref,
+) async {
   final nameCtl = TextEditingController();
   final userCtl = TextEditingController();
   final p1 = TextEditingController();
@@ -375,8 +421,10 @@ Future<bool> showEnableStaffSystemDialog(
 
         return AlertDialog(
           key: const Key('enable-staff-dialog'),
-          title: const Text('تفعيل نظام الموظفين',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+          title: const Text(
+            'تفعيل نظام الموظفين',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -386,7 +434,11 @@ Future<bool> showEnableStaffSystemDialog(
                   'أنشئ حساب الإدارة. بعد التفعيل سيُطلب تسجيل الدخول عند '
                   'كل فتح — يمكنك لاحقاً إضافة موظفين بصلاحياتٍ محدودة، أو '
                   'إيقاف النظام والعودة للاستخدام الفردي.',
-                  style: TextStyle(fontSize: 12, height: 1.7, color: BrandColors.mut),
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.7,
+                    color: GlassColors.of(dctx).mut,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -399,51 +451,58 @@ Future<bool> showEnableStaffSystemDialog(
                 TextField(
                   key: const Key('enable-username'),
                   controller: userCtl,
-                  decoration:
-                      const InputDecoration(labelText: 'اسم الدخول'),
+                  decoration: const InputDecoration(labelText: 'اسم الدخول'),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   key: const Key('enable-pass'),
                   controller: p1,
                   obscureText: true,
-                  decoration:
-                      const InputDecoration(labelText: 'كلمة المرور'),
+                  decoration: const InputDecoration(labelText: 'كلمة المرور'),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   key: const Key('enable-pass2'),
                   controller: p2,
                   obscureText: true,
-                  decoration:
-                      const InputDecoration(labelText: 'تأكيد كلمة المرور'),
+                  decoration: const InputDecoration(
+                    labelText: 'تأكيد كلمة المرور',
+                  ),
                 ),
                 if (error != null) ...[
                   const SizedBox(height: 10),
-                  Text(error!,
-                      style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: BrandColors.red)),
+                  Text(
+                    error!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: GlassColors.of(dctx).red,
+                    ),
+                  ),
                 ],
               ],
             ),
           ),
           actions: [
             TextButton(
-                onPressed: busy ? null : () => Navigator.pop(dctx),
-                child: const Text('إلغاء')),
+              onPressed: busy ? null : () => Navigator.pop(dctx),
+              child: const Text('إلغاء'),
+            ),
             FilledButton(
               key: const Key('enable-submit'),
-              style:
-                  FilledButton.styleFrom(backgroundColor: BrandColors.brand600),
+              style: FilledButton.styleFrom(
+                backgroundColor: GlassColors.of(dctx).brand600,
+              ),
               onPressed: busy ? null : submit,
               child: busy
                   ? const SizedBox(
                       width: 18,
                       height: 18,
                       child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white))
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
                   : const Text('تفعيل وإنشاء الإدارة'),
             ),
           ],
@@ -470,13 +529,17 @@ Future<bool> showEnableStaffSystemDialog(
 /// آمنٌ للبيانات تماماً (لا يمسّ إلا صفوف حسابات الموظفين). يعيد true
 /// عند الإيقاف.
 Future<bool> showDisableStaffSystemDialog(
-    BuildContext context, WidgetRef ref) async {
+  BuildContext context,
+  WidgetRef ref,
+) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (dctx) => AlertDialog(
       key: const Key('disable-staff-dialog'),
-      title: const Text('إيقاف نظام الموظفين',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+      title: const Text(
+        'إيقاف نظام الموظفين',
+        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+      ),
       content: const Text(
         'سيعود التطبيق للاستخدام الفردي: بلا تسجيل دخولٍ ولا كلمات مرور، '
         'وتُحذف كل حسابات الموظفين وصلاحياتها.\n\n'
@@ -486,11 +549,17 @@ Future<bool> showDisableStaffSystemDialog(
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(dctx, false),
-            child: const Text('إلغاء')),
+          onPressed: () => Navigator.pop(dctx, false),
+          child: const Text('إلغاء'),
+        ),
         FilledButton(
           key: const Key('disable-confirm'),
-          style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
+          style: FilledButton.styleFrom(
+            backgroundColor: GlassColors.of(dctx).red,
+            foregroundColor: GlassColors.active(dctx)
+                ? GlassColors.of(dctx).brand900
+                : null,
+          ),
           onPressed: () => Navigator.pop(dctx, true),
           child: const Text('إيقاف والعودة للوضع الفردي'),
         ),
@@ -499,8 +568,12 @@ Future<bool> showDisableStaffSystemDialog(
   );
   if (ok != true) return false;
   final repos = ref.read(reposProvider);
-  recordAudit(repos.db,
-      action: 'staff.disable', entity: 'staff', entityId: 'all');
+  recordAudit(
+    repos.db,
+    action: 'staff.disable',
+    entity: 'staff',
+    entityId: 'all',
+  );
   StaffStore(repos.settings).disableStaffSystem();
   applyStaffSession(null);
   ref.read(currentStaffProvider.notifier).state = null;

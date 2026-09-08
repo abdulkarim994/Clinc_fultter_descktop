@@ -4,11 +4,11 @@
 /// الشاشتين. المنطق منقول حرفياً بلا أي تغيير سلوكي.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show KeyDownEvent, KeyEvent, KeyRepeatEvent, LogicalKeyboardKey;
 
-import '../../core/theme/app_theme.dart';
 
 /// يعرض الحاسبة حواراً ويعيد الناتج رقمياً (null عند الإلغاء).
 Future<num?> showMiniCalculator(BuildContext context) =>
@@ -171,11 +171,13 @@ class _MiniCalculatorState extends State<_MiniCalculator> {
 
   @override
   Widget build(BuildContext context) {
-    final dark = BrandColors.darkMode;
-    final padBg = dark ? const Color(0xFF0E3D2E) : BrandColors.paperLight;
-    final keyBg = dark ? const Color(0xFF15604A) : Colors.white;
-    final digit = dark ? const Color(0xFFEAF3EE) : BrandColors.ink;
-    const op = BrandColors.goldDark; // العمليات والرموز
+    final colors = GlassColors.of(context);
+    final glass = GlassColors.active(context);
+    final dark = colors.darkMode;
+    final padBg = glass ? colors.surface : dark ? const Color(0xFF0E3D2E) : colors.paperLight;
+    final keyBg = glass ? colors.surface2 : dark ? const Color(0xFF15604A) : Colors.white;
+    final digit = glass ? colors.ink : dark ? const Color(0xFFEAF3EE) : colors.ink;
+    final op = GlassColors.of(context).goldDark; // العمليات والرموز
 
     Widget key(String t,
         {Widget? child, Color? bg, Color? fg, VoidCallback? onTap}) {
@@ -243,9 +245,9 @@ class _MiniCalculatorState extends State<_MiniCalculator> {
               ),
               // الشبكة القياسية — العمليات في العمود الأيمن.
               Row(children: [
-                key('C', fg: BrandColors.red),
+                key('C', fg: GlassColors.of(context).red),
                 key('⌫',
-                    child: const Icon(Icons.backspace_outlined,
+                    child: Icon(Icons.backspace_outlined,
                         size: 22, color: op)),
                 key('%', fg: op),
                 key('÷', fg: op),
@@ -261,7 +263,7 @@ class _MiniCalculatorState extends State<_MiniCalculator> {
                 key('5'),
                 key('6'),
                 key('-',
-                    child: const Text('−',
+                    child: Text('−',
                         style: TextStyle(
                             fontSize: 24,
                             fontWeight: FontWeight.w600,
@@ -281,7 +283,7 @@ class _MiniCalculatorState extends State<_MiniCalculator> {
                 key('0'),
                 key('.'),
                 key('=',
-                    bg: BrandColors.brand600,
+                    bg: GlassColors.of(context).brand600,
                     child: const Text('=',
                         style: TextStyle(
                             fontSize: 24,
@@ -295,7 +297,7 @@ class _MiniCalculatorState extends State<_MiniCalculator> {
                 child: FilledButton.icon(
                   key: const Key('calc-insert'),
                   style: FilledButton.styleFrom(
-                      backgroundColor: BrandColors.brand600,
+                      backgroundColor: GlassColors.of(context).brand600,
                       padding:
                           const EdgeInsets.symmetric(vertical: 12)),
                   onPressed: () {

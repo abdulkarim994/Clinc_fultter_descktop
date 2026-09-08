@@ -21,11 +21,11 @@
 /// المشروط — فالعَرَضُ باقٍ. جرّبناه ورفضناه لهذا السبب.
 library;
 
+import '../theme/phone_glass_theme.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-
-import '../theme/app_theme.dart';
 
 /// المدةُ الافتراضية — **أربعُ ثوانٍ عمداً**: هي افتراضُ `SnackBar` في
 /// Material نفسُه. فم239 يُغيّر **أين** يُرسم التنبيه لا **كم** يبقى؛ وأيُّ
@@ -189,47 +189,49 @@ class _AppToastLayerState extends State<_AppToastLayer> {
         ignoring: actionLabel == null,
         child: Material(
           key: const Key('app-toast'),
-          color: BrandColors.brand900,
+          color: GlassColors.of(context).brand900,
           elevation: 8,
           borderRadius: BorderRadius.circular(12),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            child: Row(children: [
-              Expanded(
-                child: Text(
-                  message,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    height: 1.35,
-                  ),
-                ),
-              ),
-              if (actionLabel != null) ...[
-                const SizedBox(width: 8),
-                TextButton(
-                  key: const Key('app-toast-action'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: BrandColors.goldLight,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    minimumSize: const Size(0, 32),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onPressed: () {
-                    hideAppToast();
-                    widget.onAction?.call();
-                  },
+            child: Row(
+              children: [
+                Expanded(
                   child: Text(
-                    actionLabel,
+                    message,
                     style: const TextStyle(
+                      color: Colors.white,
                       fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w600,
+                      height: 1.35,
                     ),
                   ),
                 ),
+                if (actionLabel != null) ...[
+                  const SizedBox(width: 8),
+                  TextButton(
+                    key: const Key('app-toast-action'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: GlassColors.of(context).goldLight,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () {
+                      hideAppToast();
+                      widget.onAction?.call();
+                    },
+                    child: Text(
+                      actionLabel,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
               ],
-            ]),
+            ),
           ),
         ),
       ),

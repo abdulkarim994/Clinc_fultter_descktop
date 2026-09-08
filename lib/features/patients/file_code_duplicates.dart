@@ -22,13 +22,13 @@
 ///  ولا تُقرأ من ترويسة ملفٍّ تُبنى مع كلِّ إطار.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/device/hardware_id.dart' show HardwareId;
 import '../../core/file_code.dart' show FileCodeSweep;
-import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
 import 'open_patient_profile.dart' show openPatientProfileByName;
@@ -149,7 +149,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
 
   @override
   Widget build(BuildContext context) {
-    final t = TextStyle(fontSize: 12.5, height: 1.7, color: BrandColors.ink);
+    final t = TextStyle(fontSize: 12.5, height: 1.7, color: GlassColors.of(context).ink);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Column(
@@ -170,7 +170,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                     ? Icons.check_circle_rounded
                     : Icons.pending_rounded,
                 size: 18,
-                color: _missing == 0 ? BrandColors.brandIcon : BrandColors.mut,
+                color: _missing == 0 ? GlassColors.of(context).brandIcon : GlassColors.of(context).mut,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -196,12 +196,12 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
               padding: const EdgeInsets.only(top: 2, right: 26),
               child: Text(
                 'وهي تُرقَّم وحدها بعد كل مزامنة — الزر لمن يريدها الآن.',
-                style: TextStyle(fontSize: 11.5, color: BrandColors.mut),
+                style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
               ),
             ),
 
           const SizedBox(height: 18),
-          Divider(height: 1, color: BrandColors.line),
+          Divider(height: 1, color: GlassColors.of(context).line),
           const SizedBox(height: 14),
 
           // ② الأرقامُ المتكرّرة — إخبارٌ لا حسم
@@ -212,7 +212,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                     ? Icons.check_circle_rounded
                     : Icons.error_outline_rounded,
                 size: 18,
-                color: _dups.isEmpty ? BrandColors.brandIcon : BrandColors.red,
+                color: _dups.isEmpty ? GlassColors.of(context).brandIcon : GlassColors.of(context).red,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -224,7 +224,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w800,
-                    color: _dups.isEmpty ? null : BrandColors.red,
+                    color: _dups.isEmpty ? null : GlassColors.of(context).red,
                   ),
                 ),
               ),
@@ -250,9 +250,9 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: BrandColors.surface2,
+                  color: GlassColors.of(context).surface2,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: BrandColors.line),
+                  border: Border.all(color: GlassColors.of(context).line),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -271,16 +271,16 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                           child: Row(
                             children: [
                               Icon(Icons.person_rounded,
-                                  size: 14, color: BrandColors.mut),
+                                  size: 14, color: GlassColors.of(context).mut),
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(n,
                                     style: TextStyle(
                                         fontSize: 12.5,
-                                        color: BrandColors.brandText)),
+                                        color: GlassColors.of(context).brandText)),
                               ),
                               Icon(Icons.chevron_left_rounded,
-                                  size: 16, color: BrandColors.mut),
+                                  size: 16, color: GlassColors.of(context).mut),
                             ],
                           ),
                         ),
@@ -324,7 +324,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                           key: Key('fc-samename-${e.key}'),
                           style: TextStyle(
                               fontSize: 11.5, height: 1.6,
-                              color: BrandColors.mut),
+                              color: GlassColors.of(context).mut),
                         ),
                       )
                     else
@@ -334,7 +334,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                           'ثلاثة ملفات أو أكثر بنفس الرقم — غيّر رقم أحدها '
                           'أولاً ليصبح الدمج ممكناً بين ملفين واضحين.',
                           style: TextStyle(
-                              fontSize: 11.5, color: BrandColors.mut),
+                              fontSize: 11.5, color: GlassColors.of(context).mut),
                         ),
                       ),
                   ],
@@ -348,7 +348,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
           // ══════════════════════════════════════════════════════════════
           if (_merges.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Divider(height: 1, color: BrandColors.line),
+            Divider(height: 1, color: GlassColors.of(context).line),
             const SizedBox(height: 14),
             const Text('عمليات الدمج',
                 key: Key('fc-merges-title'),
@@ -357,7 +357,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
             Text(
               'فك الدمج يعمل من الجهاز الذي دمجت عليه — لأن سجل الدمج '
               'يبقى على هذا الجهاز ولا يُرفع، فلا يشغل من مساحة حسابك شيئاً.',
-              style: TextStyle(fontSize: 11.5, height: 1.6, color: BrandColors.mut),
+              style: TextStyle(fontSize: 11.5, height: 1.6, color: GlassColors.of(context).mut),
             ),
             const SizedBox(height: 8),
             for (final m in _merges)
@@ -366,9 +366,9 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: BrandColors.surface2,
+                  color: GlassColors.of(context).surface2,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: BrandColors.line),
+                  border: Border.all(color: GlassColors.of(context).line),
                 ),
                 child: Row(
                   children: [
@@ -387,7 +387,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                                 : 'الرقم الباقي: '
                                     '${m.keptCode.isEmpty ? "بلا رقم" : m.keptCode}',
                             style: TextStyle(
-                                fontSize: 11.5, color: BrandColors.mut),
+                                fontSize: 11.5, color: GlassColors.of(context).mut),
                           ),
                         ],
                       ),

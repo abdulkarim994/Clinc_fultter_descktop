@@ -29,6 +29,7 @@
 ///  البديل. فزرٌّ يُضغط فلا يحدث شيءٌ هو العطبُ الذي تُمنع الشاشةُ منه.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -38,7 +39,6 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../printing/printer_picker.dart' show showDirectPrintSheet;
 import 'file_code_label.dart';
@@ -173,7 +173,7 @@ class _FileCodeCardSheetState extends State<_FileCodeCardSheet> {
               style: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w900,
-                color: BrandColors.brandText,
+                color: GlassColors.of(context).brandText,
               ),
             ),
             const SizedBox(height: 10),
@@ -186,7 +186,7 @@ class _FileCodeCardSheetState extends State<_FileCodeCardSheet> {
             const SizedBox(height: 6),
             Text(
               'الرمز والرقم فقط — بلا اسم ولا هاتف',
-              style: TextStyle(fontSize: 11, color: BrandColors.mut),
+              style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
             ),
             const SizedBox(height: 14),
             if (_busy)
@@ -241,11 +241,11 @@ class _FileCodeCardSheetState extends State<_FileCodeCardSheet> {
       ListTile(
         key: key,
         enabled: !_busy,
-        leading: Icon(icon, color: BrandColors.brandIcon),
+        leading: Icon(icon, color: GlassColors.of(context).brandIcon),
         title: Text(title,
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
         subtitle: Text(subtitle,
-            style: TextStyle(fontSize: 11, color: BrandColors.mut)),
+            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut)),
         onTap: onTap,
       );
 }

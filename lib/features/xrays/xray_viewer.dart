@@ -20,7 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:gal/gal.dart';
 
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/phone_glass_theme.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import 'xray_compare_studio.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -113,16 +113,16 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
   void _openCompare(String currentKey) {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF10192B),
+      backgroundColor: (GlassColors.active(context) ? GlassColors.of(context).surface : const Color(0xFF10192B)),
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
       builder: (sheetCtx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: Row(children: [
               Icon(Icons.compare_rounded,
-                  size: 17, color: BrandColors.gold),
+                  size: 17, color: GlassColors.of(context).gold),
               SizedBox(width: 7),
               Expanded(
                 child: Text('نوع المقارنة',
@@ -137,8 +137,8 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
           ),
           ListTile(
             key: const Key('xv-cmp-smile'),
-            leading: const Icon(Icons.sentiment_very_satisfied_rounded,
-                color: BrandColors.gold),
+            leading: Icon(Icons.sentiment_very_satisfied_rounded,
+                color: GlassColors.of(context).gold),
             title: const Text('قوالب صور الابتسامة',
                 style: TextStyle(
                     fontSize: 13,
@@ -153,8 +153,8 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
           ),
           ListTile(
             key: const Key('xv-cmp-xray'),
-            leading: const Icon(Icons.broken_image_rounded,
-                color: BrandColors.gold),
+            leading: Icon(Icons.broken_image_rounded,
+                color: GlassColors.of(context).gold),
             title: const Text('قوالب صور الأشعة',
                 style: TextStyle(
                     fontSize: 13,
@@ -179,7 +179,7 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF10192B),
+      backgroundColor: (GlassColors.active(context) ? GlassColors.of(context).surface : const Color(0xFF10192B)),
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
       builder: (sheetCtx) => StatefulBuilder(
@@ -188,8 +188,8 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
               child: Row(children: [
-                const Icon(Icons.photo_library_rounded,
-                    size: 17, color: BrandColors.gold),
+                Icon(Icons.photo_library_rounded,
+                    size: 17, color: GlassColors.of(context).gold),
                 const SizedBox(width: 7),
                 const Expanded(
                   child: Text('اختر الصور (2–6)',
@@ -202,10 +202,10 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
                 ),
                 Text('${picked.length}',
                     key: const Key('xv-pick-count'),
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w900,
-                        color: BrandColors.gold)),
+                        color: GlassColors.of(context).gold)),
               ]),
             ),
             Flexible(
@@ -216,8 +216,8 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
                     CheckboxListTile(
                       key: Key('xv-cmp-pick-$k'),
                       dense: true,
-                      activeColor: BrandColors.gold,
-                      checkColor: const Color(0xFF10192B),
+                      activeColor: GlassColors.of(context).gold,
+                      checkColor: (GlassColors.active(context) ? GlassColors.of(context).surface : const Color(0xFF10192B)),
                       controlAffinity: ListTileControlAffinity.leading,
                       value: picked.contains(k),
                       secondary: _sheetThumb(k),
@@ -251,10 +251,10 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
                   key: const Key('xv-cmp-go'),
                   style: FilledButton.styleFrom(
                     backgroundColor: picked.length >= 2
-                        ? BrandColors.gold
+                        ? GlassColors.of(context).gold
                         : Colors.white24,
                     foregroundColor: picked.length >= 2
-                        ? const Color(0xFF10192B)
+                        ? (GlassColors.active(context) ? GlassColors.of(context).surface : const Color(0xFF10192B))
                         : Colors.white54,
                     padding: const EdgeInsets.symmetric(vertical: 11),
                   ),

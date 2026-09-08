@@ -15,7 +15,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/app_version.dart'
     show appVersion, appBuildDate, appBuildDateLabel;
-import '../../core/theme/app_theme.dart' show BrandColors;
+import '../../core/theme/phone_glass_theme.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/sync/transport.dart' show LicenseTransport;
 import '../../features/auth/license_service.dart';
 import '../../features/auth/clinic_pick_dialog.dart'
@@ -94,12 +95,12 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
   String _dt(DateTime? t) => t == null ? '—' : t.toString().substring(0, 16);
 
   ({String label, Color color}) _statusChip(String s) => switch (s) {
-    'active' => (label: 'نشط', color: BrandColors.brand),
-    'trial' => (label: 'تجريبي', color: BrandColors.gold),
-    'expired' => (label: 'منتهٍ', color: const Color(0xFFC0392B)),
-    'frozen' => (label: 'مجمَّد', color: BrandColors.goldDark),
-    'banned' => (label: 'محظور', color: const Color(0xFFC0392B)),
-    _ => (label: 'غير مفعّل', color: const Color(0xFF6B7E77)),
+    'active' => (label: 'نشط', color: GlassColors.active(context) ? GlassColors.of(context).brandIcon : BrandColors.brand),
+    'trial' => (label: 'تجريبي', color: GlassColors.of(context).gold),
+    'expired' => (label: 'منتهٍ', color: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFC0392B))),
+    'frozen' => (label: 'مجمَّد', color: GlassColors.of(context).goldDark),
+    'banned' => (label: 'محظور', color: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFC0392B))),
+    _ => (label: 'غير مفعّل', color: (GlassColors.active(context) ? GlassColors.of(context).mut : const Color(0xFF6B7E77))),
   };
 
   int _clinicCount() {
@@ -252,7 +253,7 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
       widgets.add(
         _banner(
           'انتهى اشتراكك — جدّده بكودٍ جديد لمواصلة المزامنة والرفع.',
-          const Color(0xFFC0392B),
+          (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFC0392B)),
           Icons.error_rounded,
         ),
       );
@@ -262,7 +263,7 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
           daysLeft != null && daysLeft >= 0
               ? 'أنت في الفترة التجريبية — تنتهي خلال $daysLeft يوماً. فعّل بكودٍ قبل انتهائها.'
               : 'انتهت فترتك التجريبية — أدخل كود تفعيل للمتابعة.',
-          BrandColors.goldDark,
+          GlassColors.of(context).goldDark,
           Icons.hourglass_bottom_rounded,
         ),
       );
@@ -270,7 +271,7 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
       widgets.add(
         _banner(
           'اشتراكك مجمَّد من الإدارة — تواصل مع مزوّد الخدمة.',
-          BrandColors.goldDark,
+          GlassColors.of(context).goldDark,
           Icons.ac_unit_rounded,
         ),
       );
@@ -278,7 +279,7 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
       widgets.add(
         _banner(
           'اشتراكك ينتهي خلال $daysLeft يوماً — جدّده مبكراً لتفادي الانقطاع.',
-          BrandColors.goldDark,
+          GlassColors.of(context).goldDark,
           Icons.schedule_rounded,
         ),
       );
@@ -295,16 +296,16 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
     final pct = (ratio * 100).round();
     final (Color barColor, String? alert) = switch (ratio) {
       >= 1.0 => (
-        const Color(0xFFC0392B),
+        (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFC0392B)),
         'التخزين ممتلئ — احذف صوراً قديمة أو رقِّ خطتك لمواصلة الرفع.',
       ),
       >= 0.95 => (
-        const Color(0xFFC0392B),
+        (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFC0392B)),
         'تجاوزت 95٪ من مساحتك — الرفع سيتوقف قريباً.',
       ),
-      >= 0.9 => (BrandColors.goldDark, 'تجاوزت 90٪ من مساحتك.'),
-      >= 0.8 => (BrandColors.gold, 'تجاوزت 80٪ من مساحتك.'),
-      _ => (BrandColors.brand, null),
+      >= 0.9 => (GlassColors.of(context).goldDark, 'تجاوزت 90٪ من مساحتك.'),
+      >= 0.8 => (GlassColors.of(context).gold, 'تجاوزت 80٪ من مساحتك.'),
+      _ => (GlassColors.active(context) ? GlassColors.of(context).brandIcon : BrandColors.brand, null),
     };
     return _card(
       title: 'التخزين',
@@ -338,7 +339,7 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
           const SizedBox(height: 6),
           Text(
             'المتبقّي: ${humanBytesAr((quota - used).clamp(0, quota))}',
-            style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B7E77)),
+            style: TextStyle(fontSize: 11.5, color: (GlassColors.active(context) ? GlassColors.of(context).mut : Color(0xFF6B7E77))),
           ),
           // م192/ج — تفصيل الحصة حين توجد مساحة إضافية من مزوّد الخدمة:
           // «الأساسية + الإضافية = الإجمالي» فيعرف المستخدم ما له بالضبط.
@@ -349,7 +350,7 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
               'الأساسية ${humanBytesAr(ref.watch(storageMeterProvider).baseMb * 1048576)}'
               ' + إضافية ${humanBytesAr(ref.watch(storageMeterProvider).extraMb * 1048576)}'
               ' = ${humanBytesAr(quota)}',
-              style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B7E77)),
+              style: TextStyle(fontSize: 11.5, color: (GlassColors.active(context) ? GlassColors.of(context).mut : Color(0xFF6B7E77))),
             ),
           ],
           if (alert != null) ...[
@@ -373,7 +374,7 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
             style: FilledButton.styleFrom(
               backgroundColor: expired
                   ? const Color(0xFFC0392B)
-                  : BrandColors.brand,
+                  : GlassColors.of(context).brand,
               minimumSize: const Size(0, 46),
             ),
             icon: const Icon(Icons.autorenew_rounded, size: 18),
@@ -410,7 +411,7 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
               upgrade
                   ? 'أدخل كود الباقة الأعلى الذي حصلت عليه من مزوّد الخدمة.'
                   : 'أدخل كود التفعيل الجديد لتمديد اشتراكك.',
-              style: const TextStyle(fontSize: 12.5, color: Color(0xFF6B7E77)),
+              style: TextStyle(fontSize: 12.5, color: (GlassColors.active(context) ? GlassColors.of(context).mut : Color(0xFF6B7E77))),
             ),
             const SizedBox(height: 10),
             TextField(
@@ -474,7 +475,7 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
       child: Column(
         children: [
           Row(
-            children: const [
+            children:  [
               Expanded(flex: 2, child: Text('الباقة', style: _thStyle)),
               Expanded(
                 child: Text(
@@ -510,12 +511,12 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
                     child: Row(
                       children: [
                         if ('${p['code']}' == currentCode)
-                          const Padding(
+                          Padding(
                             padding: EdgeInsetsDirectional.only(end: 4),
                             child: Icon(
                               Icons.check_circle_rounded,
                               size: 14,
-                              color: BrandColors.brand,
+                              color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : BrandColors.brand),
                             ),
                           ),
                         Flexible(
@@ -562,10 +563,10 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
   }
 
   // ── لبنات ───────────────────────────────────────────────────────────────────
-  static const _thStyle = TextStyle(
+  TextStyle get _thStyle => TextStyle(
     fontSize: 11.5,
     fontWeight: FontWeight.w800,
-    color: Color(0xFF6B7E77),
+    color: (GlassColors.active(context) ? GlassColors.of(context).mut : Color(0xFF6B7E77)),
   );
   static const _tdStyle = TextStyle(fontSize: 12.5);
 
@@ -573,9 +574,9 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
     width: double.infinity,
     padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
-      color: Colors.white,
+      color: GlassColors.active(context) ? GlassColors.of(context).surface : Colors.white,
       borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: const Color(0xFFE3E8E6)),
+      border: Border.all(color: (GlassColors.active(context) ? GlassColors.of(context).line : const Color(0xFFE3E8E6))),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -598,7 +599,7 @@ class _SubscriptionSectionState extends ConsumerState<SubscriptionSection> {
       children: [
         Text(
           k,
-          style: const TextStyle(fontSize: 10.5, color: Color(0xFF6B7E77)),
+          style: TextStyle(fontSize: 10.5, color: (GlassColors.active(context) ? GlassColors.of(context).mut : Color(0xFF6B7E77))),
         ),
         const SizedBox(height: 2),
         Text(

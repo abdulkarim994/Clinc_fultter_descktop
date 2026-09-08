@@ -15,12 +15,13 @@
 ///  حفظُ اختيارٍ صالح. والصدّ الفعلي يبقى في طبقة الكتابة والخادم (م192/ب).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../data/license/clinic_access.dart';
-import '../../core/theme/app_theme.dart' show BrandColors;
 import 'license_service.dart';
 
 /// يعرض النافذة إن كان الاختيار مطلوباً الآن. يعيد true حين حُفظ اختيارٌ
@@ -173,9 +174,13 @@ class _ClinicPickDialogState extends ConsumerState<_ClinicPickDialog> {
       canPop: false,
       child: AlertDialog(
         key: const Key('clinic-pick-dialog'),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.storefront_rounded, color: BrandColors.gold, size: 22),
+            Icon(
+              Icons.storefront_rounded,
+              color: GlassColors.of(context).gold,
+              size: 22,
+            ),
             SizedBox(width: 8),
             Expanded(child: Text('اختر عياداتك النشطة')),
           ],
@@ -190,15 +195,15 @@ class _ClinicPickDialogState extends ConsumerState<_ClinicPickDialog> {
                 Text(
                   a.allClinics.length > max
                       ? 'خطتك الحالية تسمح بـ$max '
-                          '${max == 1 ? 'عيادة نشطة' : 'عيادات نشطة'} '
-                          'ولديك ${a.allClinics.length}. اختر ما يبقى نشطاً '
-                          'للكتابة؛ الباقي يتحول للقراءة فقط: بياناته محفوظة '
-                          'ومتاحة للعرض والبحث. لا يُحذف أي شيء.'
+                            '${max == 1 ? 'عيادة نشطة' : 'عيادات نشطة'} '
+                            'ولديك ${a.allClinics.length}. اختر ما يبقى نشطاً '
+                            'للكتابة؛ الباقي يتحول للقراءة فقط: بياناته محفوظة '
+                            'ومتاحة للعرض والبحث. لا يُحذف أي شيء.'
                       : 'خطتك الحالية تسمح بـ$max '
-                          '${max == 1 ? 'عيادة نشطة' : 'عيادات نشطة'} '
-                          'ولديك ${a.allClinics.length}. فعّل ما تشاء ضمن '
-                          'الحدّ، ويمكنك إضافة عيادةٍ جديدة ما دامت هناك '
-                          'خانةٌ حرّة.',
+                            '${max == 1 ? 'عيادة نشطة' : 'عيادات نشطة'} '
+                            'ولديك ${a.allClinics.length}. فعّل ما تشاء ضمن '
+                            'الحدّ، ويمكنك إضافة عيادةٍ جديدة ما دامت هناك '
+                            'خانةٌ حرّة.',
                   style: const TextStyle(fontSize: 12.5, height: 1.7),
                 ),
                 const SizedBox(height: 10),
@@ -214,7 +219,8 @@ class _ClinicPickDialogState extends ConsumerState<_ClinicPickDialog> {
                         : (v) => setState(() {
                             if (v == true) {
                               if (max > 0 && _picked.length >= max) {
-                                _error = 'خطتك تسمح بـ$max فقط — أزل '
+                                _error =
+                                    'خطتك تسمح بـ$max فقط — أزل '
                                     'اختياراً أولاً.';
                                 return;
                               }
@@ -233,8 +239,10 @@ class _ClinicPickDialogState extends ConsumerState<_ClinicPickDialog> {
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
                     color: remaining > 0
-                        ? BrandColors.brand
-                        : BrandColors.ink.withValues(alpha: .65),
+                        ? (GlassColors.active(context)
+                              ? GlassColors.of(context).brandIcon
+                              : GlassColors.of(context).brand)
+                        : GlassColors.of(context).ink.withValues(alpha: .65),
                   ),
                 ),
                 if (remaining > 0) ...[
@@ -252,7 +260,7 @@ class _ClinicPickDialogState extends ConsumerState<_ClinicPickDialog> {
                   style: TextStyle(
                     fontSize: 11.5,
                     height: 1.6,
-                    color: BrandColors.ink.withValues(alpha: .6),
+                    color: GlassColors.of(context).ink.withValues(alpha: .6),
                   ),
                 ),
                 if (_error.isNotEmpty) ...[
@@ -260,9 +268,9 @@ class _ClinicPickDialogState extends ConsumerState<_ClinicPickDialog> {
                   Text(
                     _error,
                     key: const Key('cpd-error'),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: BrandColors.red,
+                      color: GlassColors.of(context).red,
                       fontWeight: FontWeight.w700,
                     ),
                   ),

@@ -41,6 +41,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/phone_glass_theme.dart';
 import '../../data/sync/transport.dart' show NotificationsTransport;
 import '../notifications/notification_center.dart'
     show
@@ -86,27 +87,27 @@ class _AppUpdateCardState extends ConsumerState<AppUpdateCard> {
         UpdateCheck.available => (
             text: 'تحديثٌ متوفّر — راجع النافذة',
             icon: Icons.system_update_rounded,
-            color: BrandColors.brand700,
+            color: GlassColors.active(context) ? GlassColors.of(context).brandText : BrandColors.brand700,
           ),
         UpdateCheck.upToDate => (
             text: 'أنت على أحدث نسخة',
             icon: Icons.verified_rounded,
-            color: BrandColors.green,
+            color: GlassColors.of(context).green,
           ),
         UpdateCheck.ahead => (
             text: 'نسختك أحدث من المنشورة',
             icon: Icons.science_rounded,
-            color: BrandColors.gold,
+            color: GlassColors.of(context).gold,
           ),
         UpdateCheck.disabled => (
             text: 'لا يوجد إصدار منشور حالياً',
             icon: Icons.info_outline_rounded,
-            color: BrandColors.mut,
+            color: GlassColors.of(context).mut,
           ),
         UpdateCheck.offline => (
             text: 'تعذّر التحقق — تأكد من الاتصال',
             icon: Icons.wifi_off_rounded,
-            color: BrandColors.red,
+            color: GlassColors.of(context).red,
           ),
       };
 
@@ -123,14 +124,14 @@ class _AppUpdateCardState extends ConsumerState<AppUpdateCard> {
         Row(
           children: [
             Icon(Icons.system_update_rounded,
-                size: 16, color: BrandColors.brandIcon),
+                size: 16, color: GlassColors.of(context).brandIcon),
             const SizedBox(width: 6),
             Text(
               'تحديثات التطبيق',
               style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w800,
-                  color: BrandColors.ink),
+                  color: GlassColors.of(context).ink),
             ),
           ],
         ),
@@ -185,7 +186,7 @@ class _AppUpdateCardState extends ConsumerState<AppUpdateCard> {
             ),
             subtitle: Text(
               'عند توفّر تحديث، يظهر زر «تحميل التحديث» في التنبيه',
-              style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+              style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
             ),
             value: showUpdateButtonPref(db),
             onChanged: (v) {

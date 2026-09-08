@@ -11,6 +11,7 @@
 /// «دفعة N» أحدث أولاً + إلغاء بنقرتين خلال 3 ثوانٍ).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -20,7 +21,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/data_revision.dart' show bumpDataRevision;
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../../core/widgets/double_confirm.dart';
 import '../archive/month_stats.dart' show sortByDateNewest;
@@ -192,22 +192,22 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   isDense: true,
                   hintText: 'بحث بالاسم أو رقم الهاتف...',
                   hintStyle:
-                      TextStyle(fontSize: 12, color: BrandColors.strong),
+                      TextStyle(fontSize: 12, color: GlassColors.of(context).strong),
                   prefixIcon: Icon(Icons.search_rounded,
-                      size: 16, color: BrandColors.strong),
+                      size: 16, color: GlassColors.of(context).strong),
                   filled: true,
-                  fillColor: BrandColors.surface,
+                  fillColor: GlassColors.of(context).surface,
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 10),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                        color: BrandColors.line, width: .8),
+                        color: GlassColors.of(context).line, width: .8),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                        color: BrandColors.line, width: .8),
+                        color: GlassColors.of(context).line, width: .8),
                   ),
                 ),
                 onChanged: _onSearchChanged,
@@ -216,15 +216,13 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
           ),
           const SizedBox(width: 8),
           Material(
-            color: clinicFilter.isNotEmpty
-                ? BrandColors.goldDark
-                : BrandColors.gold.withValues(alpha: .08),
+            color: clinicFilter.isNotEmpty ? (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).goldDark) : GlassColors.of(context).gold.withValues(alpha: .08),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
               side: BorderSide(
                   color: clinicFilter.isNotEmpty
-                      ? BrandColors.goldDark
-                      : BrandColors.gold.withValues(alpha: .3)),
+                      ? GlassColors.of(context).goldDark
+                      : GlassColors.of(context).gold.withValues(alpha: .3)),
             ),
             child: InkWell(
               key: const Key('debt-tools'),
@@ -237,7 +235,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                     size: 16,
                     color: clinicFilter.isNotEmpty
                         ? Colors.white
-                        : BrandColors.goldDark),
+                        : GlassColors.of(context).goldDark),
               ),
             ),
           ),
@@ -246,21 +244,21 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
           if (debtClinics.isNotEmpty) ...[
             const SizedBox(width: 8),
             Material(
-              color: BrandColors.gold.withValues(alpha: .08),
+              color: GlassColors.of(context).gold.withValues(alpha: .08),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
                 side: BorderSide(
-                    color: BrandColors.gold.withValues(alpha: .3)),
+                    color: GlassColors.of(context).gold.withValues(alpha: .3)),
               ),
               child: InkWell(
                 key: const Key('debt-print'),
                 borderRadius: BorderRadius.circular(10),
                 onTap: () => _printMenu(debtClinics, cur),
-                child: const SizedBox(
+                child: SizedBox(
                   width: 38,
                   height: 36,
                   child: Icon(Icons.print_rounded,
-                      size: 16, color: BrandColors.goldDark),
+                      size: 16, color: GlassColors.of(context).goldDark),
                 ),
               ),
             ),
@@ -274,21 +272,21 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
             padding:
                 const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
-              color: BrandColors.gold.withValues(alpha: .08),
+              color: GlassColors.of(context).gold.withValues(alpha: .08),
               border: Border.all(
-                  color: BrandColors.gold.withValues(alpha: .2)),
+                  color: GlassColors.of(context).gold.withValues(alpha: .2)),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Row(children: [
               Text('العيادة:',
                   style:
-                      TextStyle(fontSize: 11, color: BrandColors.mut)),
+                      TextStyle(fontSize: 11, color: GlassColors.of(context).mut)),
               const SizedBox(width: 6),
               Text(clinicFilter,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.goldDark)),
+                      color: GlassColors.of(context).goldDark)),
               const Spacer(),
               InkWell(
                 key: const Key('debt-clinic-clear'),
@@ -300,12 +298,12 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   padding: const EdgeInsets.symmetric(
                       horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
-                    color: BrandColors.ink.withValues(alpha: .06),
+                    color: GlassColors.of(context).ink.withValues(alpha: .06),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text('✕',
                       style: TextStyle(
-                          fontSize: 11, color: BrandColors.mut)),
+                          fontSize: 11, color: GlassColors.of(context).mut)),
                 ),
               ),
             ]),
@@ -323,14 +321,14 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
             child: Opacity(
               opacity: .35,
               child: Column(children: [
-                const Icon(Icons.paid_outlined,
-                    size: 54, color: BrandColors.gold),
+                 Icon(Icons.paid_outlined,
+                    size: 54, color: GlassColors.of(context).gold),
                 const SizedBox(height: 12),
                 Text('لا توجد ديون',
                     style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
-                        color: BrandColors.ink)),
+                        color: GlassColors.of(context).ink)),
               ]),
             ),
           )
@@ -373,8 +371,8 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
               key: Key('debt-print-$c'),
               onPressed: () => Navigator.pop(context, c),
               child: Row(children: [
-                const Icon(Icons.print_rounded,
-                    size: 14, color: BrandColors.goldDark),
+                 Icon(Icons.print_rounded,
+                    size: 14, color: GlassColors.of(context).goldDark),
                 const SizedBox(width: 8),
                 Text(c, style: const TextStyle(fontSize: 12.5)),
               ]),
@@ -413,7 +411,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
           enabled: false,
           height: 30,
           child: Text('تصفية حسب العيادة:',
-              style: TextStyle(fontSize: 11, color: BrandColors.mut)),
+              style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut)),
         ),
         PopupMenuItem(
           key: const Key('debt-cf-all'),
@@ -425,8 +423,8 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                     : Icons.radio_button_off_rounded,
                 size: 15,
                 color: current.isEmpty
-                    ? BrandColors.goldDark
-                    : BrandColors.mut2),
+                    ? GlassColors.of(context).goldDark
+                    : GlassColors.of(context).mut2),
             const SizedBox(width: 8),
             const Text('الكل', style: TextStyle(fontSize: 12.5)),
           ]),
@@ -442,8 +440,8 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                       : Icons.radio_button_off_rounded,
                   size: 15,
                   color: current == c
-                      ? BrandColors.goldDark
-                      : BrandColors.mut2),
+                      ? GlassColors.of(context).goldDark
+                      : GlassColors.of(context).mut2),
               const SizedBox(width: 8),
               Text(c, style: const TextStyle(fontSize: 12.5)),
             ]),
@@ -488,7 +486,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                 color: Colors.white)));
     return Container(
       decoration: BoxDecoration(
-        color: BrandColors.brand600,
+        color: GlassColors.of(context).brand600,
         borderRadius:
             const BorderRadius.vertical(top: Radius.circular(10)),
       ),
@@ -532,10 +530,10 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
         key: Key('debt-card-$id'),
         decoration: BoxDecoration(
           color: paid
-              ? const Color.fromRGBO(46, 125, 90, .05)
-              : (i.isOdd ? const Color(0x06000000) : null),
-          border: const Border(
-              bottom: BorderSide(color: Color(0x11000000), width: .5)),
+              ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .05) : const Color.fromRGBO(46, 125, 90, .05))
+              : (i.isOdd ? (GlassColors.active(context) ? GlassColors.of(context).surface2.withValues(alpha: .35) : const Color(0x06000000)) : null),
+          border: Border(
+              bottom: BorderSide(color: (GlassColors.active(context) ? GlassColors.of(context).line : Color(0x11000000)), width: .5)),
         ),
         padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
         child: Row(children: [
@@ -548,7 +546,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   style: TextStyle(
                       fontSize: 9.5,
                       height: 1.1,
-                      color: BrandColors.ink,
+                      color: GlassColors.of(context).ink,
                       fontFeatures: const [
                         FontFeature.tabularFigures()
                       ])),
@@ -576,15 +574,15 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                           fontSize: 11,
                           fontWeight: FontWeight.w800,
                           color: paid
-                              ? BrandColors.mut
-                              : BrandColors.brandText)),
+                              ? GlassColors.of(context).mut
+                              : GlassColors.of(context).brandText)),
                   if (sub.isNotEmpty)
                     Text(sub,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                            fontSize: 9, color: BrandColors.strong)),
+                            fontSize: 9, color: GlassColors.of(context).strong)),
                 ],
               ),
             ),
@@ -595,7 +593,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 10, color: BrandColors.mut)),
+                style: TextStyle(fontSize: 10, color: GlassColors.of(context).mut)),
           ),
           Expanded(
             flex: _dxTot,
@@ -605,7 +603,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                 style: TextStyle(
                     fontSize: 10.8,
                     fontWeight: FontWeight.w800,
-                    color: BrandColors.ink,
+                    color: GlassColors.of(context).ink,
                     fontFeatures: const [
                       FontFeature.tabularFigures()
                     ])),
@@ -618,7 +616,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                 style: TextStyle(
                     fontSize: 10.8,
                     fontWeight: FontWeight.w800,
-                    color: rem > 0 ? BrandColors.red : BrandColors.mut,
+                    color: rem > 0 ? GlassColors.of(context).red : GlassColors.of(context).mut,
                     fontFeatures: const [FontFeature.tabularFigures()])),
           ),
           // زر الدفعة (وللمسدد: سجل الدفعات) — الإجراء الأكثر تكراراً.
@@ -627,8 +625,8 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
             height: 30,
             child: Material(
               color: paid
-                  ? BrandColors.green.withValues(alpha: .10)
-                  : BrandColors.gold.withValues(alpha: .14),
+                  ? GlassColors.of(context).green.withValues(alpha: .10)
+                  : GlassColors.of(context).gold.withValues(alpha: .14),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(9)),
               clipBehavior: Clip.antiAlias,
@@ -645,7 +643,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                         : Icons.payments_rounded,
                     size: 16,
                     color:
-                        paid ? BrandColors.green : BrandColors.goldDark),
+                        paid ? GlassColors.of(context).green : GlassColors.of(context).goldDark),
               ),
             ),
           ),
@@ -676,18 +674,18 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
         ListTile(
           dense: true,
           leading:
-              Icon(icon, size: 20, color: color ?? BrandColors.goldDark),
+              Icon(icon, size: 20, color: color ?? GlassColors.of(context).goldDark),
           title: Text(label,
               style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w700,
-                  color: color ?? BrandColors.ink)),
+                  color: color ?? GlassColors.of(context).ink)),
           onTap: onTap,
         );
 
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: BrandColors.surface,
+      backgroundColor: GlassColors.of(context).surface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
@@ -703,7 +701,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   width: 38,
                   height: 4,
                   decoration: BoxDecoration(
-                      color: BrandColors.line,
+                      color: GlassColors.of(context).line,
                       borderRadius: BorderRadius.circular(4)),
                 ),
               ),
@@ -718,17 +716,17 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                         style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w800,
-                            color: BrandColors.brandText)),
+                            color: GlassColors.of(context).brandText)),
                     const SizedBox(height: 2),
                     Text(
                         'الإجمالي ${n(total)} • المدفوع ${n(paidAmt)} • '
                         'متبقٍ ${n(jsNumOr0(d['remaining']))} • $pct٪ مسدد',
                         style: TextStyle(
-                            fontSize: 11, color: BrandColors.mut)),
+                            fontSize: 11, color: GlassColors.of(context).mut)),
                   ],
                 ),
               ),
-              Divider(height: 1, color: BrandColors.line),
+              Divider(height: 1, color: GlassColors.of(context).line),
               if (!paid && staffAllowed('debts.pay'))
                 item(
                   icon: Icons.payments_rounded,
@@ -806,7 +804,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                 item(
                   icon: Icons.volunteer_activism_rounded,
                   label: 'مسامحة بالمبلغ المتبقي',
-                  color: BrandColors.orange,
+                  color: GlassColors.of(context).orange,
                   onTap: () {
                     Navigator.pop(sheetCtx);
                     _forgive(d);
@@ -816,7 +814,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
               item(
                 icon: Icons.delete_rounded,
                 label: 'حذف الدين',
-                color: BrandColors.red,
+                color: GlassColors.of(context).red,
                 onTap: () {
                   Navigator.pop(sheetCtx);
                   _confirmDelete(d);
@@ -914,11 +912,11 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
           final changed = jsNumOr0(totalCtl.text) > 0 &&
               jsNumOr0(totalCtl.text) != originalTotal;
           return AlertDialog(
-            title: const Text('تعديل بيانات الدين',
+            title: Text('تعديل بيانات الدين',
                 style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w800,
-                    color: BrandColors.goldDark)),
+                    color: GlassColors.of(context).goldDark)),
             content: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 TextField(
@@ -935,7 +933,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   onChanged: (_) => setDialogState(() {}),
                 ),
                 if (changed)
-                  const Padding(
+                   Padding(
                     padding: EdgeInsets.only(top: 4),
                     child: Align(
                       alignment: Alignment.centerRight,
@@ -943,7 +941,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                           '⚠ سيتم إعادة حساب المتبقي تلقائياً',
                           style: TextStyle(
                               fontSize: 11.5,
-                              color: BrandColors.orange)),
+                              color: GlassColors.of(context).orange)),
                     ),
                   ),
                 TextField(

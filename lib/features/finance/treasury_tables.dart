@@ -15,13 +15,13 @@
 /// إلا في صف الصافي التجميعي الصريح.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../patients/open_patient_profile.dart'
     show openPatientProfileByName;
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../staff/staff_gate.dart' show staffAllowed;
@@ -76,14 +76,14 @@ class TreasuryViewSwitcher extends StatelessWidget {
       style: ButtonStyle(
         visualDensity: VisualDensity.compact,
         backgroundColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return BrandColors.gold;
-          return BrandColors.surface2;
+          if (states.contains(WidgetState.selected)) return GlassColors.of(context).gold;
+          return GlassColors.of(context).surface2;
         }),
         foregroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return BrandColors.brand900;
+            return GlassColors.of(context).brand900;
           }
-          return BrandColors.ink;
+          return GlassColors.of(context).ink;
         }),
       ),
       segments: const [
@@ -125,15 +125,15 @@ class TreasuryMasterRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? BrandColors.goldDark;
+    final c = color ?? GlassColors.of(context).goldDark;
     return Material(
       color: selected
           ? c.withValues(alpha: .10)
-          : BrandColors.surface,
+          : GlassColors.of(context).surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-            color: selected ? c.withValues(alpha: .55) : BrandColors.line,
+            color: selected ? c.withValues(alpha: .55) : GlassColors.of(context).line,
             width: selected ? 1.2 : .8),
       ),
       clipBehavior: Clip.antiAlias,
@@ -151,7 +151,7 @@ class TreasuryMasterRow extends StatelessWidget {
                   style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.brandText)),
+                      color: GlassColors.of(context).brandText)),
             ),
             Text(value,
                 textDirection: TextDirection.ltr,
@@ -162,7 +162,7 @@ class TreasuryMasterRow extends StatelessWidget {
                     fontFeatures: const [FontFeature.tabularFigures()])),
             const SizedBox(width: 4),
             Icon(Icons.chevron_right_rounded,
-                size: 17, color: BrandColors.mut),
+                size: 17, color: GlassColors.of(context).mut),
           ]),
         ),
       ),
@@ -235,7 +235,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
               width: 2.5,
               height: 14,
               decoration: BoxDecoration(
-                color: BrandColors.line,
+                color: GlassColors.of(context).line,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -348,9 +348,9 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
     final table = Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: BrandColors.line, width: .8),
+        border: Border.all(color: GlassColors.of(context).line, width: .8),
       ),
       child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -381,11 +381,11 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
           ),
           const SizedBox(width: 8),
           Material(
-            color: BrandColors.gold.withValues(alpha: .08),
+            color: GlassColors.of(context).gold.withValues(alpha: .08),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
               side: BorderSide(
-                  color: BrandColors.gold.withValues(alpha: .3)),
+                  color: GlassColors.of(context).gold.withValues(alpha: .3)),
             ),
             child: PopupMenuButton<String>(
               key: const Key('tr2-sort'),
@@ -403,11 +403,11 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                     child: const Text('حسب الاسم',
                         style: TextStyle(fontSize: 12.5))),
               ],
-              child: const SizedBox(
+              child: SizedBox(
                 width: 38,
                 height: 36,
                 child: Icon(Icons.filter_alt_outlined,
-                    size: 16, color: BrandColors.goldDark),
+                    size: 16, color: GlassColors.of(context).goldDark),
               ),
             ),
           ),
@@ -417,7 +417,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
             visualDensity: VisualDensity.compact,
             tooltip: 'طباعة حسب الفلترة الظاهرة',
             icon: Icon(Icons.print_rounded,
-                size: 18, color: BrandColors.brandIcon),
+                size: 18, color: GlassColors.of(context).brandIcon),
             onPressed: visible.isEmpty ? null : _print,
           ),
         ]),
@@ -429,12 +429,12 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
             showSelectedIcon: false,
             style: SegmentedButton.styleFrom(
               visualDensity: VisualDensity.compact,
-              backgroundColor: BrandColors.surface2,
-              foregroundColor: BrandColors.mut,
-              selectedBackgroundColor: BrandColors.green,
+              backgroundColor: GlassColors.of(context).surface2,
+              foregroundColor: GlassColors.of(context).mut,
+              selectedBackgroundColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).green),
               selectedForegroundColor: Colors.white,
               side: BorderSide(
-                  color: BrandColors.green.withValues(alpha: .40)),
+                  color: GlassColors.of(context).green.withValues(alpha: .40)),
             ),
             segments: const [
               ButtonSegment(
@@ -476,14 +476,14 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                     style: _head(), textAlign: TextAlign.center)),
           ]),
         ),
-        Divider(height: 1, color: BrandColors.line),
+        Divider(height: 1, color: GlassColors.of(context).line),
         if (visible.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 18),
             child: Center(
               child: Text('لا حركات مطابقة',
                   key: const Key('tr2-empty'),
-                  style: TextStyle(fontSize: 12, color: BrandColors.mut)),
+                  style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut)),
             ),
           )
         else
@@ -498,7 +498,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                       style: TextStyle(
                           fontSize: fs - 1,
                           fontWeight: FontWeight.w700,
-                          color: BrandColors.ink)),
+                          color: GlassColors.of(context).ink)),
                 ),
                 // م156 — فاصل بين التاريخ والاسم (كانا ملتصقين) —
                 // بعرض مقبض الرأس نفسه كي تتحاذى الأعمدة.
@@ -519,7 +519,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                         style: TextStyle(
                             fontSize: fs - .5,
                             fontWeight: FontWeight.w700,
-                            color: BrandColors.strong)),
+                            color: GlassColors.of(context).strong)),
                   ),
                 SizedBox(width: widget.dense ? 8 : 10),
                 SizedBox(
@@ -533,14 +533,14 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                       style: TextStyle(
                           fontSize: fs,
                           fontWeight: FontWeight.w800,
-                          color: BrandColors.green,
+                          color: GlassColors.of(context).green,
                           fontFeatures: const [
                             FontFeature.tabularFigures()
                           ])),
                 ),
               ]),
             ),
-            Divider(height: 1, color: BrandColors.line),
+            Divider(height: 1, color: GlassColors.of(context).line),
           ],
         const SizedBox(height: 8),
         // ── التذييل: مجموع الظاهر حسب الفلترة ────────────────────────────
@@ -548,10 +548,10 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
           padding:
               const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            color: const Color.fromRGBO(46, 125, 90, .08),
+            color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .08) : const Color.fromRGBO(46, 125, 90, .08)),
             borderRadius: BorderRadius.circular(10),
             border:
-                Border.all(color: const Color.fromRGBO(46, 125, 90, .25)),
+                Border.all(color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .25) : const Color.fromRGBO(46, 125, 90, .25))),
           ),
           child: Row(children: [
             SizedBox(
@@ -565,7 +565,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                   style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.strong)),
+                      color: GlassColors.of(context).strong)),
             ),
             const Expanded(child: SizedBox()),
             if (widget.showService) const Expanded(child: SizedBox()),
@@ -574,16 +574,16 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                 child: Center(
                     child: Text(cur,
                         style: TextStyle(
-                            fontSize: 9.5, color: BrandColors.strong)))),
+                            fontSize: 9.5, color: GlassColors.of(context).strong)))),
             SizedBox(
               width: widget.dense ? 76 : 96,
               child: Text(n(_visibleTotal),
                   key: const Key('tr2-visible-total'),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.green,
+                      color: GlassColors.of(context).green,
                       fontFeatures: [FontFeature.tabularFigures()])),
             ),
           ]),
@@ -606,11 +606,11 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
   }
 
   TextStyle _head() => TextStyle(
-      fontSize: 11, fontWeight: FontWeight.w800, color: BrandColors.strong);
+      fontSize: 11, fontWeight: FontWeight.w800, color: GlassColors.of(context).strong);
 
   Widget _chip(String pay) {
     final isCash = pay == 'كاش';
-    final color = isCash ? BrandColors.green : const Color(0xFF8A6D1B);
+    final color = isCash ? GlassColors.of(context).green : (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFF8A6D1B));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
@@ -819,7 +819,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
       TextStyle head() => TextStyle(
           fontSize: 10.5,
           fontWeight: FontWeight.w800,
-          color: BrandColors.strong);
+          color: GlassColors.of(context).strong);
       Widget num6(String v, {Color? color, bool bold = false}) => Expanded(
             child: Text(v,
                 textAlign: TextAlign.center,
@@ -835,9 +835,9 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
       return Container(
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: BrandColors.line, width: .8),
+          border: Border.all(color: GlassColors.of(context).line, width: .8),
         ),
         child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -848,7 +848,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
               visualDensity: VisualDensity.compact,
               tooltip: 'رجوع للقائمة',
               icon: Icon(Icons.arrow_back_rounded,
-                  size: 18, color: BrandColors.brandIcon),
+                  size: 18, color: GlassColors.of(context).brandIcon),
               onPressed: () => setState(() => _openCase = null),
             ),
             Expanded(
@@ -861,7 +861,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                       style: TextStyle(
                           fontSize: fs + 1.5,
                           fontWeight: FontWeight.w900,
-                          color: BrandColors.brandText)),
+                          color: GlassColors.of(context).brandText)),
                   // م158 — تمييز الحالة: نوع العمل وتاريخ الإنشاء
                   // (+ وسم دفعة الدين) — كل صفٍّ معالجة مستقلة.
                   Text(
@@ -873,7 +873,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                       style: TextStyle(
                           fontSize: fs - 2,
                           fontWeight: FontWeight.w700,
-                          color: BrandColors.mut)),
+                          color: GlassColors.of(context).mut)),
                 ],
               ),
             ),
@@ -882,12 +882,12 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
               showSelectedIcon: false,
               style: SegmentedButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                backgroundColor: BrandColors.surface2,
-                foregroundColor: BrandColors.mut,
-                selectedBackgroundColor: BrandColors.goldDark,
+                backgroundColor: GlassColors.of(context).surface2,
+                foregroundColor: GlassColors.of(context).mut,
+                selectedBackgroundColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).goldDark),
                 selectedForegroundColor: Colors.white,
                 side: BorderSide(
-                    color: BrandColors.gold.withValues(alpha: .4)),
+                    color: GlassColors.of(context).gold.withValues(alpha: .4)),
               ),
               segments: const [
                 ButtonSegment(
@@ -906,7 +906,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
               visualDensity: VisualDensity.compact,
               tooltip: 'طباعة كامل التركيبات',
               icon: Icon(Icons.print_rounded,
-                  size: 18, color: BrandColors.brandIcon),
+                  size: 18, color: GlassColors.of(context).brandIcon),
               onPressed: _printAll,
             ),
           ]),
@@ -931,14 +931,14 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
               num6('العيادة', bold: true),
             ]),
           ),
-          Divider(height: 1, color: BrandColors.line),
+          Divider(height: 1, color: GlassColors.of(context).line),
           if (rows.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 18),
               child: Center(
                 child: Text('لا دفعات مطابقة',
                     style:
-                        TextStyle(fontSize: 12, color: BrandColors.mut)),
+                        TextStyle(fontSize: 12, color: GlassColors.of(context).mut)),
               ),
             )
           else
@@ -954,10 +954,10 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                         style: TextStyle(
                             fontSize: fs - 1.5,
                             fontWeight: FontWeight.w700,
-                            color: BrandColors.ink)),
+                            color: GlassColors.of(context).ink)),
                   ),
                   num6(n(jsNumOr0(r['amount'])),
-                      color: BrandColors.green),
+                      color: GlassColors.of(context).green),
                   SizedBox(
                     width: 54,
                     child: Center(
@@ -966,22 +966,22 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
                               color: r['payment'] == 'كاش'
-                                  ? BrandColors.green
-                                  : const Color(0xFF8A6D1B))),
+                                  ? GlassColors.of(context).green
+                                  : (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFF8A6D1B)))),
                     ),
                   ),
-                  num6(n(jsNumOr0(r['lab'])), color: BrandColors.ink),
+                  num6(n(jsNumOr0(r['lab'])), color: GlassColors.of(context).ink),
                   if (ratesOn)
                     num6(n(jsNumOr0(r['doc'])),
-                        color: BrandColors.goldDark),
+                        color: GlassColors.of(context).goldDark),
                   num6(
                       n(ratesOn
                           ? jsNumOr0(r['clin'])
                           : jsNumOr0(r['clin']) + jsNumOr0(r['doc'])),
-                      color: BrandColors.brand700),
+                      color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700)),
                 ]),
               ),
-              Divider(height: 1, color: BrandColors.line),
+              Divider(height: 1, color: GlassColors.of(context).line),
             ],
           // ── صف الإجمالي المميز: مجموع نهائي تحت كل عمود ─────────────────
           Container(
@@ -990,10 +990,10 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
             padding:
                 const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
             decoration: BoxDecoration(
-              color: const Color.fromRGBO(201, 162, 75, .10),
+              color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .10) : const Color.fromRGBO(201, 162, 75, .10)),
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                  color: const Color.fromRGBO(201, 162, 75, .30)),
+                  color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .30) : const Color.fromRGBO(201, 162, 75, .30))),
             ),
             child: Row(children: [
               SizedBox(
@@ -1002,20 +1002,20 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                       style: TextStyle(
                           fontSize: fs - 1,
                           fontWeight: FontWeight.w900,
-                          color: BrandColors.strong))),
-              num6(n(tAmt), color: BrandColors.green, bold: true),
+                          color: GlassColors.of(context).strong))),
+              num6(n(tAmt), color: GlassColors.of(context).green, bold: true),
               SizedBox(
                   width: 54,
                   child: Center(
                       child: Text(cur,
                           style: TextStyle(
                               fontSize: 9.5,
-                              color: BrandColors.mut2)))),
-              num6(n(tLab), color: BrandColors.ink, bold: true),
+                              color: GlassColors.of(context).mut2)))),
+              num6(n(tLab), color: GlassColors.of(context).ink, bold: true),
               if (ratesOn)
-                num6(n(tDoc), color: BrandColors.goldDark, bold: true),
+                num6(n(tDoc), color: GlassColors.of(context).goldDark, bold: true),
               num6(n(ratesOn ? tClin : tClin + tDoc),
-                  color: BrandColors.brand700, bold: true),
+                  color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700), bold: true),
             ]),
           ),
         ],
@@ -1059,11 +1059,11 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
           ),
           const SizedBox(width: 8),
           Material(
-            color: BrandColors.gold.withValues(alpha: .08),
+            color: GlassColors.of(context).gold.withValues(alpha: .08),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
               side: BorderSide(
-                  color: BrandColors.gold.withValues(alpha: .3)),
+                  color: GlassColors.of(context).gold.withValues(alpha: .3)),
             ),
             child: PopupMenuButton<String>(
               key: const Key('tr2-pros-sort'),
@@ -1081,11 +1081,11 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                     child: const Text('بالاسم',
                         style: TextStyle(fontSize: 12.5))),
               ],
-              child: const SizedBox(
+              child: SizedBox(
                 width: 38,
                 height: 36,
                 child: Icon(Icons.filter_alt_outlined,
-                    size: 16, color: BrandColors.goldDark),
+                    size: 16, color: GlassColors.of(context).goldDark),
               ),
             ),
           ),
@@ -1095,7 +1095,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
             visualDensity: VisualDensity.compact,
             tooltip: 'طباعة كامل التركيبات',
             icon: Icon(Icons.print_rounded,
-                size: 18, color: BrandColors.brandIcon),
+                size: 18, color: GlassColors.of(context).brandIcon),
             onPressed: widget.groups.isEmpty ? null : _printAll,
           ),
         ]),
@@ -1105,7 +1105,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
             padding: const EdgeInsets.symmetric(vertical: 18),
             child: Center(
               child: Text('لا تركيبات هذا الشهر',
-                  style: TextStyle(fontSize: 12, color: BrandColors.mut)),
+                  style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut)),
             ),
           )
         else
@@ -1132,7 +1132,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
               width: 2.5,
               height: 14,
               decoration: BoxDecoration(
-                color: BrandColors.line,
+                color: GlassColors.of(context).line,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -1164,22 +1164,22 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                 padding: const EdgeInsets.symmetric(vertical: 3),
                 child: Row(children: [
                   Icon(Icons.event_rounded,
-                      size: 14, color: BrandColors.mut),
+                      size: 14, color: GlassColors.of(context).mut),
                   const SizedBox(width: 6),
                   Text(p.date,
                       style: const TextStyle(
                           fontSize: 12.5, fontWeight: FontWeight.w700)),
                   const Spacer(),
                   Text(n(p.amount),
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,
-                          color: BrandColors.green)),
+                          color: GlassColors.of(context).green)),
                 ]),
               ),
             const SizedBox(height: 6),
             Text('كل دفعة تُحتسب في خزينة شهر دفعها.',
-                style: TextStyle(fontSize: 10.5, color: BrandColors.mut2)),
+                style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2)),
           ],
         ),
         actions: [
@@ -1203,7 +1203,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
     TextStyle head() => TextStyle(
         fontSize: dense ? 9.5 : 10.5,
         fontWeight: FontWeight.w800,
-        color: BrandColors.mut2);
+        color: GlassColors.of(context).mut2);
 
     Widget numCell(num v, double w,
             {Color? color, bool bold = false, Widget? trailing}) =>
@@ -1240,7 +1240,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
               style: TextStyle(
                   fontSize: dense ? fs - 2 : fs - 1,
                   fontWeight: FontWeight.w700,
-                  color: BrandColors.strong)),
+                  color: GlassColors.of(context).strong)),
         );
 
     // مجاميع صف الإجمالي.
@@ -1260,9 +1260,9 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: BrandColors.line, width: .8),
+        border: Border.all(color: GlassColors.of(context).line, width: .8),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1314,7 +1314,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                       style: head(), textAlign: TextAlign.center)),
             ]),
           ),
-          Divider(height: 1, color: BrandColors.line),
+          Divider(height: 1, color: GlassColors.of(context).line),
           // ── الصفوف ─────────────────────────────────────────────────────
           for (var i = 0; i < list.length; i++) ...[
             Builder(builder: (context) {
@@ -1343,7 +1343,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                             style: TextStyle(
                                 fontSize: dense ? fs - 2 : fs - 1.5,
                                 fontWeight: FontWeight.w700,
-                                color: BrandColors.ink,
+                                color: GlassColors.of(context).ink,
                                 fontFeatures: const [
                                   FontFeature.tabularFigures()
                                 ])),
@@ -1381,9 +1381,9 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                                     // التي تقول «هذا يُنقر» بلا ضجيج.
                                     decoration: TextDecoration.underline,
                                     decorationColor:
-                                        BrandColors.brandText.withValues(
+                                        GlassColors.of(context).brandText.withValues(
                                             alpha: .35),
-                                    color: BrandColors.brandText)),
+                                    color: GlassColors.of(context).brandText)),
                           ),
                           if (c.isDebtPay)
                             Container(
@@ -1391,7 +1391,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 5, vertical: 1),
                               decoration: BoxDecoration(
-                                color: BrandColors.goldDark
+                                color: GlassColors.of(context).goldDark
                                     .withValues(alpha: .12),
                                 borderRadius: BorderRadius.circular(6),
                               ),
@@ -1399,7 +1399,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                                   style: TextStyle(
                                       fontSize: dense ? 8.5 : 9.5,
                                       fontWeight: FontWeight.w800,
-                                      color: BrandColors.goldDark)),
+                                      color: GlassColors.of(context).goldDark)),
                             ),
                         ],
                       ),
@@ -1412,9 +1412,9 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                     SizedBox(width: dense ? 3 : 10),
                     txtCell(c.units > 0 ? formatNumber(c.units) : '—', wUnits),
                     SizedBox(width: dense ? 3 : 10),
-                    numCell(c.total, wMoney, color: BrandColors.ink),
+                    numCell(c.total, wMoney, color: GlassColors.of(context).ink),
                     SizedBox(width: dense ? 3 : 10),
-                    numCell(c.paid, wMoney, color: BrandColors.green),
+                    numCell(c.paid, wMoney, color: GlassColors.of(context).green),
                     SizedBox(width: dense ? 3 : 10),
                     // م158/ب — لا متبقيَ وفيه دفعات خارج الشهر:
                     // إشارة التعجب تحل مكان الصفر نفسه (قرار المالك).
@@ -1436,7 +1436,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                               onTap: () => _showOtherPays(c),
                               child: Icon(Icons.error_outline_rounded,
                                   size: dense ? 13 : 15,
-                                  color: BrandColors.goldDark),
+                                  color: GlassColors.of(context).goldDark),
                             ),
                           ),
                         ),
@@ -1446,8 +1446,8 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                       c.remaining,
                       wMoney,
                       color: c.remaining > 0
-                          ? BrandColors.red
-                          : BrandColors.mut2,
+                          ? GlassColors.of(context).red
+                          : GlassColors.of(context).mut2,
                       // إشارة التعجب: دفعات خارج هذا الشهر — تلميح
                       // بالفأرة وحوار باللمس بتواريخ وقيم كل دفعة.
                       trailing: c.otherMonthPays.isEmpty
@@ -1469,7 +1469,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                                       horizontal: 2),
                                   child: Icon(Icons.error_outline_rounded,
                                       size: dense ? 12 : 14,
-                                      color: BrandColors.goldDark),
+                                      color: GlassColors.of(context).goldDark),
                                 ),
                               ),
                             ),
@@ -1478,7 +1478,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                 ),
               );
             }),
-            Divider(height: 1, color: BrandColors.line),
+            Divider(height: 1, color: GlassColors.of(context).line),
           ],
           // ── صف الإجمالي الشامل (م157) ──────────────────────────────────
           Container(
@@ -1487,10 +1487,10 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
             padding:
                 const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
             decoration: BoxDecoration(
-              color: const Color.fromRGBO(201, 162, 75, .10),
+              color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .10) : const Color.fromRGBO(201, 162, 75, .10)),
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                  color: const Color.fromRGBO(201, 162, 75, .30)),
+                  color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .30) : const Color.fromRGBO(201, 162, 75, .30))),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1502,7 +1502,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                           style: TextStyle(
                               fontSize: dense ? fs - 1.5 : fs - 1,
                               fontWeight: FontWeight.w900,
-                              color: BrandColors.strong))),
+                              color: GlassColors.of(context).strong))),
                   SizedBox(width: dense ? 3 : 10),
                   const Expanded(child: SizedBox.shrink()),
                   SizedBox(width: dense ? 3 : 10),
@@ -1514,14 +1514,14 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                       tUnits > 0 ? formatNumber(tUnits) : '—', wUnits),
                   SizedBox(width: dense ? 3 : 10),
                   numCell(tTotal, wMoney,
-                      color: BrandColors.ink, bold: true),
+                      color: GlassColors.of(context).ink, bold: true),
                   SizedBox(width: dense ? 3 : 10),
                   numCell(tPaid, wMoney,
-                      color: BrandColors.green, bold: true),
+                      color: GlassColors.of(context).green, bold: true),
                   SizedBox(width: dense ? 3 : 10),
                   numCell(tRem, wMoney,
                       color:
-                          tRem > 0 ? BrandColors.red : BrandColors.mut2,
+                          tRem > 0 ? GlassColors.of(context).red : GlassColors.of(context).mut2,
                       bold: true),
                 ]),
                 // م158 — «قيم المعامل» سطرٌ ثانٍ كامل بخط الإجمالي نفسه
@@ -1535,14 +1535,14 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                           style: TextStyle(
                               fontSize: dense ? fs - 1 : fs - .5,
                               fontWeight: FontWeight.w900,
-                              color: BrandColors.strong)),
+                              color: GlassColors.of(context).strong)),
                       const SizedBox(width: 6),
                       Text('${n(tLab)} $cur',
                           maxLines: 1,
                           style: TextStyle(
                               fontSize: dense ? fs - 1 : fs - .5,
                               fontWeight: FontWeight.w900,
-                              color: BrandColors.goldDark,
+                              color: GlassColors.of(context).goldDark,
                               fontFeatures: const [
                                 FontFeature.tabularFigures()
                               ])),
@@ -1652,7 +1652,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
                   fontSize: head ? 11 : fs,
                   fontWeight:
                       bold || head ? FontWeight.w800 : FontWeight.w700,
-                  color: color ?? (head ? BrandColors.mut2 : null),
+                  color: color ?? (head ? GlassColors.of(context).mut2 : null),
                   fontFeatures: const [FontFeature.tabularFigures()])),
         );
 
@@ -1663,10 +1663,10 @@ class TreasuryTotalsTable extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         decoration: emphasize
             ? BoxDecoration(
-                color: const Color.fromRGBO(46, 125, 90, .08),
+                color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .08) : const Color.fromRGBO(46, 125, 90, .08)),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                    color: const Color.fromRGBO(46, 125, 90, .25)),
+                    color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .25) : const Color.fromRGBO(46, 125, 90, .25))),
               )
             : null,
         child: Row(children: [
@@ -1676,7 +1676,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
                 style: TextStyle(
                     fontSize: fs - .5,
                     fontWeight: FontWeight.w800,
-                    color: BrandColors.brandText)),
+                    color: GlassColors.of(context).brandText)),
           ),
           cell(v(cash), color: color),
           cell(v(xfer), color: color),
@@ -1687,7 +1687,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
 
     return Card(
       key: const Key('tr2-totals-table'),
-      color: Colors.white,
+      color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
       surfaceTintColor: Colors.transparent,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
@@ -1707,7 +1707,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
                     style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w900,
-                        color: BrandColors.brandText)),
+                        color: GlassColors.of(context).brandText)),
               ),
               Expanded(
                 child: Align(
@@ -1717,7 +1717,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
                     tooltip: 'طباعة الإجمالي',
                     visualDensity: VisualDensity.compact,
                     icon: Icon(Icons.print_rounded,
-                        size: 18, color: BrandColors.brand700),
+                        size: 18, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand700)),
                     onPressed: staffAllowed('print')
                         ? () => _printTotals(context, ref)
                         : null,
@@ -1736,26 +1736,26 @@ class TreasuryTotalsTable extends ConsumerWidget {
               ]),
             ),
             const SizedBox(height: 4),
-            Divider(height: 1, color: BrandColors.line),
+            Divider(height: 1, color: GlassColors.of(context).line),
             // م156 — صف العيادات للحركات وحدها: كاش + تحويل = الإجمالي.
             row('إيراد العيادات', clinicsCash, clinicsXfer,
                 clinicsCash + clinicsXfer,
-                color: BrandColors.brand700, key: const Key('tr2-tot-clinics')),
-            Divider(height: 1, color: BrandColors.line),
+                color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700), key: const Key('tr2-tot-clinics')),
+            Divider(height: 1, color: GlassColors.of(context).line),
             // م156 — التركيبات المدفوعة صفٌّ مستقل موزعاً كاش/تحويل.
             row('التركيبات (المدفوع)', prosCash, prosXfer,
                 prosCash + prosXfer,
-                color: BrandColors.goldDark, key: const Key('tr2-tot-pros')),
+                color: GlassColors.of(context).goldDark, key: const Key('tr2-tot-pros')),
             // م168 — الصف وفاصله يختفيان معاً عند إخفاء الميزة للشهر.
             if (showAnal) ...[
-              Divider(height: 1, color: BrandColors.line),
+              Divider(height: 1, color: GlassColors.of(context).line),
               row('إيراد التحاليل الثلاثية', analCash, analXfer,
                   analCash + analXfer,
-                  color: BrandColors.green, key: const Key('tr2-tot-anal')),
+                  color: GlassColors.of(context).green, key: const Key('tr2-tot-anal')),
             ],
-            Divider(height: 1, color: BrandColors.line),
+            Divider(height: 1, color: GlassColors.of(context).line),
             row('المصروفات', expCash, expXfer, expTotal,
-                color: BrandColors.red, key: const Key('tr2-tot-exp')),
+                color: GlassColors.of(context).red, key: const Key('tr2-tot-exp')),
             const SizedBox(height: 10),
             // م156 — الصافي متسق عمودياً: كل عمود يجمع أعمدته فوقه،
             // وقيمته الإجمالية = العيادات + التركيبات + التحاليل −
@@ -1766,7 +1766,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
               clinicsXfer + prosXfer + analXfer - expXfer,
               (clinicsCash + prosCash + analCash - expCash) +
                   (clinicsXfer + prosXfer + analXfer - expXfer),
-              color: BrandColors.brand900,
+              color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900),
               key: const Key('tr2-tot-net'),
               emphasize: true,
             ),

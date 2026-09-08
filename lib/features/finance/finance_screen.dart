@@ -5,12 +5,12 @@
 /// لم يفعّل keepTabState (نفس onDeactivated في الأصل).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'debts_section.dart';
@@ -100,11 +100,11 @@ class FinanceSectionScreen extends ConsumerWidget {
         }
       },
       child: Scaffold(
-        backgroundColor: BrandColors.paper,
+        backgroundColor: GlassColors.of(context).paper,
         appBar: AppBar(
           title: Text(item.title),
-          backgroundColor: BrandColors.brand,
-          foregroundColor: BrandColors.goldLight,
+          backgroundColor: GlassColors.of(context).brand,
+          foregroundColor: GlassColors.of(context).goldLight,
         ),
         body: switch (id) {
           'debts' => const DebtsSection(),
@@ -149,7 +149,7 @@ class FinanceScreen extends ConsumerWidget {
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w800,
-              color: BrandColors.brandText,
+              color: GlassColors.of(context).brandText,
             ),
           ),
         ),
@@ -177,9 +177,9 @@ class _FinCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: BrandColors.surface,
+        color: GlassColors.of(context).surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -195,13 +195,13 @@ class _FinCard extends StatelessWidget {
                 height: 46,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: const Color.fromRGBO(201, 162, 75, .12),
+                  color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .12) : const Color.fromRGBO(201, 162, 75, .12)),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                      color: const Color.fromRGBO(201, 162, 75, .28)),
+                      color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .28) : const Color.fromRGBO(201, 162, 75, .28))),
                 ),
                 child: Icon(item.icon,
-                    color: BrandColors.goldDark, size: 24),
+                    color: GlassColors.of(context).goldDark, size: 24),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -214,7 +214,7 @@ class _FinCard extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w800,
-                          color: BrandColors.brandText,
+                          color: GlassColors.of(context).brandText,
                         ),
                       ),
                     ]),
@@ -224,13 +224,13 @@ class _FinCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                          fontSize: 11, color: BrandColors.mut),
+                          fontSize: 11, color: GlassColors.of(context).mut),
                     ),
                   ],
                 ),
               ),
               Icon(Icons.chevron_right_rounded,
-                  color: BrandColors.mut, size: 22),
+                  color: GlassColors.of(context).mut, size: 22),
             ],
           ),
         ),
@@ -295,11 +295,11 @@ class PulseCountBadgeState extends State<PulseCountBadge>
           height: 22,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: const Color(0xFFEF4444),
+            color: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFEF4444)),
             shape: BoxShape.circle,
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFFEF4444)
+                color: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFEF4444))
                     .withValues(alpha: .22 + .18 * t),
                 blurRadius: 4 + 3 * t,
                 spreadRadius: .5 + 1.3 * t,

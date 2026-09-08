@@ -51,12 +51,12 @@
 ///  **تحقّقٌ عند المالك**.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart' show BrandColors;
 import 'file_code_qr_decode.dart';
 
 /// ما تعيده الشاشةُ عند الإغلاق.
@@ -325,7 +325,7 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
           ),
           Container(
             width: double.infinity,
-            color: Colors.black,
+            color: GlassColors.active(context) ? GlassColors.of(context).surface : Colors.black,
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
             child: Column(
               children: [
@@ -338,7 +338,7 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.6,
-                    color: _hint == null ? Colors.white70 : BrandColors.red,
+                    color: _hint == null ? Colors.white70 : GlassColors.of(context).red,
                   ),
                 ),
                 const SizedBox(height: 12),

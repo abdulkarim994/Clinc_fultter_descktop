@@ -20,11 +20,11 @@
 ///  فيضيع أثرُه على الأفعالِ التي لا تُفكّ فعلاً.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
 import 'patient_merge.dart';
@@ -106,8 +106,8 @@ Future<void> showMergeSheet(
                           : Icons.radio_button_unchecked,
                       size: 18,
                       color: keepName == n
-                          ? BrandColors.brandIcon
-                          : BrandColors.mut,
+                          ? GlassColors.of(context).brandIcon
+                          : GlassColors.of(context).mut,
                     ),
                     title: Text(n, style: const TextStyle(fontSize: 12.5)),
                   ),
@@ -115,7 +115,7 @@ Future<void> showMergeSheet(
                 Container(
                   padding: const EdgeInsets.all(9),
                   decoration: BoxDecoration(
-                    color: BrandColors.surface2,
+                    color: GlassColors.of(context).surface2,
                     borderRadius: BorderRadius.circular(9),
                   ),
                   child: Column(
@@ -140,7 +140,7 @@ Future<void> showMergeSheet(
                       'فككت الدمج.',
                       key: const Key('merge-medical-note'),
                       style: TextStyle(
-                          fontSize: 11.5, height: 1.6, color: BrandColors.mut),
+                          fontSize: 11.5, height: 1.6, color: GlassColors.of(context).mut),
                     ),
                   ),
                 const SizedBox(height: 12),
@@ -152,7 +152,7 @@ Future<void> showMergeSheet(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text('لا رقم لأي منهما — يبقى بلا رقم',
                         style:
-                            TextStyle(fontSize: 12, color: BrandColors.mut)),
+                            TextStyle(fontSize: 12, color: GlassColors.of(context).mut)),
                   ),
                 for (final c in codes)
                   ListTile(
@@ -166,8 +166,8 @@ Future<void> showMergeSheet(
                           : Icons.radio_button_unchecked,
                       size: 18,
                       color: (pickedCode ?? codes.first) == c
-                          ? BrandColors.brandIcon
-                          : BrandColors.mut,
+                          ? GlassColors.of(context).brandIcon
+                          : GlassColors.of(context).mut,
                     ),
                     title: Text(
                       c == pv.intoCode && c == pv.fromCode
@@ -185,7 +185,7 @@ Future<void> showMergeSheet(
                       'البطاقة المطبوعة التي رقمها لن يبقى تتوقف عن فتح '
                       'الملف — اطبع بطاقة جديدة بالرقم الباقي.',
                       style: TextStyle(
-                          fontSize: 11.5, height: 1.6, color: BrandColors.red),
+                          fontSize: 11.5, height: 1.6, color: GlassColors.of(context).red),
                     ),
                   ),
                 const SizedBox(height: 10),
@@ -193,7 +193,7 @@ Future<void> showMergeSheet(
                   'ولا يتغير أي مبلغ ولا يُحذف أي سجل — كل شيء ينتقل كما هو. '
                   'ويمكنك فك الدمج من نفس الصفحة.',
                   style: TextStyle(
-                      fontSize: 11.5, height: 1.6, color: BrandColors.mut),
+                      fontSize: 11.5, height: 1.6, color: GlassColors.of(context).mut),
                 ),
               ],
             ),

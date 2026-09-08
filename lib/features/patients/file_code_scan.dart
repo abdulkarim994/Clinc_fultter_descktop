@@ -41,6 +41,7 @@
 ///  فالكسبُ (مسحٌ من أيِّ مكان) لا يوازي الخطرَ (تلويثُ نموذجٍ ماليّ).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart';
@@ -48,7 +49,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/file_code.dart' show normalizeFileCode;
-import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
 import 'file_code_camera_screen.dart'
@@ -232,7 +232,7 @@ Future<void> _showConflict(
       builder: (dCtx) => AlertDialog(
         key: const Key('file-code-conflict'),
         title: Text('الرقم ${res.code} لأكثر من ملف',
-            style: const TextStyle(fontSize: 14, color: BrandColors.red)),
+            style: TextStyle(fontSize: 14, color: GlassColors.of(context).red)),
         content: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

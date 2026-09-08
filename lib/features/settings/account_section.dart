@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/theme/phone_glass_theme.dart';
 import '../../core/theme/app_theme.dart';
 import '../auth/account_admin.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -192,9 +193,9 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
           child: Row(children: [
             CircleAvatar(
               radius: 18,
-              backgroundColor: BrandColors.brand600.withValues(alpha: .12),
-              child: const Icon(Icons.person_rounded,
-                  size: 19, color: BrandColors.brand600),
+              backgroundColor: GlassColors.of(context).brand600.withValues(alpha: .12),
+              child: Icon(Icons.person_rounded,
+                  size: 19, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : BrandColors.brand600)),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -203,7 +204,7 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
                 children: [
                   Text('البريد الإلكتروني',
                       style:
-                          TextStyle(fontSize: 11.5, color: BrandColors.mut2)),
+                          TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2)),
                   Text(email,
                       key: const Key('account-email'),
                       textDirection: TextDirection.ltr,
@@ -266,7 +267,7 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
                         ? 'أدخل كلمتك الحالية ثم الجديدة (8 أحرف على الأقل).'
                         : 'دخلت بحساب Google — عيّن كلمة مرور لتدخل بها '
                             'بالبريد أيضاً (8 أحرف على الأقل).',
-                    style: TextStyle(fontSize: 11.5, color: BrandColors.mut2)),
+                    style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2)),
                 const SizedBox(height: 10),
                 if (_pwState == AccountPasswordState.hasPassword) ...[
                   _PwField(_oldCtl, 'كلمة المرور الحالية',
@@ -315,22 +316,22 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _secH('حذف الحساب', color: const Color(0xFFB91C1C)),
+              _secH('حذف الحساب', color: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFB91C1C))),
               const SizedBox(height: 4),
               // م94 — بلا أسماء بنيةٍ تحتية: الرسالة بمفاهيم المستخدم
               // (حسابه وبياناته وصوره) لا بأسماء المزوّدين.
-              const Text(
+              Text(
                   'حذفٌ نهائي لا رجعة فيه: يُمحى حسابك بكامل بياناته '
                   'وصوره من السحابة ومن هذا الجهاز.',
                   style: TextStyle(
-                      fontSize: 11.5, height: 1.5, color: Color(0xFF92400E))),
+                      fontSize: 11.5, height: 1.5, color: (GlassColors.active(context) ? GlassColors.of(context).orange : Color(0xFF92400E)))),
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   key: const Key('account-delete-btn'),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFB91C1C),
+                    foregroundColor: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFB91C1C)),
                     side: const BorderSide(color: Color(0xFFFF4455)),
                     padding: const EdgeInsets.symmetric(vertical: 12),
                   ),
@@ -353,9 +354,9 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
         margin: const EdgeInsets.symmetric(vertical: 5),
         padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: BrandColors.surface2,
+          color: GlassColors.of(context).surface2,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: BrandColors.line),
+          border: Border.all(color: GlassColors.of(context).line),
         ),
         child: child,
       );
@@ -365,7 +366,7 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
             width: 4,
             height: 14,
             decoration: BoxDecoration(
-                color: color ?? BrandColors.gold,
+                color: color ?? GlassColors.of(context).gold,
                 borderRadius: BorderRadius.circular(3))),
         const SizedBox(width: 6),
         Text(s,
@@ -407,9 +408,9 @@ class _DeleteCountdownDialogState extends State<_DeleteCountdownDialog> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: AlertDialog(
-        title: const Text('تأكيد حذف الحساب',
+        title: Text('تأكيد حذف الحساب',
             key: Key('account-delete-title'),
-            style: TextStyle(color: Color(0xFFB91C1C))),
+            style: TextStyle(color: (GlassColors.active(context) ? GlassColors.of(context).red : Color(0xFFB91C1C)))),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -428,7 +429,7 @@ class _DeleteCountdownDialogState extends State<_DeleteCountdownDialog> {
                 style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: armed ? const Color(0xFFB91C1C) : BrandColors.mut2),
+                    color: armed ? (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFB91C1C)) : GlassColors.of(context).mut2),
               ),
             ),
           ],

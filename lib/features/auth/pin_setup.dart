@@ -23,6 +23,8 @@
 ///  أو من نوعه — انظر [postLoginPinOfferDue] و[pinSettingsEntryVisible].
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -165,21 +167,31 @@ class _PinSetupDialogState extends State<_PinSetupDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(_explain,
-                  style: const TextStyle(fontSize: 12.5, height: 1.6)),
+              Text(
+                _explain,
+                style: const TextStyle(fontSize: 12.5, height: 1.6),
+              ),
               const SizedBox(height: 14),
-              _pinField(_pinCtl, 'الرمز',
-                  key: const Key('pin-setup-field')),
+              _pinField(_pinCtl, 'الرمز', key: const Key('pin-setup-field')),
               const SizedBox(height: 10),
-              _pinField(_confirmCtl, 'تأكيد الرمز',
-                  key: const Key('pin-setup-confirm'),
-                  onSubmitted: (_) => _save()),
+              _pinField(
+                _confirmCtl,
+                'تأكيد الرمز',
+                key: const Key('pin-setup-confirm'),
+                onSubmitted: (_) => _save(),
+              ),
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                Text(_error!,
-                    key: const Key('pin-setup-error'),
-                    style: const TextStyle(
-                        fontSize: 12, color: Color(0xFFEF4444))),
+                Text(
+                  _error!,
+                  key: const Key('pin-setup-error'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: (GlassColors.active(context)
+                        ? GlassColors.of(context).red
+                        : const Color(0xFFEF4444)),
+                  ),
+                ),
               ],
             ],
           ),
@@ -188,9 +200,9 @@ class _PinSetupDialogState extends State<_PinSetupDialog> {
           TextButton(
             key: const Key('pin-setup-later'),
             onPressed: () => Navigator.of(context).pop(false),
-            child: Text(widget.reason == PinSetupReason.postLogin
-                ? 'لاحقاً'
-                : 'إلغاء'),
+            child: Text(
+              widget.reason == PinSetupReason.postLogin ? 'لاحقاً' : 'إلغاء',
+            ),
           ),
           FilledButton(
             key: const Key('pin-setup-save'),

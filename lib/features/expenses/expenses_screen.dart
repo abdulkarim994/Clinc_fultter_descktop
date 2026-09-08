@@ -7,13 +7,13 @@
 ///   • التنظيف/المواد السنية/أخرى + الطباعة اليومية — المرحلة 4.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
 import '../../core/money.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../print/reports.dart' show simpleTablePdf;
@@ -60,11 +60,11 @@ class ExpensesScreen extends ConsumerWidget {
     final total = sumMoney(monthRows, 'amount');
 
     return Scaffold(
-      backgroundColor: BrandColors.paper,
+      backgroundColor: GlassColors.of(context).paper,
       appBar: AppBar(
         title: const Text('المصروفات'),
-        backgroundColor: BrandColors.brand,
-        foregroundColor: BrandColors.goldLight,
+        backgroundColor: GlassColors.of(context).brand,
+        foregroundColor: GlassColors.of(context).goldLight,
         actions: [
           IconButton(
             key: const Key('expenses-print-month'),
@@ -117,21 +117,21 @@ class _TotalHeader extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(14, 14, 14, 6),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
-        gradient: BrandColors.brandGradient,
+        gradient: GlassColors.of(context).brandGradient,
         borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
         children: [
-          const Icon(Icons.account_balance_wallet_rounded,
-              color: BrandColors.goldLight, size: 22),
+           Icon(Icons.account_balance_wallet_rounded,
+              color: GlassColors.of(context).goldLight, size: 22),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('إجمالي مصروفات $month',
-                    style: const TextStyle(
-                        color: BrandColors.goldLight,
+                    style: TextStyle(
+                        color: GlassColors.of(context).goldLight,
                         fontSize: 12,
                         fontWeight: FontWeight.w700)),
                 const SizedBox(height: 2),
@@ -188,7 +188,7 @@ class _SectionChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: on ? BrandColors.brand : BrandColors.surface,
+      color: on ? GlassColors.of(context).brand : GlassColors.of(context).surface,
       borderRadius: BorderRadius.circular(999),
       child: InkWell(
         borderRadius: BorderRadius.circular(999),
@@ -198,19 +198,19 @@ class _SectionChip extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
             border: Border.all(
-                color: on ? BrandColors.brand : BrandColors.line),
+                color: on ? GlassColors.of(context).brand : GlassColors.of(context).line),
           ),
           child: Row(
             children: [
               Icon(section.icon,
                   size: 16,
-                  color: on ? BrandColors.goldLight : BrandColors.mut),
+                  color: on ? GlassColors.of(context).goldLight : GlassColors.of(context).mut),
               const SizedBox(width: 6),
               Text(section.label,
                   style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
-                      color: on ? Colors.white : BrandColors.ink)),
+                      color: on ? Colors.white : GlassColors.of(context).ink)),
             ],
           ),
         ),

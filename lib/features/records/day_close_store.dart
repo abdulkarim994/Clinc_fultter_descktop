@@ -8,9 +8,9 @@
 /// ويُسمح له بعد التأكيد (لا منعَ بات).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart' show jsNow;
 import '../../data/repositories/settings_repository.dart';
 
@@ -52,7 +52,7 @@ Future<bool> confirmClosedDayWrite(
     context: context,
     builder: (dctx) => AlertDialog(
       title: Row(children: [
-        const Icon(Icons.lock_rounded, size: 20, color: BrandColors.goldDark),
+         Icon(Icons.lock_rounded, size: 20, color: GlassColors.of(context).goldDark),
         const SizedBox(width: 8),
         const Expanded(
             child: Text('هذا اليوم مُقفل',
@@ -71,8 +71,8 @@ Future<bool> confirmClosedDayWrite(
         FilledButton(
             key: const Key('closed-day-continue'),
             style:
-                FilledButton.styleFrom(backgroundColor: BrandColors.gold,
-                    foregroundColor: BrandColors.brand900),
+                FilledButton.styleFrom(backgroundColor: GlassColors.of(context).gold,
+                    foregroundColor: GlassColors.of(context).brand900),
             onPressed: () => Navigator.pop(dctx, true),
             child: const Text('متابعة رغم القفل')),
       ],

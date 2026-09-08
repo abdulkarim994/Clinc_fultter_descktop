@@ -1195,6 +1195,21 @@ final themeModeProvider = StateProvider<String>((ref) {
   return v == 'dark' ? 'dark' : 'light';
 });
 
+/// Optional local phone appearance, independent of dental_theme.
+/// Only explicit opt-in values enable it; malformed/missing metadata stays classic.
+final phoneGlassProvider = StateProvider<bool>((ref) {
+  try {
+    final db = ref.watch(localDbProvider);
+    final row = db.queryFirst('SELECT value FROM metadata WHERE key = ?', const [
+      'dental_phone_glass',
+    ]);
+    final value = row?['value'];
+    return value == true || value == 'true' || value == 'glass';
+  } catch (_) {
+    return false;
+  }
+});
+
 /// مقياس الخط (محلي للجهاز — metadata لا config المتزامن): توأم dental_font_size.
 final fontScaleProvider = StateProvider<double>((ref) {
   final db = ref.watch(localDbProvider);

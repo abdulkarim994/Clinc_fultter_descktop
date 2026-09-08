@@ -24,7 +24,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart' show subscriptionReadOnlyProvider;
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/phone_glass_theme.dart';
 import '../../data/license/clinic_access.dart'
     show kSubscriptionReadOnlyMessage;
 import 'clinic_write_guard.dart' show kReadOnlyClinicBody, kReadOnlyClinicTitle;
@@ -65,7 +65,7 @@ void showReadOnlyClinicNotice(BuildContext context) {
         return AlertDialog(
           key: const Key('clinic-readonly-notice'),
           title: Text(subs ? kReadOnlySubsTitle : kReadOnlyClinicTitle,
-              style: const TextStyle(fontSize: 14, color: BrandColors.red)),
+              style: TextStyle(fontSize: 14, color: GlassColors.of(context).red)),
           content: SingleChildScrollView(
             child: Text(subs ? kSubscriptionReadOnlyMessage : kReadOnlyClinicBody,
                 style: const TextStyle(fontSize: 12.5, height: 1.7)),

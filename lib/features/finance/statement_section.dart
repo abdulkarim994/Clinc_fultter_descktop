@@ -17,13 +17,13 @@
 ///  الإجمالي (كاش/تحويل/منها تحاليل). الأعمدةُ الستة كما هي.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
@@ -157,7 +157,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                       style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
-                          color: BrandColors.brandText)),
+                          color: GlassColors.of(context).brandText)),
                 ),
                 if (_activeFilters > 0)
                   TextButton(
@@ -345,10 +345,10 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                     contentPadding:
                         const EdgeInsets.symmetric(horizontal: 10),
                     filled: true,
-                    fillColor: BrandColors.surface2,
+                    fillColor: GlassColors.of(context).surface2,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: BrandColors.line),
+                      borderSide: BorderSide(color: GlassColors.of(context).line),
                     ),
                   ),
                 ),
@@ -360,7 +360,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
               onTap: _pickRange,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.calendar_month_rounded,
-                    size: 15, color: BrandColors.brandIcon),
+                    size: 15, color: GlassColors.of(context).brandIcon),
                 const SizedBox(width: 4),
                 Text(_rangeLabel,
                     textDirection: TextDirection.ltr,
@@ -374,7 +374,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
               onTap: _openFilters,
               child: Stack(clipBehavior: Clip.none, children: [
                 Icon(Icons.tune_rounded,
-                    size: 17, color: BrandColors.brandIcon),
+                    size: 17, color: GlassColors.of(context).brandIcon),
                 if (_activeFilters > 0)
                   PositionedDirectional(
                     top: -5,
@@ -383,8 +383,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                       width: 15,
                       height: 15,
                       alignment: Alignment.center,
-                      decoration: const BoxDecoration(
-                          color: Color(0xFFEF4444),
+                      decoration: BoxDecoration(
+                          color: (GlassColors.active(context) ? GlassColors.of(context).red : Color(0xFFEF4444)),
                           shape: BoxShape.circle),
                       child: Text('$_activeFilters',
                           key: const Key('st-filters-count'),
@@ -392,18 +392,20 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                             applyHeightToFirstAscent: false,
                             applyHeightToLastDescent: false,
                           ),
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 8.5,
                               height: 1.0,
                               fontWeight: FontWeight.w800,
-                              color: Colors.white)),
+                              color: GlassColors.active(context)
+                                  ? GlassColors.of(context).inkInverse
+                                  : Colors.white)),
                     ),
                   ),
               ]),
             ),
             const SizedBox(width: 6),
             Material(
-              color: BrandColors.brand600.withValues(alpha: .08),
+              color: GlassColors.of(context).brand600.withValues(alpha: .08),
               borderRadius: BorderRadius.circular(10),
               child: InkWell(
                 key: const Key('st-print'),
@@ -418,7 +420,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                           child:
                               CircularProgressIndicator(strokeWidth: 2))
                       : Icon(Icons.print_rounded,
-                          size: 18, color: BrandColors.brandIcon),
+                          size: 18, color: GlassColors.of(context).brandIcon),
                 ),
               ),
             ),
@@ -436,7 +438,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                   child: Text('لا حركات في المدى/الفلاتر المحددة',
                       key: const Key('st-empty'),
                       style: TextStyle(
-                          fontSize: 12, color: BrandColors.mut2)))
+                          fontSize: 12, color: GlassColors.of(context).mut2)))
               : ListView(
                   key: const Key('st-list'),
                   // م178/ج — هوامش الشاشة أخفّ (كانت 14): العرض المستعاد
@@ -453,8 +455,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
         Container(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
           decoration: BoxDecoration(
-            color: BrandColors.surface2,
-            border: Border(top: BorderSide(color: BrandColors.line)),
+            color: GlassColors.of(context).surface2,
+            border: Border(top: BorderSide(color: GlassColors.of(context).line)),
           ),
           child: Row(children: [
             Expanded(
@@ -476,17 +478,17 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                       style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
-                          color: BrandColors.mut2),
+                          color: GlassColors.of(context).mut2),
                     ),
                 ],
               ),
             ),
             Text('${n(grand)} $cur',
                 key: const Key('st-total'),
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w900,
-                    color: BrandColors.goldDark)),
+                    color: GlassColors.of(context).goldDark)),
           ]),
         ),
       ],
@@ -544,9 +546,9 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     final table = Container(
       padding: EdgeInsets.all(wide ? 10 : 6),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: BrandColors.line, width: .8),
+        border: Border.all(color: GlassColors.of(context).line, width: .8),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -570,7 +572,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
               head('القيمة', width: wVal),
             ]),
           ),
-          Divider(height: 1, color: BrandColors.line),
+          Divider(height: 1, color: GlassColors.of(context).line),
           for (final r in rows) ...[
             Padding(
               padding: EdgeInsets.symmetric(
@@ -585,7 +587,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                       style: TextStyle(
                           fontSize: fs - 1,
                           fontWeight: FontWeight.w700,
-                          color: BrandColors.ink,
+                          color: GlassColors.of(context).ink,
                           fontFeatures: const [
                             FontFeature.tabularFigures()
                           ])),
@@ -597,14 +599,14 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                 Expanded(
                   flex: 3,
                   child: cell(r.clinic,
-                      size: fs - .5, color: BrandColors.brandText),
+                      size: fs - .5, color: GlassColors.of(context).brandText),
                 ),
                 SizedBox(width: gap),
                 Expanded(
                   flex: 3,
                   // م360 — البيانُ يحمل النوعَ حين لا خدمة (تركيبات/تحاليل/…).
                   child: cell(r.service.isEmpty ? r.kind : r.service,
-                      size: fs - .5, color: BrandColors.strong),
+                      size: fs - .5, color: GlassColors.of(context).strong),
                 ),
                 SizedBox(width: gap),
                 SizedBox(
@@ -620,7 +622,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                         style: TextStyle(
                             fontSize: fs,
                             fontWeight: FontWeight.w800,
-                            color: BrandColors.green,
+                            color: GlassColors.of(context).green,
                             fontFeatures: const [
                               FontFeature.tabularFigures()
                             ]),
@@ -629,7 +631,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                 ),
               ]),
             ),
-            Divider(height: 1, color: BrandColors.line),
+            Divider(height: 1, color: GlassColors.of(context).line),
           ],
           const SizedBox(height: 8),
           // ── تذييل المجموع (نمط الخزينة: صندوق أخضر خفيف) ──
@@ -637,10 +639,10 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
             padding: EdgeInsets.symmetric(
                 horizontal: wide ? 10 : 4, vertical: 8),
             decoration: BoxDecoration(
-              color: const Color.fromRGBO(46, 125, 90, .08),
+              color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .08) : const Color.fromRGBO(46, 125, 90, .08)),
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                  color: const Color.fromRGBO(46, 125, 90, .25)),
+                  color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .25) : const Color.fromRGBO(46, 125, 90, .25))),
             ),
             child: Row(children: [
               SizedBox(
@@ -653,7 +655,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                       style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w900,
-                          color: BrandColors.strong)),
+                          color: GlassColors.of(context).strong)),
                 ),
               ),
               const Expanded(child: SizedBox()),
@@ -663,7 +665,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                       child: Text(cur,
                           style: TextStyle(
                               fontSize: 9.5,
-                              color: BrandColors.strong)))),
+                              color: GlassColors.of(context).strong)))),
               SizedBox(width: gap),
               SizedBox(
                 width: wVal,
@@ -673,10 +675,10 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                       n(rows.fold<num>(0, (s, r) => s + r.amount)),
                       key: const Key('st-table-total'),
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w900,
-                          color: BrandColors.green,
+                          color: GlassColors.of(context).green,
                           fontFeatures: [FontFeature.tabularFigures()])),
                 ),
               ),
@@ -703,7 +705,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
   /// بنّي ذهبي، خلفية 10% وزوايا 8.
   Widget _payChip(String pay) {
     final isCash = pay == 'كاش' || pay == 'نقد' || pay == 'نقدي';
-    final color = isCash ? BrandColors.green : const Color(0xFF8A6D1B);
+    final color = isCash ? GlassColors.of(context).green : (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFF8A6D1B));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
@@ -720,7 +722,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
 
   /// م178 — نص ترويسة عمودٍ في جدول النتائج (توأم ترويسات الخزينة).
   TextStyle _thStyle() => TextStyle(
-      fontSize: 11, fontWeight: FontWeight.w800, color: BrandColors.strong);
+      fontSize: 11, fontWeight: FontWeight.w800, color: GlassColors.of(context).strong);
 
   /// م109 — نص المدى المضغوط لزر الرأس: يوم واحد = تاريخه، وإلا مدى.
   String get _rangeLabel {
@@ -736,7 +738,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     required Widget child,
   }) =>
       Material(
-        color: BrandColors.surface2,
+        color: GlassColors.of(context).surface2,
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
           key: key,
@@ -747,7 +749,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
             padding: const EdgeInsets.symmetric(horizontal: 9),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: BrandColors.line),
+              border: Border.all(color: GlassColors.of(context).line),
             ),
             alignment: Alignment.center,
             child: child,
@@ -771,7 +773,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                 style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: BrandColors.mut2)),
+                    color: GlassColors.of(context).mut2)),
           ),
           for (final o in options)
             FilterChip(
@@ -780,8 +782,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
               selected: selected.contains(o),
               visualDensity: VisualDensity.compact,
               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              selectedColor: BrandColors.brand600.withValues(alpha: .16),
-              checkmarkColor: BrandColors.brandIcon,
+              selectedColor: GlassColors.of(context).brand600.withValues(alpha: .16),
+              checkmarkColor: GlassColors.of(context).brandIcon,
               onSelected: (on) {
                 setState(() {
                   if (on) {
