@@ -111,7 +111,7 @@ void main() {
 
       final n = repos.patients.assignMissingFileCodes(fingerprint: 'dev-1');
 
-      expect(n, 1);
+      expect(n.granted, 1);
       expect(codeOf('سالم'), isNotNull,
           reason: '🔴 مطلبُ المالك: تلقائيٌّ لا بزرّ');
     });
@@ -124,7 +124,7 @@ void main() {
 
       final n = repos.patients.assignMissingFileCodes(fingerprint: 'dev-1');
 
-      expect(n, 10);
+      expect(n.granted, 10);
       for (var i = 0; i < 10; i++) {
         expect(codeOf('م$i'), isNotNull, reason: 'الملفُّ م$i بقي بلا رقم');
       }
@@ -152,7 +152,7 @@ void main() {
 
       final n2 = repos.patients.assignMissingFileCodes(fingerprint: 'dev-1');
 
-      expect(n2, 0, reason: 'لا منحَ ثانٍ');
+      expect(n2.granted, 0, reason: 'لا منحَ ثانٍ');
       expect(codeOf('هدى'), first, reason: '🔴 من له رقمٌ يبقى رقمُه');
     });
 
@@ -309,12 +309,16 @@ void main() {
       db.upsertRecord('patients', {'id': 'خالد', 'name': 'خالد'},
           const ['id', 'name']);
 
-      late int n;
+      // م390 — الحصيلةُ صارت ثلاثيّةً: صفرُ ممنوحٍ **مع** علمِ وضعِ القراءة،
+      //  فلا يُقرأ الصفرُ على أنه «لا شيء ينتظر» (تناقضٌ بلّغ عنه المالك).
+      late FileCodeSweep n;
       expect(
         () => n = repos.patients.assignMissingFileCodes(fingerprint: 'dev-1'),
         returnsNormally,
       );
-      expect(n, 0);
+      expect(n.granted, 0);
+      expect(n.readOnly, isTrue,
+          reason: '🔴 المنعُ يُقرأ «لا شيء ينتظر» فتكذب الشاشة');
       expect(codeOf('خالد'), isNull, reason: 'وضعُ القراءة يمنع الكتابة');
     });
 
@@ -322,11 +326,12 @@ void main() {
       seedExpired();
       db.upsertRecord('patients', {'id': 'نور', 'name': 'نور'},
           const ['id', 'name']);
-      expect(repos.patients.assignMissingFileCodes(fingerprint: 'dev-1'), 0);
+      expect(repos.patients.assignMissingFileCodes(fingerprint: 'dev-1').granted, 0,
+          reason: 'وضعُ القراءة: صفرُ ممنوح');
 
       seedLive(); // جُدِّد
 
-      expect(repos.patients.assignMissingFileCodes(fingerprint: 'dev-1'), 1);
+      expect(repos.patients.assignMissingFileCodes(fingerprint: 'dev-1').granted, 1);
       expect(codeOf('نور'), isNotNull);
     });
   });

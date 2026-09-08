@@ -24,6 +24,7 @@ import '../../core/utils/js_compat.dart';
 import '../../core/file_code.dart';
 import 'file_code_card_sheet.dart' show showFileCodeCard;
 import 'file_code_manual.dart' show showManualFileCodeSheet;
+import 'file_code_field.dart' show patientRowFor;
 import '../../core/device/hardware_id.dart' show HardwareId;
 import '../../data/rates/rate_snapshot.dart' show resolveDoctorPct;
 import '../../core/widgets/double_confirm.dart';
@@ -1008,7 +1009,20 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final cfg = ref.watch(appConfigProvider); // مُراقب — يعيد البناء نظيفاً
     ref.watch(patientsRevProvider);
     final repos = ref.watch(reposProvider);
-    final patient = repos.patients.getById(name);
+    // ══════════════════════════════════════════════════════════════
+    //  م390 — 🔴 **صفُّ المريض يُقرأ بهويّته لا باسمه وحدَه**
+    // ══════════════════════════════════════════════════════════════
+    //
+    //  بلاغُ المالك المقيس: ملفّان جديدان **لا يُظهران سطرَ رقم الملفّ
+    //  إطلاقاً** — لا الرقمَ ولا «منح رقم ملف». والقياسُ على الخادم أظهر
+    //  أنّ للملفَّين رقمَين فعلاً؛ الشاشةُ هي التي لا تراهما.
+    //
+    //  الجذر: مع تشغيل هويّة الهاتف يصير مفتاحُ صفِّ المريض
+    //  `p:<هاتف>:<اسم>`، و`getById(name)` يعيد `null` ⇒ `patient == null`
+    //  ⇒ `_fileCodeLine` تُعيد فراغاً. وهو **الفخُّ نفسُه** الموثَّقُ سلفاً
+    //  في مسار واتساب أعلاه («getById(name) يعيد null للتوائم») — وُثّق
+    //  هناك ولم يُعمَّم، فعاد في ميزةٍ جديدة.
+    final patient = patientRowFor(repos, name: name, phone: _knownPhone());
     final records = _records;
     final pros = _pros;
     final debts = _debts;
@@ -3966,10 +3980,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     if (code != null) {
       // لمسُ الرقم يفتح البطاقةَ — ولذلك أيقونةُ طابعةٍ تُفصح عن الفعل،
       // فلا يبقى الرقمُ نصاً يبدو غيرَ قابلٍ للمس.
+      // 🔴 م390 — **Wrap لا Row**: على هاتفٍ بعرض 360 فاض هذا السطرُ
+      //  بـ45 بكسل (اختبارُ م202). والفيضانُ كان كامناً من م388 ولم يظهر
+      //  إلا حين أصلحتُ قراءةَ صفِّ المريض فصار السطرُ يُعرض أصلاً —
+      //  فالإصلاحُ كشف عطباً ولم يخلقه. و`Wrap` يطوي إلى سطرٍ ثانٍ بدل
+      //  أن يفيض، فيصحّ على كلِّ عرضٍ بلا قياسٍ يدويّ.
       return Padding(
         padding: const EdgeInsets.only(top: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             InkWell(
               key: const Key('pp-file-code'),
@@ -3995,7 +4016,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             //  لسبب». وهو زرٌّ منفصلٌ عن لمسِ الرقم عمداً: لمسُ الرقم يطبع
             //  البطاقةَ (فعلٌ يوميّ)، والتعديلُ يُبطل بطاقةً مطبوعةً (فعلٌ
             //  نادرٌ خطير) ⇒ خلطُهما في لمسةٍ واحدةٍ يجعل النادرَ يقع سهواً.
-            const SizedBox(width: 8),
             InkWell(
               key: const Key('pp-file-code-manual'),
               onTap: _editFileCodeManually,
@@ -4014,8 +4034,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
     return Padding(
       padding: const EdgeInsets.only(top: 2),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           InkWell(
             key: const Key('pp-file-code-assign'),
@@ -4031,7 +4053,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             ),
           ),
           // م388 — والبديلُ لمن بيده بطاقةٌ مطبوعةٌ سلفاً: يكتب رقمَها.
-          const SizedBox(width: 10),
           InkWell(
             key: const Key('pp-file-code-manual'),
             onTap: _editFileCodeManually,
@@ -4076,9 +4097,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // وتعذُّرُ قراءتها يعطي سلسلةً فارغةً ⇒ لاحقةٌ ثابتةٌ مشتركة، وذاك
     // مقبولٌ لأنّ كشفَ التعارض في البحث يمسك ما ينجو منها.
     final fingerprint = HardwareId.raw ?? '';
+    // 🔴 م390 — **المعرّفُ من الصفِّ نفسِه لا من الاسم**: مع هويّة الهاتف
+    //  يكون `p:<هاتف>:<اسم>`، والمنحُ بالاسم يخاطب صفّاً لا وجودَ له.
+    final row = patientRowFor(repos, name: name, phone: _knownPhone());
+    final pid = row == null ? name : '${row['id'] ?? name}';
     try {
       final code = repos.patients.assignFileCode(
-        name,
+        pid,
         fingerprint: fingerprint,
       );
       if (code == null) {
@@ -4089,8 +4114,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       ref.read(patientsRevProvider.notifier).state++;
       setState(() {});
       _snackMsg('رقم الملف: $code');
+    } on SubscriptionReadOnlyException {
+      // 🔴 م390 — كان هذا يسقط في `catch` عامٍّ فيقول «تحقق من مساحة
+      //  الجهاز» — سببٌ خاطئٌ تماماً وبلا مخرج. بلّغ المالكُ عنه بصورة.
+      _snackMsg('الاشتراك منتهٍ والتطبيق في وضع القراءة — جدّد الاشتراك '
+          'ليعود منح الأرقام. والقراءة والتصدير يعملان الآن');
+    } on ClinicReadonlyException {
+      _snackMsg('هذه العيادة غير مفعّلة في خطتك فلا تُقبل الكتابة عليها — '
+          'فعّلها من الاشتراك أو ارفع خطتك، ثم أعد المحاولة');
     } catch (_) {
-      _snackMsg('تعذّر حفظ رقم الملف — تحقق من مساحة الجهاز ثم أعد المحاولة');
+      _snackMsg('تعذّر حفظ رقم الملف — أعد المحاولة، وإن تكرر فأبلغ الدعم');
     }
   }
 
