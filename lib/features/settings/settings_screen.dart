@@ -3887,8 +3887,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         if (!isDesktopUi(context))
           _toggleRow(
             'تصميم إدخال اليوم الجديد (الهاتف)',
-            'أوقفه للعودة إلى جدول الهاتف السابق فوراً.',
-            cfg['mobileDailyCards'] != false,
+            'فعّله لتجربة بطاقات الهاتف الجديدة؛ الجدول السابق هو الافتراضي.',
+            cfg['mobileDailyCards'] == true,
             (v) => _update((c) => {...c, 'mobileDailyCards': v}),
             key: const Key('set-mobile-daily-cards'),
           ),

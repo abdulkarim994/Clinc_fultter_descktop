@@ -117,9 +117,9 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         ? ref.watch(dayTablesForProvider(day))
         : dayTablesFromFull(ref.watch(moneyTablesProvider));
     final cur = ref.watch(currencyProvider);
-    // إعادة التصميم الهاتفية قابلة للعكس فوراً من الإعدادات؛ الغياب = التصميم الجديد.
+    // الجدول القديم هو الافتراضي بطلب المالك؛ true وحدها تفعّل تصميم البطاقات التجريبي.
     final config = ref.watch(appConfigProvider);
-    final mobileDailyCards = config['mobileDailyCards'] != false;
+    final mobileDailyCards = config['mobileDailyCards'] == true;
     final all = todayLedgerRows(
       src.records,
       src.prosthetics,
