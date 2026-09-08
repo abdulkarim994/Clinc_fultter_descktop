@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/theme/phone_glass_theme.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/db/db_proof.dart';
 
@@ -33,8 +34,8 @@ class ProofScreen extends ConsumerWidget {
         children: [
           // ── Brand header (── --brand-g gradient) ──
           Container(
-            decoration: const BoxDecoration(
-              gradient: BrandColors.brandGradient,
+            decoration: BoxDecoration(
+              gradient: GlassColors.of(context).brandGradient,
             ),
             padding: const EdgeInsets.fromLTRB(20, 64, 20, 28),
             child: Column(
@@ -65,13 +66,13 @@ class ProofScreen extends ConsumerWidget {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: BrandColors.gold,
+                    color: GlassColors.of(context).gold,
                     borderRadius: BorderRadius.circular(50),
                   ),
-                  child: const Text(
+                  child: Text(
                     'م0 — إثبات ثم قرار',
                     style: TextStyle(
-                      color: BrandColors.brand900,
+                      color: GlassColors.of(context).brand900,
                       fontWeight: FontWeight.w700,
                       fontSize: 13,
                     ),
@@ -177,7 +178,7 @@ class ProofScreen extends ConsumerWidget {
                           'SQLite ${r.sqliteVersion} · user_version ${r.userVersion} · أعلام الهجرة: ${r.migrationFlags.length}',
                           style: TextStyle(
                             fontSize: 12.5,
-                            color: BrandColors.ink.withValues(alpha: .6),
+                            color: GlassColors.of(context).ink.withValues(alpha: .6),
                           ),
                         ),
                       ],
@@ -195,8 +196,8 @@ class ProofScreen extends ConsumerWidget {
                     ),
                     decoration: BoxDecoration(
                       color: (r.allOk && isRtl)
-                          ? BrandColors.green
-                          : BrandColors.red,
+                          ? GlassColors.of(context).green
+                          : GlassColors.of(context).red,
                       borderRadius: BorderRadius.circular(16),
                     ),
                     child: Text(
@@ -204,8 +205,10 @@ class ProofScreen extends ConsumerWidget {
                           ? 'الميلستون صفر: كل الفحوصات ناجحة ✓'
                           : 'الميلستون صفر: توجد فحوصات متعثرة',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: GlassColors.active(context)
+                            ? GlassColors.of(context).brand900
+                            : Colors.white,
                         fontWeight: FontWeight.w700,
                         fontSize: 16,
                       ),
@@ -242,17 +245,17 @@ class _ProofCard extends StatelessWidget {
                   width: 6,
                   height: 20,
                   decoration: BoxDecoration(
-                    color: BrandColors.gold,
+                    color: GlassColors.of(context).gold,
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Text(
                   title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 16,
-                    color: BrandColors.brand900,
+                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : BrandColors.brand900),
                   ),
                 ),
               ],
@@ -281,7 +284,7 @@ class _CheckRow extends StatelessWidget {
           Icon(
             ok ? Icons.check_circle_rounded : Icons.cancel_rounded,
             size: 20,
-            color: ok ? BrandColors.green : BrandColors.red,
+            color: ok ? GlassColors.of(context).green : GlassColors.of(context).red,
           ),
           const SizedBox(width: 8),
           Expanded(child: Text(label, style: const TextStyle(fontSize: 14.5))),

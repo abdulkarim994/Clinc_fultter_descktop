@@ -7,11 +7,11 @@
 /// وصف إجمالي (مجموع الوحدات + مجموع القيم). القيمة = قيمة المختبر.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../print/print_service.dart';
 import '../print/reports.dart';
 import '../print/treatment_tables.dart' show formatNumber;
@@ -39,14 +39,14 @@ class LabsTab extends ConsumerWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const LabLogo(size: 42, color: BrandColors.brand600),
+               LabLogo(size: 42, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
               const SizedBox(height: 10),
               const Text('لا توجد مختبرات',
                   style:
                       TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
               const SizedBox(height: 4),
               Text('أضف مختبرات من الإعدادات ← إعدادات المختبرات',
-                  style: TextStyle(fontSize: 12, color: BrandColors.mut)),
+                  style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut)),
             ],
           ),
         ),
@@ -113,14 +113,14 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 40),
       children: [
         Row(children: [
-          const LabLogo(size: 19, color: BrandColors.brand600),
+           LabLogo(size: 19, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
           const SizedBox(width: 8),
           Expanded(
             child: Text('المختبرات — $month',
-                style: const TextStyle(
+                style: TextStyle(
                     fontWeight: FontWeight.w900,
                     fontSize: 14,
-                    color: BrandColors.brand900)),
+                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900))),
           ),
         ]),
         const SizedBox(height: 10),
@@ -149,21 +149,21 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
           ),
           const SizedBox(width: 8),
           Material(
-            color: BrandColors.gold.withValues(alpha: .08),
+            color: GlassColors.of(context).gold.withValues(alpha: .08),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
-              side: BorderSide(color: BrandColors.gold.withValues(alpha: .3)),
+              side: BorderSide(color: GlassColors.of(context).gold.withValues(alpha: .3)),
             ),
             child: InkWell(
               key: const Key('labs-print-all'),
               borderRadius: BorderRadius.circular(10),
               onTap:
                   cards.isEmpty ? null : () => _printAllValues(cards, month),
-              child: const SizedBox(
+              child: SizedBox(
                 width: 38,
                 height: 36,
                 child: Icon(Icons.print_rounded,
-                    size: 16, color: BrandColors.goldDark),
+                    size: 16, color: GlassColors.of(context).goldDark),
               ),
             ),
           ),
@@ -174,7 +174,7 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
             padding: const EdgeInsets.all(22),
             child: Center(
               child: Text('لا مختبرات مطابقة',
-                  style: TextStyle(fontSize: 12.5, color: BrandColors.mut2)),
+                  style: TextStyle(fontSize: 12.5, color: GlassColors.of(context).mut2)),
             ),
           )
         else
@@ -190,10 +190,10 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
   /// يميناً وقيمة الشهر يساراً + سهم الدخول.
   Widget _labCard(LabCard k, String cur, String Function(Object?) n) {
     return Material(
-      color: BrandColors.surface,
+      color: GlassColors.of(context).surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: BrandColors.line, width: .8),
+        side: BorderSide(color: GlassColors.of(context).line, width: .8),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -208,11 +208,11 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
               width: 30,
               height: 30,
               decoration: BoxDecoration(
-                color: const Color.fromRGBO(27, 94, 71, .1),
+                color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .1) : const Color.fromRGBO(27, 94, 71, .1)),
                 borderRadius: BorderRadius.circular(9),
               ),
-              child: const Center(
-                  child: LabLogo(size: 17, color: BrandColors.brand)),
+              child: Center(
+                  child: LabLogo(size: 17, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand))),
             ),
             const SizedBox(width: 9),
             Expanded(
@@ -225,7 +225,7 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
                       style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,
-                          color: BrandColors.brandText)),
+                          color: GlassColors.of(context).brandText)),
                   const SizedBox(height: 2),
                   Text('${k.count} حالة هذا الشهر',
                       maxLines: 1,
@@ -233,20 +233,20 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
                       style: TextStyle(
                           fontSize: 10.5,
                           height: 1.1,
-                          color: BrandColors.ink.withValues(alpha: .65))),
+                          color: GlassColors.of(context).ink.withValues(alpha: .65))),
                 ],
               ),
             ),
             const SizedBox(width: 8),
             Text('${n(k.monthValue)} $cur',
                 textDirection: TextDirection.ltr,
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w900,
-                    color: BrandColors.goldDark,
+                    color: GlassColors.of(context).goldDark,
                     fontFeatures: [FontFeature.tabularFigures()])),
             const SizedBox(width: 4),
-            Icon(Icons.chevron_right_rounded, size: 17, color: BrandColors.mut),
+            Icon(Icons.chevron_right_rounded, size: 17, color: GlassColors.of(context).mut),
           ]),
         ),
       ),
@@ -347,11 +347,11 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
               ),
               const SizedBox(width: 8),
               Material(
-                color: BrandColors.gold.withValues(alpha: .08),
+                color: GlassColors.of(context).gold.withValues(alpha: .08),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
                   side: BorderSide(
-                      color: BrandColors.gold.withValues(alpha: .3)),
+                      color: GlassColors.of(context).gold.withValues(alpha: .3)),
                 ),
                 child: PopupMenuButton<String>(
                   key: const Key('lab-detail-print'),
@@ -369,11 +369,11 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
                         child: Text('كل عيادة على حدة',
                             style: TextStyle(fontSize: 12.5))),
                   ],
-                  child: const SizedBox(
+                  child: SizedBox(
                     width: 38,
                     height: 36,
                     child: Icon(Icons.print_rounded,
-                        size: 16, color: BrandColors.goldDark),
+                        size: 16, color: GlassColors.of(context).goldDark),
                   ),
                 ),
               ),
@@ -385,7 +385,7 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
                 child: Center(
                   child: Text('لا حالات لهذا المختبر هذا الشهر',
                       style: TextStyle(
-                          fontSize: 12.5, color: BrandColors.mut2)),
+                          fontSize: 12.5, color: GlassColors.of(context).mut2)),
                 ),
               )
             else
@@ -402,7 +402,7 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
     TextStyle head() => TextStyle(
         fontSize: 10.5,
         fontWeight: FontWeight.w800,
-        color: BrandColors.mut2);
+        color: GlassColors.of(context).mut2);
     const wDate = 74.0, wUnits = 44.0, wVal = 78.0;
 
     Widget dcell(String v) => SizedBox(
@@ -411,15 +411,15 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
             style: TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w700,
-                color: BrandColors.ink,
+                color: GlassColors.of(context).ink,
                 fontFeatures: const [FontFeature.tabularFigures()])));
 
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: BrandColors.line, width: .8),
+        border: Border.all(color: GlassColors.of(context).line, width: .8),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -446,7 +446,7 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
                       style: head(), textAlign: TextAlign.center)),
             ]),
           ),
-          Divider(height: 1, color: BrandColors.line),
+          Divider(height: 1, color: GlassColors.of(context).line),
           for (final r in rows) ...[
             Padding(
               padding:
@@ -467,7 +467,7 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style:
-                          TextStyle(fontSize: 11, color: BrandColors.mut)),
+                          TextStyle(fontSize: 11, color: GlassColors.of(context).mut)),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
@@ -477,7 +477,7 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
                       style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
-                          color: BrandColors.strong)),
+                          color: GlassColors.of(context).strong)),
                 ),
                 const SizedBox(width: 6),
                 SizedBox(
@@ -492,25 +492,25 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
                   width: wVal,
                   child: Text('${n(r.value)} $cur',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w800,
-                          color: BrandColors.goldDark,
+                          color: GlassColors.of(context).goldDark,
                           fontFeatures: [FontFeature.tabularFigures()])),
                 ),
               ]),
             ),
-            Divider(height: 1, color: BrandColors.line),
+            Divider(height: 1, color: GlassColors.of(context).line),
           ],
           Container(
             key: const Key('lab-detail-total'),
             margin: const EdgeInsets.only(top: 8),
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
             decoration: BoxDecoration(
-              color: const Color.fromRGBO(201, 162, 75, .10),
+              color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .10) : const Color.fromRGBO(201, 162, 75, .10)),
               borderRadius: BorderRadius.circular(10),
               border:
-                  Border.all(color: const Color.fromRGBO(201, 162, 75, .30)),
+                  Border.all(color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .30) : const Color.fromRGBO(201, 162, 75, .30))),
             ),
             child: Row(children: [
               Expanded(
@@ -518,7 +518,7 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
                     style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w900,
-                        color: BrandColors.strong)),
+                        color: GlassColors.of(context).strong)),
               ),
               SizedBox(
                   width: wUnits,
@@ -527,16 +527,16 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
                       style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w900,
-                          color: BrandColors.strong))),
+                          color: GlassColors.of(context).strong))),
               const SizedBox(width: 6),
               SizedBox(
                 width: wVal,
                 child: Text('${n(totValue)} $cur',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w900,
-                        color: BrandColors.goldDark,
+                        color: GlassColors.of(context).goldDark,
                         fontFeatures: [FontFeature.tabularFigures()])),
               ),
             ]),

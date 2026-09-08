@@ -9,9 +9,9 @@
 /// تاريخه الفعلي مع وصفٍ صغير — والإلغاء نصيٌّ بالمنتصف.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart' show getCurrentDate;
 import 'home_logic.dart' show kNoIncomeDay;
 
@@ -32,12 +32,12 @@ Future<String?> askIncomeDay(BuildContext context, String chosenDate) {
     required VoidCallback onTap,
   }) =>
       Material(
-        color: filled ? BrandColors.brand600 : Colors.transparent,
+        color: filled ? GlassColors.of(context).brand600 : Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
           side: filled
               ? BorderSide.none
-              : BorderSide(color: BrandColors.gold.withValues(alpha: .55)),
+              : BorderSide(color: GlassColors.of(context).gold.withValues(alpha: .55)),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -53,7 +53,7 @@ Future<String?> askIncomeDay(BuildContext context, String chosenDate) {
                         fontSize: 13.5,
                         fontWeight: FontWeight.w800,
                         color:
-                            filled ? Colors.white : BrandColors.goldDark)),
+                            filled ? Colors.white : GlassColors.of(context).goldDark)),
                 const SizedBox(height: 2),
                 Text(subtitle,
                     textAlign: TextAlign.center,
@@ -61,7 +61,7 @@ Future<String?> askIncomeDay(BuildContext context, String chosenDate) {
                         fontSize: 10.5,
                         color: filled
                             ? const Color.fromRGBO(255, 255, 255, .85)
-                            : BrandColors.mut)),
+                            : GlassColors.of(context).mut)),
               ],
             ),
           ),
@@ -74,7 +74,7 @@ Future<String?> askIncomeDay(BuildContext context, String chosenDate) {
       // م103 — قرب أسفل الشاشة (فوق زر «حفظ الزيارة» بمسافة مريحة).
       alignment: Alignment.bottomCenter,
       insetPadding: const EdgeInsets.fromLTRB(14, 24, 14, 92),
-      backgroundColor: BrandColors.surface,
+      backgroundColor: GlassColors.of(context).surface,
       shape:
           RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: Padding(
@@ -85,14 +85,14 @@ Future<String?> askIncomeDay(BuildContext context, String chosenDate) {
           children: [
             Row(children: [
               Icon(Icons.event_note_rounded,
-                  size: 20, color: BrandColors.goldDark),
+                  size: 20, color: GlassColors.of(context).goldDark),
               const SizedBox(width: 8),
               Expanded(
                 child: Text('أين يُحسب هذا الدخل؟',
                     style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w900,
-                        color: BrandColors.brandText)),
+                        color: GlassColors.of(context).brandText)),
               ),
             ]),
             const SizedBox(height: 6),
@@ -100,7 +100,7 @@ Future<String?> askIncomeDay(BuildContext context, String chosenDate) {
               'تاريخ الزيارة المختار ليس اليوم — يُحسب الدخل في يومٍ '
               'واحد فقط.',
               style: TextStyle(
-                  fontSize: 11.5, height: 1.5, color: BrandColors.mut),
+                  fontSize: 11.5, height: 1.5, color: GlassColors.of(context).mut),
             ),
             const SizedBox(height: 12),
             option(
@@ -125,7 +125,7 @@ Future<String?> askIncomeDay(BuildContext context, String chosenDate) {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
                 side: BorderSide(
-                    color: BrandColors.line, width: 1.2),
+                    color: GlassColors.of(context).line, width: 1.2),
               ),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
@@ -139,12 +139,12 @@ Future<String?> askIncomeDay(BuildContext context, String chosenDate) {
                         style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w800,
-                            color: BrandColors.ink)),
+                            color: GlassColors.of(context).ink)),
                     const SizedBox(height: 2),
                     Text('لا يظهر في أي دخل يومي — يبقى في ملف المريض والمالية والكشوف',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                            fontSize: 10.5, color: BrandColors.mut)),
+                            fontSize: 10.5, color: GlassColors.of(context).mut)),
                   ]),
                 ),
               ),
@@ -155,7 +155,7 @@ Future<String?> askIncomeDay(BuildContext context, String chosenDate) {
                 onPressed: () => Navigator.pop(dctx),
                 child: Text('إلغاء',
                     style: TextStyle(
-                        fontSize: 12.5, color: BrandColors.mut)),
+                        fontSize: 12.5, color: GlassColors.of(context).mut)),
               ),
             ),
           ],

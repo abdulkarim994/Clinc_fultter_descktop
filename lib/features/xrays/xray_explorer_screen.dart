@@ -47,6 +47,7 @@ import 'package:share_plus/share_plus.dart' show Share, XFile;
 
 import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../staff/staff_gate.dart' show gateStaff;
@@ -238,7 +239,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           ),
           FilledButton(
             key: const Key('xe-confirm-ok'),
-            style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
+            style: FilledButton.styleFrom(foregroundColor: GlassColors.active(context) ? GlassColors.of(context).brand900 : null, backgroundColor: GlassColors.of(context).red),
             onPressed: () => Navigator.pop(c, true),
             child: const Text('حذف نهائي'),
           ),
@@ -541,7 +542,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           Rect.fromLTWH(at.dx, at.dy, 1, 1),
           Offset.zero & overlay.size,
         ),
-        items: const [
+        items:  [
           PopupMenuItem(
             key: Key('xe-ctx-open'),
             value: 'open',
@@ -555,7 +556,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           PopupMenuItem(
             key: Key('xe-ctx-delete'),
             value: 'delete',
-            child: Text('حذف المجلد', style: TextStyle(color: BrandColors.red)),
+            child: Text('حذف المجلد', style: TextStyle(color: GlassColors.of(context).red)),
           ),
         ],
       );
@@ -585,10 +586,10 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
               ),
               ListTile(
                 key: const Key('xe-act-delete'),
-                leading: const Icon(Icons.delete_forever_rounded,
-                    color: BrandColors.red),
-                title: const Text('حذف المجلد',
-                    style: TextStyle(color: BrandColors.red)),
+                leading: Icon(Icons.delete_forever_rounded,
+                    color: GlassColors.of(context).red),
+                title: Text('حذف المجلد',
+                    style: TextStyle(color: GlassColors.of(context).red)),
                 onTap: () => Navigator.pop(c, 'delete'),
               ),
             ],
@@ -681,10 +682,10 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
       child: body,
     );
     if (widget.embedded) {
-      return Material(color: BrandColors.surface, child: scoped);
+      return Material(color: GlassColors.of(context).surface, child: scoped);
     }
     return Scaffold(
-      backgroundColor: BrandColors.surface,
+      backgroundColor: GlassColors.of(context).surface,
       body: SafeArea(child: scoped),
     );
   }
@@ -725,8 +726,8 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
       key: const Key('xe-topbar'),
       padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border(bottom: BorderSide(color: BrandColors.line)),
+        color: GlassColors.active(context) ? GlassColors.of(context).surface : Colors.white,
+        border: Border(bottom: BorderSide(color: GlassColors.of(context).line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -781,14 +782,14 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                                   key: const Key('xe-crumb'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11, color: BrandColors.mut),
+                                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
                                 ),
                               ),
                             ),
                             Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 2),
                               child: Icon(Icons.chevron_left_rounded,
-                                  size: 14, color: BrandColors.mut),
+                                  size: 14, color: GlassColors.of(context).mut),
                             ),
                           ],
                           Flexible(
@@ -863,7 +864,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                 _iconBtn(
                   key: const Key('xe-delete-folder'),
                   tooltip: 'حذف المجلد كاملاً',
-                  icon: const Icon(Icons.delete_forever_rounded, color: BrandColors.red),
+                  icon: Icon(Icons.delete_forever_rounded, color: GlassColors.of(context).red),
                   onPressed: () => _deleteFolder(patient),
                 ),
               ],
@@ -878,7 +879,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                 key: const Key('xe-subtitle'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, color: BrandColors.mut),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
               ),
             ),
           if (inFolder && _selected.isNotEmpty) _selectionBar(patient),
@@ -893,7 +894,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
       margin: const EdgeInsets.only(top: 4),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
-        color: BrandColors.red.withValues(alpha: .08),
+        color: GlassColors.of(context).red.withValues(alpha: .08),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
@@ -902,8 +903,8 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
             child: Text('${_selected.length} محددة',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    fontSize: 12.5, fontWeight: FontWeight.w800, color: BrandColors.red)),
+                style: TextStyle(
+                    fontSize: 12.5, fontWeight: FontWeight.w800, color: GlassColors.of(context).red)),
           ),
           const SizedBox(width: 4),
           TextButton(
@@ -931,7 +932,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           _iconBtn(
             key: const Key('xe-delete-selected'),
             tooltip: 'حذف المحدد',
-            icon: const Icon(Icons.delete_outline_rounded, color: BrandColors.red),
+            icon: Icon(Icons.delete_outline_rounded, color: GlassColors.of(context).red),
             onPressed: () => _deleteItems(patient, _selected.toList()),
           ),
           _iconBtn(
@@ -961,20 +962,22 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     final quota = meter.quotaBytes;
     final ratio = meter.ratio;
     final color = switch (meter.level) {
-      StorageLevel.full || StorageLevel.warn90 => BrandColors.red,
-      StorageLevel.warn80 => const Color(0xFFD97706),
-      StorageLevel.ok => BrandColors.brand600,
+      StorageLevel.full || StorageLevel.warn90 => GlassColors.of(context).red,
+      StorageLevel.warn80 => GlassColors.active(context)
+          ? GlassColors.of(context).orange : const Color(0xFFD97706),
+      StorageLevel.ok => GlassColors.active(context)
+          ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600,
     };
     return Container(
       key: const Key('xe-storage-bar'),
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-      color: Colors.white,
+      color: GlassColors.active(context) ? GlassColors.of(context).surface : Colors.white,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Icon(Icons.sd_storage_rounded, size: 15, color: BrandColors.mut),
+              Icon(Icons.sd_storage_rounded, size: 15, color: GlassColors.of(context).mut),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
@@ -1003,7 +1006,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
             child: LinearProgressIndicator(
               value: ratio,
               minHeight: 7,
-              backgroundColor: BrandColors.line,
+              backgroundColor: GlassColors.of(context).line,
               color: color,
             ),
           ),
@@ -1017,9 +1020,9 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.folder_off_rounded, size: 56, color: BrandColors.line),
+              Icon(Icons.folder_off_rounded, size: 56, color: GlassColors.of(context).line),
               const SizedBox(height: 10),
-              Text(msg, key: const Key('xe-empty'), style: TextStyle(color: BrandColors.mut)),
+              Text(msg, key: const Key('xe-empty'), style: TextStyle(color: GlassColors.of(context).mut)),
             ],
           ),
         ),
@@ -1045,7 +1048,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           child: Text('تحميل المزيد…',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11.5, color: BrandColors.mut)),
+              style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut)),
         ),
       ],
     );
@@ -1116,7 +1119,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
   /// مجلدٌ بلون العلامة وشارةِ عيادةٍ بيضاء — يُفرَّق بنظرةٍ عن مجلدات المرضى
   /// الذهبية. لا معاينةَ صورٍ (لا شيءَ يُطلب من السحابة هنا).
   Widget _clinicIcon(double size, {bool untagged = false}) {
-    final color = untagged ? const Color(0xFF6B7C76) : BrandColors.brand600;
+    final color = untagged ? (GlassColors.active(context) ? GlassColors.of(context).mut : const Color(0xFF6B7C76)) : GlassColors.of(context).brand600;
     return SizedBox(
       width: size,
       height: size,
@@ -1129,15 +1132,17 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
             child: Container(
               width: size * .42,
               height: size * .42,
-              decoration: const BoxDecoration(
-                color: Colors.white,
+              decoration: BoxDecoration(
+                color: GlassColors.active(context) ? GlassColors.of(context).surface2 : Colors.white,
                 shape: BoxShape.circle,
               ),
               alignment: Alignment.center,
               child: Icon(
                 untagged ? Icons.help_outline_rounded : Icons.local_hospital_rounded,
                 size: size * .28,
-                color: color,
+                color: GlassColors.active(context)
+                    ? (untagged ? GlassColors.of(context).mut : GlassColors.of(context).brandIcon)
+                    : color,
               ),
             ),
           ),
@@ -1171,9 +1176,9 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: BrandColors.brand600.withValues(alpha: .04),
+              color: GlassColors.of(context).brand600.withValues(alpha: .04),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: BrandColors.brand600.withValues(alpha: .35)),
+              border: Border.all(color: GlassColors.of(context).brand600.withValues(alpha: .35)),
             ),
             child: Column(
               children: [
@@ -1191,7 +1196,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                   c.countLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10.5, color: BrandColors.mut),
+                  style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut),
                 ),
               ],
             ),
@@ -1207,7 +1212,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
         Container(
           key: const Key('xe-clinic-header'),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          color: BrandColors.surface2,
+          color: GlassColors.of(context).surface2,
           child: Row(
             children: [
               Expanded(flex: 5, child: Text('العيادة', style: _hdr)),
@@ -1221,13 +1226,13 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           child: ListView.separated(
             key: const Key('xe-clinic-list'),
             itemCount: all.length,
-            separatorBuilder: (_, _) => Divider(height: 1, color: BrandColors.line),
+            separatorBuilder: (_, _) => Divider(height: 1, color: GlassColors.of(context).line),
             itemBuilder: (_, i) {
               final c = all[i];
               return _clinicTap(
                 c,
                 Container(
-                  color: Colors.white,
+                  color: GlassColors.active(context) ? GlassColors.of(context).surface : Colors.white,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                   child: Row(
                     children: [
@@ -1273,7 +1278,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          Icon(Icons.folder_rounded, size: size, color: BrandColors.goldDark.withValues(alpha: .9)),
+          Icon(Icons.folder_rounded, size: size, color: GlassColors.of(context).goldDark.withValues(alpha: .9)),
           if (thumb != null)
             Positioned(
               bottom: size * .17,
@@ -1333,9 +1338,9 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           child: Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: GlassColors.active(context) ? GlassColors.of(context).surface : Colors.white,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: BrandColors.line),
+              border: Border.all(color: GlassColors.of(context).line),
             ),
             child: Column(
               children: [
@@ -1353,7 +1358,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                   _countLabel(f),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10.5, color: BrandColors.mut),
+                  style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut),
                 ),
               ],
             ),
@@ -1368,7 +1373,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     Widget header() => Container(
           key: const Key('xe-list-header'),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          color: BrandColors.surface2,
+          color: GlassColors.of(context).surface2,
           child: Row(
             children: [
               Expanded(flex: 5, child: Text('الاسم', style: _hdr)),
@@ -1386,7 +1391,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           child: ListView.separated(
             key: const Key('xe-list'),
             itemCount: all.length + (page.hasMore ? 1 : 0),
-            separatorBuilder: (_, _) => Divider(height: 1, color: BrandColors.line),
+            separatorBuilder: (_, _) => Divider(height: 1, color: GlassColors.of(context).line),
             itemBuilder: (_, i) {
               if (i >= all.length) {
                 return _moreTile(const Key('xe-more-patients'),
@@ -1397,7 +1402,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                 f: f,
                 desktop: desktop,
                 child: Container(
-                  color: Colors.white,
+                  color: GlassColors.active(context) ? GlassColors.of(context).surface : Colors.white,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   child: Row(
                     children: [
@@ -1416,7 +1421,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
                                   Text(f.subtitle,
-                                      style: TextStyle(fontSize: 10.5, color: BrandColors.mut)),
+                                      style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut)),
                                 ],
                               ),
                             ),
@@ -1496,9 +1501,9 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           onLongPress: () => setState(() => _selected.add(it.key)),
           child: Container(
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: GlassColors.active(context) ? GlassColors.of(context).surface : Colors.white,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: sel ? BrandColors.red : BrandColors.line, width: sel ? 2 : 1),
+              border: Border.all(color: sel ? GlassColors.of(context).red : GlassColors.of(context).line, width: sel ? 2 : 1),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1517,7 +1522,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                           right: 6,
                           child: Icon(
                             sel ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                            color: sel ? BrandColors.red : Colors.white,
+                            color: sel ? GlassColors.of(context).red : Colors.white,
                             size: 22,
                           ),
                         ),
@@ -1537,7 +1542,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                         _itemCaption(it),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10.5, color: BrandColors.mut),
+                        style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut),
                       ),
                     ],
                   ),
@@ -1557,7 +1562,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
         Container(
           key: const Key('xe-items-header'),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          color: BrandColors.surface2,
+          color: GlassColors.of(context).surface2,
           child: Row(
             children: [
               const SizedBox(width: 36),
@@ -1573,7 +1578,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           child: ListView.separated(
             key: const Key('xe-items-list'),
             itemCount: items.length + (page.hasMore ? 1 : 0),
-            separatorBuilder: (_, _) => Divider(height: 1, color: BrandColors.line),
+            separatorBuilder: (_, _) => Divider(height: 1, color: GlassColors.of(context).line),
             itemBuilder: (_, i) {
               if (i >= items.length) {
                 return _moreTile(const Key('xe-more-items'),
@@ -1586,7 +1591,9 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                 onTap: () => _onItemTap(f, items, i),
                 onLongPress: () => setState(() => _selected.add(it.key)),
                 child: Container(
-                  color: sel ? BrandColors.red.withValues(alpha: .06) : Colors.white,
+                  color: sel
+                      ? GlassColors.of(context).red.withValues(alpha: .06)
+                      : (GlassColors.active(context) ? GlassColors.of(context).surface : Colors.white),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
                   child: Row(
                     children: [
@@ -1620,7 +1627,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                         child: _iconBtn(
                           key: Key('xe-item-delete-${it.key}'),
                           tooltip: 'حذف الصورة',
-                          icon: const Icon(Icons.delete_outline_rounded, size: 18, color: BrandColors.red),
+                          icon: Icon(Icons.delete_outline_rounded, size: 18, color: GlassColors.of(context).red),
                           onPressed: () => _deleteItems(f, [it.key]),
                         ),
                       ),
@@ -1635,6 +1642,9 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     );
   }
 
-  static final _hdr = TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: BrandColors.mut);
-  static const _cell = TextStyle(fontSize: 12, color: Color(0xFF3B4A45));
+  static final _classicHdr = TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: BrandColors.mut);
+  TextStyle get _hdr => GlassColors.active(context)
+      ? _classicHdr.copyWith(color: GlassColors.of(context).mut)
+      : _classicHdr;
+  TextStyle get _cell => TextStyle(fontSize: 12, color: GlassColors.active(context) ? GlassColors.of(context).mut : const Color(0xFF3B4A45));
 }

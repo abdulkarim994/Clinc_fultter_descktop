@@ -18,6 +18,7 @@ import 'core/theme/font_calibration.dart';
 import 'core/app_version.dart' show initAppVersion;
 import 'core/device/hardware_id.dart' show HardwareId;
 import 'core/theme/app_theme.dart';
+import 'core/theme/phone_glass_theme.dart';
 import 'data/cloud/cloud_config.dart' show applyBuildTimeFlags;
 import 'data/db/db_boot.dart';
 import 'data/db/secure_key_store.dart';
@@ -41,15 +42,22 @@ const kDentalSystemUiStyle = SystemUiOverlayStyle(
 /// بعض الأنظمة تعيد ضبط نمط الشريط عند العودة من الخلفية — يعاد تأكيده
 /// عند كل استئناف (سبب «تحول الخط من الأبيض للأسود عند التصغير»).
 class _SystemUiGuard with WidgetsBindingObserver {
+  SystemUiOverlayStyle _activeStyle = kDentalSystemUiStyle;
+
+  void updateStyle(SystemUiOverlayStyle style) {
+    _activeStyle = style;
+    SystemChrome.setSystemUIOverlayStyle(style);
+  }
+
   void attach() {
     WidgetsBinding.instance.addObserver(this);
-    SystemChrome.setSystemUIOverlayStyle(kDentalSystemUiStyle);
+    SystemChrome.setSystemUIOverlayStyle(_activeStyle);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      SystemChrome.setSystemUIOverlayStyle(kDentalSystemUiStyle);
+      SystemChrome.setSystemUIOverlayStyle(_activeStyle);
     }
   }
 }
@@ -158,11 +166,18 @@ Future<void> main() async {
   }, (error, stack) => recordError(error, stack, context: 'zone'));
 }
 
-class DentalApp extends ConsumerWidget {
+class DentalApp extends ConsumerStatefulWidget {
   const DentalApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DentalApp> createState() => _DentalAppState();
+}
+
+class _DentalAppState extends ConsumerState<DentalApp> {
+  bool _wasGlass = false;
+
+  @override
+  Widget build(BuildContext context) {
     final auth = ref.watch(authProvider);
     // م192/ب — إحياء سلسلة وصول العيادات من الجذر: أول اشتراكٍ بمزوّدٍ
     // مشتق يجب ألا يقع وسط بناء شاشةٍ لاحقة (يدفق أسلافاً قديمة أثناء
@@ -177,16 +192,28 @@ class DentalApp extends ConsumerWidget {
     final isDark = ref.watch(themeModeProvider) == 'dark';
     // الرموز المتكيفة تُقرأ أثناء بناء الشاشات — تُضبط قبل بناء النسق.
     BrandColors.darkMode = isDark;
+    final glass = phoneGlassAllowed && ref.watch(phoneGlassProvider);
+    final glassChanged = glass != _wasGlass;
+    _wasGlass = glass;
+    final classic = buildAppTheme(dark: isDark);
+    final systemStyle = glass ? GlassColors.systemUiStyle : kDentalSystemUiStyle;
+    _systemUiGuard.updateStyle(systemStyle);
     return MaterialApp(
+      // Avoid interpolating incompatible palettes; retain classic transitions.
+      themeAnimationDuration: glassChanged || glass ||
+              (MediaQuery.maybeOf(context)?.disableAnimations ?? false)
+          ? Duration.zero
+          : kThemeAnimationDuration,
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         // م43 — تثبيت النمط على مستوى الشجرة كلها (كل الشاشات والمسارات).
-        value: kDentalSystemUiStyle,
+        value: systemStyle,
         child: MediaQuery(
           data: MediaQuery.of(context).copyWith(
             textScaler:
                 TextScaler.linear(fontScale * kVueFontCalibration),
           ),
-          child: child ?? const SizedBox.shrink(),
+          // Kept mounted in both modes: Navigator and form state survive.
+          child: GlassBackdrop(child: child ?? const SizedBox.shrink()),
         ),
       ),
       title: 'DENTSHINE',
@@ -198,7 +225,7 @@ class DentalApp extends ConsumerWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: buildAppTheme(dark: isDark),
+      theme: glass ? GlassColors.theme(classic) : classic,
       home: switch (auth) {
         // م31 — البوابة الإجبارية: الرئيسية لا تفتح إلا عبرها (ترحيب
         // للقديم، وإعداد إلزامي للجديد يصمد عبر الإغلاق والخروج).

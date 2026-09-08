@@ -23,6 +23,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app/providers.dart';
 import '../../core/app_version.dart'
     show appVersion, compareAppVersions, shouldShowUpdate;
+import '../../core/theme/phone_glass_theme.dart';
 import '../../core/theme/app_theme.dart' show BrandColors;
 import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
@@ -251,10 +252,10 @@ Future<UpdateCheck> checkForUpdate(
           children: [
             Text(
               'الإصدار $version',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
-                color: BrandColors.brand700,
+                color: (GlassColors.active(context) ? GlassColors.of(context).brandText : BrandColors.brand700),
               ),
             ),
             if (notes.isNotEmpty) ...[

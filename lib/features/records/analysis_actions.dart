@@ -6,11 +6,11 @@
 /// (كمبيوتر/هاتف) وثلاث نقاط بطاقة المريض — مصدرٌ واحد لسلوكٍ واحد.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/ar_normalize.dart' show arNorm, normPhone;
 import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../patients/patients_logic.dart' show IdentityIndex;
@@ -175,7 +175,7 @@ Future<String?> pickAnalysisPayment(BuildContext context) {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w800,
-                  color: BrandColors.brandText,
+                  color: GlassColors.of(context).brandText,
                 ),
               ),
               const SizedBox(height: 8),
@@ -183,12 +183,12 @@ Future<String?> pickAnalysisPayment(BuildContext context) {
                 key: const Key('anal-pay-picker'),
                 style: SegmentedButton.styleFrom(
                   visualDensity: VisualDensity.compact,
-                  backgroundColor: BrandColors.surface2,
-                  foregroundColor: BrandColors.mut,
-                  selectedBackgroundColor: BrandColors.green,
+                  backgroundColor: GlassColors.of(context).surface2,
+                  foregroundColor: GlassColors.of(context).mut,
+                  selectedBackgroundColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).green),
                   selectedForegroundColor: Colors.white,
                   side: BorderSide(
-                    color: BrandColors.green.withValues(alpha: .40),
+                    color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .40),
                   ),
                 ),
                 showSelectedIcon: false,

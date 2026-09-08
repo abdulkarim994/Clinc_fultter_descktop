@@ -9,7 +9,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/phone_glass_theme.dart';
 
 class XrayReviewScreen extends StatefulWidget {
   const XrayReviewScreen(
@@ -62,7 +62,9 @@ class _XrayReviewScreenState extends State<XrayReviewScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: GlassColors.active(context)
+            ? GlassColors.of(context).surface
+            : Colors.black,
         foregroundColor: Colors.white,
         elevation: 0,
         title: Column(
@@ -83,13 +85,13 @@ class _XrayReviewScreenState extends State<XrayReviewScreen> {
                   ? Icons.remove_done_rounded
                   : Icons.done_all_rounded,
               size: 18,
-              color: BrandColors.gold,
+              color: GlassColors.of(context).gold,
             ),
             label: Text(_allPicked ? 'إلغاء الكل' : 'تحديد الكل',
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
-                    color: BrandColors.gold)),
+                    color: GlassColors.of(context).gold)),
           ),
         ],
       ),
@@ -121,7 +123,7 @@ class _XrayReviewScreenState extends State<XrayReviewScreen> {
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
                       color: on
-                          ? BrandColors.gold
+                          ? GlassColors.of(context).gold
                           : Colors.white.withValues(alpha: .18),
                       width: on ? 2.5 : 1),
                   color: on
@@ -138,7 +140,7 @@ class _XrayReviewScreenState extends State<XrayReviewScreen> {
                       : Icons.radio_button_unchecked_rounded,
                   size: 21,
                   color: on
-                      ? BrandColors.gold
+                      ? GlassColors.of(context).gold
                       : Colors.white.withValues(alpha: .55),
                 ),
               ),
@@ -173,9 +175,9 @@ class _XrayReviewScreenState extends State<XrayReviewScreen> {
                 key: const Key('xray-rev-ok'),
                 style: FilledButton.styleFrom(
                   backgroundColor:
-                      n == 0 ? Colors.white24 : BrandColors.gold,
+                      n == 0 ? Colors.white24 : GlassColors.of(context).gold,
                   foregroundColor:
-                      n == 0 ? Colors.white54 : BrandColors.brand900,
+                      n == 0 ? Colors.white54 : GlassColors.of(context).brand900,
                   padding: const EdgeInsets.symmetric(vertical: 12),
                 ),
                 onPressed: n == 0

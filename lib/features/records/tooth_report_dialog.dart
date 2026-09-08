@@ -6,10 +6,10 @@
 /// (المصدر الوحيد: config.patientMedical[name]).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'medical_lines.dart' show medLinesPlain, restampMedLines;
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
 import 'tooth_chart.dart';
@@ -348,10 +348,10 @@ class _ToothReportBodyState extends State<_ToothReportBody> {
                     widget.teethOnly ? 'تحديد الأسنان' : 'تقرير الأسنان',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
-                        color: BrandColors.goldDark),
+                        color: GlassColors.of(context).goldDark),
                   ),
                 ),
                 // م100/7 — تبديل الطقم (دائم/لبني) في صف العنوان نفسه:
@@ -418,7 +418,7 @@ class _ToothReportBodyState extends State<_ToothReportBody> {
                           ? Text('اختر أسناناً من المخطط',
                               textAlign: TextAlign.center,
                               style: TextStyle(
-                                  fontSize: 11, color: BrandColors.mut2))
+                                  fontSize: 11, color: GlassColors.of(context).mut2))
                           : Wrap(
                               spacing: 5,
                               runSpacing: 4,
@@ -431,7 +431,7 @@ class _ToothReportBodyState extends State<_ToothReportBody> {
                                     label: ToothLabelView(
                                       toothLabelFromKey(key,
                                           system: widget.notation),
-                                      color: BrandColors.brand700,
+                                      color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700),
                                       scale: 0.75,
                                     ),
                                     visualDensity: VisualDensity.compact,
@@ -496,7 +496,7 @@ class _ToothReportBodyState extends State<_ToothReportBody> {
                   padding: EdgeInsets.all(10),
                   child: Text('لا توجد معالجات مضافة بعد',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 11.5, color: BrandColors.mut2)),
+                      style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2)),
                 )
               else
                 for (var i = 0; i < entries.length; i++)
@@ -518,13 +518,13 @@ class _ToothReportBodyState extends State<_ToothReportBody> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text('${jsNumOr0(entries[i]['cost'])}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontWeight: FontWeight.w700,
-                                  color: BrandColors.brand700)),
+                                  color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
                           IconButton(
                             key: Key('tr-del-entry-$i'),
-                            icon: const Icon(Icons.delete_outline_rounded,
-                                size: 17, color: BrandColors.red),
+                            icon: Icon(Icons.delete_outline_rounded,
+                                size: 17, color: GlassColors.of(context).red),
                             onPressed: () =>
                                 setState(() => entries.removeAt(i)),
                           ),
@@ -541,13 +541,13 @@ class _ToothReportBodyState extends State<_ToothReportBody> {
                       children: [
                         Text('إجمالي التقرير',
                             style: TextStyle(
-                                fontSize: 11.5, color: BrandColors.mut2)),
+                                fontSize: 11.5, color: GlassColors.of(context).mut2)),
                         Text('${reportTotal(entries)}',
                             key: const Key('tr-total'),
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w900,
-                                color: BrandColors.goldDark)),
+                                color: GlassColors.of(context).goldDark)),
                       ],
                     ),
                   ),
@@ -685,8 +685,8 @@ class _ToothReportBodyState extends State<_ToothReportBody> {
               child: FilledButton.icon(
                 key: const Key('tr-confirm'),
                 style: FilledButton.styleFrom(
-                  backgroundColor: BrandColors.gold,
-                  foregroundColor: BrandColors.brand900,
+                  backgroundColor: GlassColors.of(context).gold,
+                  foregroundColor: GlassColors.of(context).brand900,
                   padding: const EdgeInsets.symmetric(vertical: 13),
                 ),
                 onPressed: _confirm,

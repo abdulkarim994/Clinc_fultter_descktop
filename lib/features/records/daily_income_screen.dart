@@ -6,12 +6,12 @@
 /// ومحاذاة RTL. الإدخال الجديد انتقل بالكامل إلى زر «+» العائم (ورقة سفلية).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/display_prefs.dart'
     show appDigits, formatClock, kPeriodCutoffHour;
 import '../../core/utils/js_compat.dart' show getCurrentDate;
@@ -326,13 +326,13 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       required VoidCallback onTap,
     }) => ListTile(
       dense: true,
-      leading: Icon(icon, size: 20, color: color ?? BrandColors.goldDark),
+      leading: Icon(icon, size: 20, color: color ?? GlassColors.of(context).goldDark),
       title: Text(
         label,
         style: TextStyle(
           fontSize: 13.5,
           fontWeight: FontWeight.w700,
-          color: color ?? BrandColors.ink,
+          color: color ?? GlassColors.of(context).ink,
         ),
       ),
       onTap: onTap,
@@ -340,7 +340,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
 
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: BrandColors.surface,
+      backgroundColor: GlassColors.of(context).surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
@@ -355,7 +355,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                 width: 38,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: BrandColors.line,
+                  color: GlassColors.of(context).line,
                   borderRadius: BorderRadius.circular(4),
                 ),
               ),
@@ -374,8 +374,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
                       color: row.isExpense
-                          ? BrandColors.red
-                          : BrandColors.brandText,
+                          ? GlassColors.of(context).red
+                          : GlassColors.of(context).brandText,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -384,7 +384,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                         ? 'مصروف • ${n(row.value)}'
                         : '${row.payment} • القيمة ${n(row.value)}'
                               '${row.remaining > 0 ? ' • متبقٍ ${n(row.remaining)}' : ''}',
-                    style: TextStyle(fontSize: 11, color: BrandColors.mut),
+                    style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
                   ),
                   // م120 — هوية المُدخِل (createdBy) بالاسم الظاهر.
                   if (row.by.isNotEmpty)
@@ -395,14 +395,14 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
-                          color: BrandColors.goldDark,
+                          color: GlassColors.of(context).goldDark,
                         ),
                       ),
                     ),
                 ],
               ),
             ),
-            Divider(height: 1, color: BrandColors.line),
+            Divider(height: 1, color: GlassColors.of(context).line),
             // م119 — البنود حسب صلاحيات الجلسة (الإدارة ترى الكل).
             if (!row.isExpense) ...[
               if (staffAllowed('patients.view'))
@@ -465,7 +465,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                 item(
                   icon: Icons.science_rounded,
                   label: 'التحاليل ✓',
-                  color: BrandColors.green,
+                  color: GlassColors.of(context).green,
                   onTap: () {
                     Navigator.pop(sheetCtx);
                     _showRowAnalyses(row, rowAnalyses);
@@ -497,7 +497,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                 item(
                   icon: Icons.delete_outline,
                   label: 'حذف التحاليل',
-                  color: BrandColors.red,
+                  color: GlassColors.of(context).red,
                   onTap: () {
                     Navigator.pop(sheetCtx);
                     _deleteRowAnalyses(row, rowAnalyses);
@@ -519,7 +519,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
               item(
                 icon: Icons.delete_rounded,
                 label: row.isExpense ? 'حذف المصروف' : 'حذف السجل',
-                color: BrandColors.red,
+                color: GlassColors.of(context).red,
                 onTap: () {
                   Navigator.pop(sheetCtx);
                   _deleteRow(row);
@@ -546,7 +546,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       builder: (dctx) => StatefulBuilder(
         builder: (dctx, setDlg) => AlertDialog(
           title: Row(children: [
-            Icon(Icons.science_rounded, size: 18, color: BrandColors.green),
+            Icon(Icons.science_rounded, size: 18, color: GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green),
             const SizedBox(width: 6),
             Expanded(
               child: Text('تحاليل — ${row.name}',
@@ -567,18 +567,18 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                               fontSize: 12.5, fontWeight: FontWeight.w700)),
                     ),
                     Text('${n(remaining[i].amount)} $cur',
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w800,
-                            color: BrandColors.green)),
+                            color: GlassColors.of(context).green)),
                     const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 6, vertical: 1.5),
                       decoration: BoxDecoration(
                         color: (remaining[i].isCash
-                                ? BrandColors.green
-                                : const Color(0xFF8A6D1B))
+                                ? GlassColors.of(context).green
+                                : (GlassColors.active(context) ? GlassColors.of(context).goldDark : const Color(0xFF8A6D1B)))
                             .withValues(alpha: .12),
                         borderRadius: BorderRadius.circular(6),
                       ),
@@ -587,8 +587,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
                               color: remaining[i].isCash
-                                  ? BrandColors.green
-                                  : const Color(0xFF8A6D1B))),
+                                  ? GlassColors.of(context).green
+                                  : (GlassColors.active(context) ? GlassColors.of(context).goldDark : const Color(0xFF8A6D1B)))),
                     ),
                     // زر حذف البند — يظهر فقط بصلاحية records.delete ومعرّف غير فارغ.
                     if (staffAllowed('records.delete') &&
@@ -597,7 +597,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                         key: ValueKey('anal-del-$i'),
                         icon: const Icon(Icons.delete_outline),
                         iconSize: 18,
-                        color: BrandColors.red,
+                        color: GlassColors.of(context).red,
                         tooltip: 'حذف هذا التحليل',
                         onPressed: () async {
                           // م191/ب-١ — منفذُ حذفٍ ثالث للإيراد نفسه:
@@ -619,7 +619,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                                 ),
                                 FilledButton(
                                   style: FilledButton.styleFrom(
-                                      backgroundColor: BrandColors.red),
+                                      backgroundColor: GlassColors.of(context).red,
+                                      foregroundColor: GlassColors.active(context) ? GlassColors.of(context).brand900 : null),
                                   onPressed: () => Navigator.pop(ctx2, true),
                                   child: const Text('حذف'),
                                 ),
@@ -708,7 +709,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
             child: const Text('إلغاء'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
+            style: FilledButton.styleFrom(backgroundColor: GlassColors.of(context).red,
+                                      foregroundColor: GlassColors.active(context) ? GlassColors.of(context).brand900 : null),
             onPressed: () => Navigator.pop(dctx, true),
             child: const Text('حذف'),
           ),
@@ -812,7 +814,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
               child: const Text('إلغاء'),
             ),
             FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
+              style: FilledButton.styleFrom(backgroundColor: GlassColors.of(context).red,
+                                      foregroundColor: GlassColors.active(context) ? GlassColors.of(context).brand900 : null),
               onPressed: () => Navigator.pop(dctx, true),
               child: const Text('حذف'),
             ),
@@ -899,7 +902,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                 key: const Key('daily-expenses-toggle'),
                 label: 'المصروفات',
                 selected: _showExpenses,
-                selectedColor: BrandColors.red,
+                selectedColor: GlassColors.of(context).red,
                 onTap: () => setState(() => _showExpenses = !_showExpenses),
               ),
             ),
@@ -938,7 +941,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                           },
                         ),
                   filled: true,
-                  fillColor: BrandColors.surface,
+                  fillColor: GlassColors.of(context).surface,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 8),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
@@ -1022,7 +1025,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
               children: [
                 Text(
                   'مقبوضات الموظف ومصروفاته اليوم ورصيد تسليم الدرج.',
-                  style: TextStyle(fontSize: 12, color: BrandColors.mut),
+                  style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
@@ -1057,7 +1060,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
               FilledButton(
                 key: const Key('shift-report-go'),
                 style: FilledButton.styleFrom(
-                  backgroundColor: BrandColors.brand600,
+                  backgroundColor: GlassColors.of(context).brand600,
                 ),
                 onPressed: () => Navigator.pop(dctx, true),
                 child: const Text('توليد وطباعة'),
@@ -1271,7 +1274,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
           FilledButton(
             key: const Key('day-close-confirm'),
             style: FilledButton.styleFrom(
-              backgroundColor: BrandColors.brand600,
+              backgroundColor: GlassColors.of(context).brand600,
             ),
             onPressed: () => Navigator.pop(dctx, true),
             child: const Text('قفل وطباعة'),
@@ -1407,7 +1410,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         label: Text(label, style: const TextStyle(fontSize: 11.5)),
         onDeleted: onClear,
         visualDensity: VisualDensity.compact,
-        backgroundColor: BrandColors.surface,
+        backgroundColor: GlassColors.of(context).surface,
       ),
     );
     return SizedBox(
@@ -1448,7 +1451,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     var onlyRem = _onlyRemaining;
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: BrandColors.surface,
+      backgroundColor: GlassColors.of(context).surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -1465,7 +1468,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
-                        color: BrandColors.brandText,
+                        color: GlassColors.of(context).brandText,
                       ),
                     ),
                   ),
@@ -1496,7 +1499,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.brandText,
+                      color: GlassColors.of(context).brandText,
                     ),
                   ),
                 ),
@@ -1560,21 +1563,21 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.receipt_long_rounded, size: 48, color: BrandColors.faint),
+          Icon(Icons.receipt_long_rounded, size: 48, color: GlassColors.of(context).faint),
           const SizedBox(height: 12),
           Text(
             title,
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w900,
-              color: BrandColors.brandText,
+              color: GlassColors.of(context).brandText,
             ),
           ),
           const SizedBox(height: 6),
           Text(
             sub,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12.5, color: BrandColors.mut),
+            style: TextStyle(fontSize: 12.5, color: GlassColors.of(context).mut),
           ),
         ],
       ),
@@ -1609,16 +1612,16 @@ class _ToolBtn extends StatelessWidget {
               top: -2,
               child: Container(
                 padding: const EdgeInsets.all(4),
-                decoration: const BoxDecoration(
-                  color: BrandColors.gold,
+                decoration: BoxDecoration(
+                  color: GlassColors.of(context).gold,
                   shape: BoxShape.circle,
                 ),
                 child: Text(
                   '$badge',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 9,
                     fontWeight: FontWeight.w900,
-                    color: BrandColors.brand900,
+                    color: GlassColors.of(context).brand900,
                   ),
                 ),
               ),
@@ -1636,24 +1639,28 @@ class _PeriodActionButton extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
-    this.selectedColor = BrandColors.brand,
+    this.selectedColor,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  final Color selectedColor;
+  final Color? selectedColor;
 
   @override
   Widget build(BuildContext context) {
-    final foreground = selected ? Colors.white : BrandColors.ink;
+    final selectedColor = this.selectedColor ?? GlassColors.of(context).brand;
+    final foreground = selected
+        ? (GlassColors.active(context) && selectedColor == GlassColors.of(context).red
+            ? GlassColors.of(context).brand900 : Colors.white)
+        : GlassColors.of(context).ink;
     return Padding(
       padding: const EdgeInsetsDirectional.only(start: 3, end: 3),
       child: Material(
-        color: selected ? selectedColor : BrandColors.surface,
+        color: selected ? selectedColor : GlassColors.of(context).surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: selected ? selectedColor : BrandColors.line),
+          side: BorderSide(color: selected ? selectedColor : GlassColors.of(context).line),
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
@@ -1684,10 +1691,10 @@ class _PeriodActionButton extends StatelessWidget {
                   SizedBox(
                     width: 16,
                     child: selected
-                        ? const Icon(
+                        ? Icon(
                             Icons.check_rounded,
                             size: 14,
-                            color: Colors.white,
+                            color: foreground,
                           )
                         : null,
                   ),
@@ -1712,12 +1719,12 @@ class _ToolBtnShell extends StatelessWidget {
       height: 40,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: BrandColors.surface,
+        color: GlassColors.of(context).surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       child: IconTheme(
-        data: const IconThemeData(size: 20, color: BrandColors.brand),
+        data: IconThemeData(size: 20, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand)),
         child: child,
       ),
     );
@@ -1760,7 +1767,7 @@ class _Header extends StatelessWidget {
             child: Text(
               label,
               maxLines: 1,
-              style: TextStyle(fontSize: 10, color: BrandColors.goldLight),
+              style: TextStyle(fontSize: 10, color: GlassColors.of(context).goldLight),
             ),
           ),
           const SizedBox(height: 2),
@@ -1789,7 +1796,7 @@ class _Header extends StatelessWidget {
         margin: const EdgeInsets.fromLTRB(8, 10, 8, 6),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          gradient: BrandColors.brandGradient,
+          gradient: GlassColors.of(context).brandGradient,
           borderRadius: BorderRadius.circular(16),
           // م359 — الهالةُ على الحافة نفسِها (لا طبقةً فوق البطاقة).
           border: border,
@@ -1801,9 +1808,9 @@ class _Header extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(
+               Icon(
                 Icons.today_rounded,
-                color: BrandColors.goldLight,
+                color: GlassColors.of(context).goldLight,
                 size: 18,
               ),
               const SizedBox(width: 8),
@@ -1819,8 +1826,8 @@ class _Header extends StatelessWidget {
                       '${ledgerTitleFor(date, today: today)} • $dayLabel',
                       key: const Key('ledger-day-label'),
                       maxLines: 1,
-                      style: const TextStyle(
-                        color: BrandColors.goldLight,
+                      style: TextStyle(
+                        color: GlassColors.of(context).goldLight,
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
                       ),
@@ -1839,19 +1846,19 @@ class _Header extends StatelessWidget {
                     color: const Color.fromRGBO(201, 162, 75, .25),
                     borderRadius: BorderRadius.circular(20),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
                         Icons.lock_rounded,
                         size: 12,
-                        color: BrandColors.goldLight,
+                        color: GlassColors.of(context).goldLight,
                       ),
                       SizedBox(width: 3),
                       Text(
                         'مُقفل',
                         style: TextStyle(
-                          color: BrandColors.goldLight,
+                          color: GlassColors.of(context).goldLight,
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,
                         ),
@@ -1880,7 +1887,7 @@ class _Header extends StatelessWidget {
               stat(
                 'الإجمالي (المدفوع)',
                 '${n(tot.paid)} $cur',
-                const Color(0xFF7BE3AE),
+                (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF7BE3AE)),
               ),
               const SizedBox(width: 8),
               stat('كاش', n(tot.paidBy['كاش'] ?? 0), Colors.white),
@@ -1891,7 +1898,7 @@ class _Header extends StatelessWidget {
                 stat(
                   'الدين',
                   n(tot.remaining),
-                  tot.remaining > 0 ? const Color(0xFFF6B4B4) : Colors.white,
+                  tot.remaining > 0 ? (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFF6B4B4)) : Colors.white,
                 ),
               ],
             ],
@@ -1907,16 +1914,16 @@ class _Header extends StatelessWidget {
             // ── صف المصروف: الإجمالي | مصروف كاش | مصروف تحويل ──
             Row(
               children: [
-                stat('المصروف', n(tot.expense), const Color(0xFFF6B4B4)),
+                stat('المصروف', n(tot.expense), (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFF6B4B4))),
                 stat(
                   'مصروف كاش',
                   n(tot.expenseBy['كاش'] ?? 0),
-                  const Color(0xFFF6B4B4),
+                  (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFF6B4B4)),
                 ),
                 stat(
                   'مصروف تحويل',
                   n(tot.expenseBy['تحويل'] ?? 0),
-                  const Color(0xFFF6B4B4),
+                  (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFF6B4B4)),
                 ),
               ],
             ),
@@ -2023,7 +2030,7 @@ class _LedgerTable extends StatelessWidget {
         _HeaderRow(columns: columns, compact: compact),
         Expanded(
           child: ListView.builder(
-            padding: const EdgeInsets.only(bottom: 24),
+            padding: EdgeInsets.only(bottom: GlassColors.active(context) ? 88 : 24),
             itemCount: rows.length,
             itemBuilder: (_, i) => _LedgerRowTile(
               row: rows[i],
@@ -2056,13 +2063,13 @@ class _HeaderRow extends StatelessWidget {
         textAlign: TextAlign.center,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          color: BrandColors.goldLight, fontWeight: FontWeight.w800, fontSize: 10.5,
+        style: TextStyle(
+          color: GlassColors.of(context).goldLight, fontWeight: FontWeight.w800, fontSize: 10.5,
         ),
       ),
     );
     return Container(
-      color: BrandColors.brand,
+      color: GlassColors.active(context) ? GlassColors.of(context).brand700 : GlassColors.of(context).brand,
       padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
       child: Row(children: [for (final column in columns) h(column)]),
     );
@@ -2097,7 +2104,7 @@ class _LedgerRowTile extends StatelessWidget {
       child: Text(
         s, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
         style: TextStyle(
-          fontSize: 10.8, height: 1.1, color: c ?? BrandColors.ink,
+          fontSize: 10.8, height: 1.1, color: c ?? GlassColors.of(context).ink,
           fontWeight: FontWeight.w700,
           fontFeatures: tnum ? const [FontFeature.tabularFigures()] : null,
         ),
@@ -2125,7 +2132,7 @@ class _LedgerRowTile extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 10.8,
                   height: 1.1,
-                  color: exp ? BrandColors.red : BrandColors.brandText,
+                  color: exp ? GlassColors.of(context).red : GlassColors.of(context).brandText,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -2133,7 +2140,7 @@ class _LedgerRowTile extends StatelessWidget {
           ),
         );
       }
-      if (column == _LedgerColumn.clinic) return txt(row.clinic, column, c: BrandColors.mut);
+      if (column == _LedgerColumn.clinic) return txt(row.clinic, column, c: GlassColors.of(context).mut);
       if (column == _LedgerColumn.payment) {
         return Expanded(
           flex: _ledgerFlex(column),
@@ -2145,16 +2152,16 @@ class _LedgerRowTile extends StatelessWidget {
                         FittedBox(fit: BoxFit.scaleDown, child: _PayChip(row.effectiveMethod.isEmpty ? row.payment : row.effectiveMethod)),
                         const SizedBox(height: 1),
                         Text(row.remaining <= 0 ? 'دفعة نهائية' : 'دفعة دين', maxLines: 1,
-                          style: TextStyle(fontSize: 7.5, fontWeight: FontWeight.w700, color: BrandColors.mut2)),
+                          style: TextStyle(fontSize: 7.5, fontWeight: FontWeight.w700, color: GlassColors.of(context).mut2)),
                       ])
                     : FittedBox(fit: BoxFit.scaleDown, child: _PayChip(row.payment)),
           ),
         );
       }
-      if (column == _LedgerColumn.value) return txt(exp ? '- ${n(row.value)}' : n(row.value), column, c: exp ? BrandColors.red : null, tnum: true);
-      if (column == _LedgerColumn.paid) return txt(exp ? '—' : n(row.paid), column, c: exp ? null : BrandColors.green, tnum: true);
+      if (column == _LedgerColumn.value) return txt(exp ? '- ${n(row.value)}' : n(row.value), column, c: exp ? GlassColors.of(context).red : null, tnum: true);
+      if (column == _LedgerColumn.paid) return txt(exp ? '—' : n(row.paid), column, c: exp ? null : GlassColors.of(context).green, tnum: true);
       return txt(exp ? '—' : n(row.remaining), column,
-          c: exp ? null : row.remaining > 0 ? BrandColors.red : BrandColors.mut, tnum: true);
+          c: exp ? null : row.remaining > 0 ? GlassColors.of(context).red : GlassColors.of(context).mut, tnum: true);
     }
     return GestureDetector(
       onLongPress: onMenu == null ? null : () => onMenu!(row),
@@ -2182,7 +2189,7 @@ class _LedgerRowTile extends StatelessWidget {
                   margin: const EdgeInsets.only(top: 8),
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF7F8F8),
+                    color: (GlassColors.active(context) ? GlassColors.of(context).surface2 : const Color(0xFFF7F8F8)),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
@@ -2191,7 +2198,7 @@ class _LedgerRowTile extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
-                      color: BrandColors.brandText,
+                      color: GlassColors.of(context).brandText,
                     ),
                   ),
                 ),
@@ -2218,10 +2225,10 @@ class _PayChip extends StatelessWidget {
         ? const Color.fromRGBO(184, 134, 11, .12)
         : const Color.fromRGBO(30, 122, 82, .10);
     final fg = (isDebt || isExpense)
-        ? BrandColors.red
+        ? GlassColors.of(context).red
         : isDebtPay
-        ? BrandColors.goldDark
-        : BrandColors.green;
+        ? GlassColors.of(context).goldDark
+        : GlassColors.of(context).green;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(

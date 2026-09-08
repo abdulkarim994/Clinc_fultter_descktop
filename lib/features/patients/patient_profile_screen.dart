@@ -5,6 +5,7 @@
 /// config.treatmentPlans (تُدمج بنيوياً عبر المزامنة).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async' show unawaited;
 import 'dart:math' as math;
 import 'dart:typed_data' show Uint8List;
@@ -16,7 +17,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app/data_revision.dart' show bumpDataRevision;
 import '../../app/providers.dart';
 import '../../data/license/clinic_access.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
@@ -523,7 +523,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
     Widget cell(String label, num v, Color color) => Column(
       children: [
-        Text(label, style: TextStyle(fontSize: 10.5, color: BrandColors.mut2)),
+        Text(label, style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2)),
         const SizedBox(height: 2),
         Text(
           n(v),
@@ -539,7 +539,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     return Container(
       key: Key('debt-card-$id'),
       decoration: BoxDecoration(
-        color: BrandColors.surface,
+        color: GlassColors.of(context).surface,
         borderRadius: BorderRadius.circular(16),
         // حد ملون بالحالة — rgba(45,212,160,.5) / rgba(255,68,85,.5).
         border: Border.all(
@@ -547,9 +547,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               ? const Color.fromRGBO(45, 212, 160, .5)
               : const Color.fromRGBO(255, 68, 85, .5),
         ),
-        boxShadow: const [
+        boxShadow:  [
           BoxShadow(
-            color: Color.fromRGBO(10, 48, 36, .06),
+            color: (GlassColors.active(context) ? GlassColors.of(context).brand900.withValues(alpha: .06) : const Color.fromRGBO(10, 48, 36, .06)),
             blurRadius: 8,
             offset: Offset(0, 2),
           ),
@@ -584,17 +584,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                             // العنوان الرئيسي: اسم المعالجة.
                             Text(
                               '${jsOr(d['service'], 'دين')}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w900,
-                                color: Color(0xFFC9A24B),
+                                color: (GlassColors.active(context) ? GlassColors.of(context).gold : const Color(0xFFC9A24B)),
                               ),
                             ),
                             _statusChip(isPaid, remaining, total, paid),
                             if (isPros)
                               _miniBadge(
                                 'تركيبات',
-                                const Color(0xFF1B5E47),
+                                (GlassColors.active(context) ? GlassColors.of(context).brandIcon : const Color(0xFF1B5E47)),
                                 const Color.fromRGBO(27, 94, 71, .1),
                                 const Color.fromRGBO(27, 94, 71, .25),
                               ),
@@ -605,7 +605,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           '${d['date'] ?? ''}',
                           style: TextStyle(
                             fontSize: 10.5,
-                            color: BrandColors.mut2,
+                            color: GlassColors.of(context).mut2,
                           ),
                         ),
                       ],
@@ -619,15 +619,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         'المتبقي',
                         style: TextStyle(
                           fontSize: 9.5,
-                          color: BrandColors.mut2,
+                          color: GlassColors.of(context).mut2,
                         ),
                       ),
                       Text(
                         n(remaining),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w900,
-                          color: Color(0xFFDC2626),
+                          color: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFDC2626)),
                         ),
                       ),
                     ],
@@ -638,7 +638,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     Container(
                       height: 30,
                       decoration: BoxDecoration(
-                        gradient: BrandColors.brandGradient,
+                        gradient: GlassColors.of(context).brandGradient,
                         borderRadius: BorderRadius.circular(50),
                       ),
                       child: Material(
@@ -678,7 +678,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     child: Icon(
                       Icons.keyboard_arrow_down_rounded,
                       size: 20,
-                      color: BrandColors.mut,
+                      color: GlassColors.of(context).mut,
                     ),
                   ),
                   // كبب الخيارات (نفس أفعاله).
@@ -692,7 +692,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                       icon: Icon(
                         Icons.more_vert_rounded,
                         size: 17,
-                        color: BrandColors.mut2,
+                        color: GlassColors.of(context).mut2,
                       ),
                       onSelected: (v) {
                         switch (v) {
@@ -736,8 +736,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                 minHeight: 4,
                 backgroundColor: const Color.fromRGBO(15, 42, 32, .08),
                 color: isPaid
-                    ? const Color(0xFF1E7A52)
-                    : const Color(0xFFC9A24B),
+                    ? (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF1E7A52))
+                    : (GlassColors.active(context) ? GlassColors.of(context).gold : const Color(0xFFC9A24B)),
               ),
             ),
           ),
@@ -753,16 +753,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: cell('الإجمالي', total, const Color(0xFFB45309)),
+                        child: cell('الإجمالي', total, (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB45309))),
                       ),
                       Expanded(
-                        child: cell('المدفوع', paid, const Color(0xFF065F46)),
+                        child: cell('المدفوع', paid, (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46))),
                       ),
                       Expanded(
                         child: cell(
                           'المتبقي',
                           remaining,
-                          const Color(0xFFDC2626),
+                          (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFDC2626)),
                         ),
                       ),
                     ],
@@ -777,15 +777,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                       minHeight: 8,
                       backgroundColor: const Color.fromRGBO(15, 42, 32, .08),
                       color: isPaid
-                          ? const Color(0xFF1E7A52)
-                          : const Color(0xFFC9A24B),
+                          ? (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF1E7A52))
+                          : (GlassColors.active(context) ? GlassColors.of(context).gold : const Color(0xFFC9A24B)),
                     ),
                   ),
                   const SizedBox(height: 4),
                   Center(
                     child: Text(
                       '$pct% مسدد',
-                      style: TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+                      style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -811,20 +811,20 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final (bg, fg, border, label) = isPaid
         ? (
             const Color.fromRGBO(45, 212, 160, .12),
-            const Color(0xFF1E7A52),
+            (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF1E7A52)),
             const Color.fromRGBO(45, 212, 160, .28),
             'مسدد',
           )
         : partial
         ? (
             const Color.fromRGBO(255, 149, 0, .12),
-            const Color(0xFFB8860B),
+            (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB8860B)),
             const Color.fromRGBO(255, 149, 0, .28),
             'جزئي',
           )
         : (
             const Color.fromRGBO(255, 68, 85, .12),
-            const Color(0xFFC0392B),
+            (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFC0392B)),
             const Color.fromRGBO(255, 68, 85, .28),
             'غير مسدد',
           );
@@ -876,14 +876,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 13, color: const Color(0xFF9C7A2E)),
+              Icon(icon, size: 13, color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : const Color(0xFF9C7A2E))),
               const SizedBox(width: 5),
               Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFF9C7A2E),
+                  color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : const Color(0xFF9C7A2E)),
                 ),
               ),
             ],
@@ -974,7 +974,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     ),
                     Text(
                       fill(t['msg']),
-                      style: TextStyle(fontSize: 11, color: BrandColors.mut),
+                      style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
                     ),
                   ],
                 ),
@@ -1115,8 +1115,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           Container(
             key: const Key('pp-statusbar-cap'),
             height: MediaQuery.paddingOf(context).top,
-            decoration: const BoxDecoration(
-              gradient: BrandColors.brandGradient,
+            decoration: BoxDecoration(
+              gradient: GlassColors.of(context).brandGradient,
             ),
           ),
           Expanded(
@@ -1132,10 +1132,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   Row(
                     children: [
                       Material(
-                        color: BrandColors.surface,
+                        color: GlassColors.of(context).surface,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(color: BrandColors.line),
+                          side: BorderSide(color: GlassColors.of(context).line),
                         ),
                         child: InkWell(
                           key: const Key('pp-back'),
@@ -1159,7 +1159,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w900,
-                                color: BrandColors.brandText,
+                                color: GlassColors.of(context).brandText,
                               ),
                             ),
                             if (clinic.isNotEmpty)
@@ -1167,7 +1167,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 clinic,
                                 style: TextStyle(
                                   fontSize: 11,
-                                  color: BrandColors.mut,
+                                  color: GlassColors.of(context).mut,
                                 ),
                               ),
                             // ── م383 — رقمُ الملفّ ────────────────────────
@@ -1198,7 +1198,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           icon: Icon(
                             Icons.call_rounded,
                             size: 19,
-                            color: BrandColors.brandIcon,
+                            color: GlassColors.of(context).brandIcon,
                           ),
                         ),
                       // م121 — المعلومات الطبية صلاحية مستقلة (خصوصية صحية).
@@ -1211,15 +1211,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           icon: Icon(
                             Icons.info_outline_rounded,
                             size: 19,
-                            color: BrandColors.brandIcon,
+                            color: GlassColors.of(context).brandIcon,
                           ),
                         ),
                       Material(
-                        color: BrandColors.gold.withValues(alpha: .12),
+                        color: GlassColors.of(context).gold.withValues(alpha: .12),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                           side: BorderSide(
-                            color: BrandColors.gold.withValues(alpha: .3),
+                            color: GlassColors.of(context).gold.withValues(alpha: .3),
                           ),
                         ),
                         child: InkWell(
@@ -1263,7 +1263,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                           style: TextStyle(
                                             fontSize: 11.5,
                                             fontWeight: FontWeight.w800,
-                                            color: BrandColors.mut,
+                                            color: GlassColors.of(context).mut,
                                           ),
                                         )
                                       // م202 — المضغوط على الكمبيوتر:
@@ -1281,13 +1281,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                               'الإجمالي',
                                               // م235 — يضمّ قيمةَ التحاليل.
                                               n(agg.grossTotal + anal),
-                                              BrandColors.mut,
+                                              GlassColors.of(context).mut,
                                             ),
                                             const SizedBox(width: 14),
                                             _miniStat(
                                               'المدفوع',
                                               n(agg.total + anal),
-                                              const Color(0xFF065F46),
+                                              (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46)),
                                             ),
                                             const SizedBox(width: 14),
                                             _miniStat(
@@ -1296,17 +1296,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                   ? n(agg.debtRemaining)
                                                   : '0',
                                               agg.debtRemaining > 0
-                                                  ? BrandColors.red
-                                                  : const Color(0xFF16A34A),
+                                                  ? GlassColors.of(context).red
+                                                  : (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
                                             ),
                                             if (stages.isNotEmpty) ...[
                                               const SizedBox(width: 14),
                                               Text(
                                                 'خطة $tpDone/${stages.length}',
-                                                style: const TextStyle(
+                                                style: TextStyle(
                                                   fontSize: 12,
                                                   fontWeight: FontWeight.w800,
-                                                  color: Color(0xFF16A34A),
+                                                  color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
                                                 ),
                                               ),
                                             ],
@@ -1322,13 +1322,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                 'الإجمالي',
                                                 // م235 — يضمّ التحاليل.
                                                 n(agg.grossTotal + anal),
-                                                BrandColors.mut,
+                                                GlassColors.of(context).mut,
                                               ),
                                               _miniDot(),
                                               _miniStat(
                                                 'المدفوع',
                                                 n(agg.total + anal),
-                                                const Color(0xFF065F46),
+                                                (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46)),
                                               ),
                                               _miniDot(),
                                               _miniStat(
@@ -1337,17 +1337,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                     ? n(agg.debtRemaining)
                                                     : '0',
                                                 agg.debtRemaining > 0
-                                                    ? BrandColors.red
-                                                    : const Color(0xFF16A34A),
+                                                    ? GlassColors.of(context).red
+                                                    : (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
                                               ),
                                               if (stages.isNotEmpty) ...[
                                                 _miniDot(),
                                                 Text(
                                                   'خطة $tpDone/${stages.length}',
-                                                  style: const TextStyle(
+                                                  style: TextStyle(
                                                     fontSize: 11,
                                                     fontWeight: FontWeight.w700,
-                                                    color: Color(0xFF16A34A),
+                                                    color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
                                                   ),
                                                 ),
                                               ],
@@ -1360,7 +1360,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                       ? Icons.keyboard_arrow_up_rounded
                                       : Icons.keyboard_arrow_down_rounded,
                                   size: 19,
-                                  color: BrandColors.mut,
+                                  color: GlassColors.of(context).mut,
                                 ),
                               ],
                             ),
@@ -1398,8 +1398,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                     1.3,
                                   );
                               final debtColor = agg.debtRemaining > 0
-                                  ? BrandColors.red
-                                  : const Color(0xFF16A34A);
+                                  ? GlassColors.of(context).red
+                                  : (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A));
                               return Padding(
                                 padding: EdgeInsets.fromLTRB(
                                     14, 0, 14, wide ? 10 : 14),
@@ -1414,14 +1414,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                 // م235 — يضمّ التحاليل.
                                                 n(agg.grossTotal + anal),
                                                 cur,
-                                                BrandColors.mut,
+                                                GlassColors.of(context).mut,
                                                 key: const Key('pp-total'),
                                               ),
                                               _ppStatWide(
                                                 'المدفوع',
                                                 n(agg.total + anal),
                                                 cur,
-                                                const Color(0xFF065F46),
+                                                (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46)),
                                                 key: const Key('pp-paid'),
                                               ),
                                               _ppStatWide(
@@ -1472,22 +1472,20 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                               163, 74, .22)),
                                                     ),
                                                     child: Row(children: [
-                                                      const Icon(
+                                                       Icon(
                                                           Icons
                                                               .checklist_rounded,
                                                           size: 13,
-                                                          color: Color(
-                                                              0xFF16A34A)),
+                                                          color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A))),
                                                       const SizedBox(width: 5),
                                                       Text(
                                                         'خطة $tpDone/'
                                                         '${stages.length}',
-                                                        style: const TextStyle(
+                                                        style: TextStyle(
                                                           fontSize: 12,
                                                           fontWeight:
                                                               FontWeight.w800,
-                                                          color: Color(
-                                                              0xFF16A34A),
+                                                          color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
                                                         ),
                                                       ),
                                                     ]),
@@ -1500,14 +1498,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                 // م235 — يضمّ التحاليل.
                                                 n(agg.grossTotal + anal),
                                                 cur,
-                                                BrandColors.mut,
+                                                GlassColors.of(context).mut,
                                                 key: const Key('pp-total'),
                                               ),
                                               _ppStat(
                                                 'المدفوع',
                                                 n(agg.total + anal),
                                                 cur,
-                                                const Color(0xFF065F46),
+                                                (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46)),
                                                 key: const Key('pp-paid'),
                                               ),
                                               _ppStat(
@@ -1554,20 +1552,20 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                             const EdgeInsets.only(top: 8),
                                         child: Row(
                                           children: [
-                                            const Icon(
+                                             Icon(
                                               Icons.checklist_rounded,
                                               size: 12,
-                                              color: Color(0xFF16A34A),
+                                              color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
                                             ),
                                             const SizedBox(width: 4),
                                             Text(
                                               'خطة علاج: $tpDone/'
                                               '${stages.length} مرحلة',
                                               key: const Key('pp-plan-line'),
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 fontSize: 11.5,
                                                 fontWeight: FontWeight.w700,
-                                                color: Color(0xFF16A34A),
+                                                color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
                                               ),
                                             ),
                                           ],
@@ -1619,9 +1617,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                       title: 'خطة العلاج',
                       trailing: IconButton(
                         key: const Key('tp-add'),
-                        icon: const Icon(
+                        icon: Icon(
                           Icons.add_circle_rounded,
-                          color: BrandColors.brand600,
+                          color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600),
                         ),
                         onPressed: () async {
                           final ctl = TextEditingController();
@@ -1674,7 +1672,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 'لا توجد مراحل — أضف مرحلة',
                                 style: TextStyle(
                                   fontSize: 12,
-                                  color: BrandColors.mut2,
+                                  color: GlassColors.of(context).mut2,
                                 ),
                               ),
                             )
@@ -1710,10 +1708,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                     // في TreatmentPlan.vue): stages.splice(i, 1).
                                     secondary: IconButton(
                                       key: Key('tp-remove-$i'),
-                                      icon: const Icon(
+                                      icon: Icon(
                                         Icons.close_rounded,
                                         size: 16,
-                                        color: Color(0xFFDC2626),
+                                        color: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFDC2626)),
                                       ),
                                       tooltip: 'حذف المرحلة',
                                       onPressed: () {
@@ -1764,17 +1762,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 34),
                         child: Column(
                           children: [
-                            const Icon(
+                             Icon(
                               Icons.check_rounded,
                               size: 40,
-                              color: Color(0xFF1E7A52),
+                              color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF1E7A52)),
                             ),
                             const SizedBox(height: 8),
                             Text(
                               'لا توجد ديون',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: BrandColors.mut2,
+                                color: GlassColors.of(context).mut2,
                               ),
                             ),
                           ],
@@ -1801,7 +1799,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                             width: 5,
                             height: 17,
                             decoration: BoxDecoration(
-                              color: BrandColors.gold,
+                              color: GlassColors.of(context).gold,
                               borderRadius: BorderRadius.circular(4),
                             ),
                           ),
@@ -1809,10 +1807,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           Expanded(
                             child: Text(
                               'السجلات (${allEntries.length})',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 13.5,
-                                color: BrandColors.brand900,
+                                color: GlassColors.of(context).brand900,
                               ),
                             ),
                           ),
@@ -1826,7 +1824,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           'لا سجلات بعد',
                           style: TextStyle(
                             fontSize: 12,
-                            color: BrandColors.mut2,
+                            color: GlassColors.of(context).mut2,
                           ),
                         ),
                       )
@@ -2030,9 +2028,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       margin: const EdgeInsets.symmetric(vertical: 4),
       height: cardH,
       decoration: BoxDecoration(
-        color: BrandColors.surface,
+        color: GlassColors.of(context).surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       child: Stack(
         children: [
@@ -2108,7 +2106,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                           cross,
                                           quadrantColor: (q) =>
                                               _palmerColors[q] ??
-                                              BrandColors.brand600,
+                                              GlassColors.of(context).brand600,
                                           scale: 1.15,
                                         ),
                                       ),
@@ -2127,7 +2125,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                         ),
                                         color:
                                             _palmerColors[g.quadrant] ??
-                                            BrandColors.brand600,
+                                            GlassColors.of(context).brand600,
                                         scale: 0.7,
                                       ),
                                   ];
@@ -2155,10 +2153,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
                               color: isCash
-                                  ? const Color(0xFF22C55E)
+                                  ? (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF22C55E))
                                   : isDebtRow
-                                  ? BrandColors.red
-                                  : BrandColors.brandText,
+                                  ? GlassColors.of(context).red
+                                  : GlassColors.of(context).brandText,
                             ),
                           ),
                         ),
@@ -2168,7 +2166,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                             key: Key('rr-inst-$i'),
                             style: TextStyle(
                               fontSize: 11.5,
-                              color: BrandColors.mut2,
+                              color: GlassColors.of(context).mut2,
                             ),
                           ),
                       ],
@@ -2207,7 +2205,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               ' $cur',
                               style: TextStyle(
                                 fontSize: 13,
-                                color: BrandColors.mut2,
+                                color: GlassColors.of(context).mut2,
                               ),
                             ),
                           ],
@@ -2217,7 +2215,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           fmtDisplayDate('${e['date'] ?? ''}'),
                           style: TextStyle(
                             fontSize: 12,
-                            color: BrandColors.mut2,
+                            color: GlassColors.of(context).mut2,
                           ),
                         ),
                       ],
@@ -2235,7 +2233,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     icon: Icon(
                       Icons.more_vert_rounded,
                       size: 17,
-                      color: BrandColors.mut2,
+                      color: GlassColors.of(context).mut2,
                     ),
                     onSelected: (v) {
                       switch (v) {
@@ -2314,17 +2312,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           value: 'debt',
                           child: Row(
                             children: [
-                              const Icon(
+                               Icon(
                                 Icons.error_outline_rounded,
                                 size: 15,
-                                color: Color(0xFF0E7490),
+                                color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : const Color(0xFF0E7490)),
                               ),
                               const SizedBox(width: 8),
                               Text(
                                 'الدين المرتبط',
                                 style: TextStyle(
                                   fontSize: 12.5,
-                                  color: const Color(0xFF0E7490),
+                                  color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : const Color(0xFF0E7490)),
                                 ),
                               ),
                             ],
@@ -2334,19 +2332,19 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                       PopupMenuItem(
                         key: Key('rr-del-$i'),
                         value: 'delete',
-                        child: const Row(
+                        child: Row(
                           children: [
                             Icon(
                               Icons.delete_outline_rounded,
                               size: 15,
-                              color: BrandColors.red,
+                              color: GlassColors.of(context).red,
                             ),
                             SizedBox(width: 8),
                             Text(
                               'حذف السجل',
                               style: TextStyle(
                                 fontSize: 12.5,
-                                color: BrandColors.red,
+                                color: GlassColors.of(context).red,
                               ),
                             ),
                           ],
@@ -2371,13 +2369,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   if (isModified)
                     topBadge(
                       'معدل',
-                      BrandColors.goldDark,
+                      GlassColors.of(context).goldDark,
                       key: Key('rr-modified-$i'),
                       onTap: () => _showAuditLog(e),
                     ),
-                  if (isP) topBadge('تركيبات', BrandColors.goldDark),
+                  if (isP) topBadge('تركيبات', GlassColors.of(context).goldDark),
                   if (linkedDebt != null && linkedDebt['status'] != 'paid')
-                    topBadge('دين', BrandColors.red),
+                    topBadge('دين', GlassColors.of(context).red),
                   // م380/هـ — 🔴 **وسمُ «مسدَّد» للدَّين المدفوع بالكامل.**
                   //
                   //   صارت هذه الصفوفُ تُعرض (قرارُ المالك: الخيار «أ»)
@@ -2385,7 +2383,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   //   الترويسة. وبلا وسمٍ يقرؤها الطبيبُ **دَيناً قائماً**
                   //   فيطالب مريضاً سدّد — وذلك أسوأُ من إخفائها.
                   if (linkedDebt != null && linkedDebt['status'] == 'paid')
-                    topBadge('مسدَّد', BrandColors.brandIcon,
+                    topBadge('مسدَّد', GlassColors.of(context).brandIcon,
                         key: Key('rr-debt-paid-$i')),
                 ],
               ),
@@ -2481,7 +2479,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     }) => ListTile(
       key: key,
       dense: true,
-      leading: Icon(icon, size: 18, color: color ?? BrandColors.brandIcon),
+      leading: Icon(icon, size: 18, color: color ?? GlassColors.of(context).brandIcon),
       title: Text(
         label,
         style: TextStyle(
@@ -2515,10 +2513,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                 Expanded(
                   child: Text(
                     name,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.goldDark,
+                      color: GlassColors.of(context).goldDark,
                     ),
                   ),
                 ),
@@ -2588,7 +2586,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             Icons.delete_outline_rounded,
             'حذف المريض',
             _deletePatient,
-            color: BrandColors.red,
+            color: GlassColors.of(context).red,
           ),
           const SizedBox(height: 8),
         ],
@@ -2604,7 +2602,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     }
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: BrandColors.surface,
+      backgroundColor: GlassColors.of(context).surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -2638,17 +2636,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             padding: const EdgeInsets.all(14),
             child: Text('لا توجد مواعيد محجوزة قادمة',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: BrandColors.mut2)),
+                style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2)),
           )
         else
           for (final a in appts)
             Container(
               margin: const EdgeInsets.symmetric(vertical: 3),
               child: Material(
-                color: BrandColors.surface,
+                color: GlassColors.of(context).surface,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(color: BrandColors.line, width: .7),
+                  side: BorderSide(color: GlassColors.of(context).line, width: .7),
                 ),
                 child: ListTile(
                 key: Key('pp-appt-${a['id']}'),
@@ -2665,10 +2663,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                 subtitle: Text(
                   '${'${a['clinic'] ?? ''}'.isNotEmpty ? '${a['clinic']} • ' : ''}'
                   '${apptStatusLabel('${a['status'] ?? 'pending'}')}',
-                  style: TextStyle(fontSize: 11, color: BrandColors.mut),
+                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
                 ),
                 trailing: Icon(Icons.arrow_back_ios_new_rounded,
-                    size: 12, color: BrandColors.faint),
+                    size: 12, color: GlassColors.of(context).faint),
                 // النقر يأخذ ليوم الحجز في تبويب المواعيد (طلب المالك).
                 onTap: () => _goToApptDay('${a['date'] ?? ''}'),
               ),
@@ -2714,12 +2712,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           key: const Key('pp-fab-pay'),
           tooltip: 'تسجيل دفعة',
           icon: Icons.payments_rounded,
-          gradient: const LinearGradient(
+          gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomLeft,
-            colors: [BrandColors.gold, BrandColors.goldDark],
+            colors: [GlassColors.of(context).gold, GlassColors.of(context).goldDark],
           ),
-          glowColor: BrandColors.gold,
+          glowColor: GlassColors.of(context).gold,
           onTap: () => _payFromFab(activeDebts),
         );
       case 'appts':
@@ -2775,7 +2773,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final cur = ref.read(currencyProvider);
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: BrandColors.surface,
+      backgroundColor: GlassColors.of(context).surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -2783,27 +2781,27 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
+             Padding(
               padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
               child: Text('اختر الدين لتسجيل الدفعة',
                   style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.goldDark)),
+                      color: GlassColors.of(context).goldDark)),
             ),
             for (final d in activeDebts)
               ListTile(
                 key: Key('pp-fab-pay-${d['id']}'),
                 dense: true,
-                leading: const Icon(Icons.payments_rounded,
-                    size: 18, color: BrandColors.goldDark),
+                leading: Icon(Icons.payments_rounded,
+                    size: 18, color: GlassColors.of(context).goldDark),
                 title: Text('${d['service'] ?? d['name'] ?? 'دين'}',
                     style: const TextStyle(
                         fontSize: 12.5, fontWeight: FontWeight.w700)),
                 subtitle: Text(
                     'المتبقي: ${n(jsNumOr0(d['remaining']))} $cur',
-                    style: const TextStyle(
-                        fontSize: 11, color: BrandColors.red)),
+                    style: TextStyle(
+                        fontSize: 11, color: GlassColors.of(context).red)),
                 onTap: () {
                   Navigator.pop(sheetCtx);
                   _payInstallment(d);
@@ -3164,7 +3162,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       children: [
         Text(
           '$label ',
-          style: TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+          style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
         ),
         Text(
           value,
@@ -3180,7 +3178,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   Widget _miniDot() => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 6),
-    child: Text('•', style: TextStyle(fontSize: 11, color: BrandColors.faint)),
+    child: Text('•', style: TextStyle(fontSize: 11, color: GlassColors.of(context).faint)),
   );
 
   /// م202 — **خليةُ الملخص للكمبيوتر: أفقيةٌ لا عمودية.**
@@ -3232,7 +3230,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
-                    color: BrandColors.mut2,
+                    color: GlassColors.of(context).mut2,
                   ),
                 ),
               ),
@@ -3264,7 +3262,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         Text(
                           cur,
                           style: TextStyle(
-                              fontSize: 10.5, color: BrandColors.mut2),
+                              fontSize: 10.5, color: GlassColors.of(context).mut2),
                         ),
                       ],
                     ],
@@ -3307,7 +3305,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             children: [
               Text(
                 label,
-                style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
               ),
               const SizedBox(height: 1),
               FittedBox(
@@ -3330,7 +3328,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                       Text(
                         cur,
                         style:
-                            TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+                            TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
                       ),
                     ],
                   ],
@@ -3344,7 +3342,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   Widget _tcCard(TreatmentCardGroup c, String Function(Object?) n) {
-    final colors = _tcColors[c.colorIdx];
+    final palette = GlassColors.of(context);
+    final colors = GlassColors.active(context)
+        ? (palette.surface2, palette.line, palette.brandText)
+        : _tcColors[c.colorIdx];
     return InkWell(
       key: Key('tc-card-${c.service}'),
       borderRadius: BorderRadius.circular(12),
@@ -3403,11 +3404,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2.5),
         child: Material(
-          color: on ? BrandColors.goldDark : BrandColors.surface,
+          color: on ? (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).goldDark) : GlassColors.of(context).surface,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(24),
             side: BorderSide(
-              color: on ? BrandColors.goldDark : BrandColors.line,
+              color: on ? GlassColors.of(context).goldDark : GlassColors.of(context).line,
             ),
           ),
           child: InkWell(
@@ -3422,7 +3423,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   Icon(
                     icon,
                     size: 12,
-                    color: on ? Colors.white : BrandColors.mut,
+                    color: on ? Colors.white : GlassColors.of(context).mut,
                   ),
                   const SizedBox(width: 3),
                   Flexible(
@@ -3433,7 +3434,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
-                        color: on ? Colors.white : BrandColors.mut,
+                        color: on ? Colors.white : GlassColors.of(context).mut,
                       ),
                     ),
                   ),
@@ -3460,10 +3461,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             ),
             Text(
               '${n(c.paidTotal)} $cur',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w900,
-                color: BrandColors.goldDark,
+                color: GlassColors.of(context).goldDark,
               ),
             ),
           ],
@@ -3478,9 +3479,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   margin: const EdgeInsets.symmetric(vertical: 3),
                   padding: const EdgeInsets.all(9),
                   decoration: BoxDecoration(
-                    color: BrandColors.surface2,
+                    color: GlassColors.of(context).surface2,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: BrandColors.line),
+                    border: Border.all(color: GlassColors.of(context).line),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -3502,8 +3503,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               fontSize: 11.5,
                               fontWeight: FontWeight.w800,
                               color: r.paid >= r.amount
-                                  ? const Color(0xFF16A34A)
-                                  : BrandColors.red,
+                                  ? (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A))
+                                  : GlassColors.of(context).red,
                             ),
                           ),
                         ],
@@ -3513,7 +3514,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           'المخبر ${n(r.labValue)} · الطبيب ${n(r.doctorShare)} · العيادة ${n(r.clinicShare)}',
                           style: TextStyle(
                             fontSize: 11.5,
-                            color: BrandColors.mut2,
+                            color: GlassColors.of(context).mut2,
                           ),
                         ),
                       if (r.debt != null &&
@@ -3525,7 +3526,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
-                            color: BrandColors.mut,
+                            color: GlassColors.of(context).mut,
                           ),
                         ),
                         for (final inst
@@ -3537,7 +3538,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                             '· ${inst['date'] ?? ''} — ${n(jsNumOr0(inst['amount']))} $cur',
                             style: TextStyle(
                               fontSize: 11.5,
-                              color: BrandColors.mut2,
+                              color: GlassColors.of(context).mut2,
                             ),
                           ),
                       ],
@@ -3580,7 +3581,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: BrandColors.surface,
+        backgroundColor: GlassColors.of(context).surface,
         title: const Text(
           'سجل التعديلات',
           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
@@ -3590,7 +3591,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           child: entries.isEmpty
               ? Text(
                   'لا توجد تعديلات مسجّلة لهذا السجل.',
-                  style: TextStyle(fontSize: 12.5, color: BrandColors.mut2),
+                  style: TextStyle(fontSize: 12.5, color: GlassColors.of(context).mut2),
                 )
               : Column(
                   mainAxisSize: MainAxisSize.min,
@@ -3600,9 +3601,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         margin: const EdgeInsets.only(bottom: 8),
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: BrandColors.surface2,
+                          color: GlassColors.of(context).surface2,
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: BrandColors.line),
+                          border: Border.all(color: GlassColors.of(context).line),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -3623,7 +3624,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                   fmtWhen(a['at']),
                                   style: TextStyle(
                                     fontSize: 10.5,
-                                    color: BrandColors.mut2,
+                                    color: GlassColors.of(context).mut2,
                                   ),
                                 ),
                               ],
@@ -3638,7 +3639,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: BrandColors.red,
+                                      color: GlassColors.of(context).red,
                                     ),
                                   ),
                                 ),
@@ -3654,10 +3655,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                     '${a['new'] ?? '—'}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
-                                      color: BrandColors.green,
+                                      color: GlassColors.of(context).green,
                                     ),
                                   ),
                                 ),
@@ -3785,14 +3786,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: BrandColors.gold.withValues(alpha: .12),
+                        color: GlassColors.of(context).gold.withValues(alpha: .12),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Text(
+                      child: Text(
                         'لا يمكن تغيير نوع المعالجة لأن هذه العملية تحتوي على دفعات أو رصيد دين.',
                         style: TextStyle(
                           fontSize: 11.5,
-                          color: Color(0xFFA16207),
+                          color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : const Color(0xFFA16207)),
                         ),
                       ),
                     ),
@@ -3838,9 +3839,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: BrandColors.surface2,
+                        color: GlassColors.of(context).surface2,
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: BrandColors.line),
+                        border: Border.all(color: GlassColors.of(context).line),
                       ),
                       child: Column(
                         children: [
@@ -3867,8 +3868,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               FilledButton(
                 key: const Key('edit-amount-save'),
                 style: FilledButton.styleFrom(
-                  backgroundColor: BrandColors.gold,
-                  foregroundColor: BrandColors.brand900,
+                  backgroundColor: GlassColors.of(context).gold,
+                  foregroundColor: GlassColors.of(context).brand900,
                 ),
                 onPressed: () => Navigator.pop(context, true),
                 child: const Text('حفظ'),
@@ -3923,7 +3924,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         Expanded(
           child: Text(
             label,
-            style: TextStyle(fontSize: 11.5, color: BrandColors.mut),
+            style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
           ),
         ),
         Text(
@@ -4003,12 +4004,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.brandIcon,
+                      color: GlassColors.of(context).brandIcon,
                     ),
                   ),
                   const SizedBox(width: 4),
                   Icon(Icons.local_printshop_rounded,
-                      size: 13, color: BrandColors.brandIcon),
+                      size: 13, color: GlassColors.of(context).brandIcon),
                 ],
               ),
             ),
@@ -4022,7 +4023,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
                 child: Icon(Icons.edit_rounded,
-                    size: 13, color: BrandColors.mut),
+                    size: 13, color: GlassColors.of(context).mut),
               ),
             ),
           ],
@@ -4048,7 +4049,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
                 decoration: TextDecoration.underline,
-                color: BrandColors.mut,
+                color: GlassColors.of(context).mut,
               ),
             ),
           ),
@@ -4062,7 +4063,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
                 decoration: TextDecoration.underline,
-                color: BrandColors.mut,
+                color: GlassColors.of(context).mut,
               ),
             ),
           ),
@@ -4324,7 +4325,7 @@ class _Section extends StatelessWidget {
                   width: 5,
                   height: 17,
                   decoration: BoxDecoration(
-                    color: BrandColors.gold,
+                    color: GlassColors.of(context).gold,
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
@@ -4332,10 +4333,10 @@ class _Section extends StatelessWidget {
                 Expanded(
                   child: Text(
                     title,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 13.5,
-                      color: BrandColors.brand900,
+                      color: GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900,
                     ),
                   ),
                 ),

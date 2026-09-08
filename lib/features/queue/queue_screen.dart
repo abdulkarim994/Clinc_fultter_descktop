@@ -13,12 +13,12 @@
 /// يومي، وزر رجوع فيزيائي، ومصالحة الترقيم بعد كل دورة مزامنة دمجت صفوفاً.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -426,12 +426,12 @@ class _ClinicSelect extends ConsumerWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
       children: [
-        const Text(
+         Text(
           'الحجوزات — نظام الدور',
           style: TextStyle(
             fontWeight: FontWeight.w700,
             fontSize: 17,
-            color: BrandColors.goldDark,
+            color: GlassColors.of(context).goldDark,
           ),
         ),
         const SizedBox(height: 10),
@@ -476,7 +476,7 @@ class _ClinicSelect extends ConsumerWidget {
                           .read(queueViewProvider.notifier)
                           .setDate(today),
                       style: FilledButton.styleFrom(
-                          backgroundColor: BrandColors.brand600),
+                          backgroundColor: GlassColors.of(context).brand600),
                       child: const Text('اليوم'),
                     ),
                   ],
@@ -486,15 +486,15 @@ class _ClinicSelect extends ConsumerWidget {
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(
                       '🗓 حجز مسبق ليوم ${view.date} — اختر العيادة لفتح قائمة انتظار مستقلة لهذا اليوم.',
-                      style: const TextStyle(
-                          fontSize: 11.5, color: BrandColors.brand700),
+                      style: TextStyle(
+                          fontSize: 11.5, color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700)),
                     ),
                   ),
                 if (upcoming.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Text('أيام قادمة محجوزة:',
                       style: TextStyle(
-                          fontSize: 11, color: BrandColors.mut)),
+                          fontSize: 11, color: GlassColors.of(context).mut)),
                   const SizedBox(height: 6),
                   Wrap(
                     spacing: 6,
@@ -527,7 +527,7 @@ class _ClinicSelect extends ConsumerWidget {
               child: Text(
                 'لا توجد عيادات. أضِف عيادة من الإعدادات.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: BrandColors.mut2, fontSize: 13),
+                style: TextStyle(color: GlassColors.of(context).mut2, fontSize: 13),
               ),
             ),
           )
@@ -540,9 +540,9 @@ class _ClinicSelect extends ConsumerWidget {
                 onTap: () =>
                     ref.read(queueViewProvider.notifier).openClinic(c),
                 leading: CircleAvatar(
-                  backgroundColor: BrandColors.paper,
-                  child: const Icon(Icons.local_hospital_rounded,
-                      color: BrandColors.brand600, size: 20),
+                  backgroundColor: GlassColors.of(context).paper,
+                  child: Icon(Icons.local_hospital_rounded,
+                      color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600), size: 20),
                 ),
                 title: Text(c,
                     style:
@@ -554,7 +554,7 @@ class _ClinicSelect extends ConsumerWidget {
                   style: TextStyle(
                       fontSize: 11.5,
                       color: roSet.contains(c.trim())
-                          ? BrandColors.red
+                          ? GlassColors.of(context).red
                           : null),
                 ),
                 trailing: const Icon(Icons.chevron_right_rounded),
@@ -647,8 +647,8 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
   // ═══ v62 — حالات لوحة «التالي في الدور» البطلة ═══
 
   Widget _heroArchive(List<QRow> done) => Row(children: [
-        const Icon(Icons.task_alt_rounded,
-            color: BrandColors.goldLight, size: 28),
+         Icon(Icons.task_alt_rounded,
+            color: GlassColors.of(context).goldLight, size: 28),
         const SizedBox(width: 10),
         Expanded(
           child: Text('تم علاجهم اليوم: ${done.length}',
@@ -686,10 +686,10 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
           alignment: Alignment.center,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            gradient: const LinearGradient(
+            gradient: LinearGradient(
                 begin: Alignment.topRight,
                 end: Alignment.bottomLeft,
-                colors: [BrandColors.goldLight, BrandColors.goldDark]),
+                colors: [GlassColors.of(context).goldLight, GlassColors.of(context).goldDark]),
             border: Border.all(
                 color: Colors.white.withValues(alpha: .35),
                 width: 1.5),
@@ -721,10 +721,10 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
                       color: Colors.white)),
               Row(children: [
                 Text(isReview ? 'مراجعة' : 'جديد',
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
-                        color: BrandColors.goldLight)),
+                        color: GlassColors.of(context).goldLight)),
                 if ('${next['est_time'] ?? ''}'.isNotEmpty)
                   Flexible(
                     child: Padding(
@@ -763,9 +763,9 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
             color: Colors.transparent,
             child: Ink(
               decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [
-                  BrandColors.goldLight,
-                  BrandColors.goldDark,
+                gradient: LinearGradient(colors: [
+                  GlassColors.of(context).goldLight,
+                  GlassColors.of(context).goldDark,
                 ]),
                 borderRadius: BorderRadius.circular(50),
               ),
@@ -834,10 +834,10 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
                 FractionallySizedBox(
                   widthFactor: progress.clamp(0.0, 1.0),
                   child: Container(
-                      decoration: const BoxDecoration(
+                      decoration: BoxDecoration(
                           gradient: LinearGradient(colors: [
-                    BrandColors.goldLight,
-                    BrandColors.gold,
+                    GlassColors.of(context).goldLight,
+                    GlassColors.of(context).gold,
                   ]))),
                 ),
               ]),
@@ -892,7 +892,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
         if (didPop) ref.read(queueViewProvider.notifier).back();
       },
       child: Scaffold(
-        backgroundColor: BrandColors.paper,
+        backgroundColor: GlassColors.of(context).paper,
         body: SafeArea(
           child: Column(
             children: [
@@ -910,16 +910,16 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
                   padding: const EdgeInsets.symmetric(
                       horizontal: 12, vertical: 8),
                   decoration: BoxDecoration(
-                    color: BrandColors.red.withValues(alpha: .08),
+                    color: GlassColors.of(context).red.withValues(alpha: .08),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Text(
+                  child: Text(
                     '$kReadOnlyClinicTitle — الدورُ للعرض فقط، '
                     'والإضافةُ معطّلة.',
                     style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
-                        color: BrandColors.red),
+                        color: GlassColors.of(context).red),
                   ),
                 ),
               _tabsBar(morning.length, evening.length, done.length),
@@ -966,11 +966,11 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
     Widget sq(Key key, IconData icon, VoidCallback onTap,
             {double h = 36}) =>
         Material(
-          color: BrandColors.gold.withValues(alpha: .08),
+          color: GlassColors.of(context).gold.withValues(alpha: .08),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
             side:
-                BorderSide(color: BrandColors.gold.withValues(alpha: .3)),
+                BorderSide(color: GlassColors.of(context).gold.withValues(alpha: .3)),
           ),
           child: InkWell(
             key: key,
@@ -980,7 +980,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
               width: 38,
               height: h,
               child:
-                  Icon(icon, size: 18, color: BrandColors.goldDark),
+                  Icon(icon, size: 18, color: GlassColors.of(context).goldDark),
             ),
           ),
         );
@@ -995,7 +995,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
         child: Row(children: [
           // سهم الرجوع في اليمين (أول الصف بالاتجاه العربي).
           Material(
-            color: BrandColors.brand600.withValues(alpha: .08),
+            color: GlassColors.of(context).brand600.withValues(alpha: .08),
             borderRadius: BorderRadius.circular(10),
             child: InkWell(
               key: const Key('queue-back'),
@@ -1005,7 +1005,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
                 width: 38,
                 height: 36,
                 child: Icon(Icons.arrow_back_rounded,
-                    size: 18, color: BrandColors.brandIcon),
+                    size: 18, color: GlassColors.of(context).brandIcon),
               ),
             ),
           ),
@@ -1020,7 +1020,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
               style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w900,
-                  color: BrandColors.brandText),
+                  color: GlassColors.of(context).brandText),
             ),
           ),
           const SizedBox(width: 38), // موازنة زر الرجوع.
@@ -1038,10 +1038,10 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
               Text(
                 view.date,
                 key: const Key('queue-date-title'),
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w900,
-                    color: BrandColors.brand900),
+                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900)),
               ),
               if (dayLabel.isNotEmpty)
                 Text(dayLabel,
@@ -1049,8 +1049,8 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
                         fontSize: 10,
                         fontWeight: FontWeight.w700,
                         color: view.date == today
-                            ? BrandColors.green
-                            : BrandColors.goldDark)),
+                            ? GlassColors.of(context).green
+                            : GlassColors.of(context).goldDark)),
             ]),
           ),
           sq(const Key('queue-day-next'), Icons.chevron_right_rounded,
@@ -1075,35 +1075,35 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 5),
                 decoration: BoxDecoration(
-                  color: BrandColors.gold.withValues(alpha: .18),
+                  color: GlassColors.of(context).gold.withValues(alpha: .18),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                      color: BrandColors.gold.withValues(alpha: .45)),
+                      color: GlassColors.of(context).gold.withValues(alpha: .45)),
                 ),
                 child: Text('$count',
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
-                        color: BrandColors.goldDark)),
+                        color: GlassColors.of(context).goldDark)),
               ),
             ],
           ]),
         );
     return Container(
       decoration: BoxDecoration(
-        color: BrandColors.surface,
+        color: GlassColors.of(context).surface,
         border:
-            Border(bottom: BorderSide(color: BrandColors.line, width: .8)),
+            Border(bottom: BorderSide(color: GlassColors.of(context).line, width: .8)),
       ),
       child: TabBar(
         controller: _tabCtl,
-        labelColor: BrandColors.brand700,
-        unselectedLabelColor: BrandColors.mut,
+        labelColor: GlassColors.of(context).brand700,
+        unselectedLabelColor: GlassColors.of(context).mut,
         labelStyle:
             const TextStyle(fontSize: 14, fontWeight: FontWeight.w900),
         unselectedLabelStyle:
             const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-        indicatorColor: BrandColors.brand600,
+        indicatorColor: GlassColors.of(context).brand600,
         indicatorWeight: 3,
         indicatorSize: TabBarIndicatorSize.label,
         dividerColor: Colors.transparent,
@@ -1124,11 +1124,11 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
     final hero = Container(
       key: isArchive ? null : const Key('queue-hero'),
       decoration: BoxDecoration(
-        gradient: BrandColors.brandGradient,
+        gradient: GlassColors.of(context).brandGradient,
         borderRadius: BorderRadius.circular(18),
-        boxShadow: const [
+        boxShadow:  [
           BoxShadow(
-              color: Color.fromRGBO(10, 48, 36, .25),
+              color: (GlassColors.active(context) ? GlassColors.of(context).line.withValues(alpha: .25) : Color.fromRGBO(10, 48, 36, .25)),
               blurRadius: 14,
               offset: Offset(0, 4)),
         ],
@@ -1145,15 +1145,15 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
         _Stat(
             label: 'الموجودون حالياً',
             value: waiting.length,
-            color: const Color(0xFF2563EB)),
+            color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : const Color(0xFF2563EB))),
         _Stat(
             label: 'تم علاجهم اليوم',
             value: done.length,
-            color: BrandColors.green),
+            color: GlassColors.of(context).green),
         _Stat(
             label: 'المتبقّون',
             value: waiting.length,
-            color: BrandColors.goldDark),
+            color: GlassColors.of(context).goldDark),
       ],
     );
     final list = display.isEmpty
@@ -1162,7 +1162,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
               isArchive
                   ? 'لا أحد في أرشيف اليوم بعد.'
                   : 'قائمة الانتظار فارغة.',
-              style: TextStyle(color: BrandColors.mut2, fontSize: 13),
+              style: TextStyle(color: GlassColors.of(context).mut2, fontSize: 13),
             ),
           )
         : isArchive
@@ -1252,9 +1252,9 @@ class _Stat extends StatelessWidget {
         margin: const EdgeInsets.symmetric(horizontal: 3),
         padding: const EdgeInsets.symmetric(vertical: 7),
         decoration: BoxDecoration(
-          color: BrandColors.surface,
+          color: GlassColors.of(context).surface,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: BrandColors.line, width: .8),
+          border: Border.all(color: GlassColors.of(context).line, width: .8),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -1270,7 +1270,7 @@ class _Stat extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                      fontSize: 10, color: BrandColors.mut)),
+                      fontSize: 10, color: GlassColors.of(context).mut)),
             ),
           ],
         ),
@@ -1511,7 +1511,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
               child: const Text('تراجع')),
           FilledButton(
             key: const Key('q-cancel-confirm'),
-            style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
+            style: FilledButton.styleFrom(backgroundColor: (GlassColors.active(context) ? const Color(0xFFB42345) : GlassColors.of(context).red)),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('إلغاء الحجز'),
           ),
@@ -1538,10 +1538,10 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
         borderRadius: BorderRadius.circular(14),
         // v62 — الأول في الانتظار: حد ذهبي أوضح (توأم اللوحة البطلة).
         side: widget.isNext
-            ? const BorderSide(color: BrandColors.gold, width: 1.4)
+            ?  BorderSide(color: GlassColors.of(context).gold, width: 1.4)
             : BorderSide(
                 color:
-                    (isReview ? BrandColors.gold : BrandColors.brand600)
+                    (isReview ? GlassColors.of(context).gold : GlassColors.of(context).brand600)
                         .withValues(alpha: .35),
               ),
       ),
@@ -1560,11 +1560,13 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                   CircleAvatar(
                     radius: 15,
                     backgroundColor:
-                        isReview ? BrandColors.gold : BrandColors.brand600,
+                        isReview ? GlassColors.of(context).gold : GlassColors.of(context).brand600,
                     child: Text(
                       '$seq',
-                      style: const TextStyle(
-                          color: Colors.white,
+                      style: TextStyle(
+                          color: GlassColors.active(context) && isReview
+                              ? GlassColors.of(context).brand900
+                              : Colors.white,
                           fontWeight: FontWeight.w700,
                           fontSize: 13),
                     ),
@@ -1591,19 +1593,19 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 6, vertical: 1),
                               decoration: BoxDecoration(
-                                color: BrandColors.gold
+                                color: GlassColors.of(context).gold
                                     .withValues(alpha: .15),
                                 borderRadius:
                                     BorderRadius.circular(20),
                                 border: Border.all(
-                                    color: BrandColors.gold
+                                    color: GlassColors.of(context).gold
                                         .withValues(alpha: .45)),
                               ),
-                              child: const Text('التالي',
+                              child: Text('التالي',
                                   style: TextStyle(
                                       fontSize: 9,
                                       fontWeight: FontWeight.w800,
-                                      color: BrandColors.goldDark)),
+                                      color: GlassColors.of(context).goldDark)),
                             ),
                         ]),
                         // v61 — سطر خاطف واحد: النوع • الوقت •
@@ -1614,9 +1616,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w700,
-                              color: isReview
-                                  ? BrandColors.goldDark
-                                  : BrandColors.brand600,
+                              color: isReview ? GlassColors.of(context).goldDark : (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand600),
                             ),
                           ),
                           if (!isArchive &&
@@ -1629,7 +1629,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                                 key: Key('est-${row['id']}'),
                                 style: TextStyle(
                                     fontSize: 10.5,
-                                    color: BrandColors.mut),
+                                    color: GlassColors.of(context).mut),
                               ),
                             ),
                           if (hasNotes)
@@ -1643,7 +1643,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                       fontSize: 10.5,
-                                      color: BrandColors.goldDark),
+                                      color: GlassColors.of(context).goldDark),
                                 ),
                               ),
                             ),
@@ -1663,8 +1663,8 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                         ref.read(queueViewProvider.notifier).finish(row);
                         _snack('تم نقل المريض لأرشيف اليوم');
                       },
-                      icon: const Icon(Icons.check_circle_rounded,
-                          color: BrandColors.green),
+                      icon: Icon(Icons.check_circle_rounded,
+                          color: GlassColors.of(context).green),
                     ),
                     if (widget.dragIndex != null)
                       ReorderableDragStartListener(
@@ -1673,20 +1673,20 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                           padding:
                               const EdgeInsets.symmetric(horizontal: 4),
                           child: Icon(Icons.drag_handle_rounded,
-                              size: 20, color: BrandColors.mut),
+                              size: 20, color: GlassColors.of(context).mut),
                         ),
                       ),
                   ] else
                     Text(
                       'دخل: ${'${row['entered_at'] ?? ''}'.length >= 16 ? fmtQueueTime12('${row['entered_at']}'.substring(11, 16)) : '—'}',
                       style: TextStyle(
-                          fontSize: 11.5, color: BrandColors.mut),
+                          fontSize: 11.5, color: GlassColors.of(context).mut),
                     ),
                   Icon(
                     open
                         ? Icons.keyboard_arrow_up_rounded
                         : Icons.keyboard_arrow_down_rounded,
-                    color: BrandColors.mut,
+                    color: GlassColors.of(context).mut,
                     size: 20,
                   ),
                 ],
@@ -1713,19 +1713,19 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                             horizontal: 8, vertical: 6),
                         decoration: BoxDecoration(
                           color:
-                              BrandColors.gold.withValues(alpha: .07),
+                              GlassColors.of(context).gold.withValues(alpha: .07),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                              color: BrandColors.gold
+                              color: GlassColors.of(context).gold
                                   .withValues(alpha: .25)),
                         ),
                         child: Row(
                             crossAxisAlignment:
                                 CrossAxisAlignment.start,
                             children: [
-                              const Icon(Icons.sticky_note_2_outlined,
+                               Icon(Icons.sticky_note_2_outlined,
                                   size: 13,
-                                  color: BrandColors.goldDark),
+                                  color: GlassColors.of(context).goldDark),
                               const SizedBox(width: 5),
                               Expanded(
                                 child: Text('${row['notes']}'.trim(),
@@ -1752,11 +1752,11 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                               '${jsNumOr0(row['est_manual']) == 1 ? ' ·يدوي' : ''}',
                               style: TextStyle(
                                   fontSize: 11.5,
-                                  color: BrandColors.mut),
+                                  color: GlassColors.of(context).mut),
                             ),
                             const SizedBox(width: 4),
                             Icon(Icons.edit_rounded,
-                                size: 12, color: BrandColors.mut2),
+                                size: 12, color: GlassColors.of(context).mut2),
                           ]),
                     ),
                     const SizedBox(height: 8),
@@ -1770,7 +1770,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                         _MiniBtn(
                           icon: Icons.call_rounded,
                           label: 'اتصال',
-                          color: BrandColors.brand600,
+                          color: GlassColors.of(context).brand600,
                           onTap: () =>
                               _launch(Uri.parse('tel:${row['phone']}')),
                         ),
@@ -1789,19 +1789,19 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                           key: Key('msg-${row['id']}'),
                           icon: Icons.send_rounded,
                           label: 'رسالة',
-                          color: BrandColors.goldDark,
+                          color: GlassColors.of(context).goldDark,
                           onTap: _openMsg,
                         ),
                       ] else
                         Text('لا يوجد رقم هاتف',
                             style: TextStyle(
                                 fontSize: 11.5,
-                                color: BrandColors.mut2)),
+                                color: GlassColors.of(context).mut2)),
                       if (!isArchive) ...[
                         _MiniBtn(
                           icon: Icons.low_priority_rounded,
                           label: 'تخطّي',
-                          color: BrandColors.goldDark,
+                          color: GlassColors.of(context).goldDark,
                           onTap: () {
                             if (!gateStaff(context, 'queue.manage')) {
                               return; // م191/ب-٢
@@ -1816,14 +1816,14 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                           key: Key('edit-${row['id']}'),
                           icon: Icons.edit_rounded,
                           label: 'تعديل',
-                          color: BrandColors.brand600,
+                          color: GlassColors.of(context).brand600,
                           onTap: _openEdit,
                         ),
                         _MiniBtn(
                           key: Key('cancel-${row['id']}'),
                           icon: Icons.close_rounded,
                           label: 'إلغاء',
-                          color: BrandColors.red,
+                          color: GlassColors.of(context).red,
                           onTap: _confirmCancel,
                         ),
                       ],

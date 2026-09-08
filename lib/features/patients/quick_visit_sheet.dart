@@ -15,11 +15,11 @@
 /// الفورية (upsertLocal يختم dirty ويركل المحرك).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/locked_services.dart'
     show
         isDocumentationOnly,
@@ -403,7 +403,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
               const InputDecoration(labelText: 'التاريخ', isDense: true),
           child: Row(children: [
             Icon(Icons.event_rounded,
-                size: 14, color: BrandColors.brandIcon),
+                size: 14, color: GlassColors.of(context).brandIcon),
             const SizedBox(width: 6),
             Flexible(
               child: Text(date,
@@ -418,6 +418,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
   /// طريقة الدفع كقائمة منسدلة (تتسع لصف مشترك مع القيمة).
   Widget _payDropdown(List<String> payments) =>
       DropdownButtonFormField<String>(
+        isDense: !GlassColors.active(context),
         key: const Key('qv-pay'),
         isExpanded: true,
         initialValue:
@@ -445,7 +446,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
             const InputDecoration(labelText: 'تحديد الأسنان', isDense: true),
         child: Row(children: [
           Icon(Icons.grid_view_rounded,
-              size: 14, color: BrandColors.brandIcon),
+              size: 14, color: GlassColors.of(context).brandIcon),
           const SizedBox(width: 6),
           Text(count > 0 ? '$count سن' : 'اختيار',
               style: TextStyle(
@@ -453,8 +454,8 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                   fontWeight:
                       count > 0 ? FontWeight.w700 : FontWeight.w400,
                   color: count > 0
-                      ? BrandColors.brandText
-                      : BrandColors.mut2)),
+                      ? GlassColors.of(context).brandText
+                      : GlassColors.of(context).mut2)),
         ]),
       ),
     );
@@ -466,11 +467,12 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
     return Container(
       padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
-        color: BrandColors.surface2,
+        color: GlassColors.of(context).surface2,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: BrandColors.green.withValues(alpha: .35)),
+        border: Border.all(color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .35)),
       ),
       child: DropdownButtonFormField<String>(
+        isDense: !GlassColors.active(context),
         isExpanded: true,
         key: const Key('qv-analysis-pay'),
         initialValue: analysisPay,
@@ -507,12 +509,12 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
     // Material جذراً (لا Container): ListTile يرسم حبره على أقرب
     // Material — صندوق ملون بينهما يخفيه ويرمي تأكيداً في الاختبارات.
     return Material(
-      color: BrandColors.surface,
+      color: GlassColors.of(context).surface,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius:
             const BorderRadius.vertical(top: Radius.circular(22)),
-        side: const BorderSide(color: Color.fromRGBO(201, 162, 75, .25)),
+        side: BorderSide(color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .25) : const Color.fromRGBO(201, 162, 75, .25))),
       ),
       child: Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
@@ -528,7 +530,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                 height: 4,
                 margin: const EdgeInsets.only(bottom: 10),
                 decoration: BoxDecoration(
-                  color: BrandColors.line,
+                  color: GlassColors.of(context).line,
                   borderRadius: BorderRadius.circular(4),
                 ),
               ),
@@ -548,13 +550,13 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w800,
-                        color: BrandColors.brandText,
+                        color: GlassColors.of(context).brandText,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(widget.clinic,
                         style: TextStyle(
-                            fontSize: 10.5, color: BrandColors.mut2)),
+                            fontSize: 10.5, color: GlassColors.of(context).mut2)),
                   ],
                 ),
               ),
@@ -574,18 +576,18 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                 color: const Color.fromRGBO(201, 162, 75, .1),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(
-                      color: Color.fromRGBO(201, 162, 75, .3)),
+                  side: BorderSide(
+                      color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .3) : const Color.fromRGBO(201, 162, 75, .3))),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
                   key: const Key('qv-calc'),
                   onTap: _openCalculator,
-                  child: const SizedBox(
+                  child: SizedBox(
                     width: 40,
                     height: 40,
                     child: Icon(Icons.calculate_rounded,
-                        size: 20, color: BrandColors.goldDark),
+                        size: 20, color: GlassColors.of(context).goldDark),
                   ),
                 ),
               ),
@@ -596,6 +598,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
             Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Expanded(
                 child: DropdownButtonFormField<String>(
+                  isDense: !GlassColors.active(context),
                   key: const Key('qv-service'),
                   isExpanded: true,
                   initialValue: service.isEmpty ? null : service,
@@ -647,6 +650,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                   child: labs.isEmpty
                       ? const SizedBox.shrink()
                       : DropdownButtonFormField<String>(
+                        isDense: !GlassColors.active(context),
                           key: const Key('qv-lab'),
                           isExpanded: true,
                           initialValue:
@@ -680,6 +684,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: DropdownButtonFormField<String>(
+                    isDense: !GlassColors.active(context),
                     key: const Key('qv-prostype'),
                     isExpanded: true,
                     initialValue: prosType.isEmpty ? null : prosType,
@@ -829,7 +834,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                                 value: isDebt,
                                 materialTapTargetSize:
                                     MaterialTapTargetSize.shrinkWrap,
-                                activeThumbColor: BrandColors.gold,
+                                activeThumbColor: GlassColors.of(context).gold,
                                 onChanged: (v) =>
                                     setState(() => isDebt = v),
                               ),
@@ -870,7 +875,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                 padding: const EdgeInsets.only(bottom: 2),
                 child: Text(
                   triBlockedMsg!,
-                  style: TextStyle(fontSize: 11.5, color: BrandColors.mut),
+                  style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
                 ),
               ),
             if (triAnalysesEnabled(cfg) && triBlockedMsg == null) ...[
@@ -881,7 +886,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                   child: Checkbox(
                     key: const Key('qv-analysis-toggle'),
                     value: hasAnalysis,
-                    activeColor: BrandColors.green,
+                    activeColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).green),
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     onChanged: (v) => setState(() {
@@ -897,7 +902,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                 ),
                 const SizedBox(width: 6),
                 Text('التحاليل الثلاثية',
-                    style: TextStyle(fontSize: 12.5, color: BrandColors.mut)),
+                    style: TextStyle(fontSize: 12.5, color: GlassColors.of(context).mut)),
               ]),
               if (hasAnalysis) ...[
                 const SizedBox(height: 8),
@@ -924,7 +929,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
             FilledButton.icon(
               key: const Key('qv-save'),
               style: FilledButton.styleFrom(
-                backgroundColor: BrandColors.brand600,
+                backgroundColor: GlassColors.of(context).brand600,
                 padding: const EdgeInsets.symmetric(vertical: 13),
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(26)),
@@ -943,11 +948,11 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                 widget.onFullOptions();
               },
               icon: Icon(Icons.tune_rounded,
-                  size: 15, color: BrandColors.goldDark),
+                  size: 15, color: GlassColors.of(context).goldDark),
               label: Text(
                 'الخيارات الكاملة (متابعة/ملاحظات/أسنان...)',
                 style: TextStyle(
-                    fontSize: 11.5, color: BrandColors.goldDark),
+                    fontSize: 11.5, color: GlassColors.of(context).goldDark),
               ),
             ),
           ],

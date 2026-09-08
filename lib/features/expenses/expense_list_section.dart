@@ -6,11 +6,11 @@
 ///  ([SalariesSection]) لأن منطقه (موظفون + متبقٍّ) مختلف.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../../core/utils/uid.dart' show genId;
 import '../../data/audit/audit_trail.dart' show recordAudit;
@@ -67,17 +67,17 @@ class ExpenseListSection extends ConsumerWidget {
                         style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w800,
-                            color: BrandColors.brandText)),
+                            color: GlassColors.of(context).brandText)),
                     Text('مجموع الشهر: ${_money(subtotal)}',
                         style:
-                            TextStyle(fontSize: 11.5, color: BrandColors.mut)),
+                            TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut)),
                   ],
                 ),
               ),
               FilledButton.icon(
                 key: const Key('exp-add'),
                 style: FilledButton.styleFrom(
-                    backgroundColor: BrandColors.brand,
+                    backgroundColor: GlassColors.of(context).brand,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(
                         horizontal: 12, vertical: 8)),
@@ -90,7 +90,7 @@ class ExpenseListSection extends ConsumerWidget {
         ),
         Expanded(
           child: items.isEmpty
-              ? _empty()
+              ? _empty(context)
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(14, 6, 14, 20),
                   itemCount: items.length,
@@ -119,23 +119,23 @@ class ExpenseListSection extends ConsumerWidget {
     );
   }
 
-  Widget _empty() => Center(
+  Widget _empty(BuildContext context) => Center(
         child: Padding(
           padding: const EdgeInsets.all(28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.inbox_rounded, size: 46, color: BrandColors.faint),
+              Icon(Icons.inbox_rounded, size: 46, color: GlassColors.of(context).faint),
               const SizedBox(height: 12),
               Text('لا بنود في $label لهذا الشهر',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.brandText)),
+                      color: GlassColors.of(context).brandText)),
               const SizedBox(height: 6),
               Text('اضغط «بند» لإضافة أول مصروف.',
-                  style: TextStyle(fontSize: 12.5, color: BrandColors.mut)),
+                  style: TextStyle(fontSize: 12.5, color: GlassColors.of(context).mut)),
             ],
           ),
         ),
@@ -305,7 +305,7 @@ class ExpenseListSection extends ConsumerWidget {
               onPressed: () => Navigator.pop(dctx, false),
               child: const Text('إلغاء')),
           FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
+              style: FilledButton.styleFrom(backgroundColor: (GlassColors.active(context) ? const Color(0xFFB42345) : GlassColors.of(context).red)),
               onPressed: () => Navigator.pop(dctx, true),
               child: const Text('حذف')),
         ],
@@ -362,9 +362,9 @@ class _ItemRow extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        color: BrandColors.surface,
+        color: GlassColors.of(context).surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -380,12 +380,12 @@ class _ItemRow extends StatelessWidget {
                       style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w900,
-                          color: BrandColors.goldDark)),
+                          color: GlassColors.of(context).goldDark)),
                   Text(pay,
                       style: TextStyle(
                           fontSize: 9.5,
                           fontWeight: FontWeight.w700,
-                          color: BrandColors.mut2)),
+                          color: GlassColors.of(context).mut2)),
                 ],
               ),
               const SizedBox(width: 12),
@@ -397,10 +397,10 @@ class _ItemRow extends StatelessWidget {
                         style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w700,
-                            color: BrandColors.brandText)),
+                            color: GlassColors.of(context).brandText)),
                     Text(
                       note.trim().isEmpty ? date : '$date • $note',
-                      style: TextStyle(fontSize: 11, color: BrandColors.mut),
+                      style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
                     ),
                   ],
                 ),
@@ -411,8 +411,8 @@ class _ItemRow extends StatelessWidget {
                   visualDensity: VisualDensity.compact,
                   tooltip: 'حذف',
                   onPressed: onDelete,
-                  icon: const Icon(Icons.delete_outline_rounded,
-                      size: 20, color: BrandColors.red),
+                  icon: Icon(Icons.delete_outline_rounded,
+                      size: 20, color: GlassColors.of(context).red),
                 ),
             ],
           ),

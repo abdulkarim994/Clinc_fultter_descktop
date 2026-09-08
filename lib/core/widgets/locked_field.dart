@@ -21,9 +21,9 @@
 ///  المنصّتان (§17-٣)، والهويةُ واحدةٌ بلا تكرارِ نمطٍ في ستة مواضع.
 library;
 
-import 'package:flutter/material.dart';
+import '../theme/phone_glass_theme.dart';
 
-import '../theme/app_theme.dart';
+import 'package:flutter/material.dart';
 import 'app_toast.dart' show showAppToast;
 
 /// نصُّ الإشعار الموحَّد لحقول «مراجعة». مصدرٌ واحدٌ: تغييرُ الصياغة
@@ -54,28 +54,28 @@ class LockedField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => showAppToast(context, message),
-        child: IgnorePointer(
-          child: InputDecorator(
-            decoration: InputDecoration(
-              labelText: label,
-              isDense: isDense,
-              // `enabled: false` هو ما يُرمّد الإطارَ والمسمّى بلوح
-              // التطبيق نفسِه — لا لونٌ مكتوبٌ بيدنا يخالف الثيم.
-              enabled: false,
-            ),
-            child: Text(
-              value,
-              textAlign: align,
-              // `mut` خاصّةٌ لا ثابت (تتبع الوضعَ الليليّ) ⇒ لا `const`.
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: BrandColors.mut,
-              ),
-            ),
+    behavior: HitTestBehavior.opaque,
+    onTap: () => showAppToast(context, message),
+    child: IgnorePointer(
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: label,
+          isDense: isDense,
+          // `enabled: false` هو ما يُرمّد الإطارَ والمسمّى بلوح
+          // التطبيق نفسِه — لا لونٌ مكتوبٌ بيدنا يخالف الثيم.
+          enabled: false,
+        ),
+        child: Text(
+          value,
+          textAlign: align,
+          // `mut` خاصّةٌ لا ثابت (تتبع الوضعَ الليليّ) ⇒ لا `const`.
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: GlassColors.of(context).mut,
           ),
         ),
-      );
+      ),
+    ),
+  );
 }

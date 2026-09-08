@@ -8,11 +8,11 @@
 /// التالي فوراً، مع عدّاد المضافين بالجلسة.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart' show readonlyClinicsProvider;
-import '../../core/theme/app_theme.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 // م212 — نصُّ تنبيه العيادة المحميّة (المفردةُ الواحدة من م210).
 import '../settings/clinic_write_guard.dart' show kReadOnlyClinicTitle;
@@ -32,7 +32,7 @@ Future<void> showQueueAddSheet(
     return showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
-        backgroundColor: BrandColors.surface,
+        backgroundColor: GlassColors.of(context).surface,
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18)),
         child: ConstrainedBox(
@@ -45,7 +45,7 @@ Future<void> showQueueAddSheet(
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: BrandColors.surface,
+    backgroundColor: GlassColors.of(context).surface,
     shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (ctx) => Padding(
@@ -134,14 +134,14 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
         hintText: hint,
         isDense: true,
         filled: true,
-        fillColor: BrandColors.surface2,
+        fillColor: GlassColors.of(context).surface2,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: BrandColors.line),
+          borderSide: BorderSide(color: GlassColors.of(context).line),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: BrandColors.line),
+          borderSide: BorderSide(color: GlassColors.of(context).line),
         ),
       );
 
@@ -156,18 +156,18 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              const Icon(Icons.person_add_alt_1_rounded,
-                  size: 18, color: BrandColors.goldDark),
+               Icon(Icons.person_add_alt_1_rounded,
+                  size: 18, color: GlassColors.of(context).goldDark),
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
                   'إضافة حجز بالدور${view.clinic == null ? '' : ' — ${view.clinic}'}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.brand900),
+                      color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900)),
                 ),
               ),
               if (_added > 0)
@@ -176,17 +176,17 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
                   padding: const EdgeInsets.symmetric(
                       horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
-                    color: BrandColors.green.withValues(alpha: .12),
+                    color: GlassColors.of(context).green.withValues(alpha: .12),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                         color:
-                            BrandColors.green.withValues(alpha: .35)),
+                            GlassColors.of(context).green.withValues(alpha: .35)),
                   ),
                   child: Text('أُضيف $_added',
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w800,
-                          color: BrandColors.green)),
+                          color: GlassColors.of(context).green)),
                 ),
             ]),
             const SizedBox(height: 12),
@@ -225,26 +225,26 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
                 key: const Key('queue-add-new'),
                 label: const Text('جديد'),
                 selected: _status == 'new',
-                selectedColor: BrandColors.brand600,
+                selectedColor: GlassColors.of(context).brand600,
                 labelStyle: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
                     color: _status == 'new'
                         ? Colors.white
-                        : BrandColors.ink),
+                        : GlassColors.of(context).ink),
                 onSelected: (_) => setState(() => _status = 'new'),
               ),
               ChoiceChip(
                 key: const Key('queue-add-review'),
                 label: const Text('مراجعة'),
                 selected: _status == 'review',
-                selectedColor: BrandColors.brand600,
+                selectedColor: GlassColors.of(context).brand600,
                 labelStyle: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
                     color: _status == 'review'
                         ? Colors.white
-                        : BrandColors.ink),
+                        : GlassColors.of(context).ink),
                 onSelected: (_) => setState(() => _status = 'review'),
               ),
             ]),
@@ -255,7 +255,7 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
                 key: const Key('queue-add-go'),
                 onPressed: _save,
                 style: FilledButton.styleFrom(
-                    backgroundColor: BrandColors.brand600,
+                    backgroundColor: GlassColors.of(context).brand600,
                     padding: const EdgeInsets.symmetric(vertical: 11)),
                 icon: const Icon(Icons.check_rounded, size: 17),
                 label: const Text('إضافة ومتابعة',
@@ -268,7 +268,7 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
               child: Text(
                 'Enter ينقلك للحقل التالي — وآخر Enter يحفظ ويبقي '
                 'النموذج مفتوحاً للمريض التالي.',
-                style: TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
               ),
             ),
           ],

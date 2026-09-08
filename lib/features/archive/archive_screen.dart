@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/theme/phone_glass_theme.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../finance/finance_screen.dart' show financeRevProvider;
@@ -119,12 +120,12 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
       return Scaffold(
         appBar: AppBar(title: const Text('الأرشيف')),
         body: months.isEmpty
-            ? const Center(
+            ? Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(Icons.folder_outlined,
-                        size: 52, color: BrandColors.goldDark),
+                        size: 52, color: GlassColors.of(context).goldDark),
                     SizedBox(height: 10),
                     Text('لا توجد بيانات مسجلة',
                         style: TextStyle(
@@ -149,31 +150,31 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                             child: Column(
                               children: [
                                 Row(children: [
-                                  const Icon(Icons.calendar_month_rounded,
+                                  Icon(Icons.calendar_month_rounded,
                                       size: 18,
-                                      color: BrandColors.goldDark),
+                                      color: GlassColors.of(context).goldDark),
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(m,
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                             fontWeight: FontWeight.w800,
                                             fontSize: 14,
-                                            color: BrandColors.brand700)),
+                                            color: (GlassColors.active(context) ? GlassColors.of(context).brandText : BrandColors.brand700))),
                                   ),
                                   Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.end,
                                     children: [
                                       Text(d.total.toStringAsFixed(2),
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                               fontWeight: FontWeight.w900,
                                               fontSize: 15,
                                               color:
-                                                  BrandColors.goldDark)),
+                                                  GlassColors.of(context).goldDark)),
                                       Text('إجمالي الدخل',
                                           style: TextStyle(
                                               fontSize: 11.5,
-                                              color: BrandColors.mut2)),
+                                              color: GlassColors.of(context).mut2)),
                                     ],
                                   ),
                                 ]),
@@ -280,23 +281,23 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                   const Divider(height: 20),
                   Text('الإجمالي الكلي',
                       style:
-                          TextStyle(fontSize: 11.5, color: BrandColors.mut2)),
+                          TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2)),
                   Text(d.total.toStringAsFixed(2),
                       key: const Key('arch-total'),
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w900,
-                          color: BrandColors.goldDark)),
+                          color: GlassColors.of(context).goldDark)),
                 ],
               ),
             ),
           ),
           const SizedBox(height: 12),
-          const Text('سجلات الشهر',
+          Text('سجلات الشهر',
               style: TextStyle(
                   fontWeight: FontWeight.w700,
                   fontSize: 13.5,
-                  color: BrandColors.brand900)),
+                  color: (GlassColors.active(context) ? GlassColors.of(context).brandText : BrandColors.brand900))),
           const SizedBox(height: 4),
           if (recs.isEmpty)
             Card(
@@ -304,7 +305,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 padding: EdgeInsets.all(18),
                 child: Text('لا توجد سجلات',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: BrandColors.mut2)),
+                    style: TextStyle(color: GlassColors.of(context).mut2)),
               ),
             )
           else
@@ -322,10 +323,10 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                   trailing: Text(
                     jsNumOr0(jsOr(r['amount'], r['doctorShare']))
                         .toStringAsFixed(2),
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
-                        color: BrandColors.green),
+                        color: GlassColors.of(context).green),
                   ),
                 ),
               ),
@@ -347,13 +348,13 @@ class _MiniStat extends StatelessWidget {
       child: Column(
         children: [
           Text(label,
-              style: TextStyle(fontSize: 11.5, color: BrandColors.mut2)),
+              style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2)),
           const SizedBox(height: 2),
           Text(value,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
-                  color: BrandColors.brand700)),
+                  color: (GlassColors.active(context) ? GlassColors.of(context).brandText : BrandColors.brand700))),
         ],
       ),
     );

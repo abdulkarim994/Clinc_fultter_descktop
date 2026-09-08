@@ -41,7 +41,7 @@ import '../../core/locked_services.dart'
         kVariablePriceLabel,
         kVariablePriceServices,
         kZeroPriceLabel;
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/phone_glass_theme.dart';
 import '../labs/lab_logo.dart';
 import 'app_update_card.dart' show AppUpdateCard;
 import 'data_export_card.dart' show DataExportCard;
@@ -536,9 +536,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       inputDecorationTheme: InputDecorationTheme(
         isDense: true,
         filled: true,
-        fillColor: BrandColors.ink.withValues(alpha: .045),
-        hintStyle: TextStyle(fontSize: 12, color: BrandColors.mut2),
-        labelStyle: TextStyle(fontSize: 12, color: BrandColors.mut),
+        fillColor: GlassColors.active(context)
+            ? GlassColors.of(context).surface2.withValues(alpha: .72)
+            : GlassColors.of(context).ink.withValues(alpha: .045),
+        hintStyle: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2),
+        labelStyle: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         border: OutlineInputBorder(
@@ -548,12 +550,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           // حدٌّ شعري خفيف يمنح الصندوق تعريفاً على خلفية البطاقة.
-          borderSide: BorderSide(color: BrandColors.line, width: .7),
+          borderSide: BorderSide(color: GlassColors.of(context).line, width: .7),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide:
-              const BorderSide(color: BrandColors.brand600, width: 1.3),
+              BorderSide(color: GlassColors.of(context).brand600, width: 1.3),
         ),
       ),
     );
@@ -569,8 +571,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           children: [
             Container(
               key: const Key('settings-header'),
-              decoration: const BoxDecoration(
-                gradient: BrandColors.brandGradient,
+              decoration: BoxDecoration(
+                gradient: GlassColors.of(context).brandGradient,
               ),
               padding: EdgeInsets.only(
                 top: MediaQuery.paddingOf(context).top + 10,
@@ -608,7 +610,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             Expanded(
               // انتقالٌ ناعم بإيقاع حركة التطبيق (تلاشٍ + انزياح خفيف).
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
+                duration: GlassColors.active(context) &&
+                        MediaQuery.of(context).disableAnimations
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
                 switchInCurve: Curves.easeOut,
                 switchOutCurve: Curves.easeIn,
                 transitionBuilder: (child, anim) => FadeTransition(
@@ -650,7 +655,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               child: TextButton.icon(
                                 key: const Key('logout-btn'),
                                 style: TextButton.styleFrom(
-                                  foregroundColor: const Color(0xFFFF4455),
+                                  foregroundColor: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFFF4455)),
                                   backgroundColor: const Color(
                                     0xFFFF4455,
                                   ).withValues(alpha: .1),
@@ -714,12 +719,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               Icon(
                 Icons.info_outline_rounded,
                 size: 16,
-                color: BrandColors.brandIcon,
+                color: GlassColors.of(context).brandIcon,
               ),
               const SizedBox(width: 6),
               Text(
                 'نسخة التطبيق',
-                style: TextStyle(fontSize: 12, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2),
               ),
               const Spacer(),
               Text(
@@ -729,7 +734,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w800,
-                  color: BrandColors.brandText,
+                  color: GlassColors.of(context).brandText,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
@@ -756,7 +761,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   Icon(
                     Icons.support_agent_rounded,
                     size: 17,
-                    color: BrandColors.goldDark,
+                    color: GlassColors.of(context).goldDark,
                   ),
                   const SizedBox(width: 6),
                   Text(
@@ -764,7 +769,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.brandText,
+                      color: GlassColors.of(context).brandText,
                     ),
                   ),
                 ],
@@ -791,7 +796,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         icon: Icons.alternate_email_rounded,
                         title: 'البريد',
                         value: kDeveloperEmail,
-                        color: BrandColors.brand600,
+                        color: GlassColors.of(context).brand600,
                         onTap: () => _openUri('mailto:$kDeveloperEmail'),
                       ),
                     ),
@@ -828,7 +833,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               Icon(
                 Icons.warning_amber_rounded,
                 size: 15,
-                color: BrandColors.red,
+                color: GlassColors.of(context).red,
               ),
               const SizedBox(width: 6),
               Expanded(
@@ -843,7 +848,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
-                    color: BrandColors.red,
+                    color: GlassColors.of(context).red,
                   ),
                 ),
               ),
@@ -953,7 +958,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   value,
                   maxLines: 1,
                   textDirection: TextDirection.ltr,
-                  style: TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+                  style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
                 ),
               ),
             ],
@@ -988,7 +993,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       (
         id: 'subscription',
         icon: Icons.workspace_premium_rounded,
-        iconColor: BrandColors.gold,
+        iconColor: GlassColors.of(context).gold,
         title: 'الاشتراك والترخيص',
         sub: 'خطتك وحالتها، التخزين والأجهزة، التجديد والترقية',
         body: (_) => const SubscriptionSection(),
@@ -1148,7 +1153,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     })
     s,
   ) {
-    final tint = s.iconColor ?? BrandColors.brand600;
+    final tint = s.iconColor ?? GlassColors.of(context).brand600;
     return InkWell(
       key: Key('group-${s.id}'),
       borderRadius: BorderRadius.circular(14),
@@ -1188,7 +1193,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     style: TextStyle(
                       fontSize: 11.5,
                       height: 1.35,
-                      color: BrandColors.mut2,
+                      color: GlassColors.of(context).mut2,
                     ),
                   ),
                 ],
@@ -1205,9 +1210,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     margin: const EdgeInsets.symmetric(vertical: 5),
     padding: const EdgeInsets.all(13),
     decoration: BoxDecoration(
-      color: BrandColors.surface2,
+      color: GlassColors.active(context) &&
+              !MediaQuery.of(context).highContrast &&
+              !MediaQuery.of(context).disableAnimations
+          ? GlassColors.of(context).surface2.withValues(alpha: .88)
+          : GlassColors.of(context).surface2,
       borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: BrandColors.line),
+      border: Border.all(color: GlassColors.of(context).line),
     ),
     child: child,
   );
@@ -1220,7 +1229,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           width: 4,
           height: 14,
           decoration: BoxDecoration(
-            color: BrandColors.gold,
+            color: GlassColors.of(context).gold,
             borderRadius: BorderRadius.circular(3),
           ),
         ),
@@ -1254,8 +1263,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         FilledButton(
           key: saveKey,
           style: FilledButton.styleFrom(
-            backgroundColor: BrandColors.gold,
-            foregroundColor: BrandColors.brand900,
+            backgroundColor: GlassColors.of(context).gold,
+            foregroundColor: GlassColors.of(context).brand900,
             visualDensity: VisualDensity.compact,
           ),
           onPressed: onSave,
@@ -1289,7 +1298,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 if (sub.isNotEmpty)
                   Text(
                     sub,
-                    style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+                    style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
                   ),
               ],
             ),
@@ -1336,9 +1345,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     Container(
                       padding: const EdgeInsets.all(6),
                       decoration: BoxDecoration(
-                        color: BrandColors.surface,
+                        color: GlassColors.of(context).surface,
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: BrandColors.line),
+                        border: Border.all(color: GlassColors.of(context).line),
                       ),
                       child: _logoImage(logo),
                     ),
@@ -1346,7 +1355,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     TextButton(
                       key: const Key('logo-remove'),
                       style: TextButton.styleFrom(
-                        foregroundColor: BrandColors.red,
+                        foregroundColor: GlassColors.of(context).red,
                       ),
                       onPressed: () {
                         _update((c) => {...c, 'logo': ''});
@@ -1391,7 +1400,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               Text(
                 'PNG/JPG/SVG — يظهر في أعلى صفحة الطباعة وبقوالب المقارنة',
-                style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
               ),
             ],
           ),
@@ -1422,7 +1431,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final i = dataUrl.indexOf('base64,');
       if (i < 0 || dataUrl.contains('svg')) {
-        return Icon(Icons.image_rounded, size: 34, color: BrandColors.faint);
+        return Icon(Icons.image_rounded, size: 34, color: GlassColors.of(context).faint);
       }
       return Image.memory(
         base64Decode(dataUrl.substring(i + 7)),
@@ -1433,7 +1442,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       return Icon(
         Icons.broken_image_rounded,
         size: 34,
-        color: BrandColors.faint,
+        color: GlassColors.of(context).faint,
       );
     }
   }
@@ -1463,9 +1472,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           margin: const EdgeInsets.symmetric(vertical: 2),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           decoration: BoxDecoration(
-            color: BrandColors.surface,
+            color: GlassColors.of(context).surface,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: BrandColors.line),
+            border: Border.all(color: GlassColors.of(context).line),
           ),
           child: Row(children: [Expanded(child: content), ...actions]),
         );
@@ -1482,7 +1491,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 child: Text(
                   'تظهر رقائقَ في بطاقة «المعلومات الطبية» للمريض. حذفُ مرضٍ '
                   'من هنا لا يمحوه ممّن سُجّل له — يبقى في بطاقته موسوماً «سابق».',
-                  style: TextStyle(fontSize: 11.5, color: BrandColors.mut),
+                  style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
                 ),
               ),
               for (var i = 0; i < list.length; i++)
@@ -1524,7 +1533,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               medCondEditCtl.text = list[i];
                             }),
                             icon: Icon(Icons.edit_rounded,
-                                size: 16, color: BrandColors.mut),
+                                size: 16, color: GlassColors.of(context).mut),
                           ),
                           IconButton(
                             key: Key('medcond-del-${list[i]}'),
@@ -1534,8 +1543,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               for (var j = 0; j < list.length; j++)
                                 if (j != i) list[j],
                             ]),
-                            icon: const Icon(Icons.close_rounded,
-                                size: 16, color: BrandColors.red),
+                            icon: Icon(Icons.close_rounded,
+                                size: 16, color: GlassColors.of(context).red),
                           ),
                         ],
                       ),
@@ -1616,9 +1625,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           margin: const EdgeInsets.symmetric(vertical: 2),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           decoration: BoxDecoration(
-            color: BrandColors.surface,
+            color: GlassColors.of(context).surface,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: BrandColors.line),
+            border: Border.all(color: GlassColors.of(context).line),
           ),
           child: Row(
             children: [
@@ -1682,7 +1691,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             key: Key('clinic-menu-$i'),
                             tooltip: 'خيارات العيادة',
                             icon: Icon(Icons.more_vert_rounded,
-                                size: 17, color: BrandColors.mut),
+                                size: 17, color: GlassColors.of(context).mut),
                             onSelected: (v) {
                               if (v == 'why-readonly') {
                                 _readOnlyClinicNotice();
@@ -1704,11 +1713,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   PopupMenuItem(
                                     key: Key('clinic-readonly-$i'),
                                     value: 'why-readonly',
-                                    child: const Text(kReadOnlyClinicTitle,
+                                    child: Text(kReadOnlyClinicTitle,
                                         style: TextStyle(
                                             fontSize: 11.5,
                                             fontWeight: FontWeight.w800,
-                                            color: BrandColors.red)),
+                                            color: GlassColors.of(context).red)),
                                   ),
                                 PopupMenuItem(
                                   key: Key('clinic-rename-$i'),
@@ -1731,8 +1740,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                       style: TextStyle(
                                           fontSize: 12,
                                           color: ro
-                                              ? BrandColors.mut
-                                              : BrandColors.red)),
+                                              ? GlassColors.of(context).mut
+                                              : GlassColors.of(context).red)),
                                 ),
                               ];
                             },
@@ -1803,11 +1812,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
-                          color: BrandColors.gold.withValues(alpha: .10),
+                          color: GlassColors.of(context).gold.withValues(alpha: .10),
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
                               color:
-                                  BrandColors.gold.withValues(alpha: .35),
+                                  GlassColors.of(context).gold.withValues(alpha: .35),
                               width: .8),
                         ),
                         child: Text(
@@ -1820,7 +1829,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             style: TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w600,
-                                color: BrandColors.goldDark)),
+                                color: GlassColors.of(context).goldDark)),
                       )
                     else
                       SizedBox(
@@ -1863,11 +1872,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           width: 24,
                           height: 24,
                           decoration: BoxDecoration(
-                            color: BrandColors.red.withValues(alpha: .10),
+                            color: GlassColors.of(context).red.withValues(alpha: .10),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(Icons.close_rounded,
-                              size: 13, color: BrandColors.red),
+                          child: Icon(Icons.close_rounded,
+                              size: 13, color: GlassColors.of(context).red),
                         ),
                         // م170 — تنبيه تأكيد (قرار المالك): الحذف من
                         // قائمة الاختيار فقط والسجلات التاريخية تبقى
@@ -1892,7 +1901,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               Text(
                 'السعر يملأ قيمة السجل تلقائياً عند اختيار المعالجة — '
                 'يُحفظ تلقائياً بمجرد مغادرة الحقل',
-                style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
               ),
             ],
           ),
@@ -1913,7 +1922,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(height: 4),
               Text(
                 'تُعبأ تلقائياً في نموذج الزيارة بالواجهة الرئيسية.',
-                style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
               ),
               const SizedBox(height: 8),
               Builder(
@@ -1997,11 +2006,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           width: 24,
                           height: 24,
                           decoration: BoxDecoration(
-                            color: BrandColors.red.withValues(alpha: .10),
+                            color: GlassColors.of(context).red.withValues(alpha: .10),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(Icons.close_rounded,
-                              size: 13, color: BrandColors.red),
+                          child: Icon(Icons.close_rounded,
+                              size: 13, color: GlassColors.of(context).red),
                         ),
                         onPressed: () =>
                             _removeItem(const ['payments'], payments[i]),
@@ -2012,7 +2021,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               // الافتراضين كاش/تحويل، فلا حقلَ إضافةٍ (يبقى المتحكّم للتفكيك).
               Text(
                 'طرق الدفع محصورةٌ حالياً في كاش وتحويل.',
-                style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
               ),
             ],
           ),
@@ -2082,14 +2091,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         width: 24,
         height: 24,
         decoration: BoxDecoration(
-          color: (hidden ? BrandColors.mut : BrandColors.goldDark)
+          color: (hidden ? GlassColors.of(context).mut : GlassColors.of(context).goldDark)
               .withValues(alpha: .12),
           shape: BoxShape.circle,
         ),
         child: Icon(
           hidden ? Icons.visibility_off_rounded : Icons.visibility_rounded,
           size: 13,
-          color: hidden ? BrandColors.mut : BrandColors.goldDark,
+          color: hidden ? GlassColors.of(context).mut : GlassColors.of(context).goldDark,
         ),
       ),
       onPressed: () {
@@ -2329,7 +2338,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               Switch(
                 key: const Key('tri-anal-enabled'),
                 value: enabled,
-                activeTrackColor: BrandColors.brand600,
+                activeTrackColor: GlassColors.of(context).brand600,
                 onChanged: (v) => _writeTriAnal(
                   price: storedPrice,
                   enabled: v,
@@ -2380,7 +2389,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             'تفعيلُ الزر يُظهر خيار التحاليل الثلاثية في شاشة الإضافة وملف '
             'المريض، وإيقافه يخفيه. المدة بالأشهر تمنع تكرار التحليل لنفس '
             'المريض قبل انقضائها (الافتراضي 6 — والقيمة 0 تُلغي القاعدة).',
-            style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
           ),
         ],
       ),
@@ -2411,8 +2420,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           FilledButton(
             key: const Key('svc-del-confirm'),
             style: FilledButton.styleFrom(
-                backgroundColor: BrandColors.red,
-                foregroundColor: Colors.white),
+                backgroundColor: GlassColors.of(context).red,
+                foregroundColor: GlassColors.active(context)
+                    ? GlassColors.of(context).inkInverse : Colors.white),
             onPressed: () {
               Navigator.pop(dCtx);
               _removeItem(const ['services'], service);
@@ -2607,7 +2617,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       builder: (dCtx) => StatefulBuilder(
         builder: (dCtx, setD) => AlertDialog(
           title: Text('حذف عيادة «$clinic» نهائياً؟',
-              style: const TextStyle(fontSize: 14, color: BrandColors.red)),
+              style: TextStyle(fontSize: 14, color: GlassColors.of(context).red)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -2652,8 +2662,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             FilledButton(
               key: const Key('clinic-del-confirm-btn'),
               style: FilledButton.styleFrom(
-                  backgroundColor: BrandColors.red,
-                  foregroundColor: Colors.white),
+                  backgroundColor: GlassColors.of(context).red,
+                  foregroundColor: GlassColors.active(context)
+                    ? GlassColors.of(context).inkInverse : Colors.white),
               onPressed: confirmCtl.text.trim() == clinic
                   ? () {
                       Navigator.pop(dCtx);
@@ -2710,7 +2721,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               Switch(
                 key: const Key('set-rates-enabled'),
                 value: ratesOn,
-                activeTrackColor: BrandColors.brand600,
+                activeTrackColor: GlassColors.of(context).brand600,
                 onChanged: (v) =>
                     _update((c) => {...c, 'ratesEnabled': v}),
               ),
@@ -2725,7 +2736,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 : 'مطفأة: الإجمالي كله للعيادة ولا تظهر حصة طبيبٍ في أي '
                     'شاشة أو طباعة. فعّلها إن كان يعمل معك أطباء بنسبة '
                     'من المعالجات — تسري على الجديد من يوم التفعيل.',
-            style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
           ),
           if (ratesOn) ...[
             const SizedBox(height: 10),
@@ -2735,23 +2746,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Text(
             'اختر عيادة لضبط نسبة الطبيب لكل معالجة على حِدة — تشمل '
             'المعالجات الافتراضية والمضافة والتركيبات. القيمة 0% مسموحة.',
-            style: TextStyle(fontSize: 11, color: BrandColors.mut),
+            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
           ),
           const SizedBox(height: 8),
           if (clinics.isEmpty)
             Text(
               'لا توجد عيادات بعد — أضِف عيادة من قسم «العيادات والمعالجات».',
-              style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+              style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
             )
           else
             for (final cli in clinics)
               Container(
                 margin: const EdgeInsets.symmetric(vertical: 3),
                 child: Material(
-                  color: BrandColors.surface,
+                  color: GlassColors.of(context).surface,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
-                    side: BorderSide(color: BrandColors.line),
+                    side: BorderSide(color: GlassColors.of(context).line),
                   ),
                   child: ListTile(
                     key: Key('rates-card-$cli'),
@@ -2762,7 +2773,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     leading: Icon(
                       Icons.local_hospital_rounded,
                       size: 18,
-                      color: BrandColors.brandIcon,
+                      color: GlassColors.of(context).brandIcon,
                     ),
                     title: Text(
                       cli,
@@ -2773,7 +2784,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     subtitle: Text(
                       '${services.where((s) => !isProsthetic(s)).length} معالجة + التركيبات',
-                      style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+                      style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
                     ),
                     trailing: const Icon(Icons.chevron_right_rounded, size: 18),
                     onTap: () => _openClinicRatesSheet(cli),
@@ -2831,7 +2842,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   width: 42,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: BrandColors.faint2,
+                    color: GlassColors.of(context).faint2,
                     borderRadius: BorderRadius.circular(3),
                   ),
                 ),
@@ -2864,7 +2875,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               'لا توجد معالجات — أضِفها من قسم «العيادات والمعالجات».',
                               style: TextStyle(
                                 fontSize: 11,
-                                color: BrandColors.mut2,
+                                color: GlassColors.of(context).mut2,
                               ),
                             ),
                           ),
@@ -2940,8 +2951,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       child: FilledButton(
                         key: const Key('rates-save'),
                         style: FilledButton.styleFrom(
-                          backgroundColor: BrandColors.gold,
-                          foregroundColor: BrandColors.brand900,
+                          backgroundColor: GlassColors.of(context).gold,
+                          foregroundColor: GlassColors.of(context).brand900,
                         ),
                         onPressed: () => Navigator.pop(context, true),
                         child: const Text('حفظ النسب'),
@@ -2963,7 +2974,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         : await showModalBottomSheet<bool>(
             context: context,
             isScrollControlled: true,
-            backgroundColor: BrandColors.surface,
+            backgroundColor: GlassColors.of(context).surface,
             shape: const RoundedRectangleBorder(
               borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
             ),
@@ -3038,7 +3049,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(height: 4),
               Text(
                 'يمكن التبديل في أي وقت دون فقدان أي بيانات — كل نظام يحتفظ بسجلاته.',
-                style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
               ),
             ],
           ),
@@ -3046,7 +3057,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _glass(
           child: Text(
             '🗑 تُحذف سجلات الأيام السابقة تلقائياً من الجهاز والسحابة في نهاية كل يوم — دون أي إعداد أو إذن.',
-            style: TextStyle(fontSize: 11, color: BrandColors.mut, height: 1.6),
+            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut, height: 1.6),
           ),
         ),
         // ═══ ساعات الدوام (النظام التقليدي) — تحكم مدى جدول المواعيد ═══
@@ -3061,7 +3072,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 _secH('ساعات الدوام'),
                 Text(
                   'مدى ساعات العمل الذي يعرضه جدول المواعيد الأسبوعي.',
-                  style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -3095,8 +3106,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   child: FilledButton(
                     key: const Key('save-workday'),
                     style: FilledButton.styleFrom(
-                      backgroundColor: BrandColors.gold,
-                      foregroundColor: BrandColors.brand900,
+                      backgroundColor: GlassColors.of(context).gold,
+                      foregroundColor: GlassColors.of(context).brand900,
                       visualDensity: VisualDensity.compact,
                     ),
                     onPressed: () {
@@ -3164,8 +3175,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 child: FilledButton(
                   key: const Key('save-queue-timing'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: BrandColors.gold,
-                    foregroundColor: BrandColors.brand900,
+                    backgroundColor: GlassColors.of(context).gold,
+                    foregroundColor: GlassColors.of(context).brand900,
                     visualDensity: VisualDensity.compact,
                   ),
                   onPressed: () {
@@ -3205,7 +3216,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(height: 4),
               Text(
                 'المتغيرات: {name} الاسم · {center} المركز · {clinic} العيادة · {time} الوقت المتوقع',
-                style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
               ),
               const SizedBox(height: 6),
               SizedBox(
@@ -3213,8 +3224,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 child: FilledButton(
                   key: const Key('save-queue-tpl'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: BrandColors.gold,
-                    foregroundColor: BrandColors.brand900,
+                    backgroundColor: GlassColors.of(context).gold,
+                    foregroundColor: GlassColors.of(context).brand900,
                     visualDensity: VisualDensity.compact,
                   ),
                   onPressed: () {
@@ -3348,7 +3359,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           'محليٌّ لا يُزامَن، ويُمسح عند الخروج.',
                           style: TextStyle(
                             fontSize: 11.5,
-                            color: BrandColors.mut2,
+                            color: GlassColors.of(context).mut2,
                           ),
                         ),
                       ],
@@ -3392,13 +3403,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               child: Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.warning_amber_rounded,
                     size: 20,
-                    color: Color(0xFFB45309),
+                    color: (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB45309)),
                   ),
                   const SizedBox(width: 10),
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'القفل مفعَّل لكن لا وسيلةَ فتحٍ على هذا الجهاز — '
                       'عند القفل لن يتاح إلا تسجيل الخروج. عيِّن رمزَ '
@@ -3406,7 +3417,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       style: TextStyle(
                         fontSize: 11.5,
                         height: 1.5,
-                        color: Color(0xFF92400E),
+                        color: (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFF92400E)),
                       ),
                     ),
                   ),
@@ -3435,7 +3446,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Text(
             'تحكم في عرض نافذة التأكيد مع العداد لكل نوع سجل — '
             'اضغط Enter بعد تعديل المدة',
-            style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+            style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
           ),
           const SizedBox(height: 6),
           for (final (key, label, sub) in dcItems)
@@ -3458,7 +3469,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           sub,
                           style: TextStyle(
                             fontSize: 11.5,
-                            color: BrandColors.mut2,
+                            color: GlassColors.of(context).mut2,
                           ),
                         ),
                       ],
@@ -3478,7 +3489,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   Text(
                     ' ثانية',
-                    style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                    style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
                   ),
                   Switch(
                     key: Key('dc-on-$key'),
@@ -3496,7 +3507,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Text(
             'بعد حذف صورة أشعة يظهر شريطٌ يتيح التراجع خلال هذه المدة قبل '
             'الحذف النهائي. «إيقاف المؤقّت» يجعل الحذف فورياً.',
-            style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+            style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
           ),
           const SizedBox(height: 6),
           Row(
@@ -3641,7 +3652,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   'الوضع الحالي: فردي — بلا تسجيل دخولٍ ولا كلمة مرور. '
                   'فعّل النظام إن كان يعمل معك موظفون، لتمنح كلَّ واحدٍ '
                   'حساباً بصلاحياتٍ محدودة.',
-                  style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
@@ -3649,7 +3660,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   child: FilledButton.icon(
                     key: const Key('enable-staff-system'),
                     style: FilledButton.styleFrom(
-                      backgroundColor: BrandColors.brand600,
+                      backgroundColor: GlassColors.of(context).brand600,
                       foregroundColor: Colors.white,
                     ),
                     onPressed: () async {
@@ -3678,7 +3689,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 _secH('المستخدمون والصلاحيات'),
                 Text(
                   'حسابات موظفي الاستعلامات وصلاحياتهم وكلمات مرورهم',
-                  style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -3687,7 +3698,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       child: FilledButton.icon(
                         key: const Key('open-staff-users'),
                         style: FilledButton.styleFrom(
-                          backgroundColor: BrandColors.brand600,
+                          backgroundColor: GlassColors.of(context).brand600,
                           foregroundColor: Colors.white,
                         ),
                         onPressed: () => Navigator.of(context).push(
@@ -3708,8 +3719,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       child: FilledButton.icon(
                         key: const Key('open-activity-log'),
                         style: FilledButton.styleFrom(
-                          backgroundColor: BrandColors.goldDark,
-                          foregroundColor: Colors.white,
+                          backgroundColor: GlassColors.of(context).goldDark,
+                          foregroundColor: GlassColors.active(context)
+                    ? GlassColors.of(context).inkInverse : Colors.white,
                         ),
                         onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -3731,8 +3743,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   child: OutlinedButton.icon(
                     key: const Key('disable-staff-system'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: BrandColors.red,
-                      side: const BorderSide(color: BrandColors.red),
+                      foregroundColor: GlassColors.of(context).red,
+                      side: BorderSide(color: GlassColors.of(context).red),
                     ),
                     onPressed: () async {
                       final nav = Navigator.of(context);
@@ -3753,12 +3765,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: Row(
               children: [
                 Icon(Icons.lock_person_rounded,
-                    size: 18, color: BrandColors.mut2),
+                    size: 18, color: GlassColors.of(context).mut2),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'إدارة الموظفين والصلاحيات متاحة لحساب الإدارة فقط.',
-                    style: TextStyle(fontSize: 11.5, color: BrandColors.mut),
+                    style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
                   ),
                 ),
               ],
@@ -3788,8 +3800,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ? FilledButton(
                     key: key,
                     style: FilledButton.styleFrom(
-                      backgroundColor: BrandColors.gold,
-                      foregroundColor: BrandColors.brand900,
+                      backgroundColor: GlassColors.of(context).gold,
+                      foregroundColor: GlassColors.of(context).brand900,
                       visualDensity: VisualDensity.compact,
                     ),
                     onPressed: onTap,
@@ -3851,6 +3863,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
         ),
+        if (phoneGlassAllowed)
+          _toggleRow(
+            'الثيم الزجاجي (الهاتف)',
+            'أزرق زجاجي؛ أوقفه للعودة إلى الثيم الحالي.',
+            ref.watch(phoneGlassProvider),
+            (value) {
+              // Local only: never overwrite the user's classic dental_theme.
+              try {
+                metaSet('dental_phone_glass', value ? 'true' : 'false');
+              } catch (_) {/* Preference writes are best effort. */}
+              ref.read(phoneGlassProvider.notifier).state = value;
+            },
+            key: const Key('set-phone-glass-theme'),
+          ),
         // (قرار المالك — نسخة الكمبيوتر): خيار «تبويبات أعلى/أسفل» خاص
         // بالهاتف — يُحذف من إعدادات الكمبيوتر فقط (الشريط الجانبي بديله)
         // ويبقى في الهاتف كما هو حرفياً.
@@ -3862,7 +3888,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 _secH('موقع شريط التبويبات'),
                 Text(
                   'تحديد مكان شريط التبويبات (الرئيسية ← الحجوزات): في الأعلى أو في الأسفل',
-                  style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
                 ),
                 const SizedBox(height: 6),
                 Row(
@@ -3903,7 +3929,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 'طريقة عرض رقم السن في المخطط والتقارير — Palmer '
                 '(رقم داخل زاوية الربع) أو FDI (رقمان حسب ISO 3950). '
                 'لا يغيّر أي بيانات محفوظة، ويُطبَّق على أجهزة العيادة كلها.',
-                style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
               ),
               const SizedBox(height: 6),
               Row(
@@ -3941,7 +3967,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               _secH('العرض والتوقيت'),
               Text(
                 'نظام الوقت والأرقام وفاصل الفترة — تسري على كل التطبيق',
-                style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
               ),
               const SizedBox(height: 8),
               Text(
@@ -3949,7 +3975,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: BrandColors.brandText,
+                  color: GlassColors.of(context).brandText,
                 ),
               ),
               const SizedBox(height: 4),
@@ -3975,7 +4001,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: BrandColors.brandText,
+                  color: GlassColors.of(context).brandText,
                 ),
               ),
               const SizedBox(height: 4),
@@ -4001,7 +4027,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: BrandColors.brandText,
+                  color: GlassColors.of(context).brandText,
                 ),
               ),
               const SizedBox(height: 4),
@@ -4040,7 +4066,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(height: 2),
               Text(
                 'ما قبلها «صباحي» وما بعدها «مسائي» في جدول دخل اليوم.',
-                style: TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
               ),
             ],
           ),
@@ -4076,7 +4102,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             'إلى التخزين السحابي ثم يُزال من قاعدة المزامنة — أجهزتك تحتفظ '
             'بنسخها كاملةً، ولا حذف قبل التأكد من وصول الحزمة ومن أن كل '
             'أجهزتك استلمت الصفوف.',
-            style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
           ),
           const SizedBox(height: 6),
           Row(
@@ -4084,7 +4110,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               Icon(
                 Icons.schedule_rounded,
                 size: 14,
-                color: BrandColors.brandIcon,
+                color: GlassColors.of(context).brandIcon,
               ),
               const SizedBox(width: 5),
               Text(
@@ -4093,7 +4119,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
-                  color: BrandColors.strong,
+                  color: GlassColors.of(context).strong,
                 ),
               ),
             ],
@@ -4115,7 +4141,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Text(
             'الاسترجاع للجهاز الجديد: يملأ الناقص من الأرشيف ولا يمسّ '
             'الأحدث محلياً.',
-            style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
           ),
         ],
       ),
@@ -4142,7 +4168,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   Expanded(
                     child: Text(
                       'مزامنة تلقائية',
-                      style: TextStyle(fontSize: 12, color: BrandColors.mut),
+                      style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
                     ),
                   ),
                   Switch(
@@ -4161,7 +4187,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 children: [
                   Text(
                     'كل: ',
-                    style: TextStyle(fontSize: 12, color: BrandColors.mut),
+                    style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
                   ),
                   Expanded(
                     child: TextField(
@@ -4176,13 +4202,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   Text(
                     ' دقيقة ',
-                    style: TextStyle(fontSize: 12, color: BrandColors.mut),
+                    style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
                   ),
                   FilledButton(
                     key: const Key('syncmin-save'),
                     style: FilledButton.styleFrom(
-                      backgroundColor: BrandColors.gold,
-                      foregroundColor: BrandColors.brand900,
+                      backgroundColor: GlassColors.of(context).gold,
+                      foregroundColor: GlassColors.of(context).brand900,
                       visualDensity: VisualDensity.compact,
                     ),
                     onPressed: () {
@@ -4200,7 +4226,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               Text(
                 'أقصى فاصل بين مزامنتين في الخمول — أي نشاط أو فتح '
                 'للتطبيق يزامن فوراً خلال ثوانٍ',
-                style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
               ),
               const SizedBox(height: 6),
               SizedBox(
@@ -4245,7 +4271,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         children: [
           Text(
             'استخدم {name} لاسم المريض و {center} لاسم العيادة',
-            style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+            style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
           ),
           const SizedBox(height: 6),
           for (var i = 0; i < waTpls.length; i++)
@@ -4253,9 +4279,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               margin: const EdgeInsets.symmetric(vertical: 4),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: BrandColors.surface,
+                color: GlassColors.of(context).surface,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: BrandColors.line),
+                border: Border.all(color: GlassColors.of(context).line),
               ),
               child: Column(
                 children: [
@@ -4286,7 +4312,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     child: TextButton(
                       key: Key('watpl-del-$i'),
                       style: TextButton.styleFrom(
-                        foregroundColor: BrandColors.red,
+                        foregroundColor: GlassColors.of(context).red,
                       ),
                       onPressed: () => setState(() {
                         waTpls[i]['lbl']!.dispose();
@@ -4324,8 +4350,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: FilledButton.icon(
               key: const Key('save-watpls'),
               style: FilledButton.styleFrom(
-                backgroundColor: BrandColors.gold,
-                foregroundColor: BrandColors.brand900,
+                backgroundColor: GlassColors.of(context).gold,
+                foregroundColor: GlassColors.of(context).brand900,
                 visualDensity: VisualDensity.compact,
               ),
               onPressed: () {
@@ -4387,11 +4413,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           width: 24,
                           height: 24,
                           decoration: BoxDecoration(
-                            color: BrandColors.red.withValues(alpha: .10),
+                            color: GlassColors.of(context).red.withValues(alpha: .10),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(Icons.close_rounded,
-                              size: 13, color: BrandColors.red),
+                          child: Icon(Icons.close_rounded,
+                              size: 13, color: GlassColors.of(context).red),
                         ),
                         onPressed: () => setState(() {
                           labCtls[i].dispose();
@@ -4441,8 +4467,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 child: FilledButton(
                   key: const Key('save-labs'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: BrandColors.gold,
-                    foregroundColor: BrandColors.brand900,
+                    backgroundColor: GlassColors.of(context).gold,
+                    foregroundColor: GlassColors.of(context).brand900,
                     visualDensity: VisualDensity.compact,
                   ),
                   onPressed: () {
@@ -4482,7 +4508,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     child: Text('أضف مختبراً أولاً من القائمة أعلاه',
                         style: TextStyle(
-                            fontSize: 11.5, color: BrandColors.mut2)),
+                            fontSize: 11.5, color: GlassColors.of(context).mut2)),
                   );
                 }
                 if (labTypesEditLab.isEmpty ||
@@ -4520,8 +4546,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     PopupMenuButton<String>(
                       key: const Key('labtypes-copy'),
                       tooltip: 'نسخ الأنواع من مختبر آخر',
-                      icon: const Icon(Icons.copy_all_rounded,
-                          size: 17, color: BrandColors.goldDark),
+                      icon: Icon(Icons.copy_all_rounded,
+                          size: 17, color: GlassColors.of(context).goldDark),
                       onSelected: (from) => setState(() {
                         final cfg0 = ref.read(appConfigProvider);
                         final byLab = cfg0['labTypesByLab'];
@@ -4597,11 +4623,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           width: 24,
                           height: 24,
                           decoration: BoxDecoration(
-                            color: BrandColors.red.withValues(alpha: .10),
+                            color: GlassColors.of(context).red.withValues(alpha: .10),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(Icons.close_rounded,
-                              size: 13, color: BrandColors.red),
+                          child: Icon(Icons.close_rounded,
+                              size: 13, color: GlassColors.of(context).red),
                         ),
                         onPressed: () => setState(() {
                           labTypeCtls[i].$1.dispose();
@@ -4669,8 +4695,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 child: FilledButton(
                   key: const Key('save-labtypes'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: BrandColors.gold,
-                    foregroundColor: BrandColors.brand900,
+                    backgroundColor: GlassColors.of(context).gold,
+                    foregroundColor: GlassColors.of(context).brand900,
                     visualDensity: VisualDensity.compact,
                   ),
                   onPressed: () {
@@ -4754,7 +4780,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             FilledButton(
               key: const Key('logout-confirm'),
-              style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
+              style: FilledButton.styleFrom(backgroundColor: GlassColors.of(context).red,
+                  foregroundColor: GlassColors.active(context)
+                      ? GlassColors.of(context).inkInverse : null),
               onPressed: () => Navigator.pop(context, true),
               child: const Text('تسجيل الخروج'),
             ),
@@ -4789,9 +4817,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       barrierDismissible: false,
       builder: (dctx) => StatefulBuilder(
         builder: (dctx, setSt) => AlertDialog(
-          title: const Row(children: [
+          title: Row(children: [
             Icon(Icons.warning_amber_rounded,
-                color: BrandColors.red, size: 22),
+                color: GlassColors.of(context).red, size: 22),
             SizedBox(width: 8),
             Expanded(child: Text('خروج نهائي — مسح كل البيانات')),
           ]),
@@ -4828,7 +4856,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             FilledButton(
               key: const Key('wipe-confirm-btn'),
               style: FilledButton.styleFrom(
-                  backgroundColor: BrandColors.red),
+                  backgroundColor: GlassColors.of(context).red,
+                  foregroundColor: GlassColors.active(context)
+                      ? GlassColors.of(context).inkInverse : null),
               onPressed: ctl.text.trim() == phrase
                   ? () => Navigator.pop(dctx, true)
                   : null,
@@ -4899,9 +4929,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         TextButton(
           key: const Key('logout-delete-imgs'),
           onPressed: () => Navigator.pop(context, 'delete'),
-          child: const Text(
+          child: Text(
             'حذف وخروج',
-            style: TextStyle(color: BrandColors.red),
+            style: TextStyle(color: GlassColors.of(context).red),
           ),
         ),
         FilledButton(
@@ -4977,7 +5007,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   FilledButton(
                     key: const Key('logout-delete-ro'),
                     style: FilledButton.styleFrom(
-                        backgroundColor: BrandColors.red),
+                        backgroundColor: GlassColors.of(context).red,
+                  foregroundColor: GlassColors.active(context)
+                      ? GlassColors.of(context).inkInverse : null),
                     onPressed: () => Navigator.pop(dctx, true),
                     child: const Text('حذف وخروج'),
                   ),
@@ -5117,22 +5149,22 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
 
   (Color, String, IconData) _levelStyle(StorageLevel lvl) => switch (lvl) {
     StorageLevel.full => (
-      BrandColors.red,
+      GlassColors.of(context).red,
       'التخزين ممتلئ — احذف صوراً قديمة أو رقِّ الاشتراك لرفع صور جديدة.',
       Icons.error_rounded,
     ),
     StorageLevel.warn90 => (
-      BrandColors.red,
+      GlassColors.of(context).red,
       'اقترب التخزين من الامتلاء (فوق ٩٠٪).',
       Icons.warning_amber_rounded,
     ),
     StorageLevel.warn80 => (
-      const Color(0xFFD97706),
+      (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFD97706)),
       'التخزين تجاوز ٨٠٪ — يُنصح بحذف صور قديمة قريباً.',
       Icons.warning_amber_rounded,
     ),
     StorageLevel.ok => (
-      BrandColors.brand600,
+      GlassColors.of(context).brand600,
       'المساحة كافية.',
       Icons.check_circle_rounded,
     ),
@@ -5162,9 +5194,9 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
       margin: const EdgeInsets.symmetric(vertical: 5),
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: BrandColors.surface2,
+        color: GlassColors.of(context).surface2,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -5178,7 +5210,7 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
                   width: 4,
                   height: 14,
                   decoration: BoxDecoration(
-                    color: BrandColors.gold,
+                    color: GlassColors.of(context).gold,
                     borderRadius: BorderRadius.circular(3),
                   ),
                 ),
@@ -5220,7 +5252,7 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
               key: const Key('storage-quota-bar'),
               value: ratio,
               minHeight: 10,
-              backgroundColor: BrandColors.line,
+              backgroundColor: GlassColors.of(context).line,
               color: color,
             ),
           ),
@@ -5242,7 +5274,7 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
           Text(
             'المتبقّي ${humanBytesAr((quota - used).clamp(0, quota))} · '
             '${meter.fileCount} صورة',
-            style: TextStyle(fontSize: 11, color: BrandColors.mut),
+            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
           ),
           // م352 — مستكشفُ الأشعة: كلُّ صور الحساب مجلداتٍ بأسماء المرضى،
           // بعرضِ قائمةٍ أو مصغّرات، وحذفٍ حقيقيٍّ ومشاركةٍ zip (هاتف ومكتب).
@@ -5271,11 +5303,11 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
               child: Text(
                 '${_pendingRootDeletes()} صورة محذوفة لم يُحذف ملفها من '
                 'السحابة بعد — تُعاد المحاولة تلقائياً. اضغط للمحاولة الآن.',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
                   height: 1.6,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFFB8860B),
+                  color: (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB8860B)),
                 ),
               ),
             ),
@@ -5289,7 +5321,7 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
               key: const Key('storage-card-estimated'),
               '${meter.unsizedFiles} صورة قديمة محسوبة بالتقدير '
               '(متوسط صور حسابك) — تتحول إلى قياسٍ دقيق تدريجياً.',
-              style: TextStyle(fontSize: 11, color: BrandColors.mut),
+              style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
             ),
           ],
           // م192/ج — تفصيل الحصة حين توجد مساحة إضافية من مزوّد الخدمة:
@@ -5300,7 +5332,7 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
               key: const Key('storage-card-breakdown'),
               'الأساسية ${humanBytesAr(meter.baseMb * 1048576)} + إضافية '
               '${humanBytesAr(meter.extraMb * 1048576)} = ${humanBytesAr(quota)}',
-              style: TextStyle(fontSize: 11, color: BrandColors.mut),
+              style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
             ),
           ],
         ],

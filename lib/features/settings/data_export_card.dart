@@ -51,7 +51,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../data/repositories/repositories.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
@@ -141,13 +141,13 @@ class _DataExportCardState extends ConsumerState<DataExportCard> {
           style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: BrandColors.ink),
+              color: GlassColors.of(context).ink),
         ),
         const SizedBox(height: 4),
         Text(
           'نسخةٌ من سجلاتك وتركيباتك وديونك ومواعيدك. '
           'الملفُّ يُحفظ حيث تختار — بياناتك ملكُك.',
-          style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+          style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
         ),
         const SizedBox(height: 10),
         Row(
@@ -177,7 +177,7 @@ class _DataExportCardState extends ConsumerState<DataExportCard> {
           const SizedBox(height: 4),
           Text(
             'جاري التجهيز… قد يستغرق ثوانيَ على قاعدةٍ كبيرة',
-            style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
           ),
         ],
       ],

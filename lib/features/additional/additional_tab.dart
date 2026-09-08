@@ -12,7 +12,7 @@ library;
 
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/phone_glass_theme.dart';
 import '../expenses/expenses_screen.dart';
 import '../labs/lab_logo.dart';
 import '../labs/labs_tab.dart';
@@ -79,7 +79,7 @@ class AdditionalTab extends StatelessWidget {
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w800,
-              color: BrandColors.brandText,
+              color: GlassColors.of(context).brandText,
             ),
           ),
         ),
@@ -113,9 +113,9 @@ class _ExtraCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: BrandColors.surface,
+        color: GlassColors.of(context).surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: GlassColors.of(context).line),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -130,15 +130,15 @@ class _ExtraCard extends StatelessWidget {
                 height: 46,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: const Color.fromRGBO(201, 162, 75, .12),
+                  color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .12) : const Color.fromRGBO(201, 162, 75, .12)),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                      color: const Color.fromRGBO(201, 162, 75, .28)),
+                      color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .28) : const Color.fromRGBO(201, 162, 75, .28))),
                 ),
                 child: item.keyId == 'extra-labs'
-                    ? const LabLogo(size: 24, color: BrandColors.goldDark)
+                    ? LabLogo(size: 24, color: GlassColors.of(context).goldDark)
                     : Icon(item.icon,
-                        color: BrandColors.goldDark, size: 24),
+                        color: GlassColors.of(context).goldDark, size: 24),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -150,19 +150,19 @@ class _ExtraCard extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w800,
-                        color: BrandColors.brandText,
+                        color: GlassColors.of(context).brandText,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       item.subtitle,
-                      style: TextStyle(fontSize: 11.5, color: BrandColors.mut),
+                      style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
                     ),
                   ],
                 ),
               ),
               // RTL: السهم لليسار يدل على «فتح/دخول».
-              const Icon(Icons.chevron_right_rounded, color: BrandColors.gold),
+              Icon(Icons.chevron_right_rounded, color: GlassColors.of(context).gold),
             ],
           ),
         ),
@@ -180,11 +180,11 @@ class LabScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: BrandColors.paper,
+      backgroundColor: GlassColors.of(context).paper,
       appBar: AppBar(
         title: const Text('المختبرات'),
-        backgroundColor: BrandColors.brand,
-        foregroundColor: BrandColors.goldLight,
+        backgroundColor: GlassColors.of(context).brand,
+        foregroundColor: GlassColors.of(context).goldLight,
       ),
       body: Center(
         child: ConstrainedBox(

@@ -10,6 +10,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/phone_glass_theme.dart';
 
 class ShinyFab extends StatefulWidget {
   const ShinyFab({
@@ -59,6 +60,22 @@ class _ShinyFabState extends State<ShinyFab>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion =
+        GlassColors.active(context) &&
+        (MediaQuery.disableAnimationsOf(context) ||
+            MediaQuery.accessibleNavigationOf(context));
+    if (reduceMotion) {
+      _c.stop();
+      _c.value = 0;
+    } else if (!_c.isAnimating &&
+        !WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
+      _c.repeat();
+    }
+  }
+
+  @override
   void dispose() {
     _c.dispose();
     super.dispose();
@@ -66,6 +83,8 @@ class _ShinyFabState extends State<ShinyFab>
 
   @override
   Widget build(BuildContext context) {
+    final glass = GlassColors.active(context);
+    final colors = GlassColors.of(context);
     return Tooltip(
       message: widget.tooltip,
       child: AnimatedBuilder(
@@ -83,18 +102,33 @@ class _ShinyFabState extends State<ShinyFab>
             height: side,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              gradient: widget.gradient ?? BrandColors.brandGradient,
+              gradient:
+                  widget.gradient ??
+                  (glass
+                      ? LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [colors.brandIcon, colors.gold],
+                        )
+                      : BrandColors.brandGradient),
               border: Border.all(
-                  color: const Color.fromRGBO(201, 162, 75, .35)),
+                color: glass
+                    ? colors.line
+                    : const Color.fromRGBO(201, 162, 75, .35),
+              ),
               boxShadow: [
                 BoxShadow(
-                  color: (widget.glowColor ?? BrandColors.brand600)
-                      .withValues(alpha: glow),
+                  color:
+                      (widget.glowColor ??
+                              (glass ? colors.brandIcon : BrandColors.brand600))
+                          .withValues(alpha: glow),
                   blurRadius: 18,
                   spreadRadius: 1,
                 ),
-                const BoxShadow(
-                  color: Color.fromRGBO(10, 48, 36, .3),
+                BoxShadow(
+                  color: glass
+                      ? const Color(0x66030B24)
+                      : const Color.fromRGBO(10, 48, 36, .3),
                   blurRadius: 8,
                   offset: Offset(0, 3),
                 ),
@@ -137,8 +171,13 @@ class _ShinyFabState extends State<ShinyFab>
                       child: SizedBox(
                         width: side,
                         height: side,
-                        child: Icon(widget.icon,
-                            size: side * 27 / 58, color: Colors.white),
+                        child: Icon(
+                          widget.icon,
+                          size: side * 27 / 58,
+                          color: glass && widget.gradient == null
+                              ? colors.inkInverse
+                              : Colors.white,
+                        ),
                       ),
                     ),
                   ),

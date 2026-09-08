@@ -20,7 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/phone_glass_theme.dart';
 import '../staff/staff_gate.dart' show gateStaff;
 import 'xray_store.dart' show dataUrlBytes;
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -117,7 +117,7 @@ class _PendingUploadsDialogState
           FilledButton(
               key: const Key('pu-delete-all-confirm'),
               style:
-                  FilledButton.styleFrom(backgroundColor: BrandColors.red),
+                  FilledButton.styleFrom(foregroundColor: GlassColors.active(context) ? GlassColors.of(context).brand900 : null, backgroundColor: GlassColors.of(context).red),
               onPressed: () => Navigator.pop(c, true),
               child: const Text('حذف الكل')),
         ],
@@ -158,8 +158,8 @@ class _PendingUploadsDialogState
             children: [
               // ── العنوان بعدّاد + إغلاق ──
               Row(children: [
-                const Icon(Icons.cloud_upload_rounded,
-                    size: 20, color: Color(0xFFB8860B)),
+                Icon(Icons.cloud_upload_rounded,
+                    size: 20, color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : Color(0xFFB8860B))),
                 const SizedBox(width: 8),
                 const Text('صور بانتظار الرفع',
                     style: TextStyle(
@@ -169,14 +169,14 @@ class _PendingUploadsDialogState
                   padding: const EdgeInsets.symmetric(
                       horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(
-                      color: const Color(0xFFFFF1D6),
+                      color: (GlassColors.active(context) ? GlassColors.of(context).surface2 : const Color(0xFFFFF1D6)),
                       borderRadius: BorderRadius.circular(10)),
                   child: Text('${items.length}',
                       key: const Key('pu-count'),
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF8A6508))),
+                          color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : Color(0xFF8A6508)))),
                 ),
                 const Spacer(),
                 IconButton(
@@ -209,7 +209,7 @@ class _PendingUploadsDialogState
                       key: const Key('pu-delete-all'),
                       onPressed: _syncing ? null : _deleteAll,
                       style: OutlinedButton.styleFrom(
-                          foregroundColor: BrandColors.red),
+                          foregroundColor: GlassColors.of(context).red),
                       icon: const Icon(Icons.delete_outline_rounded,
                           size: 16),
                       label: const Text('حذف الكل'),
@@ -222,7 +222,7 @@ class _PendingUploadsDialogState
                     child: Text(
                         'الرفع يتطلب الاتصال السحابي (الإعدادات ← الاتصال السحابي)',
                         style: TextStyle(
-                            fontSize: 11.5, color: BrandColors.mut2)),
+                            fontSize: 11.5, color: GlassColors.of(context).mut2)),
                   ),
                 // ── شريط التقدم (i/N) ──
                 if (_syncing) ...[
@@ -238,7 +238,7 @@ class _PendingUploadsDialogState
                       key: const Key('pu-progress'),
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                          fontSize: 11.5, color: BrandColors.mut2)),
+                          fontSize: 11.5, color: GlassColors.of(context).mut2)),
                 ],
                 const SizedBox(height: 10),
               ],
@@ -253,13 +253,13 @@ class _PendingUploadsDialogState
                             children: [
                               Icon(Icons.check_circle_outline_rounded,
                                   size: 38,
-                                  color: const Color(0xFFB8860B)
+                                  color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : const Color(0xFFB8860B))
                                       .withValues(alpha: .3)),
                               const SizedBox(height: 8),
                               Text('لا توجد صور معلقة',
                                   style: TextStyle(
                                       fontSize: 12.5,
-                                      color: BrandColors.mut2)),
+                                      color: GlassColors.of(context).mut2)),
                             ]),
                       )
                     : ListView.separated(
@@ -276,10 +276,10 @@ class _PendingUploadsDialogState
                             key: Key('pu-item-$i'),
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
-                              color: BrandColors.surface2,
+                              color: GlassColors.of(context).surface2,
                               borderRadius: BorderRadius.circular(12),
                               border:
-                                  Border.all(color: BrandColors.line),
+                                  Border.all(color: GlassColors.of(context).line),
                             ),
                             child: Row(children: [
                               ClipRRect(
@@ -293,11 +293,11 @@ class _PendingUploadsDialogState
                                     : Container(
                                         width: 44,
                                         height: 44,
-                                        color: const Color(0xFFFFF1D6),
-                                        child: const Icon(
+                                        color: (GlassColors.active(context) ? GlassColors.of(context).surface2 : const Color(0xFFFFF1D6)),
+                                        child: Icon(
                                             Icons.image_outlined,
                                             size: 20,
-                                            color: Color(0xFFB8860B))),
+                                            color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : Color(0xFFB8860B)))),
                               ),
                               const SizedBox(width: 10),
                               Expanded(
@@ -320,13 +320,13 @@ class _PendingUploadsDialogState
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                             fontSize: 11.5,
-                                            color: BrandColors.mut2)),
+                                            color: GlassColors.of(context).mut2)),
                                     if (_fmtDate(row['created_at'])
                                         .isNotEmpty)
                                       Text(_fmtDate(row['created_at']),
                                           style: TextStyle(
                                               fontSize: 11,
-                                              color: BrandColors.mut2)),
+                                              color: GlassColors.of(context).mut2)),
                                   ],
                                 ),
                               ),
@@ -346,10 +346,10 @@ class _PendingUploadsDialogState
                                 onPressed: _syncing
                                     ? null
                                     : () => _deleteOne(id),
-                                icon: const Icon(
+                                icon: Icon(
                                     Icons.delete_outline_rounded,
                                     size: 18,
-                                    color: BrandColors.red),
+                                    color: GlassColors.of(context).red),
                               ),
                             ]),
                           );

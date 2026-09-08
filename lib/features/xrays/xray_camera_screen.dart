@@ -17,7 +17,7 @@ import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/phone_glass_theme.dart';
 import 'xray_review_screen.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -214,9 +214,9 @@ class _XrayCameraScreenState extends State<XrayCameraScreen> {
           TextButton(
             key: const Key('xray-cam-leave-ok'),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text(
+            child: Text(
               'تجاهل وخروج',
-              style: TextStyle(color: BrandColors.red),
+              style: TextStyle(color: GlassColors.of(context).red),
             ),
           ),
         ],
@@ -293,7 +293,9 @@ class _XrayCameraScreenState extends State<XrayCameraScreen> {
       child: Scaffold(
         backgroundColor: Colors.black,
         appBar: AppBar(
-          backgroundColor: Colors.black,
+          backgroundColor: GlassColors.active(context)
+              ? GlassColors.of(context).surface
+              : Colors.black,
           foregroundColor: Colors.white,
           elevation: 0,
           leading: IconButton(
@@ -326,18 +328,18 @@ class _XrayCameraScreenState extends State<XrayCameraScreen> {
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: BrandColors.gold.withValues(alpha: .2),
+                      color: GlassColors.of(context).gold.withValues(alpha: .2),
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                        color: BrandColors.gold.withValues(alpha: .5),
+                        color: GlassColors.of(context).gold.withValues(alpha: .5),
                       ),
                     ),
                     child: Text(
                       '${_session.length} لقطة',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
-                        color: BrandColors.gold,
+                        color: GlassColors.of(context).gold,
                       ),
                     ),
                   ),
@@ -348,17 +350,17 @@ class _XrayCameraScreenState extends State<XrayCameraScreen> {
               TextButton.icon(
                 key: const Key('xray-cam-done'),
                 onPressed: _finishSession,
-                icon: const Icon(
+                icon: Icon(
                   Icons.check_circle_rounded,
                   size: 18,
-                  color: BrandColors.gold,
+                  color: GlassColors.of(context).gold,
                 ),
-                label: const Text(
+                label: Text(
                   'تم',
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w900,
-                    color: BrandColors.gold,
+                    color: GlassColors.of(context).gold,
                   ),
                 ),
               ),
@@ -543,12 +545,12 @@ class _XrayCameraScreenState extends State<XrayCameraScreen> {
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
                                       border: Border.all(
-                                        color: BrandColors.gold,
+                                        color: GlassColors.of(context).gold,
                                         width: 3.5,
                                       ),
                                       boxShadow: [
                                         BoxShadow(
-                                          color: BrandColors.gold.withValues(
+                                          color: GlassColors.of(context).gold.withValues(
                                             alpha: .45,
                                           ),
                                           blurRadius: 16,
@@ -638,11 +640,11 @@ class _RoundTool extends StatelessWidget {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: active
-              ? BrandColors.gold.withValues(alpha: .25)
+              ? GlassColors.of(context).gold.withValues(alpha: .25)
               : Colors.white.withValues(alpha: .08),
           border: Border.all(
             color: active
-                ? BrandColors.gold
+                ? GlassColors.of(context).gold
                 : Colors.white.withValues(alpha: enabled ? .35 : .15),
           ),
         ),
@@ -650,7 +652,7 @@ class _RoundTool extends StatelessWidget {
           icon,
           size: 21,
           color: active
-              ? BrandColors.gold
+              ? GlassColors.of(context).gold
               : Colors.white.withValues(alpha: enabled ? .9 : .35),
         ),
       ),

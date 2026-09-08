@@ -14,11 +14,11 @@
 /// هذه نسخة الهاتف؛ الكمبيوتر له تخطيطه المخصص في profits_desktop.dart.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../print/treatment_tables.dart' show formatNumber;
 import 'finance_screen.dart' show financeSectionAllowed;
@@ -107,12 +107,12 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
         child: Column(children: [
           if (view != 'statement')
             Row(children: [
-              const Expanded(
+               Expanded(
                 child: Text('أرباح الطبيب',
                     style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 14,
-                        color: BrandColors.brand900)),
+                        color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900))),
               ),
               // v53 — منتقي السنة: رقاقة أنيقة بحد ذهبي وأيقونة تقويم.
               _pickerChip(
@@ -123,12 +123,12 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                   underline: const SizedBox.shrink(),
                   isDense: true,
                   borderRadius: BorderRadius.circular(12),
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.goldDark),
-                  icon: const Icon(Icons.keyboard_arrow_down_rounded,
-                      size: 18, color: BrandColors.goldDark),
+                      color: GlassColors.of(context).goldDark),
+                  icon: Icon(Icons.keyboard_arrow_down_rounded,
+                      size: 18, color: GlassColors.of(context).goldDark),
                   items: [
                     for (final y in years)
                       DropdownMenuItem(value: y, child: Text(y)),
@@ -143,7 +143,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
           Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
-              color: BrandColors.surface2,
+              color: GlassColors.of(context).surface2,
               borderRadius: BorderRadius.circular(14),
             ),
             child: Row(children: [
@@ -235,12 +235,12 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
               underline: const SizedBox.shrink(),
               isDense: true,
               borderRadius: BorderRadius.circular(12),
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w800,
-                  color: BrandColors.goldDark),
-              icon: const Icon(Icons.keyboard_arrow_down_rounded,
-                  size: 18, color: BrandColors.goldDark),
+                  color: GlassColors.of(context).goldDark),
+              icon: Icon(Icons.keyboard_arrow_down_rounded,
+                  size: 18, color: GlassColors.of(context).goldDark),
               items: [
                 for (var i = 0; i < 12; i++)
                   DropdownMenuItem(value: i, child: Text(arMonths[i])),
@@ -353,13 +353,13 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
             margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: BrandColors.red.withValues(alpha: .07),
+              color: GlassColors.of(context).red.withValues(alpha: .07),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: BrandColors.red.withValues(alpha: .35)),
+              border: Border.all(color: GlassColors.of(context).red.withValues(alpha: .35)),
             ),
             child: Row(children: [
               Icon(Icons.warning_amber_rounded,
-                  size: 18, color: BrandColors.red),
+                  size: 18, color: GlassColors.of(context).red),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -368,7 +368,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                   style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: BrandColors.red),
+                      color: GlassColors.of(context).red),
                 ),
               ),
             ]),
@@ -378,13 +378,13 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
           // م180 — الميزة مطفأة: الصافي = الإيراد − المصروفات (كله
           // للعيادة) وتغيب بطاقتا الطبيب/العيادة كلياً.
           YearKpi('إجمالي الإيراد', '${n(rep.revenue)} $cur',
-              BrandColors.goldDark,
+              GlassColors.of(context).goldDark,
               keyId: 'prof-year-grand',
               yoy: prev == null ? null : yoyPct(rep.revenue, prev.revenue)),
           YearKpi(
               ratesOn ? 'صافي ربح العيادة' : 'صافي العيادة',
               '${n(ratesOn ? rep.net : rep.netOff)} $cur',
-              BrandColors.brand900,
+              GlassColors.of(context).brand900,
               keyId: 'prof-year-net',
               yoy: prev == null
                   ? null
@@ -398,25 +398,25 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
           // تُقسَم عليه النِّسَب فعلاً (طلب المالك).
           if (rep.lab > 0)
             YearKpi('صافي بعد المختبرات', '${n(rep.afterLab)} $cur',
-                BrandColors.brand900,
+                GlassColors.of(context).brand900,
                 keyId: 'prof-year-after-lab',
                 yoy: prev == null
                     ? null
                     : yoyPct(rep.afterLab, prev.afterLab)),
           if (ratesOn)
             YearKpi('ربح الطبيب', '${n(rep.doctor)} $cur',
-                BrandColors.green,
+                GlassColors.of(context).green,
                 keyId: 'prof-year-doctor'),
           if (ratesOn)
             YearKpi('ربح العيادة', '${n(rep.clinic)} $cur',
-                BrandColors.brand600,
+                GlassColors.of(context).brand600,
                 keyId: 'prof-year-clinic'),
-          YearKpi('المصروفات', '${n(rep.expenses)} $cur', BrandColors.red,
+          YearKpi('المصروفات', '${n(rep.expenses)} $cur', GlassColors.of(context).red,
               keyId: 'prof-year-exp'),
           YearKpi(
               'هامش الصافي',
               '${(ratesOn ? rep.marginPct : (rep.revenue == 0 ? 0 : rep.netOff / rep.revenue * 100)).toStringAsFixed(1)}٪',
-              BrandColors.goldDark,
+              GlassColors.of(context).goldDark,
               keyId: 'prof-year-margin'),
         ]),
         const SizedBox(height: 8),
@@ -431,7 +431,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
             tooltip: 'تكبير الجدول (كل الأعمدة)',
             visualDensity: VisualDensity.compact,
             icon: Icon(Icons.open_in_full_rounded,
-                size: 18, color: BrandColors.brand600),
+                size: 18, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
             onPressed: () => showYearPnlFullSheet(context,
                 report: rep, showDoctor: ratesOn),
           ),
@@ -464,13 +464,13 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
         ? '${(v / 1000).toStringAsFixed(v >= 10000 ? 0 : 1)}k'
         : n(v);
     return Card(
-      color: Colors.white,
+      color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
       surfaceTintColor: Colors.transparent,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 12, 10, 10),
         child: Column(children: [
           Text('إيراد أشهر سنة ${rep.year}',
-              style: TextStyle(fontSize: 11, color: BrandColors.mut)),
+              style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut)),
           const SizedBox(height: 8),
           SizedBox(
             height: 106,
@@ -489,10 +489,10 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                             Padding(
                               padding: const EdgeInsets.only(bottom: 2),
                               child: Text(kFmt(m.revenue),
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                       fontSize: 8.5,
                                       fontWeight: FontWeight.w800,
-                                      color: BrandColors.goldDark)),
+                                      color: GlassColors.of(context).goldDark)),
                             ),
                           Container(
                             height: m.revenue <= 0
@@ -500,10 +500,10 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                                 : 64 * (m.revenue / maxBar) + 6,
                             decoration: BoxDecoration(
                               color: m.revenue <= 0
-                                  ? BrandColors.line
+                                  ? GlassColors.of(context).line
                                   : m.month == nowM
-                                      ? BrandColors.gold
-                                      : BrandColors.brand600
+                                      ? GlassColors.of(context).gold
+                                      : GlassColors.of(context).brand600
                                           .withValues(alpha: .35),
                               borderRadius: const BorderRadius.vertical(
                                   top: Radius.circular(4)),
@@ -512,7 +512,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                           const SizedBox(height: 3),
                           Text(arMonths[m.idx].substring(0, 3),
                               style: TextStyle(
-                                  fontSize: 8.5, color: BrandColors.mut)),
+                                  fontSize: 8.5, color: GlassColors.of(context).mut)),
                         ],
                       ),
                     ),
@@ -537,14 +537,14 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
           padding: const EdgeInsets.symmetric(vertical: 8),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: on ? BrandColors.brand600 : Colors.transparent,
+            color: on ? GlassColors.of(context).brand600 : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
           ),
           child: Text(label,
               style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: on ? Colors.white : BrandColors.strong)),
+                  color: on ? Colors.white : GlassColors.of(context).strong)),
         ),
       ),
     );
@@ -555,12 +555,12 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       Container(
         padding: const EdgeInsetsDirectional.only(start: 10, end: 6),
         decoration: BoxDecoration(
-          color: BrandColors.surface,
+          color: GlassColors.of(context).surface,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: BrandColors.gold, width: 1.2),
+          border: Border.all(color: GlassColors.of(context).gold, width: 1.2),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 14, color: BrandColors.goldDark),
+          Icon(icon, size: 14, color: GlassColors.of(context).goldDark),
           const SizedBox(width: 4),
           child,
         ]),

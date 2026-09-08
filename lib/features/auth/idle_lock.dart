@@ -25,6 +25,8 @@
 ///  الوحيد تسجيل الخروج، فلا يصير القفل بابَ تجاوز.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -32,7 +34,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../data/db/local_db.dart';
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
 import '../patients/audit_trail.dart' show AuditAction, recordAudit;
@@ -370,7 +371,9 @@ class _LockOverlayState extends ConsumerState<_LockOverlay> {
     // الرمز يُسأل رمزه بلوحة أرقام — لا حقلَ «كلمة مرور» لمن لا كلمة له.
     final isPin = canUnlock && lockVerifierKind(db) == 'pin';
     return Material(
-      color: const Color(0xF20A3024),
+      color: (GlassColors.active(context)
+          ? GlassColors.of(context).brand900
+          : const Color(0xF20A3024)),
       child: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 40),
@@ -379,22 +382,33 @@ class _LockOverlayState extends ConsumerState<_LockOverlay> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.lock_rounded,
-                    size: 46, color: BrandColors.goldLight),
+                Icon(
+                  Icons.lock_rounded,
+                  size: 46,
+                  color: GlassColors.of(context).goldLight,
+                ),
                 const SizedBox(height: 14),
-                const Text('الجلسة مقفلة',
-                    key: Key('idle-lock-title'),
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w700)),
+                const Text(
+                  'الجلسة مقفلة',
+                  key: Key('idle-lock-title'),
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
                 const SizedBox(height: 6),
                 Text(
                   _subtitle(canUnlock),
                   key: const Key('idle-lock-guidance'),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      color: Colors.white70, fontSize: 13, height: 1.6),
+                  style: TextStyle(
+                    color: (GlassColors.active(context)
+                        ? GlassColors.of(context).mut
+                        : Colors.white70),
+                    fontSize: 13,
+                    height: 1.6,
+                  ),
                 ),
                 const SizedBox(height: 20),
                 if (canUnlock) ...[
@@ -408,10 +422,16 @@ class _LockOverlayState extends ConsumerState<_LockOverlay> {
                     style: const TextStyle(color: Colors.white),
                     decoration: InputDecoration(
                       hintText: isPin ? 'رمز القفل' : 'كلمة المرور',
-                      hintStyle: const TextStyle(color: Colors.white38),
+                      hintStyle: TextStyle(
+                        color: (GlassColors.active(context)
+                            ? GlassColors.of(context).faint
+                            : Colors.white38),
+                      ),
                       errorText: _error,
                       filled: true,
-                      fillColor: Colors.white10,
+                      fillColor: GlassColors.active(context)
+                          ? GlassColors.of(context).surface2
+                          : Colors.white10,
                       border: const OutlineInputBorder(),
                     ),
                   ),
@@ -432,18 +452,32 @@ class _LockOverlayState extends ConsumerState<_LockOverlay> {
                   TextButton.icon(
                     key: const Key('idle-lock-biometric'),
                     onPressed: _busy ? null : _promptBiometric,
-                    icon: Icon(Icons.fingerprint_rounded,
-                        color: BrandColors.goldLight),
-                    label: const Text('الدخول بالبصمة',
-                        style: TextStyle(color: Colors.white70)),
+                    icon: Icon(
+                      Icons.fingerprint_rounded,
+                      color: GlassColors.of(context).goldLight,
+                    ),
+                    label: Text(
+                      'الدخول بالبصمة',
+                      style: TextStyle(
+                        color: (GlassColors.active(context)
+                            ? GlassColors.of(context).mut
+                            : Colors.white70),
+                      ),
+                    ),
                   ),
                 ],
                 const SizedBox(height: 8),
                 TextButton(
                   key: const Key('idle-lock-signout'),
                   onPressed: _signOut,
-                  child: const Text('تسجيل الخروج',
-                      style: TextStyle(color: Colors.white60)),
+                  child: Text(
+                    'تسجيل الخروج',
+                    style: TextStyle(
+                      color: (GlassColors.active(context)
+                          ? GlassColors.of(context).mut2
+                          : Colors.white60),
+                    ),
+                  ),
                 ),
               ],
             ),

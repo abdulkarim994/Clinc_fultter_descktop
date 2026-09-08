@@ -15,11 +15,11 @@
 /// كله من treasury_logic النقية بلا أي تعديل.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../expenses/expenses_report.dart' show expenseCategoryLabel;
 import '../print/treatment_tables.dart' show formatNumber;
@@ -103,7 +103,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
         // ── الرأس: العنوان + مبدّل التفصيل/الإجمالي ─────────────────────
         Row(children: [
           Icon(Icons.account_balance_rounded,
-              size: 17, color: BrandColors.goldDark),
+              size: 17, color: GlassColors.of(context).goldDark),
           const SizedBox(width: 7),
           Expanded(
             child: Align(
@@ -114,7 +114,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
                     style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w900,
-                        color: BrandColors.brandText)),
+                        color: GlassColors.of(context).brandText)),
               ),
             ),
           ),
@@ -188,7 +188,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
             ),
             const SizedBox(height: 8),
           ],
-          Divider(height: 18, color: BrandColors.line),
+          Divider(height: 18, color: GlassColors.of(context).line),
           // م168 — بطاقة التحاليل وفاصلها السفلي يختفيان معاً بعد الإيقاف.
           if (triSee) ...[
             TreasuryMasterRow(
@@ -196,7 +196,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
               icon: Icons.biotech_rounded,
               label: 'إيراد التحاليل الثلاثية',
               value: det ? '${n(anal.cash + anal.transfer)} $cur' : '—',
-              color: BrandColors.green,
+              color: GlassColors.of(context).green,
               onTap: () => _openDetail(context, s, 'anal'),
             ),
             const SizedBox(height: 8),
@@ -206,7 +206,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
             icon: Icons.receipt_long_rounded,
             label: 'المصروفات',
             value: det ? '${n(ex.total)} $cur' : '—',
-            color: BrandColors.red,
+            color: GlassColors.of(context).red,
             onTap: () => _openDetail(context, s, 'exp'),
           ),
         ],
@@ -354,12 +354,12 @@ class _TreasuryDetailScreenState
                   showSelectedIcon: false,
                   style: SegmentedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    backgroundColor: BrandColors.surface2,
-                    foregroundColor: BrandColors.mut,
-                    selectedBackgroundColor: BrandColors.goldDark,
+                    backgroundColor: GlassColors.of(context).surface2,
+                    foregroundColor: GlassColors.of(context).mut,
+                    selectedBackgroundColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).goldDark),
                     selectedForegroundColor: Colors.white,
                     side: BorderSide(
-                        color: BrandColors.gold.withValues(alpha: .4)),
+                        color: GlassColors.of(context).gold.withValues(alpha: .4)),
                   ),
                   segments: const [
                     ButtonSegment(

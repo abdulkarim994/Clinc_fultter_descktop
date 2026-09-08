@@ -12,6 +12,7 @@
 ///  التنفيذ عبر payDebtInstallment نفسه (اللقطات والأقساط وسجل الدفعة).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -19,7 +20,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../patients/patients_logic.dart' show navIdentityOf;
 import '../print/treatment_tables.dart' show formatNumber;
@@ -71,15 +71,15 @@ Future<InstallmentOutcome?> showInstallmentDialog(
         final preview =
             amount > 0 ? previewInstallment(cfg, debt, amount) : null;
         return AlertDialog(
-          title: const Row(children: [
+          title: Row(children: [
             Icon(Icons.add_circle_outline_rounded,
-                size: 15, color: BrandColors.goldDark),
+                size: 15, color: GlassColors.of(context).goldDark),
             SizedBox(width: 6),
             Text('تسجيل دفعة',
                 style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w800,
-                    color: BrandColors.goldDark)),
+                    color: GlassColors.of(context).goldDark)),
           ]),
           content: SingleChildScrollView(
             child: Column(
@@ -91,12 +91,12 @@ Future<InstallmentOutcome?> showInstallmentDialog(
                     children: [
                       Text('المتبقي:',
                           style: TextStyle(
-                              fontSize: 11.5, color: BrandColors.mut)),
+                              fontSize: 11.5, color: GlassColors.of(context).mut)),
                       Text('${n(jsNumOr0(debt['remaining']))} $cur',
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w900,
-                              color: BrandColors.red)),
+                              color: GlassColors.of(context).red)),
                     ]),
                 if (ip && labRem > 0) ...[
                   const SizedBox(height: 6),
@@ -107,11 +107,11 @@ Future<InstallmentOutcome?> showInstallmentDialog(
                         Text('المعمل المتبقي:',
                             style: TextStyle(
                                 fontSize: 11.5,
-                                color: BrandColors.mut)),
+                                color: GlassColors.of(context).mut)),
                         Text('${n(labRem)} $cur',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 12,
-                                color: BrandColors.orange)),
+                                color: GlassColors.of(context).orange)),
                       ]),
                   const SizedBox(height: 6),
                   Container(
@@ -119,11 +119,11 @@ Future<InstallmentOutcome?> showInstallmentDialog(
                     decoration: BoxDecoration(
                       border: Border(
                           top: BorderSide(
-                              color: BrandColors.line, width: .6)),
+                              color: GlassColors.of(context).line, width: .6)),
                     ),
-                    child: const Text('⚠ تُخصم أولاً من المعمل ثم الربح',
+                    child: Text('⚠ تُخصم أولاً من المعمل ثم الربح',
                         style: TextStyle(
-                            fontSize: 11.5, color: BrandColors.orange)),
+                            fontSize: 11.5, color: GlassColors.of(context).orange)),
                   ),
                 ],
                 const SizedBox(height: 10),
@@ -180,7 +180,7 @@ Future<InstallmentOutcome?> showInstallmentDialog(
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: BrandColors.surface2,
+                      color: GlassColors.of(context).surface2,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Column(
@@ -190,29 +190,29 @@ Future<InstallmentOutcome?> showInstallmentDialog(
                             style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
-                                color: BrandColors.mut)),
+                                color: GlassColors.of(context).mut)),
                         const SizedBox(height: 6),
                         if (ip) ...[
                           if (preview.toLab > 0)
-                            _pvRow('للمعمل:', '${n(preview.toLab)} $cur',
-                                BrandColors.orange),
+                            _pvRow(context, 'للمعمل:', '${n(preview.toLab)} $cur',
+                                GlassColors.of(context).orange),
                           if (preview.toProfit > 0) ...[
-                            _pvRow(
+                            _pvRow(context,
                                 'ربح الطبيب ($dpLabel%):',
                                 '${n(preview.docShare)} $cur',
-                                BrandColors.green),
-                            _pvRow(
+                                GlassColors.of(context).green),
+                            _pvRow(context,
                                 'ربح العيادة (${100 - dpLabel}%):',
                                 '${n(preview.clinShare)} $cur',
-                                BrandColors.green),
+                                GlassColors.of(context).green),
                           ] else
-                            const Text('كل الدفعة للمعمل فقط',
+                             Text('كل الدفعة للمعمل فقط',
                                 style: TextStyle(
                                     fontSize: 11,
-                                    color: BrandColors.orange)),
+                                    color: GlassColors.of(context).orange)),
                         ] else
-                          _pvRow('قيمة الدفعة:', '${n(amount)} $cur',
-                              BrandColors.green),
+                          _pvRow(context, 'قيمة الدفعة:', '${n(amount)} $cur',
+                              GlassColors.of(context).green),
                       ],
                     ),
                   ),
@@ -263,7 +263,7 @@ Future<InstallmentOutcome?> showInstallmentDialog(
   }
 }
 
-Widget _pvRow(String label, String value, Color color) => Padding(
+Widget _pvRow(BuildContext context, String label, String value, Color color) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 1.5),
       child: Row(
         children: [
@@ -271,7 +271,7 @@ Widget _pvRow(String label, String value, Color color) => Padding(
             child: Text(label,
                 overflow: TextOverflow.ellipsis,
                 style:
-                    TextStyle(fontSize: 11, color: BrandColors.mut)),
+                    TextStyle(fontSize: 11, color: GlassColors.of(context).mut)),
           ),
           // م41 — القيمة تتقلص رشيقاً عند الضيق بدل الفيضان.
           FittedBox(
@@ -334,15 +334,15 @@ Future<void> showDebtPaymentsDialog(
             : 0;
         return AlertDialog(
           title: Row(children: [
-            const Icon(Icons.receipt_long_rounded,
-                size: 15, color: BrandColors.goldDark),
+             Icon(Icons.receipt_long_rounded,
+                size: 15, color: GlassColors.of(context).goldDark),
             const SizedBox(width: 6),
             Expanded(
               child: Text('سجل الدفعات — ${debt['name'] ?? ''}',
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.goldDark)),
+                      color: GlassColors.of(context).goldDark)),
             ),
           ]),
           content: SizedBox(
@@ -356,20 +356,20 @@ Future<void> showDebtPaymentsDialog(
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: BrandColors.surface2,
+                      color: GlassColors.of(context).surface2,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Row(children: [
-                          const Expanded(
+                           Expanded(
                             child: Text('معلومات الدين',
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w800,
-                                    color: BrandColors.brand700)),
+                                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
                           ),
                           // م41 — الشارة تتقلص رشيقاً عند الضيق.
                           FittedBox(
@@ -377,8 +377,8 @@ Future<void> showDebtPaymentsDialog(
                             child: _payBadge(
                                 paid ? 'مسدد بالكامل' : 'غير مسدد',
                                 paid
-                                    ? BrandColors.green
-                                    : BrandColors.red),
+                                    ? GlassColors.of(context).green
+                                    : GlassColors.of(context).red),
                           ),
                         ]),
                         const SizedBox(height: 8),
@@ -389,7 +389,7 @@ Future<void> showDebtPaymentsDialog(
                               Text('المريض:',
                                   style: TextStyle(
                                       fontSize: 11,
-                                      color: BrandColors.mut)),
+                                      color: GlassColors.of(context).mut)),
                               Flexible(
                                   child: onOpenPatient != null
                                   ? InkWell(
@@ -406,21 +406,21 @@ Future<void> showDebtPaymentsDialog(
                                       },
                                       child: Text(
                                           '${debt['name'] ?? ''}',
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                               fontSize: 12.5,
                                               fontWeight:
                                                   FontWeight.w900,
-                                              color: BrandColors
+                                              color: GlassColors.of(context)
                                                   .goldDark)),
                                     )
                                   : Text('${debt['name'] ?? ''}',
                                       key: const Key('pays-patient'),
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w900,
                                           color:
-                                              BrandColors.goldDark))),
+                                              GlassColors.of(context).goldDark))),
                             ]),
                         if (jsTruthy(debt['phone'])) ...[
                           const SizedBox(height: 4),
@@ -431,7 +431,7 @@ Future<void> showDebtPaymentsDialog(
                                 Text('الهاتف:',
                                     style: TextStyle(
                                         fontSize: 11,
-                                        color: BrandColors.mut)),
+                                        color: GlassColors.of(context).mut)),
                                 // م-تكافؤ — سدّ تسريب: الرقم كان يظهر
                                 // هنا بلا فحص patients.phones إطلاقاً.
                                 // الرؤية بالصلاحية، والاتصال متاح دائماً
@@ -443,23 +443,23 @@ Future<void> showDebtPaymentsDialog(
                                       staffAllowed('patients.phones')
                                           ? '${debt['phone']}'
                                           : 'اتصال ☎ (الرقم محجوب)',
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 11.5,
-                                          color: BrandColors.green)),
+                                          color: GlassColors.of(context).green)),
                                 ),
                               ]),
                         ],
                         const SizedBox(height: 4),
-                        _pvRow('المبلغ الكلي:', '${n(total)} $cur',
-                            BrandColors.orange),
-                        _pvRow(
+                        _pvRow(context, 'المبلغ الكلي:', '${n(total)} $cur',
+                            GlassColors.of(context).orange),
+                        _pvRow(context,
                             'المدفوع:',
                             '${n(jsNumOr0(debt['paidAmount']))} $cur',
-                            BrandColors.green),
-                        _pvRow(
+                            GlassColors.of(context).green),
+                        _pvRow(context,
                             'المتبقي:',
                             '${n(jsNumOr0(debt['remaining']))} $cur',
-                            BrandColors.red),
+                            GlassColors.of(context).red),
                         const SizedBox(height: 6),
                         ClipRRect(
                           borderRadius: BorderRadius.circular(4),
@@ -467,14 +467,14 @@ Future<void> showDebtPaymentsDialog(
                             height: 8,
                             child: Stack(children: [
                               Container(
-                                  color: BrandColors.line
+                                  color: GlassColors.of(context).line
                                       .withValues(alpha: .45)),
                               FractionallySizedBox(
                                 widthFactor: payPct / 100,
                                 child: Container(
                                     color: payPct >= 100
-                                        ? BrandColors.green
-                                        : BrandColors.gold),
+                                        ? GlassColors.of(context).green
+                                        : GlassColors.of(context).gold),
                               ),
                             ]),
                           ),
@@ -484,7 +484,7 @@ Future<void> showDebtPaymentsDialog(
                           child: Text('$payPct% مسدد',
                               style: TextStyle(
                                   fontSize: 11,
-                                  color: BrandColors.mut2)),
+                                  color: GlassColors.of(context).mut2)),
                         ),
                       ],
                     ),
@@ -494,19 +494,19 @@ Future<void> showDebtPaymentsDialog(
                   // ── قائمة الدفعات ──
                   if (insts.isNotEmpty) ...[
                     Text('الدفعات (${insts.length})',
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w800,
-                            color: BrandColors.brand700)),
+                            color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
                     const SizedBox(height: 6),
                     for (final inst in insts)
                       Container(
                         margin: const EdgeInsets.only(bottom: 6),
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: BrandColors.surface,
+                          color: GlassColors.of(context).surface,
                           border: Border.all(
-                              color: BrandColors.brand
+                              color: GlassColors.of(context).brand
                                   .withValues(alpha: .08)),
                           borderRadius: BorderRadius.circular(14),
                         ),
@@ -518,31 +518,31 @@ Future<void> showDebtPaymentsDialog(
                               children: [
                                 Text(
                                     '${n(jsNumOr0(inst['amount']))} $cur',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w700,
-                                        color: BrandColors.green)),
+                                        color: GlassColors.of(context).green)),
                                 const SizedBox(height: 2),
                                 Text(
                                     '${inst['date'] ?? ''} — ${inst['payment'] ?? ''}',
                                     style: TextStyle(
                                         fontSize: 11,
-                                        color: BrandColors.mut2)),
+                                        color: GlassColors.of(context).mut2)),
                               ],
                             ),
                           ),
                           Text('دفعة ${jsNumOr0(inst['seq']).toInt()}',
                               style: TextStyle(
                                   fontSize: 11,
-                                  color: BrandColors.mut)),
+                                  color: GlassColors.of(context).mut)),
                           const SizedBox(width: 8),
                           Material(
                             color:
-                                BrandColors.red.withValues(alpha: .06),
+                                GlassColors.of(context).red.withValues(alpha: .06),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(8),
                               side: BorderSide(
-                                  color: BrandColors.red
+                                  color: GlassColors.of(context).red
                                       .withValues(alpha: .18)),
                             ),
                             child: InkWell(
@@ -589,17 +589,17 @@ Future<void> showDebtPaymentsDialog(
                                 child: Center(
                                   child: armedInstId ==
                                           '${inst['id']}'
-                                      ? const Text('تأكيد',
+                                      ?  Text('تأكيد',
                                           style: TextStyle(
                                               fontSize: 11,
                                               fontWeight:
                                                   FontWeight.w800,
-                                              color: BrandColors.red))
-                                      : const Icon(
+                                              color: GlassColors.of(context).red))
+                                      : Icon(
                                           Icons
                                               .delete_outline_rounded,
                                           size: 13,
-                                          color: BrandColors.red),
+                                          color: GlassColors.of(context).red),
                                 ),
                               ),
                             ),
@@ -614,7 +614,7 @@ Future<void> showDebtPaymentsDialog(
                         child: Text('لا توجد دفعات مسجلة',
                             style: TextStyle(
                                 fontSize: 11.5,
-                                color: BrandColors.mut2)),
+                                color: GlassColors.of(context).mut2)),
                       ),
                     ),
                 ],

@@ -5,9 +5,9 @@
 ///  لا تعديل ولا أثر على البيانات.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart';
 import 'home_logic.dart' show LedgerRow;
 
 /// تنسيق رقم مختصر (فواصل آلاف بلا كسور صفرية).
@@ -20,11 +20,11 @@ String _n(num v) {
   );
 }
 
-Color _methodColor(String m) => m == 'تحويل'
-    ? const Color(0xFF2563EB)
+Color _methodColor(BuildContext context, String m) => m == 'تحويل'
+    ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon : const Color(0xFF2563EB))
     : m == 'كاش'
-        ? BrandColors.green
-        : BrandColors.goldDark;
+        ? GlassColors.of(context).green
+        : GlassColors.of(context).goldDark;
 
 /// يعرض نافذة تفاصيل أجزاء الدفع لصفٍّ مختلط.
 Future<void> showLedgerPayBreakdown(BuildContext context, LedgerRow row) {
@@ -39,11 +39,11 @@ Future<void> showLedgerPayBreakdown(BuildContext context, LedgerRow row) {
       textDirection: TextDirection.rtl,
       child: AlertDialog(
         key: const Key('pay-breakdown'),
-        backgroundColor: BrandColors.paper,
+        backgroundColor: GlassColors.of(context).paper,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
-            Icon(Icons.payments_rounded, size: 20, color: BrandColors.goldDark),
+            Icon(Icons.payments_rounded, size: 20, color: GlassColors.of(context).goldDark),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -51,7 +51,7 @@ Future<void> showLedgerPayBreakdown(BuildContext context, LedgerRow row) {
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w900,
-                  color: BrandColors.brandText,
+                  color: GlassColors.of(context).brandText,
                 ),
               ),
             ),
@@ -66,7 +66,7 @@ Future<void> showLedgerPayBreakdown(BuildContext context, LedgerRow row) {
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Text(
                   row.service,
-                  style: TextStyle(fontSize: 12, color: BrandColors.mut),
+                  style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
                 ),
               ),
             for (final e in parts)
@@ -79,7 +79,7 @@ Future<void> showLedgerPayBreakdown(BuildContext context, LedgerRow row) {
                       width: 8,
                       height: 8,
                       decoration: BoxDecoration(
-                        color: _methodColor(e.key),
+                        color: _methodColor(context, e.key),
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -90,7 +90,7 @@ Future<void> showLedgerPayBreakdown(BuildContext context, LedgerRow row) {
                         style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
-                          color: BrandColors.brandText,
+                          color: GlassColors.of(context).brandText,
                         ),
                       ),
                     ),
@@ -99,7 +99,7 @@ Future<void> showLedgerPayBreakdown(BuildContext context, LedgerRow row) {
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w900,
-                        color: _methodColor(e.key),
+                        color: _methodColor(context, e.key),
                       ),
                     ),
                   ],
@@ -114,7 +114,7 @@ Future<void> showLedgerPayBreakdown(BuildContext context, LedgerRow row) {
                     style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.brandText,
+                      color: GlassColors.of(context).brandText,
                     ),
                   ),
                 ),
@@ -124,7 +124,7 @@ Future<void> showLedgerPayBreakdown(BuildContext context, LedgerRow row) {
                   style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w900,
-                    color: BrandColors.goldDark,
+                    color: GlassColors.of(context).goldDark,
                   ),
                 ),
               ],
@@ -186,7 +186,7 @@ class MixedPayCell extends StatelessWidget {
                             fontSize: fs,
                             height: 1.3,
                             fontWeight: FontWeight.w800,
-                            color: _methodColor(e.key),
+                            color: _methodColor(context, e.key),
                           ),
                         ),
                         const SizedBox(width: 3),
@@ -197,7 +197,7 @@ class MixedPayCell extends StatelessWidget {
                             fontSize: amtFs,
                             height: 1.3,
                             fontWeight: FontWeight.w700,
-                            color: BrandColors.mut,
+                            color: GlassColors.of(context).mut,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
@@ -210,7 +210,7 @@ class MixedPayCell extends StatelessWidget {
                       style: TextStyle(
                         fontSize: compact ? 7.5 : 9,
                         fontWeight: FontWeight.w700,
-                        color: BrandColors.mut2,
+                        color: GlassColors.of(context).mut2,
                       ),
                     ),
                 ],
@@ -220,7 +220,7 @@ class MixedPayCell extends StatelessWidget {
             Icon(
               Icons.info_outline_rounded,
               size: compact ? 12 : 14,
-              color: BrandColors.mut2,
+              color: GlassColors.of(context).mut2,
             ),
           ],
         ),

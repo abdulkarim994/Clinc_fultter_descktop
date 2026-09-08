@@ -12,9 +12,9 @@
 ///    في سجل التدقيق باسمي الموظف والإدارة معاً.
 library;
 
-import 'package:flutter/material.dart';
+import '../../core/theme/phone_glass_theme.dart';
 
-import '../../core/theme/app_theme.dart';
+import 'package:flutter/material.dart';
 import '../../data/audit/audit_trail.dart' show recordAudit;
 import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/repositories/settings_repository.dart';
@@ -65,8 +65,10 @@ Future<String?> requestAdminSignature(
   // الوضع الفردي (نظام الموظفين غير مُفعَّل): المستخدم هو المالك ضمناً
   // بصلاحياتٍ كاملة، فلا توقيع إدارةٍ مطلوب (لا حساب إدارةٍ أصلاً).
   if (!store.hasAnyUser) return 'المالك';
-  final admins =
-      [for (final u in store.listActive()) if (u['role'] == 'admin') u];
+  final admins = [
+    for (final u in store.listActive())
+      if (u['role'] == 'admin') u,
+  ];
   if (admins.isEmpty) {
     showAppToast(context, 'لا يوجد حساب إدارة نشط — لا يمكن إتمام العملية');
     return null;
@@ -79,15 +81,22 @@ Future<String?> requestAdminSignature(
     context: context,
     builder: (dctx) => StatefulBuilder(
       builder: (dctx, setSt) => AlertDialog(
-        title: const Text('توقيع الإدارة مطلوب',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+        title: const Text(
+          'توقيع الإدارة مطلوب',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(reason,
-                style: TextStyle(
-                    fontSize: 12.5, height: 1.6, color: BrandColors.mut)),
+            Text(
+              reason,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.6,
+                color: GlassColors.of(dctx).mut,
+              ),
+            ),
             const SizedBox(height: 12),
             if (admins.length > 1)
               DropdownButtonFormField<String>(
@@ -98,7 +107,9 @@ Future<String?> requestAdminSignature(
                 items: [
                   for (final a in admins)
                     DropdownMenuItem(
-                        value: '${a['id']}', child: Text('${a['name']}')),
+                      value: '${a['id']}',
+                      child: Text('${a['name']}'),
+                    ),
                 ],
                 onChanged: (v) => setSt(() => adminId = v ?? adminId),
               ),
@@ -108,27 +119,31 @@ Future<String?> requestAdminSignature(
               controller: passCtl,
               obscureText: true,
               autofocus: true,
-              decoration:
-                  const InputDecoration(labelText: 'كلمة مرور الإدارة'),
+              decoration: const InputDecoration(labelText: 'كلمة مرور الإدارة'),
             ),
             if (error != null) ...[
               const SizedBox(height: 8),
-              Text(error!,
-                  style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: BrandColors.red)),
+              Text(
+                error!,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: GlassColors.of(dctx).red,
+                ),
+              ),
             ],
           ],
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(dctx),
-              child: const Text('إلغاء')),
+            onPressed: () => Navigator.pop(dctx),
+            child: const Text('إلغاء'),
+          ),
           FilledButton(
             key: const Key('admin-sign-ok'),
-            style:
-                FilledButton.styleFrom(backgroundColor: BrandColors.brand600),
+            style: FilledButton.styleFrom(
+              backgroundColor: GlassColors.of(dctx).brand600,
+            ),
             onPressed: busy
                 ? null
                 : () async {
@@ -138,24 +153,22 @@ Future<String?> requestAdminSignature(
                     });
                     // مهلة قصيرة ترسم الانشغال قبل PBKDF2 الثقيل عمداً.
                     await Future<void>.delayed(
-                        const Duration(milliseconds: 30));
-                    final a = admins
-                        .firstWhere((e) => '${e['id']}' == adminId);
-                    final res =
-                        store.login('${a['username']}', passCtl.text);
+                      const Duration(milliseconds: 30),
+                    );
+                    final a = admins.firstWhere((e) => '${e['id']}' == adminId);
+                    final res = store.login('${a['username']}', passCtl.text);
                     if (!dctx.mounted) return;
                     if (res.status == StaffLoginStatus.ok) {
                       Navigator.pop(dctx, res.user);
                       return;
                     }
-                    recordAudit(db,
-                        action: 'admin.sign.fail',
-                        entity: 'staff',
-                        entityId: '${a['id']}',
-                        detail: {
-                          'admin': '${a['username']}',
-                          'reason': reason,
-                        });
+                    recordAudit(
+                      db,
+                      action: 'admin.sign.fail',
+                      entity: 'staff',
+                      entityId: '${a['id']}',
+                      detail: {'admin': '${a['username']}', 'reason': reason},
+                    );
                     setSt(() {
                       busy = false;
                       error = res.status == StaffLoginStatus.locked
@@ -168,7 +181,10 @@ Future<String?> requestAdminSignature(
                     width: 16,
                     height: 16,
                     child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white))
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
                 : const Text('توقيع'),
           ),
         ],
@@ -177,13 +193,12 @@ Future<String?> requestAdminSignature(
   );
   passCtl.dispose();
   if (signed == null) return null;
-  recordAudit(db,
-      action: 'admin.sign',
-      entity: 'staff',
-      entityId: '${signed['id']}',
-      detail: {
-        'admin': '${signed['username']}',
-        'reason': reason,
-      });
+  recordAudit(
+    db,
+    action: 'admin.sign',
+    entity: 'staff',
+    entityId: '${signed['id']}',
+    detail: {'admin': '${signed['username']}', 'reason': reason},
+  );
   return '${signed['name']}';
 }

@@ -17,15 +17,15 @@
 /// انكماشي — فلا فيضان مع خط Ahem العريض في الاختبارات (درس القسم 11).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_theme.dart';
 import '../print/treatment_tables.dart' show formatNumber;
 import 'profits_logic.dart';
 
 /// نص ترويسة عمود — توأم ترويسات جداول الخزينة.
-TextStyle _headStyle() => TextStyle(
-    fontSize: 11, fontWeight: FontWeight.w800, color: BrandColors.mut2);
+TextStyle _headStyle(BuildContext context) => TextStyle(
+    fontSize: 11, fontWeight: FontWeight.w800, color: GlassColors.of(context).mut2);
 
 /// خلية رقمية: أرقام جدولية داخل FittedBox انكماشي (أمان Ahem).
 Widget _numCell(String txt,
@@ -44,8 +44,8 @@ Widget _numCell(String txt,
       ),
     );
 
-Widget _headCell(String txt) => Expanded(
-    child: Text(txt, textAlign: TextAlign.center, style: _headStyle()));
+Widget _headCell(BuildContext context, String txt) => Expanded(
+    child: Text(txt, textAlign: TextAlign.center, style: _headStyle(context)));
 
 /// م178 — جدول أرباح العيادات (شهرياً أو سنوياً حسب [title]).
 class ProfitsClinicsTable extends StatelessWidget {
@@ -72,7 +72,7 @@ class ProfitsClinicsTable extends StatelessWidget {
     // م187 — هل لأي عيادة قيمةُ مختبرات؟ (يقرّر ظهور العمود).
     final anyLab = rows.any((r) => r.lab > 0);
     return Card(
-      color: Colors.white,
+      color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
       surfaceTintColor: Colors.transparent,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
@@ -84,7 +84,7 @@ class ProfitsClinicsTable extends StatelessWidget {
                   style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.brandText)),
+                      color: GlassColors.of(context).brandText)),
             ),
             const SizedBox(height: 10),
             Padding(
@@ -92,35 +92,35 @@ class ProfitsClinicsTable extends StatelessWidget {
               child: Row(children: [
                 Expanded(
                     flex: 2,
-                    child: Text('العيادة', style: _headStyle())),
-                _headCell('الإيراد'),
+                    child: Text('العيادة', style: _headStyle(context))),
+                _headCell(context, 'الإيراد'),
                 // م187 — عمود المختبرات: يظهر فقط حين لأي عيادة قيمةُ معمل
                 // (فلا يُزحم الجدول في العيادات التي لا تركيبات فيها).
-                if (anyLab) _headCell('المختبرات'),
-                if (showDoctor) _headCell('ربح الطبيب'),
-                if (showDoctor) _headCell('ربح العيادة'),
+                if (anyLab) _headCell(context, 'المختبرات'),
+                if (showDoctor) _headCell(context, 'ربح الطبيب'),
+                if (showDoctor) _headCell(context, 'ربح العيادة'),
               ]),
             ),
             const SizedBox(height: 4),
-            Divider(height: 1, color: BrandColors.line),
+            Divider(height: 1, color: GlassColors.of(context).line),
             if (rows.isEmpty)
               Padding(
                 padding: const EdgeInsets.all(18),
                 child: Center(
                   child: Text('لا توجد بيانات',
                       style:
-                          TextStyle(fontSize: 12, color: BrandColors.mut2)),
+                          TextStyle(fontSize: 12, color: GlassColors.of(context).mut2)),
                 ),
               )
             else
               for (var i = 0; i < rows.length; i++) ...[
-                if (i > 0) Divider(height: 1, color: BrandColors.line),
+                if (i > 0) Divider(height: 1, color: GlassColors.of(context).line),
                 Container(
                   key: Key('prof-clinic-row-${rows[i].name}'),
                   padding: const EdgeInsets.symmetric(
                       horizontal: 10, vertical: 10),
                   color: i.isOdd
-                      ? BrandColors.surface2.withValues(alpha: .55)
+                      ? GlassColors.of(context).surface2.withValues(alpha: .55)
                       : null,
                   child: Row(children: [
                     Expanded(
@@ -131,23 +131,23 @@ class ProfitsClinicsTable extends StatelessWidget {
                           style: TextStyle(
                               fontSize: fs - .5,
                               fontWeight: FontWeight.w800,
-                              color: BrandColors.brandText)),
+                              color: GlassColors.of(context).brandText)),
                     ),
                     _numCell(n(rows[i].revenue),
-                        color: BrandColors.goldDark, fs: fs),
+                        color: GlassColors.of(context).goldDark, fs: fs),
                     if (anyLab)
                       _numCell(
                           rows[i].lab > 0 ? n(rows[i].lab) : '—',
                           color: rows[i].lab > 0
-                              ? BrandColors.red
-                              : BrandColors.mut2,
+                              ? GlassColors.of(context).red
+                              : GlassColors.of(context).mut2,
                           fs: fs),
                     if (showDoctor)
                       _numCell(n(rows[i].doctor),
-                          color: BrandColors.green, fs: fs),
+                          color: GlassColors.of(context).green, fs: fs),
                     if (showDoctor)
                       _numCell(n(rows[i].clinicShare),
-                          color: BrandColors.brand600, fs: fs),
+                          color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand600), fs: fs),
                   ]),
                 ),
               ],
@@ -210,10 +210,10 @@ class ProfitsGrandTable extends StatelessWidget {
             const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         decoration: emphasize
             ? BoxDecoration(
-                color: const Color.fromRGBO(46, 125, 90, .08),
+                color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .08) : const Color.fromRGBO(46, 125, 90, .08)),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                    color: const Color.fromRGBO(46, 125, 90, .25)),
+                    color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .25) : const Color.fromRGBO(46, 125, 90, .25))),
               )
             : null,
         child: Row(children: [
@@ -223,7 +223,7 @@ class ProfitsGrandTable extends StatelessWidget {
                 style: TextStyle(
                     fontSize: fs - .5,
                     fontWeight: FontWeight.w800,
-                    color: BrandColors.brandText)),
+                    color: GlassColors.of(context).brandText)),
           ),
           c1,
           c2,
@@ -232,15 +232,15 @@ class ProfitsGrandTable extends StatelessWidget {
       );
     }
 
-    final dash = _numCell('—', color: BrandColors.mut2, fs: fs);
+    final dash = _numCell('—', color: GlassColors.of(context).mut2, fs: fs);
     Widget spacer() => const Expanded(child: SizedBox());
 
     return Card(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: BrandColors.gold, width: 1.5),
+        side: BorderSide(color: GlassColors.of(context).gold, width: 1.5),
       ),
-      color: Colors.white,
+      color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
       surfaceTintColor: Colors.transparent,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
@@ -249,10 +249,10 @@ class ProfitsGrandTable extends StatelessWidget {
           children: [
             Center(
               child: Text(title,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.goldDark)),
+                      color: GlassColors.of(context).goldDark)),
             ),
             const SizedBox(height: 10),
             if (showDoctor) ...[
@@ -260,39 +260,39 @@ class ProfitsGrandTable extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 child: Row(children: [
                   const Expanded(flex: 2, child: SizedBox()),
-                  _headCell('الإيراد'),
-                  _headCell('ربح الطبيب'),
-                  _headCell('ربح العيادة'),
+                  _headCell(context, 'الإيراد'),
+                  _headCell(context, 'ربح الطبيب'),
+                  _headCell(context, 'ربح العيادة'),
                 ]),
               ),
               const SizedBox(height: 4),
-              Divider(height: 1, color: BrandColors.line),
+              Divider(height: 1, color: GlassColors.of(context).line),
               row(
                 'الإجمالي',
                 _numCell(n(revenue),
-                    color: BrandColors.goldDark,
+                    color: GlassColors.of(context).goldDark,
                     bold: true,
                     fs: fs,
                     key: const Key('prof-grand-revenue')),
                 _numCell(n(doctor),
-                    color: BrandColors.green,
+                    color: GlassColors.of(context).green,
                     bold: true,
                     fs: fs,
                     key: const Key('prof-grand-doctor')),
                 _numCell(n(clinic),
-                    color: BrandColors.brand600,
+                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand600),
                     bold: true,
                     fs: fs,
                     key: const Key('prof-grand-clinic')),
               ),
-              Divider(height: 1, color: BrandColors.line),
+              Divider(height: 1, color: GlassColors.of(context).line),
               // م187 — صفّ المختبرات: قيمته تحت عمود **الإيراد** لأنها
               // تُخصم منه (كما وُضعت المصروفات تحت عمود ربح العيادة).
               if (lab > 0)
                 row(
                   'قيمة المختبرات (−)',
                   _numCell(n(lab),
-                      color: BrandColors.red,
+                      color: GlassColors.of(context).red,
                       bold: true,
                       fs: fs,
                       key: const Key('prof-grand-lab')),
@@ -304,22 +304,22 @@ class ProfitsGrandTable extends StatelessWidget {
                 row(
                   'صافي بعد المختبرات',
                   _numCell(n(revenue - lab),
-                      color: BrandColors.brand900,
+                      color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900),
                       bold: true,
                       fs: fs,
                       key: const Key('prof-grand-after-lab')),
-                  _numCell(n(doctor), color: BrandColors.green, fs: fs),
-                  _numCell(n(clinic), color: BrandColors.brand600, fs: fs),
+                  _numCell(n(doctor), color: GlassColors.of(context).green, fs: fs),
+                  _numCell(n(clinic), color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand600), fs: fs),
                   key: const Key('prof-grand-after-lab-row'),
                 ),
-              if (lab > 0) Divider(height: 1, color: BrandColors.line),
+              if (lab > 0) Divider(height: 1, color: GlassColors.of(context).line),
               // صف المصروفات: قيمته تحت عمود ربح العيادة (طلب المالك).
               row(
                 'المصروفات (−)',
                 spacer(),
                 dash,
                 _numCell(n(expenses),
-                    color: BrandColors.red,
+                    color: GlassColors.of(context).red,
                     bold: true,
                     fs: fs,
                     key: const Key('prof-grand-exp')),
@@ -334,7 +334,7 @@ class ProfitsGrandTable extends StatelessWidget {
                   spacer(),
                   dash,
                   _numCell(n(analyses),
-                      color: BrandColors.green,
+                      color: GlassColors.of(context).green,
                       bold: true,
                       fs: fs,
                       key: const Key('prof-grand-analyses')),
@@ -346,7 +346,7 @@ class ProfitsGrandTable extends StatelessWidget {
                 spacer(),
                 dash,
                 _numCell(n(clinic - expenses + analyses),
-                    color: BrandColors.brand900,
+                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900),
                     bold: true,
                     fs: fs,
                     key: const Key('prof-grand-clinic-net')),
@@ -355,18 +355,18 @@ class ProfitsGrandTable extends StatelessWidget {
             ] else ...[
               // م180 — الميزة مطفأة: الإجمالي كله للعيادة — عمود قيمة
               // واحد، والصافي = الإيراد − المصروفات (لا حصص إطلاقاً).
-              Divider(height: 1, color: BrandColors.line),
+              Divider(height: 1, color: GlassColors.of(context).line),
               row(
                 'الإجمالي',
                 spacer(),
                 spacer(),
                 _numCell(n(revenue),
-                    color: BrandColors.goldDark,
+                    color: GlassColors.of(context).goldDark,
                     bold: true,
                     fs: fs,
                     key: const Key('prof-grand-revenue')),
               ),
-              Divider(height: 1, color: BrandColors.line),
+              Divider(height: 1, color: GlassColors.of(context).line),
               // م187 — المختبرات تُخصم من الإجمالي في هذا الفرع أيضاً:
               // النِّسَب مطفأة ⇒ كل الصافي للعيادة، لكن المعمل كلفةٌ فعلية.
               if (lab > 0)
@@ -375,7 +375,7 @@ class ProfitsGrandTable extends StatelessWidget {
                   spacer(),
                   spacer(),
                   _numCell(n(lab),
-                      color: BrandColors.red,
+                      color: GlassColors.of(context).red,
                       bold: true,
                       fs: fs,
                       key: const Key('prof-grand-lab')),
@@ -387,19 +387,19 @@ class ProfitsGrandTable extends StatelessWidget {
                   spacer(),
                   spacer(),
                   _numCell(n(revenue - lab),
-                      color: BrandColors.brand900,
+                      color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900),
                       bold: true,
                       fs: fs,
                       key: const Key('prof-grand-after-lab')),
                   key: const Key('prof-grand-after-lab-row'),
                 ),
-              if (lab > 0) Divider(height: 1, color: BrandColors.line),
+              if (lab > 0) Divider(height: 1, color: GlassColors.of(context).line),
               row(
                 'المصروفات (−)',
                 spacer(),
                 spacer(),
                 _numCell(n(expenses),
-                    color: BrandColors.red,
+                    color: GlassColors.of(context).red,
                     bold: true,
                     fs: fs,
                     key: const Key('prof-grand-exp')),
@@ -413,7 +413,7 @@ class ProfitsGrandTable extends StatelessWidget {
                   spacer(),
                   spacer(),
                   _numCell(n(analyses),
-                      color: BrandColors.green,
+                      color: GlassColors.of(context).green,
                       bold: true,
                       fs: fs,
                       key: const Key('prof-grand-analyses')),
@@ -425,7 +425,7 @@ class ProfitsGrandTable extends StatelessWidget {
                 spacer(),
                 spacer(),
                 _numCell(n(revenue - lab - expenses + analyses),
-                    color: BrandColors.brand900,
+                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900),
                     bold: true,
                     fs: fs,
                     key: const Key('prof-grand-clinic-net')),
@@ -491,7 +491,7 @@ class YearPnlTable extends StatelessWidget {
 
     // خلفية عمود الصافي الأخير — تظليلٌ خفيف بلون صف السنة (طلب المالك)
     // يجعل عمود النتيجة مقروءاً بلا بحثٍ عنه.
-    const netTint = Color.fromRGBO(46, 125, 90, .07);
+    final netTint = (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .07) : (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .07) : Color.fromRGBO(46, 125, 90, .07)));
 
     /// خلية رقمية داخل عمود الصافي المظلَّل (الخلفية تملأ ارتفاع الصف).
     /// [onTap] يجعلها قابلةً للضغط لشرح المعادلة — ويبقى الغلاف Expanded
@@ -513,7 +513,7 @@ class YearPnlTable extends StatelessWidget {
                     style: TextStyle(
                         fontSize: fs,
                         fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
-                        color: color ?? BrandColors.brand900,
+                        color: color ?? (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900),
                         fontFeatures: const [FontFeature.tabularFigures()])),
               ),
             ),
@@ -532,7 +532,7 @@ class YearPnlTable extends StatelessWidget {
                     style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
-                        color: bold ? BrandColors.brandText : BrandColors.mut)),
+                        color: bold ? GlassColors.of(context).brandText : GlassColors.of(context).mut)),
               ),
               Text(n(v),
                   style: TextStyle(
@@ -550,20 +550,20 @@ class YearPnlTable extends StatelessWidget {
               style: const TextStyle(
                   fontSize: 14.5, fontWeight: FontWeight.w900)),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
-            line('الإيراد المقبوض', '$revenue', BrandColors.goldDark),
-            if (lab > 0) line('− قيمة المختبرات', '$lab', BrandColors.red),
+            line('الإيراد المقبوض', '$revenue', GlassColors.of(context).goldDark),
+            if (lab > 0) line('− قيمة المختبرات', '$lab', GlassColors.of(context).red),
             if (lab > 0)
               line('= صافي بعد المختبرات', '${revenue - lab}',
-                  BrandColors.brand900),
-            if (showDoctor) line('− حصة الطبيب', '$doctor', BrandColors.green),
+                  GlassColors.of(context).brand900),
+            if (showDoctor) line('− حصة الطبيب', '$doctor', GlassColors.of(context).green),
             if (showDoctor)
-              line('= حصة العيادة', '$clinic', BrandColors.brand600),
-            line('− المصروفات', '$expenses', BrandColors.red),
+              line('= حصة العيادة', '$clinic', GlassColors.of(context).brand600),
+            line('− المصروفات', '$expenses', GlassColors.of(context).red),
             if (analyses > 0)
               line('+ إيراد التحاليل (للعيادة)', '$analyses',
-                  BrandColors.green),
+                  GlassColors.of(context).green),
             const Divider(height: 14),
-            line('صافي إيراد العيادة', '$net', BrandColors.brand900,
+            line('صافي إيراد العيادة', '$net', GlassColors.of(context).brand900,
                 bold: true),
           ]),
           actions: [
@@ -580,14 +580,14 @@ class YearPnlTable extends StatelessWidget {
     Widget row(MonthProfitRow m) {
       final muted = m.isEmpty;
       final cur = m.month == nowM;
-      Color? c(Color base) => muted ? BrandColors.mut2 : base;
+      Color? c(Color base) => muted ? GlassColors.of(context).mut2 : base;
       final net = showDoctor ? m.net : m.netOff;
       return Container(
         key: Key('prof-pnl-${m.month}'),
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: cur
             ? BoxDecoration(
-                color: BrandColors.gold.withValues(alpha: .10),
+                color: GlassColors.of(context).gold.withValues(alpha: .10),
                 borderRadius: BorderRadius.circular(8),
               )
             : null,
@@ -602,35 +602,35 @@ class YearPnlTable extends StatelessWidget {
                     fontSize: fs - .5,
                     fontWeight: cur ? FontWeight.w900 : FontWeight.w800,
                     color:
-                        muted ? BrandColors.mut2 : BrandColors.brandText)),
+                        muted ? GlassColors.of(context).mut2 : GlassColors.of(context).brandText)),
           ),
           // م190 — المختصر يعرض الإيراد **بعد المختبرات** تحت نفس الاسم
           // (طلب المالك): فالرقم الذي يراه الطبيب هو ما تقسّمه النِّسَب.
           _numCell(muted ? '—' : n(full ? m.revenue : m.afterLab),
-              color: c(BrandColors.goldDark), fs: fs),
+              color: c(GlassColors.of(context).goldDark), fs: fs),
           if (showLab)
             _numCell(muted || m.lab == 0 ? '—' : n(m.lab),
-                color: c(BrandColors.red), fs: fs),
+                color: c(GlassColors.of(context).red), fs: fs),
           if (showLab)
             _numCell(muted ? '—' : n(m.afterLab),
-                color: c(BrandColors.brand900), fs: fs),
+                color: c((GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900)), fs: fs),
           if (showDoctor)
             _numCell(muted ? '—' : n(m.doctor),
-                color: c(BrandColors.green), fs: fs),
+                color: c(GlassColors.of(context).green), fs: fs),
           if (showDoctor)
             _numCell(muted ? '—' : n(m.clinic),
-                color: c(BrandColors.brand600), fs: fs),
+                color: c((GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand600)), fs: fs),
           // المصروفات: عمودٌ في الكامل، ومطويٌّ في المختصر داخل الصافي.
           if (full)
             _numCell(muted ? '—' : n(m.expenses),
-                color: c(BrandColors.red), fs: fs),
+                color: c(GlassColors.of(context).red), fs: fs),
           if (showAnal)
             _numCell(muted || m.analyses == 0 ? '—' : n(m.analyses),
-                color: c(BrandColors.green), fs: fs),
+                color: c(GlassColors.of(context).green), fs: fs),
           // الصافي: مظلَّلٌ دائماً، وبالضغط تُشرح معادلته بأرقام الشهر.
           netCell(muted ? '—' : n(net),
               key: Key('prof-pnl-net-${m.month}'),
-              color: muted ? BrandColors.mut2 : null,
+              color: muted ? GlassColors.of(context).mut2 : null,
               onTap: muted
                   ? null
                   : () => explainNet(context, arMonths[m.idx], m.revenue,
@@ -644,11 +644,11 @@ class YearPnlTable extends StatelessWidget {
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: _headStyle()));
+            style: _headStyle(context)));
 
     return Card(
       key: const Key('prof-pnl-table'),
-      color: Colors.white,
+      color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
       surfaceTintColor: Colors.transparent,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 12, 10, 12),
@@ -661,7 +661,7 @@ class YearPnlTable extends StatelessWidget {
                     style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w900,
-                        color: BrandColors.brandText)),
+                        color: GlassColors.of(context).brandText)),
               ),
               const SizedBox(height: 10),
             ],
@@ -670,7 +670,7 @@ class YearPnlTable extends StatelessWidget {
               child: Row(children: [
                 SizedBox(
                     width: wMonth,
-                    child: Text('الشهر', style: _headStyle())),
+                    child: Text('الشهر', style: _headStyle(context))),
                 headCell('الإيراد'),
                 if (showLab) headCell('المختبرات'),
                 if (showLab) headCell('بعد المختبرات'),
@@ -690,7 +690,7 @@ class YearPnlTable extends StatelessWidget {
                                 textAlign: TextAlign.center,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: _headStyle()),
+                                style: _headStyle(context)),
                           ),
                           // م190 — علامة التوضيح (طلب المالك): تشرح
                           // المعادلة بأرقام **السنة** هنا، وبأرقام الشهر
@@ -710,7 +710,7 @@ class YearPnlTable extends StatelessWidget {
                             child: Padding(
                               padding: const EdgeInsets.only(right: 2),
                               child: Icon(Icons.info_outline_rounded,
-                                  size: 13, color: BrandColors.brand600),
+                                  size: 13, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
                             ),
                           ),
                         ]),
@@ -719,9 +719,9 @@ class YearPnlTable extends StatelessWidget {
               ]),
             ),
             const SizedBox(height: 4),
-            Divider(height: 1, color: BrandColors.line),
+            Divider(height: 1, color: GlassColors.of(context).line),
             for (var i = 0; i < report.months.length; i++) ...[
-              if (i > 0) Divider(height: 1, color: BrandColors.line),
+              if (i > 0) Divider(height: 1, color: GlassColors.of(context).line),
               row(report.months[i]),
             ],
             const SizedBox(height: 8),
@@ -730,10 +730,10 @@ class YearPnlTable extends StatelessWidget {
               key: const Key('prof-pnl-total'),
               padding: const EdgeInsets.symmetric(horizontal: 8),
               decoration: BoxDecoration(
-                color: const Color.fromRGBO(46, 125, 90, .08),
+                color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .08) : const Color.fromRGBO(46, 125, 90, .08)),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                    color: const Color.fromRGBO(46, 125, 90, .25)),
+                    color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .25) : const Color.fromRGBO(46, 125, 90, .25))),
               ),
               child: Row(children: [
                 SizedBox(
@@ -744,35 +744,35 @@ class YearPnlTable extends StatelessWidget {
                         style: TextStyle(
                             fontSize: fs - .5,
                             fontWeight: FontWeight.w900,
-                            color: BrandColors.brandText)),
+                            color: GlassColors.of(context).brandText)),
                   ),
                 ),
                 _numCell(n(full ? report.revenue : report.afterLab),
-                    color: BrandColors.goldDark, bold: true, fs: fs),
+                    color: GlassColors.of(context).goldDark, bold: true, fs: fs),
                 if (showLab)
                   _numCell(n(report.lab),
-                      color: BrandColors.red,
+                      color: GlassColors.of(context).red,
                       bold: true,
                       fs: fs,
                       key: const Key('prof-pnl-lab')),
                 if (showLab)
                   _numCell(n(report.afterLab),
-                      color: BrandColors.brand900,
+                      color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900),
                       bold: true,
                       fs: fs,
                       key: const Key('prof-pnl-after-lab')),
                 if (showDoctor)
                   _numCell(n(report.doctor),
-                      color: BrandColors.green, bold: true, fs: fs),
+                      color: GlassColors.of(context).green, bold: true, fs: fs),
                 if (showDoctor)
                   _numCell(n(report.clinic),
-                      color: BrandColors.brand600, bold: true, fs: fs),
+                      color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand600), bold: true, fs: fs),
                 if (full)
                   _numCell(n(report.expenses),
-                      color: BrandColors.red, bold: true, fs: fs),
+                      color: GlassColors.of(context).red, bold: true, fs: fs),
                 if (showAnal)
                   _numCell(n(report.analyses),
-                      color: BrandColors.green,
+                      color: GlassColors.of(context).green,
                       bold: true,
                       fs: fs,
                       key: const Key('prof-pnl-analyses')),
@@ -807,7 +807,7 @@ Future<void> showYearPnlFullSheet(
     builder: (ctx) => Dialog(
       key: const Key('prof-pnl-full-sheet'),
       insetPadding: const EdgeInsets.all(10),
-      backgroundColor: BrandColors.surface,
+      backgroundColor: GlassColors.of(context).surface,
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 6, 0),
@@ -817,7 +817,7 @@ Future<void> showYearPnlFullSheet(
                   style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.brandText)),
+                      color: GlassColors.of(context).brandText)),
             ),
             IconButton(
               key: const Key('prof-pnl-full-close'),
@@ -872,9 +872,9 @@ class YearKpiCards extends StatelessWidget {
           padding:
               const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: BrandColors.line),
+            border: Border.all(color: GlassColors.of(context).line),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -884,7 +884,7 @@ class YearKpiCards extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style:
-                      TextStyle(fontSize: 10.5, color: BrandColors.mut2)),
+                      TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2)),
               const SizedBox(height: 3),
               FittedBox(
                 fit: BoxFit.scaleDown,
@@ -907,8 +907,8 @@ class YearKpiCards extends StatelessWidget {
                           : Icons.trending_down_rounded,
                       size: 12,
                       color: k.yoy! >= 0
-                          ? BrandColors.green
-                          : BrandColors.red),
+                          ? GlassColors.of(context).green
+                          : GlassColors.of(context).red),
                   const SizedBox(width: 3),
                   Text(
                       '${k.yoy! >= 0 ? '+' : ''}${k.yoy!.toStringAsFixed(1)}٪ عن السابقة',
@@ -916,8 +916,8 @@ class YearKpiCards extends StatelessWidget {
                           fontSize: 9.5,
                           fontWeight: FontWeight.w700,
                           color: k.yoy! >= 0
-                              ? BrandColors.green
-                              : BrandColors.red)),
+                              ? GlassColors.of(context).green
+                              : GlassColors.of(context).red)),
                 ]),
               ],
             ],

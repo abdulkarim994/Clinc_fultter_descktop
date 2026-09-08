@@ -15,13 +15,13 @@
 /// treasury.details كبقية المجاميع (م121/م125).
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async' show Timer;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../print/reports.dart' show simpleTablePdf;
@@ -271,10 +271,10 @@ class AnalysesRegistryEntry extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: BrandColors.surface,
+      color: GlassColors.of(context).surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: BrandColors.green.withValues(alpha: .35)),
+        side: BorderSide(color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .35)),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -283,20 +283,20 @@ class AnalysesRegistryEntry extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(children: [
-            Icon(Icons.biotech_rounded, size: 18, color: BrandColors.green),
+            Icon(Icons.biotech_rounded, size: 18, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green)),
             const SizedBox(width: 8),
             Expanded(
               child: Text('إيراد التحاليل الثلاثية',
                   style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.brandText)),
+                      color: GlassColors.of(context).brandText)),
             ),
             Text('السجل الكامل',
-                style: TextStyle(fontSize: 11, color: BrandColors.mut2)),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2)),
             const SizedBox(width: 4),
             Icon(Icons.chevron_right_rounded,
-                size: 18, color: BrandColors.mut),
+                size: 18, color: GlassColors.of(context).mut),
           ]),
         ),
       ),
@@ -476,9 +476,9 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     return Container(
       key: const Key('anal-reg-card'),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: BrandColors.line, width: .8),
+        border: Border.all(color: GlassColors.of(context).line, width: .8),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
@@ -488,21 +488,21 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
             // ── الرأس: أيقونة + الاسم + زر الطباعة ─────────────────────────
             Row(children: [
               Icon(Icons.biotech_rounded,
-                  size: 18, color: BrandColors.green),
+                  size: 18, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green)),
               const SizedBox(width: 7),
               Expanded(
                 child: Text('سجلات $kTriAnalysesName',
                     style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w900,
-                        color: BrandColors.brandText)),
+                        color: GlassColors.of(context).brandText)),
               ),
               IconButton(
                 key: const Key('anal-reg-print'),
                 visualDensity: VisualDensity.compact,
                 tooltip: 'طباعة السجل',
                 icon: Icon(Icons.print_rounded,
-                    size: 17, color: BrandColors.brandIcon),
+                    size: 17, color: GlassColors.of(context).brandIcon),
                 onPressed: visible.isEmpty ? null : () => _print(visible, cur),
               ),
             ]),
@@ -520,7 +520,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                         ? 'لا تحاليل مسجلة بعد'
                         : 'لا نتائج مطابقة للفلاتر',
                     key: const Key('anal-reg-empty'),
-                    style: TextStyle(fontSize: 12, color: BrandColors.mut),
+                    style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
                   ),
                 ),
               )
@@ -533,10 +533,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
               padding:
                   const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: const Color.fromRGBO(46, 125, 90, .08),
+                color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .08) : const Color.fromRGBO(46, 125, 90, .08)),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                    color: const Color.fromRGBO(46, 125, 90, .25)),
+                    color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .25) : const Color.fromRGBO(46, 125, 90, .25))),
               ),
               child: Row(children: [
                 Expanded(
@@ -544,14 +544,14 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                       style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
-                          color: BrandColors.strong)),
+                          color: GlassColors.of(context).strong)),
                 ),
                 Text(det ? '${n(total)} $cur' : '—',
                     key: const Key('anal-reg-total'),
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w900,
-                        color: BrandColors.green,
+                        color: GlassColors.of(context).green,
                         fontFeatures: [FontFeature.tabularFigures()])),
               ]),
             ),
@@ -587,11 +587,11 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       key: const Key('anal-reg-filter'),
       style: SegmentedButton.styleFrom(
         visualDensity: VisualDensity.compact,
-        backgroundColor: BrandColors.surface2,
-        foregroundColor: BrandColors.mut,
-        selectedBackgroundColor: BrandColors.green,
+        backgroundColor: GlassColors.of(context).surface2,
+        foregroundColor: GlassColors.of(context).mut,
+        selectedBackgroundColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).green),
         selectedForegroundColor: Colors.white,
-        side: BorderSide(color: BrandColors.green.withValues(alpha: .40)),
+        side: BorderSide(color: GlassColors.of(context).green.withValues(alpha: .40)),
       ),
       showSelectedIcon: false,
       segments: const [
@@ -625,13 +625,13 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
             value: '',
             child: Text('كل العيادات',
                 style: TextStyle(
-                    fontSize: 12, color: BrandColors.strong))),
+                    fontSize: 12, color: GlassColors.of(context).strong))),
         for (final c in clinics)
           DropdownMenuItem(
               value: c,
               child: Text(c,
                   style: TextStyle(
-                      fontSize: 12, color: BrandColors.strong))),
+                      fontSize: 12, color: GlassColors.of(context).strong))),
       ],
       onChanged: (v) => setState(() {
         _clinic = v ?? '';
@@ -672,8 +672,8 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   // نفسه، وفواصل بين الصفوف، وشارة دفعٍ ملوّنة، وأرقام بخطٍّ جدوليّ،
   // وتذييل مجموعٍ أخضر. المنطق (الفلاتر/التعديل/الحذف/الطباعة) لم يُمس.
 
-  static TextStyle _head() => TextStyle(
-      fontSize: 11, fontWeight: FontWeight.w800, color: BrandColors.mut2);
+  TextStyle _head() => TextStyle(
+      fontSize: 11, fontWeight: FontWeight.w800, color: GlassColors.of(context).mut2);
 
   /// عرض أعمدة الحركات نفسها: التاريخ/الدفع/القيمة ثابتة والاسم يتمدد.
   double get _wDate => widget.dense ? 74 : 92;
@@ -779,7 +779,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
           if (canEdit || canDel) SizedBox(width: _wAct),
         ]),
       ),
-      Divider(height: 1, color: BrandColors.line),
+      Divider(height: 1, color: GlassColors.of(context).line),
       for (var i = 0; i < drawn; i++) ...[
         Padding(
           padding: EdgeInsets.symmetric(
@@ -793,7 +793,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                       style: TextStyle(
                           fontSize: fs - 1.5,
                           fontWeight: FontWeight.w700,
-                          color: BrandColors.mut2))),
+                          color: GlassColors.of(context).mut2))),
             if (widget.showDate)
               SizedBox(
                 width: _wDate,
@@ -802,7 +802,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                     style: TextStyle(
                         fontSize: fs - 1,
                         fontWeight: FontWeight.w700,
-                        color: BrandColors.ink,
+                        color: GlassColors.of(context).ink,
                         fontFeatures: const [
                           FontFeature.tabularFigures()
                         ])),
@@ -822,10 +822,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                     style: TextStyle(
                         fontSize: fs,
                         fontWeight: FontWeight.w700,
-                        color: BrandColors.brand900,
+                        color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900),
                         decoration: TextDecoration.underline,
                         decorationColor:
-                            BrandColors.brand600.withValues(alpha: .35))),
+                            GlassColors.of(context).brand600.withValues(alpha: .35))),
               ),
             ),
             SizedBox(width: gap),
@@ -839,7 +839,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                   style: TextStyle(
                       fontSize: fs - 1,
                       fontWeight: FontWeight.w700,
-                      color: BrandColors.mut,
+                      color: GlassColors.of(context).mut,
                       fontFeatures: const [FontFeature.tabularFigures()])),
             ),
             SizedBox(width: gap),
@@ -852,7 +852,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                   style: TextStyle(
                       fontSize: fs - .5,
                       fontWeight: FontWeight.w700,
-                      color: BrandColors.strong)),
+                      color: GlassColors.of(context).strong)),
             ),
             SizedBox(width: gap),
             Expanded(
@@ -865,7 +865,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                   style: TextStyle(
                       fontSize: fs,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.green,
+                      color: GlassColors.of(context).green,
                       fontFeatures: const [
                         FontFeature.tabularFigures()
                       ])),
@@ -893,18 +893,18 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                         value: 'del',
                         child: Text('حذف',
                             style: TextStyle(
-                                fontSize: 12.5, color: BrandColors.red)),
+                                fontSize: 12.5, color: GlassColors.of(context).red)),
                       ),
                   ],
                   onSelected: (v) =>
                       v == 'edit' ? _edit(rows[i]) : _delete(rows[i]),
                   child: Icon(Icons.more_vert_rounded,
-                      size: 16, color: BrandColors.mut2),
+                      size: 16, color: GlassColors.of(context).mut2),
                 ),
               ),
           ]),
         ),
-        Divider(height: 1, color: BrandColors.line),
+        Divider(height: 1, color: GlassColors.of(context).line),
       ],
       // ── م316 — زرُّ «عرض المزيد» حين تُطوى بقيّةُ السطور ────────────────
       if (drawn < rows.length)
@@ -915,13 +915,13 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
               key: const Key('anal-reg-more'),
               onPressed: () => setState(() => _drawLimit += widget.drawStep ?? kAnalysesDrawStep),
               icon: Icon(Icons.expand_more_rounded,
-                  size: 18, color: BrandColors.brandIcon),
+                  size: 18, color: GlassColors.of(context).brandIcon),
               label: Text(
                   'عرض المزيد — بقي ${rows.length - drawn} من ${rows.length}',
                   style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.brandText)),
+                      color: GlassColors.of(context).brandText)),
             ),
           ),
         ),
@@ -934,10 +934,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
           padding:
               const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            color: const Color.fromRGBO(46, 125, 90, .08),
+            color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .08) : const Color.fromRGBO(46, 125, 90, .08)),
             borderRadius: BorderRadius.circular(10),
             border:
-                Border.all(color: const Color.fromRGBO(46, 125, 90, .25)),
+                Border.all(color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .25) : const Color.fromRGBO(46, 125, 90, .25))),
           ),
           child: Row(children: [
             // م190 — التذييل بنفس نِسَب الجدول: المجموع يقع تحت عمود
@@ -948,17 +948,17 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                   style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.strong)),
+                      color: GlassColors.of(context).strong)),
             ),
             SizedBox(width: gap * 4),
             Expanded(
               flex: _fVal,
               child: Text(det ? n(visibleSum) : '—',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w900,
-                      color: BrandColors.green,
+                      color: GlassColors.of(context).green,
                       fontFeatures: [FontFeature.tabularFigures()])),
             ),
             if (canEdit || canDel) SizedBox(width: _wAct),
@@ -970,7 +970,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   /// شارة الطريقة — أخضر للكاش وذهبيٌّ داكن للتحويل (اصطلاح جدول اليوم).
   Widget _payChip(_JMap r) {
     final isCash = r['payment'] == 'كاش';
-    final color = isCash ? BrandColors.green : const Color(0xFF8A6D1B);
+    final color = isCash ? GlassColors.of(context).green : (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFF8A6D1B));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
@@ -1059,7 +1059,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
               child: const Text('إلغاء')),
           FilledButton(
               key: const Key('anal-reg-del-confirm'),
-              style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
+              style: FilledButton.styleFrom(backgroundColor: (GlassColors.active(context) ? const Color(0xFFB42345) : GlassColors.of(context).red)),
               onPressed: () => Navigator.pop(dctx, true),
               child: const Text('حذف')),
         ],

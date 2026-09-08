@@ -10,11 +10,12 @@
 ///  تظهر شاشة الدخول.
 library;
 
+import '../../core/theme/phone_glass_theme.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/theme/app_theme.dart';
 import '../../data/audit/audit_trail.dart' show recordAudit;
 import 'staff_session.dart';
 
@@ -42,65 +43,86 @@ class StaffAccountCard extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(children: [
-          Container(
-            width: 46,
-            height: 46,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              gradient: BrandColors.brandGradient,
-              shape: BoxShape.circle,
-              border: Border.all(
-                  color: const Color.fromRGBO(201, 162, 75, .4)),
+        Row(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                gradient: GlassColors.of(context).brandGradient,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).gold.withValues(alpha: .4)
+                      : const Color.fromRGBO(201, 162, 75, .4)),
+                ),
+              ),
+              child: Icon(
+                Icons.account_circle_rounded,
+                size: 26,
+                color: GlassColors.of(context).goldLight,
+              ),
             ),
-            child: Icon(Icons.account_circle_rounded,
-                size: 26, color: BrandColors.goldLight),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('${u?['name'] ?? '—'}',
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${u?['name'] ?? '—'}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900,
-                        color: BrandColors.brandText)),
-                Text(shift.isEmpty ? role : '$role • وردية $shift',
-                    style:
-                        TextStyle(fontSize: 11.5, color: BrandColors.mut)),
-              ],
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                      color: GlassColors.of(context).brandText,
+                    ),
+                  ),
+                  Text(
+                    shift.isEmpty ? role : '$role • وردية $shift',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: GlassColors.of(context).mut,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ]),
+          ],
+        ),
         const SizedBox(height: 12),
-        Row(children: [
-          Expanded(
-            child: FilledButton.icon(
-              key: const Key('acct-switch'),
-              style: FilledButton.styleFrom(
-                  backgroundColor: BrandColors.brand600,
-                  foregroundColor: Colors.white),
-              onPressed: () => _end(context, ref, 'staff.switch'),
-              icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-              label: const Text('تبديل المستخدم'),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                key: const Key('acct-switch'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: GlassColors.of(context).brand600,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () => _end(context, ref, 'staff.switch'),
+                icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                label: const Text('تبديل المستخدم'),
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: FilledButton.icon(
-              key: const Key('acct-logout'),
-              style: FilledButton.styleFrom(
-                  backgroundColor: BrandColors.red,
-                  foregroundColor: Colors.white),
-              onPressed: () => _end(context, ref, 'staff.logout'),
-              icon: const Icon(Icons.logout_rounded, size: 18),
-              label: const Text('تسجيل الخروج'),
+            const SizedBox(width: 8),
+            Expanded(
+              child: FilledButton.icon(
+                key: const Key('acct-logout'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: GlassColors.of(context).red,
+                  foregroundColor: GlassColors.active(context)
+                      ? GlassColors.of(context).brand900
+                      : Colors.white,
+                ),
+                onPressed: () => _end(context, ref, 'staff.logout'),
+                icon: const Icon(Icons.logout_rounded, size: 18),
+                label: const Text('تسجيل الخروج'),
+              ),
             ),
-          ),
-        ]),
+          ],
+        ),
       ],
     );
   }
@@ -113,11 +135,11 @@ class StaffAccountScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: BrandColors.paper,
+      backgroundColor: GlassColors.of(context).paper,
       appBar: AppBar(
         title: const Text('حساب الموظف'),
-        backgroundColor: BrandColors.brand,
-        foregroundColor: BrandColors.goldLight,
+        backgroundColor: GlassColors.of(context).brand,
+        foregroundColor: GlassColors.of(context).goldLight,
       ),
       body: Center(
         child: ConstrainedBox(
@@ -128,9 +150,9 @@ class StaffAccountScreen extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: BrandColors.surface,
+                  color: GlassColors.of(context).surface,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: BrandColors.line),
+                  border: Border.all(color: GlassColors.of(context).line),
                 ),
                 child: const StaffAccountCard(),
               ),
@@ -138,7 +160,10 @@ class StaffAccountScreen extends StatelessWidget {
               Text(
                 'بقية الإعدادات تديرها الإدارة حصراً.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
             ],
           ),
