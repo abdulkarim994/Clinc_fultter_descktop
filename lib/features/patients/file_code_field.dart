@@ -42,6 +42,7 @@ Map<String, Object?>? patientRowFor(
   dynamic repos, {
   required String name,
   String phone = '',
+  bool deep = true,
 }) {
   final n = name.trim();
   if (n.isEmpty) return null;
@@ -60,6 +61,10 @@ Map<String, Object?>? patientRowFor(
     //  يمرّر `PHONE_IDENTITY=1`). فالبحثُ بالمفتاح المشتقِّ وحدَه يفشل على
     //  صفٍّ موجود. ⇒ يُبحث بالاسمِ في العمود، ويُرجَّح المطابقُ بالهاتف.
     //  (كشفه اختبارٌ سقط: البيئةُ تُطفئ العلَمَ والبناءُ يُشغّله.)
+    // ⚠️ **والملاذُ الأخيرُ يمسح كلَّ الملفات** — مقبولٌ لفتحةِ شاشةٍ،
+    //  ومُكلفٌ لو نُودي مع كلِّ حرفٍ يُكتب (1500 ملفٍّ عند المالك).
+    //  ⇒ `deep: false` في مسارات الكتابةِ الحيّة.
+    if (!deep) return null;
     try {
       final rows = (repos.patients.getAll() as List)
           .cast<Map<String, Object?>>()
@@ -88,8 +93,9 @@ String? existingFileCodeFor(
   dynamic repos, {
   required String name,
   String phone = '',
+  bool deep = true,
 }) {
-  final row = patientRowFor(repos, name: name, phone: phone);
+  final row = patientRowFor(repos, name: name, phone: phone, deep: deep);
   if (row == null) return null;
   return normalizeFileCode('${row['file_code'] ?? ''}');
 }
@@ -118,9 +124,15 @@ String suggestedFileCode(
   required String name,
   String phone = '',
   required String fingerprint,
+  bool deep = true,
+  /// مرشَّحٌ محسوبٌ سلفاً — يُمرَّر لتفادي مسحٍ كاملٍ مع كلِّ حرف.
+  String? cachedCandidate,
 }) {
-  final existing = existingFileCodeFor(repos, name: name, phone: phone);
+  final existing =
+      existingFileCodeFor(repos, name: name, phone: phone, deep: deep);
   if (existing != null) return existing;
+  final c = cachedCandidate;
+  if (c != null && c.isNotEmpty) return c;
   return nextFreeFileCode(repos, fingerprint: fingerprint);
 }
 

@@ -16,7 +16,8 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../../core/device/hardware_id.dart' show HardwareId;
 import '../patients/file_code_field.dart'
-    show FileCodeBox, applyFileCodeAfterSave, suggestedFileCode;
+    show FileCodeBox, applyFileCodeAfterSave, nextFreeFileCode,
+        suggestedFileCode;
 import '../desktop/widgets/add_record_dock.dart'
     show addRecordDockProvider, AddRecordDockRequest;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -259,7 +260,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     super.initState();
     // م390 — المرشَّحُ يظهر فورَ فتحِ النموذج (بعد أوّل إطار: يحتاج ref).
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(_refreshFileCode);
+      if (mounted) setState(() => _refreshFileCode(deep: true));
     });
     // م100 — وضع التعديل: تعبئة النموذج من السجل الأصلي فوراً.
     final e = widget.editEntry;
@@ -354,15 +355,33 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   /// هل كتب المستخدمُ رقماً بيده؟ يفرّق «لم يطلب رقماً بعينه» عن «طلبه».
   bool fileCodeEdited = false;
 
-  /// يُحدّث المرشَّحَ حين يتغيّر الاسمُ أو الهاتف — **ولا يدهس ما كتبه**.
-  void _refreshFileCode() {
+  /// المرشَّحُ الحرُّ **محسوبٌ مرّةً** لا مع كلِّ حرف.
+  ///
+  /// 🔴 حسابُه يمسح كلَّ الملفات ذات الأرقام (1500 عند المالك)، وكان
+  /// يُنادى مع **كلِّ محرفٍ** يُكتب في حقل الاسم. ⇒ يُذكَّر هنا ويُحدَّث
+  /// عند فتحِ النموذج وبعد كلِّ حفظٍ فقط.
+  String _codeCandidate = '';
+
+  /// يُحدّث الرقمَ المعروض — **ولا يدهس ما كتبه المستخدمُ بيده**.
+  ///
+  /// [deep] يُشغَّل عند **اختيار اقتراحٍ** أو فتحِ النموذج: قراءةٌ أشمل
+  /// تجد صفَّ المريض ولو اختلف شكلُ مفتاحه. ومع الكتابةِ الحيّة يبقى
+  /// مطفأً فلا تُدفع كلفتُه مع كلِّ حرف.
+  void _refreshFileCode({bool deep = false}) {
     if (widget.editEntry != null) return; // تعديلُ سجلٍّ لا يُرقّم من جديد
     if (fileCodeEdited) return;
+    final repos = ref.read(reposProvider);
+    if (_codeCandidate.isEmpty) {
+      _codeCandidate =
+          nextFreeFileCode(repos, fingerprint: HardwareId.raw ?? '');
+    }
     final next = suggestedFileCode(
-      ref.read(reposProvider),
+      repos,
       name: nameCtl.text,
       phone: phoneCtl.text,
       fingerprint: HardwareId.raw ?? '',
+      deep: deep,
+      cachedCandidate: _codeCandidate,
     );
     if (next != fileCodeCtl.text) fileCodeCtl.text = next;
   }
@@ -571,6 +590,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       }
       suggestions = const [];
     });
+    // ══════════════════════════════════════════════════════════════════
+    //  🔴 م391 — **بلاغُ المالك**: «لو اخترت الاقتراح صح بيربط بملف
+    //  المريض، لكن الرقم ما بيرتبط — بيضل الرقم يلي تولّد تلقائياً».
+    //
+    //  الجذرُ: هذه المفردةُ تملأ الحقولَ **برمجياً**، وضبطُ `.text`
+    //  **لا يُطلق `onChanged`** — وهو المكانُ الوحيدُ الذي كان يُحدّث
+    //  رقمَ الملفّ. فيبقى المرشَّحُ معروضاً ويُثبَّت عند الحفظ فوق رقمِ
+    //  المريضِ الحقيقيّ. ⇒ تحديثٌ صريحٌ هنا، **وعميقٌ** لأنّ المريضَ
+    //  صار معروفاً بعينه فتستحقّ القراءةُ الأشمل كلفتَها مرّةً واحدة.
+    // ══════════════════════════════════════════════════════════════════
+    _refreshFileCode(deep: true);
     _snack('تم الربط بسجل المريض: ${s.name}');
   }
 
@@ -997,7 +1027,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         hasAnalysis = false;
         analysisPay = 'كاش';
       });
-      _refreshFileCode(); // مرشَّحُ المريض القادم
+      _codeCandidate = ''; // يُعاد حسابُه بعد أن استُهلك رقمُ هذه الزيارة
+      _refreshFileCode(deep: true); // مرشَّحُ المريض القادم
       // في الورقة السفلية: تُغلق بعد حفظٍ ناجح (جدول الدخل يتحدّث عبر
       // patientsRevProvider). خارج الورقة (onSaved == null) لا أثر.
       if (keepOpen) {
