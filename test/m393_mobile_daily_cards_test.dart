@@ -53,6 +53,9 @@ void main() {
     expect(period, contains('if (compact)'));
     expect(period, contains("Key('daily-remaining-column')"));
     expect(period, contains("Text('المتبقي'"));
+    expect(period, contains("Text('المصروفات'"));
+    expect(period, isNot(contains('avatar: Icon(')),
+        reason: '🔴 أيقونة المصروفات تقص الاسم في عرض الهاتف الثابت RTL');
     expect(period, contains('setState(() => _showRemainingColumn = v)'));
     expect(code, contains('bool _showRemainingColumn = false;'));
   });
