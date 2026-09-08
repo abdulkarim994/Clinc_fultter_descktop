@@ -3886,11 +3886,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         if (!isDesktopUi(context))
           _toggleRow(
-            'تصميم إدخال اليوم الجديد (الهاتف)',
-            'فعّله لتجربة بطاقات الهاتف الجديدة؛ الجدول السابق هو الافتراضي.',
-            cfg['mobileDailyCards'] == true,
-            (v) => _update((c) => {...c, 'mobileDailyCards': v}),
-            key: const Key('set-mobile-daily-cards'),
+            'الجدول المختصر لإدخال اليوم (الهاتف)',
+            'فعّله لتقليل الأعمدة؛ الجدول القديم هو الافتراضي.',
+            cfg['mobileDailyCompactTable'] == true,
+            (v) => _update((c) => {...c, 'mobileDailyCompactTable': v}),
+            key: const Key('set-mobile-daily-compact-table'),
           ),
         // م100 — نظام ترقيم الأسنان (Palmer/FDI): تفضيل عرضٍ مُزامَن لا يمسّ
         // تخزين الأسنان المحايد. الغياب = FDI (ISO 3950، الأوسع عالمياً).

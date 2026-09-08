@@ -79,6 +79,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   LedgerSort _sort = LedgerSort.timeDesc;
   LedgerPeriod? _period; // null = كل اليوم
   bool _showExpenses = false;
+  bool _showRemainingColumn = false;
 
   /// م358 — الحاويُ يُلتقط هنا لأن `ref` لا يُقرأ أثناء `dispose`.
   late final ProviderContainer _ledgerContainer;
@@ -117,9 +118,9 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         ? ref.watch(dayTablesForProvider(day))
         : dayTablesFromFull(ref.watch(moneyTablesProvider));
     final cur = ref.watch(currencyProvider);
-    // الجدول القديم هو الافتراضي بطلب المالك؛ true وحدها تفعّل تصميم البطاقات التجريبي.
+    // الجدول القديم (بأعمدته الثمانية) هو الافتراضي؛ الوضع المختصر اختياري للهاتف.
     final config = ref.watch(appConfigProvider);
-    final mobileDailyCards = config['mobileDailyCards'] == true;
+    final mobileDailyCompactTable = config['mobileDailyCompactTable'] == true;
     final all = todayLedgerRows(
       src.records,
       src.prosthetics,
@@ -177,7 +178,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
           ),
         ),
         _toolbar(clinicOpts, payOpts),
-        _periodBar(),
+        _periodBar(compact: mobileDailyCompactTable),
         if (_activeFilters > 0) _activeChips(),
         // م357 — منطقةُ السحب بين الأيام هي الجدولُ (وسطُ الشاشة) لا البطاقة.
         Expanded(
@@ -191,9 +192,12 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                   )
                 : (rows.isEmpty
                       ? _empty('لا نتائج', 'جرّب تعديل البحث أو الفلاتر.')
-                      : (mobileDailyCards
-                          ? _LedgerCardList(rows: rows, onRowMenu: _openRowMenu)
-                          : _LedgerTable(rows: rows, onRowMenu: _openRowMenu))),
+                      : _LedgerTable(
+                    rows: rows,
+                    onRowMenu: _openRowMenu,
+                    compact: mobileDailyCompactTable,
+                    showRemaining: _showRemainingColumn,
+                  )),
           ),
         ),
       ],
@@ -851,7 +855,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     _snack('تم حذف السجل');
   }
 
-  Widget _periodBar() {
+  Widget _periodBar({required bool compact}) {
     Widget seg(String label, LedgerPeriod? p) {
       final on = _period == p;
       return Padding(
@@ -890,6 +894,16 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                     seg('مسائي', LedgerPeriod.evening),
                   ],
                 ),
+                if (compact)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: FilterChip(
+                      key: const Key('daily-remaining-column'),
+                      label: const Text('المتبقي', style: TextStyle(fontSize: 12)),
+                      selected: _showRemainingColumn,
+                      onSelected: (v) => setState(() => _showRemainingColumn = v),
+                    ),
+                  ),
                 Padding(
                   padding: const EdgeInsets.only(right: 12),
                   child: FilterChip(
@@ -1870,217 +1884,60 @@ class _Header extends StatelessWidget {
   }
 }
 
-/// بطاقات دخل اليوم للهاتف: كل حركة تبقى مستقلة، مع عرضٍ مختصر قابل للمس.
-class _LedgerCardList extends StatelessWidget {
-  const _LedgerCardList({required this.rows, this.onRowMenu});
-
-  final List<LedgerRow> rows;
-  final void Function(LedgerRow row)? onRowMenu;
-
-  @override
-  Widget build(BuildContext context) {
-    final seqs = <String>[];
-    var count = 0;
-    for (final row in rows) {
-      if (row.isExpense) {
-        seqs.add('—');
-      } else {
-        count++;
-        seqs.add('$count');
-      }
-    }
-    return ListView.separated(
-      key: const Key('daily-card-list'),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-      itemCount: rows.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 7),
-      itemBuilder: (_, index) => _LedgerCardTile(
-        row: rows[index],
-        seq: seqs[index],
-        n: formatNumber,
-        onMenu: onRowMenu,
-      ),
-    );
-  }
-}
-
-class _LedgerCardTile extends StatelessWidget {
-  const _LedgerCardTile({
-    required this.row,
-    required this.seq,
-    required this.n,
-    this.onMenu,
-  });
-
-  final LedgerRow row;
-  final String seq;
-  final String Function(num) n;
-  final void Function(LedgerRow row)? onMenu;
-
-  @override
-  Widget build(BuildContext context) {
-    final exp = row.isExpense;
-    final muted = BrandColors.mut2;
-    final payment = row.isMixedPay
-        ? MixedPayCell(row: row)
-        : row.kind == 'dp'
-        ? Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _PayChip(
-                row.effectiveMethod.isEmpty ? row.payment : row.effectiveMethod,
-              ),
-              const SizedBox(height: 2),
-              Text(
-                row.remaining <= 0 ? 'دفعة نهائية' : 'دفعة دين',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: muted,
-                ),
-              ),
-            ],
-          )
-        : _PayChip(row.payment);
-
-    Widget amount(String label, String value, Color color) => Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: TextStyle(fontSize: 10, color: muted)),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            textDirection: TextDirection.ltr,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              color: color,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
-      ),
-    );
-
-    return GestureDetector(
-      key: Key('daily-card-$seq'),
-      onLongPress: onMenu == null ? null : () => onMenu!(row),
-      onSecondaryTapUp: onMenu == null ? null : (_) => onMenu!(row),
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: exp ? const Color(0x337E1F1F) : BrandColors.line,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 25,
-                  height: 25,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: exp
-                        ? const Color.fromRGBO(192, 57, 43, .10)
-                        : const Color.fromRGBO(184, 134, 11, .10),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: Text(
-                    seq,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: exp ? BrandColors.red : BrandColors.goldDark,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    row.name,
-                    maxLines: 2,
-                    style: TextStyle(
-                      fontSize: 14,
-                      height: 1.2,
-                      fontWeight: FontWeight.w800,
-                      color: exp ? BrandColors.red : BrandColors.brandText,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  formatClock(row.timeMs),
-                  textDirection: TextDirection.ltr,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: muted,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Icon(Icons.location_on_outlined, size: 14, color: muted),
-                const SizedBox(width: 3),
-                Expanded(
-                  child: Text(
-                    row.clinic,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: muted),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Flexible(child: payment),
-              ],
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 9),
-              child: Divider(height: 1, color: Color(0x14000000)),
-            ),
-            Row(
-              children: [
-                amount(
-                  'القيمة',
-                  exp ? '-${n(row.value)}' : n(row.value),
-                  exp ? BrandColors.red : BrandColors.ink,
-                ),
-                amount('المدفوع', exp ? '—' : n(row.paid), BrandColors.green),
-                amount(
-                  'المتبقي',
-                  exp ? '—' : n(row.remaining),
-                  exp
-                      ? muted
-                      : row.remaining > 0
-                      ? BrandColors.red
-                      : muted,
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// جدول يملأ عرض الشاشة (أعمدة بأوزان مرنة، بلا تمرير أفقي) برأسٍ ثابت
 /// أعلاه والصفوف تُمرَّر رأسياً وحدها.
+enum _LedgerColumn { number, time, name, clinic, payment, value, paid, remaining }
+
+List<_LedgerColumn> _ledgerColumns({
+  required bool compact,
+  required bool showRemaining,
+}) => [
+  _LedgerColumn.number,
+  _LedgerColumn.time,
+  _LedgerColumn.name,
+  _LedgerColumn.clinic,
+  _LedgerColumn.payment,
+  _LedgerColumn.value,
+  _LedgerColumn.paid,
+  if (!compact || showRemaining) _LedgerColumn.remaining,
+];
+
+int _ledgerFlex(_LedgerColumn column) {
+  switch (column) {
+    case _LedgerColumn.number: return _fxNum;
+    case _LedgerColumn.time: return _fxTime;
+    case _LedgerColumn.name: return _fxName;
+    case _LedgerColumn.clinic: return _fxClinic;
+    case _LedgerColumn.payment: return _fxPay;
+    case _LedgerColumn.value: return _fxVal;
+    case _LedgerColumn.paid: return _fxPaid;
+    case _LedgerColumn.remaining: return _fxRem;
+  }
+}
+
+String _ledgerColumnLabel(_LedgerColumn column, {required bool compact}) {
+  switch (column) {
+    case _LedgerColumn.number: return '#';
+    case _LedgerColumn.time: return 'الساعة';
+    case _LedgerColumn.name: return 'الاسم';
+    case _LedgerColumn.clinic: return 'العيادة';
+    case _LedgerColumn.payment: return 'الدفع';
+    case _LedgerColumn.value: return compact ? 'الإجمالي' : 'القيمة';
+    case _LedgerColumn.paid: return 'المدفوع';
+    case _LedgerColumn.remaining: return 'المتبقي';
+  }
+}
+
 class _LedgerTable extends StatelessWidget {
-  const _LedgerTable({required this.rows, this.onRowMenu});
+  const _LedgerTable({
+    required this.rows,
+    required this.compact,
+    required this.showRemaining,
+    this.onRowMenu,
+  });
   final List<LedgerRow> rows;
+  final bool compact;
+  final bool showRemaining;
 
   /// م99 — ضغط مطول/نقر يميني على صف ⇒ قائمة خيارات.
   final void Function(LedgerRow row)? onRowMenu;
@@ -2088,7 +1945,10 @@ class _LedgerTable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final n = formatNumber;
-    // ترقيم الحالات — يتخطّى صفوف المصروف.
+    final columns = _ledgerColumns(
+      compact: compact,
+      showRemaining: showRemaining,
+    );
     final seqs = <String>[];
     var s = 0;
     for (final r in rows) {
@@ -2100,18 +1960,15 @@ class _LedgerTable extends StatelessWidget {
       }
     }
     return Column(
-      key: const Key('daily-table-old'),
+      key: Key(compact ? 'daily-table-compact' : 'daily-table-old'),
       children: [
-        const _HeaderRow(),
+        _HeaderRow(columns: columns, compact: compact),
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.only(bottom: 24),
             itemCount: rows.length,
             itemBuilder: (_, i) => _LedgerRowTile(
-              row: rows[i],
-              seq: seqs[i],
-              n: n,
-              onMenu: onRowMenu,
+              row: rows[i], seq: seqs[i], n: n, columns: columns, onMenu: onRowMenu,
             ),
           ),
         ),
@@ -2121,180 +1978,96 @@ class _LedgerTable extends StatelessWidget {
 }
 
 class _HeaderRow extends StatelessWidget {
-  const _HeaderRow();
+  const _HeaderRow({required this.columns, required this.compact});
+  final List<_LedgerColumn> columns;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    Widget h(String s, int flex, {TextAlign a = TextAlign.center}) => Expanded(
-      flex: flex,
+    Widget h(_LedgerColumn column) => Expanded(
+      flex: _ledgerFlex(column),
       child: Text(
-        s,
-        textAlign: a,
+        _ledgerColumnLabel(column, compact: compact),
+        textAlign: TextAlign.center,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(
-          color: BrandColors.goldLight,
-          fontWeight: FontWeight.w800,
-          fontSize: 10.5,
+          color: BrandColors.goldLight, fontWeight: FontWeight.w800, fontSize: 10.5,
         ),
       ),
     );
     return Container(
       color: BrandColors.brand,
       padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
-      child: Row(
-        children: [
-          h('#', _fxNum),
-          h('الساعة', _fxTime),
-          h('الاسم', _fxName, a: TextAlign.start),
-          h('العيادة', _fxClinic, a: TextAlign.start),
-          h('الدفع', _fxPay),
-          h('القيمة', _fxVal),
-          h('المدفوع', _fxPaid),
-          h('المتبقي', _fxRem),
-        ],
-      ),
+      child: Row(children: [for (final column in columns) h(column)]),
     );
   }
 }
 
 class _LedgerRowTile extends StatelessWidget {
   const _LedgerRowTile({
-    required this.row,
-    required this.seq,
-    required this.n,
-    this.onMenu,
+    required this.row, required this.seq, required this.n, required this.columns, this.onMenu,
   });
   final LedgerRow row;
   final String seq;
   final String Function(num) n;
-
-  /// م99 — ضغط مطول (وباللاقط الثانوي: النقر اليميني للفأرة).
+  final List<_LedgerColumn> columns;
   final void Function(LedgerRow row)? onMenu;
 
   @override
   Widget build(BuildContext context) {
     final exp = row.isExpense;
-    Widget txt(
-      String s,
-      int flex, {
-      Color? c,
-      FontWeight? w,
-      bool tnum = false,
-      TextAlign a = TextAlign.center,
-    }) => Expanded(
-      flex: flex,
+    Widget txt(String s, _LedgerColumn column, {Color? c, bool tnum = false}) => Expanded(
+      flex: _ledgerFlex(column),
       child: Text(
-        s,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        textAlign: a,
+        s, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
         style: TextStyle(
-          fontSize: 10.8,
-          height: 1.1,
-          color: c ?? BrandColors.ink,
-          fontWeight: w,
+          fontSize: 10.8, height: 1.1, color: c ?? BrandColors.ink,
+          fontWeight: FontWeight.w700,
           fontFeatures: tnum ? const [FontFeature.tabularFigures()] : null,
         ),
       ),
     );
+    Widget cell(_LedgerColumn column) {
+      if (column == _LedgerColumn.number) return txt(seq, column, tnum: true);
+      if (column == _LedgerColumn.time) return txt(formatClock(row.timeMs), column, tnum: true);
+      if (column == _LedgerColumn.name) return txt(row.name, column, c: exp ? BrandColors.red : BrandColors.brandText);
+      if (column == _LedgerColumn.clinic) return txt(row.clinic, column, c: BrandColors.mut);
+      if (column == _LedgerColumn.payment) {
+        return Expanded(
+          flex: _ledgerFlex(column),
+          child: Center(
+            child: row.isMixedPay
+                ? MixedPayCell(row: row)
+                : row.kind == 'dp'
+                    ? Column(mainAxisSize: MainAxisSize.min, children: [
+                        FittedBox(fit: BoxFit.scaleDown, child: _PayChip(row.effectiveMethod.isEmpty ? row.payment : row.effectiveMethod)),
+                        const SizedBox(height: 1),
+                        Text(row.remaining <= 0 ? 'دفعة نهائية' : 'دفعة دين', maxLines: 1,
+                          style: TextStyle(fontSize: 7.5, fontWeight: FontWeight.w700, color: BrandColors.mut2)),
+                      ])
+                    : FittedBox(fit: BoxFit.scaleDown, child: _PayChip(row.payment)),
+          ),
+        );
+      }
+      if (column == _LedgerColumn.value) return txt(exp ? '- ${n(row.value)}' : n(row.value), column, c: exp ? BrandColors.red : null, tnum: true);
+      if (column == _LedgerColumn.paid) return txt(exp ? '—' : n(row.paid), column, c: exp ? null : BrandColors.green, tnum: true);
+      return txt(exp ? '—' : n(row.remaining), column,
+          c: exp ? null : row.remaining > 0 ? BrandColors.red : BrandColors.mut, tnum: true);
+    }
     return GestureDetector(
-      // م99 — قائمة الخيارات: ضغط مطول على الهاتف، نقر يميني بالفأرة.
       onLongPress: onMenu == null ? null : () => onMenu!(row),
       onSecondaryTapUp: onMenu == null ? null : (_) => onMenu!(row),
       behavior: HitTestBehavior.opaque,
       child: Container(
         decoration: BoxDecoration(
           color: exp ? const Color.fromRGBO(192, 57, 43, .06) : null,
-          border: const Border(
-            bottom: BorderSide(color: Color(0x11000000), width: .5),
-          ),
+          border: const Border(bottom: BorderSide(color: Color(0x11000000), width: .5)),
         ),
-        // م-تحسين (بلاغ المالك) — صف الدفع المختلط أعلى قليلاً ليتنفّس
-        // سطرا الكاش والتحويل بوضوح (padding رأسيّ أكبر عند الخلط).
-        padding: EdgeInsets.symmetric(
-            vertical: row.isMixedPay ? 13 : 9, horizontal: 6),
+        padding: EdgeInsets.symmetric(vertical: row.isMixedPay ? 13 : 9, horizontal: 6),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            txt(seq, _fxNum, tnum: true),
-            txt(formatClock(row.timeMs), _fxTime, tnum: true),
-            txt(
-              row.name,
-              _fxName,
-              w: FontWeight.w700,
-              a: TextAlign.start,
-              c: exp ? BrandColors.red : BrandColors.brandText,
-            ),
-            txt(row.clinic, _fxClinic, a: TextAlign.start, c: BrandColors.mut),
-            Expanded(
-              flex: _fxPay,
-              child: Center(
-                // م115 — دفعة الدين: الرقاقة بطريقة الدفع الحقيقية
-                // (كاش/تحويل) وتحتها سطرٌ صغير «دفعة دين» — أو «دفعة
-                // نهائية» متى صفّرت الدفعةُ الدينَ (طلب المالك).
-                // م-تكافؤ — الدفع المختلط (كاش+تحويل معاً): الطرق
-                // رأسياً بخط أصغر + أيقونة معلومات تفصّل القيم.
-                child: row.isMixedPay
-                    ? MixedPayCell(row: row)
-                    : row.kind == 'dp'
-                    ? Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: _PayChip(
-                              row.effectiveMethod.isEmpty
-                                  ? row.payment
-                                  : row.effectiveMethod,
-                            ),
-                          ),
-                          const SizedBox(height: 1),
-                          Text(
-                            row.remaining <= 0 ? 'دفعة نهائية' : 'دفعة دين',
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontSize: 7.5,
-                              fontWeight: FontWeight.w700,
-                              color: BrandColors.mut2,
-                            ),
-                          ),
-                        ],
-                      )
-                    : FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: _PayChip(row.payment),
-                      ),
-              ),
-            ),
-            exp
-                ? txt(
-                    '- ${n(row.value)}',
-                    _fxVal,
-                    c: BrandColors.red,
-                    w: FontWeight.w800,
-                    tnum: true,
-                  )
-                : txt(n(row.value), _fxVal, w: FontWeight.w800, tnum: true),
-            exp
-                ? txt('—', _fxPaid)
-                : txt(
-                    n(row.paid),
-                    _fxPaid,
-                    c: BrandColors.green,
-                    w: FontWeight.w700,
-                    tnum: true,
-                  ),
-            exp
-                ? txt('—', _fxRem)
-                : txt(
-                    n(row.remaining),
-                    _fxRem,
-                    c: row.remaining > 0 ? BrandColors.red : BrandColors.mut,
-                    w: FontWeight.w700,
-                    tnum: true,
-                  ),
-          ],
+          children: [for (final column in columns) cell(column)],
         ),
       ),
     );
@@ -2329,7 +2102,7 @@ class _PayChip extends StatelessWidget {
       child: Text(
         payment.isEmpty ? '—' : payment,
         maxLines: 1,
-        style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: fg),
+        style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: fg),
       ),
     );
   }
