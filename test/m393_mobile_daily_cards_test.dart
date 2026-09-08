@@ -1,4 +1,4 @@
-/// م394 — حراس الجدول المختصر الاختياري للهاتف.
+/// م395 — حراس صقل الجدول المختصر الاختياري للهاتف.
 library;
 
 import 'dart:io';
@@ -14,7 +14,7 @@ void main() {
   const screen = 'lib/features/records/daily_income_screen.dart';
   const settings = 'lib/features/settings/settings_screen.dart';
 
-  test('م394 — حُذفت البطاقات ومفتاحها، والغياب يبقي الجدول القديم', () {
+  test('م395 — حُذفت البطاقات ومفتاحها، والغياب يبقي الجدول القديم', () {
     final code = _live(screen);
     final settingsCode = _live(settings);
     expect(code, isNot(contains('_LedgerCardList')));
@@ -26,7 +26,7 @@ void main() {
     expect(code, contains("Key(compact ? 'daily-table-compact' : 'daily-table-old')"));
   });
 
-  test('م394 — الإعداد الهاتفي الدقيق يحفظ خيار الجدول المختصر', () {
+  test('م395 — الإعداد الهاتفي الدقيق يحفظ خيار الجدول المختصر', () {
     final code = _live(settings);
     expect(code, contains('الجدول المختصر لإدخال اليوم (الهاتف)'));
     expect(code, contains('فعّله لتقليل الأعمدة؛ الجدول القديم هو الافتراضي.'));
@@ -34,7 +34,7 @@ void main() {
     expect(code, contains("'mobileDailyCompactTable': v"));
   });
 
-  test('م394 — الأعمدة الموحدة: المختصر سبعة والمتبقي مشروط فقط فيه', () {
+  test('م395 — الأعمدة الموحدة: المختصر سبعة والمتبقي مشروط فقط فيه', () {
     final code = _live(screen);
     final columns = code.substring(code.indexOf('List<_LedgerColumn> _ledgerColumns'), code.indexOf('int _ledgerFlex'));
     expect(columns, contains('if (!compact || showRemaining) _LedgerColumn.remaining'));
@@ -47,7 +47,7 @@ void main() {
     expect(code, contains('children: [for (final column in columns) cell(column)]'));
   });
 
-  test('م394 — زر المتبقي لا يغيّر الفلاتر ويظهر للمختصر فقط', () {
+  test('م395 — زر المتبقي لا يغيّر الفلاتر ويظهر للمختصر فقط', () {
     final code = _live(screen);
     final period = code.substring(code.indexOf('Widget _periodBar'), code.indexOf('Widget _toolbar'));
     expect(period, contains('if (compact)'));
@@ -57,7 +57,7 @@ void main() {
     expect(code, contains('bool _showRemainingColumn = false;'));
   });
 
-  test('م394 — قيم الجدول والإجراءات تبقى كاملة وبوزن موحد', () {
+  test('م395 — قيم الجدول والإجراءات تبقى كاملة وبوزن موحد', () {
     final code = _live(screen);
     final row = code.substring(code.indexOf('class _LedgerRowTile'), code.indexOf('class _PayChip'));
     expect(row, contains('MixedPayCell(row: row)'));
@@ -70,5 +70,40 @@ void main() {
     expect(row, contains('textAlign: TextAlign.center'));
     expect(row, contains('fontWeight: FontWeight.w700'));
     expect(code, contains('fontWeight: FontWeight.w700, color: fg'));
+  });
+
+  test('م395 — الاسم المختصر كلمتان ويُكشف كاملاً بالنقر في المختصر فقط', () {
+    final code = _live(screen);
+    final preview = code.substring(code.indexOf('String _compactNamePreview'), code.indexOf('class _LedgerRowTile'));
+    final row = code.substring(code.indexOf('class _LedgerRowTile'), code.indexOf('class _PayChip'));
+    expect(preview, contains("words.take(2).join(' ')"));
+    expect(preview, contains(r"'${words.take(2).join(' ')}…'"));
+    expect(row, contains('final shownName = compact ? _compactNamePreview(row.name) : row.name;'));
+    expect(row, contains('onTap: compact && onCompactNameTap != null'));
+    expect(row, contains('if (compact && expandedName)'));
+    expect(row, contains(r"Key('daily-compact-full-name-${row.id}')"));
+    expect(row, contains(r"label: 'الاسم الكامل: ${row.name}'"));
+  });
+
+  test('م395 — شريط الفترة ثابت ويضم كل أدواته عند المختصر', () {
+    final code = _live(screen);
+    final period = code.substring(code.indexOf('Widget _periodBar'), code.indexOf('Widget _toolbar'));
+    expect(period, isNot(contains('SingleChildScrollView')));
+    expect(period, isNot(contains('Axis.horizontal')));
+    expect(period, contains('padding: const EdgeInsets.symmetric(horizontal: 8)'));
+    expect(period, contains("Expanded(child: seg('كل اليوم', null))"));
+    expect(period, contains("Expanded(child: seg('صباحي', LedgerPeriod.morning))"));
+    expect(period, contains("Expanded(child: seg('مسائي', LedgerPeriod.evening))"));
+    expect(period, contains('if (compact)'));
+    expect(period, contains("Key('daily-remaining-column')"));
+    expect(period, contains("Key('daily-expenses-toggle')"));
+  });
+
+  test('م395 — بطاقة الرأس بهامش هاتف صغير وفواصل مريحة للمقاييس', () {
+    final code = _live(screen);
+    final header = code.substring(code.indexOf('class _Header'), code.indexOf('enum _LedgerColumn'));
+    expect(header, contains('margin: const EdgeInsets.fromLTRB(8, 10, 8, 6)'));
+    expect(header, contains('padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12)'));
+    expect(header, contains('const SizedBox(width: 8)'));
   });
 }

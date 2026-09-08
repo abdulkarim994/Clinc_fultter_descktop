@@ -81,6 +81,10 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   bool _showExpenses = false;
   bool _showRemainingColumn = false;
 
+  // م395 — كشف الاسم الكامل في الجدول المختصر فقط، من دون لمس اسم الصف
+  // الأصلي الذي تبقى عليه الفلاتر والعمليات.
+  String? _expandedCompactNameId;
+
   /// م358 — الحاويُ يُلتقط هنا لأن `ref` لا يُقرأ أثناء `dispose`.
   late final ProviderContainer _ledgerContainer;
 
@@ -197,6 +201,11 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                     onRowMenu: _openRowMenu,
                     compact: mobileDailyCompactTable,
                     showRemaining: _showRemainingColumn,
+                    expandedNameId: _expandedCompactNameId,
+                    onCompactNameTap: (row) => setState(() =>
+                        _expandedCompactNameId = _expandedCompactNameId == row.id
+                            ? null
+                            : row.id),
                   )),
           ),
         ),
@@ -868,67 +877,44 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       );
     }
 
-    // م133 — الصف كان يفيض أفقياً (347ن بأقصى مقياس خط، ويلامس الفيضان
-    // حتى على عرض 393dp القياسي): أربع رقاقات وSpacer في صفٍّ صلب.
-    // الحل تمريرٌ أفقي عند الضيق فقط — الرقاقات أزرار لمس وتصغيرها
-    // بـFittedBox يهبط بها تحت مقاس اللمس المريح. وعند السعة يبقى
-    // التوزيع الأصلي حرفياً: قيد عرضٍ أدنى بعرض الشاشة + spaceBetween
-    // يطابقان أثر Spacer القديم (المصروفات في أقصى اليسار)، إذ Spacer
-    // نفسه محظور داخل عرضٍ غير محدود.
+    // م395 — توزيع ثابت للهاتف: لا تمرير أفقي، وكل أدوات الفترة متوازنة.
     return SizedBox(
-      height: 46,
-      child: LayoutBuilder(
-        builder: (context, box) => SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minWidth: box.maxWidth),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(width: 12),
-                    seg('كل اليوم', null),
-                    seg('صباحي', LedgerPeriod.morning),
-                    seg('مسائي', LedgerPeriod.evening),
-                  ],
+      height: 44,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(
+          children: [
+            Expanded(child: seg('كل اليوم', null)),
+            Expanded(child: seg('صباحي', LedgerPeriod.morning)),
+            Expanded(child: seg('مسائي', LedgerPeriod.evening)),
+            if (compact)
+              Expanded(
+                child: FilterChip(
+                  key: const Key('daily-remaining-column'),
+                  label: const Text('المتبقي', style: TextStyle(fontSize: 10.5)),
+                  selected: _showRemainingColumn,
+                  onSelected: (v) => setState(() => _showRemainingColumn = v),
                 ),
-                if (compact)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: FilterChip(
-                      key: const Key('daily-remaining-column'),
-                      label: const Text('المتبقي', style: TextStyle(fontSize: 12)),
-                      selected: _showRemainingColumn,
-                      onSelected: (v) => setState(() => _showRemainingColumn = v),
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: FilterChip(
-                    key: const Key('daily-expenses-toggle'),
-                    avatar: Icon(
-                      Icons.receipt_long_rounded,
-                      size: 16,
-                      color: _showExpenses ? Colors.white : BrandColors.mut,
-                    ),
-                    label: const Text(
-                      'المصروفات',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                    selected: _showExpenses,
-                    selectedColor: BrandColors.red,
-                    labelStyle: TextStyle(
-                      color: _showExpenses ? Colors.white : BrandColors.ink,
-                      fontWeight: FontWeight.w700,
-                    ),
-                    onSelected: (v) => setState(() => _showExpenses = v),
-                  ),
+              ),
+            Expanded(
+              child: FilterChip(
+                key: const Key('daily-expenses-toggle'),
+                avatar: Icon(
+                  Icons.receipt_long_rounded,
+                  size: 14,
+                  color: _showExpenses ? Colors.white : BrandColors.mut,
                 ),
-              ],
+                label: const Text('المصروفات', style: TextStyle(fontSize: 10.5)),
+                selected: _showExpenses,
+                selectedColor: BrandColors.red,
+                labelStyle: TextStyle(
+                  color: _showExpenses ? Colors.white : BrandColors.ink,
+                  fontWeight: FontWeight.w700,
+                ),
+                onSelected: (v) => setState(() => _showExpenses = v),
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -939,12 +925,12 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     final shiftBtn = staffSystemEnabled(ref.read(reposProvider).settings) &&
         staffAllowed('print');
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
+      padding: const EdgeInsets.fromLTRB(8, 2, 8, 4),
       child: Row(
         children: [
           Expanded(
             child: SizedBox(
-              height: 42,
+              height: 40,
               child: TextField(
                 controller: _searchCtl,
                 onChanged: (v) => setState(() => _query = v),
@@ -1661,8 +1647,8 @@ class _ToolBtnShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 46,
-      height: 42,
+      width: 42,
+      height: 40,
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: BrandColors.surface,
@@ -1738,8 +1724,9 @@ class _Header extends StatelessWidget {
       armed: armed,
       builder: (context, border, shadow, child) => Container(
         key: armed ? const Key('ledger-day-armed') : null,
-        margin: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        // م395 — هامش هاتف صغير ومتناظر، مع فراغ داخلي أوسع للمقاييس.
+        margin: const EdgeInsets.fromLTRB(8, 10, 8, 6),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
           gradient: BrandColors.brandGradient,
           borderRadius: BorderRadius.circular(16),
@@ -1834,14 +1821,18 @@ class _Header extends StatelessWidget {
                 '${n(tot.paid)} $cur',
                 const Color(0xFF7BE3AE),
               ),
+              const SizedBox(width: 8),
               stat('كاش', n(tot.paidBy['كاش'] ?? 0), Colors.white),
+              const SizedBox(width: 8),
               stat('تحويل', n(tot.paidBy['تحويل'] ?? 0), Colors.white),
-              if (!showExpenses)
+              if (!showExpenses) ...[
+                const SizedBox(width: 8),
                 stat(
                   'الدين',
                   n(tot.remaining),
                   tot.remaining > 0 ? const Color(0xFFF6B4B4) : Colors.white,
                 ),
+              ],
             ],
           ),
           if (showExpenses) ...[
@@ -1934,6 +1925,8 @@ class _LedgerTable extends StatelessWidget {
     required this.compact,
     required this.showRemaining,
     this.onRowMenu,
+    this.expandedNameId,
+    this.onCompactNameTap,
   });
   final List<LedgerRow> rows;
   final bool compact;
@@ -1941,6 +1934,10 @@ class _LedgerTable extends StatelessWidget {
 
   /// م99 — ضغط مطول/نقر يميني على صف ⇒ قائمة خيارات.
   final void Function(LedgerRow row)? onRowMenu;
+
+  /// م395 — كشف اسم واحد في الوضع المختصر فقط.
+  final String? expandedNameId;
+  final ValueChanged<LedgerRow>? onCompactNameTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1968,7 +1965,14 @@ class _LedgerTable extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 24),
             itemCount: rows.length,
             itemBuilder: (_, i) => _LedgerRowTile(
-              row: rows[i], seq: seqs[i], n: n, columns: columns, onMenu: onRowMenu,
+              row: rows[i],
+              seq: seqs[i],
+              n: n,
+              columns: columns,
+              onMenu: onRowMenu,
+              compact: compact,
+              expandedName: compact && expandedNameId == rows[i].id,
+              onCompactNameTap: onCompactNameTap,
             ),
           ),
         ),
@@ -2004,15 +2008,25 @@ class _HeaderRow extends StatelessWidget {
   }
 }
 
+/// م395 — معاينة الاسم في المختصر: أول كلمتين فقط، من دون تعديل الاسم المخزّن.
+String _compactNamePreview(String name) {
+  final words = name.trim().split(RegExp(r'\s+'));
+  return words.length > 2 ? '${words.take(2).join(' ')}…' : name;
+}
+
 class _LedgerRowTile extends StatelessWidget {
   const _LedgerRowTile({
-    required this.row, required this.seq, required this.n, required this.columns, this.onMenu,
+    required this.row, required this.seq, required this.n, required this.columns,
+    required this.compact, required this.expandedName, this.onMenu, this.onCompactNameTap,
   });
   final LedgerRow row;
   final String seq;
   final String Function(num) n;
   final List<_LedgerColumn> columns;
+  final bool compact;
+  final bool expandedName;
   final void Function(LedgerRow row)? onMenu;
+  final ValueChanged<LedgerRow>? onCompactNameTap;
 
   @override
   Widget build(BuildContext context) {
@@ -2031,7 +2045,33 @@ class _LedgerRowTile extends StatelessWidget {
     Widget cell(_LedgerColumn column) {
       if (column == _LedgerColumn.number) return txt(seq, column, tnum: true);
       if (column == _LedgerColumn.time) return txt(formatClock(row.timeMs), column, tnum: true);
-      if (column == _LedgerColumn.name) return txt(row.name, column, c: exp ? BrandColors.red : BrandColors.brandText);
+      if (column == _LedgerColumn.name) {
+        final shownName = compact ? _compactNamePreview(row.name) : row.name;
+        return Expanded(
+          flex: _ledgerFlex(column),
+          child: Semantics(
+            button: compact,
+            label: compact ? 'الاسم: $shownName. اضغط لعرض الاسم كاملاً' : null,
+            child: GestureDetector(
+              onTap: compact && onCompactNameTap != null
+                  ? () => onCompactNameTap!(row)
+                  : null,
+              child: Text(
+                shownName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 10.8,
+                  height: 1.1,
+                  color: exp ? BrandColors.red : BrandColors.brandText,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
       if (column == _LedgerColumn.clinic) return txt(row.clinic, column, c: BrandColors.mut);
       if (column == _LedgerColumn.payment) {
         return Expanded(
@@ -2065,9 +2105,37 @@ class _LedgerRowTile extends StatelessWidget {
           border: const Border(bottom: BorderSide(color: Color(0x11000000), width: .5)),
         ),
         padding: EdgeInsets.symmetric(vertical: row.isMixedPay ? 13 : 9, horizontal: 6),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [for (final column in columns) cell(column)],
+        child: Column(
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [for (final column in columns) cell(column)],
+            ),
+            if (compact && expandedName)
+              Semantics(
+                liveRegion: true,
+                label: 'الاسم الكامل: ${row.name}',
+                child: Container(
+                  key: Key('daily-compact-full-name-${row.id}'),
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF7F8F8),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    row.name,
+                    textAlign: TextAlign.start,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: BrandColors.brandText,
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
