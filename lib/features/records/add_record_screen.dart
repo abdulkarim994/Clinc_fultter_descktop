@@ -1197,34 +1197,50 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         // ═══ م96: ترويسة الورقة داخل النموذج — العنوان + زر الحاسبة ═══
         //     (توأم ترويسة الزيارة السريعة؛ الحاسبة بحالة النموذج نفسها
         //      فتُدرج ناتجها في حقل القيمة مباشرة.)
+        // ══════════════════════════════════════════════════════════════
+        //  م392 — ترويسةُ الورقة: **العنوان · رقمُ الملفّ · الحاسبة** في
+        //  سطرٍ واحدٍ متوازن (طلبُ المالك بصورةٍ ومستطيلٍ أحمر)
+        // ══════════════════════════════════════════════════════════════
+        //
+        //  ① رقمُ الملفّ انتقل إلى **الفراغ في وسط الترويسة** — بلا سطرِ
+        //     الشرحِ الذي كان بجانبه.
+        //  ② والعنوانُ صار على **مستوى المربّع تماماً** بأقصى اليمين،
+        //     **وحُذف الشرحُ تحته** («كل خيارات الإدخال — تُحفظ فوراً»).
+        //
+        //  🔴 وهذا يوفّر سطراً كاملاً من ارتفاع الورقة أيضاً — والورقةُ
+        //  على الهاتف تُزاحمها لوحةُ المفاتيح، فكلُّ سطرٍ يُوفَّر مكسب.
         if (widget.compact) ...[
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      widget.editEntry != null ? 'تعديل زيارة' : 'زيارة جديدة',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        color: BrandColors.brandText,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      widget.editEntry != null
-                          ? 'عدّل ما تشاء ثم احفظ — يستبدل السجل الأصلي'
-                          : 'كل خيارات الإدخال — تُحفظ فوراً',
-                      style: TextStyle(fontSize: 10.5, color: BrandColors.mut2),
-                    ),
-                  ],
+              Text(
+                widget.editEntry != null ? 'تعديل زيارة' : 'زيارة جديدة',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: BrandColors.brandText,
                 ),
               ),
+              // المربّعُ في الوسط بهامشٍ من الطرفين — لا ملتصقاً بأيِّهما.
+              if (widget.editEntry == null)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Align(
+                      alignment: Alignment.center,
+                      child: FileCodeBox(
+                        controller: fileCodeCtl,
+                        fieldKey: const Key('rec-file-code'),
+                        compact: true,
+                        onChanged: (_) => fileCodeEdited = true,
+                      ),
+                    ),
+                  ),
+                )
+              else
+                const Spacer(),
               Material(
                 color: const Color.fromRGBO(201, 162, 75, .1),
                 shape: RoundedRectangleBorder(
@@ -1472,17 +1488,20 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   ),
                 ],
               ),
-              // ── م390 — رقمُ الملفّ: **صفٌّ مستقلٌّ تحت الهويّة مباشرةً** ──
+              // 🔴 م392 — والمربّعُ يبقى في التخطيط **غيرِ المضغوط** أيضاً:
+              //  الترويسةُ التي انتقل إليها موجودةٌ في الورقة المضغوطة
+              //  وحدَها (`widget.compact`). ولولا هذا لفقد هذا المسلكُ
+              //  الميزةَ كلَّها بلا أن يلاحظ أحد.
               //
-              //  🔴 ولماذا صفٌّ مستقلٌّ لا عمودٌ خامسٌ في الشبكة: شبكةُ
-              //  الأرباع/الأنصاف مضبوطةٌ بعنايةٍ (م167)، وحشرُ حقلٍ خامسٍ
-              //  يضغط الاسمَ والهاتفَ على الهاتف المحمول. والصفُّ المستقلُّ
-              //  **واحدٌ في المنصّتين** فيتطابق شكلُهما بلا اجتهاد.
-              if (widget.editEntry == null) ...[
+              //  🔴 و`!widget.compact` **شرطٌ لازمٌ لا زينة**: بدونه يظهر
+              //  المربّعُ **مرّتين** في الورقة المضغوطة (ترويسةً وجسماً)
+              //  بنفس المفتاح — أمسكه الاختبارُ بـ«عناصرُ أكثرُ من واحد».
+              if (!widget.compact && widget.editEntry == null) ...[
                 const SizedBox(height: 10),
                 FileCodeBox(
                   controller: fileCodeCtl,
                   fieldKey: const Key('rec-file-code'),
+                  compact: true,
                   onChanged: (_) => fileCodeEdited = true,
                 ),
               ],

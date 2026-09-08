@@ -23,7 +23,8 @@ import '../finance/finance_screen.dart'
     show FinanceScreen, financeSectionProvider;
 import '../additional/additional_tab.dart';
 import '../patients/patients_tab.dart'
-    show PatientsTab, homeJumpProvider, openClinicProvider;
+    show PatientsTab, homeJumpProvider, openClinicProvider,
+        patientSearchProvider;
 import '../appointments/appointments_logic.dart' show to12h;
 import '../appointments/appt_lifecycle.dart' show bookingSystemOf;
 import '../appointments/appointments_tab.dart';
@@ -714,6 +715,19 @@ class _ShellTabBar extends ConsumerWidget {
                     ref
                         .read(debtsClinicFilterProvider.notifier)
                         .state = '';
+                  }
+                  // ══════════════════════════════════════════════════
+                  //  م392 — **مغادرةُ السجلات تمسح البحث** (طلبُ المالك:
+                  //  «بمجرّد الخروج من التبويب يمسح البحث»).
+                  // ══════════════════════════════════════════════════
+                  //
+                  //  والسببُ العمليّ: نصُّ البحث في مزوّدٍ **عامّ** يبقى
+                  //  بعد مغادرة التبويب، فيعود المستخدمُ فيجد قائمةً
+                  //  مرشَّحةً برقمٍ نسيَه — ويظنّ أنّ مرضاه اختفوا.
+                  //  (توأمُ سلوكِ «مغادرةُ المالية تُصفّر قسمَها» أعلاه.)
+                  if (ref.read(activeTabProvider) == 'clinics' &&
+                      tab.id != 'clinics') {
+                    ref.read(patientSearchProvider.notifier).state = '';
                   }
                   ref.read(activeTabProvider.notifier).state = tab.id;
                 },

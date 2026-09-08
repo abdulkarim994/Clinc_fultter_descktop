@@ -558,6 +558,17 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                   ],
                 ),
               ),
+              // م392 — رقمُ الملفّ في **الترويسة** كما في نموذج الإضافة
+              //  تماماً (طلبُ المالك)، بلا سطرِ الشرح، وبهامشٍ من الطرفين.
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: FileCodeBox(
+                  controller: fileCodeCtl,
+                  fieldKey: const Key('qv-file-code'),
+                  compact: true,
+                  onChanged: (_) => fileCodeEdited = true,
+                ),
+              ),
               // أيقونة الآلة الحاسبة (الزاوية اليسرى).
               Material(
                 color: const Color.fromRGBO(201, 162, 75, .1),
@@ -579,14 +590,6 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
                 ),
               ),
             ]),
-            // ── م390 — رقمُ الملفّ **بالأعلى تحت الهويّة**، بنفس شكلِ
-            //  نموذجِ الإضافة تماماً فيتطابق المسلكان بصرياً ──
-            const SizedBox(height: 10),
-            FileCodeBox(
-              controller: fileCodeCtl,
-              fieldKey: const Key('qv-file-code'),
-              onChanged: (_) => fileCodeEdited = true,
-            ),
             const SizedBox(height: 14),
 
             // ── صف 1: المعالجة | التاريخ ──
