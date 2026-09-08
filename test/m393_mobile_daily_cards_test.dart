@@ -1,7 +1,7 @@
 /// م393 — تصميم إدخال اليوم الجديد للهاتف: قائمة بطاقات قابلة للرجوع.
 ///
 /// يحرس أن العرض الجديد لا يبدّل حساب الصفوف ولا يفقد القيمة أو المدفوع
-/// أو المتبقي، وأن false وحدها تعيد الجدول القديم فوراً.
+/// أو المتبقي، وأن التصميم القديم يبقى الافتراضي حتى يفعّل المالك البطاقات.
 library;
 
 import 'dart:io';
@@ -17,9 +17,9 @@ void main() {
   const screen = 'lib/features/records/daily_income_screen.dart';
   const settings = 'lib/features/settings/settings_screen.dart';
 
-  test('م393 — الغياب يشغّل بطاقات الهاتف وfalse يعيد الجدول السابق', () {
+  test('م393 — الغياب يبقي الجدول القديم وtrue وحدها تشغّل بطاقات الهاتف', () {
     final code = _live(screen);
-    expect(code, contains("config['mobileDailyCards'] != false"));
+    expect(code, contains("config['mobileDailyCards'] == true"));
     expect(code, contains('mobileDailyCards\n                          ? _LedgerCardList'));
     expect(code, contains(': _LedgerTable(rows: rows, onRowMenu: _openRowMenu)'));
     expect(code, contains("Key('daily-card-list')"));
@@ -48,10 +48,11 @@ void main() {
     expect(card, contains('onLongPress: onMenu == null ? null : () => onMenu!(row)'));
   });
 
-  test('م393 — مفتاح رجوع ظاهر في الإعدادات ويحفظ false أو true فقط', () {
+  test('م393 — مفتاح تجربة ظاهر في الإعدادات ويحفظ false أو true فقط', () {
     final code = _live(settings);
     expect(code, contains('تصميم إدخال اليوم الجديد (الهاتف)'));
-    expect(code, contains('أوقفه للعودة إلى جدول الهاتف السابق فوراً.'));
+    expect(code, contains('فعّله لتجربة بطاقات الهاتف الجديدة؛ الجدول السابق هو الافتراضي.'));
+    expect(code, contains("cfg['mobileDailyCards'] == true"));
     expect(code, contains("'mobileDailyCards': v"));
   });
 }
