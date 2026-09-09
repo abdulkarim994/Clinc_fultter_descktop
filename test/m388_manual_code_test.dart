@@ -707,8 +707,10 @@ void main() {
       ]);
       expect(find.byKey(const Key('fc-dup-150AB')), findsOneWidget);
       expect(find.text('الرقم 150AB'), findsOneWidget);
-      expect(find.text('سالم'), findsOneWidget);
-      expect(find.text('هدى'), findsOneWidget);
+      // بطاقة الحامل أصبحت تُظهر الاسم مع الهاتف/الرقم كي لا يُخلط
+      // الاسم بمُعرّف الصف؛ نتحقق من الحاملين الفعليين لا من كلمةٍ منفردة.
+      expect(find.textContaining('سالم\nالهاتف:'), findsOneWidget);
+      expect(find.textContaining('هدى\nالهاتف:'), findsOneWidget);
       // ورقمٌ غيرُ مكرّرٍ لا يظهر أصلاً — لا ضجيج.
       expect(find.byKey(const Key('fc-dup-151CD')), findsNothing);
     });

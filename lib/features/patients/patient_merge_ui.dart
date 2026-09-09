@@ -1,23 +1,5 @@
-/// ============================================================================
-///  م389/د — واجهةُ الدمجِ وفكِّه: **المالكُ يختار، والتطبيقُ ينفّذ ويشرح**
-/// ============================================================================
-///
-///  مطلبُ المالك بحرفه: «لو بدي ادمج ملفين بملف واحد خيار إضافي واختار رقم
-///  ملف واحد منهم **انا بختاره**».
-///
-///  ⇒ سؤالان صريحان لا افتراضان:
-///   ① **أيُّ ملفٍّ يبقى؟** (وجهةُ الدمج)
-///   ② **أيُّ رقمٍ يبقى؟** — ولا يُخترع رقمٌ ثالثٌ ولا يُختار عن المالك.
-///
-///  🔴 ولماذا يُعرض العددُ قبل التنفيذ
-///  ─────────────────────────────────
-///  «سيُنقل 47 سجلاً و3 ديون» يجعل خطأَ الاختيارِ مرئياً **قبل** وقوعه: من
-///  اختار ملفاً خطأً يرى رقماً لا يتوقّعه فيتراجع. وزرُّ دمجٍ بلا عددٍ
-///  يجعل الخطأَ يُكتشف بعد وقوعه.
-///
-///  ⚠️ **والدمجُ قابلٌ للفكّ** — ولذلك يكفيه تأكيدٌ واحدٌ واضحٌ لا تأكيدان:
-///  التأكيدُ المضاعَفُ على فعلٍ يُفكّ يُدرَّب المستخدمُ على النقر بلا قراءة،
-///  فيضيع أثرُه على الأفعالِ التي لا تُفكّ فعلاً.
+/// Explicit two-file merge: exact registry IDs, a shared valid code, and an
+/// owner-confirmed direction. Preview is advisory; the writer rechecks at commit.
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
@@ -25,6 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/file_code.dart' show normalizeFileCode;
+import 'patient_identity_guard.dart'
+    show PatientIdentitySelection, IdentityDenied;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
 import 'patient_merge.dart';
@@ -50,150 +35,151 @@ String describeMergeRows(Map<String, int> perTable) {
   return parts.join(' · ');
 }
 
-/// بطاقةُ الدمج — تُفتح بملفَّين مرشَّحَين (من لوحة الأرقام المتكرّرة).
+/// Display data is never parsed back into an ID or a name.
+String patientMergeLabel(Map<String, Object?> row) =>
+    '${row['name'] ?? ''}\n'
+    'الهاتف: ${row['phone'] ?? ''} · رقم الملف: ${row['file_code'] ?? ''}';
+
+String? sharedMergeCode(String? a, String? b) {
+  final code = normalizeFileCode(a ?? '');
+  return code != null && code.isNotEmpty && code == normalizeFileCode(b ?? '')
+      ? code
+      : null;
+}
+
 Future<void> showMergeSheet(
   BuildContext context,
   WidgetRef ref, {
-  required String nameA,
-  required String nameB,
+  String? patientIdA,
+  String? patientIdB,
+  // Compatibility for legacy callers: resolve once without guessing. All new
+  // callers supply registry IDs, including same-name/different-phone pairs.
+  String nameA = '',
+  String nameB = '',
   VoidCallback? onDone,
 }) async {
   if (blockedByReadOnly(context, ref)) return;
   final repos = ref.read(reposProvider);
-
-  // الوجهةُ الافتراضيّةُ الأولى، ويبدّلها المالكُ بضغطةٍ واحدة.
-  var keepName = nameB;
-  // 🔴 الحالةُ **محليّةٌ داخل الإغلاق** لا متغيّرٌ عامّ: كتبتُها أوّلاً
-  //  عامّةً — وذلك يجعل اختيارَ فتحةٍ يتسرّب إلى الفتحةِ التالية، فيُدمج
-  //  المالكُ برقمٍ لم يختره في هذه المرّة. حالةُ حوارٍ لا تُخزَّن عالمياً.
-  String? pickedCode;
+  Map<String, Object?>? a;
+  Map<String, Object?>? b;
+  try {
+    final selection = PatientIdentitySelection(repos);
+    a = selection.resolve(nameA, exactId: patientIdA, allowLegacy: true);
+    b = selection.resolve(nameB, exactId: patientIdB, allowLegacy: true);
+  } on IdentityDenied catch (e) {
+    showAppToast(context, 'تعذّر اختيار الملفين: ${e.message}');
+    return;
+  } catch (_) {
+    showAppToast(context, 'تعذّر قراءة الملفين — أعد المحاولة');
+    return;
+  }
+  if (a == null || b == null || a['id'] == b['id']) {
+    showAppToast(context, 'اختر ملفين مختلفين واضحين — لم يُدمج شيء');
+    return;
+  }
+  final rows = <String, Map<String, Object?>>{'${a['id']}': a, '${b['id']}': b};
+  final idA = '${a['id']}', idB = '${b['id']}';
+  var keepId = idB;
+  var confirmed = false;
   final result = await showDialog<({String into, String code})>(
     context: context,
     builder: (dCtx) => StatefulBuilder(
       builder: (sCtx, setLocal) {
-        final gone = keepName == nameA ? nameB : nameA;
-        final pv = previewMerge(repos, from: gone, into: keepName);
-        final codes = <String>{
-          if (pv.fromCode != null) pv.fromCode!,
-          if (pv.intoCode != null) pv.intoCode!,
-        }.toList()
-          ..sort();
+        final gone = keepId == idA ? idB : idA;
+        final pv = previewMerge(repos, from: gone, into: keepId);
+        final code = sharedMergeCode(pv.fromCode, pv.intoCode);
         return AlertDialog(
           key: const Key('merge-sheet'),
-          title: const Text('دمج ملفين في ملف واحد',
-              style: TextStyle(fontSize: 14)),
+          title: const Text(
+            'دمج ملفين في ملف واحد',
+            style: TextStyle(fontSize: 14),
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('أي ملف يبقى؟ ينتقل إليه كل شيء من الآخر.',
-                    style: TextStyle(
-                        fontSize: 12.5, fontWeight: FontWeight.w800)),
-                // اختيارٌ واحدٌ بعلامةٍ ظاهرة — لا `RadioListTile`
-                // (`groupValue`/`onChanged` مهجورتان في هذه النسخة لصالح
-                // `RadioGroup`)، وهذا **النمطُ القائمُ في المشروع** سلفاً
-                // في `salaries_section.dart` فلا نُدخل نمطاً ثالثاً.
-                for (final n in [nameA, nameB])
-                  ListTile(
-                    key: Key('merge-keep-$n'),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    onTap: () => setLocal(() => keepName = n),
-                    leading: Icon(
-                      keepName == n
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_unchecked,
-                      size: 18,
-                      color: keepName == n
-                          ? GlassColors.of(context).brandIcon
-                          : GlassColors.of(context).mut,
-                    ),
-                    title: Text(n, style: const TextStyle(fontSize: 12.5)),
-                  ),
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.all(9),
-                  decoration: BoxDecoration(
-                    color: GlassColors.of(context).surface2,
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('سينتقل من ملف «$gone»:',
-                          style: const TextStyle(fontSize: 12)),
-                      const SizedBox(height: 3),
-                      Text(describeMergeRows(pv.perTable),
-                          key: const Key('merge-preview'),
-                          style: const TextStyle(
-                              fontSize: 12.5, fontWeight: FontWeight.w900)),
-                    ],
-                  ),
+                const Text(
+                  'أي ملف يبقى؟ ينتقل إليه كل شيء من الآخر.',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
                 ),
-                if (pv.medicalConflict)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      'للملفين معلومات طبية. تبقى معلومات الملف الذي اخترت '
-                      'إبقاءه، ومعلومات الآخر محفوظة ولا تُمحى — تعود إن '
-                      'فككت الدمج.',
-                      key: const Key('merge-medical-note'),
-                      style: TextStyle(
-                          fontSize: 11.5, height: 1.6, color: GlassColors.of(context).mut),
-                    ),
-                  ),
-                const SizedBox(height: 12),
-                const Text('وأي رقم ملف يبقى؟',
-                    style: TextStyle(
-                        fontSize: 12.5, fontWeight: FontWeight.w800)),
-                if (codes.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text('لا رقم لأي منهما — يبقى بلا رقم',
-                        style:
-                            TextStyle(fontSize: 12, color: GlassColors.of(context).mut)),
-                  ),
-                for (final c in codes)
+                for (final id in [idA, idB])
                   ListTile(
-                    key: Key('merge-code-$c'),
+                    key: Key('merge-keep-$id'),
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    onTap: () => setLocal(() => pickedCode = c),
+                    onTap: () => setLocal(() {
+                      keepId = id;
+                      confirmed = false;
+                    }),
                     leading: Icon(
-                      (pickedCode ?? codes.first) == c
+                      keepId == id
                           ? Icons.radio_button_checked
                           : Icons.radio_button_unchecked,
                       size: 18,
-                      color: (pickedCode ?? codes.first) == c
+                      color: keepId == id
                           ? GlassColors.of(context).brandIcon
                           : GlassColors.of(context).mut,
                     ),
                     title: Text(
-                      c == pv.intoCode && c == pv.fromCode
-                          ? '$c (رقم الملفين)'
-                          : c == pv.intoCode
-                              ? '$c (رقم «$keepName»)'
-                              : '$c (رقم «$gone»)',
+                      patientMergeLabel(rows[id]!),
                       style: const TextStyle(fontSize: 12.5),
                     ),
                   ),
-                if (codes.length > 1)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
+                const SizedBox(height: 6),
+                Text(
+                  'سينتقل من ملف «${rows[gone]!['name']}» '
+                  '(الهاتف: ${rows[gone]!['phone'] ?? ''}) إلى '
+                  '«${rows[keepId]!['name']}» '
+                  '(الهاتف: ${rows[keepId]!['phone'] ?? ''}):',
+                  key: const Key('merge-direction'),
+                  style: const TextStyle(fontSize: 12),
+                ),
+                Text(
+                  describeMergeRows(pv.perTable),
+                  key: const Key('merge-preview'),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                if (pv.medicalConflict)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
                     child: Text(
-                      'البطاقة المطبوعة التي رقمها لن يبقى تتوقف عن فتح '
-                      'الملف — اطبع بطاقة جديدة بالرقم الباقي.',
-                      style: TextStyle(
-                          fontSize: 11.5, height: 1.6, color: GlassColors.of(context).red),
+                      'للملفين معلومات طبية. تبقى معلومات الملف الذي اخترت '
+                      'إبقاءه، ومعلومات الآخر محفوظة وتعود إن فككت الدمج.',
+                      key: Key('merge-medical-note'),
+                      style: TextStyle(fontSize: 11.5, height: 1.6),
                     ),
                   ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 Text(
-                  'ولا يتغير أي مبلغ ولا يُحذف أي سجل — كل شيء ينتقل كما هو. '
-                  'ويمكنك فك الدمج من نفس الصفحة.',
+                  code == null
+                      ? 'لا يمكن الدمج: يجب أن يحمل الملفان رقم ملف صالحاً '
+                            'وغير فارغ ومتطابقاً. لم يُغيّر أي رقم.'
+                      : 'رقم الملف المشترك الذي سيبقى: $code',
+                  key: const Key('merge-code-status'),
                   style: TextStyle(
-                      fontSize: 11.5, height: 1.6, color: GlassColors.of(context).mut),
+                    fontSize: 12.5,
+                    color: code == null ? GlassColors.of(context).red : null,
+                  ),
+                ),
+                CheckboxListTile(
+                  key: const Key('merge-confirm-pair'),
+                  contentPadding: EdgeInsets.zero,
+                  value: confirmed,
+                  onChanged: (v) => setLocal(() => confirmed = v == true),
+                  title: const Text(
+                    'راجعت الاسمين والهاتفين: هذان الملفان '
+                    'لنفس المريض وأؤكد اتجاه الدمج المختار.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+                const Text(
+                  'لا يتغير أي مبلغ ولا يُحذف أي سجل. '
+                  'ويمكنك فك الدمج من نفس الصفحة.',
+                  style: TextStyle(fontSize: 11.5, height: 1.6),
                 ),
               ],
             ),
@@ -206,11 +192,8 @@ Future<void> showMergeSheet(
             ),
             TextButton(
               key: const Key('merge-ok'),
-              onPressed: pv.bothExist
-                  ? () => Navigator.pop(dCtx, (
-                        into: keepName,
-                        code: codes.isEmpty ? '' : (pickedCode ?? codes.first),
-                      ))
+              onPressed: pv.bothExist && code != null && confirmed
+                  ? () => Navigator.pop(dCtx, (into: keepId, code: code))
                   : null,
               child: const Text('دمج'),
             ),
@@ -220,17 +203,27 @@ Future<void> showMergeSheet(
     ),
   );
   if (result == null || !context.mounted) return;
-
-  final gone = result.into == nameA ? nameB : nameA;
-  final out = mergePatients(repos,
-      from: gone, into: result.into, keptCode: result.code);
+  final gone = result.into == idA ? idB : idA;
+  final out = mergePatients(
+    repos,
+    from: gone,
+    into: result.into,
+    keptCode: result.code,
+  );
   if (out.outcome == MergeOutcome.done) {
     ref.read(patientsRevProvider.notifier).state++;
+    ref.read(configRevProvider.notifier).state++;
     onDone?.call();
   }
   if (context.mounted) {
-    showAppToast(context,
-        mergeOutcomeMessage(out.outcome, rows: out.rows, into: result.into));
+    showAppToast(
+      context,
+      mergeOutcomeMessage(
+        out.outcome,
+        rows: out.rows,
+        into: '${rows[result.into]!['name']}',
+      ),
+    );
   }
 }
 
@@ -275,7 +268,6 @@ Future<void> confirmUnmerge(
     onDone?.call();
   }
   if (context.mounted) {
-    showAppToast(
-        context, unmergeOutcomeMessage(out.outcome, rows: out.rows));
+    showAppToast(context, unmergeOutcomeMessage(out.outcome, rows: out.rows));
   }
 }

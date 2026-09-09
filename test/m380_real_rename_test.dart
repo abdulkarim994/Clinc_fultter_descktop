@@ -317,14 +317,18 @@ void main() {
         .join('\n');
 
     test('🔴 المسحُ يغطّي الجداولَ الستّةَ كلَّها', () {
-      final src = live('lib/features/patients/patients_logic.dart');
+      final wrapper = live('lib/features/patients/patients_logic.dart');
+      expect(wrapper, contains('renamePatientIdentity('));
+      final src = live('lib/features/patients/patient_identity_guard.dart');
+      expect(src, contains('for (final t in identityLinkedTables)'));
+      expect(src, contains('identityRepo(repos, t).upsertLocal('));
       for (final t in [
-        'repos.records.upsertLocal',
-        'repos.prosthetics.upsertLocal',
-        'repos.debts.upsertLocal',
-        'repos.appointments.upsertLocal',
-        'repos.xrays.upsertLocal',
-        'repos.queue.upsertLocal',
+        "'records' => repos.records",
+        "'prosthetics' => repos.prosthetics",
+        "'debts' => repos.debts",
+        "'appointments' => repos.appointments",
+        "'xrays' => repos.xrays",
+        "'queue' => repos.queue",
       ]) {
         expect(src, contains(t),
             reason: '🔴 جدولٌ خارجَ المسح = بياناتٌ تُيتَّم في كلِّ تسمية: $t');
@@ -332,19 +336,74 @@ void main() {
     });
 
     test('🔴 وخطةُ العلاج والبطاقةُ الطبيةُ تُهاجران (ذكرهما المالك)', () {
-      final src = live('lib/features/patients/patients_logic.dart');
+      final wrapper = live('lib/features/patients/patients_logic.dart');
+      expect(wrapper, contains('renamePatientIdentity('));
+      final src = live('lib/features/patients/patient_identity_guard.dart');
       expect(src, contains('treatmentPlans'));
       expect(src, contains('patientMedical'));
-      expect(src, contains('TreatmentPlanStore'));
+      expect(src, contains("valuesWithPrefix('tp:')"));
+      expect(src, contains('repos.settings.set(e.value, planRows[e.key])'));
+      expect(src, contains('repos.settings.softDelete(e.key)'));
     });
 
-    test('🔴 والهاتفُ يُخبر بالعدد ويشرح الصفر', () {
+    test('phone reports actual child count; rejection exits before success/navigation', () {
       final src = live('lib/features/patients/patient_profile_screen.dart');
-      expect(src, contains(r'(${res.rows} صفاً)'),
-          reason: '🔴 «تم» بلا عددٍ أخفى عن المالك أنّ صفراً نُقل');
-      expect(src, contains('لم يُنقل أيُّ سجلّ'),
-          reason: '🔴 وصفرٌ بلا شرحٍ = إخفاقٌ صامت. القاعدةُ: كلُّ إخفاقٍ '
-              'يقول ما العمل.');
+      final start = src.indexOf('late final CascadeResult res;');
+      expect(start, greaterThanOrEqualTo(0));
+      final end = src.indexOf('Future<void> _deletePatient()', start);
+      expect(end, greaterThan(start));
+      final handler = src.substring(start, end);
+      final rejected = RegExp(r'if \(res\.blocked\)\s*\{([^}]*\$\{res\.message\}[^}]*)\}')
+          .firstMatch(handler);
+      expect(rejected, isNotNull,
+          reason: 'Blocked result must surface its reason, not report success');
+      expect(rejected!.group(1), contains('_snackMsg('));
+      expect(rejected.group(1), contains('return;'));
+      for (final action in ['patientsRevProvider', 'configRevProvider',
+        'pushReplacement(', r'(${res.rows} صفاً)']) {
+        expect(handler.indexOf(action), greaterThan(rejected.end),
+            reason: '$action must only run after the rejection guard');
+      }
+      expect(handler, contains('res.skippedNoPhone > 0'));
+      expect(handler, contains(r'${res.skippedNoPhone}'));
+      expect(handler, isNot(contains(r'(${res.touched} صفاً)')),
+          reason: 'Configuration writes are not child rows');
+    });
+
+    test('missing exact source rejects with zero rows and zero writes', () {
+      repos.patients.upsertLocal({'id': 'kept', 'name': 'kept',
+        'phone': '0911', 'file_code': '150AB'});
+      repos.records.upsertLocal({'id': 'r-kept', 'patient_id': 'kept',
+        'name': 'kept', 'phone': '0911', 'amount': 100, 'clinic': cl});
+      final beforePatients = repos.patients.getAll();
+      final beforeRecords = repos.records.getAll();
+      final writes = db.queryFirst('SELECT total_changes() AS n')!['n'];
+      final res = editPatientCascadeDetailed(repos,
+          origName: 'kept', newName: 'changed', sourcePatientId: 'missing',
+          sourcePhone: '0911');
+      expect(res.blocked, isTrue);
+      expect(res.message.trim(), isNotEmpty);
+      expect(res.rows, 0);
+      expect(res.touched, 0);
+      expect(repos.patients.getAll(), beforePatients);
+      expect(repos.records.getAll(), beforeRecords);
+      expect(db.queryFirst('SELECT total_changes() AS n')!['n'], writes);
+    });
+
+    test('empty registry file can rename truthfully with zero child rows', () {
+      repos.patients.upsertLocal({'id': 'empty', 'name': 'empty',
+        'phone': '0911', 'file_code': '150AB'});
+      final res = editPatientCascadeDetailed(repos,
+          origName: 'empty', newName: 'renamed empty', sourcePatientId: 'empty',
+          sourcePhone: '0911');
+      expect(res.blocked, isFalse);
+      expect(res.rows, 0,
+          reason: 'A renamed patient card does not invent a child record');
+      expect(repos.patients.getById(res.destinationPatientId)?['name'],
+          'renamed empty');
+      expect(repos.patients.getById(res.destinationPatientId)?['file_code'],
+          '150AB');
+      expect(repos.records.getAll(), isEmpty);
     });
   });
 }

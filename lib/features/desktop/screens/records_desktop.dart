@@ -38,7 +38,8 @@ import '../../patients/patients_logic.dart'
         PatientAgg,
         clinicCards,
         clinicSortLabels,
-        editPatientCascade,
+        CascadeResult,
+        editPatientCascadeDetailed,
         filterClinicPatients,
         IdentityIndex,
         rowMatchesIdentity;
@@ -50,7 +51,8 @@ import '../../patients/patients_tab.dart'
         clinicsPageRowsProvider,
         homeJumpProvider,
         kClinicPageSize,
-        patientsRevProvider;
+        patientsRevProvider,
+        patientRenameSource;
 import '../../appointments/appointments_tab.dart'
     show apptBookDraftProvider;
 import '../../appointments/appt_lifecycle.dart' show kNoClinic;
@@ -388,9 +390,15 @@ class _DesktopRecordsScreenState
       return '';
     }
 
+    final source = patientRenameSource(repos,
+        name: p.agg.name, phone: p.agg.phone, identity: p.agg.identity);
+    final sourcePatientId = source.patientId;
+    final originalSourcePhone = source.phone;
     final nameCtl = TextEditingController(text: p.agg.name);
-    final phoneCtl = TextEditingController(text: firstWith('phone'));
-    final phone2Ctl = TextEditingController(text: firstWith('phone2'));
+    final phoneCtl = TextEditingController(
+        text: originalSourcePhone ?? firstWith('phone'));
+    final phone2Ctl = TextEditingController(
+        text: source.phone2 ?? firstWith('phone2'));
 
     final ok = await showDialog<bool>(
       context: context,
@@ -435,18 +443,30 @@ class _DesktopRecordsScreenState
       ),
     );
     if (ok != true || !mounted) return;
-    final touched = editPatientCascade(
-      repos,
-      origName: p.agg.name,
-      newName: nameCtl.text,
-      phone: phoneCtl.text.trim(),
-      phone2: phone2Ctl.text.trim(),
-      clinic: p.agg.clinic, // م35 — محصور بعيادة الصف.
-      identity: p.agg.identity, // م-عزل الهوية — لا يمسّ السميّ.
-    );
+    late final CascadeResult res;
+    try {
+      res = editPatientCascadeDetailed(
+        repos,
+        sourcePatientId: sourcePatientId,
+        sourcePhone: originalSourcePhone,
+        origName: p.agg.name,
+        newName: nameCtl.text,
+        phone: phoneCtl.text.trim(),
+        phone2: phone2Ctl.text.trim(),
+        clinic: p.agg.clinic, // م35 — محصور بعيادة الصف.
+        identity: p.agg.identity, // م-عزل الهوية — لا يمسّ السميّ.
+      );
+    } catch (_) {
+      _snack('تعذّر تحديث بيانات المريض — لم تُحفظ التغييرات. أعد المحاولة');
+      return;
+    }
+    if (res.blocked) {
+      _snack('لم تُحفظ التغييرات: ${res.message}');
+      return;
+    }
     ref.read(patientsRevProvider.notifier).state++;
     ref.read(configRevProvider.notifier).state++;
-    _snack('تم تحديث بيانات المريض ($touched صفاً)');
+    _snack('تم تحديث بيانات المريض (${res.rows} صفاً)');
   }
 
   /// حوار تأكيد الأرشفة — يوضّح صراحةً أن المال والمعالجات لا تتأثر

@@ -1,25 +1,5 @@
-/// ============================================================================
-///  م388 — لوحةُ «أرقام الملفّات»: كم بلا رقم، وأيُّ رقمٍ تكرّر — **إخبارٌ**
-/// ============================================================================
-///
-///  مطلبُ المرحلة الثانية بحرفه من الخطّة التي أقرّها المالك:
-///  «تنبيهٌ حين يتكرّر رقمٌ لمريضَين — **إخبارٌ فقط، بلا أيِّ دمج**. ترى
-///  بعينك أين تحدث الحالاتُ فعلاً، قبل أن نبني الدمج».
-///
-///  🔴 ولذلك في هذا الملفِّ **صفرُ أزرارِ حسم**: لا «ادمج» ولا «احذف» ولا
-///  «وحّد». كلُّ ما فيه عرضٌ وشرحٌ ومسلكٌ إلى الملفّ ليقرّر المالكُ بنفسه.
-///  والدمجُ مرحلةٌ ثالثةٌ تلزمها شواهدُ تكافؤٍ ماليٍّ على عيّنة م222.
-///
-///  ⚠️ **ولماذا لوحةٌ لا إشعارٌ ينبثق بعد كلِّ مزامنة**
-///  ─────────────────────────────────────────────────
-///  التكرارُ حالةٌ **قائمةٌ لا حادثة**: تبقى حتى يغيّر المالكُ رقماً. فإشعارٌ
-///  بعد كلِّ مزامنةٍ يعني إشعاراً كلَّ دقائقَ عن الحالة نفسِها — وهذا يُدرَّب
-///  المستخدمُ على إغلاقه بلا قراءةٍ فيضيع التنبيهُ الحقيقيُّ حين يقع.
-///  فالمكانُ الصحيح: **عدّادٌ ظاهرٌ في مكانٍ ثابتٍ** يُفتح حين يشاء.
-///
-///  ⚠️ **وأداءٌ مقيسُ الحدّ**: [duplicateFileCodes] تمسح صفوفَ المرضى
-///  (١٥٠٠ عند المالك) مرّةً عند بناء هذه اللوحة **لا في `build` متكرّر**،
-///  ولا تُقرأ من ترويسة ملفٍّ تُبنى مع كلِّ إطار.
+/// Duplicate-code registry holders. Display names are never identifiers;
+/// explicit merge is offered only for exactly two actual rows, never automatic.
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
@@ -28,12 +8,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/device/hardware_id.dart' show HardwareId;
-import '../../core/file_code.dart' show FileCodeSweep;
+import '../../core/file_code.dart' show FileCodeSweep, normalizeFileCode;
+import '../../core/utils/ar_normalize.dart' show normPhone;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
 import 'open_patient_profile.dart' show openPatientProfileByName;
 import 'patient_merge.dart' show MergeEntry, listMerges;
-import 'patient_merge_ui.dart' show confirmUnmerge, showMergeSheet;
+import 'patient_merge_ui.dart' show confirmUnmerge, showMergeSheet, patientMergeLabel;
 import 'patients_tab.dart' show patientsRevProvider;
 
 /// 🔴 م390 — نصُّ ما يُقال بعد الترقيم — **ولا يقول «تمّ» إلا إن تمّ**.
@@ -77,7 +58,7 @@ class FileCodesSection extends ConsumerStatefulWidget {
 }
 
 class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
-  Map<String, List<String>> _dups = const {};
+  Map<String, List<Map<String, Object?>>> _dups = const {};
   int _missing = 0;
   bool _busy = false;
   List<MergeEntry> _merges = const [];
@@ -93,9 +74,27 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
     if (!mounted) return;
     try {
       final repos = ref.read(reposProvider);
-      final dups = repos.patients.duplicateFileCodes();
+      final registry = repos.patients.getAll();
+      final dups = <String, List<Map<String, Object?>>>{};
+      for (final entry in repos.patients.duplicateFileCodes().entries) {
+        final holders = <String, Map<String, Object?>>{
+          for (final row in repos.patients.byFileCode(entry.key))
+            '${row['id']}': row,
+        };
+        // byFileCode is an exact stored-code query; duplicateFileCodes groups
+        // normalized codes. Include legacy formatting variants without changing
+        // repository signatures or silently dropping a third holder.
+        if (holders.length != entry.value.length) {
+          for (final row in registry) {
+            if (normalizeFileCode('${row['file_code'] ?? ''}') == entry.key) {
+              holders['${row['id']}'] = row;
+            }
+          }
+        }
+        if (holders.length >= 2) dups[entry.key] = holders.values.toList();
+      }
       var missing = 0;
-      for (final r in repos.patients.getAll()) {
+      for (final r in registry) {
         final c = '${r['file_code'] ?? ''}'.trim();
         if (c.isEmpty) missing++;
       }
@@ -135,16 +134,6 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
     ref.read(patientsRevProvider.notifier).state++;
     _measure();
     showAppToast(context, sweepMessage(out, remaining: _missing));
-  }
-
-  /// 🔴 يُزيل لصيقةَ الهاتف «سالم (1234)» فيعود الاسمُ كما هو في القاعدة.
-  ///
-  /// اللصيقةُ للعرضِ وحدَه (تُميّز سميَّين)، وتمريرُها إلى الدمج أو إلى فتحِ
-  /// الملفِّ يبحث عن اسمٍ لا وجودَ له ⇒ «لا ملفَّ بهذا الاسم» بلا سببٍ ظاهر.
-  static String _plainName(String label) {
-    final i = label.lastIndexOf(' (');
-    if (i <= 0 || !label.endsWith(')')) return label;
-    return label.substring(0, i);
   }
 
   @override
@@ -239,7 +228,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
               'إن كانا مريضين مختلفين: افتح أحدهما وغيّر رقمه من «تعديل رقم '
               'الملف» واطبع له بطاقة جديدة.\n'
               'وإن كانا نفس المريض بملفين: اضغط «دمج الملفين» واختر أيهما '
-              'يبقى وأي رقم يبقى — والدمج قابل للفك.',
+              'يبقى بعد مراجعة الهاتفين؛ يبقى الرقم المشترك — والدمج قابل للفك.',
               key: const Key('fc-dup-note'),
               style: t,
             ),
@@ -262,10 +251,15 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                             fontSize: 12.5, fontWeight: FontWeight.w900)),
                     const SizedBox(height: 4),
                     // مسلكٌ إلى كلِّ ملفٍّ ليقرّر المالكُ — لا زرَّ دمج.
-                    for (final n in e.value)
+                    for (final patient in e.value)
                       InkWell(
-                        onTap: () =>
-                            openPatientProfileByName(context, ref, _plainName(n)),
+                        key: Key('fc-holder-${patient['id']}'),
+                        onTap: () => openPatientProfileByName(
+                          context, ref, '${patient['name'] ?? ''}',
+                          clinic: '${patient['clinic'] ?? ''}',
+                          identity: normPhone(patient['phone']).isEmpty
+                              ? 'none' : 'p:${normPhone(patient['phone'])}',
+                        ),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 3),
                           child: Row(
@@ -274,7 +268,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                                   size: 14, color: GlassColors.of(context).mut),
                               const SizedBox(width: 6),
                               Expanded(
-                                child: Text(n,
+                                child: Text(patientMergeLabel(patient),
                                     style: TextStyle(
                                         fontSize: 12.5,
                                         color: GlassColors.of(context).brandText)),
@@ -285,21 +279,12 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                           ),
                         ),
                       ),
-                    // 🔴 الدمجُ يُعرض **حين يكون الحاملان اثنين بالضبط**:
-                    //  بثلاثةٍ لا يُعرف أيُّهما يُدمج في أيّ، وتخمينُ ذلك
-                    //  على بياناتِ مريضٍ ممنوعٌ. ⇒ يُطلب من المالك أن يفرّق
-                    //  الثالثَ أوّلاً بتغيير رقمه، فتصير الحالةُ ثنائيةً.
-                    // 🔴 **ولا يُعرض لسميَّين — قياسٌ لا احتراز.**
-                    //
-                    //  حين يحمل الرقمَ **مريضان اسمُهما واحدٌ** (صفّان
-                    //  بمعرّفَي هويّةٍ هاتفيّة `p:هاتف:اسم`) فالدمجُ هنا
-                    //  **لا يستطيع التفريقَ بينهما**: مفرداتُه تعمل بالاسم
-                    //  (`getById(name)`)، والاسمُ واحد. ⇒ عرضُ زرٍّ في هذه
-                    //  الحالة يعني دمجاً على ملفٍّ يُختار بالحظّ.
-                    //  فيُحجب **ويُقال ما العمل** — لا حجبٌ صامت.
+                    // Conservative two-holder flow. Both actual IDs and both
+                    // phones are reviewed in the sheet, even for identical names.
                     if (e.value.length == 2 &&
-                        _plainName(e.value[0]) !=
-                            _plainName(e.value[1]))
+                        '${e.value[0]['id'] ?? ''}'.isNotEmpty &&
+                        '${e.value[1]['id'] ?? ''}'.isNotEmpty &&
+                        e.value[0]['id'] != e.value[1]['id'])
                       Align(
                         alignment: AlignmentDirectional.centerStart,
                         child: TextButton(
@@ -307,24 +292,11 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                           onPressed: () => showMergeSheet(
                             context,
                             ref,
-                            nameA: _plainName(e.value[0]),
-                            nameB: _plainName(e.value[1]),
+                            patientIdA: '${e.value[0]['id']}',
+                            patientIdB: '${e.value[1]['id']}',
                             onDone: _measure,
                           ),
                           child: const Text('دمج الملفين'),
-                        ),
-                      )
-                    else if (e.value.length == 2)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          'ملفان بنفس الاسم ونفس الرقم — الدمج التلقائي لا '
-                          'يفرّق بينهما. غيّر اسم أحدهما ليتضح (مثلاً بإضافة '
-                          'اسم الأب)، ثم ادمج.',
-                          key: Key('fc-samename-${e.key}'),
-                          style: TextStyle(
-                              fontSize: 11.5, height: 1.6,
-                              color: GlassColors.of(context).mut),
                         ),
                       )
                     else

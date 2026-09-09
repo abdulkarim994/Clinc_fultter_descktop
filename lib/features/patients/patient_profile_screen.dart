@@ -67,6 +67,7 @@ import '../records/tooth_summary.dart';
 import '../finance/money_tables.dart' show moneyTablesProvider;
 import 'patients_logic.dart'
     show
+        CascadeResult,
         IdentityIndex,
         PatientAgg,
         TreatmentCardGroup,
@@ -76,7 +77,8 @@ import 'patients_logic.dart'
         rowMatchesIdentity,
         treatmentCards;
 import 'patients_tab.dart'
-    show addVisitDraftProvider, homeJumpProvider, patientsRevProvider;
+    show addVisitDraftProvider, homeJumpProvider, patientsRevProvider,
+        patientRenameSource;
 import 'profile_actions.dart'
     show deleteEntryCascade, deletePatientData, updateRecAmount;
 import 'quick_info_dialog.dart' show showQuickInfoDialog;
@@ -2939,9 +2941,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       return '';
     }
 
+    final source = patientRenameSource(repos,
+        name: name, phone: _knownPhone(), identity: widget.identity);
+    final sourcePatientId = source.patientId;
+    final originalSourcePhone = source.phone;
     final nameCtl = TextEditingController(text: name);
-    final phoneCtl = TextEditingController(text: firstWith('phone'));
-    final phone2Ctl = TextEditingController(text: firstWith('phone2'));
+    final phoneCtl = TextEditingController(
+        text: originalSourcePhone ?? firstWith('phone'));
+    final phone2Ctl = TextEditingController(
+        text: source.phone2 ?? firstWith('phone2'));
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -2992,48 +3000,37 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         ],
       ),
     );
-    if (ok != true) return;
-    final res = editPatientCascadeDetailed(
-      repos,
-      origName: name,
-      newName: nameCtl.text,
-      phone: phoneCtl.text.trim(),
-      phone2: phone2Ctl.text.trim(),
-      clinic: clinic, // م35 — الاكتساح محصور بعيادة الملف.
-      // م181 — كان الاكتساح بلا حصر هوية: تعديلُ بيانات سميٍّ كان يكتب
-      // اسمه وهاتفه فوق **كل** صفوف الاسم في العيادة (صفوف سميّه معه!).
-      // الهوية الفعلية تحصر الاكتساح بصفوف هذا الملف وحدها.
-      identity: _identityNow(),
-    );
+    if (ok != true || !mounted) return;
+    late final CascadeResult res;
+    try {
+      res = editPatientCascadeDetailed(
+        repos,
+        sourcePatientId: sourcePatientId,
+        sourcePhone: originalSourcePhone,
+        origName: name,
+        newName: nameCtl.text,
+        phone: phoneCtl.text.trim(),
+        phone2: phone2Ctl.text.trim(),
+        clinic: clinic, // م35 — الاكتساح محصور بعيادة الملف.
+        // م181 — كان الاكتساح بلا حصر هوية: تعديلُ بيانات سميٍّ كان يكتب
+        // اسمه وهاتفه فوق **كل** صفوف الاسم في العيادة (صفوف سميّه معه!).
+        // الهوية الفعلية تحصر الاكتساح بصفوف هذا الملف وحدها.
+        identity: widget.identity,
+      );
+    } catch (_) {
+      _snackMsg('تعذّر تحديث بيانات المريض — لم تُحفظ التغييرات. أعد المحاولة');
+      return;
+    }
+    if (res.blocked) {
+      _snackMsg('لم تُحفظ التغييرات: ${res.message}');
+      return;
+    }
     ref.read(patientsRevProvider.notifier).state++;
     // ترحيل treatmentPlans مع الاسم يكتب app.config — نبضة الإعدادات.
     ref.read(configRevProvider.notifier).state++;
-    // ══════════════════════════════════════════════════════════════════
-    //  م387 — 🔴 **حين يُمنع نقلُ رقمِ الملفِّ يُقال ذلك صريحاً**
-    // ══════════════════════════════════════════════════════════════════
-    //
-    //  الاسمُ الجديدُ له ملفٌّ **ورقمٌ خاصٌّ به سلفاً** ⇒ لم يُنقل رقمُ
-    //  الملفِّ القديم (وإلا كان دمجاً ضمنياً يُهدر أحدَ الرقمَين — وقرارُ
-    //  المالك: «دون دمجٍ تلقائيٍّ للملفّات»).
-    //
-    //  🔴 ولا يجوز أن يمرَّ هذا بصمت: بطاقةُ الرقمِ القديمِ في **جيبِ
-    //  مريضٍ**، وستتوقّف عن فتح شيءٍ من اليوم. فالمالكُ يستحقّ أن يعرف
-    //  ليطبع بطاقةً جديدةً — وإلا اكتشف العطبَ يومَ يحتاجها.
-    if (res.fileCodeBlocked && mounted) {
-      showAppToast(
-        context,
-        'تنبيه: هذا الاسم له ملف ورقم خاص به سلفاً، فلم يُنقل رقم الملف '
-        'القديم ولم يُدمج شيء. إن أردت الرقم القديم فامنحه من ترويسة الملف، '
-        'واطبع بطاقة جديدة — فالبطاقة القديمة لن تفتح هذا الملف.',
-      );
-    }
-    // م181 — هوية إعادة الفتح تلاحق الهاتف الجديد: تغييرُ الهاتف يغيّر
-    // هوية p:<هاتف> نفسها؛ وإبقاء القديمة كان يفتح ملفاً فارغاً.
-    final newPhone =
-        phoneCtl.text.trim().replaceAll(RegExp(r'[^0-9]'), '');
-    final nextIdentity = widget.identity.isEmpty
-        ? ''
-        : (newPhone.isEmpty ? widget.identity : 'p:$newPhone');
+    // The writer returns the canonical identity (Arabic digits, prefixes,
+    // retained original phone and no-phone cases), not digits-only UI guesses.
+    final nextIdentity = res.destinationIdentity;
     if ((nameCtl.text.trim() != name ||
             nextIdentity != widget.identity) &&
         mounted) {
@@ -3051,28 +3048,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     } else {
       setState(() {});
     }
-    // 🔴 م380/د — **العددُ يُقال، والصفرُ يُشرح.**
-    //
-    //   كان الإشعارُ «تم تحديث بيانات المريض» بلا عدد (والمكتبُ يذكره منذ
-    //   البداية). فحين لا يُنقل صفٌّ واحد — وهو ما وقع فعلاً في بلاغ
-    //   المالك — يقرأ «تم» ويكتشف الضياعَ بعد فوات الأوان. والآن:
-    //   ينجح ⇒ العدد؛ وصفرٌ مع تغيّرِ الاسم ⇒ **تحذيرٌ يقول ما العمل**
-    //   (قاعدةُ «لا حجبَ ولا إخفاقَ بلا مخرج»).
-    final renamed = nameCtl.text.trim() != name;
-    // 🔴 وصفوفٌ بلا هاتفٍ وسط انقسامِ سميَّين: **لا تُضمّ تخميناً ولا
-    //   تُخفى**. تُذكر بعددها فيقرّر المالكُ بنفسه — لا نخمّن على بيانات
-    //   مريض (درسُ م181)، ولا نتركه يكتشف النقصَ بالصدفة.
     final extra = res.skippedNoPhone > 0
         ? ' · ${res.skippedNoPhone} صفاً بلا رقم هاتف لم يُنقل — راجعه'
         : '';
-    if (res.rows > 0) {
-      _snackMsg('تم تحديث بيانات المريض (${res.rows} صفاً)$extra');
-    } else if (renamed) {
-      _snackMsg('تم تغيير الاسم — لكن لم يُنقل أيُّ سجلّ$extra. أعد الاسم '
-          'القديم لتظهر السجلات، وأبلغ الدعم.');
-    } else {
-      _snackMsg('تم تحديث بيانات المريض');
-    }
+    _snackMsg('تم تحديث بيانات المريض (${res.rows} صفاً)$extra');
   }
 
   /// حذف المريض — deletePatientData حرفياً بعدّاد حماية المرضى.

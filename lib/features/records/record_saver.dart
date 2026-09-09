@@ -10,6 +10,7 @@
 ///  المزامنة. مسار التعديل (editId) يُنقل لاحقاً؛ هذا مسار الإنشاء الكامل.
 library;
 
+import '../../core/file_code.dart' show normalizeFileCode;
 import '../../core/money.dart' show quantize;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
@@ -22,7 +23,7 @@ import '../patients/archive_store.dart' show PatientArchiveStore;
 // من ثلاثةِ جداولَ كاملةٍ مع كلِّ حفظ (مقيس: 348 صفاً لهويّةِ صفٍّ واحد).
 import '../patients/patients_logic.dart' show LazyIdentityResolver;
 import '../staff/staff_session.dart' show staffCreatedBy;
-import '../../core/utils/ar_normalize.dart' show arNorm, normPhone;
+import '../../core/utils/ar_normalize.dart' show arNorm, arNormSql, normPhone;
 import '../settings/analyses3.dart'
     show
         kTriAnalysesName,
@@ -191,6 +192,9 @@ class SaveRecordInput {
     this.firstPay = 0,
     this.phone = '',
     this.phone2 = '',
+    this.selectedPatientId = '',
+    this.expectedFileCode = '',
+    this.fileCodeEdited = false,
     this.notes = '',
     this.labValue = 0,
     this.prosType = '',
@@ -213,6 +217,19 @@ class SaveRecordInput {
   final num firstPay;
   final String phone;
   final String phone2;
+
+  /// m399: exact registry id explicitly selected by the caller, never a guess.
+  /// A stale id or changed name/phone association rejects the entire save.
+  final String selectedPatientId;
+
+  /// Code displayed for this identity at submission (not a stale new-patient
+  /// candidate). A valid nonempty mismatch rejects before any visit is written.
+  /// Empty preserves the legacy name/phone-only API.
+  final String expectedFileCode;
+
+  /// True only for an explicit user edit; a taken automatic candidate for a
+  /// genuinely new/uncoded patient may still be reassigned after saving.
+  final bool fileCodeEdited;
   final String notes;
   final num labValue;
   final String prosType;
@@ -236,12 +253,17 @@ class SaveRecordResult {
   const SaveRecordResult({
     required this.entryId,
     this.debtId,
+    this.patientId,
     required this.isPros,
     required this.message,
   });
 
   final String entryId;
   final String? debtId;
+
+  /// Exact registry row written by the saver (not a name/phone-derived key).
+  /// Optional for backward-compatible construction by older callers.
+  final String? patientId;
   final bool isPros;
   final String message;
 }
@@ -266,6 +288,89 @@ String? validateRecordInput(SaveRecordInput f) {
   return null;
 }
 
+/// m399: resolve the write destination without changing any registry/history.
+/// Legacy callers retain their keys only when doing so is unambiguous.
+({String rowId, String? pid}) _newVisitIdentity(
+  Repositories repos,
+  SaveRecordInput f,
+) {
+  final name = f.name.trim();
+  final legacyPid = isPhoneIdentityEnabled()
+      ? patientKeyFor(name: name, phone: f.phone)
+      : null;
+  final legacyRowId = legacyPid != null && legacyPid.startsWith('p:')
+      ? legacyPid
+      : name;
+  final selectedId = f.selectedPatientId.trim();
+  final expected = normalizeFileCode(f.expectedFileCode);
+  final hasEvidence = selectedId.isNotEmpty ||
+      f.expectedFileCode.trim().isNotEmpty || f.fileCodeEdited;
+
+  Never refuse(String message) => throw ArgumentError(message);
+  bool active(JMap row) => !jsTruthy(row['_deleted']);
+  bool sameName(JMap row) => arNorm('${row['name'] ?? ''}') == arNorm(name);
+  final phone = normPhone(f.phone);
+  bool compatible(JMap row) {
+    final existingPhone = normPhone(row['phone']);
+    return sameName(row) && (existingPhone == phone ||
+        (phone.isNotEmpty && existingPhone.isEmpty));
+  }
+
+  JMap? row;
+  if (selectedId.isNotEmpty) {
+    row = repos.patients.getById(selectedId);
+    if (row == null || !active(row) || !sameName(row) ||
+        normPhone(row['phone']) != phone) {
+      refuse('تغيّر الملف المختار أو اسمه أو هاتفه — أعد اختيار المريض قبل حفظ الزيارة');
+    }
+  } else {
+    // A derived/name key is not proof of identity: inspect all same-name
+    // registry candidates, including custom ids, before choosing a destination.
+    final owner = repos.db.getOwnerUid();
+    final candidates = repos.db.query(
+      'SELECT id, name, phone FROM patients WHERE _deleted = 0 '
+      'AND ${arNormSql('name')} = ?'
+      '${owner == null ? '' : ' AND (owner_uid = ? OR owner_uid IS NULL)'}',
+      [arNorm(name), ?owner],
+    );
+    if (phone.isEmpty && candidates.any((r) => normPhone(r['phone']).isNotEmpty)) {
+      refuse('الهاتف فارغ ويوجد ملف بهذا الاسم وله هاتف — اختر المريض صراحة وأكّد هاتفه قبل حفظ الزيارة');
+    }
+    final exact = candidates.where((r) => normPhone(r['phone']) == phone).toList();
+    final legacy = candidates.where(compatible).toList();
+    final matches = exact.isNotEmpty ? exact : legacy;
+    if (matches.length > 1 ||
+        (exact.isEmpty && matches.isNotEmpty && candidates.length > matches.length)) {
+      refuse('يوجد أكثر من ملف بهذا الاسم والهاتف — اختر المريض صراحة قبل حفظ الزيارة');
+    }
+    if (matches.length == 1) {
+      row = repos.patients.getById('${matches.single['id']}');
+      if (row == null || !active(row) || !compatible(row)) {
+        refuse('تغيّر ملف المريض — أعد اختياره قبل حفظ الزيارة');
+      }
+    } else {
+      // No compatible row: do not overwrite a differently identified or
+      // tombstoned row occupying the legacy creation key, even without a code.
+      if (repos.patients.getById(legacyRowId) != null) {
+        refuse('مفتاح المريض مستخدم لملف آخر — راجع الاسم والهاتف واختر الملف الصحيح');
+      }
+    }
+  }
+
+  final rowId = row == null ? legacyRowId : '${row['id']}';
+  final current = normalizeFileCode('${row?['file_code'] ?? ''}');
+  if (expected != null && current != null && expected != current) {
+    refuse('رقم الملف $expected لا يطابق الملف الموجود $current لنفس المريض — '
+        'لم تُحفظ الزيارة. اختر الملف الصحيح أو ميّز الاسم والهاتف');
+  }
+  if (f.fileCodeEdited && expected != null && expected != current &&
+      repos.patients.fileCodeTaken(expected)) {
+    refuse('رقم الملف $expected مأخوذ لملف آخر — لم تُحفظ الزيارة. راجع رقم الملف');
+  }
+  return (rowId: rowId, pid: row == null || (!hasEvidence && rowId == legacyRowId)
+      ? legacyPid : rowId);
+}
+
 SaveRecordResult saveNewRecord(
   Repositories repos,
   JMap config,
@@ -274,6 +379,8 @@ SaveRecordResult saveNewRecord(
   final err = validateRecordInput(f);
   if (err != null) throw ArgumentError(err);
 
+  // Preflight before transaction/any writes; repeat under the write lock below.
+  final identity = _newVisitIdentity(repos, f);
   final name = f.name.trim();
   final nowMod = jsNow();
   // م101 — يوم الاحتساب يُخزَّن فقط حين يخالف تاريخ السجل.
@@ -300,9 +407,7 @@ SaveRecordResult saveNewRecord(
   final isDoc = isDocumentationOnly(f.service);
   /// نوعُ الدفع المكتوب: فارغٌ لسجلِّ التوثيق · «دين» للمؤجَّل · وإلا المختار.
   final payMethod = isDoc ? '' : (f.isDebt ? 'دين' : f.payment);
-  final pid = isPhoneIdentityEnabled()
-      ? patientKeyFor(name: name, phone: f.phone)
-      : null;
+  final pid = identity.pid;
 
   // م85 — تُضبَط المبالغ على القرش عند الكتابة فلا يُخزَّن غبارٌ دون القرش.
   final lab = ip ? quantize(f.labValue) : 0.0;
@@ -317,6 +422,9 @@ SaveRecordResult saveNewRecord(
   // بلا سجل دفعته أو دخلاً مختلاً بلا مسار إصلاح. الركلة تُطلق مرة واحدة
   // بعد الالتزام.
   repos.db.transaction(() {
+  if (_newVisitIdentity(repos, f) != identity) {
+    throw ArgumentError('تغيّر ملف المريض أثناء الحفظ — أعد اختياره ثم حاول مجدداً');
+  }
   if (ip) {
     // ── تركيبة ──
     entryId = genId();
@@ -663,13 +771,9 @@ SaveRecordResult saveNewRecord(
   // لا سميَّ هاتفيّاً له، فيبقى صفُّه بمعرّف الاسم — كي لا ينكسر البحث
   // `patients.getById(name)` المنتشر (تعبئة الهاتف/آخر زيارة). فمع OFF
   // (كل الاختبارات القديمة) لا يتغيّر أي شيء حرفياً.
-  final rowPid = resolvePid({
-    'name': name,
-    'phone': f.phone,
-    'patient_id': pid,
-  });
-  final rowId =
-      (rowPid != null && rowPid.startsWith('p:')) ? rowPid : name;
+  // Use the exact validated registry destination, including legacy/custom ids.
+  // Never migrate it to a derived key or merge another row on new-visit save.
+  final rowId = identity.rowId;
   final existing = repos.patients.getById(rowId);
   final prevVisit = '${existing?['last_visit'] ?? ''}';
   repos.patients.upsertLocal({
@@ -697,5 +801,6 @@ SaveRecordResult saveNewRecord(
   var msg = ip ? 'تم حفظ التركيبة' : 'تم حفظ السجل';
   if (f.isDebt) msg += ' + تم إنشاء دين جديد مرتبط';
   return SaveRecordResult(
-      entryId: entryId, debtId: debtId, isPros: ip, message: msg);
+      entryId: entryId, debtId: debtId, patientId: identity.rowId,
+      isPros: ip, message: msg);
 }

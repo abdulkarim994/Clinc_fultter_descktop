@@ -43,6 +43,13 @@ String liveCode(String path) => File(path)
     })
     .join('\n');
 
+String dumpDatabase(LocalDb db) => jsonEncode({
+  for (final row in db.query(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+  ))
+    '${row['name']}': db.query('SELECT * FROM "${row['name']}"'),
+});
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -64,7 +71,7 @@ void main() {
       syncFlags.resetForTest();
     });
 
-    void seedPair({String? codeA = '150AB', String? codeB = '151CD'}) {
+    void seedPair({String? codeA = '150AB', String? codeB = '150AB'}) {
       repos.patients.upsertLocal(
           {'id': 'سالم', 'name': 'سالم', 'phone': '0911', 'file_code': ?codeA});
       repos.patients.upsertLocal(
@@ -105,7 +112,7 @@ void main() {
           reason: '🔴 عنوانُ الصورة دُهس باسم المريض (م355)');
     });
 
-    test('🔴 الرقمُ الباقي **اختيارُ المالك** — كلا الاتجاهين يعمل', () {
+    test('m399: owner chooses surviving identity; equal code survives either direction', () {
       seedPair();
       mergePatients(repos, from: 'سالم', into: 'سالم ع', keptCode: '150AB');
       expect(repos.patients.getById('سالم ع')?['file_code'], '150AB',
@@ -118,29 +125,57 @@ void main() {
       db.execute('DELETE FROM xrays');
       db.execute('DELETE FROM merge_log');
       seedPair();
-      mergePatients(repos, from: 'سالم', into: 'سالم ع', keptCode: '151CD');
-      expect(repos.patients.getById('سالم ع')?['file_code'], '151CD');
+      final reverse = mergePatients(repos, from: 'سالم ع', into: 'سالم', keptCode: '150AB');
+      expect(reverse.outcome, MergeOutcome.done);
+      expect(repos.patients.getById('سالم')?['file_code'], '150AB');
+      expect(repos.patients.getById('سالم ع'), isNull);
     });
 
     test('🔴 يرفض رقماً من خارج الملفَّين — وإلا تخطّى حرّاسَ م388', () {
       seedPair();
       repos.patients
           .upsertLocal({'id': 'ثالث', 'name': 'ثالث', 'file_code': '199ZZ'});
+      final before = dumpDatabase(db);
+      final writes = db.queryFirst('SELECT total_changes() AS n')!['n'];
       final out = mergePatients(repos,
           from: 'سالم', into: 'سالم ع', keptCode: '199ZZ');
-      expect(out.outcome, MergeOutcome.badKeptCode);
+      expect(out.outcome, MergeOutcome.codeMismatch);
+      expect(out.rows, 0);
+      expect(out.mergeId, isNull);
+      expect(dumpDatabase(db), before);
+      expect(db.queryFirst('SELECT total_changes() AS n')!['n'], writes);
       // ولا شيءَ حدث.
       expect(repos.patients.getById('سالم'), isNotNull);
       expect(repos.patients.getById('ثالث')?['file_code'], '199ZZ');
     });
 
-    test('ويقبل «بلا رقم» صراحةً', () {
-      seedPair();
-      final out =
-          mergePatients(repos, from: 'سالم', into: 'سالم ع', keptCode: '');
-      expect(out.outcome, MergeOutcome.done);
-      expect('${repos.patients.getById('سالم ع')?['file_code'] ?? ''}', '');
-    });
+    for (final policy in <({String? a, String? b, String kept})>[
+      (a: '150AB', b: '151CD', kept: '150AB'),
+      (a: '150AB', b: '151CD', kept: '151CD'),
+      (a: '150AB', b: '150AB', kept: ''),
+      (a: '150AB', b: '', kept: '150AB'),
+      (a: '', b: '150AB', kept: '150AB'),
+      (a: '', b: '', kept: ''),
+      (a: null, b: null, kept: ''),
+      (a: '143XJ19', b: '143XJ19', kept: '143XJ19'),
+    ]) {
+      test('m399 refuses differing/empty/invalid codes: $policy, ZERO writes', () {
+        seedPair(codeA: policy.a, codeB: policy.b);
+        final before = dumpDatabase(db);
+        final writes = db.queryFirst('SELECT total_changes() AS n')!['n'];
+        var kicks = 0;
+        db.setSyncKicker(() => kicks++);
+        final out = mergePatients(repos,
+            from: 'سالم', into: 'سالم ع', keptCode: policy.kept);
+        expect(out.outcome, MergeOutcome.codeMismatch);
+        expect(out.rows, 0);
+        expect(out.mergeId, isNull);
+        expect(dumpDatabase(db), before);
+        expect(db.queryFirst('SELECT total_changes() AS n')!['n'], writes);
+        expect(kicks, 0);
+        expect(listMerges(repos), isEmpty);
+      });
+    }
 
     test('يرفض دمجَ ملفٍّ في نفسِه', () {
       seedPair();
@@ -155,7 +190,7 @@ void main() {
       repos.patients.upsertLocal(
           {'id': 'المرزوقي', 'name': 'المرزوقي', 'file_code': '150AB'});
       repos.patients.upsertLocal(
-          {'id': 'المرزوقى', 'name': 'المرزوقى', 'file_code': '151CD'});
+          {'id': 'المرزوقى', 'name': 'المرزوقى', 'file_code': '150AB'});
       repos.records.upsertLocal({
         'id': 'r9', 'name': 'المرزوقي', 'clinic': 'ع1', 'amount': 50.0,
       });
@@ -201,7 +236,7 @@ void main() {
     });
 
     test('المعاينةُ تعدّ ما سينتقل قبل التنفيذ', () {
-      seedPair();
+      seedPair(codeB: '151CD');
       final pv = previewMerge(repos, from: 'سالم', into: 'سالم ع');
       expect(pv.bothExist, isTrue);
       expect(pv.perTable['records'], 1);
@@ -247,7 +282,7 @@ void main() {
       //  للملفِّ الذي اختاره المالكُ تُمحى ولا يعلم.
       // ══════════════════════════════════════════════════════════════════
       repos.patients.upsertLocal({'id': 'أ', 'name': 'أ', 'file_code': '150AB'});
-      repos.patients.upsertLocal({'id': 'ب', 'name': 'ب', 'file_code': '151CD'});
+      repos.patients.upsertLocal({'id': 'ب', 'name': 'ب', 'file_code': '150AB'});
       repos.settings.set('app.config', {
         'patientMedical': {
           'أ': {'note': 'حساسية بنسلين'},
@@ -255,7 +290,7 @@ void main() {
         },
       });
 
-      mergePatients(repos, from: 'أ', into: 'ب', keptCode: '151CD');
+      mergePatients(repos, from: 'أ', into: 'ب', keptCode: '150AB');
 
       final cfg = repos.settings.get('app.config') as Map;
       final med = cfg['patientMedical'] as Map;
@@ -264,14 +299,15 @@ void main() {
     });
 
     test('وحيث لا معلوماتَ للباقي تُنقل معلوماتُ الذاهبِ فلا تضيع', () {
-      repos.patients.upsertLocal({'id': 'أ', 'name': 'أ'});
-      repos.patients.upsertLocal({'id': 'ب', 'name': 'ب'});
+      repos.patients.upsertLocal({'id': 'أ', 'name': 'أ', 'file_code': '150AB'});
+      repos.patients.upsertLocal({'id': 'ب', 'name': 'ب', 'file_code': '150AB'});
       repos.settings.set('app.config', {
         'patientMedical': {
           'أ': {'note': 'حساسية بنسلين'},
         },
       });
-      mergePatients(repos, from: 'أ', into: 'ب', keptCode: '');
+      final merged = mergePatients(repos, from: 'أ', into: 'ب', keptCode: '150AB');
+      expect(merged.outcome, MergeOutcome.done);
       final med =
           (repos.settings.get('app.config') as Map)['patientMedical'] as Map;
       expect(med['ب'], {'note': 'حساسية بنسلين'},
@@ -279,8 +315,8 @@ void main() {
     });
 
     test('والمعاينةُ تُعلن التعارضَ فيُخبَر المالكُ قبل أن يقرّر', () {
-      repos.patients.upsertLocal({'id': 'أ', 'name': 'أ'});
-      repos.patients.upsertLocal({'id': 'ب', 'name': 'ب'});
+      repos.patients.upsertLocal({'id': 'أ', 'name': 'أ', 'file_code': '150AB'});
+      repos.patients.upsertLocal({'id': 'ب', 'name': 'ب', 'file_code': '150AB'});
       repos.settings.set('app.config', {
         'patientMedical': {'أ': {'n': 1}, 'ب': {'n': 2}},
       });
@@ -308,7 +344,7 @@ void main() {
         'file_code': '150AB', 'notes': 'ملاحظةٌ مهمّة',
       });
       repos.patients
-          .upsertLocal({'id': 'ب', 'name': 'ب', 'file_code': '151CD'});
+          .upsertLocal({'id': 'ب', 'name': 'ب', 'file_code': '150AB'});
       repos.records.upsertLocal({
         'id': 'r1', 'name': 'أ', 'clinic': 'ع1', 'amount': 100.5,
       });
@@ -334,7 +370,7 @@ void main() {
       expect(a?['file_code'], '150AB');
       expect(a?['phone'], '0911');
       expect(a?['notes'], 'ملاحظةٌ مهمّة');
-      expect(repos.patients.getById('ب')?['file_code'], '151CD',
+      expect(repos.patients.getById('ب')?['file_code'], '150AB',
           reason: 'رقمُ الباقي لم يعد لما كان');
     });
 
@@ -379,7 +415,7 @@ void main() {
       repos.patients.upsertLocal(
           {'id': 'المرزوقي', 'name': 'المرزوقي', 'file_code': '160AB'});
       repos.patients.upsertLocal(
-          {'id': 'المرزوقى', 'name': 'المرزوقى', 'file_code': '161CD'});
+          {'id': 'المرزوقى', 'name': 'المرزوقى', 'file_code': '160AB'});
       repos.records.upsertLocal(
           {'id': 'ra', 'name': 'المرزوقي', 'clinic': 'ع1', 'amount': 11.11});
       repos.records.upsertLocal(
@@ -515,6 +551,31 @@ void main() {
       );
     }
 
+    Future<void> acceptMerge(WidgetTester tester, Repositories repos) async {
+      final before = dumpDatabase(repos.db);
+      final writes = repos.db.queryFirst('SELECT total_changes() AS n')!['n'];
+      final ok = find.byKey(const Key('merge-ok'));
+      final accept = find.byKey(const Key('merge-confirm-pair'));
+      expect(tester.widget<TextButton>(ok).onPressed, isNull);
+      await tester.ensureVisible(ok);
+      await tester.tap(ok);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('merge-sheet')), findsOneWidget);
+      expect(dumpDatabase(repos.db), before);
+      expect(repos.db.queryFirst('SELECT total_changes() AS n')!['n'], writes);
+      await tester.ensureVisible(accept);
+      expect(accept.hitTestable(), findsOneWidget);
+      expect(tester.widget<CheckboxListTile>(accept).value, isFalse);
+      await tester.tap(accept);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(accept).value, isTrue);
+      expect(tester.widget<TextButton>(ok).onPressed, isNotNull);
+      // Accepting the statement only arms the final action; it does not write.
+      expect(dumpDatabase(repos.db), before);
+      expect(repos.db.queryFirst('SELECT total_changes() AS n')!['n'], writes);
+      await tester.ensureVisible(ok);
+    }
+
     testWidgets('🔴 زرُّ الدمجِ يظهر لرقمٍ يحمله ملفّان', (tester) async {
       await bootPanel(tester, people: [
         (id: 'سالم', code: '150AB'),
@@ -535,15 +596,10 @@ void main() {
           reason: 'حجبٌ بلا مخرجٍ — لا يقول له ما العمل');
     });
 
-    testWidgets('🔴 ولا يظهر لسميَّين — الدمجُ بالاسمِ لا يفرّقهما',
+    testWidgets('same-name equal-code pair: manual exact ID choice, then confirmation',
         (tester) async {
-      // ══════════════════════════════════════════════════════════════════
-      //  🔴 كشفه شاهدٌ سالبٌ لم يسقط. كتبتُ `_plainName` لتنزع لصيقةَ
-      //  الهاتفِ من التسمية، وادّعيتُ أنّ ذلك يكفي للسميَّين. والقياسُ
-      //  أظهر أنّ الحالةَ أعمقُ: مفرداتُ الدمجِ تعمل **بالاسم**
-      //  (`getById(name)`) وللسميَّين اسمٌ واحد ⇒ لا تفريقَ ممكناً أصلاً.
-      //  فالصحيحُ **حجبُ الزرِّ مع قولِ ما العمل** لا نزعُ لصيقةٍ فحسب.
-      // ══════════════════════════════════════════════════════════════════
+      // Modern merge uses registry IDs, not the identical display names.
+      // Selecting a survivor or accepting a direction must not itself write.
       final tmp2 = Directory.systemTemp.createTempSync('m389sn_');
       addTearDown(() => tmp2.deleteSync(recursive: true));
       debugForceDesktopUi = false;
@@ -567,6 +623,12 @@ void main() {
           'INSERT INTO patients(id, name, phone, file_code, _deleted) VALUES '
           "('p:0911234:سالم','سالم','0911234','170AB',0), "
           "('p:0925678:سالم','سالم','0925678','170AB',0)");
+      for (final phone in ['0911234', '0925678']) {
+        repos.records.upsertLocal({
+          'id': 'r-$phone', 'patient_id': 'p:$phone:سالم',
+          'name': 'سالم', 'phone': phone, 'clinic': 'ع1', 'amount': 10.0,
+        });
+      }
       s.dispose();
       await tester.pumpWidget(
         ProviderScope(
@@ -587,24 +649,72 @@ void main() {
 
       expect(find.byKey(const Key('fc-dup-170AB')), findsOneWidget,
           reason: 'التعارضُ نفسُه يجب أن يُعرض');
-      expect(find.byKey(const Key('fc-merge-170AB')), findsNothing,
-          reason: '🔴 زرُّ دمجٍ لسميَّين ⇒ يُدمج ملفٌّ يُختار بالحظّ');
-      expect(find.byKey(const Key('fc-samename-170AB')), findsOneWidget,
-          reason: '🔴 حجبٌ بلا مخرج — لا يقول له ما العمل');
+      final c = ProviderScope.containerOf(
+        tester.element(find.byType(FileCodesSection)), listen: false,
+      );
+      final liveRepos = c.read(reposProvider);
+      final before = dumpDatabase(liveRepos.db);
+      expect(find.byKey(const Key('fc-merge-170AB')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('fc-merge-170AB')));
+      await tester.pumpAndSettle();
+      const firstId = 'p:0911234:سالم', secondId = 'p:0925678:سالم';
+      expect(find.byKey(const Key('merge-keep-$firstId')), findsOneWidget);
+      expect(find.byKey(const Key('merge-keep-$secondId')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('merge-keep-$firstId')));
+      await tester.pumpAndSettle();
+      expect(dumpDatabase(liveRepos.db), before);
+      expect(tester.widget<Text>(find.byKey(const Key('merge-preview'))).data,
+          '1 سجل');
+      await acceptMerge(tester, liveRepos);
+      // A new direction invalidates the earlier acceptance.
+      await tester.ensureVisible(find.byKey(const Key('merge-keep-$secondId')));
+      await tester.tap(find.byKey(const Key('merge-keep-$secondId')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(
+          find.byKey(const Key('merge-confirm-pair'))).value, isFalse);
+      expect(tester.widget<TextButton>(find.byKey(const Key('merge-ok')))
+          .onPressed, isNull);
+      await tester.tap(find.byKey(const Key('merge-keep-$firstId')));
+      await tester.pumpAndSettle();
+      expect(dumpDatabase(liveRepos.db), before);
+      await acceptMerge(tester, liveRepos);
+      await tester.tap(find.byKey(const Key('merge-ok')));
+      await tester.pumpAndSettle();
+      expect(liveRepos.patients.getById(secondId), isNull);
+      expect(liveRepos.patients.getById(firstId)?['file_code'], '170AB');
+      for (final phone in ['0911234', '0925678']) {
+        final row = liveRepos.records.getById('r-$phone')!;
+        expect(row['patient_id'], firstId);
+        expect(row['phone'], '0911234');
+        expect(row['amount'], 10.0);
+      }
+      expect(listMerges(liveRepos).single.fromName, 'سالم');
     });
 
-    testWidgets('البطاقةُ تسأل السؤالَين وتُعرض العددَ', (tester) async {
-      await bootPanel(tester, people: [
+    testWidgets('merge preview shows direction/count and awaits explicit acceptance', (tester) async {
+      final c = await bootPanel(tester, people: [
         (id: 'سالم', code: '150AB'),
-        (id: 'هدى', code: '151CD'),
+        (id: 'هدى', code: '150AB'),
       ]);
-      // تُفتح مباشرةً بملفَّين (لا تكرارَ هنا) — عبر المفردةِ نفسِها.
-      final ctx = tester.element(find.byType(FileCodesSection));
-      final ref = ProviderScope.containerOf(ctx, listen: false);
-      expect(ref, isNotNull);
-      await tester.tap(find.byKey(const Key('fc-dup-count')),
-          warnIfMissed: false);
+      final repos = c.read(reposProvider);
+      final before = dumpDatabase(repos.db);
+      await tester.tap(find.byKey(const Key('fc-merge-150AB')));
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('merge-sheet')), findsOneWidget);
+      expect(find.byKey(const Key('merge-keep-سالم')), findsOneWidget);
+      expect(find.byKey(const Key('merge-keep-هدى')), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('merge-preview'))).data,
+          '1 سجل');
+      expect(tester.widget<Text>(find.byKey(const Key('merge-direction'))).data,
+          contains('سالم'));
+      expect(tester.widget<Text>(find.byKey(const Key('merge-code-status'))).data,
+          contains('150AB'));
+      expect(dumpDatabase(repos.db), before);
+      await acceptMerge(tester, repos);
+      await tester.tap(find.byKey(const Key('merge-cancel')));
+      await tester.pumpAndSettle();
+      expect(dumpDatabase(repos.db), before,
+          reason: 'Even accepted preview is not a committed merge');
     });
 
     testWidgets('🔴 الدمجُ من اللوحة يعمل فعلاً — واختيارُ الرقمِ محترَم',
@@ -620,6 +730,7 @@ void main() {
       // «سالم» يبقى (الاختيارُ الثاني) — نبدّل ثمّ ندمج.
       await tester.tap(find.byKey(const Key('merge-keep-سالم')));
       await tester.pumpAndSettle();
+      await acceptMerge(tester, c.read(reposProvider));
       await tester.tap(find.byKey(const Key('merge-ok')));
       await tester.pumpAndSettle();
 
@@ -651,6 +762,7 @@ void main() {
       ]);
       await tester.tap(find.byKey(const Key('fc-merge-150AB')));
       await tester.pumpAndSettle();
+      await acceptMerge(tester, c.read(reposProvider));
       await tester.tap(find.byKey(const Key('merge-ok')));
       await tester.pumpAndSettle();
 
@@ -681,6 +793,7 @@ void main() {
       ]);
       await tester.tap(find.byKey(const Key('fc-merge-150AB')));
       await tester.pumpAndSettle();
+      await acceptMerge(tester, c.read(reposProvider));
       await tester.tap(find.byKey(const Key('merge-ok')));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(TextButton, 'فك الدمج'));
@@ -700,6 +813,7 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('fc-merge-150AB')));
       await tester.pumpAndSettle();
+      await acceptMerge(tester, c.read(reposProvider));
       await tester.tap(find.byKey(const Key('merge-ok')));
       await tester.pumpAndSettle();
       // 🔴 والافتراضيُّ **مقيسٌ لا مُخمَّن**: البطاقةُ تُبقي الاسمَ الثاني
@@ -715,6 +829,7 @@ void main() {
   // ══════════════════════════════════════════════════════════════════════
   group('م389/هـ — حرّاسُ المصدر', () {
     const merge = 'lib/features/patients/patient_merge.dart';
+    const guard = 'lib/features/patients/patient_identity_guard.dart';
     const ui = 'lib/features/patients/patient_merge_ui.dart';
     const panel = 'lib/features/patients/file_code_duplicates.dart';
     const base = 'lib/data/repositories/base_repository.dart';
@@ -729,14 +844,25 @@ void main() {
 
     test('🔴 الدمجُ يُعيد استعمالَ الاكتساحِ المقيسِ لا مسلكاً ثانياً', () {
       // مسلكٌ ثانٍ ينسى جدولاً — كما نُسيت الأشعّةُ والدورُ حتى م380/ج.
-      expect(liveCode(merge), contains('editPatientCascadeDetailed('),
+      expect(liveCode(merge), contains('mergePatientIdentity('),
           reason: '🔴 كُتب اكتساحٌ ثانٍ ⇒ جدولٌ سيُنسى');
+      final shared = liveCode(guard);
+      expect(shared, contains('IdentityCascadeResult renamePatientIdentity('));
+      expect(shared, contains('mergePatientIdentity('));
+      final renameStart = shared.indexOf('IdentityCascadeResult renamePatientIdentity(');
+      final mergeStart = shared.indexOf('mergePatientIdentity(');
+      final engineStart = shared.indexOf('}) _apply(');
+      expect(mergeStart, greaterThan(renameStart));
+      expect(engineStart, greaterThan(mergeStart));
+      expect(shared.substring(renameStart, mergeStart), contains('=> _apply('));
+      expect(shared.substring(mergeStart, engineStart), contains('return _apply('));
+      expect(shared, contains('identityRepo(repos, t).upsertLocal('));
     });
 
     test('🔴 اللقطةُ تُؤخذ **قبل** أيِّ كتابة', () {
-      final s = liveCode(merge);
-      final snap = s.indexOf('final payload = jsonEncode(');
-      final write = s.indexOf('repos.patients.updateLocal(a,');
+      final s = liveCode(guard);
+      final snap = s.indexOf('final snapshot = <String, Object?>{');
+      final write = s.indexOf('identityRepo(repos, t).upsertLocal(');
       expect(snap, greaterThan(-1));
       expect(write, greaterThan(-1));
       expect(snap, lessThan(write),
@@ -745,8 +871,11 @@ void main() {
 
     test('🔴 وسجلُّ الدمجِ يُكتب **بعد** نجاحِ كلِّ ما سبق', () {
       final s = liveCode(merge);
-      expect(s.indexOf('INSERT OR REPLACE INTO merge_log'),
-          greaterThan(s.indexOf('_restoreConfigAfterMerge(')),
+      final apply = s.indexOf('final applied = mergePatientIdentity(');
+      expect(apply, greaterThan(-1));
+      expect(s.indexOf('repos.db.transaction<'), lessThan(apply));
+      expect(s.indexOf('INSERT INTO merge_log'),
+          greaterThan(apply),
           reason: '🔴 سُجّل دمجٌ قبل تمامِه ⇒ سجلٌّ لعمليّةٍ لم تحدث');
     });
 
@@ -756,11 +885,13 @@ void main() {
           reason: '🔴 الفكُّ يُبنى على الحاضرِ ⇒ يُعيد صفوفاً ليست له');
     });
 
-    test('🔴 وإصلاحُ الإعداداتِ يقع **بعد** الاكتساحِ لا قبله', () {
-      final s = liveCode(merge);
-      expect(s.indexOf('_restoreConfigAfterMerge('),
-          greaterThan(s.indexOf('editPatientCascadeDetailed(')),
-          reason: '🔴 أُصلحت قبل الاكتساحِ ⇒ الاكتساحُ يدهسها بعده');
+    test('m399 config conflicts planned before writes; target values win in shared helper', () {
+      final s = liveCode(guard);
+      final plan = s.indexOf('out.putIfAbsent(mapped, () => raw[key]);');
+      final write = s.indexOf('identityRepo(repos, t).upsertLocal(');
+      expect(plan, greaterThan(-1));
+      expect(plan, lessThan(write));
+      expect(s.indexOf("repos.settings.set('app.config', cfg)"), greaterThan(write));
     });
 
     test('وضعُ القراءة محروسٌ في الواجهةِ قبل أيِّ سؤال', () {

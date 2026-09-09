@@ -30,6 +30,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 
 import '../../core/file_code.dart';
+import '../../core/utils/ar_normalize.dart' show arNorm, normPhone;
+import '../../core/utils/js_compat.dart' show jsTruthy;
 import '../../data/repositories/patients_repository.dart' show patientKeyFor;
 
 /// معرّفُ صفِّ المريض **باحترام هويّة الهاتف**.
@@ -46,43 +48,35 @@ Map<String, Object?>? patientRowFor(
 }) {
   final n = name.trim();
   if (n.isEmpty) return null;
+  final want = normPhone(phone);
+  bool sameName(Map row) => !jsTruthy(row['_deleted']) &&
+      arNorm('${row['name'] ?? ''}') == arNorm(n);
   try {
-    final pid = patientKeyFor(name: n, phone: phone);
-    if (pid != null && pid != n) {
-      final byPid = repos.patients.getById(pid);
-      if (byPid is Map) return Map<String, Object?>.from(byPid);
-    }
-    final byName = repos.patients.getById(n);
-    if (byName is Map) return Map<String, Object?>.from(byName);
-
-    // 🔴 **ملاذٌ أخيرٌ لا يعتمد على العلَم** — وهذا قياسٌ لا احتراز:
-    //  `patientKeyFor` تُعيد الاسمَ وحدَه حين تكون هويّةُ الهاتف **مطفأة**،
-    //  بينما الصفُّ على القرص قد يكون كُتب و**العلَمُ مشتغل** (بناءُ المالك
-    //  يمرّر `PHONE_IDENTITY=1`). فالبحثُ بالمفتاح المشتقِّ وحدَه يفشل على
-    //  صفٍّ موجود. ⇒ يُبحث بالاسمِ في العمود، ويُرجَّح المطابقُ بالهاتف.
-    //  (كشفه اختبارٌ سقط: البيئةُ تُطفئ العلَمَ والبناءُ يُشغّله.)
-    // ⚠️ **والملاذُ الأخيرُ يمسح كلَّ الملفات** — مقبولٌ لفتحةِ شاشةٍ،
-    //  ومُكلفٌ لو نُودي مع كلِّ حرفٍ يُكتب (1500 ملفٍّ عند المالك).
-    //  ⇒ `deep: false` في مسارات الكتابةِ الحيّة.
-    if (!deep) return null;
-    try {
-      final rows = (repos.patients.getAll() as List)
-          .cast<Map<String, Object?>>()
-          .where((r) => '${r['name'] ?? ''}'.trim() == n)
-          .toList();
-      if (rows.isEmpty) return null;
-      if (rows.length == 1) return rows.first;
-      final want = phone.replaceAll(RegExp(r'[^0-9]'), '');
-      if (want.isEmpty) return null; // سميّان بلا هاتفٍ مميِّز ⇒ لا تخمين
-      for (final r in rows) {
-        final got = '${r['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
-        if (got == want) return r;
+    final rows = <String, Map<String, Object?>>{};
+    void add(dynamic row) {
+      if (row is Map && sameName(row)) {
+        rows['${row['id']}'] = Map<String, Object?>.from(row);
       }
-      // 🔴 سميّان ولا مطابقَ بالهاتف ⇒ **لا يُخمَّن** أيُّهما.
-      return null;
-    } catch (_) {
+    }
+    add(repos.patients.getById(patientKeyFor(name: n, phone: phone) ?? n));
+    add(repos.patients.getById(n));
+    // Deep lookup must run even when a name key exists: a custom exact-phone
+    // row outranks a blank legacy row, and duplicate exact matches are unsafe.
+    if (deep) {
+      for (final row in repos.patients.getAll() as List) {
+        add(row);
+      }
+    }
+    if (want.isEmpty && rows.values.any((r) => normPhone(r['phone']).isNotEmpty)) {
       return null;
     }
+    final exact = rows.values.where((r) => normPhone(r['phone']) == want).toList();
+    if (exact.isNotEmpty) return exact.length == 1 ? exact.single : null;
+    // A cheap live lookup cannot establish that a blank legacy row is the
+    // only candidate. Never borrow its code while typing a different identity.
+    if (!deep) return null;
+    final blank = rows.values.where((r) => normPhone(r['phone']).isEmpty).toList();
+    return blank.length == 1 && rows.length == 1 ? blank.single : null;
   } catch (_) {
     return null;
   }
@@ -141,15 +135,17 @@ typedef FileCodeApplyResult = ({String code, String message});
 
 /// 🔴 يُثبّت الرقمَ **بعد** أن تُحفظ الزيارةَ لا قبلها.
 ///
-/// الترتيبُ مقصود: المالُ والزيارةُ أوّلاً. فلو أُوقف حفظُ زيارةٍ لأنّ رقمَ
-/// ملفٍّ مأخوذ لتعطّلت العيادةُ على مريضٍ واقف — والرقمُ مفتاحُ بحثٍ لا أكثر.
-/// ⇒ تُحفظ الزيارة، ثمّ يُثبَّت الرقمُ، **ويُقال ما حدث صريحاً** في الحالتين.
+/// m399: identity/code conflicts must first be checked by saveNewRecord using
+/// selectedPatientId/expectedFileCode/fileCodeEdited. This post-save step only
+/// assigns an uncoded registry row; it cannot repair or undo an identity error.
+/// An established nonempty code is preserved, never silently replaced here.
 ///
 /// [edited] هل غيّر المستخدمُ الرقمَ المعروض؟ يفرّق حالتين:
 ///  • لم يغيّره ⇒ لم يطلب رقماً بعينه، فالمأخوذُ يُستبدل بالتالي الحرِّ بصمت.
 ///  • غيّره ⇒ طلبَ رقماً بعينه، فلا يُبدَّل عنه في صمتٍ أبداً.
 FileCodeApplyResult applyFileCodeAfterSave(
   dynamic repos, {
+  String? patientId,
   required String name,
   String phone = '',
   required String typed,
@@ -159,15 +155,34 @@ FileCodeApplyResult applyFileCodeAfterSave(
   final n = name.trim();
   if (n.isEmpty) return (code: '', message: '');
 
-  final row = patientRowFor(repos, name: n, phone: phone);
+  // Once supplied, exact identity is authoritative: never fall back to a
+  // name/phone lookup if the row disappeared or changed after saving.
+  final exactId = patientId?.trim();
+  final row = exactId == null
+      ? patientRowFor(repos, name: n, phone: phone)
+      : repos.patients.getById(exactId);
+  if (exactId != null && (exactId.isEmpty || row == null ||
+      '${row['id'] ?? ''}' != exactId || jsTruthy(row['_deleted']) ||
+      arNorm('${row['name'] ?? ''}') != arNorm(n) ||
+      normPhone(row['phone']) != normPhone(phone))) {
+    return (code: '', message: 'حُفظت الزيارة لكن تغيّرت هوية الملف — لم يُغيّر رقم أي ملف. افتح ملف المريض الصحيح وراجع رقمه');
+  }
   if (row == null) {
     // الصفُّ لم يُنشأ بعد — لا يُخترع هنا: مسارُ الحفظ هو من ينشئه.
     return (code: '', message: '');
   }
   final id = '${row['id'] ?? n}';
-  final current = normalizeFileCode('${row['file_code'] ?? ''}');
+  final rawCurrent = '${row['file_code'] ?? ''}'.trim();
+  final current = normalizeFileCode(rawCurrent);
 
   final wanted = normalizeFileCode(typed);
+  if (rawCurrent.isNotEmpty && (current == null || current != wanted)) {
+    return (
+      code: current ?? rawCurrent,
+      message: 'حُفظت الزيارة — حُفظ رقم الملف الحالي ${current ?? rawCurrent} '
+          'بلا تغيير. لتغييره استخدم شاشة تعديل رقم الملف',
+    );
+  }
   if (wanted == null) {
     if (!edited) return (code: current ?? '', message: '');
     return (

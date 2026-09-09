@@ -1,64 +1,16 @@
-/// ============================================================================
-///  م389/ب — **دمجُ ملفَّين بقرار المالك، وفكُّه** (المرحلة ٣)
-/// ============================================================================
-///
-///  مطلبُ المالك بحرفه:
-///  «لو بدي ادمج ملفين بملف واحد خيار إضافي واختار رقم ملف واحد منهم **انا
-///  بختاره**» — ثمّ: «أكمل المرحلة 3».
-///
-///  ## الحقيقةُ البنيويّةُ التي يقوم عليها كلُّ هذا الملفّ
-///
-///  🔴 **هويّةُ المريض في هذه القاعدة هي اسمُه** (`patientKeyFor`)، وكلُّ
-///  الجداول الأبناء ترتبط به بعمودٍ نصّيٍّ `patient_name` — **بصفرِ مفاتيحَ
-///  أجنبيّة** إلى `patients.id`. ⇒ «دمجُ ملفَّين» في هذه البنية **ليس إلا
-///  إعادةَ تسميةٍ إلى اسمٍ موجودٍ سلفاً**.
-///
-///  ولذلك لا يُكتب هنا مسلكُ اكتساحٍ ثانٍ: يُعاد استعمالُ
-///  [editPatientCascadeDetailed] — المسلكُ المقيسُ المُختبَرُ الذي يمسح
-///  السجلاتِ والتركيباتِ والديونَ والمواعيدَ والأشعّةَ والدورَ وصفَّ المريض.
-///  وكتابةُ مسلكٍ ثانٍ كانت ستنسى جدولاً كما نُسيت الأشعّةُ والدورُ سنينَ
-///  حتى أمسكهما م380/ج.
-///
-///  ## 🔴 وما يجب إصلاحُه **بعد** الاكتساح — وإلا ضاعت بياناتُ الباقي
-///
-///  الاكتساحُ يُعيد تسميةَ مفاتيحِ البطاقة الطبية والخطة العلاجية بـ
-///  `clinicScopedRename`، وهي تكتب `out[newScoped] = out.remove(k)` —
-///  أي **تدهس مفتاحَ الملفِّ الباقي بمفتاح الذاهب**. وهو صحيحٌ لإعادة
-///  تسميةٍ (لا وجودَ للاسمِ الجديد) و**خطأٌ قاتلٌ في الدمج**: البطاقةُ
-///  الطبيةُ للملفِّ الذي اخترتَ إبقاءه تُمحى.
-///
-///  ⇒ تُلتقط شرائحُ الملفَّين **قبل** الاكتساح، ثمّ تُصلَّح بعده بقاعدةٍ
-///  واحدة: **الباقي يفوز**، وشريحةُ الذاهبِ تُنقل فقط حيث لا شيءَ للباقي.
-///  ولا شيءَ يُمحى بلا رجعة — كلُّ ما أُزيح محفوظٌ في سجلِّ الدمج.
-///
-///  ## سجلُّ الدمجِ — ولماذا **محليٌّ غيرُ متزامن**
-///
-///  `merge_log` جدولٌ جديدٌ في [schemaSql] وليس في [syncEntities]. ثلاثةُ
-///  أسبابٍ مقيسة:
-///   ① **صفرُ تغييرٍ على الخادم** — ولا إذنَ لتغييره في هذا الأمر.
-///   ② **صفرُ استهلاكٍ للمساحة**: حسابُ المالك على 864.8 كيلوبايت من 1.0
-///      ميغابايت (86٪ مقيسٌ 2026-09-06)، ولقطاتُ الدمج تُثقله.
-///   ③ نتيجةُ الدمجِ نفسُها **تتزامن طبيعياً** (صفوفٌ أُعيدت تسميتُها) ⇒
-///      كلُّ الأجهزة ترى الملفَّ المدموجَ فوراً.
-///
-///  ⚠️ **وحدُّ ذلك مصرَّحٌ به**: فكُّ الدمج يعمل **من الجهاز الذي دمج**.
-///  ولو دُمج على الهاتفِ لا يظهر خيارُ الفكِّ على الكمبيوتر. وهذا قيدُ
-///  أمانٍ لا نقصُ ميزة: البديلُ كان يمسّ الخادمَ أو مساحةَ المالك.
-///
-///  ## 🔴 ولا قرشَ يتغيّر — وهذا **مقيسٌ لا مُدَّعى**
-///
-///  الدمجُ **يُعيد تسميةَ** صفوفٍ ولا يمسّ حقلَ مبلغٍ واحد: لا `amount` ولا
-///  `paid` ولا `total_amount` ولا `remaining`. وشاهدُ تكافؤٍ على عيّنةٍ من
-///  ستّة آلافِ صفٍّ يقارن المجاميعَ **قبل الدمج وبعده وبعد فكِّه** حرفياً.
+/// m399: explicit merge only for equal, valid, nonempty persisted file codes.
+/// Exact IDs are supported; legacy name references must resolve unambiguously.
+/// All local writes and the undo journal share one database transaction.
 library;
 
 import 'dart:convert';
 
 import '../../core/utils/ar_normalize.dart' show normAr;
-import '../../data/repositories/patients_repository.dart' show patientKeyFor;
-import '../../data/license/clinic_access.dart' show SubscriptionReadOnlyException;
+import '../../data/license/clinic_access.dart'
+    show SubscriptionReadOnlyException, subscriptionReadOnly;
 import 'clinic_scope.dart' show JMap;
-import 'patients_logic.dart' show editPatientCascadeDetailed;
+import 'patient_identity_guard.dart';
+import '../../data/sync/merge/config_tombs.dart';
 
 /// الجداولُ التي ترتبط بالمريض باسمه — **مقيسةٌ من `schema_sql.dart`**.
 ///
@@ -74,50 +26,7 @@ const List<({String entity, bool nameIsPatient})> kPatientLinkedTables = [
   (entity: 'queue', nameIsPatient: true),
 ];
 
-dynamic _repoOf(dynamic repos, String entity) {
-  switch (entity) {
-    case 'records':
-      return repos.records;
-    case 'prosthetics':
-      return repos.prosthetics;
-    case 'debts':
-      return repos.debts;
-    case 'appointments':
-      return repos.appointments;
-    case 'xrays':
-      return repos.xrays;
-    case 'queue':
-      return repos.queue;
-  }
-  throw ArgumentError('جدولٌ غيرُ معروف: $entity');
-}
-
 String _nameKey(Object? v) => normAr('${v ?? ''}'.trim()).trim();
-
-/// هل هذا الصفُّ يخصّ [name]؟ — بنفس تطبيعِ الاكتساح لا بمقارنةٍ حرفية.
-///
-/// 🔴 والمطابقةُ تقبل الحقلَ **أو** العمود: الأشعّةُ لا تحمل الاسمَ في
-/// `name` إطلاقاً، فالبحثُ به وحدَه كان يُسقطها كلَّها (م380/ج).
-bool _rowIsFor(JMap r, String key) =>
-    _nameKey(r['name']) == key || _nameKey(r['patient_name']) == key;
-
-/// مطابقةٌ **حرفيّةٌ** (تشذيبٌ فقط، بلا طيِّ الحروف).
-bool _rowIsExactly(JMap r, String name) {
-  final n = name.trim();
-  return '${r['name'] ?? ''}'.trim() == n ||
-      '${r['patient_name'] ?? ''}'.trim() == n;
-}
-
-/// 🔴 صفوفُ الملفِّ الذاهبِ **دون صفوفِ الباقي** — وهذا ليس تدقيقاً زائداً.
-///
-/// كشفه شاهدُ التكافؤ المالي: `normAr` **تطوي «ي» و«ى»** (والهمزةَ والتاءَ
-/// المربوطة). فملفّان اسمُهما «سالم المرزوقي» و«سالم المرزوقى» — وهما
-/// **أشهرُ حالةِ دمجٍ حقيقيةٍ في عيادةٍ عربية** — لهما **مفتاحُ تطبيعٍ
-/// واحد**. ⇒ لو التُقطت المعرّفاتُ بالتطبيع وحدَه لدخلت صفوفُ **الباقي**
-/// في اللقطة، فينقلها فكُّ الدمجِ إلى الذاهب: أي **إفسادُ حسابِ مريضٍ لم
-/// يُدمج أصلاً**. والاستثناءُ الحرفيُّ للباقي يقطع ذلك.
-bool _belongsToFrom(JMap r, String fromKey, String intoName) =>
-    _rowIsFor(r, fromKey) && !_rowIsExactly(r, intoName);
 
 /// معاينةٌ تُعرض على المالك **قبل** أن يقرّر — كم صفّاً ينتقل، وما الأرقام.
 typedef MergePreview = ({
@@ -134,30 +43,53 @@ MergePreview previewMerge(
   required String from,
   required String into,
 }) {
-  final kFrom = _nameKey(from);
-  final perTable = <String, int>{};
-  var rows = 0;
-  for (final t in kPatientLinkedTables) {
-    final n = (_repoOf(repos, t.entity).getAll() as List)
-        .cast<JMap>()
-        .where((r) => _belongsToFrom(r, kFrom, into))
-        .length;
-    if (n > 0) perTable[t.entity] = n;
-    rows += n;
+  try {
+    final selection = PatientIdentitySelection(repos);
+    final a = selection.resolve(from, allowLegacy: true);
+    final b = selection.resolve(into, allowLegacy: true);
+    final perTable = <String, int>{};
+    if (a != null && b != null) {
+      final unambiguous =
+          selection.patients
+                  .where((p) => _nameKey(p['name']) == _nameKey(a['name']))
+                  .length ==
+              1 &&
+          selection.distinctIdentityPhones('${a['name']}').length <= 1;
+      for (final t in identityLinkedTables) {
+        final n = selection.tables[t]!
+            .where(
+              (r) => selection.belongs(
+                r,
+                a,
+                '${a['name']}',
+                '${a['phone'] ?? ''}',
+                unambiguous: unambiguous,
+              ),
+            )
+            .length;
+        if (n > 0) perTable[t] = n;
+      }
+    }
+    final medicalConflict =
+        a != null && b != null && _medicalConflict(repos, selection, a, b);
+    return (
+      rows: perTable.values.fold<int>(0, (a, b) => a + b),
+      perTable: perTable,
+      fromCode: _code(a),
+      intoCode: _code(b),
+      medicalConflict: medicalConflict,
+      bothExist: a != null && b != null,
+    );
+  } on IdentityDenied {
+    return (
+      rows: 0,
+      perTable: <String, int>{},
+      fromCode: null,
+      intoCode: null,
+      medicalConflict: false,
+      bothExist: false,
+    );
   }
-  final a = repos.patients.getById(from) as JMap?;
-  final b = repos.patients.getById(into) as JMap?;
-  final slices = _configSlices(repos, from, into);
-  return (
-    rows: rows,
-    perTable: perTable,
-    fromCode: _code(a),
-    intoCode: _code(b),
-    // 🔴 تعارضُ بطاقةٍ طبيةٍ: **الباقي يفوز** ويُخبَر المالكُ صريحاً أنّ
-    //  بطاقةَ الذاهبِ لم تُدهس بل حُفظت في سجلِّ الدمج.
-    medicalConflict: slices.conflict,
-    bothExist: a != null && b != null,
-  );
 }
 
 String? _code(JMap? r) {
@@ -165,35 +97,50 @@ String? _code(JMap? r) {
   return v.isEmpty ? null : v;
 }
 
-/// شرائحُ الإعداداتِ للملفَّين — مفاتيحُ `<اسم>` و`<اسم>|...` وحدَها.
-({JMap from, JMap into, bool conflict}) _configSlices(
+/// Preview uses precisely the writer's key mapper, including phone changes.
+/// An ambiguous ownership plan is a warning, never a false 'no conflict'.
+bool _medicalConflict(
   dynamic repos,
-  String a,
-  String b,
+  PatientIdentitySelection selection,
+  JMap a,
+  JMap b,
 ) {
-  final cfgV = repos.settings.get('app.config');
-  final cfg = cfgV is Map ? Map<String, Object?>.from(cfgV) : <String, Object?>{};
-  final fromS = <String, Object?>{};
-  final intoS = <String, Object?>{};
-  var conflict = false;
-  for (final key in const ['patientMedical', 'treatmentPlans']) {
-    final m = cfg[key];
-    if (m is! Map) continue;
-    final fa = <String, Object?>{}, fb = <String, Object?>{};
-    for (final e in m.entries) {
-      final k = '${e.key}';
-      if (k == a.trim() || k.startsWith('${a.trim()}|')) fa[k] = e.value;
-      if (k == b.trim() || k.startsWith('${b.trim()}|')) fb[k] = e.value;
+  final raw = repos.settings.get('app.config');
+  final cfg = raw is Map ? raw : const {};
+  String? mapped(String key) => selection.mappedMedicalKey(
+    key,
+    oldName: '${a['name']}',
+    oldPhone: selection.linkedPhone(a),
+    newName: '${b['name']}',
+    newPhone: '${b['phone'] ?? ''}',
+  );
+  try {
+    for (final kind in ['patientMedical', 'treatmentPlans']) {
+      final m = cfg[kind];
+      if (m is! Map) continue;
+      final queued = <String>{};
+      for (final k in m.keys) {
+        final dest = mapped('$k');
+        if (dest == null || dest == k) continue;
+        if (m.containsKey(dest) || !queued.add(dest)) return true;
+      }
     }
-    if (fa.isNotEmpty) fromS[key] = fa;
-    if (fb.isNotEmpty) intoS[key] = fb;
-    // تعارضٌ حين يحمل الاثنان شيئاً في المفتاح نفسِه (بعد تبديل الاسم).
-    for (final k in fa.keys) {
-      final mapped = '${b.trim()}${k.substring(a.trim().length)}';
-      if (fb.containsKey(mapped)) conflict = true;
+    final plans = repos.settings.valuesWithPrefix('tp:') as Map;
+    final queued = <String>{};
+    for (final rawKey in plans.keys) {
+      final key = '$rawKey';
+      final cut = key.lastIndexOf(':');
+      if (cut <= 3) continue;
+      final destKey = mapped(key.substring(3, cut));
+      if (destKey == null) continue;
+      final dest = 'tp:$destKey${key.substring(cut)}';
+      if (dest == key) continue;
+      if (plans.containsKey(dest) || !queued.add(dest)) return true;
     }
+  } on IdentityDenied {
+    return true;
   }
-  return (from: fromS, into: intoS, conflict: conflict);
+  return false;
 }
 
 /// نتيجةُ الدمج — وكلُّ رفضٍ له علاجُه المختلف.
@@ -202,165 +149,117 @@ enum MergeOutcome {
   sameFile,
   noSuchFile,
   badKeptCode,
+  codeMismatch,
   readOnly,
   failed,
 }
 
 /// 🔴 يدمج [from] في [into] — والرقمُ الباقي [keptCode] **اختيارُ المالك**.
 ///
-/// [keptCode] يجب أن يكون رقمَ أحدِ الملفَّين أو فارغاً (فلا رقمَ للناتج).
-/// ولا يُخترع رقمٌ ثالثٌ هنا إطلاقاً.
+/// [keptCode] must normalize to the same valid nonempty code persisted on BOTH
+/// rows. Empty, invalid or differing codes return `codeMismatch` with no writes.
+/// Preview is informational, not authorization; the writer revalidates it.
 ({MergeOutcome outcome, String? mergeId, int rows}) mergePatients(
   dynamic repos, {
   required String from,
   required String into,
   required String keptCode,
 }) {
-  final a = from.trim(), b = into.trim();
-  // 🔴 **المقارنةُ حرفيّةٌ لا مطبَّعة.** لو قيست بالتطبيع لرُفض دمجُ
-  //  «المرزوقي» في «المرزوقى» بحجّةِ «الملفان واحد» — وهما ملفّان
-  //  منفصلان بمعرّفَين وبمالٍ منفصلٍ لكلٍّ منهما، وهي أشهرُ حالةِ دمجٍ
-  //  في عيادةٍ عربية. (كشفه شاهدُ التكافؤ المالي.)
-  if (a.isEmpty || b.isEmpty || a == b) {
+  if (from.trim().isEmpty ||
+      into.trim().isEmpty ||
+      from.trim() == into.trim()) {
     return (outcome: MergeOutcome.sameFile, mergeId: null, rows: 0);
   }
-  final rowA = repos.patients.getById(a) as JMap?;
-  final rowB = repos.patients.getById(b) as JMap?;
-  if (rowA == null || rowB == null) {
-    return (outcome: MergeOutcome.noSuchFile, mergeId: null, rows: 0);
+  if (subscriptionReadOnly(repos.db)) {
+    return (outcome: MergeOutcome.readOnly, mergeId: null, rows: 0);
   }
-  final codeA = _code(rowA), codeB = _code(rowB);
-  final kept = keptCode.trim();
-  // 🔴 الرقمُ الباقي **من الملفَّين لا غير**: قبولُ أيِّ نصٍّ كان سيسمح
-  //  بمنحِ رقمٍ مأخوذٍ لملفٍّ ثالثٍ من باب الدمج، فيتخطّى كلَّ حرّاسِ م388.
-  if (kept.isNotEmpty && kept != codeA && kept != codeB) {
-    return (outcome: MergeOutcome.badKeptCode, mergeId: null, rows: 0);
-  }
-
-  // ① لقطةٌ **قبل** أيِّ كتابة — وهي وحدَها ما يجعل الفكَّ ممكناً.
-  final kFrom = _nameKey(a);
-  final ids = <String, List<String>>{};
-  for (final t in kPatientLinkedTables) {
-    final list = (_repoOf(repos, t.entity).getAll() as List)
-        .cast<JMap>()
-        .where((r) => _belongsToFrom(r, kFrom, b))
-        .map((r) => '${r['id']}')
-        .where((s) => s.isNotEmpty)
-        .toList();
-    if (list.isNotEmpty) ids[t.entity] = list;
-  }
-  final slices = _configSlices(repos, a, b);
-  final payload = jsonEncode({
-    'ids': ids,
-    'fromRow': rowA,
-    'intoRowCode': codeB,
-    'fromCode': codeA,
-    'cfgFrom': slices.from,
-    'cfgInto': slices.into,
-  });
-
-  final rows = ids.values.fold<int>(0, (s, l) => s + l.length);
-  final mergeId = 'mg-${DateTime.now().millisecondsSinceEpoch}-'
-      '${a.hashCode.toUnsigned(16).toRadixString(16)}';
-
+  final nested = repos.db.db.autocommit == false;
   try {
-    // ② الرقمُ يُحسم **قبل** الاكتساح: الاكتساحُ يمتنع عن النقل إن كان
-    //    للملفَّين رقمان (م387/`fileCodeBlocked`) — وهو حارسٌ صحيحٌ ضدّ
-    //    الدمجِ الضمنيّ. وهنا الدمجُ **صريحٌ بقرار المالك**، فيُفرَّغ رقمُ
-    //    الذاهبِ ويُثبَّت اختيارُه على الباقي، فيمرّ الاكتساحُ بلا امتناع.
-    repos.patients.updateLocal(a, {'file_code': ''});
-    repos.patients.updateLocal(b, {'file_code': kept});
-
-    // ③ الاكتساحُ المقيسُ نفسُه — بلا عيادةٍ (كلُّ العيادات) وبلا هويّة.
-    final res = editPatientCascadeDetailed(
-      repos,
-      origName: a,
-      newName: b,
-      clinic: '',
-    );
-
-    // ④ 🔴 إصلاحُ الإعدادات: **الباقي يفوز**.
-    _restoreConfigAfterMerge(repos, from: a, into: b, slices: slices);
-
-    // ⑤ سجلُّ الدمج — بعد نجاحِ كلِّ ما سبق لا قبله.
-    repos.db.execute(
-      'INSERT OR REPLACE INTO merge_log'
-      '(id, created_at, from_name, into_name, kept_code, payload, undone) '
-      "VALUES (?, datetime('now'), ?, ?, ?, ?, 0)",
-      [mergeId, a, b, kept, payload],
-    );
+    return repos.db.transaction<
+          ({MergeOutcome outcome, String? mergeId, int rows})
+        >(() {
+          if (subscriptionReadOnly(repos.db)) {
+            throw const SubscriptionReadOnlyException();
+          }
+          final selection = PatientIdentitySelection(repos);
+          final a = selection.resolve(from, allowLegacy: true);
+          final b = selection.resolve(into, allowLegacy: true);
+          if (a == null || b == null) {
+            return (outcome: MergeOutcome.noSuchFile, mergeId: null, rows: 0);
+          }
+          if (a['id'] == b['id']) {
+            return (outcome: MergeOutcome.sameFile, mergeId: null, rows: 0);
+          }
+          final applied = mergePatientIdentity(
+            repos,
+            from: '${a['id']}',
+            into: '${b['id']}',
+            keptCode: keptCode,
+          );
+          final mergeId =
+              'mg-${DateTime.now().microsecondsSinceEpoch}-${from.hashCode.toUnsigned(16)}';
+          repos.db.execute(
+            'INSERT INTO merge_log(id, created_at, from_name, into_name, kept_code, payload, undone) '
+            "VALUES (?, datetime('now'), ?, ?, ?, ?, 0)",
+            [
+              mergeId,
+              a['name'],
+              b['name'],
+              keptCode,
+              jsonEncode(applied.snapshot),
+            ],
+          );
+          return (
+            outcome: MergeOutcome.done,
+            mergeId: mergeId,
+            rows: applied.result.rows,
+          );
+        })
+        as ({MergeOutcome outcome, String? mergeId, int rows});
+  } on IdentityDenied catch (e) {
     return (
-      outcome: MergeOutcome.done,
-      mergeId: mergeId,
-      rows: rows == 0 ? res.rows : rows,
+      outcome: e.codeMismatch
+          ? MergeOutcome.codeMismatch
+          : MergeOutcome.noSuchFile,
+      mergeId: null,
+      rows: 0,
     );
   } on SubscriptionReadOnlyException {
+    if (nested) rethrow;
     return (outcome: MergeOutcome.readOnly, mergeId: null, rows: 0);
   } catch (_) {
+    // Do not swallow a partial-write failure inside a caller's transaction:
+    // LocalDb resets pending sync kicks only when that outer scope rolls back.
+    if (nested) rethrow;
     return (outcome: MergeOutcome.failed, mergeId: null, rows: 0);
   }
 }
 
-/// **الباقي يفوز**: تُعاد شريحةُ الباقي كما كانت، وتُنقل شريحةُ الذاهبِ
-/// فقط حيث لا مفتاحَ للباقي.
-void _restoreConfigAfterMerge(
-  dynamic repos, {
-  required String from,
-  required String into,
-  required ({JMap from, JMap into, bool conflict}) slices,
-}) {
-  final cfgV = repos.settings.get('app.config');
-  var cfg = cfgV is Map ? Map<String, Object?>.from(cfgV) : <String, Object?>{};
-  var changed = false;
-  for (final key in const ['patientMedical', 'treatmentPlans']) {
-    final cur = cfg[key];
-    if (cur is! Map) continue;
-    final out = Map<String, Object?>.from(cur);
-    // (أ) شريحةُ الباقي تُعاد حرفياً — تُصلّح أيَّ دهسٍ من إعادة التسمية.
-    final b = slices.into[key];
-    if (b is Map) {
-      for (final e in b.entries) {
-        out['${e.key}'] = e.value;
-        changed = true;
-      }
-    }
-    // (ب) وشريحةُ الذاهبِ تُنقل فقط حيث لا شيءَ للباقي — لا دهسَ ولا فقدان.
-    final f = slices.from[key];
-    if (f is Map) {
-      for (final e in f.entries) {
-        final k = '${e.key}';
-        final mapped = '${into.trim()}${k.substring(from.trim().length)}';
-        if (!out.containsKey(mapped)) {
-          out[mapped] = e.value;
-          changed = true;
-        }
-      }
-    }
-    if (changed) cfg[key] = out;
-  }
-  if (changed) repos.settings.set('app.config', cfg);
+/// نتيجةُ فكِّ الدمج.
+enum UnmergeOutcome {
+  done,
+  notFound,
+  alreadyUndone,
+  conflict,
+  readOnly,
+  failed,
 }
 
-/// نتيجةُ فكِّ الدمج.
-enum UnmergeOutcome { done, notFound, alreadyUndone, readOnly, failed }
-
-/// 🔴 يفكّ دمجاً **من لقطتِه لا من الحالة الحالية**.
-///
-/// وهذا فرقٌ جوهريٌّ لا تفصيل: لو بُني الفكُّ على الحالة الحالية لعاد
-/// الملفُّ بما صار عليه الباقي بعد الدمج — أي بصفوفٍ ليست له. واللقطةُ
-/// تُعيد **ما كان تماماً**.
-///
-/// ⚠️ **وما أُضيف بعد الدمج يبقى للباقي**: زيارةٌ سُجّلت للملفِّ المدموج
-/// بعد الدمج **لا يُخمَّن** لأيِّ الملفَّين تنتمي — تبقى حيث هي ويُخبَر
-/// المالك. والتخمينُ على بياناتِ مريضٍ ممنوعٌ في هذا المشروع.
-({UnmergeOutcome outcome, int rows}) unmergePatients(
+/// Undo uses exact journal IDs after verifying merge-applied ownership.
+/// A reused source, changed/chained target or reassigned child is a conflict:
+/// no writes, no journal update, no sync kick. Missing applied evidence also
+/// fails closed. Subsequent target visits, domain edits and payment audits are
+/// preserved; changed clinical keys that cannot be safely separated conflict.
+({UnmergeOutcome outcome, int rows}) _unmergePatients(
   dynamic repos, {
   required String mergeId,
 }) {
-  final row = repos.db.queryFirst(
-    'SELECT * FROM merge_log WHERE id = ?',
-    [mergeId],
-  ) as JMap?;
+  if (subscriptionReadOnly(repos.db)) {
+    throw const SubscriptionReadOnlyException();
+  }
+  final row =
+      repos.db.queryFirst('SELECT * FROM merge_log WHERE id = ?', [mergeId])
+          as JMap?;
   if (row == null) return (outcome: UnmergeOutcome.notFound, rows: 0);
   if ('${row['undone'] ?? 0}' == '1') {
     return (outcome: UnmergeOutcome.alreadyUndone, rows: 0);
@@ -368,84 +267,247 @@ enum UnmergeOutcome { done, notFound, alreadyUndone, readOnly, failed }
 
   try {
     final snap = jsonDecode('${row['payload']}') as Map<String, Object?>;
-    final from = '${row['from_name']}';
-    final into = '${row['into_name']}';
-    final ids = (snap['ids'] as Map?) ?? const {};
-    final fromRow = (snap['fromRow'] as Map?) ?? const {};
-
-    // ① صفُّ الملفِّ الذاهبِ يُعاد كما كان — ومعه رقمُه ورقمُ هاتفه.
-    //    (وإحياءُ شاهدِ قبرِه يتمّ في منفذ الكتابة نفسِه — م389/أ.)
-    final revived = Map<String, Object?>.from(fromRow)
-      ..['id'] = from
-      ..['name'] = from
-      ..remove('_deleted')
-      ..remove('_hlc')
-      ..remove('_dirty')
-      ..remove('server_seq');
-    revived['file_code'] = '${snap['fromCode'] ?? ''}';
-    repos.patients.upsertLocal(revived);
-
-    // ② ورقمُ الباقي يعود إلى ما كان عليه قبل الدمج.
-    repos.patients.updateLocal(into, {'file_code': '${snap['intoRowCode'] ?? ''}'});
-
-    // ③ الصفوفُ **بمعرّفاتها المحفوظة** تُعاد إلى الاسمِ الأوّل.
-    var moved = 0;
-    for (final t in kPatientLinkedTables) {
-      final list = (ids[t.entity] as List?) ?? const [];
-      if (list.isEmpty) continue;
-      final repo = _repoOf(repos, t.entity);
-      for (final rawId in list) {
-        final id = '$rawId';
-        final cur = repo.getById(id) as JMap?;
-        if (cur == null) continue; // حُذف بعد الدمج — لا يُخترع
-        final phone = '${cur['phone'] ?? ''}';
-        final pid = patientKeyFor(name: from, phone: phone);
-        repo.upsertLocal({
-          ...cur,
-          'patient_name': from,
-          // 🔴 و`xrays` لا يُكتب فيها `name` — هو عنوانُ الصورة لا الاسم.
-          if (t.nameIsPatient) 'name': from,
-          'patient_id': ?pid,
-        });
-        moved++;
-      }
+    if (snap['version'] == 399) {
+      return _restoreIdentitySnapshot(repos, mergeId, snap);
     }
+    // Legacy journals have no merge-applied identity/ownership evidence.
+    // Keep their history readable, but never blindly revive/overwrite files.
+    return (outcome: UnmergeOutcome.conflict, rows: 0);
+  } catch (_) {
+    rethrow;
+  }
+}
 
-    // ④ شريحتا الإعداداتِ تُعادان حرفياً كما كانتا قبل الدمج.
-    _restoreConfigSlices(repos, snap);
-
-    repos.db.execute('UPDATE merge_log SET undone = 1 WHERE id = ?', [mergeId]);
-    return (outcome: UnmergeOutcome.done, rows: moved);
+/// Restoration is atomic too. Historical journals lacking applied evidence
+/// return conflict. Unexpected failures inside a caller's transaction propagate
+/// so its outer rollback clears pending kicks; top-level failures return failed.
+({UnmergeOutcome outcome, int rows}) unmergePatients(
+  dynamic repos, {
+  required String mergeId,
+}) {
+  if (subscriptionReadOnly(repos.db)) {
+    return (outcome: UnmergeOutcome.readOnly, rows: 0);
+  }
+  final nested = repos.db.db.autocommit == false;
+  try {
+    return repos.db.transaction<({UnmergeOutcome outcome, int rows})>(
+          () => _unmergePatients(repos, mergeId: mergeId),
+        )
+        as ({UnmergeOutcome outcome, int rows});
   } on SubscriptionReadOnlyException {
+    if (nested) rethrow;
     return (outcome: UnmergeOutcome.readOnly, rows: 0);
   } catch (_) {
+    if (nested) rethrow;
     return (outcome: UnmergeOutcome.failed, rows: 0);
   }
 }
 
-void _restoreConfigSlices(dynamic repos, Map<String, Object?> snap) {
-  final cfgV = repos.settings.get('app.config');
-  var cfg = cfgV is Map ? Map<String, Object?>.from(cfgV) : <String, Object?>{};
-  var changed = false;
-  for (final side in const ['cfgFrom', 'cfgInto']) {
-    final s = snap[side];
-    if (s is! Map) continue;
-    for (final e in s.entries) {
-      final key = '${e.key}';
-      final slice = e.value;
-      if (slice is! Map) continue;
-      final cur = cfg[key];
-      final out = cur is Map
-          ? Map<String, Object?>.from(cur)
-          : <String, Object?>{};
-      for (final se in slice.entries) {
-        out['${se.key}'] = se.value;
-      }
-      cfg[key] = out;
-      changed = true;
+({UnmergeOutcome outcome, int rows}) _restoreIdentitySnapshot(
+  dynamic repos,
+  String mergeId,
+  JMap snap,
+) {
+  final from = Map<String, Object?>.from(snap['fromRow'] as Map);
+  final into = Map<String, Object?>.from(snap['intoRow'] as Map);
+  final appliedRegistry = snap['appliedRegistry'];
+  final appliedLinked = snap['appliedLinked'];
+  // Older journals cannot prove ownership. Refuse instead of guessing.
+  if (appliedRegistry is! Map ||
+      appliedRegistry['into'] is! Map ||
+      appliedLinked is! Map ||
+      snap['priorMergeIds'] is! List ||
+      snap['configApplied'] is! Map ||
+      snap['planApplied'] is! Map) {
+    return (outcome: UnmergeOutcome.conflict, rows: 0);
+  }
+  final fromId = '${from['id']}';
+  final intoId = '${into['id']}';
+  final currentSource = repos.db.queryFirst(
+    'SELECT * FROM patients WHERE id = ?',
+    [fromId],
+  );
+  final currentTarget = repos.patients.getById(intoId) as JMap?;
+  final appliedTarget = Map<String, Object?>.from(
+    appliedRegistry['into'] as Map,
+  );
+  if (!patientSnapshotEqual(currentSource, appliedRegistry['from']) ||
+      currentTarget == null ||
+      !patientSnapshotEqual(
+        patientIdentityFields(currentTarget, registry: true),
+        patientIdentityFields(appliedTarget, registry: true),
+      )) {
+    return (outcome: UnmergeOutcome.conflict, rows: 0);
+  }
+  // A new incoming merge also changes the target's provenance, even if its
+  // name/phone/code stayed the same. Do not undo across that chain.
+  final priorMerges = (snap['priorMergeIds'] as List).toSet()..add(mergeId);
+  for (final journal in repos.db.query('SELECT id, payload FROM merge_log')) {
+    if (priorMerges.contains(journal['id'])) continue;
+    final payload = jsonDecode('${journal['payload']}');
+    if (payload is! Map) return (outcome: UnmergeOutcome.conflict, rows: 0);
+    final ids = [
+      if (payload['fromRow'] is Map) (payload['fromRow'] as Map)['id'],
+      if (payload['intoRow'] is Map) (payload['intoRow'] as Map)['id'],
+    ];
+    if (ids.contains(fromId) || ids.contains(intoId)) {
+      return (outcome: UnmergeOutcome.conflict, rows: 0);
     }
   }
-  if (changed) repos.settings.set('app.config', cfg);
+  final linked = snap['linked'] as Map;
+  final selection = PatientIdentitySelection(repos);
+  // Preflight EVERY live child before any registry/config/child mutation.
+  for (final table in identityLinkedTables) {
+    if (selection.tables[table]!.any(
+      (r) => selection.belongs(
+        r,
+        from,
+        '${from['name']}',
+        selection.linkedPhone(from),
+        unambiguous: true,
+      ),
+    )) {
+      return (outcome: UnmergeOutcome.conflict, rows: 0);
+    }
+    for (final original in (linked[table] as List? ?? const [])) {
+      final old = original as Map;
+      final cur = identityRepo(repos, table).getById('${old['id']}') as JMap?;
+      if (cur == null) continue; // Later deletions stay deleted.
+      final expected = (appliedLinked[table] as Map?)?['${old['id']}'];
+      if (expected is! Map ||
+          !patientSnapshotEqual(
+            patientIdentityFields(cur, xray: table == 'xrays'),
+            expected,
+          )) {
+        return (outcome: UnmergeOutcome.conflict, rows: 0);
+      }
+    }
+  }
+  final cfgBeforeRaw = repos.settings.get('app.config');
+  final cfgBefore = cfgBeforeRaw is Map ? cfgBeforeRaw : const {};
+  final undo = snap['configUndo'] as Map? ?? const {};
+  final appliedConfig = snap['configApplied'] as Map;
+  for (final e in undo.entries) {
+    final current = cfgBefore[e.key] is Map
+        ? cfgBefore[e.key] as Map
+        : const {};
+    final applied = appliedConfig[e.key] as Map? ?? const {};
+    for (final v in (e.value as Map).entries) {
+      if (patientSnapshotEqual(v.value, applied[v.key])) continue;
+      if (!patientSnapshotEqual(current[v.key], applied[v.key])) {
+        return (outcome: UnmergeOutcome.conflict, rows: 0);
+      }
+    }
+  }
+  final planUndo = snap['planUndo'] as Map? ?? const {};
+  final appliedPlans = snap['planApplied'] as Map;
+  for (final e in planUndo.entries) {
+    if (patientSnapshotEqual(e.value, appliedPlans[e.key])) continue;
+    if (!patientSnapshotEqual(
+      repos.settings.get('${e.key}'),
+      appliedPlans[e.key],
+    )) {
+      return (outcome: UnmergeOutcome.conflict, rows: 0);
+    }
+  }
+
+  // All conflict checks have completed. Restore source, then undo only target
+  // fields changed by the merge that still equal the merge-applied value.
+  // Subsequent notes, last_visit, audit and unknown domain fields survive.
+  repos.patients.upsertLocal(patientDomainFields(from));
+  final targetNow = patientDomainFields(currentTarget);
+  final targetBefore = patientDomainFields(into);
+  final targetApplied = patientDomainFields(appliedTarget);
+  var targetChanged = false;
+  for (final field in {...targetBefore.keys, ...targetApplied.keys}) {
+    if (patientSnapshotEqual(targetBefore[field], targetApplied[field]) ||
+        !patientSnapshotEqual(targetNow[field], targetApplied[field])) {
+      continue;
+    }
+    targetNow[field] = targetBefore[field];
+    targetChanged = true;
+  }
+  if (targetChanged) repos.patients.upsertLocal(targetNow);
+  var count = 0;
+  for (final table in identityLinkedTables) {
+    for (final original in (linked[table] as List? ?? const [])) {
+      final old = Map<String, Object?>.from(original as Map);
+      final repo = identityRepo(repos, table);
+      final cur = repo.getById('${old['id']}') as JMap?;
+      if (cur == null) continue; // Rows deleted after merge stay deleted.
+      final restored = Map<String, Object?>.from(cur);
+      // Only undo identity edits and their audit; preserve subsequent payments.
+      for (final field in [
+        'patient_name',
+        if (table != 'xrays') 'name',
+        'patient_id',
+        'phone',
+        'phone2',
+      ]) {
+        restored[field] = old[field];
+      }
+      final added =
+          ((snap['mergeAudits'] as Map?)?[table] as Map?)?['${old['id']}']
+              as List? ??
+          const [];
+      final addedKeys = added.map(jsonEncode).toSet();
+      final prior = old['_audit'] is List ? old['_audit'] as List : const [];
+      final oldKeys = prior.map(jsonEncode).toSet();
+      final currentAudit = cur['_audit'] is List
+          ? cur['_audit'] as List
+          : const [];
+      final later = currentAudit.where(
+        (entry) =>
+            !addedKeys.contains(jsonEncode(entry)) &&
+            !oldKeys.contains(jsonEncode(entry)),
+      );
+      final audit = [...prior, ...later];
+      restored['_audit'] = audit.isEmpty && old['_audit'] == null
+          ? null
+          : audit;
+      repo.upsertLocal(restored);
+      count++;
+    }
+  }
+  final cfgRaw = repos.settings.get('app.config');
+  var cfg = cfgRaw is Map
+      ? Map<String, Object?>.from(cfgRaw)
+      : <String, Object?>{};
+  for (final e in undo.entries) {
+    final kind = '${e.key}';
+    final raw = cfg[kind];
+    final out = raw is Map
+        ? Map<String, Object?>.from(raw)
+        : <String, Object?>{};
+    for (final v in (e.value as Map).entries) {
+      if (patientSnapshotEqual(
+        v.value,
+        (appliedConfig[e.key] as Map?)?[v.key],
+      )) {
+        continue;
+      }
+      final key = '${v.key}';
+      if (v.value == null) {
+        out.remove(key);
+        cfg = markMapKeyDeleted(cfg, kind, key);
+      } else {
+        out[key] = v.value;
+        cfg = clearMapKeyTomb(cfg, kind, key);
+      }
+    }
+    cfg[kind] = out;
+  }
+  if (undo.isNotEmpty) repos.settings.set('app.config', cfg);
+  for (final e in planUndo.entries) {
+    if (patientSnapshotEqual(e.value, appliedPlans[e.key])) continue;
+    if (e.value == null) {
+      repos.settings.softDelete('${e.key}');
+    } else {
+      repos.settings.set('${e.key}', e.value);
+    }
+  }
+  repos.db.execute('UPDATE merge_log SET undone = 1 WHERE id = ?', [mergeId]);
+  return (outcome: UnmergeOutcome.done, rows: count);
 }
 
 /// عمليّاتُ الدمج على **هذا الجهاز** — أحدثُها أوّلاً.
@@ -460,10 +522,12 @@ typedef MergeEntry = ({
 
 List<MergeEntry> listMerges(dynamic repos, {bool includeUndone = true}) {
   try {
-    final rows = repos.db.query(
-      'SELECT id, created_at, from_name, into_name, kept_code, undone '
-      'FROM merge_log ORDER BY created_at DESC, id DESC',
-    ) as List;
+    final rows =
+        repos.db.query(
+              'SELECT id, created_at, from_name, into_name, kept_code, undone '
+              'FROM merge_log ORDER BY created_at DESC, id DESC',
+            )
+            as List;
     return [
       for (final r in rows.cast<JMap>())
         if (includeUndone || '${r['undone'] ?? 0}' != '1')
@@ -492,6 +556,8 @@ String mergeOutcomeMessage(MergeOutcome o, {int rows = 0, String into = ''}) {
     case MergeOutcome.noSuchFile:
       return 'أحد الملفين غير موجود — قد يكون حُذف أو أُعيدت تسميته. '
           'أعد فتح الصفحة وحاول من جديد';
+    case MergeOutcome.codeMismatch:
+      return 'الدمج يتطلب رقم ملف صالحاً وغير فارغ ومتطابقاً في الملفين — لم يتغير شيء';
     case MergeOutcome.badKeptCode:
       return 'الرقم الباقي يجب أن يكون رقم أحد الملفين — اختر من القائمة';
     case MergeOutcome.readOnly:
@@ -513,6 +579,9 @@ String unmergeOutcomeMessage(UnmergeOutcome o, {int rows = 0}) {
           'دمج عليه. جرّب من ذلك الجهاز';
     case UnmergeOutcome.alreadyUndone:
       return 'هذا الدمج مفكوك سابقاً — لا شيء ينتظر';
+    case UnmergeOutcome.conflict:
+      return 'تعذّر فك الدمج بأمان لأن هوية الملف أو بياناته تغيّرت بعد الدمج — لم يتغير شيء. '
+          'راجع الملفات الحالية أو تواصل مع الدعم قبل إعادة المحاولة';
     case UnmergeOutcome.readOnly:
       return 'التطبيق في وضع القراءة لانتهاء الاشتراك — جدّد الاشتراك '
           'ليعود التعديل. والقراءة والتصدير يعملان الآن';
