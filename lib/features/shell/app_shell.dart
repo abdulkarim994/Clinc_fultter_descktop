@@ -434,6 +434,11 @@ class AppShellScreen extends ConsumerWidget {
             : const AppointmentsTab(),
     };
     final tabBar = _ShellTabBar(bottom: tabBottom);
+    // م398 — هذا هو الفرع الوحيد الذي يطفو: الهاتف الكلاسيكي الفاتح في
+    // موضع الأسفل. لا نعطي Scaffold خانةً له كي تبقى خلفية التبويب (وقائمة
+    // المرضى مثلاً) ممتدةً وقابلةً للمرور بصرياً تحت زجاج الشريط.
+    final classicLightBottomOverlay =
+        !glass && !BrandColors.darkMode && classicTabBottom;
 
     // م173 — زر رجوع النظام (قرار المالك): تسلسلٌ هرمي متوقع —
     //   • داخل عيادةٍ في السجلات ⇒ رجوعٌ لبوابة العيادات أولاً.
@@ -465,8 +470,11 @@ class AppShellScreen extends ConsumerWidget {
                 ),
               )
             : null,
-        body: Column(
+        body: Stack(
+          fit: StackFit.expand,
           children: [
+            Column(
+              children: [
             // ── هيدر العلامة — توأم .brand-header حرفياً: تدرج 160deg مع
             // نقش معيّنات ذهبي بشفافية 6% (brand-header-pattern)، أزرار
             // دائرية 44px بخلفية بيضاء 8% وحد ذهبي 20% وأيقونات ذهبية
@@ -646,7 +654,21 @@ class AppShellScreen extends ConsumerWidget {
               ),
             ),
 
-            if (tabBottom && !glass) SafeArea(top: false, child: tabBar),
+            // الفرعان الداكن وموضع الأعلى يحافظان على التخطيط المحجوز
+            // السابق؛ الكلاسيكي الفاتح السفلي يُرسم فوق المحتوى أدناه.
+            if (tabBottom && !glass && !classicLightBottomOverlay)
+              SafeArea(top: false, child: tabBar),
+              ],
+            ),
+            if (classicLightBottomOverlay)
+              Align(
+                alignment: AlignmentDirectional.bottomCenter,
+                child: SafeArea(
+                  top: false,
+                  minimum: const EdgeInsets.only(bottom: 2),
+                  child: tabBar,
+                ),
+              ),
           ],
         ),
         // الزر العائم — م107: دائرة ShinyFab الخضراء الموحدة، يساراً دائماً.
@@ -1100,6 +1122,7 @@ class _ClassicSpringTabBar extends StatelessWidget {
 
   static const _pillKey = Key('classic-spring-active-pill');
   static const _navKey = Key('classic-spring-nav');
+  static const _glassPanelKey = Key('classic-spring-glass-panel');
 
   @override
   Widget build(BuildContext context) {
@@ -1111,19 +1134,32 @@ class _ClassicSpringTabBar extends StatelessWidget {
     // A stale permission state is corrected by the shell; retaining a safe
     // visual fallback also avoids an invalid directional offset for one frame.
     final index = selectedIndex < 0 ? 0 : selectedIndex;
-    return Container(
-      key: _navKey,
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-      constraints: const BoxConstraints(minHeight: 72),
+    final highContrast = MediaQuery.highContrastOf(context);
+    final opaqueFallback = highContrast || reduceMotion;
+    final radius = BorderRadius.circular(24);
+    final panel = Container(
+      key: _glassPanelKey,
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: const Color.fromRGBO(27, 94, 71, .18)),
+        // This layer deliberately stays translucent over the tab page: an
+        // opaque fallback is reserved for explicit accessibility requests.
+        color: opaqueFallback
+            ? Colors.white
+            : Colors.white.withValues(alpha: .18),
+        borderRadius: radius,
+        border: Border.all(
+          color: Colors.white.withValues(alpha: opaqueFallback ? .9 : .4),
+        ),
         boxShadow: const [
+          // Outer lift plus the soft inset-like highlight from the reference.
           BoxShadow(
             color: Color.fromRGBO(10, 48, 36, .14),
             blurRadius: 18,
             offset: Offset(0, 6),
+          ),
+          BoxShadow(
+            color: Color.fromRGBO(255, 255, 255, .35),
+            blurRadius: 8,
+            offset: Offset(0, -2),
           ),
         ],
       ),
@@ -1183,6 +1219,20 @@ class _ClassicSpringTabBar extends StatelessWidget {
             );
           },
         ),
+      ),
+    );
+    return Container(
+      key: _navKey,
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+      constraints: const BoxConstraints(minHeight: 72),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: opaqueFallback
+            ? panel
+            : BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                child: panel,
+              ),
       ),
     );
   }
