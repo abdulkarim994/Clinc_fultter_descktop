@@ -34,7 +34,8 @@ import '../../core/locked_services.dart'
         visibleServices;
 import '../../core/utils/js_compat.dart';
 import '../../data/rates/rate_snapshot.dart';
-import '../../core/utils/ar_normalize.dart' show normPhone;
+import '../../core/utils/ar_normalize.dart' show arNorm, normPhone;
+import '../../data/repositories/repositories.dart' show Repositories;
 import '../finance/money_tables.dart'
     show
         dayTablesFromFull,
@@ -64,6 +65,39 @@ import '../settings/analyses3.dart' show triAnalysesEnabled, triAnalysesPrice;
 import 'analysis_actions.dart' show passTriGate;
 import '../staff/staff_gate.dart' show gateStaff;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+
+/// m399: adapt a name/phone UI selection to an exact registry id. Suggestions
+/// from old financial rows have no id: never turn their first name match into
+/// a registry selection. Used by the full form and fixed-identity quick sheet.
+Map<String, Object?>? visitSelectionRow(
+  Repositories repos, {
+  required String name,
+  required String phone,
+  String originalId = '',
+  bool explicitSelection = false,
+}) {
+  bool matches(Map<String, Object?> row) =>
+      !jsTruthy(row['_deleted']) &&
+      arNorm('${row['name'] ?? ''}') == arNorm(name) &&
+      normPhone(row['phone']) == normPhone(phone);
+  if (originalId.isNotEmpty) {
+    final row = repos.patients.getById(originalId);
+    if (row != null && matches(row)) return Map<String, Object?>.from(row);
+    throw ArgumentError('تغيّر الملف المختار أو اسمه أو هاتفه — أعد اختيار المريض قبل حفظ الزيارة');
+  }
+  if (name.trim().isEmpty) return null;
+  final all = repos.patients.getAll();
+  if (!explicitSelection && normPhone(phone).isEmpty && all.any((row) =>
+      !jsTruthy(row['_deleted']) && arNorm('${row['name'] ?? ''}') == arNorm(name) &&
+      normPhone(row['phone']).isNotEmpty)) {
+    throw ArgumentError('الهاتف فارغ ويوجد ملف بهذا الاسم وله هاتف — اختر المريض صراحة وأكّد هاتفه قبل حفظ الزيارة');
+  }
+  final rows = all.where(matches).toList();
+  if (rows.length > 1) {
+    throw ArgumentError('يوجد أكثر من ملف بهذا الاسم والهاتف — تعذّر تحديد الملف. راجع هوية المريض قبل الحفظ');
+  }
+  return rows.isEmpty ? null : Map<String, Object?>.from(rows.single);
+}
 
 /// config.labs — كما في labsList computed.
 List<String> labsList(JMap config) => config['labs'] is List
@@ -260,7 +294,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     super.initState();
     // م390 — المرشَّحُ يظهر فورَ فتحِ النموذج (بعد أوّل إطار: يحتاج ref).
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => _refreshFileCode(deep: true));
+      if (!mounted) return;
+      if (widget.editEntry != null) {
+        _captureVisitSelection(originalId:
+            '${widget.editEntry!['patient_id'] ?? ''}');
+        // Hidden in edit mode: preserve original row evidence, never invent a
+        // new-patient candidate for a field the user cannot see.
+        _originalFileCode = '${_selectedRow?['file_code'] ?? ''}'.trim();
+      } else {
+        setState(() => _refreshFileCode(deep: true));
+      }
     });
     // م100 — وضع التعديل: تعبئة النموذج من السجل الأصلي فوراً.
     final e = widget.editEntry;
@@ -280,6 +323,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         if (jsTruthy(draft['clinic'])) {
           clinic = '${draft['clinic']}';
         }
+        _captureVisitSelection(originalId: '${draft['patient_id'] ?? ''}');
+        _refreshFileCode(deep: true);
       });
     });
   }
@@ -371,9 +416,21 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     if (widget.editEntry != null) return; // تعديلُ سجلٍّ لا يُرقّم من جديد
     if (fileCodeEdited) return;
     final repos = ref.read(reposProvider);
+    // A chosen legacy/custom id wins over a newly derived key. Keep the code
+    // seen at selection as evidence if that registry row changes meanwhile.
+    final selectedCode = '${_selectedRow?['file_code'] ?? ''}'.trim();
+    if (selectedPatientId.isNotEmpty && selectedCode.isNotEmpty) {
+      fileCodeCtl.text = selectedCode;
+      return;
+    }
     if (_codeCandidate.isEmpty) {
       _codeCandidate =
           nextFreeFileCode(repos, fingerprint: HardwareId.raw ?? '');
+    }
+    if (selectedPatientId.isNotEmpty) {
+      // An explicitly selected uncoded row must not borrow a legacy twin's code.
+      fileCodeCtl.text = _codeCandidate;
+      return;
     }
     final next = suggestedFileCode(
       repos,
@@ -419,6 +476,31 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   /// المريض المحدد — يُضبط فقط باختيار اقتراح صريح (سلوك الأصل)؛
   /// تغيير الاسم بعده يفكّ الربط.
   String selectedPatient = '';
+  String selectedPatientId = '';
+  Map<String, Object?>? _selectedRow;
+  String? _selectionError;
+  String _originalFileCode = '';
+
+  void _clearVisitSelection() {
+    selectedPatientId = '';
+    _selectedRow = null;
+    _selectionError = null;
+  }
+
+  bool _captureVisitSelection({String originalId = ''}) {
+    _clearVisitSelection();
+    try {
+      _selectedRow = visitSelectionRow(ref.read(reposProvider),
+          name: nameCtl.text, phone: phoneCtl.text, originalId: originalId,
+          explicitSelection: true);
+      selectedPatientId = '${_selectedRow?['id'] ?? ''}';
+      return true;
+    } on ArgumentError catch (e) {
+      _selectionError = '${e.message}';
+      _snack(_selectionError!);
+      return false;
+    }
+  }
 
   // تقرير الأسنان (وضع «تحديد الأسنان» كما في AddRecord.vue).
   bool hasReport = false;
@@ -529,6 +611,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   // ── الاقتراحات (الهاتف أولاً + الاسم) ──
   void _refreshNameSuggestions(String q) {
+    _clearVisitSelection();
     _refreshFileCode();
     // م231 — المصدرُ المذكّرُ المشترك بدل ثلاثِ قراءاتٍ كاملةٍ **لكلِّ حرف**.
     final tb = ref.read(moneyTablesProvider);
@@ -549,15 +632,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   }
 
   void _refreshPhoneSuggestions(String phone) {
+    _clearVisitSelection();
+    selectedPatient = '';
     _refreshFileCode();
-    // م167/ب — مريضٌ مربوط فعلاً ⇒ كتابة الهاتف لا تفتح اقتراحات جديدة
-    // (اختيار الاسم يلغي اقتراحات الهاتف والعكس — مصدرٌ واحدٌ نشط).
-    if (selectedPatient.isNotEmpty) {
-      if (suggestions.isNotEmpty) {
-        setState(() => suggestions = const []);
-      }
-      return;
-    }
     final tb = ref.read(moneyTablesProvider);
     final found = phoneFirstSearch(
       phone,
@@ -581,9 +658,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     setState(() {
       selectedPatient = s.name;
       nameCtl.text = s.name;
-      if (s.phone.isNotEmpty && phoneCtl.text.trim().isEmpty) {
-        phoneCtl.text = s.phone;
-      }
+      // The suggestion selects its own phone, not a previously typed phone
+      // belonging to someone else (including an explicitly empty phone).
+      phoneCtl.text = s.phone;
       if (s.phone2.isNotEmpty && phone2Ctl.text.trim().isEmpty) {
         phone2Ctl.text = s.phone2;
         showPhone2 = true;
@@ -600,6 +677,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     //  المريضِ الحقيقيّ. ⇒ تحديثٌ صريحٌ هنا، **وعميقٌ** لأنّ المريضَ
     //  صار معروفاً بعينه فتستحقّ القراءةُ الأشمل كلفتَها مرّةً واحدة.
     // ══════════════════════════════════════════════════════════════════
+    if (!_captureVisitSelection()) {
+      selectedPatient = '';
+      return;
+    }
     _refreshFileCode(deep: true);
     _snack('تم الربط بسجل المريض: ${s.name}');
   }
@@ -672,11 +753,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   ///  الحالات (بنفس قاعدة تقسيم م90 حرفياً):
   ///  • اسمٌ جديد كلياً، أو هاتفٌ مطابق لهوية قائمة، أو إضافة هاتفٍ أول
   ///    لمريض بلا هاتف ⇒ حفظٌ صامت (لا حوار).
-  ///  • هاتفٌ فارغ والاسم القائم له هاتف ⇒ حوار: نفس المريض أم أدخل هاتفاً؟
+  ///  • هاتفٌ فارغ والاسم القائم له هاتف ⇒ اختيار صريح، لا إلحاق بالاسم.
   ///  • هاتفٌ مختلف عن كل هواتف الاسم ⇒ حوار: سيُنشأ مريض جديد مستقل.
   Future<bool> _confirmTwinIdentity() async {
     final nm = nameCtl.text.trim();
-    if (nm.isEmpty) return true;
+    if (nm.isEmpty || selectedPatientId.isNotEmpty) return true;
     final repos = ref.read(reposProvider);
     // م189 — الهاتف المكتوب يُقارَن بهويات الصفوف، وهي **قانونية**
     // (normPhone) — فيجب تطبيعه بنفس الدالة. كان بأرقامه الخام فبقي صفر
@@ -707,12 +788,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
     if (typedPhone.isEmpty) {
       if (phones.isEmpty) return true; // كلاهما بلا هاتف — نفس الملف كما كان.
-      return _twinDialog(
-        'يوجد مريض مسجّل بهذا الاسم في هذه العيادة.\n\n'
-        'إن كان هذا مريضاً جديداً مختلفاً فارجع وأدخل رقم هاتفه للتمييز '
-        'بينهما — وإلا ستُسجَّل الزيارة ضمن ملف المريض القائم.',
-        proceedLabel: 'متابعة لنفس المريض',
-      );
+      _snack('الهاتف فارغ ويوجد ملف بهذا الاسم وله هاتف — اختر المريض صراحة وأكّد هاتفه قبل حفظ الزيارة');
+      return false;
     }
     if (phones.isEmpty || phones.contains(typedPhone)) return true;
     return _twinDialog(
@@ -913,7 +990,28 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     if (!mounted) return;
     final config = ref.read(appConfigProvider);
     try {
+      if (_selectionError != null) throw ArgumentError(_selectionError);
+      Map<String, Object?>? exactRow;
+      if (selectedPatientId.isEmpty) {
+        // Even the legacy name-only suggestion UI must not silently select
+        // the first of two registry rows with the same name and phone.
+        exactRow = visitSelectionRow(repos,
+            name: nameCtl.text, phone: phoneCtl.text);
+      }
+      final exactCode = '${exactRow?['file_code'] ?? ''}'.trim();
+      if (widget.editEntry == null && !fileCodeEdited && exactCode.isNotEmpty) {
+        // A typed identity can resolve a custom id only on this deep read;
+        // its real code wins over an unrelated legacy-name fallback/candidate.
+        fileCodeCtl.text = exactCode;
+      } else {
+        _refreshFileCode(deep: true);
+      }
       final input = SaveRecordInput(
+        selectedPatientId: selectedPatientId,
+        expectedFileCode: widget.editEntry == null
+            ? fileCodeCtl.text
+            : _originalFileCode,
+        fileCodeEdited: fileCodeEdited,
         incomeDate: incomeDay,
         name: nameCtl.text,
         date: date,
@@ -980,13 +1078,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       }
 
       final result = saveNewRecord(repos, config, input);
-      // ── م390 — تثبيتُ رقمِ الملفِّ **بعد** حفظِ الزيارة لا قبلها ──
-      //  الترتيبُ مقصود: لو أُوقف حفظُ زيارةٍ لأنّ رقمَ ملفٍّ مأخوذ لتعطّلت
-      //  العيادةُ على مريضٍ واقف. والرقمُ مفتاحُ بحثٍ لا مال.
+      // m399: only assign an uncoded file after the prewrite identity guard
+      // succeeds. A rejection must never reach assignment or success UI.
       final codeOut = applyFileCodeAfterSave(
         repos,
         name: input.name,
         phone: input.phone,
+        patientId: result.patientId,
         typed: fileCodeCtl.text,
         edited: fileCodeEdited,
         fingerprint: HardwareId.raw ?? '',
@@ -1013,6 +1111,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         isDebt = false;
         showPhone2 = false;
         selectedPatient = '';
+        _clearVisitSelection();
         suggestions = const [];
         // م341 — التاريخُ المثبَّتُ يبقى؛ وإلا فاليوم (السلوكُ القديم حرفاً).
         date = ref.read(recordEntryPinsProvider).startDate(getCurrentDate());

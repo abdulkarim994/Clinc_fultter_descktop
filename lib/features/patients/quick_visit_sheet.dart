@@ -30,13 +30,13 @@ import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import '../finance/finance_screen.dart' show financeRevProvider;
 import '../records/add_record_screen.dart'
-    show labTypesFor, labsList, teethCount;
+    show labTypesFor, labsList, teethCount, visitSelectionRow;
 import '../records/day_close_store.dart' show confirmClosedDayWrite;
 import '../records/income_day_dialog.dart' show askIncomeDay;
 import '../records/mini_calculator.dart' show showMiniCalculator;
 import '../records/analysis_actions.dart' show passTriGate, triRepeatCheck;
 import '../records/record_saver.dart'
-    show SaveRecordInput, isProsthetic, saveNewRecord, triAnalysisFor;
+    show SaveRecordInput, SaveRecordResult, isProsthetic, saveNewRecord, triAnalysisFor;
 import '../records/tooth_report_dialog.dart' show showToothReportDialog;
 import '../settings/analyses3.dart' show triAnalysesEnabled, triAnalysesPrice;
 import 'patients_tab.dart' show patientsRevProvider;
@@ -44,7 +44,7 @@ import '../staff/staff_gate.dart' show gateStaff;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/device/hardware_id.dart' show HardwareId;
 import 'file_code_field.dart'
-    show FileCodeBox, applyFileCodeAfterSave, suggestedFileCode;
+    show FileCodeBox, applyFileCodeAfterSave, suggestedFileCode, nextFreeFileCode;
 import '../../core/widgets/locked_field.dart' show LockedField;
 
 /// يفتح ورقة الزيارة السريعة لمريض معلوم الهوية والعيادة.
@@ -129,6 +129,9 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
   //  حرفياً، فلا يفترق سلوكُ المسلكين بعد أوّلِ تعديل) ──
   final fileCodeCtl = TextEditingController();
   bool fileCodeEdited = false;
+  String selectedPatientId = '';
+  String _originalFileCode = '';
+  String? _identityError;
 
   // ── نظام «التحاليل الثلاثية» — تحليلٌ واحدٌ ثابتُ الاسم والسعر (معزول مالياً) ──
   bool hasAnalysis = false;
@@ -166,12 +169,23 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
     // م390 — المرشَّحُ أو رقمُه القائم، بعد أوّل إطار (يحتاج ref).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      setState(() => fileCodeCtl.text = suggestedFileCode(
-            ref.read(reposProvider),
-            name: widget.name,
-            phone: widget.phone,
-            fingerprint: HardwareId.raw ?? '',
-          ));
+      try {
+        final repos = ref.read(reposProvider);
+        final row = visitSelectionRow(repos,
+            name: widget.name, phone: widget.phone);
+        selectedPatientId = '${row?['id'] ?? ''}';
+        _originalFileCode = '${row?['file_code'] ?? ''}'.trim();
+        setState(() {
+          if (!fileCodeEdited) {
+            fileCodeCtl.text = _originalFileCode.isNotEmpty
+                ? _originalFileCode
+                : nextFreeFileCode(repos, fingerprint: HardwareId.raw ?? '');
+          }
+        });
+      } on ArgumentError catch (e) {
+        _identityError = '${e.message}';
+        _snack(_identityError!);
+      }
     });
     final cfg = ref.read(appConfigProvider);
     // م236 — الافتراضُ من القائمة الفعّالة (المرتدَّة عند الفراغ)، فلا
@@ -316,13 +330,31 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
     }
     if (!mounted) return;
     final ip = isProsthetic(service);
+    late SaveRecordResult result;
     try {
       final repos = ref.read(reposProvider);
       final cfg = ref.read(appConfigProvider);
-      saveNewRecord(
+      if (_identityError != null) throw ArgumentError(_identityError);
+      if (selectedPatientId.isEmpty) {
+        visitSelectionRow(repos, name: widget.name, phone: widget.phone);
+      }
+      // Fixed identity: retain its opening code as evidence, not a fresh
+      // candidate. Only an initially uncoded identity needs a final refresh.
+      if (!fileCodeEdited && _originalFileCode.isEmpty) {
+        fileCodeCtl.text = selectedPatientId.isNotEmpty
+            ? nextFreeFileCode(repos, fingerprint: HardwareId.raw ?? '')
+            : suggestedFileCode(repos,
+                name: widget.name,
+                phone: widget.phone,
+                fingerprint: HardwareId.raw ?? '');
+      }
+      result = saveNewRecord(
         repos,
         cfg,
         SaveRecordInput(
+          selectedPatientId: selectedPatientId,
+          expectedFileCode: fileCodeCtl.text,
+          fileCodeEdited: fileCodeEdited,
           name: widget.name,
           date: date,
           incomeDate: incomeDay,
@@ -367,6 +399,7 @@ class _QuickVisitSheetState extends ConsumerState<_QuickVisitSheet> {
       ref.read(reposProvider),
       name: widget.name,
       phone: widget.phone,
+      patientId: result.patientId,
       typed: fileCodeCtl.text,
       edited: fileCodeEdited,
       fingerprint: HardwareId.raw ?? '',

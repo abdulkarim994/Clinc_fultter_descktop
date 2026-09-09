@@ -22,6 +22,8 @@ import '../../core/utils/js_compat.dart';
 import '../print/treatment_tables.dart' show formatNumber;
 import 'archive_store.dart' show PatientArchiveStore;
 import 'clinic_scope.dart' show medicalScopedKey;
+import 'file_code_field.dart' show patientRowFor;
+import '../../core/utils/ar_normalize.dart' show normAr, normPhone;
 import 'patient_profile_screen.dart' hide JMap;
 import '../finance/money_tables.dart'
     show dbNameSearchProvider, moneyTablesProvider, patientsPageEnabledProvider;
@@ -39,6 +41,49 @@ import 'file_code_scan.dart'
 import 'quick_visit_sheet.dart' show showQuickVisitSheet;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+
+/// Capture before opening an editor. A display name / aggregated first phone is
+/// not an exact selection when several registry rows share that name. Leave
+/// unresolved selections to the transactional backend guard, never pick first.
+({String? patientId, String? phone, String? phone2}) patientRenameSource(
+  dynamic repos, {
+  required String name,
+  String phone = '',
+  String identity = '',
+}) {
+  String registryPhone(Map<String, Object?> row) {
+    final value = '${row['phone'] ?? ''}';
+    if (normPhone(value).isNotEmpty) return value;
+    final id = '${row['id'] ?? ''}';
+    return id.startsWith('p:') ? id.split(':')[1] : '';
+  }
+
+  final selectedPhone = identity.startsWith('p:')
+      ? normPhone(identity.substring(2))
+      : identity == 'none' ? '' : null;
+  final candidates = (repos.patients.getAll() as List)
+      .cast<Map<String, Object?>>()
+      .where((r) => !jsTruthy(r['_deleted']) &&
+          normAr('${r['name'] ?? ''}').trim() == normAr(name).trim() &&
+          (selectedPhone == null || normPhone(registryPhone(r)) == selectedPhone))
+      .toList();
+  if (candidates.length != 1) {
+    return (patientId: null, phone: selectedPhone, phone2: null);
+  }
+  final only = candidates.single;
+  final row = patientRowFor(repos, name: name,
+      phone: '${only['phone'] ?? phone}');
+  // The helper may take a legacy direct-ID shortcut; accept it only when it
+  // agrees with the unique registry candidate, otherwise use no exact ID.
+  if (row == null || row['id'] != only['id']) {
+    return (patientId: null, phone: selectedPhone, phone2: null);
+  }
+  return (
+    patientId: '${row['id']}',
+    phone: registryPhone(row),
+    phone2: '${row['phone2'] ?? ''}',
+  );
+}
 
 /// نبضة إعادة قراءة بعد كتابات المرضى/السجلات.
 final patientsRevProvider = StateProvider<int>((ref) => 0);
@@ -1679,9 +1724,15 @@ class _ClinicPatientsScreenState
       return '';
     }
 
+    final source = patientRenameSource(repos,
+        name: p.agg.name, phone: p.agg.phone, identity: p.agg.identity);
+    final sourcePatientId = source.patientId;
+    final originalSourcePhone = source.phone;
     final nameCtl = TextEditingController(text: p.agg.name);
-    final phoneCtl = TextEditingController(text: firstWith('phone'));
-    final phone2Ctl = TextEditingController(text: firstWith('phone2'));
+    final phoneCtl = TextEditingController(
+        text: originalSourcePhone ?? firstWith('phone'));
+    final phone2Ctl = TextEditingController(
+        text: source.phone2 ?? firstWith('phone2'));
 
     final ok = await showDialog<bool>(
       context: context,
@@ -1725,21 +1776,33 @@ class _ClinicPatientsScreenState
         ],
       ),
     );
-    if (ok != true) return;
-    final touched = editPatientCascade(
-      repos,
-      origName: p.agg.name,
-      newName: nameCtl.text,
-      phone: phoneCtl.text.trim(),
-      phone2: phone2Ctl.text.trim(),
-      clinic: widget.clinicName, // م35 — محصور بعيادة الشاشة.
-      identity: p.agg.identity, // م-عزل الهوية — لا يمسّ السميّ.
-    );
+    if (ok != true || !mounted) return;
+    late final CascadeResult res;
+    try {
+      res = editPatientCascadeDetailed(
+        repos,
+        sourcePatientId: sourcePatientId,
+        sourcePhone: originalSourcePhone,
+        origName: p.agg.name,
+        newName: nameCtl.text,
+        phone: phoneCtl.text.trim(),
+        phone2: phone2Ctl.text.trim(),
+        clinic: widget.clinicName, // م35 — محصور بعيادة الشاشة.
+        identity: p.agg.identity, // م-عزل الهوية — لا يمسّ السميّ.
+      );
+    } catch (_) {
+      _snack('تعذّر تحديث بيانات المريض — لم تُحفظ التغييرات. أعد المحاولة');
+      return;
+    }
+    if (res.blocked) {
+      _snack('لم تُحفظ التغييرات: ${res.message}');
+      return;
+    }
     ref.read(patientsRevProvider.notifier).state++;
     // ترحيل treatmentPlans مع الاسم يكتب app.config — نبضة الإعدادات
     // تعيد بناء سطر «خطة علاج: س/ص» على البطاقات فوراً.
     ref.read(configRevProvider.notifier).state++;
-    _snack('تم تحديث بيانات المريض ($touched صفاً)');
+    _snack('تم تحديث بيانات المريض (${res.rows} صفاً)');
   }
 }
 

@@ -73,6 +73,13 @@ void main() {
     return v.isEmpty ? null : v;
   }
 
+  String dump() => jsonEncode({
+    for (final row in db.query(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    ))
+      '${row['name']}': db.query('SELECT * FROM "${row['name']}"'),
+  });
+
   // ══════════════════════════════════════════════════════════════════════
   group('م387/أ — 🔴 الرقمُ يبقى مع المريض بعد تصحيح اسمه', () {
     test('🔴 الحالةُ الطبيعية: الرقمُ يتبع الاسمَ الجديد', () {
@@ -126,29 +133,44 @@ void main() {
             'file_code': '105GH'});
       repos.records.upsertLocal({'id': 'r3', 'name': 'سارة', 'clinic': 'ع1'});
 
+      final before = dump();
+      final writes = db.queryFirst('SELECT total_changes() AS n')!['n'];
       final res = editPatientCascadeDetailed(repos,
           origName: 'سارة', newName: 'سارة علي', clinic: 'ع1');
 
       expect(res.fileCodeBlocked, isTrue,
           reason: '🔴 لم يُخبَر المستخدمُ أنّ رقماً لم يُنقل');
       expect(res.fileCodeMoved, isFalse);
+      expect(res.blocked, isTrue);
+      expect(res.rows, 0);
+      expect(dump(), before);
+      expect(db.queryFirst('SELECT total_changes() AS n')!['n'], writes);
       // الرقمان باقيان كما هما — لا إهدارَ ولا خلط.
       expect(codeOf('سارة'), '104EF', reason: '🔴 أُهدر رقمُ الملفِّ القديم');
       expect(codeOf('سارة علي'), '105GH',
           reason: '🔴 دُهس رقمُ الملفِّ الهدف');
     });
 
-    test('اسمٌ جديدٌ بلا رقمٍ يأخذ رقمَ القديم (ليس دمجاً — الهدفُ فارغ)', () {
+    test('m399: existing uncoded destination blocks rename with zero writes', () {
       repos.patients
           .upsertLocal({'id': 'ليان', 'name': 'ليان', 'file_code': '106KL'});
       repos.patients.upsertLocal({'id': 'ليان حسن', 'name': 'ليان حسن'});
       repos.records.upsertLocal({'id': 'r4', 'name': 'ليان', 'clinic': 'ع1'});
 
+      final before = dump();
+      final writes = db.queryFirst('SELECT total_changes() AS n')!['n'];
       final res = editPatientCascadeDetailed(repos,
           origName: 'ليان', newName: 'ليان حسن', clinic: 'ع1');
 
-      expect(res.fileCodeMoved, isTrue);
-      expect(codeOf('ليان حسن'), '106KL');
+      expect(res.blocked, isTrue);
+      expect(res.fileCodeBlocked, isTrue);
+      expect(res.fileCodeMoved, isFalse);
+      expect(res.rows, 0);
+      expect(codeOf('ليان'), '106KL');
+      expect(codeOf('ليان حسن'), isNull);
+      expect(repos.records.getById('r4')!['name'], 'ليان');
+      expect(dump(), before);
+      expect(db.queryFirst('SELECT total_changes() AS n')!['n'], writes);
     });
 
     test('ومريضٌ بلا رقمٍ: التسميةُ تعمل ولا تُعلن نقلاً', () {

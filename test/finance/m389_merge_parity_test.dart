@@ -151,7 +151,7 @@ void main() {
           'id': names[i],
           'name': names[i],
           'phone': '09${(100000 + i)}',
-          'file_code': '${150 + i}AB',
+          'file_code': '${i < 2 ? 150 : 150 + i}AB',
         });
       }
       // ٣٠٠٠ سجلٍّ بمبالغَ ذاتِ قروشٍ غيرِ مستديرة.
@@ -222,7 +222,7 @@ void main() {
 
       // ── ① الدمج ─────────────────────────────────────────────────────
       final m = mergePatients(repos,
-          from: s.a, into: s.b, keptCode: '151AB');
+          from: s.a, into: s.b, keptCode: '150AB');
       expect(m.outcome, MergeOutcome.done, reason: 'لم يكتمل الدمج');
       expect(m.rows, greaterThan(0));
 
@@ -233,7 +233,7 @@ void main() {
       // ── ② وأثرُ الدمجِ **وقع فعلاً** (وإلا فالتكافؤُ تكافؤُ لا-عمل) ──
       expect(repos.patients.getById(s.a), isNull,
           reason: 'الملفُّ الذاهبُ ما زال قائماً ⇒ لم يُدمج شيء');
-      expect('${repos.patients.getById(s.b)?['file_code']}', '151AB');
+      expect('${repos.patients.getById(s.b)?['file_code']}', '150AB');
       final aRows = repos.records
           .getAll()
           .where((r) => '${r['name']}' == s.a)
@@ -255,13 +255,15 @@ void main() {
       // والملفُّ عاد بصفِّه ورقمِه.
       expect(repos.patients.getById(s.a), isNotNull);
       expect('${repos.patients.getById(s.a)?['file_code']}', '150AB');
-      expect('${repos.patients.getById(s.b)?['file_code']}', '151AB');
+      expect('${repos.patients.getById(s.b)?['file_code']}', '150AB');
     });
 
     test('🔴 والمصروفاتُ لا تُلمس إطلاقاً — لا ترتبط بمريض', () {
       final s = seed6000();
       final before = repos.expenses.getAll().map(jsonEncode).toList()..sort();
-      mergePatients(repos, from: s.a, into: s.b, keptCode: '150AB');
+      final merged = mergePatients(repos, from: s.a, into: s.b, keptCode: '150AB');
+      expect(merged.outcome, MergeOutcome.done);
+      expect(merged.rows, greaterThan(0));
       final after = repos.expenses.getAll().map(jsonEncode).toList()..sort();
       expect(after, before,
           reason: '🔴 الدمجُ لمس المصروفات ⇒ اكتساحٌ أوسعُ من نطاقه');
@@ -296,7 +298,9 @@ void main() {
           .toList()
         ..sort();
       expect(third, isNotEmpty, reason: 'تهيئة');
-      mergePatients(repos, from: s.a, into: s.b, keptCode: '150AB');
+      final merged = mergePatients(repos, from: s.a, into: s.b, keptCode: '150AB');
+      expect(merged.outcome, MergeOutcome.done);
+      expect(merged.rows, greaterThan(0));
       final after = repos.records
           .getAll()
           .where((r) => '${r['name']}' == 'مريض7')
