@@ -116,40 +116,75 @@ void main() {
         reason: key,
       );
     }
-    for (final text in [
-      'رقم الملف: 400AB',
-      'رقم الهاتف: 0911111111',
-      'العمر: 35',
-      'طبي: عرض المزيد',
-    ]) {
-      expect(find.text(text), findsOneWidget, reason: 'سطر واحد: $text');
+    final expectedLines = <String, String>{
+      'pp-header-file-code': 'رقم الملف: 400AB',
+      'pp-header-phone': 'رقم الهاتف: 0911111111',
+      'pp-header-age': 'العمر: 35',
+      'pp-header-medical': 'طبي: عرض المزيد',
+    };
+    for (final entry in expectedLines.entries) {
+      final cell = find.byKey(Key(entry.key));
+      final text = find.descendant(of: cell, matching: find.byType(Text));
+      expect(
+        text,
+        findsOneWidget,
+        reason: '${entry.key}: نص واحد لا عنوان وقيمة',
+      );
+      final widget = tester.widget<Text>(text);
+      expect(
+        widget.textSpan,
+        isNotNull,
+        reason: '${entry.key}: Text.rich واحد',
+      );
+      expect(widget.maxLines, 1, reason: '${entry.key}: لا التفاف للسطر');
+      final actual = widget.textSpan!.toPlainText().replaceAll('\u200e', '');
+      expect(
+        actual,
+        entry.value,
+        reason: '${entry.key}: التسمية والقيمة في النص نفسه',
+      );
     }
-    expect(
-      find.text('الملف'),
-      findsNothing,
-      reason: 'لا عنوان مستقل فوق قيمة رقم الملف',
+    final codeText = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const Key('pp-header-file-code')),
+        matching: find.byType(Text),
+      ),
     );
-    expect(
-      find.text('رقم الملف:'),
-      findsNothing,
-      reason: 'فصل العنوان عن القيمة لا يمر',
-    );
-    final codeText = tester.widget<Text>(find.text('رقم الملف: 400AB'));
-    expect(
-      codeText.style?.fontWeight,
-      FontWeight.w900,
-      reason: 'رقم الملف هو الأبرز',
-    );
-    expect(
-      codeText.style?.fontSize,
-      greaterThan(13),
-      reason: 'رقم الملف أكبر من بقية القيم',
-    );
+    expect(codeText.style?.fontWeight, FontWeight.w900);
+    expect(codeText.style?.fontSize, 16);
     expect(
       find.byKey(const Key('pp-file-code-manual')),
       findsNothing,
       reason: 'لا زر إدخال يدوي ظاهر',
     );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('pp-header-file-code')),
+        matching: find.byIcon(Icons.print_rounded),
+      ),
+      findsOneWidget,
+      reason: 'زر الطباعة الوظيفي الوحيد داخل خلية رقم الملف',
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('pp-header-phone')),
+        matching: find.byIcon(Icons.call_rounded),
+      ),
+      findsOneWidget,
+      reason: 'زر الاتصال الوظيفي الوحيد داخل خلية الهاتف',
+    );
+    for (final decorativeIcon in [
+      Icons.folder_rounded,
+      Icons.phone_rounded,
+      Icons.cake_rounded,
+      Icons.medical_information_rounded,
+    ]) {
+      expect(
+        find.descendant(of: card, matching: find.byIcon(decorativeIcon)),
+        findsNothing,
+        reason: 'لا أيقونة تعريفية مكررة في خلايا البيانات',
+      );
+    }
   }
 
   void expectCellGeometry(WidgetTester tester) {

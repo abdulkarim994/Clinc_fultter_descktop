@@ -1289,16 +1289,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               phoneVisible && headerPhone.isNotEmpty
                               ? headerPhone
                               : '—';
-                          // م403 — كل حقيقة سطر بصري واحد: الأيقونة ثم
-                          // «التسمية: القيمة». لا عنوان فوق قيمة داخل الخلية.
+                          // م404 — كل حقيقة عبارة عن نص غني واحد «التسمية: القيمة».
+                          // لا أيقونات تعريفية: فقط فعل الطباعة/الاتصال الوظيفي.
                           final fileCodeCell = _profileHeaderCell(
                             key: const Key('pp-header-file-code'),
-                            icon: Icons.folder_rounded,
                             child: _fileCodeLine(patient),
                           );
                           final phoneCell = _profileHeaderCell(
                             key: const Key('pp-header-phone'),
-                            icon: Icons.phone_rounded,
                             child: Semantics(
                               hint: 'اضغط مرتين لتعديل الهاتف',
                               child: GestureDetector(
@@ -1306,13 +1304,19 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 behavior: HitTestBehavior.opaque,
                                 onDoubleTap: () =>
                                     _editPatientData(focusPhone: true),
-                                child: Text(
-                                  'رقم الهاتف: $phoneValue',
-                                  maxLines: 2,
+                                child: Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      const TextSpan(text: 'رقم الهاتف: '),
+                                      // تعزل علامات LTR الرقم داخل نص RTL.
+                                      TextSpan(text: '\u200e$phoneValue\u200e'),
+                                    ],
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
                                     fontSize: 13,
-                                    height: 1.2,
                                     fontWeight: FontWeight.w700,
                                     color: GlassColors.of(context).ink,
                                   ),
@@ -1345,20 +1349,22 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           );
                           final ageCell = _profileHeaderCell(
                             key: const Key('pp-header-age'),
-                            icon: Icons.cake_rounded,
                             child: Semantics(
                               hint: 'اضغط مرتين لفتح المعلومات الطبية',
                               child: GestureDetector(
                                 key: const Key('pp-age-medical-target'),
                                 behavior: HitTestBehavior.opaque,
                                 onDoubleTap: _openMedical,
-                                child: Text(
-                                  'العمر: ${headerAge.isEmpty ? '—' : headerAge}',
-                                  maxLines: 2,
+                                child: Text.rich(
+                                  TextSpan(
+                                    text:
+                                        'العمر: ${headerAge.isEmpty ? '—' : headerAge}',
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
                                     fontSize: 13,
-                                    height: 1.2,
                                     fontWeight: FontWeight.w700,
                                     color: GlassColors.of(context).ink,
                                   ),
@@ -1368,7 +1374,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           );
                           final medicalCell = _profileHeaderCell(
                             key: const Key('pp-header-medical'),
-                            icon: Icons.medical_information_rounded,
                             child: staffAllowed('patients.medical')
                                 ? TextButton(
                                     key: const Key('pp-medical'),
@@ -1379,7 +1384,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                       tapTargetSize:
                                           MaterialTapTargetSize.shrinkWrap,
                                     ),
-                                    child: const Text('طبي: عرض المزيد'),
+                                    child: const Text.rich(
+                                      TextSpan(text: 'طبي: عرض المزيد'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   )
                                 : const SizedBox.shrink(),
                           );
@@ -2767,33 +2776,24 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     );
   }
 
-  /// م403 — الخلية نفسها ليست بطاقة مستقلة: سطر واحد متوازن في مركز نصفها.
-  /// عند تكبير الخط قد يلتف السطر كله، لكن لا توجد طبقة عنوان منفصلة عن القيمة.
+  /// م404 — الخلية صفّ مركزي واحد؛ النص الغني يجمع التسمية والقيمة.
   Widget _profileHeaderCell({
     required Key key,
     required Widget child,
     Widget? trailing,
-    IconData? icon,
-  }) {
-    final colors = GlassColors.of(context);
-    return Container(
-      key: key,
-      alignment: Alignment.center,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 15, color: colors.mut),
-            const SizedBox(width: 4),
-          ],
-          Flexible(child: child),
-          if (trailing != null) ...[const SizedBox(width: 3), trailing],
-        ],
-      ),
-    );
-  }
+  }) => Container(
+    key: key,
+    alignment: Alignment.center,
+    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Flexible(child: child),
+        if (trailing != null) ...[const SizedBox(width: 3), trailing],
+      ],
+    ),
+  );
 
   // ═══ م11: لوحة الإجراءات وأفعال الهيدر ═══
 
@@ -4446,13 +4446,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Flexible(
-                child: Text(
-                  'رقم الملف: $code',
-                  maxLines: 2,
+                child: Text.rich(
+                  TextSpan(text: 'رقم الملف: $code'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 16,
-                    height: 1.15,
                     fontWeight: FontWeight.w900,
                     color: GlassColors.of(context).brandIcon,
                   ),
