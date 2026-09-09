@@ -51,7 +51,10 @@ import '../appointments/appointments_tab.dart'
     show BookingFullScreen, apptBookDraftProvider, apptGoDayProvider;
 import '../shell/app_shell.dart' show activeTabProvider;
 import '../appointments/appt_lifecycle.dart'
-    show apptStatusColor, apptStatusLabel, bookingSystemOf,
+    show
+        apptStatusColor,
+        apptStatusLabel,
+        bookingSystemOf,
         patientUpcomingAppointments;
 import '../queue/queue_screen.dart'
     show QueueBoardScreen, queueAddDraftProvider, queueViewProvider;
@@ -78,7 +81,10 @@ import 'patients_logic.dart'
         rowMatchesIdentity,
         treatmentCards;
 import 'patients_tab.dart'
-    show addVisitDraftProvider, homeJumpProvider, patientsRevProvider,
+    show
+        addVisitDraftProvider,
+        homeJumpProvider,
+        patientsRevProvider,
         patientRenameSource;
 import 'profile_actions.dart'
     show deleteEntryCascade, deletePatientData, updateRecAmount;
@@ -526,7 +532,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
     Widget cell(String label, num v, Color color) => Column(
       children: [
-        Text(label, style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2)),
+        Text(
+          label,
+          style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
+        ),
         const SizedBox(height: 2),
         Text(
           n(v),
@@ -550,9 +559,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               ? const Color.fromRGBO(45, 212, 160, .5)
               : const Color.fromRGBO(255, 68, 85, .5),
         ),
-        boxShadow:  [
+        boxShadow: [
           BoxShadow(
-            color: (GlassColors.active(context) ? GlassColors.of(context).brand900.withValues(alpha: .06) : const Color.fromRGBO(10, 48, 36, .06)),
+            color: (GlassColors.active(context)
+                ? GlassColors.of(context).brand900.withValues(alpha: .06)
+                : const Color.fromRGBO(10, 48, 36, .06)),
             blurRadius: 8,
             offset: Offset(0, 2),
           ),
@@ -590,14 +601,18 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w900,
-                                color: (GlassColors.active(context) ? GlassColors.of(context).gold : const Color(0xFFC9A24B)),
+                                color: (GlassColors.active(context)
+                                    ? GlassColors.of(context).gold
+                                    : const Color(0xFFC9A24B)),
                               ),
                             ),
                             _statusChip(isPaid, remaining, total, paid),
                             if (isPros)
                               _miniBadge(
                                 'تركيبات',
-                                (GlassColors.active(context) ? GlassColors.of(context).brandIcon : const Color(0xFF1B5E47)),
+                                (GlassColors.active(context)
+                                    ? GlassColors.of(context).brandIcon
+                                    : const Color(0xFF1B5E47)),
                                 const Color.fromRGBO(27, 94, 71, .1),
                                 const Color.fromRGBO(27, 94, 71, .25),
                               ),
@@ -630,7 +645,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w900,
-                          color: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFDC2626)),
+                          color: (GlassColors.active(context)
+                              ? GlassColors.of(context).red
+                              : const Color(0xFFDC2626)),
                         ),
                       ),
                     ],
@@ -739,8 +756,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                 minHeight: 4,
                 backgroundColor: const Color.fromRGBO(15, 42, 32, .08),
                 color: isPaid
-                    ? (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF1E7A52))
-                    : (GlassColors.active(context) ? GlassColors.of(context).gold : const Color(0xFFC9A24B)),
+                    ? (GlassColors.active(context)
+                          ? GlassColors.of(context).green
+                          : const Color(0xFF1E7A52))
+                    : (GlassColors.active(context)
+                          ? GlassColors.of(context).gold
+                          : const Color(0xFFC9A24B)),
               ),
             ),
           ),
@@ -756,16 +777,30 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: cell('الإجمالي', total, (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB45309))),
+                        child: cell(
+                          'الإجمالي',
+                          total,
+                          (GlassColors.active(context)
+                              ? GlassColors.of(context).orange
+                              : const Color(0xFFB45309)),
+                        ),
                       ),
                       Expanded(
-                        child: cell('المدفوع', paid, (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46))),
+                        child: cell(
+                          'المدفوع',
+                          paid,
+                          (GlassColors.active(context)
+                              ? GlassColors.of(context).green
+                              : const Color(0xFF065F46)),
+                        ),
                       ),
                       Expanded(
                         child: cell(
                           'المتبقي',
                           remaining,
-                          (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFDC2626)),
+                          (GlassColors.active(context)
+                              ? GlassColors.of(context).red
+                              : const Color(0xFFDC2626)),
                         ),
                       ),
                     ],
@@ -780,15 +815,22 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                       minHeight: 8,
                       backgroundColor: const Color.fromRGBO(15, 42, 32, .08),
                       color: isPaid
-                          ? (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF1E7A52))
-                          : (GlassColors.active(context) ? GlassColors.of(context).gold : const Color(0xFFC9A24B)),
+                          ? (GlassColors.active(context)
+                                ? GlassColors.of(context).green
+                                : const Color(0xFF1E7A52))
+                          : (GlassColors.active(context)
+                                ? GlassColors.of(context).gold
+                                : const Color(0xFFC9A24B)),
                     ),
                   ),
                   const SizedBox(height: 4),
                   Center(
                     child: Text(
                       '$pct% مسدد',
-                      style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: GlassColors.of(context).mut2,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -814,20 +856,26 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final (bg, fg, border, label) = isPaid
         ? (
             const Color.fromRGBO(45, 212, 160, .12),
-            (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF1E7A52)),
+            (GlassColors.active(context)
+                ? GlassColors.of(context).green
+                : const Color(0xFF1E7A52)),
             const Color.fromRGBO(45, 212, 160, .28),
             'مسدد',
           )
         : partial
         ? (
             const Color.fromRGBO(255, 149, 0, .12),
-            (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB8860B)),
+            (GlassColors.active(context)
+                ? GlassColors.of(context).orange
+                : const Color(0xFFB8860B)),
             const Color.fromRGBO(255, 149, 0, .28),
             'جزئي',
           )
         : (
             const Color.fromRGBO(255, 68, 85, .12),
-            (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFC0392B)),
+            (GlassColors.active(context)
+                ? GlassColors.of(context).red
+                : const Color(0xFFC0392B)),
             const Color.fromRGBO(255, 68, 85, .28),
             'غير مسدد',
           );
@@ -879,14 +927,22 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 13, color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : const Color(0xFF9C7A2E))),
+              Icon(
+                icon,
+                size: 13,
+                color: (GlassColors.active(context)
+                    ? GlassColors.of(context).goldDark
+                    : const Color(0xFF9C7A2E)),
+              ),
               const SizedBox(width: 5),
               Text(
                 label,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : const Color(0xFF9C7A2E)),
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).goldDark
+                      : const Color(0xFF9C7A2E)),
                 ),
               ),
             ],
@@ -927,7 +983,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     bumpDataRevision(ref); // م-إصلاح — نبض موحّد لكل الشاشات المرتبطة.
     setState(() {});
     if (mounted) {
-      showAppToast(context, outcome.isFull ? 'تم سداد الدين بالكامل!' : 'تم تسجيل الدفعة');
+      showAppToast(
+        context,
+        outcome.isFull ? 'تم سداد الدين بالكامل!' : 'تم تسجيل الدفعة',
+      );
     }
   }
 
@@ -977,7 +1036,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     ),
                     Text(
                       fill(t['msg']),
-                      style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: GlassColors.of(context).mut,
+                      ),
                     ),
                   ],
                 ),
@@ -1079,24 +1141,23 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // يخلط دفعات اليوم الواحد: «دفعة 2» فوق «دفعة 3»).
     final allEntries =
         [
-            ...records.map((r) => ({...r, '_kind': 'r'})),
-            ...pros.map((p) => ({...p, '_kind': 'p'})),
-          ]
-              // نظام «التحاليل» — صف التحليل معزولٌ عن قائمة سجلات الملف
-              // (لا يظهر كسجلٍ علاجي؛ دخله المخبري خارج المالية العامة).
-              // 🔴 م382 — **أُرجع كما كان بأمر المالك**: «قيمةُ 3,000
-              //   الدَّينُ الحقيقيُّ لا تضيفها بالسجلات — بالسجلات تظهر
-              //   الدفعاتُ فقط».
-              //
-              //   وقاعدتي في م380/هـ كانت **معطوبةً أصلاً**: قرأت
-              //   `row['debtId']` وهو **فارغٌ في أصل الدَّين** — فالربطُ من
-              //   جهة الدَّين (`d['prostheticId'] == e['id']`، انظر :1903)
-              //   لا من جهة الصفّ. ⇒ ظنّت «لا دفعاتَ له» فأظهرت دَينَ
-              //   3,000 **ومعه دفعتاه** = ازدواجُ العدّ الذي زعمتُ حراستَه.
-              //   (ومرّرتُ `debts` إلى الدالّة **ولم أستعملها** إطلاقاً.)
-              .where((r) =>
-                  !jsTruthy(r['isDebt']) && !jsTruthy(r['isAnalysis']))
-              .toList()
+              ...records.map((r) => ({...r, '_kind': 'r'})),
+              ...pros.map((p) => ({...p, '_kind': 'p'})),
+            ]
+            // نظام «التحاليل» — صف التحليل معزولٌ عن قائمة سجلات الملف
+            // (لا يظهر كسجلٍ علاجي؛ دخله المخبري خارج المالية العامة).
+            // 🔴 م382 — **أُرجع كما كان بأمر المالك**: «قيمةُ 3,000
+            //   الدَّينُ الحقيقيُّ لا تضيفها بالسجلات — بالسجلات تظهر
+            //   الدفعاتُ فقط».
+            //
+            //   وقاعدتي في م380/هـ كانت **معطوبةً أصلاً**: قرأت
+            //   `row['debtId']` وهو **فارغٌ في أصل الدَّين** — فالربطُ من
+            //   جهة الدَّين (`d['prostheticId'] == e['id']`، انظر :1903)
+            //   لا من جهة الصفّ. ⇒ ظنّت «لا دفعاتَ له» فأظهرت دَينَ
+            //   3,000 **ومعه دفعتاه** = ازدواجُ العدّ الذي زعمتُ حراستَه.
+            //   (ومرّرتُ `debts` إلى الدالّة **ولم أستعملها** إطلاقاً.)
+            .where((r) => !jsTruthy(r['isDebt']) && !jsTruthy(r['isAnalysis']))
+            .toList()
           // م113 — بالتاريخ أولاً (الأحدث أعلى) ثم الأحدث نشاطاً ضمن اليوم.
           ..sort(byDateNewestFirst);
 
@@ -1148,69 +1209,125 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   // محاذاةً للحواف نفسها — تناسق عام.
                   padding: const EdgeInsets.fromLTRB(9, 8, 9, 24),
                   children: [
-                    // م400 — الترويسة طبقاتٌ واضحة: تحكمٌ أولاً ثم حقائق المريض.
-                    Row(
+                    // م402 — صف تحكم مضغوط: الاسم والعيادة في المركز نفسه،
+                    // والحقائق العملية فقط في بطاقة هوية واحدة تحته.
+                    SizedBox(
                       key: const Key('pp-header-controls'),
-                      children: [
-                        _headerControl(
-                          key: const Key('pp-back'),
-                          icon: Icons.arrow_back_rounded,
-                          tooltip: 'رجوع',
-                          onTap: () => Navigator.of(context).maybePop(),
-                        ),
-                        const Spacer(),
-                        _headerControl(
-                          key: const Key('pp-actions'),
-                          icon: Icons.more_vert_rounded,
-                          tooltip: 'الإجراءات',
-                          emphasized: true,
-                          onTap: _openActionsSheet,
-                        ),
-                      ],
+                      height: 54,
+                      child: Row(
+                        children: [
+                          _headerControl(
+                            key: const Key('pp-back'),
+                            icon: Icons.arrow_back_rounded,
+                            tooltip: 'رجوع',
+                            onTap: () => Navigator.of(context).maybePop(),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  flex: 3,
+                                  child: Text(
+                                    name,
+                                    key: const Key('pp-header-name'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w900,
+                                      color: GlassColors.of(context).brandText,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: Text(
+                                    clinic.isEmpty ? '—' : clinic,
+                                    key: const Key('pp-header-clinic'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: GlassColors.of(context).mut,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          _headerControl(
+                            key: const Key('pp-actions'),
+                            icon: Icons.more_vert_rounded,
+                            tooltip: 'الإجراءات',
+                            emphasized: true,
+                            onTap: _openActionsSheet,
+                          ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 6),
-                    // م401 — هوية المريض كتلة واحدة مباشرةً تحت صف التحكم؛ لا
-                    // بطاقات حقول متفرقة بين الشريط الأحمر والملخص المالي.
+                    const SizedBox(height: 4),
                     Container(
                       key: const Key('pp-identity-card'),
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
                       decoration: BoxDecoration(
                         color: GlassColors.of(context).surface,
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(color: GlassColors.of(context).line),
                       ),
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
+                      child: Builder(
+                        builder: (context) {
                           final phoneVisible = staffAllowed('patients.phones');
                           final phoneValue =
                               phoneVisible && headerPhone.isNotEmpty
                               ? headerPhone
                               : '—';
-                          final nameCell = _profileHeaderCell(
-                            key: const Key('pp-header-name'),
-                            label: 'المريض',
-                            value: name,
-                            prominent: true,
-                          );
-                          final clinicCell = _profileHeaderCell(
-                            key: const Key('pp-header-clinic'),
-                            label: 'العيادة',
-                            value: clinic.isEmpty ? '—' : clinic,
-                          );
                           final fileCodeCell = _profileHeaderCell(
                             key: const Key('pp-header-file-code'),
-                            label: 'رقم الملف',
+                            label: 'الملف',
+                            icon: Icons.folder_rounded,
                             child: _fileCodeLine(patient),
                           );
                           final phoneCell = _profileHeaderCell(
                             key: const Key('pp-header-phone'),
                             label: 'الهاتف',
-                            value: phoneValue,
+                            icon: Icons.phone_rounded,
+                            child: Semantics(
+                              hint: 'اضغط مرتين لتعديل الهاتف',
+                              child: GestureDetector(
+                                key: const Key('pp-phone-edit-target'),
+                                behavior: HitTestBehavior.opaque,
+                                onDoubleTap: () =>
+                                    _editPatientData(focusPhone: true),
+                                child: Text(
+                                  phoneValue,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: GlassColors.of(context).ink,
+                                  ),
+                                ),
+                              ),
+                            ),
                             trailing: headerPhone.isEmpty
                                 ? null
                                 : IconButton(
                                     key: const Key('pp-call'),
                                     tooltip: 'اتصال',
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints.tightFor(
+                                      width: 32,
+                                      height: 32,
+                                    ),
                                     visualDensity: VisualDensity.compact,
                                     onPressed: () => launchUrl(
                                       Uri.parse(
@@ -1228,111 +1345,74 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           final ageCell = _profileHeaderCell(
                             key: const Key('pp-header-age'),
                             label: 'العمر',
-                            value: headerAge.isEmpty ? '—' : headerAge,
-                          );
-                          final medicalCell = staffAllowed('patients.medical')
-                              ? _profileHeaderCell(
-                                  key: const Key('pp-header-medical'),
-                                  label: 'المعلومات الطبية',
-                                  child: Align(
-                                    alignment: AlignmentDirectional.centerStart,
-                                    child: TextButton(
-                                      key: const Key('pp-medical'),
-                                      onPressed: _openMedical,
-                                      style: TextButton.styleFrom(
-                                        padding: EdgeInsets.zero,
-                                        minimumSize: Size.zero,
-                                        tapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
-                                      ),
-                                      child: Wrap(
-                                        spacing: 4,
-                                        runSpacing: 2,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        children: [
-                                          Icon(
-                                            Icons.info_outline_rounded,
-                                            size: 18,
-                                            color: GlassColors.of(
-                                              context,
-                                            ).brandIcon,
-                                          ),
-                                          const Text('عرض وتعديل'),
-                                        ],
-                                      ),
-                                    ),
+                            icon: Icons.cake_rounded,
+                            child: Semantics(
+                              hint: 'اضغط مرتين لفتح المعلومات الطبية',
+                              child: GestureDetector(
+                                key: const Key('pp-age-medical-target'),
+                                behavior: HitTestBehavior.opaque,
+                                onDoubleTap: _openMedical,
+                                child: Text(
+                                  headerAge.isEmpty ? '—' : headerAge,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: GlassColors.of(context).ink,
                                   ),
-                                )
-                              : null;
-                          final divider = Divider(
-                            height: 14,
-                            color: GlassColors.of(context).line,
+                                ),
+                              ),
+                            ),
                           );
-                          if (isDesktopUi(context)) {
-                            return Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                          final medicalCell = _profileHeaderCell(
+                            key: const Key('pp-header-medical'),
+                            label: 'طبي',
+                            icon: Icons.medical_information_rounded,
+                            child: staffAllowed('patients.medical')
+                                ? TextButton(
+                                    key: const Key('pp-medical'),
+                                    onPressed: _openMedical,
+                                    style: TextButton.styleFrom(
+                                      padding: EdgeInsets.zero,
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    child: const Text('عرض المزيد'),
+                                  )
+                                : const SizedBox.shrink(),
+                          );
+                          // الخلايا تنمو عند تكبير الخط بدلاً من أن تقطع
+                          // محتواها داخل ارتفاع ثابت؛ وتبقى 54 في المقياس الطبيعي.
+                          Widget row(Widget left, Widget right) =>
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minHeight: 54,
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
-                                    Expanded(flex: 2, child: nameCell),
-                                    const SizedBox(width: 14),
-                                    Expanded(child: clinicCell),
-                                    const SizedBox(width: 14),
-                                    Expanded(child: fileCodeCell),
+                                    Expanded(child: left),
+                                    Container(
+                                      width: 1,
+                                      height: 34,
+                                      color: GlassColors.of(context).line,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(child: right),
                                   ],
                                 ),
-                                divider,
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(child: phoneCell),
-                                    const SizedBox(width: 14),
-                                    Expanded(child: ageCell),
-                                    if (medicalCell != null) ...[
-                                      const SizedBox(width: 14),
-                                      Expanded(child: medicalCell),
-                                    ],
-                                  ],
-                                ),
-                              ],
-                            );
-                          }
-                          final half = (constraints.maxWidth - 8) / 2;
-                          // لا نحبس الكود والطباعة والتحرير في نصف ضيق؛ ينتقل
-                          // للكامل عند العرض الصغير ليظل كل شيء داخل البطاقة.
-                          final fileCodeWidth = half < 180
-                              ? constraints.maxWidth
-                              : half;
+                              );
                           return Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              nameCell,
-                              divider,
-                              Wrap(
-                                key: const Key('pp-identity-phone-layout'),
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  SizedBox(width: half, child: clinicCell),
-                                  SizedBox(
-                                    width: fileCodeWidth,
-                                    child: fileCodeCell,
-                                  ),
-                                ],
+                              row(fileCodeCell, phoneCell),
+                              Divider(
+                                height: 1,
+                                color: GlassColors.of(context).line,
                               ),
-                              divider,
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  SizedBox(width: half, child: phoneCell),
-                                  SizedBox(width: half, child: ageCell),
-                                  if (medicalCell != null)
-                                    SizedBox(width: half, child: medicalCell),
-                                ],
-                              ),
+                              row(ageCell, medicalCell),
                             ],
                           );
                         },
@@ -1340,664 +1420,803 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     ),
                     const SizedBox(height: 8),
                     // ── بطاقة الملخص القابلة للطي (م65) — توفير مساحة: الشريط
-                  // المضغوط يعرض الخلاصة بسطر واحد، واللمس يوسع للبطاقة الكاملة
-                  // بترتيب PatientProfile.vue الحرفي. ──
-                  Card(
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(
-                      children: [
-                        InkWell(
-                          key: const Key('pp-summary-toggle'),
-                          onTap: () =>
-                              setState(() => summaryOpen = !summaryOpen),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: summaryOpen
-                                      ? Text(
-                                          'الملخص المالي',
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: GlassColors.of(context).mut,
-                                          ),
-                                        )
-                                      // م202 — المضغوط على الكمبيوتر:
-                                      // `FittedBox` كان يُصغّر السطرَ كله
-                                      // ليتّسع في عرض الهاتف؛ وفي لوحٍ عريض
-                                      // يترك النصَّ صغيراً وسْطَ فراغٍ واسع.
-                                      // على الكمبيوتر نتركه بمقاسه الطبيعي
-                                      // مع فواصلَ أوسع — «معلومات واضحة بدون
-                                      // فراغات كبيرة».
-                                      : isDesktopUi(context)
-                                      ? Row(
-                                          key: const Key('pp-mini-wide'),
-                                          children: [
-                                            _miniStat(
-                                              'الإجمالي',
-                                              // م235 — يضمّ قيمةَ التحاليل.
-                                              n(agg.grossTotal + anal),
-                                              GlassColors.of(context).mut,
+                    // المضغوط يعرض الخلاصة بسطر واحد، واللمس يوسع للبطاقة الكاملة
+                    // بترتيب PatientProfile.vue الحرفي. ──
+                    Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        children: [
+                          InkWell(
+                            key: const Key('pp-summary-toggle'),
+                            onTap: () =>
+                                setState(() => summaryOpen = !summaryOpen),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: summaryOpen
+                                        ? Text(
+                                            'الملخص المالي',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: GlassColors.of(
+                                                context,
+                                              ).mut,
                                             ),
-                                            const SizedBox(width: 14),
-                                            _miniStat(
-                                              'المدفوع',
-                                              n(agg.total + anal),
-                                              (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46)),
-                                            ),
-                                            const SizedBox(width: 14),
-                                            _miniStat(
-                                              'الديون',
-                                              agg.debtRemaining > 0
-                                                  ? n(agg.debtRemaining)
-                                                  : '0',
-                                              agg.debtRemaining > 0
-                                                  ? GlassColors.of(context).red
-                                                  : (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
-                                            ),
-                                            if (stages.isNotEmpty) ...[
-                                              const SizedBox(width: 14),
-                                              Text(
-                                                'خطة $tpDone/${stages.length}',
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
-                                                ),
-                                              ),
-                                            ],
-                                          ],
-                                        )
-                                      : FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          alignment:
-                                              AlignmentDirectional.centerStart,
-                                          child: Row(
+                                          )
+                                        // م202 — المضغوط على الكمبيوتر:
+                                        // `FittedBox` كان يُصغّر السطرَ كله
+                                        // ليتّسع في عرض الهاتف؛ وفي لوحٍ عريض
+                                        // يترك النصَّ صغيراً وسْطَ فراغٍ واسع.
+                                        // على الكمبيوتر نتركه بمقاسه الطبيعي
+                                        // مع فواصلَ أوسع — «معلومات واضحة بدون
+                                        // فراغات كبيرة».
+                                        : isDesktopUi(context)
+                                        ? Row(
+                                            key: const Key('pp-mini-wide'),
                                             children: [
                                               _miniStat(
                                                 'الإجمالي',
-                                                // م235 — يضمّ التحاليل.
+                                                // م235 — يضمّ قيمةَ التحاليل.
                                                 n(agg.grossTotal + anal),
                                                 GlassColors.of(context).mut,
                                               ),
-                                              _miniDot(),
+                                              const SizedBox(width: 14),
                                               _miniStat(
                                                 'المدفوع',
                                                 n(agg.total + anal),
-                                                (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46)),
+                                                (GlassColors.active(context)
+                                                    ? GlassColors.of(
+                                                        context,
+                                                      ).green
+                                                    : const Color(0xFF065F46)),
                                               ),
-                                              _miniDot(),
+                                              const SizedBox(width: 14),
                                               _miniStat(
                                                 'الديون',
                                                 agg.debtRemaining > 0
                                                     ? n(agg.debtRemaining)
                                                     : '0',
                                                 agg.debtRemaining > 0
-                                                    ? GlassColors.of(context).red
-                                                    : (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
+                                                    ? GlassColors.of(
+                                                        context,
+                                                      ).red
+                                                    : (GlassColors.active(
+                                                            context,
+                                                          )
+                                                          ? GlassColors.of(
+                                                              context,
+                                                            ).green
+                                                          : const Color(
+                                                              0xFF16A34A,
+                                                            )),
                                               ),
                                               if (stages.isNotEmpty) ...[
-                                                _miniDot(),
+                                                const SizedBox(width: 14),
                                                 Text(
                                                   'خطة $tpDone/${stages.length}',
                                                   style: TextStyle(
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w800,
+                                                    color:
+                                                        (GlassColors.active(
+                                                          context,
+                                                        )
+                                                        ? GlassColors.of(
+                                                            context,
+                                                          ).green
+                                                        : const Color(
+                                                            0xFF16A34A,
+                                                          )),
                                                   ),
                                                 ),
                                               ],
                                             ],
+                                          )
+                                        : FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: AlignmentDirectional
+                                                .centerStart,
+                                            child: Row(
+                                              children: [
+                                                _miniStat(
+                                                  'الإجمالي',
+                                                  // م235 — يضمّ التحاليل.
+                                                  n(agg.grossTotal + anal),
+                                                  GlassColors.of(context).mut,
+                                                ),
+                                                _miniDot(),
+                                                _miniStat(
+                                                  'المدفوع',
+                                                  n(agg.total + anal),
+                                                  (GlassColors.active(context)
+                                                      ? GlassColors.of(
+                                                          context,
+                                                        ).green
+                                                      : const Color(
+                                                          0xFF065F46,
+                                                        )),
+                                                ),
+                                                _miniDot(),
+                                                _miniStat(
+                                                  'الديون',
+                                                  agg.debtRemaining > 0
+                                                      ? n(agg.debtRemaining)
+                                                      : '0',
+                                                  agg.debtRemaining > 0
+                                                      ? GlassColors.of(
+                                                          context,
+                                                        ).red
+                                                      : (GlassColors.active(
+                                                              context,
+                                                            )
+                                                            ? GlassColors.of(
+                                                                context,
+                                                              ).green
+                                                            : const Color(
+                                                                0xFF16A34A,
+                                                              )),
+                                                ),
+                                                if (stages.isNotEmpty) ...[
+                                                  _miniDot(),
+                                                  Text(
+                                                    'خطة $tpDone/${stages.length}',
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color:
+                                                          (GlassColors.active(
+                                                            context,
+                                                          )
+                                                          ? GlassColors.of(
+                                                              context,
+                                                            ).green
+                                                          : const Color(
+                                                              0xFF16A34A,
+                                                            )),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
                                           ),
-                                        ),
-                                ),
-                                Icon(
-                                  summaryOpen
-                                      ? Icons.keyboard_arrow_up_rounded
-                                      : Icons.keyboard_arrow_down_rounded,
-                                  size: 19,
-                                  color: GlassColors.of(context).mut,
-                                ),
-                              ],
+                                  ),
+                                  Icon(
+                                    summaryOpen
+                                        ? Icons.keyboard_arrow_up_rounded
+                                        : Icons.keyboard_arrow_down_rounded,
+                                    size: 19,
+                                    color: GlassColors.of(context).mut,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                        if (summaryOpen)
-                          // م202 — **تصميمان مختلفان لا مقياسٌ واحد ممدود.**
-                          // العرضُ يُقاس من الحاوي نفسه لا من النافذة: لوحُ
-                          // التفصيل على الكمبيوتر جزءٌ من شاشةٍ مقسومة، فقد
-                          // يكون 700px داخل نافذةٍ عرضُها 1400 — والاعتماد
-                          // على عرض النافذة كان سيرسم خمسة أعمدةٍ في لوحٍ
-                          // يتّسع لثلاثة.
-                          LayoutBuilder(
-                            builder: (ctx, cons) {
-                              final w = cons.maxWidth;
-                              // م202 — الشكلُ يتبع **العرض المتاح** لا
-                              // المنصّة وحدها: لوحُ التفصيل قد يضيق إلى
-                              // 420px داخل نافذةٍ عرضُها 1600، وثلاثُ خلايا
-                              // أفقية في 420 تفيض (قاسه اختبارُ اللوح
-                              // الضيّق: فيضٌ بـ53 بكسل). فدون العتبة نعود
-                              // للتصميم العمودي — وهذا معنى «تصميمٌ مختلف
-                              // عند الحاجة» لا تصميمٌ واحد مفروض.
-                              final wide = isDesktopUi(context) && w >= 560;
-                              // أعمدةُ بطاقات المعالجات تتبع العرض المتاح
-                              // فعلاً — «استغلال مساحة الشاشة بشكل أفضل».
-                              final cols = w >= 900
-                                  ? 5
-                                  : w >= 700
-                                      ? 4
-                                      : 3;
-                              // ونسبةُ الخلية أعرض على الكمبيوتر ⇒ أقصر.
-                              final ratio = (wide ? 2.1 : 1.7) /
-                                  math.pow(
-                                    MediaQuery.textScalerOf(ctx).scale(10) / 10,
-                                    1.3,
-                                  );
-                              final debtColor = agg.debtRemaining > 0
-                                  ? GlassColors.of(context).red
-                                  : (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A));
-                              return Padding(
-                                padding: EdgeInsets.fromLTRB(
-                                    14, 0, 14, wide ? 10 : 14),
-                                child: Column(
-                                  children: [
-                                    // الملخص المالي الثلاثي.
-                                    Row(
-                                      children: wide
-                                          ? [
-                                              _ppStatWide(
-                                                'الإجمالي',
-                                                // م235 — يضمّ التحاليل.
-                                                n(agg.grossTotal + anal),
-                                                cur,
-                                                GlassColors.of(context).mut,
-                                                key: const Key('pp-total'),
-                                              ),
-                                              _ppStatWide(
-                                                'المدفوع',
-                                                n(agg.total + anal),
-                                                cur,
-                                                (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46)),
-                                                key: const Key('pp-paid'),
-                                              ),
-                                              _ppStatWide(
-                                                'الديون',
-                                                agg.debtRemaining > 0
-                                                    ? n(agg.debtRemaining)
-                                                    : '0',
-                                                agg.debtRemaining > 0
-                                                    ? cur
-                                                    : '',
-                                                debtColor,
-                                                key: const Key('pp-debt'),
-                                                // إبرازُ المتبقّي: هو الرقم
-                                                // الذي يُتّخذ عليه قرار.
-                                                emphasize:
-                                                    agg.debtRemaining > 0,
-                                                onTap: agg.debtRemaining > 0
-                                                    ? () => setState(() =>
-                                                        activeSection =
-                                                            'debts')
-                                                    : null,
-                                              ),
-                                              // خطةُ العلاج في السطر نفسه على
-                                              // الكمبيوتر — سطرٌ مستقل لأربع
-                                              // كلماتٍ إهدارُ ارتفاع.
-                                              if (stages.isNotEmpty)
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                          right: 6),
-                                                  child: Container(
-                                                    key: const Key(
-                                                        'pp-plan-chip'),
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                        horizontal: 10,
-                                                        vertical: 9),
-                                                    decoration: BoxDecoration(
-                                                      color: const Color
-                                                          .fromRGBO(
-                                                          22, 163, 74, .07),
-                                                      borderRadius:
-                                                          BorderRadius
-                                                              .circular(10),
-                                                      border: Border.all(
-                                                          color: const Color
-                                                              .fromRGBO(22,
-                                                              163, 74, .22)),
-                                                    ),
-                                                    child: Row(children: [
-                                                       Icon(
-                                                          Icons
-                                                              .checklist_rounded,
-                                                          size: 13,
-                                                          color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A))),
-                                                      const SizedBox(width: 5),
-                                                      Text(
-                                                        'خطة $tpDone/'
-                                                        '${stages.length}',
-                                                        style: TextStyle(
-                                                          fontSize: 12,
-                                                          fontWeight:
-                                                              FontWeight.w800,
-                                                          color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
+                          if (summaryOpen)
+                            // م202 — **تصميمان مختلفان لا مقياسٌ واحد ممدود.**
+                            // العرضُ يُقاس من الحاوي نفسه لا من النافذة: لوحُ
+                            // التفصيل على الكمبيوتر جزءٌ من شاشةٍ مقسومة، فقد
+                            // يكون 700px داخل نافذةٍ عرضُها 1400 — والاعتماد
+                            // على عرض النافذة كان سيرسم خمسة أعمدةٍ في لوحٍ
+                            // يتّسع لثلاثة.
+                            LayoutBuilder(
+                              builder: (ctx, cons) {
+                                final w = cons.maxWidth;
+                                // م202 — الشكلُ يتبع **العرض المتاح** لا
+                                // المنصّة وحدها: لوحُ التفصيل قد يضيق إلى
+                                // 420px داخل نافذةٍ عرضُها 1600، وثلاثُ خلايا
+                                // أفقية في 420 تفيض (قاسه اختبارُ اللوح
+                                // الضيّق: فيضٌ بـ53 بكسل). فدون العتبة نعود
+                                // للتصميم العمودي — وهذا معنى «تصميمٌ مختلف
+                                // عند الحاجة» لا تصميمٌ واحد مفروض.
+                                final wide = isDesktopUi(context) && w >= 560;
+                                // أعمدةُ بطاقات المعالجات تتبع العرض المتاح
+                                // فعلاً — «استغلال مساحة الشاشة بشكل أفضل».
+                                final cols = w >= 900
+                                    ? 5
+                                    : w >= 700
+                                    ? 4
+                                    : 3;
+                                // ونسبةُ الخلية أعرض على الكمبيوتر ⇒ أقصر.
+                                final ratio =
+                                    (wide ? 2.1 : 1.7) /
+                                    math.pow(
+                                      MediaQuery.textScalerOf(ctx).scale(10) /
+                                          10,
+                                      1.3,
+                                    );
+                                final debtColor = agg.debtRemaining > 0
+                                    ? GlassColors.of(context).red
+                                    : (GlassColors.active(context)
+                                          ? GlassColors.of(context).green
+                                          : const Color(0xFF16A34A));
+                                return Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    14,
+                                    0,
+                                    14,
+                                    wide ? 10 : 14,
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      // الملخص المالي الثلاثي.
+                                      Row(
+                                        children: wide
+                                            ? [
+                                                _ppStatWide(
+                                                  'الإجمالي',
+                                                  // م235 — يضمّ التحاليل.
+                                                  n(agg.grossTotal + anal),
+                                                  cur,
+                                                  GlassColors.of(context).mut,
+                                                  key: const Key('pp-total'),
+                                                ),
+                                                _ppStatWide(
+                                                  'المدفوع',
+                                                  n(agg.total + anal),
+                                                  cur,
+                                                  (GlassColors.active(context)
+                                                      ? GlassColors.of(
+                                                          context,
+                                                        ).green
+                                                      : const Color(
+                                                          0xFF065F46,
+                                                        )),
+                                                  key: const Key('pp-paid'),
+                                                ),
+                                                _ppStatWide(
+                                                  'الديون',
+                                                  agg.debtRemaining > 0
+                                                      ? n(agg.debtRemaining)
+                                                      : '0',
+                                                  agg.debtRemaining > 0
+                                                      ? cur
+                                                      : '',
+                                                  debtColor,
+                                                  key: const Key('pp-debt'),
+                                                  // إبرازُ المتبقّي: هو الرقم
+                                                  // الذي يُتّخذ عليه قرار.
+                                                  emphasize:
+                                                      agg.debtRemaining > 0,
+                                                  onTap: agg.debtRemaining > 0
+                                                      ? () => setState(
+                                                          () => activeSection =
+                                                              'debts',
+                                                        )
+                                                      : null,
+                                                ),
+                                                // خطةُ العلاج في السطر نفسه على
+                                                // الكمبيوتر — سطرٌ مستقل لأربع
+                                                // كلماتٍ إهدارُ ارتفاع.
+                                                if (stages.isNotEmpty)
+                                                  Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                          right: 6,
+                                                        ),
+                                                    child: Container(
+                                                      key: const Key(
+                                                        'pp-plan-chip',
+                                                      ),
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 10,
+                                                            vertical: 9,
+                                                          ),
+                                                      decoration: BoxDecoration(
+                                                        color:
+                                                            const Color.fromRGBO(
+                                                              22,
+                                                              163,
+                                                              74,
+                                                              .07,
+                                                            ),
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              10,
+                                                            ),
+                                                        border: Border.all(
+                                                          color:
+                                                              const Color.fromRGBO(
+                                                                22,
+                                                                163,
+                                                                74,
+                                                                .22,
+                                                              ),
                                                         ),
                                                       ),
-                                                    ]),
+                                                      child: Row(
+                                                        children: [
+                                                          Icon(
+                                                            Icons
+                                                                .checklist_rounded,
+                                                            size: 13,
+                                                            color:
+                                                                (GlassColors.active(
+                                                                  context,
+                                                                )
+                                                                ? GlassColors.of(
+                                                                    context,
+                                                                  ).green
+                                                                : const Color(
+                                                                    0xFF16A34A,
+                                                                  )),
+                                                          ),
+                                                          const SizedBox(
+                                                            width: 5,
+                                                          ),
+                                                          Text(
+                                                            'خطة $tpDone/'
+                                                            '${stages.length}',
+                                                            style: TextStyle(
+                                                              fontSize: 12,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w800,
+                                                              color:
+                                                                  (GlassColors.active(
+                                                                    context,
+                                                                  )
+                                                                  ? GlassColors.of(
+                                                                      context,
+                                                                    ).green
+                                                                  : const Color(
+                                                                      0xFF16A34A,
+                                                                    )),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
                                                   ),
+                                              ]
+                                            : [
+                                                _ppStat(
+                                                  'الإجمالي',
+                                                  // م235 — يضمّ التحاليل.
+                                                  n(agg.grossTotal + anal),
+                                                  cur,
+                                                  GlassColors.of(context).mut,
+                                                  key: const Key('pp-total'),
                                                 ),
-                                            ]
-                                          : [
-                                              _ppStat(
-                                                'الإجمالي',
-                                                // م235 — يضمّ التحاليل.
-                                                n(agg.grossTotal + anal),
-                                                cur,
-                                                GlassColors.of(context).mut,
-                                                key: const Key('pp-total'),
-                                              ),
-                                              _ppStat(
-                                                'المدفوع',
-                                                n(agg.total + anal),
-                                                cur,
-                                                (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46)),
-                                                key: const Key('pp-paid'),
-                                              ),
-                                              _ppStat(
-                                                'الديون',
-                                                agg.debtRemaining > 0
-                                                    ? n(agg.debtRemaining)
-                                                    : '0',
-                                                agg.debtRemaining > 0
-                                                    ? cur
-                                                    : '',
-                                                debtColor,
-                                                key: const Key('pp-debt'),
-                                                onTap: agg.debtRemaining > 0
-                                                    ? () => setState(() =>
-                                                        activeSection =
-                                                            'debts')
-                                                    : null,
-                                              ),
-                                            ],
-                                    ),
-                                    // بطاقات المعالجات لكل نوع خدمة.
-                                    if (cards.isNotEmpty) ...[
-                                      Divider(height: wide ? 16 : 20),
-                                      GridView.count(
-                                        crossAxisCount: cols,
-                                        shrinkWrap: true,
-                                        physics:
-                                            const NeverScrollableScrollPhysics(),
-                                        mainAxisSpacing: 6,
-                                        crossAxisSpacing: 6,
-                                        // م41 — الخلية تطول مع تكبير الخط:
-                                        // لا قص.
-                                        childAspectRatio: ratio,
-                                        children: [
-                                          for (final c in cards)
-                                            _tcCard(c, n),
-                                        ],
+                                                _ppStat(
+                                                  'المدفوع',
+                                                  n(agg.total + anal),
+                                                  cur,
+                                                  (GlassColors.active(context)
+                                                      ? GlassColors.of(
+                                                          context,
+                                                        ).green
+                                                      : const Color(
+                                                          0xFF065F46,
+                                                        )),
+                                                  key: const Key('pp-paid'),
+                                                ),
+                                                _ppStat(
+                                                  'الديون',
+                                                  agg.debtRemaining > 0
+                                                      ? n(agg.debtRemaining)
+                                                      : '0',
+                                                  agg.debtRemaining > 0
+                                                      ? cur
+                                                      : '',
+                                                  debtColor,
+                                                  key: const Key('pp-debt'),
+                                                  onTap: agg.debtRemaining > 0
+                                                      ? () => setState(
+                                                          () => activeSection =
+                                                              'debts',
+                                                        )
+                                                      : null,
+                                                ),
+                                              ],
                                       ),
-                                    ],
-                                    // الهاتف: سطرُ الخطة كما كان حرفياً.
-                                    if (!wide && stages.isNotEmpty)
-                                      Padding(
-                                        padding:
-                                            const EdgeInsets.only(top: 8),
-                                        child: Row(
+                                      // بطاقات المعالجات لكل نوع خدمة.
+                                      if (cards.isNotEmpty) ...[
+                                        Divider(height: wide ? 16 : 20),
+                                        GridView.count(
+                                          crossAxisCount: cols,
+                                          shrinkWrap: true,
+                                          physics:
+                                              const NeverScrollableScrollPhysics(),
+                                          mainAxisSpacing: 6,
+                                          crossAxisSpacing: 6,
+                                          // م41 — الخلية تطول مع تكبير الخط:
+                                          // لا قص.
+                                          childAspectRatio: ratio,
                                           children: [
-                                             Icon(
-                                              Icons.checklist_rounded,
-                                              size: 12,
-                                              color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
-                                            ),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              'خطة علاج: $tpDone/'
-                                              '${stages.length} مرحلة',
-                                              key: const Key('pp-plan-line'),
-                                              style: TextStyle(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A)),
-                                              ),
-                                            ),
+                                            for (final c in cards)
+                                              _tcCard(c, n),
                                           ],
                                         ),
-                                      ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
+                                      ],
+                                      // الهاتف: سطرُ الخطة كما كان حرفياً.
+                                      if (!wide && stages.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 8,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                Icons.checklist_rounded,
+                                                size: 12,
+                                                color:
+                                                    (GlassColors.active(context)
+                                                    ? GlassColors.of(
+                                                        context,
+                                                      ).green
+                                                    : const Color(0xFF16A34A)),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                'خطة علاج: $tpDone/'
+                                                '${stages.length} مرحلة',
+                                                key: const Key('pp-plan-line'),
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color:
+                                                      (GlassColors.active(
+                                                        context,
+                                                      )
+                                                      ? GlassColors.of(
+                                                          context,
+                                                        ).green
+                                                      : const Color(
+                                                          0xFF16A34A,
+                                                        )),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // ── تبويبات الأقسام — rec-filter-bar حرفياً ──
+                    Row(
+                      children: [
+                        _secTab(
+                          'visits',
+                          'الزيارات',
+                          Icons.description_rounded,
+                        ),
+                        _secTab(
+                          'debts',
+                          'الديون${activeDebts.isNotEmpty ? ' (${activeDebts.length})' : ''}',
+                          Icons.add_circle_outline_rounded,
+                        ),
+                        // م171 — المواعيد بعد الديون وقبل الأشعة (طلب المالك).
+                        _secTab(
+                          'appts',
+                          'المواعيد${_patientAppts().isNotEmpty ? ' (${_patientAppts().length})' : ''}',
+                          Icons.event_note_rounded,
+                        ),
+                        // م348 — تبويبُ الأشعة يتبع الخطة: `allow_xray=false`
+                        // (من الخطة أو من اللوحة) يُخفيه على الهاتف والمكتب معاً.
+                        if (ref.watch(xrayAllowedProvider))
+                          _secTab(
+                            'xrays',
+                            'الأشعة',
+                            Icons.add_circle_outline_rounded,
+                          )
+                        else
+                          _leaveXraysIfOpen(),
+                        _secTab('plan', 'خطة العلاج', Icons.check_box_outlined),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 10),
+                    const SizedBox(height: 10),
 
-                  // ── تبويبات الأقسام — rec-filter-bar حرفياً ──
-                  Row(
-                    children: [
-                      _secTab('visits', 'الزيارات', Icons.description_rounded),
-                      _secTab(
-                        'debts',
-                        'الديون${activeDebts.isNotEmpty ? ' (${activeDebts.length})' : ''}',
-                        Icons.add_circle_outline_rounded,
-                      ),
-                      // م171 — المواعيد بعد الديون وقبل الأشعة (طلب المالك).
-                      _secTab(
-                        'appts',
-                        'المواعيد${_patientAppts().isNotEmpty ? ' (${_patientAppts().length})' : ''}',
-                        Icons.event_note_rounded,
-                      ),
-                      // م348 — تبويبُ الأشعة يتبع الخطة: `allow_xray=false`
-                      // (من الخطة أو من اللوحة) يُخفيه على الهاتف والمكتب معاً.
-                      if (ref.watch(xrayAllowedProvider))
-                        _secTab(
-                          'xrays',
-                          'الأشعة',
-                          Icons.add_circle_outline_rounded,
-                        )
-                      else
-                        _leaveXraysIfOpen(),
-                      _secTab('plan', 'خطة العلاج', Icons.check_box_outlined),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-
-                  // ── الخطة العلاجية ──
-                  if (activeSection == 'plan')
-                    _Section(
-                      title: 'خطة العلاج',
-                      trailing: IconButton(
-                        key: const Key('tp-add'),
-                        icon: Icon(
-                          Icons.add_circle_rounded,
-                          color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600),
-                        ),
-                        onPressed: () async {
-                          final ctl = TextEditingController();
-                          final desc = await showDialog<String>(
-                            context: context,
-                            builder: (context) => AlertDialog(
-                              title: const Text('مرحلة جديدة'),
-                              content: TextField(
-                                key: const Key('tp-desc'),
-                                controller: ctl,
-                                autofocus: true,
-                                decoration: const InputDecoration(
-                                  hintText: 'وصف المرحلة الجديدة...',
+                    // ── الخطة العلاجية ──
+                    if (activeSection == 'plan')
+                      _Section(
+                        title: 'خطة العلاج',
+                        trailing: IconButton(
+                          key: const Key('tp-add'),
+                          icon: Icon(
+                            Icons.add_circle_rounded,
+                            color: (GlassColors.active(context)
+                                ? GlassColors.of(context).brandIcon
+                                : GlassColors.of(context).brand600),
+                          ),
+                          onPressed: () async {
+                            final ctl = TextEditingController();
+                            final desc = await showDialog<String>(
+                              context: context,
+                              builder: (context) => AlertDialog(
+                                title: const Text('مرحلة جديدة'),
+                                content: TextField(
+                                  key: const Key('tp-desc'),
+                                  controller: ctl,
+                                  autofocus: true,
+                                  decoration: const InputDecoration(
+                                    hintText: 'وصف المرحلة الجديدة...',
+                                  ),
                                 ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(context),
+                                    child: const Text('إلغاء'),
+                                  ),
+                                  FilledButton(
+                                    key: const Key('tp-save'),
+                                    onPressed: () =>
+                                        Navigator.pop(context, ctl.text.trim()),
+                                    child: const Text('إضافة'),
+                                  ),
+                                ],
                               ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(context),
-                                  child: const Text('إلغاء'),
-                                ),
-                                FilledButton(
-                                  key: const Key('tp-save'),
-                                  onPressed: () =>
-                                      Navigator.pop(context, ctl.text.trim()),
-                                  child: const Text('إضافة'),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (desc != null && desc.isNotEmpty) {
-                            // م127 — كتابة خطة العلاج ضمن صلاحية تعديل السجلات.
-                            if (!mounted ||
-                                !gateStaff(this.context, 'records.edit')) {
-                              return;
-                            }
-                            _planStore.add(
-                              name,
-                              clinic,
-                              desc,
-                              phone: _medPhone(),
                             );
-                            _planChanged();
-                          }
-                        },
-                      ),
-                      child: stages.isEmpty
-                          ? Padding(
-                              padding: EdgeInsets.all(10),
-                              child: Text(
-                                'لا توجد مراحل — أضف مرحلة',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: GlassColors.of(context).mut2,
+                            if (desc != null && desc.isNotEmpty) {
+                              // م127 — كتابة خطة العلاج ضمن صلاحية تعديل السجلات.
+                              if (!mounted ||
+                                  !gateStaff(this.context, 'records.edit')) {
+                                return;
+                              }
+                              _planStore.add(
+                                name,
+                                clinic,
+                                desc,
+                                phone: _medPhone(),
+                              );
+                              _planChanged();
+                            }
+                          },
+                        ),
+                        child: stages.isEmpty
+                            ? Padding(
+                                padding: EdgeInsets.all(10),
+                                child: Text(
+                                  'لا توجد مراحل — أضف مرحلة',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: GlassColors.of(context).mut2,
+                                  ),
                                 ),
-                              ),
-                            )
-                          : Column(
-                              children: [
-                                for (var i = 0; i < stages.length; i++)
-                                  CheckboxListTile(
-                                    key: Key('tp-stage-$i'),
-                                    dense: true,
-                                    controlAffinity:
-                                        ListTileControlAffinity.leading,
-                                    value: stages[i]['done'] == true,
-                                    title: Text(
-                                      '${stages[i]['desc']}',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        decoration: stages[i]['done'] == true
-                                            ? TextDecoration.lineThrough
-                                            : null,
+                              )
+                            : Column(
+                                children: [
+                                  for (var i = 0; i < stages.length; i++)
+                                    CheckboxListTile(
+                                      key: Key('tp-stage-$i'),
+                                      dense: true,
+                                      controlAffinity:
+                                          ListTileControlAffinity.leading,
+                                      value: stages[i]['done'] == true,
+                                      title: Text(
+                                        '${stages[i]['desc']}',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          decoration: stages[i]['done'] == true
+                                              ? TextDecoration.lineThrough
+                                              : null,
+                                        ),
                                       ),
-                                    ),
-                                    subtitle:
-                                        '${stages[i]['doneDate'] ?? ''}'
-                                            .isNotEmpty
-                                        ? Text(
-                                            'أُنجز: ${stages[i]['doneDate']}',
-                                            style: const TextStyle(
-                                              fontSize: 11.5,
-                                            ),
-                                          )
-                                        : null,
-                                    // حذف المرحلة — توأم removeStage (زر ✕ لكل مرحلة
-                                    // في TreatmentPlan.vue): stages.splice(i, 1).
-                                    secondary: IconButton(
-                                      key: Key('tp-remove-$i'),
-                                      icon: Icon(
-                                        Icons.close_rounded,
-                                        size: 16,
-                                        color: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFDC2626)),
+                                      subtitle:
+                                          '${stages[i]['doneDate'] ?? ''}'
+                                              .isNotEmpty
+                                          ? Text(
+                                              'أُنجز: ${stages[i]['doneDate']}',
+                                              style: const TextStyle(
+                                                fontSize: 11.5,
+                                              ),
+                                            )
+                                          : null,
+                                      // حذف المرحلة — توأم removeStage (زر ✕ لكل مرحلة
+                                      // في TreatmentPlan.vue): stages.splice(i, 1).
+                                      secondary: IconButton(
+                                        key: Key('tp-remove-$i'),
+                                        icon: Icon(
+                                          Icons.close_rounded,
+                                          size: 16,
+                                          color: (GlassColors.active(context)
+                                              ? GlassColors.of(context).red
+                                              : const Color(0xFFDC2626)),
+                                        ),
+                                        tooltip: 'حذف المرحلة',
+                                        onPressed: () {
+                                          // v29 — الحذف = شاهد قبر على صف المرحلة نفسه:
+                                          // ينتشر حتماً لكل الأجهزة ولا يُبعث أبداً.
+                                          if (!gateStaff(
+                                            context,
+                                            'records.edit',
+                                          )) {
+                                            return;
+                                          }
+                                          _planStore.remove(
+                                            name,
+                                            clinic,
+                                            '${stages[i]['id']}',
+                                            phone: _medPhone(),
+                                          );
+                                          _planChanged();
+                                        },
                                       ),
-                                      tooltip: 'حذف المرحلة',
-                                      onPressed: () {
-                                        // v29 — الحذف = شاهد قبر على صف المرحلة نفسه:
-                                        // ينتشر حتماً لكل الأجهزة ولا يُبعث أبداً.
+                                      onChanged: (v) {
+                                        // v29 — يمس صف هذه المرحلة وحدها.
                                         if (!gateStaff(
                                           context,
                                           'records.edit',
                                         )) {
                                           return;
                                         }
-                                        _planStore.remove(
+                                        _planStore.setDone(
                                           name,
                                           clinic,
                                           '${stages[i]['id']}',
+                                          v == true,
+                                          doneDate: getCurrentDate(),
                                           phone: _medPhone(),
                                         );
                                         _planChanged();
                                       },
                                     ),
-                                    onChanged: (v) {
-                                      // v29 — يمس صف هذه المرحلة وحدها.
-                                      if (!gateStaff(context, 'records.edit')) {
-                                        return;
-                                      }
-                                      _planStore.setDone(
-                                        name,
-                                        clinic,
-                                        '${stages[i]['id']}',
-                                        v == true,
-                                        doneDate: getCurrentDate(),
-                                        phone: _medPhone(),
-                                      );
-                                      _planChanged();
-                                    },
-                                  ),
-                              ],
-                            ),
-                    ),
-                  const SizedBox(height: 12),
+                                ],
+                              ),
+                      ),
+                    const SizedBox(height: 12),
 
-                  // ── الديون ──
-                  if (activeSection == 'debts') ...[
-                    // م43/v55 — بطاقة الدين المطوية (نمط v54) والمسددة مختفية
-                    // تلقائياً من القسم.
-                    if (activeDebts.isEmpty)
+                    // ── الديون ──
+                    if (activeSection == 'debts') ...[
+                      // م43/v55 — بطاقة الدين المطوية (نمط v54) والمسددة مختفية
+                      // تلقائياً من القسم.
+                      if (activeDebts.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 34),
+                          child: Column(
+                            children: [
+                              Icon(
+                                Icons.check_rounded,
+                                size: 40,
+                                color: (GlassColors.active(context)
+                                    ? GlassColors.of(context).green
+                                    : const Color(0xFF1E7A52)),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'لا توجد ديون',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: GlassColors.of(context).mut2,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        for (final d in activeDebts) ...[
+                          _debtCard(d),
+                          const SizedBox(height: 8),
+                        ],
+                      const SizedBox(height: 4),
+                    ],
+
+                    // ── السجلات والتركيبات (الزيارات) ──
+                    // v48 — بطاقات السجلات خرجت من بطاقة القسم لتتسع إلى ~95%
+                    // من عرض الشاشة (طلب المالك): رأس القسم صار سطراً خفيفاً
+                    // بشريط الذهب والعنوان نفسيهما، والبطاقات بنات مباشرة للقائمة.
+                    if (activeSection == 'visits') ...[
                       Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 34),
-                        child: Column(
+                        padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
+                        child: Row(
                           children: [
-                             Icon(
-                              Icons.check_rounded,
-                              size: 40,
-                              color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF1E7A52)),
+                            Container(
+                              width: 5,
+                              height: 17,
+                              decoration: BoxDecoration(
+                                color: GlassColors.of(context).gold,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
                             ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'لا توجد ديون',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: GlassColors.of(context).mut2,
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                'السجلات (${allEntries.length})',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13.5,
+                                  color: GlassColors.of(context).brand900,
+                                ),
                               ),
                             ),
                           ],
                         ),
-                      )
-                    else
-                      for (final d in activeDebts) ...[
-                        _debtCard(d),
-                        const SizedBox(height: 8),
-                      ],
-                    const SizedBox(height: 4),
-                  ],
-
-                  // ── السجلات والتركيبات (الزيارات) ──
-                  // v48 — بطاقات السجلات خرجت من بطاقة القسم لتتسع إلى ~95%
-                  // من عرض الشاشة (طلب المالك): رأس القسم صار سطراً خفيفاً
-                  // بشريط الذهب والعنوان نفسيهما، والبطاقات بنات مباشرة للقائمة.
-                  if (activeSection == 'visits') ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 5,
-                            height: 17,
-                            decoration: BoxDecoration(
-                              color: GlassColors.of(context).gold,
-                              borderRadius: BorderRadius.circular(4),
+                      ),
+                      if (allEntries.isEmpty)
+                        Padding(
+                          padding: EdgeInsets.all(10),
+                          child: Text(
+                            'لا سجلات بعد',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: GlassColors.of(context).mut2,
                             ),
                           ),
-                          const SizedBox(width: 7),
-                          Expanded(
-                            child: Text(
-                              'السجلات (${allEntries.length})',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13.5,
-                                color: GlassColors.of(context).brand900,
-                              ),
+                        )
+                      else
+                        // م82 — مفتاحٌ ثابت لكل بطاقة سجلّ.
+                        //
+                        //  كانت البطاقات بلا مفاتيح، فأي تغيير في القائمة (حذف سجل،
+                        //  إضافة دفعة، إعادة ترتيب) يجعل خوارزمية المطابقة تستبدل
+                        //  الشجرة الفرعية كاملةً بدل تحريكها — والبطاقة الواحدة شجرة
+                        //  ضخمة (دالة بناء بـ329 سطراً). المفتاح يجعل التحديث نقلاً
+                        //  لا إعادة بناء.
+                        //
+                        //  ولمَ لم تُحوَّل إلى قائمة كسولة؟ لأنها ليست القائمة الجذر:
+                        //  هي داخل عمود ضمن `ListView` أعلى منها، وتحويلها يستلزم
+                        //  إعادة بناء الشاشة على شرائح — تغييرٌ واسع لا تمسكه
+                        //  الاختبارات الحالية، ولا يستحق مخاطرته على شاشة عاملة.
+                        //  المفتاح يقتنص أكبر مكسب بأقل خطر.
+                        for (var i = 0; i < allEntries.length; i++)
+                          KeyedSubtree(
+                            key: ValueKey('rec-${allEntries[i]['id'] ?? i}'),
+                            child: _recordRowCard(
+                              allEntries[i],
+                              i,
+                              cur,
+                              n,
+                              debts,
+                              records,
                             ),
                           ),
-                        ],
+                    ],
+
+                    // ── م171 — المواعيد: حجوزات المريض القادمة، النقر
+                    // ينقل ليوم الحجز في تبويب المواعيد، وزر حجزٍ سريع ──
+                    if (activeSection == 'appts')
+                      _Section(
+                        title: 'المواعيد المحجوزة',
+                        child: _appointmentsBody(),
                       ),
-                    ),
-                    if (allEntries.isEmpty)
-                      Padding(
-                        padding: EdgeInsets.all(10),
-                        child: Text(
-                          'لا سجلات بعد',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: GlassColors.of(context).mut2,
-                          ),
+
+                    // ── صور الأشعة ──
+                    if (activeSection == 'xrays' &&
+                        ref.watch(xrayAllowedProvider))
+                      _Section(
+                        title: 'صور الأشعة',
+                        // العيادة تُمرَّر لوسم الصور الجديدة (المرحلة H — دائم)
+                        // وترشيح العزل خلف علمه.
+                        // م-عزل الهوية — الهاتف (هوية الفتح إن انقسمت، وإلا
+                        // هاتف الصف/السجلات) يعزل معرض السميّ.
+                        child: XraySection(
+                          patientName: name,
+                          clinic: widget.clinic,
+                          phone: _medPhone(),
+                          controller: _xrayCtl, // م172
                         ),
-                      )
-                    else
-                      // م82 — مفتاحٌ ثابت لكل بطاقة سجلّ.
-                      //
-                      //  كانت البطاقات بلا مفاتيح، فأي تغيير في القائمة (حذف سجل،
-                      //  إضافة دفعة، إعادة ترتيب) يجعل خوارزمية المطابقة تستبدل
-                      //  الشجرة الفرعية كاملةً بدل تحريكها — والبطاقة الواحدة شجرة
-                      //  ضخمة (دالة بناء بـ329 سطراً). المفتاح يجعل التحديث نقلاً
-                      //  لا إعادة بناء.
-                      //
-                      //  ولمَ لم تُحوَّل إلى قائمة كسولة؟ لأنها ليست القائمة الجذر:
-                      //  هي داخل عمود ضمن `ListView` أعلى منها، وتحويلها يستلزم
-                      //  إعادة بناء الشاشة على شرائح — تغييرٌ واسع لا تمسكه
-                      //  الاختبارات الحالية، ولا يستحق مخاطرته على شاشة عاملة.
-                      //  المفتاح يقتنص أكبر مكسب بأقل خطر.
-                      for (var i = 0; i < allEntries.length; i++)
-                        KeyedSubtree(
-                          key: ValueKey('rec-${allEntries[i]['id'] ?? i}'),
-                          child: _recordRowCard(
-                            allEntries[i],
-                            i,
-                            cur,
-                            n,
-                            debts,
-                            records,
-                          ),
-                        ),
+                      ),
+
+                    // م58 — زر «إضافة زيارة» العريض استُبدل بالدائرة العائمة
+                    // الذهبية (floatingActionButton) التي تفتح ورقة الزيارة
+                    // السريعة — مساحة سفلية كي لا تحجب الدائرة آخر قسم.
+                    const SizedBox(height: 56),
                   ],
-
-                  // ── م171 — المواعيد: حجوزات المريض القادمة، النقر
-                  // ينقل ليوم الحجز في تبويب المواعيد، وزر حجزٍ سريع ──
-                  if (activeSection == 'appts')
-                    _Section(
-                      title: 'المواعيد المحجوزة',
-                      child: _appointmentsBody(),
-                    ),
-
-                  // ── صور الأشعة ──
-                  if (activeSection == 'xrays' && ref.watch(xrayAllowedProvider))
-                    _Section(
-                      title: 'صور الأشعة',
-                      // العيادة تُمرَّر لوسم الصور الجديدة (المرحلة H — دائم)
-                      // وترشيح العزل خلف علمه.
-                      // م-عزل الهوية — الهاتف (هوية الفتح إن انقسمت، وإلا
-                      // هاتف الصف/السجلات) يعزل معرض السميّ.
-                      child: XraySection(
-                        patientName: name,
-                        clinic: widget.clinic,
-                        phone: _medPhone(),
-                        controller: _xrayCtl, // م172
-                      ),
-                    ),
-
-                  // م58 — زر «إضافة زيارة» العريض استُبدل بالدائرة العائمة
-                  // الذهبية (floatingActionButton) التي تفتح ورقة الزيارة
-                  // السريعة — مساحة سفلية كي لا تحجب الدائرة آخر قسم.
-                  const SizedBox(height: 56),
-                ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
+        // م58/م59 — الدائرة العائمة الخاصة بالمريض (هوية ShinyFab).
+        // م172 — صارت **سياقيةً بحسب التبويب** (قرار المالك): الزيارات «+»،
+        // الديون «تسجيل دفعة» ذهبيةً إن وُجد دينٌ مفتوح، المواعيد «حجز
+        // موعد»، الأشعة زرا «تصوير/رفع» متراصان، وخطة العلاج بلا زر.
+        floatingActionButton: _contextFab(activeDebts),
+        floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       ),
-      // م58/م59 — الدائرة العائمة الخاصة بالمريض (هوية ShinyFab).
-      // م172 — صارت **سياقيةً بحسب التبويب** (قرار المالك): الزيارات «+»،
-      // الديون «تسجيل دفعة» ذهبيةً إن وُجد دينٌ مفتوح، المواعيد «حجز
-      // موعد»، الأشعة زرا «تصوير/رفع» متراصان، وخطة العلاج بلا زر.
-      floatingActionButton: _contextFab(activeDebts),
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-    ),
     );
   }
 
@@ -2255,7 +2474,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
                               color: isCash
-                                  ? (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF22C55E))
+                                  ? (GlassColors.active(context)
+                                        ? GlassColors.of(context).green
+                                        : const Color(0xFF22C55E))
                                   : isDebtRow
                                   ? GlassColors.of(context).red
                                   : GlassColors.of(context).brandText,
@@ -2414,17 +2635,21 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           value: 'debt',
                           child: Row(
                             children: [
-                               Icon(
+                              Icon(
                                 Icons.error_outline_rounded,
                                 size: 15,
-                                color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : const Color(0xFF0E7490)),
+                                color: (GlassColors.active(context)
+                                    ? GlassColors.of(context).brandIcon
+                                    : const Color(0xFF0E7490)),
                               ),
                               const SizedBox(width: 8),
                               Text(
                                 'الدين المرتبط',
                                 style: TextStyle(
                                   fontSize: 12.5,
-                                  color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : const Color(0xFF0E7490)),
+                                  color: (GlassColors.active(context)
+                                      ? GlassColors.of(context).brandIcon
+                                      : const Color(0xFF0E7490)),
                                 ),
                               ),
                             ],
@@ -2475,7 +2700,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                       key: Key('rr-modified-$i'),
                       onTap: () => _showAuditLog(e),
                     ),
-                  if (isP) topBadge('تركيبات', GlassColors.of(context).goldDark),
+                  if (isP)
+                    topBadge('تركيبات', GlassColors.of(context).goldDark),
                   if (linkedDebt != null && linkedDebt['status'] != 'paid')
                     topBadge('دين', GlassColors.of(context).red),
                   // م380/هـ — 🔴 **وسمُ «مسدَّد» للدَّين المدفوع بالكامل.**
@@ -2485,8 +2711,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   //   الترويسة. وبلا وسمٍ يقرؤها الطبيبُ **دَيناً قائماً**
                   //   فيطالب مريضاً سدّد — وذلك أسوأُ من إخفائها.
                   if (linkedDebt != null && linkedDebt['status'] == 'paid')
-                    topBadge('مسدَّد', GlassColors.of(context).brandIcon,
-                        key: Key('rr-debt-paid-$i')),
+                    topBadge(
+                      'مسدَّد',
+                      GlassColors.of(context).brandIcon,
+                      key: Key('rr-debt-paid-$i'),
+                    ),
                 ],
               ),
             ),
@@ -2544,6 +2773,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     String? value,
     Widget? child,
     Widget? trailing,
+    IconData? icon,
     bool prominent = false,
   }) {
     final colors = GlassColors.of(context);
@@ -2551,7 +2781,23 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(fontSize: 10.5, color: colors.mut)),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 13, color: colors.mut),
+              const SizedBox(width: 3),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10.5, color: colors.mut),
+              ),
+            ),
+          ],
+        ),
         const SizedBox(height: 2),
         child ??
             Text(
@@ -2579,7 +2825,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         builder: (context, constraints) {
           // حقل الهاتف يحتفظ بزر الاتصال، لكن في نصف بطاقة الهاتف لا يزاحم
           // الرقم المكبّر؛ يُصفّ الزر تحته بدلاً من قصّ أحدهما.
-          if (trailing != null && constraints.maxWidth < 170) {
+          if (trailing != null && constraints.maxWidth < 140) {
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2592,12 +2838,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               ],
             );
           }
+          final rowChildren = <Widget>[Expanded(child: details)];
+          if (trailing != null) rowChildren.add(trailing);
           return Row(
             crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(child: details),
-              if (trailing != null) trailing,
-            ],
+            children: rowChildren,
           );
         },
       ),
@@ -2690,7 +2935,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     }) => ListTile(
       key: key,
       dense: true,
-      leading: Icon(icon, size: 18, color: color ?? GlassColors.of(context).brandIcon),
+      leading: Icon(
+        icon,
+        size: 18,
+        color: color ?? GlassColors.of(context).brandIcon,
+      ),
       title: Text(
         label,
         style: TextStyle(
@@ -2715,92 +2964,92 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     Widget body(BuildContext sheetCtx) => SafeArea(
       child: SingleChildScrollView(
         child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    name,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).goldDark,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      name,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: GlassColors.of(context).goldDark,
+                      ),
                     ),
                   ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(sheetCtx),
-                  icon: const Icon(Icons.close_rounded, size: 18),
-                ),
-              ],
+                  IconButton(
+                    onPressed: () => Navigator.pop(sheetCtx),
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                  ),
+                ],
+              ),
             ),
-          ),
-          action(
-            sheetCtx,
-            const Key('pp-act-wa'),
-            Icons.chat_rounded,
-            'واتساب',
-            _openWhatsApp,
-            color: const Color(0xFF25D366),
-          ),
-          action(
-            sheetCtx,
-            const Key('pp-act-print'),
-            Icons.print_rounded,
-            'طباعة PDF',
-            _printPatientSummary,
-          ),
-          // م235 — خيارُ طباعةٍ ثالثٌ بطلب المالك: **بلا المتبقي**.
-          //   يُسقط عمودَ الدين وصندوقَ الرصيد ولا يضع صفراً مكانهما —
-          //   فورقةٌ تُعطي المريضَ رقمَ دينٍ خاطئاً أسوأُ من ورقةٍ لا تذكره.
-          action(
-            sheetCtx,
-            const Key('pp-act-print-nodebt'),
-            Icons.picture_as_pdf_rounded,
-            'طباعة PDF بدون المتبقي',
-            () => _printPatientSummary(hideRemaining: true),
-          ),
-          action(
-            sheetCtx,
-            const Key('pp-act-edit'),
-            Icons.edit_rounded,
-            'تعديل بيانات المريض',
-            _editPatientData,
-          ),
-          // م147 — «إضافة التحاليل الثلاثية»: يظهر فقط عند تفعيل الميزة
-          // في الإعدادات (triAnalysesEnabled) وللمستخدم صلاحية records.add.
-          // يضيف تحليلاً لآخر زيارة قائمة للمريض (لا زيارة جديدة).
-          if (triAnalysesEnabled(ref.read(appConfigProvider)) &&
-              staffAllowed('records.add'))
             action(
               sheetCtx,
-              const Key('pp-act-add-analysis'),
-              Icons.science_outlined,
-              'إضافة التحاليل الثلاثية',
-              _addTriAnalysisToLastVisit,
+              const Key('pp-act-wa'),
+              Icons.chat_rounded,
+              'واتساب',
+              _openWhatsApp,
+              color: const Color(0xFF25D366),
             ),
-          // م171 — «حجز موعد» من ورقة إجراءات البطاقة (طلب المالك).
-          if (staffAllowed('records.add'))
             action(
               sheetCtx,
-              const Key('pp-act-book'),
-              Icons.event_available_rounded,
-              'حجز موعد',
-              _bookAppointment,
+              const Key('pp-act-print'),
+              Icons.print_rounded,
+              'طباعة PDF',
+              _printPatientSummary,
             ),
-          action(
-            sheetCtx,
-            const Key('pp-act-del'),
-            Icons.delete_outline_rounded,
-            'حذف المريض',
-            _deletePatient,
-            color: GlassColors.of(context).red,
-          ),
-          const SizedBox(height: 8),
-        ],
+            // م235 — خيارُ طباعةٍ ثالثٌ بطلب المالك: **بلا المتبقي**.
+            //   يُسقط عمودَ الدين وصندوقَ الرصيد ولا يضع صفراً مكانهما —
+            //   فورقةٌ تُعطي المريضَ رقمَ دينٍ خاطئاً أسوأُ من ورقةٍ لا تذكره.
+            action(
+              sheetCtx,
+              const Key('pp-act-print-nodebt'),
+              Icons.picture_as_pdf_rounded,
+              'طباعة PDF بدون المتبقي',
+              () => _printPatientSummary(hideRemaining: true),
+            ),
+            action(
+              sheetCtx,
+              const Key('pp-act-edit'),
+              Icons.edit_rounded,
+              'تعديل بيانات المريض',
+              _editPatientData,
+            ),
+            // م147 — «إضافة التحاليل الثلاثية»: يظهر فقط عند تفعيل الميزة
+            // في الإعدادات (triAnalysesEnabled) وللمستخدم صلاحية records.add.
+            // يضيف تحليلاً لآخر زيارة قائمة للمريض (لا زيارة جديدة).
+            if (triAnalysesEnabled(ref.read(appConfigProvider)) &&
+                staffAllowed('records.add'))
+              action(
+                sheetCtx,
+                const Key('pp-act-add-analysis'),
+                Icons.science_outlined,
+                'إضافة التحاليل الثلاثية',
+                _addTriAnalysisToLastVisit,
+              ),
+            // م171 — «حجز موعد» من ورقة إجراءات البطاقة (طلب المالك).
+            if (staffAllowed('records.add'))
+              action(
+                sheetCtx,
+                const Key('pp-act-book'),
+                Icons.event_available_rounded,
+                'حجز موعد',
+                _bookAppointment,
+              ),
+            action(
+              sheetCtx,
+              const Key('pp-act-del'),
+              Icons.delete_outline_rounded,
+              'حذف المريض',
+              _deletePatient,
+              color: GlassColors.of(context).red,
+            ),
+            const SizedBox(height: 8),
+          ],
         ),
       ),
     );
@@ -2824,13 +3073,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// م171 — مواعيد المريض القادمة (المعلقة) بهويته (الاسم + هاتف الهوية
   /// لاستبعاد السميّ) — مصدر تبويب «المواعيد» وعدّاده.
   List<JMap> _patientAppts() => patientUpcomingAppointments(
-        // م262/ب-6 — قراءةٌ **مفهرسةٌ باسم المريض** بدل مسحِ كلِّ المواعيد.
-        // والترشيحُ بالهاتف يبقى داخل `patientUpcomingAppointments` كما هو
-        // (لاستبعاد السميّ) — فالنتيجةُ لا تتغيّر، والمقروءُ وحدَه يتغيّر.
-        ref.read(reposProvider).appointments.getByPatient(name).cast<JMap>(),
-        name,
-        phone: _medPhone(),
-      ).cast<JMap>();
+    // م262/ب-6 — قراءةٌ **مفهرسةٌ باسم المريض** بدل مسحِ كلِّ المواعيد.
+    // والترشيحُ بالهاتف يبقى داخل `patientUpcomingAppointments` كما هو
+    // (لاستبعاد السميّ) — فالنتيجةُ لا تتغيّر، والمقروءُ وحدَه يتغيّر.
+    ref.read(reposProvider).appointments.getByPatient(name).cast<JMap>(),
+    name,
+    phone: _medPhone(),
+  ).cast<JMap>();
 
   /// م171 — جسم تبويب «المواعيد»: قائمة الحجوزات القادمة (التاريخ/الوقت/
   /// العيادة/الحالة) — النقر ينقل ليوم الحجز، وزر حجزٍ سريع أعلى القائمة.
@@ -2845,9 +3094,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         if (appts.isEmpty)
           Padding(
             padding: const EdgeInsets.all(14),
-            child: Text('لا توجد مواعيد محجوزة قادمة',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2)),
+            child: Text(
+              'لا توجد مواعيد محجوزة قادمة',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                color: GlassColors.of(context).mut2,
+              ),
+            ),
           )
         else
           for (final a in appts)
@@ -2857,30 +3111,43 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                 color: GlassColors.of(context).surface,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(color: GlassColors.of(context).line, width: .7),
+                  side: BorderSide(
+                    color: GlassColors.of(context).line,
+                    width: .7,
+                  ),
                 ),
                 child: ListTile(
-                key: Key('pp-appt-${a['id']}'),
-                dense: true,
-                leading: Icon(Icons.event_rounded,
+                  key: Key('pp-appt-${a['id']}'),
+                  dense: true,
+                  leading: Icon(
+                    Icons.event_rounded,
                     size: 18,
-                    color: apptStatusColor('${a['status'] ?? 'pending'}')),
-                title: Text(
-                  '${latin('${a['date'] ?? ''}')}'
-                  '${'${a['time'] ?? ''}'.isNotEmpty ? ' • ${to12h('${a['time']}')}' : ''}',
-                  style: const TextStyle(
-                      fontSize: 12.5, fontWeight: FontWeight.w800),
+                    color: apptStatusColor('${a['status'] ?? 'pending'}'),
+                  ),
+                  title: Text(
+                    '${latin('${a['date'] ?? ''}')}'
+                    '${'${a['time'] ?? ''}'.isNotEmpty ? ' • ${to12h('${a['time']}')}' : ''}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  subtitle: Text(
+                    '${'${a['clinic'] ?? ''}'.isNotEmpty ? '${a['clinic']} • ' : ''}'
+                    '${apptStatusLabel('${a['status'] ?? 'pending'}')}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: GlassColors.of(context).mut,
+                    ),
+                  ),
+                  trailing: Icon(
+                    Icons.arrow_back_ios_new_rounded,
+                    size: 12,
+                    color: GlassColors.of(context).faint,
+                  ),
+                  // النقر يأخذ ليوم الحجز في تبويب المواعيد (طلب المالك).
+                  onTap: () => _goToApptDay('${a['date'] ?? ''}'),
                 ),
-                subtitle: Text(
-                  '${'${a['clinic'] ?? ''}'.isNotEmpty ? '${a['clinic']} • ' : ''}'
-                  '${apptStatusLabel('${a['status'] ?? 'pending'}')}',
-                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
-                ),
-                trailing: Icon(Icons.arrow_back_ios_new_rounded,
-                    size: 12, color: GlassColors.of(context).faint),
-                // النقر يأخذ ليوم الحجز في تبويب المواعيد (طلب المالك).
-                onTap: () => _goToApptDay('${a['date'] ?? ''}'),
-              ),
               ),
             ),
       ],
@@ -2926,7 +3193,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomLeft,
-            colors: [GlassColors.of(context).gold, GlassColors.of(context).goldDark],
+            colors: [
+              GlassColors.of(context).gold,
+              GlassColors.of(context).goldDark,
+            ],
           ),
           glowColor: GlassColors.of(context).gold,
           onTap: () => _payFromFab(activeDebts),
@@ -2992,27 +3262,40 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-             Padding(
+            Padding(
               padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
-              child: Text('اختر الدين لتسجيل الدفعة',
-                  style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).goldDark)),
+              child: Text(
+                'اختر الدين لتسجيل الدفعة',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: GlassColors.of(context).goldDark,
+                ),
+              ),
             ),
             for (final d in activeDebts)
               ListTile(
                 key: Key('pp-fab-pay-${d['id']}'),
                 dense: true,
-                leading: Icon(Icons.payments_rounded,
-                    size: 18, color: GlassColors.of(context).goldDark),
-                title: Text('${d['service'] ?? d['name'] ?? 'دين'}',
-                    style: const TextStyle(
-                        fontSize: 12.5, fontWeight: FontWeight.w700)),
+                leading: Icon(
+                  Icons.payments_rounded,
+                  size: 18,
+                  color: GlassColors.of(context).goldDark,
+                ),
+                title: Text(
+                  '${d['service'] ?? d['name'] ?? 'دين'}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
                 subtitle: Text(
-                    'المتبقي: ${n(jsNumOr0(d['remaining']))} $cur',
-                    style: TextStyle(
-                        fontSize: 11, color: GlassColors.of(context).red)),
+                  'المتبقي: ${n(jsNumOr0(d['remaining']))} $cur',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: GlassColors.of(context).red,
+                  ),
+                ),
                 onTap: () {
                   Navigator.pop(sheetCtx);
                   _payInstallment(d);
@@ -3031,9 +3314,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   Future<void> _openInAppCamera() async {
     if (!gateStaff(context, 'records.add')) return;
     final shots = await Navigator.of(context).push<List<(String, Uint8List)>>(
-      MaterialPageRoute(
-        builder: (_) => XrayCameraScreen(patientName: name),
-      ),
+      MaterialPageRoute(builder: (_) => XrayCameraScreen(patientName: name)),
     );
     if (shots == null || shots.isEmpty) return;
     await _xrayCtl.addCaptured(shots);
@@ -3078,11 +3359,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
-        builder: (_) => BookingFullScreen(preset: {
-          'name': name,
-          'phone': _medPhone(),
-          'clinic': clinic,
-        }),
+        builder: (_) => BookingFullScreen(
+          preset: {'name': name, 'phone': _medPhone(), 'clinic': clinic},
+        ),
       ),
     );
   }
@@ -3092,11 +3371,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// — فعنصرها الأول هو آخر زيارة. تُستدعى مستقلةً عن build كي تعمل من
   /// ورقة الإجراءات (خارج شجرة البناء).
   JMap? _lastVisitEntry() {
-    final entries = [
-      ..._records.map((r) => ({...r, '_kind': 'r'})),
-      ..._pros.map((p) => ({...p, '_kind': 'p'})),
-    ].where((r) => !jsTruthy(r['isDebt']) && !jsTruthy(r['isAnalysis'])).toList()
-      ..sort(byDateNewestFirst);
+    final entries =
+        [
+              ..._records.map((r) => ({...r, '_kind': 'r'})),
+              ..._pros.map((p) => ({...p, '_kind': 'p'})),
+            ]
+            .where((r) => !jsTruthy(r['isDebt']) && !jsTruthy(r['isAnalysis']))
+            .toList()
+          ..sort(byDateNewestFirst);
     return entries.isEmpty ? null : entries.first;
   }
 
@@ -3126,7 +3408,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   /// تعديل بيانات المريض — نفس نافذة قائمة العيادة (اكتساح 4 جداول).
-  Future<void> _editPatientData() async {
+  Future<void> _editPatientData({bool focusPhone = false}) async {
     // م127 — إعادة كتابة اسم/هاتف المريض عبر الجداول صلاحية تعديل.
     if (!gateStaff(context, 'records.edit')) return;
     final repos = ref.read(reposProvider);
@@ -3150,15 +3432,21 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       return '';
     }
 
-    final source = patientRenameSource(repos,
-        name: name, phone: _knownPhone(), identity: widget.identity);
+    final source = patientRenameSource(
+      repos,
+      name: name,
+      phone: _knownPhone(),
+      identity: widget.identity,
+    );
     final sourcePatientId = source.patientId;
     final originalSourcePhone = source.phone;
     final nameCtl = TextEditingController(text: name);
     final phoneCtl = TextEditingController(
-        text: originalSourcePhone ?? firstWith('phone'));
+      text: originalSourcePhone ?? firstWith('phone'),
+    );
     final phone2Ctl = TextEditingController(
-        text: source.phone2 ?? firstWith('phone2'));
+      text: source.phone2 ?? firstWith('phone2'),
+    );
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -3168,6 +3456,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           children: [
             TextField(
               key: const Key('pp-edit-name'),
+              autofocus: !focusPhone,
               controller: nameCtl,
               decoration: const InputDecoration(
                 isDense: true,
@@ -3177,6 +3466,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             const SizedBox(height: 8),
             TextField(
               key: const Key('pp-edit-phone'),
+              autofocus: focusPhone,
               controller: phoneCtl,
               keyboardType: TextInputType.phone,
               decoration: const InputDecoration(
@@ -3240,8 +3530,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // The writer returns the canonical identity (Arabic digits, prefixes,
     // retained original phone and no-phone cases), not digits-only UI guesses.
     final nextIdentity = res.destinationIdentity;
-    if ((nameCtl.text.trim() != name ||
-            nextIdentity != widget.identity) &&
+    if ((nameCtl.text.trim() != name || nextIdentity != widget.identity) &&
         mounted) {
       // الاسم أو الهوية تغيّرا — أعد فتح الملف بهما.
       final nn = nameCtl.text.trim();
@@ -3274,7 +3563,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final idPhone = _medPhone();
     final idIdx = _identityIdx(); // م181 — الوراثة عبر الروابط
     bool mine(JMap r) =>
-        r['name'] == name && _inClinic(r) && rowMatchesIdentity(r, idNow, idIdx);
+        r['name'] == name &&
+        _inClinic(r) &&
+        rowMatchesIdentity(r, idNow, idIdx);
     // م262/ب-6 — بنطاق المريض: الترشيحُ `mine` يشترط `r['name'] == name`
     // أصلاً، فالمسحُ الكاملُ كان يقرأ الجداولَ كلَّها ليرمي معظمَها.
     final tb = ref.read(moneyTablesProvider);
@@ -3325,7 +3616,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     ref.read(patientsRevProvider.notifier).state++;
     // م142 — متصل ⇒ تصريف طابور حذف R2 فوراً + تبليغ الخادم بالقياس الجديد.
     if (ref.read(syncContextProvider).isOnline()) {
-      unawaited(ref.read(xrayUploadQueueProvider)?.drainNow() ?? Future.value());
+      unawaited(
+        ref.read(xrayUploadQueueProvider)?.drainNow() ?? Future.value(),
+      );
     }
     unawaited(meter.reportUp());
     _snackMsg('تم حذف جميع بيانات المريض: $name');
@@ -3366,7 +3659,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   Widget _miniDot() => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 6),
-    child: Text('•', style: TextStyle(fontSize: 11, color: GlassColors.of(context).faint)),
+    child: Text(
+      '•',
+      style: TextStyle(fontSize: 11, color: GlassColors.of(context).faint),
+    ),
   );
 
   /// م202 — **خليةُ الملخص للكمبيوتر: أفقيةٌ لا عمودية.**
@@ -3403,8 +3699,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             color: color.withValues(alpha: emphasize ? .11 : .06),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-                color: color.withValues(alpha: emphasize ? .38 : .2),
-                width: emphasize ? 1.4 : 1),
+              color: color.withValues(alpha: emphasize ? .38 : .2),
+              width: emphasize ? 1.4 : 1,
+            ),
           ),
           child: Row(
             children: [
@@ -3450,7 +3747,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         Text(
                           cur,
                           style: TextStyle(
-                              fontSize: 10.5, color: GlassColors.of(context).mut2),
+                            fontSize: 10.5,
+                            color: GlassColors.of(context).mut2,
+                          ),
                         ),
                       ],
                     ],
@@ -3493,7 +3792,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             children: [
               Text(
                 label,
-                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
               const SizedBox(height: 1),
               FittedBox(
@@ -3515,8 +3817,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                       const SizedBox(width: 3),
                       Text(
                         cur,
-                        style:
-                            TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: GlassColors.of(context).mut2,
+                        ),
                       ),
                     ],
                   ],
@@ -3592,11 +3896,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2.5),
         child: Material(
-          color: on ? (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).goldDark) : GlassColors.of(context).surface,
+          color: on
+              ? (GlassColors.active(context)
+                    ? GlassColors.of(context).brand600
+                    : GlassColors.of(context).goldDark)
+              : GlassColors.of(context).surface,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(24),
             side: BorderSide(
-              color: on ? GlassColors.of(context).goldDark : GlassColors.of(context).line,
+              color: on
+                  ? GlassColors.of(context).goldDark
+                  : GlassColors.of(context).line,
             ),
           ),
           child: InkWell(
@@ -3691,7 +4001,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               fontSize: 11.5,
                               fontWeight: FontWeight.w800,
                               color: r.paid >= r.amount
-                                  ? (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF16A34A))
+                                  ? (GlassColors.active(context)
+                                        ? GlassColors.of(context).green
+                                        : const Color(0xFF16A34A))
                                   : GlassColors.of(context).red,
                             ),
                           ),
@@ -3779,7 +4091,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           child: entries.isEmpty
               ? Text(
                   'لا توجد تعديلات مسجّلة لهذا السجل.',
-                  style: TextStyle(fontSize: 12.5, color: GlassColors.of(context).mut2),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: GlassColors.of(context).mut2,
+                  ),
                 )
               : Column(
                   mainAxisSize: MainAxisSize.min,
@@ -3791,7 +4106,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         decoration: BoxDecoration(
                           color: GlassColors.of(context).surface2,
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: GlassColors.of(context).line),
+                          border: Border.all(
+                            color: GlassColors.of(context).line,
+                          ),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -3974,14 +4291,18 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: GlassColors.of(context).gold.withValues(alpha: .12),
+                        color: GlassColors.of(
+                          context,
+                        ).gold.withValues(alpha: .12),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
                         'لا يمكن تغيير نوع المعالجة لأن هذه العملية تحتوي على دفعات أو رصيد دين.',
                         style: TextStyle(
                           fontSize: 11.5,
-                          color: (GlassColors.active(context) ? GlassColors.of(context).goldDark : const Color(0xFFA16207)),
+                          color: (GlassColors.active(context)
+                              ? GlassColors.of(context).goldDark
+                              : const Color(0xFFA16207)),
                         ),
                       ),
                     ),
@@ -4038,8 +4359,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           // للعيادة، والصفان يختفيان.
                           if (ref.watch(ratesEnabledProvider)) ...[
                             _prevRow('حصة الطبيب:', formatNumber(doc)),
-                            _prevRow(
-                                'حصة العيادة:', formatNumber(net - doc)),
+                            _prevRow('حصة العيادة:', formatNumber(net - doc)),
                           ],
                         ],
                       ),
@@ -4112,7 +4432,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         Expanded(
           child: Text(
             label,
-            style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
+            style: TextStyle(
+              fontSize: 11.5,
+              color: GlassColors.of(context).mut,
+            ),
           ),
         ),
         Text(
@@ -4147,8 +4470,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     _snackMsg('تم حذف السجل');
   }
 
-  void _snackMsg(String msg) =>
-      showAppToast(context, msg);
+  void _snackMsg(String msg) => showAppToast(context, msg);
 
   // ══════════════════════════════════════════════════════════════════════
   //  م383 — رقمُ الملفّ في الترويسة
@@ -4165,97 +4487,69 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   // ══════════════════════════════════════════════════════════════════════
   Widget _fileCodeLine(Map<String, Object?>? patient) {
     final code = normalizeFileCode('${patient?['file_code'] ?? ''}');
-
+    // التحرير اليدوي متعمد أن يكون نقراً مزدوجاً: لا زر تحرير ظاهر داخل الهوية.
+    // الطباعة تبقى فعلاً منفصلاً بنقرة واحدة، فلا تتعارض مع سلسلة النقر المزدوج.
     if (code != null) {
-      // لمسُ الرقم يفتح البطاقةَ — ولذلك أيقونةُ طابعةٍ تُفصح عن الفعل،
-      // فلا يبقى الرقمُ نصاً يبدو غيرَ قابلٍ للمس.
-      // 🔴 م390 — **Wrap لا Row**: على هاتفٍ بعرض 360 فاض هذا السطرُ
-      //  بـ45 بكسل (اختبارُ م202). والفيضانُ كان كامناً من م388 ولم يظهر
-      //  إلا حين أصلحتُ قراءةَ صفِّ المريض فصار السطرُ يُعرض أصلاً —
-      //  فالإصلاحُ كشف عطباً ولم يخلقه. و`Wrap` يطوي إلى سطرٍ ثانٍ بدل
-      //  أن يفيض، فيصحّ على كلِّ عرضٍ بلا قياسٍ يدويّ.
-      return Padding(
-        padding: const EdgeInsets.only(top: 2),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 2,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            InkWell(
-              key: const Key('pp-file-code'),
-              onTap: () => showFileCodeCard(context, code),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'ملف $code',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).brandIcon,
-                    ),
+      return Semantics(
+        hint: 'اضغط مرتين لتعديل رقم الملف',
+        child: GestureDetector(
+          key: const Key('pp-file-code-edit-target'),
+          behavior: HitTestBehavior.opaque,
+          onDoubleTap: _editFileCodeManually,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  'ملف $code',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: GlassColors.of(context).brandIcon,
                   ),
-                  const SizedBox(width: 4),
-                  Icon(Icons.local_printshop_rounded,
-                      size: 13, color: GlassColors.of(context).brandIcon),
-                ],
+                ),
               ),
-            ),
-            // م388 — مسلكُ **تعديلِ** الرقم. مطلبُ المالك: «يمكن تعديل الكود
-            //  لسبب». وهو زرٌّ منفصلٌ عن لمسِ الرقم عمداً: لمسُ الرقم يطبع
-            //  البطاقةَ (فعلٌ يوميّ)، والتعديلُ يُبطل بطاقةً مطبوعةً (فعلٌ
-            //  نادرٌ خطير) ⇒ خلطُهما في لمسةٍ واحدةٍ يجعل النادرَ يقع سهواً.
-            InkWell(
-              key: const Key('pp-file-code-manual'),
-              onTap: _editFileCodeManually,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-                child: Icon(Icons.edit_rounded,
-                    size: 13, color: GlassColors.of(context).mut),
+              const SizedBox(width: 4),
+              IconButton(
+                key: const Key('pp-file-code'),
+                tooltip: 'طباعة بطاقة الملف',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 32,
+                  height: 32,
+                ),
+                visualDensity: VisualDensity.compact,
+                onPressed: () => showFileCodeCard(context, code),
+                icon: Icon(
+                  Icons.print_rounded,
+                  size: 17,
+                  color: GlassColors.of(context).brandIcon,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }
-
     if (patient == null) return const SizedBox.shrink();
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 2),
-      child: Wrap(
-        spacing: 10,
-        runSpacing: 2,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          InkWell(
-            key: const Key('pp-file-code-assign'),
-            onTap: _assignFileCode,
-            child: Text(
-              'منح رقم ملف',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                decoration: TextDecoration.underline,
-                color: GlassColors.of(context).mut,
-              ),
-            ),
+    return Semantics(
+      hint: 'اضغط مرتين لإدخال رقم ملف يدوياً',
+      child: GestureDetector(
+        key: const Key('pp-file-code-edit-target'),
+        behavior: HitTestBehavior.opaque,
+        onDoubleTap: _editFileCodeManually,
+        child: TextButton(
+          key: const Key('pp-file-code-assign'),
+          onPressed: _assignFileCode,
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          // م388 — والبديلُ لمن بيده بطاقةٌ مطبوعةٌ سلفاً: يكتب رقمَها.
-          InkWell(
-            key: const Key('pp-file-code-manual'),
-            onTap: _editFileCodeManually,
-            child: Text(
-              'أو اكتب رقماً',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                decoration: TextDecoration.underline,
-                color: GlassColors.of(context).mut,
-              ),
-            ),
-          ),
-        ],
+          child: const Text('منح رقم ملف'),
+        ),
       ),
     );
   }
@@ -4291,13 +4585,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final row = patientRowFor(repos, name: name, phone: _knownPhone());
     final pid = row == null ? name : '${row['id'] ?? name}';
     try {
-      final code = repos.patients.assignFileCode(
-        pid,
-        fingerprint: fingerprint,
-      );
+      final code = repos.patients.assignFileCode(pid, fingerprint: fingerprint);
       if (code == null) {
-        _snackMsg('تعذّر منح رقم ملف — أعد فتح الملف وحاول مرة أخرى، '
-            'وإن تكرر فأبلغ الدعم');
+        _snackMsg(
+          'تعذّر منح رقم ملف — أعد فتح الملف وحاول مرة أخرى، '
+          'وإن تكرر فأبلغ الدعم',
+        );
         return;
       }
       ref.read(patientsRevProvider.notifier).state++;
@@ -4306,11 +4599,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     } on SubscriptionReadOnlyException {
       // 🔴 م390 — كان هذا يسقط في `catch` عامٍّ فيقول «تحقق من مساحة
       //  الجهاز» — سببٌ خاطئٌ تماماً وبلا مخرج. بلّغ المالكُ عنه بصورة.
-      _snackMsg('الاشتراك منتهٍ والتطبيق في وضع القراءة — جدّد الاشتراك '
-          'ليعود منح الأرقام. والقراءة والتصدير يعملان الآن');
+      _snackMsg(
+        'الاشتراك منتهٍ والتطبيق في وضع القراءة — جدّد الاشتراك '
+        'ليعود منح الأرقام. والقراءة والتصدير يعملان الآن',
+      );
     } on ClinicReadonlyException {
-      _snackMsg('هذه العيادة غير مفعّلة في خطتك فلا تُقبل الكتابة عليها — '
-          'فعّلها من الاشتراك أو ارفع خطتك، ثم أعد المحاولة');
+      _snackMsg(
+        'هذه العيادة غير مفعّلة في خطتك فلا تُقبل الكتابة عليها — '
+        'فعّلها من الاشتراك أو ارفع خطتك، ثم أعد المحاولة',
+      );
     } catch (_) {
       _snackMsg('تعذّر حفظ رقم الملف — أعد المحاولة، وإن تكرر فأبلغ الدعم');
     }
@@ -4426,8 +4723,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       for (final e in entries)
         () {
           final isP = e['_kind'] == 'p';
-          final JMap? debt =
-              isP ? debtByPros[e['id']] : debtByRecord[e['id']];
+          final JMap? debt = isP ? debtByPros[e['id']] : debtByRecord[e['id']];
           final amount = jsNumOr0(isP ? e['total'] : e['amount']);
           final paid = debt != null ? jsNumOr0(debt['paidAmount']) : amount;
           // نداءٌ واحدٌ لكلِّ صف — والقائمتان أدناه تقرآن نتيجتَه.
@@ -4487,7 +4783,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       auditDb: ref.read(localDbProvider),
       auditEntity: 'patients',
       auditId: name,
-      context: context);
+      context: context,
+    );
     if (mounted) _snackMsg(msg);
   }
 }
@@ -4524,7 +4821,9 @@ class _Section extends StatelessWidget {
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 13.5,
-                      color: GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900,
+                      color: GlassColors.active(context)
+                          ? GlassColors.of(context).brandText
+                          : GlassColors.of(context).brand900,
                     ),
                   ),
                 ),
