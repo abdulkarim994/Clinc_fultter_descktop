@@ -1289,15 +1289,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               phoneVisible && headerPhone.isNotEmpty
                               ? headerPhone
                               : '—';
+                          // م403 — كل حقيقة سطر بصري واحد: الأيقونة ثم
+                          // «التسمية: القيمة». لا عنوان فوق قيمة داخل الخلية.
                           final fileCodeCell = _profileHeaderCell(
                             key: const Key('pp-header-file-code'),
-                            label: 'الملف',
                             icon: Icons.folder_rounded,
                             child: _fileCodeLine(patient),
                           );
                           final phoneCell = _profileHeaderCell(
                             key: const Key('pp-header-phone'),
-                            label: 'الهاتف',
                             icon: Icons.phone_rounded,
                             child: Semantics(
                               hint: 'اضغط مرتين لتعديل الهاتف',
@@ -1307,11 +1307,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 onDoubleTap: () =>
                                     _editPatientData(focusPhone: true),
                                 child: Text(
-                                  phoneValue,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                  'رقم الهاتف: $phoneValue',
+                                  maxLines: 2,
+                                  textAlign: TextAlign.center,
                                   style: TextStyle(
                                     fontSize: 13,
+                                    height: 1.2,
                                     fontWeight: FontWeight.w700,
                                     color: GlassColors.of(context).ink,
                                   ),
@@ -1344,7 +1345,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           );
                           final ageCell = _profileHeaderCell(
                             key: const Key('pp-header-age'),
-                            label: 'العمر',
                             icon: Icons.cake_rounded,
                             child: Semantics(
                               hint: 'اضغط مرتين لفتح المعلومات الطبية',
@@ -1353,11 +1353,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 behavior: HitTestBehavior.opaque,
                                 onDoubleTap: _openMedical,
                                 child: Text(
-                                  headerAge.isEmpty ? '—' : headerAge,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                  'العمر: ${headerAge.isEmpty ? '—' : headerAge}',
+                                  maxLines: 2,
+                                  textAlign: TextAlign.center,
                                   style: TextStyle(
                                     fontSize: 13,
+                                    height: 1.2,
                                     fontWeight: FontWeight.w700,
                                     color: GlassColors.of(context).ink,
                                   ),
@@ -1367,7 +1368,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           );
                           final medicalCell = _profileHeaderCell(
                             key: const Key('pp-header-medical'),
-                            label: 'طبي',
                             icon: Icons.medical_information_rounded,
                             child: staffAllowed('patients.medical')
                                 ? TextButton(
@@ -1379,31 +1379,31 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                       tapTargetSize:
                                           MaterialTapTargetSize.shrinkWrap,
                                     ),
-                                    child: const Text('عرض المزيد'),
+                                    child: const Text('طبي: عرض المزيد'),
                                   )
                                 : const SizedBox.shrink(),
                           );
-                          // الخلايا تنمو عند تكبير الخط بدلاً من أن تقطع
-                          // محتواها داخل ارتفاع ثابت؛ وتبقى 54 في المقياس الطبيعي.
-                          Widget row(Widget left, Widget right) =>
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  minHeight: 54,
-                                ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    Expanded(child: left),
-                                    Container(
-                                      width: 1,
-                                      height: 34,
-                                      color: GlassColors.of(context).line,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(child: right),
-                                  ],
-                                ),
-                              );
+                          // صفان متساويان دائماً؛ لا فجوة بين نصفي كل صف.
+                          // يكبر الصف كاملاً مع مقياس الخط كي يلتف السطر عند الضرورة.
+                          Widget row(
+                            Widget left,
+                            Widget right,
+                          ) => ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 54),
+                            child: IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Expanded(child: left),
+                                  Container(
+                                    width: 1,
+                                    color: GlassColors.of(context).line,
+                                  ),
+                                  Expanded(child: right),
+                                ],
+                              ),
+                            ),
+                          );
                           return Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -2767,84 +2767,30 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     );
   }
 
+  /// م403 — الخلية نفسها ليست بطاقة مستقلة: سطر واحد متوازن في مركز نصفها.
+  /// عند تكبير الخط قد يلتف السطر كله، لكن لا توجد طبقة عنوان منفصلة عن القيمة.
   Widget _profileHeaderCell({
     required Key key,
-    required String label,
-    String? value,
-    Widget? child,
+    required Widget child,
     Widget? trailing,
     IconData? icon,
-    bool prominent = false,
   }) {
     final colors = GlassColors.of(context);
-    final details = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 13, color: colors.mut),
-              const SizedBox(width: 3),
-            ],
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 10.5, color: colors.mut),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 2),
-        child ??
-            Text(
-              value ?? '—',
-              maxLines: prominent ? 2 : 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: prominent ? 20 : 13,
-                height: 1.2,
-                fontWeight: prominent ? FontWeight.w900 : FontWeight.w700,
-                color: prominent ? colors.brandText : colors.ink,
-              ),
-            ),
-      ],
-    );
-    // خلايا بلا سطح أو حدود مستقلة: البطاقة الأم pp-identity-card هي إطار
-    // الهوية الوحيد، أما هذه فمجرد مناطق شبكة داخلها.
     return Container(
       key: key,
-      padding: EdgeInsets.symmetric(
-        horizontal: prominent ? 2 : 0,
-        vertical: prominent ? 2 : 0,
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          // حقل الهاتف يحتفظ بزر الاتصال، لكن في نصف بطاقة الهاتف لا يزاحم
-          // الرقم المكبّر؛ يُصفّ الزر تحته بدلاً من قصّ أحدهما.
-          if (trailing != null && constraints.maxWidth < 140) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                details,
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: trailing,
-                ),
-              ],
-            );
-          }
-          final rowChildren = <Widget>[Expanded(child: details)];
-          if (trailing != null) rowChildren.add(trailing);
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: rowChildren,
-          );
-        },
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 15, color: colors.mut),
+            const SizedBox(width: 4),
+          ],
+          Flexible(child: child),
+          if (trailing != null) ...[const SizedBox(width: 3), trailing],
+        ],
       ),
     );
   }
@@ -4501,12 +4447,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             children: [
               Flexible(
                 child: Text(
-                  'ملف $code',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  'رقم الملف: $code',
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                    height: 1.15,
+                    fontWeight: FontWeight.w900,
                     color: GlassColors.of(context).brandIcon,
                   ),
                 ),
