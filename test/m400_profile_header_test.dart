@@ -95,16 +95,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
   }
 
-  testWidgets('الهاتف يعرض تحكماً منفصلاً وشبكة معلومات قابلة للالتفاف', (
+  testWidgets('الهاتف يجمع الهوية كلها في بطاقة واحدة تحت صف التحكم', (
     tester,
   ) async {
     await mount(tester);
+    final identityCard = find.byKey(const Key('pp-identity-card'));
     expect(find.byKey(const Key('pp-header-controls')), findsOneWidget);
-    expect(find.byKey(const Key('pp-header-phone-grid')), findsOneWidget);
+    // شاهد سلبي: حذف مفتاح البطاقة من المنتج يجعل هذا الاختبار يفشل؛ المفتاح
+    // يعبر عن العقد البنيوي لا عن مجرد تسمية تجميلية.
+    expect(identityCard, findsOneWidget);
+    expect(find.byKey(const Key('pp-header-phone-grid')), findsNothing);
     expect(find.byKey(const Key('pp-header-desktop-grid')), findsNothing);
     for (final key in [
-      'pp-back',
-      'pp-actions',
       'pp-header-name',
       'pp-header-clinic',
       'pp-header-file-code',
@@ -115,23 +117,47 @@ void main() {
       'pp-file-code',
       'pp-file-code-manual',
     ]) {
-      expect(find.byKey(Key(key)), findsOneWidget, reason: key);
+      final item = find.byKey(Key(key));
+      expect(item, findsOneWidget, reason: key);
+      expect(
+        find.descendant(of: identityCard, matching: item),
+        findsOneWidget,
+        reason: '$key داخل بطاقة الهوية الوحيدة',
+      );
+    }
+    final cardRect = tester.getRect(identityCard);
+    for (final key in [
+      'pp-header-name',
+      'pp-header-clinic',
+      'pp-header-file-code',
+      'pp-header-phone',
+      'pp-header-age',
+    ]) {
+      final rect = tester.getRect(find.byKey(Key(key)));
+      expect(
+        cardRect.contains(rect.topLeft),
+        isTrue,
+        reason: '$key يبدأ داخل البطاقة',
+      );
+      expect(
+        cardRect.contains(rect.bottomRight),
+        isTrue,
+        reason: '$key ينتهي داخل البطاقة',
+      );
     }
     expect(tester.takeException(), isNull, reason: 'لا overflow عند 393');
   });
 
-  testWidgets('المكتب يستعمل ثلاثة أعمدة ولا يكرر مفاتيح التعديل', (
+  testWidgets('المكتب يبقي الهوية في البطاقة الواحدة مع اسم أعرض', (
     tester,
   ) async {
     await mount(tester, desktop: true, size: const Size(1280, 800));
-    final grid = tester.widget<GridView>(
-      find.byKey(const Key('pp-header-desktop-grid')),
-    );
-    expect(
-      (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
-          .crossAxisCount,
-      3,
-    );
+    final card = find.byKey(const Key('pp-identity-card'));
+    expect(card, findsOneWidget);
+    expect(find.byKey(const Key('pp-header-desktop-grid')), findsNothing);
+    final name = tester.getRect(find.byKey(const Key('pp-header-name')));
+    final clinic = tester.getRect(find.byKey(const Key('pp-header-clinic')));
+    expect(name.width, greaterThan(clinic.width));
     expect(find.byKey(const Key('pp-file-code-manual')), findsOneWidget);
     expect(find.byKey(const Key('pp-actions')), findsOneWidget);
     expect(

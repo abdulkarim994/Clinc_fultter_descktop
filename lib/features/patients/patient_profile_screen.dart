@@ -1168,33 +1168,41 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final desktop = isDesktopUi(context);
-                        final phoneVisible = staffAllowed('patients.phones');
-                        final phoneValue =
-                            phoneVisible && headerPhone.isNotEmpty
-                            ? headerPhone
-                            : '—';
-                        final cells = <Widget>[
-                          _profileHeaderCell(
+                    const SizedBox(height: 6),
+                    // م401 — هوية المريض كتلة واحدة مباشرةً تحت صف التحكم؛ لا
+                    // بطاقات حقول متفرقة بين الشريط الأحمر والملخص المالي.
+                    Container(
+                      key: const Key('pp-identity-card'),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: GlassColors.of(context).surface,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: GlassColors.of(context).line),
+                      ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final phoneVisible = staffAllowed('patients.phones');
+                          final phoneValue =
+                              phoneVisible && headerPhone.isNotEmpty
+                              ? headerPhone
+                              : '—';
+                          final nameCell = _profileHeaderCell(
                             key: const Key('pp-header-name'),
                             label: 'المريض',
                             value: name,
                             prominent: true,
-                          ),
-                          _profileHeaderCell(
+                          );
+                          final clinicCell = _profileHeaderCell(
                             key: const Key('pp-header-clinic'),
                             label: 'العيادة',
                             value: clinic.isEmpty ? '—' : clinic,
-                          ),
-                          _profileHeaderCell(
+                          );
+                          final fileCodeCell = _profileHeaderCell(
                             key: const Key('pp-header-file-code'),
                             label: 'رقم الملف',
                             child: _fileCodeLine(patient),
-                          ),
-                          _profileHeaderCell(
+                          );
+                          final phoneCell = _profileHeaderCell(
                             key: const Key('pp-header-phone'),
                             label: 'الهاتف',
                             value: phoneValue,
@@ -1216,71 +1224,121 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                       color: GlassColors.of(context).brandIcon,
                                     ),
                                   ),
-                          ),
-                          _profileHeaderCell(
+                          );
+                          final ageCell = _profileHeaderCell(
                             key: const Key('pp-header-age'),
                             label: 'العمر',
                             value: headerAge.isEmpty ? '—' : headerAge,
-                          ),
-                          if (staffAllowed('patients.medical'))
-                            _profileHeaderCell(
-                              key: const Key('pp-header-medical'),
-                              label: 'المعلومات الطبية',
-                              child: Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: TextButton.icon(
-                                  key: const Key('pp-medical'),
-                                  onPressed: _openMedical,
-                                  icon: Icon(
-                                    Icons.info_outline_rounded,
-                                    size: 18,
-                                    color: GlassColors.of(context).brandIcon,
-                                  ),
-                                  label: const Text('عرض وتعديل'),
-                                ),
-                              ),
-                            ),
-                        ];
-                        if (desktop) {
-                          return GridView.count(
-                            key: const Key('pp-header-desktop-grid'),
-                            crossAxisCount: 3,
-                            childAspectRatio: 3.25,
-                            mainAxisSpacing: 8,
-                            crossAxisSpacing: 8,
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            children: cells,
                           );
-                        }
-                        final width = (constraints.maxWidth - 8) / 2;
-                        // في 360 مع تكبير الخط لا نحبس رقم الملف وأزراره في
-                        // نصف البطاقة؛ يظل بجوار حقل العيادة منطقياً، لكنه
-                        // ينتقل كسطر كامل قبل حقول الاتصال/العمر التالية.
-                        final fileCodeFullWidth = width < 180;
-                        return Wrap(
-                          key: const Key('pp-header-phone-grid'),
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            SizedBox(
-                              width: constraints.maxWidth,
-                              child: cells[0],
-                            ),
-                            SizedBox(width: width, child: cells[1]),
-                            SizedBox(
-                              width: fileCodeFullWidth
-                                  ? constraints.maxWidth
-                                  : width,
-                              child: cells[2],
-                            ),
-                            for (var i = 3; i < cells.length; i++)
-                              SizedBox(width: width, child: cells[i]),
-                          ],
-                        );
-                      },
+                          final medicalCell = staffAllowed('patients.medical')
+                              ? _profileHeaderCell(
+                                  key: const Key('pp-header-medical'),
+                                  label: 'المعلومات الطبية',
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: TextButton(
+                                      key: const Key('pp-medical'),
+                                      onPressed: _openMedical,
+                                      style: TextButton.styleFrom(
+                                        padding: EdgeInsets.zero,
+                                        minimumSize: Size.zero,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      child: Wrap(
+                                        spacing: 4,
+                                        runSpacing: 2,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          Icon(
+                                            Icons.info_outline_rounded,
+                                            size: 18,
+                                            color: GlassColors.of(
+                                              context,
+                                            ).brandIcon,
+                                          ),
+                                          const Text('عرض وتعديل'),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : null;
+                          final divider = Divider(
+                            height: 14,
+                            color: GlassColors.of(context).line,
+                          );
+                          if (isDesktopUi(context)) {
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(flex: 2, child: nameCell),
+                                    const SizedBox(width: 14),
+                                    Expanded(child: clinicCell),
+                                    const SizedBox(width: 14),
+                                    Expanded(child: fileCodeCell),
+                                  ],
+                                ),
+                                divider,
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: phoneCell),
+                                    const SizedBox(width: 14),
+                                    Expanded(child: ageCell),
+                                    if (medicalCell != null) ...[
+                                      const SizedBox(width: 14),
+                                      Expanded(child: medicalCell),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            );
+                          }
+                          final half = (constraints.maxWidth - 8) / 2;
+                          // لا نحبس الكود والطباعة والتحرير في نصف ضيق؛ ينتقل
+                          // للكامل عند العرض الصغير ليظل كل شيء داخل البطاقة.
+                          final fileCodeWidth = half < 180
+                              ? constraints.maxWidth
+                              : half;
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              nameCell,
+                              divider,
+                              Wrap(
+                                key: const Key('pp-identity-phone-layout'),
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  SizedBox(width: half, child: clinicCell),
+                                  SizedBox(
+                                    width: fileCodeWidth,
+                                    child: fileCodeCell,
+                                  ),
+                                ],
+                              ),
+                              divider,
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  SizedBox(width: half, child: phoneCell),
+                                  SizedBox(width: half, child: ageCell),
+                                  if (medicalCell != null)
+                                    SizedBox(width: half, child: medicalCell),
+                                ],
+                              ),
+                            ],
+                          );
+                        },
+                      ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     // ── بطاقة الملخص القابلة للطي (م65) — توفير مساحة: الشريط
                   // المضغوط يعرض الخلاصة بسطر واحد، واللمس يوسع للبطاقة الكاملة
                   // بترتيب PatientProfile.vue الحرفي. ──
@@ -2509,22 +2567,19 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             ),
       ],
     );
+    // خلايا بلا سطح أو حدود مستقلة: البطاقة الأم pp-identity-card هي إطار
+    // الهوية الوحيد، أما هذه فمجرد مناطق شبكة داخلها.
     return Container(
       key: key,
       padding: EdgeInsets.symmetric(
-        horizontal: prominent ? 14 : 11,
-        vertical: prominent ? 11 : 8,
-      ),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colors.line),
+        horizontal: prominent ? 2 : 0,
+        vertical: prominent ? 2 : 0,
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
           // حقل الهاتف يحتفظ بزر الاتصال، لكن في نصف بطاقة الهاتف لا يزاحم
           // الرقم المكبّر؛ يُصفّ الزر تحته بدلاً من قصّ أحدهما.
-          if (trailing != null && constraints.maxWidth < 150) {
+          if (trailing != null && constraints.maxWidth < 170) {
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
