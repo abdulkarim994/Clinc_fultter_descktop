@@ -11,6 +11,7 @@ import 'dart:math' as math;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -1108,139 +1109,179 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           ? ''
           : '${patient?['phone'] ?? ''}';
     }();
+    // المعلومات الطبية تُقرأ بنفس مفتاح العزل المستعمل في محررها؛ لا حساب
+    // جديد للعمر ولا كشفٌ لبياناته خارج ما خزّنه المحرر.
+    final medical = medicalScopedRead(
+      cfg['patientMedical'],
+      name,
+      clinic,
+      _medPhone(),
+      rowPhone: _rowPhone(),
+    );
+    final headerAge = medical is Map ? '${medical['age'] ?? ''}'.trim() : '';
 
-    return Scaffold(
-      // م44 — الشريط الشفاف: شريحة علوية بتدرج الهوية بارتفاع شريط
-      // النظام (أيقونات بيضاء على أخضر — لا فاتح على فاتح).
-      body: Column(
-        children: [
-          Container(
-            key: const Key('pp-statusbar-cap'),
-            height: MediaQuery.paddingOf(context).top,
-            decoration: BoxDecoration(
-              gradient: GlassColors.of(context).brandGradient,
+    return _profileSystemOverlay(
+      context,
+      Scaffold(
+        // م44 — الشريط الشفاف: شريحة علوية بتدرج الهوية بارتفاع شريط
+        // النظام (أيقونات بيضاء على أخضر — لا فاتح على فاتح).
+        body: Column(
+          children: [
+            Container(
+              key: const Key('pp-statusbar-cap'),
+              height: MediaQuery.paddingOf(context).top,
+              decoration: BoxDecoration(
+                color: GlassColors.active(context)
+                    ? null
+                    : GlassColors.of(context).paper,
+                gradient: GlassColors.active(context)
+                    ? GlassColors.of(context).brandGradient
+                    : null,
+              ),
             ),
-          ),
-          Expanded(
-            child: SafeArea(
-              top: false,
-              child: ListView(
-                // v48 — هوامش جانبية مقلصة (14←9) كي تتسع بطاقة السجل إلى
-                // ~95% من عرض الشاشة (طلب المالك) مع بقاء الأقسام كلها
-                // محاذاةً للحواف نفسها — تناسق عام.
-                padding: const EdgeInsets.fromLTRB(9, 8, 9, 24),
-                children: [
-                  // ── هيدر الأصل: رجوع مربع + اسم/عيادة + اتصال + (i) + ⋮ ──
-                  Row(
-                    children: [
-                      Material(
-                        color: GlassColors.of(context).surface,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(color: GlassColors.of(context).line),
-                        ),
-                        child: InkWell(
+            Expanded(
+              child: SafeArea(
+                top: false,
+                child: ListView(
+                  // v48 — هوامش جانبية مقلصة (14←9) كي تتسع بطاقة السجل إلى
+                  // ~95% من عرض الشاشة (طلب المالك) مع بقاء الأقسام كلها
+                  // محاذاةً للحواف نفسها — تناسق عام.
+                  padding: const EdgeInsets.fromLTRB(9, 8, 9, 24),
+                  children: [
+                    // م400 — الترويسة طبقاتٌ واضحة: تحكمٌ أولاً ثم حقائق المريض.
+                    Row(
+                      key: const Key('pp-header-controls'),
+                      children: [
+                        _headerControl(
                           key: const Key('pp-back'),
-                          borderRadius: BorderRadius.circular(14),
+                          icon: Icons.arrow_back_rounded,
+                          tooltip: 'رجوع',
                           onTap: () => Navigator.of(context).maybePop(),
-                          child: const Padding(
-                            padding: EdgeInsets.all(10),
-                            child: Icon(Icons.arrow_back_rounded, size: 20),
-                          ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w900,
-                                color: GlassColors.of(context).brandText,
-                              ),
-                            ),
-                            if (clinic.isNotEmpty)
-                              Text(
-                                clinic,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: GlassColors.of(context).mut,
+                        const Spacer(),
+                        _headerControl(
+                          key: const Key('pp-actions'),
+                          icon: Icons.more_vert_rounded,
+                          tooltip: 'الإجراءات',
+                          emphasized: true,
+                          onTap: _openActionsSheet,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final desktop = isDesktopUi(context);
+                        final phoneVisible = staffAllowed('patients.phones');
+                        final phoneValue =
+                            phoneVisible && headerPhone.isNotEmpty
+                            ? headerPhone
+                            : '—';
+                        final cells = <Widget>[
+                          _profileHeaderCell(
+                            key: const Key('pp-header-name'),
+                            label: 'المريض',
+                            value: name,
+                            prominent: true,
+                          ),
+                          _profileHeaderCell(
+                            key: const Key('pp-header-clinic'),
+                            label: 'العيادة',
+                            value: clinic.isEmpty ? '—' : clinic,
+                          ),
+                          _profileHeaderCell(
+                            key: const Key('pp-header-file-code'),
+                            label: 'رقم الملف',
+                            child: _fileCodeLine(patient),
+                          ),
+                          _profileHeaderCell(
+                            key: const Key('pp-header-phone'),
+                            label: 'الهاتف',
+                            value: phoneValue,
+                            trailing: headerPhone.isEmpty
+                                ? null
+                                : IconButton(
+                                    key: const Key('pp-call'),
+                                    tooltip: 'اتصال',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => launchUrl(
+                                      Uri.parse(
+                                        'tel:${headerPhone.replaceAll(RegExp(r'[^0-9+]'), '')}',
+                                      ),
+                                      mode: LaunchMode.externalApplication,
+                                    ),
+                                    icon: Icon(
+                                      Icons.call_rounded,
+                                      size: 19,
+                                      color: GlassColors.of(context).brandIcon,
+                                    ),
+                                  ),
+                          ),
+                          _profileHeaderCell(
+                            key: const Key('pp-header-age'),
+                            label: 'العمر',
+                            value: headerAge.isEmpty ? '—' : headerAge,
+                          ),
+                          if (staffAllowed('patients.medical'))
+                            _profileHeaderCell(
+                              key: const Key('pp-header-medical'),
+                              label: 'المعلومات الطبية',
+                              child: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: TextButton.icon(
+                                  key: const Key('pp-medical'),
+                                  onPressed: _openMedical,
+                                  icon: Icon(
+                                    Icons.info_outline_rounded,
+                                    size: 18,
+                                    color: GlassColors.of(context).brandIcon,
+                                  ),
+                                  label: const Text('عرض وتعديل'),
                                 ),
                               ),
-                            // ── م383 — رقمُ الملفّ ────────────────────────
-                            //  يُعرض إن وُجد، وإلا فزرُّ منحٍ **ظاهرٌ لا
-                            //  مخفيّ** (قرارُ المالك: لا إخفاءَ صامتاً).
-                            //  والصفُّ مشترَكٌ بين المنصّتين لأنّ المكتبَ
-                            //  يضمّن هذه الشاشةَ نفسَها.
-                            _fileCodeLine(patient),
+                            ),
+                        ];
+                        if (desktop) {
+                          return GridView.count(
+                            key: const Key('pp-header-desktop-grid'),
+                            crossAxisCount: 3,
+                            childAspectRatio: 3.25,
+                            mainAxisSpacing: 8,
+                            crossAxisSpacing: 8,
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            children: cells,
+                          );
+                        }
+                        final width = (constraints.maxWidth - 8) / 2;
+                        // في 360 مع تكبير الخط لا نحبس رقم الملف وأزراره في
+                        // نصف البطاقة؛ يظل بجوار حقل العيادة منطقياً، لكنه
+                        // ينتقل كسطر كامل قبل حقول الاتصال/العمر التالية.
+                        final fileCodeFullWidth = width < 180;
+                        return Wrap(
+                          key: const Key('pp-header-phone-grid'),
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            SizedBox(
+                              width: constraints.maxWidth,
+                              child: cells[0],
+                            ),
+                            SizedBox(width: width, child: cells[1]),
+                            SizedBox(
+                              width: fileCodeFullWidth
+                                  ? constraints.maxWidth
+                                  : width,
+                              child: cells[2],
+                            ),
+                            for (var i = 3; i < cells.length; i++)
+                              SizedBox(width: width, child: cells[i]),
                           ],
-                        ),
-                      ),
-                      // م121 + م-تكافؤ — فصل الاتصال عن عرض الرقم (قرار
-                      // المالك): صلاحية patients.phones تحجب **رؤية**
-                      // الرقم فقط (يظهر في الترويسة أعلاه محجوباً)، أما
-                      // زر الاتصال فمتاح دائماً — الموظف يتصل بالمريض
-                      // دون أن يقرأ رقمه.
-                      if (headerPhone.isNotEmpty)
-                        IconButton(
-                          key: const Key('pp-call'),
-                          tooltip: 'اتصال',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => launchUrl(
-                            Uri.parse(
-                              'tel:${headerPhone.replaceAll(RegExp(r'[^0-9+]'), '')}',
-                            ),
-                            mode: LaunchMode.externalApplication,
-                          ),
-                          icon: Icon(
-                            Icons.call_rounded,
-                            size: 19,
-                            color: GlassColors.of(context).brandIcon,
-                          ),
-                        ),
-                      // م121 — المعلومات الطبية صلاحية مستقلة (خصوصية صحية).
-                      if (staffAllowed('patients.medical'))
-                        IconButton(
-                          key: const Key('pp-medical'),
-                          tooltip: 'المعلومات الطبية',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: _openMedical,
-                          icon: Icon(
-                            Icons.info_outline_rounded,
-                            size: 19,
-                            color: GlassColors.of(context).brandIcon,
-                          ),
-                        ),
-                      Material(
-                        color: GlassColors.of(context).gold.withValues(alpha: .12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          side: BorderSide(
-                            color: GlassColors.of(context).gold.withValues(alpha: .3),
-                          ),
-                        ),
-                        child: InkWell(
-                          key: const Key('pp-actions'),
-                          borderRadius: BorderRadius.circular(12),
-                          onTap: _openActionsSheet,
-                          child: const Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 8,
-                            ),
-                            child: Icon(Icons.more_vert_rounded, size: 18),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  // ── بطاقة الملخص القابلة للطي (م65) — توفير مساحة: الشريط
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    // ── بطاقة الملخص القابلة للطي (م65) — توفير مساحة: الشريط
                   // المضغوط يعرض الخلاصة بسطر واحد، واللمس يوسع للبطاقة الكاملة
                   // بترتيب PatientProfile.vue الحرفي. ──
                   Card(
@@ -1898,6 +1939,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       // موعد»، الأشعة زرا «تصوير/رفع» متراصان، وخطة العلاج بلا زر.
       floatingActionButton: _contextFab(activeDebts),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+    ),
     );
   }
 
@@ -2391,6 +2433,118 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  // م400 — لا نضع نمط النظام على مسار المكتب أو زجاج الهاتف: الجذر هو
+  // صاحب النمطين. الكلاسيكي الهاتفي وحده يحتاج شريطاً بلون الورق وأيقوناتٍ داكنة.
+  Widget _profileSystemOverlay(BuildContext context, Widget child) {
+    if (isDesktopUi(context) || GlassColors.active(context)) return child;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark.copyWith(
+        statusBarColor: GlassColors.of(context).paper,
+      ),
+      child: child,
+    );
+  }
+
+  Widget _headerControl({
+    required Key key,
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    bool emphasized = false,
+  }) {
+    final colors = GlassColors.of(context);
+    return Material(
+      color: emphasized ? colors.gold.withValues(alpha: .12) : colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: emphasized ? colors.gold.withValues(alpha: .3) : colors.line,
+        ),
+      ),
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Tooltip(
+          message: tooltip,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Icon(icon, size: 20, color: colors.brandIcon),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _profileHeaderCell({
+    required Key key,
+    required String label,
+    String? value,
+    Widget? child,
+    Widget? trailing,
+    bool prominent = false,
+  }) {
+    final colors = GlassColors.of(context);
+    final details = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: TextStyle(fontSize: 10.5, color: colors.mut)),
+        const SizedBox(height: 2),
+        child ??
+            Text(
+              value ?? '—',
+              maxLines: prominent ? 2 : 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: prominent ? 20 : 13,
+                height: 1.2,
+                fontWeight: prominent ? FontWeight.w900 : FontWeight.w700,
+                color: prominent ? colors.brandText : colors.ink,
+              ),
+            ),
+      ],
+    );
+    return Container(
+      key: key,
+      padding: EdgeInsets.symmetric(
+        horizontal: prominent ? 14 : 11,
+        vertical: prominent ? 11 : 8,
+      ),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colors.line),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // حقل الهاتف يحتفظ بزر الاتصال، لكن في نصف بطاقة الهاتف لا يزاحم
+          // الرقم المكبّر؛ يُصفّ الزر تحته بدلاً من قصّ أحدهما.
+          if (trailing != null && constraints.maxWidth < 150) {
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                details,
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: trailing,
+                ),
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(child: details),
+              if (trailing != null) trailing,
+            ],
+          );
+        },
       ),
     );
   }
