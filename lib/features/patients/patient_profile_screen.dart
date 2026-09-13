@@ -1364,14 +1364,22 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               phoneVisible && headerPhone.isNotEmpty
                               ? headerPhone
                               : '—';
-                          final fileCodeItem = _profileInfoItem(
-                            key: const Key('pp-header-file-code'),
-                            label: 'رقم الملف',
-                            value: _fileCodeLine(patient),
-                          );
-                          final phoneItem = _profileInfoItem(
+                          Widget fileCodeItem({required bool fullWidth}) =>
+                              _profileInfoItem(
+                                key: const Key('pp-header-file-code'),
+                                label: 'رقم الملف',
+                                value: _fileCodeLine(
+                                  patient,
+                                  constrained: fullWidth,
+                                ),
+                                fullWidth: fullWidth,
+                              );
+                          Widget phoneItem({
+                            required bool fullWidth,
+                          }) => _profileInfoItem(
                             key: const Key('pp-header-phone'),
                             label: 'رقم الهاتف',
+                            fullWidth: fullWidth,
                             value: Semantics(
                               hint: 'اضغط مرتين لتعديل الهاتف',
                               child: GestureDetector(
@@ -1418,9 +1426,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                     ),
                                   ),
                           );
-                          final ageItem = _profileInfoItem(
+                          Widget ageItem({
+                            required bool fullWidth,
+                          }) => _profileInfoItem(
                             key: const Key('pp-header-age'),
                             label: 'العمر',
+                            fullWidth: fullWidth,
                             value: Semantics(
                               hint: 'اضغط مرتين لفتح المعلومات الطبية',
                               child: GestureDetector(
@@ -1451,23 +1462,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                     onPressed: _openMedical,
                                     icon: const Icon(
                                       Icons.medical_information_rounded,
-                                      size: 19,
+                                      size: 17,
                                     ),
-                                    // يبقى النص جزءاً من الزر لا رابطاً
-                                    // مستقلاً، ويسمح TextButton.icon له بالالتفاف
-                                    // داخل عرضه عند تكبير خط الهاتف.
-                                    label: const Text(
-                                      'المعلومات الطبية',
-                                      maxLines: 2,
-                                      overflow: TextOverflow.clip,
-                                      softWrap: true,
-                                    ),
+                                    // يبقى النص جزءاً من الزر لا رابطاً مستقلاً.
+                                    label: const Text('المعلومات الطبية'),
                                     style: TextButton.styleFrom(
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 10,
+                                        horizontal: 10,
+                                        vertical: 6,
                                       ),
-                                      minimumSize: const Size(0, 44),
+                                      minimumSize: const Size(0, 36),
                                       tapTargetSize:
                                           MaterialTapTargetSize.shrinkWrap,
                                       foregroundColor: colors.brandIcon,
@@ -1490,45 +1494,98 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 : const SizedBox.shrink(),
                           );
 
-                          // سطح معلومات مرن لا جدول: حقائق قصيرة تتوزع أفقياً
-                          // في اللوح الواسع، وتقرأ كسطور هادئة على الهاتف.
+                          // م406 — لا يكون الـWrap المضغوط آمناً إلا إذا اتسعت
+                          // خانة حقيقة كاملة (تسمية + قيمة + فعل) بجانب حقيقة أخرى.
+                          // عند الخط الكبير/العرض الضيق تصبح كل حقيقة صفاً كاملاً
+                          // مرناً؛ فلا يهبط جزءٌ منها إلى سطر ثانٍ.
+                          final scaler = MediaQuery.textScalerOf(context);
+                          double textWidth(String text, TextStyle style) {
+                            final painter = TextPainter(
+                              text: TextSpan(text: text, style: style),
+                              textDirection: TextDirection.rtl,
+                              textScaler: scaler,
+                            )..layout();
+                            return painter.width;
+                          }
+
+                          final labelStyle = TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          );
+                          final valueStyle = TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          );
+                          final fileCode = normalizeFileCode(
+                            '${patient?['file_code'] ?? ''}',
+                          );
+                          final factWidths = [
+                            textWidth('رقم الملف: ', labelStyle) +
+                                4 +
+                                textWidth(
+                                  fileCode ?? 'منح رقم ملف',
+                                  const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ) +
+                                (fileCode == null ? 0 : 36),
+                            textWidth('رقم الهاتف: ', labelStyle) +
+                                4 +
+                                textWidth(phoneValue, valueStyle) +
+                                (headerPhone.isEmpty ? 0 : 36),
+                            textWidth('العمر: ', labelStyle) +
+                                4 +
+                                textWidth(
+                                  headerAge.isEmpty ? '—' : headerAge,
+                                  valueStyle,
+                                ),
+                          ];
+
                           return LayoutBuilder(
                             builder: (context, constraints) {
-                              final wide =
-                                  isDesktopUi(context) &&
-                                  constraints.maxWidth >= 720;
-                              final facts = wide
-                                  ? Row(
+                              // الوضع المضغوط خاص بالعرض الطبيعي: كل حقيقة
+                              // يجب أن تستوعب محتواها كاملاً، ولا نطلب من قارئ
+                              // كبّر الخط أن يلاحق حقائق متناثرة في Wrap.
+                              final compact =
+                                  scaler.scale(1) <= 1.15 &&
+                                  constraints.maxWidth >= 330 &&
+                                  factWidths.every(
+                                    (width) => width <= constraints.maxWidth,
+                                  );
+                              final facts = compact
+                                  ? Wrap(
+                                      key: const Key('pp-identity-facts'),
+                                      spacing: 12,
+                                      runSpacing: 4,
                                       crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                          WrapCrossAlignment.center,
                                       children: [
-                                        Expanded(child: fileCodeItem),
-                                        const SizedBox(width: 20),
-                                        Expanded(child: phoneItem),
-                                        const SizedBox(width: 20),
-                                        Expanded(child: ageItem),
+                                        fileCodeItem(fullWidth: false),
+                                        phoneItem(fullWidth: false),
+                                        ageItem(fullWidth: false),
                                       ],
                                     )
                                   : Column(
+                                      key: const Key('pp-identity-facts'),
                                       crossAxisAlignment:
                                           CrossAxisAlignment.stretch,
                                       children: [
-                                        fileCodeItem,
-                                        const SizedBox(height: 12),
-                                        phoneItem,
-                                        const SizedBox(height: 12),
-                                        ageItem,
+                                        fileCodeItem(fullWidth: true),
+                                        const SizedBox(height: 2),
+                                        phoneItem(fullWidth: true),
+                                        const SizedBox(height: 2),
+                                        ageItem(fullWidth: true),
                                       ],
                                     );
                               return Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   facts,
                                   if (staffAllowed('patients.medical')) ...[
-                                    const SizedBox(height: 14),
+                                    const SizedBox(height: 6),
                                     medicalAction,
-                                  ] else
-                                    medicalAction,
+                                  ],
                                 ],
                               );
                             },
@@ -2885,48 +2942,46 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     );
   }
 
-  /// م405 — حقيقةٌ واحدة في بطاقة الهوية: تسمية هادئة فوق قيمةٍ أوضح.
-  ///
-  /// ليست خلية جدول ولا ترسم خطوط فصل؛ يمكن وضع هذه العناصر عمودياً على
-  /// الهاتف أو جنباً إلى جنب في المساحة الواسعة بلا تغيير معناها أو أزرارها.
+  /// م406 — حقيقة هوية موجزة لا تنقسم رأسياً أبداً. في العرض الضيق يمددها
+  /// [fullWidth] إلى صف البطاقة كله، وتظل التسمية والقيمة والفعل في [Row] واحد.
   Widget _profileInfoItem({
     required Key key,
     required String label,
     required Widget value,
+    required bool fullWidth,
     Widget? trailing,
   }) {
     final colors = GlassColors.of(context);
+    final labelWidget = Text(
+      '$label: ',
+      maxLines: 1,
+      overflow: TextOverflow.clip,
+      style: TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        color: colors.mut,
+      ),
+    );
     return Container(
       key: key,
-      constraints: const BoxConstraints(minHeight: 48),
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+      width: fullWidth ? double.infinity : null,
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.clip,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: colors.mut,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: value,
-                ),
+          labelWidget,
+          const SizedBox(width: 4),
+          if (fullWidth)
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: value,
               ),
-              if (trailing != null) ...[const SizedBox(width: 8), trailing],
-            ],
-          ),
+            )
+          else
+            value,
+          if (trailing != null) ...[const SizedBox(width: 2), trailing],
         ],
       ),
     );
@@ -4568,7 +4623,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   //  ⇒ الرقمُ يُمنح **حين يُطلب** (فتحُ الملفِّ ولمسُ الزرّ)، فتبقى الميزةُ
   //  **صفرَ مساسٍ** بمسار الحفظ والمال. ولا ترقيمَ جماعيَّ للقدامى.
   // ══════════════════════════════════════════════════════════════════════
-  Widget _fileCodeLine(Map<String, Object?>? patient) {
+  Widget _fileCodeLine(
+    Map<String, Object?>? patient, {
+    bool constrained = false,
+  }) {
     final code = normalizeFileCode('${patient?['file_code'] ?? ''}');
     // التحرير اليدوي متعمد أن يكون نقراً مزدوجاً: لا زر تحرير ظاهر داخل الهوية.
     // الطباعة تبقى فعلاً منفصلاً بنقرة واحدة، فلا تتعارض مع سلسلة النقر المزدوج.
@@ -4582,8 +4640,24 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Flexible(
-                child: Text(
+              if (constrained)
+                Flexible(
+                  child: Text(
+                    // يعزل الرمز اللاتيني/الرقمي عن اتجاه بطاقة المعلومات RTL.
+                    '\u202A$code\u202C',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    softWrap: false,
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                      color: GlassColors.of(context).brandIcon,
+                    ),
+                  ),
+                )
+              else
+                Text(
                   // يعزل الرمز اللاتيني/الرقمي عن اتجاه بطاقة المعلومات RTL.
                   '\u202A$code\u202C',
                   maxLines: 1,
@@ -4596,7 +4670,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     color: GlassColors.of(context).brandIcon,
                   ),
                 ),
-              ),
               const SizedBox(width: 4),
               IconButton(
                 key: const Key('pp-file-code'),
