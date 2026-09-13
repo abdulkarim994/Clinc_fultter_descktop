@@ -1,4 +1,4 @@
-/// م406 — ترويسة الملف: طرفا الاسم ثابتان وبطاقة هوية سطرية فائقة الاختصار.
+/// م408 — ترويسة الملف: بطاقة هوية ثابتة بصفين متساويين وبلا اختصار للقيم.
 library;
 
 import 'dart:io';
@@ -152,18 +152,19 @@ void main() {
     final ageValue = oneTextIn(tester, age, '35');
 
     for (final label in [fileLabel, phoneLabel, ageLabel]) {
-      expect(label.style?.fontSize, 11, reason: 'التسمية هادئة وصغيرة');
+      expect(label.style?.fontSize, 10, reason: 'التسمية هادئة وصغيرة');
       expect(label.style?.fontWeight, FontWeight.w700);
     }
-    expect(fileValue.style?.fontSize, 17);
+    expect(fileValue.style?.fontSize, 15);
     expect(fileValue.style?.fontWeight, FontWeight.w900);
     for (final value in [phoneValue, ageValue]) {
-      expect(value.style?.fontSize, 16, reason: 'القيمة أوضح من تسميتها');
+      expect(value.style?.fontSize, 14, reason: 'القيمة أوضح من تسميتها');
       expect(value.style?.fontWeight, FontWeight.w800);
     }
     final facts = find.byKey(const Key('pp-identity-facts'));
     expect(facts, findsOneWidget);
     final factsColumn = tester.widget<Column>(facts);
+    expect(factsColumn.children, hasLength(2));
     expect(
       factsColumn.children.whereType<Row>(),
       hasLength(2),
@@ -175,6 +176,15 @@ void main() {
       findsNothing,
       reason: 'لا يضيف التخطيط المتجاوب صفاً ثالثاً عبر Wrap',
     );
+    for (final text in tester.widgetList<Text>(
+      find.descendant(of: facts, matching: find.byType(Text)),
+    )) {
+      expect(
+        text.overflow,
+        isNot(TextOverflow.ellipsis),
+        reason: 'حقائق الهوية لا تختصر بنقاط',
+      );
+    }
     for (final pair in [
       (
         tester.getRect(find.byWidget(fileLabel)),
@@ -190,11 +200,19 @@ void main() {
       ),
     ]) {
       expect(
-        (pair.$1.center.dy - pair.$2.center.dy).abs(),
-        lessThanOrEqualTo(10),
-        reason: 'التسمية والقيمة في السطر نفسه، لا فوق بعضهما',
+        pair.$2.top,
+        greaterThan(pair.$1.top),
+        reason: 'التسمية فوق القيمة داخل الخلية الثابتة',
       );
     }
+    final ageRect = tester.getRect(age);
+    final medicalCell = find.byKey(const Key('pp-header-medical'));
+    final medicalRect = tester.getRect(medicalCell);
+    final medicalButtonRect = tester.getRect(medical);
+    expect(ageRect.height, closeTo(medicalRect.height, 0.1));
+    expect(ageRect.width, closeTo(medicalRect.width, 0.1));
+    expect(ageRect.height, closeTo(medicalButtonRect.height, 0.1));
+    expect(ageRect.width, closeTo(medicalButtonRect.width, 0.1));
     expect(plainText(fileValue), '139XJ');
     expect(plainText(phoneValue), '0911111111');
     expect(
@@ -319,8 +337,8 @@ void main() {
     final medical = tester.getRect(find.byKey(const Key('pp-header-medical')));
     expect((file.center.dy - phone.center.dy).abs(), lessThanOrEqualTo(1));
     expect((age.center.dy - medical.center.dy).abs(), lessThanOrEqualTo(1));
-    expect(age.top, greaterThan(file.bottom));
-    expect(age.top, greaterThan(phone.bottom));
+    expect(age.top, greaterThanOrEqualTo(file.bottom));
+    expect(age.top, greaterThanOrEqualTo(phone.bottom));
     expect(tester.takeException(), isNull);
   });
 
@@ -347,8 +365,8 @@ void main() {
     // الصفان ثابتان حتى في العرض الواسع: ملف/هاتف ثم عمر/معلومات.
     expect((file.center.dy - phone.center.dy).abs(), lessThanOrEqualTo(1));
     expect((age.center.dy - medical.center.dy).abs(), lessThanOrEqualTo(1));
-    expect(age.top, greaterThan(file.bottom));
-    expect(age.top, greaterThan(phone.bottom));
+    expect(age.top, greaterThanOrEqualTo(file.bottom));
+    expect(age.top, greaterThanOrEqualTo(phone.bottom));
     expect(file.width, greaterThan(file.height));
     expect(tester.takeException(), isNull);
   });

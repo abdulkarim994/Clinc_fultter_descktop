@@ -1364,22 +1364,19 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               phoneVisible && headerPhone.isNotEmpty
                               ? headerPhone
                               : '—';
-                          Widget fileCodeItem({required bool fullWidth}) =>
-                              _profileInfoItem(
-                                key: const Key('pp-header-file-code'),
-                                label: 'رقم الملف',
-                                value: _fileCodeLine(
-                                  patient,
-                                  constrained: fullWidth,
-                                ),
-                                fullWidth: fullWidth,
-                              );
-                          Widget phoneItem({
-                            required bool fullWidth,
-                          }) => _profileInfoItem(
+                          // م408 — تبقى البطاقة دائماً شبكـة من صفين فقط. لكل
+                          // حقيقة سطح بعرض الخلية وارتفاع موحد؛ النصوص القصيرة
+                          // تُصغّر باعتدال داخل سطحها، ولا تُختصر بنقاط أو تنقسم
+                          // إلى صف ثالث عند عرض 360 أو تكبير الخط.
+                          const identityCellHeight = 54.0;
+                          Widget fileCodeItem() => _profileInfoItem(
+                            key: const Key('pp-header-file-code'),
+                            label: 'رقم الملف',
+                            value: _fileCodeLine(patient),
+                          );
+                          Widget phoneItem() => _profileInfoItem(
                             key: const Key('pp-header-phone'),
                             label: 'رقم الهاتف',
-                            fullWidth: fullWidth,
                             value: Semantics(
                               hint: 'اضغط مرتين لتعديل الهاتف',
                               child: GestureDetector(
@@ -1391,11 +1388,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                   // LRE/PDF يبقيان الرقم LTR داخل الحاوية RTL.
                                   '\u202A$phoneValue\u202C',
                                   maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                  overflow: TextOverflow.clip,
                                   softWrap: false,
                                   textDirection: TextDirection.ltr,
                                   style: TextStyle(
-                                    fontSize: 16,
+                                    fontSize: 14,
                                     fontWeight: FontWeight.w800,
                                     color: colors.ink,
                                   ),
@@ -1426,12 +1423,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                     ),
                                   ),
                           );
-                          Widget ageItem({
-                            required bool fullWidth,
-                          }) => _profileInfoItem(
+                          Widget ageItem() => _profileInfoItem(
                             key: const Key('pp-header-age'),
                             label: 'العمر',
-                            fullWidth: fullWidth,
                             value: Semantics(
                               hint: 'اضغط مرتين لفتح المعلومات الطبية',
                               child: GestureDetector(
@@ -1441,11 +1435,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 child: Text(
                                   '\u202A${headerAge.isEmpty ? '—' : headerAge}\u202C',
                                   maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                  overflow: TextOverflow.clip,
                                   softWrap: false,
                                   textDirection: TextDirection.ltr,
                                   style: TextStyle(
-                                    fontSize: 16,
+                                    fontSize: 14,
                                     fontWeight: FontWeight.w800,
                                     color: colors.ink,
                                   ),
@@ -1453,25 +1447,18 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               ),
                             ),
                           );
-                          final medicalAction = Container(
+                          final medicalAction = SizedBox.expand(
                             key: const Key('pp-header-medical'),
-                            alignment: AlignmentDirectional.centerStart,
                             child: staffAllowed('patients.medical')
-                                ? TextButton.icon(
+                                ? TextButton(
                                     key: const Key('pp-medical'),
                                     onPressed: _openMedical,
-                                    icon: const Icon(
-                                      Icons.medical_information_rounded,
-                                      size: 17,
-                                    ),
-                                    // يبقى النص جزءاً من الزر لا رابطاً مستقلاً.
-                                    label: const Text('المعلومات الطبية'),
                                     style: TextButton.styleFrom(
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 6,
+                                        horizontal: 8,
+                                        vertical: 4,
                                       ),
-                                      minimumSize: const Size(0, 36),
+                                      minimumSize: Size.zero,
                                       tapTargetSize:
                                           MaterialTapTargetSize.shrinkWrap,
                                       foregroundColor: colors.brandIcon,
@@ -1485,20 +1472,41 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                           ),
                                         ),
                                       ),
+                                      // نفس هرمية قيمة العمر: فعل الخلية لا
+                                      // يبدو رابطاً صغيراً بجانب حقيقة أكبر.
                                       textStyle: const TextStyle(
-                                        fontSize: 13,
+                                        fontSize: 14,
                                         fontWeight: FontWeight.w800,
                                       ),
                                     ),
+                                    // الـFittedBox يصغّر محتوى الزر فقط، لا سطح
+                                    // الفعل نفسه: يبقى مساوياً تماماً لخلية العمر.
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: AlignmentDirectional.center,
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.medical_information_rounded,
+                                            size: 17,
+                                          ),
+                                          SizedBox(width: 6),
+                                          Text(
+                                            'المعلومات الطبية',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.clip,
+                                            softWrap: false,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   )
+                                // الصلاحية لا تتغير: يبقى مكان الخلية فقط كي لا
+                                // يختل الصف الثاني الثابت عند حجب الفعل.
                                 : const SizedBox.shrink(),
                           );
 
-                          // م407 — البطاقة شبكة ثابتة من صفّين فقط: لا يجوز أن
-                          // يصنع Wrap صفاً ثالثاً عند ضيق الهاتف أو تكبير الخط.
-                          // كل خلية Expanded، وقيمها المقيدة تتقلص/تختصر داخلها؛
-                          // أما عناصرها التفاعلية (الطباعة والاتصال والمعلومات)
-                          // فتبقى هي نفسها ولا تستبدل بنصوص ساكنة.
                           return Column(
                             key: const Key('pp-identity-facts'),
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1506,29 +1514,32 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               Row(
                                 children: [
                                   Expanded(
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(bottom: 2),
-                                      child: fileCodeItem(fullWidth: true),
+                                    child: SizedBox(
+                                      height: identityCellHeight,
+                                      child: fileCodeItem(),
                                     ),
                                   ),
-                                  const SizedBox(width: 12),
+                                  const SizedBox(width: 8),
                                   Expanded(
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(bottom: 2),
-                                      child: phoneItem(fullWidth: true),
+                                    child: SizedBox(
+                                      height: identityCellHeight,
+                                      child: phoneItem(),
                                     ),
                                   ),
                                 ],
                               ),
                               Row(
                                 children: [
-                                  Expanded(child: ageItem(fullWidth: true)),
-                                  const SizedBox(width: 12),
                                   Expanded(
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      alignment:
-                                          AlignmentDirectional.centerStart,
+                                    child: SizedBox(
+                                      height: identityCellHeight,
+                                      child: ageItem(),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: SizedBox(
+                                      height: identityCellHeight,
                                       child: medicalAction,
                                     ),
                                   ),
@@ -2888,47 +2899,53 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     );
   }
 
-  /// م406 — حقيقة هوية موجزة لا تنقسم رأسياً أبداً. في العرض الضيق يمددها
-  /// [fullWidth] إلى صف البطاقة كله، وتظل التسمية والقيمة والفعل في [Row] واحد.
+  /// م408 — حقيقة هوية في خلية ثابتة: التسمية فوق القيمة حتى تبقى القيم
+  /// كاملةً داخل نصف البطاقة. الـFittedBox يصغّر المحتوى باعتدال عند تكبير
+  /// الخط، ولا يغيّر ارتفاع خلية الشبكة أو يضيف سطراً ثالثاً.
   Widget _profileInfoItem({
     required Key key,
     required String label,
     required Widget value,
-    required bool fullWidth,
     Widget? trailing,
   }) {
     final colors = GlassColors.of(context);
-    final labelWidget = Text(
-      '$label: ',
-      maxLines: 1,
-      overflow: fullWidth ? TextOverflow.ellipsis : TextOverflow.clip,
-      style: TextStyle(
-        fontSize: 11,
-        fontWeight: FontWeight.w700,
-        color: colors.mut,
-      ),
-    );
     return Container(
       key: key,
-      width: fullWidth ? double.infinity : null,
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (fullWidth) Flexible(flex: 3, child: labelWidget) else labelWidget,
-          const SizedBox(width: 4),
-          if (fullWidth)
-            Expanded(
-              flex: 2,
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: value,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              '$label: ',
+              maxLines: 1,
+              overflow: TextOverflow.clip,
+              softWrap: false,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: colors.mut,
               ),
-            )
-          else
-            value,
-          if (trailing != null) ...[const SizedBox(width: 2), trailing],
+            ),
+          ),
+          const SizedBox(height: 2),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: value,
+                  ),
+                ),
+                if (trailing != null) ...[const SizedBox(width: 2), trailing],
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -4570,23 +4587,21 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   //  ⇒ الرقمُ يُمنح **حين يُطلب** (فتحُ الملفِّ ولمسُ الزرّ)، فتبقى الميزةُ
   //  **صفرَ مساسٍ** بمسار الحفظ والمال. ولا ترقيمَ جماعيَّ للقدامى.
   // ══════════════════════════════════════════════════════════════════════
-  Widget _fileCodeLine(
-    Map<String, Object?>? patient, {
-    bool constrained = false,
-  }) {
+  Widget _fileCodeLine(Map<String, Object?>? patient) {
     final code = normalizeFileCode('${patient?['file_code'] ?? ''}');
     // التحرير اليدوي متعمد أن يكون نقراً مزدوجاً: لا زر تحرير ظاهر داخل الهوية.
     // هدف الرمز وحده يستقبل النقر المزدوج؛ زر الطباعة فعل مستقل بنقرة واحدة.
     if (code != null) {
       final codeText = Text(
-        // يعزل الرمز اللاتيني/الرقمي عن اتجاه بطاقة المعلومات RTL.
+        // م408 — يعزل الرمز اللاتيني/الرقمي عن اتجاه بطاقة المعلومات RTL.
+        // مساحة الخلية تعالج بـFittedBox الأب؛ لا نقطع رمزاً صحيحاً بنقاط.
         '\u202A$code\u202C',
         maxLines: 1,
-        overflow: constrained ? TextOverflow.ellipsis : TextOverflow.clip,
+        overflow: TextOverflow.clip,
         softWrap: false,
         textDirection: TextDirection.ltr,
         style: TextStyle(
-          fontSize: 17,
+          fontSize: 15,
           fontWeight: FontWeight.w900,
           color: GlassColors.of(context).brandIcon,
         ),
@@ -4603,11 +4618,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (constrained) Flexible(child: editTarget) else editTarget,
-          // م407: في نصف البطاقة عند 360 وخط 1.45 لا يبقى سوى
-          // 35.5px حول زر الطباعة؛ نقلّص الفاصل نصف بكسل في الحالة
-          // المقيدة حتى يبقى الصف نفسه بلا RenderFlex overflow.
-          SizedBox(width: constrained ? 3.5 : 4),
+          editTarget,
+          const SizedBox(width: 3),
           IconButton(
             key: const Key('pp-file-code'),
             tooltip: 'طباعة بطاقة الملف',
