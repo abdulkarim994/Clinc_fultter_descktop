@@ -1,4 +1,4 @@
-/// م405 — ترويسة الملف النهائية: طرفا العنوان وبطاقة معلومات مرنة قابلة للقراءة.
+/// م406 — ترويسة الملف: طرفا الاسم ثابتان وبطاقة هوية سطرية فائقة الاختصار.
 library;
 
 import 'dart:io';
@@ -161,6 +161,28 @@ void main() {
       expect(value.style?.fontSize, 16, reason: 'القيمة أوضح من تسميتها');
       expect(value.style?.fontWeight, FontWeight.w800);
     }
+    final facts = find.byKey(const Key('pp-identity-facts'));
+    expect(facts, findsOneWidget);
+    for (final pair in [
+      (
+        tester.getRect(find.byWidget(fileLabel)),
+        tester.getRect(find.byWidget(fileValue)),
+      ),
+      (
+        tester.getRect(find.byWidget(phoneLabel)),
+        tester.getRect(find.byWidget(phoneValue)),
+      ),
+      (
+        tester.getRect(find.byWidget(ageLabel)),
+        tester.getRect(find.byWidget(ageValue)),
+      ),
+    ]) {
+      expect(
+        (pair.$1.center.dy - pair.$2.center.dy).abs(),
+        lessThanOrEqualTo(10),
+        reason: 'التسمية والقيمة في السطر نفسه، لا فوق بعضهما',
+      );
+    }
     expect(plainText(fileValue), '139XJ');
     expect(plainText(phoneValue), '0911111111');
     expect(
@@ -277,6 +299,22 @@ void main() {
     expect(clinic.top, greaterThan(name.bottom));
     expect(controls.contains(name.center), isTrue);
     expect(controls.contains(clinic.center), isTrue);
+
+    // عند التكبير تتحول الحقائق إلى صفوف كاملة، لكن التسمية والقيمة
+    // والفعل تبقى أفقية داخل الصف الواحد؛ لا يعود Wrap داخلياً.
+    final facts = tester.getRect(find.byKey(const Key('pp-identity-facts')));
+    final file = tester.getRect(find.byKey(const Key('pp-header-file-code')));
+    final phone = tester.getRect(find.byKey(const Key('pp-header-phone')));
+    final age = tester.getRect(find.byKey(const Key('pp-header-age')));
+    for (final row in [file, phone, age]) {
+      expect(row.left, closeTo(facts.left, 0.1));
+      expect(row.right, closeTo(facts.right, 0.1));
+    }
+    expect(phone.top, greaterThan(file.bottom));
+    expect(age.top, greaterThan(phone.bottom));
+    final medical = tester.getRect(find.byKey(const Key('pp-header-medical')));
+    expect(medical.top, greaterThan(age.bottom));
+    expect(medical.top - age.bottom, lessThanOrEqualTo(12));
     expect(tester.takeException(), isNull);
   });
 
@@ -300,8 +338,10 @@ void main() {
     final phone = tester.getRect(find.byKey(const Key('pp-header-phone')));
     final age = tester.getRect(find.byKey(const Key('pp-header-age')));
     final medical = tester.getRect(find.byKey(const Key('pp-header-medical')));
-    expect((file.top - phone.top).abs(), lessThanOrEqualTo(1));
-    expect((phone.top - age.top).abs(), lessThanOrEqualTo(1));
+    // اختلاف ارتفاع فعل الطباعة عن العمر لا يغيّر اصطفاف السطر: المركز
+    // (لا الحافة العليا) هو معيار الهندسة الصحيح لحقائق Wrap الأفقية.
+    expect((file.center.dy - phone.center.dy).abs(), lessThanOrEqualTo(1));
+    expect((phone.center.dy - age.center.dy).abs(), lessThanOrEqualTo(1));
     expect(file.width, greaterThan(file.height));
     expect(medical.top, greaterThan(age.bottom));
     expect(tester.takeException(), isNull);
