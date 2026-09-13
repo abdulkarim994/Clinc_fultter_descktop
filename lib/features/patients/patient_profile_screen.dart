@@ -1391,7 +1391,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                   // LRE/PDF يبقيان الرقم LTR داخل الحاوية RTL.
                                   '\u202A$phoneValue\u202C',
                                   maxLines: 1,
-                                  overflow: TextOverflow.clip,
+                                  overflow: TextOverflow.ellipsis,
                                   softWrap: false,
                                   textDirection: TextDirection.ltr,
                                   style: TextStyle(
@@ -1441,7 +1441,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 child: Text(
                                   '\u202A${headerAge.isEmpty ? '—' : headerAge}\u202C',
                                   maxLines: 1,
-                                  overflow: TextOverflow.clip,
+                                  overflow: TextOverflow.ellipsis,
                                   softWrap: false,
                                   textDirection: TextDirection.ltr,
                                   style: TextStyle(
@@ -1494,101 +1494,47 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 : const SizedBox.shrink(),
                           );
 
-                          // م406 — لا يكون الـWrap المضغوط آمناً إلا إذا اتسعت
-                          // خانة حقيقة كاملة (تسمية + قيمة + فعل) بجانب حقيقة أخرى.
-                          // عند الخط الكبير/العرض الضيق تصبح كل حقيقة صفاً كاملاً
-                          // مرناً؛ فلا يهبط جزءٌ منها إلى سطر ثانٍ.
-                          final scaler = MediaQuery.textScalerOf(context);
-                          double textWidth(String text, TextStyle style) {
-                            final painter = TextPainter(
-                              text: TextSpan(text: text, style: style),
-                              textDirection: TextDirection.rtl,
-                              textScaler: scaler,
-                            )..layout();
-                            return painter.width;
-                          }
-
-                          final labelStyle = TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          );
-                          final valueStyle = TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                          );
-                          final fileCode = normalizeFileCode(
-                            '${patient?['file_code'] ?? ''}',
-                          );
-                          final factWidths = [
-                            textWidth('رقم الملف: ', labelStyle) +
-                                4 +
-                                textWidth(
-                                  fileCode ?? 'منح رقم ملف',
-                                  const TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                                ) +
-                                (fileCode == null ? 0 : 36),
-                            textWidth('رقم الهاتف: ', labelStyle) +
-                                4 +
-                                textWidth(phoneValue, valueStyle) +
-                                (headerPhone.isEmpty ? 0 : 36),
-                            textWidth('العمر: ', labelStyle) +
-                                4 +
-                                textWidth(
-                                  headerAge.isEmpty ? '—' : headerAge,
-                                  valueStyle,
-                                ),
-                          ];
-
-                          return LayoutBuilder(
-                            builder: (context, constraints) {
-                              // الوضع المضغوط خاص بالعرض الطبيعي: كل حقيقة
-                              // يجب أن تستوعب محتواها كاملاً، ولا نطلب من قارئ
-                              // كبّر الخط أن يلاحق حقائق متناثرة في Wrap.
-                              final compact =
-                                  scaler.scale(1) <= 1.15 &&
-                                  constraints.maxWidth >= 330 &&
-                                  factWidths.every(
-                                    (width) => width <= constraints.maxWidth,
-                                  );
-                              final facts = compact
-                                  ? Wrap(
-                                      key: const Key('pp-identity-facts'),
-                                      spacing: 12,
-                                      runSpacing: 4,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        fileCodeItem(fullWidth: false),
-                                        phoneItem(fullWidth: false),
-                                        ageItem(fullWidth: false),
-                                      ],
-                                    )
-                                  : Column(
-                                      key: const Key('pp-identity-facts'),
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        fileCodeItem(fullWidth: true),
-                                        const SizedBox(height: 2),
-                                        phoneItem(fullWidth: true),
-                                        const SizedBox(height: 2),
-                                        ageItem(fullWidth: true),
-                                      ],
-                                    );
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                          // م407 — البطاقة شبكة ثابتة من صفّين فقط: لا يجوز أن
+                          // يصنع Wrap صفاً ثالثاً عند ضيق الهاتف أو تكبير الخط.
+                          // كل خلية Expanded، وقيمها المقيدة تتقلص/تختصر داخلها؛
+                          // أما عناصرها التفاعلية (الطباعة والاتصال والمعلومات)
+                          // فتبقى هي نفسها ولا تستبدل بنصوص ساكنة.
+                          return Column(
+                            key: const Key('pp-identity-facts'),
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
                                 children: [
-                                  facts,
-                                  if (staffAllowed('patients.medical')) ...[
-                                    const SizedBox(height: 6),
-                                    medicalAction,
-                                  ],
+                                  Expanded(
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(bottom: 2),
+                                      child: fileCodeItem(fullWidth: true),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(bottom: 2),
+                                      child: phoneItem(fullWidth: true),
+                                    ),
+                                  ),
                                 ],
-                              );
-                            },
+                              ),
+                              Row(
+                                children: [
+                                  Expanded(child: ageItem(fullWidth: true)),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment:
+                                          AlignmentDirectional.centerStart,
+                                      child: medicalAction,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           );
                         },
                       ),
@@ -2955,7 +2901,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final labelWidget = Text(
       '$label: ',
       maxLines: 1,
-      overflow: TextOverflow.clip,
+      overflow: fullWidth ? TextOverflow.ellipsis : TextOverflow.clip,
       style: TextStyle(
         fontSize: 11,
         fontWeight: FontWeight.w700,
@@ -2970,10 +2916,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          labelWidget,
+          if (fullWidth) Flexible(flex: 3, child: labelWidget) else labelWidget,
           const SizedBox(width: 4),
           if (fullWidth)
             Expanded(
+              flex: 2,
               child: Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: value,
@@ -4629,67 +4576,52 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }) {
     final code = normalizeFileCode('${patient?['file_code'] ?? ''}');
     // التحرير اليدوي متعمد أن يكون نقراً مزدوجاً: لا زر تحرير ظاهر داخل الهوية.
-    // الطباعة تبقى فعلاً منفصلاً بنقرة واحدة، فلا تتعارض مع سلسلة النقر المزدوج.
+    // هدف الرمز وحده يستقبل النقر المزدوج؛ زر الطباعة فعل مستقل بنقرة واحدة.
     if (code != null) {
-      return Semantics(
+      final codeText = Text(
+        // يعزل الرمز اللاتيني/الرقمي عن اتجاه بطاقة المعلومات RTL.
+        '\u202A$code\u202C',
+        maxLines: 1,
+        overflow: constrained ? TextOverflow.ellipsis : TextOverflow.clip,
+        softWrap: false,
+        textDirection: TextDirection.ltr,
+        style: TextStyle(
+          fontSize: 17,
+          fontWeight: FontWeight.w900,
+          color: GlassColors.of(context).brandIcon,
+        ),
+      );
+      final editTarget = Semantics(
         hint: 'اضغط مرتين لتعديل رقم الملف',
         child: GestureDetector(
           key: const Key('pp-file-code-edit-target'),
           behavior: HitTestBehavior.opaque,
           onDoubleTap: _editFileCodeManually,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (constrained)
-                Flexible(
-                  child: Text(
-                    // يعزل الرمز اللاتيني/الرقمي عن اتجاه بطاقة المعلومات RTL.
-                    '\u202A$code\u202C',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    softWrap: false,
-                    textDirection: TextDirection.ltr,
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w900,
-                      color: GlassColors.of(context).brandIcon,
-                    ),
-                  ),
-                )
-              else
-                Text(
-                  // يعزل الرمز اللاتيني/الرقمي عن اتجاه بطاقة المعلومات RTL.
-                  '\u202A$code\u202C',
-                  maxLines: 1,
-                  overflow: TextOverflow.clip,
-                  softWrap: false,
-                  textDirection: TextDirection.ltr,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w900,
-                    color: GlassColors.of(context).brandIcon,
-                  ),
-                ),
-              const SizedBox(width: 4),
-              IconButton(
-                key: const Key('pp-file-code'),
-                tooltip: 'طباعة بطاقة الملف',
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 32,
-                  height: 32,
-                ),
-                visualDensity: VisualDensity.compact,
-                onPressed: () => showFileCodeCard(context, code),
-                icon: Icon(
-                  Icons.print_rounded,
-                  size: 17,
-                  color: GlassColors.of(context).brandIcon,
-                ),
-              ),
-            ],
-          ),
+          child: codeText,
         ),
+      );
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (constrained) Flexible(child: editTarget) else editTarget,
+          // م407: في نصف البطاقة عند 360 وخط 1.45 لا يبقى سوى
+          // 35.5px حول زر الطباعة؛ نقلّص الفاصل نصف بكسل في الحالة
+          // المقيدة حتى يبقى الصف نفسه بلا RenderFlex overflow.
+          SizedBox(width: constrained ? 3.5 : 4),
+          IconButton(
+            key: const Key('pp-file-code'),
+            tooltip: 'طباعة بطاقة الملف',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => showFileCodeCard(context, code),
+            icon: Icon(
+              Icons.print_rounded,
+              size: 17,
+              color: GlassColors.of(context).brandIcon,
+            ),
+          ),
+        ],
       );
     }
     if (patient == null) return const SizedBox.shrink();

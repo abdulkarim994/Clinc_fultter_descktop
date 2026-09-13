@@ -163,6 +163,18 @@ void main() {
     }
     final facts = find.byKey(const Key('pp-identity-facts'));
     expect(facts, findsOneWidget);
+    final factsColumn = tester.widget<Column>(facts);
+    expect(
+      factsColumn.children.whereType<Row>(),
+      hasLength(2),
+      reason: 'بطاقة الهوية تحتوي صفين ثابتين فقط',
+    );
+    expect(factsColumn.children, everyElement(isA<Row>()));
+    expect(
+      find.descendant(of: facts, matching: find.byType(Wrap)),
+      findsNothing,
+      reason: 'لا يضيف التخطيط المتجاوب صفاً ثالثاً عبر Wrap',
+    );
     for (final pair in [
       (
         tester.getRect(find.byWidget(fileLabel)),
@@ -300,21 +312,15 @@ void main() {
     expect(controls.contains(name.center), isTrue);
     expect(controls.contains(clinic.center), isTrue);
 
-    // عند التكبير تتحول الحقائق إلى صفوف كاملة، لكن التسمية والقيمة
-    // والفعل تبقى أفقية داخل الصف الواحد؛ لا يعود Wrap داخلياً.
-    final facts = tester.getRect(find.byKey(const Key('pp-identity-facts')));
+    // حتى عند التكبير تظل الحقائق في صفين: ملف/هاتف ثم عمر/معلومات.
     final file = tester.getRect(find.byKey(const Key('pp-header-file-code')));
     final phone = tester.getRect(find.byKey(const Key('pp-header-phone')));
     final age = tester.getRect(find.byKey(const Key('pp-header-age')));
-    for (final row in [file, phone, age]) {
-      expect(row.left, closeTo(facts.left, 0.1));
-      expect(row.right, closeTo(facts.right, 0.1));
-    }
-    expect(phone.top, greaterThan(file.bottom));
-    expect(age.top, greaterThan(phone.bottom));
     final medical = tester.getRect(find.byKey(const Key('pp-header-medical')));
-    expect(medical.top, greaterThan(age.bottom));
-    expect(medical.top - age.bottom, lessThanOrEqualTo(12));
+    expect((file.center.dy - phone.center.dy).abs(), lessThanOrEqualTo(1));
+    expect((age.center.dy - medical.center.dy).abs(), lessThanOrEqualTo(1));
+    expect(age.top, greaterThan(file.bottom));
+    expect(age.top, greaterThan(phone.bottom));
     expect(tester.takeException(), isNull);
   });
 
@@ -338,12 +344,12 @@ void main() {
     final phone = tester.getRect(find.byKey(const Key('pp-header-phone')));
     final age = tester.getRect(find.byKey(const Key('pp-header-age')));
     final medical = tester.getRect(find.byKey(const Key('pp-header-medical')));
-    // اختلاف ارتفاع فعل الطباعة عن العمر لا يغيّر اصطفاف السطر: المركز
-    // (لا الحافة العليا) هو معيار الهندسة الصحيح لحقائق Wrap الأفقية.
+    // الصفان ثابتان حتى في العرض الواسع: ملف/هاتف ثم عمر/معلومات.
     expect((file.center.dy - phone.center.dy).abs(), lessThanOrEqualTo(1));
-    expect((phone.center.dy - age.center.dy).abs(), lessThanOrEqualTo(1));
+    expect((age.center.dy - medical.center.dy).abs(), lessThanOrEqualTo(1));
+    expect(age.top, greaterThan(file.bottom));
+    expect(age.top, greaterThan(phone.bottom));
     expect(file.width, greaterThan(file.height));
-    expect(medical.top, greaterThan(age.bottom));
     expect(tester.takeException(), isNull);
   });
 
@@ -400,12 +406,37 @@ void main() {
     expect(find.byKey(const Key('pp-medical')), findsNothing);
   });
 
-  testWidgets('الملف يحرر يدوياً بالنقر المزدوج فقط', (tester) async {
+  testWidgets('الرمز يحرر يدوياً بالنقر المزدوج والطباعة من أيقونتها فقط', (
+    tester,
+  ) async {
     await mount(tester);
     final target = find.byKey(const Key('pp-file-code-edit-target'));
+    final printButton = find.byKey(const Key('pp-file-code'));
+    expect(
+      find.descendant(of: target, matching: printButton),
+      findsNothing,
+      reason: 'هدف النقر المزدوج هو نص الرمز، لا أيقونة الطباعة',
+    );
+
     await tester.tap(target);
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const Key('file-code-manual')), findsNothing);
+    expect(
+      find.byKey(const Key('fc-save')),
+      findsNothing,
+      reason: 'النقرة المفردة على الرمز لا تفتح بطاقة الطباعة',
+    );
+
+    await tester.tap(printButton);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('fc-save')),
+      findsOneWidget,
+      reason: 'أيقونة الطباعة وحدها تفتح بطاقة الطباعة',
+    );
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(target);
     await tester.pump(const Duration(milliseconds: 100));
