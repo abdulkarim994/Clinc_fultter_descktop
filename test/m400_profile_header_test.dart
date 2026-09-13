@@ -1,4 +1,4 @@
-/// م408 — ترويسة الملف: بطاقة هوية ثابتة بصفين متساويين وبلا اختصار للقيم.
+/// م409 — ترويسة الملف: شبكة هوية 2×2 بسطر واحد متوازن داخل كل خلية.
 library;
 
 import 'dart:io';
@@ -152,15 +152,25 @@ void main() {
     final ageValue = oneTextIn(tester, age, '35');
 
     for (final label in [fileLabel, phoneLabel, ageLabel]) {
-      expect(label.style?.fontSize, 10, reason: 'التسمية هادئة وصغيرة');
+      expect(label.style?.fontSize, 11, reason: 'التسمية مختصرة وهادئة');
       expect(label.style?.fontWeight, FontWeight.w700);
     }
-    expect(fileValue.style?.fontSize, 15);
-    expect(fileValue.style?.fontWeight, FontWeight.w900);
-    for (final value in [phoneValue, ageValue]) {
-      expect(value.style?.fontSize, 14, reason: 'القيمة أوضح من تسميتها');
+    for (final value in [fileValue, phoneValue, ageValue]) {
+      expect(
+        value.style?.fontSize,
+        13,
+        reason: 'الرمز والهاتف والعمر بالقيمة نفسها داخل الشبكة',
+      );
       expect(value.style?.fontWeight, FontWeight.w800);
     }
+    expect(fileValue.style?.fontSize, phoneValue.style?.fontSize);
+    expect(fileValue.style?.fontSize, ageValue.style?.fontSize);
+    expect(fileValue.style?.fontWeight, FontWeight.w800);
+    expect(
+      fileValue.style?.color,
+      isNot(fileLabel.style?.color),
+      reason: 'رقم الملف يبقى بارزاً عن تسميته الهادئة',
+    );
     final facts = find.byKey(const Key('pp-identity-facts'));
     expect(facts, findsOneWidget);
     final factsColumn = tester.widget<Column>(facts);
@@ -175,6 +185,11 @@ void main() {
       find.descendant(of: facts, matching: find.byType(Wrap)),
       findsNothing,
       reason: 'لا يضيف التخطيط المتجاوب صفاً ثالثاً عبر Wrap',
+    );
+    expect(
+      find.descendant(of: facts, matching: find.byType(Column)),
+      findsNothing,
+      reason: 'لا تكديس تسمية فوق قيمة داخل خلايا الهوية',
     );
     for (final text in tester.widgetList<Text>(
       find.descendant(of: facts, matching: find.byType(Text)),
@@ -200,17 +215,43 @@ void main() {
       ),
     ]) {
       expect(
-        pair.$2.top,
-        greaterThan(pair.$1.top),
-        reason: 'التسمية فوق القيمة داخل الخلية الثابتة',
+        (pair.$2.top - pair.$1.top).abs(),
+        lessThanOrEqualTo(4),
+        reason: 'التسمية والقيمة على السطر نفسه وفي المحاذاة العمودية ذاتها',
+      );
+      expect(
+        (pair.$2.center.dy - pair.$1.center.dy).abs(),
+        lessThanOrEqualTo(2),
+        reason: 'مركز التسمية والقيمة متطابق تقريباً',
       );
     }
+    final medicalLabel = oneTextIn(tester, medical, 'طبي:');
+    final medicalValue = oneTextIn(tester, medical, 'المعلومات الطبية');
+    expect(medicalLabel.style?.fontSize, 11);
+    expect(medicalValue.style?.fontSize, fileValue.style?.fontSize);
+    expect(medicalValue.style?.fontWeight, fileValue.style?.fontWeight);
+    expect(
+      (tester.getRect(find.byWidget(medicalLabel)).top -
+              tester.getRect(find.byWidget(medicalValue)).top)
+          .abs(),
+      lessThanOrEqualTo(4),
+      reason: 'تسمية الفعل الطبي وفعلها على السطر نفسه',
+    );
+
+    final fileRect = tester.getRect(file);
+    final phoneRect = tester.getRect(phone);
     final ageRect = tester.getRect(age);
     final medicalCell = find.byKey(const Key('pp-header-medical'));
     final medicalRect = tester.getRect(medicalCell);
     final medicalButtonRect = tester.getRect(medical);
-    expect(ageRect.height, closeTo(medicalRect.height, 0.1));
-    expect(ageRect.width, closeTo(medicalRect.width, 0.1));
+    for (final rect in [phoneRect, ageRect, medicalRect]) {
+      expect(rect.height, closeTo(fileRect.height, 0.1));
+      expect(rect.width, closeTo(fileRect.width, 0.1));
+    }
+    expect(fileRect.top, closeTo(phoneRect.top, 0.1));
+    expect(ageRect.top, closeTo(medicalRect.top, 0.1));
+    expect(ageRect.top, greaterThanOrEqualTo(fileRect.bottom));
+    expect(ageRect.top, greaterThanOrEqualTo(phoneRect.bottom));
     expect(ageRect.height, closeTo(medicalButtonRect.height, 0.1));
     expect(ageRect.width, closeTo(medicalButtonRect.width, 0.1));
     expect(plainText(fileValue), '139XJ');
@@ -254,7 +295,6 @@ void main() {
 
     final cardRect = tester.getRect(card);
     final callRect = tester.getRect(find.byKey(const Key('pp-call')));
-    final phoneRect = tester.getRect(phone);
     expect(cardRect.contains(phoneRect.center), isTrue);
     expect(phoneRect.contains(callRect.center), isTrue);
   }
