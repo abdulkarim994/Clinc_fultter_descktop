@@ -1209,66 +1209,139 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   // محاذاةً للحواف نفسها — تناسق عام.
                   padding: const EdgeInsets.fromLTRB(9, 8, 9, 24),
                   children: [
-                    // م402 — صف تحكم مضغوط: الاسم والعيادة في المركز نفسه،
-                    // والحقائق العملية فقط في بطاقة هوية واحدة تحته.
-                    SizedBox(
-                      key: const Key('pp-header-controls'),
-                      height: 54,
-                      child: Row(
-                        children: [
-                          _headerControl(
-                            key: const Key('pp-back'),
-                            icon: Icons.arrow_back_rounded,
-                            tooltip: 'رجوع',
-                            onTap: () => Navigator.of(context).maybePop(),
+                    // م405 — العنوانان طرفان متكافئان بين زري التحكم:
+                    // الاسم يبدأ من اليمين (اتجاه الملف RTL) والعيادة من اليسار.
+                    // لا نسمح للعيادة أن تنافس الاسم بقياسها الطبيعي؛ لكلٍّ منهما
+                    // حيزٌ مرنٌ معلوم. وعندما لا تكفي الحدود الدنيا، نبدّل إلى
+                    // تكديس واضح بدلاً من قصّ اسم عيادة أو إظهار ellipsis.
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final scale =
+                            MediaQuery.textScalerOf(context).scale(14) / 14;
+                        const controlsAndGaps = 98.0;
+                        final minimumTitleWidth = 102.0 * scale;
+                        final inlineTitles =
+                            constraints.maxWidth >=
+                            controlsAndGaps + (minimumTitleWidth * 2);
+                        final colors = GlassColors.of(context);
+
+                        final patientName = Text(
+                          name,
+                          key: const Key('pp-header-name'),
+                          maxLines: null,
+                          overflow: TextOverflow.clip,
+                          softWrap: true,
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w900,
+                            color: colors.brandText,
                           ),
-                          const SizedBox(width: 6),
-                          Expanded(
+                        );
+                        // مهم: لا ellipsis لاسم العيادة. الارتفاع حرٌّ داخل
+                        // ListView، لذا يبقى الاسم الطويل كاملاً وقابلاً للقراءة.
+                        final clinicName = Text(
+                          clinic.isEmpty ? '—' : clinic,
+                          key: const Key('pp-header-clinic'),
+                          maxLines: null,
+                          overflow: TextOverflow.clip,
+                          softWrap: true,
+                          textAlign: TextAlign.left,
+                          textWidthBasis: TextWidthBasis.parent,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: colors.mut,
+                          ),
+                        );
+
+                        if (inlineTitles) {
+                          return Container(
+                            key: const Key('pp-header-controls'),
+                            constraints: const BoxConstraints(minHeight: 54),
                             child: Row(
+                              // نثبّت ترتيب مناطق الهيدر، حتى لو وصلته شاشة
+                              // مضيفة باتجاه افتراضي مختلف.
+                              textDirection: TextDirection.rtl,
+                              crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
+                                _headerControl(
+                                  key: const Key('pp-back'),
+                                  icon: Icons.arrow_back_rounded,
+                                  tooltip: 'رجوع',
+                                  onTap: () => Navigator.of(context).maybePop(),
+                                ),
+                                const SizedBox(width: 6),
                                 Expanded(
-                                  flex: 3,
-                                  child: Text(
-                                    name,
-                                    key: const Key('pp-header-name'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w900,
-                                      color: GlassColors.of(context).brandText,
-                                    ),
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: patientName,
                                   ),
                                 ),
-                                const SizedBox(width: 4),
+                                const SizedBox(width: 6),
                                 Expanded(
-                                  child: Text(
-                                    clinic.isEmpty ? '—' : clinic,
-                                    key: const Key('pp-header-clinic'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: GlassColors.of(context).mut,
-                                    ),
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerEnd,
+                                    child: clinicName,
                                   ),
+                                ),
+                                const SizedBox(width: 6),
+                                _headerControl(
+                                  key: const Key('pp-actions'),
+                                  icon: Icons.more_vert_rounded,
+                                  tooltip: 'الإجراءات',
+                                  emphasized: true,
+                                  onTap: _openActionsSheet,
                                 ),
                               ],
                             ),
+                          );
+                        }
+
+                        // م405/هاتف مكبّر الخط: الأزرار تبقى على الطرفين،
+                        // والعنوانان يتكدسان بكامل العرض بدلاً من فيضان Row.
+                        return Container(
+                          key: const Key('pp-header-controls'),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              SizedBox(
+                                height: 42,
+                                child: Row(
+                                  textDirection: TextDirection.rtl,
+                                  children: [
+                                    _headerControl(
+                                      key: const Key('pp-back'),
+                                      icon: Icons.arrow_back_rounded,
+                                      tooltip: 'رجوع',
+                                      onTap: () =>
+                                          Navigator.of(context).maybePop(),
+                                    ),
+                                    const Spacer(),
+                                    _headerControl(
+                                      key: const Key('pp-actions'),
+                                      icon: Icons.more_vert_rounded,
+                                      tooltip: 'الإجراءات',
+                                      emphasized: true,
+                                      onTap: _openActionsSheet,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: patientName,
+                              ),
+                              const SizedBox(height: 4),
+                              Align(
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: clinicName,
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 6),
-                          _headerControl(
-                            key: const Key('pp-actions'),
-                            icon: Icons.more_vert_rounded,
-                            tooltip: 'الإجراءات',
-                            emphasized: true,
-                            onTap: _openActionsSheet,
-                          ),
-                        ],
-                      ),
+                        );
+                      },
                     ),
                     const SizedBox(height: 4),
                     Container(
@@ -1284,41 +1357,39 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                       ),
                       child: Builder(
                         builder: (context) {
+                          final colors = GlassColors.of(context);
                           final phoneVisible = staffAllowed('patients.phones');
+                          // تبقى وسيلة الاتصال متاحة حتى حين تحجب الصلاحية الرقم.
                           final phoneValue =
                               phoneVisible && headerPhone.isNotEmpty
                               ? headerPhone
                               : '—';
-                          // م404 — كل حقيقة عبارة عن نص غني واحد «التسمية: القيمة».
-                          // لا أيقونات تعريفية: فقط فعل الطباعة/الاتصال الوظيفي.
-                          final fileCodeCell = _profileHeaderCell(
+                          final fileCodeItem = _profileInfoItem(
                             key: const Key('pp-header-file-code'),
-                            child: _fileCodeLine(patient),
+                            label: 'رقم الملف',
+                            value: _fileCodeLine(patient),
                           );
-                          final phoneCell = _profileHeaderCell(
+                          final phoneItem = _profileInfoItem(
                             key: const Key('pp-header-phone'),
-                            child: Semantics(
+                            label: 'رقم الهاتف',
+                            value: Semantics(
                               hint: 'اضغط مرتين لتعديل الهاتف',
                               child: GestureDetector(
                                 key: const Key('pp-phone-edit-target'),
                                 behavior: HitTestBehavior.opaque,
                                 onDoubleTap: () =>
                                     _editPatientData(focusPhone: true),
-                                child: Text.rich(
-                                  TextSpan(
-                                    children: [
-                                      const TextSpan(text: 'رقم الهاتف: '),
-                                      // تعزل علامات LTR الرقم داخل نص RTL.
-                                      TextSpan(text: '\u200e$phoneValue\u200e'),
-                                    ],
-                                  ),
+                                child: Text(
+                                  // LRE/PDF يبقيان الرقم LTR داخل الحاوية RTL.
+                                  '\u202A$phoneValue\u202C',
                                   maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
+                                  overflow: TextOverflow.clip,
+                                  softWrap: false,
+                                  textDirection: TextDirection.ltr,
                                   style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: GlassColors.of(context).ink,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    color: colors.ink,
                                   ),
                                 ),
                               ),
@@ -1330,8 +1401,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                     tooltip: 'اتصال',
                                     padding: EdgeInsets.zero,
                                     constraints: const BoxConstraints.tightFor(
-                                      width: 32,
-                                      height: 32,
+                                      width: 36,
+                                      height: 36,
                                     ),
                                     visualDensity: VisualDensity.compact,
                                     onPressed: () => launchUrl(
@@ -1343,86 +1414,124 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                     icon: Icon(
                                       Icons.call_rounded,
                                       size: 19,
-                                      color: GlassColors.of(context).brandIcon,
+                                      color: colors.brandIcon,
                                     ),
                                   ),
                           );
-                          final ageCell = _profileHeaderCell(
+                          final ageItem = _profileInfoItem(
                             key: const Key('pp-header-age'),
-                            child: Semantics(
+                            label: 'العمر',
+                            value: Semantics(
                               hint: 'اضغط مرتين لفتح المعلومات الطبية',
                               child: GestureDetector(
                                 key: const Key('pp-age-medical-target'),
                                 behavior: HitTestBehavior.opaque,
                                 onDoubleTap: _openMedical,
-                                child: Text.rich(
-                                  TextSpan(
-                                    text:
-                                        'العمر: ${headerAge.isEmpty ? '—' : headerAge}',
-                                  ),
+                                child: Text(
+                                  '\u202A${headerAge.isEmpty ? '—' : headerAge}\u202C',
                                   maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
+                                  overflow: TextOverflow.clip,
+                                  softWrap: false,
+                                  textDirection: TextDirection.ltr,
                                   style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: GlassColors.of(context).ink,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    color: colors.ink,
                                   ),
                                 ),
                               ),
                             ),
                           );
-                          final medicalCell = _profileHeaderCell(
+                          final medicalAction = Container(
                             key: const Key('pp-header-medical'),
+                            alignment: AlignmentDirectional.centerStart,
                             child: staffAllowed('patients.medical')
-                                ? TextButton(
+                                ? TextButton.icon(
                                     key: const Key('pp-medical'),
                                     onPressed: _openMedical,
+                                    icon: const Icon(
+                                      Icons.medical_information_rounded,
+                                      size: 19,
+                                    ),
+                                    // يبقى النص جزءاً من الزر لا رابطاً
+                                    // مستقلاً، ويسمح TextButton.icon له بالالتفاف
+                                    // داخل عرضه عند تكبير خط الهاتف.
+                                    label: const Text(
+                                      'المعلومات الطبية',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.clip,
+                                      softWrap: true,
+                                    ),
                                     style: TextButton.styleFrom(
-                                      padding: EdgeInsets.zero,
-                                      minimumSize: Size.zero,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 10,
+                                      ),
+                                      minimumSize: const Size(0, 44),
                                       tapTargetSize:
                                           MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    child: const Text.rich(
-                                      TextSpan(text: 'طبي: عرض المزيد'),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                      foregroundColor: colors.brandIcon,
+                                      backgroundColor: colors.brandIcon
+                                          .withValues(alpha: .08),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                        side: BorderSide(
+                                          color: colors.brandIcon.withValues(
+                                            alpha: .18,
+                                          ),
+                                        ),
+                                      ),
+                                      textStyle: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                      ),
                                     ),
                                   )
                                 : const SizedBox.shrink(),
                           );
-                          // صفان متساويان دائماً؛ لا فجوة بين نصفي كل صف.
-                          // يكبر الصف كاملاً مع مقياس الخط كي يلتف السطر عند الضرورة.
-                          Widget row(
-                            Widget left,
-                            Widget right,
-                          ) => ConstrainedBox(
-                            constraints: const BoxConstraints(minHeight: 54),
-                            child: IntrinsicHeight(
-                              child: Row(
+
+                          // سطح معلومات مرن لا جدول: حقائق قصيرة تتوزع أفقياً
+                          // في اللوح الواسع، وتقرأ كسطور هادئة على الهاتف.
+                          return LayoutBuilder(
+                            builder: (context, constraints) {
+                              final wide =
+                                  isDesktopUi(context) &&
+                                  constraints.maxWidth >= 720;
+                              final facts = wide
+                                  ? Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(child: fileCodeItem),
+                                        const SizedBox(width: 20),
+                                        Expanded(child: phoneItem),
+                                        const SizedBox(width: 20),
+                                        Expanded(child: ageItem),
+                                      ],
+                                    )
+                                  : Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        fileCodeItem,
+                                        const SizedBox(height: 12),
+                                        phoneItem,
+                                        const SizedBox(height: 12),
+                                        ageItem,
+                                      ],
+                                    );
+                              return Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Expanded(child: left),
-                                  Container(
-                                    width: 1,
-                                    color: GlassColors.of(context).line,
-                                  ),
-                                  Expanded(child: right),
+                                  facts,
+                                  if (staffAllowed('patients.medical')) ...[
+                                    const SizedBox(height: 14),
+                                    medicalAction,
+                                  ] else
+                                    medicalAction,
                                 ],
-                              ),
-                            ),
-                          );
-                          return Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              row(fileCodeCell, phoneCell),
-                              Divider(
-                                height: 1,
-                                color: GlassColors.of(context).line,
-                              ),
-                              row(ageCell, medicalCell),
-                            ],
+                              );
+                            },
                           );
                         },
                       ),
@@ -2776,24 +2885,52 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     );
   }
 
-  /// م404 — الخلية صفّ مركزي واحد؛ النص الغني يجمع التسمية والقيمة.
-  Widget _profileHeaderCell({
+  /// م405 — حقيقةٌ واحدة في بطاقة الهوية: تسمية هادئة فوق قيمةٍ أوضح.
+  ///
+  /// ليست خلية جدول ولا ترسم خطوط فصل؛ يمكن وضع هذه العناصر عمودياً على
+  /// الهاتف أو جنباً إلى جنب في المساحة الواسعة بلا تغيير معناها أو أزرارها.
+  Widget _profileInfoItem({
     required Key key,
-    required Widget child,
+    required String label,
+    required Widget value,
     Widget? trailing,
-  }) => Container(
-    key: key,
-    alignment: Alignment.center,
-    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Flexible(child: child),
-        if (trailing != null) ...[const SizedBox(width: 3), trailing],
-      ],
-    ),
-  );
+  }) {
+    final colors = GlassColors.of(context);
+    return Container(
+      key: key,
+      constraints: const BoxConstraints(minHeight: 48),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.clip,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: colors.mut,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: value,
+                ),
+              ),
+              if (trailing != null) ...[const SizedBox(width: 8), trailing],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
   // ═══ م11: لوحة الإجراءات وأفعال الهيدر ═══
 
@@ -4446,13 +4583,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Flexible(
-                child: Text.rich(
-                  TextSpan(text: 'رقم الملف: $code'),
+                child: Text(
+                  // يعزل الرمز اللاتيني/الرقمي عن اتجاه بطاقة المعلومات RTL.
+                  '\u202A$code\u202C',
                   maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.clip,
+                  softWrap: false,
+                  textDirection: TextDirection.ltr,
                   style: TextStyle(
-                    fontSize: 16,
+                    fontSize: 17,
                     fontWeight: FontWeight.w900,
                     color: GlassColors.of(context).brandIcon,
                   ),
