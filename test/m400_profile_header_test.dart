@@ -1,7 +1,8 @@
-/// م402 — هوية المريض المضغوطة: صف التحكم ثم صفّان متساويان فقط.
+/// م405 — ترويسة الملف النهائية: طرفا العنوان وبطاقة معلومات مرنة قابلة للقراءة.
 library;
 
 import 'dart:io';
+
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/theme/app_theme.dart';
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart'
@@ -13,11 +14,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+const _name = 'اسم طويل جداً لاختبار بقاء ترويسة ملف المريض مقروءة';
+const _clinic = 'عيادة الاختبار';
+
 void main() {
   late Directory dir;
-  const name = 'اسم طويل جداً لاختبار بقاء ترويسة ملف المريض مقروءة';
+
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('m402_header_');
+    dir = Directory.systemTemp.createTempSync('m405_header_');
     applyStaffSession(null);
   });
   tearDown(() {
@@ -29,10 +33,12 @@ void main() {
   Future<void> mount(
     WidgetTester tester, {
     bool desktop = false,
-    String? code = '400AB',
+    String? code = '139XJ',
     Map<String, Object?>? staff,
     Size size = const Size(393, 900),
     double scale = 1,
+    String patientName = _name,
+    String clinicName = _clinic,
   }) async {
     debugForceDesktopUi = desktop;
     applyStaffSession(staff);
@@ -44,9 +50,9 @@ void main() {
     );
     addTearDown(c.dispose);
     c.read(reposProvider).patients.upsert({
-      'id': 'p400',
-      'name': name,
-      'clinic_id': 'عيادة الاختبار',
+      'id': 'p405',
+      'name': patientName,
+      'clinic_id': clinicName,
       'phone': '0911111111',
       'file_code': ?code,
     });
@@ -57,13 +63,13 @@ void main() {
     repos.settings.set('app.config', {
       ...cfg,
       'patientMedical': {
-        '$name|عيادة الاختبار|0911111111': {'age': '35'},
+        '$patientName|$clinicName|0911111111': {'age': '35'},
       },
     });
     repos.records.upsertLocal({
-      'id': 'r400',
-      'patient_name': name,
-      'clinic': 'عيادة الاختبار',
+      'id': 'r405',
+      'patient_name': patientName,
+      'clinic': clinicName,
       'phone': '0911111111',
       'service': 'فحص',
       'payment': 'كاش',
@@ -82,11 +88,11 @@ void main() {
             ).copyWith(textScaler: TextScaler.linear(scale)),
             child: child!,
           ),
-          home: const Directionality(
+          home: Directionality(
             textDirection: TextDirection.rtl,
             child: PatientProfileScreen(
-              patientName: name,
-              clinic: 'عيادة الاختبار',
+              patientName: patientName,
+              clinic: clinicName,
             ),
           ),
         ),
@@ -96,11 +102,28 @@ void main() {
     await tester.pump(const Duration(milliseconds: 30));
   }
 
-  void expectInlineStructure(WidgetTester tester) {
+  String plainText(Text widget) =>
+      (widget.data ?? widget.textSpan?.toPlainText() ?? '')
+          .replaceAll('\u202A', '')
+          .replaceAll('\u202C', '')
+          .replaceAll('\u200e', '');
+
+  Finder textIn(Finder parent, String text) => find.descendant(
+    of: parent,
+    matching: find.byWidgetPredicate(
+      (widget) => widget is Text && plainText(widget).contains(text),
+    ),
+  );
+
+  Text oneTextIn(WidgetTester tester, Finder parent, String text) {
+    final finder = textIn(parent, text);
+    expect(finder, findsOneWidget, reason: '$text داخل $parent');
+    return tester.widget<Text>(finder);
+  }
+
+  void expectInfoCard(WidgetTester tester) {
     final card = find.byKey(const Key('pp-identity-card'));
     expect(card, findsOneWidget);
-    expect(find.byKey(const Key('pp-header-name')), findsOneWidget);
-    expect(find.byKey(const Key('pp-header-clinic')), findsOneWidget);
     for (final key in [
       'pp-header-file-code',
       'pp-header-phone',
@@ -116,138 +139,175 @@ void main() {
         reason: key,
       );
     }
-    final expectedLines = <String, String>{
-      'pp-header-file-code': 'رقم الملف: 400AB',
-      'pp-header-phone': 'رقم الهاتف: 0911111111',
-      'pp-header-age': 'العمر: 35',
-      'pp-header-medical': 'طبي: عرض المزيد',
-    };
-    for (final entry in expectedLines.entries) {
-      final cell = find.byKey(Key(entry.key));
-      final text = find.descendant(of: cell, matching: find.byType(Text));
-      expect(
-        text,
-        findsOneWidget,
-        reason: '${entry.key}: نص واحد لا عنوان وقيمة',
-      );
-      final widget = tester.widget<Text>(text);
-      expect(
-        widget.textSpan,
-        isNotNull,
-        reason: '${entry.key}: Text.rich واحد',
-      );
-      expect(widget.maxLines, 1, reason: '${entry.key}: لا التفاف للسطر');
-      final actual = widget.textSpan!.toPlainText().replaceAll('\u200e', '');
-      expect(
-        actual,
-        entry.value,
-        reason: '${entry.key}: التسمية والقيمة في النص نفسه',
-      );
+
+    final file = find.byKey(const Key('pp-header-file-code'));
+    final phone = find.byKey(const Key('pp-header-phone'));
+    final age = find.byKey(const Key('pp-header-age'));
+    final medical = find.byKey(const Key('pp-medical'));
+    final fileLabel = oneTextIn(tester, file, 'رقم الملف');
+    final phoneLabel = oneTextIn(tester, phone, 'رقم الهاتف');
+    final ageLabel = oneTextIn(tester, age, 'العمر');
+    final fileValue = oneTextIn(tester, file, '139XJ');
+    final phoneValue = oneTextIn(tester, phone, '0911111111');
+    final ageValue = oneTextIn(tester, age, '35');
+
+    for (final label in [fileLabel, phoneLabel, ageLabel]) {
+      expect(label.style?.fontSize, 11, reason: 'التسمية هادئة وصغيرة');
+      expect(label.style?.fontWeight, FontWeight.w700);
     }
-    final codeText = tester.widget<Text>(
-      find.descendant(
-        of: find.byKey(const Key('pp-header-file-code')),
-        matching: find.byType(Text),
-      ),
-    );
-    expect(codeText.style?.fontWeight, FontWeight.w900);
-    expect(codeText.style?.fontSize, 16);
+    expect(fileValue.style?.fontSize, 17);
+    expect(fileValue.style?.fontWeight, FontWeight.w900);
+    for (final value in [phoneValue, ageValue]) {
+      expect(value.style?.fontSize, 16, reason: 'القيمة أوضح من تسميتها');
+      expect(value.style?.fontWeight, FontWeight.w800);
+    }
+    expect(plainText(fileValue), '139XJ');
+    expect(plainText(phoneValue), '0911111111');
     expect(
-      find.byKey(const Key('pp-file-code-manual')),
+      phoneValue.data,
+      contains('\u202A'),
+      reason: 'رقم الهاتف معزول LTR داخل سطح RTL',
+    );
+
+    expect(
+      find.descendant(of: card, matching: find.byType(VerticalDivider)),
       findsNothing,
-      reason: 'لا زر إدخال يدوي ظاهر',
+      reason: 'البطاقة ليست جدولاً ذا خطوط عمودية',
+    );
+    expect(
+      find.descendant(of: card, matching: find.byType(Divider)),
+      findsNothing,
+      reason: 'لا شبكة أو فواصل ثقيلة بين الحقائق',
+    );
+    expect(
+      find.descendant(of: file, matching: find.byIcon(Icons.print_rounded)),
+      findsOneWidget,
+      reason: 'طباعة واحدة ملاصقة لرقم الملف',
+    );
+    expect(
+      find.descendant(of: phone, matching: find.byIcon(Icons.call_rounded)),
+      findsOneWidget,
+      reason: 'اتصال واحد ملاصق للهاتف',
     );
     expect(
       find.descendant(
-        of: find.byKey(const Key('pp-header-file-code')),
-        matching: find.byIcon(Icons.print_rounded),
+        of: medical,
+        matching: find.byIcon(Icons.medical_information_rounded),
       ),
       findsOneWidget,
-      reason: 'زر الطباعة الوظيفي الوحيد داخل خلية رقم الملف',
     );
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('pp-header-phone')),
-        matching: find.byIcon(Icons.call_rounded),
-      ),
-      findsOneWidget,
-      reason: 'زر الاتصال الوظيفي الوحيد داخل خلية الهاتف',
-    );
-    for (final decorativeIcon in [
-      Icons.folder_rounded,
-      Icons.phone_rounded,
-      Icons.cake_rounded,
-      Icons.medical_information_rounded,
-    ]) {
-      expect(
-        find.descendant(of: card, matching: find.byIcon(decorativeIcon)),
-        findsNothing,
-        reason: 'لا أيقونة تعريفية مكررة في خلايا البيانات',
-      );
-    }
+    expect(textIn(medical, 'المعلومات الطبية'), findsOneWidget);
+    expect(textIn(medical, 'عرض المزيد'), findsNothing);
+    expect(tester.widget<TextButton>(medical).onPressed, isNotNull);
+
+    final cardRect = tester.getRect(card);
+    final callRect = tester.getRect(find.byKey(const Key('pp-call')));
+    final phoneRect = tester.getRect(phone);
+    expect(cardRect.contains(phoneRect.center), isTrue);
+    expect(phoneRect.contains(callRect.center), isTrue);
   }
 
-  void expectCellGeometry(WidgetTester tester) {
-    final card = tester.getRect(find.byKey(const Key('pp-identity-card')));
+  void expectInlineHeader(WidgetTester tester) {
+    final controls = find.byKey(const Key('pp-header-controls'));
+    final name = find.byKey(const Key('pp-header-name'));
+    final clinic = find.byKey(const Key('pp-header-clinic'));
+    final back = find.byKey(const Key('pp-back'));
+    final actions = find.byKey(const Key('pp-actions'));
+    for (final finder in [controls, name, clinic, back, actions]) {
+      expect(finder, findsOneWidget);
+    }
+
+    final controlsRect = tester.getRect(controls);
+    final nameRect = tester.getRect(name);
+    final clinicRect = tester.getRect(clinic);
+    final backRect = tester.getRect(back);
+    final actionsRect = tester.getRect(actions);
+    expect(nameRect.center.dx, greaterThan(clinicRect.center.dx));
+    expect(nameRect.right, greaterThan(controlsRect.center.dx));
+    expect(clinicRect.left, lessThan(controlsRect.center.dx));
+    expect(backRect.right, closeTo(controlsRect.right, 0.1));
+    expect(actionsRect.left, closeTo(controlsRect.left, 0.1));
+  }
+
+  testWidgets('393: الاسم يمين والعيادة يسار والأزرار عند الحافتين', (
+    tester,
+  ) async {
+    await mount(tester);
+    expectInlineHeader(tester);
+    expectInfoCard(tester);
+    final name = tester.widget<Text>(find.byKey(const Key('pp-header-name')));
+    expect(name.style?.fontSize, 21);
+    expect(name.style?.fontWeight, FontWeight.w900);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('اسم عيادة عربي طويل كامل ويلتف بلا ellipsis', (tester) async {
+    const longClinic =
+        'عيادة الأسنان التخصصية الشاملة للعلاج والتقويم وزراعة الأسنان للأطفال والكبار';
+    await mount(
+      tester,
+      patientName: 'ليلى',
+      clinicName: longClinic,
+      size: const Size(393, 900),
+    );
+    expectInlineHeader(tester);
+    final clinicFinder = find.byKey(const Key('pp-header-clinic'));
+    final clinicText = tester.widget<Text>(clinicFinder);
+    expect(plainText(clinicText), longClinic);
+    expect(clinicText.overflow, isNot(TextOverflow.ellipsis));
+    expect(clinicText.maxLines == null || clinicText.maxLines! > 1, isTrue);
+    expect(
+      tester.getSize(clinicFinder).height,
+      greaterThan(24),
+      reason: 'الاسم الطويل يستعمل أكثر من سطر داخل منطقته',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('360 وخط 1.45 يتكدس عند الضرورة بلا overflow', (tester) async {
+    await mount(tester, size: const Size(360, 800), scale: 1.45);
+    expectInfoCard(tester);
+    final controls = tester.getRect(
+      find.byKey(const Key('pp-header-controls')),
+    );
+    final name = tester.getRect(find.byKey(const Key('pp-header-name')));
+    final clinic = tester.getRect(find.byKey(const Key('pp-header-clinic')));
+    final back = tester.getRect(find.byKey(const Key('pp-back')));
+    expect(name.top, greaterThan(back.bottom));
+    expect(clinic.top, greaterThan(name.bottom));
+    expect(controls.contains(name.center), isTrue);
+    expect(controls.contains(clinic.center), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('393 وخط 1.45 يبقي بطاقة المعلومات والزر الطبي بلا overflow', (
+    tester,
+  ) async {
+    await mount(tester, size: const Size(393, 800), scale: 1.45);
+    expectInfoCard(tester);
+    expect(find.byKey(const Key('pp-header-name')), findsOneWidget);
+    expect(find.byKey(const Key('pp-header-clinic')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('المكتب يحتفظ بالهرمية ويعرض الحقائق أفقياً في عرض واسع', (
+    tester,
+  ) async {
+    await mount(tester, desktop: true, size: const Size(1280, 800));
+    expectInlineHeader(tester);
+    expectInfoCard(tester);
     final file = tester.getRect(find.byKey(const Key('pp-header-file-code')));
     final phone = tester.getRect(find.byKey(const Key('pp-header-phone')));
     final age = tester.getRect(find.byKey(const Key('pp-header-age')));
     final medical = tester.getRect(find.byKey(const Key('pp-header-medical')));
-    for (final rect in [file, phone, age, medical]) {
-      expect(
-        card.contains(rect.center),
-        isTrue,
-        reason: 'مركز الخلية داخل البطاقة',
-      );
-    }
-    expect((file.center.dy - phone.center.dy).abs(), lessThan(1));
-    expect((age.center.dy - medical.center.dy).abs(), lessThan(1));
-    expect((file.center.dx - age.center.dx).abs(), lessThan(1));
-    expect((phone.center.dx - medical.center.dx).abs(), lessThan(1));
-    expect((file.width - phone.width).abs(), lessThanOrEqualTo(1));
-    expect((age.width - medical.width).abs(), lessThanOrEqualTo(1));
-  }
-
-  testWidgets('393: التحكم يحمل الاسم والعيادة والبطاقة صفان فقط', (
-    tester,
-  ) async {
-    await mount(tester);
-    expectInlineStructure(tester);
-    expectCellGeometry(tester);
-    final controls = tester.getRect(
-      find.byKey(const Key('pp-header-controls')),
-    );
-    expect(
-      controls.contains(
-        tester.getRect(find.byKey(const Key('pp-header-name'))).center,
-      ),
-      isTrue,
-    );
+    expect((file.top - phone.top).abs(), lessThanOrEqualTo(1));
+    expect((phone.top - age.top).abs(), lessThanOrEqualTo(1));
+    expect(file.width, greaterThan(file.height));
+    expect(medical.top, greaterThan(age.bottom));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('360 وخط 1.45 بلا overflow', (tester) async {
-    await mount(tester, size: const Size(360, 800), scale: 1.45);
-    expectInlineStructure(tester);
-    expectCellGeometry(tester);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('المكتب يحتفظ بتخطيط الصفين وباسم وعيادة في التحكم', (
-    tester,
-  ) async {
-    await mount(tester, desktop: true, size: const Size(1280, 800));
-    expectInlineStructure(tester);
-    expectCellGeometry(tester);
-    expect(
-      tester.getRect(find.byKey(const Key('pp-header-name'))).width,
-      greaterThan(
-        tester.getRect(find.byKey(const Key('pp-header-clinic'))).width,
-      ),
-    );
-  });
-
-  testWidgets('النقر المزدوج يفتح مسارات الإدخال والزر الطبي يفتح النافذة', (
+  testWidgets('النقر المزدوج يحافظ على التحرير والزر الطبي يفتح النافذة', (
     tester,
   ) async {
     await mount(tester);
@@ -266,6 +326,7 @@ void main() {
     expect(find.byKey(const Key('pp-edit-phone')), findsOneWidget);
     await tester.tap(find.text('إلغاء'));
     await tester.pumpAndSettle();
+
     await tester.tap(find.byKey(const Key('pp-age-medical-target')));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.byKey(const Key('pp-age-medical-target')));
@@ -273,7 +334,16 @@ void main() {
     expect(find.byKey(const Key('med-sheet')), findsOneWidget);
   });
 
-  testWidgets('حجب الهاتف لا يخفي الاتصال', (tester) async {
+  testWidgets('زر المعلومات الطبية المستقل يفتح نافذة المعلومات بنقرة واحدة', (
+    tester,
+  ) async {
+    await mount(tester);
+    await tester.tap(find.byKey(const Key('pp-medical')));
+    await tester.pump();
+    expect(find.byKey(const Key('med-sheet')), findsOneWidget);
+  });
+
+  testWidgets('حجب الهاتف لا يخفي الاتصال ويحجب الزر الطبي', (tester) async {
     await mount(
       tester,
       staff: const {
@@ -282,14 +352,17 @@ void main() {
         'perms': {'patients.phones': false, 'patients.medical': false},
       },
     );
-    expect(find.text('0911111111'), findsNothing);
+    expect(
+      textIn(find.byKey(const Key('pp-header-phone')), '0911111111'),
+      findsNothing,
+    );
     expect(find.byKey(const Key('pp-call')), findsOneWidget);
     expect(find.byKey(const Key('pp-medical')), findsNothing);
   });
 
   testWidgets('الملف يحرر يدوياً بالنقر المزدوج فقط', (tester) async {
     await mount(tester);
-    final target = find.text('رقم الملف: 400AB');
+    final target = find.byKey(const Key('pp-file-code-edit-target'));
     await tester.tap(target);
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const Key('file-code-manual')), findsNothing);
@@ -299,15 +372,6 @@ void main() {
     await tester.tap(target);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('file-code-manual')), findsOneWidget);
-  });
-
-  testWidgets('عرض المزيد يفتح نافذة المعلومات الطبية بنقرة واحدة', (
-    tester,
-  ) async {
-    await mount(tester);
-    await tester.tap(find.byKey(const Key('pp-medical')));
-    await tester.pump();
-    expect(find.byKey(const Key('med-sheet')), findsOneWidget);
   });
 
   testWidgets('غياب الكود يبقي المنح فقط ويخفي الإدخال اليدوي', (tester) async {
