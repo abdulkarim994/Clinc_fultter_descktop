@@ -16,6 +16,7 @@ import 'open_patient_profile.dart' show openPatientProfileByName;
 import 'patient_merge.dart' show MergeEntry, listMerges;
 import 'patient_merge_ui.dart'
     show confirmUnmerge, showMergeSheet, patientMergeLabel;
+import 'file_code_status.dart' show FileCodeReportKind, fileCodeReport;
 import 'patients_tab.dart' show patientsRevProvider;
 
 /// 🔴 م390 — نصُّ ما يُقال بعد الترقيم — **ولا يقول «تمّ» إلا إن تمّ**.
@@ -63,6 +64,9 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
   int _missing = 0;
   bool _busy = false;
   List<MergeEntry> _merges = const [];
+  // م414 — حالة القياس صريحة: loading أولاً، ثم data أو error. لا «كل الملفات
+  // لها أرقام» بعد فشل قراءة.
+  FileCodeReportKind _status = FileCodeReportKind.loading;
 
   @override
   void initState() {
@@ -94,19 +98,24 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
         }
         if (holders.length >= 2) dups[entry.key] = holders.values.toList();
       }
-      var missing = 0;
-      for (final r in registry) {
-        final c = '${r['file_code'] ?? ''}'.trim();
-        if (c.isEmpty) missing++;
-      }
+      // م414 — العدُّ بالتعريف الموحّد: فارغٌ صرفٌ يُرقَّم، والقديم/الملتبس
+      // يُعرض للمراجعة لا يُحسب مرقّماً.
+      final tally = fileCodeReport(
+        rows: [
+          for (final r in registry) {'file_code': r['file_code']},
+        ],
+      ).tally!;
       if (!mounted) return;
       setState(() {
         _dups = dups;
-        _missing = missing;
+        _missing = tally.empty;
         _merges = listMerges(repos);
+        _status = FileCodeReportKind.data;
       });
     } catch (_) {
-      // لوحةُ عرضٍ — تعذُّرُ القراءةِ لا يُسقط الإعدادات كلَّها.
+      // م414 — تعذُّرُ القراءةِ حالةٌ معلنة، لا «كل الملفات لها أرقام» كاذبة.
+      if (!mounted) return;
+      setState(() => _status = FileCodeReportKind.error);
     }
   }
 
@@ -159,39 +168,68 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
           ),
           const SizedBox(height: 14),
 
-          // ① كم ملفاً بلا رقم
-          Row(
-            children: [
-              Icon(
-                _missing == 0
-                    ? Icons.check_circle_rounded
-                    : Icons.pending_rounded,
-                size: 18,
-                color: _missing == 0
-                    ? GlassColors.of(context).brandIcon
-                    : GlassColors.of(context).mut,
+          // ① كم ملفاً بلا رقم — م414: حالات القياس صريحة (loading/error/data).
+          if (_status == FileCodeReportKind.loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                'يجري فحص أرقام الملفات…',
+                key: Key('fc-loading'),
+                style: TextStyle(fontSize: 13),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _missing == 0
-                      ? 'كل الملفات لها أرقام'
-                      : 'ملفات بلا رقم: $_missing',
-                  key: const Key('fc-missing-count'),
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
+            )
+          else if (_status == FileCodeReportKind.error)
+            Row(
+              children: [
+                Icon(
+                  Icons.error_outline_rounded,
+                  size: 18,
+                  color: GlassColors.of(context).red,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'تعذّر فحص أرقام الملفات الآن — أعد فتح الصفحة، '
+                    'وإن تكرر فأبلغ الدعم.',
+                    key: Key('fc-error'),
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
                   ),
                 ),
-              ),
-              if (_missing > 0)
-                TextButton(
-                  key: const Key('fc-assign-rest'),
-                  onPressed: _busy ? null : _assignRest,
-                  child: Text(_busy ? '...' : 'رقّمها الآن'),
+              ],
+            )
+          else
+            Row(
+              children: [
+                Icon(
+                  _missing == 0
+                      ? Icons.check_circle_rounded
+                      : Icons.pending_rounded,
+                  size: 18,
+                  color: _missing == 0
+                      ? GlassColors.of(context).brandIcon
+                      : GlassColors.of(context).mut,
                 ),
-            ],
-          ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _missing == 0
+                        ? 'كل الملفات لها أرقام'
+                        : 'ملفات بلا رقم: $_missing',
+                    key: const Key('fc-missing-count'),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                if (_missing > 0)
+                  TextButton(
+                    key: const Key('fc-assign-rest'),
+                    onPressed: _busy ? null : _assignRest,
+                    child: Text(_busy ? '...' : 'رقّمها الآن'),
+                  ),
+              ],
+            ),
           if (_missing > 0)
             Padding(
               padding: const EdgeInsets.only(top: 2, right: 26),
