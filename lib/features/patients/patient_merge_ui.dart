@@ -81,13 +81,29 @@ Future<void> showMergeSheet(
   final idA = '${a['id']}', idB = '${b['id']}';
   var keepId = idB;
   var confirmed = false;
+  // م413 — الرقم الباقي يختاره المالك من رقمَي الملفين، لا يُشتقّ تلقائياً.
+  // الافتراضي: رقم الملف المُبقى إن وُجد، وإلا رقم الآخر، وإلا فارغ.
+  String? chosenCode;
   final result = await showDialog<({String into, String code})>(
     context: context,
     builder: (dCtx) => StatefulBuilder(
       builder: (sCtx, setLocal) {
         final gone = keepId == idA ? idB : idA;
         final pv = previewMerge(repos, from: gone, into: keepId);
-        final code = sharedMergeCode(pv.fromCode, pv.intoCode);
+        final codeA = normalizeFileCode(pv.fromCode ?? '');
+        final codeB = normalizeFileCode(pv.intoCode ?? '');
+        // الخيارات المتاحة: رقما الملفين المميزان الصالحان فقط (أو بلا رقم).
+        final options = <String>[
+          for (final cc in {?codeA, ?codeB}) cc,
+        ];
+        chosenCode ??= codeB ?? codeA; // الوجهة أولاً ثم الآخر
+        // اختيارٌ سابقٌ لم يعد صالحاً لهذا الاتجاه ⇒ أعد التهيئة.
+        if (chosenCode != null &&
+            options.isNotEmpty &&
+            !options.contains(chosenCode)) {
+          chosenCode = codeB ?? codeA;
+        }
+        final String code = options.isEmpty ? '' : (chosenCode ?? '');
         return AlertDialog(
           key: const Key('merge-sheet'),
           title: const Text(
@@ -154,17 +170,45 @@ Future<void> showMergeSheet(
                     ),
                   ),
                 const SizedBox(height: 12),
-                Text(
-                  code == null
-                      ? 'لا يمكن الدمج: يجب أن يحمل الملفان رقم ملف صالحاً '
-                            'وغير فارغ ومتطابقاً. لم يُغيّر أي رقم.'
-                      : 'رقم الملف المشترك الذي سيبقى: $code',
-                  key: const Key('merge-code-status'),
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: code == null ? GlassColors.of(context).red : null,
+                // م413 — المالك يختار الرقم الباقي حين يحمل الملفان رقمين
+                // مختلفين؛ ورقمٌ واحد يُعرض ثابتاً؛ وبلا رقمٍ يُدمجان بلا رقم.
+                if (options.length > 1) ...[
+                  Text(
+                    'أي رقم ملف يبقى بعد الدمج؟',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: GlassColors.of(context).brandText,
+                    ),
                   ),
-                ),
+                  for (final opt in options)
+                    ListTile(
+                      key: Key('merge-code-$opt'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      onTap: () => setLocal(() => chosenCode = opt),
+                      leading: Icon(
+                        chosenCode == opt
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        size: 18,
+                        color: chosenCode == opt
+                            ? GlassColors.of(context).brandIcon
+                            : GlassColors.of(context).mut,
+                      ),
+                      title: Text(
+                        'رقم الملف: $opt',
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                ] else
+                  Text(
+                    options.isEmpty
+                        ? 'لا يحمل أيٌّ من الملفين رقم ملف — سيُدمجان بلا رقم.'
+                        : 'رقم الملف الذي سيبقى: ${options.single}',
+                    key: const Key('merge-code-status'),
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
                 CheckboxListTile(
                   key: const Key('merge-confirm-pair'),
                   contentPadding: EdgeInsets.zero,
@@ -192,7 +236,10 @@ Future<void> showMergeSheet(
             ),
             TextButton(
               key: const Key('merge-ok'),
-              onPressed: pv.bothExist && code != null && confirmed
+              // م413 — يُفعَّل بتوفر الملفين + تأكيد المراجعة + رقمٍ مختارٍ
+              // صالح (أو بلا رقمٍ إن لم يحمل أيٌّ منهما رقماً). code الفارغ
+              // مشروعٌ فقط حين options فارغة.
+              onPressed: pv.bothExist && confirmed
                   ? () => Navigator.pop(dCtx, (into: keepId, code: code))
                   : null,
               child: const Text('دمج'),

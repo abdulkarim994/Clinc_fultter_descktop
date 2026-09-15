@@ -461,15 +461,37 @@ IdentityCascadeResult renamePatientIdentity(
         })
         as ({IdentityCascadeResult result, IdentityMap snapshot});
 
+/// م413 — الدمج العام: الرقم الباقي **يختاره المالك** في المعاينة.
+///
+/// كان العقد يتطلب رقماً صالحاً **متطابقاً** على الملفين فيرفض أي زوجٍ
+/// مختلفَين أو بلا رقم (codeMismatch). بعد التعميم: الرقم المختار يجب أن
+/// يكون صالحاً ويطابق رقمَ **أيِّ** ملفٍّ يحمل رقماً. ملفٌ بلا رقم لا يقيّد
+/// الاختيار، وكلاهما بلا رقم يُدمجان بلا رقم.
 void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
   final ac = normalizeFileCode(_text(a['file_code']));
   final bc = normalizeFileCode(_text(b['file_code']));
-  if (ac == null || bc == null || ac != bc || normalizeFileCode(kept) != ac) {
+  final keptN = normalizeFileCode(kept);
+  // بلا رقمٍ على أيٍّ منهما: المختار الفارغ مشروع، أو مطابقةُ الحامل الوحيد.
+  if (ac == null && bc == null) {
+    if (keptN != null) {
+      throw const IdentityDenied(
+        'No file code exists on either patient; merge must not invent one.',
+        codeMismatch: true,
+      );
+    }
+    return;
+  }
+  if (keptN == null) {
     throw const IdentityDenied(
-      'Explicit merge requires the same valid nonempty file code on both patients.',
+      'A valid kept file code must be chosen from one of the two patients.',
       codeMismatch: true,
     );
   }
+  if ((ac != null && keptN == ac) || (bc != null && keptN == bc)) return;
+  throw const IdentityDenied(
+    'The kept file code must match a code already held by one of the patients.',
+    codeMismatch: true,
+  );
 }
 
 ({IdentityCascadeResult result, IdentityMap snapshot}) _apply(
@@ -781,6 +803,13 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
       'patient_id': destId,
       if (effPhone.isNotEmpty) 'phone': effPhone,
       if (phone2.isNotEmpty) 'phone2': phone2,
+      // م413 — الرقم الباقي هو ما اختاره المالك، ولو كان رقم الذاهب. الوجهة
+      // بلا رقم ترث رقم الحامل. واللقطة (intoRow) تحفظ رقم الوجهة الأصلي
+      // فيعود عند الفكّ.
+      if (target != null)
+        'file_code':
+            ?normalizeFileCode(keptCode) ??
+            normalizeFileCode(_text(target['file_code'])),
     };
     // Registry writes are subject to the same domain-delta rule as children.
     // In particular, an exact-ID request that keeps the same name/phones/key
