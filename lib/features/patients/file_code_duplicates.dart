@@ -14,7 +14,8 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
 import 'open_patient_profile.dart' show openPatientProfileByName;
 import 'patient_merge.dart' show MergeEntry, listMerges;
-import 'patient_merge_ui.dart' show confirmUnmerge, showMergeSheet, patientMergeLabel;
+import 'patient_merge_ui.dart'
+    show confirmUnmerge, showMergeSheet, patientMergeLabel;
 import 'patients_tab.dart' show patientsRevProvider;
 
 /// 🔴 م390 — نصُّ ما يُقال بعد الترقيم — **ولا يقول «تمّ» إلا إن تمّ**.
@@ -118,17 +119,20 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
     setState(() => _busy = true);
     FileCodeSweep? out;
     try {
-      out = ref.read(reposProvider).patients.assignMissingFileCodes(
-            fingerprint: HardwareId.raw ?? '',
-          );
+      out = ref
+          .read(reposProvider)
+          .patients
+          .assignMissingFileCodes(fingerprint: HardwareId.raw ?? '');
     } catch (_) {
       out = null;
     }
     if (!mounted) return;
     setState(() => _busy = false);
     if (out == null) {
-      showAppToast(context,
-          'تعذّر الترقيم — أعد المحاولة، وإن تكرر فأبلغ الدعم');
+      showAppToast(
+        context,
+        'تعذّر الترقيم — أعد المحاولة، وإن تكرر فأبلغ الدعم',
+      );
       return;
     }
     ref.read(patientsRevProvider.notifier).state++;
@@ -138,7 +142,11 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
 
   @override
   Widget build(BuildContext context) {
-    final t = TextStyle(fontSize: 12.5, height: 1.7, color: GlassColors.of(context).ink);
+    final t = TextStyle(
+      fontSize: 12.5,
+      height: 1.7,
+      color: GlassColors.of(context).ink,
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Column(
@@ -159,7 +167,9 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                     ? Icons.check_circle_rounded
                     : Icons.pending_rounded,
                 size: 18,
-                color: _missing == 0 ? GlassColors.of(context).brandIcon : GlassColors.of(context).mut,
+                color: _missing == 0
+                    ? GlassColors.of(context).brandIcon
+                    : GlassColors.of(context).mut,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -169,7 +179,9 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                       : 'ملفات بلا رقم: $_missing',
                   key: const Key('fc-missing-count'),
                   style: const TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w800),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
               if (_missing > 0)
@@ -185,7 +197,10 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
               padding: const EdgeInsets.only(top: 2, right: 26),
               child: Text(
                 'وهي تُرقَّم وحدها بعد كل مزامنة — الزر لمن يريدها الآن.',
-                style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: GlassColors.of(context).mut,
+                ),
               ),
             ),
 
@@ -201,7 +216,9 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                     ? Icons.check_circle_rounded
                     : Icons.error_outline_rounded,
                 size: 18,
-                color: _dups.isEmpty ? GlassColors.of(context).brandIcon : GlassColors.of(context).red,
+                color: _dups.isEmpty
+                    ? GlassColors.of(context).brandIcon
+                    : GlassColors.of(context).red,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -246,35 +263,52 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('الرقم ${e.key}',
-                        style: const TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w900)),
+                    Text(
+                      'الرقم ${e.key}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
                     const SizedBox(height: 4),
                     // مسلكٌ إلى كلِّ ملفٍّ ليقرّر المالكُ — لا زرَّ دمج.
                     for (final patient in e.value)
                       InkWell(
                         key: Key('fc-holder-${patient['id']}'),
                         onTap: () => openPatientProfileByName(
-                          context, ref, '${patient['name'] ?? ''}',
+                          context,
+                          ref,
+                          '${patient['name'] ?? ''}',
+                          patientId: '${patient['id'] ?? ''}',
                           clinic: '${patient['clinic'] ?? ''}',
                           identity: normPhone(patient['phone']).isEmpty
-                              ? 'none' : 'p:${normPhone(patient['phone'])}',
+                              ? 'none'
+                              : 'p:${normPhone(patient['phone'])}',
                         ),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 3),
                           child: Row(
                             children: [
-                              Icon(Icons.person_rounded,
-                                  size: 14, color: GlassColors.of(context).mut),
+                              Icon(
+                                Icons.person_rounded,
+                                size: 14,
+                                color: GlassColors.of(context).mut,
+                              ),
                               const SizedBox(width: 6),
                               Expanded(
-                                child: Text(patientMergeLabel(patient),
-                                    style: TextStyle(
-                                        fontSize: 12.5,
-                                        color: GlassColors.of(context).brandText)),
+                                child: Text(
+                                  patientMergeLabel(patient),
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: GlassColors.of(context).brandText,
+                                  ),
+                                ),
                               ),
-                              Icon(Icons.chevron_left_rounded,
-                                  size: 16, color: GlassColors.of(context).mut),
+                              Icon(
+                                Icons.chevron_left_rounded,
+                                size: 16,
+                                color: GlassColors.of(context).mut,
+                              ),
                             ],
                           ),
                         ),
@@ -306,7 +340,9 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                           'ثلاثة ملفات أو أكثر بنفس الرقم — غيّر رقم أحدها '
                           'أولاً ليصبح الدمج ممكناً بين ملفين واضحين.',
                           style: TextStyle(
-                              fontSize: 11.5, color: GlassColors.of(context).mut),
+                            fontSize: 11.5,
+                            color: GlassColors.of(context).mut,
+                          ),
                         ),
                       ),
                   ],
@@ -322,14 +358,20 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
             const SizedBox(height: 6),
             Divider(height: 1, color: GlassColors.of(context).line),
             const SizedBox(height: 14),
-            const Text('عمليات الدمج',
-                key: Key('fc-merges-title'),
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+            const Text(
+              'عمليات الدمج',
+              key: Key('fc-merges-title'),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+            ),
             const SizedBox(height: 4),
             Text(
               'فك الدمج يعمل من الجهاز الذي دمجت عليه — لأن سجل الدمج '
               'يبقى على هذا الجهاز ولا يُرفع، فلا يشغل من مساحة حسابك شيئاً.',
-              style: TextStyle(fontSize: 11.5, height: 1.6, color: GlassColors.of(context).mut),
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.6,
+                color: GlassColors.of(context).mut,
+              ),
             ),
             const SizedBox(height: 8),
             for (final m in _merges)
@@ -348,18 +390,23 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('«${m.fromName}» ← «${m.intoName}»',
-                              style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w900)),
+                          Text(
+                            '«${m.fromName}» ← «${m.intoName}»',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
                           const SizedBox(height: 2),
                           Text(
                             m.undone
                                 ? 'مفكوك'
                                 : 'الرقم الباقي: '
-                                    '${m.keptCode.isEmpty ? "بلا رقم" : m.keptCode}',
+                                      '${m.keptCode.isEmpty ? "بلا رقم" : m.keptCode}',
                             style: TextStyle(
-                                fontSize: 11.5, color: GlassColors.of(context).mut),
+                              fontSize: 11.5,
+                              color: GlassColors.of(context).mut,
+                            ),
                           ),
                         ],
                       ),
@@ -367,8 +414,12 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                     if (!m.undone)
                       TextButton(
                         key: Key('fc-unmerge-${m.id}'),
-                        onPressed: () => confirmUnmerge(context, ref,
-                            entry: m, onDone: _measure),
+                        onPressed: () => confirmUnmerge(
+                          context,
+                          ref,
+                          entry: m,
+                          onDone: _measure,
+                        ),
                         child: const Text('فك الدمج'),
                       ),
                   ],

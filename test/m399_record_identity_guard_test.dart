@@ -530,7 +530,8 @@ void main() {
       expect(repos.patients.getAll(), hasLength(1));
       expect(
         repos.records.getAll().first['patient_id'],
-        patientKeyFor(name: name, phone: ''),
+        id,
+        reason: 'م410: الصف الجديد يحمل وجهة registry الدقيقة حتى بلا هاتف',
       );
     },
   );

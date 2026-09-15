@@ -63,10 +63,12 @@ void main() {
     addTearDown(tester.view.reset);
 
     // الحاوية المؤقتة لزرع البيانات قبل نقل الشاشة.
-    final c = ProviderContainer(overrides: [
-      staffAdminSession(),
-      dbDirProvider.overrideWithValue(tmp.path),
-    ]);
+    final c = ProviderContainer(
+      overrides: [
+        staffAdminSession(),
+        dbDirProvider.overrideWithValue(tmp.path),
+      ],
+    );
     final auth = c.read(authServiceProvider);
     await auth.register('doc@clinic.ly', 'secret12');
     await auth.login('doc@clinic.ly', 'secret12', remember: true);
@@ -79,11 +81,26 @@ void main() {
       'payments': ['كاش', 'تحويل'],
     });
 
-    // زرع مريضَين بسجلاتهما عبر المستودع مباشرةً.
+    // زرع مريضَين بهويتي registry وسجلاتهما عبر المستودع مباشرةً.
+    c.read(reposProvider).patients.bulkUpsert([
+      {
+        'id': 'p-ahmed',
+        'patient_id': 'p-ahmed',
+        'name': 'أحمد الزبير',
+        'phone': '0911234567',
+      },
+      {
+        'id': 'p-fatima',
+        'patient_id': 'p-fatima',
+        'name': 'فاطمة السالم',
+        'phone': '0927654321',
+      },
+    ]);
     final month = getCurrentDate().substring(0, 7);
     c.read(reposProvider).records.bulkUpsert([
       {
         'id': 'rec-ahmed',
+        'patient_id': 'p-ahmed',
         'name': 'أحمد الزبير',
         'patient_name': 'أحمد الزبير',
         'clinic': 'ع1',
@@ -95,6 +112,7 @@ void main() {
       },
       {
         'id': 'rec-fatima',
+        'patient_id': 'p-fatima',
         'name': 'فاطمة السالم',
         'patient_name': 'فاطمة السالم',
         'clinic': 'ع1',
@@ -130,9 +148,9 @@ void main() {
 
   // ── الاختبارات الأصلية ──────────────────────────────────────────────────
 
-  testWidgets(
-      'فتح تبويب السجلات يعرض رسالة «اختر مريضاً لعرض التفاصيل»',
-      (tester) async {
+  testWidgets('فتح تبويب السجلات يعرض رسالة «اختر مريضاً لعرض التفاصيل»', (
+    tester,
+  ) async {
     await boot(tester);
 
     // الرسالة الترحيبية في القسم الأيسر الفارغ.
@@ -145,9 +163,9 @@ void main() {
     expect(find.byType(DesktopShell), findsOneWidget);
   });
 
-  testWidgets(
-      'النقر على مريض يعرض PatientProfileScreen داخل القسم الأيسر',
-      (tester) async {
+  testWidgets('النقر على مريض يعرض PatientProfileScreen داخل القسم الأيسر', (
+    tester,
+  ) async {
     await boot(tester);
 
     // التحقق من ظهور المريض الأول في قائمة اليمين.
@@ -182,9 +200,9 @@ void main() {
     );
   });
 
-  testWidgets(
-      'اختيار مريض ثان يبدّل القسم الأيسر دون فتح صفحات',
-      (tester) async {
+  testWidgets('اختيار مريض ثان يبدّل القسم الأيسر دون فتح صفحات', (
+    tester,
+  ) async {
     await boot(tester);
 
     // اختيار المريض الأول.
@@ -212,8 +230,11 @@ void main() {
       //  النصَّ لا السلوك.
       (w) => w is TextField && w.decoration?.hintText == kFileCodeSearchHint,
     );
-    expect(searchField, findsOneWidget,
-        reason: 'حقل البحث يجب أن يكون موجوداً');
+    expect(
+      searchField,
+      findsOneWidget,
+      reason: 'حقل البحث يجب أن يكون موجوداً',
+    );
 
     await tester.enterText(searchField, 'أحمد');
     // م263/ج-3 — البحثُ صار بمهلة 280 مث، فالانتظارُ يتجاوزها.
@@ -244,60 +265,83 @@ void main() {
   // ── م(تكافؤ الهاتف) — الاختبارات الإضافية ─────────────────────────────────
 
   testWidgets(
-      'شريط العيادات: رقائق مطويّة بعدّاد المرضى ثم بطاقات موسّعة بالزيارات',
-      (tester) async {
-    await boot(tester);
+    'شريط العيادات: رقائق مطويّة بعدّاد المرضى ثم بطاقات موسّعة بالزيارات',
+    (tester) async {
+      await boot(tester);
 
-    // ── الوضع المطويّ الافتراضي: رقائق أفقية بدل البطاقات العمودية ──
-    // رقاقة العيادة «ع1» ورقاقة «كل العيادات» حاضرتان.
-    expect(find.byKey(const Key('dr-clinic-chip-ع1')), findsOneWidget,
-        reason: 'رقاقة العيادة يجب أن تظهر في الشريط المطويّ');
-    expect(find.byKey(const Key('dr-clinic-chip-all')), findsOneWidget,
-        reason: 'رقاقة كل العيادات يجب أن تبقى خياراً');
-    // العدّاد المدمج «· 2» (عدد مرضى العيادة) على الرقاقة.
-    expect(
-      find.descendant(
+      // ── الوضع المطويّ الافتراضي: رقائق أفقية بدل البطاقات العمودية ──
+      // رقاقة العيادة «ع1» ورقاقة «كل العيادات» حاضرتان.
+      expect(
+        find.byKey(const Key('dr-clinic-chip-ع1')),
+        findsOneWidget,
+        reason: 'رقاقة العيادة يجب أن تظهر في الشريط المطويّ',
+      );
+      expect(
+        find.byKey(const Key('dr-clinic-chip-all')),
+        findsOneWidget,
+        reason: 'رقاقة كل العيادات يجب أن تبقى خياراً',
+      );
+      // العدّاد المدمج «· 2» (عدد مرضى العيادة) على الرقاقة.
+      expect(
+        find.descendant(
           of: find.byKey(const Key('dr-clinic-chip-ع1')),
-          matching: find.textContaining('2')),
-      findsWidgets,
-      reason: 'عدد المرضى (2) يجب أن يظهر على الرقاقة',
-    );
-    // البطاقات الموسّعة غير مبنية في الوضع المطويّ.
-    expect(find.byKey(const Key('dr-clinic-card-ع1')), findsNothing,
-        reason: 'بطاقة الوضع الموسّع مخفية افتراضياً (الشريط مطويّ)');
+          matching: find.textContaining('2'),
+        ),
+        findsWidgets,
+        reason: 'عدد المرضى (2) يجب أن يظهر على الرقاقة',
+      );
+      // البطاقات الموسّعة غير مبنية في الوضع المطويّ.
+      expect(
+        find.byKey(const Key('dr-clinic-card-ع1')),
+        findsNothing,
+        reason: 'بطاقة الوضع الموسّع مخفية افتراضياً (الشريط مطويّ)',
+      );
 
-    // ── التوسيع: البطاقات الكاملة بالزيارات تظهر ──
-    await tester.tap(find.byKey(const Key('dr-clinic-strip-toggle')));
-    await tester.pumpAndSettle();
+      // ── التوسيع: البطاقات الكاملة بالزيارات تظهر ──
+      await tester.tap(find.byKey(const Key('dr-clinic-strip-toggle')));
+      await tester.pumpAndSettle();
 
-    final card = find.byKey(const Key('dr-clinic-card-ع1'));
-    expect(card, findsOneWidget,
-        reason: 'بطاقة العيادة تظهر في الوضع الموسّع');
-    expect(find.byKey(const Key('dr-clinic-card-all')), findsOneWidget,
-        reason: 'بطاقة كل العيادات تظهر في الوضع الموسّع');
-    // العدّادات: مريضان و«زيارة هذا الشهر» على البطاقة (سجلان في الشهر).
-    // م155 — العدّاد صار ضمن سطرٍ مركّب «2 مريض · N زيارة هذا الشهر».
-    expect(
-      find.descendant(of: card, matching: find.textContaining('2 مريض')),
-      findsWidgets,
-      reason: 'عدد المرضى (2) يجب أن يظهر على البطاقة',
-    );
-    expect(
-      find.descendant(
-          of: card, matching: find.textContaining('زيارة هذا الشهر')),
-      findsOneWidget,
-      reason: 'سطر «X زيارة هذا الشهر» يجب أن يظهر على البطاقة الموسّعة',
-    );
-  });
+      final card = find.byKey(const Key('dr-clinic-card-ع1'));
+      expect(
+        card,
+        findsOneWidget,
+        reason: 'بطاقة العيادة تظهر في الوضع الموسّع',
+      );
+      expect(
+        find.byKey(const Key('dr-clinic-card-all')),
+        findsOneWidget,
+        reason: 'بطاقة كل العيادات تظهر في الوضع الموسّع',
+      );
+      // العدّادات: مريضان و«زيارة هذا الشهر» على البطاقة (سجلان في الشهر).
+      // م155 — العدّاد صار ضمن سطرٍ مركّب «2 مريض · N زيارة هذا الشهر».
+      expect(
+        find.descendant(of: card, matching: find.textContaining('2 مريض')),
+        findsWidgets,
+        reason: 'عدد المرضى (2) يجب أن يظهر على البطاقة',
+      );
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.textContaining('زيارة هذا الشهر'),
+        ),
+        findsOneWidget,
+        reason: 'سطر «X زيارة هذا الشهر» يجب أن يظهر على البطاقة الموسّعة',
+      );
+    },
+  );
 
-  testWidgets('مبدّل الفرز يبدّل ترتيب القائمة (الاسم مقابل النشاط)',
-      (tester) async {
+  testWidgets('مبدّل الفرز يبدّل ترتيب القائمة (الاسم مقابل النشاط)', (
+    tester,
+  ) async {
     await boot(tester);
 
     // الترتيب الافتراضي «الأحدث نشاطاً»: فاطمة (05-06) قبل أحمد (05-05).
     Offset yOf(String name) => tester.getTopLeft(find.text(name));
-    expect(yOf('فاطمة السالم').dy < yOf('أحمد الزبير').dy, isTrue,
-        reason: 'الافتراضي: الأحدث نشاطاً — فاطمة أولاً');
+    expect(
+      yOf('فاطمة السالم').dy < yOf('أحمد الزبير').dy,
+      isTrue,
+      reason: 'الافتراضي: الأحدث نشاطاً — فاطمة أولاً',
+    );
 
     // فتح قمع الأدوات واختيار الفرز بالاسم.
     await tester.tap(find.byKey(const Key('dr-tools')));
@@ -306,28 +350,35 @@ void main() {
     await tester.pumpAndSettle();
 
     // بالاسم: «أحمد» (أ) قبل «فاطمة» (ف) — انقلب الترتيب.
-    expect(yOf('أحمد الزبير').dy < yOf('فاطمة السالم').dy, isTrue,
-        reason: 'الفرز بالاسم يقدّم أحمد على فاطمة');
+    expect(
+      yOf('أحمد الزبير').dy < yOf('فاطمة السالم').dy,
+      isTrue,
+      reason: 'الفرز بالاسم يقدّم أحمد على فاطمة',
+    );
   });
 
-  testWidgets('فلتر «عليه دين فقط» يقلص القائمة على أصحاب الدين',
-      (tester) async {
-    await boot(tester, seed: (c, month) {
-      // دين مفتوح لأحمد فقط (status != paid) → hasDebt=true له وحده.
-      c.read(reposProvider).debts.bulkUpsert([
-        {
-          'id': 'debt-ahmed',
-          'name': 'أحمد الزبير',
-          'clinic': 'ع1',
-          'recordId': 'rec-ahmed',
-          'totalAmount': 150,
-          'paidAmount': 50,
-          'remaining': 100,
-          'status': 'partial',
-          'date': '$month-05',
-        },
-      ]);
-    });
+  testWidgets('فلتر «عليه دين فقط» يقلص القائمة على أصحاب الدين', (
+    tester,
+  ) async {
+    await boot(
+      tester,
+      seed: (c, month) {
+        // دين مفتوح لأحمد فقط (status != paid) → hasDebt=true له وحده.
+        c.read(reposProvider).debts.bulkUpsert([
+          {
+            'id': 'debt-ahmed',
+            'name': 'أحمد الزبير',
+            'clinic': 'ع1',
+            'recordId': 'rec-ahmed',
+            'totalAmount': 150,
+            'paidAmount': 50,
+            'remaining': 100,
+            'status': 'partial',
+            'date': '$month-05',
+          },
+        ]);
+      },
+    );
 
     // قبل الفلتر: كلاهما ظاهر.
     expect(find.text('أحمد الزبير'), findsOneWidget);
@@ -340,25 +391,37 @@ void main() {
     await tester.pumpAndSettle();
 
     // بعد الفلتر: أحمد (له دين) يبقى، فاطمة (بلا دين) تختفي.
-    expect(find.text('أحمد الزبير'), findsOneWidget,
-        reason: 'صاحب الدين يبقى بعد فلتر الدين');
-    expect(find.text('فاطمة السالم'), findsNothing,
-        reason: 'من لا دين عليه يختفي عند فلتر الدين');
+    expect(
+      find.text('أحمد الزبير'),
+      findsOneWidget,
+      reason: 'صاحب الدين يبقى بعد فلتر الدين',
+    );
+    expect(
+      find.text('فاطمة السالم'),
+      findsNothing,
+      reason: 'من لا دين عليه يختفي عند فلتر الدين',
+    );
   });
 
-  testWidgets('المؤرشف يظهر/يخفى بمفتاح «إظهار المؤرشفين»',
-      (tester) async {
-    await boot(tester, seed: (c, month) {
-      // أرشفة فاطمة عبر المخزن نفسه (يكتب في settings الملفية فيبقى بعد
-      // إعادة إنشاء الحاوية على نفس dbDir).
-      PatientArchiveStore(c.read(reposProvider).settings)
-          .archive('فاطمة السالم', 'ع1');
-    });
+  testWidgets('المؤرشف يظهر/يخفى بمفتاح «إظهار المؤرشفين»', (tester) async {
+    await boot(
+      tester,
+      seed: (c, month) {
+        // أرشفة فاطمة عبر المخزن نفسه (يكتب في settings الملفية فيبقى بعد
+        // إعادة إنشاء الحاوية على نفس dbDir).
+        PatientArchiveStore(
+          c.read(reposProvider).settings,
+        ).archive('فاطمة السالم', 'ع1');
+      },
+    );
 
     // افتراضاً المؤرشفون مخفيون: أحمد يظهر، فاطمة مخفية.
     expect(find.text('أحمد الزبير'), findsOneWidget);
-    expect(find.text('فاطمة السالم'), findsNothing,
-        reason: 'المؤرشف مخفي افتراضياً');
+    expect(
+      find.text('فاطمة السالم'),
+      findsNothing,
+      reason: 'المؤرشف مخفي افتراضياً',
+    );
 
     // تفعيل «إظهار المؤرشفين».
     await tester.tap(find.byKey(const Key('dr-tools')));
@@ -367,14 +430,21 @@ void main() {
     await tester.pumpAndSettle();
 
     // الآن يظهر المؤرشف بشارته الرمادية.
-    expect(find.text('فاطمة السالم'), findsOneWidget,
-        reason: 'المؤرشف يظهر عند تفعيل المفتاح');
-    expect(find.text('مؤرشف'), findsWidgets,
-        reason: 'شارة «مؤرشف» تظهر على الصف');
+    expect(
+      find.text('فاطمة السالم'),
+      findsOneWidget,
+      reason: 'المؤرشف يظهر عند تفعيل المفتاح',
+    );
+    expect(
+      find.text('مؤرشف'),
+      findsWidgets,
+      reason: 'شارة «مؤرشف» تظهر على الصف',
+    );
   });
 
-  testWidgets('بند «طباعة ملف المريض» موجود بقائمة السياق (نقرة يمنى)',
-      (tester) async {
+  testWidgets('بند «طباعة ملف المريض» موجود بقائمة السياق (نقرة يمنى)', (
+    tester,
+  ) async {
     await boot(tester);
 
     // نقرة يمنى على صف المريض تفتح قائمة السياق المكتبية.
@@ -382,23 +452,32 @@ void main() {
     await tester.pumpAndSettle();
 
     // بنود الأفعال بمفاتيح ctx-<keyId> (من showDesktopContextMenu).
-    expect(find.byKey(const Key('ctx-records-print-profile')),
-        findsOneWidget,
-        reason: 'بند «طباعة ملف المريض» يجب أن يكون في قائمة السياق');
-    // وبقية الأفعال المكافئة للهاتف حاضرة أيضاً.
-    expect(find.byKey(const Key('ctx-records-quick-visit')),
-        findsOneWidget,
-        reason: 'بند «زيارة سريعة جديدة» حاضر');
-    expect(find.byKey(const Key('ctx-records-edit-patient')),
-        findsOneWidget,
-        reason: 'بند «تعديل البيانات» حاضر');
     expect(
-        find.byKey(const Key('ctx-records-archive')), findsOneWidget,
-        reason: 'بند «أرشفة المريض» حاضر');
+      find.byKey(const Key('ctx-records-print-profile')),
+      findsOneWidget,
+      reason: 'بند «طباعة ملف المريض» يجب أن يكون في قائمة السياق',
+    );
+    // وبقية الأفعال المكافئة للهاتف حاضرة أيضاً.
+    expect(
+      find.byKey(const Key('ctx-records-quick-visit')),
+      findsOneWidget,
+      reason: 'بند «زيارة سريعة جديدة» حاضر',
+    );
+    expect(
+      find.byKey(const Key('ctx-records-edit-patient')),
+      findsOneWidget,
+      reason: 'بند «تعديل البيانات» حاضر',
+    );
+    expect(
+      find.byKey(const Key('ctx-records-archive')),
+      findsOneWidget,
+      reason: 'بند «أرشفة المريض» حاضر',
+    );
   });
 
-  testWidgets('طباعة ملف المريض من قائمة السياق تفتح الملف في اللوح',
-      (tester) async {
+  testWidgets('طباعة ملف المريض من قائمة السياق تفتح الملف في اللوح', (
+    tester,
+  ) async {
     await boot(tester);
 
     await tester.tap(find.text('أحمد الزبير'), buttons: kSecondaryButton);
@@ -411,15 +490,21 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     final profile = tester.widget<PatientProfileScreen>(
-        find.byType(PatientProfileScreen));
-    expect(profile.autoPrint, isTrue,
-        reason: 'فعل الطباعة يمرر autoPrint=true للملف');
-    expect(find.byType(DesktopShell), findsOneWidget,
-        reason: 'الصدفة تبقى ظاهرة (اللوح لا صفحة جديدة)');
+      find.byType(PatientProfileScreen),
+    );
+    expect(
+      profile.autoPrint,
+      isTrue,
+      reason: 'فعل الطباعة يمرر autoPrint=true للملف',
+    );
+    expect(
+      find.byType(DesktopShell),
+      findsOneWidget,
+      reason: 'الصدفة تبقى ظاهرة (اللوح لا صفحة جديدة)',
+    );
   });
 
-  testWidgets('البحث الضبابي يجد بالخطأ الإملائي البسيط',
-      (tester) async {
+  testWidgets('البحث الضبابي يجد بالخطأ الإملائي البسيط', (tester) async {
     await boot(tester);
 
     final searchField = find.byWidgetPredicate(
@@ -436,9 +521,15 @@ void main() {
     // (المهلةُ سلوكٌ مقصودٌ لا عطل: بلا انتظارٍ يبقى الحقلُ غيرَ مُطبَّق.)
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('أحمد الزبير'), findsOneWidget,
-        reason: 'البحث الضبابي يجد الاسم رغم الخطأ الإملائي البسيط');
-    expect(find.text('فاطمة السالم'), findsNothing,
-        reason: 'الاسم غير المطابق لا يظهر');
+    expect(
+      find.text('أحمد الزبير'),
+      findsOneWidget,
+      reason: 'البحث الضبابي يجد الاسم رغم الخطأ الإملائي البسيط',
+    );
+    expect(
+      find.text('فاطمة السالم'),
+      findsNothing,
+      reason: 'الاسم غير المطابق لا يظهر',
+    );
   });
 }

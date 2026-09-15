@@ -19,8 +19,7 @@ import '../xrays/xray_store.dart' show xrayGalleryKey;
 import '../../data/rates/rate_snapshot.dart';
 import '../../data/repositories/repositories.dart';
 import '../xrays/storage_meter.dart' show StorageMeter;
-import '../xrays/xray_pipeline.dart'
-    show enqueuePendingDelete, markXrayDeleted;
+import '../xrays/xray_pipeline.dart' show enqueuePendingDelete, markXrayDeleted;
 
 typedef JMap = Map<String, Object?>;
 
@@ -42,14 +41,19 @@ bool updateRecAmount(
   if (type == 'p') {
     final old = repos.prosthetics.getById(id);
     if (old == null) return false;
-    final lab =
-        labValue ?? jsNumOr0(old['labValue']);
+    final lab = labValue ?? jsNumOr0(old['labValue']);
     final net = newAmount - lab;
     final snap = old['_rateSnapshot'];
     final snapPct = snap is Map ? num.tryParse('${snap['doctorPct']}') : null;
-    final prosPct = snapPct ??
-        jsNumOr0(buildRateSnapshot(config,
-            clinic: '${old['clinic'] ?? ''}', isPros: true)['doctorPct']);
+    final prosPct =
+        snapPct ??
+        jsNumOr0(
+          buildRateSnapshot(
+            config,
+            clinic: '${old['clinic'] ?? ''}',
+            isPros: true,
+          )['doctorPct'],
+        );
     final doc = net * (prosPct / 100);
     final changes = <String, Object?>{
       'total': newAmount,
@@ -118,8 +122,7 @@ int deleteEntryCascade(
       }
       if (debt != null) {
         for (final r in repos.records.getAll()) {
-          if (jsTruthy(r['isDebtPayment']) &&
-              r['debtId'] == debt['id']) {
+          if (jsTruthy(r['isDebtPayment']) && r['debtId'] == debt['id']) {
             repos.records.delete('${r['id']}');
             touched++;
           }
@@ -160,12 +163,12 @@ int deleteEntryCascade(
         return null;
       }();
       if (inst != null) fullPayAmt = jsNumOr0(inst['amount']);
-      var paid =
-          (jsNumOr0(debt['paidAmount']) - fullPayAmt).clamp(0, double.infinity);
-      final totalDebt =
-          jsNumOr0(jsOr(debt['totalAmount'], debt['total']));
-      var remaining =
-          (totalDebt - paid).clamp(0, double.infinity);
+      var paid = (jsNumOr0(debt['paidAmount']) - fullPayAmt).clamp(
+        0,
+        double.infinity,
+      );
+      final totalDebt = jsNumOr0(jsOr(debt['totalAmount'], debt['total']));
+      var remaining = (totalDebt - paid).clamp(0, double.infinity);
       String status;
       if (remaining > 0.01) {
         status = paid > 0.01 ? 'partial' : 'unpaid';
@@ -181,8 +184,13 @@ int deleteEntryCascade(
         final labPaid = paid < labVal ? paid : labVal;
         debt['labPaid'] = labPaid;
         final profit = (paid - labPaid).clamp(0, double.infinity);
-        final dp = jsNumOr0(buildRateSnapshot(config,
-            clinic: '${debt['clinic'] ?? ''}', isPros: true)['doctorPct']);
+        final dp = jsNumOr0(
+          buildRateSnapshot(
+            config,
+            clinic: '${debt['clinic'] ?? ''}',
+            isPros: true,
+          )['doctorPct'],
+        );
         debt['doctorEarned'] = profit * (dp / 100);
       }
       // إزالة القسط المطابق.
@@ -223,8 +231,7 @@ int deleteEntryCascade(
     }
     if (debt != null) {
       for (final rec in repos.records.getAll()) {
-        if (jsTruthy(rec['isDebtPayment']) &&
-            rec['debtId'] == debt['id']) {
+        if (jsTruthy(rec['isDebtPayment']) && rec['debtId'] == debt['id']) {
           repos.records.delete('${rec['id']}');
           touched++;
         }
@@ -237,7 +244,6 @@ int deleteEntryCascade(
   repos.records.delete(id);
   return touched + 1;
 }
-
 
 /// deletePatientData — الحذف السلطوي الشامل حرفياً: كل سجلات/تركيبات/
 /// ديون/مواعيد المريض + صفوف أشعته + صف المرضى + الكتل المسماة في
@@ -252,6 +258,7 @@ int deletePatientData(
   Repositories repos,
   JMap config, {
   required String name,
+  String patientId = '',
   String clinic = '',
   // م-عزل الهوية — [identity] (p:هاتف / none) و[phone] يحصران الحذف
   // بهوية الملف المفتوح: سميُّ المريض (بهاتف مختلف) لا تُمس بياناته.
@@ -264,6 +271,7 @@ int deletePatientData(
   final nm = name.trim();
   if (nm.isEmpty) return 0;
   final cl = clinic.trim();
+  final exact = patientId.trim();
   final idPhone = phone.replaceAll(RegExp(r'[^0-9]'), '');
   // م181 — نطاق الهوية بالحلّال الموروث: دفعةُ ما قبل م181 بلا هاتفٍ
   // تتبع دينَها فتُحذف مع صاحبها (كانت تفلت من الحذف فتبقى شبحاً يتيماً).
@@ -277,12 +285,17 @@ int deletePatientData(
   // يظهر في كل الملفات فيُحذف مع أي منها (سياسة الأشعة نفسها).
   // م-عزل الهوية — الهوية غير الفارغة تحصر أكثر: صفوف تلك الهوية وحدها.
   bool inScope(JMap r) {
-    if ('${r['name'] ?? ''}'.trim() != nm) return false;
-    if (!rowMatchesIdentity(r, identity, idIdx)) return false;
+    if (exact.isNotEmpty) {
+      if ('${r['patient_id'] ?? ''}'.trim() != exact) return false;
+    } else {
+      if ('${r['name'] ?? ''}'.trim() != nm) return false;
+      if (!rowMatchesIdentity(r, identity, idIdx)) return false;
+    }
     if (cl.isEmpty) return true;
     final rc = '${r['clinic'] ?? ''}'.trim();
     return rc.isEmpty || rc == cl;
   }
+
   var touched = 0;
   void wipe(List<JMap> rows, void Function(String) del) {
     for (final r in rows) {
@@ -302,13 +315,19 @@ int deletePatientData(
   // بالهاتف يطابق المعرّف الهوياتي مع تراجعٍ اسمي للصفوف عديمة المعرّف).
   final xrayRows = identity.isEmpty && idPhone.isEmpty
       ? repos.xrays.getByPatient(nm)
-      : repos.xrays.getByClinicPatient(cl.isEmpty ? null : cl, nm,
-          phone: idPhone);
+      : repos.xrays.getByClinicPatient(
+          cl.isEmpty ? null : cl,
+          nm,
+          phone: idPhone,
+        );
   // م355/ب — مفاتيحُ الصفوف المحذوفة تدخل تعطّفَ R2/الحصة/الحارس أدناه
   // اتحاداً مع مفاتيح الإعدادات: الجدولُ مصدرٌ كاملٌ فلا صورةَ في R2 بلا
   // مالكٍ لأنها غابت عن سطل الإعدادات.
   final rowXrayKeys = <String>{};
   for (final x in xrayRows) {
+    if (exact.isNotEmpty && '${x['patient_id'] ?? ''}'.trim() != exact) {
+      continue;
+    }
     final xc = '${x['clinic_id'] ?? x['clinic'] ?? ''}'.trim();
     if (cl.isEmpty || xc.isEmpty || xc == cl) {
       repos.xrays.delete('${x['id']}');
@@ -319,22 +338,31 @@ int deletePatientData(
   }
   // صف المريض (معرفه اسمه — مشترك): يُحذف فقط إن لم يبق له أثر في أي
   // عيادة أخرى بعد اكتساح العيادة الحالية.
-  final remains = cl.isNotEmpty &&
+  final remains =
+      cl.isNotEmpty &&
       [
         ...repos.records.getAll(),
         ...repos.prosthetics.getAll(),
         ...repos.debts.getAll(),
-      ].any((r) => '${r['name'] ?? ''}'.trim() == nm);
-  final pat = repos.patients.getById(nm);
+      ].any(
+        (r) => exact.isNotEmpty
+            ? '${r['patient_id'] ?? ''}'.trim() == exact
+            : '${r['name'] ?? ''}'.trim() == nm,
+      );
+  final registryId = exact.isNotEmpty ? exact : nm;
+  final pat = repos.patients.getById(registryId);
   if (pat != null && !remains) {
-    repos.patients.delete(nm);
+    repos.patients.delete(registryId);
     touched++;
   }
 
   // v29 — مراحل خطة العلاج صفوف مستقلة: تُختم بشواهد قبور (حذف حتمي).
   // م97 — يشمل مفتاح الهوية (هاتف صف المريض) ومفتاح العيادة والإرث.
-  TreatmentPlanStore(repos.settings).removeAllFor(nm, cl,
-      phone: '${pat?['phone'] ?? ''}'.replaceAll('null', ''));
+  TreatmentPlanStore(repos.settings).removeAllFor(
+    nm,
+    cl,
+    phone: '${pat?['phone'] ?? ''}'.replaceAll('null', ''),
+  );
 
   // الكتل المسماة في config — م35: يُزال مدخل (اسم|عيادة)، والإرث
   // بالاسم فقط إن لم يبق للمريض أثر في عيادة أخرى.
@@ -343,8 +371,12 @@ int deletePatientData(
   for (final key in ['patientMedical', 'treatmentPlans']) {
     final before = cfg[key];
     if (before is! Map) continue;
-    final after = clinicScopedRemove(before, nm, cl,
-        removeLegacy: cl.isEmpty || !remains);
+    final after = clinicScopedRemove(
+      before,
+      nm,
+      cl,
+      removeLegacy: cl.isEmpty || !remains,
+    );
     if (after.length != before.length) {
       cfg[key] = after;
       changed = true;

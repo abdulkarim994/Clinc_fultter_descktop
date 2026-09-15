@@ -8,8 +8,8 @@
 /// **لماذا يحتاج بناؤه قراءةَ الجداول**. ومسبارُ م294 أجاب: **62% من زمنِ
 /// الفتح هو القراءاتُ الثلاث**، وبناءُ الفهرس نفسِه **2.2 مث** فقط.
 ///
-/// و`IdentityIndex` — عند قراءةِ كودِه — **مجرّدُ خريطةِ «معرّف ← صف»**.
-/// فيُستبدل بـ`getById` (مفتاحٌ أوّليٌّ مفهرس).
+/// و`IdentityIndex` — عند قراءة كوده — خرائطُ «جدول + معرّف ← صف».
+/// فيُستبدل كل رابط بـ`getById` على جدوله المحدد (مفتاح أولي مفهرس).
 ///
 /// 🔴 **وهذا الملفُّ يُثبت التكافؤَ لا يزعمه**: كلُّ حالةٍ تُحلُّ بالحلّالين
 /// معاً ويُقارن الناتج. وفيه **حالتان لا يولّدهما أيُّ مولّد**: تصادمُ معرّفٍ
@@ -33,12 +33,11 @@ LazyIdentityResolver _lazyOver(
   Map<String, JMap> recs,
   Map<String, JMap> pros,
   Map<String, JMap> dbts,
-) =>
-    LazyIdentityResolver(
-      records: (id) => recs[id],
-      prosthetics: (id) => pros[id],
-      debts: (id) => dbts[id],
-    );
+) => LazyIdentityResolver(
+  records: (id) => recs[id],
+  prosthetics: (id) => pros[id],
+  debts: (id) => dbts[id],
+);
 
 void main() {
   group('م294 — الحلّالُ الكسولُ توأمٌ حرفيّ', () {
@@ -95,31 +94,43 @@ void main() {
       );
     });
 
-    test('٣ — الوراثةُ بترتيبِ الروابط الأربعة', () {
-      // ترتيبُ `linkKeys`: debtId ⇒ recordId ⇒ prostheticId ⇒ analysisOf.
-      // فصفٌّ يحمل رابطين يجب أن يرث من **الأوّل** في الترتيب.
+    test('٣ — عرض الهوية يحافظ على أسبقية الروابط مع جدول typed', () {
+      // ترتيب الحقول القديم محفوظ للعرض، لكن كل رابط يذهب إلى جدوله المحدد:
+      // debtId يختار debts ولا يمكن أن يُخطف بسجل يحمل ID نفسه.
       expectSame(
         [
-          {
-            'id': 'r1',
-            'debtId': 'd1',
-            'analysisOf': 'r9',
-          },
+          {'id': 'r1', 'debtId': 'd1', 'analysisOf': 'r9'},
           {'id': 'r9', 'phone': '0777777777'},
         ],
         [],
         [
           {'id': 'd1', 'phone': '0888888888'},
         ],
-        why: 'أسبقيةُ debtId على analysisOf',
+        why: 'أسبقية debtId typed على analysisOf typed',
+      );
+      final child = <String, Object?>{
+        'id': 'r1',
+        'debtId': 'd1',
+        'analysisOf': 'r9',
+      };
+      expect(
+        IdentityIndex(
+          [
+            child,
+            {'id': 'r9', 'phone': '0777777777'},
+          ],
+          const [],
+          const [
+            {'id': 'd1', 'phone': '0888888888'},
+          ],
+        ).phoneOf(child),
+        '888888888',
       );
     });
 
-    test('٤ — 🔴 تصادمُ معرّفٍ بين جدولين: **صفُّ الديون يفوز**', () {
-      // حالةٌ لا يولّدها أيُّ مولّد، وهي التي تفصل تصميماً صحيحاً من تصميمٍ
-      // «يعمل في الغالب». `IdentityIndex` يبني خريطةً واحدةً بترتيب
-      // records ⇒ prosthetics ⇒ debts، **والمتأخّرُ يطغى** في Dart.
-      // فلو بحث الحلّالُ الكسولُ في `records` أوّلاً لأعطى جواباً آخر.
+    test('٤ — 🔴 تصادمُ ID بين جداول: نوع debtId يختار جدول الديون', () {
+      // حالةٌ لا يولّدها أي مولّد: ID واحد موجود في الجداول الثلاثة.
+      // debtId يجب أن يذهب إلى debts تحديداً؛ ترتيب القوائم لا يغير المالك.
       expectSame(
         [
           {'id': 'x', 'phone': '0111111111'}, // نفسُ المعرّف في السجلات
@@ -129,7 +140,7 @@ void main() {
           {'id': 'x', 'phone': '0222222222'}, // وفي التركيبات
         ],
         [
-          {'id': 'x', 'phone': '0333333333'}, // وفي الديون ⇒ هذا يفوز
+          {'id': 'x', 'phone': '0333333333'}, // debtId يشير إلى هذا الجدول
         ],
         why: 'تصادمُ معرّفٍ ثلاثيّ',
       );
@@ -139,15 +150,22 @@ void main() {
         <String, Object?>{'id': 'x', 'phone': '0111111111'},
         <String, Object?>{'id': 'child', 'debtId': 'x'},
       ];
-      final pros = [<String, Object?>{'id': 'x', 'phone': '0222222222'}];
-      final dbts = [<String, Object?>{'id': 'x', 'phone': '0333333333'}];
+      final pros = [
+        <String, Object?>{'id': 'x', 'phone': '0222222222'},
+      ];
+      final dbts = [
+        <String, Object?>{'id': 'x', 'phone': '0333333333'},
+      ];
       final lazy = _lazyOver(
         {for (final r in recs) '${r['id']}': r},
         {for (final r in pros) '${r['id']}': r},
         {for (final r in dbts) '${r['id']}': r},
       );
-      expect(lazy.phoneOf(recs[1]), IdentityIndex(recs, pros, dbts).phoneOf(recs[1]));
-      expect(lazy.phoneOf(recs[1]), isNotEmpty);
+      expect(
+        lazy.phoneOf(recs[1]),
+        IdentityIndex(recs, pros, dbts).phoneOf(recs[1]),
+      );
+      expect(lazy.phoneOf(recs[1]), '333333333');
     });
 
     test('٥ — 🔴 دورةٌ في الروابط لا تُعلّق ولا تختلف', () {
@@ -218,14 +236,19 @@ void main() {
       for (final r in recs) {
         expect(lazy.phoneOf(r), '912345678');
       }
-      expect(lazy.fetchCount, 1,
-          reason: 'المخبأُ لم يعمل — ${lazy.fetchCount} قراءةً لأبٍ واحد');
+      expect(
+        lazy.fetchCount,
+        1,
+        reason: 'المخبأُ لم يعمل — ${lazy.fetchCount} قراءةً لأبٍ واحد',
+      );
     });
 
     test('٩ — 🔴 وعلى قاعدةٍ حقيقيةٍ مشفَّرة: تكافؤٌ + قراءاتٌ قليلة', () {
       final tmp = Directory.systemTemp.createTempSync('m294_db_');
-      final db = LocalDb.open(p.join(tmp.path, 'dental_clinic_offline.db'),
-          encryptionKey: 'a' * 64);
+      final db = LocalDb.open(
+        p.join(tmp.path, 'dental_clinic_offline.db'),
+        encryptionKey: 'a' * 64,
+      );
       db.setOwnerUid(_ownerUid);
       final repos = Repositories(db);
 
@@ -271,11 +294,18 @@ void main() {
       expect(diffs, isEmpty, reason: '🔴 فرقٌ على قاعدةٍ حقيقية: $diffs');
 
       // 🔴 وجوهرُ البند: عددُ القراءات **بعددِ الآباء لا بحجمِ الجدول**.
-      expect(lazy.fetchCount, lessThanOrEqualTo(anal.length),
-          reason: 'قراءاتٌ أكثرُ من عددِ الصفوف المحلولة ⇒ المخبأُ لا يعمل');
-      expect(lazy.fetchCount, lessThan(recs.length),
-          reason: 'يجب أن تكون القراءاتُ **أقلَّ** من حجم الجدول بكثير — '
-              'وإلا لم يُكسب شيء (${lazy.fetchCount} من ${recs.length})');
+      expect(
+        lazy.fetchCount,
+        lessThanOrEqualTo(anal.length),
+        reason: 'قراءاتٌ أكثرُ من عددِ الصفوف المحلولة ⇒ المخبأُ لا يعمل',
+      );
+      expect(
+        lazy.fetchCount,
+        lessThan(recs.length),
+        reason:
+            'يجب أن تكون القراءاتُ **أقلَّ** من حجم الجدول بكثير — '
+            'وإلا لم يُكسب شيء (${lazy.fetchCount} من ${recs.length})',
+      );
 
       db.close();
       tmp.deleteSync(recursive: true);
@@ -283,8 +313,10 @@ void main() {
 
     test('١٠ — 🔴 التعبئةُ المسبقةُ: استعلاماتٌ قليلةٌ ونفسُ الجواب', () {
       final tmp = Directory.systemTemp.createTempSync('m294_pf_');
-      final db = LocalDb.open(p.join(tmp.path, 'dental_clinic_offline.db'),
-          encryptionKey: 'a' * 64);
+      final db = LocalDb.open(
+        p.join(tmp.path, 'dental_clinic_offline.db'),
+        encryptionKey: 'a' * 64,
+      );
       db.setOwnerUid(_ownerUid);
       final repos = Repositories(db);
 
@@ -311,14 +343,16 @@ void main() {
 
       final recs = repos.records.getAll().cast<JMap>();
       final eager = IdentityIndex(
-          recs, repos.prosthetics.getAll().cast<JMap>(),
-          repos.debts.getAll().cast<JMap>());
+        recs,
+        repos.prosthetics.getAll().cast<JMap>(),
+        repos.debts.getAll().cast<JMap>(),
+      );
 
       LazyIdentityResolver make() => LazyIdentityResolver(
-            records: (id) => repos.records.getById(id),
-            prosthetics: (id) => repos.prosthetics.getById(id),
-            debts: (id) => repos.debts.getById(id),
-          );
+        records: (id) => repos.records.getById(id),
+        prosthetics: (id) => repos.prosthetics.getById(id),
+        debts: (id) => repos.debts.getById(id),
+      );
 
       // بلا تعبئة: بحثةٌ لكلِّ أب.
       final plain = make();
@@ -331,8 +365,7 @@ void main() {
       pf.prefetch(
         anal,
         recordsBatch: (ids) => repos.records.getByIds(ids).cast<JMap>(),
-        prostheticsBatch: (ids) =>
-            repos.prosthetics.getByIds(ids).cast<JMap>(),
+        prostheticsBatch: (ids) => repos.prosthetics.getByIds(ids).cast<JMap>(),
         debtsBatch: (ids) => repos.debts.getByIds(ids).cast<JMap>(),
       );
       final afterPrefetch = pf.fetchCount;
@@ -350,15 +383,26 @@ void main() {
       expect(diffs, isEmpty, reason: '🔴 التعبئةُ غيَّرت جواباً: $diffs');
 
       // وعددُ الاستعلامات: دفعاتٌ معدودةٌ مقابل بحثةٍ لكلِّ أب.
-      expect(afterPrefetch, lessThan(10),
-          reason: 'التعبئةُ يجب أن تكون دفعاتٍ معدودةً لا استعلاماً لكلِّ '
-              'معرّف — سُجّل $afterPrefetch');
-      expect(plain.fetchCount, greaterThan(afterPrefetch * 5),
-              reason: 'بلا تعبئةٍ يجب أن تكون القراءاتُ أكثرَ بكثير '
-                  '(${plain.fetchCount} مقابل $afterPrefetch)');
+      expect(
+        afterPrefetch,
+        lessThan(10),
+        reason:
+            'التعبئةُ يجب أن تكون دفعاتٍ معدودةً لا استعلاماً لكلِّ '
+            'معرّف — سُجّل $afterPrefetch',
+      );
+      expect(
+        plain.fetchCount,
+        greaterThan(afterPrefetch * 5),
+        reason:
+            'بلا تعبئةٍ يجب أن تكون القراءاتُ أكثرَ بكثير '
+            '(${plain.fetchCount} مقابل $afterPrefetch)',
+      );
       // ولا قراءةَ إضافيةً بعد التعبئة لما كان فيها.
-      expect(pf.fetchCount, afterPrefetch,
-          reason: 'قُرئ صفٌّ بعد التعبئة ⇒ المخبأُ لم يُسجّل الغياب');
+      expect(
+        pf.fetchCount,
+        afterPrefetch,
+        reason: 'قُرئ صفٌّ بعد التعبئة ⇒ المخبأُ لم يُسجّل الغياب',
+      );
 
       db.close();
       tmp.deleteSync(recursive: true);
@@ -368,18 +412,27 @@ void main() {
       // حدُّ متغيّرات SQLite الافتراضيُّ 999 — فقائمةٌ أطولُ **تُفشل
       // التحضيرَ** لا تُبطئه. وهذا شاهدٌ على العتبة نفسِها لا حولَها.
       final tmp = Directory.systemTemp.createTempSync('m294_chunk_');
-      final db = LocalDb.open(p.join(tmp.path, 'dental_clinic_offline.db'),
-          encryptionKey: 'a' * 64);
+      final db = LocalDb.open(
+        p.join(tmp.path, 'dental_clinic_offline.db'),
+        encryptionKey: 'a' * 64,
+      );
       db.setOwnerUid(_ownerUid);
       final repos = Repositories(db);
 
       const n = 1500;
       for (var i = 0; i < n; i++) {
-        repos.records.upsert({'id': 'r$i', 'name': 'م$i', 'date': '2026-08-01'});
+        repos.records.upsert({
+          'id': 'r$i',
+          'name': 'م$i',
+          'date': '2026-08-01',
+        });
       }
       final got = repos.records.getByIds([for (var i = 0; i < n; i++) 'r$i']);
-      expect(got.length, n,
-          reason: 'التجزئةُ أسقطت صفوفاً: ${got.length} من $n');
+      expect(
+        got.length,
+        n,
+        reason: 'التجزئةُ أسقطت صفوفاً: ${got.length} من $n',
+      );
       // ومعرّفاتٌ غيرُ موجودةٍ لا تكسر شيئاً.
       expect(repos.records.getByIds(['لا-يوجد', '', 'null']).length, 0);
 

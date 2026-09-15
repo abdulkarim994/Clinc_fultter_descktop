@@ -43,8 +43,14 @@ void main() {
       'payments': ['كاش', 'تحويل'],
     });
     // دين بدفعتين + سجلا الدفعتين المرتبطان.
+    repos.patients.upsertLocal({
+      'id': 'p-nouri',
+      'patient_id': 'p-nouri',
+      'name': 'نوري',
+    });
     repos.debts.upsertLocal({
       'id': 'd1',
+      'patient_id': 'p-nouri',
       'name': 'نوري',
       'patient_name': 'نوري',
       'clinic': 'ع1',
@@ -75,6 +81,7 @@ void main() {
     });
     repos.records.upsertLocal({
       'id': 'pay1',
+      'patient_id': 'p-nouri',
       'name': 'نوري',
       'patient_name': 'نوري',
       'clinic': 'ع1',
@@ -87,6 +94,7 @@ void main() {
     });
     repos.records.upsertLocal({
       'id': 'pay2',
+      'patient_id': 'p-nouri',
       'name': 'نوري',
       'patient_name': 'نوري',
       'clinic': 'ع1',

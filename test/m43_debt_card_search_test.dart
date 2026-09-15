@@ -14,6 +14,7 @@ import 'package:dental_clinic_flutter/features/patients/file_code_scan.dart'
     show kFileCodeSearchHint;
 import 'package:flutter_test/flutter_test.dart';
 import 'staff_test_session.dart' show staffAdminSession;
+import 'patient_identity_test_fixture.dart' show stampPatientIdentityFixtures;
 
 void main() {
   late Directory tmp;
@@ -72,6 +73,7 @@ void main() {
         },
       ],
     });
+    stampPatientIdentityFixtures(repos);
     seed.dispose();
 
     // م133 — الإقلاع يهبط أولاً على تبويب «الرئيسية» (DailyIncomeScreen)

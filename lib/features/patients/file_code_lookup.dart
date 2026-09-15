@@ -8,8 +8,8 @@
 ///  والمقطعَ ومسافةَ التحرير. وذاك صحيحٌ للأسماء وخطأٌ قاتلٌ للأرقام:
 ///  «102AB» قد يقارَب على «1102AB» فيُفتح **ملفُّ مريضٍ آخر**.
 ///
-///  ⇒ رقمُ الملفِّ يُبحث **مطابقةً تامّةً** في عمودٍ مفهرس، ثمّ يُترجَم إلى
-///  اسمِ المريض فيسلك بقيّةَ الطريق المعتاد.
+///  ⇒ رقمُ الملفِّ يُبحث **مطابقةً تامّةً** في عمودٍ مفهرس، ثم يُفتح صفُّ
+///  المريض بمعرّفه الدقيق؛ الاسم للعرض لا لاختيار هدف الكتابة.
 ///
 ///  🔴 التعارضُ يُعرض ولا يُحسم تلقائياً
 ///  ───────────────────────────────────
@@ -92,17 +92,17 @@ class FileCodeLookupResult {
   final List<Row> rows;
 
   /// أسماءُ المرضى المطابقين — وهي ما تحتاجه شاشاتُ البحث.
-  List<String> get names =>
-      [for (final r in rows) '${r['name'] ?? ''}'.trim()]
-          .where((n) => n.isNotEmpty)
-          .toList();
+  List<String> get names => [
+    for (final r in rows) '${r['name'] ?? ''}'.trim(),
+  ].where((n) => n.isNotEmpty).toList();
 
-  /// اسمُ المريض الوحيد، أو `null` في كلِّ حالةٍ أخرى.
-  ///
-  /// 🔴 يعيد `null` عند التعارض عمداً — فلا يستطيع مستدعٍ أن يفتح «الأوّل»
-  /// بالخطأ، ولو أراد ذلك.
+  /// صفُّ المريض الوحيد بهويته الدقيقة، أو null عند أي تعارض.
+  Row? get soleRow =>
+      kind == FileCodeLookupKind.one && rows.length == 1 ? rows.single : null;
+
+  /// اسم العرض للحالات التي لا تكتب. فتح الملف يجب أن يستعمل [soleRow].
   String? get soleName =>
-      kind == FileCodeLookupKind.one && names.length == 1 ? names.single : null;
+      soleRow == null ? null : '${soleRow!['name'] ?? ''}'.trim();
 }
 
 /// يبحث برقمِ الملفِّ محلياً بمطابقةٍ تامّة.
@@ -114,7 +114,9 @@ FileCodeLookupResult lookupFileCode(
   String? query,
 ) {
   final code = normalizeFileCode(query);
-  if (code == null) return const FileCodeLookupResult(FileCodeLookupKind.notACode);
+  if (code == null) {
+    return const FileCodeLookupResult(FileCodeLookupKind.notACode);
+  }
 
   final rows = patients.byFileCode(code);
   if (rows.isEmpty) {

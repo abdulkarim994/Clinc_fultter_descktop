@@ -273,7 +273,7 @@ void main() {
   );
 
   test(
-    'capture rejects ambiguous display selection, retains actual IDs before editing',
+    'capture uses a unique selected phone, but duplicate IDs require exact ID',
     () {
       final a = seed('سالم (الأب)', '0911111111', id: 'registry-original');
       final snapshot = patientRenameSource(
@@ -284,23 +284,30 @@ void main() {
       expect(snapshot.patientId, a);
       expect(snapshot.phone, '0911111111');
       seed('سالم (الأب)', '0922222222');
-      final ambiguous = patientRenameSource(
+      final selectedPhone = patientRenameSource(
         repos,
         name: 'سالم (الأب)',
         phone: '0911111111',
       );
-      expect(
-        ambiguous.patientId,
-        isNull,
-        reason: 'aggregate first phone is not a selection',
-      );
-      expect(ambiguous.phone, isNull);
-      final explicit = patientRenameSource(
+      expect(selectedPhone.patientId, a);
+      expect(selectedPhone.phone, '0911111111');
+
+      seed('سالم (الأب)', '0911111111', id: 'registry-duplicate');
+      final duplicatePhone = patientRenameSource(
         repos,
         name: 'سالم (الأب)',
-        identity: 'p:911111111',
+        phone: '0911111111',
       );
-      expect(explicit.patientId, a);
+      expect(duplicatePhone.patientId, isNull);
+      expect(duplicatePhone.phone, '911111111');
+
+      final exact = patientRenameSource(
+        repos,
+        name: 'سالم (الأب)',
+        patientId: a,
+      );
+      expect(exact.patientId, a);
+      expect(exact.phone, '0911111111');
     },
   );
 

@@ -19,7 +19,9 @@ import 'staff_test_session.dart' show staffAdminSession;
 /// م358 — قيودُ التقرير بشكلَيه: {entries} القانونيّ أو المصفوفةُ القديمة.
 List<Object?> _entriesOf(Object? report) {
   if (report is List) return report;
-  if (report is Map && report['entries'] is List) return report['entries'] as List;
+  if (report is Map && report['entries'] is List) {
+    return report['entries'] as List;
+  }
   return const [];
 }
 
@@ -111,8 +113,15 @@ void main() {
     await seedAndBoot(
       tester,
       seed: (c) {
-        c.read(reposProvider).records.upsertLocal({
+        final repos = c.read(reposProvider);
+        repos.patients.upsertLocal({
+          'id': 'p-salem',
+          'patient_id': 'p-salem',
+          'name': 'سالم',
+        });
+        repos.records.upsertLocal({
           'id': 'r1',
+          'patient_id': 'p-salem',
           'name': 'سالم',
           'patient_name': 'سالم',
           'clinic': 'ع1',
@@ -216,8 +225,14 @@ void main() {
         repos.settings.set('app.config', {...config(), 'toothNotation': 'fdi'});
         // سجل قديم بأسنان محفوظة بالشكل التاريخي {q,n} + قيد خدمة بلا أسنان
         // + شاهدة حذف — أشكال البيانات الواقعية الثلاثة معاً.
+        repos.patients.upsertLocal({
+          'id': 'p-salem',
+          'patient_id': 'p-salem',
+          'name': 'سالم',
+        });
         repos.records.upsertLocal({
           'id': 'r1',
+          'patient_id': 'p-salem',
           'name': 'سالم',
           'patient_name': 'سالم',
           'clinic': 'ع1',

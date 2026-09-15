@@ -33,12 +33,13 @@ import '../settings/analyses3.dart'
         triRepeatGate,
         triRepeatMonths;
 
-
 typedef JMap = Map<String, Object?>;
 
 /// نقل utils/format.isProsthetic حرفياً.
-final _prosRe =
-    RegExp('(تركيب|بروتيز|جسر|طقم|crown|prosth)', caseSensitive: false);
+final _prosRe = RegExp(
+  '(تركيب|بروتيز|جسر|طقم|crown|prosth)',
+  caseSensitive: false,
+);
 bool isProsthetic(String? service) =>
     (service != null && _prosRe.hasMatch(service)) || service == 'تركيبات';
 
@@ -103,8 +104,10 @@ bool addAnalysisToVisit(
   String? incomeDate,
   required Map<String, Object?> cfg,
   required String payment,
+
   /// م187 — هاتف المريض للبوابة (الهوية بالهاتف لا بالاسم).
   String phone = '',
+
   /// م187 — تجاوزُ **التحذير** وحده بعد موافقة الطبيب الصريحة (هوية
   /// غير مؤكَّدة: اسمٌ مكرر بلا هاتف مميِّز). الحجب القاطع لا يُتجاوَز.
   bool overrideWarn = false,
@@ -147,7 +150,8 @@ bool addAnalysisToVisit(
   //    لأن الصفّ المخزَّن الذي يُقارَن به لا يحمل رقماً.
   //  • وصفٌّ بلا هوية يلد ملفاً فارغاً بصفر زيارات في سجلات المريض.
   final aPhone = phone.trim();
-  final aPid = patientId ??
+  final aPid =
+      patientId ??
       (isPhoneIdentityEnabled() && aPhone.isNotEmpty
           ? patientKeyFor(name: patientName.trim(), phone: aPhone)
           : null);
@@ -303,25 +307,26 @@ String? validateRecordInput(SaveRecordInput f) {
       : name;
   final selectedId = f.selectedPatientId.trim();
   final expected = normalizeFileCode(f.expectedFileCode);
-  final hasEvidence = selectedId.isNotEmpty ||
-      f.expectedFileCode.trim().isNotEmpty || f.fileCodeEdited;
-
   Never refuse(String message) => throw ArgumentError(message);
   bool active(JMap row) => !jsTruthy(row['_deleted']);
   bool sameName(JMap row) => arNorm('${row['name'] ?? ''}') == arNorm(name);
   final phone = normPhone(f.phone);
   bool compatible(JMap row) {
     final existingPhone = normPhone(row['phone']);
-    return sameName(row) && (existingPhone == phone ||
-        (phone.isNotEmpty && existingPhone.isEmpty));
+    return sameName(row) &&
+        (existingPhone == phone || (phone.isNotEmpty && existingPhone.isEmpty));
   }
 
   JMap? row;
   if (selectedId.isNotEmpty) {
     row = repos.patients.getById(selectedId);
-    if (row == null || !active(row) || !sameName(row) ||
+    if (row == null ||
+        !active(row) ||
+        !sameName(row) ||
         normPhone(row['phone']) != phone) {
-      refuse('تغيّر الملف المختار أو اسمه أو هاتفه — أعد اختيار المريض قبل حفظ الزيارة');
+      refuse(
+        'تغيّر الملف المختار أو اسمه أو هاتفه — أعد اختيار المريض قبل حفظ الزيارة',
+      );
     }
   } else {
     // A derived/name key is not proof of identity: inspect all same-name
@@ -333,15 +338,24 @@ String? validateRecordInput(SaveRecordInput f) {
       '${owner == null ? '' : ' AND (owner_uid = ? OR owner_uid IS NULL)'}',
       [arNorm(name), ?owner],
     );
-    if (phone.isEmpty && candidates.any((r) => normPhone(r['phone']).isNotEmpty)) {
-      refuse('الهاتف فارغ ويوجد ملف بهذا الاسم وله هاتف — اختر المريض صراحة وأكّد هاتفه قبل حفظ الزيارة');
+    if (phone.isEmpty &&
+        candidates.any((r) => normPhone(r['phone']).isNotEmpty)) {
+      refuse(
+        'الهاتف فارغ ويوجد ملف بهذا الاسم وله هاتف — اختر المريض صراحة وأكّد هاتفه قبل حفظ الزيارة',
+      );
     }
-    final exact = candidates.where((r) => normPhone(r['phone']) == phone).toList();
+    final exact = candidates
+        .where((r) => normPhone(r['phone']) == phone)
+        .toList();
     final legacy = candidates.where(compatible).toList();
     final matches = exact.isNotEmpty ? exact : legacy;
     if (matches.length > 1 ||
-        (exact.isEmpty && matches.isNotEmpty && candidates.length > matches.length)) {
-      refuse('يوجد أكثر من ملف بهذا الاسم والهاتف — اختر المريض صراحة قبل حفظ الزيارة');
+        (exact.isEmpty &&
+            matches.isNotEmpty &&
+            candidates.length > matches.length)) {
+      refuse(
+        'يوجد أكثر من ملف بهذا الاسم والهاتف — اختر المريض صراحة قبل حفظ الزيارة',
+      );
     }
     if (matches.length == 1) {
       row = repos.patients.getById('${matches.single['id']}');
@@ -352,7 +366,9 @@ String? validateRecordInput(SaveRecordInput f) {
       // No compatible row: do not overwrite a differently identified or
       // tombstoned row occupying the legacy creation key, even without a code.
       if (repos.patients.getById(legacyRowId) != null) {
-        refuse('مفتاح المريض مستخدم لملف آخر — راجع الاسم والهاتف واختر الملف الصحيح');
+        refuse(
+          'مفتاح المريض مستخدم لملف آخر — راجع الاسم والهاتف واختر الملف الصحيح',
+        );
       }
     }
   }
@@ -360,15 +376,24 @@ String? validateRecordInput(SaveRecordInput f) {
   final rowId = row == null ? legacyRowId : '${row['id']}';
   final current = normalizeFileCode('${row?['file_code'] ?? ''}');
   if (expected != null && current != null && expected != current) {
-    refuse('رقم الملف $expected لا يطابق الملف الموجود $current لنفس المريض — '
-        'لم تُحفظ الزيارة. اختر الملف الصحيح أو ميّز الاسم والهاتف');
+    refuse(
+      'رقم الملف $expected لا يطابق الملف الموجود $current لنفس المريض — '
+      'لم تُحفظ الزيارة. اختر الملف الصحيح أو ميّز الاسم والهاتف',
+    );
   }
-  if (f.fileCodeEdited && expected != null && expected != current &&
+  if (f.fileCodeEdited &&
+      expected != null &&
+      expected != current &&
       repos.patients.fileCodeTaken(expected)) {
-    refuse('رقم الملف $expected مأخوذ لملف آخر — لم تُحفظ الزيارة. راجع رقم الملف');
+    refuse(
+      'رقم الملف $expected مأخوذ لملف آخر — لم تُحفظ الزيارة. راجع رقم الملف',
+    );
   }
-  return (rowId: rowId, pid: row == null || (!hasEvidence && rowId == legacyRowId)
-      ? legacyPid : rowId);
+  // Stage 1 identity contract: every newly written child row carries the exact
+  // registry destination, including legacy/name-key rows. `rowId` is already
+  // the validated stable destination; dropping it here recreated name fallback
+  // on the very next profile open.
+  return (rowId: rowId, pid: rowId);
 }
 
 SaveRecordResult saveNewRecord(
@@ -384,10 +409,9 @@ SaveRecordResult saveNewRecord(
   final name = f.name.trim();
   final nowMod = jsNow();
   // م101 — يوم الاحتساب يُخزَّن فقط حين يخالف تاريخ السجل.
-  final String? incomeDay =
-      (f.incomeDate.isNotEmpty && f.incomeDate != f.date)
-          ? f.incomeDate
-          : null;
+  final String? incomeDay = (f.incomeDate.isNotEmpty && f.incomeDate != f.date)
+      ? f.incomeDate
+      : null;
   final ip = isProsthetic(f.service);
   // م276/د — 🔴 **سجلُّ «مراجعة» لا نوعَ دفعٍ له.**
   //
@@ -405,6 +429,7 @@ SaveRecordResult saveNewRecord(
   // صفٌّ يقول «كاش» عن دفعةٍ لم تقع. والقراءةُ في كلِّ مكانٍ `?? ''`
   // فالفراغُ آمنٌ سلوكياً (محروسٌ باختبار تساوٍ حقلاً بحقل).
   final isDoc = isDocumentationOnly(f.service);
+
   /// نوعُ الدفع المكتوب: فارغٌ لسجلِّ التوثيق · «دين» للمؤجَّل · وإلا المختار.
   final payMethod = isDoc ? '' : (f.isDebt ? 'دين' : f.payment);
   final pid = identity.pid;
@@ -422,371 +447,388 @@ SaveRecordResult saveNewRecord(
   // بلا سجل دفعته أو دخلاً مختلاً بلا مسار إصلاح. الركلة تُطلق مرة واحدة
   // بعد الالتزام.
   repos.db.transaction(() {
-  if (_newVisitIdentity(repos, f) != identity) {
-    throw ArgumentError('تغيّر ملف المريض أثناء الحفظ — أعد اختياره ثم حاول مجدداً');
-  }
-  if (ip) {
-    // ── تركيبة ──
-    entryId = genId();
-    final prosSnap = buildRateSnapshot(config,
-        clinic: f.clinic, service: f.service, isPros: true);
-    final pct = jsNumOr0(prosSnap['doctorPct']);
-    // الحصّتان بالقروش الصحيحة، والعيادة بالطرح ⇒ مجموعهما = net بالضبط.
-    final docShare = quantize(net * (pct / 100));
-    final clinShare = net - docShare;
-    repos.prosthetics.upsertLocal({
-      'id': entryId,
-      'createdBy': ?staffCreatedBy(), // م120 — هوية المُدخِل
-      'date': f.date,
-      'name': name,
-      'patient_name': name,
-      'total': amount,
-      'labValue': lab,
-      'patient_id': ?pid,
-      '_rateSnapshot': prosSnap,
-      'doctorShare': docShare,
-      'clinicShare': clinShare,
-      'phone': f.phone.isEmpty ? null : f.phone,
-      'phone2': f.phone2.isEmpty ? null : f.phone2,
-      'payment': payMethod,
-      'incomeDate': ?incomeDay,
-      'clinic': f.clinic,
-      'clinic_id': f.clinic,
-      // م76 — رقمٌ لا منطقي. كان هنا `f.isDebt` خاماً، و`isDebt` **ليس
-      // عموداً مرقّى في `prosthetics`** (بينما هو مرقّى في `records` —
-      // انظر السطر النظير في مسار السجل العادي أدناه)، فكان
-      // `prepareForStorage` يسلكه إلى كتلة `data` عبر jsonEncode فتُخزَّن
-      // `"isDebt": false` منطقيةً وتُدفع كما هي إلى الخادم. المُقيّد
-      // `_bindable` ينقذ مسار الأعمدة صامتاً ولا منقذ لمسار الكتلة:
-      // حقلٌ واحد، مسارا تخزين، وناجٍ واحد.
-      'isDebt': f.isDebt ? 1 : 0,
-      '_t': 'p',
-      '_activityAt': nowMod,
-      if (f.labStatus.isNotEmpty) 'labStatus': f.labStatus,
-      if (f.labName.isNotEmpty) 'labName': f.labName,
-      if (f.prosType.isNotEmpty) 'prosType': f.prosType,
-      'prosUnits': f.prosUnits,
-      'prosUnitPrice': f.prosUnitPrice,
-      if (f.report != null) 'report': f.report,
-    });
-
-    if (f.isDebt) {
-      final firstPay =
-          quantize(jsNumOr0(f.firstPay).clamp(0, amount.toDouble()));
-      debtId = genId();
-      final toLab = firstPay < lab ? firstPay : lab;
-      final toProfit = firstPay - toLab;
-      final initRem =
-          (amount - firstPay) > 0 ? quantize(amount - firstPay) : 0.0;
-      final isFull = initRem <= 0.01;
-      final installments = <JMap>[];
-      String? firstPayRecId;
-      if (firstPay > 0) {
-        firstPayRecId = genId();
-        installments.add({
-          'id': genId(),
-          'createdBy': ?staffCreatedBy(), // م120
-          'amount': firstPay,
-          'date': f.date,
-          'incomeDate': ?incomeDay,
-          'payment': f.payment,
-          'recordId': firstPayRecId,
-          'createdAt': nowMod,
-        });
-      }
-      repos.debts.upsertLocal({
-        'id': debtId,
-        'createdBy': ?staffCreatedBy(), // م120
-        'date': f.date,
-        'name': name,
-        'patient_name': name,
-        'phone': f.phone,
-        'notes': f.notes,
-        'patient_id': ?pid,
-        'type': 'prosthetic',
-        'status': isFull ? 'paid' : (firstPay > 0 ? 'partial' : 'unpaid'),
-        'total': amount,
-        'totalAmount': amount,
-        'total_amount': amount,
-        'labValue': lab,
-        'labPaid': toLab,
-        'paidAmount': firstPay,
-        'paid_amount': firstPay,
-        'remaining': initRem,
-        'doctorEarned': toProfit > 0 ? quantize(toProfit * (pct / 100)) : 0,
-        'payment': f.payment,
-        'clinic': f.clinic,
-        'clinic_id': f.clinic,
-        'service': f.service,
-        'prostheticId': entryId,
-        'installments': installments,
-        // م103 — نسخة تقرير الأسنان على الدين (تكافؤ Vue): ملف المريض يخفي
-        // صف أصل الدين (isDebt/التركيبة الدَّينية) ويقرأ أسنان البطاقة
-        // الظاهرة من الدين أولاً (_resolveTeeth) — بلا هذه النسخة كانت
-        // أسنان المعالجات الدَّينية تُحفظ على الصف المخفي وحده فتبدو
-        // «مختفية» من الملف (بلاغ ما بعد 102، مثبت من صفوف الخادم الحي).
-        if (f.report != null) 'report': f.report,
-        '_t': 'd',
-      });
-      if (firstPay > 0) {
-        repos.records.upsertLocal({
-          'id': firstPayRecId,
-          'createdBy': ?staffCreatedBy(), // م120
-          'date': f.date,
-          'name': name,
-          'patient_name': name,
-          'amount': firstPay,
-          '_fullAmount': firstPay,
-          '_labAmount': toLab,
-          '_docAmount': toProfit > 0 ? quantize(toProfit * (pct / 100)) : 0,
-          '_rateSnapshot': prosSnap,
-          'clinic': f.clinic,
-          'clinic_id': f.clinic,
-          'service': 'تركيبات (دفعة أولى)',
-          'payment': f.payment,
-          'incomeDate': ?incomeDay,
-          // م181 — سكّ الهوية على سجل الدفعة الأولى (كان بلا هاتف ولا
-          // معرّف): صفٌّ بلا هوية في مجموعةٍ منقسمة كان يلد مريض «بلا
-          // رقم» شبحاً بصفر قيم — أصل بلاغ المالك «ملفان بدل ملف».
-          'phone': f.phone.isEmpty ? null : f.phone,
-          'phone2': f.phone2.isEmpty ? null : f.phone2,
-          'patient_id': ?pid,
-          'isDebt': 0,
-          'isPros': 0,
-          'isDebtPayment': 1,
-          'debtId': debtId,
-          'debtPaymentType': isFull ? 'full' : 'partial',
-          '_t': 'r',
-          '_activityAt': nowMod,
-        });
-      }
+    if (_newVisitIdentity(repos, f) != identity) {
+      throw ArgumentError(
+        'تغيّر ملف المريض أثناء الحفظ — أعد اختياره ثم حاول مجدداً',
+      );
     }
-  } else {
-    // ── سجل عادي ──
-    entryId = genId();
-    repos.records.upsertLocal({
-      'id': entryId,
-      'createdBy': ?staffCreatedBy(), // م120
-      'date': f.date,
-      'name': name,
-      'patient_name': name,
-      'amount': amount,
-      'patient_id': ?pid,
-      '_rateSnapshot': buildRateSnapshot(config,
-          clinic: f.clinic, service: f.service, isPros: false),
-      'clinic': f.clinic,
-      'clinic_id': f.clinic,
-      'service': f.service,
-      'payment': payMethod,
-      'incomeDate': ?incomeDay,
-      'isDebt': f.isDebt ? 1 : 0,
-      'isPros': 0,
-      'phone': f.phone.isEmpty ? null : f.phone,
-      'phone2': f.phone2.isEmpty ? null : f.phone2,
-      'notes': f.notes.isEmpty ? null : f.notes,
-      '_t': 'r',
-      '_activityAt': nowMod,
-      if (f.report != null) 'report': f.report,
-    });
-
-    if (f.isDebt) {
-      final firstPay =
-          quantize(jsNumOr0(f.firstPay).clamp(0, amount.toDouble()));
-      debtId = genId();
-      final initRem =
-          (amount - firstPay) > 0 ? quantize(amount - firstPay) : 0.0;
-      final isFull = initRem <= 0.01;
-      final installments = <JMap>[];
-      String? firstPayRecId;
-      if (firstPay > 0) {
-        firstPayRecId = genId();
-        installments.add({
-          'id': genId(),
-          'createdBy': ?staffCreatedBy(), // م120
-          'amount': firstPay,
-          'date': f.date,
-          'incomeDate': ?incomeDay,
-          'payment': f.payment,
-          'recordId': firstPayRecId,
-          'createdAt': nowMod,
-        });
-      }
-      repos.debts.upsertLocal({
-        'id': debtId,
-        'createdBy': ?staffCreatedBy(), // م120
-        'date': f.date,
-        'name': name,
-        'patient_name': name,
-        'phone': f.phone,
-        'notes': f.notes,
-        'patient_id': ?pid,
-        'type': 'regular',
-        'status': isFull ? 'paid' : (firstPay > 0 ? 'partial' : 'unpaid'),
-        'totalAmount': amount,
-        'total': amount,
-        'total_amount': amount,
-        'paidAmount': firstPay,
-        'paid_amount': firstPay,
-        'remaining': initRem,
-        'payment': f.payment,
-        'clinic': f.clinic,
-        'clinic_id': f.clinic,
-        'service': f.service,
-        'recordId': entryId,
-        'installments': installments,
-        // م103 — نسخة تقرير الأسنان على الدين (انظر توأمها في فرع
-        // التركيبات أعلاه): الصف الظاهر بالملف يقرأ من الدين أولاً.
-        if (f.report != null) 'report': f.report,
-        '_t': 'd',
-      });
-      if (firstPay > 0) {
-        repos.records.upsertLocal({
-          'id': firstPayRecId,
-          'createdBy': ?staffCreatedBy(), // م120
-          'date': f.date,
-          'name': name,
-          'patient_name': name,
-          'amount': firstPay,
-          '_fullAmount': firstPay,
-          '_rateSnapshot': buildRateSnapshot(config,
-              clinic: f.clinic, service: f.service, isPros: false),
-          'clinic': f.clinic,
-          'clinic_id': f.clinic,
-          'service': 'دفعة أولى (دين)',
-          'payment': f.payment,
-          'incomeDate': ?incomeDay,
-          // م181 — سكّ الهوية (توأم فرع التركيبات أعلاه): بلا هوية كان
-          // هذا الصف يلد «بلا رقم» شبحاً عند تشابه الأسماء.
-          'phone': f.phone.isEmpty ? null : f.phone,
-          'phone2': f.phone2.isEmpty ? null : f.phone2,
-          'patient_id': ?pid,
-          'isDebt': 0,
-          'isPros': 0,
-          'isDebtPayment': 1,
-          'debtId': debtId,
-          'debtPaymentType': isFull ? 'full' : 'partial',
-          '_t': 'r',
-          '_activityAt': nowMod,
-        });
-      }
-    }
-  }
-
-  // ── نظام «التحاليل» — صفُّ التحليل المعزول ──
-  // يُكتب داخل نفس المعاملة الذرّية بعد تحديد entryId وقبل ربط المريض،
-  // فينجو أو يفشل مع الزيارة معاً. الصف موسومٌ isAnalysis:1 (عددٌ لا
-  // منطقيّ — تُقرؤه الحرّاس المالية بـ jsTruthy) مع حرّاس isDebt/isPros/
-  // isDebtPayment صفراً (فلا يسلكه أي مسار دين/تركيبة/دفعة) وservice
-  // 'تحاليل'. analysisOf يربطه بسجل الزيارة (entryId) — والعمود name/
-  // patient_id يجمعانه للمريض عرضاً بلا أي أثرٍ مالي (كل الحرّاس التسعة
-  // تستبعده من الأرباح والخزينة والأرشيف وعدّادات المريض).
-  final an = f.analysis;
-  if (an != null) {
-    final allRows = repos.records.getAll().cast<Map<String, Object?>>();
-    final aPrice = quantize(an.price);
-    // م149 — حارس قاعدة التكرار الأخير: واجهة «زيارة جديدة» توقف الحفظ كله
-    // برسالة الخطأ قبل الوصول هنا؛ هذا صمام أمانٍ إضافي يمنع كتابة صفٍّ
-    // مخالفٍ للمدة لو تجاوز أي مسارٍ مستقبلي فحص الواجهة (تنجو الزيارة
-    // وحدها بلا صف تحليل — لا فقدان بياناتٍ ولا خرق قاعدة).
-    // م187 — صمام الأمان بدرجتَي البوابة: الحجب القاطع يمنع الكتابة
-    // دائماً، والتحذير (اسمٌ مكرر بلا هاتف مميِّز) يمضي لأن الواجهة قد
-    // أخذت موافقة الطبيب صراحةً قبل الوصول هنا (passTriGate).
-    // م276/و — 🔴 **الكاتبُ كان يحكم بهويةٍ غيرِ هويةِ البوابة.**
-    //
-    // القاعدةُ مكتوبةٌ في هذا الملف نفسِه (م189، السطر ~١٢٧): «يجب أن يحكم
-    // الكاتبُ والواجهةُ بنفس الهوية حتماً، وإلا صدّ الكاتبُ ما أجازته
-    // البوابة (أو العكس)». وهذا الموضعُ كان **الوحيدَ** المخالف: مرّر
-    // الهاتفَ ونسي `phoneOfRow`.
-    //
-    // والفرقُ ليس نظرياً: صفُّ تحليلٍ قديمٌ (قبل م189) بلا عمود هاتف يرث
-    // هاتفَ زيارته الأصل عند البوابة **ولا يرثه هنا**. فالبوابةُ ترى
-    // «هاتفان مختلفان ⇒ شخصان» وتُجيز، ويرى الكاتبُ «اسمٌ مجرّدٌ بلا
-    // هاتف» فيُصنّف التطابقَ تخميناً. اليومَ التخمينُ يمضي (تحذيرٌ لا
-    // حجب) فلا أثرَ ظاهر — وغداً تُشدَّد القاعدةُ فيسقط الصفُّ **صامتاً**
-    // بعد أن قال النظامُ للطبيب إنّ الإضافة مسموحة.
-    //
-    // (بلاغُ المالك عن السميَّين: القياسُ أثبت أن هاتفين صريحين مختلفين
-    //  يمرّان في المسارين — وهذا الإصلاحُ يُغلق الباب الذي كان سيُعيده.)
-    final aGate = triRepeatGate(
-      scan: scanTriAnalyses(
-        allRows,
-        patientId: pid,
-        patientName: name,
-        phone: f.phone,
-        normalize: arNorm,
-        normPhone: normPhone,
-        phoneOfRow: LazyIdentityResolver(
-        records: repos.records.getById,
-        prosthetics: repos.prosthetics.getById,
-        debts: repos.debts.getById,
-      ).phoneOf,
-      ),
-      today: getCurrentDate(),
-      repeatMonths: triRepeatMonths(config),
-    );
-    final aRepeatOk = !aGate.isBlocked;
-    if (aPrice > 0 && aRepeatOk) {
-      final aPay = (an.payment == 'كاش' || an.payment == 'تحويل')
-          ? an.payment
-          : 'كاش';
-      repos.records.upsertLocal({
-        'id': genId(),
+    if (ip) {
+      // ── تركيبة ──
+      entryId = genId();
+      final prosSnap = buildRateSnapshot(
+        config,
+        clinic: f.clinic,
+        service: f.service,
+        isPros: true,
+      );
+      final pct = jsNumOr0(prosSnap['doctorPct']);
+      // الحصّتان بالقروش الصحيحة، والعيادة بالطرح ⇒ مجموعهما = net بالضبط.
+      final docShare = quantize(net * (pct / 100));
+      final clinShare = net - docShare;
+      repos.prosthetics.upsertLocal({
+        'id': entryId,
         'createdBy': ?staffCreatedBy(), // م120 — هوية المُدخِل
         'date': f.date,
         'name': name,
         'patient_name': name,
-        'amount': aPrice,
+        'total': amount,
+        'labValue': lab,
         'patient_id': ?pid,
-        // م181 — الهاتف أيضاً (كان patient_id وحده): كل صفٍّ يحمل هويته
-        // كاملةً فلا يعتمد العرض على استنتاجٍ من صفوفٍ أخرى.
+        '_rateSnapshot': prosSnap,
+        'doctorShare': docShare,
+        'clinicShare': clinShare,
         'phone': f.phone.isEmpty ? null : f.phone,
         'phone2': f.phone2.isEmpty ? null : f.phone2,
+        'payment': payMethod,
+        'incomeDate': ?incomeDay,
         'clinic': f.clinic,
         'clinic_id': f.clinic,
-        'service': 'تحاليل',
-        'payment': aPay,
+        // م76 — رقمٌ لا منطقي. كان هنا `f.isDebt` خاماً، و`isDebt` **ليس
+        // عموداً مرقّى في `prosthetics`** (بينما هو مرقّى في `records` —
+        // انظر السطر النظير في مسار السجل العادي أدناه)، فكان
+        // `prepareForStorage` يسلكه إلى كتلة `data` عبر jsonEncode فتُخزَّن
+        // `"isDebt": false` منطقيةً وتُدفع كما هي إلى الخادم. المُقيّد
+        // `_bindable` ينقذ مسار الأعمدة صامتاً ولا منقذ لمسار الكتلة:
+        // حقلٌ واحد، مسارا تخزين، وناجٍ واحد.
+        'isDebt': f.isDebt ? 1 : 0,
+        '_t': 'p',
+        '_activityAt': nowMod,
+        if (f.labStatus.isNotEmpty) 'labStatus': f.labStatus,
+        if (f.labName.isNotEmpty) 'labName': f.labName,
+        if (f.prosType.isNotEmpty) 'prosType': f.prosType,
+        'prosUnits': f.prosUnits,
+        'prosUnitPrice': f.prosUnitPrice,
+        if (f.report != null) 'report': f.report,
+      });
+
+      if (f.isDebt) {
+        final firstPay = quantize(
+          jsNumOr0(f.firstPay).clamp(0, amount.toDouble()),
+        );
+        debtId = genId();
+        final toLab = firstPay < lab ? firstPay : lab;
+        final toProfit = firstPay - toLab;
+        final initRem = (amount - firstPay) > 0
+            ? quantize(amount - firstPay)
+            : 0.0;
+        final isFull = initRem <= 0.01;
+        final installments = <JMap>[];
+        String? firstPayRecId;
+        if (firstPay > 0) {
+          firstPayRecId = genId();
+          installments.add({
+            'id': genId(),
+            'createdBy': ?staffCreatedBy(), // م120
+            'amount': firstPay,
+            'date': f.date,
+            'incomeDate': ?incomeDay,
+            'payment': f.payment,
+            'recordId': firstPayRecId,
+            'createdAt': nowMod,
+          });
+        }
+        repos.debts.upsertLocal({
+          'id': debtId,
+          'createdBy': ?staffCreatedBy(), // م120
+          'date': f.date,
+          'name': name,
+          'patient_name': name,
+          'phone': f.phone,
+          'notes': f.notes,
+          'patient_id': ?pid,
+          'type': 'prosthetic',
+          'status': isFull ? 'paid' : (firstPay > 0 ? 'partial' : 'unpaid'),
+          'total': amount,
+          'totalAmount': amount,
+          'total_amount': amount,
+          'labValue': lab,
+          'labPaid': toLab,
+          'paidAmount': firstPay,
+          'paid_amount': firstPay,
+          'remaining': initRem,
+          'doctorEarned': toProfit > 0 ? quantize(toProfit * (pct / 100)) : 0,
+          'payment': f.payment,
+          'clinic': f.clinic,
+          'clinic_id': f.clinic,
+          'service': f.service,
+          'prostheticId': entryId,
+          'installments': installments,
+          // م103 — نسخة تقرير الأسنان على الدين (تكافؤ Vue): ملف المريض يخفي
+          // صف أصل الدين (isDebt/التركيبة الدَّينية) ويقرأ أسنان البطاقة
+          // الظاهرة من الدين أولاً (_resolveTeeth) — بلا هذه النسخة كانت
+          // أسنان المعالجات الدَّينية تُحفظ على الصف المخفي وحده فتبدو
+          // «مختفية» من الملف (بلاغ ما بعد 102، مثبت من صفوف الخادم الحي).
+          if (f.report != null) 'report': f.report,
+          '_t': 'd',
+        });
+        if (firstPay > 0) {
+          repos.records.upsertLocal({
+            'id': firstPayRecId,
+            'createdBy': ?staffCreatedBy(), // م120
+            'date': f.date,
+            'name': name,
+            'patient_name': name,
+            'amount': firstPay,
+            '_fullAmount': firstPay,
+            '_labAmount': toLab,
+            '_docAmount': toProfit > 0 ? quantize(toProfit * (pct / 100)) : 0,
+            '_rateSnapshot': prosSnap,
+            'clinic': f.clinic,
+            'clinic_id': f.clinic,
+            'service': 'تركيبات (دفعة أولى)',
+            'payment': f.payment,
+            'incomeDate': ?incomeDay,
+            // م181 — سكّ الهوية على سجل الدفعة الأولى (كان بلا هاتف ولا
+            // معرّف): صفٌّ بلا هوية في مجموعةٍ منقسمة كان يلد مريض «بلا
+            // رقم» شبحاً بصفر قيم — أصل بلاغ المالك «ملفان بدل ملف».
+            'phone': f.phone.isEmpty ? null : f.phone,
+            'phone2': f.phone2.isEmpty ? null : f.phone2,
+            'patient_id': ?pid,
+            'isDebt': 0,
+            'isPros': 0,
+            'isDebtPayment': 1,
+            'debtId': debtId,
+            'debtPaymentType': isFull ? 'full' : 'partial',
+            '_t': 'r',
+            '_activityAt': nowMod,
+          });
+        }
+      }
+    } else {
+      // ── سجل عادي ──
+      entryId = genId();
+      repos.records.upsertLocal({
+        'id': entryId,
+        'createdBy': ?staffCreatedBy(), // م120
+        'date': f.date,
+        'name': name,
+        'patient_name': name,
+        'amount': amount,
+        'patient_id': ?pid,
+        '_rateSnapshot': buildRateSnapshot(
+          config,
+          clinic: f.clinic,
+          service: f.service,
+          isPros: false,
+        ),
+        'clinic': f.clinic,
+        'clinic_id': f.clinic,
+        'service': f.service,
+        'payment': payMethod,
         'incomeDate': ?incomeDay,
-        // حرّاس العزل — عددٌ لا منطقيّ (توأم isDebt/isPros في السجل العادي).
-        'isAnalysis': 1,
-        'isDebt': 0,
+        'isDebt': f.isDebt ? 1 : 0,
         'isPros': 0,
-        'isDebtPayment': 0,
-        'analysisName': an.name,
-        'analysisOf': entryId,
-        // م187 — تجاوزُ تحذيرٍ (هوية غير مؤكَّدة) يُوسم للتتبّع.
-        if (aGate.isWarning) 'triOverride': 1,
+        'phone': f.phone.isEmpty ? null : f.phone,
+        'phone2': f.phone2.isEmpty ? null : f.phone2,
+        'notes': f.notes.isEmpty ? null : f.notes,
         '_t': 'r',
         '_activityAt': nowMod,
+        if (f.report != null) 'report': f.report,
       });
-    }
-  }
 
-  // ── ربط المريض (توأم linkRecordToPatient): آخر زيارة = أحدث تاريخ ──
-  // م-عزل الهوية — **صفُّ المرضى بمعرّف هوية الهاتف عند وجوده**: سميّان
-  // بهاتفين مختلفين صفّان منفصلان في جدول المرضى (`p:هاتف:اسم`) فلا يكتب
-  // أحدهما فوق هاتف الآخر ولا آخر زيارته. `name` يبقى عموداً.
-  //
-  // **حصريّة الهاتف مقصودة**: المميِّز الذي يفصل السميّين هو الهاتف وحده.
-  // مريضٌ بلا هاتف (معرّفه `n:اسم` أو TRIM(name) مع PHONE_IDENTITY OFF)
-  // لا سميَّ هاتفيّاً له، فيبقى صفُّه بمعرّف الاسم — كي لا ينكسر البحث
-  // `patients.getById(name)` المنتشر (تعبئة الهاتف/آخر زيارة). فمع OFF
-  // (كل الاختبارات القديمة) لا يتغيّر أي شيء حرفياً.
-  // Use the exact validated registry destination, including legacy/custom ids.
-  // Never migrate it to a derived key or merge another row on new-visit save.
-  final rowId = identity.rowId;
-  final existing = repos.patients.getById(rowId);
-  final prevVisit = '${existing?['last_visit'] ?? ''}';
-  repos.patients.upsertLocal({
-    ...?existing,
-    'id': rowId,
-    'name': name,
-    if (f.phone.isNotEmpty) 'phone': f.phone,
-    'last_visit':
-        (prevVisit.isEmpty || f.date.compareTo(prevVisit) > 0)
-            ? f.date
-            : prevVisit,
-    'patient_id': ?pid,
-  });
+      if (f.isDebt) {
+        final firstPay = quantize(
+          jsNumOr0(f.firstPay).clamp(0, amount.toDouble()),
+        );
+        debtId = genId();
+        final initRem = (amount - firstPay) > 0
+            ? quantize(amount - firstPay)
+            : 0.0;
+        final isFull = initRem <= 0.01;
+        final installments = <JMap>[];
+        String? firstPayRecId;
+        if (firstPay > 0) {
+          firstPayRecId = genId();
+          installments.add({
+            'id': genId(),
+            'createdBy': ?staffCreatedBy(), // م120
+            'amount': firstPay,
+            'date': f.date,
+            'incomeDate': ?incomeDay,
+            'payment': f.payment,
+            'recordId': firstPayRecId,
+            'createdAt': nowMod,
+          });
+        }
+        repos.debts.upsertLocal({
+          'id': debtId,
+          'createdBy': ?staffCreatedBy(), // م120
+          'date': f.date,
+          'name': name,
+          'patient_name': name,
+          'phone': f.phone,
+          'notes': f.notes,
+          'patient_id': ?pid,
+          'type': 'regular',
+          'status': isFull ? 'paid' : (firstPay > 0 ? 'partial' : 'unpaid'),
+          'totalAmount': amount,
+          'total': amount,
+          'total_amount': amount,
+          'paidAmount': firstPay,
+          'paid_amount': firstPay,
+          'remaining': initRem,
+          'payment': f.payment,
+          'clinic': f.clinic,
+          'clinic_id': f.clinic,
+          'service': f.service,
+          'recordId': entryId,
+          'installments': installments,
+          // م103 — نسخة تقرير الأسنان على الدين (انظر توأمها في فرع
+          // التركيبات أعلاه): الصف الظاهر بالملف يقرأ من الدين أولاً.
+          if (f.report != null) 'report': f.report,
+          '_t': 'd',
+        });
+        if (firstPay > 0) {
+          repos.records.upsertLocal({
+            'id': firstPayRecId,
+            'createdBy': ?staffCreatedBy(), // م120
+            'date': f.date,
+            'name': name,
+            'patient_name': name,
+            'amount': firstPay,
+            '_fullAmount': firstPay,
+            '_rateSnapshot': buildRateSnapshot(
+              config,
+              clinic: f.clinic,
+              service: f.service,
+              isPros: false,
+            ),
+            'clinic': f.clinic,
+            'clinic_id': f.clinic,
+            'service': 'دفعة أولى (دين)',
+            'payment': f.payment,
+            'incomeDate': ?incomeDay,
+            // م181 — سكّ الهوية (توأم فرع التركيبات أعلاه): بلا هوية كان
+            // هذا الصف يلد «بلا رقم» شبحاً عند تشابه الأسماء.
+            'phone': f.phone.isEmpty ? null : f.phone,
+            'phone2': f.phone2.isEmpty ? null : f.phone2,
+            'patient_id': ?pid,
+            'isDebt': 0,
+            'isPros': 0,
+            'isDebtPayment': 1,
+            'debtId': debtId,
+            'debtPaymentType': isFull ? 'full' : 'partial',
+            '_t': 'r',
+            '_activityAt': nowMod,
+          });
+        }
+      }
+    }
+
+    // ── نظام «التحاليل» — صفُّ التحليل المعزول ──
+    // يُكتب داخل نفس المعاملة الذرّية بعد تحديد entryId وقبل ربط المريض،
+    // فينجو أو يفشل مع الزيارة معاً. الصف موسومٌ isAnalysis:1 (عددٌ لا
+    // منطقيّ — تُقرؤه الحرّاس المالية بـ jsTruthy) مع حرّاس isDebt/isPros/
+    // isDebtPayment صفراً (فلا يسلكه أي مسار دين/تركيبة/دفعة) وservice
+    // 'تحاليل'. analysisOf يربطه بسجل الزيارة (entryId) — والعمود name/
+    // patient_id يجمعانه للمريض عرضاً بلا أي أثرٍ مالي (كل الحرّاس التسعة
+    // تستبعده من الأرباح والخزينة والأرشيف وعدّادات المريض).
+    final an = f.analysis;
+    if (an != null) {
+      final allRows = repos.records.getAll().cast<Map<String, Object?>>();
+      final aPrice = quantize(an.price);
+      // م149 — حارس قاعدة التكرار الأخير: واجهة «زيارة جديدة» توقف الحفظ كله
+      // برسالة الخطأ قبل الوصول هنا؛ هذا صمام أمانٍ إضافي يمنع كتابة صفٍّ
+      // مخالفٍ للمدة لو تجاوز أي مسارٍ مستقبلي فحص الواجهة (تنجو الزيارة
+      // وحدها بلا صف تحليل — لا فقدان بياناتٍ ولا خرق قاعدة).
+      // م187 — صمام الأمان بدرجتَي البوابة: الحجب القاطع يمنع الكتابة
+      // دائماً، والتحذير (اسمٌ مكرر بلا هاتف مميِّز) يمضي لأن الواجهة قد
+      // أخذت موافقة الطبيب صراحةً قبل الوصول هنا (passTriGate).
+      // م276/و — 🔴 **الكاتبُ كان يحكم بهويةٍ غيرِ هويةِ البوابة.**
+      //
+      // القاعدةُ مكتوبةٌ في هذا الملف نفسِه (م189، السطر ~١٢٧): «يجب أن يحكم
+      // الكاتبُ والواجهةُ بنفس الهوية حتماً، وإلا صدّ الكاتبُ ما أجازته
+      // البوابة (أو العكس)». وهذا الموضعُ كان **الوحيدَ** المخالف: مرّر
+      // الهاتفَ ونسي `phoneOfRow`.
+      //
+      // والفرقُ ليس نظرياً: صفُّ تحليلٍ قديمٌ (قبل م189) بلا عمود هاتف يرث
+      // هاتفَ زيارته الأصل عند البوابة **ولا يرثه هنا**. فالبوابةُ ترى
+      // «هاتفان مختلفان ⇒ شخصان» وتُجيز، ويرى الكاتبُ «اسمٌ مجرّدٌ بلا
+      // هاتف» فيُصنّف التطابقَ تخميناً. اليومَ التخمينُ يمضي (تحذيرٌ لا
+      // حجب) فلا أثرَ ظاهر — وغداً تُشدَّد القاعدةُ فيسقط الصفُّ **صامتاً**
+      // بعد أن قال النظامُ للطبيب إنّ الإضافة مسموحة.
+      //
+      // (بلاغُ المالك عن السميَّين: القياسُ أثبت أن هاتفين صريحين مختلفين
+      //  يمرّان في المسارين — وهذا الإصلاحُ يُغلق الباب الذي كان سيُعيده.)
+      final aGate = triRepeatGate(
+        scan: scanTriAnalyses(
+          allRows,
+          patientId: pid,
+          patientName: name,
+          phone: f.phone,
+          normalize: arNorm,
+          normPhone: normPhone,
+          phoneOfRow: LazyIdentityResolver(
+            records: repos.records.getById,
+            prosthetics: repos.prosthetics.getById,
+            debts: repos.debts.getById,
+          ).phoneOf,
+        ),
+        today: getCurrentDate(),
+        repeatMonths: triRepeatMonths(config),
+      );
+      final aRepeatOk = !aGate.isBlocked;
+      if (aPrice > 0 && aRepeatOk) {
+        final aPay = (an.payment == 'كاش' || an.payment == 'تحويل')
+            ? an.payment
+            : 'كاش';
+        repos.records.upsertLocal({
+          'id': genId(),
+          'createdBy': ?staffCreatedBy(), // م120 — هوية المُدخِل
+          'date': f.date,
+          'name': name,
+          'patient_name': name,
+          'amount': aPrice,
+          'patient_id': ?pid,
+          // م181 — الهاتف أيضاً (كان patient_id وحده): كل صفٍّ يحمل هويته
+          // كاملةً فلا يعتمد العرض على استنتاجٍ من صفوفٍ أخرى.
+          'phone': f.phone.isEmpty ? null : f.phone,
+          'phone2': f.phone2.isEmpty ? null : f.phone2,
+          'clinic': f.clinic,
+          'clinic_id': f.clinic,
+          'service': 'تحاليل',
+          'payment': aPay,
+          'incomeDate': ?incomeDay,
+          // حرّاس العزل — عددٌ لا منطقيّ (توأم isDebt/isPros في السجل العادي).
+          'isAnalysis': 1,
+          'isDebt': 0,
+          'isPros': 0,
+          'isDebtPayment': 0,
+          'analysisName': an.name,
+          'analysisOf': entryId,
+          // م187 — تجاوزُ تحذيرٍ (هوية غير مؤكَّدة) يُوسم للتتبّع.
+          if (aGate.isWarning) 'triOverride': 1,
+          '_t': 'r',
+          '_activityAt': nowMod,
+        });
+      }
+    }
+
+    // ── ربط المريض (توأم linkRecordToPatient): آخر زيارة = أحدث تاريخ ──
+    // م-عزل الهوية — **صفُّ المرضى بمعرّف هوية الهاتف عند وجوده**: سميّان
+    // بهاتفين مختلفين صفّان منفصلان في جدول المرضى (`p:هاتف:اسم`) فلا يكتب
+    // أحدهما فوق هاتف الآخر ولا آخر زيارته. `name` يبقى عموداً.
+    //
+    // **حصريّة الهاتف مقصودة**: المميِّز الذي يفصل السميّين هو الهاتف وحده.
+    // مريضٌ بلا هاتف (معرّفه `n:اسم` أو TRIM(name) مع PHONE_IDENTITY OFF)
+    // لا سميَّ هاتفيّاً له، فيبقى صفُّه بمعرّف الاسم — كي لا ينكسر البحث
+    // `patients.getById(name)` المنتشر (تعبئة الهاتف/آخر زيارة). فمع OFF
+    // (كل الاختبارات القديمة) لا يتغيّر أي شيء حرفياً.
+    // Use the exact validated registry destination, including legacy/custom ids.
+    // Never migrate it to a derived key or merge another row on new-visit save.
+    final rowId = identity.rowId;
+    final existing = repos.patients.getById(rowId);
+    final prevVisit = '${existing?['last_visit'] ?? ''}';
+    repos.patients.upsertLocal({
+      ...?existing,
+      'id': rowId,
+      'name': name,
+      if (f.phone.isNotEmpty) 'phone': f.phone,
+      'last_visit': (prevVisit.isEmpty || f.date.compareTo(prevVisit) > 0)
+          ? f.date
+          : prevVisit,
+      'patient_id': ?pid,
+    });
   }); // repos.db.transaction
 
   // م75 — العودة التلقائية (قرار المالك): مريض مؤرشف حصل على معالجة/تركيبة
@@ -795,12 +837,17 @@ SaveRecordResult saveNewRecord(
   // معاملة السجل يمنع أي تشابك، ولا تفعل شيئاً إن لم يكن مؤرشفاً.
   // م189 — العودة التلقائية بهوية المريض (هاتفه) لا باسمه وحده:
   // زيارةٌ لسميٍّ لا تُخرج سميَّه من الأرشيف.
-  PatientArchiveStore(repos.settings)
-      .autoReactivateOnActivity(name, f.clinic, f.phone);
+  PatientArchiveStore(
+    repos.settings,
+  ).autoReactivateOnActivity(name, f.clinic, f.phone);
 
   var msg = ip ? 'تم حفظ التركيبة' : 'تم حفظ السجل';
   if (f.isDebt) msg += ' + تم إنشاء دين جديد مرتبط';
   return SaveRecordResult(
-      entryId: entryId, debtId: debtId, patientId: identity.rowId,
-      isPros: ip, message: msg);
+    entryId: entryId,
+    debtId: debtId,
+    patientId: identity.rowId,
+    isPros: ip,
+    message: msg,
+  );
 }

@@ -24,6 +24,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'staff_test_session.dart' show staffAdminSession;
+import 'patient_identity_test_fixture.dart' show stampPatientIdentityFixtures;
 
 void main() {
   late Directory tmp;
@@ -67,6 +68,7 @@ void main() {
     await auth.login('doc@clinic.ly', 'secret12', remember: true);
     c.read(reposProvider).settings.set('app.config', config());
     seed?.call(c);
+    stampPatientIdentityFixtures(c.read(reposProvider));
     c.dispose();
 
     await tester.pumpWidget(
@@ -707,7 +709,11 @@ void main() {
       final key = '${row['id']}';
       // م355/ج — المعرضُ في جدول xrays (الإعداداتُ تقاعدت): الصفُّ باسمه.
       expect(
-        chk.read(reposProvider).xrays.getByPatient('هدى').map((r) => r['file_key']),
+        chk
+            .read(reposProvider)
+            .xrays
+            .getByPatient('هدى')
+            .map((r) => r['file_key']),
         [key],
       );
       expect(chk.read(reposProvider).xrays.getById(key)!['name'], 'scan');
@@ -742,8 +748,11 @@ void main() {
           dbDirProvider.overrideWithValue(tmp.path),
         ],
       );
-      expect(chk.read(reposProvider).xrays.getById(key)!['name'], 'بانوراما',
-          reason: 'م355/ج — إعادةُ التسمية تصل الصفَّ');
+      expect(
+        chk.read(reposProvider).xrays.getById(key)!['name'],
+        'بانوراما',
+        reason: 'م355/ج — إعادةُ التسمية تصل الصفَّ',
+      );
       chk.dispose();
 
       // العارض: فتح من الشبكة ثم حذف بتأكيد.
@@ -779,8 +788,11 @@ void main() {
         ],
       );
       addTearDown(chk.dispose);
-      expect(chk.read(reposProvider).xrays.getByPatient('هدى'), isEmpty,
-          reason: 'م355/ج — الحذفُ شاهدةٌ على الصف');
+      expect(
+        chk.read(reposProvider).xrays.getByPatient('هدى'),
+        isEmpty,
+        reason: 'م355/ج — الحذفُ شاهدةٌ على الصف',
+      );
       expect(
         Directory('${tmp.path}/xray_images').listSync().whereType<File>(),
         isEmpty,

@@ -34,6 +34,16 @@ const identityLinkedTables = [
   'xrays',
   'queue',
 ];
+
+/// م410 — نوعُ حقل الرابط يحدد جدول أبيه. تساوي ID بين جدولين مشروعٌ في
+/// SQLite، لذلك البحث في الجداول كلها و«أول أب يفوز» قد ينقل ملكية مريض آخر.
+const identityLinkTargets = <String, String>{
+  'debtId': 'debts',
+  'recordId': 'records',
+  'prostheticId': 'prosthetics',
+  'analysisOf': 'records',
+};
+
 dynamic identityRepo(dynamic repos, String table) => switch (table) {
   'records' => repos.records,
   'prosthetics' => repos.prosthetics,
@@ -276,23 +286,21 @@ class PatientIdentitySelection {
     final direct = _phone(row);
     if (direct.isNotEmpty) return direct;
     final visited = seen ?? <String>{};
-    for (final k in const [
-      'debtId',
-      'recordId',
-      'prostheticId',
-      'analysisOf',
-    ]) {
-      final id = _text(row[k]);
-      if (id.isEmpty || !visited.add(id)) continue;
-      for (final t in const ['debts', 'prosthetics', 'records']) {
-        for (final parent in tables[t]!) {
-          if (_text(parent['id']) != id) continue;
-          final p = linkedPhone(parent, visited);
-          if (p.isNotEmpty) return p;
-        }
-      }
+    final inherited = <String>{};
+    for (final link in identityLinkTargets.entries) {
+      final id = _text(row[link.key]);
+      if (id.isEmpty) continue;
+      final node = '${link.value}:$id';
+      if (!visited.add(node)) return '';
+      final parents = tables[link.value]!
+          .where((candidate) => _text(candidate['id']) == id)
+          .toList();
+      if (parents.length != 1) return '';
+      final phone = linkedPhone(parents.single, visited);
+      if (phone.isEmpty) return '';
+      inherited.add(phone);
     }
-    return '';
+    return inherited.length == 1 ? inherited.single : '';
   }
 
   bool belongs(
@@ -316,29 +324,34 @@ class PatientIdentitySelection {
         return true;
       }
     }
-    // Inherit exact ownership through links before considering a legacy name.
+    // م410 — نرث الملكية من جدول الرابط المحدد فقط. كل الروابط الموجودة يجب
+    // أن تُحلّ إلى مالك واحد؛ رابط مفقود أو دورة أو اختلاف مالكين = غير محسوم.
     final visited = seen ?? <String>{};
-    for (final k in const [
-      'debtId',
-      'recordId',
-      'prostheticId',
-      'analysisOf',
-    ]) {
-      final id = _text(row[k]);
-      if (id.isEmpty || !visited.add(id)) continue;
-      for (final t in const ['debts', 'prosthetics', 'records']) {
-        final parents = tables[t]!.where((r) => _text(r['id']) == id);
-        if (parents.isNotEmpty) {
-          return belongs(
-            parents.first,
-            source,
-            sourceName,
-            sourcePhone,
-            unambiguous: unambiguous,
-            seen: visited,
-          );
-        }
-      }
+    final inherited = <bool>[];
+    var hasLink = false;
+    for (final link in identityLinkTargets.entries) {
+      final id = _text(row[link.key]);
+      if (id.isEmpty) continue;
+      hasLink = true;
+      final node = '${link.value}:$id';
+      if (!visited.add(node)) return false;
+      final parents = tables[link.value]!
+          .where((candidate) => _text(candidate['id']) == id)
+          .toList();
+      if (parents.length != 1) return false;
+      inherited.add(
+        belongs(
+          parents.single,
+          source,
+          sourceName,
+          sourcePhone,
+          unambiguous: unambiguous,
+          seen: visited,
+        ),
+      );
+    }
+    if (hasLink) {
+      return inherited.isNotEmpty && inherited.every((owner) => owner);
     }
     if (_name(_rowName(row)) != _name(sourceName)) return false;
     final ph = linkedPhone(row);
@@ -386,6 +399,7 @@ IdentityCascadeResult renamePatientIdentity(
   String identity = '',
   String? sourcePatientId,
   String? sourcePhone,
+  String? sourcePhone2,
 }) {
   if (subscriptionReadOnly(repos.db)) {
     return _result(message: const SubscriptionReadOnlyException().message);
@@ -403,6 +417,7 @@ IdentityCascadeResult renamePatientIdentity(
             identity: identity,
             sourcePatientId: sourcePatientId,
             sourcePhone: sourcePhone,
+            sourcePhone2: sourcePhone2,
           ).result,
         )
         as IdentityCascadeResult;
@@ -467,6 +482,7 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
   String identity = '',
   String? sourcePatientId,
   String? sourcePhone,
+  String? sourcePhone2,
   String? mergeInto,
   String keptCode = '',
 }) {
@@ -504,6 +520,13 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
       'Original phone does not match the selected patient ID.',
     );
   }
+  if (source != null &&
+      sourcePhone2 != null &&
+      normPhone(sourcePhone2) != normPhone(source['phone2'])) {
+    throw const IdentityDenied(
+      'Second phone changed after the file was opened. Reopen the file.',
+    );
+  }
   var oldPhone = source == null ? (sourcePhone ?? '') : _text(source['phone']);
   if (oldPhone.isEmpty && identity.startsWith('p:')) {
     oldPhone = identity.substring(2).split(':').first;
@@ -529,21 +552,12 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
   final selected = <String, List<IdentityMap>>{
     for (final t in identityLinkedTables)
       t: s.tables[t]!
-          .where(
-            (r) =>
-                mine(r) &&
-                (cl.isEmpty || _clinic(r) == cl),
-          )
+          .where((r) => mine(r) && (cl.isEmpty || _clinic(r) == cl))
           .toList(),
   };
   var remains = s.tables.values
       .expand((r) => r)
-      .any(
-        (r) =>
-            mine(r) &&
-            cl.isNotEmpty &&
-            _clinic(r) != cl,
-      );
+      .any((r) => mine(r) && cl.isNotEmpty && _clinic(r) != cl);
   final target = mergeInto == null
       ? null
       : s.resolve(mergeInto, exactId: mergeInto);
@@ -560,6 +574,26 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
     throw const IdentityDenied('Cannot resolve destination patient identity.');
   }
   if (target == null) {
+    // PK محلي عالمي؛ ownerClause يخفي صف الحساب الآخر لكن ON CONFLICT لا
+    // يخفيه. ارفض قبل الكتابة كي لا يعاد ختمه للحساب الحالي.
+    if (repos.patients.idBelongsToAnotherOwner(destId)) {
+      throw const IdentityDenied(
+        'وجهة الاسم والهاتف محجوزة لحساب آخر على هذا الجهاز — لم نكتب فوقها. '
+        'بدّل للحساب الصحيح أو اختر بيانات مختلفة',
+      );
+    }
+    // م410 — getAll يخفي القبور، بينما upsertLocal يحييها. فحصٌ نقطيٌّ داخل
+    // المعاملة يمنع كتابة شخص حي فوق هوية/رقم ملفٍّ محذوف لشخص آخر.
+    final occupied = repos.patients.getByIdIncludingDeleted(destId);
+    final occupiedDeleted =
+        occupied != null &&
+        (occupied['_deleted'] == 1 || occupied['_deleted'] == true);
+    if (occupiedDeleted && _text(occupied['id']) != _text(source?['id'])) {
+      throw const IdentityDenied(
+        'وجهة الاسم والهاتف استُخدمت لملف محذوف — لم نكتب فوقه. '
+        'راجع الملف المحذوف أو اختر بيانات مختلفة',
+      );
+    }
     for (final other in s.patients) {
       if (other['id'] == source?['id']) continue;
       if (_text(other['id']) == destId ||

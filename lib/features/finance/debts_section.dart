@@ -24,8 +24,7 @@ import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart';
 import '../../core/widgets/double_confirm.dart';
 import '../archive/month_stats.dart' show sortByDateNewest;
-import '../patients/open_patient_profile.dart'
-    show openPatientProfileByName;
+import '../patients/open_patient_profile.dart' show openPatientProfileByName;
 import '../patients/patients_logic.dart' show navIdentityOf;
 import '../print/print_service.dart';
 import '../print/reports.dart' show simpleTablePdf;
@@ -133,11 +132,17 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     }
     final clinic = ref.watch(debtsClinicFilterProvider);
     if (clinic.isNotEmpty) {
-      list = [for (final d in list) if (d['clinic'] == clinic) d];
+      list = [
+        for (final d in list)
+          if (d['clinic'] == clinic) d,
+      ];
     }
     // v55 — المسددة تختفي تلقائياً ونهائياً من القسم (حبوب الحالة
     // أُزيلت): القائمة نشطة دائماً، وصفوف المسدد تبقى بالقاعدة تاريخاً.
-    list = [for (final d in list) if (d['status'] != 'paid') d];
+    list = [
+      for (final d in list)
+        if (d['status'] != 'paid') d,
+    ];
     // م113 — بالتاريخ أولاً (الأحدث أعلى).
     return list; // مفروزةٌ سلفاً — انظر _sortedDebts
   }
@@ -179,8 +184,9 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     // والترويسةُ تبقى مبنيةً مسبقاً (بضعُ ودجتٍ ثابتة)، والصفوفُ وحدَها
     // تصير كسولةً — فلا يُبنى إلا ما يظهر على الشاشة فعلاً.
     final header = <Widget>[
-        // ── البحث + زر الأدوات (صف واحد مضغوط) ──
-        Row(children: [
+      // ── البحث + زر الأدوات (صف واحد مضغوط) ──
+      Row(
+        children: [
           Expanded(
             child: SizedBox(
               height: 36,
@@ -191,23 +197,31 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                 decoration: InputDecoration(
                   isDense: true,
                   hintText: 'بحث بالاسم أو رقم الهاتف...',
-                  hintStyle:
-                      TextStyle(fontSize: 12, color: GlassColors.of(context).strong),
-                  prefixIcon: Icon(Icons.search_rounded,
-                      size: 16, color: GlassColors.of(context).strong),
+                  hintStyle: TextStyle(
+                    fontSize: 12,
+                    color: GlassColors.of(context).strong,
+                  ),
+                  prefixIcon: Icon(
+                    Icons.search_rounded,
+                    size: 16,
+                    color: GlassColors.of(context).strong,
+                  ),
                   filled: true,
                   fillColor: GlassColors.of(context).surface,
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 10),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 10),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                        color: GlassColors.of(context).line, width: .8),
+                      color: GlassColors.of(context).line,
+                      width: .8,
+                    ),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                        color: GlassColors.of(context).line, width: .8),
+                      color: GlassColors.of(context).line,
+                      width: .8,
+                    ),
                   ),
                 ),
                 onChanged: _onSearchChanged,
@@ -216,13 +230,18 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
           ),
           const SizedBox(width: 8),
           Material(
-            color: clinicFilter.isNotEmpty ? (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).goldDark) : GlassColors.of(context).gold.withValues(alpha: .08),
+            color: clinicFilter.isNotEmpty
+                ? (GlassColors.active(context)
+                      ? GlassColors.of(context).brand600
+                      : GlassColors.of(context).goldDark)
+                : GlassColors.of(context).gold.withValues(alpha: .08),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
               side: BorderSide(
-                  color: clinicFilter.isNotEmpty
-                      ? GlassColors.of(context).goldDark
-                      : GlassColors.of(context).gold.withValues(alpha: .3)),
+                color: clinicFilter.isNotEmpty
+                    ? GlassColors.of(context).goldDark
+                    : GlassColors.of(context).gold.withValues(alpha: .3),
+              ),
             ),
             child: InkWell(
               key: const Key('debt-tools'),
@@ -231,11 +250,13 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
               child: SizedBox(
                 width: 38,
                 height: 36,
-                child: Icon(Icons.filter_alt_outlined,
-                    size: 16,
-                    color: clinicFilter.isNotEmpty
-                        ? Colors.white
-                        : GlassColors.of(context).goldDark),
+                child: Icon(
+                  Icons.filter_alt_outlined,
+                  size: 16,
+                  color: clinicFilter.isNotEmpty
+                      ? Colors.white
+                      : GlassColors.of(context).goldDark,
+                ),
               ),
             ),
           ),
@@ -248,7 +269,8 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
                 side: BorderSide(
-                    color: GlassColors.of(context).gold.withValues(alpha: .3)),
+                  color: GlassColors.of(context).gold.withValues(alpha: .3),
+                ),
               ),
               child: InkWell(
                 key: const Key('debt-print'),
@@ -257,83 +279,109 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                 child: SizedBox(
                   width: 38,
                   height: 36,
-                  child: Icon(Icons.print_rounded,
-                      size: 16, color: GlassColors.of(context).goldDark),
+                  child: Icon(
+                    Icons.print_rounded,
+                    size: 16,
+                    color: GlassColors.of(context).goldDark,
+                  ),
                 ),
               ),
             ),
           ],
-        ]),
-        const SizedBox(height: 8),
+        ],
+      ),
+      const SizedBox(height: 8),
 
-        // ── شارة فلتر العيادة ──
-        if (clinicFilter.isNotEmpty) ...[
-          Container(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            decoration: BoxDecoration(
-              color: GlassColors.of(context).gold.withValues(alpha: .08),
-              border: Border.all(
-                  color: GlassColors.of(context).gold.withValues(alpha: .2)),
-              borderRadius: BorderRadius.circular(12),
+      // ── شارة فلتر العيادة ──
+      if (clinicFilter.isNotEmpty) ...[
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: GlassColors.of(context).gold.withValues(alpha: .08),
+            border: Border.all(
+              color: GlassColors.of(context).gold.withValues(alpha: .2),
             ),
-            child: Row(children: [
-              Text('العيادة:',
-                  style:
-                      TextStyle(fontSize: 11, color: GlassColors.of(context).mut)),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Text(
+                'العيادة:',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut,
+                ),
+              ),
               const SizedBox(width: 6),
-              Text(clinicFilter,
-                  style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).goldDark)),
+              Text(
+                clinicFilter,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: GlassColors.of(context).goldDark,
+                ),
+              ),
               const Spacer(),
               InkWell(
                 key: const Key('debt-clinic-clear'),
                 borderRadius: BorderRadius.circular(6),
-                onTap: () => ref
-                    .read(debtsClinicFilterProvider.notifier)
-                    .state = '',
+                onTap: () =>
+                    ref.read(debtsClinicFilterProvider.notifier).state = '',
                 child: Container(
                   padding: const EdgeInsets.symmetric(
-                      horizontal: 6, vertical: 2),
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
                     color: GlassColors.of(context).ink.withValues(alpha: .06),
                     borderRadius: BorderRadius.circular(6),
                   ),
-                  child: Text('✕',
-                      style: TextStyle(
-                          fontSize: 11, color: GlassColors.of(context).mut)),
+                  child: Text(
+                    '✕',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: GlassColors.of(context).mut,
+                    ),
+                  ),
                 ),
               ),
-            ]),
+            ],
           ),
-          const SizedBox(height: 8),
-        ],
+        ),
+        const SizedBox(height: 8),
+      ],
 
-        // v55 — حبوب «نشطة/مسددة/الكل» وصف أزرار الطباعة أُزيلا:
-        // المسددة تختفي تلقائياً، والطباعة صارت أيقونة بجانب القمع.
+      // v55 — حبوب «نشطة/مسددة/الكل» وصف أزرار الطباعة أُزيلا:
+      // المسددة تختفي تلقائياً، والطباعة صارت أيقونة بجانب القمع.
 
-        // ── الفراغ / البطاقات ──
-        if (list.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 56),
-            child: Opacity(
-              opacity: .35,
-              child: Column(children: [
-                 Icon(Icons.paid_outlined,
-                    size: 54, color: GlassColors.of(context).gold),
+      // ── الفراغ / البطاقات ──
+      if (list.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 56),
+          child: Opacity(
+            opacity: .35,
+            child: Column(
+              children: [
+                Icon(
+                  Icons.paid_outlined,
+                  size: 54,
+                  color: GlassColors.of(context).gold,
+                ),
                 const SizedBox(height: 12),
-                Text('لا توجد ديون',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: GlassColors.of(context).ink)),
-              ]),
+                Text(
+                  'لا توجد ديون',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: GlassColors.of(context).ink,
+                  ),
+                ),
+              ],
             ),
-          )
-        else
-          _debtHeaderRow(),
+          ),
+        )
+      else
+        _debtHeaderRow(),
     ];
 
     // الصفوفُ الكسولة تأتي بعد الترويسة مباشرةً وبالترتيب نفسِه، فلا
@@ -362,20 +410,26 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     final v = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('طباعة ديون عيادة',
-            style:
-                TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800)),
+        title: const Text(
+          'طباعة ديون عيادة',
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+        ),
         children: [
           for (final c in clinics)
             SimpleDialogOption(
               key: Key('debt-print-$c'),
               onPressed: () => Navigator.pop(context, c),
-              child: Row(children: [
-                 Icon(Icons.print_rounded,
-                    size: 14, color: GlassColors.of(context).goldDark),
-                const SizedBox(width: 8),
-                Text(c, style: const TextStyle(fontSize: 12.5)),
-              ]),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.print_rounded,
+                    size: 14,
+                    color: GlassColors.of(context).goldDark,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(c, style: const TextStyle(fontSize: 12.5)),
+                ],
+              ),
             ),
         ],
       ),
@@ -394,57 +448,66 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     final v = await showMenu<String>(
       context: context,
       position: const RelativeRect.fromLTRB(0, 150, 60, 0),
-      shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       items: [
         PopupMenuItem(
           key: const Key('debt-pull'),
           value: 'pull',
-          child: const Row(children: [
-            Icon(Icons.download_rounded, size: 15),
-            SizedBox(width: 8),
-            Text('سحب كل الديون', style: TextStyle(fontSize: 12.5)),
-          ]),
+          child: const Row(
+            children: [
+              Icon(Icons.download_rounded, size: 15),
+              SizedBox(width: 8),
+              Text('سحب كل الديون', style: TextStyle(fontSize: 12.5)),
+            ],
+          ),
         ),
         const PopupMenuDivider(),
         PopupMenuItem(
           enabled: false,
           height: 30,
-          child: Text('تصفية حسب العيادة:',
-              style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut)),
+          child: Text(
+            'تصفية حسب العيادة:',
+            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
+          ),
         ),
         PopupMenuItem(
           key: const Key('debt-cf-all'),
           value: 'cf:',
-          child: Row(children: [
-            Icon(
+          child: Row(
+            children: [
+              Icon(
                 current.isEmpty
                     ? Icons.radio_button_checked_rounded
                     : Icons.radio_button_off_rounded,
                 size: 15,
                 color: current.isEmpty
                     ? GlassColors.of(context).goldDark
-                    : GlassColors.of(context).mut2),
-            const SizedBox(width: 8),
-            const Text('الكل', style: TextStyle(fontSize: 12.5)),
-          ]),
+                    : GlassColors.of(context).mut2,
+              ),
+              const SizedBox(width: 8),
+              const Text('الكل', style: TextStyle(fontSize: 12.5)),
+            ],
+          ),
         ),
         for (final c in clinics)
           PopupMenuItem(
             key: Key('debt-cf-$c'),
             value: 'cf:$c',
-            child: Row(children: [
-              Icon(
+            child: Row(
+              children: [
+                Icon(
                   current == c
                       ? Icons.radio_button_checked_rounded
                       : Icons.radio_button_off_rounded,
                   size: 15,
                   color: current == c
                       ? GlassColors.of(context).goldDark
-                      : GlassColors.of(context).mut2),
-              const SizedBox(width: 8),
-              Text(c, style: const TextStyle(fontSize: 12.5)),
-            ]),
+                      : GlassColors.of(context).mut2,
+                ),
+                const SizedBox(width: 8),
+                Text(c, style: const TextStyle(fontSize: 12.5)),
+              ],
+            ),
           ),
       ],
     );
@@ -454,8 +517,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
       ref.read(syncUiProvider.notifier).manualSync();
       _snack('جارٍ سحب الديون من الخادم...');
     } else if (v.startsWith('cf:')) {
-      ref.read(debtsClinicFilterProvider.notifier).state =
-          v.substring(3);
+      ref.read(debtsClinicFilterProvider.notifier).state = v.substring(3);
       setState(() {});
     }
   }
@@ -476,29 +538,34 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
 
   Widget _debtHeaderRow() {
     Widget h(String s, int f) => Expanded(
-        flex: f,
-        child: Text(s,
-            maxLines: 1,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w800,
-                color: Colors.white)));
+      flex: f,
+      child: Text(
+        s,
+        maxLines: 1,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
+          color: Colors.white,
+        ),
+      ),
+    );
     return Container(
       decoration: BoxDecoration(
         color: GlassColors.of(context).brand600,
-        borderRadius:
-            const BorderRadius.vertical(top: Radius.circular(10)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
       ),
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-      child: Row(children: [
-        h('التاريخ', _dxDate),
-        h('الاسم', _dxName),
-        h('العيادة', _dxClinic),
-        h('الإجمالي', _dxTot),
-        h('المتبقي', _dxRem),
-        const SizedBox(width: 34),
-      ]),
+      child: Row(
+        children: [
+          h('التاريخ', _dxDate),
+          h('الاسم', _dxName),
+          h('العيادة', _dxClinic),
+          h('الإجمالي', _dxTot),
+          h('المتبقي', _dxRem),
+          const SizedBox(width: 34),
+        ],
+      ),
     );
   }
 
@@ -530,124 +597,162 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
         key: Key('debt-card-$id'),
         decoration: BoxDecoration(
           color: paid
-              ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .05) : const Color.fromRGBO(46, 125, 90, .05))
-              : (i.isOdd ? (GlassColors.active(context) ? GlassColors.of(context).surface2.withValues(alpha: .35) : const Color(0x06000000)) : null),
+              ? (GlassColors.active(context)
+                    ? GlassColors.of(context).brandIcon.withValues(alpha: .05)
+                    : const Color.fromRGBO(46, 125, 90, .05))
+              : (i.isOdd
+                    ? (GlassColors.active(context)
+                          ? GlassColors.of(
+                              context,
+                            ).surface2.withValues(alpha: .35)
+                          : const Color(0x06000000))
+                    : null),
           border: Border(
-              bottom: BorderSide(color: (GlassColors.active(context) ? GlassColors.of(context).line : Color(0x11000000)), width: .5)),
-        ),
-        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
-        child: Row(children: [
-          Expanded(
-            flex: _dxDate,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(date,
-                  maxLines: 1,
-                  style: TextStyle(
-                      fontSize: 9.5,
-                      height: 1.1,
-                      color: GlassColors.of(context).ink,
-                      fontFeatures: const [
-                        FontFeature.tabularFigures()
-                      ])),
+            bottom: BorderSide(
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).line
+                  : Color(0x11000000)),
+              width: .5,
             ),
           ),
-          Expanded(
-            flex: _dxName,
-            child: InkWell(
-              key: Key('debt-name-$id'),
-              // م89/م90 — عيادة الصف نفسه + هويته: لا خطف لسميٍّ آخر.
-              // م181 — هوية الحلّال الموروث (لا الهاتف الخام وحده).
-              onTap: () => _goPatient(name,
+        ),
+        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+        child: Row(
+          children: [
+            Expanded(
+              flex: _dxDate,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  date,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    height: 1.1,
+                    color: GlassColors.of(context).ink,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              flex: _dxName,
+              child: InkWell(
+                key: Key('debt-name-$id'),
+                // م89/م90 — عيادة الصف نفسه + هويته: لا خطف لسميٍّ آخر.
+                // م181 — هوية الحلّال الموروث (لا الهاتف الخام وحده).
+                onTap: () => _goPatient(
+                  name,
+                  patientId: '${d['patient_id'] ?? ''}',
                   clinic: '${d['clinic'] ?? ''}',
-                  identity:
-                      navIdentityOf(ref.read(reposProvider), d)),
-              // م116 — توسيط الاسم وسطره الفرعي تحت رأس العمود مباشرة.
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Text(name,
+                  identity: navIdentityOf(ref.read(reposProvider), d),
+                ),
+                // م116 — توسيط الاسم وسطره الفرعي تحت رأس العمود مباشرة.
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Text(
+                      name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: paid
-                              ? GlassColors.of(context).mut
-                              : GlassColors.of(context).brandText)),
-                  if (sub.isNotEmpty)
-                    Text(sub,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: paid
+                            ? GlassColors.of(context).mut
+                            : GlassColors.of(context).brandText,
+                      ),
+                    ),
+                    if (sub.isNotEmpty)
+                      Text(
+                        sub,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                            fontSize: 9, color: GlassColors.of(context).strong)),
-                ],
+                          fontSize: 9,
+                          color: GlassColors.of(context).strong,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-          Expanded(
-            flex: _dxClinic,
-            child: Text('${d['clinic'] ?? ''}',
+            Expanded(
+              flex: _dxClinic,
+              child: Text(
+                '${d['clinic'] ?? ''}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 10, color: GlassColors.of(context).mut)),
-          ),
-          Expanded(
-            flex: _dxTot,
-            child: Text(n(total),
-                maxLines: 1,
-                textAlign: TextAlign.center,
                 style: TextStyle(
-                    fontSize: 10.8,
-                    fontWeight: FontWeight.w800,
-                    color: GlassColors.of(context).ink,
-                    fontFeatures: const [
-                      FontFeature.tabularFigures()
-                    ])),
-          ),
-          Expanded(
-            flex: _dxRem,
-            child: Text(n(rem),
-                maxLines: 1,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 10.8,
-                    fontWeight: FontWeight.w800,
-                    color: rem > 0 ? GlassColors.of(context).red : GlassColors.of(context).mut,
-                    fontFeatures: const [FontFeature.tabularFigures()])),
-          ),
-          // زر الدفعة (وللمسدد: سجل الدفعات) — الإجراء الأكثر تكراراً.
-          SizedBox(
-            width: 34,
-            height: 30,
-            child: Material(
-              color: paid
-                  ? GlassColors.of(context).green.withValues(alpha: .10)
-                  : GlassColors.of(context).gold.withValues(alpha: .14),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(9)),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                key: Key('debt-pay-$id'),
-                onTap: () {
-                  // م119 — تسجيل الدفعة يتطلب صلاحيتها؛ السجل للعرض.
-                  if (!paid && !gateStaff(context, 'debts.pay')) return;
-                  paid ? _openPayPopup(d) : _openInstallmentDialog(d);
-                },
-                child: Icon(
-                    paid
-                        ? Icons.receipt_long_rounded
-                        : Icons.payments_rounded,
-                    size: 16,
-                    color:
-                        paid ? GlassColors.of(context).green : GlassColors.of(context).goldDark),
+                  fontSize: 10,
+                  color: GlassColors.of(context).mut,
+                ),
               ),
             ),
-          ),
-        ]),
+            Expanded(
+              flex: _dxTot,
+              child: Text(
+                n(total),
+                maxLines: 1,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 10.8,
+                  fontWeight: FontWeight.w800,
+                  color: GlassColors.of(context).ink,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            Expanded(
+              flex: _dxRem,
+              child: Text(
+                n(rem),
+                maxLines: 1,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 10.8,
+                  fontWeight: FontWeight.w800,
+                  color: rem > 0
+                      ? GlassColors.of(context).red
+                      : GlassColors.of(context).mut,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            // زر الدفعة (وللمسدد: سجل الدفعات) — الإجراء الأكثر تكراراً.
+            SizedBox(
+              width: 34,
+              height: 30,
+              child: Material(
+                color: paid
+                    ? GlassColors.of(context).green.withValues(alpha: .10)
+                    : GlassColors.of(context).gold.withValues(alpha: .14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: Key('debt-pay-$id'),
+                  onTap: () {
+                    // م119 — تسجيل الدفعة يتطلب صلاحيتها؛ السجل للعرض.
+                    if (!paid && !gateStaff(context, 'debts.pay')) return;
+                    paid ? _openPayPopup(d) : _openInstallmentDialog(d);
+                  },
+                  child: Icon(
+                    paid ? Icons.receipt_long_rounded : Icons.payments_rounded,
+                    size: 16,
+                    color: paid
+                        ? GlassColors.of(context).green
+                        : GlassColors.of(context).goldDark,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -661,34 +766,38 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     final phone = '${d['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
     final total = jsNumOr0(jsOr(d['totalAmount'], d['total']));
     final paidAmt = jsNumOr0(d['paidAmount']);
-    final pct = total > 0
-        ? ((paidAmt / total) * 100).round().clamp(0, 100)
-        : 0;
+    final pct = total > 0 ? ((paidAmt / total) * 100).round().clamp(0, 100) : 0;
 
     Widget item({
       required IconData icon,
       required String label,
       Color? color,
       required VoidCallback onTap,
-    }) =>
-        ListTile(
-          dense: true,
-          leading:
-              Icon(icon, size: 20, color: color ?? GlassColors.of(context).goldDark),
-          title: Text(label,
-              style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: color ?? GlassColors.of(context).ink)),
-          onTap: onTap,
-        );
+    }) => ListTile(
+      dense: true,
+      leading: Icon(
+        icon,
+        size: 20,
+        color: color ?? GlassColors.of(context).goldDark,
+      ),
+      title: Text(
+        label,
+        style: TextStyle(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+          color: color ?? GlassColors.of(context).ink,
+        ),
+      ),
+      onTap: onTap,
+    );
 
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: GlassColors.of(context).surface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
       builder: (sheetCtx) => SafeArea(
         child: SingleChildScrollView(
           child: Column(
@@ -701,8 +810,9 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   width: 38,
                   height: 4,
                   decoration: BoxDecoration(
-                      color: GlassColors.of(context).line,
-                      borderRadius: BorderRadius.circular(4)),
+                    color: GlassColors.of(context).line,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
                 ),
               ),
               Padding(
@@ -710,19 +820,25 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: GlassColors.of(context).brandText)),
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: GlassColors.of(context).brandText,
+                      ),
+                    ),
                     const SizedBox(height: 2),
                     Text(
-                        'الإجمالي ${n(total)} • المدفوع ${n(paidAmt)} • '
-                        'متبقٍ ${n(jsNumOr0(d['remaining']))} • $pct٪ مسدد',
-                        style: TextStyle(
-                            fontSize: 11, color: GlassColors.of(context).mut)),
+                      'الإجمالي ${n(total)} • المدفوع ${n(paidAmt)} • '
+                      'متبقٍ ${n(jsNumOr0(d['remaining']))} • $pct٪ مسدد',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: GlassColors.of(context).mut,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -755,8 +871,10 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   color: const Color(0xFF25D366),
                   onTap: () {
                     Navigator.pop(sheetCtx);
-                    launchUrl(Uri.parse(_debtWaLink(d)),
-                        mode: LaunchMode.externalApplication);
+                    launchUrl(
+                      Uri.parse(_debtWaLink(d)),
+                      mode: LaunchMode.externalApplication,
+                    );
                   },
                 ),
                 item(
@@ -765,8 +883,11 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   onTap: () {
                     Navigator.pop(sheetCtx);
                     // م128 — تعقيم الهاتف (كبقية المسارات) قبل tel:.
-                    launchUrl(Uri.parse(
-                        'tel:${phone.replaceAll(RegExp(r'[^0-9+]'), '')}'));
+                    launchUrl(
+                      Uri.parse(
+                        'tel:${phone.replaceAll(RegExp(r'[^0-9+]'), '')}',
+                      ),
+                    );
                   },
                 ),
                 item(
@@ -779,27 +900,29 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                 ),
               ],
               if (staffAllowed('patients.view'))
-              item(
-                icon: Icons.person_rounded,
-                label: 'فتح ملف المريض',
-                onTap: () {
-                  Navigator.pop(sheetCtx);
-                  // م181 — هوية الحلّال الموروث.
-                  _goPatient(name,
+                item(
+                  icon: Icons.person_rounded,
+                  label: 'فتح ملف المريض',
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    // م181 — هوية الحلّال الموروث.
+                    _goPatient(
+                      name,
+                      patientId: '${d['patient_id'] ?? ''}',
                       clinic: '${d['clinic'] ?? ''}',
-                      identity:
-                          navIdentityOf(ref.read(reposProvider), d));
-                },
-              ),
+                      identity: navIdentityOf(ref.read(reposProvider), d),
+                    );
+                  },
+                ),
               if (staffAllowed('debts.manage'))
-              item(
-                icon: Icons.edit_rounded,
-                label: 'تعديل بيانات الدين',
-                onTap: () {
-                  Navigator.pop(sheetCtx);
-                  _openEditDialog(d);
-                },
-              ),
+                item(
+                  icon: Icons.edit_rounded,
+                  label: 'تعديل بيانات الدين',
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    _openEditDialog(d);
+                  },
+                ),
               if (!paid && staffAllowed('debts.manage'))
                 item(
                   icon: Icons.volunteer_activism_rounded,
@@ -811,15 +934,15 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   },
                 ),
               if (staffAllowed('debts.manage'))
-              item(
-                icon: Icons.delete_rounded,
-                label: 'حذف الدين',
-                color: GlassColors.of(context).red,
-                onTap: () {
-                  Navigator.pop(sheetCtx);
-                  _confirmDelete(d);
-                },
-              ),
+                item(
+                  icon: Icons.delete_rounded,
+                  label: 'حذف الدين',
+                  color: GlassColors.of(context).red,
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    _confirmDelete(d);
+                  },
+                ),
               const SizedBox(height: 6),
             ],
           ),
@@ -844,9 +967,19 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
   /// م379 — صار الجسمُ في `patients/open_patient_profile.dart` كي تشترك
   /// فيه شاشةُ الخزينة (طلبُ المالك: النقرُ على أيِّ اسمٍ يفتح الملفَّ).
   /// وحكمةُ م89/م90 محفوظةٌ هناك حرفياً — ولا نسختان تتباعدان (درسُ م205).
-  void _goPatient(String name, {String clinic = '', String identity = ''}) =>
-      openPatientProfileByName(context, ref, name,
-          clinic: clinic, identity: identity);
+  void _goPatient(
+    String name, {
+    String patientId = '',
+    String clinic = '',
+    String identity = '',
+  }) => openPatientProfileByName(
+    context,
+    ref,
+    name,
+    patientId: patientId,
+    clinic: clinic,
+    identity: identity,
+  );
 
   /// رسالة تذكير الدين للواتساب — حرفية DebtCard.debtWaLink.
   String _debtWaLink(JMap d) {
@@ -856,13 +989,15 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     final cur = ref.read(currencyProvider);
     final remaining = formatNumber(jsNumOr0(d['remaining']));
     final bar = '━' * 15;
-    final msg = Uri.encodeComponent('\u{1F3E5} *$center*\n$bar\n'
-        '\u{1F4CB} *تذكير بالمبلغ المتبقي*\n\n'
-        'السلام عليكم\nعزيزنا/عزيزتنا *${d['name'] ?? ''}*\n\n'
-        'نود تذكيركم بالمبلغ المتبقي:\n'
-        '\u{1F4B0} المبلغ المتبقي: *$remaining $cur*\n\n'
-        'نرجو التواصل معنا لتسوية المبلغ.\n\n$bar\n'
-        '*$center* \u{1F9B7}');
+    final msg = Uri.encodeComponent(
+      '\u{1F3E5} *$center*\n$bar\n'
+      '\u{1F4CB} *تذكير بالمبلغ المتبقي*\n\n'
+      'السلام عليكم\nعزيزنا/عزيزتنا *${d['name'] ?? ''}*\n\n'
+      'نود تذكيركم بالمبلغ المتبقي:\n'
+      '\u{1F4B0} المبلغ المتبقي: *$remaining $cur*\n\n'
+      'نرجو التواصل معنا لتسوية المبلغ.\n\n$bar\n'
+      '*$center* \u{1F9B7}',
+    );
     return 'https://wa.me/$waPhone?text=$msg';
   }
 
@@ -874,8 +1009,9 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     final cur = ref.read(currencyProvider);
     final remaining = formatNumber(jsNumOr0(d['remaining']));
     final body = Uri.encodeComponent(
-        '$center: تذكير بالمبلغ المتبقي ${d['name'] ?? ''} - $remaining $cur. '
-        'نرجو التواصل لتسوية المبلغ.');
+      '$center: تذكير بالمبلغ المتبقي ${d['name'] ?? ''} - $remaining $cur. '
+      'نرجو التواصل لتسوية المبلغ.',
+    );
     return 'sms:$waPhone?body=$body';
   }
 
@@ -892,7 +1028,6 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     _snack(outcome.isFull ? 'تم سداد الدين بالكامل!' : 'تم تسجيل الدفعة');
   }
 
-
   // ─────────────────────── نافذة تعديل الدين ───────────────────────
 
   Future<void> _openEditDialog(JMap d) async {
@@ -903,69 +1038,82 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     final phoneCtl = TextEditingController(text: '${d['phone'] ?? ''}');
     final notesCtl = TextEditingController(text: '${d['notes'] ?? ''}');
     final originalTotal = jsNumOr0(jsOr(d['totalAmount'], d['total']));
-    final totalCtl =
-        TextEditingController(text: originalTotal.toStringAsFixed(0));
+    final totalCtl = TextEditingController(
+      text: originalTotal.toStringAsFixed(0),
+    );
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {
-          final changed = jsNumOr0(totalCtl.text) > 0 &&
+          final changed =
+              jsNumOr0(totalCtl.text) > 0 &&
               jsNumOr0(totalCtl.text) != originalTotal;
           return AlertDialog(
-            title: Text('تعديل بيانات الدين',
-                style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w800,
-                    color: GlassColors.of(context).goldDark)),
+            title: Text(
+              'تعديل بيانات الدين',
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w800,
+                color: GlassColors.of(context).goldDark,
+              ),
+            ),
             content: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                TextField(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
                     key: const Key('edit-debt-name'),
                     controller: nameCtl,
-                    decoration:
-                        const InputDecoration(labelText: 'اسم المريض')),
-                TextField(
-                  key: const Key('edit-debt-total'),
-                  controller: totalCtl,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                      labelText: 'المبلغ الإجمالي ($cur)'),
-                  onChanged: (_) => setDialogState(() {}),
-                ),
-                if (changed)
-                   Padding(
-                    padding: EdgeInsets.only(top: 4),
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: Text(
+                    decoration: const InputDecoration(labelText: 'اسم المريض'),
+                  ),
+                  TextField(
+                    key: const Key('edit-debt-total'),
+                    controller: totalCtl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'المبلغ الإجمالي ($cur)',
+                    ),
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                  if (changed)
+                    Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
                           '⚠ سيتم إعادة حساب المتبقي تلقائياً',
                           style: TextStyle(
-                              fontSize: 11.5,
-                              color: GlassColors.of(context).orange)),
+                            fontSize: 11.5,
+                            color: GlassColors.of(context).orange,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                TextField(
+                  TextField(
                     key: const Key('edit-debt-phone'),
                     controller: phoneCtl,
                     keyboardType: TextInputType.phone,
-                    decoration:
-                        const InputDecoration(labelText: 'رقم الهاتف')),
-                TextField(
+                    decoration: const InputDecoration(labelText: 'رقم الهاتف'),
+                  ),
+                  TextField(
                     key: const Key('edit-debt-notes'),
                     controller: notesCtl,
                     maxLines: 2,
-                    decoration:
-                        const InputDecoration(labelText: 'ملاحظات')),
-              ]),
+                    decoration: const InputDecoration(labelText: 'ملاحظات'),
+                  ),
+                ],
+              ),
             ),
             actions: [
               TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('إلغاء')),
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('إلغاء'),
+              ),
               FilledButton(
-                  key: const Key('edit-debt-save'),
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('حفظ')),
+                key: const Key('edit-debt-save'),
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('حفظ'),
+              ),
             ],
           );
         },
@@ -990,14 +1138,18 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
   /// v34 — النافذة استُخرجت إلى الوحدة المشتركة installment_dialog
   /// (يستدعيها ملف المريض أيضاً — شكل وسلوك واحد في المكانين).
   Future<void> _openPayPopup(JMap debtRow) => showDebtPaymentsDialog(
-        context,
-        ref,
-        debtRow,
-        // م89+م90 — الحوار يمرّر عيادة الدين وهويته (هاتفه) مع الاسم.
-        onOpenPatient: (name, clinic, identity) =>
-            _goPatient(name, clinic: clinic, identity: identity),
-        onChanged: _bump,
-      );
+    context,
+    ref,
+    debtRow,
+    // م89+م90 — الحوار يمرّر عيادة الدين وهويته (هاتفه) مع الاسم.
+    onOpenPatient: (name, clinic, identity) => _goPatient(
+      name,
+      patientId: '${debtRow['patient_id'] ?? ''}',
+      clinic: clinic,
+      identity: identity,
+    ),
+    onChanged: _bump,
+  );
 
   // ─────────────────────── المسامحة والحذف ───────────────────────
 
@@ -1012,17 +1164,20 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
       config: cfg,
       type: 'debt',
       title: 'مسامحة بالمبلغ المتبقي؟',
-      msg: 'المريض: ${d['name'] ?? '—'}\n'
+      msg:
+          'المريض: ${d['name'] ?? '—'}\n'
           'المتبقي: ${jsNumOr0(d['remaining'])}\n'
           'سيتم تعديل الإجمالي ليعكس المدفوع فعلياً.',
     );
     if (!ok) return;
     final newTotal = forgiveDebt(
-        ref.read(reposProvider), ref.read(appConfigProvider), '${d['id']}');
+      ref.read(reposProvider),
+      ref.read(appConfigProvider),
+      '${d['id']}',
+    );
     if (newTotal == null) return;
     _bump();
-    _snack(
-        'تم مسامحة المريض — الإجمالي الآن: ${formatNumber(newTotal)} $cur');
+    _snack('تم مسامحة المريض — الإجمالي الآن: ${formatNumber(newTotal)} $cur');
   }
 
   /// حذف بالتأكيد المزدوج ذي العداد — يحترم dcConfirm.debtOn/debtDur.
@@ -1048,16 +1203,21 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
 
   Future<void> _printClinicDebts(String clinic, String cur) async {
     final n = formatNumber;
-    final debts = ref
-        .read(reposProvider)
-        .debts
-        .getAll()
-        .where((d) =>
-            d['clinic'] == clinic &&
-            d['status'] != 'paid' &&
-            jsNumOr0(d['remaining']) > 0)
-        .toList()
-      ..sort((a, b) => '${a['name'] ?? ''}'.compareTo('${b['name'] ?? ''}'));
+    final debts =
+        ref
+            .read(reposProvider)
+            .debts
+            .getAll()
+            .where(
+              (d) =>
+                  d['clinic'] == clinic &&
+                  d['status'] != 'paid' &&
+                  jsNumOr0(d['remaining']) > 0,
+            )
+            .toList()
+          ..sort(
+            (a, b) => '${a['name'] ?? ''}'.compareTo('${b['name'] ?? ''}'),
+          );
     if (debts.isEmpty) {
       _snack('لا توجد ديون متبقية لهذه العيادة');
       return;
@@ -1085,16 +1245,24 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
       title: 'الديون المتبقية — $clinic',
       subtitle: '${debts.length} مدين · ${getCurrentDate()}',
       headers: const [
-        '#', 'اسم المريض', 'رقم الهاتف', 'الخدمة',
-        'الإجمالي', 'المدفوع', 'المتبقي',
+        '#',
+        'اسم المريض',
+        'رقم الهاتف',
+        'الخدمة',
+        'الإجمالي',
+        'المدفوع',
+        'المتبقي',
       ],
       rows: rows,
       totRow: ['', 'المجموع', '', '', '', '', '${n(totalRem)} $cur'],
     );
     if (!mounted) return;
     final msg = await printOrSharePdf(
-        ref.read(dbDirProvider), bytes, 'debts_$clinic.pdf',
-        context: context);
+      ref.read(dbDirProvider),
+      bytes,
+      'debts_$clinic.pdf',
+      context: context,
+    );
     if (mounted) _snack(msg);
   }
 }

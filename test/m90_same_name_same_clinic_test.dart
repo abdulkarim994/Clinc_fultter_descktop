@@ -34,6 +34,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'staff_test_session.dart' show staffAdminSession;
+import 'patient_identity_test_fixture.dart' show stampPatientIdentityFixtures;
 
 typedef JMap = Map<String, Object?>;
 
@@ -228,6 +229,7 @@ void main() {
         'remaining': 700,
         'status': 'partial',
       });
+      stampPatientIdentityFixtures(repos);
       seed.dispose();
 
       await tester.pumpWidget(
@@ -427,28 +429,35 @@ void main() {
       await openCard(tester, 'patient-card-محمد علي|p:922222222');
       expect(find.byType(PatientProfileScreen), findsOneWidget);
       // فتح الملخص المالي (البطاقة مطوية افتراضياً).
-      await tester.tap(find.byKey(const Key('pp-summary-toggle')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('pp-summary-toggle')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 400));
 
       // الترويسة تطابق تجميعة الهوية — لا 0/0/0 (قبل الإصلاح كانت التجميعة
       // null فتُقرأ فارغةً بينما الصفوف المرشحة تعرض قيمها).
       expect(
         find.descendant(
-            of: find.byKey(const Key('pp-total')),
-            matching: find.text('1,150')),
+          of: find.byKey(const Key('pp-total')),
+          matching: find.text('1,150'),
+        ),
         findsOneWidget,
         reason: 'الإجمالي = 250 + 900 (لا صفر)',
       );
       expect(
         find.descendant(
-            of: find.byKey(const Key('pp-paid')), matching: find.text('450')),
+          of: find.byKey(const Key('pp-paid')),
+          matching: find.text('450'),
+        ),
         findsOneWidget,
         reason: 'المدفوع = 250 + 200',
       );
       expect(
         find.descendant(
-            of: find.byKey(const Key('pp-debt')), matching: find.text('700')),
+          of: find.byKey(const Key('pp-debt')),
+          matching: find.text('700'),
+        ),
         findsOneWidget,
         reason: 'الديون = 700',
       );
@@ -477,43 +486,63 @@ void main() {
       },
     ];
 
-    test('ترويسة الملف تطابق مجموع صفوف الهوية (تعيد إنتاج 0/0/0 وتثبت الإصلاح)',
-        () {
-      // الهوية الأولى: زيارة 100 فقط، بلا دين — لا يتسرّب 250 ولا الدين.
-      final a1 = patientForClinic('حسن', 'الصفوة',
-          records: recs, prosthetics: const [], debts: dbts,
-          identity: 'p:911111111')!;
-      expect(a1.grossTotal, 100);
-      expect(a1.total, 100);
-      expect(a1.debtRemaining, 0);
-      expect(a1.visitCount, 1);
+    test(
+      'ترويسة الملف تطابق مجموع صفوف الهوية (تعيد إنتاج 0/0/0 وتثبت الإصلاح)',
+      () {
+        // الهوية الأولى: زيارة 100 فقط، بلا دين — لا يتسرّب 250 ولا الدين.
+        final a1 = patientForClinic(
+          'حسن',
+          'الصفوة',
+          records: recs,
+          prosthetics: const [],
+          debts: dbts,
+          identity: 'p:911111111',
+        )!;
+        expect(a1.grossTotal, 100);
+        expect(a1.total, 100);
+        expect(a1.debtRemaining, 0);
+        expect(a1.visitCount, 1);
 
-      // الهوية الثانية: 250 + دين 900 (متبقٍّ 700، مدفوع 200).
-      final a2 = patientForClinic('حسن', 'الصفوة',
-          records: recs, prosthetics: const [], debts: dbts,
-          identity: 'p:922222222')!;
-      expect(a2.grossTotal, 1150, reason: '250 زيارة + 900 دين');
-      expect(a2.total, 450, reason: '250 + 200 مدفوع الدين');
-      expect(a2.debtRemaining, 700);
-      expect(a2.visitCount, 2);
+        // الهوية الثانية: 250 + دين 900 (متبقٍّ 700، مدفوع 200).
+        final a2 = patientForClinic(
+          'حسن',
+          'الصفوة',
+          records: recs,
+          prosthetics: const [],
+          debts: dbts,
+          identity: 'p:922222222',
+        )!;
+        expect(a2.grossTotal, 1150, reason: '250 زيارة + 900 دين');
+        expect(a2.total, 450, reason: '250 + 200 مدفوع الدين');
+        expect(a2.debtRemaining, 700);
+        expect(a2.visitCount, 2);
 
-      // **جذر لقطة 0/0/0 حرفياً**: بلا تمرير هوية، كان buildPatientMap
-      // يقسم مجموعة الاسم بمفاتيح مركّبة («حسن||p:هاتف») فلا يجد
-      // patientForClinic مفتاح الاسم المجرّد ⇒ null ⇒ ترويسة 0/0/0.
-      // م181 — الإصلاح الجذري الثاني: البناء صار بلا انقسام داخلي
-      // (splitSameName:false) فيعيد الفتحُ بلا هوية تجميعةً **موحّدة**
-      // تطابق كل الصفوف الظاهرة — لا null ولا 0/0/0 بأي مسار.
-      final merged = patientForClinic('حسن', 'الصفوة',
-          records: recs, prosthetics: const [], debts: dbts);
-      expect(merged, isNotNull,
-          reason: 'م181: مفتاح الاسم يجد التجميعة دائماً — زال 0/0/0');
-      expect(merged!.grossTotal, 1250, reason: '100 + 250 + 900 موحّدة');
-      expect(merged.total, 550, reason: '100 + 250 + 200 مدفوع الدين');
-      expect(merged.debtRemaining, 700);
-      // وتمرير الهوية يبقى العزل الصحيح لكل سميّ.
-      expect(a1.grossTotal, 100);
-      expect(a2.grossTotal, 1150);
-    });
+        // **جذر لقطة 0/0/0 حرفياً**: بلا تمرير هوية، كان buildPatientMap
+        // يقسم مجموعة الاسم بمفاتيح مركّبة («حسن||p:هاتف») فلا يجد
+        // patientForClinic مفتاح الاسم المجرّد ⇒ null ⇒ ترويسة 0/0/0.
+        // م181 — الإصلاح الجذري الثاني: البناء صار بلا انقسام داخلي
+        // (splitSameName:false) فيعيد الفتحُ بلا هوية تجميعةً **موحّدة**
+        // تطابق كل الصفوف الظاهرة — لا null ولا 0/0/0 بأي مسار.
+        final merged = patientForClinic(
+          'حسن',
+          'الصفوة',
+          records: recs,
+          prosthetics: const [],
+          debts: dbts,
+        );
+        expect(
+          merged,
+          isNotNull,
+          reason: 'م181: مفتاح الاسم يجد التجميعة دائماً — زال 0/0/0',
+        );
+        expect(merged!.grossTotal, 1250, reason: '100 + 250 + 900 موحّدة');
+        expect(merged.total, 550, reason: '100 + 250 + 200 مدفوع الدين');
+        expect(merged.debtRemaining, 700);
+        // وتمرير الهوية يبقى العزل الصحيح لكل سميّ.
+        expect(a1.grossTotal, 100);
+        expect(a2.grossTotal, 1150);
+      },
+    );
 
     test('treatmentCards بالهوية: بطاقات معالجات هوية لا سميّها', () {
       // تركيبة لصاحب الهاتف الثاني فقط.
@@ -529,9 +558,14 @@ void main() {
           '_t': 'p',
         },
       ];
-      final aggA = patientForClinic('حسن', 'الصفوة',
-          records: recs, prosthetics: pros, debts: dbts,
-          identity: 'p:911111111')!;
+      final aggA = patientForClinic(
+        'حسن',
+        'الصفوة',
+        records: recs,
+        prosthetics: pros,
+        debts: dbts,
+        identity: 'p:911111111',
+      )!;
       final cardsA = treatmentCards(
         patient: aggA,
         patientName: 'حسن',
@@ -543,9 +577,14 @@ void main() {
       // الهوية الأولى بلا تركيبات (تركيبة السميّ لا تظهر لها).
       expect(cardsA.any((c) => c.service == 'تركيبات'), isFalse);
 
-      final aggB = patientForClinic('حسن', 'الصفوة',
-          records: recs, prosthetics: pros, debts: dbts,
-          identity: 'p:922222222')!;
+      final aggB = patientForClinic(
+        'حسن',
+        'الصفوة',
+        records: recs,
+        prosthetics: pros,
+        debts: dbts,
+        identity: 'p:922222222',
+      )!;
       final cardsB = treatmentCards(
         patient: aggB,
         patientName: 'حسن',
@@ -554,15 +593,24 @@ void main() {
         debts: dbts,
         identity: 'p:922222222',
       );
-      expect(cardsB.any((c) => c.service == 'تركيبات'), isTrue,
-          reason: 'تركيبة صاحب الهاتف الثاني تظهر لهويته');
+      expect(
+        cardsB.any((c) => c.service == 'تركيبات'),
+        isTrue,
+        reason: 'تركيبة صاحب الهاتف الثاني تظهر لهويته',
+      );
     });
   });
 
   // ── م-عزل الهوية/د — الردم الحتمي (هجرة phaseA2) ──────────────────────────
   group('م-عزل الهوية/د — هجرة الردم الحتمية', () {
-    void ins(Database db, String t, String id, String name, String? phone,
-        {int dirty = 0}) {
+    void ins(
+      Database db,
+      String t,
+      String id,
+      String name,
+      String? phone, {
+      int dirty = 0,
+    }) {
       final data = phone == null
           ? '{"name":"$name"}'
           : '{"name":"$name","phone":"$phone"}';
@@ -590,25 +638,35 @@ void main() {
 
       runMigrations(SqliteMigrationShim(db));
 
-      String? pidOf(String id) => db.select(
-          'SELECT patient_id FROM records WHERE id=?',
-          [id]).first['patient_id'] as String?;
+      String? pidOf(String id) =>
+          db.select('SELECT patient_id FROM records WHERE id=?', [
+                id,
+              ]).first['patient_id']
+              as String?;
 
       // السميّان انفصلا بمعرّفين هاتفيين مختلفين — جوهر الإصلاح.
       expect(pidOf('r1'), 'p:911111111:محمد علي');
       expect(pidOf('r2'), 'p:922222222:محمد علي');
-      expect(pidOf('r1') != pidOf('r2'), isTrue,
-          reason: 'شرط COUNT(DISTINCT)=1 كان يمنع الفصل — أُزيل');
+      expect(
+        pidOf('r1') != pidOf('r2'),
+        isTrue,
+        reason: 'شرط COUNT(DISTINCT)=1 كان يمنع الفصل — أُزيل',
+      );
       // الملتبس (بلا هاتف واسم مكرر) لم يُلمس.
       expect(pidOf('r3'), isNull);
       // dirty=1 تُركت لجولة لاحقة (لا تُدفع هجرةٌ كتعديل).
       expect(pidOf('r4'), isNull);
-      expect(db.select('SELECT _dirty FROM records WHERE id=?', ['r4'])
-          .first['_dirty'], 1);
+      expect(
+        db.select('SELECT _dirty FROM records WHERE id=?', [
+          'r4',
+        ]).first['_dirty'],
+        1,
+      );
 
       // عدّاد الملتبس في سجل الهجرة = 1 (r3 وحده).
       final amb = db.select(
-          "SELECT value FROM metadata WHERE key='phaseA2_ambiguous_count'");
+        "SELECT value FROM metadata WHERE key='phaseA2_ambiguous_count'",
+      );
       expect(amb.single['value'], '1');
 
       // صفوف patients أُعيد بناؤها هوياتياً: صفٌّ لكل هوية هاتفية.
@@ -628,16 +686,22 @@ void main() {
       db.execute("DELETE FROM metadata WHERE key='phaseA2_identity_backfill'");
       ins(db, 'records', 'r1', 'نور', '0911111111');
       runMigrations(SqliteMigrationShim(db));
-      final pid1 = db.select('SELECT patient_id FROM records WHERE id=?',
-          ['r1']).first['patient_id'];
-      final patCount1 =
-          db.select('SELECT COUNT(*) c FROM patients').first['c'];
+      final pid1 = db.select('SELECT patient_id FROM records WHERE id=?', [
+        'r1',
+      ]).first['patient_id'];
+      final patCount1 = db.select('SELECT COUNT(*) c FROM patients').first['c'];
       // تشغيلٌ ثانٍ: العلم مثبت ⇒ لا صف مرضى مكرر ولا تغيير.
       runMigrations(SqliteMigrationShim(db));
-      expect(db.select('SELECT patient_id FROM records WHERE id=?',
-          ['r1']).first['patient_id'], pid1);
-      expect(db.select('SELECT COUNT(*) c FROM patients').first['c'],
-          patCount1);
+      expect(
+        db.select('SELECT patient_id FROM records WHERE id=?', [
+          'r1',
+        ]).first['patient_id'],
+        pid1,
+      );
+      expect(
+        db.select('SELECT COUNT(*) c FROM patients').first['c'],
+        patCount1,
+      );
     });
   });
 
@@ -647,10 +711,12 @@ void main() {
     late ProviderContainer c;
     setUp(() {
       tmp = Directory.systemTemp.createTempSync('m90e_');
-      c = ProviderContainer(overrides: [
-        staffAdminSession(),
-        dbDirProvider.overrideWithValue(tmp.path),
-      ]);
+      c = ProviderContainer(
+        overrides: [
+          staffAdminSession(),
+          dbDirProvider.overrideWithValue(tmp.path),
+        ],
+      );
     });
     tearDown(() {
       c.dispose();
@@ -661,14 +727,26 @@ void main() {
       final repos = c.read(reposProvider);
       // سميّان بهاتفين مختلفين، لكلٍّ سجلٌّ في العيادة نفسها.
       repos.records.upsertLocal({
-        'id': 'a', 'name': 'محمد علي', 'patient_name': 'محمد علي',
-        'clinic': 'الصفوة', 'phone': '0911111111', 'service': 'حشو',
-        'date': '2026-07-20', 'amount': 100, 'payment': 'كاش',
+        'id': 'a',
+        'name': 'محمد علي',
+        'patient_name': 'محمد علي',
+        'clinic': 'الصفوة',
+        'phone': '0911111111',
+        'service': 'حشو',
+        'date': '2026-07-20',
+        'amount': 100,
+        'payment': 'كاش',
       });
       repos.records.upsertLocal({
-        'id': 'b', 'name': 'محمد علي', 'patient_name': 'محمد علي',
-        'clinic': 'الصفوة', 'phone': '0922222222', 'service': 'حشو',
-        'date': '2026-07-21', 'amount': 250, 'payment': 'كاش',
+        'id': 'b',
+        'name': 'محمد علي',
+        'patient_name': 'محمد علي',
+        'clinic': 'الصفوة',
+        'phone': '0922222222',
+        'service': 'حشو',
+        'date': '2026-07-21',
+        'amount': 250,
+        'payment': 'كاش',
       });
 
       // تعديل اسم هوية الهاتف الأول فقط.
@@ -684,29 +762,52 @@ void main() {
 
       final a = repos.records.getById('a')!;
       final b = repos.records.getById('b')!;
-      expect(a['name'], 'محمد علي الأب', reason: 'هوية الهاتف الأول تُعاد تسميتها');
-      expect(b['name'], 'محمد علي',
-          reason: 'السميّ (الهاتف الثاني) لم يُمس — عزل الاكتساح');
+      expect(
+        a['name'],
+        'محمد علي الأب',
+        reason: 'هوية الهاتف الأول تُعاد تسميتها',
+      );
+      expect(
+        b['name'],
+        'محمد علي',
+        reason: 'السميّ (الهاتف الثاني) لم يُمس — عزل الاكتساح',
+      );
     });
 
     test('المعلومات الطبية تتبع الهوية المفتوحة (هاتفها)', () {
       // كتابةٌ لهوية الهاتف الأول، وقراءةٌ بهاتف الثاني ⇒ لا تسرّب.
       final medA = medicalScopedRead(
-        <String, Object?>{}, 'محمد علي', 'الصفوة', '0911111111');
+        <String, Object?>{},
+        'محمد علي',
+        'الصفوة',
+        '0911111111',
+      );
       expect(medA, anyOf(isNull, isEmpty));
       final written = {
-        'patientMedical': _medWrite(
-          'محمد علي', 'الصفوة', '0911111111', {'allergy': 'بنسلين'}),
+        'patientMedical': _medWrite('محمد علي', 'الصفوة', '0911111111', {
+          'allergy': 'بنسلين',
+        }),
       };
       // القراءة بهاتف الهوية الأولى تجد الحساسية.
       final r1 = medicalScopedRead(
-        written['patientMedical'], 'محمد علي', 'الصفوة', '0911111111');
+        written['patientMedical'],
+        'محمد علي',
+        'الصفوة',
+        '0911111111',
+      );
       expect((r1 as Map)['allergy'], 'بنسلين');
       // القراءة بهاتف السميّ (الثاني) لا تجدها — عزل طبي.
       final r2 = medicalScopedRead(
-        written['patientMedical'], 'محمد علي', 'الصفوة', '0922222222');
-      expect(r2, anyOf(isNull, isEmpty),
-          reason: 'طبية السميّ لا تُقرأ بهاتف سميّه');
+        written['patientMedical'],
+        'محمد علي',
+        'الصفوة',
+        '0922222222',
+      );
+      expect(
+        r2,
+        anyOf(isNull, isEmpty),
+        reason: 'طبية السميّ لا تُقرأ بهاتف سميّه',
+      );
     });
 
     test('خطة العلاج تتبع الهوية المفتوحة (هاتفها)', () {
@@ -718,17 +819,28 @@ void main() {
       expect(s1.map((s) => s.desc), contains('حشو العصب'));
       // السميّ (الهاتف الثاني) لا يرى خطة سميّه.
       final s2 = tp.read('محمد علي', 'الصفوة', phone: '0922222222');
-      expect(s2.any((s) => s.desc == 'حشو العصب'), isFalse,
-          reason: 'خطة السميّ معزولة بهاتفه');
+      expect(
+        s2.any((s) => s.desc == 'حشو العصب'),
+        isFalse,
+        reason: 'خطة السميّ معزولة بهاتفه',
+      );
     });
 
     test('رفع أشعة لهوية لا يظهر لسميّها (عزل المعرض + صف xrays)', () {
       final repos = c.read(reposProvider);
       // صفّ أشعة لكلّ سميّ (عبر المستودع، بهاتف كلٍّ منهما).
-      repos.xrays.addXray('محمد علي', 'k_a',
-          clinic: 'الصفوة', phone: '0911111111');
-      repos.xrays.addXray('محمد علي', 'k_b',
-          clinic: 'الصفوة', phone: '0922222222');
+      repos.xrays.addXray(
+        'محمد علي',
+        'k_a',
+        clinic: 'الصفوة',
+        phone: '0911111111',
+      );
+      repos.xrays.addXray(
+        'محمد علي',
+        'k_b',
+        clinic: 'الصفوة',
+        phone: '0922222222',
+      );
 
       // استعلام صفوف الهوية الأولى: k_a فقط.
       final rowsA = repos.xrays
@@ -736,8 +848,11 @@ void main() {
           .map((r) => r['id'])
           .toSet();
       expect(rowsA, contains('k_a'));
-      expect(rowsA.contains('k_b'), isFalse,
-          reason: 'صف أشعة السميّ لا يظهر لهوية غيره');
+      expect(
+        rowsA.contains('k_b'),
+        isFalse,
+        reason: 'صف أشعة السميّ لا يظهر لهوية غيره',
+      );
 
       final rowsB = repos.xrays
           .getByClinicPatient('الصفوة', 'محمد علي', phone: '0922222222')
@@ -751,7 +866,11 @@ void main() {
 
 /// كتابة طبية موضعية (يُبقي الاختبار مستقلاً عن دالة الواجهة).
 Map<String, Object?> _medWrite(
-    String name, String clinic, String phone, Object? value) {
+  String name,
+  String clinic,
+  String phone,
+  Object? value,
+) {
   // مفتاح الهوية «اسم|عيادة|هاتف» — توأم medicalScopedWrite.
   final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');
   final key = digits.isEmpty ? '$name|$clinic' : '$name|$clinic|$digits';

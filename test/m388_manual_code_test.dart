@@ -69,10 +69,11 @@ void main() {
           jsonEncode({
             'enforce': true,
             'status': 'active',
-            'expires_at':
-                DateTime.now().add(const Duration(days: 30)).toIso8601String(),
+            'expires_at': DateTime.now()
+                .add(const Duration(days: 30))
+                .toIso8601String(),
             'features': const <String, Object?>{},
-          })
+          }),
         ],
       );
     });
@@ -84,92 +85,124 @@ void main() {
     });
 
     String? codeOf(String id) {
-      final r =
-          db.queryFirst('SELECT file_code FROM patients WHERE id = ?', [id]);
+      final r = db.queryFirst('SELECT file_code FROM patients WHERE id = ?', [
+        id,
+      ]);
       final v = '${r?['file_code'] ?? ''}'.trim();
       return v.isEmpty ? null : v;
     }
 
     test('يمنح رقماً لملفٍّ بلا رقم', () {
       repos.patients.upsertLocal({'id': 'سالم', 'name': 'سالم'});
-      expect(repos.patients.setFileCodeManually('سالم', '150AB'),
-          SetFileCodeOutcome.assigned);
+      expect(
+        repos.patients.setFileCodeManually('سالم', '150AB'),
+        SetFileCodeOutcome.assigned,
+      );
       expect(codeOf('سالم'), '150AB');
     });
 
     test('يطبّع ما كُتب: أحرفٌ صغيرةٌ وشرطاتٌ وأرقامٌ عربية', () {
       repos.patients.upsertLocal({'id': 'سالم', 'name': 'سالم'});
       // البطاقةُ تُقرأ بالعين وتُكتب باليد ⇒ الصورُ الثلاثُ لرقمٍ واحد.
-      expect(repos.patients.setFileCodeManually('سالم', ' 150-ab '),
-          SetFileCodeOutcome.assigned);
+      expect(
+        repos.patients.setFileCodeManually('سالم', ' 150-ab '),
+        SetFileCodeOutcome.assigned,
+      );
       expect(codeOf('سالم'), '150AB');
-      expect(repos.patients.setFileCodeManually('سالم', '١٥١AB'),
-          SetFileCodeOutcome.replaced);
+      expect(
+        repos.patients.setFileCodeManually('سالم', '١٥١AB'),
+        SetFileCodeOutcome.replaced,
+      );
       expect(codeOf('سالم'), '151AB');
     });
 
     test('🔴 يرفض رقماً مأخوذاً لمريضٍ آخر — ولا يمسّ ملفَّ أيٍّ منهما', () {
-      repos.patients
-          .upsertLocal({'id': 'سالم', 'name': 'سالم', 'file_code': '150AB'});
-      repos.patients
-          .upsertLocal({'id': 'هدى', 'name': 'هدى', 'file_code': '151CD'});
+      repos.patients.upsertLocal({
+        'id': 'سالم',
+        'name': 'سالم',
+        'file_code': '150AB',
+      });
+      repos.patients.upsertLocal({
+        'id': 'هدى',
+        'name': 'هدى',
+        'file_code': '151CD',
+      });
 
-      expect(repos.patients.setFileCodeManually('هدى', '150AB'),
-          SetFileCodeOutcome.taken);
+      expect(
+        repos.patients.setFileCodeManually('هدى', '150AB'),
+        SetFileCodeOutcome.taken,
+      );
       // ولا الرقمان تبدّلا ولا أحدُهما ضاع.
       expect(codeOf('سالم'), '150AB');
       expect(codeOf('هدى'), '151CD');
     });
 
     test('🔴 يرفض رقمَ ملفٍّ **محذوف** — بطاقتُه ما زالت في جيبٍ ما', () {
-      repos.patients
-          .upsertLocal({'id': 'سالم', 'name': 'سالم', 'file_code': '150AB'});
+      repos.patients.upsertLocal({
+        'id': 'سالم',
+        'name': 'سالم',
+        'file_code': '150AB',
+      });
       repos.patients.delete('سالم');
       repos.patients.upsertLocal({'id': 'هدى', 'name': 'هدى'});
 
-      expect(repos.patients.setFileCodeManually('هدى', '150AB'),
-          SetFileCodeOutcome.taken,
-          reason: '🔴 رقمٌ مُعادُ المنحِ يجعل ورقةً قديمةً تفتح ملفَّ غيرِ '
-              'صاحبها');
+      expect(
+        repos.patients.setFileCodeManually('هدى', '150AB'),
+        SetFileCodeOutcome.taken,
+        reason:
+            '🔴 رقمٌ مُعادُ المنحِ يجعل ورقةً قديمةً تفتح ملفَّ غيرِ '
+            'صاحبها',
+      );
       expect(codeOf('هدى'), isNull);
     });
 
-    test('🔴 والملفُّ المحذوفُ ثمّ المُعادُ يستعيد رقمَه (أُصلح في م389/أ)', () {
-      // ══════════════════════════════════════════════════════════════════
-      //  كُتب هذا الاختبارُ أوّلاً يتوقّع «assigned» — وسقط. والقياسُ أظهر
-      //  أنّ التوقّعَ كان خاطئاً لا الكود:
-      //
-      //  `upsertLocal` **لا يُعيد `_deleted` إلى صفرٍ إطلاقاً** (مقيسٌ
-      //  بمِسبارٍ حقيقيّ). ⇒ مريضٌ حُذف ملفُّه ثمّ أُعيد بالاسمِ نفسِه:
-      //    • `getById` يعيد null
-      //    • `getAll` يعيد صفراً
-      //    • `searchByName` يعيد صفراً
-      //  أي أنّ صفَّه (هاتفُه ورقمُه وآخرُ زيارته) **شبحٌ لا يُقرأ**.
-      //
-      //  🔴 وهذا جذرٌ أوسعُ من رقمِ الملفّ: يمسّ منفذَ الكتابةِ الوحيدَ
-      //  لكلِّ الجداول، وإصلاحُه بعثٌ (`resurrection`) في دلالةِ شواهد
-      //  القبور — فيلزمه حزمتُه وشواهدُه، **وأُبلغ به ولا أوسّع الأمر**.
-      //
-      //  ✅ **والحارسُ عمل كما صُمّم**: كُتب أوّلاً يُثبّت الواقعَ المعطوبَ
-      //  مع سطرٍ يقول «لو صار غيرَ فارغٍ فقد أُصلح الجذرُ — راجع القرار».
-      //  وأمر المالكُ بحلِّه مع المرحلة ٣ ⇒ أُصلح في م389/أ (إحياءُ الصفِّ
-      //  المقبورِ في منفذ الكتابة)، **فسقط هذا الحارسُ وحدَه** من ٣٬٠٤٠
-      //  اختباراً — وذلك دليلُ صفرِ انحدارٍ من لمسِ منفذٍ يخدم كلَّ الجداول.
-      //  وهو الآن يحرس السلوكَ الصحيح.
-      // ══════════════════════════════════════════════════════════════════
-      repos.patients
-          .upsertLocal({'id': 'سالم', 'name': 'سالم', 'file_code': '150AB'});
-      repos.patients.delete('سالم');
-      repos.patients.upsertLocal({'id': 'سالم', 'name': 'سالم'});
+    test(
+      '🔴 والملفُّ المحذوفُ ثمّ المُعادُ يستعيد رقمَه (أُصلح في م389/أ)',
+      () {
+        // ══════════════════════════════════════════════════════════════════
+        //  كُتب هذا الاختبارُ أوّلاً يتوقّع «assigned» — وسقط. والقياسُ أظهر
+        //  أنّ التوقّعَ كان خاطئاً لا الكود:
+        //
+        //  `upsertLocal` **لا يُعيد `_deleted` إلى صفرٍ إطلاقاً** (مقيسٌ
+        //  بمِسبارٍ حقيقيّ). ⇒ مريضٌ حُذف ملفُّه ثمّ أُعيد بالاسمِ نفسِه:
+        //    • `getById` يعيد null
+        //    • `getAll` يعيد صفراً
+        //    • `searchByName` يعيد صفراً
+        //  أي أنّ صفَّه (هاتفُه ورقمُه وآخرُ زيارته) **شبحٌ لا يُقرأ**.
+        //
+        //  🔴 وهذا جذرٌ أوسعُ من رقمِ الملفّ: يمسّ منفذَ الكتابةِ الوحيدَ
+        //  لكلِّ الجداول، وإصلاحُه بعثٌ (`resurrection`) في دلالةِ شواهد
+        //  القبور — فيلزمه حزمتُه وشواهدُه، **وأُبلغ به ولا أوسّع الأمر**.
+        //
+        //  ✅ **والحارسُ عمل كما صُمّم**: كُتب أوّلاً يُثبّت الواقعَ المعطوبَ
+        //  مع سطرٍ يقول «لو صار غيرَ فارغٍ فقد أُصلح الجذرُ — راجع القرار».
+        //  وأمر المالكُ بحلِّه مع المرحلة ٣ ⇒ أُصلح في م389/أ (إحياءُ الصفِّ
+        //  المقبورِ في منفذ الكتابة)، **فسقط هذا الحارسُ وحدَه** من ٣٬٠٤٠
+        //  اختباراً — وذلك دليلُ صفرِ انحدارٍ من لمسِ منفذٍ يخدم كلَّ الجداول.
+        //  وهو الآن يحرس السلوكَ الصحيح.
+        // ══════════════════════════════════════════════════════════════════
+        repos.patients.upsertLocal({
+          'id': 'سالم',
+          'name': 'سالم',
+          'file_code': '150AB',
+        });
+        repos.patients.delete('سالم');
+        repos.patients.upsertLocal({'id': 'سالم', 'name': 'سالم'});
 
-      expect(repos.patients.getById('سالم'), isNotNull,
-          reason: '🔴 الصفُّ ما زال شبحاً بعد إعادة الإدخال');
-      // ورقمُه القديمُ ما زال له وحدَه ⇒ يُقبل بلا رفضِ «مأخوذ».
-      expect(repos.patients.setFileCodeManually('سالم', '150AB'),
+        expect(
+          repos.patients.getById('سالم'),
+          isNotNull,
+          reason: '🔴 الصفُّ ما زال شبحاً بعد إعادة الإدخال',
+        );
+        // ورقمُه القديمُ ما زال له وحدَه ⇒ يُقبل بلا رفضِ «مأخوذ».
+        expect(
+          repos.patients.setFileCodeManually('سالم', '150AB'),
           anyOf(SetFileCodeOutcome.assigned, SetFileCodeOutcome.unchanged),
-          reason: '🔴 رُفض على المالكِ رقمُ ملفِّه هو');
-      expect(codeOf('سالم'), '150AB');
-    });
+          reason: '🔴 رُفض على المالكِ رقمُ ملفِّه هو',
+        );
+        expect(codeOf('سالم'), '150AB');
+      },
+    );
 
     test('🔴 سميّان بهاتفَين مختلفَين يتقاسمان رقماً = تعارضٌ **يُعرض**', () {
       // ══════════════════════════════════════════════════════════════════
@@ -180,13 +213,15 @@ void main() {
       //  يريد المالكُ رؤيتها: شخصان مختلفان ببطاقةٍ واحدة.
       // ══════════════════════════════════════════════════════════════════
       db.execute(
-          'INSERT INTO patients(id, name, phone, file_code, _deleted) VALUES '
-          "('p:0911234:سالم','سالم','0911234','150AB',0), "
-          "('p:0925678:سالم','سالم','0925678','150AB',0)");
+        'INSERT INTO patients(id, name, phone, file_code, _deleted) VALUES '
+        "('p:0911234:سالم','سالم','0911234','150AB',0), "
+        "('p:0925678:سالم','سالم','0925678','150AB',0)",
+      );
 
       final dups = repos.patients.duplicateFileCodes();
-      expect(dups.keys.toList(), ['150AB'],
-          reason: '🔴 سميّان ببطاقةٍ واحدةٍ ولا تنبيه');
+      expect(dups.keys.toList(), [
+        '150AB',
+      ], reason: '🔴 سميّان ببطاقةٍ واحدةٍ ولا تنبيه');
       expect(dups['150AB']!.length, 2);
       // ويُميَّزان بآخرِ أربعةٍ من الهاتف — «سالم · سالم» لا يفيد شيئاً.
       expect(dups['150AB'], ['سالم (1234)', 'سالم (5678)']);
@@ -195,21 +230,37 @@ void main() {
     test('يفرّق «الصيغةُ خطأ» عن «مأخوذ» عن «لا مريض»', () {
       repos.patients.upsertLocal({'id': 'سالم', 'name': 'سالم'});
       // 🔴 ثلاثةُ أخطاءٍ لها **ثلاثةُ علاجاتٍ مختلفة** ⇒ لا تُجمع في «فشل».
-      expect(repos.patients.setFileCodeManually('سالم', '99AB'),
-          SetFileCodeOutcome.badFormat, reason: 'أقلُّ تسلسلٍ 100');
-      expect(repos.patients.setFileCodeManually('سالم', '150'),
-          SetFileCodeOutcome.badFormat, reason: 'رقمٌ بلا لاحقةٍ ليس رقمَ ملف');
-      expect(repos.patients.setFileCodeManually('سالم', '150AI'),
-          SetFileCodeOutcome.badFormat, reason: 'I محذوفةٌ لالتباسها بـ1');
-      expect(repos.patients.setFileCodeManually('لا-أحد', '150AB'),
-          SetFileCodeOutcome.noSuchPatient);
+      expect(
+        repos.patients.setFileCodeManually('سالم', '99AB'),
+        SetFileCodeOutcome.badFormat,
+        reason: 'أقلُّ تسلسلٍ 100',
+      );
+      expect(
+        repos.patients.setFileCodeManually('سالم', '150'),
+        SetFileCodeOutcome.badFormat,
+        reason: 'رقمٌ بلا لاحقةٍ ليس رقمَ ملف',
+      );
+      expect(
+        repos.patients.setFileCodeManually('سالم', '150AI'),
+        SetFileCodeOutcome.badFormat,
+        reason: 'I محذوفةٌ لالتباسها بـ1',
+      );
+      expect(
+        repos.patients.setFileCodeManually('لا-أحد', '150AB'),
+        SetFileCodeOutcome.noSuchPatient,
+      );
     });
 
     test('كتابةُ الرقمِ الحاليِّ نفسِه = لا عمل', () {
-      repos.patients
-          .upsertLocal({'id': 'سالم', 'name': 'سالم', 'file_code': '150AB'});
-      expect(repos.patients.setFileCodeManually('سالم', '150ab'),
-          SetFileCodeOutcome.unchanged);
+      repos.patients.upsertLocal({
+        'id': 'سالم',
+        'name': 'سالم',
+        'file_code': '150AB',
+      });
+      expect(
+        repos.patients.setFileCodeManually('سالم', '150ab'),
+        SetFileCodeOutcome.unchanged,
+      );
       expect(codeOf('سالم'), '150AB');
     });
 
@@ -232,13 +283,16 @@ void main() {
                 .subtract(const Duration(days: 3))
                 .toIso8601String(),
             'features': const <String, Object?>{},
-          })
+          }),
         ],
       );
 
       final out = repos.patients.setFileCodeManually('سالم', '150AB');
-      expect(out, SetFileCodeOutcome.readOnly,
-          reason: '🔴 كُتب رقمٌ ووضعُ القراءة نافذ');
+      expect(
+        out,
+        SetFileCodeOutcome.readOnly,
+        reason: '🔴 كُتب رقمٌ ووضعُ القراءة نافذ',
+      );
       expect(codeOf('سالم'), isNull);
       // ورسالتُها تعطي المخرجَ لا الحجبَ وحدَه.
       final msg = fileCodeOutcomeMessage(out, '150AB');
@@ -247,45 +301,73 @@ void main() {
 
     test('🔴 تغييرُ الرقمِ لا يمسّ قرشاً ولا سجلاً', () {
       // القاعدةُ الأولى في المشروع: لا رقمَ ماليَّ يتغيّر بقرش.
-      repos.patients
-          .upsertLocal({'id': 'سالم', 'name': 'سالم', 'file_code': '150AB'});
+      repos.patients.upsertLocal({
+        'id': 'سالم',
+        'name': 'سالم',
+        'file_code': '150AB',
+      });
       repos.records.upsertLocal({
-        'id': 'r1', 'name': 'سالم', 'clinic': 'ع1',
-        'date': '2026-01-01', 'amount': 137.25, 'paid': 40.75,
+        'id': 'r1',
+        'name': 'سالم',
+        'clinic': 'ع1',
+        'date': '2026-01-01',
+        'amount': 137.25,
+        'paid': 40.75,
       });
       repos.debts.upsertLocal({
-        'id': 'd1', 'name': 'سالم', 'clinic': 'ع1',
-        'total_amount': 500.50, 'paid_amount': 100.25, 'remaining': 400.25,
+        'id': 'd1',
+        'name': 'سالم',
+        'clinic': 'ع1',
+        'total_amount': 500.50,
+        'paid_amount': 100.25,
+        'remaining': 400.25,
       });
       final beforeRec = jsonEncode(repos.records.getAll());
       final beforeDebt = jsonEncode(repos.debts.getAll());
 
-      expect(repos.patients.setFileCodeManually('سالم', '999ZY'),
-          SetFileCodeOutcome.replaced);
+      expect(
+        repos.patients.setFileCodeManually('سالم', '999ZY'),
+        SetFileCodeOutcome.replaced,
+      );
 
-      expect(jsonEncode(repos.records.getAll()), beforeRec,
-          reason: '🔴 سجلٌّ تغيّر بتغيير رقمِ ملفّ');
-      expect(jsonEncode(repos.debts.getAll()), beforeDebt,
-          reason: '🔴 دينٌ تغيّر بتغيير رقمِ ملفّ');
+      expect(
+        jsonEncode(repos.records.getAll()),
+        beforeRec,
+        reason: '🔴 سجلٌّ تغيّر بتغيير رقمِ ملفّ',
+      );
+      expect(
+        jsonEncode(repos.debts.getAll()),
+        beforeDebt,
+        reason: '🔴 دينٌ تغيّر بتغيير رقمِ ملفّ',
+      );
     });
 
     test('الرقمُ الجديدُ يفتح الملفَّ، والقديمُ لا يفتح شيئاً', () {
-      repos.patients
-          .upsertLocal({'id': 'سالم', 'name': 'سالم', 'file_code': '150AB'});
+      repos.patients.upsertLocal({
+        'id': 'سالم',
+        'name': 'سالم',
+        'file_code': '150AB',
+      });
       repos.patients.setFileCodeManually('سالم', '160CD');
-      expect(repos.patients.byFileCode('160CD').map((r) => r['name']).toList(),
-          ['سالم']);
-      expect(repos.patients.byFileCode('150AB'), isEmpty,
-          reason: 'الرقمُ القديمُ ما زال يفتح الملفَّ ⇒ رقمان لملفٍّ واحد');
+      expect(
+        repos.patients.byFileCode('160CD').map((r) => r['name']).toList(),
+        ['سالم'],
+      );
+      expect(
+        repos.patients.byFileCode('150AB'),
+        isEmpty,
+        reason: 'الرقمُ القديمُ ما زال يفتح الملفَّ ⇒ رقمان لملفٍّ واحد',
+      );
     });
 
     // ── ⑥ كشفُ التكرار ─────────────────────────────────────────────────
     test('🔴 يكشف رقماً يحمله مريضان — ولا يدمج ولا يغيّر شيئاً', () {
       // هذه هي الحالةُ التي تقع بين جهازَين مقطوعَين عن الشبكة.
       db.execute(
-          "INSERT INTO patients(id, name, file_code, _deleted) "
-          "VALUES ('سالم','سالم','150AB',0), ('هدى','هدى','150AB',0), "
-          "('علي','علي','151CD',0)");
+        "INSERT INTO patients(id, name, file_code, _deleted) "
+        "VALUES ('سالم','سالم','150AB',0), ('هدى','هدى','150AB',0), "
+        "('علي','علي','151CD',0)",
+      );
 
       final dups = repos.patients.duplicateFileCodes();
       expect(dups.keys.toList(), ['150AB']);
@@ -296,10 +378,16 @@ void main() {
     });
 
     test('لا تكرارَ = خريطةٌ فارغة', () {
-      repos.patients
-          .upsertLocal({'id': 'سالم', 'name': 'سالم', 'file_code': '150AB'});
-      repos.patients
-          .upsertLocal({'id': 'هدى', 'name': 'هدى', 'file_code': '151CD'});
+      repos.patients.upsertLocal({
+        'id': 'سالم',
+        'name': 'سالم',
+        'file_code': '150AB',
+      });
+      repos.patients.upsertLocal({
+        'id': 'هدى',
+        'name': 'هدى',
+        'file_code': '151CD',
+      });
       expect(repos.patients.duplicateFileCodes(), isEmpty);
     });
 
@@ -307,18 +395,25 @@ void main() {
       // ⚠️ خطأٌ متوقَّعٌ لو رُشِّح بـ`file_code` بلا فحصِ الفراغ: كلُّ من لا
       //  رقمَ له يبدو حاملاً للرقم «الفارغ» نفسِه ⇒ تنبيهٌ كاذبٌ لـ1400 ملفّ.
       db.execute(
-          "INSERT INTO patients(id, name, file_code, _deleted) "
-          "VALUES ('أ','أ','',0), ('ب','ب','',0)");
+        "INSERT INTO patients(id, name, file_code, _deleted) "
+        "VALUES ('أ','أ','',0), ('ب','ب','',0)",
+      );
       db.execute("INSERT INTO patients(id, name, _deleted) VALUES ('ج','ج',0)");
       expect(repos.patients.duplicateFileCodes(), isEmpty);
     });
 
     test('صفٌّ محذوفٌ لا يُنتج تنبيهَ تكرارٍ كاذباً', () {
-      repos.patients
-          .upsertLocal({'id': 'سالم', 'name': 'سالم', 'file_code': '150AB'});
+      repos.patients.upsertLocal({
+        'id': 'سالم',
+        'name': 'سالم',
+        'file_code': '150AB',
+      });
       repos.patients.delete('سالم');
-      repos.patients
-          .upsertLocal({'id': 'هدى', 'name': 'هدى', 'file_code': '150AB'});
+      repos.patients.upsertLocal({
+        'id': 'هدى',
+        'name': 'هدى',
+        'file_code': '150AB',
+      });
       // الرقمُ **مأخوذٌ** (فلا يُمنح لثالث) لكنه **ليس تعارضاً قائماً**
       // يُقلق المالك: ملفٌّ واحدٌ فقط يحمله حيّاً.
       expect(repos.patients.fileCodeTaken('150AB'), isTrue);
@@ -327,9 +422,10 @@ void main() {
 
     test('الترتيبُ ثابتٌ بين العروض — لا قائمةٌ تتراقص', () {
       db.execute(
-          "INSERT INTO patients(id, name, file_code, _deleted) VALUES "
-          "('د','د','300AA',0), ('هـ','هـ','300AA',0), "
-          "('و','و','200AA',0), ('ز','ز','200AA',0)");
+        "INSERT INTO patients(id, name, file_code, _deleted) VALUES "
+        "('د','د','300AA',0), ('هـ','هـ','300AA',0), "
+        "('و','و','200AA',0), ('ز','ز','200AA',0)",
+      );
       final a = repos.patients.duplicateFileCodes();
       final b = repos.patients.duplicateFileCodes();
       expect(a.keys.toList(), b.keys.toList());
@@ -338,8 +434,9 @@ void main() {
 
     test('otherHoldersOf لا يعدّ المريضَ نفسَه حاملاً آخر', () {
       db.execute(
-          "INSERT INTO patients(id, name, file_code, _deleted) VALUES "
-          "('سالم','سالم','150AB',0), ('هدى','هدى','150AB',0)");
+        "INSERT INTO patients(id, name, file_code, _deleted) VALUES "
+        "('سالم','سالم','150AB',0), ('هدى','هدى','150AB',0)",
+      );
       // نُقاس عبر المستودع مباشرةً (الدالّةُ غلافُ `ref` على هذا الاستعلام).
       final holders = repos.patients
           .byFileCode('150AB')
@@ -359,19 +456,30 @@ void main() {
         SetFileCodeOutcome.badFormat,
         SetFileCodeOutcome.taken,
         SetFileCodeOutcome.noSuchPatient,
+        SetFileCodeOutcome.stale,
         SetFileCodeOutcome.readOnly,
         SetFileCodeOutcome.writeFailed,
       ];
       // فعلٌ أمريٌّ واحدٌ على الأقلّ في كلِّ رسالة — لا «فشل» عارية.
       const verbs = [
-        'اكتب', 'ابحث', 'اختر', 'أعد', 'جدّد', 'أغلق', 'تحقق', 'أبلغ',
-        'الصيغة'
+        'اكتب',
+        'ابحث',
+        'اختر',
+        'أعد',
+        'جدّد',
+        'أغلق',
+        'تحقق',
+        'أبلغ',
+        'الصيغة',
       ];
       for (final o in rejects) {
         final msg = fileCodeOutcomeMessage(o, '150AB');
         expect(msg.trim(), isNotEmpty);
-        expect(verbs.any(msg.contains), isTrue,
-            reason: '🔴 رسالةُ $o تحجب بلا مخرج: «$msg»');
+        expect(
+          verbs.any(msg.contains),
+          isTrue,
+          reason: '🔴 رسالةُ $o تحجب بلا مخرج: «$msg»',
+        );
       }
     });
 
@@ -390,8 +498,11 @@ void main() {
 
     test('كلُّ حالةٍ لها رسالةٌ — لا حالةَ صامتة', () {
       for (final o in SetFileCodeOutcome.values) {
-        expect(fileCodeOutcomeMessage(o, '150AB').trim(), isNotEmpty,
-            reason: 'الحالةُ $o بلا رسالة');
+        expect(
+          fileCodeOutcomeMessage(o, '150AB').trim(),
+          isNotEmpty,
+          reason: 'الحالةُ $o بلا رسالة',
+        );
       }
     });
 
@@ -403,6 +514,7 @@ void main() {
         SetFileCodeOutcome.badFormat,
         SetFileCodeOutcome.taken,
         SetFileCodeOutcome.noSuchPatient,
+        SetFileCodeOutcome.stale,
         SetFileCodeOutcome.readOnly,
         SetFileCodeOutcome.writeFailed,
       ]) {
@@ -429,14 +541,17 @@ void main() {
       List<({String id, String code})> extra = const [],
     }) async {
       debugForceDesktopUi = desktop;
-      tester.view.physicalSize =
-          desktop ? const Size(1400, 900) : const Size(420, 1400);
+      tester.view.physicalSize = desktop
+          ? const Size(1400, 900)
+          : const Size(420, 1400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
-      final s = ProviderContainer(overrides: [
-        staffAdminSession(),
-        dbDirProvider.overrideWithValue(tmp.path),
-      ]);
+      final s = ProviderContainer(
+        overrides: [
+          staffAdminSession(),
+          dbDirProvider.overrideWithValue(tmp.path),
+        ],
+      );
       final auth = s.read(authServiceProvider);
       await auth.register('doc@clinic.ly', 'secret12');
       await auth.login('doc@clinic.ly', 'secret12', remember: true);
@@ -453,8 +568,11 @@ void main() {
         'file_code': ?code,
       });
       for (final e in extra) {
-        repos.patients
-            .upsertLocal({'id': e.id, 'name': e.id, 'file_code': e.code});
+        repos.patients.upsertLocal({
+          'id': e.id,
+          'name': e.id,
+          'file_code': e.code,
+        });
       }
       s.dispose();
       await tester.pumpWidget(
@@ -479,161 +597,217 @@ void main() {
       );
     }
 
-    testWidgets('🔴 مسلكُ الكتابةِ اليدويّةِ موجودٌ ولمَن له رقمٌ ولمَن لا',
-        (tester) async {
+    Future<void> openManual(WidgetTester tester) async {
+      final target = find.byKey(const Key('pp-file-code-edit-target'));
+      expect(target, findsOneWidget);
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('file-code-manual')), findsOneWidget);
+    }
+
+    testWidgets('🔴 مسلكُ الكتابةِ اليدويّةِ موجودٌ ولمَن له رقمٌ ولمَن لا', (
+      tester,
+    ) async {
       await bootProfile(tester);
-      expect(find.byKey(const Key('pp-file-code-manual')), findsOneWidget,
-          reason: 'ملفٌّ بلا رقمٍ ولا مسلكَ لكتابة رقمِ بطاقةٍ مطبوعة');
+      expect(
+        find.byKey(const Key('pp-file-code-edit-target')),
+        findsOneWidget,
+        reason: 'ملفٌّ بلا رقمٍ ولا مسلكَ لكتابة رقمِ بطاقةٍ مطبوعة',
+      );
     });
 
-    testWidgets('ولمَن له رقمٌ سلفاً — مطلبُ «يمكن تعديل الكود»',
-        (tester) async {
+    testWidgets('ولمَن له رقمٌ سلفاً — مطلبُ «يمكن تعديل الكود»', (
+      tester,
+    ) async {
       await bootProfile(tester, code: '150AB');
-      expect(find.byKey(const Key('pp-file-code-manual')), findsOneWidget);
+      expect(find.byKey(const Key('pp-file-code-edit-target')), findsOneWidget);
       // ولمسُ الرقمِ نفسِه يبقى للطباعة — الفعلان لا يُخلطان.
       expect(find.byKey(const Key('pp-file-code')), findsOneWidget);
     });
 
     testWidgets('🔴 وعلى المكتب أيضاً — تحقّقُ م240', (tester) async {
       await bootProfile(tester, code: '150AB', desktop: true);
-      expect(find.byKey(const Key('pp-file-code-manual')), findsOneWidget,
-          reason: '🔴 المكتبُ بلا مسلكِ تعديلٍ ⇒ نصفُ المستخدمين محجوبون');
+      expect(
+        find.byKey(const Key('pp-file-code-edit-target')),
+        findsOneWidget,
+        reason: '🔴 المكتبُ بلا مسلكِ تعديلٍ ⇒ نصفُ المستخدمين محجوبون',
+      );
     });
 
     testWidgets('لمسُه يفتح البطاقةَ وفيها حقلُ الرقم', (tester) async {
       await bootProfile(tester);
-      await tester.tap(find.byKey(const Key('pp-file-code-manual')));
-      await tester.pumpAndSettle();
+      await openManual(tester);
       expect(find.byKey(const Key('file-code-manual')), findsOneWidget);
       expect(find.byKey(const Key('file-code-manual-field')), findsOneWidget);
     });
 
     testWidgets('كتابةُ رقمٍ حرٍّ تمنحه فعلاً', (tester) async {
       final c = await bootProfile(tester);
-      await tester.tap(find.byKey(const Key('pp-file-code-manual')));
-      await tester.pumpAndSettle();
+      await openManual(tester);
       await tester.enterText(
-          find.byKey(const Key('file-code-manual-field')), '150ab');
+        find.byKey(const Key('file-code-manual-field')),
+        '150ab',
+      );
       await tester.tap(find.byKey(const Key('file-code-manual-ok')));
       await tester.pumpAndSettle();
-      expect(c.read(reposProvider).patients.getById('سالم')?['file_code'],
-          '150AB');
+      expect(
+        c.read(reposProvider).patients.getById('سالم')?['file_code'],
+        '150AB',
+      );
     });
 
-    testWidgets('🔴 رقمٌ مأخوذٌ يُرفض برسالةٍ فيها مخرجٌ — ولا يُكتب',
-        (tester) async {
-      final c = await bootProfile(tester,
-          extra: [(id: 'هدى', code: '150AB')]);
-      await tester.tap(find.byKey(const Key('pp-file-code-manual')));
-      await tester.pumpAndSettle();
+    testWidgets('🔴 رقمٌ مأخوذٌ يُرفض برسالةٍ فيها مخرجٌ — ولا يُكتب', (
+      tester,
+    ) async {
+      final c = await bootProfile(tester, extra: [(id: 'هدى', code: '150AB')]);
+      await openManual(tester);
       await tester.enterText(
-          find.byKey(const Key('file-code-manual-field')), '150AB');
+        find.byKey(const Key('file-code-manual-field')),
+        '150AB',
+      );
       await tester.tap(find.byKey(const Key('file-code-manual-ok')));
       await tester.pumpAndSettle();
-      expect(c.read(reposProvider).patients.getById('سالم')?['file_code'],
-          anyOf(isNull, ''),
-          reason: '🔴 رقمٌ مأخوذٌ كُتب ⇒ رقمٌ واحدٌ يفتح ملفَّين');
+      expect(
+        c.read(reposProvider).patients.getById('سالم')?['file_code'],
+        anyOf(isNull, ''),
+        reason: '🔴 رقمٌ مأخوذٌ كُتب ⇒ رقمٌ واحدٌ يفتح ملفَّين',
+      );
       expect(find.textContaining('مأخوذ'), findsWidgets);
     });
 
-    testWidgets('🔴 استبدالُ رقمٍ قائمٍ يطلب تأكيداً يذكر البطاقةَ المطبوعة',
-        (tester) async {
+    testWidgets('🔴 استبدالُ رقمٍ قائمٍ يطلب تأكيداً يذكر البطاقةَ المطبوعة', (
+      tester,
+    ) async {
       final c = await bootProfile(tester, code: '150AB');
-      await tester.tap(find.byKey(const Key('pp-file-code-manual')));
-      await tester.pumpAndSettle();
+      await openManual(tester);
       await tester.enterText(
-          find.byKey(const Key('file-code-manual-field')), '160CD');
+        find.byKey(const Key('file-code-manual-field')),
+        '160CD',
+      );
       await tester.tap(find.byKey(const Key('file-code-manual-ok')));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('file-code-manual-confirm')), findsOneWidget,
-          reason: '🔴 رقمٌ استُبدل في صمتٍ ⇒ بطاقةُ المريض تُبطل بلا علمِه');
+      expect(
+        find.byKey(const Key('file-code-manual-confirm')),
+        findsOneWidget,
+        reason: '🔴 رقمٌ استُبدل في صمتٍ ⇒ بطاقةُ المريض تُبطل بلا علمِه',
+      );
       expect(find.textContaining('البطاقة المطبوعة'), findsOneWidget);
       // ولم يُكتب شيءٌ قبل التأكيد.
-      expect(c.read(reposProvider).patients.getById('سالم')?['file_code'],
-          '150AB');
+      expect(
+        c.read(reposProvider).patients.getById('سالم')?['file_code'],
+        '150AB',
+      );
     });
 
     testWidgets('«تراجع» في التأكيد يترك الرقمَ كما هو', (tester) async {
       final c = await bootProfile(tester, code: '150AB');
-      await tester.tap(find.byKey(const Key('pp-file-code-manual')));
-      await tester.pumpAndSettle();
+      await openManual(tester);
       await tester.enterText(
-          find.byKey(const Key('file-code-manual-field')), '160CD');
+        find.byKey(const Key('file-code-manual-field')),
+        '160CD',
+      );
       await tester.tap(find.byKey(const Key('file-code-manual-ok')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('file-code-manual-confirm-no')));
       await tester.pumpAndSettle();
-      expect(c.read(reposProvider).patients.getById('سالم')?['file_code'],
-          '150AB');
+      expect(
+        c.read(reposProvider).patients.getById('سالم')?['file_code'],
+        '150AB',
+      );
     });
 
     testWidgets('و«نعم» يغيّره', (tester) async {
       final c = await bootProfile(tester, code: '150AB');
-      await tester.tap(find.byKey(const Key('pp-file-code-manual')));
-      await tester.pumpAndSettle();
+      await openManual(tester);
       await tester.enterText(
-          find.byKey(const Key('file-code-manual-field')), '160CD');
+        find.byKey(const Key('file-code-manual-field')),
+        '160CD',
+      );
       await tester.tap(find.byKey(const Key('file-code-manual-ok')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('file-code-manual-confirm-yes')));
       await tester.pumpAndSettle();
-      expect(c.read(reposProvider).patients.getById('سالم')?['file_code'],
-          '160CD');
+      expect(
+        c.read(reposProvider).patients.getById('سالم')?['file_code'],
+        '160CD',
+      );
     });
 
-    testWidgets('المنحُ لأوّل مرّةٍ **لا** يطلب تأكيداً — لا شيءَ يُبطل',
-        (tester) async {
+    testWidgets('المنحُ لأوّل مرّةٍ **لا** يطلب تأكيداً — لا شيءَ يُبطل', (
+      tester,
+    ) async {
       await bootProfile(tester);
-      await tester.tap(find.byKey(const Key('pp-file-code-manual')));
-      await tester.pumpAndSettle();
+      await openManual(tester);
       await tester.enterText(
-          find.byKey(const Key('file-code-manual-field')), '150AB');
+        find.byKey(const Key('file-code-manual-field')),
+        '150AB',
+      );
       await tester.tap(find.byKey(const Key('file-code-manual-ok')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('file-code-manual-confirm')), findsNothing,
-          reason: 'تأكيدٌ بلا سببٍ يُدرَّب المستخدمُ على النقرِ بلا قراءة');
+      expect(
+        find.byKey(const Key('file-code-manual-confirm')),
+        findsNothing,
+        reason: 'تأكيدٌ بلا سببٍ يُدرَّب المستخدمُ على النقرِ بلا قراءة',
+      );
     });
 
-    testWidgets('🔴 وحين يتكرّر الرقمُ تُظهر البطاقةُ التنبيهَ — بلا زرِّ دمج',
-        (tester) async {
-      await bootProfile(tester,
-          code: '150AB', extra: [(id: 'هدى', code: '150AB')]);
-      await tester.tap(find.byKey(const Key('pp-file-code-manual')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('file-code-manual-dup')), findsOneWidget);
-      expect(find.textContaining('هدى'), findsWidgets);
-      expect(find.textContaining('لن يُدمج'), findsOneWidget);
-      // 🔴 وصفرُ أزرارِ دمجٍ — قرارُ المالك: «دون دمجٍ تلقائيٍّ للملفّات».
-      expect(find.widgetWithText(TextButton, 'دمج'), findsNothing);
-      expect(find.textContaining('ادمج'), findsNothing);
-    });
+    testWidgets(
+      '🔴 وحين يتكرّر الرقمُ تُظهر البطاقةُ التنبيهَ — بلا زرِّ دمج',
+      (tester) async {
+        await bootProfile(
+          tester,
+          code: '150AB',
+          extra: [(id: 'هدى', code: '150AB')],
+        );
+        await openManual(tester);
+        expect(find.byKey(const Key('file-code-manual-dup')), findsOneWidget);
+        expect(find.textContaining('هدى'), findsWidgets);
+        expect(find.textContaining('لن يُدمج'), findsOneWidget);
+        // 🔴 وصفرُ أزرارِ دمجٍ — قرارُ المالك: «دون دمجٍ تلقائيٍّ للملفّات».
+        expect(find.widgetWithText(TextButton, 'دمج'), findsNothing);
+        expect(find.textContaining('ادمج'), findsNothing);
+      },
+    );
 
     testWidgets('«إلغاء» لا يكتب شيئاً', (tester) async {
       final c = await bootProfile(tester);
-      await tester.tap(find.byKey(const Key('pp-file-code-manual')));
-      await tester.pumpAndSettle();
+      await openManual(tester);
       await tester.enterText(
-          find.byKey(const Key('file-code-manual-field')), '150AB');
+        find.byKey(const Key('file-code-manual-field')),
+        '150AB',
+      );
       await tester.tap(find.byKey(const Key('file-code-manual-cancel')));
       await tester.pumpAndSettle();
-      expect(c.read(reposProvider).patients.getById('سالم')?['file_code'],
-          anyOf(isNull, ''));
+      expect(
+        c.read(reposProvider).patients.getById('سالم')?['file_code'],
+        anyOf(isNull, ''),
+      );
     });
 
-    testWidgets('صيغةٌ خاطئةٌ تُرفض برسالةٍ تشرح الصيغةَ ولا تُكتب',
-        (tester) async {
+    testWidgets('صيغةٌ خاطئةٌ تُرفض برسالةٍ تشرح الصيغةَ ولا تُكتب', (
+      tester,
+    ) async {
       final c = await bootProfile(tester);
-      await tester.tap(find.byKey(const Key('pp-file-code-manual')));
-      await tester.pumpAndSettle();
+      await openManual(tester);
       await tester.enterText(
-          find.byKey(const Key('file-code-manual-field')), 'abc');
+        find.byKey(const Key('file-code-manual-field')),
+        'abc',
+      );
       await tester.tap(find.byKey(const Key('file-code-manual-ok')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('102AB'), findsWidgets,
-          reason: 'الرفضُ بلا مثالٍ يجعل المالكَ يجرّب عشواءً');
-      expect(c.read(reposProvider).patients.getById('سالم')?['file_code'],
-          anyOf(isNull, ''));
+      expect(
+        find.textContaining('102AB'),
+        findsWidgets,
+        reason: 'الرفضُ بلا مثالٍ يجعل المالكَ يجرّب عشواءً',
+      );
+      expect(
+        c.read(reposProvider).patients.getById('سالم')?['file_code'],
+        anyOf(isNull, ''),
+      );
     });
   });
 
@@ -654,14 +828,17 @@ void main() {
       bool desktop = false,
     }) async {
       debugForceDesktopUi = desktop;
-      tester.view.physicalSize =
-          desktop ? const Size(1400, 900) : const Size(420, 1400);
+      tester.view.physicalSize = desktop
+          ? const Size(1400, 900)
+          : const Size(420, 1400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
-      final s = ProviderContainer(overrides: [
-        staffAdminSession(),
-        dbDirProvider.overrideWithValue(tmp.path),
-      ]);
+      final s = ProviderContainer(
+        overrides: [
+          staffAdminSession(),
+          dbDirProvider.overrideWithValue(tmp.path),
+        ],
+      );
       final auth = s.read(authServiceProvider);
       await auth.register('doc@clinic.ly', 'secret12');
       await auth.login('doc@clinic.ly', 'secret12', remember: true);
@@ -698,13 +875,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     }
 
-    testWidgets('🔴 تعرض عددَ الأرقامِ المتكرّرةِ وأسماءَ حاملِيها',
-        (tester) async {
-      await bootPanel(tester, people: [
-        (id: 'سالم', code: '150AB'),
-        (id: 'هدى', code: '150AB'),
-        (id: 'علي', code: '151CD'),
-      ]);
+    testWidgets('🔴 تعرض عددَ الأرقامِ المتكرّرةِ وأسماءَ حاملِيها', (
+      tester,
+    ) async {
+      await bootPanel(
+        tester,
+        people: [
+          (id: 'سالم', code: '150AB'),
+          (id: 'هدى', code: '150AB'),
+          (id: 'علي', code: '151CD'),
+        ],
+      );
       expect(find.byKey(const Key('fc-dup-150AB')), findsOneWidget);
       expect(find.text('الرقم 150AB'), findsOneWidget);
       // بطاقة الحامل أصبحت تُظهر الاسم مع الهاتف/الرقم كي لا يُخلط
@@ -715,12 +896,13 @@ void main() {
       expect(find.byKey(const Key('fc-dup-151CD')), findsNothing);
     });
 
-    testWidgets('🔴 وصفرُ أزرارِ دمجٍ أو حذفٍ في اللوحة كلِّها',
-        (tester) async {
-      await bootPanel(tester, people: [
-        (id: 'سالم', code: '150AB'),
-        (id: 'هدى', code: '150AB'),
-      ]);
+    testWidgets('🔴 وصفرُ أزرارِ دمجٍ أو حذفٍ في اللوحة كلِّها', (
+      tester,
+    ) async {
+      await bootPanel(
+        tester,
+        people: [(id: 'سالم', code: '150AB'), (id: 'هدى', code: '150AB')],
+      );
       // ══════════════════════════════════════════════════════════════
       //  🔴 **تحديثُ مرحلةٍ لا إضعافُ حارس** (م389)
       // ══════════════════════════════════════════════════════════════
@@ -746,8 +928,11 @@ void main() {
           find.widgetWithText(OutlinedButton, t),
           find.widgetWithText(FilledButton, t),
         ]) {
-          expect(f, findsNothing,
-              reason: '🔴 اللوحةُ فيها زرُّ «$t» في مرحلةِ الإخبار');
+          expect(
+            f,
+            findsNothing,
+            reason: '🔴 اللوحةُ فيها زرُّ «$t» في مرحلةِ الإخبار',
+          );
         }
       }
       // وزرُّ الفعلِ الوحيدُ المسموحُ في البطاقة هو «دمج الملفين» —
@@ -762,41 +947,52 @@ void main() {
     });
 
     testWidgets('لا تكرارَ ⇒ تقول ذلك صريحاً لا تسكت', (tester) async {
-      await bootPanel(tester, people: [
-        (id: 'سالم', code: '150AB'),
-        (id: 'هدى', code: '151CD'),
-      ]);
+      await bootPanel(
+        tester,
+        people: [(id: 'سالم', code: '150AB'), (id: 'هدى', code: '151CD')],
+      );
       expect(find.byKey(const Key('fc-dup-count')), findsOneWidget);
-      expect(find.textContaining('لا رقم مكرر'), findsOneWidget,
-          reason: 'شاشةٌ فارغةٌ تُقرأ «تعطّلت» لا «كلُّ شيءٍ سليم»');
+      expect(
+        find.textContaining('لا رقم مكرر'),
+        findsOneWidget,
+        reason: 'شاشةٌ فارغةٌ تُقرأ «تعطّلت» لا «كلُّ شيءٍ سليم»',
+      );
     });
 
     testWidgets('تعرض عددَ الملفاتِ بلا رقمٍ وزرَّ ترقيمها', (tester) async {
-      await bootPanel(tester, people: [
-        (id: 'سالم', code: '150AB'),
-        (id: 'هدى', code: null),
-        (id: 'علي', code: null),
-      ]);
+      await bootPanel(
+        tester,
+        people: [
+          (id: 'سالم', code: '150AB'),
+          (id: 'هدى', code: null),
+          (id: 'علي', code: null),
+        ],
+      );
       expect(find.text('ملفات بلا رقم: 2'), findsOneWidget);
       expect(find.byKey(const Key('fc-assign-rest')), findsOneWidget);
     });
 
     testWidgets('وزرُّ الترقيمِ يُرقّمها فعلاً', (tester) async {
-      await bootPanel(tester, people: [
-        (id: 'هدى', code: null),
-        (id: 'علي', code: null),
-      ]);
+      await bootPanel(
+        tester,
+        people: [(id: 'هدى', code: null), (id: 'علي', code: null)],
+      );
       await tester.tap(find.byKey(const Key('fc-assign-rest')));
       await tester.pumpAndSettle();
       expect(find.text('كل الملفات لها أرقام'), findsOneWidget);
     });
 
     testWidgets('🔴 وعلى المكتب أيضاً — تحقّقُ م240', (tester) async {
-      await bootPanel(tester,
-          people: [(id: 'سالم', code: '150AB'), (id: 'هدى', code: '150AB')],
-          desktop: true);
-      expect(find.byKey(const Key('fc-dup-150AB')), findsOneWidget,
-          reason: '🔴 المكتبُ بلا لوحةِ تنبيهٍ ⇒ نصفُ الاستعمالِ أعمى');
+      await bootPanel(
+        tester,
+        people: [(id: 'سالم', code: '150AB'), (id: 'هدى', code: '150AB')],
+        desktop: true,
+      );
+      expect(
+        find.byKey(const Key('fc-dup-150AB')),
+        findsOneWidget,
+        reason: '🔴 المكتبُ بلا لوحةِ تنبيهٍ ⇒ نصفُ الاستعمالِ أعمى',
+      );
     });
   });
 
@@ -811,15 +1007,21 @@ void main() {
 
     test('🔴 ترويسةُ الملفِّ تنادي بطاقةَ الكتابةِ اليدويّة', () {
       final s = liveCode(profile);
-      expect(s, contains('showManualFileCodeSheet('),
-          reason: '🔴 البطاقةُ مبنيّةٌ ولا زرَّ يفتحها ⇒ ميزةٌ لا يراها أحد');
-      expect(s, contains("Key('pp-file-code-manual')"));
+      expect(
+        s,
+        contains('showManualFileCodeSheet('),
+        reason: '🔴 البطاقةُ مبنيّةٌ ولا زرَّ يفتحها ⇒ ميزةٌ لا يراها أحد',
+      );
+      expect(s, contains("Key('pp-file-code-edit-target')"));
     });
 
     test('🔴 لوحةُ أرقامِ الملفّاتِ مركَّبةٌ في الإعدادات فعلاً', () {
       final s = liveCode(settings);
-      expect(s, contains('FileCodesSection()'),
-          reason: '🔴 لوحةٌ مبنيّةٌ ولا مسلكَ إليها');
+      expect(
+        s,
+        contains('FileCodesSection()'),
+        reason: '🔴 لوحةٌ مبنيّةٌ ولا مسلكَ إليها',
+      );
       expect(s, contains("id: 'filecodes'"));
     });
 
@@ -829,11 +1031,17 @@ void main() {
       for (final f in [manual, dups]) {
         final s = liveCode(f);
         for (final banned in [
-          'mergePatients', 'moveRecords', 'records.updateLocal',
-          'debts.updateLocal', 'patients.delete(',
+          'mergePatients',
+          'moveRecords',
+          'records.updateLocal',
+          'debts.updateLocal',
+          'patients.delete(',
         ]) {
-          expect(s.contains(banned), isFalse,
-              reason: '🔴 $f يحوي «$banned» — دمجٌ تسلَّل إلى مرحلةِ الإخبار');
+          expect(
+            s.contains(banned),
+            isFalse,
+            reason: '🔴 $f يحوي «$banned» — دمجٌ تسلَّل إلى مرحلةِ الإخبار',
+          );
         }
       }
     });
@@ -848,28 +1056,39 @@ void main() {
       final write = s.indexOf('repos.patients.setFileCodeManually(');
       expect(guard, greaterThan(-1), reason: 'لا نداءَ لحارسِ وضعِ القراءة');
       expect(write, greaterThan(-1));
-      expect(guard, lessThan(write),
-          reason: '🔴 الحارسُ بعد الكتابةِ ⇒ يكتب ثمّ يعتذر');
+      expect(
+        guard,
+        lessThan(write),
+        reason: '🔴 الحارسُ بعد الكتابةِ ⇒ يكتب ثمّ يعتذر',
+      );
     });
 
     test('🔴 التأكيدُ قبل الكتابةِ لا بعدها', () {
       final s = liveCode(manual);
-      expect(s.indexOf("Key('file-code-manual-confirm')"),
-          lessThan(s.indexOf('repos.patients.setFileCodeManually(')),
-          reason: '🔴 يُكتب ثمّ يُسأل ⇒ التأكيدُ زينةٌ لا حماية');
+      expect(
+        s.indexOf("Key('file-code-manual-confirm')"),
+        lessThan(s.indexOf('repos.patients.setFileCodeManually(')),
+        reason: '🔴 يُكتب ثمّ يُسأل ⇒ التأكيدُ زينةٌ لا حماية',
+      );
     });
 
     test('لوحةُ التكرارِ تقول صريحاً إنّ شيئاً لا يُدمج', () {
-      expect(liveCode(dups), contains('لن يُدمج تلقائياً'),
-          reason: 'المالكُ يرى تعارضاً بلا طمأنةٍ أنّ حسابَه لم يُمسّ');
+      expect(
+        liveCode(dups),
+        contains('لن يُدمج تلقائياً'),
+        reason: 'المالكُ يرى تعارضاً بلا طمأنةٍ أنّ حسابَه لم يُمسّ',
+      );
     });
 
     test('الكشفُ لا يُنادى في build متكرّر', () {
       // ⚠️ مسحُ ١٥٠٠ صفٍّ مع كلِّ إطارٍ يُجمِّد الشاشة.
       final s = liveCode(dups);
       final inBuild = s.substring(s.indexOf('Widget build('));
-      expect(inBuild.contains('duplicateFileCodes()'), isFalse,
-          reason: '🔴 مسحٌ كاملٌ داخل build ⇒ شاشةٌ تتلجلج عند المالك');
+      expect(
+        inBuild.contains('duplicateFileCodes()'),
+        isFalse,
+        reason: '🔴 مسحٌ كاملٌ داخل build ⇒ شاشةٌ تتلجلج عند المالك',
+      );
     });
   });
 }

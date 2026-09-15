@@ -21,6 +21,7 @@ import '../../data/license/clinic_access.dart';
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
+import '../../core/utils/ar_normalize.dart' show normAr;
 import '../../core/utils/js_compat.dart';
 import '../../core/file_code.dart';
 import 'file_code_card_sheet.dart' show showFileCodeCard;
@@ -100,12 +101,17 @@ class PatientProfileScreen extends ConsumerStatefulWidget {
   const PatientProfileScreen({
     super.key,
     required this.patientName,
+    this.patientId = '',
     this.clinic = '',
     this.identity = '',
     this.autoPrint = false,
   });
 
   final String patientName;
+
+  /// م410 — معرّف صفّ المريض الدقيق من نقطة الاختيار. الاسم والهاتف قابلان
+  /// للتعديل وليسا مرجعَ كتابة. فارغٌ لمسارات legacy التي لم تحمل المعرّف بعد.
+  final String patientId;
 
   /// عزل العيادة — التجميعة والصفوف تقتصر عليها عند تمريرها (توأم
   /// المسار المتداخل clinic/patient في الأصل).
@@ -143,10 +149,32 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   bool _inClinic(JMap r) => clinic.isEmpty || r['clinic'] == clinic;
 
-  List<JMap> get _recordsRaw => [
-    for (final r in ref.read(reposProvider).records.getByPatient(name))
-      if (_inClinic(r)) r,
-  ];
+  /// م410 — إذا وصلت الشاشة بمعرّف دقيق فهو المرجع الوحيد لصف المريض.
+  /// لا نرتدّ إلى الاسم عند اختفاء الصف، كي لا نقرأ أو نكتب ملفَّ سميٍّ.
+  JMap? _patientRow(dynamic repos) {
+    final exact = widget.patientId.trim();
+    if (exact.isNotEmpty) {
+      final row = repos.patients.getById(exact);
+      if (row is! Map ||
+          normAr('${row['name'] ?? ''}').trim() != normAr(name).trim()) {
+        return null;
+      }
+      return Map<String, Object?>.from(row);
+    }
+    return patientRowFor(repos, name: name, phone: _knownPhone());
+  }
+
+  List<JMap> get _recordsRaw {
+    final repos = ref.read(reposProvider);
+    final exact = widget.patientId.trim();
+    final rows = exact.isNotEmpty
+        ? repos.records.getByExactPatientId(exact)
+        : repos.records.getByPatient(name);
+    return [
+      for (final row in rows)
+        if (_inClinic(row)) row,
+    ];
+  }
 
   /// م234 — **مسحٌ كاملٌ كان يجري أربعةَ عشرَ مرةً لكلِّ بناء.**
   ///
@@ -163,15 +191,32 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   ///  حرفياً ناتجُ `repos.prosthetics.getAll()` — نفسُ الصفوف بنفس الترتيب،
   ///  ويُبطَل بنبضةِ البيانات نفسِها التي كان الملفُّ يعتمد عليها. فالمرشّحُ
   ///  بعده لم يُمَسّ، والنتيجةُ مطابقةٌ صفاً بصف.
-  List<JMap> get _prosRaw => [
-    for (final r in ref.read(moneyTablesProvider).prosthetics)
-      if ('${r['patient_name'] ?? r['name'] ?? ''}' == name && _inClinic(r)) r,
-  ];
+  List<JMap> get _prosRaw {
+    final repos = ref.read(reposProvider);
+    final exact = widget.patientId.trim();
+    final rows = exact.isNotEmpty
+        ? repos.prosthetics.getByExactPatientId(exact)
+        : [
+            for (final row in ref.read(moneyTablesProvider).prosthetics)
+              if ('${row['patient_name'] ?? row['name'] ?? ''}' == name) row,
+          ];
+    return [
+      for (final row in rows)
+        if (_inClinic(row)) row,
+    ];
+  }
 
-  List<JMap> get _debtsRaw => [
-    for (final d in ref.read(reposProvider).debts.getDebtsByPatient(name))
-      if (_inClinic(d)) d,
-  ];
+  List<JMap> get _debtsRaw {
+    final repos = ref.read(reposProvider);
+    final exact = widget.patientId.trim();
+    final rows = exact.isNotEmpty
+        ? repos.debts.getByExactPatientId(exact)
+        : repos.debts.getDebtsByPatient(name);
+    return [
+      for (final row in rows)
+        if (_inClinic(row)) row,
+    ];
+  }
 
   /// م181 — حلّال الهوية الموروث للملف: من قوائم المستودعات **الكاملة**
   /// (لا المرشّحة بالاسم) كي تجد دفعةُ ما قبل م181 دينَها وسجلَّها حتى
@@ -1090,7 +1135,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     //  ⇒ `_fileCodeLine` تُعيد فراغاً. وهو **الفخُّ نفسُه** الموثَّقُ سلفاً
     //  في مسار واتساب أعلاه («getById(name) يعيد null للتوائم») — وُثّق
     //  هناك ولم يُعمَّم، فعاد في ميزةٍ جديدة.
-    final patient = patientRowFor(repos, name: name, phone: _knownPhone());
+    final patient = _patientRow(repos);
     final records = _records;
     final pros = _pros;
     final debts = _debts;
@@ -1110,6 +1155,25 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // (_records/_pros/_debts) نفسها — إصلاح لقطة المالك 0/0/0.
     final idNow = _identityNow();
     final tb = ref.watch(moneyTablesProvider);
+    final exactPatientId = widget.patientId.trim();
+    final scopedRecords = exactPatientId.isEmpty
+        ? tb.records
+        : [
+            for (final row in tb.records)
+              if ('${row['patient_id'] ?? ''}'.trim() == exactPatientId) row,
+          ];
+    final scopedPros = exactPatientId.isEmpty
+        ? tb.prosthetics
+        : [
+            for (final row in tb.prosthetics)
+              if ('${row['patient_id'] ?? ''}'.trim() == exactPatientId) row,
+          ];
+    final scopedDebts = exactPatientId.isEmpty
+        ? tb.debts
+        : [
+            for (final row in tb.debts)
+              if ('${row['patient_id'] ?? ''}'.trim() == exactPatientId) row,
+          ];
     // م235 — قيمةُ التحاليل تُحسب مرةً واحدةً لكلِّ بناء (لا خاصّةً تُنادى
     // في أربعة مواضعَ، وهو درسُ م234 مباشرةً).
     final anal = _analysesTotal;
@@ -1117,9 +1181,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         patientForClinic(
           name,
           clinic,
-          records: tb.records,
-          prosthetics: tb.prosthetics,
-          debts: tb.debts,
+          records: scopedRecords,
+          prosthetics: scopedPros,
+          debts: scopedDebts,
           identity: idNow,
         ) ??
         PatientAgg(name);
@@ -1127,8 +1191,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       patient: agg,
       patientName: name,
       clinic: clinic,
-      prosthetics: tb.prosthetics,
-      debts: tb.debts,
+      prosthetics: scopedPros,
+      debts: scopedDebts,
       identity: idNow,
       idx: _identityIdx(), // م181 — الوراثة عبر الروابط
     );
@@ -2973,6 +3037,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   String _knownPhone() {
+    // م410 — المعرّف الدقيق يتقدّم على كل استنباط اسمي. إن اختفى الصف لا
+    // نلتقط هاتف سميٍّ؛ نعيد فراغاً فيفشل المسار بأمان.
+    final exact = widget.patientId.trim();
+    if (exact.isNotEmpty) {
+      final row = ref.read(reposProvider).patients.getById(exact);
+      return '${row?['phone'] ?? ''}'.replaceAll('null', '');
+    }
     // الهوية المفتوحة أولاً — فلا يُلتقط هاتف سميٍّ من صفوفه.
     final idp = _identityPhone();
     if (idp.isNotEmpty) return idp;
@@ -2985,6 +3056,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// م96 — هاتف صف المريض المخزن (المرجع القياسي لمفتاح المعلومات الطبية).
   /// م-عزل الهوية — تتقدّمه هوية الفتح المنقسمة (هاتفها القاطع).
   String _rowPhone() {
+    final exact = widget.patientId.trim();
+    if (exact.isNotEmpty) {
+      return '${ref.read(reposProvider).patients.getById(exact)?['phone'] ?? ''}'
+          .replaceAll('null', '');
+    }
     final idp = _identityPhone();
     if (idp.isNotEmpty) return idp;
     return '${ref.read(reposProvider).patients.getById(name)?['phone'] ?? ''}'
@@ -3184,14 +3260,18 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   /// م171 — مواعيد المريض القادمة (المعلقة) بهويته (الاسم + هاتف الهوية
   /// لاستبعاد السميّ) — مصدر تبويب «المواعيد» وعدّاده.
-  List<JMap> _patientAppts() => patientUpcomingAppointments(
-    // م262/ب-6 — قراءةٌ **مفهرسةٌ باسم المريض** بدل مسحِ كلِّ المواعيد.
-    // والترشيحُ بالهاتف يبقى داخل `patientUpcomingAppointments` كما هو
-    // (لاستبعاد السميّ) — فالنتيجةُ لا تتغيّر، والمقروءُ وحدَه يتغيّر.
-    ref.read(reposProvider).appointments.getByPatient(name).cast<JMap>(),
-    name,
-    phone: _medPhone(),
-  ).cast<JMap>();
+  List<JMap> _patientAppts() {
+    final repos = ref.read(reposProvider);
+    final exact = widget.patientId.trim();
+    final rows = exact.isNotEmpty
+        ? repos.appointments.getByExactPatientId(exact)
+        : repos.appointments.getByPatient(name);
+    return patientUpcomingAppointments(
+      rows.cast<JMap>(),
+      name,
+      phone: _medPhone(),
+    ).cast<JMap>();
+  }
 
   /// م171 — جسم تبويب «المواعيد»: قائمة الحجوزات القادمة (التاريخ/الوقت/
   /// العيادة/الحالة) — النقر ينقل ليوم الحجز، وزر حجزٍ سريع أعلى القائمة.
@@ -3547,11 +3627,19 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final source = patientRenameSource(
       repos,
       name: name,
+      patientId: widget.patientId,
       phone: _knownPhone(),
       identity: widget.identity,
     );
     final sourcePatientId = source.patientId;
     final originalSourcePhone = source.phone;
+    if (sourcePatientId == null) {
+      _snackMsg(
+        'تغيّرت هوية الملف منذ فتحه — لم نعدل مريضاً آخر. '
+        'أغلق الملف وافتحه من القائمة ثم أعد المحاولة',
+      );
+      return;
+    }
     final nameCtl = TextEditingController(text: name);
     final phoneCtl = TextEditingController(
       text: originalSourcePhone ?? firstWith('phone'),
@@ -3612,12 +3700,29 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       ),
     );
     if (ok != true || !mounted) return;
+    final freshSource = patientRenameSource(
+      repos,
+      name: name,
+      patientId: sourcePatientId,
+      phone: originalSourcePhone ?? '',
+      identity: widget.identity,
+    );
+    if (freshSource.patientId != sourcePatientId ||
+        freshSource.phone != originalSourcePhone ||
+        freshSource.phone2 != source.phone2) {
+      _snackMsg(
+        'تغيّرت بيانات الملف أثناء فتح النافذة — لم نكتب فوق التغيير الأحدث. '
+        'أغلق الملف وافتحه من جديد ثم راجع البيانات',
+      );
+      return;
+    }
     late final CascadeResult res;
     try {
       res = editPatientCascadeDetailed(
         repos,
         sourcePatientId: sourcePatientId,
         sourcePhone: originalSourcePhone,
+        sourcePhone2: source.phone2,
         origName: name,
         newName: nameCtl.text,
         phone: phoneCtl.text.trim(),
@@ -3650,6 +3755,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         MaterialPageRoute(
           builder: (_) => PatientProfileScreen(
             patientName: nn,
+            patientId: res.destinationPatientId,
             clinic: clinic,
             identity: nextIdentity,
           ),
@@ -3669,21 +3775,22 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // م142 — البوابة كانت غائبة عن حذف المريض: نضيف صلاحية حذف السجلات.
     if (!gateStaff(context, 'records.delete')) return;
     final repos = ref.read(reposProvider);
+    if (_patientRow(repos) == null) {
+      _snackMsg(
+        'تغيّرت هوية الملف منذ فتحه — لم نحذف شيئاً. '
+        'أغلق الملف وافتحه من القائمة ثم أعد المحاولة',
+      );
+      return;
+    }
     // م35 — الحذف معزول بالعيادة، وم-عزل الهوية — معزولٌ بالهوية أيضاً:
     // عدّ صفوف هذه الهوية وحدها فلا يعرض العدّاد صفوف السميّ.
     final idNow = _identityNow();
     final idPhone = _medPhone();
-    final idIdx = _identityIdx(); // م181 — الوراثة عبر الروابط
-    bool mine(JMap r) =>
-        r['name'] == name &&
-        _inClinic(r) &&
-        rowMatchesIdentity(r, idNow, idIdx);
-    // م262/ب-6 — بنطاق المريض: الترشيحُ `mine` يشترط `r['name'] == name`
-    // أصلاً، فالمسحُ الكاملُ كان يقرأ الجداولَ كلَّها ليرمي معظمَها.
-    final tb = ref.read(moneyTablesProvider);
-    final patRecs = repos.records.getByPatient(name).where(mine).length;
-    final patPros = tb.prosthetics.where(mine).length;
-    final patDebts = repos.debts.getDebtsByPatient(name).where(mine).length;
+    // نفس القوائم التي يعرضها الملف: عند توفر ID هي استعلامات patient_id
+    // الدقيقة، فيطابق عدّاد التأكيد ما سيحذفه الكاتب.
+    final patRecs = _recordsRaw.length;
+    final patPros = _prosRaw.length;
+    final patDebts = _debtsRaw.length;
     // م142 — عدد صور الأشعة (يُحسب قبل تجريد config كي يطابق الفعلي المحذوف).
     // م-عزل الهوية — بمعرض الهوية (سطل «اسم|هاتف») + الاسم القديم.
     final cfg = ref.read(appConfigProvider);
@@ -3717,6 +3824,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       repos,
       ref.read(appConfigProvider),
       name: name,
+      patientId: widget.patientId,
       clinic: clinic,
       // م-عزل الهوية — الحذف يرشّح بالهوية والهاتف: بيانات السميّ لا تُمس.
       identity: idNow,
@@ -4672,10 +4780,18 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// هذه الشاشةُ هي نفسُها على الهاتف والمكتب (`PostLoginGate` مدخلٌ وحيد)،
   /// فربطُها هنا يفي تحقّقَ م240 بلا نسخِ منطقٍ لكلِّ منصّة.
   void _editFileCodeManually() {
+    final row = _patientRow(ref.read(reposProvider));
+    final exact = '${row?['id'] ?? ''}'.trim();
+    if (exact.isEmpty) {
+      _snackMsg(
+        'تعذّر تحديد ملف المريض بأمان — أغلق الملف وافتحه من القائمة ثم حاول',
+      );
+      return;
+    }
     showManualFileCodeSheet(
       context,
       ref,
-      patientId: name,
+      patientId: exact,
       onChanged: () {
         if (mounted) setState(() {});
       },
@@ -4694,8 +4810,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final fingerprint = HardwareId.raw ?? '';
     // 🔴 م390 — **المعرّفُ من الصفِّ نفسِه لا من الاسم**: مع هويّة الهاتف
     //  يكون `p:<هاتف>:<اسم>`، والمنحُ بالاسم يخاطب صفّاً لا وجودَ له.
-    final row = patientRowFor(repos, name: name, phone: _knownPhone());
-    final pid = row == null ? name : '${row['id'] ?? name}';
+    final row = _patientRow(repos);
+    final pid = '${row?['id'] ?? ''}'.trim();
+    if (pid.isEmpty) {
+      _snackMsg(
+        'تعذّر تحديد ملف المريض بأمان — أغلق الملف وافتحه من القائمة ثم حاول',
+      );
+      return;
+    }
     try {
       final code = repos.patients.assignFileCode(pid, fingerprint: fingerprint);
       if (code == null) {

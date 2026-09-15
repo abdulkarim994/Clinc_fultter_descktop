@@ -56,16 +56,21 @@ void main() {
           sites.add(i);
           i = src.indexOf('controller: amountCtl', i + 1);
         }
-        expect(sites, isNotEmpty,
-            reason: '$path لا يحمل حقلَ قيمةٍ — تغيّر الملفُ جذرياً '
-                'وهذا الحاجزُ يحتاج مراجعة');
+        expect(
+          sites,
+          isNotEmpty,
+          reason:
+              '$path لا يحمل حقلَ قيمةٍ — تغيّر الملفُ جذرياً '
+              'وهذا الحاجزُ يحتاج مراجعة',
+        );
         for (final at in sites) {
           // نافذةٌ سابقةٌ تكفي لالتقاط الشرط الملفوف حول الحقل.
           final before = src.substring((at - 700).clamp(0, at), at);
           expect(
             before.contains('_isDoc') || before.contains('isDoc'),
             isTrue,
-            reason: 'موضعٌ في $path يُحرّر القيمةَ بلا شرطِ «مراجعة» — '
+            reason:
+                'موضعٌ في $path يُحرّر القيمةَ بلا شرطِ «مراجعة» — '
                 'وهو حرفياً ما فاتني في م253 فأبلغ عنه المالك',
           );
         }
@@ -74,8 +79,11 @@ void main() {
 
     test('المُكوِّنُ المقفولُ مستعملٌ في الملفين معاً (المنصّتان §17-٣)', () {
       for (final path in files) {
-        expect(File(path).readAsStringSync().contains('LockedField'), isTrue,
-            reason: '$path لا يستعمل الحقلَ المقفول');
+        expect(
+          File(path).readAsStringSync().contains('LockedField'),
+          isTrue,
+          reason: '$path لا يستعمل الحقلَ المقفول',
+        );
       }
     });
 
@@ -86,7 +94,8 @@ void main() {
         expect(
           File(path).readAsStringSync().contains('غير قابلة للتعديل'),
           isFalse,
-          reason: 'النصُّ يُكتب مرةً في locked_field.dart — نسخُه في '
+          reason:
+              'النصُّ يُكتب مرةً في locked_field.dart — نسخُه في '
               'الشاشات يجعل تعديلَ الصياغة يفوت موضعاً',
         );
       }
@@ -112,16 +121,21 @@ void main() {
       expect(
         validateRecordInput(input(service: kReviewService, amount: 0)),
         isNull,
-        reason: 'كان `amount <= 0` يرفضها ⇒ تُختار المعالجةُ فلا يُحفظ '
+        reason:
+            'كان `amount <= 0` يرفضها ⇒ تُختار المعالجةُ فلا يُحفظ '
             'شيءٌ أبداً. عِلَّةٌ قاطعةٌ شُحنت في APK 2253',
       );
     });
 
     test('والصفرُ يبقى مرفوضاً لكلِّ ما عداها', () {
-      expect(validateRecordInput(input(service: 'حشو', amount: 0)),
-          contains('أكبر من صفر'));
-      expect(validateRecordInput(input(service: 'تركيبات', amount: 0)),
-          contains('أكبر من صفر'));
+      expect(
+        validateRecordInput(input(service: 'حشو', amount: 0)),
+        contains('أكبر من صفر'),
+      );
+      expect(
+        validateRecordInput(input(service: 'تركيبات', amount: 0)),
+        contains('أكبر من صفر'),
+      );
     });
 
     test('وقيمةٌ سالبةٌ مرفوضةٌ حتى للمراجعة', () {
@@ -148,10 +162,12 @@ void main() {
       tmp.deleteSync(recursive: true);
     });
 
-    ProviderContainer container() => ProviderContainer(overrides: [
-          staffAdminSession(),
-          dbDirProvider.overrideWithValue(tmp.path),
-        ]);
+    ProviderContainer container() => ProviderContainer(
+      overrides: [
+        staffAdminSession(),
+        dbDirProvider.overrideWithValue(tmp.path),
+      ],
+    );
 
     Future<void> settle(WidgetTester tester) async {
       await tester.pump();
@@ -171,8 +187,15 @@ void main() {
         'payments': ['كاش', 'تحويل'],
         'servicePrices': {'حشو': 120},
       });
+      repos.patients.upsertLocal({
+        'id': 'p-ahmed',
+        'patient_id': 'p-ahmed',
+        'name': 'أحمد',
+        'phone': '0911111111',
+      });
       repos.records.upsertLocal({
         'id': 'r1',
+        'patient_id': 'p-ahmed',
         'name': 'أحمد',
         'patient_name': 'أحمد',
         'clinic': 'ع1',
@@ -183,51 +206,62 @@ void main() {
         'date': getCurrentDate(),
       });
       c.dispose();
-      await tester.pumpWidget(ProviderScope(
-        overrides: [
-          staffAdminSession(),
-          dbDirProvider.overrideWithValue(tmp.path),
-        ],
-        child: const DentalApp(),
-      ));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            staffAdminSession(),
+            dbDirProvider.overrideWithValue(tmp.path),
+          ],
+          child: const DentalApp(),
+        ),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
       await tester.tap(find.text('السجلات'), warnIfMissed: false);
       await settle(tester);
-      await tester.tap(find.byKey(const Key('clinic-card-ع1')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('clinic-card-ع1')),
+        warnIfMissed: false,
+      );
       await settle(tester);
       await tester.tap(find.text('أحمد').first, warnIfMissed: false);
       await settle(tester);
-      await tester.tap(find.byKey(const Key('pp-add-visit')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('pp-add-visit')),
+        warnIfMissed: false,
+      );
       await settle(tester);
     }
 
     Future<void> pick(WidgetTester tester, String svc) async {
-      await tester.tap(find.byKey(const Key('qv-service')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('qv-service')),
+        warnIfMissed: false,
+      );
       await settle(tester);
       await tester.tap(find.text(svc).last, warnIfMissed: false);
       await settle(tester);
     }
 
-    testWidgets('«مراجعة» ⇒ الحقلان مقفولان ظاهران لا مخفيان',
-        (tester) async {
+    testWidgets('«مراجعة» ⇒ الحقلان مقفولان ظاهران لا مخفيان', (tester) async {
       await boot(tester);
       await pick(tester, kReviewService);
 
       expect(find.byKey(const Key('qv-amount-locked')), findsOneWidget);
       expect(find.byKey(const Key('qv-pay-locked')), findsOneWidget);
-      expect(find.byKey(const Key('qv-amount')), findsNothing,
-          reason: 'لا حقلَ قيمةٍ قابلاً للتحرير');
+      expect(
+        find.byKey(const Key('qv-amount')),
+        findsNothing,
+        reason: 'لا حقلَ قيمةٍ قابلاً للتحرير',
+      );
       expect(find.byKey(const Key('qv-pay')), findsNothing);
       // ظاهرٌ لا غائب — وهو جوهرُ طلب المالك في م254.
       expect(find.text('0'), findsWidgets);
     });
 
-    testWidgets('🔴 لمسُ القيمة يُطلق الإشعارَ فعلاً (لا وجودٌ في الشجرة)',
-        (tester) async {
+    testWidgets('🔴 لمسُ القيمة يُطلق الإشعارَ فعلاً (لا وجودٌ في الشجرة)', (
+      tester,
+    ) async {
       await boot(tester);
       await pick(tester, kReviewService);
       expect(find.text(kReviewLockedMsg), findsNothing);
@@ -236,9 +270,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 120));
 
-      expect(find.text(kReviewLockedMsg), findsOneWidget,
-          reason: 'الحقلُ المعطَّلُ لا يستجيب للمس — ولذلك لُفَّ الحقلُ '
-              'بـIgnorePointer داخل GestureDetector شفّافٍ للضربات');
+      expect(
+        find.text(kReviewLockedMsg),
+        findsOneWidget,
+        reason:
+            'الحقلُ المعطَّلُ لا يستجيب للمس — ولذلك لُفَّ الحقلُ '
+            'بـIgnorePointer داخل GestureDetector شفّافٍ للضربات',
+      );
     });
 
     testWidgets('ولمسُ طريقة الدفع كذلك', (tester) async {
@@ -259,12 +297,16 @@ void main() {
       expect(find.byKey(const Key('qv-amount')), findsOneWidget);
       expect(find.byKey(const Key('qv-pay')), findsOneWidget);
       expect(find.byKey(const Key('qv-amount-locked')), findsNothing);
-      expect(find.byType(LockedField), findsNothing,
-          reason: 'لا يتسرّب القفلُ إلى المعالجات العادية');
+      expect(
+        find.byType(LockedField),
+        findsNothing,
+        reason: 'لا يتسرّب القفلُ إلى المعالجات العادية',
+      );
     });
 
-    testWidgets('التبديلُ إلى «مراجعة» يُصفّر ما كُتب — ولا دَينَ بصفر',
-        (tester) async {
+    testWidgets('التبديلُ إلى «مراجعة» يُصفّر ما كُتب — ولا دَينَ بصفر', (
+      tester,
+    ) async {
       await boot(tester);
       await pick(tester, 'حشو');
       await tester.enterText(find.byKey(const Key('qv-amount')), '250');
@@ -285,11 +327,18 @@ void main() {
           .where((r) => '${r['service']}' == kReviewService)
           .toList();
       expect(saved, hasLength(1));
-      expect(jsNumOr0(saved.first['amount']), 0,
-          reason: 'القيمةُ المكتوبةُ سابقاً لا تنجو');
-      expect(jsTruthy(saved.first['isDebt']), isFalse,
-          reason: 'إخفاءُ مفتاح الدين لا يمسح قيمتَه ⇒ يُصفَّر صراحةً، '
-              'وإلا وُلد دَينٌ بصفرٍ في الخزينة');
+      expect(
+        jsNumOr0(saved.first['amount']),
+        0,
+        reason: 'القيمةُ المكتوبةُ سابقاً لا تنجو',
+      );
+      expect(
+        jsTruthy(saved.first['isDebt']),
+        isFalse,
+        reason:
+            'إخفاءُ مفتاح الدين لا يمسح قيمتَه ⇒ يُصفَّر صراحةً، '
+            'وإلا وُلد دَينٌ بصفرٍ في الخزينة',
+      );
     });
   });
 }
