@@ -56,8 +56,7 @@ void main() {
   // والفخُّ ما زالا صحيحين لبياناتٍ قديمةٍ قد تحمل أسماءً مؤرشفة.)
   group('م324/أ — قسمُ «العيادات المؤرشفة» أُزيل من الإعدادات', () {
     late String src;
-    setUpAll(
-        () => src = _live('lib/features/settings/settings_screen.dart'));
+    setUpAll(() => src = _live('lib/features/settings/settings_screen.dart'));
 
     test('🔴 لا كتلةَ ولا استعادةَ ولا قراءةَ للقائمة في الإعدادات', () {
       for (final gone in const [
@@ -65,28 +64,44 @@ void main() {
         '_restoreArchivedClinic',
         "archivedClinicsOf(_readConfig())",
       ]) {
-        expect(src.contains(gone), isFalse,
-            reason: '🔴 «$gone» عاد إلى شاشة الإعدادات — والمالكُ ألغى '
-                'القسمَ صراحةً في 2026-09-02. لا يعود إلا بقرارٍ جديد.');
+        expect(
+          src.contains(gone),
+          isFalse,
+          reason:
+              '🔴 «$gone» عاد إلى شاشة الإعدادات — والمالكُ ألغى '
+              'القسمَ صراحةً في 2026-09-02. لا يعود إلا بقرارٍ جديد.',
+        );
       }
     });
 
     test('🔴 وإعادةُ التسمية فعلٌ واحدٌ لا خياران', () {
-      expect(src.contains("Text('تأكيد التعديل')"), isTrue,
-          reason: 'الحوارُ صار تأكيداً لا اختياراً');
-      expect(src.contains("Text('الجديدة فقط')"), isFalse,
-          reason: '🔴 الخيارُ الذي كان يُنشئ الاسمَ المؤرشف — أُزيل');
-      expect(src.contains("Text('كامل السجل')"), isFalse,
-          reason: 'ولا زرَّ ثانيَ بجانبه');
+      expect(
+        src.contains("Text('تأكيد التعديل')"),
+        isTrue,
+        reason: 'الحوارُ صار تأكيداً لا اختياراً',
+      );
+      expect(
+        src.contains("Text('الجديدة فقط')"),
+        isFalse,
+        reason: '🔴 الخيارُ الذي كان يُنشئ الاسمَ المؤرشف — أُزيل',
+      );
+      expect(
+        src.contains("Text('كامل السجل')"),
+        isFalse,
+        reason: 'ولا زرَّ ثانيَ بجانبه',
+      );
     });
 
     test('ومسارُ المستقبل باقٍ خلف مفتاحه (لا يُحذف عملٌ مُختبَر)', () {
-      expect(src.contains('_monthAligned'), isTrue,
-          reason: 'قولُ المالك: «مستقبلاً رح تضلّ بالاسم القديم» — '
-              'المسارُ مبنيٌّ ومُختبَرٌ ويُشغَّل بمفتاحٍ لا بكتابةِ كود');
+      expect(
+        src.contains('_monthAligned'),
+        isTrue,
+        reason:
+            'قولُ المالك: «مستقبلاً رح تضلّ بالاسم القديم» — '
+            'المسارُ مبنيٌّ ومُختبَرٌ ويُشغَّل بمفتاحٍ لا بكتابةِ كود',
+      );
     });
   });
-
 
   group('م319/ب — الوسمُ ظاهرٌ على المنصّتين', () {
     test('الهاتف: شارةُ «مؤرشفة» على بطاقة العيادة', () {
@@ -97,19 +112,30 @@ void main() {
       // بالمزوّد المرشَّح. والسقوطُ كان **صحيحاً**: مصدرُ الوسم تغيّر.
       // لكنّ القاعدةَ التي يحرسها لم تتغيّر — «المؤرشفةُ لا تُعرض بلا
       // علامة» — فيُحدَّث إلى المصدر الجديد بدل أن يُسكَت.
-      expect(phone.contains('archivedClinicsShownProvider'), isTrue,
-          reason: '🔴 م326 — المصدرُ صار المزوّدَ المرشَّح: الاسمُ المؤرشفُ '
-              '**ذو التاريخ** يُعرض موسوماً، والفارغُ لا يُعرض إطلاقاً.');
-      expect(phone.contains("Text('مؤرشفة'"), isTrue,
-          reason: '🔴 تُعرض بلا علامةٍ فتبدو عيادةً نشطة — نصفُ البلاغ');
+      expect(
+        phone.contains('archivedClinicsShownProvider'),
+        isTrue,
+        reason:
+            '🔴 م326 — المصدرُ صار المزوّدَ المرشَّح: الاسمُ المؤرشفُ '
+            '**ذو التاريخ** يُعرض موسوماً، والفارغُ لا يُعرض إطلاقاً.',
+      );
+      // م412 — dart format جزّأ `Text('مؤرشفة',` على سطرين؛ نطابق النص الدالّ.
+      expect(
+        phone.contains("'مؤرشفة'"),
+        isTrue,
+        reason: '🔴 تُعرض بلا علامةٍ فتبدو عيادةً نشطة — نصفُ البلاغ',
+      );
     });
 
     test('المكتب: الشارةُ نفسُها (قاعدةُ المنصّتين)', () {
-      final desk =
-          _live('lib/features/desktop/screens/records_desktop.dart');
+      final desk = _live('lib/features/desktop/screens/records_desktop.dart');
       expect(desk.contains('archivedClinics'), isTrue);
-      expect(desk.contains("Text('مؤرشفة'"), isTrue,
-          reason: '🔴 وصل الوسمُ جهازاً ونُسي الآخر (درسُ م230/م317)');
+      // م412 — نفس تسامح كسر السطر على نسخة المكتب.
+      expect(
+        desk.contains("'مؤرشفة'"),
+        isTrue,
+        reason: '🔴 وصل الوسمُ جهازاً ونُسي الآخر (درسُ م230/م317)',
+      );
     });
   });
 
@@ -118,14 +144,19 @@ void main() {
       // لو أُضيفت المؤرشفةُ إلى `allClinics` أو إلى مجموعةِ الحجب لصمت
       // زرُّ الحذف: `deleteClinicCascade` يرفض القراءة-فقط قبل أيِّ عمل.
       final acc = _live('lib/data/license/clinic_access.dart');
-      expect(acc.contains('archivedClinics'), isFalse,
-          reason: '🔴 وسمُ المؤرشفة في حسمِ الوصول **يكسر حذفَها** — '
-              '`deleteClinicCascade` يبدأ بـ`clinicIsReadOnly` فيعود بصفر');
-      final admin =
-          _live('lib/features/settings/clinic_admin.dart');
-      expect(admin.contains('if (clinicIsReadOnly(repos, cl)) return 0;'),
-          isTrue,
-          reason: 'الحارسُ الذي يوجب أن يبقى الوسمُ عرضياً لا دلالياً');
+      expect(
+        acc.contains('archivedClinics'),
+        isFalse,
+        reason:
+            '🔴 وسمُ المؤرشفة في حسمِ الوصول **يكسر حذفَها** — '
+            '`deleteClinicCascade` يبدأ بـ`clinicIsReadOnly` فيعود بصفر',
+      );
+      final admin = _live('lib/features/settings/clinic_admin.dart');
+      expect(
+        admin.contains('if (clinicIsReadOnly(repos, cl)) return 0;'),
+        isTrue,
+        reason: 'الحارسُ الذي يوجب أن يبقى الوسمُ عرضياً لا دلالياً',
+      );
     });
 
     test('ودالّةُ القراءةِ نفسُها لم تتغيّر دلالتُها', () {

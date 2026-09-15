@@ -44,9 +44,13 @@ void main() {
         remaining: 0,
         labShare: 0,
       );
-      expect(r.clinic, 'عيادة الفرع',
-          reason: '🔴 بلا هذا الحقلِ يُستنتَج بمسح الأسماء — وهو ما أَوقع '
-              'علّةَ م89: سميٌّ في عيادةٍ أخرى يخطف الوجهةَ.');
+      expect(
+        r.clinic,
+        'عيادة الفرع',
+        reason:
+            '🔴 بلا هذا الحقلِ يُستنتَج بمسح الأسماء — وهو ما أَوقع '
+            'علّةَ م89: سميٌّ في عيادةٍ أخرى يخطف الوجهةَ.',
+      );
     });
 
     test('والافتراضيُّ فارغٌ فلا ينكسر مُنشئٌ قائم', () {
@@ -63,16 +67,23 @@ void main() {
         remaining: 0,
         labShare: 0,
       );
-      expect(r.clinic, isEmpty,
-          reason: 'إضافةٌ غيرُ كاسرة — الاختباراتُ القائمةُ تبني بلا عيادة');
+      expect(
+        r.clinic,
+        isEmpty,
+        reason: 'إضافةٌ غيرُ كاسرة — الاختباراتُ القائمةُ تبني بلا عيادة',
+      );
     });
 
     test('🔴 وتُمرَّر فعلاً عند البناء في منطق الخزينة', () {
       final src = _live('lib/features/finance/treasury_logic.dart');
       final n = RegExp(r'clinic: cli').allMatches(src).length;
-      expect(n, greaterThanOrEqualTo(2),
-          reason: '🔴 موضعا بناءِ الصفوف كلاهما (حالاتُ الشهر ودفعاتُ '
-              'الشهور السابقة) — ونسيانُ أحدهما يترك نصفَ الصفوف بلا عيادة.');
+      expect(
+        n,
+        greaterThanOrEqualTo(2),
+        reason:
+            '🔴 موضعا بناءِ الصفوف كلاهما (حالاتُ الشهر ودفعاتُ '
+            'الشهور السابقة) — ونسيانُ أحدهما يترك نصفَ الصفوف بلا عيادة.',
+      );
     });
   });
 
@@ -84,38 +95,60 @@ void main() {
       // لا موضعُ النداء — وقد سقط اختباري بذلك حرفياً، وهو الفخُّ نفسُه
       // الموثَّقُ في م373. فالاستيرادُ في الأعلى دائماً والنداءُ بعده.
       final i = src.lastIndexOf('openPatientProfileByName');
-      expect(i, isNot(-1),
-          reason: '🔴 بلا التوصيل لا تعمل الميزةُ التي طلبها المالك');
-      expect(i, greaterThan(src.indexOf('openPatientProfileByName')),
-          reason: 'ظهورٌ ثانٍ = نداءٌ فعليٌّ لا استيرادٌ وحدَه');
-      final near = src.substring(i, (i + 220).clamp(0, src.length));
+      expect(
+        i,
+        isNot(-1),
+        reason: '🔴 بلا التوصيل لا تعمل الميزةُ التي طلبها المالك',
+      );
+      expect(
+        i,
+        greaterThan(src.indexOf('openPatientProfileByName')),
+        reason: 'ظهورٌ ثانٍ = نداءٌ فعليٌّ لا استيرادٌ وحدَه',
+      );
+      final near = src.substring(i, (i + 400).clamp(0, src.length));
       expect(near, contains('c.name'));
-      expect(near, contains('clinic: c.clinic'),
-          reason: '🔴 حكمةُ م89: العيادةُ الصريحةُ لا الاستنتاج');
+      expect(
+        near,
+        contains('clinic: c.clinic'),
+        reason: '🔴 حكمةُ م89: العيادةُ الصريحةُ لا الاستنتاج',
+      );
     });
 
     test('🔴 ونقرةُ الصفِّ القائمةُ لم تُكسر (تفاصيلُ المعالجة)', () {
       final src = _live('lib/features/finance/treasury_tables.dart');
-      expect(src, contains('_openCase = c'),
-          reason: '🔴 الاسمُ نقرةٌ **داخلية**: لا تُلغي سلوكَ الصفِّ ولا '
-              'تُضاف نقرةٌ ثالثةٌ تُربك المستخدم.');
+      expect(
+        src,
+        contains('_openCase = c'),
+        reason:
+            '🔴 الاسمُ نقرةٌ **داخلية**: لا تُلغي سلوكَ الصفِّ ولا '
+            'تُضاف نقرةٌ ثالثةٌ تُربك المستخدم.',
+      );
     });
 
     test('🔴 وشاشةُ الديون تستعمل المفردةَ نفسَها — لا نسختان', () {
       final src = _live('lib/features/finance/debts_section.dart');
-      expect(src, contains('openPatientProfileByName'),
-          reason: 'درسُ م205: حين يكون السلوكُ واحداً فالمفردةُ ملفٌّ واحد');
+      expect(
+        src,
+        contains('openPatientProfileByName'),
+        reason: 'درسُ م205: حين يكون السلوكُ واحداً فالمفردةُ ملفٌّ واحد',
+      );
       // ولا يبقى جسمٌ ثانٍ يتباعد: المسحُ الثلاثيُّ انتقل إلى المشترك.
-      expect(src.contains('for (final p in repos.prosthetics.getAll())'),
-          isFalse,
-          reason: '🔴 بقاءُ الجسم القديم = نسختان، وأوّلُ إصلاحٍ يفترقان');
+      expect(
+        src.contains('for (final p in repos.prosthetics.getAll())'),
+        isFalse,
+        reason: '🔴 بقاءُ الجسم القديم = نسختان، وأوّلُ إصلاحٍ يفترقان',
+      );
     });
 
     test('🔴 والمفردةُ تعطي مخرجاً حين تجهل العيادة — لا تصمت', () {
       final src = _live('lib/features/patients/open_patient_profile.dart');
-      expect(src, contains('patientSearchProvider'),
-          reason: '🔴 نقرةٌ لا يحدث بعدها شيءٌ = حجبٌ بلا مخرج. فتُعبّأ '
-              'خانةُ البحث ويُنتقل لتبويب السجلات.');
+      expect(
+        src,
+        contains('patientSearchProvider'),
+        reason:
+            '🔴 نقرةٌ لا يحدث بعدها شيءٌ = حجبٌ بلا مخرج. فتُعبّأ '
+            'خانةُ البحث ويُنتقل لتبويب السجلات.',
+      );
       expect(src, contains('activeTabProvider'));
     });
   });
