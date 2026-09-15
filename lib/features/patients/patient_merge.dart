@@ -331,7 +331,20 @@ enum UnmergeOutcome {
   final appliedTarget = Map<String, Object?>.from(
     appliedRegistry['into'] as Map,
   );
-  if (!patientSnapshotEqual(currentSource, appliedRegistry['from']) ||
+  if (currentSource == null ||
+      // م411 — المصدر يُقارن بحقول الهوية لا بلقطة خام: الACK يمسح `_dirty`
+      // ويُلحق `server_seq` على الصف المحذوف، وكلاهما بياناتُ مزامنة لا هوية.
+      // المقارنة الصارمة كانت تُسقط التراجع بعد أول مزامنة ناجحة.
+      !patientSnapshotEqual(
+        patientIdentityFields(
+          Map<String, Object?>.from(currentSource),
+          registry: true,
+        ),
+        patientIdentityFields(
+          Map<String, Object?>.from(appliedRegistry['from'] as Map),
+          registry: true,
+        ),
+      ) ||
       currentTarget == null ||
       !patientSnapshotEqual(
         patientIdentityFields(currentTarget, registry: true),

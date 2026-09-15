@@ -838,3 +838,115 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
     snapshot: snapshot,
   );
 }
+
+/// ══ م411 — نقلُ صفوفَ مُعاينٌ ومُؤكَّد، منفصلٌ عن إعادة التسمية ══
+///
+/// `renamePatientIdentity` تُعيد تسمية الهوية وتنقل تبعيتها — وهذا سلوكٌ
+/// صامتٌ على الملكية لم يطلبه المستخدم. النقلُ (reassign) عمليةٌ مختلفة:
+/// تعرض ما سينتقل **قبل** الكتابة، ولا تكتب إلا بمُعرّفاتٍ صريحةٍ مؤكَّدة.
+
+/// معاينةُ النقل: تُحصي الصفوف المنتقلة لكل جدول بلا أي كتابة.
+/// يرفض (يرمي) إن كان أحد الطرفين غير موجودٍ أو محذوفاً.
+Map<String, int> previewReassignRows(
+  dynamic repos, {
+  required String sourcePatientId,
+  required String destinationPatientId,
+}) {
+  final src = repos.patients.getById(sourcePatientId);
+  final dst = repos.patients.getById(destinationPatientId);
+  if (src == null || dst == null) {
+    throw const IdentityDenied('أحد طرفي النقل غير موجود أو محذوف.');
+  }
+  if (sourcePatientId == destinationPatientId) {
+    throw const IdentityDenied('الطرفان ملفٌّ واحد — لا نقلَ داخلياً.');
+  }
+  final counts = <String, int>{};
+  for (final t in identityLinkedTables) {
+    final n = (identityRepo(repos, t).getAll() as List)
+        .where((r) => _text(r['patient_id']) == sourcePatientId)
+        .length;
+    if (n > 0) counts[t] = n;
+  }
+  return counts;
+}
+
+/// تنفيذُ النقل المؤكَّد: يكتب فقط على الصفوف المسمّاة بمُعرّفاتها.
+/// يرمي [IdentityDenied] عند أي تعارض، ولا يكتب شيئاً حينها (ذرّي).
+bool reassignRows(
+  dynamic repos, {
+  required String sourcePatientId,
+  required String destinationPatientId,
+  required List<String> tables,
+  required Map<String, List<String>> ids,
+}) {
+  if (subscriptionReadOnly(repos.db)) {
+    throw const SubscriptionReadOnlyException();
+  }
+  // Preflight قبل أول كتابة — نفس شروط المعاينة.
+  previewReassignRows(
+    repos,
+    sourcePatientId: sourcePatientId,
+    destinationPatientId: destinationPatientId,
+  );
+  final nested = repos.db.db.autocommit == false;
+  try {
+    return repos.db.transaction<bool>(() {
+          for (final t in tables) {
+            if (!identityLinkedTables.contains(t)) {
+              throw IdentityDenied('جدولٌ غير مرتبطٍ بالمريض: $t');
+            }
+            for (final id in ids[t] ?? const <String>[]) {
+              final repo = identityRepo(repos, t);
+              final row = repo.getById(id);
+              if (row == null) {
+                throw IdentityDenied('صفٌّ غير موجود في $t: $id');
+              }
+              if (_text(row['patient_id']) != sourcePatientId) {
+                throw IdentityDenied(
+                  'الصف $t/$id ليس مملوكاً للمصدر المختار — توقّف بلا كتابة.',
+                );
+              }
+              repo.upsertLocal(<String, Object?>{
+                ...Map<String, Object?>.from(row),
+                'patient_id': destinationPatientId,
+              });
+            }
+          }
+          return true;
+        })
+        as bool;
+  } on IdentityDenied {
+    if (nested) rethrow;
+    rethrow;
+  } on SubscriptionReadOnlyException {
+    if (nested) rethrow;
+    rethrow;
+  }
+}
+
+/// ══ م411/د — مسحُ سلامة الهوية الخفيف (قراءة محضة) ══
+///
+/// يتحقق أنّ كل صفٍّ مرتبطٍ يحمل `patient_id` يطابق ملفاً حياً. الصفوف بلا
+/// `patient_id` (قديمة لم تُرقَّ) تُعدّ «موروثة» لا يتيمة — لا تجمع بينهما.
+/// لا يكتب شيئاً: `written` دائماً صفر.
+Map<String, int> scanPatientIdentityIntegrity(dynamic repos) {
+  final liveIds = <String>{
+    for (final p in (repos.patients.getAll() as List)) _text(p['id']),
+  };
+  var ok = 0, orphaned = 0, legacy = 0;
+  for (final t in identityLinkedTables) {
+    for (final row in (identityRepo(repos, t).getAll() as List)) {
+      if (row is! Map) continue;
+      if (row['_deleted'] == 1 || row['_deleted'] == true) continue;
+      final pid = _text(row['patient_id']);
+      if (pid.isEmpty) {
+        legacy++;
+      } else if (liveIds.contains(pid)) {
+        ok++;
+      } else {
+        orphaned++;
+      }
+    }
+  }
+  return {'ok': ok, 'orphaned': orphaned, 'legacy': legacy, 'written': 0};
+}
