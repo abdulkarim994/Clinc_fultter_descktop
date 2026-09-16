@@ -160,13 +160,16 @@ Future<void> showMergeSheet(
                   ),
                 ),
                 if (pv.medicalConflict)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
                     child: Text(
-                      'للملفين معلومات طبية. تبقى معلومات الملف الذي اخترت '
-                      'إبقاءه، ومعلومات الآخر محفوظة وتعود إن فككت الدمج.',
-                      key: Key('merge-medical-note'),
-                      style: TextStyle(fontSize: 11.5, height: 1.6),
+                      // م416 — التعارض يُعرض للمراجعة بمفاتيحه، لا يُطمس.
+                      'للملفين معلومات طبية متعارضة — راجعها قبل الدمج:\n'
+                      '${pv.conflictingKeys.map((k) => '• $k').join('\n')}\n'
+                      'تبقى معلومات المُبقى ظاهرة، ومعلومات الآخر محفوظة '
+                      'وتعود إن فككت الدمج.',
+                      key: const Key('merge-medical-note'),
+                      style: const TextStyle(fontSize: 11.5, height: 1.6),
                     ),
                   ),
                 const SizedBox(height: 12),
@@ -251,12 +254,33 @@ Future<void> showMergeSheet(
   );
   if (result == null || !context.mounted) return;
   final gone = result.into == idA ? idB : idA;
+  // م416 — الموافقة مرتبطة بنسخة المعاينة: تُلتقط البصمة لحظة التأكيد وتُمرَّر
+  // للكاتب؛ تغييرٌ من جهاز آخر بعدها يُرفض بـstalePreview وتُعاد المعاينة.
+  final fingerprint = mergePreviewFingerprint(
+    repos,
+    from: gone,
+    into: result.into,
+  );
   final out = mergePatients(
     repos,
     from: gone,
     into: result.into,
     keptCode: result.code,
+    previewFingerprint: fingerprint,
   );
+  if (out.outcome == MergeOutcome.stalePreview && context.mounted) {
+    // الجهاز الآخر غيّر ملفاً بعد فتح المعاينة — أعد فتحها بنسخةٍ طازجة.
+    showAppToast(context, mergeOutcomeMessage(out.outcome));
+    return showMergeSheet(
+      context,
+      ref,
+      patientIdA: patientIdA,
+      patientIdB: patientIdB,
+      nameA: nameA,
+      nameB: nameB,
+      onDone: onDone,
+    );
+  }
   if (out.outcome == MergeOutcome.done) {
     ref.read(patientsRevProvider.notifier).state++;
     ref.read(configRevProvider.notifier).state++;
