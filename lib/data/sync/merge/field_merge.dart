@@ -90,6 +90,20 @@ FieldMergePlan planFieldMerge({
   //    يُبقي الصف فيُبعث المحذوف عند الجهاز الحاذف بعد دفعنا. الحذف قرار
   //    مقصود ونهائي (نفس قاعدة أقساط الدين وشواهد الإعدادات).
   if (_isDel(remote) && !_isDel(local)) {
+    // م415/D07 — الحذف البعيد يفوز **فقط إن كان أحدث ساعةً**. شاهدةُ حذفٍ
+    // أقدم من إحياءٍ محليٍّ (فكّ دمج مثلاً) لا تدهسه — وإلا أسقط جهازٌ قديم
+    // غير متصل ملفاً أُحيي بحق. «الحذف قرار نهائي» يبقى: حذفٌ أحدث يُطبَّق.
+    if (!cmp(remote['_hlc'] as String?, local['_hlc'] as String?)) {
+      // المحلي الحيّ أحدثُ أو متساوٍ ⇒ الإحياء يُصان. ويُدفع إن كان متسخاً
+      // حتى يستوعب باقي الأجهزة الإحياءَ قبل الشاهدة.
+      final wasDirty = jsNumber(local['_dirty']) == 1;
+      return FieldMergePlan(
+        status: wasDirty ? 'kept-local' : 'noop',
+        row: null,
+        needsPush: false,
+        baseline: missing,
+      );
+    }
     return FieldMergePlan(
       status: 'updated',
       row: _serverRow(remote, rDom),
@@ -114,9 +128,7 @@ FieldMergePlan planFieldMerge({
     final reassert = Map<String, Object?>.from(local);
     reassert['_deleted'] = 1;
     reassert['_dirty'] = 1;
-    reassert['_hlc'] = tick != null
-        ? tick(deviceId)
-        : local['_hlc'];
+    reassert['_hlc'] = tick != null ? tick(deviceId) : local['_hlc'];
     if (deviceId != null) reassert['_origin'] = deviceId;
     return FieldMergePlan(
       status: 'kept-local',
@@ -175,7 +187,11 @@ FieldMergePlan planFieldMerge({
 
   if (equalsLocal && equalsRemote) {
     return FieldMergePlan(
-        status: 'noop', row: null, needsPush: false, baseline: rDom);
+      status: 'noop',
+      row: null,
+      needsPush: false,
+      baseline: rDom,
+    );
   }
   if (equalsLocal) {
     // Remote carried nothing new for us; do not rewrite/re-stamp (idempotent).
@@ -239,7 +255,10 @@ String? _newestHlc(String? a, String? b) => defaultIsNewer(a, b) ? a : b;
 }
 
 /// Effective domain a plan would leave in place (for verify comparison).
-Map<String, Object?>? planEffectiveDomain(FieldMergePlan? plan, SyncRow? local) {
+Map<String, Object?>? planEffectiveDomain(
+  FieldMergePlan? plan,
+  SyncRow? local,
+) {
   if (plan?.row != null) return splitSyncColumns(plan!.row).domain;
   return local != null ? splitSyncColumns(local).domain : null;
 }
