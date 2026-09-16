@@ -17,6 +17,7 @@ import 'package:dental_clinic_flutter/main.dart';
 import 'package:flutter/material.dart' hide Row;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'patient_identity_test_fixture.dart' show stampPatientIdentityFixtures;
 
 /// موظف استعلامات **بلا** صلاحية عرض الهواتف.
 const restrictedStaff = <String, Object?>{
@@ -45,10 +46,13 @@ void main() {
     await t.pump(const Duration(milliseconds: 400));
   }
 
-  Future<void> boot(WidgetTester tester,
-      {required Map<String, Object?> staff}) async {
+  Future<void> boot(
+    WidgetTester tester, {
+    required Map<String, Object?> staff,
+  }) async {
     final c = ProviderContainer(
-        overrides: [dbDirProvider.overrideWithValue(tmp.path)]);
+      overrides: [dbDirProvider.overrideWithValue(tmp.path)],
+    );
     final auth = c.read(authServiceProvider);
     await auth.register('doc@clinic.ly', 'secret12');
     await auth.login('doc@clinic.ly', 'secret12', remember: true);
@@ -58,7 +62,8 @@ void main() {
       'services': ['حشو'],
       'payments': ['كاش'],
     });
-    c.read(reposProvider).records.upsertLocal({
+    final repos = c.read(reposProvider);
+    repos.records.upsertLocal({
       'id': 'r1',
       'name': 'أحمد',
       'patient_name': 'أحمد',
@@ -69,16 +74,19 @@ void main() {
       'payment': 'كاش',
       'phone': '0911111111',
     });
+    stampPatientIdentityFixtures(repos);
     c.dispose();
     // الجلسة المقيدة: المزود + المرآة العامة معاً (staffAllowed يقرأ المرآة).
     applyStaffSession(staff);
-    await tester.pumpWidget(ProviderScope(
-      overrides: [
-        currentStaffProvider.overrideWith((ref) => staff),
-        dbDirProvider.overrideWithValue(tmp.path),
-      ],
-      child: const DentalApp(),
-    ));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          currentStaffProvider.overrideWith((ref) => staff),
+          dbDirProvider.overrideWithValue(tmp.path),
+        ],
+        child: const DentalApp(),
+      ),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.text('السجلات'), warnIfMissed: false);
@@ -92,28 +100,39 @@ void main() {
     await settle(t);
   }
 
-  testWidgets('بلا patients.phones: زر الاتصال يبقى (الرؤية وحدها محجوبة)',
-      (tester) async {
+  testWidgets('بلا patients.phones: زر الاتصال يبقى (الرؤية وحدها محجوبة)', (
+    tester,
+  ) async {
     await boot(tester, staff: restrictedStaff);
     expect(kCurrentStaff, isNotNull, reason: 'المرآة مضبوطة على المقيد');
     await openProfile(tester, 'أحمد');
     // جوهر الفصل: قبل الإصلاح كان pp-call يختفي مع الصلاحية.
-    expect(find.byKey(const Key('pp-call')), findsOneWidget,
-        reason: 'إخفاء الرقم يجب ألا يمنع الاتصال بالمريض');
+    expect(
+      find.byKey(const Key('pp-call')),
+      findsOneWidget,
+      reason: 'إخفاء الرقم يجب ألا يمنع الاتصال بالمريض',
+    );
   });
 
-  testWidgets('قسم «الموظفون والصلاحيات» قسمٌ رئيسي في الإعدادات',
-      (tester) async {
-    await boot(tester, staff: const <String, Object?>{
-      'id': 'test-admin',
-      'username': 'admin',
-      'name': 'الإدارة',
-      'role': 'admin',
-      'perms': <String, Object?>{},
-    });
+  testWidgets('قسم «الموظفون والصلاحيات» قسمٌ رئيسي في الإعدادات', (
+    tester,
+  ) async {
+    await boot(
+      tester,
+      staff: const <String, Object?>{
+        'id': 'test-admin',
+        'username': 'admin',
+        'name': 'الإدارة',
+        'role': 'admin',
+        'perms': <String, Object?>{},
+      },
+    );
     await tester.tap(find.byTooltip('الإعدادات'));
     await settle(tester);
-    expect(find.text('الموظفون والصلاحيات'), findsWidgets,
-        reason: 'القسم انتقل من «المظهر» إلى القائمة الرئيسية');
+    expect(
+      find.text('الموظفون والصلاحيات'),
+      findsWidgets,
+      reason: 'القسم انتقل من «المظهر» إلى القائمة الرئيسية',
+    );
   });
 }

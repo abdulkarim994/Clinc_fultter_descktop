@@ -828,29 +828,102 @@ void main() {
     },
   );
 
-  for (final codes in <(String?, String?)>[
-    ('150AB', '151CD'),
-    ('150AB', ''),
-    ('', '150AB'),
-    (null, null),
-    ('invalid', 'invalid'),
-    ('143XJ19', '143XJ19'),
-  ]) {
+  // م413 — العقد تعمّم بطلب المالك: لم يعد مرفوضاً اختلافُ الرقمين. الرقم
+  // الباقي هو الذي اختاره المالك ويطابق أحد الملفين. هذه الحلقة توثّق كل
+  // حالة بنتيجتها الجديدة الصحيحة، وتُبقي الشاهدَ السالب الحقيقي (رقمٌ لا
+  // يطابق أيَّ ملفٍّ يُرفض بلا كتابة).
+  for (final scenario
+      in <
+        ({
+          String? codeA,
+          String? codeB,
+          String kept,
+          MergeOutcome want,
+          String? wantCode, // رقم الوجهة بعد الدمج عند النجاح
+        })
+      >[
+        // رقمان مختلفان صالحان، اختار المالك رقمَ المصدر ⇒ يندمج به.
+        (
+          codeA: '150AB',
+          codeB: '151CD',
+          kept: '150AB',
+          want: MergeOutcome.done,
+          wantCode: '150AB',
+        ),
+        // حاملٌ + بلا رقم ⇒ يرث رقم الحامل.
+        (
+          codeA: '150AB',
+          codeB: '',
+          kept: '150AB',
+          want: MergeOutcome.done,
+          wantCode: '150AB',
+        ),
+        (
+          codeA: '',
+          codeB: '150AB',
+          kept: '150AB',
+          want: MergeOutcome.done,
+          wantCode: '150AB',
+        ),
+        // كلاهما بلا رقم ⇒ يندمجان بلا رقم.
+        (
+          codeA: null,
+          codeB: null,
+          kept: '',
+          want: MergeOutcome.done,
+          wantCode: null,
+        ),
+        // رقمان غير صالحين = بلا رقمٍ صالحٍ يُطبَّق؛ الكاتب لا يخترع رقماً،
+        // فيبقى الحقل الخام على حاله (لم يُغيَّر).
+        (
+          codeA: 'invalid',
+          codeB: 'invalid',
+          kept: '',
+          want: MergeOutcome.done,
+          wantCode: 'invalid',
+        ),
+        // 🔴 الشاهد السالب الحقيقي: رقمٌ لا يطابق أيَّ ملفٍّ ⇒ رفضٌ ذرّي.
+        (
+          codeA: '150AB',
+          codeB: '151CD',
+          kept: '999ZZ',
+          want: MergeOutcome.codeMismatch,
+          wantCode: null,
+        ),
+        // الوجهة لها رقمٌ والمختار فارغ ⇒ مرفوض (لا نمحو رقماً قائماً بلا اختيار).
+        (
+          codeA: '',
+          codeB: '150AB',
+          kept: '',
+          want: MergeOutcome.codeMismatch,
+          wantCode: null,
+        ),
+      ]) {
     test(
-      'explicit merge rejects unequal/missing/invalid persisted codes $codes atomically',
+      'explicit merge ${scenario.want == MergeOutcome.done ? "applies" : "rejects"} '
+      'codes (${scenario.codeA}, ${scenario.codeB}) kept=${scenario.kept} atomically',
       () {
-        final a = patient('From', '0911', code: codes.$1);
-        final b = patient('Into', '0922', code: codes.$2);
+        final a = patient('From', '0911', code: scenario.codeA);
+        final b = patient('Into', '0922', code: scenario.codeB);
         record('r', 'From', '0911', a);
         final before = dump();
         final res = mergePatients(
           repos,
           from: a,
           into: b,
-          keptCode: codes.$1 ?? '',
+          keptCode: scenario.kept,
         );
-        expect(res.outcome, MergeOutcome.codeMismatch);
-        expect(dump(), before);
+        expect(res.outcome, scenario.want);
+        if (scenario.want == MergeOutcome.done) {
+          expect(
+            repos.patients.getById(b)!['file_code'],
+            scenario.wantCode,
+            reason: 'الرقم الباقي هو المختار',
+          );
+          expect(repos.records.getById('r')!['patient_id'], b);
+        } else {
+          expect(dump(), before, reason: 'الرفض ذرّيٌّ — لا كتابة');
+        }
       },
     );
   }
@@ -1278,7 +1351,11 @@ void main() {
         expect(moved['patient_id'], res.destinationPatientId, reason: table);
         expect(moved['patient_name'] ?? moved['name'], 'New', reason: table);
         expect(untouched['patient_id'], a, reason: table);
-        expect(untouched['patient_name'] ?? untouched['name'], 'Old', reason: table);
+        expect(
+          untouched['patient_name'] ?? untouched['name'],
+          'Old',
+          reason: table,
+        );
       }
     },
   );

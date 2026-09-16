@@ -34,6 +34,16 @@ const identityLinkedTables = [
   'xrays',
   'queue',
 ];
+
+/// م410 — نوعُ حقل الرابط يحدد جدول أبيه. تساوي ID بين جدولين مشروعٌ في
+/// SQLite، لذلك البحث في الجداول كلها و«أول أب يفوز» قد ينقل ملكية مريض آخر.
+const identityLinkTargets = <String, String>{
+  'debtId': 'debts',
+  'recordId': 'records',
+  'prostheticId': 'prosthetics',
+  'analysisOf': 'records',
+};
+
 dynamic identityRepo(dynamic repos, String table) => switch (table) {
   'records' => repos.records,
   'prosthetics' => repos.prosthetics,
@@ -276,23 +286,21 @@ class PatientIdentitySelection {
     final direct = _phone(row);
     if (direct.isNotEmpty) return direct;
     final visited = seen ?? <String>{};
-    for (final k in const [
-      'debtId',
-      'recordId',
-      'prostheticId',
-      'analysisOf',
-    ]) {
-      final id = _text(row[k]);
-      if (id.isEmpty || !visited.add(id)) continue;
-      for (final t in const ['debts', 'prosthetics', 'records']) {
-        for (final parent in tables[t]!) {
-          if (_text(parent['id']) != id) continue;
-          final p = linkedPhone(parent, visited);
-          if (p.isNotEmpty) return p;
-        }
-      }
+    final inherited = <String>{};
+    for (final link in identityLinkTargets.entries) {
+      final id = _text(row[link.key]);
+      if (id.isEmpty) continue;
+      final node = '${link.value}:$id';
+      if (!visited.add(node)) return '';
+      final parents = tables[link.value]!
+          .where((candidate) => _text(candidate['id']) == id)
+          .toList();
+      if (parents.length != 1) return '';
+      final phone = linkedPhone(parents.single, visited);
+      if (phone.isEmpty) return '';
+      inherited.add(phone);
     }
-    return '';
+    return inherited.length == 1 ? inherited.single : '';
   }
 
   bool belongs(
@@ -316,29 +324,34 @@ class PatientIdentitySelection {
         return true;
       }
     }
-    // Inherit exact ownership through links before considering a legacy name.
+    // م410 — نرث الملكية من جدول الرابط المحدد فقط. كل الروابط الموجودة يجب
+    // أن تُحلّ إلى مالك واحد؛ رابط مفقود أو دورة أو اختلاف مالكين = غير محسوم.
     final visited = seen ?? <String>{};
-    for (final k in const [
-      'debtId',
-      'recordId',
-      'prostheticId',
-      'analysisOf',
-    ]) {
-      final id = _text(row[k]);
-      if (id.isEmpty || !visited.add(id)) continue;
-      for (final t in const ['debts', 'prosthetics', 'records']) {
-        final parents = tables[t]!.where((r) => _text(r['id']) == id);
-        if (parents.isNotEmpty) {
-          return belongs(
-            parents.first,
-            source,
-            sourceName,
-            sourcePhone,
-            unambiguous: unambiguous,
-            seen: visited,
-          );
-        }
-      }
+    final inherited = <bool>[];
+    var hasLink = false;
+    for (final link in identityLinkTargets.entries) {
+      final id = _text(row[link.key]);
+      if (id.isEmpty) continue;
+      hasLink = true;
+      final node = '${link.value}:$id';
+      if (!visited.add(node)) return false;
+      final parents = tables[link.value]!
+          .where((candidate) => _text(candidate['id']) == id)
+          .toList();
+      if (parents.length != 1) return false;
+      inherited.add(
+        belongs(
+          parents.single,
+          source,
+          sourceName,
+          sourcePhone,
+          unambiguous: unambiguous,
+          seen: visited,
+        ),
+      );
+    }
+    if (hasLink) {
+      return inherited.isNotEmpty && inherited.every((owner) => owner);
     }
     if (_name(_rowName(row)) != _name(sourceName)) return false;
     final ph = linkedPhone(row);
@@ -386,6 +399,7 @@ IdentityCascadeResult renamePatientIdentity(
   String identity = '',
   String? sourcePatientId,
   String? sourcePhone,
+  String? sourcePhone2,
 }) {
   if (subscriptionReadOnly(repos.db)) {
     return _result(message: const SubscriptionReadOnlyException().message);
@@ -403,6 +417,7 @@ IdentityCascadeResult renamePatientIdentity(
             identity: identity,
             sourcePatientId: sourcePatientId,
             sourcePhone: sourcePhone,
+            sourcePhone2: sourcePhone2,
           ).result,
         )
         as IdentityCascadeResult;
@@ -446,15 +461,37 @@ IdentityCascadeResult renamePatientIdentity(
         })
         as ({IdentityCascadeResult result, IdentityMap snapshot});
 
+/// م413 — الدمج العام: الرقم الباقي **يختاره المالك** في المعاينة.
+///
+/// كان العقد يتطلب رقماً صالحاً **متطابقاً** على الملفين فيرفض أي زوجٍ
+/// مختلفَين أو بلا رقم (codeMismatch). بعد التعميم: الرقم المختار يجب أن
+/// يكون صالحاً ويطابق رقمَ **أيِّ** ملفٍّ يحمل رقماً. ملفٌ بلا رقم لا يقيّد
+/// الاختيار، وكلاهما بلا رقم يُدمجان بلا رقم.
 void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
   final ac = normalizeFileCode(_text(a['file_code']));
   final bc = normalizeFileCode(_text(b['file_code']));
-  if (ac == null || bc == null || ac != bc || normalizeFileCode(kept) != ac) {
+  final keptN = normalizeFileCode(kept);
+  // بلا رقمٍ على أيٍّ منهما: المختار الفارغ مشروع، أو مطابقةُ الحامل الوحيد.
+  if (ac == null && bc == null) {
+    if (keptN != null) {
+      throw const IdentityDenied(
+        'No file code exists on either patient; merge must not invent one.',
+        codeMismatch: true,
+      );
+    }
+    return;
+  }
+  if (keptN == null) {
     throw const IdentityDenied(
-      'Explicit merge requires the same valid nonempty file code on both patients.',
+      'A valid kept file code must be chosen from one of the two patients.',
       codeMismatch: true,
     );
   }
+  if ((ac != null && keptN == ac) || (bc != null && keptN == bc)) return;
+  throw const IdentityDenied(
+    'The kept file code must match a code already held by one of the patients.',
+    codeMismatch: true,
+  );
 }
 
 ({IdentityCascadeResult result, IdentityMap snapshot}) _apply(
@@ -467,6 +504,7 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
   String identity = '',
   String? sourcePatientId,
   String? sourcePhone,
+  String? sourcePhone2,
   String? mergeInto,
   String keptCode = '',
 }) {
@@ -504,6 +542,13 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
       'Original phone does not match the selected patient ID.',
     );
   }
+  if (source != null &&
+      sourcePhone2 != null &&
+      normPhone(sourcePhone2) != normPhone(source['phone2'])) {
+    throw const IdentityDenied(
+      'Second phone changed after the file was opened. Reopen the file.',
+    );
+  }
   var oldPhone = source == null ? (sourcePhone ?? '') : _text(source['phone']);
   if (oldPhone.isEmpty && identity.startsWith('p:')) {
     oldPhone = identity.substring(2).split(':').first;
@@ -529,21 +574,12 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
   final selected = <String, List<IdentityMap>>{
     for (final t in identityLinkedTables)
       t: s.tables[t]!
-          .where(
-            (r) =>
-                mine(r) &&
-                (cl.isEmpty || _clinic(r) == cl),
-          )
+          .where((r) => mine(r) && (cl.isEmpty || _clinic(r) == cl))
           .toList(),
   };
   var remains = s.tables.values
       .expand((r) => r)
-      .any(
-        (r) =>
-            mine(r) &&
-            cl.isNotEmpty &&
-            _clinic(r) != cl,
-      );
+      .any((r) => mine(r) && cl.isNotEmpty && _clinic(r) != cl);
   final target = mergeInto == null
       ? null
       : s.resolve(mergeInto, exactId: mergeInto);
@@ -560,6 +596,26 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
     throw const IdentityDenied('Cannot resolve destination patient identity.');
   }
   if (target == null) {
+    // PK محلي عالمي؛ ownerClause يخفي صف الحساب الآخر لكن ON CONFLICT لا
+    // يخفيه. ارفض قبل الكتابة كي لا يعاد ختمه للحساب الحالي.
+    if (repos.patients.idBelongsToAnotherOwner(destId)) {
+      throw const IdentityDenied(
+        'وجهة الاسم والهاتف محجوزة لحساب آخر على هذا الجهاز — لم نكتب فوقها. '
+        'بدّل للحساب الصحيح أو اختر بيانات مختلفة',
+      );
+    }
+    // م410 — getAll يخفي القبور، بينما upsertLocal يحييها. فحصٌ نقطيٌّ داخل
+    // المعاملة يمنع كتابة شخص حي فوق هوية/رقم ملفٍّ محذوف لشخص آخر.
+    final occupied = repos.patients.getByIdIncludingDeleted(destId);
+    final occupiedDeleted =
+        occupied != null &&
+        (occupied['_deleted'] == 1 || occupied['_deleted'] == true);
+    if (occupiedDeleted && _text(occupied['id']) != _text(source?['id'])) {
+      throw const IdentityDenied(
+        'وجهة الاسم والهاتف استُخدمت لملف محذوف — لم نكتب فوقه. '
+        'راجع الملف المحذوف أو اختر بيانات مختلفة',
+      );
+    }
     for (final other in s.patients) {
       if (other['id'] == source?['id']) continue;
       if (_text(other['id']) == destId ||
@@ -747,6 +803,13 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
       'patient_id': destId,
       if (effPhone.isNotEmpty) 'phone': effPhone,
       if (phone2.isNotEmpty) 'phone2': phone2,
+      // م413 — الرقم الباقي هو ما اختاره المالك، ولو كان رقم الذاهب. الوجهة
+      // بلا رقم ترث رقم الحامل. واللقطة (intoRow) تحفظ رقم الوجهة الأصلي
+      // فيعود عند الفكّ.
+      if (target != null)
+        'file_code':
+            ?normalizeFileCode(keptCode) ??
+            normalizeFileCode(_text(target['file_code'])),
     };
     // Registry writes are subject to the same domain-delta rule as children.
     // In particular, an exact-ID request that keeps the same name/phones/key
@@ -803,4 +866,116 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
     ),
     snapshot: snapshot,
   );
+}
+
+/// ══ م411 — نقلُ صفوفَ مُعاينٌ ومُؤكَّد، منفصلٌ عن إعادة التسمية ══
+///
+/// `renamePatientIdentity` تُعيد تسمية الهوية وتنقل تبعيتها — وهذا سلوكٌ
+/// صامتٌ على الملكية لم يطلبه المستخدم. النقلُ (reassign) عمليةٌ مختلفة:
+/// تعرض ما سينتقل **قبل** الكتابة، ولا تكتب إلا بمُعرّفاتٍ صريحةٍ مؤكَّدة.
+
+/// معاينةُ النقل: تُحصي الصفوف المنتقلة لكل جدول بلا أي كتابة.
+/// يرفض (يرمي) إن كان أحد الطرفين غير موجودٍ أو محذوفاً.
+Map<String, int> previewReassignRows(
+  dynamic repos, {
+  required String sourcePatientId,
+  required String destinationPatientId,
+}) {
+  final src = repos.patients.getById(sourcePatientId);
+  final dst = repos.patients.getById(destinationPatientId);
+  if (src == null || dst == null) {
+    throw const IdentityDenied('أحد طرفي النقل غير موجود أو محذوف.');
+  }
+  if (sourcePatientId == destinationPatientId) {
+    throw const IdentityDenied('الطرفان ملفٌّ واحد — لا نقلَ داخلياً.');
+  }
+  final counts = <String, int>{};
+  for (final t in identityLinkedTables) {
+    final n = (identityRepo(repos, t).getAll() as List)
+        .where((r) => _text(r['patient_id']) == sourcePatientId)
+        .length;
+    if (n > 0) counts[t] = n;
+  }
+  return counts;
+}
+
+/// تنفيذُ النقل المؤكَّد: يكتب فقط على الصفوف المسمّاة بمُعرّفاتها.
+/// يرمي [IdentityDenied] عند أي تعارض، ولا يكتب شيئاً حينها (ذرّي).
+bool reassignRows(
+  dynamic repos, {
+  required String sourcePatientId,
+  required String destinationPatientId,
+  required List<String> tables,
+  required Map<String, List<String>> ids,
+}) {
+  if (subscriptionReadOnly(repos.db)) {
+    throw const SubscriptionReadOnlyException();
+  }
+  // Preflight قبل أول كتابة — نفس شروط المعاينة.
+  previewReassignRows(
+    repos,
+    sourcePatientId: sourcePatientId,
+    destinationPatientId: destinationPatientId,
+  );
+  final nested = repos.db.db.autocommit == false;
+  try {
+    return repos.db.transaction<bool>(() {
+          for (final t in tables) {
+            if (!identityLinkedTables.contains(t)) {
+              throw IdentityDenied('جدولٌ غير مرتبطٍ بالمريض: $t');
+            }
+            for (final id in ids[t] ?? const <String>[]) {
+              final repo = identityRepo(repos, t);
+              final row = repo.getById(id);
+              if (row == null) {
+                throw IdentityDenied('صفٌّ غير موجود في $t: $id');
+              }
+              if (_text(row['patient_id']) != sourcePatientId) {
+                throw IdentityDenied(
+                  'الصف $t/$id ليس مملوكاً للمصدر المختار — توقّف بلا كتابة.',
+                );
+              }
+              repo.upsertLocal(<String, Object?>{
+                ...Map<String, Object?>.from(row),
+                'patient_id': destinationPatientId,
+              });
+            }
+          }
+          return true;
+        })
+        as bool;
+  } on IdentityDenied {
+    if (nested) rethrow;
+    rethrow;
+  } on SubscriptionReadOnlyException {
+    if (nested) rethrow;
+    rethrow;
+  }
+}
+
+/// ══ م411/د — مسحُ سلامة الهوية الخفيف (قراءة محضة) ══
+///
+/// يتحقق أنّ كل صفٍّ مرتبطٍ يحمل `patient_id` يطابق ملفاً حياً. الصفوف بلا
+/// `patient_id` (قديمة لم تُرقَّ) تُعدّ «موروثة» لا يتيمة — لا تجمع بينهما.
+/// لا يكتب شيئاً: `written` دائماً صفر.
+Map<String, int> scanPatientIdentityIntegrity(dynamic repos) {
+  final liveIds = <String>{
+    for (final p in (repos.patients.getAll() as List)) _text(p['id']),
+  };
+  var ok = 0, orphaned = 0, legacy = 0;
+  for (final t in identityLinkedTables) {
+    for (final row in (identityRepo(repos, t).getAll() as List)) {
+      if (row is! Map) continue;
+      if (row['_deleted'] == 1 || row['_deleted'] == true) continue;
+      final pid = _text(row['patient_id']);
+      if (pid.isEmpty) {
+        legacy++;
+      } else if (liveIds.contains(pid)) {
+        ok++;
+      } else {
+        orphaned++;
+      }
+    }
+  }
+  return {'ok': ok, 'orphaned': orphaned, 'legacy': legacy, 'written': 0};
 }

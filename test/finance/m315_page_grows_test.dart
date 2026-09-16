@@ -21,8 +21,7 @@ library;
 import 'dart:io' as io;
 
 import 'package:dental_clinic_flutter/app/providers.dart' show reposProvider;
-import 'package:dental_clinic_flutter/core/utils/js_compat.dart'
-    show jsNumOr0;
+import 'package:dental_clinic_flutter/core/utils/js_compat.dart' show jsNumOr0;
 import 'package:dental_clinic_flutter/features/finance/analyses_registry.dart'
     show analysesRegistryRows, kAnalysesDrawStep;
 import 'package:dental_clinic_flutter/features/patients/archive_store.dart'
@@ -38,22 +37,22 @@ import 'money_db_fixture.dart';
 typedef JMap = Map<String, Object?>;
 
 String _card(ClinicPatientRow r) => [
-      r.agg.name,
-      r.agg.clinic,
-      r.agg.identity,
-      r.hasDebt,
-      r.hasPros,
-      r.hasReport,
-      r.phones,
-      (r.agg.total * 100).round(),
-      (r.agg.grossTotal * 100).round(),
-      (r.agg.debtTotal * 100).round(),
-      (r.agg.debtRemaining * 100).round(),
-      (r.agg.labTotal * 100).round(),
-      (r.agg.labPaid * 100).round(),
-      r.agg.visitCount,
-      r.agg.lastDate,
-    ].join('|');
+  r.agg.name,
+  r.agg.clinic,
+  r.agg.identity,
+  r.hasDebt,
+  r.hasPros,
+  r.hasReport,
+  r.phones,
+  (r.agg.total * 100).round(),
+  (r.agg.grossTotal * 100).round(),
+  (r.agg.debtTotal * 100).round(),
+  (r.agg.debtRemaining * 100).round(),
+  (r.agg.labTotal * 100).round(),
+  (r.agg.labPaid * 100).round(),
+  r.agg.visitCount,
+  r.agg.lastDate,
+].join('|');
 
 void main() {
   group('م315 — الصفحةُ تنمو حتى تبلغ آخرَ مريض', () {
@@ -64,7 +63,8 @@ void main() {
 
     ProviderContainer boot() {
       final c = ProviderContainer(
-          overrides: [reposProvider.overrideWithValue(fx.repos)]);
+        overrides: [reposProvider.overrideWithValue(fx.repos)],
+      );
       addTearDown(c.dispose);
       return c;
     }
@@ -77,12 +77,14 @@ void main() {
       final r = fx.repos.records.getAll();
       final q = fx.repos.prosthetics.getAll();
       final d = fx.repos.debts.getAll();
-      return clinicPatients(clinic,
-          patientMap: buildPatientMap(r, q, d, collectEntries: false),
-          records: r.cast<JMap>(),
-          prosthetics: q.cast<JMap>(),
-          debts: d.cast<JMap>(),
-          archivedKeys: PatientArchiveStore(fx.repos.settings).archivedKeys());
+      return clinicPatients(
+        clinic,
+        patientMap: buildPatientMap(r, q, d, collectEntries: false),
+        records: r.cast<JMap>(),
+        prosthetics: q.cast<JMap>(),
+        debts: d.cast<JMap>(),
+        archivedKeys: PatientArchiveStore(fx.repos.settings).archivedKeys(),
+      );
     }
 
     test('٠ — العيّنةُ فيها عيادةٌ أكبرُ من صفحةٍ واحدة', () {
@@ -94,25 +96,36 @@ void main() {
             .totalNames;
         if (t > biggest) biggest = t;
       }
-      expect(biggest, greaterThan(kClinicPageSize),
-          reason: '🔴 كلُّ العياداتِ تسعُ في صفحةٍ ⇒ البلاغُ غيرُ مُختبَرٍ '
-              'أصلاً، والحارسُ لا يحرس شيئاً');
+      expect(
+        biggest,
+        greaterThan(kClinicPageSize),
+        reason:
+            '🔴 كلُّ العياداتِ تسعُ في صفحةٍ ⇒ البلاغُ غيرُ مُختبَرٍ '
+            'أصلاً، والحارسُ لا يحرس شيئاً',
+      );
       // ignore: avoid_print
-      print('م315/٠ — أكبرُ عيادةٍ فيها $biggest اسماً · الصفحةُ '
-          '$kClinicPageSize');
+      print(
+        'م315/٠ — أكبرُ عيادةٍ فيها $biggest اسماً · الصفحةُ '
+        '$kClinicPageSize',
+      );
     });
 
     test('١ — 🔴 الحدُّ الأوّلُ **لا يكفي**: مرضى تحتَه لا يُرَون', () {
       final c = boot();
       var anyHidden = false;
       for (final cl in fx.clinics) {
-        final p =
-            c.read(clinicPageRowsProvider((clinic: cl, limit: kClinicPageSize)));
+        final p = c.read(
+          clinicPageRowsProvider((clinic: cl, limit: kClinicPageSize)),
+        );
         if (p.rows.length < fullRows(cl).length) anyHidden = true;
       }
-      expect(anyHidden, isTrue,
-          reason: '🔴 لو لم يُخفِ الحدُّ الأوّلُ أحداً لكان بلاغُ المالك '
-              'مستحيلاً ⇒ العيّنةُ لا تُعيد إنتاج العطل');
+      expect(
+        anyHidden,
+        isTrue,
+        reason:
+            '🔴 لو لم يُخفِ الحدُّ الأوّلُ أحداً لكان بلاغُ المالك '
+            'مستحيلاً ⇒ العيّنةُ لا تُعيد إنتاج العطل',
+      );
     });
 
     test('٢ — 🔴 ورفعُ الحدِّ يبلغ **كلَّ** بطاقةٍ في القائمة الكاملة', () {
@@ -120,10 +133,16 @@ void main() {
       for (final cl in fx.clinics) {
         final full = fullRows(cl);
         // حدٌّ يتجاوز كلَّ الأسماء — وهو ما تبلغه الشاشةُ بالتمرير خطوةً خطوة.
-        final page = c.read(clinicPageRowsProvider((clinic: cl, limit: 1 << 30)));
-        expect(page.rows.map(_card).toSet(), full.map(_card).toSet(),
-            reason: '🔴 عيادةُ «$cl»: الصفحةُ الموسَّعةُ لا تساوي القائمةَ '
-                'الكاملةَ ⇒ مريضٌ يبقى محجوباً مهما مرّر المالك');
+        final page = c.read(
+          clinicPageRowsProvider((clinic: cl, limit: 1 << 30)),
+        );
+        expect(
+          page.rows.map(_card).toSet(),
+          full.map(_card).toSet(),
+          reason:
+              '🔴 عيادةُ «$cl»: الصفحةُ الموسَّعةُ لا تساوي القائمةَ '
+              'الكاملةَ ⇒ مريضٌ يبقى محجوباً مهما مرّر المالك',
+        );
       }
     });
 
@@ -131,15 +150,23 @@ void main() {
       final c = boot();
       final cl = fx.clinics.first;
       var prev = <String>{};
-      for (var lim = kClinicPageSize; lim <= kClinicPageSize * 4;
-          lim += kClinicPageSize) {
-        final now =
-            c.read(clinicPageRowsProvider((clinic: cl, limit: lim))).rows
-                .map(_card)
-                .toSet();
-        expect(prev.difference(now), isEmpty,
-            reason: '🔴 بطاقةٌ ظهرت عند حدٍّ ثم اختفت عند حدٍّ أوسع — '
-                'القائمةُ ترتجف تحت إصبع المالك');
+      for (
+        var lim = kClinicPageSize;
+        lim <= kClinicPageSize * 4;
+        lim += kClinicPageSize
+      ) {
+        final now = c
+            .read(clinicPageRowsProvider((clinic: cl, limit: lim)))
+            .rows
+            .map(_card)
+            .toSet();
+        expect(
+          prev.difference(now),
+          isEmpty,
+          reason:
+              '🔴 بطاقةٌ ظهرت عند حدٍّ ثم اختفت عند حدٍّ أوسع — '
+              'القائمةُ ترتجف تحت إصبع المالك',
+        );
         prev = now;
       }
     });
@@ -160,50 +187,77 @@ void main() {
       final store = PatientArchiveStore(fx.repos.settings);
       final victim = page.rows.first;
       store.archive(victim.agg.name, victim.agg.clinic, victim.agg.phone);
-      addTearDown(() =>
-          store.unarchive(victim.agg.name, victim.agg.clinic, victim.agg.phone));
+      addTearDown(
+        () => store.unarchive(
+          victim.agg.name,
+          victim.agg.clinic,
+          victim.agg.phone,
+        ),
+      );
 
       final c2 = ProviderContainer(
-          overrides: [reposProvider.overrideWithValue(fx.repos)]);
+        overrides: [reposProvider.overrideWithValue(fx.repos)],
+      );
       addTearDown(c2.dispose);
-      final after =
-          c2.read(clinicPageRowsProvider((clinic: cl, limit: 1 << 30)));
-      final same = after.rows.where((r) =>
-          r.agg.name == victim.agg.name &&
-          r.agg.clinic == victim.agg.clinic &&
-          r.agg.identity == victim.agg.identity);
-      expect(same, isNotEmpty, reason: 'المريضُ اختفى من المصدر ⇒ لا شيءَ يُفحص');
-      expect(same.every((r) => r.archived), isTrue,
-          reason: '🔴 المؤرشفُ غيرُ موسومٍ في مسار الصفحة ⇒ يظهر في القائمة '
-              'والمفتاحُ مطفأ (عيبُ 2283)');
+      final after = c2.read(
+        clinicPageRowsProvider((clinic: cl, limit: 1 << 30)),
+      );
+      final same = after.rows.where(
+        (r) =>
+            r.agg.name == victim.agg.name &&
+            r.agg.clinic == victim.agg.clinic &&
+            r.agg.identity == victim.agg.identity,
+      );
+      expect(
+        same,
+        isNotEmpty,
+        reason: 'المريضُ اختفى من المصدر ⇒ لا شيءَ يُفحص',
+      );
+      expect(
+        same.every((r) => r.archived),
+        isTrue,
+        reason:
+            '🔴 المؤرشفُ غيرُ موسومٍ في مسار الصفحة ⇒ يظهر في القائمة '
+            'والمفتاحُ مطفأ (عيبُ 2283)',
+      );
 
       // وشاهدُ الحجب: نفسُ فلترِ الشاشة يُخفيه فعلاً.
-      final shown = filterClinicPatients(after.rows,
-          query: '',
-          phoneMode: false,
-          sortBy: 'activity',
-          debtOnly: false,
-          showArchived: false);
+      final shown = filterClinicPatients(
+        after.rows,
+        query: '',
+        phoneMode: false,
+        sortBy: 'activity',
+        debtOnly: false,
+        showArchived: false,
+      );
       expect(
-          shown.any((r) =>
+        shown.any(
+          (r) =>
               r.agg.name == victim.agg.name &&
               r.agg.clinic == victim.agg.clinic &&
-              r.agg.identity == victim.agg.identity),
-          isFalse,
-          reason: '🔴 المؤرشفُ ما زال معروضاً بعد الفلتر');
+              r.agg.identity == victim.agg.identity,
+        ),
+        isFalse,
+        reason: '🔴 المؤرشفُ ما زال معروضاً بعد الفلتر',
+      );
     });
 
     test('٤ — 🔴 العدُّ المعروضُ صادقٌ: أسماءُ العيادة كلُّها', () {
       final c = boot();
       for (final cl in fx.clinics) {
-        final p =
-            c.read(clinicPageRowsProvider((clinic: cl, limit: kClinicPageSize)));
-        final expected =
-            {for (final r in fx.repos.patients.clinicOrderRows(cl)) r.name}
-                .length;
-        expect(p.totalNames, expected,
-            reason: '🔴 عيادةُ «$cl»: العددُ المعروضُ لا يساوي أسماءَها ⇒ '
-                'الشاشةُ تكذب على المالك بحجمِ عيادته');
+        final p = c.read(
+          clinicPageRowsProvider((clinic: cl, limit: kClinicPageSize)),
+        );
+        final expected = {
+          for (final r in fx.repos.patients.clinicOrderRows(cl)) r.name,
+        }.length;
+        expect(
+          p.totalNames,
+          expected,
+          reason:
+              '🔴 عيادةُ «$cl»: العددُ المعروضُ لا يساوي أسماءَها ⇒ '
+              'الشاشةُ تكذب على المالك بحجمِ عيادته',
+        );
       }
     });
   });
@@ -216,7 +270,8 @@ void main() {
 
     test('٠ — السجلُّ أطولُ من دفعةٍ واحدةٍ (وإلا لا شيءَ يُحرس)', () {
       final rows = analysesRegistryRows(
-          fx.repos.records.getAll().cast<Map<String, Object?>>());
+        fx.repos.records.getAll().cast<Map<String, Object?>>(),
+      );
       expect(rows.length, greaterThan(kAnalysesDrawStep));
       // ignore: avoid_print
       print('م316/٠ — ${rows.length} بنداً · الدفعةُ $kAnalysesDrawStep');
@@ -224,7 +279,8 @@ void main() {
 
     test('١ — 🔴 المجموعُ والعددُ على **كلِّ** الصفوف لا المرسومة', () {
       final rows = analysesRegistryRows(
-          fx.repos.records.getAll().cast<Map<String, Object?>>());
+        fx.repos.records.getAll().cast<Map<String, Object?>>(),
+      );
       num sumAll = 0;
       for (final r in rows) {
         sumAll += jsNumOr0(r['amount']);
@@ -234,22 +290,39 @@ void main() {
         sumDrawn += jsNumOr0(r['amount']);
       }
       // شاهدٌ سالبٌ: لو حُسب المجموعُ على المرسومِ وحدَه **لتغيّر الرقم**.
-      expect(sumDrawn, isNot(sumAll),
-          reason: '🔴 المرسومُ يساوي الكلَّ ⇒ الشاهدُ لا يصرخ لو أخطأنا');
+      expect(
+        sumDrawn,
+        isNot(sumAll),
+        reason: '🔴 المرسومُ يساوي الكلَّ ⇒ الشاهدُ لا يصرخ لو أخطأنا',
+      );
       // والحارسُ البنيويّ: المجموعُ في الشاشة يُحسب من `rows` كاملةً.
       final live = _live('lib/features/finance/analyses_registry.dart');
-      expect(live.contains('for (final r in rows) {'), isTrue,
-          reason: '🔴 حلقةُ المجموع لم تعد على `rows` الكاملة');
-      expect(live.contains('for (var i = 0; i < drawn; i++)'), isTrue,
-          reason: '🔴 حلقةُ الرسم لم تعد مقصورةً على المرسوم');
-      expect(live.contains("Text('المجموع (\${rows.length} بند)'"), isTrue,
-          reason: '🔴 عددُ البنود صار على المرسوم ⇒ رقمٌ يراه المالكُ نقص');
+      expect(
+        live.contains('for (final r in rows) {'),
+        isTrue,
+        reason: '🔴 حلقةُ المجموع لم تعد على `rows` الكاملة',
+      );
+      expect(
+        live.contains('for (var i = 0; i < drawn; i++)'),
+        isTrue,
+        reason: '🔴 حلقةُ الرسم لم تعد مقصورةً على المرسوم',
+      );
+      // م412 — dart format جزّأ `Text('المجموع ...')` على سطرين. نطابق
+      // المقطع الدالّ مهما كان التنسيق، لا سلسلةً حرفيةً هشّة تكسرها المسافة.
+      expect(
+        live.contains('المجموع (\${rows.length} بند)'),
+        isTrue,
+        reason: '🔴 عددُ البنود صار على المرسوم ⇒ رقمٌ يراه المالكُ نقص',
+      );
     });
 
     test('٢ — والطباعةُ تبقى على السجلِّ كلِّه', () {
       final live = _live('lib/features/finance/analyses_registry.dart');
-      expect(live.contains('_print(visible, cur)'), isTrue,
-          reason: '🔴 الطباعةُ صارت تطبع المرسومَ وحدَه');
+      expect(
+        live.contains('_print(visible, cur)'),
+        isTrue,
+        reason: '🔴 الطباعةُ صارت تطبع المرسومَ وحدَه',
+      );
     });
   });
 }

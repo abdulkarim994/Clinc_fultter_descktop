@@ -21,6 +21,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'staff_test_session.dart' show staffAdminSession;
+import 'patient_identity_test_fixture.dart' show stampPatientIdentityFixtures;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -55,6 +56,7 @@ void main() {
       },
     });
     seed?.call(c);
+    stampPatientIdentityFixtures(c.read(reposProvider));
     c.dispose();
     await tester.pumpWidget(
       ProviderScope(

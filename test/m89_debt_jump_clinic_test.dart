@@ -55,8 +55,22 @@ void main() {
       'services': ['تقويم'],
       'payments': ['كاش'],
     });
+    repos.patients.upsertLocal({
+      'id': 'patient-a',
+      'patient_id': 'patient-a',
+      'name': 'محمد علي',
+      'phone': '0911111111',
+    });
+    repos.patients.upsertLocal({
+      'id': 'patient-b',
+      'patient_id': 'patient-b',
+      'name': 'محمد علي',
+      'phone': '0922222222',
+    });
     repos.records.upsertLocal({
       'id': 'ra',
+      'patient_id': 'patient-a',
+      'phone': '0911111111',
       'name': 'محمد علي',
       'patient_name': 'محمد علي',
       'clinic': 'ع1',
@@ -67,6 +81,8 @@ void main() {
     });
     repos.records.upsertLocal({
       'id': 'rb',
+      'patient_id': 'patient-b',
+      'phone': '0922222222',
       'name': 'محمد علي',
       'patient_name': 'محمد علي',
       'clinic': 'ع2',
@@ -78,6 +94,8 @@ void main() {
     // دين ع1 أولاً (أوّل تطابق بالاسم في المسح) ثم دين ع2.
     repos.debts.upsertLocal({
       'id': 'da',
+      'patient_id': 'patient-a',
+      'phone': '0911111111',
       'name': 'محمد علي',
       'patient_name': 'محمد علي',
       'clinic': 'ع1',
@@ -90,6 +108,8 @@ void main() {
     });
     repos.debts.upsertLocal({
       'id': 'db',
+      'patient_id': 'patient-b',
+      'phone': '0922222222',
       'name': 'محمد علي',
       'patient_name': 'محمد علي',
       'clinic': 'ع2',
@@ -138,9 +158,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(PatientProfileScreen), findsOneWidget);
-    return tester
-        .widget<PatientProfileScreen>(find.byType(PatientProfileScreen))
-        .clinic;
+    final profile = tester.widget<PatientProfileScreen>(
+      find.byType(PatientProfileScreen),
+    );
+    expect(profile.patientId, debtId == 'db' ? 'patient-b' : 'patient-a');
+    return profile.clinic;
   }
 
   testWidgets('النقر على دين ع2 يفتح بطاقة المريض في ع2 لا في ع1', (

@@ -69,19 +69,12 @@ void main() {
         jsonEncode({
           'enforce': true,
           'status': 'active',
-          'features': {
-            'max_clinics': maxClinics,
-            'active_clinics': ?active,
-          },
-        })
+          'features': {'max_clinics': maxClinics, 'active_clinics': ?active},
+        }),
       ],
     );
     for (final c in clinics) {
-      repos.patients.upsert({
-        'id': 'p-$c',
-        'name': 'مريض $c',
-        'clinic_id': c,
-      });
+      repos.patients.upsert({'id': 'p-$c', 'name': 'مريض $c', 'clinic_id': c});
       repos.records.upsert({
         'id': 'r-$c',
         'name': 'مريض $c',
@@ -105,9 +98,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: c,
-        child: const MaterialApp(
-          home: Scaffold(body: DesktopRecordsScreen()),
-        ),
+        child: const MaterialApp(home: Scaffold(body: DesktopRecordsScreen())),
       ),
     );
     await tester.pump(const Duration(milliseconds: 300));
@@ -123,18 +114,27 @@ void main() {
   }
 
   group('م205/١ — فوق الحد: المحمية رمادية والنشطة كما هي', () {
-    testWidgets('الوضع الموسّع: شارةُ «قراءة فقط» وقفلٌ للمحمية وحدها',
-        (tester) async {
+    testWidgets('الوضع الموسّع: شارةُ «قراءة فقط» وقفلٌ للمحمية وحدها', (
+      tester,
+    ) async {
       await mount(tester, maxClinics: 1, active: ['النشطة']);
       await expandStrip(tester);
 
       // المحمية والثالثة قراءة-فقط ⇒ شارتان؛ النشطة بلا شارة.
-      expect(find.byKey(const Key('dr-clinic-ro-badge-المحمية')),
-          findsOneWidget, reason: 'المحمية فوق الحد ⇒ تتمايز بصرياً');
-      expect(find.byKey(const Key('dr-clinic-ro-badge-الثالثة')),
-          findsOneWidget);
-      expect(find.byKey(const Key('dr-clinic-ro-badge-النشطة')),
-          findsNothing, reason: 'النشطة لا تُمس');
+      expect(
+        find.byKey(const Key('dr-clinic-ro-badge-المحمية')),
+        findsOneWidget,
+        reason: 'المحمية فوق الحد ⇒ تتمايز بصرياً',
+      );
+      expect(
+        find.byKey(const Key('dr-clinic-ro-badge-الثالثة')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('dr-clinic-ro-badge-النشطة')),
+        findsNothing,
+        reason: 'النشطة لا تُمس',
+      );
       // نصُّ الشارة هو مفردةُ الهاتف نفسها.
       expect(find.text('قراءة فقط'), findsNWidgets(2));
     });
@@ -145,14 +145,17 @@ void main() {
 
       Color bgOf(String name) {
         final inkwell = find.byKey(Key('dr-clinic-card-$name'));
-        final material = tester.widget<Material>(find
-            .ancestor(of: inkwell, matching: find.byType(Material))
-            .first);
+        final material = tester.widget<Material>(
+          find.ancestor(of: inkwell, matching: find.byType(Material)).first,
+        );
         return material.color!;
       }
 
-      expect(bgOf('المحمية'), isNot(bgOf('النشطة')),
-          reason: 'اللونُ الرمادي هو الدلالة المطلوبة');
+      expect(
+        bgOf('المحمية'),
+        isNot(bgOf('النشطة')),
+        reason: 'اللونُ الرمادي هو الدلالة المطلوبة',
+      );
     });
 
     testWidgets('الرقائق المطوية: قفلٌ على المحمية وحدها', (tester) async {
@@ -170,15 +173,19 @@ void main() {
       expect(lockInActive, findsNothing);
     });
 
-    testWidgets('المحمية تبقى قابلةً للنقر (عرضٌ وبحث — لا قفل وظيفي)',
-        (tester) async {
+    testWidgets('المحمية تبقى قابلةً للنقر (عرضٌ وبحث — لا قفل وظيفي)', (
+      tester,
+    ) async {
       await mount(tester, maxClinics: 1, active: ['النشطة']);
       await tester.tap(find.byKey(const Key('dr-clinic-chip-المحمية')));
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 500));
       // فُتحت العيادة: زرُّ العودة لكل العيادات ظاهر.
-      expect(find.byKey(const Key('dr-clinic-open-back')), findsOneWidget,
-          reason: 'القراءة-فقط تعرض ولا تُقفل الدخول — كالهاتف');
+      expect(
+        find.byKey(const Key('dr-clinic-open-back')),
+        findsOneWidget,
+        reason: 'القراءة-فقط تعرض ولا تُقفل الدخول — كالهاتف',
+      );
     });
   });
 
@@ -187,22 +194,31 @@ void main() {
       await mount(tester, maxClinics: 5);
       await expandStrip(tester);
       expect(find.text('قراءة فقط'), findsNothing);
-      expect(find.byIcon(Icons.lock_outline_rounded), findsNothing,
-          reason: 'التمايزُ إشارةُ حالةٍ لا زينة — لا حالةَ فلا إشارة');
+      expect(
+        find.byIcon(Icons.lock_outline_rounded),
+        findsNothing,
+        reason: 'التمايزُ إشارةُ حالةٍ لا زينة — لا حالةَ فلا إشارة',
+      );
     });
   });
 
   group('م205/٣ — عقدُ المصدر: الشجرة تقرأ المزوّد نفسه', () {
     test('شاشة السجلات المكتبية تقرأ readonlyClinicsProvider', () {
-      final src = File('lib/features/desktop/screens/records_desktop.dart')
-          .readAsStringSync();
-      expect(src.contains('readonlyClinicsProvider'), isTrue,
-          reason: 'كانت شجرةُ الكمبيوتر كلُّها صفرَ إشاراتٍ إليه');
+      final src = File(
+        'lib/features/desktop/screens/records_desktop.dart',
+      ).readAsStringSync();
+      expect(
+        src.contains('readonlyClinicsProvider'),
+        isTrue,
+        reason: 'كانت شجرةُ الكمبيوتر كلُّها صفرَ إشاراتٍ إليه',
+      );
       // والمطابقةُ بالتشذيب كالهاتف حرفياً.
       expect(src.contains("readonly.contains(c.name.trim())"), isTrue);
       // والمفردةُ نفسها: قفلٌ وشارة.
       expect(src.contains('Icons.lock_outline_rounded'), isTrue);
-      expect(src.contains("Text('قراءة فقط'"), isTrue);
+      // م412 — dart format جزّأ `Text('قراءة فقط',` على سطرين؛ نطابق النص
+      // العربي الدالّ نفسه لا شكلَ السطر الهشّ.
+      expect(src.contains("'قراءة فقط'"), isTrue);
     });
   });
 }

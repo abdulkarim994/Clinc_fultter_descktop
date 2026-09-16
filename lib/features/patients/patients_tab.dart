@@ -33,8 +33,7 @@ import '../finance/analyses_registry.dart'
 // م168 — مدخل السجل يظهر بالتفعيل أو بوجود تاريخٍ ظاهر (قبل الإيقاف).
 import '../settings/analyses3.dart' show triHasVisibleHistory;
 // م170 — بطاقات العيادات المؤرشفة (عرض تاريخي).
-import '../appointments/appointments_tab.dart'
-    show apptBookDraftProvider;
+import '../appointments/appointments_tab.dart' show apptBookDraftProvider;
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'file_code_scan.dart'
     show handleFileCodeSubmit, kFileCodeSearchHint, scanFileCodeWithCamera;
@@ -48,6 +47,7 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 ({String? patientId, String? phone, String? phone2}) patientRenameSource(
   dynamic repos, {
   required String name,
+  String patientId = '',
   String phone = '',
   String identity = '',
 }) {
@@ -58,21 +58,49 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
     return id.startsWith('p:') ? id.split(':')[1] : '';
   }
 
+  // م410 — المعرّف القادم من نقطة اختيارٍ دقيقة يتقدّم على الاسم والهاتف.
+  // getById محكوم بالحساب ويخفي المحذوف؛ اختفاؤه يفشل بأمان بلا fallback.
+  final exact = patientId.trim();
+  if (exact.isNotEmpty) {
+    final row = repos.patients.getById(exact);
+    if (row is! Map ||
+        '${row['id'] ?? ''}' != exact ||
+        normAr('${row['name'] ?? ''}').trim() != normAr(name).trim()) {
+      return (patientId: null, phone: null, phone2: null);
+    }
+    return (
+      patientId: exact,
+      phone: registryPhone(Map<String, Object?>.from(row)),
+      phone2: '${row['phone2'] ?? ''}',
+    );
+  }
+
   final selectedPhone = identity.startsWith('p:')
       ? normPhone(identity.substring(2))
-      : identity == 'none' ? '' : null;
+      : identity == 'none'
+      ? ''
+      : normPhone(phone).isNotEmpty
+      ? normPhone(phone)
+      : null;
   final candidates = (repos.patients.getAll() as List)
       .cast<Map<String, Object?>>()
-      .where((r) => !jsTruthy(r['_deleted']) &&
-          normAr('${r['name'] ?? ''}').trim() == normAr(name).trim() &&
-          (selectedPhone == null || normPhone(registryPhone(r)) == selectedPhone))
+      .where(
+        (r) =>
+            !jsTruthy(r['_deleted']) &&
+            normAr('${r['name'] ?? ''}').trim() == normAr(name).trim() &&
+            (selectedPhone == null ||
+                normPhone(registryPhone(r)) == selectedPhone),
+      )
       .toList();
   if (candidates.length != 1) {
     return (patientId: null, phone: selectedPhone, phone2: null);
   }
   final only = candidates.single;
-  final row = patientRowFor(repos, name: name,
-      phone: '${only['phone'] ?? phone}');
+  final row = patientRowFor(
+    repos,
+    name: name,
+    phone: '${only['phone'] ?? phone}',
+  );
   // The helper may take a legacy direct-ID shortcut; accept it only when it
   // agrees with the unique registry candidate, otherwise use no exact ID.
   if (row == null || row['id'] != only['id']) {
@@ -238,35 +266,41 @@ typedef ClinicPageKey = ({String clinic, int limit});
 /// حجمُ الصفحةِ الواحدة — تكبر الشاشةُ حدَّها بمضاعفاته.
 const kClinicPageSize = 20;
 
-final clinicPageRowsProvider = Provider.family<
-    ({List<ClinicPatientRow> rows, int totalNames}),
-    ClinicPageKey>((ref, key) {
-  // نفسُ نبضةِ `patientMapProvider` حرفياً — فلا يُفقد إبطالٌ ولا يُزاد
-  // اعتمادٌ (درسُ م219 وم234: كلُّ تبعيةٍ زائدةٍ تُبطل بلا داعٍ أو تُقادِم).
-  ref.watch(patientsRevProvider);
-  final repos = ref.watch(reposProvider);
+final clinicPageRowsProvider =
+    Provider.family<
+      ({List<ClinicPatientRow> rows, int totalNames}),
+      ClinicPageKey
+    >((ref, key) {
+      // نفسُ نبضةِ `patientMapProvider` حرفياً — فلا يُفقد إبطالٌ ولا يُزاد
+      // اعتمادٌ (درسُ م219 وم234: كلُّ تبعيةٍ زائدةٍ تُبطل بلا داعٍ أو تُقادِم).
+      ref.watch(patientsRevProvider);
+      final repos = ref.watch(reposProvider);
 
-  final orderRows = repos.patients.clinicOrderRows(key.clinic);
-  // نفسُ مفاتيحِ `activityPageNames` حرفياً (الاسمُ كما هو) ⇒ العدُّ يطابق
-  // ما تُرقّمه فعلاً، فلا «تحميلُ المزيد» يقف قبل الأوان ولا يدور فارغاً.
-  final totalNames = {for (final r in orderRows) r.name}.length;
-  final names = activityPageNames(orderRows, limit: key.limit);
-  if (names.isEmpty) return (rows: const <ClinicPatientRow>[], totalNames: 0);
-  final recs = repos.records.getByBlobNames(names).cast<JMap>();
-  final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
-  final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
-  final map = buildPatientMap(recs, pros, dbts, collectEntries: false);
-  return (
-    rows: clinicPatients(key.clinic,
-        patientMap: map,
-        records: recs,
-        prosthetics: pros,
-        debts: dbts,
-        // 🔴 م317/ب — بلا هذا يظهر المؤرشفون والمفتاحُ مطفأ (انظر أعلاه).
-        archivedKeys: PatientArchiveStore(repos.settings).archivedKeys()),
-    totalNames: totalNames,
-  );
-});
+      final orderRows = repos.patients.clinicOrderRows(key.clinic);
+      // نفسُ مفاتيحِ `activityPageNames` حرفياً (الاسمُ كما هو) ⇒ العدُّ يطابق
+      // ما تُرقّمه فعلاً، فلا «تحميلُ المزيد» يقف قبل الأوان ولا يدور فارغاً.
+      final totalNames = {for (final r in orderRows) r.name}.length;
+      final names = activityPageNames(orderRows, limit: key.limit);
+      if (names.isEmpty) {
+        return (rows: const <ClinicPatientRow>[], totalNames: 0);
+      }
+      final recs = repos.records.getByBlobNames(names).cast<JMap>();
+      final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
+      final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
+      final map = buildPatientMap(recs, pros, dbts, collectEntries: false);
+      return (
+        rows: clinicPatients(
+          key.clinic,
+          patientMap: map,
+          records: recs,
+          prosthetics: pros,
+          debts: dbts,
+          // 🔴 م317/ب — بلا هذا يظهر المؤرشفون والمفتاحُ مطفأ (انظر أعلاه).
+          archivedKeys: PatientArchiveStore(repos.settings).archivedKeys(),
+        ),
+        totalNames: totalNames,
+      );
+    });
 
 /// ══ م317/ي-8ج — **والمكتبُ يُرقَّم أيضاً** (قاعدةُ المنصّتين) ══
 ///
@@ -306,51 +340,59 @@ const kClinicsKeySep = ' ';
 
 String clinicsPageKeyOf(List<String> clinics) => clinics.join(kClinicsKeySep);
 
-final clinicsPageRowsProvider = Provider.family<
-    ({List<ClinicPatientRow> rows, int totalNames}),
-    ClinicsPageKey>((ref, key) {
-  ref.watch(patientsRevProvider);
-  final repos = ref.watch(reposProvider);
+final clinicsPageRowsProvider =
+    Provider.family<
+      ({List<ClinicPatientRow> rows, int totalNames}),
+      ClinicsPageKey
+    >((ref, key) {
+      ref.watch(patientsRevProvider);
+      final repos = ref.watch(reposProvider);
 
-  final clinics = key.clinicsJoined.isEmpty
-      ? const <String>[]
-      : key.clinicsJoined.split(kClinicsKeySep);
-  if (clinics.isEmpty) {
-    return (rows: const <ClinicPatientRow>[], totalNames: 0);
-  }
+      final clinics = key.clinicsJoined.isEmpty
+          ? const <String>[]
+          : key.clinicsJoined.split(kClinicsKeySep);
+      if (clinics.isEmpty) {
+        return (rows: const <ClinicPatientRow>[], totalNames: 0);
+      }
 
-  final archived = PatientArchiveStore(repos.settings).archivedKeys();
-  final merged = <({String name, Object? date, Object? activityAt})>[];
-  for (final c in clinics) {
-    merged.addAll(repos.patients.clinicOrderRows(c));
-  }
-  final totalNames = {for (final r in merged) r.name}.length;
-  final names = activityPageNames(merged, limit: key.limit);
-  if (names.isEmpty) return (rows: const <ClinicPatientRow>[], totalNames: 0);
+      final archived = PatientArchiveStore(repos.settings).archivedKeys();
+      final merged = <({String name, Object? date, Object? activityAt})>[];
+      for (final c in clinics) {
+        merged.addAll(repos.patients.clinicOrderRows(c));
+      }
+      final totalNames = {for (final r in merged) r.name}.length;
+      final names = activityPageNames(merged, limit: key.limit);
+      if (names.isEmpty) {
+        return (rows: const <ClinicPatientRow>[], totalNames: 0);
+      }
 
-  // جلبةٌ واحدةٌ لكلِّ الأسماء، ثم ترشيحُ العيادةِ داخلَ `clinicPatients`
-  // كما في الهاتف — فلا صفٌّ يُقرأ مرّتين ولا حلّالُ هويةٍ يُقطع.
-  final recs = repos.records.getByBlobNames(names).cast<JMap>();
-  final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
-  final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
-  final map = buildPatientMap(recs, pros, dbts, collectEntries: false);
-  return (
-    rows: <ClinicPatientRow>[
-      for (final c in clinics)
-        ...clinicPatients(c,
-            patientMap: map,
-            records: recs,
-            prosthetics: pros,
-            debts: dbts,
-            // 🔴 م317/ب — نفسُ وسمِ الأرشفة الذي يمرّره المسارُ الكامل.
-            archivedKeys: archived),
-    ],
-    totalNames: totalNames,
-  );
-});
+      // جلبةٌ واحدةٌ لكلِّ الأسماء، ثم ترشيحُ العيادةِ داخلَ `clinicPatients`
+      // كما في الهاتف — فلا صفٌّ يُقرأ مرّتين ولا حلّالُ هويةٍ يُقطع.
+      final recs = repos.records.getByBlobNames(names).cast<JMap>();
+      final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
+      final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
+      final map = buildPatientMap(recs, pros, dbts, collectEntries: false);
+      return (
+        rows: <ClinicPatientRow>[
+          for (final c in clinics)
+            ...clinicPatients(
+              c,
+              patientMap: map,
+              records: recs,
+              prosthetics: pros,
+              debts: dbts,
+              // 🔴 م317/ب — نفسُ وسمِ الأرشفة الذي يمرّره المسارُ الكامل.
+              archivedKeys: archived,
+            ),
+        ],
+        totalNames: totalNames,
+      );
+    });
 
-final clinicRowsProvider =
-    Provider.family<List<ClinicPatientRow>, String>((ref, clinic) {
+final clinicRowsProvider = Provider.family<List<ClinicPatientRow>, String>((
+  ref,
+  clinic,
+) {
   final tb = ref.watch(moneyTablesProvider);
   final map = ref.watch(patientMapProvider);
   // الأرشفةُ وإلغاؤها تنبضان `patientsRev`. و`moneyTablesProvider` يراقبها
@@ -360,8 +402,9 @@ final clinicRowsProvider =
   // فلو ضاقت مراقباتُ `moneyTables` يوماً لم تَعُد الأرشفةُ تُصلح نفسَها
   // صامتةً.
   ref.watch(patientsRevProvider);
-  final archived =
-      PatientArchiveStore(ref.watch(reposProvider).settings).archivedKeys();
+  final archived = PatientArchiveStore(
+    ref.watch(reposProvider).settings,
+  ).archivedKeys();
   return clinicPatients(
     clinic,
     patientMap: map,
@@ -390,8 +433,7 @@ class _ClinicsLanding extends ConsumerStatefulWidget {
   const _ClinicsLanding();
 
   @override
-  ConsumerState<_ClinicsLanding> createState() =>
-      _ClinicsLandingState();
+  ConsumerState<_ClinicsLanding> createState() => _ClinicsLandingState();
 }
 
 class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
@@ -408,8 +450,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   @override
   void initState() {
     super.initState();
-    searchCtl =
-        TextEditingController(text: ref.read(patientSearchProvider));
+    searchCtl = TextEditingController(text: ref.read(patientSearchProvider));
   }
 
   @override
@@ -475,7 +516,8 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         : const <LandingResult>[];
     // ولا يتكرّر صفٌّ ظهر في الاقتراحات ثمّ في نتائج الاسم.
     final codeKeys = {
-      for (final r in codeResults) '${r.agg.name}|${r.agg.identity}|${r.clinic}'
+      for (final r in codeResults)
+        '${r.agg.name}|${r.agg.identity}|${r.clinic}',
     };
     final results = <LandingResult>[
       ...codeResults,
@@ -490,161 +532,196 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         // ── v56 — البحث الشامل **فوق** الشبكة بهوية بحث الديون
         // الموحدة (طلب المالك): حقل 36 بخط 12 وحد رمادي رفيع + مربع
         // نمط البحث الذهبي 38×36 — بلا بطاقة زجاجية حاضنة. ──
-        Row(key: const Key('landing-search-card'), children: [
-          Expanded(
-            child: SizedBox(
-              height: 36,
-              child: TextField(
-                key: const Key('patient-search'),
-                controller: searchCtl,
-                focusNode: searchFocus,
-                keyboardType: phoneMode
-                    ? TextInputType.phone
-                    : TextInputType.text,
-                style: const TextStyle(fontSize: 12),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: phoneMode
-                      ? 'بحث برقم الهاتف...'
-                      : kFileCodeSearchHint,
-                  hintStyle:
-                      TextStyle(fontSize: 12, color: GlassColors.of(context).mut2),
-                  prefixIcon: Icon(Icons.search_rounded,
-                      size: 16, color: GlassColors.of(context).mut2),
-                  filled: true,
-                  fillColor: GlassColors.of(context).surface,
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 10),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(
-                        color: GlassColors.of(context).line, width: .8),
+        Row(
+          key: const Key('landing-search-card'),
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 36,
+                child: TextField(
+                  key: const Key('patient-search'),
+                  controller: searchCtl,
+                  focusNode: searchFocus,
+                  keyboardType: phoneMode
+                      ? TextInputType.phone
+                      : TextInputType.text,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: phoneMode
+                        ? 'بحث برقم الهاتف...'
+                        : kFileCodeSearchHint,
+                    hintStyle: TextStyle(
+                      fontSize: 12,
+                      color: GlassColors.of(context).mut2,
+                    ),
+                    prefixIcon: Icon(
+                      Icons.search_rounded,
+                      size: 16,
+                      color: GlassColors.of(context).mut2,
+                    ),
+                    filled: true,
+                    fillColor: GlassColors.of(context).surface,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: GlassColors.of(context).line,
+                        width: .8,
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: GlassColors.of(context).line,
+                        width: .8,
+                      ),
+                    ),
                   ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(
-                        color: GlassColors.of(context).line, width: .8),
+                  onChanged: (v) =>
+                      ref.read(patientSearchProvider.notifier).state = v,
+                  // م384 — الإرسالُ (Enter أو مسحةُ قارئ USB) يجرّب الرقمَ
+                  //  أوّلاً. وإن لم يكن رقماً **فلا شيءَ يحدث** ويبقى بحثُ
+                  //  الأسماء كما كان حرفياً — الميزةُ تُضاف ولا تحلّ محلَّ شيء.
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (v) => handleFileCodeSubmit(
+                    context,
+                    ref,
+                    v,
+                    onConsumed: () {
+                      // يُفرَّغ الحقلُ بعد استهلاكِ الرقم: فلا يبقى رقمُ
+                      // المريض السابق فيه فيُرشِّح القائمةَ إلى فراغ، ولا
+                      // تلتصق مسحتان.
+                      searchCtl.clear();
+                      ref.read(patientSearchProvider.notifier).state = '';
+                    },
                   ),
                 ),
-                onChanged: (v) =>
-                    ref.read(patientSearchProvider.notifier).state = v,
-                // م384 — الإرسالُ (Enter أو مسحةُ قارئ USB) يجرّب الرقمَ
-                //  أوّلاً. وإن لم يكن رقماً **فلا شيءَ يحدث** ويبقى بحثُ
-                //  الأسماء كما كان حرفياً — الميزةُ تُضاف ولا تحلّ محلَّ شيء.
-                textInputAction: TextInputAction.search,
-                onSubmitted: (v) => handleFileCodeSubmit(
+              ),
+            ),
+            const SizedBox(width: 8),
+            // م385 — 🔴 **زرُّ مسحِ بطاقة المريض** — وهو ربطُ الكاميرا بالواجهة.
+            //
+            //  بلا هذا الزرِّ تبقى الشاشةُ والفاكُّ كوداً لا يبلغه المستخدمُ
+            //  أبداً — وهو بعينه ما وقع للبحث السحابيِّ القديم فصار ميّتاً وهو
+            //  يبدو موجوداً. ولذلك يحرسه اختبارُ مصدرٍ صريح.
+            //
+            //  ويقع **بجانب حقل البحث**: فالمسحُ والكتابةُ طريقان إلى الشيء
+            //  نفسِه، فيرى المستخدمُ البديلَ حيث يقف.
+            Material(
+              color: GlassColors.of(context).brand600.withValues(alpha: .08),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(
+                  color: GlassColors.of(context).brand600.withValues(alpha: .3),
+                ),
+              ),
+              // 🔴 م392 — **بنيةُ زرِّ الفلتر حرفياً** لا `IconButton`.
+              //
+              //  بلاغُ المالك: «أيقونة الـQR صغيرة مقارنةً بالمربّع». والسبب
+              //  أنّ `IconButton` يضيف حشوَ كثافةٍ بصريّةٍ خاصّاً به، فيتّسع
+              //  المربّعُ وتبقى الأيقونةُ صغيرةً داخله — بينما زرُّ الفلتر
+              //  `SizedBox(38×36)` عارٍ. ⇒ تُوحَّد البنيةُ فيتطابق المربّعان
+              //  ويكبر الرمزُ ليملأه.
+              child: InkWell(
+                key: const Key('scan-file-code'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => scanFileCodeWithCamera(
                   context,
                   ref,
-                  v,
-                  onConsumed: () {
-                    // يُفرَّغ الحقلُ بعد استهلاكِ الرقم: فلا يبقى رقمُ
-                    // المريض السابق فيه فيُرشِّح القائمةَ إلى فراغ، ولا
-                    // تلتصق مسحتان.
-                    searchCtl.clear();
-                    ref.read(patientSearchProvider.notifier).state = '';
-                  },
+                  // تعذّر المسحُ ⇒ يُركّز الحقلُ فيكتب الرقمَ حيث يقف.
+                  onManualEntry: () => searchFocus.requestFocus(),
+                ),
+                child: SizedBox(
+                  width: 38,
+                  height: 36,
+                  child: Icon(
+                    Icons.qr_code_scanner_rounded,
+                    size: 22,
+                    color: (GlassColors.active(context)
+                        ? GlassColors.of(context).brandIcon
+                        : GlassColors.of(context).brand600),
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          // م385 — 🔴 **زرُّ مسحِ بطاقة المريض** — وهو ربطُ الكاميرا بالواجهة.
-          //
-          //  بلا هذا الزرِّ تبقى الشاشةُ والفاكُّ كوداً لا يبلغه المستخدمُ
-          //  أبداً — وهو بعينه ما وقع للبحث السحابيِّ القديم فصار ميّتاً وهو
-          //  يبدو موجوداً. ولذلك يحرسه اختبارُ مصدرٍ صريح.
-          //
-          //  ويقع **بجانب حقل البحث**: فالمسحُ والكتابةُ طريقان إلى الشيء
-          //  نفسِه، فيرى المستخدمُ البديلَ حيث يقف.
-          Material(
-            color: GlassColors.of(context).brand600.withValues(alpha: .08),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-              side: BorderSide(
-                  color: GlassColors.of(context).brand600.withValues(alpha: .3)),
-            ),
-            // 🔴 م392 — **بنيةُ زرِّ الفلتر حرفياً** لا `IconButton`.
-            //
-            //  بلاغُ المالك: «أيقونة الـQR صغيرة مقارنةً بالمربّع». والسبب
-            //  أنّ `IconButton` يضيف حشوَ كثافةٍ بصريّةٍ خاصّاً به، فيتّسع
-            //  المربّعُ وتبقى الأيقونةُ صغيرةً داخله — بينما زرُّ الفلتر
-            //  `SizedBox(38×36)` عارٍ. ⇒ تُوحَّد البنيةُ فيتطابق المربّعان
-            //  ويكبر الرمزُ ليملأه.
-            child: InkWell(
-              key: const Key('scan-file-code'),
-              borderRadius: BorderRadius.circular(10),
-              onTap: () => scanFileCodeWithCamera(
-                context,
-                ref,
-                // تعذّر المسحُ ⇒ يُركّز الحقلُ فيكتب الرقمَ حيث يقف.
-                onManualEntry: () => searchFocus.requestFocus(),
+            const SizedBox(width: 8),
+            // زر نمط البحث — مربع ذهبي 38×36 (عائلة قمع الديون).
+            Material(
+              color: GlassColors.of(context).gold.withValues(alpha: .08),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(
+                  color: GlassColors.of(context).gold.withValues(alpha: .3),
+                ),
               ),
-              child: SizedBox(
-                width: 38,
-                height: 36,
-                child: Icon(Icons.qr_code_scanner_rounded,
-                    size: 22, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          // زر نمط البحث — مربع ذهبي 38×36 (عائلة قمع الديون).
-          Material(
-            color: GlassColors.of(context).gold.withValues(alpha: .08),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-              side: BorderSide(
-                  color: GlassColors.of(context).gold.withValues(alpha: .3)),
-            ),
-            child: PopupMenuButton<bool>(
-              key: const Key('search-phone-mode'),
-              tooltip: 'نمط البحث',
-              onSelected: (v) => setState(() => phoneMode = v),
-              itemBuilder: (context) => [
-                PopupMenuItem(
-                  value: false,
-                  child: Row(children: [
-                    Icon(Icons.search_rounded,
-                        size: 15,
-                        color: !phoneMode
-                            ? GlassColors.of(context).brand600
-                            : GlassColors.of(context).mut2),
-                    const SizedBox(width: 8),
-                    Text('الاسم',
-                        style: TextStyle(
+              child: PopupMenuButton<bool>(
+                key: const Key('search-phone-mode'),
+                tooltip: 'نمط البحث',
+                onSelected: (v) => setState(() => phoneMode = v),
+                itemBuilder: (context) => [
+                  PopupMenuItem(
+                    value: false,
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.search_rounded,
+                          size: 15,
+                          color: !phoneMode
+                              ? GlassColors.of(context).brand600
+                              : GlassColors.of(context).mut2,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'الاسم',
+                          style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: !phoneMode
                                 ? FontWeight.w800
-                                : FontWeight.w500)),
-                  ]),
-                ),
-                PopupMenuItem(
-                  value: true,
-                  child: Row(children: [
-                    Icon(Icons.dialpad_rounded,
-                        size: 15,
-                        color: phoneMode
-                            ? GlassColors.of(context).brand600
-                            : GlassColors.of(context).mut2),
-                    const SizedBox(width: 8),
-                    Text('رقم الهاتف',
-                        style: TextStyle(
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: true,
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.dialpad_rounded,
+                          size: 15,
+                          color: phoneMode
+                              ? GlassColors.of(context).brand600
+                              : GlassColors.of(context).mut2,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'رقم الهاتف',
+                          style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: phoneMode
                                 ? FontWeight.w800
-                                : FontWeight.w500)),
-                  ]),
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                child: SizedBox(
+                  width: 38,
+                  height: 36,
+                  child: Icon(
+                    Icons.filter_alt_outlined,
+                    size: 22,
+                    color: GlassColors.of(context).goldDark,
+                  ),
                 ),
-              ],
-              child: SizedBox(
-                width: 38,
-                height: 36,
-                child: Icon(Icons.filter_alt_outlined,
-                    size: 22, color: GlassColors.of(context).goldDark),
               ),
             ),
-          ),
-        ]),
+          ],
+        ),
         // ── نتائج البحث الشامل — مباشرة تحت الشريط (v56). ──
         if (query.trim().isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -652,9 +729,13 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             Padding(
               padding: const EdgeInsets.all(18),
               child: Center(
-                child: Text('لا توجد نتائج',
-                    style: TextStyle(
-                        fontSize: 12.5, color: GlassColors.of(context).mut2)),
+                child: Text(
+                  'لا توجد نتائج',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: GlassColors.of(context).mut2,
+                  ),
+                ),
               ),
             )
           else
@@ -664,61 +745,99 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                 child: ListTile(
                   // م35 — نفس الاسم بعيادتين = بطاقتان: المفتاح يضم
                   // العيادة عند التكرار (والاسم وحده وإلا — ثبات المفاتيح).
-                  key: Key(results
-                              .where((x) => x.agg.name == r.agg.name)
-                              .length >
-                          1
-                      // م90 — سميّان في نفس العيادة: الهوية تدخل المفتاح.
-                      ? 'patient-card-${r.agg.name}|${r.clinic}'
-                          '${r.agg.identity.isEmpty ? '' : '|${r.agg.identity}'}'
-                      : 'patient-card-${r.agg.name}'),
+                  key: Key(
+                    results.where((x) => x.agg.name == r.agg.name).length > 1
+                        // م90 — سميّان في نفس العيادة: الهوية تدخل المفتاح.
+                        ? 'patient-card-${r.agg.name}|${r.clinic}'
+                              '${r.agg.identity.isEmpty ? '' : '|${r.agg.identity}'}'
+                        : 'patient-card-${r.agg.name}',
+                  ),
                   dense: true,
                   leading: CircleAvatar(
                     radius: 16,
-                    backgroundColor:
-                        GlassColors.of(context).brand600.withValues(alpha: .12),
-                    child: Icon(Icons.person_rounded,
-                        size: 17, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
+                    backgroundColor: GlassColors.of(
+                      context,
+                    ).brand600.withValues(alpha: .12),
+                    child: Icon(
+                      Icons.person_rounded,
+                      size: 17,
+                      color: (GlassColors.active(context)
+                          ? GlassColors.of(context).brandIcon
+                          : GlassColors.of(context).brand600),
+                    ),
                   ),
-                  title: Row(children: [
-                    Flexible(
-                      child: Text(r.agg.name,
+                  title: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          r.agg.name,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700)),
-                    ),
-                    if (r.clinic.isNotEmpty)
-                      Flexible(
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: Text(r.clinic,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: GlassColors.of(context).brandText)),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
-                  ]),
-                  subtitle: Text(
-                      // م90 — سطر الهاتف الصغير يفرّق السميّين بصرياً.
-                      '${r.agg.identity.isEmpty ? '' : '${r.agg.phone.isEmpty ? 'بلا رقم' : r.agg.phone} • '}'
-                      '${r.agg.visitCount} زيارة • آخر: ${r.agg.lastDate.isEmpty ? '—' : r.agg.lastDate}',
-                      style: TextStyle(
-                          fontSize: 11.5, color: GlassColors.of(context).mut2)),
-                  trailing: Text('${n(r.agg.total)} $cur',
-                      style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: GlassColors.of(context).goldDark)),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                        builder: (_) => PatientProfileScreen(
-                            patientName: r.agg.name,
-                            clinic: r.clinic,
-                            // م90 — فتحُ هوية البطاقة نفسها لا السميّ.
-                            identity: r.agg.identity)),
+                      if (r.clinic.isNotEmpty)
+                        Flexible(
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: Text(
+                              r.clinic,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: GlassColors.of(context).brandText,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
+                  subtitle: Text(
+                    // م90 — سطر الهاتف الصغير يفرّق السميّين بصرياً.
+                    '${r.agg.identity.isEmpty ? '' : '${r.agg.phone.isEmpty ? 'بلا رقم' : r.agg.phone} • '}'
+                    '${r.agg.visitCount} زيارة • آخر: ${r.agg.lastDate.isEmpty ? '—' : r.agg.lastDate}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: GlassColors.of(context).mut2,
+                    ),
+                  ),
+                  trailing: Text(
+                    '${n(r.agg.total)} $cur',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: GlassColors.of(context).goldDark,
+                    ),
+                  ),
+                  onTap: () {
+                    final source = patientRenameSource(
+                      ref.read(reposProvider),
+                      name: r.agg.name,
+                      phone: r.agg.phone,
+                      identity: r.agg.identity,
+                    );
+                    if (source.patientId == null) {
+                      showAppToast(
+                        context,
+                        'تعذّر تحديد الملف بدقة — افتحه من نتيجة تحمل هاتفاً '
+                        'أو رقم ملف واضحاً',
+                      );
+                      return;
+                    }
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => PatientProfileScreen(
+                          patientName: r.agg.name,
+                          patientId: source.patientId!,
+                          clinic: r.clinic,
+                          // م90 — فتحُ هوية البطاقة نفسها لا السميّ.
+                          identity: r.agg.identity,
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
         ],
@@ -733,8 +852,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         )) ...[
           AnalysesRegistryEntry(
             onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                  builder: (_) => const AnalysesRegistryScreen()),
+              MaterialPageRoute(builder: (_) => const AnalysesRegistryScreen()),
             ),
           ),
           const SizedBox(height: 12),
@@ -745,10 +863,13 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             padding: const EdgeInsets.all(24),
             child: Center(
               child: Text(
-                  'لا توجد عيادات — أضِفها من الإعدادات ← العيادات والمعالجات',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      fontSize: 12.5, color: GlassColors.of(context).mut2)),
+                'لا توجد عيادات — أضِفها من الإعدادات ← العيادات والمعالجات',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: GlassColors.of(context).mut2,
+                ),
+              ),
             ),
           )
         else ...[
@@ -759,7 +880,6 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             _clinicRow(cards[i], cur, n),
           ],
         ],
-
       ],
     );
   }
@@ -768,13 +888,11 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   /// قرص أيقونة صغير + الاسم يميناً وسطرُ الإحصاء (مرضى · زيارات)
   /// خفيفاً تحته، والدخل الشهري يساراً خلف صلاحيته (clinics.sums م125)
   /// مع سهم الدخول. الضغط يفتح مرضى العيادة كما كان حرفياً.
-  Widget _clinicRow(
-      ClinicCard c, String cur, String Function(Object?) n) {
+  Widget _clinicRow(ClinicCard c, String cur, String Function(Object?) n) {
     // م192/ب — عيادة قراءة-فقط (بعد تخفيض الخطة): تبقى مفتوحةً للعرض
     // والبحث، لكنها تتمايز رمادياً بشارة «قراءة فقط» — هاتفاً وسطح مكتب
     // (هذا الصف مشترك عبر _MasterPanel).
-    final readonly =
-        ref.watch(readonlyClinicsProvider).contains(c.name.trim());
+    final readonly = ref.watch(readonlyClinicsProvider).contains(c.name.trim());
     // م319 — **اسمٌ قديمٌ مؤرشف**: يُعرض للاطّلاع التاريخيّ (م170) وكان
     // يظهر **بلا أيِّ علامة** فيبدو عيادةً نشطةً كغيرها — وهو ما جعل
     // المالكَ يعدّ ثمانَ عياداتٍ في السجلات وخمساً في الإعدادات.
@@ -793,112 +911,146 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         key: Key('clinic-card-${c.name}'),
-        onTap: () =>
-            ref.read(openClinicProvider.notifier).state = c.name,
+        onTap: () => ref.read(openClinicProvider.notifier).state = c.name,
         child: Padding(
-          padding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          child: Row(children: [
-            // ① قرص الأيقونة — مصغّر من 40 إلى 30 (هوية البطاقة الكبيرة).
-            Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: readonly
-                    ? GlassColors.of(context).ink.withValues(alpha: .08)
-                    : const Color.fromRGBO(27, 94, 71, .1),
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: Icon(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            children: [
+              // ① قرص الأيقونة — مصغّر من 40 إلى 30 (هوية البطاقة الكبيرة).
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: readonly
+                      ? GlassColors.of(context).ink.withValues(alpha: .08)
+                      : const Color.fromRGBO(27, 94, 71, .1),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(
                   readonly
                       ? Icons.lock_outline_rounded
                       : Icons.home_work_outlined,
                   size: 16,
-                  color: readonly ? GlassColors.of(context).mut : GlassColors.of(context).brand),
-            ),
-            const SizedBox(width: 9),
-            // ② الاسم + سطر الإحصاء الخفيف (مرضى · زيارات الشهر).
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(children: [
-                    Flexible(
-                      child: Text(c.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
+                  color: readonly
+                      ? GlassColors.of(context).mut
+                      : GlassColors.of(context).brand,
+                ),
+              ),
+              const SizedBox(width: 9),
+              // ② الاسم + سطر الإحصاء الخفيف (مرضى · زيارات الشهر).
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            c.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w800,
                               letterSpacing: .3,
                               color: readonly
-                                  ? GlassColors.of(context).ink.withValues(alpha: .55)
-                                  : GlassColors.of(context).brandText)),
+                                  ? GlassColors.of(
+                                      context,
+                                    ).ink.withValues(alpha: .55)
+                                  : GlassColors.of(context).brandText,
+                            ),
+                          ),
+                        ),
+                        if (archived) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            key: Key('clinic-archived-badge-${c.name}'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: GlassColors.of(
+                                context,
+                              ).line.withValues(alpha: .6),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'مؤرشفة',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                color: GlassColors.of(context).mut,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (readonly) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            key: Key('clinic-readonly-badge-${c.name}'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: GlassColors.of(
+                                context,
+                              ).ink.withValues(alpha: .07),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'قراءة فقط',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                color: GlassColors.of(
+                                  context,
+                                ).ink.withValues(alpha: .6),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    if (archived) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        key: Key('clinic-archived-badge-${c.name}'),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: GlassColors.of(context).line.withValues(alpha: .6),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text('مؤرشفة',
-                            style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w800,
-                                color: GlassColors.of(context).mut)),
-                      ),
-                    ],
-                    if (readonly) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        key: Key('clinic-readonly-badge-${c.name}'),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: GlassColors.of(context).ink.withValues(alpha: .07),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text('قراءة فقط',
-                            style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w800,
-                                color:
-                                    GlassColors.of(context).ink.withValues(alpha: .6))),
-                      ),
-                    ],
-                  ]),
-                  const SizedBox(height: 2),
-                  Text(
+                    const SizedBox(height: 2),
+                    Text(
                       '${c.patientCount} مريض · '
                       '${c.visitCount} زيارة هذا الشهر',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                          fontSize: 10.5,
-                          height: 1.1,
-                          color:
-                              GlassColors.of(context).ink.withValues(alpha: .65))),
-                ],
+                        fontSize: 10.5,
+                        height: 1.1,
+                        color: GlassColors.of(
+                          context,
+                        ).ink.withValues(alpha: .65),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            // ③ الدخل الشهري — خلف صلاحيته المستقلة (م125 كما كان).
-            if (staffAllowed('clinics.sums'))
-              Text('${n(c.income)} $cur',
+              const SizedBox(width: 8),
+              // ③ الدخل الشهري — خلف صلاحيته المستقلة (م125 كما كان).
+              if (staffAllowed('clinics.sums'))
+                Text(
+                  '${n(c.income)} $cur',
                   textDirection: TextDirection.ltr,
                   style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w900,
-                      color: GlassColors.of(context).goldDark,
-                      fontFeatures: [FontFeature.tabularFigures()])),
-            const SizedBox(width: 4),
-            Icon(Icons.chevron_right_rounded,
-                size: 17, color: GlassColors.of(context).mut),
-          ]),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w900,
+                    color: GlassColors.of(context).goldDark,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 17,
+                color: GlassColors.of(context).mut,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -917,8 +1069,7 @@ class ClinicPatientsScreen extends ConsumerStatefulWidget {
       _ClinicPatientsScreenState();
 }
 
-class _ClinicPatientsScreenState
-    extends ConsumerState<ClinicPatientsScreen> {
+class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   final searchCtl = TextEditingController();
 
   /// م263/ج-3 — مهلةُ بحثٍ في **قائمة مرضى العيادة**.
@@ -972,6 +1123,7 @@ class _ClinicPatientsScreenState
     if (pos.pixels < pos.maxScrollExtent - 600) return;
     setState(() => _pageLimit += kClinicPageSize);
   }
+
   bool phoneMode = false;
   String sortBy = 'activity';
   bool debtOnly = false; // م64 — فلتر «عليه دين/متبقٍ»
@@ -1006,22 +1158,22 @@ class _ClinicPatientsScreenState
       medicalScopedKey(p.agg.name, p.agg.clinic, p.agg.phone);
 
   void _exitSelect() => setState(() {
-        selectMode = false;
-        selected.clear();
-      });
+    selectMode = false;
+    selected.clear();
+  });
 
   void _toggleSelect(ClinicPatientRow p) => setState(() {
-        final k = _pkey(p);
-        if (!selected.remove(k)) selected.add(k);
-        if (selected.isEmpty) selectMode = false;
-      });
+    final k = _pkey(p);
+    if (!selected.remove(k)) selected.add(k);
+    if (selected.isEmpty) selectMode = false;
+  });
 
   void _enterSelect(ClinicPatientRow p) => setState(() {
-        selectMode = true;
-        selected
-          ..clear()
-          ..add(_pkey(p));
-      });
+    selectMode = true;
+    selected
+      ..clear()
+      ..add(_pkey(p));
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1045,7 +1197,8 @@ class _ClinicPatientsScreenState
     //
     // 🔴 والاختيارُ **هنا في الشاشة** لا في مزوّدٍ وسيطٍ يمرّر — درسُ م303:
     // حدُّ تمريرٍ جديدٌ عند أوّلِ تركيبٍ يُسقط `setState during build`.
-    final canPage = ref.watch(patientsPageEnabledProvider) &&
+    final canPage =
+        ref.watch(patientsPageEnabledProvider) &&
         sortBy == 'activity' &&
         _query.trim().isEmpty &&
         !debtOnly &&
@@ -1054,8 +1207,9 @@ class _ClinicPatientsScreenState
     var moreToLoad = false;
     List<ClinicPatientRow> rows;
     if (canPage) {
-      final page = ref.watch(clinicPageRowsProvider(
-          (clinic: widget.clinicName, limit: _pageLimit)));
+      final page = ref.watch(
+        clinicPageRowsProvider((clinic: widget.clinicName, limit: _pageLimit)),
+      );
       rows = page.rows;
       _totalNames = page.totalNames;
       moreToLoad = _pageLimit < page.totalNames;
@@ -1083,334 +1237,409 @@ class _ClinicPatientsScreenState
       showArchived: showArchived, // م75
     );
 
-    return Column(children: [
-      // ── v59 — صف واحد مدمج على خلفية الصفحة (توأم صف الديون):
-      // [رجوع | الاسم+العدد | الحقل الممتد | قمع أدوات واحد]. ──
-      Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-        child: Row(children: [
-            // زر رجوع مدوّر بصبغة العلامة.
-            Material(
-              color: GlassColors.of(context).brand600.withValues(alpha: .08),
-              borderRadius: BorderRadius.circular(10),
-              child: InkWell(
-                key: const Key('clinic-back'),
+    return Column(
+      children: [
+        // ── v59 — صف واحد مدمج على خلفية الصفحة (توأم صف الديون):
+        // [رجوع | الاسم+العدد | الحقل الممتد | قمع أدوات واحد]. ──
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+          child: Row(
+            children: [
+              // زر رجوع مدوّر بصبغة العلامة.
+              Material(
+                color: GlassColors.of(context).brand600.withValues(alpha: .08),
                 borderRadius: BorderRadius.circular(10),
-                onTap: () =>
-                    ref.read(openClinicProvider.notifier).state = null,
-                child: SizedBox(
-                  width: 38,
-                  height: 36,
-                  child: Icon(Icons.arrow_back_rounded,
-                      size: 18, color: GlassColors.of(context).brandIcon),
+                child: InkWell(
+                  key: const Key('clinic-back'),
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () =>
+                      ref.read(openClinicProvider.notifier).state = null,
+                  child: SizedBox(
+                    width: 38,
+                    height: 36,
+                    child: Icon(
+                      Icons.arrow_back_rounded,
+                      size: 18,
+                      color: GlassColors.of(context).brandIcon,
+                    ),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            // الاسم + العدد — عمود مضغوط يتقلص رشيقاً عند الضيق.
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 110),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: AlignmentDirectional.centerStart,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(widget.clinicName,
+              const SizedBox(width: 8),
+              // الاسم + العدد — عمود مضغوط يتقلص رشيقاً عند الضيق.
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 110),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.clinicName,
                         style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
-                            color: GlassColors.of(context).brandText)),
-                    // م315 — «٢٠ من ٥٥» ما دامت صفحاتٌ باقيةً: العددُ
-                    // المعروضُ وحدَه كان يقول للمالك إنّ عيادتَه أصغرُ
-                    // ممّا هي.
-                    Text(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: GlassColors.of(context).brandText,
+                        ),
+                      ),
+                      // م315 — «٢٠ من ٥٥» ما دامت صفحاتٌ باقيةً: العددُ
+                      // المعروضُ وحدَه كان يقول للمالك إنّ عيادتَه أصغرُ
+                      // ممّا هي.
+                      Text(
                         moreToLoad
                             ? '${filtered.length} من ${_totalNames ?? filtered.length} مريض'
                             : '${filtered.length} مريض',
                         style: TextStyle(
-                            fontSize: 10.5, color: GlassColors.of(context).mut2)),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            // v56 — الحقل بهوية بحث الديون الموحدة (36/خط 12/حد line).
-            Expanded(
-              child: SizedBox(
-                height: 36,
-                child: TextField(
-                  key: const Key('cp-search'),
-                  controller: searchCtl,
-                  keyboardType: phoneMode
-                      ? TextInputType.phone
-                      : TextInputType.text,
-                  style: const TextStyle(fontSize: 12),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: phoneMode
-                        ? 'بحث برقم الهاتف...'
-                        : 'بحث عن مريض...',
-                    hintStyle: TextStyle(
-                        fontSize: 12, color: GlassColors.of(context).mut2),
-                    prefixIcon: Icon(Icons.search_rounded,
-                        size: 16, color: GlassColors.of(context).mut2),
-                    filled: true,
-                    fillColor: GlassColors.of(context).surface,
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 10),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(
-                          color: GlassColors.of(context).line, width: .8),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(
-                          color: GlassColors.of(context).line, width: .8),
-                    ),
+                          fontSize: 10.5,
+                          color: GlassColors.of(context).mut2,
+                        ),
+                      ),
+                    ],
                   ),
-                  onChanged: _onSearchChanged,
                 ),
               ),
-            ),
-            const SizedBox(width: 6),
-            // ── v59 — قمع الأدوات الواحد (توأم قمع الديون): يجمع نمط
-            // البحث والفرز وفلتر الدين في قائمة مؤشَّرة واحدة، ويتلون
-            // بالأحمر حين يكون فلتر الدين فعالاً. ──
-            Material(
-              color: debtOnly
-                  ? GlassColors.of(context).red.withValues(alpha: .12)
-                  : GlassColors.of(context).gold.withValues(alpha: .08),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-                side: BorderSide(
+              const SizedBox(width: 8),
+              // v56 — الحقل بهوية بحث الديون الموحدة (36/خط 12/حد line).
+              Expanded(
+                child: SizedBox(
+                  height: 36,
+                  child: TextField(
+                    key: const Key('cp-search'),
+                    controller: searchCtl,
+                    keyboardType: phoneMode
+                        ? TextInputType.phone
+                        : TextInputType.text,
+                    style: const TextStyle(fontSize: 12),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: phoneMode
+                          ? 'بحث برقم الهاتف...'
+                          : 'بحث عن مريض...',
+                      hintStyle: TextStyle(
+                        fontSize: 12,
+                        color: GlassColors.of(context).mut2,
+                      ),
+                      prefixIcon: Icon(
+                        Icons.search_rounded,
+                        size: 16,
+                        color: GlassColors.of(context).mut2,
+                      ),
+                      filled: true,
+                      fillColor: GlassColors.of(context).surface,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(
+                          color: GlassColors.of(context).line,
+                          width: .8,
+                        ),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(
+                          color: GlassColors.of(context).line,
+                          width: .8,
+                        ),
+                      ),
+                    ),
+                    onChanged: _onSearchChanged,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              // ── v59 — قمع الأدوات الواحد (توأم قمع الديون): يجمع نمط
+              // البحث والفرز وفلتر الدين في قائمة مؤشَّرة واحدة، ويتلون
+              // بالأحمر حين يكون فلتر الدين فعالاً. ──
+              Material(
+                color: debtOnly
+                    ? GlassColors.of(context).red.withValues(alpha: .12)
+                    : GlassColors.of(context).gold.withValues(alpha: .08),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  side: BorderSide(
                     color: debtOnly
                         ? GlassColors.of(context).red.withValues(alpha: .4)
-                        : GlassColors.of(context).gold.withValues(alpha: .3)),
-              ),
-              child: PopupMenuButton<String>(
-                key: const Key('cp-tools'),
-                tooltip: 'أدوات البحث والفرز',
-                onSelected: (v) => setState(() {
-                  if (v == 'mode:name') phoneMode = false;
-                  if (v == 'mode:phone') phoneMode = true;
-                  if (v.startsWith('sort:')) sortBy = v.substring(5);
-                  if (v == 'debt') debtOnly = !debtOnly;
-                  if (v == 'archived') showArchived = !showArchived; // م75
-                }),
-                itemBuilder: (context) => [
-                  CheckedPopupMenuItem(
-                    key: const Key('cp-mode-name'),
-                    value: 'mode:name',
-                    checked: !phoneMode,
-                    child: const Text('بحث بالاسم',
-                        style: TextStyle(fontSize: 12.5)),
+                        : GlassColors.of(context).gold.withValues(alpha: .3),
                   ),
-                  CheckedPopupMenuItem(
-                    key: const Key('cp-mode-phone'),
-                    value: 'mode:phone',
-                    checked: phoneMode,
-                    child: const Text('بحث برقم الهاتف',
-                        style: TextStyle(fontSize: 12.5)),
-                  ),
-                  const PopupMenuDivider(height: 6),
-                  for (final e in clinicSortLabels.entries)
+                ),
+                child: PopupMenuButton<String>(
+                  key: const Key('cp-tools'),
+                  tooltip: 'أدوات البحث والفرز',
+                  onSelected: (v) => setState(() {
+                    if (v == 'mode:name') phoneMode = false;
+                    if (v == 'mode:phone') phoneMode = true;
+                    if (v.startsWith('sort:')) sortBy = v.substring(5);
+                    if (v == 'debt') debtOnly = !debtOnly;
+                    if (v == 'archived') showArchived = !showArchived; // م75
+                  }),
+                  itemBuilder: (context) => [
                     CheckedPopupMenuItem(
-                      key: Key('cp-sort-${e.key}'),
-                      value: 'sort:${e.key}',
-                      checked: sortBy == e.key,
-                      child: Text(e.value,
-                          style: const TextStyle(fontSize: 12.5)),
+                      key: const Key('cp-mode-name'),
+                      value: 'mode:name',
+                      checked: !phoneMode,
+                      child: const Text(
+                        'بحث بالاسم',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
                     ),
-                  const PopupMenuDivider(height: 6),
-                  CheckedPopupMenuItem(
-                    key: const Key('cp-filter-debt'),
-                    value: 'debt',
-                    checked: debtOnly,
-                    child: const Text('عليه دين/متبقٍ فقط',
-                        style: TextStyle(fontSize: 12.5)),
-                  ),
-                  // م75 — إظهار المؤرشفين (مخفيون افتراضياً).
-                  CheckedPopupMenuItem(
-                    key: const Key('cp-filter-archived'),
-                    value: 'archived',
-                    checked: showArchived,
-                    child: const Text('إظهار المؤرشفين',
-                        style: TextStyle(fontSize: 12.5)),
-                  ),
-                ],
-                child: SizedBox(
-                  width: 38,
-                  height: 36,
-                  child: Icon(
+                    CheckedPopupMenuItem(
+                      key: const Key('cp-mode-phone'),
+                      value: 'mode:phone',
+                      checked: phoneMode,
+                      child: const Text(
+                        'بحث برقم الهاتف',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                    const PopupMenuDivider(height: 6),
+                    for (final e in clinicSortLabels.entries)
+                      CheckedPopupMenuItem(
+                        key: Key('cp-sort-${e.key}'),
+                        value: 'sort:${e.key}',
+                        checked: sortBy == e.key,
+                        child: Text(
+                          e.value,
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    const PopupMenuDivider(height: 6),
+                    CheckedPopupMenuItem(
+                      key: const Key('cp-filter-debt'),
+                      value: 'debt',
+                      checked: debtOnly,
+                      child: const Text(
+                        'عليه دين/متبقٍ فقط',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                    // م75 — إظهار المؤرشفين (مخفيون افتراضياً).
+                    CheckedPopupMenuItem(
+                      key: const Key('cp-filter-archived'),
+                      value: 'archived',
+                      checked: showArchived,
+                      child: const Text(
+                        'إظهار المؤرشفين',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ],
+                  child: SizedBox(
+                    width: 38,
+                    height: 36,
+                    child: Icon(
                       debtOnly
                           ? Icons.filter_alt_rounded
                           : Icons.filter_alt_outlined,
                       size: 16,
                       color: debtOnly
                           ? GlassColors.of(context).red
-                          : GlassColors.of(context).goldDark),
+                          : GlassColors.of(context).goldDark,
+                    ),
+                  ),
                 ),
               ),
-            ),
-        ]),
-      ),
-      const SizedBox(height: 6),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
 
-      // ── م75 — شريط التحديد المتعدد (يظهر في وضع التحديد فقط) ──
-      if (selectMode) _selectionBar(filtered),
+        // ── م75 — شريط التحديد المتعدد (يظهر في وضع التحديد فقط) ──
+        if (selectMode) _selectionBar(filtered),
 
-      // ── القائمة ──
-      Expanded(
-        child: filtered.isEmpty
-            ? Center(
-                child: Text(
-                  searchCtl.text.trim().isNotEmpty
-                      ? 'لا توجد نتائج'
-                      : 'لا يوجد مرضى في هذه العيادة',
-                  style: TextStyle(
-                      fontSize: 13, color: GlassColors.of(context).mut2),
-                ),
-              )
-            : ListView.builder(
-                controller: _listCtl,
-                padding: const EdgeInsets.fromLTRB(14, 4, 14, 90),
-                // م315 — سطرٌ أخيرٌ يقول «جارٍ تحميل المزيد» ما بقيت صفحات.
-                itemCount: filtered.length + (moreToLoad ? 1 : 0),
-                itemBuilder: (context, i) => i < filtered.length
-                    ? _patientRow(filtered[i], cur, n)
-                    : const Padding(
-                        key: Key('patients-more'),
-                        padding: EdgeInsets.symmetric(vertical: 18),
-                        child: Center(
-                          child: SizedBox(
-                            width: 20,
-                            height: 20,
-                            child:
-                                CircularProgressIndicator(strokeWidth: 2.2),
+        // ── القائمة ──
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(
+                  child: Text(
+                    searchCtl.text.trim().isNotEmpty
+                        ? 'لا توجد نتائج'
+                        : 'لا يوجد مرضى في هذه العيادة',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: GlassColors.of(context).mut2,
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  controller: _listCtl,
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 90),
+                  // م315 — سطرٌ أخيرٌ يقول «جارٍ تحميل المزيد» ما بقيت صفحات.
+                  itemCount: filtered.length + (moreToLoad ? 1 : 0),
+                  itemBuilder: (context, i) => i < filtered.length
+                      ? _patientRow(filtered[i], cur, n)
+                      : const Padding(
+                          key: Key('patients-more'),
+                          padding: EdgeInsets.symmetric(vertical: 18),
+                          child: Center(
+                            child: SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-              ),
-      ),
-    ]);
+                ),
+        ),
+      ],
+    );
   }
 
   Widget _patientRow(
-      ClinicPatientRow p, String cur, String Function(Object?) n) {
+    ClinicPatientRow p,
+    String cur,
+    String Function(Object?) n,
+  ) {
     final name = p.agg.name;
     final isSel = selected.contains(_pkey(p));
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
       // م75 — تمييز الصف المحدَّد بخلفية خفيفة.
-      color: isSel ? GlassColors.of(context).brand600.withValues(alpha: .08) : null,
+      color: isSel
+          ? GlassColors.of(context).brand600.withValues(alpha: .08)
+          : null,
       child: InkWell(
         // م90 — الهوية تدخل المفتاح عند انقسام السميّين (وإلا كما كان).
-        key: Key('patient-card-$name'
-            '${p.agg.identity.isEmpty ? '' : '|${p.agg.identity}'}'),
+        key: Key(
+          'patient-card-$name'
+          '${p.agg.identity.isEmpty ? '' : '|${p.agg.identity}'}',
+        ),
         borderRadius: BorderRadius.circular(14),
         // م75 — الضغط المطوّل يدخل وضع التحديد؛ وفي وضع التحديد النقر
         // يبدّل الاختيار بدل فتح الملف.
         onLongPress: selectMode ? null : () => _enterSelect(p),
         onTap: selectMode
             ? () => _toggleSelect(p)
-            : () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                      builder: (_) => PatientProfileScreen(
-                          patientName: name,
-                          clinic: widget.clinicName,
-                          // م90 — فتحُ هوية البطاقة نفسها لا السميّ.
-                          identity: p.agg.identity)),
-                ),
+            : () => _openProfile(
+                name,
+                phone: p.agg.phone,
+                identity: p.agg.identity,
+              ),
         child: Padding(
-          padding:
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          child: Row(children: [
-            if (selectMode)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(end: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: Row(
+            children: [
+              if (selectMode)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 4),
+                  child: Icon(
+                    isSel
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    size: 22,
+                    color: isSel
+                        ? GlassColors.of(context).brand600
+                        : GlassColors.of(context).mut2,
+                  ),
+                ),
+              CircleAvatar(
+                radius: 17,
+                backgroundColor: GlassColors.of(
+                  context,
+                ).brand600.withValues(alpha: .1),
                 child: Icon(
-                  isSel
-                      ? Icons.check_circle_rounded
-                      : Icons.radio_button_unchecked_rounded,
-                  size: 22,
-                  color: isSel ? GlassColors.of(context).brand600 : GlassColors.of(context).mut2,
+                  Icons.person_rounded,
+                  size: 17,
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).brandIcon
+                      : GlassColors.of(context).brand600),
                 ),
               ),
-            CircleAvatar(
-              radius: 17,
-              backgroundColor:
-                  GlassColors.of(context).brand600.withValues(alpha: .1),
-              child: Icon(Icons.person_rounded,
-                  size: 17, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
-            ),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // م64 — لا شارات بجانب الاسم في قائمة السجلات (أُزيلت
-                  // دين/تركيبات/تقرير بطلب المالك؛ فلتر الدين يعوّضها).
-                  // م75 — شارة «مؤرشف» الرمادية عند إظهار المؤرشفين.
-                  Row(children: [
-                    Flexible(
-                      child: Text(name,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // م64 — لا شارات بجانب الاسم في قائمة السجلات (أُزيلت
+                    // دين/تركيبات/تقرير بطلب المالك؛ فلتر الدين يعوّضها).
+                    // م75 — شارة «مؤرشف» الرمادية عند إظهار المؤرشفين.
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            name,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
                               fontSize: 12.5,
-                              fontWeight: FontWeight.w700)),
-                    ),
-                    if (p.archived) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: GlassColors.of(context).mut2.withValues(alpha: .15),
-                          borderRadius: BorderRadius.circular(6),
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
-                        child: Text('مؤرشف',
-                            style: TextStyle(
+                        if (p.archived) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: GlassColors.of(
+                                context,
+                              ).mut2.withValues(alpha: .15),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'مؤرشف',
+                              style: TextStyle(
                                 fontSize: 9.5,
                                 color: GlassColors.of(context).mut2,
-                                fontWeight: FontWeight.w600)),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    Text(
+                      // م90 — سطر الهاتف الصغير يفرّق السميّين بصرياً.
+                      '${p.agg.identity.isEmpty ? '' : '${p.agg.phone.isEmpty ? 'بلا رقم' : p.agg.phone} • '}'
+                      '${p.agg.visitCount} زيارة • آخر: ${p.agg.lastDate.isEmpty ? '—' : p.agg.lastDate}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: GlassColors.of(context).mut2,
                       ),
-                    ],
-                  ]),
+                    ),
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
                   Text(
-                    // م90 — سطر الهاتف الصغير يفرّق السميّين بصرياً.
-                    '${p.agg.identity.isEmpty ? '' : '${p.agg.phone.isEmpty ? 'بلا رقم' : p.agg.phone} • '}'
-                    '${p.agg.visitCount} زيارة • آخر: ${p.agg.lastDate.isEmpty ? '—' : p.agg.lastDate}',
+                    n(p.agg.total),
                     style: TextStyle(
-                        fontSize: 11, color: GlassColors.of(context).mut2),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: GlassColors.of(context).goldDark,
+                    ),
+                  ),
+                  Text(
+                    cur,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: GlassColors.of(context).mut2,
+                    ),
                   ),
                 ],
               ),
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(n(p.agg.total),
-                    style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                        color: GlassColors.of(context).goldDark)),
-                Text(cur,
-                    style: TextStyle(
-                        fontSize: 11.5, color: GlassColors.of(context).mut2)),
-              ],
-            ),
-            // م75 — في وضع التحديد نُخفي ⋮ (الأفعال تصير جماعية من الشريط).
-            if (!selectMode)
-              IconButton(
-                key: Key('patient-more-$name'),
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _openMore(p),
-                icon: Icon(Icons.more_vert_rounded,
-                    size: 17, color: GlassColors.of(context).mut2),
-              ),
-          ]),
+              // م75 — في وضع التحديد نُخفي ⋮ (الأفعال تصير جماعية من الشريط).
+              if (!selectMode)
+                IconButton(
+                  key: Key('patient-more-$name'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _openMore(p),
+                  icon: Icon(
+                    Icons.more_vert_rounded,
+                    size: 17,
+                    color: GlassColors.of(context).mut2,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -1419,7 +1648,10 @@ class _ClinicPatientsScreenState
   /// م75 — شريط التحديد: العدد + أرشفة/إلغاء + خروج. يعرض «إلغاء الأرشفة»
   /// حين يكون كل المحدَّدين مؤرشفين، و«أرشفة» فيما عدا ذلك.
   Widget _selectionBar(List<ClinicPatientRow> visible) {
-    final sel = [for (final p in visible) if (selected.contains(_pkey(p))) p];
+    final sel = [
+      for (final p in visible)
+        if (selected.contains(_pkey(p))) p,
+    ];
     final allArchived = sel.isNotEmpty && sel.every((p) => p.archived);
     return Container(
       margin: const EdgeInsets.fromLTRB(14, 0, 14, 6),
@@ -1428,44 +1660,50 @@ class _ClinicPatientsScreenState
         color: GlassColors.of(context).brand600.withValues(alpha: .1),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Row(children: [
-        IconButton(
-          key: const Key('sel-exit'),
-          visualDensity: VisualDensity.compact,
-          onPressed: _exitSelect,
-          icon: const Icon(Icons.close_rounded, size: 20),
-        ),
-        Expanded(
-          child: Text('محدَّد: ${sel.length}',
-              style: const TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w700)),
-        ),
-        if (allArchived)
-          FilledButton.icon(
-            key: const Key('sel-unarchive'),
-            style: FilledButton.styleFrom(
+      child: Row(
+        children: [
+          IconButton(
+            key: const Key('sel-exit'),
+            visualDensity: VisualDensity.compact,
+            onPressed: _exitSelect,
+            icon: const Icon(Icons.close_rounded, size: 20),
+          ),
+          Expanded(
+            child: Text(
+              'محدَّد: ${sel.length}',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+          ),
+          if (allArchived)
+            FilledButton.icon(
+              key: const Key('sel-unarchive'),
+              style: FilledButton.styleFrom(
                 backgroundColor: GlassColors.of(context).brand600,
-                visualDensity: VisualDensity.compact),
-            onPressed:
-                sel.isEmpty ? null : () => _unarchiveSelected(visible),
-            icon: const Icon(Icons.unarchive_rounded, size: 16),
-            label: const Text('إلغاء الأرشفة',
-                style: TextStyle(fontSize: 12.5)),
-          )
-        else
-          FilledButton.icon(
-            key: const Key('sel-archive'),
-            style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: sel.isEmpty ? null : () => _unarchiveSelected(visible),
+              icon: const Icon(Icons.unarchive_rounded, size: 16),
+              label: const Text(
+                'إلغاء الأرشفة',
+                style: TextStyle(fontSize: 12.5),
+              ),
+            )
+          else
+            FilledButton.icon(
+              key: const Key('sel-archive'),
+              style: FilledButton.styleFrom(
                 backgroundColor: GlassColors.of(context).red,
                 foregroundColor: GlassColors.active(context)
                     ? GlassColors.of(context).inkInverse
                     : null,
-                visualDensity: VisualDensity.compact),
-            onPressed: sel.isEmpty ? null : () => _archiveSelected(visible),
-            icon: const Icon(Icons.archive_rounded, size: 16),
-            label: const Text('أرشفة', style: TextStyle(fontSize: 12.5)),
-          ),
-      ]),
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: sel.isEmpty ? null : () => _archiveSelected(visible),
+              icon: const Icon(Icons.archive_rounded, size: 16),
+              label: const Text('أرشفة', style: TextStyle(fontSize: 12.5)),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1483,16 +1721,19 @@ class _ClinicPatientsScreenState
   // ── لوحة الإجراءات السريعة ──
   void _openMore(ClinicPatientRow p) {
     final name = p.agg.name;
-    Widget action(Key key, IconData icon, String label,
-            VoidCallback onTap) =>
+    Widget action(Key key, IconData icon, String label, VoidCallback onTap) =>
         ListTile(
           key: key,
           dense: true,
-          leading:
-              Icon(icon, size: 18, color: GlassColors.of(context).brandIcon),
-          title: Text(label,
-              style: const TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600)),
+          leading: Icon(
+            icon,
+            size: 18,
+            color: GlassColors.of(context).brandIcon,
+          ),
+          title: Text(
+            label,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
           onTap: () {
             Navigator.pop(context);
             onTap();
@@ -1503,71 +1744,142 @@ class _ClinicPatientsScreenState
       context: context,
       backgroundColor: GlassColors.of(context).surface,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       // م75 — قابلة للتمرير: بعد إضافة فعل الأرشفة صارت العناصر قد تتجاوز
       // ارتفاع النوافذ الصغيرة. SingleChildScrollView يمنع أي تجاوز مهما
       // زادت الأفعال مستقبلاً بدل كسر التخطيط.
       builder: (context) => SafeArea(
         child: SingleChildScrollView(
           child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: Row(children: [
-                Expanded(
-                  child: Text(name,
-                      style: TextStyle(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        name,
+                        style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
-                          color: GlassColors.of(context).goldDark)),
+                          color: GlassColors.of(context).goldDark,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    ),
+                  ],
                 ),
-                IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded, size: 18)),
-              ]),
-            ),
-            action(Key('act-visit-$name'), Icons.add_rounded,
-                'زيارة جديدة', () => _addVisit(p)),
-            // م171 — «حجز موعد» من لوحة إجراءات المريض (طلب المالك).
-            if (staffAllowed('records.add'))
-              action(Key('act-book-$name'), Icons.event_available_rounded,
-                  'حجز موعد', () => _bookAppt(p)),
-            action(Key('act-profile-$name'),
-                Icons.description_rounded, 'السجل الكامل',
-                () => _openProfile(name, identity: p.agg.identity)),
-            action(Key('act-edit-$name'), Icons.edit_rounded,
-                'تعديل البيانات', () => _editPatient(p)),
-            action(Key('act-plan-$name'),
-                Icons.checklist_rounded, 'خطة العلاج',
-                () => _openProfile(name, identity: p.agg.identity)),
-            action(Key('act-print-$name'), Icons.print_rounded,
+              ),
+              action(
+                Key('act-visit-$name'),
+                Icons.add_rounded,
+                'زيارة جديدة',
+                () => _addVisit(p),
+              ),
+              // م171 — «حجز موعد» من لوحة إجراءات المريض (طلب المالك).
+              if (staffAllowed('records.add'))
+                action(
+                  Key('act-book-$name'),
+                  Icons.event_available_rounded,
+                  'حجز موعد',
+                  () => _bookAppt(p),
+                ),
+              action(
+                Key('act-profile-$name'),
+                Icons.description_rounded,
+                'السجل الكامل',
+                () => _openProfile(
+                  name,
+                  phone: p.agg.phone,
+                  identity: p.agg.identity,
+                ),
+              ),
+              action(
+                Key('act-edit-$name'),
+                Icons.edit_rounded,
+                'تعديل البيانات',
+                () => _editPatient(p),
+              ),
+              action(
+                Key('act-plan-$name'),
+                Icons.checklist_rounded,
+                'خطة العلاج',
+                () => _openProfile(
+                  name,
+                  phone: p.agg.phone,
+                  identity: p.agg.identity,
+                ),
+              ),
+              action(
+                Key('act-print-$name'),
+                Icons.print_rounded,
                 'طباعة PDF',
-                () => _openProfile(name,
-                    print: true, identity: p.agg.identity)),
-            // م75 — أرشفة/إلغاء أرشفة المريض الواحد.
-            if (p.archived)
-              action(Key('act-unarchive-$name'), Icons.unarchive_rounded,
-                  'إلغاء الأرشفة', () => _unarchiveOne(p))
-            else
-              action(Key('act-archive-$name'), Icons.archive_rounded,
-                  'أرشفة المريض', () => _confirmArchive([p])),
-            const SizedBox(height: 8),
-          ],
-        ),
+                () => _openProfile(
+                  name,
+                  print: true,
+                  phone: p.agg.phone,
+                  identity: p.agg.identity,
+                ),
+              ),
+              // م75 — أرشفة/إلغاء أرشفة المريض الواحد.
+              if (p.archived)
+                action(
+                  Key('act-unarchive-$name'),
+                  Icons.unarchive_rounded,
+                  'إلغاء الأرشفة',
+                  () => _unarchiveOne(p),
+                )
+              else
+                action(
+                  Key('act-archive-$name'),
+                  Icons.archive_rounded,
+                  'أرشفة المريض',
+                  () => _confirmArchive([p]),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  void _openProfile(String name, {bool print = false, String identity = ''}) {
-    Navigator.of(context).push(MaterialPageRoute(
+  void _openProfile(
+    String name, {
+    bool print = false,
+    String phone = '',
+    String identity = '',
+  }) {
+    final source = patientRenameSource(
+      ref.read(reposProvider),
+      name: name,
+      phone: phone,
+      identity: identity,
+    );
+    if (source.patientId == null) {
+      showAppToast(
+        context,
+        'تعذّر تحديد الملف بدقة — استخدم البحث بالهاتف أو رقم الملف',
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(
         builder: (_) => PatientProfileScreen(
-            patientName: name,
-            clinic: widget.clinicName,
-            // م90 — هوية السميّ المقصود من الإجراءات السريعة أيضاً.
-            identity: identity,
-            autoPrint: print)));
+          patientName: name,
+          patientId: source.patientId!,
+          clinic: widget.clinicName,
+          // م90 — هوية السميّ المقصود من الإجراءات السريعة أيضاً.
+          identity: identity,
+          autoPrint: print,
+        ),
+      ),
+    );
   }
 
   // ── م75 — أرشفة المرضى ──────────────────────────────────────────────────
@@ -1584,8 +1896,10 @@ class _ClinicPatientsScreenState
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(title,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        title: Text(
+          title,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        ),
         content: const Text(
           'سيختفون من القائمة والبحث، ويمكن إظهارهم في أي وقت من '
           '«إظهار المؤرشفين». معالجاتهم وأموالهم لا تتأثر إطلاقاً، '
@@ -1594,8 +1908,9 @@ class _ClinicPatientsScreenState
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('إلغاء')),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
           FilledButton(
             key: const Key('archive-confirm'),
             style: FilledButton.styleFrom(
@@ -1642,8 +1957,14 @@ class _ClinicPatientsScreenState
 
   /// أفعال الشريط الجماعي على المحدَّدين حسب حالتهم.
   void _archiveSelected(List<ClinicPatientRow> visible) {
-    final pts = [for (final p in visible) if (selected.contains(_pkey(p))) p];
-    _confirmArchive([for (final p in pts) if (!p.archived) p]);
+    final pts = [
+      for (final p in visible)
+        if (selected.contains(_pkey(p))) p,
+    ];
+    _confirmArchive([
+      for (final p in pts)
+        if (!p.archived) p,
+    ]);
   }
 
   void _unarchiveSelected(List<ClinicPatientRow> visible) {
@@ -1652,9 +1973,10 @@ class _ClinicPatientsScreenState
       for (final p in visible)
         if (selected.contains(_pkey(p)) && p.archived) p,
     ];
-    _archive.unarchiveAll(
-        [for (final p in pts)
-          (name: p.agg.name, clinic: p.agg.clinic, phone: p.agg.phone)]);
+    _archive.unarchiveAll([
+      for (final p in pts)
+        (name: p.agg.name, clinic: p.agg.clinic, phone: p.agg.phone),
+    ]);
     final c = pts.length;
     _exitSelect();
     ref.read(patientsRevProvider.notifier).state++;
@@ -1706,17 +2028,21 @@ class _ClinicPatientsScreenState
       repos.prosthetics.getAll(),
       repos.debts.getAll(),
     );
-    final all = [
-      ...repos.records.getAll(),
-      ...repos.prosthetics.getAll(),
-      ...repos.debts.getAll(),
-    ]
-        .where((r) =>
-            r['name'] == p.agg.name &&
-            rowMatchesIdentity(r, p.agg.identity, idIdx))
-        .toList()
-      ..sort((a, b) =>
-          '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'));
+    final all =
+        [
+              ...repos.records.getAll(),
+              ...repos.prosthetics.getAll(),
+              ...repos.debts.getAll(),
+            ]
+            .where(
+              (r) =>
+                  r['name'] == p.agg.name &&
+                  rowMatchesIdentity(r, p.agg.identity, idIdx),
+            )
+            .toList()
+          ..sort(
+            (a, b) => '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'),
+          );
     String firstWith(String key) {
       for (final r in all) {
         if (jsTruthy(r[key])) return '${r[key]}';
@@ -1724,15 +2050,28 @@ class _ClinicPatientsScreenState
       return '';
     }
 
-    final source = patientRenameSource(repos,
-        name: p.agg.name, phone: p.agg.phone, identity: p.agg.identity);
+    final source = patientRenameSource(
+      repos,
+      name: p.agg.name,
+      phone: p.agg.phone,
+      identity: p.agg.identity,
+    );
     final sourcePatientId = source.patientId;
     final originalSourcePhone = source.phone;
+    if (sourcePatientId == null) {
+      showAppToast(
+        context,
+        'تعذّر تحديد الملف بدقة — استخدم البحث بالهاتف أو رقم الملف',
+      );
+      return;
+    }
     final nameCtl = TextEditingController(text: p.agg.name);
     final phoneCtl = TextEditingController(
-        text: originalSourcePhone ?? firstWith('phone'));
+      text: originalSourcePhone ?? firstWith('phone'),
+    );
     final phone2Ctl = TextEditingController(
-        text: source.phone2 ?? firstWith('phone2'));
+      text: source.phone2 ?? firstWith('phone2'),
+    );
 
     final ok = await showDialog<bool>(
       context: context,
@@ -1745,7 +2084,9 @@ class _ClinicPatientsScreenState
               key: const Key('edit-pat-name'),
               controller: nameCtl,
               decoration: const InputDecoration(
-                  isDense: true, labelText: 'الاسم'),
+                isDense: true,
+                labelText: 'الاسم',
+              ),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -1753,7 +2094,9 @@ class _ClinicPatientsScreenState
               controller: phoneCtl,
               keyboardType: TextInputType.phone,
               decoration: const InputDecoration(
-                  isDense: true, labelText: 'رقم الهاتف'),
+                isDense: true,
+                labelText: 'رقم الهاتف',
+              ),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -1761,28 +2104,50 @@ class _ClinicPatientsScreenState
               controller: phone2Ctl,
               keyboardType: TextInputType.phone,
               decoration: const InputDecoration(
-                  isDense: true, labelText: 'رقم ثانٍ'),
+                isDense: true,
+                labelText: 'رقم ثانٍ',
+              ),
             ),
           ],
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('إلغاء')),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
           FilledButton(
-              key: const Key('edit-pat-save'),
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('حفظ')),
+            key: const Key('edit-pat-save'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('حفظ'),
+          ),
         ],
       ),
     );
     if (ok != true || !mounted) return;
+    final freshSource = patientRenameSource(
+      repos,
+      name: p.agg.name,
+      patientId: sourcePatientId,
+      phone: originalSourcePhone ?? '',
+      identity: p.agg.identity,
+    );
+    if (freshSource.patientId != sourcePatientId ||
+        freshSource.phone != originalSourcePhone ||
+        freshSource.phone2 != source.phone2) {
+      showAppToast(
+        context,
+        'تغيّرت بيانات الملف أثناء فتح النافذة — لم نكتب فوق التغيير الأحدث. '
+        'أعد فتح الملف ثم راجع البيانات',
+      );
+      return;
+    }
     late final CascadeResult res;
     try {
       res = editPatientCascadeDetailed(
         repos,
         sourcePatientId: sourcePatientId,
         sourcePhone: originalSourcePhone,
+        sourcePhone2: source.phone2,
         origName: p.agg.name,
         newName: nameCtl.text,
         phone: phoneCtl.text.trim(),

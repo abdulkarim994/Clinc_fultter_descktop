@@ -13,6 +13,7 @@ import 'package:flutter/material.dart' hide Row;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'staff_test_session.dart' show staffAdminSession;
+import 'patient_identity_test_fixture.dart' show stampPatientIdentityFixtures;
 
 Future<void> settle(WidgetTester tester) async {
   await tester.pump();
@@ -46,6 +47,7 @@ void main() {
       'doctorPct': 40,
     });
     repos.debts.upsertLocal(debt);
+    stampPatientIdentityFixtures(repos);
     seed.dispose();
 
     await tester.pumpWidget(

@@ -116,8 +116,9 @@ class PatientsRepository extends BaseRepository {
     if (q.length < 3) return null; // أقصرُ من ثلاثيةٍ ⇒ لا يخدمه الفهرس
     try {
       final uid = db.getOwnerUid();
-      final ownerSql =
-          uid != null ? ' AND (p.owner_uid = ? OR p.owner_uid IS NULL)' : '';
+      final ownerSql = uid != null
+          ? ' AND (p.owner_uid = ? OR p.owner_uid IS NULL)'
+          : '';
       final match = '"${q.replaceAll('"', '""')}"';
       final rows = db.query(
         'SELECT f.pid FROM patients_tri f '
@@ -144,8 +145,9 @@ class PatientsRepository extends BaseRepository {
     if (q.length < 3) return null;
     try {
       final uid = db.getOwnerUid();
-      final ownerSql =
-          uid != null ? ' AND (p.owner_uid = ? OR p.owner_uid IS NULL)' : '';
+      final ownerSql = uid != null
+          ? ' AND (p.owner_uid = ? OR p.owner_uid IS NULL)'
+          : '';
       final match = '"${q.replaceAll('"', '""')}"';
       final rows = db.query(
         'SELECT f.norm FROM patients_tri f '
@@ -176,8 +178,9 @@ class PatientsRepository extends BaseRepository {
     if (c.isEmpty) return const [];
     try {
       final uid = db.getOwnerUid();
-      final ownerSql =
-          uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+      final ownerSql = uid != null
+          ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+          : '';
       return db.query(
         'SELECT * FROM patients '
         'WHERE file_code = ? AND _deleted = 0$ownerSql',
@@ -196,8 +199,9 @@ class PatientsRepository extends BaseRepository {
   int? highestFileCodeSeq() {
     try {
       final uid = db.getOwnerUid();
-      final ownerSql =
-          uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+      final ownerSql = uid != null
+          ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+          : '';
       final rows = db.query(
         'SELECT file_code FROM patients '
         'WHERE file_code IS NOT NULL AND file_code <> \'\'$ownerSql',
@@ -222,8 +226,9 @@ class PatientsRepository extends BaseRepository {
   bool fileCodeTaken(String code) {
     try {
       final uid = db.getOwnerUid();
-      final ownerSql =
-          uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+      final ownerSql = uid != null
+          ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+          : '';
       final rows = db.query(
         'SELECT 1 FROM patients WHERE file_code = ?$ownerSql LIMIT 1',
         uid != null ? [code, uid] : [code],
@@ -348,8 +353,9 @@ class PatientsRepository extends BaseRepository {
     final List<Row> pending;
     try {
       final uid = db.getOwnerUid();
-      final ownerSql =
-          uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+      final ownerSql = uid != null
+          ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+          : '';
       pending = db.query(
         'SELECT id FROM patients '
         "WHERE (file_code IS NULL OR file_code = '') "
@@ -376,8 +382,11 @@ class PatientsRepository extends BaseRepository {
         granted++;
       } on SubscriptionReadOnlyException {
         // وضعُ القراءة: يُهجر الاكتساحُ كلُّه — لا صفٌّ بعده سينجح.
-        return (granted: granted, blocked: pending.length - granted,
-            readOnly: true);
+        return (
+          granted: granted,
+          blocked: pending.length - granted,
+          readOnly: true,
+        );
       } catch (_) {
         // صفٌّ عصيٌّ (عيادةٌ غيرُ مفعّلةٍ مثلاً) ⇒ يُتخطّى ولا يُوقف الدفعة،
         // **ويُعدّ** — فصفرُ الممنوحِ مع عصيٍّ ليس «لا شيء ينتظر».
@@ -400,14 +409,25 @@ class PatientsRepository extends BaseRepository {
   /// 🔴 وتُعيد سببَ الرفضِ لا `bool`: «الصيغةُ خطأ» و«الرقمُ مأخوذٌ لمريضٍ
   /// آخر» و«لا مريضَ بهذا الاسم» ثلاثةُ أخطاءٍ **مختلفةُ العلاج**، ودمجُها
   /// في «فشل» يجعل المالكَ يجرّب عشواءً.
-  SetFileCodeOutcome setFileCodeManually(String patientId, String rawCode) {
+  SetFileCodeOutcome setFileCodeManually(
+    String patientId,
+    String rawCode, {
+    String? expectedCurrentCode,
+    bool requireExpectedCurrent = false,
+  }) {
     final code = normalizeFileCode(rawCode);
     if (code == null) return SetFileCodeOutcome.badFormat;
 
     final row = getById(patientId);
-    if (row == null) return SetFileCodeOutcome.noSuchPatient;
+    if (row == null || '${row['id'] ?? ''}' != patientId) {
+      return SetFileCodeOutcome.noSuchPatient;
+    }
 
     final current = normalizeFileCode('${row['file_code'] ?? ''}');
+    if (requireExpectedCurrent &&
+        current != normalizeFileCode(expectedCurrentCode)) {
+      return SetFileCodeOutcome.stale;
+    }
     if (current == code) return SetFileCodeOutcome.unchanged;
 
     // 🔴 **مأخوذٌ لمريضٍ آخر ⇒ رفضٌ تامّ.** والفحصُ يشمل المحذوفين عمداً
@@ -430,14 +450,14 @@ class PatientsRepository extends BaseRepository {
       var onlySelf = false;
       try {
         final uid = db.getOwnerUid();
-        final ownerSql =
-            uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+        final ownerSql = uid != null
+            ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+            : '';
         final holders = db.query(
           'SELECT DISTINCT id FROM patients WHERE file_code = ?$ownerSql',
           uid != null ? [code, uid] : [code],
         );
-        onlySelf =
-            holders.length == 1 && '${holders.first['id']}' == patientId;
+        onlySelf = holders.length == 1 && '${holders.first['id']}' == patientId;
       } catch (_) {
         onlySelf = false; // تعذّرت القراءةُ ⇒ نقول «مأخوذ» لا «حرّ».
       }
@@ -466,8 +486,9 @@ class PatientsRepository extends BaseRepository {
     if (pfx.isEmpty) return const [];
     try {
       final uid = db.getOwnerUid();
-      final ownerSql =
-          uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+      final ownerSql = uid != null
+          ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+          : '';
       // ⚠️ تُهرَّب محارفُ LIKE: مريضٌ رقمُه يحوي `%` مستحيلٌ بصيغتنا، لكنّ
       //  الإفلاتَ من التهريب عادةٌ سيّئةٌ تُورث.
       final esc = pfx.replaceAll('%', r'\%').replaceAll('_', r'\_');
@@ -499,8 +520,9 @@ class PatientsRepository extends BaseRepository {
   Map<String, List<String>> duplicateFileCodes() {
     try {
       final uid = db.getOwnerUid();
-      final ownerSql =
-          uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+      final ownerSql = uid != null
+          ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+          : '';
       final rows = db.query(
         'SELECT id, file_code, name, phone FROM patients '
         "WHERE file_code IS NOT NULL AND file_code <> '' "
@@ -521,8 +543,7 @@ class PatientsRepository extends BaseRepository {
         final id = '${r['id'] ?? ''}';
         final n = '${r['name'] ?? ''}'.trim();
         if (id.isEmpty || n.isEmpty) continue;
-        (byCode[c] ??= {})[id] =
-            (name: n, phone: '${r['phone'] ?? ''}'.trim());
+        (byCode[c] ??= {})[id] = (name: n, phone: '${r['phone'] ?? ''}'.trim());
       }
       final out = <String, List<String>>{};
       for (final e in byCode.entries) {
@@ -571,7 +592,8 @@ class PatientsRepository extends BaseRepository {
   /// `lastActivity`) ⇒ مفتاحُها صفرٌ فتأتي في الآخر. فلو أُسقطت أسماؤها
   /// **نقص مريضٌ من القائمة** — لا تأخّر ترتيبه فقط.
   List<({String name, Object? date, Object? activityAt})> clinicOrderRows(
-      String clinic) {
+    String clinic,
+  ) {
     final oc = db.ownerClause();
     final out = <({String name, Object? date, Object? activityAt})>[];
     const nameX = "json_extract(data, '\$.name')";
@@ -605,22 +627,27 @@ class PatientsRepository extends BaseRepository {
     if (query == null || query.trim().isEmpty) return getAll();
 
     // ── Phase 4.2 FTS5 fast path ──
-    final tokens =
-        arNorm(query).split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+    final tokens = arNorm(
+      query,
+    ).split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
     if (tokens.isNotEmpty) {
       try {
-        final match =
-            tokens.map((t) => '"${t.replaceAll('"', '""')}"*').join(' ');
+        final match = tokens
+            .map((t) => '"${t.replaceAll('"', '""')}"*')
+            .join(' ');
         final uid = db.getOwnerUid();
-        final ownerSql =
-            uid != null ? ' AND (p.owner_uid = ? OR p.owner_uid IS NULL)' : '';
+        final ownerSql = uid != null
+            ? ' AND (p.owner_uid = ? OR p.owner_uid IS NULL)'
+            : '';
         final rows = db.query(
           'SELECT p.* FROM patients_fts f JOIN patients p ON p.rowid = f.rowid '
           'WHERE f.norm MATCH ? AND p._deleted = 0$ownerSql '
           'ORDER BY p.last_visit DESC',
           uid != null ? [match, uid] : [match],
         );
-        return _coldAugment(query, [for (final r in rows) parseRowDataInPlace(r)]);
+        return _coldAugment(query, [
+          for (final r in rows) parseRowDataInPlace(r),
+        ]);
       } catch (_) {
         /* fall through to LIKE */
       }
@@ -688,7 +715,8 @@ class PatientsRepository extends BaseRepository {
       final rawName = r['name'];
       if (rawName is! String || rawName.trim().isEmpty) continue;
       final name = rawName.trim();
-      final existing = patientMap[name] ??
+      final existing =
+          patientMap[name] ??
           <String, Object?>{
             'id': name,
             'name': name,

@@ -9,7 +9,8 @@ import 'dart:io';
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart';
 import 'package:dental_clinic_flutter/data/rates/rate_snapshot.dart';
-import 'package:dental_clinic_flutter/data/sync/feature_flags.dart' show syncFlags;
+import 'package:dental_clinic_flutter/data/sync/feature_flags.dart'
+    show syncFlags;
 import 'package:dental_clinic_flutter/features/records/record_saver.dart';
 import 'package:dental_clinic_flutter/features/patients/treatment_plan_store.dart';
 import 'package:dental_clinic_flutter/main.dart';
@@ -70,9 +71,13 @@ void main() {
       // الاحتياطي 50 يخص الحسابات التي فعّلت الميزة أو ضبطت نسباً.
       expect(resolveDoctorPct(const {}, clinic: 'x', service: 'y'), 0);
       expect(
-          resolveDoctorPct(const {'ratesEnabled': true},
-              clinic: 'x', service: 'y'),
-          50);
+        resolveDoctorPct(
+          const {'ratesEnabled': true},
+          clinic: 'x',
+          service: 'y',
+        ),
+        50,
+      );
 
       final snap = buildRateSnapshot(cfg, clinic: 'ع1', service: 'حشو');
       expect(snap['doctorPct'], 40);
@@ -365,8 +370,14 @@ void main() {
           dbDirProvider.overrideWithValue(tmp.path),
         ],
       );
+      seed.read(reposProvider).patients.upsertLocal({
+        'id': 'p-mariam',
+        'patient_id': 'p-mariam',
+        'name': 'مريم',
+      });
       seed.read(reposProvider).records.upsertLocal({
         'id': 'rم',
+        'patient_id': 'p-mariam',
         'name': 'مريم',
         'clinic': 'ع1',
         'date': '2026-07-25',
@@ -448,8 +459,14 @@ void main() {
       final auth = seed.read(authServiceProvider);
       await auth.register('doc@clinic.ly', 'secret12');
       await auth.login('doc@clinic.ly', 'secret12', remember: true);
+      seed.read(reposProvider).patients.upsertLocal({
+        'id': 'p-suad',
+        'patient_id': 'p-suad',
+        'name': 'سعاد',
+      });
       seed.read(reposProvider).records.upsertLocal({
         'id': 'rس',
+        'patient_id': 'p-suad',
         'name': 'سعاد',
         'clinic': 'ع1',
         'date': '2026-07-25',

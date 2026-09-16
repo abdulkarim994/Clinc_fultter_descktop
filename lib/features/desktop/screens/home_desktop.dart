@@ -118,7 +118,8 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     _ledgerContainer = ProviderScope.containerOf(context, listen: false);
   }
 
-  void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1600));
+  void _snack(String msg) =>
+      showAppToast(context, msg, duration: const Duration(milliseconds: 1600));
 
   /// م120 — توأم _staffDisplay: الاسم الظاهر لموظف من اسم دخوله.
   String _staffDisplay(String username) {
@@ -292,10 +293,14 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     final tot = switch (effAnalFilter) {
       _AnalFilter.all => totalsWithAnalyses(tot0, anal),
       _AnalFilter.none => tot0,
-      _AnalFilter.cash =>
-        analysesOnlyTotals(tot0, (cash: anal.cash, transfer: 0)),
-      _AnalFilter.transfer =>
-        analysesOnlyTotals(tot0, (cash: 0, transfer: anal.transfer)),
+      _AnalFilter.cash => analysesOnlyTotals(tot0, (
+        cash: anal.cash,
+        transfer: 0,
+      )),
+      _AnalFilter.transfer => analysesOnlyTotals(tot0, (
+        cash: 0,
+        transfer: anal.transfer,
+      )),
       _AnalFilter.totals => analysesOnlyTotals(tot0, anal),
     };
 
@@ -336,259 +341,264 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
         Expanded(
           child: LedgerSwipeArea(
             child: DesktopDataTable<LedgerRow>(
-            tableId: 'home.ledger',
-            controller: _tableCtl,
-            rows: rows,
-            rowId: _rowKey,
-            searchText: (r) => '${r.name} ${r.clinic} ${r.service}',
-            searchHint: 'بحث بالاسم…',
-            defaultSortId: 'time',
-            defaultSortAsc: false,
-            // م-تكافؤ — كالهاتف: يفتح دائماً على الأحدث أولاً (الفرز
-            // داخل الجلسة فقط، لا يُحفظ بين الفتحات).
-            persistSort: false,
-            // م-تحسين (بلاغ المالك) — صف أعلى قليلاً ليتنفّس سطرا الكاش
-            // والتحويل في صفوف الدفع المختلط (الجدول مُوحَّد الارتفاع).
-            rowHeight: 46,
-            defaultPinned: const ['name'],
-            emptyTitle: all.isEmpty ? 'لا دخل مسجّل اليوم' : 'لا نتائج مطابقة',
-            emptyHint: all.isEmpty
-                ? 'اضغط «زيارة جديدة» أو Ctrl+N لإضافة زيارة أو دفعة.'
-                : 'جرّب تعديل البحث أو الفلاتر.',
-            // م168 — تمرير رؤية التحاليل لشريط الفلاتر (إخفاء فلترها).
-            toolbarLeading: _filtersBar(clinicOpts, payOpts, triSee),
-            toolbarTrailing: _dayActions(),
-            rowTagOf: (r) => tags[_rowKey(r)],
-            // م376 — الوسمُ يكتب `app.config` كاملاً عبر مستودع الإعدادات،
-            // فهو **كتابةٌ تُزامَن** لا تفضيلَ عرضٍ محلياً — يمنعه الحارسُ
-            // المركزيّ. فيُقال السببُ بدل صمتِ استثناءٍ مبتلَع.
-            onTagRows: (list, tag) {
-              if (blockedByReadOnly(context, ref)) return;
-              setRowTags(ref, [for (final r in list) _rowKey(r)], tag);
-            },
-            onOpen: _openProfile,
-            onDelete: (list) {
-              if (list.length > 1) {
-                _snack('الحذف الجماعي غير مدعوم — احذف صفاً صفاً');
-                return;
-              }
-              _deleteRow(list.first);
-            },
-            contextMenuOf: (r) => _rowMenu(r, tags[_rowKey(r)], analOf),
-            selectionActions: (sel) => [
-              TextButton.icon(
-                onPressed: () {
-                  Clipboard.setData(
-                    ClipboardData(
-                      text: [for (final r in sel) r.name].join('\n'),
-                    ),
-                  );
-                  _snack('نُسخت ${sel.length} أسماء');
-                },
-                icon: const Icon(Icons.copy_rounded, size: 15),
-                label: const Text(
-                  'نسخ الأسماء',
-                  style: TextStyle(fontSize: 11.5),
-                ),
-              ),
-            ],
-            columns: [
-              DeskCol<LedgerRow>(
-                id: 'num',
-                label: 'رقم',
-                width: 52,
-                minWidth: 40,
-                numeric: true,
-                sortKey: (r) => serial[_rowKey(r)] ?? 1 << 20,
-                cell: (_, r) => Text(
-                  r.isExpense ? 'م' : '${serial[_rowKey(r)] ?? '—'}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: r.isExpense ? BrandColors.red : BrandColors.mut2,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              DeskCol<LedgerRow>(
-                id: 'time',
-                label: 'الساعة',
-                width: 86,
-                minWidth: 64,
-                numeric: true,
-                sortKey: (r) => r.timeMs,
-                cell: (_, r) => Text(
-                  formatClock(r.timeMs),
-                  textDirection: TextDirection.ltr,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: BrandColors.mut,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              DeskCol<LedgerRow>(
-                id: 'name',
-                label: 'الاسم',
-                width: 190,
-                minWidth: 120,
-                flex: 2,
-                sortKey: (r) => r.name,
-                cell: (_, r) => Text(
-                  r.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: r.isExpense
-                        ? BrandColors.red
-                        : BrandColors.brandText,
-                  ),
-                ),
-              ),
-              DeskCol.text<LedgerRow>(
-                id: 'clinic',
-                label: 'العيادة',
-                width: 120,
-                value: (r) => r.clinic,
-              ),
-              // (قرار المالك) نوع العلاج **قبل** طريقة الدفع.
-              DeskCol.text<LedgerRow>(
-                id: 'service',
-                label: 'نوع العلاج',
-                width: 170,
-                flex: 1,
-                value: (r) => r.service,
-              ),
-              DeskCol<LedgerRow>(
-                id: 'payment',
-                label: 'الدفع',
-                width: 108,
-                minWidth: 80,
-                sortKey: (r) => r.payment,
-                // م-تكافؤ — المختلط: الطرق رأسياً + أيقونة التفاصيل.
-                cell: (_, r) => r.isMixedPay
-                    ? MixedPayCell(row: r, compact: false)
-                    : _PayChip(row: r),
-              ),
-              DeskCol<LedgerRow>(
-                id: 'value',
-                label: 'القيمة',
-                width: 96,
-                minWidth: 72,
-                numeric: true,
-                sortKey: (r) => r.value,
-                cell: (_, r) => _money(
-                  r.value,
-                  color: r.isExpense ? BrandColors.red : BrandColors.ink,
-                ),
-              ),
-              DeskCol<LedgerRow>(
-                id: 'paid',
-                label: 'المدفوع',
-                width: 96,
-                minWidth: 72,
-                numeric: true,
-                sortKey: (r) => r.paid,
-                cell: (_, r) => r.isExpense
-                    ? const Text('—')
-                    : _money(r.paid, color: BrandColors.green),
-              ),
-              DeskCol<LedgerRow>(
-                id: 'remaining',
-                label: 'المتبقي',
-                width: 96,
-                minWidth: 72,
-                numeric: true,
-                sortKey: (r) => r.remaining,
-                cell: (_, r) => r.isExpense || r.remaining <= 0
-                    ? Text(
-                        '—',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: BrandColors.faint,
-                        ),
-                      )
-                    : _money(r.remaining, color: BrandColors.red),
-              ),
-              // نظام «التحاليل» — عمودٌ بين «المتبقي» و«معلومات مختصرة»:
-              // علامة صحٍّ (بلا أي قيمةٍ مالية) خضراء للكاش وذهبية للتحويل،
-              // وتلميحٌ بالاسم/القيمة/الطريقة. غير قابلٍ للفرز.
-              // م168 — يختفي العمود كلياً عند إخفاء الميزة (triSee) —
-              // والجدول يعيد توزيع أعمدته تلقائياً بلا فراغ.
-              if (triSee)
-              DeskCol<LedgerRow>(
-                id: 'analysis',
-                label: 'التحاليل',
-                width: 92,
-                minWidth: 70,
-                sortable: false,
-                cell: (_, r) {
-                  // المواصفة — الخلية تبقى فارغة بلا تحليل.
-                  if (r.isExpense) return const SizedBox.shrink();
-                  final links = analOf(r);
-                  // المواصفة — الخلية تبقى فارغة بلا تحليل.
-                  if (links.isEmpty) return const SizedBox.shrink();
-                  final hasCash = links.any((a) => a.isCash);
-                  // خضراء متى وُجد كاشٌ، وإلا ذهبية (تحويلٌ فقط).
-                  final color = hasCash
-                      ? BrandColors.green
-                      : const Color(0xFF8A6D1B);
-                  final tip = links
-                      .map(
-                        (a) =>
-                            '${a.name}: ${formatNumber(a.amount)} (${a.payment})',
-                      )
-                      .join('\n');
-                  return Tooltip(
-                    message: tip,
-                    waitDuration: const Duration(milliseconds: 400),
-                    child: Icon(
-                      Icons.check_circle_rounded,
-                      size: 18,
-                      color: color,
-                    ),
-                  );
-                },
-              ),
-              // (قرار المالك) «معلومات مختصرة» — الاسم موحّد عبر المنصات.
-              DeskCol<LedgerRow>(
-                id: 'notes',
-                label: 'معلومات مختصرة',
-                width: 200,
-                minWidth: 100,
-                flex: 2,
-                sortable: false,
-                cell: (_, r) {
-                  // دفعة الدين (dp) صفُّ سجلٍ في المستودع ⇒ مفتاحها r:.
-                  final n =
-                      notes['${r.kind == 'dp' ? 'r' : r.kind}:${r.id}'] ?? '';
-                  if (n.isEmpty) {
-                    return Text(
-                      '—',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: BrandColors.faint2,
+              tableId: 'home.ledger',
+              controller: _tableCtl,
+              rows: rows,
+              rowId: _rowKey,
+              searchText: (r) => '${r.name} ${r.clinic} ${r.service}',
+              searchHint: 'بحث بالاسم…',
+              defaultSortId: 'time',
+              defaultSortAsc: false,
+              // م-تكافؤ — كالهاتف: يفتح دائماً على الأحدث أولاً (الفرز
+              // داخل الجلسة فقط، لا يُحفظ بين الفتحات).
+              persistSort: false,
+              // م-تحسين (بلاغ المالك) — صف أعلى قليلاً ليتنفّس سطرا الكاش
+              // والتحويل في صفوف الدفع المختلط (الجدول مُوحَّد الارتفاع).
+              rowHeight: 46,
+              defaultPinned: const ['name'],
+              emptyTitle: all.isEmpty
+                  ? 'لا دخل مسجّل اليوم'
+                  : 'لا نتائج مطابقة',
+              emptyHint: all.isEmpty
+                  ? 'اضغط «زيارة جديدة» أو Ctrl+N لإضافة زيارة أو دفعة.'
+                  : 'جرّب تعديل البحث أو الفلاتر.',
+              // م168 — تمرير رؤية التحاليل لشريط الفلاتر (إخفاء فلترها).
+              toolbarLeading: _filtersBar(clinicOpts, payOpts, triSee),
+              toolbarTrailing: _dayActions(),
+              rowTagOf: (r) => tags[_rowKey(r)],
+              // م376 — الوسمُ يكتب `app.config` كاملاً عبر مستودع الإعدادات،
+              // فهو **كتابةٌ تُزامَن** لا تفضيلَ عرضٍ محلياً — يمنعه الحارسُ
+              // المركزيّ. فيُقال السببُ بدل صمتِ استثناءٍ مبتلَع.
+              onTagRows: (list, tag) {
+                if (blockedByReadOnly(context, ref)) return;
+                setRowTags(ref, [for (final r in list) _rowKey(r)], tag);
+              },
+              onOpen: _openProfile,
+              onDelete: (list) {
+                if (list.length > 1) {
+                  _snack('الحذف الجماعي غير مدعوم — احذف صفاً صفاً');
+                  return;
+                }
+                _deleteRow(list.first);
+              },
+              contextMenuOf: (r) => _rowMenu(r, tags[_rowKey(r)], analOf),
+              selectionActions: (sel) => [
+                TextButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(
+                      ClipboardData(
+                        text: [for (final r in sel) r.name].join('\n'),
                       ),
                     );
-                  }
-                  return Tooltip(
-                    message: n,
-                    waitDuration: const Duration(milliseconds: 500),
-                    child: Text(
-                      n,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: BrandColors.mut),
+                    _snack('نُسخت ${sel.length} أسماء');
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 15),
+                  label: const Text(
+                    'نسخ الأسماء',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                ),
+              ],
+              columns: [
+                DeskCol<LedgerRow>(
+                  id: 'num',
+                  label: 'رقم',
+                  width: 52,
+                  minWidth: 40,
+                  numeric: true,
+                  sortKey: (r) => serial[_rowKey(r)] ?? 1 << 20,
+                  cell: (_, r) => Text(
+                    r.isExpense ? 'م' : '${serial[_rowKey(r)] ?? '—'}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: r.isExpense ? BrandColors.red : BrandColors.mut2,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
-                  );
-                },
-              ),
-              // (قرار المالك) عمود «المُدخِل» أُزيل نهائياً — غير مستخدم.
-              // بيانات created_by تبقى في قاعدة البيانات للتدقيق؛ الحذف عرضيّ.
-            ],
-          ),
+                  ),
+                ),
+                DeskCol<LedgerRow>(
+                  id: 'time',
+                  label: 'الساعة',
+                  width: 86,
+                  minWidth: 64,
+                  numeric: true,
+                  sortKey: (r) => r.timeMs,
+                  cell: (_, r) => Text(
+                    formatClock(r.timeMs),
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: BrandColors.mut,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                DeskCol<LedgerRow>(
+                  id: 'name',
+                  label: 'الاسم',
+                  width: 190,
+                  minWidth: 120,
+                  flex: 2,
+                  sortKey: (r) => r.name,
+                  cell: (_, r) => Text(
+                    r.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: r.isExpense
+                          ? BrandColors.red
+                          : BrandColors.brandText,
+                    ),
+                  ),
+                ),
+                DeskCol.text<LedgerRow>(
+                  id: 'clinic',
+                  label: 'العيادة',
+                  width: 120,
+                  value: (r) => r.clinic,
+                ),
+                // (قرار المالك) نوع العلاج **قبل** طريقة الدفع.
+                DeskCol.text<LedgerRow>(
+                  id: 'service',
+                  label: 'نوع العلاج',
+                  width: 170,
+                  flex: 1,
+                  value: (r) => r.service,
+                ),
+                DeskCol<LedgerRow>(
+                  id: 'payment',
+                  label: 'الدفع',
+                  width: 108,
+                  minWidth: 80,
+                  sortKey: (r) => r.payment,
+                  // م-تكافؤ — المختلط: الطرق رأسياً + أيقونة التفاصيل.
+                  cell: (_, r) => r.isMixedPay
+                      ? MixedPayCell(row: r, compact: false)
+                      : _PayChip(row: r),
+                ),
+                DeskCol<LedgerRow>(
+                  id: 'value',
+                  label: 'القيمة',
+                  width: 96,
+                  minWidth: 72,
+                  numeric: true,
+                  sortKey: (r) => r.value,
+                  cell: (_, r) => _money(
+                    r.value,
+                    color: r.isExpense ? BrandColors.red : BrandColors.ink,
+                  ),
+                ),
+                DeskCol<LedgerRow>(
+                  id: 'paid',
+                  label: 'المدفوع',
+                  width: 96,
+                  minWidth: 72,
+                  numeric: true,
+                  sortKey: (r) => r.paid,
+                  cell: (_, r) => r.isExpense
+                      ? const Text('—')
+                      : _money(r.paid, color: BrandColors.green),
+                ),
+                DeskCol<LedgerRow>(
+                  id: 'remaining',
+                  label: 'المتبقي',
+                  width: 96,
+                  minWidth: 72,
+                  numeric: true,
+                  sortKey: (r) => r.remaining,
+                  cell: (_, r) => r.isExpense || r.remaining <= 0
+                      ? Text(
+                          '—',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: BrandColors.faint,
+                          ),
+                        )
+                      : _money(r.remaining, color: BrandColors.red),
+                ),
+                // نظام «التحاليل» — عمودٌ بين «المتبقي» و«معلومات مختصرة»:
+                // علامة صحٍّ (بلا أي قيمةٍ مالية) خضراء للكاش وذهبية للتحويل،
+                // وتلميحٌ بالاسم/القيمة/الطريقة. غير قابلٍ للفرز.
+                // م168 — يختفي العمود كلياً عند إخفاء الميزة (triSee) —
+                // والجدول يعيد توزيع أعمدته تلقائياً بلا فراغ.
+                if (triSee)
+                  DeskCol<LedgerRow>(
+                    id: 'analysis',
+                    label: 'التحاليل',
+                    width: 92,
+                    minWidth: 70,
+                    sortable: false,
+                    cell: (_, r) {
+                      // المواصفة — الخلية تبقى فارغة بلا تحليل.
+                      if (r.isExpense) return const SizedBox.shrink();
+                      final links = analOf(r);
+                      // المواصفة — الخلية تبقى فارغة بلا تحليل.
+                      if (links.isEmpty) return const SizedBox.shrink();
+                      final hasCash = links.any((a) => a.isCash);
+                      // خضراء متى وُجد كاشٌ، وإلا ذهبية (تحويلٌ فقط).
+                      final color = hasCash
+                          ? BrandColors.green
+                          : const Color(0xFF8A6D1B);
+                      final tip = links
+                          .map(
+                            (a) =>
+                                '${a.name}: ${formatNumber(a.amount)} (${a.payment})',
+                          )
+                          .join('\n');
+                      return Tooltip(
+                        message: tip,
+                        waitDuration: const Duration(milliseconds: 400),
+                        child: Icon(
+                          Icons.check_circle_rounded,
+                          size: 18,
+                          color: color,
+                        ),
+                      );
+                    },
+                  ),
+                // (قرار المالك) «معلومات مختصرة» — الاسم موحّد عبر المنصات.
+                DeskCol<LedgerRow>(
+                  id: 'notes',
+                  label: 'معلومات مختصرة',
+                  width: 200,
+                  minWidth: 100,
+                  flex: 2,
+                  sortable: false,
+                  cell: (_, r) {
+                    // دفعة الدين (dp) صفُّ سجلٍ في المستودع ⇒ مفتاحها r:.
+                    final n =
+                        notes['${r.kind == 'dp' ? 'r' : r.kind}:${r.id}'] ?? '';
+                    if (n.isEmpty) {
+                      return Text(
+                        '—',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: BrandColors.faint2,
+                        ),
+                      );
+                    }
+                    return Tooltip(
+                      message: n,
+                      waitDuration: const Duration(milliseconds: 500),
+                      child: Text(
+                        n,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: BrandColors.mut,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                // (قرار المالك) عمود «المُدخِل» أُزيل نهائياً — غير مستخدم.
+                // بيانات created_by تبقى في قاعدة البيانات للتدقيق؛ الحذف عرضيّ.
+              ],
+            ),
           ),
         ),
       ],
@@ -612,7 +622,10 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
   // ── شريط الفلاتر (توأم فلاتر الهاتف بمظهر مكتبي مضغوط) ──
 
   Widget _filtersBar(
-      List<String> clinicOpts, List<String> payOpts, bool triSee) {
+    List<String> clinicOpts,
+    List<String> payOpts,
+    bool triSee,
+  ) {
     Widget seg(String label, LedgerPeriod? p) {
       final on = _period == p;
       return Padding(
@@ -658,43 +671,43 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
           // نظام «التحاليل» — مجموعة فلتر التحاليل (جميع/كاش/تحويل/بدون).
           // م168 — تختفي كلياً بفاصلها (بلا مساحة) عند إخفاء الميزة.
           if (triSee) ...[
-          PopupMenuButton<_AnalFilter>(
-            key: const Key('desk-anal-filter'),
-            tooltip: 'فلتر التحاليل',
-            onSelected: (v) => setState(() => _analFilter = v),
-            itemBuilder: (context) => [
-              for (final f in _AnalFilter.values)
-                CheckedPopupMenuItem(
-                  key: Key('desk-anal-filter-${f.name}'),
-                  value: f,
-                  checked: _analFilter == f,
-                  child: Text(
-                    '${_analFilterLabels[f]}',
-                    style: const TextStyle(fontSize: 12.5),
+            PopupMenuButton<_AnalFilter>(
+              key: const Key('desk-anal-filter'),
+              tooltip: 'فلتر التحاليل',
+              onSelected: (v) => setState(() => _analFilter = v),
+              itemBuilder: (context) => [
+                for (final f in _AnalFilter.values)
+                  CheckedPopupMenuItem(
+                    key: Key('desk-anal-filter-${f.name}'),
+                    value: f,
+                    checked: _analFilter == f,
+                    child: Text(
+                      '${_analFilterLabels[f]}',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
                   ),
+              ],
+              child: Chip(
+                avatar: Icon(
+                  Icons.science_rounded,
+                  size: 14,
+                  color: _analFilter == _AnalFilter.all
+                      ? BrandColors.mut
+                      : BrandColors.green,
                 ),
-            ],
-            child: Chip(
-              avatar: Icon(
-                Icons.science_rounded,
-                size: 14,
-                color: _analFilter == _AnalFilter.all
-                    ? BrandColors.mut
-                    : BrandColors.green,
+                label: Text(
+                  _analFilter == _AnalFilter.all
+                      ? 'التحاليل'
+                      : '${_analFilterLabels[_analFilter]}',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                visualDensity: VisualDensity.compact,
+                backgroundColor: _analFilter == _AnalFilter.all
+                    ? null
+                    : BrandColors.green.withValues(alpha: .12),
               ),
-              label: Text(
-                _analFilter == _AnalFilter.all
-                    ? 'التحاليل'
-                    : '${_analFilterLabels[_analFilter]}',
-                style: const TextStyle(fontSize: 11),
-              ),
-              visualDensity: VisualDensity.compact,
-              backgroundColor: _analFilter == _AnalFilter.all
-                  ? null
-                  : BrandColors.green.withValues(alpha: .12),
             ),
-          ),
-          const SizedBox(width: 4),
+            const SizedBox(width: 4),
           ],
           FilterChip(
             key: const Key('desk-expenses-toggle'),
@@ -746,7 +759,8 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     );
 
     // م191/هـ — توأم الهاتف حرفياً: زر الوردية يُخفى في الوضع الفردي.
-    final shiftBtn = staffSystemEnabled(ref.read(reposProvider).settings) &&
+    final shiftBtn =
+        staffSystemEnabled(ref.read(reposProvider).settings) &&
         staffAllowed('print');
 
     return Row(
@@ -802,8 +816,10 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
               phone: row.phone,
               // م356 — بتاريخ اليوم المفتوح في الدفتر.
               initialDate: ledgerOpenDayOrNull(_day),
-              onFullOptions: () => openAddRecordSheet(context,
-                  initialDate: ledgerOpenDayOrNull(_day)),
+              onFullOptions: () => openAddRecordSheet(
+                context,
+                initialDate: ledgerOpenDayOrNull(_day),
+              ),
             ),
           ),
         if (staffAllowed('records.edit'))
@@ -904,6 +920,10 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
   /// الدفعات الداخلية للملف محصورة في Navigator اللوحة.
   void _openProfile(LedgerRow row) {
     if (row.isExpense) return;
+    final repos = ref.read(reposProvider);
+    final source = row.kind == 'p'
+        ? repos.prosthetics.getById(row.id)
+        : repos.records.getById(row.id);
     showDesktopPanel<void>(
       context,
       title: row.name,
@@ -912,6 +932,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
         hostKey: 'home-profile-${row.name}-${row.clinic}',
         child: PatientProfileScreen(
           patientName: row.name,
+          patientId: '${source?['patient_id'] ?? ''}',
           clinic: row.clinic == kNoClinic ? '' : row.clinic,
           identity: _rowIdentity(row),
         ),
@@ -985,11 +1006,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       return;
     }
     if (!mounted ||
-        !await confirmClosedDayWrite(
-          context,
-          repos.settings,
-          _day,
-        )) {
+        !await confirmClosedDayWrite(context, repos.settings, _day)) {
       return;
     }
     if (!mounted) return;
@@ -1231,7 +1248,11 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     // المستقلة، منسوبةً للموظف عند تقرير موظفٍ بعينه — قرار المالك).
     final tot = totalsWithAnalyses(
       ledgerTotals(rows),
-      dayAnalysesTotals(recs, day: _day, by: username), // م220 — القراءةُ المشتركة
+      dayAnalysesTotals(
+        recs,
+        day: _day,
+        by: username,
+      ), // م220 — القراءةُ المشتركة
     );
     final n = formatNumber;
     final cfg = ref.read(appConfigProvider);
@@ -1308,7 +1329,8 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
         auditDb: repos.db,
         auditEntity: 'records',
         auditId: today,
-        context: context);
+        context: context,
+      );
       _snack(msg);
     } catch (e) {
       _snack('تعذر توليد تقرير الوردية');
@@ -1493,7 +1515,8 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
         auditDb: repos.db,
         auditEntity: 'records',
         auditId: today,
-        context: context);
+        context: context,
+      );
       if (mounted) _snack('أُقفل اليوم — $msg');
     } catch (_) {
       if (mounted) {

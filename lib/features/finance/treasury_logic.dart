@@ -29,52 +29,51 @@ class TreasurySlice {
     required List<JMap> records,
     required List<JMap> prosthetics,
     required List<JMap> debts,
-  })  : recs = [
-          for (final r in records)
-            // نظام «التحاليل» — صفوف التحاليل معزولة عن دخل الخزينة النقدي
-            // (لا تدخل grand/كاش/تحويل)؛ قسمها المستقل [analyses] أدناه.
-            if ('${r['date'] ?? ''}'.startsWith(month) &&
-                !jsTruthy(r['isAnalysis']) &&
-                // م253 — «مراجعة» توثيقٌ لا مال: تُستثنى من هذا الحارس فلا
-                // يظهر لها صفٌّ في أيِّ عرضٍ ماليّ (قرارُ المالك صريح).
-                !isDocumentationOnly(r['service']) &&
-                !jsTruthy(r['isDebt']) &&
-                !jsTruthy(r['isPros']) &&
-                !jsTruthy(r['isDebtPayment']) &&
-                r['payment'] != 'دين' &&
-                !isProsDebtPay(r, debts))
-              r,
-        ],
-        analyses = [
-          // صفوف تحاليل الشهر (العزل المالي): مصدر قسم «التحاليل» وحده.
-          for (final r in records)
-            if ('${r['date'] ?? ''}'.startsWith(month) &&
-                jsTruthy(r['isAnalysis']))
-              r,
-        ],
-        pros = [
-          for (final p in prosthetics)
-            if ('${p['date'] ?? ''}'.startsWith(month)) p,
-        ],
-        pdPays = [
-          for (final r in records)
-            if ('${r['date'] ?? ''}'.startsWith(month) &&
-                isProsDebtPay(r, debts))
-              r,
-        ],
-        regDebtPays = [
-          for (final r in records)
-            if ('${r['date'] ?? ''}'.startsWith(month) &&
-                jsTruthy(r['isDebtPayment']) &&
-                !isProsDebtPay(r, debts))
-              r,
-        ],
-        openDebts = [
-          for (final d in debts)
-            if ('${d['date'] ?? ''}'.startsWith(month) &&
-                d['status'] != 'paid')
-              d,
-        ];
+  }) : recs = [
+         for (final r in records)
+           // نظام «التحاليل» — صفوف التحاليل معزولة عن دخل الخزينة النقدي
+           // (لا تدخل grand/كاش/تحويل)؛ قسمها المستقل [analyses] أدناه.
+           if ('${r['date'] ?? ''}'.startsWith(month) &&
+               !jsTruthy(r['isAnalysis']) &&
+               // م253 — «مراجعة» توثيقٌ لا مال: تُستثنى من هذا الحارس فلا
+               // يظهر لها صفٌّ في أيِّ عرضٍ ماليّ (قرارُ المالك صريح).
+               !isDocumentationOnly(r['service']) &&
+               !jsTruthy(r['isDebt']) &&
+               !jsTruthy(r['isPros']) &&
+               !jsTruthy(r['isDebtPayment']) &&
+               r['payment'] != 'دين' &&
+               !isProsDebtPay(r, debts))
+             r,
+       ],
+       analyses = [
+         // صفوف تحاليل الشهر (العزل المالي): مصدر قسم «التحاليل» وحده.
+         for (final r in records)
+           if ('${r['date'] ?? ''}'.startsWith(month) &&
+               jsTruthy(r['isAnalysis']))
+             r,
+       ],
+       pros = [
+         for (final p in prosthetics)
+           if ('${p['date'] ?? ''}'.startsWith(month)) p,
+       ],
+       pdPays = [
+         for (final r in records)
+           if ('${r['date'] ?? ''}'.startsWith(month) &&
+               isProsDebtPay(r, debts))
+             r,
+       ],
+       regDebtPays = [
+         for (final r in records)
+           if ('${r['date'] ?? ''}'.startsWith(month) &&
+               jsTruthy(r['isDebtPayment']) &&
+               !isProsDebtPay(r, debts))
+             r,
+       ],
+       openDebts = [
+         for (final d in debts)
+           if ('${d['date'] ?? ''}'.startsWith(month) && d['status'] != 'paid')
+             d,
+       ];
 
   final String month;
   final List<JMap> recs;
@@ -101,20 +100,24 @@ num _sumBy(Iterable<JMap> arr, num Function(JMap) f) {
 }
 
 num clinicCash(TreasurySlice s, String cli) =>
-    _sum(s.recs.where((r) => r['clinic'] == cli && r['payment'] == 'كاش'),
-        'amount') +
     _sum(
-        s.regDebtPays
-            .where((r) => r['clinic'] == cli && r['payment'] == 'كاش'),
-        'amount');
+      s.recs.where((r) => r['clinic'] == cli && r['payment'] == 'كاش'),
+      'amount',
+    ) +
+    _sum(
+      s.regDebtPays.where((r) => r['clinic'] == cli && r['payment'] == 'كاش'),
+      'amount',
+    );
 
 num clinicXfer(TreasurySlice s, String cli) =>
-    _sum(s.recs.where((r) => r['clinic'] == cli && r['payment'] != 'كاش'),
-        'amount') +
     _sum(
-        s.regDebtPays
-            .where((r) => r['clinic'] == cli && r['payment'] != 'كاش'),
-        'amount');
+      s.recs.where((r) => r['clinic'] == cli && r['payment'] != 'كاش'),
+      'amount',
+    ) +
+    _sum(
+      s.regDebtPays.where((r) => r['clinic'] == cli && r['payment'] != 'كاش'),
+      'amount',
+    );
 
 /// حصة طبيب التركيبات لعيادة — prosDocEarnings.pDoc.
 num clinicProsDoc(TreasurySlice s, String cli) {
@@ -134,17 +137,18 @@ num _prosDocEarnings(List<JMap> cp, List<JMap> pd) {
 
 /// المدفوع فعلاً للتركيبات (عرض): غير الدين كاملة + دفعات ديونها.
 num prosTotalPaid(List<JMap> cp, List<JMap> pdPays) {
-  final nonDebtPaid =
-      _sum(cp.where((p) => !jsTruthy(p['isDebt'])), 'total');
-  final debtPaid =
-      _sumBy(pdPays, (r) => jsNumOr0(jsOr(r['_fullAmount'], r['amount'])));
+  final nonDebtPaid = _sum(cp.where((p) => !jsTruthy(p['isDebt'])), 'total');
+  final debtPaid = _sumBy(
+    pdPays,
+    (r) => jsNumOr0(jsOr(r['_fullAmount'], r['amount'])),
+  );
   return nonDebtPaid + debtPaid;
 }
 
 num clinicProsTotalPaid(TreasurySlice s, String cli) => prosTotalPaid(
-      [...s.pros.where((p) => p['clinic'] == cli)],
-      [...s.pdPays.where((r) => r['clinic'] == cli)],
-    );
+  [...s.pros.where((p) => p['clinic'] == cli)],
+  [...s.pdPays.where((r) => r['clinic'] == cli)],
+);
 
 // ── م157 — صفوف جدول التركيبات الجديد (حالات + دفعات ديون مستقلة) ──────────
 
@@ -156,6 +160,7 @@ class ProsCaseRow {
     required this.debtId,
     required this.date,
     required this.name,
+    this.patientId = '',
     required this.lab,
     required this.work,
     required this.units,
@@ -178,6 +183,9 @@ class ProsCaseRow {
   /// تاريخ إنشاء الحالة (أو تاريخ الدفعة لصف دفعة الدين).
   final String date;
   final String name;
+
+  /// م410 — معرّف المريض الدقيق لفتح الملف؛ الاسم يبقى للعرض فقط.
+  final String patientId;
 
   /// م379 — عيادةُ الصفِّ **صريحةً**. لازمةٌ لفتح ملفِّ المريض من الاسم:
   /// حكمةُ م89 أنّ استنتاجَ العيادة بمسح الأسماء يتوقّف عند أوّل تطابقٍ
@@ -259,24 +267,27 @@ List<ProsCaseRow> prosCaseRows(
     final isDebt = jsTruthy(p['isDebt']);
     final debt = isDebt ? debtOfPros(p['id']) : null;
     final total = jsNumOr0(p['total']);
-    out.add(ProsCaseRow(
-      clinic: cli, // م379
-      id: '${p['id'] ?? ''}',
-      debtId: '${debt?['id'] ?? ''}',
-      date: '${p['date'] ?? ''}',
-      name: '${jsOr(p['name'], 'بدون اسم')}',
-      lab: '${p['labName'] ?? ''}'.trim(),
-      work: () {
-        final t = '${p['prosType'] ?? ''}'.trim();
-        return (t.isEmpty || t == 'null') ? 'تركيبات' : t;
-      }(),
-      units: jsNumOr0(p['prosUnits']),
-      total: total,
-      paid: isDebt ? jsNumOr0(debt?['paidAmount']) : total,
-      remaining: isDebt ? jsNumOr0(debt?['remaining']) : 0,
-      labShare: jsNumOr0(p['labValue']),
-      otherMonthPays: otherPays(debt),
-    ));
+    out.add(
+      ProsCaseRow(
+        clinic: cli, // م379
+        id: '${p['id'] ?? ''}',
+        debtId: '${debt?['id'] ?? ''}',
+        date: '${p['date'] ?? ''}',
+        name: '${jsOr(p['name'], 'بدون اسم')}',
+        patientId: '${p['patient_id'] ?? ''}',
+        lab: '${p['labName'] ?? ''}'.trim(),
+        work: () {
+          final t = '${p['prosType'] ?? ''}'.trim();
+          return (t.isEmpty || t == 'null') ? 'تركيبات' : t;
+        }(),
+        units: jsNumOr0(p['prosUnits']),
+        total: total,
+        paid: isDebt ? jsNumOr0(debt?['paidAmount']) : total,
+        remaining: isDebt ? jsNumOr0(debt?['remaining']) : 0,
+        labShare: jsNumOr0(p['labValue']),
+        otherMonthPays: otherPays(debt),
+      ),
+    );
   }
 
   // ② دفعات الشهر لحالات الشهور السابقة — صفوفٌ مستقلة موسومة.
@@ -293,22 +304,31 @@ List<ProsCaseRow> prosCaseRows(
     final work = '${origin?['prosType'] ?? debt?['service'] ?? ''}'
         .trim()
         .replaceAll('null', '');
-    out.add(ProsCaseRow(
-      clinic: cli, // م379
-      id: '${r['id'] ?? ''}',
-      debtId: '${r['debtId'] ?? ''}',
-      date: '${r['date'] ?? ''}',
-      name: '${jsOr(r['name'], 'بدون اسم')}',
-      lab: '${origin?['labName'] ?? ''}'.trim().replaceAll('null', ''),
-      work: work.isEmpty ? 'تركيبات' : work,
-      units: jsNumOr0(origin?['prosUnits']),
-      total: jsNumOr0(jsOr(r['_fullAmount'], r['amount'])),
-      paid: jsNumOr0(jsOr(r['_fullAmount'], r['amount'])),
-      remaining: jsNumOr0(debt?['remaining']),
-      labShare: prosPayLab(r, doctorPct),
-      isDebtPay: true,
-      otherMonthPays: otherPays(debt),
-    ));
+    out.add(
+      ProsCaseRow(
+        clinic: cli, // م379
+        id: '${r['id'] ?? ''}',
+        debtId: '${r['debtId'] ?? ''}',
+        date: '${r['date'] ?? ''}',
+        name: '${jsOr(r['name'], 'بدون اسم')}',
+        patientId: () {
+          for (final row in [r, debt, origin]) {
+            final id = '${row?['patient_id'] ?? ''}'.trim();
+            if (id.isNotEmpty) return id;
+          }
+          return '';
+        }(),
+        lab: '${origin?['labName'] ?? ''}'.trim().replaceAll('null', ''),
+        work: work.isEmpty ? 'تركيبات' : work,
+        units: jsNumOr0(origin?['prosUnits']),
+        total: jsNumOr0(jsOr(r['_fullAmount'], r['amount'])),
+        paid: jsNumOr0(jsOr(r['_fullAmount'], r['amount'])),
+        remaining: jsNumOr0(debt?['remaining']),
+        labShare: prosPayLab(r, doctorPct),
+        isDebtPay: true,
+        otherMonthPays: otherPays(debt),
+      ),
+    );
   }
 
   out.sort((a, b) => b.date.compareTo(a.date));
@@ -329,15 +349,15 @@ List<JMap> prosCaseDetailRows(
   required num doctorPct,
 }) {
   List<JMap> payRow(JMap r) => [
-        {
-          'date': r['date'],
-          'amount': jsNumOr0(jsOr(r['_fullAmount'], r['amount'])),
-          'payment': r['payment'],
-          'lab': prosPayLab(r, doctorPct),
-          'doc': prosPayDoc(r, doctorPct),
-          'clin': prosPayClin(r, doctorPct),
-        },
-      ];
+    {
+      'date': r['date'],
+      'amount': jsNumOr0(jsOr(r['_fullAmount'], r['amount'])),
+      'payment': r['payment'],
+      'lab': prosPayLab(r, doctorPct),
+      'doc': prosPayDoc(r, doctorPct),
+      'clin': prosPayClin(r, doctorPct),
+    },
+  ];
 
   // صف «دفعة دين» المستقل — سجل الدفعة وحده.
   if (c.isDebtPay) {
@@ -354,8 +374,7 @@ List<JMap> prosCaseDetailRows(
         if (jsTruthy(r['isDebtPayment']) && '${r['debtId']}' == c.debtId)
           ...payRow(r),
     ];
-    out.sort(
-        (a, b) => '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'));
+    out.sort((a, b) => '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'));
     return out;
   }
 
@@ -381,20 +400,22 @@ List<JMap> prosCaseDetailRows(
 /// [prosTotalPaid] حرفياً (غير الدين بكامل قيمتها + دفعات ديونها
 /// بمبلغها الكامل) — فيبقى cash + xfer == prosTotalPaid دائماً.
 /// حقل الطريقة موجود على الصفين (اصطلاح المستودع: كاش وإلا فتحويل).
-({num cash, num xfer}) prosPaidByMethod(
-    List<JMap> cp, List<JMap> pdPays) {
+({num cash, num xfer}) prosPaidByMethod(List<JMap> cp, List<JMap> pdPays) {
   bool isCash(JMap r) => '${r['payment'] ?? ''}'.trim() == 'كاش';
   num pdAmt(JMap r) => jsNumOr0(jsOr(r['_fullAmount'], r['amount']));
   final nonDebt = [...cp.where((p) => !jsTruthy(p['isDebt']))];
-  final cash = _sum(nonDebt.where(isCash), 'total') +
+  final cash =
+      _sum(nonDebt.where(isCash), 'total') +
       _sumBy(pdPays.where(isCash), pdAmt);
-  final xfer = _sum(nonDebt.where((p) => !isCash(p)), 'total') +
+  final xfer =
+      _sum(nonDebt.where((p) => !isCash(p)), 'total') +
       _sumBy(pdPays.where((r) => !isCash(r)), pdAmt);
   return (cash: cash, xfer: xfer);
 }
 
-List<JMap> clinicOpenDebts(TreasurySlice s, String cli) =>
-    [...s.openDebts.where((d) => d['clinic'] == cli)];
+List<JMap> clinicOpenDebts(TreasurySlice s, String cli) => [
+  ...s.openDebts.where((d) => d['clinic'] == cli),
+];
 
 num clinicDebtRemaining(TreasurySlice s, String cli) =>
     _sum(clinicOpenDebts(s, cli), 'remaining');
@@ -404,7 +425,9 @@ num clinicDebtRemaining(TreasurySlice s, String cli) =>
 /// تحاليل عيادةٍ للشهر: الإجمالي وتوزيعه كاش/تحويل. معزولٌ عن grand
 /// (لا يُجمَع مع دخل الخزينة إطلاقاً) — قرار العزل المالي المثبت.
 ({num total, num cash, num transfer}) clinicAnalyses(
-    TreasurySlice s, String cli) {
+  TreasurySlice s,
+  String cli,
+) {
   final rows = s.analyses.where((r) => r['clinic'] == cli);
   final cash = _sum(rows.where((r) => r['payment'] == 'كاش'), 'amount');
   final transfer = _sum(rows.where((r) => r['payment'] != 'كاش'), 'amount');
@@ -415,17 +438,21 @@ num clinicDebtRemaining(TreasurySlice s, String cli) =>
 /// عن grand بالبناء (يُعرض في سطرٍ مستقل بشريط الإجماليات).
 ({num total, num cash, num transfer}) analysesTotals(TreasurySlice s) {
   final cash = _sum(s.analyses.where((r) => r['payment'] == 'كاش'), 'amount');
-  final transfer =
-      _sum(s.analyses.where((r) => r['payment'] != 'كاش'), 'amount');
+  final transfer = _sum(
+    s.analyses.where((r) => r['payment'] != 'كاش'),
+    'amount',
+  );
   return (total: cash + transfer, cash: cash, transfer: transfer);
 }
 
 /// الإجماليات العليا — totalCash/totalXfer/totalProsDoc/grandTotal/totalDebtRem.
 ({num cash, num xfer, num prosDoc, num prosPaid, num grand, num debtRem})
-    treasuryTotals(TreasurySlice s) {
-  final cash = _sum(s.recs.where((r) => r['payment'] == 'كاش'), 'amount') +
+treasuryTotals(TreasurySlice s) {
+  final cash =
+      _sum(s.recs.where((r) => r['payment'] == 'كاش'), 'amount') +
       _sum(s.regDebtPays.where((r) => r['payment'] == 'كاش'), 'amount');
-  final xfer = _sum(s.recs.where((r) => r['payment'] != 'كاش'), 'amount') +
+  final xfer =
+      _sum(s.recs.where((r) => r['payment'] != 'كاش'), 'amount') +
       _sum(s.regDebtPays.where((r) => r['payment'] != 'كاش'), 'amount');
   final prosDoc = _prosDocEarnings(s.pros, s.pdPays);
   final prosPaid = prosTotalPaid(s.pros, s.pdPays);
@@ -456,8 +483,10 @@ num prosPayLab(JMap r, num doctorPct) {
   if (dp <= 0 || full <= 0 || doc <= 0) {
     return (full - doc * 100 / (dp == 0 ? 1 : dp)).clamp(0, double.infinity);
   }
-  return (((full - (doc * 100 / dp)) * 100).round() / 100)
-      .clamp(0, double.infinity);
+  return (((full - (doc * 100 / dp)) * 100).round() / 100).clamp(
+    0,
+    double.infinity,
+  );
 }
 
 num prosPayDoc(JMap r, num doctorPct) {
@@ -486,8 +515,7 @@ List<JMap> detailItems(TreasurySlice s, String category, String cli) {
   final pd = [...s.pdPays.where((r) => r['clinic'] == cli)];
   // نظام «التحاليل» — بنود تحاليل العيادة (معزولة عن باقي الفئات).
   if (category == 'anal') {
-    return sortByDateNewest(
-        [...s.analyses.where((r) => r['clinic'] == cli)]);
+    return sortByDateNewest([...s.analyses.where((r) => r['clinic'] == cli)]);
   }
   if (category == 'cash') {
     return sortByDateNewest([
@@ -545,9 +573,9 @@ List<ProsGroup> prosGrouped(TreasurySlice s, String cli, num doctorPct) {
     g.clinTotal += prosPayClin(r, doctorPct);
   }
   String earliest(ProsGroup g) => g.items.fold<String>('', (d, r) {
-        final rd = '${r['date'] ?? ''}';
-        return (d.isEmpty || (rd.isNotEmpty && rd.compareTo(d) < 0)) ? rd : d;
-      });
+    final rd = '${r['date'] ?? ''}';
+    return (d.isEmpty || (rd.isNotEmpty && rd.compareTo(d) < 0)) ? rd : d;
+  });
   final out = map.values.toList()
     ..sort((a, b) => earliest(b).compareTo(earliest(a)));
   return out;
@@ -556,7 +584,11 @@ List<ProsGroup> prosGrouped(TreasurySlice s, String cli, num doctorPct) {
 /// الدفعات العابرة للشهور لمجموعة — getCrossMonthPayments: أقساط ديون
 /// المجموعة الواقعة خارج شهر العرض.
 List<JMap> crossMonthPayments(
-    ProsGroup g, List<JMap> records, List<JMap> debts, String month) {
+  ProsGroup g,
+  List<JMap> records,
+  List<JMap> debts,
+  String month,
+) {
   final out = <JMap>[];
   for (final item in g.items) {
     if (item['_t'] != 'p') continue;
@@ -588,8 +620,7 @@ bool matchDate(String? d, String from, String to) {
   return true;
 }
 
-bool matchName(String? name, String q) =>
-    q.isEmpty || (name ?? '').contains(q);
+bool matchName(String? name, String q) => q.isEmpty || (name ?? '').contains(q);
 
 List<JMap> applySorting(List<JMap> arr, String mode) {
   final sorted = [...arr];
@@ -619,29 +650,26 @@ List<JMap> filteredDetailItems(
   String from = '',
   String to = '',
   String sort = 'date-desc',
-}) =>
-    applySorting(
-      [
-        for (final r in detailItems(s, category, cli))
-          if (matchName('${r['name'] ?? ''}', name) &&
-              matchDate(r['date'] as String?, from, to))
-            r,
-      ],
-      sort,
-    );
+}) => applySorting([
+  for (final r in detailItems(s, category, cli))
+    if (matchName('${r['name'] ?? ''}', name) &&
+        matchDate(r['date'] as String?, from, to))
+      r,
+], sort);
 
 /// مجموع التفصيل — filteredDetailTotal (تركيبات: مجموع حصص الطبيب للمجموعات).
-num filteredDetailTotal(List<JMap> items) =>
-    items.fold<num>(0, (s, r) => s + jsNumOr0(jsOr(r['amount'], r['doctorShare'])));
+num filteredDetailTotal(List<JMap> items) => items.fold<num>(
+  0,
+  (s, r) => s + jsNumOr0(jsOr(r['amount'], r['doctorShare'])),
+);
 
 // ── م13: ترقيم الدفعات وبنية الحالات (installments.js + TreasuryTab) ────────
 
 /// أقساط الدين الحية (بلا شواهد الحذف) — activeInstallments.
 List<JMap> activeInstallments(JMap? debt) => [
-      for (final x in [...?(debt?['installments'] as List?)])
-        if (x is Map && jsNumOr0(x['_deleted']) != 1)
-          Map<String, Object?>.from(x),
-    ];
+  for (final x in [...?(debt?['installments'] as List?)])
+    if (x is Map && jsNumOr0(x['_deleted']) != 1) Map<String, Object?>.from(x),
+];
 
 num _toMs(Object? v) {
   final n = num.tryParse('$v');
@@ -695,8 +723,9 @@ List<JMap> numberedInstallments(JMap? debt, List<JMap> records) {
   if (active.isEmpty) return const [];
   Map<String, JMap>? recById;
   if (records.isNotEmpty &&
-      active.any((el) =>
-          _toMs(el['createdAt']) == 0 || _toMs(el['date']) == 0)) {
+      active.any(
+        (el) => _toMs(el['createdAt']) == 0 || _toMs(el['date']) == 0,
+      )) {
     final needed = {
       for (final el in active)
         if (jsTruthy(el['recordId'])) '${el['recordId']}',
@@ -706,7 +735,8 @@ List<JMap> numberedInstallments(JMap? debt, List<JMap> records) {
         if (needed.contains('${r['id']}')) '${r['id']}': r,
     };
   }
-  final sorted = [...active]..sort((a, b) {
+  final sorted = [...active]
+    ..sort((a, b) {
       // م238 — تاريخُ الدفعة أولاً.
       final ad = _dateKey(a, recById), bd = _dateKey(b, recById);
       if (ad != bd) return ad.compareTo(bd);
@@ -717,8 +747,7 @@ List<JMap> numberedInstallments(JMap? debt, List<JMap> records) {
       return '${a['id'] ?? ''}'.compareTo('${b['id'] ?? ''}');
     });
   return [
-    for (var i = 0; i < sorted.length; i++)
-      {...sorted[i], 'seq': i + 1},
+    for (var i = 0; i < sorted.length; i++) {...sorted[i], 'seq': i + 1},
   ];
 }
 
@@ -760,9 +789,11 @@ class ProsCase {
 /// الحالات بالأحدث أولاً؛ دفعات كل حالة عبر دينها المرتبط برقمها الثابت
 /// وبالأحدث أولاً؛ الكاش paid = الإجمالي وremaining = 0.
 List<ProsCase> getCasesWithPayments(
-    List<JMap> items, List<JMap> debts, List<JMap> records) {
-  final cases =
-      sortByDateNewest([...items.where((r) => r['_t'] == 'p')]);
+  List<JMap> items,
+  List<JMap> debts,
+  List<JMap> records,
+) {
+  final cases = sortByDateNewest([...items.where((r) => r['_t'] == 'p')]);
   final pays = [...items.where((r) => r['_t'] != 'p')];
   return [
     for (final p in cases)
@@ -778,18 +809,13 @@ List<ProsCase> getCasesWithPayments(
             ? sortByDateNewest([
                 for (final r in pays)
                   if (r['debtId'] == debt['id'])
-                    {
-                      ...r,
-                      '_seq':
-                          installmentSeqForRecord(debt, records, r),
-                    },
+                    {...r, '_seq': installmentSeqForRecord(debt, records, r)},
               ])
             : <JMap>[];
         final paid = debt != null
             ? jsNumOr0(debt['paidAmount'])
             : (jsTruthy(p['isDebt']) ? 0 : jsNumOr0(p['total']));
-        final remaining =
-            debt != null ? jsNumOr0(debt['remaining']) : 0;
+        final remaining = debt != null ? jsNumOr0(debt['remaining']) : 0;
         return ProsCase(
           pros: p,
           payments: casePays,

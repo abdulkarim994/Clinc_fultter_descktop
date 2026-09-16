@@ -49,8 +49,14 @@ void main() {
       'services': ['حشو'],
       'payments': ['كاش'],
     });
+    repos.patients.upsertLocal({
+      'id': 'p-salem',
+      'patient_id': 'p-salem',
+      'name': 'سالم',
+    });
     repos.records.upsertLocal({
       'id': 'r1',
+      'patient_id': 'p-salem',
       'name': 'سالم',
       'patient_name': 'سالم',
       'clinic': 'ع1',
@@ -101,7 +107,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // نقرة الرفع ⇒ ورقة الخيارين.
-    await tester.tap(find.byKey(const Key('pp-fab-upload')), warnIfMissed: false);
+    await tester.tap(
+      find.byKey(const Key('pp-fab-upload')),
+      warnIfMissed: false,
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byKey(const Key('xr-src-gallery')), findsOneWidget);

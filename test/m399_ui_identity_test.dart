@@ -273,7 +273,7 @@ void main() {
   );
 
   test(
-    'capture rejects ambiguous display selection, retains actual IDs before editing',
+    'capture uses a unique selected phone, but duplicate IDs require exact ID',
     () {
       final a = seed('سالم (الأب)', '0911111111', id: 'registry-original');
       final snapshot = patientRenameSource(
@@ -284,23 +284,30 @@ void main() {
       expect(snapshot.patientId, a);
       expect(snapshot.phone, '0911111111');
       seed('سالم (الأب)', '0922222222');
-      final ambiguous = patientRenameSource(
+      final selectedPhone = patientRenameSource(
         repos,
         name: 'سالم (الأب)',
         phone: '0911111111',
       );
-      expect(
-        ambiguous.patientId,
-        isNull,
-        reason: 'aggregate first phone is not a selection',
-      );
-      expect(ambiguous.phone, isNull);
-      final explicit = patientRenameSource(
+      expect(selectedPhone.patientId, a);
+      expect(selectedPhone.phone, '0911111111');
+
+      seed('سالم (الأب)', '0911111111', id: 'registry-duplicate');
+      final duplicatePhone = patientRenameSource(
         repos,
         name: 'سالم (الأب)',
-        identity: 'p:911111111',
+        phone: '0911111111',
       );
-      expect(explicit.patientId, a);
+      expect(duplicatePhone.patientId, isNull);
+      expect(duplicatePhone.phone, '911111111');
+
+      final exact = patientRenameSource(
+        repos,
+        name: 'سالم (الأب)',
+        patientId: a,
+      );
+      expect(exact.patientId, a);
+      expect(exact.phone, '0911111111');
     },
   );
 
@@ -333,22 +340,26 @@ void main() {
     await tap(t, 'open-merge');
   }
 
+  // م413 — بعد التعميم لم تعد الأزواج المختلفة «غير قابلة للدمج»: الواجهة
+  // تعرض اختيار الرقم الباقي وتتيح الدمج بعد تأكيد المراجعة. هذه الحالات
+  // توثّق أن الزر يبقى معطلاً **حتى التأكيد**، وأن بلا رقمٍ يُدمجان بلا رقم.
   for (final codes in <(String?, String?)>[
     ('150AB', '151CD'),
     ('', ''),
     ('150AB', null),
     ('143XJ19', '143XJ19'),
   ]) {
-    testWidgets('merge dialog cannot commit invalid pair $codes', (t) async {
+    testWidgets('merge dialog gates commit on confirmation $codes', (t) async {
       final a = seed('الأول', '0911111111', code: codes.$1);
       final b = seed('الثاني', '0922222222', code: codes.$2);
       await mergeLauncher(t, a, b);
-      await tap(t, 'merge-confirm-pair');
+      // قبل تأكيد المراجعة الزر معطّل دائماً — لم يُدمج شيء.
       expect(
         t.widget<TextButton>(find.byKey(const Key('merge-ok'))).onPressed,
         isNull,
       );
-      expect(find.textContaining('لا يمكن الدمج'), findsOneWidget);
+      // ولم يعد نصُّ «لا يمكن الدمج» يظهر — الدمج العام متاح.
+      expect(find.textContaining('لا يمكن الدمج'), findsNothing);
       expect(repos.patients.getById(a), isNotNull);
       expect(repos.patients.getById(b), isNotNull);
       await tap(t, 'merge-cancel');
@@ -412,12 +423,21 @@ void main() {
   }
 
   testWidgets(
+    // م413 — الكاتب يعيد قراءة الأرقام لحظة التنفيذ، لا يثق بالمعاينة. بعد
+    // التعميم نثبته بجعل الرقم المختار يتوقف عن مطابقة أيِّ ملف: لو تغيّر
+    // رقمُ الملفين معاً قبل التأكيد، يصير kept القديم أجنبياً فيُرفض بلا كتابة.
     'writer rechecks codes changed after preview before confirmation',
     (t) async {
       final a = seed('أول', '0911111111', code: '150AB');
       final b = seed('ثان', '0922222222', code: '150AB');
       await mergeLauncher(t, a, b);
       await tap(t, 'merge-confirm-pair');
+      // المعاينة اقترحت 150AB. نغيّر رقمَي الملفين معاً قبل الضغط ⇒ 150AB
+      // لم يعد يطابق أيّ ملف ⇒ الكاتب يرفض رغم تأكيد الواجهة.
+      repos.patients.upsertLocal({
+        ...repos.patients.getById(a)!,
+        'file_code': '700XX',
+      });
       repos.patients.upsertLocal({
         ...repos.patients.getById(b)!,
         'file_code': '151CD',
@@ -425,7 +445,11 @@ void main() {
       await tap(t, 'merge-ok');
       expect(repos.patients.getById(a), isNotNull);
       expect(repos.patients.getById(b)?['file_code'], '151CD');
-      expect(listMerges(repos), isEmpty);
+      expect(
+        listMerges(repos),
+        isEmpty,
+        reason: 'الرقم القديم صار أجنبياً ⇒ رُفض الدمج رغم تأكيد الواجهة',
+      );
       await t.pumpWidget(const SizedBox.shrink());
       await t.pump(const Duration(seconds: 5));
     },

@@ -72,10 +72,12 @@ void main() {
 
     setUp(() async {
       tmp = Directory.systemTemp.createTempSync('m234_');
-      c = ProviderContainer(overrides: [
-        staffAdminSession(),
-        dbDirProvider.overrideWithValue(tmp.path),
-      ]);
+      c = ProviderContainer(
+        overrides: [
+          staffAdminSession(),
+          dbDirProvider.overrideWithValue(tmp.path),
+        ],
+      );
       final auth = c.read(authServiceProvider);
       await auth.register('doc@clinic.ly', 'secret12');
       await auth.login('doc@clinic.ly', 'secret12', remember: true);
@@ -106,11 +108,17 @@ void main() {
       seed('عبدالله سالم', '0918888888', 400);
 
       final repos = c.read(reposProvider);
-      final direct = buildPatientMap(repos.records.getAll(),
-          repos.prosthetics.getAll(), repos.debts.getAll());
+      final direct = buildPatientMap(
+        repos.records.getAll(),
+        repos.prosthetics.getAll(),
+        repos.debts.getAll(),
+      );
       final memo = c.read(patientMapProvider);
-      expect(memo.keys.toList(), direct.keys.toList(),
-          reason: 'نفسُ المفاتيح وبنفس الترتيب');
+      expect(
+        memo.keys.toList(),
+        direct.keys.toList(),
+        reason: 'نفسُ المفاتيح وبنفس الترتيب',
+      );
       for (final k in direct.keys) {
         expect(memo[k]!.total, direct[k]!.total, reason: 'إجمالي $k');
         expect(memo[k]!.grossTotal, direct[k]!.grossTotal);
@@ -127,18 +135,22 @@ void main() {
       final repos = c.read(reposProvider);
       final pmap = c.read(patientMapProvider);
       final tb = c.read(moneyTablesProvider);
-      final direct = clinicPatients('ع1',
-          patientMap: pmap,
-          records: repos.records.getAll(),
-          prosthetics: repos.prosthetics.getAll(),
-          debts: repos.debts.getAll(),
-          archivedKeys: const <String>{});
-      final memo = clinicPatients('ع1',
-          patientMap: pmap,
-          records: tb.records,
-          prosthetics: tb.prosthetics,
-          debts: tb.debts,
-          archivedKeys: const <String>{});
+      final direct = clinicPatients(
+        'ع1',
+        patientMap: pmap,
+        records: repos.records.getAll(),
+        prosthetics: repos.prosthetics.getAll(),
+        debts: repos.debts.getAll(),
+        archivedKeys: const <String>{},
+      );
+      final memo = clinicPatients(
+        'ع1',
+        patientMap: pmap,
+        records: tb.records,
+        prosthetics: tb.prosthetics,
+        debts: tb.debts,
+        archivedKeys: const <String>{},
+      );
       expect(memo.length, direct.length);
       expect(direct, isNotEmpty);
       for (var i = 0; i < direct.length; i++) {
@@ -161,22 +173,27 @@ void main() {
       final repos = c.read(reposProvider);
       final tb = c.read(moneyTablesProvider);
       final direct = clinicCards(
-          clinics: const ['ع1'],
-          month: '2026-06',
-          records: repos.records.getAll(),
-          prosthetics: repos.prosthetics.getAll(),
-          debts: repos.debts.getAll());
+        clinics: const ['ع1'],
+        month: '2026-06',
+        records: repos.records.getAll(),
+        prosthetics: repos.prosthetics.getAll(),
+        debts: repos.debts.getAll(),
+      );
       final memo = clinicCards(
-          clinics: const ['ع1'],
-          month: '2026-06',
-          records: tb.records,
-          prosthetics: tb.prosthetics,
-          debts: tb.debts);
+        clinics: const ['ع1'],
+        month: '2026-06',
+        records: tb.records,
+        prosthetics: tb.prosthetics,
+        debts: tb.debts,
+      );
       expect(memo.length, direct.length);
       expect(direct, isNotEmpty);
       for (var i = 0; i < direct.length; i++) {
-        expect('${memo[i]}', '${direct[i]}',
-            reason: 'بطاقةُ العيادة $i مطابقةٌ حرفياً');
+        expect(
+          '${memo[i]}',
+          '${direct[i]}',
+          reason: 'بطاقةُ العيادة $i مطابقةٌ حرفياً',
+        );
       }
     });
 
@@ -195,8 +212,9 @@ void main() {
   // ═══ بنيويّ: النسختان معاً، ولا قراءةَ في مسارٍ يُنفَّذ لكلِّ حرف ═══════
   group('م234/٢ — حارسٌ على النسختين', () {
     test('تبويبُ السجل (النسختان) لا يقرأ جدولاً في بنائه', () {
-      final src =
-          File('lib/features/patients/patients_tab.dart').readAsStringSync();
+      final src = File(
+        'lib/features/patients/patients_tab.dart',
+      ).readAsStringSync();
       // الملفُّ فيه بناءانِ: التبويبُ الرئيسيُّ وشاشةُ العيادة — وكلاهما
       // كان يقرأ لكلِّ حرفٍ يُكتب. فنفحص **كلَّ** بناءٍ فيه لا الأولَ فقط.
       var checked = 0;
@@ -210,38 +228,49 @@ void main() {
           'prosthetics.getAll()',
           'debts.getAll()',
         ]) {
-          expect(body.contains(t), isFalse,
-              reason: 'قراءةٌ كاملةٌ في بناءٍ رقم ${checked + 1}: $t');
+          expect(
+            body.contains(t),
+            isFalse,
+            reason: 'قراءةٌ كاملةٌ في بناءٍ رقم ${checked + 1}: $t',
+          );
         }
         checked++;
         at = i + 10;
       }
-      expect(checked, greaterThanOrEqualTo(2),
-          reason: 'التبويبُ الرئيسيُّ وشاشةُ العيادة كلاهما مفحوص');
+      expect(
+        checked,
+        greaterThanOrEqualTo(2),
+        reason: 'التبويبُ الرئيسيُّ وشاشةُ العيادة كلاهما مفحوص',
+      );
       expect(src.contains('moneyTablesProvider'), isTrue);
     });
 
     test('**نظيرُ المكتب** فُحص ولم يُنسَ — درسُ م230', () {
-      final src = File('lib/features/desktop/screens/records_desktop.dart')
-          .readAsStringSync();
+      final src = File(
+        'lib/features/desktop/screens/records_desktop.dart',
+      ).readAsStringSync();
       final rows = _bodyOf(src, 'List<ClinicPatientRow> _buildRows(');
       for (final t in [
         'records.getAll()',
         'prosthetics.getAll()',
         'debts.getAll()',
       ]) {
-        expect(rows.contains(t), isFalse,
-            reason: 'بناءُ صفوفِ المكتب يُنادى من البناء: $t');
+        expect(
+          rows.contains(t),
+          isFalse,
+          reason: 'بناءُ صفوفِ المكتب يُنادى من البناء: $t',
+        );
       }
       // م263 — المصدرُ المذكَّرُ صار **طبقةً أعلى**: `clinicRowsProvider`
       // (عائلةٌ بمفتاح العيادة) هو مَن يقرأ `moneyTablesProvider` ويُذكِّر
       // الصفوفَ نفسَها. فالمحروسُ هنا **أن يكون المصدرُ مذكَّراً**، لا اسمُ
       // مزوّدٍ بعينه — وأيُّهما وُجد كفى، والقراءةُ الخامُّ ممنوعةٌ فوقُ.
       expect(
-          rows.contains('moneyTablesProvider') ||
-              rows.contains('clinicRowsProvider'),
-          isTrue,
-          reason: 'صفوفُ المكتب تُبنى من مصدرٍ غيرِ مذكَّر');
+        rows.contains('moneyTablesProvider') ||
+            rows.contains('clinicRowsProvider'),
+        isTrue,
+        reason: 'صفوفُ المكتب تُبنى من مصدرٍ غيرِ مذكَّر',
+      );
       final build = _bodyOf(src, 'Widget build(BuildContext context)');
       for (final t in [
         'records.getAll()',
@@ -257,24 +286,39 @@ void main() {
       // مذكّرةٌ أصلاً بنبضتها، وربطُها بمصدرٍ قد يكون قُيّم قبلها يجعلها ترث
       // تقييمَه الأقدم فيتّسع فارقُ التقادم. ولا مكسبَ في الربط: قراءاتُها
       // تجري عند تغيّر النبضة فقط لا لكلِّ حرف.
-      final src =
-          File('lib/features/patients/patients_tab.dart').readAsStringSync();
-      final prov = src.substring(src.indexOf('final patientMapProvider'),
-          src.indexOf('});', src.indexOf('final patientMapProvider')));
-      expect(prov.contains('moneyTablesProvider'), isFalse,
-          reason: 'لا ترث تقييماً أقدمَ من نبضتها');
-      expect(prov.contains('patientsRevProvider'), isTrue,
-          reason: 'لكنها مذكّرةٌ بنبضتها — لا تُقرأ لكلِّ حرف');
+      final src = File(
+        'lib/features/patients/patients_tab.dart',
+      ).readAsStringSync();
+      final prov = src.substring(
+        src.indexOf('final patientMapProvider'),
+        src.indexOf('});', src.indexOf('final patientMapProvider')),
+      );
+      expect(
+        prov.contains('moneyTablesProvider'),
+        isFalse,
+        reason: 'لا ترث تقييماً أقدمَ من نبضتها',
+      );
+      expect(
+        prov.contains('patientsRevProvider'),
+        isTrue,
+        reason: 'لكنها مذكّرةٌ بنبضتها — لا تُقرأ لكلِّ حرف',
+      );
     });
 
     test('**ملفُّ المريض**: المسحُ الكاملُ رُفع من مسارَين حارَّين', () {
-      final src = File('lib/features/patients/patient_profile_screen.dart')
-          .readAsStringSync();
+      final src = File(
+        'lib/features/patients/patient_profile_screen.dart',
+      ).readAsStringSync();
       // `_prosRaw` كانت تُنفَّذ 14 مرةً لكلِّ بناء، كلٌّ منها مسحٌ كامل.
-      final pros = src.substring(src.indexOf('List<JMap> get _prosRaw'),
-          src.indexOf('];', src.indexOf('List<JMap> get _prosRaw')));
-      expect(pros.contains('prosthetics.getAll()'), isFalse,
-          reason: 'مسحٌ كاملٌ × 14 لكلِّ بناء');
+      final pros = src.substring(
+        src.indexOf('List<JMap> get _prosRaw'),
+        src.indexOf('];', src.indexOf('List<JMap> get _prosRaw')),
+      );
+      expect(
+        pros.contains('prosthetics.getAll()'),
+        isFalse,
+        reason: 'مسحٌ كاملٌ × 14 لكلِّ بناء',
+      );
       expect(pros.contains('moneyTablesProvider'), isTrue);
       // و`_linkedDebtOf` **طازجةٌ بقصد** — حدٌّ معلَنٌ لا سهو.
       //
@@ -283,18 +327,36 @@ void main() {
       // فقرأت نسخةً قديمةً فلم تجد الدَّين فلم تظهر رقاقةُ السنّ. فهذا
       // مسارُ كتابةٍ ثم قراءة — ونفسُ حدِّ م231: ما يكتب يقرأ طازجاً.
       final linked = _bodyOf(src, 'JMap? _linkedDebtOf(JMap rec)');
-      expect(linked.contains('moneyTablesProvider'), isFalse,
-          reason: 'مسارُ كتابةٍ ثم قراءةٍ لا يُبنى على ذاكرة');
+      expect(
+        linked.contains('moneyTablesProvider'),
+        isFalse,
+        reason: 'مسارُ كتابةٍ ثم قراءةٍ لا يُبنى على ذاكرة',
+      );
       // والمكسبُ من الطريق الصحيح: مفتاحٌ صريحٌ ⇒ استعلامٌ مفهرسٌ لا مسح.
-      expect(linked.contains('debts.getById('), isTrue,
-          reason: 'المفتاحُ الصريحُ يُقرأ بالفهرس لا بمسحٍ كامل');
+      expect(
+        linked.contains('debts.getById('),
+        isTrue,
+        reason: 'المفتاحُ الصريحُ يُقرأ بالفهرس لا بمسحٍ كامل',
+      );
       // والمسحُ يبقى للمسار القديم وحدَه، **بعد** فرعِ المفتاح.
       final idx = linked.indexOf('debts.getById(');
-      expect(linked.indexOf('debts.getAll()'), greaterThan(idx),
-          reason: 'المسحُ للمسار القديم (recordId/prostheticId) فقط');
-      // والمرشّحاتُ لم تُمَسّ — نفسُ الصفوف بنفس الشروط.
-      expect(pros.contains("== name && _inClinic(r)"), isTrue,
-          reason: 'شرطُ الترشيح كما كان حرفياً');
+      expect(
+        linked.indexOf('debts.getAll()'),
+        greaterThan(idx),
+        reason: 'المسحُ للمسار القديم (recordId/prostheticId) فقط',
+      );
+      // م410: عند وصول معرّف الملف تُقرأ التركيبات باستعلامه المفهرس،
+      // ولا يُستعمل فرعُ الاسم إلا لتوافق الاستدعاءات القديمة بلا معرّف.
+      expect(
+        pros.contains('prosthetics.getByExactPatientId(exact)'),
+        isTrue,
+        reason: 'صفوفُ التركيبة تُقرأ بمعرّف المريض الدقيق',
+      );
+      expect(
+        pros.indexOf('prosthetics.getByExactPatientId(exact)'),
+        lessThan(pros.indexOf("row['patient_name']")),
+        reason: 'المسار الدقيق يسبق ملاذ التوافق القديم',
+      );
     });
   });
 }

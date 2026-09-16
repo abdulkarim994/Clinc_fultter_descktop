@@ -28,6 +28,7 @@ import 'package:flutter/material.dart' hide Row;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'staff_test_session.dart' show staffAdminSession;
+import 'patient_identity_test_fixture.dart' show stampPatientIdentityFixtures;
 
 void main() {
   late Directory tmp;
@@ -105,6 +106,7 @@ void main() {
         'date': priorAnalysisDate,
       });
     }
+    stampPatientIdentityFixtures(repos);
     c.dispose();
     await tester.pumpWidget(
       ProviderScope(
@@ -150,42 +152,37 @@ void main() {
     },
   );
 
-  testWidgets(
-    'م237: لا سابقةَ للمريض ⇒ العلامةُ حاضرةٌ ولا رسالةَ حجب',
-    (tester) async {
-      await boot(tester, featureOn: true);
+  testWidgets('م237: لا سابقةَ للمريض ⇒ العلامةُ حاضرةٌ ولا رسالةَ حجب', (
+    tester,
+  ) async {
+    await boot(tester, featureOn: true);
 
-      expect(toggle, findsOneWidget);
-      expect(blocked, findsNothing);
-    },
-  );
+    expect(toggle, findsOneWidget);
+    expect(blocked, findsNothing);
+  });
 
-  testWidgets(
-    'م237: سابقةٌ خارجَ مدة التكرار ⇒ العلامةُ تعود',
-    (tester) async {
-      // مدةُ التكرار ستةُ أشهر — وسنةٌ كاملةٌ خارجَها يقيناً.
-      await boot(tester, featureOn: true, priorAnalysisDate: daysAgo(400));
+  testWidgets('م237: سابقةٌ خارجَ مدة التكرار ⇒ العلامةُ تعود', (tester) async {
+    // مدةُ التكرار ستةُ أشهر — وسنةٌ كاملةٌ خارجَها يقيناً.
+    await boot(tester, featureOn: true, priorAnalysisDate: daysAgo(400));
 
-      expect(
-        toggle,
-        findsOneWidget,
-        reason: 'الحجبُ مؤقَّتٌ بمدة التكرار لا أبديّ',
-      );
-      expect(blocked, findsNothing);
-    },
-  );
+    expect(
+      toggle,
+      findsOneWidget,
+      reason: 'الحجبُ مؤقَّتٌ بمدة التكرار لا أبديّ',
+    );
+    expect(blocked, findsNothing);
+  });
 
-  testWidgets(
-    'م237: الميزةُ موقوفةٌ ⇒ لا علامةَ ولا رسالةَ حجب',
-    (tester) async {
-      await boot(tester, featureOn: false, priorAnalysisDate: daysAgo(20));
+  testWidgets('م237: الميزةُ موقوفةٌ ⇒ لا علامةَ ولا رسالةَ حجب', (
+    tester,
+  ) async {
+    await boot(tester, featureOn: false, priorAnalysisDate: daysAgo(20));
 
-      expect(toggle, findsNothing);
-      expect(
-        blocked,
-        findsNothing,
-        reason: 'إيقافُ الميزة يُخفي القسمَ كلَّه — لا يُبرّر رسالةَ حجب',
-      );
-    },
-  );
+    expect(toggle, findsNothing);
+    expect(
+      blocked,
+      findsNothing,
+      reason: 'إيقافُ الميزة يُخفي القسمَ كلَّه — لا يُبرّر رسالةَ حجب',
+    );
+  });
 }

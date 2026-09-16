@@ -393,9 +393,19 @@ void main() {
     void seedData(ProviderContainer c) {
       final repos = c.read(reposProvider);
       final month = getCurrentDate().substring(0, 7);
+      repos.patients.bulkUpsert([
+        {
+          'id': 'p-ahmed',
+          'patient_id': 'p-ahmed',
+          'name': 'أحمد',
+          'phone': '0911111111',
+        },
+        {'id': 'p-suad', 'patient_id': 'p-suad', 'name': 'سعاد', 'phone': ''},
+      ]);
       repos.records.bulkUpsert([
         {
           'id': 'r1',
+          'patient_id': 'p-ahmed',
           'name': 'أحمد',
           'patient_name': 'أحمد',
           'clinic': 'ع1',
@@ -407,6 +417,7 @@ void main() {
         },
         {
           'id': 'r2',
+          'patient_id': 'p-suad',
           'name': 'سعاد',
           'patient_name': 'سعاد',
           'clinic': 'ع1',
@@ -418,6 +429,7 @@ void main() {
       ]);
       repos.debts.upsertLocal({
         'id': 'd1',
+        'patient_id': 'p-suad',
         'name': 'سعاد',
         'clinic': 'ع1',
         'status': 'partial',
@@ -749,9 +761,15 @@ void main() {
         tester,
         seed: (c) {
           final repos = c.read(reposProvider);
+          repos.patients.upsertLocal({
+            'id': 'p-ahmed-profile',
+            'patient_id': 'p-ahmed-profile',
+            'name': 'أحمد',
+          });
           repos.records.bulkUpsert([
             {
               'id': 'r1',
+              'patient_id': 'p-ahmed-profile',
               'name': 'أحمد',
               'patient_name': 'أحمد',
               'clinic': 'ع1',
@@ -763,6 +781,7 @@ void main() {
           ]);
           repos.debts.upsertLocal({
             'id': 'd1',
+            'patient_id': 'p-ahmed-profile',
             'name': 'أحمد',
             'patient_name': 'أحمد',
             'clinic': 'ع1',
@@ -875,8 +894,15 @@ void main() {
       await boot2(
         tester,
         seed: (c) {
-          c.read(reposProvider).prosthetics.upsertLocal({
+          final repos = c.read(reposProvider);
+          repos.patients.upsertLocal({
+            'id': 'p-salem-profile',
+            'patient_id': 'p-salem-profile',
+            'name': 'سالم',
+          });
+          repos.prosthetics.upsertLocal({
             'id': 'p1',
+            'patient_id': 'p-salem-profile',
             'name': 'سالم',
             'patient_name': 'سالم',
             'clinic': 'ع1',

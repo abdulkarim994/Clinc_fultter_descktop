@@ -43,9 +43,15 @@ void main() {
       'centerName': 'مركز الاختبار',
       'clinics': ['ع1'],
     });
+    repos.patients.upsertLocal({
+      'id': 'p-walid',
+      'patient_id': 'p-walid',
+      'name': 'وليد',
+    });
     // بطاقة خفيفة — توأم لقطة المالك: كاش 500 بلا أسنان.
     repos.records.upsertLocal({
       'id': 'r1',
+      'patient_id': 'p-walid',
       'name': 'وليد',
       'patient_name': 'وليد',
       'clinic': 'ع1',
@@ -57,6 +63,7 @@ void main() {
     // بطاقة ثقيلة — كل الأعمدة عامرة: دفعة دين بأسنان + قسط + مبلغ كبير.
     repos.debts.upsertLocal({
       'id': 'd1',
+      'patient_id': 'p-walid',
       'name': 'وليد',
       'patient_name': 'وليد',
       'clinic': 'ع1',
@@ -72,6 +79,7 @@ void main() {
     });
     repos.records.upsertLocal({
       'id': 'p1',
+      'patient_id': 'p-walid',
       'name': 'وليد',
       'patient_name': 'وليد',
       'clinic': 'ع1',

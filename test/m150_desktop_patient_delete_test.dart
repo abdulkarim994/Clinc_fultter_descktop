@@ -39,10 +39,9 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  ProviderContainer container() => ProviderContainer(overrides: [
-        staffAdminSession(),
-        dbDirProvider.overrideWithValue(tmp.path),
-      ]);
+  ProviderContainer container() => ProviderContainer(
+    overrides: [staffAdminSession(), dbDirProvider.overrideWithValue(tmp.path)],
+  );
 
   Future<void> boot(WidgetTester tester) async {
     debugForceDesktopUi = true;
@@ -60,9 +59,16 @@ void main() {
       'services': ['حشو'],
       'payments': ['كاش', 'تحويل'],
     });
-    // مريض بزيارة واحدة — توأم بذر m11 حرفياً.
+    // مريض بزيارة واحدة وهوية registry دقيقة.
+    c.read(reposProvider).patients.upsertLocal({
+      'id': 'p-ahmed',
+      'patient_id': 'p-ahmed',
+      'name': 'أحمد',
+      'phone': '0911111111',
+    });
     c.read(reposProvider).records.upsertLocal({
       'id': 'r1',
+      'patient_id': 'p-ahmed',
       'name': 'أحمد',
       'patient_name': 'أحمد',
       'clinic': 'ع1',
@@ -97,45 +103,72 @@ void main() {
   }
 
   testWidgets(
-      'سطح المكتب: حذف المريض من ⋮ يغلق الحوار فوراً ويحذف الصفوف فعلاً',
-      (tester) async {
-    await boot(tester);
+    'سطح المكتب: حذف المريض من ⋮ يغلق الحوار فوراً ويحذف الصفوف فعلاً',
+    (tester) async {
+      await boot(tester);
 
-    // اختيار المريض من قائمة الأسماء ⇒ يفتح ملفه في لوح التفصيل (DetailHost).
-    await tester.tap(find.text('أحمد').first, warnIfMissed: false);
-    await settle(tester);
-    expect(find.byKey(const Key('pp-actions')), findsOneWidget,
-        reason: 'ملف المريض انفتح في لوح التفصيل');
+      // اختيار المريض من قائمة الأسماء ⇒ يفتح ملفه في لوح التفصيل (DetailHost).
+      await tester.tap(find.text('أحمد').first, warnIfMissed: false);
+      await settle(tester);
+      expect(
+        find.byKey(const Key('pp-actions')),
+        findsOneWidget,
+        reason: 'ملف المريض انفتح في لوح التفصيل',
+      );
 
-    // فتح حوار الإجراءات (⋮) — نسخة الكمبيوتر حوار مركزي.
-    await tester.tap(find.byKey(const Key('pp-actions')), warnIfMissed: false);
-    await settle(tester);
-    expect(find.byKey(const Key('pp-act-del')), findsOneWidget);
+      // فتح حوار الإجراءات (⋮) — نسخة الكمبيوتر حوار مركزي.
+      await tester.tap(
+        find.byKey(const Key('pp-actions')),
+        warnIfMissed: false,
+      );
+      await settle(tester);
+      expect(find.byKey(const Key('pp-act-del')), findsOneWidget);
 
-    // «حذف المريض» ⇒ الحوار ينغلق فوراً (كان يبقى معلقاً قبل الإصلاح)
-    // ويظهر عدّاد حماية المرضى.
-    await tester.tap(find.byKey(const Key('pp-act-del')), warnIfMissed: false);
-    await settle(tester);
-    expect(find.byKey(const Key('pp-act-wa')), findsNothing,
-        reason: 'قائمة الإجراءات انغلقت بسياقها هي لا بسياق الشاشة');
-    expect(find.byKey(const Key('dc-countdown')), findsOneWidget,
-        reason: 'نافذة التأكيد بعدّادها ظهرت');
+      // «حذف المريض» ⇒ الحوار ينغلق فوراً (كان يبقى معلقاً قبل الإصلاح)
+      // ويظهر عدّاد حماية المرضى.
+      await tester.tap(
+        find.byKey(const Key('pp-act-del')),
+        warnIfMissed: false,
+      );
+      await settle(tester);
+      expect(
+        find.byKey(const Key('pp-act-wa')),
+        findsNothing,
+        reason: 'قائمة الإجراءات انغلقت بسياقها هي لا بسياق الشاشة',
+      );
+      expect(
+        find.byKey(const Key('dc-countdown')),
+        findsOneWidget,
+        reason: 'نافذة التأكيد بعدّادها ظهرت',
+      );
 
-    // انقضاء العدّاد (الافتراضي 3 ثوانٍ) ثم التأكيد.
-    for (var i = 0; i < 4; i++) {
-      await tester.pump(const Duration(seconds: 1));
-    }
-    await tester.tap(find.byKey(const Key('dc-confirm')), warnIfMissed: false);
-    await settle(tester);
+      // انقضاء العدّاد (الافتراضي 3 ثوانٍ) ثم التأكيد.
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.tap(
+        find.byKey(const Key('dc-confirm')),
+        warnIfMissed: false,
+      );
+      await settle(tester);
 
-    // نافذة التأكيد انغلقت ولا استثناءات معلقة.
-    expect(find.byKey(const Key('dc-confirm')), findsNothing);
-    expect(tester.takeException(), isNull);
+      // نافذة التأكيد انغلقت ولا استثناءات معلقة.
+      expect(find.byKey(const Key('dc-confirm')), findsNothing);
+      expect(tester.takeException(), isNull);
 
-    // الحذف نفذ فعلاً: لا صفوف للمريض في القاعدة.
-    final chk = container();
-    addTearDown(chk.dispose);
-    expect(chk.read(reposProvider).records.getAll(), isEmpty,
-        reason: 'صف الزيارة حُذف من القاعدة (كان يبقى قبل الإصلاح)');
-  });
+      // الحذف نفذ فعلاً: لا صفوف للمريض في القاعدة.
+      final chk = container();
+      addTearDown(chk.dispose);
+      expect(
+        chk.read(reposProvider).records.getAll(),
+        isEmpty,
+        reason: 'صف الزيارة حُذف من القاعدة (كان يبقى قبل الإصلاح)',
+      );
+      expect(
+        chk.read(reposProvider).patients.getById('p-ahmed'),
+        isNull,
+        reason: 'حُذف صف المريض الدقيق نفسه',
+      );
+    },
+  );
 }

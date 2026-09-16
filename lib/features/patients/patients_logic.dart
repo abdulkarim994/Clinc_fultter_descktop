@@ -19,10 +19,8 @@ import 'patient_identity_guard.dart';
 import '../../core/utils/ar_normalize.dart';
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
-import 'clinic_scope.dart'
-    show clinicScopedKey, medicalScopedKey;
-import '../appointments/appointments_logic.dart'
-    show fuzzyMatch, levenshtein;
+import 'clinic_scope.dart' show clinicScopedKey, medicalScopedKey;
+import '../appointments/appointments_logic.dart' show fuzzyMatch, levenshtein;
 
 typedef JMap = Map<String, Object?>;
 
@@ -32,8 +30,8 @@ num recordAmount(JMap? r) {
   final v = r.containsKey('amount') && r['amount'] != null
       ? r['amount']
       : (r.containsKey('total') && r['total'] != null
-          ? r['total']
-          : r['totalAmount']);
+            ? r['total']
+            : r['totalAmount']);
   return jsNumOr0(v);
 }
 
@@ -120,15 +118,15 @@ abstract interface class PhoneResolver {
 /// يُبنى مرة واحدة لكل عملية تجميع/ترشيح من الجداول الثلاثة معاً.
 class IdentityIndex implements PhoneResolver {
   IdentityIndex(List<JMap> records, List<JMap> prosthetics, List<JMap> debts)
-      : _byId = {
-          for (final r in records) '${r['id']}': r,
-          for (final p in prosthetics) '${p['id']}': p,
-          for (final d in debts) '${d['id']}': d,
-        };
+    : _byTable = {
+        'records': {for (final r in records) '${r['id']}': r},
+        'prosthetics': {for (final p in prosthetics) '${p['id']}': p},
+        'debts': {for (final d in debts) '${d['id']}': d},
+      };
 
-  final Map<String, JMap> _byId;
+  final Map<String, Map<String, JMap>> _byTable;
 
-  /// روابط الأصل بترتيب القرب: دفعة→دينها، دين→سجله/تركيبته، تحليل→زيارته.
+  /// روابط الأصل: نوع كل حقل يحدد جدول أبيه عبر [identityLinkTargets].
   ///
   /// م294 — عامٌّ ليتقاسمَه [LazyIdentityResolver] **فلا تُكتب القائمةُ
   /// مرّتين**: نسختان تفترقان يوماً ⇒ هويتان مختلفتان لنفس الصف.
@@ -145,10 +143,12 @@ class IdentityIndex implements PhoneResolver {
     for (final k in linkKeys) {
       final id = '${r[k] ?? ''}';
       if (id.isEmpty || id == 'null') continue;
-      final parent = _byId[id];
+      final table = identityLinkTargets[k]!;
+      final parent = _byTable[table]?[id];
       if (parent == null || identical(parent, r)) continue;
-      final visited = seen ?? {'${r['id']}'};
-      if (!visited.add(id)) continue;
+      final visited = seen ?? <String>{};
+      final node = '$table:$id';
+      if (!visited.add(node)) continue;
       final ph = phoneOf(parent, visited);
       if (ph.isNotEmpty) return ph;
     }
@@ -187,12 +187,9 @@ class IdentityIndex implements PhoneResolver {
 ///   • نفسُ [IdentityIndex.linkKeys] وبنفسِ الترتيب (قائمةٌ واحدةٌ مشتركة).
 ///   • نفسُ حارسِ الدورات (مجموعةُ `seen`) ونفسُ فحصِ `identical`.
 ///
-/// 🔴 **وتفصيلٌ دقيقٌ يقرّر الصحّة**: [IdentityIndex] يبني خريطةً واحدةً من
-/// الثلاثة بترتيب `records` ثم `prosthetics` ثم `debts` — وفي حرفيّةِ Dart
-/// **المتأخّرُ يطغى** عند تكرار المعرّف. فلو تصادم معرّفٌ بين جدولين لفاز
-/// **صفُّ الديون**. ولذلك يبحث هذا الحلّالُ بالترتيب **المعاكس** (ديون ⇐
-/// تركيبات ⇐ سجلات) ويأخذ أوّلَ موجود — فيوافق الخريطةَ في الحالة الشاذّة
-/// كما يوافقها في العادية. ويُثبته حارسٌ على تصادمٍ مصنوع.
+/// م410 — نوعُ الرابط يحدد جدول الأب: `recordId` لا يجوز أن يُخطف بصف دين
+/// يحمل ID نفسه. المفتاح في المخبأ `(table,id)`؛ عرض الهوية يحافظ على أسبقية
+/// الحقول القديمة، بينما كاتب النقل يفحص جميع الملاك ويرفض التعارض.
 ///
 /// ⚠️ **وهو ليس بديلاً عن ي-7**: ي-7 يُلغي المشيَ أصلاً بتخزين الهوية، وهذا
 /// يُلغي **ثمنَ مادّةِ المشي** وحدَه — خطوةٌ آمنةٌ قبله لا مكانَه.
@@ -219,12 +216,17 @@ class LazyIdentityResolver implements PhoneResolver {
   /// عددُ القراءاتِ الفعلية — للحرّاس والقياس لا للعرض.
   int get fetchCount => _fetches;
 
-  JMap? _lookup(String id) {
-    if (_memo.containsKey(id)) return _memo[id];
+  JMap? _lookup(String table, String id) {
+    final key = '$table:$id';
+    if (_memo.containsKey(key)) return _memo[key];
     _fetches++;
-    // الترتيبُ المعاكسُ بقصد — انظر شرحَ «المتأخّرُ يطغى» أعلاه.
-    final found = debts(id) ?? prosthetics(id) ?? records(id);
-    _memo[id] = found;
+    final found = switch (table) {
+      'debts' => debts(id),
+      'prosthetics' => prosthetics(id),
+      'records' => records(id),
+      _ => null,
+    };
+    _memo[key] = found;
     return found;
   }
 
@@ -246,32 +248,36 @@ class LazyIdentityResolver implements PhoneResolver {
     required List<JMap> Function(Iterable<String> ids) prostheticsBatch,
     required List<JMap> Function(Iterable<String> ids) debtsBatch,
   }) {
-    final want = <String>{};
-    for (final r in rows) {
-      for (final k in IdentityIndex.linkKeys) {
-        final id = '${r[k] ?? ''}';
-        if (id.isEmpty || id == 'null' || _memo.containsKey(id)) continue;
-        want.add(id);
+    final wanted = <String, Set<String>>{
+      'records': <String>{},
+      'prosthetics': <String>{},
+      'debts': <String>{},
+    };
+    for (final row in rows) {
+      for (final link in identityLinkTargets.entries) {
+        final id = '${row[link.key] ?? ''}';
+        final key = '${link.value}:$id';
+        if (id.isEmpty || id == 'null' || _memo.containsKey(key)) continue;
+        wanted[link.value]!.add(id);
       }
     }
-    if (want.isEmpty) return;
-    // نفسُ أسبقيةِ [_lookup]: ديونٌ ⇐ تركيبات ⇐ سجلات، والأوّلُ يفوز.
-    for (final load in [debtsBatch, prostheticsBatch, recordsBatch]) {
-      final remaining = [
-        for (final id in want)
-          if (_memo[id] == null) id,
-      ];
-      if (remaining.isEmpty) break;
+    final loaders = <String, List<JMap> Function(Iterable<String>)>{
+      'records': recordsBatch,
+      'prosthetics': prostheticsBatch,
+      'debts': debtsBatch,
+    };
+    for (final entry in wanted.entries) {
+      if (entry.value.isEmpty) continue;
       _fetches++;
-      for (final row in load(remaining)) {
+      for (final row in loaders[entry.key]!(entry.value)) {
         final id = '${row['id'] ?? ''}';
         if (id.isEmpty) continue;
-        _memo[id] ??= row;
+        _memo['${entry.key}:$id'] = row;
       }
-    }
-    // وما لم يُوجد يُسجَّل غياباً صريحاً فلا يُعاد الاستعلامُ عنه لاحقاً.
-    for (final id in want) {
-      _memo.putIfAbsent(id, () => null);
+      // وما لم يُوجد يُسجَّل غياباً فلا يُعاد الاستعلام عنه لاحقاً.
+      for (final id in entry.value) {
+        _memo.putIfAbsent('${entry.key}:$id', () => null);
+      }
     }
   }
 
@@ -285,10 +291,12 @@ class LazyIdentityResolver implements PhoneResolver {
     for (final k in IdentityIndex.linkKeys) {
       final id = '${r[k] ?? ''}';
       if (id.isEmpty || id == 'null') continue;
-      final parent = _lookup(id);
+      final table = identityLinkTargets[k]!;
+      final parent = _lookup(table, id);
       if (parent == null || identical(parent, r)) continue;
-      final visited = seen ?? {'${r['id']}'};
-      if (!visited.add(id)) continue;
+      final visited = seen ?? <String>{};
+      final node = '$table:$id';
+      if (!visited.add(node)) continue;
       final ph = phoneOf(parent, visited);
       if (ph.isNotEmpty) return ph;
     }
@@ -304,8 +312,7 @@ String identityOfRow(JMap r, [PhoneResolver? idx]) {
 }
 
 /// الهواتف المميزة غير الفارغة داخل صفوف مجموعةٍ واحدة — قرار الانقسام.
-Set<String> distinctIdentityPhones(Iterable<JMap> rows,
-        [IdentityIndex? idx]) =>
+Set<String> distinctIdentityPhones(Iterable<JMap> rows, [IdentityIndex? idx]) =>
     {
       for (final r in rows)
         if ((idx?.phoneOf(r) ?? rowIdentityPhone(r)).isNotEmpty)
@@ -330,26 +337,29 @@ bool rowMatchesIdentity(JMap r, String identity, [IdentityIndex? idx]) {
 /// واحدٍ عند النقر — ستّةُ مواضعَ استدعاءٍ (الديون · اللوحة · دفترُ اليوم ·
 /// الأقساط). مقيسٌ في م328: 5.9 ثانية و+953 ميغابايت لقراءةِ السجلات وحدَها
 /// عند عشر سنوات. و[LazyIdentityResolver] (م310) يسير خوارزميةَ `phoneOf`
-/// نفسَها حرفاً — بترتيبِ الأسبقيةِ نفسِه (الديونُ ثم التركيباتُ ثم السجلات)
-/// — لكنّه يجلب الصفَّ المرتبطَ **عند الحاجة** بـ`getById`. والتكافؤُ مُثبَتٌ
+/// نفسَها مع اختيار الأب حسب **نوع الرابط**، لكنه يجلب الصفَّ المرتبطَ
+/// عند الحاجة بـ`getById`. والتكافؤُ مُثبَتٌ
 /// لكلِّ صفٍّ في `m329_bounded_hot_paths_test.dart`.
 String navIdentityOf(dynamic repos, JMap row) => identityOfRow(
-      row,
-      LazyIdentityResolver(
-        records: (id) => repos.records.getById(id) as JMap?,
-        prosthetics: (id) => repos.prosthetics.getById(id) as JMap?,
-        debts: (id) => repos.debts.getById(id) as JMap?,
-      ),
-    );
+  row,
+  LazyIdentityResolver(
+    records: (id) => repos.records.getById(id) as JMap?,
+    prosthetics: (id) => repos.prosthetics.getById(id) as JMap?,
+    debts: (id) => repos.debts.getById(id) as JMap?,
+  ),
+);
 
 /// تجميعة مريض — صنوان قيم buildPatientMap.
 /// م35 (قرار مالك): الهوية = (اسم + عيادة) — نفس الاسم في عيادتين
 /// تجميعتان مستقلتان تماماً.
 /// م90: وعند التشابه داخل العيادة الواحدة تنقسم بالهاتف ([identity]).
 class PatientAgg {
-  PatientAgg(this.name,
-      [this.clinic = '', this.identity = '', String phone = ''])
-      : _idPhone = phone;
+  PatientAgg(
+    this.name, [
+    this.clinic = '',
+    this.identity = '',
+    String phone = '',
+  ]) : _idPhone = phone;
 
   final String name;
   final String clinic;
@@ -378,6 +388,7 @@ class PatientAgg {
     final d = '${raw ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
     if (d.isNotEmpty) _rawPhone = d;
   }
+
   final List<JMap> entries = [];
   num total = 0;
   num grossTotal = 0;
@@ -472,12 +483,14 @@ List<String> activityPageNames(
   final names = byName.keys.toList()
     // م323 — **المقارِنُ المشترك**: هو نفسُه الذي يرتّب البطاقاتَ في
     // [filterClinicPatients]، فلا ترتيبان على نفسِ البيانات.
-    ..sort((a, b) => compareByActivity(
-          keyA: byName[a]!,
-          nameA: a,
-          keyB: byName[b]!,
-          nameB: b,
-        ));
+    ..sort(
+      (a, b) => compareByActivity(
+        keyA: byName[a]!,
+        nameA: a,
+        keyB: byName[b]!,
+        nameB: b,
+      ),
+    );
   return names.take(limit).toList();
 }
 
@@ -573,10 +586,13 @@ num activityKeyOf({Object? activityAt, Object? date}) {
 /// `anyReport`) وهي كلُّ ما تحتاجه قائمةُ المرضى. والافتراضُ `true` كي
 /// يبقى كلُّ مُستدعٍ قائمٍ على سلوكه حرفياً.
 Map<String, PatientAgg> buildPatientMap(
-    List<JMap> recs, List<JMap> pros, List<JMap> dbts,
-    {bool groupByClinic = true,
-    bool splitSameName = true,
-    bool collectEntries = true}) {
+  List<JMap> recs,
+  List<JMap> pros,
+  List<JMap> dbts, {
+  bool groupByClinic = true,
+  bool splitSameName = true,
+  bool collectEntries = true,
+}) {
   final all = [...recs, ...pros];
   // وسم صفوف التركيبات قبل الدمج (توأم _t == 'p').
   final prosIds = {for (final p in pros) '${p['id']}'};
@@ -642,8 +658,12 @@ Map<String, PatientAgg> buildPatientMap(
 
   PatientAgg aggFor(JMap r, String nm, String cl) {
     final (k, ident) = keyAndIdentity(r, nm, cl);
-    final agg = map[k] ??= PatientAgg(nm, cl, ident,
-        ident.startsWith('p:') ? ident.substring(2) : '');
+    final agg = map[k] ??= PatientAgg(
+      nm,
+      cl,
+      ident,
+      ident.startsWith('p:') ? ident.substring(2) : '',
+    );
     // م189 — هاتف العرض من الصفوف نفسها (كما كُتب) لا من الهوية القانونية.
     agg.noteRawPhone(r['phone']);
     return agg;
@@ -684,8 +704,7 @@ Map<String, PatientAgg> buildPatientMap(
           ? debtByProstheticId[r['id']]
           : debtByRecordId[r['id']];
       if (dbt != null) matchedDebtIds.add('${dbt['id']}');
-      agg.total +=
-          dbt != null ? jsNumOr0(dbt['paidAmount']) : entryGross;
+      agg.total += dbt != null ? jsNumOr0(dbt['paidAmount']) : entryGross;
     } else if (!jsTruthy(r['isAnalysis'])) {
       // نظام «التحاليل» — التحليل لا يزيد عدد الزيارات ولا الإجمالي
       // (دخلٌ مخبري معزول). يبقى في [entries] للعرض فقط دون أثرٍ مالي.
@@ -858,8 +877,8 @@ List<ClinicCard> clinicCards({
 ///
 /// ⚠️ والمفتاحُ **مشذَّبٌ** بعد التطبيع ليطابق `arNormSql` في القاعدة
 /// (`LOWER(TRIM(...))`) — وإلا لم يلتقِ الطرفان على اسمٍ حوله فراغ.
-final Expando<({int len, Map<String, List<PatientAgg>> byName})>
-    _nameIdxByMap = Expando('م307/فهرس-أسماء-الخريطة');
+final Expando<({int len, Map<String, List<PatientAgg>> byName})> _nameIdxByMap =
+    Expando('م307/فهرس-أسماء-الخريطة');
 
 Map<String, List<PatientAgg>> nameIndexOf(Map<String, PatientAgg> map) {
   final c = _nameIdxByMap[map];
@@ -924,8 +943,12 @@ List<LandingResult> fileCodeSearchResults(
       // يظهران معاً، ولا يتكرّر الصفُّ الواحدُ مرّتين.
       final key = '${a.name}|${a.identity}|${a.clinic}';
       if (!seen.add(key)) continue;
-      out.add(LandingResult(
-          a, a.clinic.isNotEmpty ? a.clinic : (a.firstClinic ?? '')));
+      out.add(
+        LandingResult(
+          a,
+          a.clinic.isNotEmpty ? a.clinic : (a.firstClinic ?? ''),
+        ),
+      );
     }
   }
   return out;
@@ -953,9 +976,8 @@ class LandingResult {
 /// عليها (تزيينٌ ثم فرزٌ ثم تجريد). والنتيجةُ **مطابقةٌ حرفاً** — نفسُ
 /// الدرجةِ ونفسُ فكِّ التعادل — والمكسبُ يفيد **المسارَين معاً**.
 List<PatientAgg> _sortedByFuzzy(String q, List<PatientAgg> cand) {
-  final dec = [
-    for (final p in cand) (score: fuzzyScore(q, p.name), agg: p),
-  ]..sort((a, b) {
+  final dec = [for (final p in cand) (score: fuzzyScore(q, p.name), agg: p)]
+    ..sort((a, b) {
       final s = a.score.compareTo(b.score);
       if (s != 0) return s;
       final n = a.agg.name.compareTo(b.agg.name);
@@ -974,6 +996,7 @@ List<LandingResult> landingSearchResults(
   String query, {
   required Map<String, PatientAgg> patientMap,
   required bool phoneMode,
+
   /// م307/ي-5 — **المسارُ السريع (اختياريٌّ ومطفأٌ افتراضياً)**: يُرجع
   /// أسماءَ المرضى المطبَّعةَ التي تحتوي المقطعَ، من فهرسِ القاعدة.
   ///
@@ -999,14 +1022,14 @@ List<LandingResult> landingSearchResults(
     final names = normNamesOf(q);
     if (names != null) {
       final byName = nameIndexOf(patientMap);
-      final cand = <PatientAgg>[
-        for (final n in names) ...?byName[n],
-      ];
+      final cand = <PatientAgg>[for (final n in names) ...?byName[n]];
       if (cand.length >= kLandingLimit) {
         return [
           for (final p in _sortedByFuzzy(q, cand).take(kLandingLimit))
             LandingResult(
-                p, p.clinic.isNotEmpty ? p.clinic : (p.firstClinic ?? '')),
+              p,
+              p.clinic.isNotEmpty ? p.clinic : (p.firstClinic ?? ''),
+            ),
         ];
       }
       // أقلُّ من حدِّ العرض ⇒ الذيلُ قد يظهر، فلا يُقصَّر المسح.
@@ -1021,8 +1044,9 @@ List<LandingResult> landingSearchResults(
       for (final p in patientMap.values)
         if (() {
           // م271/د-10ب — من المجمِّع لا من نسخِ الصفوف.
-          return p.allPhones.any((ph) =>
-              ph.replaceAll(RegExp(r'[^0-9]'), '').contains(digits));
+          return p.allPhones.any(
+            (ph) => ph.replaceAll(RegExp(r'[^0-9]'), '').contains(digits),
+          );
         }())
           p,
     ];
@@ -1035,9 +1059,7 @@ List<LandingResult> landingSearchResults(
   return [
     // م35 — عيادة التجميعة نفسها (الهوية المركبة)، لا أول قيد.
     for (final p in pts.take(15))
-      LandingResult(
-          p,
-          p.clinic.isNotEmpty ? p.clinic : (p.firstClinic ?? '')),
+      LandingResult(p, p.clinic.isNotEmpty ? p.clinic : (p.firstClinic ?? '')),
   ];
 }
 
@@ -1115,11 +1137,13 @@ List<ClinicPatientRow> clinicPatients(
         ClinicPatientRow(
           agg: p,
           // م90 — دين السميّ لا يشعل شارة سميّه: الدين يُنسب لهويته.
-          hasDebt: debts.any((d) =>
-              d['name'] == p.name &&
-              '${d['clinic'] ?? ''}' == clinicName &&
-              d['status'] != 'paid' &&
-              rowMatchesIdentity(d, p.identity, idIdx)),
+          hasDebt: debts.any(
+            (d) =>
+                d['name'] == p.name &&
+                '${d['clinic'] ?? ''}' == clinicName &&
+                d['status'] != 'paid' &&
+                rowMatchesIdentity(d, p.identity, idIdx),
+          ),
           // م271/د-10ب — مجمِّعاتٌ تُحسب أثناء البناء، مكافئةٌ حرفياً:
           // `_s == 'p'` هو `isPros` نفسُه، و`_t == 'p'` جزءٌ منه.
           hasPros: p.anyPros,
@@ -1178,9 +1202,15 @@ List<ClinicPatientRow> filterClinicPatients(
   // مؤرشف عبر مسار البحث بينما يُخفى في مسار الفرز.
   var out = showArchived
       ? [...pts]
-      : [for (final p in pts) if (!p.archived) p];
+      : [
+          for (final p in pts)
+            if (!p.archived) p,
+        ];
   if (debtOnly) {
-    out = [for (final p in out) if (p.hasDebt) p];
+    out = [
+      for (final p in out)
+        if (p.hasDebt) p,
+    ];
   }
   final q = query.trim();
   if (q.isNotEmpty) {
@@ -1192,11 +1222,14 @@ List<ClinicPatientRow> filterClinicPatients(
           if (p.phones.replaceAll(' ', '').contains(digits)) p,
       ];
     }
-    final named = [
-      for (final p in out)
-        if (fuzzyMatch(q, p.agg.name)) p,
-    ]..sort((a, b) => fuzzyScore(q, a.agg.name)
-        .compareTo(fuzzyScore(q, b.agg.name)));
+    final named =
+        [
+          for (final p in out)
+            if (fuzzyMatch(q, p.agg.name)) p,
+        ]..sort(
+          (a, b) =>
+              fuzzyScore(q, a.agg.name).compareTo(fuzzyScore(q, b.agg.name)),
+        );
     return named;
   }
   // ══ م323 — كلُّ فرزٍ يفكُّ تعادلَه بالاسم ══
@@ -1226,12 +1259,14 @@ List<ClinicPatientRow> filterClinicPatients(
     default: // activity
       // 🔴 **المقارِنُ المشترك** — نفسُه الذي يختار أسماءَ الصفحة في
       // [activityPageNames]. فلا يمكن أن يفترق الترتيبان بنيوياً.
-      out.sort((a, b) => compareByActivity(
-            keyA: a.agg.lastActivity,
-            nameA: a.agg.name,
-            keyB: b.agg.lastActivity,
-            nameB: b.agg.name,
-          ));
+      out.sort(
+        (a, b) => compareByActivity(
+          keyA: a.agg.lastActivity,
+          nameA: a.agg.name,
+          keyB: b.agg.lastActivity,
+          nameB: b.agg.name,
+        ),
+      );
   }
   return out;
 }
@@ -1250,6 +1285,7 @@ int editPatientCascade(
   String identity = '',
   String? sourcePatientId,
   String? sourcePhone,
+  String? sourcePhone2,
 }) {
   final result = editPatientCascadeDetailed(
     repos,
@@ -1261,6 +1297,7 @@ int editPatientCascade(
     identity: identity,
     sourcePatientId: sourcePatientId,
     sourcePhone: sourcePhone,
+    sourcePhone2: sourcePhone2,
   );
   if (result.blocked) throw ArgumentError(result.message);
   return result.touched;
@@ -1279,6 +1316,7 @@ CascadeResult editPatientCascadeDetailed(
   String identity = '',
   String? sourcePatientId,
   String? sourcePhone,
+  String? sourcePhone2,
 }) => renamePatientIdentity(
   repos,
   origName: origName,
@@ -1289,6 +1327,7 @@ CascadeResult editPatientCascadeDetailed(
   identity: identity,
   sourcePatientId: sourcePatientId,
   sourcePhone: sourcePhone,
+  sourcePhone2: sourcePhone2,
 );
 
 // ── م10-ج: ملف المريض ──────────────────────────────────────────────────────
@@ -1324,9 +1363,18 @@ PatientAgg? patientForClinic(
   // م35 — الصفوف مرشّحة سلفاً: تجميع عالمي بالاسم يعيد تجميعة واحدة
   // صحيحة سواء فُتح الملف بعيادة أم بلا عيادة.
   return buildPatientMap(
-    [for (final r in records) if (mine(r)) r],
-    [for (final p in prosthetics) if (mine(p)) p],
-    [for (final d in debts) if (mine(d)) d],
+    [
+      for (final r in records)
+        if (mine(r)) r,
+    ],
+    [
+      for (final p in prosthetics)
+        if (mine(p)) p,
+    ],
+    [
+      for (final d in debts)
+        if (mine(d)) d,
+    ],
     groupByClinic: false,
     splitSameName: false,
   )[nm];
@@ -1388,13 +1436,18 @@ List<TreatmentCardGroup> treatmentCards({
       r['name'] == patientName &&
       (clinic.isEmpty || r['clinic'] == clinic) &&
       rowMatchesIdentity(r, identity, idx);
-  final pros = [for (final p in prosthetics) if (scoped(p)) p];
-  final myDebts = [for (final d in debts) if (scoped(d)) d];
+  final pros = [
+    for (final p in prosthetics)
+      if (scoped(p)) p,
+  ];
+  final myDebts = [
+    for (final d in debts)
+      if (scoped(d)) d,
+  ];
   final groups = <String, TreatmentCardGroup>{};
 
   for (final p in pros) {
-    final g = groups['تركيبات'] ??=
-        TreatmentCardGroup('تركيبات', isPros: true);
+    final g = groups['تركيبات'] ??= TreatmentCardGroup('تركيبات', isPros: true);
     final total = jsNumOr0(p['total']);
     JMap? debt;
     for (final d in myDebts) {
@@ -1406,17 +1459,19 @@ List<TreatmentCardGroup> treatmentCards({
     final paid = debt != null
         ? jsNumOr0(debt['paidAmount'])
         : (jsTruthy(p['isDebt']) ? 0 : total);
-    g.records.add(TreatmentCardRec(
-      id: '${p['id']}',
-      date: '${p['date'] ?? ''}',
-      amount: total,
-      paid: paid,
-      debt: debt,
-      isPros: true,
-      labValue: jsNumOr0(p['labValue']),
-      doctorShare: jsNumOr0(p['doctorShare']),
-      clinicShare: jsNumOr0(p['clinicShare']),
-    ));
+    g.records.add(
+      TreatmentCardRec(
+        id: '${p['id']}',
+        date: '${p['date'] ?? ''}',
+        amount: total,
+        paid: paid,
+        debt: debt,
+        isPros: true,
+        labValue: jsNumOr0(p['labValue']),
+        doctorShare: jsNumOr0(p['doctorShare']),
+        clinicShare: jsNumOr0(p['clinicShare']),
+      ),
+    );
     g.paidTotal += paid;
     g.grossTotal += total;
   }
@@ -1437,20 +1492,26 @@ List<TreatmentCardGroup> treatmentCards({
         }
       }
       final paid = debt != null ? jsNumOr0(debt['paidAmount']) : amount;
-      g.records.add(TreatmentCardRec(
+      g.records.add(
+        TreatmentCardRec(
           id: '${r['id']}',
           date: '${r['date'] ?? ''}',
           amount: amount,
           paid: paid,
-          debt: debt));
+          debt: debt,
+        ),
+      );
       g.paidTotal += paid;
       g.grossTotal += amount;
     } else {
-      g.records.add(TreatmentCardRec(
+      g.records.add(
+        TreatmentCardRec(
           id: '${r['id']}',
           date: '${r['date'] ?? ''}',
           amount: amount,
-          paid: amount));
+          paid: amount,
+        ),
+      );
       g.paidTotal += amount;
       g.grossTotal += amount;
     }

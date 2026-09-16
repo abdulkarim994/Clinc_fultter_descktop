@@ -51,8 +51,15 @@ void main() {
         {'name': 'زيركون', 'defaultPrice': 300},
       ],
     });
+    repos.patients.upsertLocal({
+      'id': 'p-ahmed',
+      'patient_id': 'p-ahmed',
+      'name': 'أحمد',
+      'phone': '0911111111',
+    });
     repos.records.upsertLocal({
       'id': 'r1',
+      'patient_id': 'p-ahmed',
       'name': 'أحمد',
       'patient_name': 'أحمد',
       'clinic': 'ع1',

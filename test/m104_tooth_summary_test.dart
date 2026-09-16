@@ -214,8 +214,14 @@ void main() {
         // م133 — صيغة العنصر الواعي بالعدم بطلب المحلل.
         'toothNotation': ?notation,
       });
+      c.read(reposProvider).patients.upsertLocal({
+        'id': 'p-salem',
+        'patient_id': 'p-salem',
+        'name': 'سالم',
+      });
       c.read(reposProvider).records.upsertLocal({
         'id': 'r1',
+        'patient_id': 'p-salem',
         'name': 'سالم',
         'patient_name': 'سالم',
         'clinic': 'ع1',

@@ -64,6 +64,9 @@ String fileCodeOutcomeMessage(SetFileCodeOutcome o, String code) {
     case SetFileCodeOutcome.noSuchPatient:
       return 'لم يُعثر على هذا الملف — قد يكون أُعيدت تسميته أثناء عملك. '
           'أغلق الملف وافتحه من جديد';
+    case SetFileCodeOutcome.stale:
+      return 'تغيّر رقم الملف أثناء عملك — لم نكتب فوق التغيير الأحدث. '
+          'أغلق النافذة وافتح الملف من جديد ثم راجع الرقم';
     case SetFileCodeOutcome.readOnly:
       return 'التطبيق في وضع القراءة لانتهاء الاشتراك — جدّد الاشتراك '
           'ليعود التعديل. والقراءة والتصدير يعملان الآن';
@@ -97,7 +100,7 @@ List<String> otherHoldersOf(WidgetRef ref, String code, String selfId) {
 
 /// بطاقةُ إدخالِ رقمٍ يدوياً — للمنحِ لأوّل مرّةٍ أو لتعديلِ رقمٍ قائم.
 ///
-/// [patientId] معرّفُ المريض (وهو اسمُه في هذه القاعدة).
+/// [patientId] معرّفُ صفّ المريض الدقيق — لا الاسم المعروض.
 /// [onChanged] يُنادى بعد تغييرٍ ناجحٍ فتُحدِّث الشاشةُ نفسَها.
 Future<void> showManualFileCodeSheet(
   BuildContext context,
@@ -111,7 +114,9 @@ Future<void> showManualFileCodeSheet(
   final repos = ref.read(reposProvider);
   final row = repos.patients.getById(patientId);
   final current = normalizeFileCode('${row?['file_code'] ?? ''}');
-  final others = current == null ? const <String>[] : otherHoldersOf(ref, current, patientId);
+  final others = current == null
+      ? const <String>[]
+      : otherHoldersOf(ref, current, patientId);
 
   final ctl = TextEditingController(text: current ?? '');
   final entered = await showDialog<String>(
@@ -130,9 +135,13 @@ Future<void> showManualFileCodeSheet(
             if (current != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: Text('الرقم الحالي: $current',
-                    style: const TextStyle(
-                        fontSize: 12.5, fontWeight: FontWeight.w800)),
+                child: Text(
+                  'الرقم الحالي: $current',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ),
             // 🔴 تنبيهُ التكرار — إخبارٌ فقط، ولا زرَّ دمجٍ هنا إطلاقاً.
             if (others.isNotEmpty)
@@ -144,7 +153,10 @@ Future<void> showManualFileCodeSheet(
                   'ليصبح لكل ملف رقمه.',
                   key: const Key('file-code-manual-dup'),
                   style: TextStyle(
-                      fontSize: 12, height: 1.6, color: GlassColors.of(context).red),
+                    fontSize: 12,
+                    height: 1.6,
+                    color: GlassColors.of(context).red,
+                  ),
                 ),
               ),
             const Text(
@@ -194,12 +206,16 @@ Future<void> showManualFileCodeSheet(
   final code = normalizeFileCode(entered);
   if (code == null) {
     showAppToast(
-        context, fileCodeOutcomeMessage(SetFileCodeOutcome.badFormat, ''));
+      context,
+      fileCodeOutcomeMessage(SetFileCodeOutcome.badFormat, ''),
+    );
     return;
   }
   if (code == current) {
     showAppToast(
-        context, fileCodeOutcomeMessage(SetFileCodeOutcome.unchanged, code));
+      context,
+      fileCodeOutcomeMessage(SetFileCodeOutcome.unchanged, code),
+    );
     return;
   }
 
@@ -237,7 +253,12 @@ Future<void> showManualFileCodeSheet(
     if (ok != true || !context.mounted) return;
   }
 
-  final outcome = repos.patients.setFileCodeManually(patientId, code);
+  final outcome = repos.patients.setFileCodeManually(
+    patientId,
+    code,
+    expectedCurrentCode: current,
+    requireExpectedCurrent: true,
+  );
   if (fileCodeOutcomeIsSuccess(outcome)) {
     ref.read(patientsRevProvider.notifier).state++;
     onChanged?.call();

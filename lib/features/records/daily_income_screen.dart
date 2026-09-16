@@ -37,8 +37,7 @@ import 'home_logic.dart' hide JMap;
 import 'ledger_day.dart';
 import 'pay_breakdown_dialog.dart' show MixedPayCell;
 // م168 — حارسا الرؤية المركزيان للتحاليل الثلاثية (اختفاء شامل عند الإيقاف).
-import '../settings/analyses3.dart'
-    show triAnalysesEnabled, triVisibleOnDate;
+import '../settings/analyses3.dart' show triAnalysesEnabled, triVisibleOnDate;
 import '../staff/staff_gate.dart'
     show gateStaff, requestAdminSignature, staffAllowed, staffSystemEnabled;
 import '../staff/staff_store.dart' show StaffStore;
@@ -197,16 +196,18 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                 : (rows.isEmpty
                       ? _empty('لا نتائج', 'جرّب تعديل البحث أو الفلاتر.')
                       : _LedgerTable(
-                    rows: rows,
-                    onRowMenu: _openRowMenu,
-                    compact: mobileDailyCompactTable,
-                    showRemaining: _showRemainingColumn,
-                    expandedNameId: _expandedCompactNameId,
-                    onCompactNameTap: (row) => setState(() =>
-                        _expandedCompactNameId = _expandedCompactNameId == row.id
-                            ? null
-                            : row.id),
-                  )),
+                          rows: rows,
+                          onRowMenu: _openRowMenu,
+                          compact: mobileDailyCompactTable,
+                          showRemaining: _showRemainingColumn,
+                          expandedNameId: _expandedCompactNameId,
+                          onCompactNameTap: (row) => setState(
+                            () => _expandedCompactNameId =
+                                _expandedCompactNameId == row.id
+                                ? null
+                                : row.id,
+                          ),
+                        )),
           ),
         ),
       ],
@@ -214,8 +215,11 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   }
 
   /// صفوف مصروفات اليوم (خصمٌ من الدخل) — تُلحَق بالجدول حين تُفعّل.
-  List<LedgerRow> _todayExpenseRows(LedgerPeriod? period, String query,
-      [String? day]) {
+  List<LedgerRow> _todayExpenseRows(
+    LedgerPeriod? period,
+    String query, [
+    String? day,
+  ]) {
     final repos = ref.read(reposProvider);
     final today = day ?? _day; // م356 — اليومُ المفتوح
     final q = query.trim();
@@ -260,7 +264,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
 
   // ═══ م99 — قائمة خيارات الصف (ضغط مطول / نقر يميني) ═══
 
-  void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1600));
+  void _snack(String msg) =>
+      showAppToast(context, msg, duration: const Duration(milliseconds: 1600));
 
   /// م181 — هوية الملاحة من صف الدفتر نفسه: الكيان الأصلي من مستودعه
   /// (سجل/تركيبة/دفعة) ثم الحلّال الموروث — كان الفتح بلا هوية يدمج كل
@@ -277,10 +282,15 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   }
 
   void _openProfile(LedgerRow row) {
+    final repos = ref.read(reposProvider);
+    final source = row.kind == 'p'
+        ? repos.prosthetics.getById(row.id)
+        : repos.records.getById(row.id);
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PatientProfileScreen(
           patientName: row.name,
+          patientId: '${source?['patient_id'] ?? ''}',
           clinic: row.clinic == kNoClinic ? '' : row.clinic,
           identity: _rowIdentity(row),
         ),
@@ -309,11 +319,15 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     // م303 — فهرسُ العلامات من `analysisRows`: صفوفُ اليوم وحدَها **لا
     // تكفيه** (تحليلُ أمسِ لزيارةٍ وصل مالُها اليوم).
     final analIndex = buildAnalysisIndex(tb.analysisRows);
-    final dayRows =
-        todayLedgerRows(tb.records, tb.prosthetics, tb.debts, day: _day);
+    final dayRows = todayLedgerRows(
+      tb.records,
+      tb.prosthetics,
+      tb.debts,
+      day: _day,
+    );
     final rowAnalyses =
         analysisRowMarks(dayRows, analIndex, _day)[row.id] ??
-            const <AnalysisLink>[];
+        const <AnalysisLink>[];
     // م168 — حارسا الرؤية المركزيان: العرض («التحاليل ✓») تاريخيٌّ حتى
     // يوم الإيقاف، والإضافة/الحذف بالتفعيل وحده فيختفيان فور الإيقاف.
     final triCfg = ref.read(appConfigProvider);
@@ -326,7 +340,11 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       required VoidCallback onTap,
     }) => ListTile(
       dense: true,
-      leading: Icon(icon, size: 20, color: color ?? GlassColors.of(context).goldDark),
+      leading: Icon(
+        icon,
+        size: 20,
+        color: color ?? GlassColors.of(context).goldDark,
+      ),
       title: Text(
         label,
         style: TextStyle(
@@ -384,7 +402,10 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                         ? 'مصروف • ${n(row.value)}'
                         : '${row.payment} • القيمة ${n(row.value)}'
                               '${row.remaining > 0 ? ' • متبقٍ ${n(row.remaining)}' : ''}',
-                    style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: GlassColors.of(context).mut,
+                    ),
                   ),
                   // م120 — هوية المُدخِل (createdBy) بالاسم الظاهر.
                   if (row.by.isNotEmpty)
@@ -427,8 +448,10 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                       phone: row.phone,
                       // م356 — بتاريخ اليوم المفتوح في الدفتر.
                       initialDate: ledgerOpenDayOrNull(_day),
-                      onFullOptions: () => openAddRecordSheet(context,
-                          initialDate: ledgerOpenDayOrNull(_day)),
+                      onFullOptions: () => openAddRecordSheet(
+                        context,
+                        initialDate: ledgerOpenDayOrNull(_day),
+                      ),
                     );
                   },
                 ),
@@ -536,7 +559,9 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   /// عرضٌ بحت عند غياب الصلاحية؛ وحذفٌ مباشر مشروطٌ بـrecords.delete
   /// — دخلٌ مخبري معزول لا يمس مجاميع الزيارة.
   Future<void> _showRowAnalyses(
-      LedgerRow row, List<AnalysisLink> analyses) async {
+    LedgerRow row,
+    List<AnalysisLink> analyses,
+  ) async {
     final n = formatNumber;
     final cur = ref.read(currencyProvider);
     // نسخة قابلة للتعديل لتحديث القائمة بعد حذف بند واحد دون إغلاق الحوار.
@@ -545,14 +570,24 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       context: context,
       builder: (dctx) => StatefulBuilder(
         builder: (dctx, setDlg) => AlertDialog(
-          title: Row(children: [
-            Icon(Icons.science_rounded, size: 18, color: GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text('تحاليل — ${row.name}',
-                  style: const TextStyle(fontSize: 14)),
-            ),
-          ]),
+          title: Row(
+            children: [
+              Icon(
+                Icons.science_rounded,
+                size: 18,
+                color: GlassColors.active(context)
+                    ? GlassColors.of(context).brandIcon
+                    : GlassColors.of(context).green,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'تحاليل — ${row.name}',
+                  style: const TextStyle(fontSize: 14),
+                ),
+              ),
+            ],
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -560,94 +595,121 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
               for (var i = 0; i < remaining.length; i++)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(children: [
-                    Expanded(
-                      child: Text(remaining[i].name,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          remaining[i].name,
                           style: const TextStyle(
-                              fontSize: 12.5, fontWeight: FontWeight.w700)),
-                    ),
-                    Text('${n(remaining[i].amount)} $cur',
-                        style: TextStyle(
                             fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                            color: GlassColors.of(context).green)),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 1.5),
-                      decoration: BoxDecoration(
-                        color: (remaining[i].isCash
-                                ? GlassColors.of(context).green
-                                : (GlassColors.active(context) ? GlassColors.of(context).goldDark : const Color(0xFF8A6D1B)))
-                            .withValues(alpha: .12),
-                        borderRadius: BorderRadius.circular(6),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
-                      child: Text(remaining[i].payment,
+                      Text(
+                        '${n(remaining[i].amount)} $cur',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: GlassColors.of(context).green,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color:
+                              (remaining[i].isCash
+                                      ? GlassColors.of(context).green
+                                      : (GlassColors.active(context)
+                                            ? GlassColors.of(context).goldDark
+                                            : const Color(0xFF8A6D1B)))
+                                  .withValues(alpha: .12),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          remaining[i].payment,
                           style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: remaining[i].isCash
-                                  ? GlassColors.of(context).green
-                                  : (GlassColors.active(context) ? GlassColors.of(context).goldDark : const Color(0xFF8A6D1B)))),
-                    ),
-                    // زر حذف البند — يظهر فقط بصلاحية records.delete ومعرّف غير فارغ.
-                    if (staffAllowed('records.delete') &&
-                        remaining[i].id.isNotEmpty)
-                      IconButton(
-                        key: ValueKey('anal-del-$i'),
-                        icon: const Icon(Icons.delete_outline),
-                        iconSize: 18,
-                        color: GlassColors.of(context).red,
-                        tooltip: 'حذف هذا التحليل',
-                        onPressed: () async {
-                          // م191/ب-١ — منفذُ حذفٍ ثالث للإيراد نفسه:
-                          // الحارس **قبل** الحوار، فلا فجوةَ async ولا
-                          // تأكيدٌ عبثيٌّ ينتهي برسالة منع.
-                          if (!gateStaff(dctx, 'records.delete')) return;
-                          final link = remaining[i];
-                          // حوار تأكيد موجز قبل الحذف.
-                          final ok = await showDialog<bool>(
-                            context: dctx,
-                            builder: (ctx2) => AlertDialog(
-                              title: const Text('حذف التحليل'),
-                              content: Text(
-                                  'حذف «${link.name}» بقيمة ${n(link.amount)}؟'),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(ctx2, false),
-                                  child: const Text('إلغاء'),
-                                ),
-                                FilledButton(
-                                  style: FilledButton.styleFrom(
-                                      backgroundColor: GlassColors.of(context).red,
-                                      foregroundColor: GlassColors.active(context) ? GlassColors.of(context).brand900 : null),
-                                  onPressed: () => Navigator.pop(ctx2, true),
-                                  child: const Text('حذف'),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (ok != true) return;
-                          // الحذف الناعم المتزامن عبر repos.records.delete.
-                          ref.read(reposProvider).records.delete(link.id);
-                          remaining.removeAt(i);
-                          if (remaining.isEmpty) {
-                            // أُغلق الحوار عند حذف جميع التحاليل.
-                            if (dctx.mounted) Navigator.pop(dctx);
-                          } else {
-                            setDlg(() {});
-                          }
-                          setState(() {});
-                        },
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: remaining[i].isCash
+                                ? GlassColors.of(context).green
+                                : (GlassColors.active(context)
+                                      ? GlassColors.of(context).goldDark
+                                      : const Color(0xFF8A6D1B)),
+                          ),
+                        ),
                       ),
-                  ]),
+                      // زر حذف البند — يظهر فقط بصلاحية records.delete ومعرّف غير فارغ.
+                      if (staffAllowed('records.delete') &&
+                          remaining[i].id.isNotEmpty)
+                        IconButton(
+                          key: ValueKey('anal-del-$i'),
+                          icon: const Icon(Icons.delete_outline),
+                          iconSize: 18,
+                          color: GlassColors.of(context).red,
+                          tooltip: 'حذف هذا التحليل',
+                          onPressed: () async {
+                            // م191/ب-١ — منفذُ حذفٍ ثالث للإيراد نفسه:
+                            // الحارس **قبل** الحوار، فلا فجوةَ async ولا
+                            // تأكيدٌ عبثيٌّ ينتهي برسالة منع.
+                            if (!gateStaff(dctx, 'records.delete')) return;
+                            final link = remaining[i];
+                            // حوار تأكيد موجز قبل الحذف.
+                            final ok = await showDialog<bool>(
+                              context: dctx,
+                              builder: (ctx2) => AlertDialog(
+                                title: const Text('حذف التحليل'),
+                                content: Text(
+                                  'حذف «${link.name}» بقيمة ${n(link.amount)}؟',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx2, false),
+                                    child: const Text('إلغاء'),
+                                  ),
+                                  FilledButton(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: GlassColors.of(
+                                        context,
+                                      ).red,
+                                      foregroundColor:
+                                          GlassColors.active(context)
+                                          ? GlassColors.of(context).brand900
+                                          : null,
+                                    ),
+                                    onPressed: () => Navigator.pop(ctx2, true),
+                                    child: const Text('حذف'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (ok != true) return;
+                            // الحذف الناعم المتزامن عبر repos.records.delete.
+                            ref.read(reposProvider).records.delete(link.id);
+                            remaining.removeAt(i);
+                            if (remaining.isEmpty) {
+                              // أُغلق الحوار عند حذف جميع التحاليل.
+                              if (dctx.mounted) Navigator.pop(dctx);
+                            } else {
+                              setDlg(() {});
+                            }
+                            setState(() {});
+                          },
+                        ),
+                    ],
+                  ),
                 ),
             ],
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(dctx),
-                child: const Text('إغلاق')),
+              onPressed: () => Navigator.pop(dctx),
+              child: const Text('إغلاق'),
+            ),
           ],
         ),
       ),
@@ -709,8 +771,12 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
             child: const Text('إلغاء'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: GlassColors.of(context).red,
-                                      foregroundColor: GlassColors.active(context) ? GlassColors.of(context).brand900 : null),
+            style: FilledButton.styleFrom(
+              backgroundColor: GlassColors.of(context).red,
+              foregroundColor: GlassColors.active(context)
+                  ? GlassColors.of(context).brand900
+                  : null,
+            ),
             onPressed: () => Navigator.pop(dctx, true),
             child: const Text('حذف'),
           ),
@@ -793,11 +859,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     }
     // م117 — الجدول يعرض يوم اليوم؛ فحذف صفٍّ يمسّ يوماً قد يكون مقفولاً.
     if (!mounted ||
-        !await confirmClosedDayWrite(
-          context,
-          repos.settings,
-          _day,
-        )) {
+        !await confirmClosedDayWrite(context, repos.settings, _day)) {
       return;
     }
     if (!mounted) return;
@@ -814,8 +876,12 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
               child: const Text('إلغاء'),
             ),
             FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: GlassColors.of(context).red,
-                                      foregroundColor: GlassColors.active(context) ? GlassColors.of(context).brand900 : null),
+              style: FilledButton.styleFrom(
+                backgroundColor: GlassColors.of(context).red,
+                foregroundColor: GlassColors.active(context)
+                    ? GlassColors.of(context).brand900
+                    : null,
+              ),
               onPressed: () => Navigator.pop(dctx, true),
               child: const Text('حذف'),
             ),
@@ -914,7 +980,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
 
   Widget _toolbar(List<String> clinicOpts, List<String> payOpts) {
     // م191/هـ — زر الوردية: نظامٌ مفعَّل **و** صلاحية طباعة معاً.
-    final shiftBtn = staffSystemEnabled(ref.read(reposProvider).settings) &&
+    final shiftBtn =
+        staffSystemEnabled(ref.read(reposProvider).settings) &&
         staffAllowed('print');
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 2, 8, 4),
@@ -1025,7 +1092,10 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
               children: [
                 Text(
                   'مقبوضات الموظف ومصروفاته اليوم ورصيد تسليم الدرج.',
-                  style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: GlassColors.of(context).mut,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
@@ -1187,7 +1257,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         auditDb: repos.db,
         auditEntity: 'records',
         auditId: today,
-        context: context);
+        context: context,
+      );
       _snack(msg);
     } catch (e) {
       _snack('تعذر توليد تقرير الوردية');
@@ -1394,7 +1465,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         auditDb: repos.db,
         auditEntity: 'records',
         auditId: today,
-        context: context);
+        context: context,
+      );
       if (mounted) _snack('أُقفل اليوم — $msg');
     } catch (_) {
       if (mounted) {
@@ -1563,7 +1635,11 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.receipt_long_rounded, size: 48, color: GlassColors.of(context).faint),
+          Icon(
+            Icons.receipt_long_rounded,
+            size: 48,
+            color: GlassColors.of(context).faint,
+          ),
           const SizedBox(height: 12),
           Text(
             title,
@@ -1577,7 +1653,10 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
           Text(
             sub,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12.5, color: GlassColors.of(context).mut),
+            style: TextStyle(
+              fontSize: 12.5,
+              color: GlassColors.of(context).mut,
+            ),
           ),
         ],
       ),
@@ -1651,8 +1730,10 @@ class _PeriodActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final selectedColor = this.selectedColor ?? GlassColors.of(context).brand;
     final foreground = selected
-        ? (GlassColors.active(context) && selectedColor == GlassColors.of(context).red
-            ? GlassColors.of(context).brand900 : Colors.white)
+        ? (GlassColors.active(context) &&
+                  selectedColor == GlassColors.of(context).red
+              ? GlassColors.of(context).brand900
+              : Colors.white)
         : GlassColors.of(context).ink;
     return Padding(
       padding: const EdgeInsetsDirectional.only(start: 3, end: 3),
@@ -1660,7 +1741,9 @@ class _PeriodActionButton extends StatelessWidget {
         color: selected ? selectedColor : GlassColors.of(context).surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: selected ? selectedColor : GlassColors.of(context).line),
+          side: BorderSide(
+            color: selected ? selectedColor : GlassColors.of(context).line,
+          ),
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
@@ -1691,11 +1774,7 @@ class _PeriodActionButton extends StatelessWidget {
                   SizedBox(
                     width: 16,
                     child: selected
-                        ? Icon(
-                            Icons.check_rounded,
-                            size: 14,
-                            color: foreground,
-                          )
+                        ? Icon(Icons.check_rounded, size: 14, color: foreground)
                         : null,
                   ),
                 ],
@@ -1724,7 +1803,12 @@ class _ToolBtnShell extends StatelessWidget {
         border: Border.all(color: GlassColors.of(context).line),
       ),
       child: IconTheme(
-        data: IconThemeData(size: 20, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand)),
+        data: IconThemeData(
+          size: 20,
+          color: (GlassColors.active(context)
+              ? GlassColors.of(context).brandIcon
+              : GlassColors.of(context).brand),
+        ),
         child: child,
       ),
     );
@@ -1767,7 +1851,10 @@ class _Header extends StatelessWidget {
             child: Text(
               label,
               maxLines: 1,
-              style: TextStyle(fontSize: 10, color: GlassColors.of(context).goldLight),
+              style: TextStyle(
+                fontSize: 10,
+                color: GlassColors.of(context).goldLight,
+              ),
             ),
           ),
           const SizedBox(height: 2),
@@ -1808,7 +1895,7 @@ class _Header extends StatelessWidget {
         children: [
           Row(
             children: [
-               Icon(
+              Icon(
                 Icons.today_rounded,
                 color: GlassColors.of(context).goldLight,
                 size: 18,
@@ -1887,7 +1974,9 @@ class _Header extends StatelessWidget {
               stat(
                 'الإجمالي (المدفوع)',
                 '${n(tot.paid)} $cur',
-                (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF7BE3AE)),
+                (GlassColors.active(context)
+                    ? GlassColors.of(context).green
+                    : const Color(0xFF7BE3AE)),
               ),
               const SizedBox(width: 8),
               stat('كاش', n(tot.paidBy['كاش'] ?? 0), Colors.white),
@@ -1898,7 +1987,11 @@ class _Header extends StatelessWidget {
                 stat(
                   'الدين',
                   n(tot.remaining),
-                  tot.remaining > 0 ? (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFF6B4B4)) : Colors.white,
+                  tot.remaining > 0
+                      ? (GlassColors.active(context)
+                            ? GlassColors.of(context).red
+                            : const Color(0xFFF6B4B4))
+                      : Colors.white,
                 ),
               ],
             ],
@@ -1914,16 +2007,26 @@ class _Header extends StatelessWidget {
             // ── صف المصروف: الإجمالي | مصروف كاش | مصروف تحويل ──
             Row(
               children: [
-                stat('المصروف', n(tot.expense), (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFF6B4B4))),
+                stat(
+                  'المصروف',
+                  n(tot.expense),
+                  (GlassColors.active(context)
+                      ? GlassColors.of(context).red
+                      : const Color(0xFFF6B4B4)),
+                ),
                 stat(
                   'مصروف كاش',
                   n(tot.expenseBy['كاش'] ?? 0),
-                  (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFF6B4B4)),
+                  (GlassColors.active(context)
+                      ? GlassColors.of(context).red
+                      : const Color(0xFFF6B4B4)),
                 ),
                 stat(
                   'مصروف تحويل',
                   n(tot.expenseBy['تحويل'] ?? 0),
-                  (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFF6B4B4)),
+                  (GlassColors.active(context)
+                      ? GlassColors.of(context).red
+                      : const Color(0xFFF6B4B4)),
                 ),
               ],
             ),
@@ -1945,7 +2048,16 @@ class _Header extends StatelessWidget {
 
 /// جدول يملأ عرض الشاشة (أعمدة بأوزان مرنة، بلا تمرير أفقي) برأسٍ ثابت
 /// أعلاه والصفوف تُمرَّر رأسياً وحدها.
-enum _LedgerColumn { number, time, name, clinic, payment, value, paid, remaining }
+enum _LedgerColumn {
+  number,
+  time,
+  name,
+  clinic,
+  payment,
+  value,
+  paid,
+  remaining,
+}
 
 List<_LedgerColumn> _ledgerColumns({
   required bool compact,
@@ -1963,27 +2075,43 @@ List<_LedgerColumn> _ledgerColumns({
 
 int _ledgerFlex(_LedgerColumn column) {
   switch (column) {
-    case _LedgerColumn.number: return _fxNum;
-    case _LedgerColumn.time: return _fxTime;
-    case _LedgerColumn.name: return _fxName;
-    case _LedgerColumn.clinic: return _fxClinic;
-    case _LedgerColumn.payment: return _fxPay;
-    case _LedgerColumn.value: return _fxVal;
-    case _LedgerColumn.paid: return _fxPaid;
-    case _LedgerColumn.remaining: return _fxRem;
+    case _LedgerColumn.number:
+      return _fxNum;
+    case _LedgerColumn.time:
+      return _fxTime;
+    case _LedgerColumn.name:
+      return _fxName;
+    case _LedgerColumn.clinic:
+      return _fxClinic;
+    case _LedgerColumn.payment:
+      return _fxPay;
+    case _LedgerColumn.value:
+      return _fxVal;
+    case _LedgerColumn.paid:
+      return _fxPaid;
+    case _LedgerColumn.remaining:
+      return _fxRem;
   }
 }
 
 String _ledgerColumnLabel(_LedgerColumn column, {required bool compact}) {
   switch (column) {
-    case _LedgerColumn.number: return '#';
-    case _LedgerColumn.time: return 'الساعة';
-    case _LedgerColumn.name: return 'الاسم';
-    case _LedgerColumn.clinic: return 'العيادة';
-    case _LedgerColumn.payment: return 'الدفع';
-    case _LedgerColumn.value: return compact ? 'الإجمالي' : 'القيمة';
-    case _LedgerColumn.paid: return 'المدفوع';
-    case _LedgerColumn.remaining: return 'المتبقي';
+    case _LedgerColumn.number:
+      return '#';
+    case _LedgerColumn.time:
+      return 'الساعة';
+    case _LedgerColumn.name:
+      return 'الاسم';
+    case _LedgerColumn.clinic:
+      return 'العيادة';
+    case _LedgerColumn.payment:
+      return 'الدفع';
+    case _LedgerColumn.value:
+      return compact ? 'الإجمالي' : 'القيمة';
+    case _LedgerColumn.paid:
+      return 'المدفوع';
+    case _LedgerColumn.remaining:
+      return 'المتبقي';
   }
 }
 
@@ -2030,7 +2158,9 @@ class _LedgerTable extends StatelessWidget {
         _HeaderRow(columns: columns, compact: compact),
         Expanded(
           child: ListView.builder(
-            padding: EdgeInsets.only(bottom: GlassColors.active(context) ? 88 : 24),
+            padding: EdgeInsets.only(
+              bottom: GlassColors.active(context) ? 88 : 24,
+            ),
             itemCount: rows.length,
             itemBuilder: (_, i) => _LedgerRowTile(
               row: rows[i],
@@ -2064,12 +2194,16 @@ class _HeaderRow extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          color: GlassColors.of(context).goldLight, fontWeight: FontWeight.w800, fontSize: 10.5,
+          color: GlassColors.of(context).goldLight,
+          fontWeight: FontWeight.w800,
+          fontSize: 10.5,
         ),
       ),
     );
     return Container(
-      color: GlassColors.active(context) ? GlassColors.of(context).brand700 : GlassColors.of(context).brand,
+      color: GlassColors.active(context)
+          ? GlassColors.of(context).brand700
+          : GlassColors.of(context).brand,
       padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
       child: Row(children: [for (final column in columns) h(column)]),
     );
@@ -2084,8 +2218,14 @@ String _compactNamePreview(String name) {
 
 class _LedgerRowTile extends StatelessWidget {
   const _LedgerRowTile({
-    required this.row, required this.seq, required this.n, required this.columns,
-    required this.compact, required this.expandedName, this.onMenu, this.onCompactNameTap,
+    required this.row,
+    required this.seq,
+    required this.n,
+    required this.columns,
+    required this.compact,
+    required this.expandedName,
+    this.onMenu,
+    this.onCompactNameTap,
   });
   final LedgerRow row;
   final String seq;
@@ -2099,20 +2239,28 @@ class _LedgerRowTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final exp = row.isExpense;
-    Widget txt(String s, _LedgerColumn column, {Color? c, bool tnum = false}) => Expanded(
-      flex: _ledgerFlex(column),
-      child: Text(
-        s, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 10.8, height: 1.1, color: c ?? GlassColors.of(context).ink,
-          fontWeight: FontWeight.w700,
-          fontFeatures: tnum ? const [FontFeature.tabularFigures()] : null,
-        ),
-      ),
-    );
+    Widget txt(String s, _LedgerColumn column, {Color? c, bool tnum = false}) =>
+        Expanded(
+          flex: _ledgerFlex(column),
+          child: Text(
+            s,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 10.8,
+              height: 1.1,
+              color: c ?? GlassColors.of(context).ink,
+              fontWeight: FontWeight.w700,
+              fontFeatures: tnum ? const [FontFeature.tabularFigures()] : null,
+            ),
+          ),
+        );
     Widget cell(_LedgerColumn column) {
       if (column == _LedgerColumn.number) return txt(seq, column, tnum: true);
-      if (column == _LedgerColumn.time) return txt(formatClock(row.timeMs), column, tnum: true);
+      if (column == _LedgerColumn.time) {
+        return txt(formatClock(row.timeMs), column, tnum: true);
+      }
       if (column == _LedgerColumn.name) {
         final shownName = compact ? _compactNamePreview(row.name) : row.name;
         return Expanded(
@@ -2132,7 +2280,9 @@ class _LedgerRowTile extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 10.8,
                   height: 1.1,
-                  color: exp ? GlassColors.of(context).red : GlassColors.of(context).brandText,
+                  color: exp
+                      ? GlassColors.of(context).red
+                      : GlassColors.of(context).brandText,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -2140,7 +2290,9 @@ class _LedgerRowTile extends StatelessWidget {
           ),
         );
       }
-      if (column == _LedgerColumn.clinic) return txt(row.clinic, column, c: GlassColors.of(context).mut);
+      if (column == _LedgerColumn.clinic) {
+        return txt(row.clinic, column, c: GlassColors.of(context).mut);
+      }
       if (column == _LedgerColumn.payment) {
         return Expanded(
           flex: _ledgerFlex(column),
@@ -2148,21 +2300,64 @@ class _LedgerRowTile extends StatelessWidget {
             child: row.isMixedPay
                 ? MixedPayCell(row: row)
                 : row.kind == 'dp'
-                    ? Column(mainAxisSize: MainAxisSize.min, children: [
-                        FittedBox(fit: BoxFit.scaleDown, child: _PayChip(row.effectiveMethod.isEmpty ? row.payment : row.effectiveMethod)),
-                        const SizedBox(height: 1),
-                        Text(row.remaining <= 0 ? 'دفعة نهائية' : 'دفعة دين', maxLines: 1,
-                          style: TextStyle(fontSize: 7.5, fontWeight: FontWeight.w700, color: GlassColors.of(context).mut2)),
-                      ])
-                    : FittedBox(fit: BoxFit.scaleDown, child: _PayChip(row.payment)),
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: _PayChip(
+                          row.effectiveMethod.isEmpty
+                              ? row.payment
+                              : row.effectiveMethod,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        row.remaining <= 0 ? 'دفعة نهائية' : 'دفعة دين',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 7.5,
+                          fontWeight: FontWeight.w700,
+                          color: GlassColors.of(context).mut2,
+                        ),
+                      ),
+                    ],
+                  )
+                : FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _PayChip(row.payment),
+                  ),
           ),
         );
       }
-      if (column == _LedgerColumn.value) return txt(exp ? '- ${n(row.value)}' : n(row.value), column, c: exp ? GlassColors.of(context).red : null, tnum: true);
-      if (column == _LedgerColumn.paid) return txt(exp ? '—' : n(row.paid), column, c: exp ? null : GlassColors.of(context).green, tnum: true);
-      return txt(exp ? '—' : n(row.remaining), column,
-          c: exp ? null : row.remaining > 0 ? GlassColors.of(context).red : GlassColors.of(context).mut, tnum: true);
+      if (column == _LedgerColumn.value) {
+        return txt(
+          exp ? '- ${n(row.value)}' : n(row.value),
+          column,
+          c: exp ? GlassColors.of(context).red : null,
+          tnum: true,
+        );
+      }
+      if (column == _LedgerColumn.paid) {
+        return txt(
+          exp ? '—' : n(row.paid),
+          column,
+          c: exp ? null : GlassColors.of(context).green,
+          tnum: true,
+        );
+      }
+      return txt(
+        exp ? '—' : n(row.remaining),
+        column,
+        c: exp
+            ? null
+            : row.remaining > 0
+            ? GlassColors.of(context).red
+            : GlassColors.of(context).mut,
+        tnum: true,
+      );
     }
+
     return GestureDetector(
       onLongPress: onMenu == null ? null : () => onMenu!(row),
       onSecondaryTapUp: onMenu == null ? null : (_) => onMenu!(row),
@@ -2170,9 +2365,14 @@ class _LedgerRowTile extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           color: exp ? const Color.fromRGBO(192, 57, 43, .06) : null,
-          border: const Border(bottom: BorderSide(color: Color(0x11000000), width: .5)),
+          border: const Border(
+            bottom: BorderSide(color: Color(0x11000000), width: .5),
+          ),
         ),
-        padding: EdgeInsets.symmetric(vertical: row.isMixedPay ? 13 : 9, horizontal: 6),
+        padding: EdgeInsets.symmetric(
+          vertical: row.isMixedPay ? 13 : 9,
+          horizontal: 6,
+        ),
         child: Column(
           children: [
             Row(
@@ -2187,9 +2387,14 @@ class _LedgerRowTile extends StatelessWidget {
                   key: Key('daily-compact-full-name-${row.id}'),
                   width: double.infinity,
                   margin: const EdgeInsets.only(top: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
                   decoration: BoxDecoration(
-                    color: (GlassColors.active(context) ? GlassColors.of(context).surface2 : const Color(0xFFF7F8F8)),
+                    color: (GlassColors.active(context)
+                        ? GlassColors.of(context).surface2
+                        : const Color(0xFFF7F8F8)),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(

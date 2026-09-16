@@ -149,8 +149,7 @@ class BaseRepository {
   ///
   /// و[month] بصيغة `YYYY-MM`. والمدى **نصفُ مفتوح** (`>= الشهر` و`< التالي`)
   /// ليستعمل الفهرسَ بحثاً لا مسحاً — و`LIKE 'شهر%'` قد تسقط إلى مسحٍ كامل.
-  List<Row> getForMonth(String month) =>
-      getForRange(month, _nextMonth(month));
+  List<Row> getForMonth(String month) => getForRange(month, _nextMonth(month));
 
   /// م281/ي-1 — الأساسُ العامّ: صفوفُ **مدىً نصفِ مفتوح** `[from, toExcl)`.
   ///
@@ -211,7 +210,9 @@ class BaseRepository {
     const chunk = 500;
     for (var i = 0; i < want.length; i += chunk) {
       final slice = want.sublist(
-          i, i + chunk > want.length ? want.length : i + chunk);
+        i,
+        i + chunk > want.length ? want.length : i + chunk,
+      );
       final marks = List.filled(slice.length, '?').join(',');
       final rows = db.query(
         'SELECT * FROM $tableName '
@@ -283,7 +284,9 @@ class BaseRepository {
     const chunk = 500;
     for (var i = 0; i < want.length; i += chunk) {
       final slice = want.sublist(
-          i, i + chunk > want.length ? want.length : i + chunk);
+        i,
+        i + chunk > want.length ? want.length : i + chunk,
+      );
       final marks = List.filled(slice.length, '?').join(',');
       final rows = db.query(
         'SELECT * FROM $tableName WHERE _deleted = 0 '
@@ -336,7 +339,9 @@ class BaseRepository {
     final rowidOf = <String, int>{};
     for (var i = 0; i < want.length; i += chunk) {
       final slice = want.sublist(
-          i, i + chunk > want.length ? want.length : i + chunk);
+        i,
+        i + chunk > want.length ? want.length : i + chunk,
+      );
       final marks = List.filled(slice.length, '?').join(',');
       for (final r in db.query(
         'SELECT rowid AS rid, id FROM $tableName '
@@ -356,7 +361,9 @@ class BaseRepository {
     final out = <Row>[];
     for (var i = 0; i < ordered.length; i += chunk) {
       final slice = ordered.sublist(
-          i, i + chunk > ordered.length ? ordered.length : i + chunk);
+        i,
+        i + chunk > ordered.length ? ordered.length : i + chunk,
+      );
       final marks = List.filled(slice.length, '?').join(',');
       final rows = db.query(
         'SELECT * FROM $tableName '
@@ -401,7 +408,9 @@ class BaseRepository {
     const chunk = 500;
     for (var i = 0; i < want.length; i += chunk) {
       final slice = want.sublist(
-          i, i + chunk > want.length ? want.length : i + chunk);
+        i,
+        i + chunk > want.length ? want.length : i + chunk,
+      );
       final marks = List.filled(slice.length, '?').join(',');
       final rows = db.query(
         'SELECT * FROM $tableName WHERE _deleted = 0 '
@@ -450,7 +459,9 @@ class BaseRepository {
     const chunk = 500;
     for (var i = 0; i < want.length; i += chunk) {
       final slice = want.sublist(
-          i, i + chunk > want.length ? want.length : i + chunk);
+        i,
+        i + chunk > want.length ? want.length : i + chunk,
+      );
       final marks = List.filled(slice.length, '?').join(',');
       for (final r in db.query(
         'SELECT id FROM $tableName WHERE _deleted = 0 '
@@ -564,8 +575,53 @@ class BaseRepository {
     ];
   }
 
-  /// Get a single record by ID.
+  /// Get a single live record by ID.
   Row? getById(String id) => parseRowData(db.getById(tableName, id));
+
+  /// م410 — صفوف طفلٍ تحمل patient_id دقيقاً، بلا fallback اسمي.
+  List<Row> getByExactPatientId(String patientId) {
+    if (patientId.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM $tableName WHERE patient_id = ? '
+      'AND _deleted = 0${oc.sql}',
+      [patientId, ...oc.params],
+    );
+    return [for (final row in rows) parseRowDataInPlace(row)];
+  }
+
+  /// م410 — هل المفتاح محجوز صراحةً لمالك آخر في قاعدة الجهاز؟
+  /// PK محلي عالمي، بينما ownerClause يخفي الصف الأجنبي؛ لذلك يجب منع
+  /// ON CONFLICT من إعادة ختمه باسم الحساب الحالي.
+  bool idBelongsToAnotherOwner(String id) {
+    final owner = db.getOwnerUid();
+    if (id.isEmpty || owner == null) return false;
+    final row = db.queryFirst(
+      'SELECT owner_uid FROM $tableName WHERE id = ? LIMIT 1',
+      [id],
+    );
+    if (row == null) return false;
+    final stored = '${row['owner_uid'] ?? ''}'.trim();
+    return stored.isNotEmpty && stored != owner;
+  }
+
+  /// م410 — Get one account-scoped row even when it is a tombstone.
+  /// Identity writers use this point lookup before reusing a derived ID; scanning
+  /// all tombstones would make every rename cost grow with the whole registry.
+  Row? getByIdIncludingDeleted(String id) {
+    if (id.isEmpty) return null;
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM $tableName WHERE id = ?${oc.sql} LIMIT 1',
+      [id, ...oc.params],
+    );
+    if (rows.isEmpty) return null;
+    final raw = rows.single;
+    final deleted = raw['_deleted'];
+    final parsed = parseRowDataInPlace(raw);
+    parsed['_deleted'] = deleted;
+    return parsed;
+  }
 
   /// Insert or update a single record.
   void upsert(Row record) {
@@ -653,8 +709,8 @@ class BaseRepository {
     // المالك: لو حصل التقاطٌ أوفلاين تُحذف عادي). البيانات التاريخية
     // المتزامنة تبقى مصدودة.
     if (existing != null && tableName != 'settings') {
-      final clinic =
-          '${existing['clinic'] ?? existing['clinic_id'] ?? ''}'.trim();
+      final clinic = '${existing['clinic'] ?? existing['clinic_id'] ?? ''}'
+          .trim();
       if (clinic.isNotEmpty && clinicAccessOf(db).isReadonly(clinic)) {
         final seqRow = db.queryFirst(
           'SELECT server_seq FROM $tableName WHERE id = ?',
@@ -749,7 +805,9 @@ class BaseRepository {
     // فاز جهازٌ بحقلٍ لم يمسّه.
     try {
       stamped = stampRowFields(getById('$id'), stamped, hlc);
-    } catch (_) {/* أفضل جهد — الختم تحسين لا شرط صحة */}
+    } catch (_) {
+      /* أفضل جهد — الختم تحسين لا شرط صحة */
+    }
     // ══════════════════════════════════════════════════════════════════
     //  م389 — 🔴 **إحياءُ صفٍّ محذوفٍ حين يُعاد إدخالُه محلياً**
     // ══════════════════════════════════════════════════════════════════
@@ -795,12 +853,12 @@ class BaseRepository {
         'SELECT _deleted FROM $tableName WHERE id = ?',
         ['$id'],
       );
-      if (!asksDelete &&
-          tomb != null &&
-          '${tomb['_deleted'] ?? 0}' == '1') {
+      if (!asksDelete && tomb != null && '${tomb['_deleted'] ?? 0}' == '1') {
         stamped['_deleted'] = 0;
       }
-    } catch (_) {/* أفضل جهد — لا يُسقط الكتابةَ نفسَها */}
+    } catch (_) {
+      /* أفضل جهد — لا يُسقط الكتابةَ نفسَها */
+    }
     // م21 — اشتقاق عمودَي ربط المريض عند الكتابة المحلية (توأم تطبيع
     // الدمج normalizeServerRow في conflict): كائنات الواجهة تحمل الاسم في
     // حقل `name` وحده؛ ملء العمودين هنا يوحّد شكل الصف بين الجهاز الكاتب
@@ -918,7 +976,8 @@ class BaseRepository {
         ..add(cursor.value)
         ..add(cursor.id);
     }
-    final sql = 'SELECT * FROM $tableName WHERE ${clauses.join(' AND ')} '
+    final sql =
+        'SELECT * FROM $tableName WHERE ${clauses.join(' AND ')} '
         'ORDER BY $orderBy $dirSql, id $dirSql LIMIT ?';
     params.add(lim + 1); // one extra row to detect hasMore without a COUNT
     final rows = db.query(sql, params);

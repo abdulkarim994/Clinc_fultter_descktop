@@ -49,6 +49,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/file_code.dart' show normalizeFileCode;
+import '../../core/utils/ar_normalize.dart' show normPhone;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
 import 'file_code_camera_screen.dart'
@@ -57,7 +58,34 @@ import 'file_code_lookup.dart';
 import 'open_patient_profile.dart' show openPatientProfileByName;
 import 'patients_tab.dart' show patientsRevProvider;
 
-/// نتيجةُ محاولةِ استقبالِ رقمٍ — يحتاجها المستدعي ليعرف أيُواصل بحثَ الأسماء.
+/// م410 — يفتح نتيجة رقم الملف بهوية الصف الدقيقة، لا باسمه وحده.
+void _openFileCodeRow(
+  BuildContext context,
+  WidgetRef ref,
+  Map<String, Object?> row,
+) {
+  final id = '${row['id'] ?? ''}'.trim();
+  final name = '${row['name'] ?? ''}'.trim();
+  if (id.isEmpty || name.isEmpty) {
+    showAppToast(
+      context,
+      'الملف المطابق ناقص الهوية — لم نفتح ملفاً آخر. '
+      'أكمل المزامنة ثم أعد البحث',
+    );
+    return;
+  }
+  final phone = normPhone(row['phone']);
+  openPatientProfileByName(
+    context,
+    ref,
+    name,
+    patientId: id,
+    clinic: '${row['clinic'] ?? row['clinic_id'] ?? ''}'.trim(),
+    identity: phone.isEmpty ? 'none' : 'p:$phone',
+  );
+}
+
+/// نتيجةُ محاولةِ استقبالِ رقمٍ — يحتاجها المستدعي ليعرف أيواصل بحثَ الأسماء.
 enum FileCodeSubmitOutcome {
   /// ما كُتب ليس رقمَ ملفّ ⇒ **يُترك لبحث الأسماء المعتاد** بلا أيِّ تدخُّل.
   ///
@@ -92,7 +120,7 @@ FileCodeSubmitOutcome handleFileCodeSubmit(
       onConsumed?.call();
       // المفردةُ المشتركةُ نفسُها التي تفتح الملفَّ من كلِّ شاشةٍ ماليّة
       // (م379) ⇒ لا مسلكَ فتحٍ ثانياً يتباعد عند أوّل إصلاح.
-      openPatientProfileByName(context, ref, res.soleName!);
+      _openFileCodeRow(context, ref, res.soleRow!);
       return FileCodeSubmitOutcome.handled;
 
     case FileCodeLookupKind.many:
@@ -143,23 +171,30 @@ Future<void> _askServerThenTell(
     barrierDismissible: false,
     builder: (_) => const AlertDialog(
       key: Key('file-code-asking'),
-      content: Row(children: [
-        SizedBox(
-          width: 18,
-          height: 18,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-        SizedBox(width: 12),
-        Expanded(
-          child: Text('أسأل السحابة عن الرقم…',
-              style: TextStyle(fontSize: 12.5)),
-        ),
-      ]),
+      content: Row(
+        children: [
+          SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'أسأل السحابة عن الرقم…',
+              style: TextStyle(fontSize: 12.5),
+            ),
+          ),
+        ],
+      ),
     ),
   ).then((_) => dialogOpen = false);
 
-  final res = await lookupFileCodeFull(repos.patients, code,
-      transport: transport);
+  final res = await lookupFileCodeFull(
+    repos.patients,
+    code,
+    transport: transport,
+  );
 
   if (!context.mounted) return;
   if (dialogOpen) Navigator.of(context, rootNavigator: true).pop();
@@ -168,7 +203,7 @@ Future<void> _askServerThenTell(
   switch (res.kind) {
     case FileCodeLookupKind.one:
       // وصل الصفُّ بمزامنةٍ في أثناء السؤال — حالةٌ سعيدةٌ نادرة.
-      openPatientProfileByName(context, ref, res.soleName!);
+      _openFileCodeRow(context, ref, res.soleRow!);
     case FileCodeLookupKind.many:
       await _showConflict(context, ref, res);
     case FileCodeLookupKind.none:
@@ -202,8 +237,10 @@ void _showFileCodeInfo(BuildContext context, FileCodeLookupResult res) {
         style: const TextStyle(fontSize: 14),
       ),
       content: SingleChildScrollView(
-        child: Text(fileCodeLookupMessage(res),
-            style: const TextStyle(fontSize: 12.5, height: 1.7)),
+        child: Text(
+          fileCodeLookupMessage(res),
+          style: const TextStyle(fontSize: 12.5, height: 1.7),
+        ),
       ),
       actions: [
         TextButton(
@@ -226,47 +263,55 @@ Future<void> _showConflict(
   BuildContext context,
   WidgetRef ref,
   FileCodeLookupResult res,
-) =>
-    showDialog<void>(
-      context: context,
-      builder: (dCtx) => AlertDialog(
-        key: const Key('file-code-conflict'),
-        title: Text('الرقم ${res.code} لأكثر من ملف',
-            style: TextStyle(fontSize: 14, color: GlassColors.of(context).red)),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'هذا الرقم مسجَّل لأكثر من مريض — اختر الملف الصحيح بنفسك، '
-                'ولا تعتمد الرقم وحده حتى يُصحَّح.',
-                style: TextStyle(fontSize: 12.5, height: 1.7),
+) => showDialog<void>(
+  context: context,
+  builder: (dCtx) => AlertDialog(
+    key: const Key('file-code-conflict'),
+    title: Text(
+      'الرقم ${res.code} لأكثر من ملف',
+      style: TextStyle(fontSize: 14, color: GlassColors.of(context).red),
+    ),
+    content: SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'هذا الرقم مسجَّل لأكثر من مريض — اختر الملف الصحيح بنفسك، '
+            'ولا تعتمد الرقم وحده حتى يُصحَّح.',
+            style: TextStyle(fontSize: 12.5, height: 1.7),
+          ),
+          const SizedBox(height: 10),
+          for (final patient in res.rows)
+            ListTile(
+              key: Key('file-code-pick-${patient['id']}'),
+              dense: true,
+              leading: const Icon(Icons.folder_shared_outlined, size: 18),
+              title: Text(
+                '${patient['name'] ?? ''}',
+                style: const TextStyle(fontSize: 13),
               ),
-              const SizedBox(height: 10),
-              for (final n in res.names)
-                ListTile(
-                  key: Key('file-code-pick-$n'),
-                  dense: true,
-                  leading: const Icon(Icons.folder_shared_outlined, size: 18),
-                  title: Text(n, style: const TextStyle(fontSize: 13)),
-                  onTap: () {
-                    Navigator.pop(dCtx);
-                    openPatientProfileByName(context, ref, n);
-                  },
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            key: const Key('file-code-conflict-close'),
-            onPressed: () => Navigator.pop(dCtx),
-            child: const Text('إغلاق'),
-          ),
+              subtitle: Text(
+                '${patient['phone'] ?? 'بلا هاتف'}',
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              onTap: () {
+                Navigator.pop(dCtx);
+                _openFileCodeRow(context, ref, patient);
+              },
+            ),
         ],
       ),
-    );
+    ),
+    actions: [
+      TextButton(
+        key: const Key('file-code-conflict-close'),
+        onPressed: () => Navigator.pop(dCtx),
+        child: const Text('إغلاق'),
+      ),
+    ],
+  ),
+);
 
 /// حوارُ «لا مطابقَ» — 🔴 **بمخرجَين لا برسالةِ نهاية**.
 ///
@@ -281,17 +326,15 @@ Future<void> _showConflict(
 /// وقولُ «لا يوجد» يدفع الموظّفةَ إلى إنشاءِ ملفٍّ ثانٍ لمريضٍ له ملفٌّ —
 /// **وهو أسوأُ نتيجةٍ ممكنة**: ملفّان لشخصٍ واحدٍ ومالُه موزَّعٌ بينهما.
 /// ⇒ الرسالةُ تسمّي الاحتمالاتِ الثلاثةَ وتُقدّم الانتظارَ قبل الإنشاء.
-Future<void> _showNotFound(
-  BuildContext context,
-  WidgetRef ref,
-  String code,
-) =>
+Future<void> _showNotFound(BuildContext context, WidgetRef ref, String code) =>
     showDialog<void>(
       context: context,
       builder: (dCtx) => AlertDialog(
         key: const Key('file-code-notfound'),
-        title: Text('لا ملف بالرقم $code على هذا الجهاز',
-            style: const TextStyle(fontSize: 14)),
+        title: Text(
+          'لا ملف بالرقم $code على هذا الجهاز',
+          style: const TextStyle(fontSize: 14),
+        ),
         content: const SingleChildScrollView(
           child: Text(
             'قد يكون الملف أُنشئ على جهاز آخر ولم تكتمل المزامنة بعد، '
@@ -341,8 +384,10 @@ Future<void> _createWithCode(
     context: context,
     builder: (dCtx) => AlertDialog(
       key: const Key('file-code-create-dialog'),
-      title: Text('ملف جديد بالرقم $code',
-          style: const TextStyle(fontSize: 14)),
+      title: Text(
+        'ملف جديد بالرقم $code',
+        style: const TextStyle(fontSize: 14),
+      ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -397,8 +442,10 @@ Future<void> _createWithCode(
   // 🔴 اسمٌ قائمٌ سلفاً: **لا يُدمج ولا يُكتب فوقه**. الاسمُ هو الهويّة، فحفظٌ
   //  عليه يخلط ملفَّ مريضٍ قائمٍ بمريضٍ جديد — وهو ما مُنع صريحاً.
   if (repos.patients.getById(name) != null) {
-    say('يوجد ملف بهذا الاسم — افتحه وامنحه الرقم من داخله، '
-        'ولا يُدمج ملفان تلقائياً');
+    say(
+      'يوجد ملف بهذا الاسم — افتحه وامنحه الرقم من داخله، '
+      'ولا يُدمج ملفان تلقائياً',
+    );
     return;
   }
   if (repos.patients.fileCodeTaken(code)) {

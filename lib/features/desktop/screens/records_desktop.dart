@@ -18,7 +18,8 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData, LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
@@ -27,8 +28,7 @@ import '../../patients/archive_store.dart' show PatientArchiveStore;
 import '../../patients/clinic_scope.dart' show medicalScopedKey;
 import '../../patients/file_code_scan.dart'
     show handleFileCodeSubmit, kFileCodeSearchHint;
-import '../../patients/patient_profile_screen.dart'
-    show PatientProfileScreen;
+import '../../patients/patient_profile_screen.dart' show PatientProfileScreen;
 import '../../finance/money_tables.dart'
     show moneyTablesProvider, patientsPageEnabledProvider;
 import '../../patients/patients_logic.dart'
@@ -53,8 +53,7 @@ import '../../patients/patients_tab.dart'
         kClinicPageSize,
         patientsRevProvider,
         patientRenameSource;
-import '../../appointments/appointments_tab.dart'
-    show apptBookDraftProvider;
+import '../../appointments/appointments_tab.dart' show apptBookDraftProvider;
 import '../../appointments/appt_lifecycle.dart' show kNoClinic;
 import '../../patients/quick_visit_sheet.dart' show showQuickVisitSheet;
 import '../../finance/analyses_registry.dart' show AnalysesRegistryCard;
@@ -63,13 +62,10 @@ import '../../print/treatment_tables.dart' show formatNumber;
 import '../../settings/analyses3.dart' show triHasVisibleHistory;
 // م170 — بطاقات العيادات المؤرشفة (عرض تاريخي).
 import '../../staff/staff_gate.dart' show gateStaff, staffAllowed;
-import '../desktop_prefs.dart'
-    show desktopPrefsProvider, saveDesktopPref;
+import '../desktop_prefs.dart' show desktopPrefsProvider, saveDesktopPref;
 import '../desktop_shell.dart' show desktopTabProvider;
-import '../widgets/context_menu.dart'
-    show CtxItem, ContextMenuRegion;
-import '../widgets/split_view.dart'
-    show DesktopSplitView, DetailHost;
+import '../widgets/context_menu.dart' show CtxItem, ContextMenuRegion;
+import '../widgets/split_view.dart' show DesktopSplitView, DetailHost;
 import '../../../core/widgets/app_toast.dart' show showAppToast;
 
 // ── ثوابت الحجم ─────────────────────────────────────────────────────────────
@@ -94,8 +90,7 @@ class DesktopRecordsScreen extends ConsumerStatefulWidget {
       _DesktopRecordsScreenState();
 }
 
-class _DesktopRecordsScreenState
-    extends ConsumerState<DesktopRecordsScreen> {
+class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   // ── حالة البحث والفلاتر ──────────────────────────────────────────────────
 
   /// نص البحث الفوري (اسم أو هاتف).
@@ -127,6 +122,7 @@ class _DesktopRecordsScreenState
       },
     );
   }
+
   final _searchFocus = FocusNode();
 
   /// العيادة المختارة للفلترة — null = كل العيادات.
@@ -156,6 +152,9 @@ class _DesktopRecordsScreenState
 
   /// المريض المختار حالياً (null = لم يختر بعد).
   PatientAgg? _selectedAgg;
+
+  /// م410 — معرّف صف المريض الدقيق الذي أنتج اختيار القائمة.
+  String _selectedPatientId = '';
 
   /// م155 — سجل التحاليل الثلاثية مفتوحاً في اللوح التفصيلي (يستبعد
   /// اختيار مريض والعكس — لوحٌ واحد لعرضٍ واحد).
@@ -250,7 +249,8 @@ class _DesktopRecordsScreenState
     // **بعد** البناء فيُنقص مرضى).
     //
     // 🔴 والاختيارُ **هنا في الشاشة** لا في مزوّدٍ وسيطٍ يمرّر — درسُ م303.
-    final canPage = ref.watch(patientsPageEnabledProvider) &&
+    final canPage =
+        ref.watch(patientsPageEnabledProvider) &&
         _sortBy == 'activity' &&
         _query.trim().isEmpty &&
         !_phoneMode &&
@@ -259,8 +259,12 @@ class _DesktopRecordsScreenState
 
     final List<ClinicPatientRow> rows;
     if (canPage) {
-      final page = ref.watch(clinicsPageRowsProvider(
-          (clinicsJoined: clinicsPageKeyOf(scope), limit: _pageLimit)));
+      final page = ref.watch(
+        clinicsPageRowsProvider((
+          clinicsJoined: clinicsPageKeyOf(scope),
+          limit: _pageLimit,
+        )),
+      );
       rows = page.rows;
       _totalNames = page.totalNames;
       _hasMore = _pageLimit < page.totalNames;
@@ -290,8 +294,19 @@ class _DesktopRecordsScreenState
   /// يختار مريضاً ويعرض ملفه في القسم الأيسر دون فتح صفحة.
   /// [autoPrint] — يفتح الطباعة مباشرة في اللوح التفصيلي (فعل «طباعة الملف»).
   void _select(PatientAgg agg, {bool autoPrint = false}) {
+    final source = patientRenameSource(
+      ref.read(reposProvider),
+      name: agg.name,
+      phone: agg.phone,
+      identity: agg.identity,
+    );
+    if (source.patientId == null) {
+      _snack('تعذّر تحديد الملف بدقة — استخدم البحث بالهاتف أو رقم الملف');
+      return;
+    }
     setState(() {
       _selectedAgg = agg;
+      _selectedPatientId = source.patientId!;
       _selectedAutoPrint = autoPrint;
       _analysesOpen = false; // م155 — اختيار مريض يغلق سجل التحاليل.
       _keyboardIndex = null; // إعادة تعيين التحديد اللوحي
@@ -303,6 +318,7 @@ class _DesktopRecordsScreenState
     setState(() {
       _analysesOpen = true;
       _selectedAgg = null;
+      _selectedPatientId = '';
       _keyboardIndex = null;
     });
   }
@@ -310,22 +326,22 @@ class _DesktopRecordsScreenState
   // ── التحديد الجماعي (م75) ────────────────────────────────────────────────
 
   void _exitSelect() => setState(() {
-        _selectMode = false;
-        _selected.clear();
-      });
+    _selectMode = false;
+    _selected.clear();
+  });
 
   void _toggleSelect(ClinicPatientRow p) => setState(() {
-        final k = _pkey(p);
-        if (!_selected.remove(k)) _selected.add(k);
-        if (_selected.isEmpty) _selectMode = false;
-      });
+    final k = _pkey(p);
+    if (!_selected.remove(k)) _selected.add(k);
+    if (_selected.isEmpty) _selectMode = false;
+  });
 
   void _enterSelect(ClinicPatientRow p) => setState(() {
-        _selectMode = true;
-        _selected
-          ..clear()
-          ..add(_pkey(p));
-      });
+    _selectMode = true;
+    _selected
+      ..clear()
+      ..add(_pkey(p));
+  });
 
   void _snack(String msg) => showAppToast(context, msg);
 
@@ -371,17 +387,21 @@ class _DesktopRecordsScreenState
       repos.prosthetics.getAll(),
       repos.debts.getAll(),
     );
-    final all = [
-      ...repos.records.getAll(),
-      ...repos.prosthetics.getAll(),
-      ...repos.debts.getAll(),
-    ]
-        .where((r) =>
-            r['name'] == p.agg.name &&
-            rowMatchesIdentity(r, p.agg.identity, idIdx))
-        .toList()
-      ..sort((a, b) =>
-          '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'));
+    final all =
+        [
+              ...repos.records.getAll(),
+              ...repos.prosthetics.getAll(),
+              ...repos.debts.getAll(),
+            ]
+            .where(
+              (r) =>
+                  r['name'] == p.agg.name &&
+                  rowMatchesIdentity(r, p.agg.identity, idIdx),
+            )
+            .toList()
+          ..sort(
+            (a, b) => '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'),
+          );
     String firstWith(String key) {
       for (final r in all) {
         final v = r[key];
@@ -390,15 +410,25 @@ class _DesktopRecordsScreenState
       return '';
     }
 
-    final source = patientRenameSource(repos,
-        name: p.agg.name, phone: p.agg.phone, identity: p.agg.identity);
+    final source = patientRenameSource(
+      repos,
+      name: p.agg.name,
+      phone: p.agg.phone,
+      identity: p.agg.identity,
+    );
     final sourcePatientId = source.patientId;
     final originalSourcePhone = source.phone;
+    if (sourcePatientId == null) {
+      _snack('تعذّر تحديد الملف بدقة — استخدم البحث بالهاتف أو رقم الملف');
+      return;
+    }
     final nameCtl = TextEditingController(text: p.agg.name);
     final phoneCtl = TextEditingController(
-        text: originalSourcePhone ?? firstWith('phone'));
+      text: originalSourcePhone ?? firstWith('phone'),
+    );
     final phone2Ctl = TextEditingController(
-        text: source.phone2 ?? firstWith('phone2'));
+      text: source.phone2 ?? firstWith('phone2'),
+    );
 
     final ok = await showDialog<bool>(
       context: context,
@@ -411,7 +441,9 @@ class _DesktopRecordsScreenState
               key: const Key('dr-edit-pat-name'),
               controller: nameCtl,
               decoration: const InputDecoration(
-                  isDense: true, labelText: 'الاسم'),
+                isDense: true,
+                labelText: 'الاسم',
+              ),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -419,7 +451,9 @@ class _DesktopRecordsScreenState
               controller: phoneCtl,
               keyboardType: TextInputType.phone,
               decoration: const InputDecoration(
-                  isDense: true, labelText: 'رقم الهاتف'),
+                isDense: true,
+                labelText: 'رقم الهاتف',
+              ),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -427,28 +461,49 @@ class _DesktopRecordsScreenState
               controller: phone2Ctl,
               keyboardType: TextInputType.phone,
               decoration: const InputDecoration(
-                  isDense: true, labelText: 'رقم ثانٍ'),
+                isDense: true,
+                labelText: 'رقم ثانٍ',
+              ),
             ),
           ],
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('إلغاء')),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
           FilledButton(
-              key: const Key('dr-edit-pat-save'),
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('حفظ')),
+            key: const Key('dr-edit-pat-save'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('حفظ'),
+          ),
         ],
       ),
     );
     if (ok != true || !mounted) return;
+    final freshSource = patientRenameSource(
+      repos,
+      name: p.agg.name,
+      patientId: sourcePatientId,
+      phone: originalSourcePhone ?? '',
+      identity: p.agg.identity,
+    );
+    if (freshSource.patientId != sourcePatientId ||
+        freshSource.phone != originalSourcePhone ||
+        freshSource.phone2 != source.phone2) {
+      _snack(
+        'تغيّرت بيانات الملف أثناء فتح النافذة — لم نكتب فوق التغيير الأحدث. '
+        'أعد فتح الملف ثم راجع البيانات',
+      );
+      return;
+    }
     late final CascadeResult res;
     try {
       res = editPatientCascadeDetailed(
         repos,
         sourcePatientId: sourcePatientId,
         sourcePhone: originalSourcePhone,
+        sourcePhone2: source.phone2,
         origName: p.agg.name,
         newName: nameCtl.text,
         phone: phoneCtl.text.trim(),
@@ -481,9 +536,10 @@ class _DesktopRecordsScreenState
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(title,
-            style: const TextStyle(
-                fontSize: 16, fontWeight: FontWeight.w800)),
+        title: Text(
+          title,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        ),
         content: const Text(
           'سيختفون من القائمة والبحث، ويمكن إظهارهم في أي وقت من '
           '«إظهار المؤرشفين». معالجاتهم وأموالهم لا تتأثر إطلاقاً، '
@@ -492,12 +548,12 @@ class _DesktopRecordsScreenState
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('إلغاء')),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
           FilledButton(
             key: const Key('dr-archive-confirm'),
-            style:
-                FilledButton.styleFrom(backgroundColor: BrandColors.red),
+            style: FilledButton.styleFrom(backgroundColor: BrandColors.red),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('أرشفة'),
           ),
@@ -536,9 +592,14 @@ class _DesktopRecordsScreenState
 
   /// أفعال الشريط الجماعي على المحدَّدين حسب حالتهم.
   void _archiveSelected(List<ClinicPatientRow> visible) {
-    final pts =
-        [for (final p in visible) if (_selected.contains(_pkey(p))) p];
-    _confirmArchive([for (final p in pts) if (!p.archived) p]);
+    final pts = [
+      for (final p in visible)
+        if (_selected.contains(_pkey(p))) p,
+    ];
+    _confirmArchive([
+      for (final p in pts)
+        if (!p.archived) p,
+    ]);
   }
 
   void _unarchiveSelected(List<ClinicPatientRow> visible) {
@@ -547,9 +608,10 @@ class _DesktopRecordsScreenState
       for (final p in visible)
         if (_selected.contains(_pkey(p)) && p.archived) p,
     ];
-    _archive.unarchiveAll(
-        [for (final p in pts)
-          (name: p.agg.name, clinic: p.agg.clinic, phone: p.agg.phone)]);
+    _archive.unarchiveAll([
+      for (final p in pts)
+        (name: p.agg.name, clinic: p.agg.clinic, phone: p.agg.phone),
+    ]);
     final c = pts.length;
     _exitSelect();
     ref.read(patientsRevProvider.notifier).state++;
@@ -614,7 +676,11 @@ class _DesktopRecordsScreenState
         keyId: 'records-copy-name',
         onTap: () {
           Clipboard.setData(ClipboardData(text: agg.name));
-          showAppToast(context, 'نُسخ الاسم: ${agg.name}', duration: const Duration(milliseconds: 1400));
+          showAppToast(
+            context,
+            'نُسخ الاسم: ${agg.name}',
+            duration: const Duration(milliseconds: 1400),
+          );
         },
       ),
       CtxItem.divider,
@@ -668,10 +734,11 @@ class _DesktopRecordsScreenState
 
     // حالة طيّ شريط العيادات: التجاوز المحلي أولاً، ثم المحفوظ، ثم المطويّ
     // افتراضاً (الوضع المضغوط هو السلوك المطلوب عند أول فتح).
-    final savedExpanded =
-        ref.watch(desktopPrefsProvider)[_kClinicStripExpandedKey];
-    final clinicStripExpanded = _clinicStripExpanded ??
-        (savedExpanded is bool ? savedExpanded : false);
+    final savedExpanded = ref.watch(
+      desktopPrefsProvider,
+    )[_kClinicStripExpandedKey];
+    final clinicStripExpanded =
+        _clinicStripExpanded ?? (savedExpanded is bool ? savedExpanded : false);
 
     // منطقة الاختصارات اللوحية: Ctrl+F للبحث وأسهم التنقل.
     return CallbackShortcuts(
@@ -796,9 +863,10 @@ class _DesktopRecordsScreenState
                     padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
                     children: const [
                       AnalysesRegistryCard(
-                          showIndex: true,
-                          showDate: true,
-                          inlineTotal: true),
+                        showIndex: true,
+                        showDate: true,
+                        inlineTotal: true,
+                      ),
                     ],
                   ),
                 )
@@ -808,9 +876,10 @@ class _DesktopRecordsScreenState
                   // مفتاح فريد لكل مريض/حالة طباعة كي يُعاد بناء الملاح
                   // عند التبديل أو عند طلب طباعة نفس المريض من جديد.
                   hostKey:
-                      '${_selectedAgg!.name}|${_selectedAgg!.clinic}|${_selectedAgg!.identity}|$_selectedAutoPrint',
+                      '${_selectedAgg!.name}|${_selectedAgg!.clinic}|${_selectedAgg!.identity}|$_selectedPatientId|$_selectedAutoPrint',
                   child: PatientProfileScreen(
                     patientName: _selectedAgg!.name,
+                    patientId: _selectedPatientId,
                     clinic: _selectedAgg!.clinic,
                     identity: _selectedAgg!.identity,
                     // م(طباعة) — فتح الطباعة تلقائياً عند فعل «طباعة الملف».
@@ -965,69 +1034,86 @@ class _MasterPanel extends StatelessWidget {
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                   side: BorderSide(
-                      color: BrandColors.brand600.withValues(alpha: .45),
-                      width: 1),
+                    color: BrandColors.brand600.withValues(alpha: .45),
+                    width: 1,
+                  ),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 6),
-                  child: Row(children: [
-                    Container(
-                      width: 26,
-                      height: 26,
-                      decoration: BoxDecoration(
-                        color: const Color.fromRGBO(27, 94, 71, .1),
-                        borderRadius: BorderRadius.circular(8),
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          color: const Color.fromRGBO(27, 94, 71, .1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(
+                          Icons.home_work_outlined,
+                          size: 14,
+                          color: BrandColors.brand,
+                        ),
                       ),
-                      child: const Icon(Icons.home_work_outlined,
-                          size: 14, color: BrandColors.brand),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(clinicFilter!,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              clinicFilter!,
                               key: const Key('dr-clinic-open-name'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: BrandColors.brandText)),
-                          const SizedBox(height: 1),
-                          // م317 — «٢٠ من ٥٥» ما بقيت صفحاتٌ: العددُ المعروضُ
-                          // وحدَه يقول للمالك إنّ نطاقَه أصغرُ ممّا هو.
-                          Text(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: BrandColors.brandText,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            // م317 — «٢٠ من ٥٥» ما بقيت صفحاتٌ: العددُ المعروضُ
+                            // وحدَه يقول للمالك إنّ نطاقَه أصغرُ ممّا هو.
+                            Text(
                               moreToLoad
                                   ? '${rows.length} من ${totalNames ?? rows.length} مريض'
                                   : '${rows.length} مريض',
                               style: TextStyle(
-                                  fontSize: 10,
-                                  height: 1.1,
-                                  color: BrandColors.ink
-                                      .withValues(alpha: .65))),
-                        ],
+                                fontSize: 10,
+                                height: 1.1,
+                                color: BrandColors.ink.withValues(alpha: .65),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    // زر العودة — يعيد الفلتر إلى «كل العيادات».
-                    TextButton.icon(
-                      key: const Key('dr-clinic-open-back'),
-                      onPressed: () => onClinicChanged(null),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        foregroundColor: BrandColors.brand600,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
-                      ),
-                      icon: const Icon(Icons.grid_view_rounded, size: 13),
-                      label: const Text('كل العيادات',
+                      // زر العودة — يعيد الفلتر إلى «كل العيادات».
+                      TextButton.icon(
+                        key: const Key('dr-clinic-open-back'),
+                        onPressed: () => onClinicChanged(null),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          foregroundColor: BrandColors.brand600,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                        ),
+                        icon: const Icon(Icons.grid_view_rounded, size: 13),
+                        label: const Text(
+                          'كل العيادات',
                           style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700)),
-                    ),
-                  ]),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1044,9 +1130,11 @@ class _MasterPanel extends StatelessWidget {
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                   side: BorderSide(
-                      color: BrandColors.green
-                          .withValues(alpha: analysesSelected ? .55 : .35),
-                      width: analysesSelected ? 1.2 : .8),
+                    color: BrandColors.green.withValues(
+                      alpha: analysesSelected ? .55 : .35,
+                    ),
+                    width: analysesSelected ? 1.2 : .8,
+                  ),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
@@ -1054,25 +1142,42 @@ class _MasterPanel extends StatelessWidget {
                   onTap: onOpenAnalyses,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 9),
-                    child: Row(children: [
-                      Icon(Icons.biotech_rounded,
-                          size: 17, color: BrandColors.green),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text('إيراد التحاليل الثلاثية',
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.biotech_rounded,
+                          size: 17,
+                          color: BrandColors.green,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'إيراد التحاليل الثلاثية',
                             style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                color: BrandColors.brandText)),
-                      ),
-                      Text('السجل الكامل',
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: BrandColors.brandText,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          'السجل الكامل',
                           style: TextStyle(
-                              fontSize: 10.5, color: BrandColors.mut2)),
-                      const SizedBox(width: 4),
-                      Icon(Icons.chevron_right_rounded,
-                          size: 17, color: BrandColors.mut),
-                    ]),
+                            fontSize: 10.5,
+                            color: BrandColors.mut2,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 17,
+                          color: BrandColors.mut,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1118,8 +1223,7 @@ class _MasterPanel extends StatelessWidget {
                           child: SizedBox(
                             width: 18,
                             height: 18,
-                            child:
-                                CircularProgressIndicator(strokeWidth: 2.2),
+                            child: CircularProgressIndicator(strokeWidth: 2.2),
                           ),
                         );
                       }
@@ -1130,8 +1234,7 @@ class _MasterPanel extends StatelessWidget {
                           selectedAgg?.clinic == agg.clinic &&
                           selectedAgg?.identity == agg.identity;
                       final isKeyboard = keyboardIndex == i;
-                      final isChecked =
-                          selectedKeys.contains(pkeyOf(p));
+                      final isChecked = selectedKeys.contains(pkeyOf(p));
                       return ContextMenuRegion(
                         // في وضع التحديد نُعطّل قائمة السياق (الأفعال جماعية).
                         enabled: !selectMode,
@@ -1143,11 +1246,11 @@ class _MasterPanel extends StatelessWidget {
                           isKeyboardFocused: isKeyboard,
                           selectMode: selectMode,
                           isChecked: isChecked,
-                          onTap: () => selectMode
-                              ? onToggleSelect(p)
-                              : onSelect(p),
-                          onLongPress:
-                              selectMode ? null : () => onEnterSelect(p),
+                          onTap: () =>
+                              selectMode ? onToggleSelect(p) : onSelect(p),
+                          onLongPress: selectMode
+                              ? null
+                              : () => onEnterSelect(p),
                         ),
                       );
                     },
@@ -1171,8 +1274,7 @@ class _PanelHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
       child: Row(
         children: [
-          Icon(Icons.folder_shared_rounded,
-              size: 18, color: BrandColors.brand),
+          Icon(Icons.folder_shared_rounded, size: 18, color: BrandColors.brand),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -1186,8 +1288,7 @@ class _PanelHeader extends StatelessWidget {
           ),
           // عداد نتائج: يميز بين «كل المرضى» والنتائج المفلترة.
           Container(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(
               color: BrandColors.brand.withValues(alpha: .1),
               borderRadius: BorderRadius.circular(12),
@@ -1246,86 +1347,93 @@ class _SearchField extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
-      child: Row(children: [
-        Expanded(
-          child: TextField(
-            controller: controller,
-            focusNode: focusNode,
-            onChanged: (_) => onChanged(),
-            // م384 — مسحةُ قارئ USB تنتهي بـEnter، فهي **نفسُ** حدثِ
-            //  الإرسال الذي تنتجه لوحةُ المفاتيح ⇒ مسلكٌ واحدٌ للاثنين،
-            //  وهو ما يجعل «الإدخالَ اليدويَّ بديلاً» مجّانياً لا ميزةً
-            //  ثانيةً تُبنى. والتركيزُ يُعاد للحقل بعده فتصحّ المسحةُ
-            //  التالية بلا نقرة.
-            textInputAction: TextInputAction.search,
-            onSubmitted: (v) => handleFileCodeSubmit(
-              context,
-              ref,
-              v,
-              onConsumed: () {
-                controller.clear();
-                onChanged();
-                focusNode.requestFocus();
-              },
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: controller,
+              focusNode: focusNode,
+              onChanged: (_) => onChanged(),
+              // م384 — مسحةُ قارئ USB تنتهي بـEnter، فهي **نفسُ** حدثِ
+              //  الإرسال الذي تنتجه لوحةُ المفاتيح ⇒ مسلكٌ واحدٌ للاثنين،
+              //  وهو ما يجعل «الإدخالَ اليدويَّ بديلاً» مجّانياً لا ميزةً
+              //  ثانيةً تُبنى. والتركيزُ يُعاد للحقل بعده فتصحّ المسحةُ
+              //  التالية بلا نقرة.
+              textInputAction: TextInputAction.search,
+              onSubmitted: (v) => handleFileCodeSubmit(
+                context,
+                ref,
+                v,
+                onConsumed: () {
+                  controller.clear();
+                  onChanged();
+                  focusNode.requestFocus();
+                },
+              ),
+              keyboardType: phoneMode
+                  ? TextInputType.phone
+                  : TextInputType.text,
+              textDirection: TextDirection.rtl,
+              decoration: InputDecoration(
+                hintText: phoneMode ? 'بحث برقم الهاتف…' : kFileCodeSearchHint,
+                hintStyle: TextStyle(fontSize: 12.5, color: BrandColors.faint),
+                prefixIcon: Icon(
+                  Icons.search_rounded,
+                  size: 18,
+                  color: BrandColors.mut,
+                ),
+                suffixIcon: controller.text.isNotEmpty
+                    ? IconButton(
+                        icon: Icon(
+                          Icons.clear_rounded,
+                          size: 16,
+                          color: BrandColors.mut,
+                        ),
+                        onPressed: () {
+                          controller.clear();
+                          onChanged();
+                        },
+                      )
+                    : null,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                filled: true,
+                fillColor: BrandColors.surface2,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: BrandColors.line),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: BrandColors.line),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: BrandColors.brand, width: 1.5),
+                ),
+              ),
+              style: const TextStyle(fontSize: 13),
             ),
-            keyboardType:
-                phoneMode ? TextInputType.phone : TextInputType.text,
-            textDirection: TextDirection.rtl,
-            decoration: InputDecoration(
-              hintText: phoneMode
-                  ? 'بحث برقم الهاتف…'
-                  : kFileCodeSearchHint,
-              hintStyle:
-                  TextStyle(fontSize: 12.5, color: BrandColors.faint),
-              prefixIcon: Icon(Icons.search_rounded,
-                  size: 18, color: BrandColors.mut),
-              suffixIcon: controller.text.isNotEmpty
-                  ? IconButton(
-                      icon: Icon(Icons.clear_rounded,
-                          size: 16, color: BrandColors.mut),
-                      onPressed: () {
-                        controller.clear();
-                        onChanged();
-                      },
-                    )
-                  : null,
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 10, vertical: 9),
-              filled: true,
-              fillColor: BrandColors.surface2,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(color: BrandColors.line),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(color: BrandColors.line),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide:
-                    BorderSide(color: BrandColors.brand, width: 1.5),
-              ),
-            ),
-            style: const TextStyle(fontSize: 13),
           ),
-        ),
-        const SizedBox(width: 8),
-        // ── قمع الأدوات الواحد (توأم قمع الهاتف cp-tools): نمط البحث +
-        // الفرز الخمسة + فلتر الدين + إظهار المؤرشفين. يتلوّن بالأحمر عند
-        // تفعيل فلتر الدين كالهاتف. ──
-        _ToolsMenu(
-          phoneMode: phoneMode,
-          sortBy: sortBy,
-          debtOnly: debtOnly,
-          showArchived: showArchived,
-          onPhoneMode: onPhoneMode,
-          onSortBy: onSortBy,
-          onDebtOnly: onDebtOnly,
-          onShowArchived: onShowArchived,
-        ),
-      ]),
+          const SizedBox(width: 8),
+          // ── قمع الأدوات الواحد (توأم قمع الهاتف cp-tools): نمط البحث +
+          // الفرز الخمسة + فلتر الدين + إظهار المؤرشفين. يتلوّن بالأحمر عند
+          // تفعيل فلتر الدين كالهاتف. ──
+          _ToolsMenu(
+            phoneMode: phoneMode,
+            sortBy: sortBy,
+            debtOnly: debtOnly,
+            showArchived: showArchived,
+            onPhoneMode: onPhoneMode,
+            onSortBy: onSortBy,
+            onDebtOnly: onDebtOnly,
+            onShowArchived: onShowArchived,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1362,9 +1470,10 @@ class _ToolsMenu extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
         side: BorderSide(
-            color: debtOnly
-                ? BrandColors.red.withValues(alpha: .4)
-                : BrandColors.gold.withValues(alpha: .3)),
+          color: debtOnly
+              ? BrandColors.red.withValues(alpha: .4)
+              : BrandColors.gold.withValues(alpha: .3),
+        ),
       ),
       child: PopupMenuButton<String>(
         key: const Key('dr-tools'),
@@ -1381,15 +1490,16 @@ class _ToolsMenu extends StatelessWidget {
             key: const Key('dr-mode-name'),
             value: 'mode:name',
             checked: !phoneMode,
-            child: const Text('بحث بالاسم',
-                style: TextStyle(fontSize: 12.5)),
+            child: const Text('بحث بالاسم', style: TextStyle(fontSize: 12.5)),
           ),
           CheckedPopupMenuItem(
             key: const Key('dr-mode-phone'),
             value: 'mode:phone',
             checked: phoneMode,
-            child: const Text('بحث برقم الهاتف',
-                style: TextStyle(fontSize: 12.5)),
+            child: const Text(
+              'بحث برقم الهاتف',
+              style: TextStyle(fontSize: 12.5),
+            ),
           ),
           const PopupMenuDivider(height: 6),
           // الأنماط الخمسة من clinicSortLabels حرفياً.
@@ -1398,35 +1508,36 @@ class _ToolsMenu extends StatelessWidget {
               key: Key('dr-sort-${e.key}'),
               value: 'sort:${e.key}',
               checked: sortBy == e.key,
-              child:
-                  Text(e.value, style: const TextStyle(fontSize: 12.5)),
+              child: Text(e.value, style: const TextStyle(fontSize: 12.5)),
             ),
           const PopupMenuDivider(height: 6),
           CheckedPopupMenuItem(
             key: const Key('dr-filter-debt'),
             value: 'debt',
             checked: debtOnly,
-            child: const Text('عليه دين/متبقٍ فقط',
-                style: TextStyle(fontSize: 12.5)),
+            child: const Text(
+              'عليه دين/متبقٍ فقط',
+              style: TextStyle(fontSize: 12.5),
+            ),
           ),
           CheckedPopupMenuItem(
             key: const Key('dr-filter-archived'),
             value: 'archived',
             checked: showArchived,
-            child: const Text('إظهار المؤرشفين',
-                style: TextStyle(fontSize: 12.5)),
+            child: const Text(
+              'إظهار المؤرشفين',
+              style: TextStyle(fontSize: 12.5),
+            ),
           ),
         ],
         child: SizedBox(
           width: 40,
           height: 40,
           child: Icon(
-              debtOnly
-                  ? Icons.filter_alt_rounded
-                  : Icons.filter_alt_outlined,
-              size: 17,
-              color:
-                  debtOnly ? BrandColors.red : BrandColors.goldDark),
+            debtOnly ? Icons.filter_alt_rounded : Icons.filter_alt_outlined,
+            size: 17,
+            color: debtOnly ? BrandColors.red : BrandColors.goldDark,
+          ),
         ),
       ),
     );
@@ -1515,9 +1626,10 @@ class _ClinicStrip extends StatelessWidget {
                 Text(
                   expanded ? 'طيّ العيادات' : 'تفاصيل العيادات',
                   style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: BrandColors.mut2),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: BrandColors.mut2,
+                  ),
                 ),
               ],
             ),
@@ -1575,8 +1687,7 @@ class _CollapsedChips extends StatelessWidget {
               selected: selected == c.name,
               // م205 — بنفس مطابقة الهاتف (بالتشذيب).
               readonly: readonly.contains(c.name.trim()),
-              onTap: () =>
-                  onChanged(selected == c.name ? null : c.name),
+              onTap: () => onChanged(selected == c.name ? null : c.name),
             ),
         ],
       ),
@@ -1613,21 +1724,22 @@ class _ClinicChip extends StatelessWidget {
     final Color fg = selected
         ? Colors.white
         : readonly
-            ? BrandColors.ink.withValues(alpha: .55)
-            : BrandColors.brandText;
+        ? BrandColors.ink.withValues(alpha: .55)
+        : BrandColors.brandText;
     return Padding(
       padding: const EdgeInsetsDirectional.only(end: 6),
       child: Material(
         color: selected
             ? BrandColors.brand600
             : readonly
-                ? BrandColors.ink.withValues(alpha: .04)
-                : BrandColors.surface,
+            ? BrandColors.ink.withValues(alpha: .04)
+            : BrandColors.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
           side: BorderSide(
-              color: selected ? BrandColors.brand600 : BrandColors.line,
-              width: selected ? 1.2 : .8),
+            color: selected ? BrandColors.brand600 : BrandColors.line,
+            width: selected ? 1.2 : .8,
+          ),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -1635,32 +1747,43 @@ class _ClinicChip extends StatelessWidget {
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (readonly) ...[
-                Icon(Icons.lock_outline_rounded,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (readonly) ...[
+                  Icon(
+                    Icons.lock_outline_rounded,
                     size: 12,
-                    color: selected ? Colors.white : BrandColors.mut),
-                const SizedBox(width: 4),
-              ] else if (icon != null) ...[
-                Icon(icon, size: 13, color: fg),
-                const SizedBox(width: 5),
-              ],
-              Text(label,
+                    color: selected ? Colors.white : BrandColors.mut,
+                  ),
+                  const SizedBox(width: 4),
+                ] else if (icon != null) ...[
+                  Icon(icon, size: 13, color: fg),
+                  const SizedBox(width: 5),
+                ],
+                Text(
+                  label,
                   style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: fg)),
-              if (count != null) ...[
-                const SizedBox(width: 5),
-                Text('· $count',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: fg,
+                  ),
+                ),
+                if (count != null) ...[
+                  const SizedBox(width: 5),
+                  Text(
+                    '· $count',
                     style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: selected
-                            ? Colors.white.withValues(alpha: .85)
-                            : BrandColors.mut)),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: selected
+                          ? Colors.white.withValues(alpha: .85)
+                          : BrandColors.mut,
+                    ),
+                  ),
+                ],
               ],
-            ]),
+            ),
           ),
         ),
       ),
@@ -1712,8 +1835,7 @@ class _ExpandedCards extends StatelessWidget {
               selected: selected == c.name,
               readonly: readonly.contains(c.name.trim()),
               archived: archived.contains(c.name.trim()),
-              onTap: () =>
-                  onChanged(selected == c.name ? null : c.name),
+              onTap: () => onChanged(selected == c.name ? null : c.name),
             ),
           ],
         ],
@@ -1732,8 +1854,7 @@ class _AllClinicsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // م155 — صفٌّ بهوية الخزينة بدل البطاقة العمودية الصغيرة.
-    final Color border =
-        selected ? BrandColors.brand600 : BrandColors.line;
+    final Color border = selected ? BrandColors.brand600 : BrandColors.line;
     return Material(
       color: selected
           ? BrandColors.brand600.withValues(alpha: .08)
@@ -1747,33 +1868,41 @@ class _AllClinicsCard extends StatelessWidget {
         key: const Key('dr-clinic-card-all'),
         onTap: onTap,
         child: Padding(
-          padding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(children: [
-            Icon(Icons.grid_view_rounded,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Icon(
+                Icons.grid_view_rounded,
                 size: 16,
-                color: selected
-                    ? BrandColors.brand600
-                    : BrandColors.brand),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text('كل العيادات',
+                color: selected ? BrandColors.brand600 : BrandColors.brand,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'كل العيادات',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: BrandColors.brandText)),
-            ),
-            Text('عرض كل المرضى',
-                style: TextStyle(
-                    fontSize: 10.5, color: BrandColors.mut2)),
-            if (selected) ...[
-              const SizedBox(width: 6),
-              Icon(Icons.check_circle_rounded,
-                  size: 15, color: BrandColors.brand600),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: BrandColors.brandText,
+                  ),
+                ),
+              ),
+              Text(
+                'عرض كل المرضى',
+                style: TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+              ),
+              if (selected) ...[
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.check_circle_rounded,
+                  size: 15,
+                  color: BrandColors.brand600,
+                ),
+              ],
             ],
-          ]),
+          ),
         ),
       ),
     );
@@ -1810,14 +1939,13 @@ class _ClinicCard extends StatelessWidget {
     // م155 — صفٌّ بهوية الخزينة (توأم بوابة الهاتف الجديدة): قرص أيقونة
     // + الاسم وسطر الإحصاء يميناً، والدخل بصلاحيته يساراً؛ يبرز بلون
     // العلامة عند الاختيار كفلترٍ قائم.
-    final Color border =
-        selected ? BrandColors.brand600 : BrandColors.line;
+    final Color border = selected ? BrandColors.brand600 : BrandColors.line;
     return Material(
       color: selected
           ? BrandColors.brand600.withValues(alpha: .06)
           : readonly
-              ? BrandColors.ink.withValues(alpha: .04)
-              : BrandColors.surface,
+          ? BrandColors.ink.withValues(alpha: .04)
+          : BrandColors.surface,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
@@ -1827,110 +1955,133 @@ class _ClinicCard extends StatelessWidget {
         key: Key('dr-clinic-card-${card.name}'),
         onTap: onTap,
         child: Padding(
-          padding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          child: Row(children: [
-            // ① قرص الأيقونة — قفلٌ رمادي للقراءة-فقط (كالهاتف حرفياً).
-            Container(
-              width: 26,
-              height: 26,
-              decoration: BoxDecoration(
-                color: readonly
-                    ? BrandColors.ink.withValues(alpha: .08)
-                    : const Color.fromRGBO(27, 94, 71, .1),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            children: [
+              // ① قرص الأيقونة — قفلٌ رمادي للقراءة-فقط (كالهاتف حرفياً).
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: readonly
+                      ? BrandColors.ink.withValues(alpha: .08)
+                      : const Color.fromRGBO(27, 94, 71, .1),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
                   readonly
                       ? Icons.lock_outline_rounded
                       : Icons.home_work_outlined,
                   size: 14,
-                  color: readonly ? BrandColors.mut : BrandColors.brand),
-            ),
-            const SizedBox(width: 8),
-            // ② الاسم + سطر الإحصاء الخفيف.
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(children: [
-                    Flexible(
-                      child: Text(card.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
+                  color: readonly ? BrandColors.mut : BrandColors.brand,
+                ),
+              ),
+              const SizedBox(width: 8),
+              // ② الاسم + سطر الإحصاء الخفيف.
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            card.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
                               color: readonly
                                   ? BrandColors.ink.withValues(alpha: .55)
-                                  : BrandColors.brandText)),
+                                  : BrandColors.brandText,
+                            ),
+                          ),
+                        ),
+                        if (archived) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            key: Key('dr-clinic-arch-badge-${card.name}'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: BrandColors.line.withValues(alpha: .6),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'مؤرشفة',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                color: BrandColors.mut,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (readonly) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            key: Key('dr-clinic-ro-badge-${card.name}'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: BrandColors.ink.withValues(alpha: .07),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'قراءة فقط',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                color: BrandColors.ink.withValues(alpha: .6),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    if (archived) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        key: Key('dr-clinic-arch-badge-${card.name}'),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: BrandColors.line.withValues(alpha: .6),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text('مؤرشفة',
-                            style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w800,
-                                color: BrandColors.mut)),
-                      ),
-                    ],
-                    if (readonly) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        key: Key('dr-clinic-ro-badge-${card.name}'),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: BrandColors.ink.withValues(alpha: .07),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text('قراءة فقط',
-                            style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w800,
-                                color: BrandColors.ink
-                                    .withValues(alpha: .6))),
-                      ),
-                    ],
-                  ]),
-                  const SizedBox(height: 1),
-                  Text(
+                    const SizedBox(height: 1),
+                    Text(
                       '${card.patientCount} مريض · '
                       '${card.visitCount} زيارة هذا الشهر',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                          fontSize: 10,
-                          height: 1.1,
-                          color:
-                              BrandColors.ink.withValues(alpha: .65))),
-                ],
+                        fontSize: 10,
+                        height: 1.1,
+                        color: BrandColors.ink.withValues(alpha: .65),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            // ③ الدخل الشهري — خلف صلاحيته المستقلة (م125 كما كان).
-            if (staffAllowed('clinics.sums'))
-              Text('${n(card.income)} $currency',
+              const SizedBox(width: 8),
+              // ③ الدخل الشهري — خلف صلاحيته المستقلة (م125 كما كان).
+              if (staffAllowed('clinics.sums'))
+                Text(
+                  '${n(card.income)} $currency',
                   textDirection: TextDirection.ltr,
                   style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w900,
-                      color: BrandColors.goldDark,
-                      fontFeatures: [FontFeature.tabularFigures()])),
-            if (selected) ...[
-              const SizedBox(width: 6),
-              Icon(Icons.check_circle_rounded,
-                  size: 15, color: BrandColors.brand600),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w900,
+                    color: BrandColors.goldDark,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              if (selected) ...[
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.check_circle_rounded,
+                  size: 15,
+                  color: BrandColors.brand600,
+                ),
+              ],
             ],
-          ]),
+          ),
         ),
       ),
     );
@@ -1958,8 +2109,10 @@ class _SelectionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sel =
-        [for (final p in rows) if (selectedKeys.contains(pkeyOf(p))) p];
+    final sel = [
+      for (final p in rows)
+        if (selectedKeys.contains(pkeyOf(p))) p,
+    ];
     // يعرض «إلغاء الأرشفة» حين يكون كل المحدَّدين مؤرشفين، و«أرشفة» عداه.
     final allArchived = sel.isNotEmpty && sel.every((p) => p.archived);
     return Container(
@@ -1969,41 +2122,50 @@ class _SelectionBar extends StatelessWidget {
         color: BrandColors.brand600.withValues(alpha: .1),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Row(children: [
-        IconButton(
-          key: const Key('dr-sel-exit'),
-          visualDensity: VisualDensity.compact,
-          onPressed: onExit,
-          icon: const Icon(Icons.close_rounded, size: 18),
-        ),
-        Expanded(
-          child: Text('محدَّد: ${sel.length}',
-              style: const TextStyle(
-                  fontSize: 12.5, fontWeight: FontWeight.w700)),
-        ),
-        if (allArchived)
-          FilledButton.icon(
-            key: const Key('dr-sel-unarchive'),
-            style: FilledButton.styleFrom(
-                backgroundColor: BrandColors.brand600,
-                visualDensity: VisualDensity.compact),
-            onPressed: sel.isEmpty ? null : onUnarchive,
-            icon: const Icon(Icons.unarchive_rounded, size: 15),
-            label: const Text('إلغاء الأرشفة',
-                style: TextStyle(fontSize: 12)),
-          )
-        else
-          FilledButton.icon(
-            key: const Key('dr-sel-archive'),
-            style: FilledButton.styleFrom(
-                backgroundColor: BrandColors.red,
-                visualDensity: VisualDensity.compact),
-            onPressed: sel.isEmpty ? null : onArchive,
-            icon: const Icon(Icons.archive_rounded, size: 15),
-            label:
-                const Text('أرشفة', style: TextStyle(fontSize: 12)),
+      child: Row(
+        children: [
+          IconButton(
+            key: const Key('dr-sel-exit'),
+            visualDensity: VisualDensity.compact,
+            onPressed: onExit,
+            icon: const Icon(Icons.close_rounded, size: 18),
           ),
-      ]),
+          Expanded(
+            child: Text(
+              'محدَّد: ${sel.length}',
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          if (allArchived)
+            FilledButton.icon(
+              key: const Key('dr-sel-unarchive'),
+              style: FilledButton.styleFrom(
+                backgroundColor: BrandColors.brand600,
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: sel.isEmpty ? null : onUnarchive,
+              icon: const Icon(Icons.unarchive_rounded, size: 15),
+              label: const Text(
+                'إلغاء الأرشفة',
+                style: TextStyle(fontSize: 12),
+              ),
+            )
+          else
+            FilledButton.icon(
+              key: const Key('dr-sel-archive'),
+              style: FilledButton.styleFrom(
+                backgroundColor: BrandColors.red,
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: sel.isEmpty ? null : onArchive,
+              icon: const Icon(Icons.archive_rounded, size: 15),
+              label: const Text('أرشفة', style: TextStyle(fontSize: 12)),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -2028,15 +2190,13 @@ class _EmptyList extends StatelessWidget {
           const SizedBox(height: 10),
           Text(
             hasQuery ? 'لا نتائج مطابقة' : 'لا مرضى مسجلين',
-            style: TextStyle(
-                fontSize: 13, color: BrandColors.mut),
+            style: TextStyle(fontSize: 13, color: BrandColors.mut),
           ),
           if (hasQuery) ...[
             const SizedBox(height: 4),
             Text(
               'جرّب تعديل البحث أو الفلتر',
-              style: TextStyle(
-                  fontSize: 11.5, color: BrandColors.faint),
+              style: TextStyle(fontSize: 11.5, color: BrandColors.faint),
             ),
           ],
         ],
@@ -2125,10 +2285,7 @@ class _PatientTileState extends State<_PatientTile> {
             // حد جانبي بديره = بداية RTL (اليمين فيزيائياً).
             border: showBorder
                 ? BorderDirectional(
-                    start: BorderSide(
-                      color: borderColor,
-                      width: 3,
-                    ),
+                    start: BorderSide(color: borderColor, width: 3),
                   )
                 : null,
           ),
@@ -2232,17 +2389,16 @@ class _PatientTileState extends State<_PatientTile> {
                         // عدد الزيارات — شارة رقمية مضغوطة.
                         if (visits > 0)
                           Padding(
-                            padding:
-                                const EdgeInsetsDirectional.only(start: 4),
+                            padding: const EdgeInsetsDirectional.only(start: 4),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 5, vertical: 1),
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
                               decoration: BoxDecoration(
                                 color: widget.isSelected
-                                    ? BrandColors.green
-                                        .withValues(alpha: .12)
-                                    : BrandColors.gold
-                                        .withValues(alpha: .12),
+                                    ? BrandColors.green.withValues(alpha: .12)
+                                    : BrandColors.gold.withValues(alpha: .12),
                                 borderRadius: BorderRadius.circular(7),
                               ),
                               child: Text(
@@ -2260,21 +2416,24 @@ class _PatientTileState extends State<_PatientTile> {
                         // م75 — شارة «مؤرشف» الرمادية (توأم الهاتف :824-839).
                         if (p.archived)
                           Padding(
-                            padding:
-                                const EdgeInsetsDirectional.only(start: 4),
+                            padding: const EdgeInsetsDirectional.only(start: 4),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 5, vertical: 1),
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
                               decoration: BoxDecoration(
-                                color: BrandColors.mut2
-                                    .withValues(alpha: .15),
+                                color: BrandColors.mut2.withValues(alpha: .15),
                                 borderRadius: BorderRadius.circular(6),
                               ),
-                              child: Text('مؤرشف',
-                                  style: TextStyle(
-                                      fontSize: 9,
-                                      color: BrandColors.mut2,
-                                      fontWeight: FontWeight.w600)),
+                              child: Text(
+                                'مؤرشف',
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  color: BrandColors.mut2,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
                           ),
                       ],

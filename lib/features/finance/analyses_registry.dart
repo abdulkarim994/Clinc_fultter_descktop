@@ -34,8 +34,7 @@ import '../patients/patients_logic.dart'
     show LazyIdentityResolver, PhoneResolver, identityOfRow;
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
-import 'analyses_filter.dart'
-    show currentMonthTotal, filterAnalysesRows;
+import 'analyses_filter.dart' show currentMonthTotal, filterAnalysesRows;
 import 'finance_screen.dart' show financeRevProvider;
 import 'money_tables.dart' show moneyTablesProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -52,7 +51,8 @@ const kAnalysesDrawStep = 50;
 /// أولاً بمنع تكرارٍ بالمعرّف — السجل الدائم في «السجلات» لا يصفر أبداً؛
 /// التصفير الشهري صار شأن الخزينة الجديدة وحدها.
 List<Map<String, Object?>> analysesRegistryRows(
-  List<Map<String, Object?>> records) {
+  List<Map<String, Object?>> records,
+) {
   final seen = <String>{};
   final out = <Map<String, Object?>>[
     for (final r in records)
@@ -124,7 +124,8 @@ bool scopedAnalysesReadsEnabled(Map<String, Object?> config) {
 }
 
 final scopedAnalysesReadsProvider = Provider<bool>(
-    (ref) => scopedAnalysesReadsEnabled(ref.watch(appConfigProvider)));
+  (ref) => scopedAnalysesReadsEnabled(ref.watch(appConfigProvider)),
+);
 
 /// ══ م293 — 🔴 وجدولُ الحركات كان يمسح الثلاثةَ **في كلِّ إطار** ══
 ///
@@ -228,7 +229,9 @@ final analysesPhoneIndexProvider = Provider<AnalysesPhoneIndex>((ref) {
   );
 });
 
-final analysesRegistryRowsProvider = Provider<List<Map<String, Object?>>>((ref) {
+final analysesRegistryRowsProvider = Provider<List<Map<String, Object?>>>((
+  ref,
+) {
   if (!ref.watch(scopedAnalysesReadsProvider)) {
     return analysesRegistryRows(ref.watch(moneyTablesProvider).records);
   }
@@ -236,7 +239,8 @@ final analysesRegistryRowsProvider = Provider<List<Map<String, Object?>>>((ref) 
   ref.watch(financeRevProvider);
   ref.watch(patientsRevProvider);
   return analysesRegistryRows(
-      ref.watch(reposProvider).records.getWhereJsonFlagPresent('isAnalysis'));
+    ref.watch(reposProvider).records.getWhereJsonFlagPresent('isAnalysis'),
+  );
 });
 
 /// م154 — شاشة «إيراد التحاليل الثلاثية» داخل السجلات (الهاتف): السجل
@@ -249,8 +253,10 @@ class AnalysesRegistryScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('إيراد التحاليل الثلاثية',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        title: const Text(
+          'إيراد التحاليل الثلاثية',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+        ),
         centerTitle: true,
       ),
       body: ListView(
@@ -274,7 +280,13 @@ class AnalysesRegistryEntry extends StatelessWidget {
       color: GlassColors.of(context).surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .35)),
+        side: BorderSide(
+          color:
+              (GlassColors.active(context)
+                      ? GlassColors.of(context).brandIcon
+                      : GlassColors.of(context).green)
+                  .withValues(alpha: .35),
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -282,22 +294,41 @@ class AnalysesRegistryEntry extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(children: [
-            Icon(Icons.biotech_rounded, size: 18, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text('إيراد التحاليل الثلاثية',
+          child: Row(
+            children: [
+              Icon(
+                Icons.biotech_rounded,
+                size: 18,
+                color: (GlassColors.active(context)
+                    ? GlassColors.of(context).brandIcon
+                    : GlassColors.of(context).green),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'إيراد التحاليل الثلاثية',
                   style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).brandText)),
-            ),
-            Text('السجل الكامل',
-                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2)),
-            const SizedBox(width: 4),
-            Icon(Icons.chevron_right_rounded,
-                size: 18, color: GlassColors.of(context).mut),
-          ]),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: GlassColors.of(context).brandText,
+                  ),
+                ),
+              ),
+              Text(
+                'السجل الكامل',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut2,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: GlassColors.of(context).mut,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -390,7 +421,8 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       if (!mounted) return;
       setState(() {
         _query = v;
-        _drawLimit = widget.drawStep ?? kAnalysesDrawStep; // فلترٌ جديدٌ ⇒ من أوّله
+        _drawLimit =
+            widget.drawStep ?? kAnalysesDrawStep; // فلترٌ جديدٌ ⇒ من أوّله
       });
     });
   }
@@ -413,8 +445,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   /// أي صفٍّ يشاركه الهوية ([rawByCanon]) — فلا يرى المالك رقماً ناقص
   /// الصفر أبداً (بلاغه: «يعرض رقم الهاتف بدون 0 — اجعله بصفر»).
   String _rowPhoneText(_JMap r, AnalysesPhoneIndex ph) {
-    String raw(Object? v) =>
-        '${v ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
+    String raw(Object? v) => '${v ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
     final own = raw(r['phone']);
     if (own.isNotEmpty) return own;
     // م294 — الأبُ بقراءةٍ بالمفتاح الأوّليّ بدل خريطةٍ لكلِّ السجلات.
@@ -442,13 +473,16 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       showAppToast(context, 'لا يمكن فتح الملف: بيانات الصف ناقصة');
       return;
     }
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => PatientProfileScreen(
-        patientName: name,
-        clinic: clinic,
-        identity: identityOfRow(r, idx),
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PatientProfileScreen(
+          patientName: name,
+          patientId: '${r['patient_id'] ?? ''}',
+          clinic: clinic,
+          identity: identityOfRow(r, idx),
+        ),
       ),
-    ));
+    );
   }
 
   @override
@@ -476,7 +510,9 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     return Container(
       key: const Key('anal-reg-card'),
       decoration: BoxDecoration(
-        color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
+        color: (GlassColors.active(context)
+            ? GlassColors.of(context).surface.withValues(alpha: .90)
+            : Colors.white),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: GlassColors.of(context).line, width: .8),
       ),
@@ -486,26 +522,41 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // ── الرأس: أيقونة + الاسم + زر الطباعة ─────────────────────────
-            Row(children: [
-              Icon(Icons.biotech_rounded,
-                  size: 18, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green)),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text('سجلات $kTriAnalysesName',
+            Row(
+              children: [
+                Icon(
+                  Icons.biotech_rounded,
+                  size: 18,
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).brandIcon
+                      : GlassColors.of(context).green),
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    'سجلات $kTriAnalysesName',
                     style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w900,
-                        color: GlassColors.of(context).brandText)),
-              ),
-              IconButton(
-                key: const Key('anal-reg-print'),
-                visualDensity: VisualDensity.compact,
-                tooltip: 'طباعة السجل',
-                icon: Icon(Icons.print_rounded,
-                    size: 17, color: GlassColors.of(context).brandIcon),
-                onPressed: visible.isEmpty ? null : () => _print(visible, cur),
-              ),
-            ]),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                      color: GlassColors.of(context).brandText,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  key: const Key('anal-reg-print'),
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'طباعة السجل',
+                  icon: Icon(
+                    Icons.print_rounded,
+                    size: 17,
+                    color: GlassColors.of(context).brandIcon,
+                  ),
+                  onPressed: visible.isEmpty
+                      ? null
+                      : () => _print(visible, cur),
+                ),
+              ],
+            ),
             const SizedBox(height: 8),
             // ── شريط الفلترة: بحث + طريقة الدفع + العيادة (تتركب معاً) ─────
             _filterBar(clinics),
@@ -520,7 +571,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                         ? 'لا تحاليل مسجلة بعد'
                         : 'لا نتائج مطابقة للفلاتر',
                     key: const Key('anal-reg-empty'),
-                    style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: GlassColors.of(context).mut,
+                    ),
                   ),
                 ),
               )
@@ -530,30 +584,42 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
             // ── التذييل: إجمالي الشهر الميلادي الجاري وحده ─────────────────
             const SizedBox(height: 8),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .08) : const Color.fromRGBO(46, 125, 90, .08)),
+                color: (GlassColors.active(context)
+                    ? GlassColors.of(context).brandIcon.withValues(alpha: .08)
+                    : const Color.fromRGBO(46, 125, 90, .08)),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                    color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .25) : const Color.fromRGBO(46, 125, 90, .25))),
-              ),
-              child: Row(children: [
-                Expanded(
-                  child: Text('إجمالي الشهر الحالي ($month)',
-                      style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: GlassColors.of(context).strong)),
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).brandIcon.withValues(alpha: .25)
+                      : const Color.fromRGBO(46, 125, 90, .25)),
                 ),
-                Text(det ? '${n(total)} $cur' : '—',
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'إجمالي الشهر الحالي ($month)',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: GlassColors.of(context).strong,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    det ? '${n(total)} $cur' : '—',
                     key: const Key('anal-reg-total'),
                     style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w900,
-                        color: GlassColors.of(context).green,
-                        fontFeatures: [FontFeature.tabularFigures()])),
-              ]),
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      color: GlassColors.of(context).green,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -572,11 +638,12 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         isDense: true,
         hintText: 'بحث بالاسم…',
         prefixIcon: const Icon(Icons.search_rounded, size: 16),
-        prefixIconConstraints:
-            const BoxConstraints(minWidth: 30, minHeight: 30),
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 30,
+          minHeight: 30,
+        ),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       ),
       onChanged: _onSearchChanged,
     );
@@ -589,16 +656,28 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         visualDensity: VisualDensity.compact,
         backgroundColor: GlassColors.of(context).surface2,
         foregroundColor: GlassColors.of(context).mut,
-        selectedBackgroundColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).green),
+        selectedBackgroundColor: (GlassColors.active(context)
+            ? GlassColors.of(context).brand600
+            : GlassColors.of(context).green),
         selectedForegroundColor: Colors.white,
-        side: BorderSide(color: GlassColors.of(context).green.withValues(alpha: .40)),
+        side: BorderSide(
+          color: GlassColors.of(context).green.withValues(alpha: .40),
+        ),
       ),
       showSelectedIcon: false,
       segments: const [
-        ButtonSegment(value: 'all', label: Text('الكل', style: segTxt)),
-        ButtonSegment(value: 'cash', label: Text('كاش', style: segTxt)),
         ButtonSegment(
-            value: 'transfer', label: Text('تحويل', style: segTxt)),
+          value: 'all',
+          label: Text('الكل', style: segTxt),
+        ),
+        ButtonSegment(
+          value: 'cash',
+          label: Text('كاش', style: segTxt),
+        ),
+        ButtonSegment(
+          value: 'transfer',
+          label: Text('تحويل', style: segTxt),
+        ),
       ],
       selected: {_mode},
       onSelectionChanged: (s) => setState(() {
@@ -616,22 +695,31 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       decoration: InputDecoration(
         isDense: true,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       ),
       // نمط البنود على النصوص نفسها (يندمج مع الموروث فتبقى عائلة الخط).
       items: [
         DropdownMenuItem(
-            value: '',
-            child: Text('كل العيادات',
-                style: TextStyle(
-                    fontSize: 12, color: GlassColors.of(context).strong))),
+          value: '',
+          child: Text(
+            'كل العيادات',
+            style: TextStyle(
+              fontSize: 12,
+              color: GlassColors.of(context).strong,
+            ),
+          ),
+        ),
         for (final c in clinics)
           DropdownMenuItem(
-              value: c,
-              child: Text(c,
-                  style: TextStyle(
-                      fontSize: 12, color: GlassColors.of(context).strong))),
+            value: c,
+            child: Text(
+              c,
+              style: TextStyle(
+                fontSize: 12,
+                color: GlassColors.of(context).strong,
+              ),
+            ),
+          ),
       ],
       onChanged: (v) => setState(() {
         _clinic = v ?? '';
@@ -654,13 +742,15 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         ],
       );
     }
-    return Row(children: [
-      Expanded(flex: 3, child: search),
-      const SizedBox(width: 8),
-      paySeg,
-      const SizedBox(width: 8),
-      Expanded(flex: 2, child: clinicDd),
-    ]);
+    return Row(
+      children: [
+        Expanded(flex: 3, child: search),
+        const SizedBox(width: 8),
+        paySeg,
+        const SizedBox(width: 8),
+        Expanded(flex: 2, child: clinicDd),
+      ],
+    );
   }
 
   // ── م187 — جدول واحد بهوية «جدول الحركات» في الخزينة ────────────────
@@ -673,7 +763,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   // وتذييل مجموعٍ أخضر. المنطق (الفلاتر/التعديل/الحذف/الطباعة) لم يُمس.
 
   TextStyle _head() => TextStyle(
-      fontSize: 11, fontWeight: FontWeight.w800, color: GlassColors.of(context).mut2);
+    fontSize: 11,
+    fontWeight: FontWeight.w800,
+    color: GlassColors.of(context).mut2,
+  );
 
   /// عرض أعمدة الحركات نفسها: التاريخ/الدفع/القيمة ثابتة والاسم يتمدد.
   double get _wDate => widget.dense ? 74 : 92;
@@ -686,8 +779,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
   int get _fVal => 2;
   double get _wAct => widget.dense ? 34 : 34;
 
-  Widget _movesTable(
-      List<_JMap> rows, String cur, String Function(Object?) n) {
+  Widget _movesTable(List<_JMap> rows, String cur, String Function(Object?) n) {
     // م294 — 🔴 **تعبئةُ الآباء بدفعةٍ واحدةٍ قبل بناءِ الصفوف.**
     //
     // الجدولُ يبني كلَّ صفوفه (حلقةُ `for`)، فبلا هذه السطور تصير الهويةُ
@@ -698,7 +790,10 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     final drawn = rows.length < _drawLimit ? rows.length : _drawLimit;
     {
       final repos = ref.read(reposProvider);
-      ref.read(analysesPhoneIndexProvider).resolver.prefetch(
+      ref
+          .read(analysesPhoneIndexProvider)
+          .resolver
+          .prefetch(
             rows.take(drawn).toList(),
             recordsBatch: (ids) =>
                 repos.records.getByIds(ids).cast<Map<String, Object?>>(),
@@ -726,260 +821,345 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       visibleSum += jsNumOr0(r['amount']);
     }
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      // ── رأس الجدول (هوية الحركات: فواصل واضحة وتوسيط الدفع والقيمة) ──
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: Row(children: [
-          if (widget.showIndex)
-            SizedBox(
-                width: 26,
-                child:
-                    Text('#', style: _head(), textAlign: TextAlign.center)),
-          if (widget.showDate)
-            SizedBox(width: _wDate, child: Text('التاريخ', style: _head())),
-          SizedBox(width: gap),
-          // م190 — شبكة نسبٍ واحدة للرأس وللصفوف (بلاغ المالك: «لا يوجد
-          // تناظر بحجم الأعمدة»): كانت الأسماء والعيادات تتمدد بينما
-          // الهاتف والدفع والقيمة بعروضٍ ثابتة صغيرة، فيتكدّس نصف الجدول
-          // يميناً ويبقى يسارُه فارغاً. النِّسَب أدناه مصدرٌ واحد للاثنين.
-          Expanded(
-              flex: _fName,
-              child: Text('الاسم',
-                  style: _head(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis)),
-          SizedBox(width: gap),
-          // م189 — عمود رقم الهاتف بعد الاسم: يميّز المريض عن سميّه.
-          Expanded(
-              flex: _fPhone,
-              child: Text('الهاتف',
-                  style: _head(),
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis)),
-          SizedBox(width: gap),
-          Expanded(
-              flex: _fClinic,
-              child: Text('العيادة',
-                  style: _head(),
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis)),
-          SizedBox(width: gap),
-          Expanded(
-              flex: _fPay,
-              child: Text('الدفع',
-                  style: _head(), textAlign: TextAlign.center)),
-          SizedBox(width: gap),
-          Expanded(
-              flex: _fVal,
-              child: Text('القيمة',
-                  style: _head(), textAlign: TextAlign.center)),
-          if (canEdit || canDel) SizedBox(width: _wAct),
-        ]),
-      ),
-      Divider(height: 1, color: GlassColors.of(context).line),
-      for (var i = 0; i < drawn; i++) ...[
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // ── رأس الجدول (هوية الحركات: فواصل واضحة وتوسيط الدفع والقيمة) ──
         Padding(
-          padding: EdgeInsets.symmetric(
-              horizontal: 8, vertical: widget.dense ? 5 : 6),
-          child: Row(children: [
-            if (widget.showIndex)
-              SizedBox(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(
+            children: [
+              if (widget.showIndex)
+                SizedBox(
                   width: 26,
-                  child: Text('${i + 1}',
+                  child: Text('#', style: _head(), textAlign: TextAlign.center),
+                ),
+              if (widget.showDate)
+                SizedBox(
+                  width: _wDate,
+                  child: Text('التاريخ', style: _head()),
+                ),
+              SizedBox(width: gap),
+              // م190 — شبكة نسبٍ واحدة للرأس وللصفوف (بلاغ المالك: «لا يوجد
+              // تناظر بحجم الأعمدة»): كانت الأسماء والعيادات تتمدد بينما
+              // الهاتف والدفع والقيمة بعروضٍ ثابتة صغيرة، فيتكدّس نصف الجدول
+              // يميناً ويبقى يسارُه فارغاً. النِّسَب أدناه مصدرٌ واحد للاثنين.
+              Expanded(
+                flex: _fName,
+                child: Text(
+                  'الاسم',
+                  style: _head(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              SizedBox(width: gap),
+              // م189 — عمود رقم الهاتف بعد الاسم: يميّز المريض عن سميّه.
+              Expanded(
+                flex: _fPhone,
+                child: Text(
+                  'الهاتف',
+                  style: _head(),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              SizedBox(width: gap),
+              Expanded(
+                flex: _fClinic,
+                child: Text(
+                  'العيادة',
+                  style: _head(),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              SizedBox(width: gap),
+              Expanded(
+                flex: _fPay,
+                child: Text(
+                  'الدفع',
+                  style: _head(),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              SizedBox(width: gap),
+              Expanded(
+                flex: _fVal,
+                child: Text(
+                  'القيمة',
+                  style: _head(),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              if (canEdit || canDel) SizedBox(width: _wAct),
+            ],
+          ),
+        ),
+        Divider(height: 1, color: GlassColors.of(context).line),
+        for (var i = 0; i < drawn; i++) ...[
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: widget.dense ? 5 : 6,
+            ),
+            child: Row(
+              children: [
+                if (widget.showIndex)
+                  SizedBox(
+                    width: 26,
+                    child: Text(
+                      '${i + 1}',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                          fontSize: fs - 1.5,
-                          fontWeight: FontWeight.w700,
-                          color: GlassColors.of(context).mut2))),
-            if (widget.showDate)
-              SizedBox(
-                width: _wDate,
-                child: Text('${rows[i]['date'] ?? ''}',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
+                        fontSize: fs - 1.5,
+                        fontWeight: FontWeight.w700,
+                        color: GlassColors.of(context).mut2,
+                      ),
+                    ),
+                  ),
+                if (widget.showDate)
+                  SizedBox(
+                    width: _wDate,
+                    child: Text(
+                      '${rows[i]['date'] ?? ''}',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
                         fontSize: fs - 1,
                         fontWeight: FontWeight.w700,
                         color: GlassColors.of(context).ink,
-                        fontFeatures: const [
-                          FontFeature.tabularFigures()
-                        ])),
-              ),
-            SizedBox(width: gap),
-            // م190 — الاسم مفتاحُ ملف المريض (طلب المالك): يفتح ملفه
-            // **بهويته الموروثة** عن زيارته — فيفتح ملف صاحبه لا سميّه.
-            Expanded(
-              flex: _fName,
-              child: InkWell(
-                key: Key('anal-reg-open-${rows[i]['id']}'),
-                onTap: () => _openPatient(rows[i], ph.resolver),
-                child: Text(
-                    '${rows[i]['name'] ?? rows[i]['patient_name'] ?? ''}',
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                SizedBox(width: gap),
+                // م190 — الاسم مفتاحُ ملف المريض (طلب المالك): يفتح ملفه
+                // **بهويته الموروثة** عن زيارته — فيفتح ملف صاحبه لا سميّه.
+                Expanded(
+                  flex: _fName,
+                  child: InkWell(
+                    key: Key('anal-reg-open-${rows[i]['id']}'),
+                    onTap: () => _openPatient(rows[i], ph.resolver),
+                    child: Text(
+                      '${rows[i]['name'] ?? rows[i]['patient_name'] ?? ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: fs,
+                        fontWeight: FontWeight.w700,
+                        color: (GlassColors.active(context)
+                            ? GlassColors.of(context).brandText
+                            : GlassColors.of(context).brand900),
+                        decoration: TextDecoration.underline,
+                        decorationColor: GlassColors.of(
+                          context,
+                        ).brand600.withValues(alpha: .35),
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(width: gap),
+                Expanded(
+                  flex: _fPhone,
+                  child: Text(
+                    _rowPhoneText(rows[i], ph),
+                    key: Key('anal-reg-phone-${rows[i]['id']}'),
+                    textAlign: TextAlign.center,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                        fontSize: fs,
-                        fontWeight: FontWeight.w700,
-                        color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900),
-                        decoration: TextDecoration.underline,
-                        decorationColor:
-                            GlassColors.of(context).brand600.withValues(alpha: .35))),
-              ),
-            ),
-            SizedBox(width: gap),
-            Expanded(
-              flex: _fPhone,
-              child: Text(_rowPhoneText(rows[i], ph),
-                  key: Key('anal-reg-phone-${rows[i]['id']}'),
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
                       fontSize: fs - 1,
                       fontWeight: FontWeight.w700,
                       color: GlassColors.of(context).mut,
-                      fontFeatures: const [FontFeature.tabularFigures()])),
-            ),
-            SizedBox(width: gap),
-            Expanded(
-              flex: _fClinic,
-              child: Text(_rowClinic(rows[i]),
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                SizedBox(width: gap),
+                Expanded(
+                  flex: _fClinic,
+                  child: Text(
+                    _rowClinic(rows[i]),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
                       fontSize: fs - .5,
                       fontWeight: FontWeight.w700,
-                      color: GlassColors.of(context).strong)),
-            ),
-            SizedBox(width: gap),
-            Expanded(
-                flex: _fPay, child: Center(child: _payChip(rows[i]))),
-            SizedBox(width: gap),
-            Expanded(
-              flex: _fVal,
-              child: Text(n(jsNumOr0(rows[i]['amount'])),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
+                      color: GlassColors.of(context).strong,
+                    ),
+                  ),
+                ),
+                SizedBox(width: gap),
+                Expanded(
+                  flex: _fPay,
+                  child: Center(child: _payChip(rows[i])),
+                ),
+                SizedBox(width: gap),
+                Expanded(
+                  flex: _fVal,
+                  child: Text(
+                    n(jsNumOr0(rows[i]['amount'])),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
                       fontSize: fs,
                       fontWeight: FontWeight.w800,
                       color: GlassColors.of(context).green,
-                      fontFeatures: const [
-                        FontFeature.tabularFigures()
-                      ])),
-            ),
-            // م187 — التعديل والحذف في قائمةٍ واحدة مضغوطة: تبقى القدرتان
-            // كما هما (نفس مفاتيح م145) بلا أن يتكسّر إيقاع أعمدة الحركات.
-            if (canEdit || canDel)
-              SizedBox(
-                width: _wAct,
-                child: PopupMenuButton<String>(
-                  key: Key('anal-reg-menu-${rows[i]['id']}'),
-                  tooltip: 'خيارات',
-                  padding: EdgeInsets.zero,
-                  itemBuilder: (_) => [
-                    if (canEdit)
-                      PopupMenuItem(
-                        key: Key('anal-reg-edit-${rows[i]['id']}'),
-                        value: 'edit',
-                        child: const Text('تعديل',
-                            style: TextStyle(fontSize: 12.5)),
-                      ),
-                    if (canDel)
-                      PopupMenuItem(
-                        key: Key('anal-reg-del-${rows[i]['id']}'),
-                        value: 'del',
-                        child: Text('حذف',
-                            style: TextStyle(
-                                fontSize: 12.5, color: GlassColors.of(context).red)),
-                      ),
-                  ],
-                  onSelected: (v) =>
-                      v == 'edit' ? _edit(rows[i]) : _delete(rows[i]),
-                  child: Icon(Icons.more_vert_rounded,
-                      size: 16, color: GlassColors.of(context).mut2),
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
-              ),
-          ]),
-        ),
-        Divider(height: 1, color: GlassColors.of(context).line),
-      ],
-      // ── م316 — زرُّ «عرض المزيد» حين تُطوى بقيّةُ السطور ────────────────
-      if (drawn < rows.length)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Center(
-            child: TextButton.icon(
-              key: const Key('anal-reg-more'),
-              onPressed: () => setState(() => _drawLimit += widget.drawStep ?? kAnalysesDrawStep),
-              icon: Icon(Icons.expand_more_rounded,
-                  size: 18, color: GlassColors.of(context).brandIcon),
-              label: Text(
+                // م187 — التعديل والحذف في قائمةٍ واحدة مضغوطة: تبقى القدرتان
+                // كما هما (نفس مفاتيح م145) بلا أن يتكسّر إيقاع أعمدة الحركات.
+                if (canEdit || canDel)
+                  SizedBox(
+                    width: _wAct,
+                    child: PopupMenuButton<String>(
+                      key: Key('anal-reg-menu-${rows[i]['id']}'),
+                      tooltip: 'خيارات',
+                      padding: EdgeInsets.zero,
+                      itemBuilder: (_) => [
+                        if (canEdit)
+                          PopupMenuItem(
+                            key: Key('anal-reg-edit-${rows[i]['id']}'),
+                            value: 'edit',
+                            child: const Text(
+                              'تعديل',
+                              style: TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        if (canDel)
+                          PopupMenuItem(
+                            key: Key('anal-reg-del-${rows[i]['id']}'),
+                            value: 'del',
+                            child: Text(
+                              'حذف',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: GlassColors.of(context).red,
+                              ),
+                            ),
+                          ),
+                      ],
+                      onSelected: (v) =>
+                          v == 'edit' ? _edit(rows[i]) : _delete(rows[i]),
+                      child: Icon(
+                        Icons.more_vert_rounded,
+                        size: 16,
+                        color: GlassColors.of(context).mut2,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: GlassColors.of(context).line),
+        ],
+        // ── م316 — زرُّ «عرض المزيد» حين تُطوى بقيّةُ السطور ────────────────
+        if (drawn < rows.length)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Center(
+              child: TextButton.icon(
+                key: const Key('anal-reg-more'),
+                onPressed: () => setState(
+                  () => _drawLimit += widget.drawStep ?? kAnalysesDrawStep,
+                ),
+                icon: Icon(
+                  Icons.expand_more_rounded,
+                  size: 18,
+                  color: GlassColors.of(context).brandIcon,
+                ),
+                label: Text(
                   'عرض المزيد — بقي ${rows.length - drawn} من ${rows.length}',
                   style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).brandText)),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: GlassColors.of(context).brandText,
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-      // م155 — صف الإجمالي ختاماً داخل الجدول (مواصفة المالك) — بهوية
-      // تذييل الحركات: كبسولة خضراء ورقمٌ جدوليّ.
-      if (widget.inlineTotal)
-        Container(
-          key: const Key('anal-reg-inline-total'),
-          margin: const EdgeInsets.only(top: 6),
-          padding:
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .08) : const Color.fromRGBO(46, 125, 90, .08)),
-            borderRadius: BorderRadius.circular(10),
-            border:
-                Border.all(color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .25) : const Color.fromRGBO(46, 125, 90, .25))),
-          ),
-          child: Row(children: [
-            // م190 — التذييل بنفس نِسَب الجدول: المجموع يقع تحت عمود
-            // «القيمة» بالضبط (كان بعرضٍ ثابتٍ فينزاح عنه).
-            Expanded(
-              flex: _fName + _fPhone + _fClinic + _fPay,
-              child: Text('المجموع (${rows.length} بند)',
-                  style: TextStyle(
+        // م155 — صف الإجمالي ختاماً داخل الجدول (مواصفة المالك) — بهوية
+        // تذييل الحركات: كبسولة خضراء ورقمٌ جدوليّ.
+        if (widget.inlineTotal)
+          Container(
+            key: const Key('anal-reg-inline-total'),
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).brandIcon.withValues(alpha: .08)
+                  : const Color.fromRGBO(46, 125, 90, .08)),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: (GlassColors.active(context)
+                    ? GlassColors.of(context).brandIcon.withValues(alpha: .25)
+                    : const Color.fromRGBO(46, 125, 90, .25)),
+              ),
+            ),
+            child: Row(
+              children: [
+                // م190 — التذييل بنفس نِسَب الجدول: المجموع يقع تحت عمود
+                // «القيمة» بالضبط (كان بعرضٍ ثابتٍ فينزاح عنه).
+                Expanded(
+                  flex: _fName + _fPhone + _fClinic + _fPay,
+                  child: Text(
+                    'المجموع (${rows.length} بند)',
+                    style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w900,
-                      color: GlassColors.of(context).strong)),
-            ),
-            SizedBox(width: gap * 4),
-            Expanded(
-              flex: _fVal,
-              child: Text(det ? n(visibleSum) : '—',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
+                      color: GlassColors.of(context).strong,
+                    ),
+                  ),
+                ),
+                SizedBox(width: gap * 4),
+                Expanded(
+                  flex: _fVal,
+                  child: Text(
+                    det ? n(visibleSum) : '—',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w900,
                       color: GlassColors.of(context).green,
-                      fontFeatures: [FontFeature.tabularFigures()])),
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                if (canEdit || canDel) SizedBox(width: _wAct),
+              ],
             ),
-            if (canEdit || canDel) SizedBox(width: _wAct),
-          ]),
-        ),
-    ]);
+          ),
+      ],
+    );
   }
 
   /// شارة الطريقة — أخضر للكاش وذهبيٌّ داكن للتحويل (اصطلاح جدول اليوم).
   Widget _payChip(_JMap r) {
     final isCash = r['payment'] == 'كاش';
-    final color = isCash ? GlassColors.of(context).green : (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFF8A6D1B));
+    final color = isCash
+        ? GlassColors.of(context).green
+        : (GlassColors.active(context)
+              ? GlassColors.of(context).orange
+              : const Color(0xFF8A6D1B));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
         color: color.withValues(alpha: .10),
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Text('${r['payment'] ?? ''}',
-          style: TextStyle(
-              fontSize: 10.5, fontWeight: FontWeight.w800, color: color)),
+      child: Text(
+        '${r['payment'] ?? ''}',
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
+          color: color,
+        ),
+      ),
     );
   }
 
@@ -989,45 +1169,57 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     // م191/ب-١ — صفوف إيراد: الحراسة في منطق الفعل لا في إخفاء الزر.
     if (!gateStaff(context, 'records.edit')) return;
     final id = '${r['id']}';
-    final priceCtl =
-        TextEditingController(text: jsNumOr0(r['amount']).toStringAsFixed(0));
+    final priceCtl = TextEditingController(
+      text: jsNumOr0(r['amount']).toStringAsFixed(0),
+    );
     var pay = '${r['payment'] ?? 'كاش'}';
     if (pay != 'كاش' && pay != 'تحويل') pay = 'كاش';
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => StatefulBuilder(
         builder: (dctx, setLocal) => AlertDialog(
-          title: Text('تعديل تحليل — ${r['name'] ?? ''}',
-              style: const TextStyle(fontSize: 14)),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(
-              key: const Key('anal-reg-edit-price'),
-              controller: priceCtl,
-              keyboardType: TextInputType.number,
-              decoration:
-                  const InputDecoration(labelText: 'القيمة', isDense: true),
-            ),
-            const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              key: const Key('anal-reg-edit-pay'),
-              initialValue: pay,
-              decoration: const InputDecoration(
-                  labelText: 'طريقة الدفع', isDense: true),
-              items: const [
-                DropdownMenuItem(value: 'كاش', child: Text('كاش')),
-                DropdownMenuItem(value: 'تحويل', child: Text('تحويل')),
-              ],
-              onChanged: (v) => setLocal(() => pay = v ?? 'كاش'),
-            ),
-          ]),
+          title: Text(
+            'تعديل تحليل — ${r['name'] ?? ''}',
+            style: const TextStyle(fontSize: 14),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                key: const Key('anal-reg-edit-price'),
+                controller: priceCtl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'القيمة',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                key: const Key('anal-reg-edit-pay'),
+                initialValue: pay,
+                decoration: const InputDecoration(
+                  labelText: 'طريقة الدفع',
+                  isDense: true,
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'كاش', child: Text('كاش')),
+                  DropdownMenuItem(value: 'تحويل', child: Text('تحويل')),
+                ],
+                onChanged: (v) => setLocal(() => pay = v ?? 'كاش'),
+              ),
+            ],
+          ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(dctx, false),
-                child: const Text('إلغاء')),
+              onPressed: () => Navigator.pop(dctx, false),
+              child: const Text('إلغاء'),
+            ),
             FilledButton(
-                key: const Key('anal-reg-edit-save'),
-                onPressed: () => Navigator.pop(dctx, true),
-                child: const Text('حفظ')),
+              key: const Key('anal-reg-edit-save'),
+              onPressed: () => Navigator.pop(dctx, true),
+              child: const Text('حفظ'),
+            ),
           ],
         ),
       ),
@@ -1051,17 +1243,24 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       builder: (dctx) => AlertDialog(
         title: const Text('حذف التحليل', style: TextStyle(fontSize: 14)),
         content: Text(
-            'حذف تحليل «${r['analysisName'] ?? r['name'] ?? ''}» بقيمة '
-            '${jsNumOr0(r['amount']).toStringAsFixed(0)}؟'),
+          'حذف تحليل «${r['analysisName'] ?? r['name'] ?? ''}» بقيمة '
+          '${jsNumOr0(r['amount']).toStringAsFixed(0)}؟',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(dctx, false),
-              child: const Text('إلغاء')),
+            onPressed: () => Navigator.pop(dctx, false),
+            child: const Text('إلغاء'),
+          ),
           FilledButton(
-              key: const Key('anal-reg-del-confirm'),
-              style: FilledButton.styleFrom(backgroundColor: (GlassColors.active(context) ? const Color(0xFFB42345) : GlassColors.of(context).red)),
-              onPressed: () => Navigator.pop(dctx, true),
-              child: const Text('حذف')),
+            key: const Key('anal-reg-del-confirm'),
+            style: FilledButton.styleFrom(
+              backgroundColor: (GlassColors.active(context)
+                  ? const Color(0xFFB42345)
+                  : GlassColors.of(context).red),
+            ),
+            onPressed: () => Navigator.pop(dctx, true),
+            child: const Text('حذف'),
+          ),
         ],
       ),
     );
@@ -1105,15 +1304,18 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         'الهاتف',
         'العيادة',
         'الطريقة',
-        'السعر'
+        'السعر',
       ],
       rows: tableRows,
       totRow: ['إجمالي الشهر الحالي', '', '', '', '', '${n(sum)} $cur'],
     );
     if (!mounted) return;
     final msg = await printOrSharePdf(
-        ref.read(dbDirProvider), bytes, 'analyses_registry.pdf',
-        context: context);
+      ref.read(dbDirProvider),
+      bytes,
+      'analyses_registry.pdf',
+      context: context,
+    );
     if (mounted) {
       showAppToast(context, msg);
     }

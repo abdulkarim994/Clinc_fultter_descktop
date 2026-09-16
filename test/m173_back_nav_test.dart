@@ -37,10 +37,12 @@ void main() {
     tester.view.physicalSize = const Size(420, 1200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    final s = ProviderContainer(overrides: [
-      staffAdminSession(),
-      dbDirProvider.overrideWithValue(tmp.path),
-    ]);
+    final s = ProviderContainer(
+      overrides: [
+        staffAdminSession(),
+        dbDirProvider.overrideWithValue(tmp.path),
+      ],
+    );
     final auth = s.read(authServiceProvider);
     await auth.register('doc@clinic.ly', 'secret12');
     await auth.login('doc@clinic.ly', 'secret12', remember: true);
@@ -53,7 +55,8 @@ void main() {
     final repos = s.read(reposProvider);
     // تركيبة بدفعة — لجدول تركيبات الخزينة (المستويان).
     final now = DateTime.now();
-    final ym = '${now.year.toString().padLeft(4, '0')}-'
+    final ym =
+        '${now.year.toString().padLeft(4, '0')}-'
         '${now.month.toString().padLeft(2, '0')}';
     repos.prosthetics.upsertLocal({
       'id': 'p1',
@@ -97,22 +100,25 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('تبويب غير الرئيسية: رجوعٌ يعود للرئيسية لا خروجاً',
-      (tester) async {
+  testWidgets('تبويب غير الرئيسية: رجوعٌ يعود للرئيسية لا خروجاً', (
+    tester,
+  ) async {
     final c = await bootShell(tester);
     await tester.tap(find.text('المالية'));
     await tester.pumpAndSettle();
     expect(c.read(activeTabProvider), 'finance');
 
     await back(tester);
-    expect(c.read(activeTabProvider), 'home',
-        reason: 'الرجوع من تبويبٍ يعيد للرئيسية أولاً');
+    expect(
+      c.read(activeTabProvider),
+      'home',
+      reason: 'الرجوع من تبويبٍ يعيد للرئيسية أولاً',
+    );
     expect(find.byType(DentalApp), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('داخل عيادة: رجوعٌ للبوابة ثم رجوعٌ للرئيسية',
-      (tester) async {
+  testWidgets('داخل عيادة: رجوعٌ للبوابة ثم رجوعٌ للرئيسية', (tester) async {
     final c = await bootShell(tester);
     await tester.tap(find.text('السجلات'));
     await tester.pumpAndSettle();
@@ -120,8 +126,11 @@ void main() {
     await tester.pumpAndSettle();
 
     await back(tester);
-    expect(c.read(openClinicProvider), isNull,
-        reason: 'الرجوع الأول يغلق العيادة (بوابة العيادات)');
+    expect(
+      c.read(openClinicProvider),
+      isNull,
+      reason: 'الرجوع الأول يغلق العيادة (بوابة العيادات)',
+    );
     expect(c.read(activeTabProvider), 'clinics');
 
     await back(tester);
@@ -129,9 +138,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-      'الخزينة: التركيبات ⇒ الحركات ⇒ الخزينة ⇒ المالية ⇒ الرئيسية',
-      (tester) async {
+  testWidgets('الخزينة: التركيبات ⇒ الحركات ⇒ الخزينة ⇒ المالية ⇒ الرئيسية', (
+    tester,
+  ) async {
     final c = await bootShell(tester);
     // فتح المالية ⇒ الخزينة ⇒ تفصيل العيادة.
     await tester.tap(find.text('المالية'));
@@ -149,8 +158,11 @@ void main() {
 
     // رجوع 1: التركيبات ⇒ الحركات (نفس الشاشة).
     await back(tester);
-    expect(find.textContaining('حركات'), findsWidgets,
-        reason: 'عاد لتبويب الحركات داخل شاشة التفصيل');
+    expect(
+      find.textContaining('حركات'),
+      findsWidgets,
+      reason: 'عاد لتبويب الحركات داخل شاشة التفصيل',
+    );
 
     // رجوع 2: مغادرة التفصيل ⇒ شاشة الخزينة.
     await back(tester);
@@ -158,11 +170,17 @@ void main() {
 
     // م191/و — رجوع 3: مغادرة الخزينة ⇒ **تبويب المالية** لا الرئيسية.
     await back(tester);
-    expect(c.read(activeTabProvider), 'finance',
-        reason: 'قسمٌ ماليٌّ فرعي ⇒ رجوع ⇒ تبويب المالية (قرار المالك)');
+    expect(
+      c.read(activeTabProvider),
+      'finance',
+      reason: 'قسمٌ ماليٌّ فرعي ⇒ رجوع ⇒ تبويب المالية (قرار المالك)',
+    );
     expect(find.byKey(const Key('treasury-main')), findsNothing);
-    expect(find.byKey(const Key('fin-seg-treasury')), findsOneWidget,
-        reason: 'قائمة بطاقات المالية ظاهرةٌ بعد المغادرة');
+    expect(
+      find.byKey(const Key('fin-seg-treasury')),
+      findsOneWidget,
+      reason: 'قائمة بطاقات المالية ظاهرةٌ بعد المغادرة',
+    );
 
     // رجوع 4: من التبويب نفسه ⇒ الرئيسية (حلقة م173 الباقية).
     await back(tester);
@@ -170,8 +188,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('تفاصيل حالة تركيبٍ مفتوحة: الرجوع يغلقها أولاً',
-      (tester) async {
+  testWidgets('تفاصيل حالة تركيبٍ مفتوحة: الرجوع يغلقها أولاً', (tester) async {
     await bootShell(tester);
     await tester.tap(find.text('المالية'));
     await tester.pumpAndSettle();
@@ -183,13 +200,19 @@ void main() {
     await tester.pumpAndSettle();
 
     // فتح تفاصيل حالة «وليد» (المستوى الثاني).
-    await tester.tap(find.text('وليد').first, warnIfMissed: false);
+    await tester.tap(
+      find.byKey(const Key('tr2-pros-g-وليد')),
+      warnIfMissed: false,
+    );
     await tester.pumpAndSettle();
 
     // رجوع: تُغلق التفاصيل أولاً — نبقى في جدول التركيبات.
     await back(tester);
-    expect(find.text('وليد'), findsWidgets,
-        reason: 'عاد لقائمة التركيبات لا للحركات');
+    expect(
+      find.text('وليد'),
+      findsWidgets,
+      reason: 'عاد لقائمة التركيبات لا للحركات',
+    );
     // رجوعٌ آخر: التركيبات ⇒ الحركات.
     await back(tester);
     expect(find.textContaining('حركات'), findsWidgets);

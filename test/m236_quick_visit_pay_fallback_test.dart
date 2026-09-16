@@ -58,8 +58,15 @@ void main() {
       'payments': pays,
       'servicePrices': {'حشو': 120},
     });
+    repos.patients.upsertLocal({
+      'id': 'p-ahmed',
+      'patient_id': 'p-ahmed',
+      'name': 'أحمد',
+      'phone': '0911111111',
+    });
     repos.records.upsertLocal({
       'id': 'r1',
+      'patient_id': 'p-ahmed',
       'name': 'أحمد',
       'patient_name': 'أحمد',
       'clinic': 'ع1',
@@ -144,24 +151,23 @@ void main() {
     },
   );
 
-  testWidgets(
-    'م236: الخيارُ الثاني من الارتداد متاحٌ ويُحفظ عند اختياره',
-    (tester) async {
-      await boot(tester, pays: const <String>[]);
-      await pickService(tester);
-      await tester.enterText(find.byKey(const Key('qv-amount')), '90');
-      await settle(tester);
+  testWidgets('م236: الخيارُ الثاني من الارتداد متاحٌ ويُحفظ عند اختياره', (
+    tester,
+  ) async {
+    await boot(tester, pays: const <String>[]);
+    await pickService(tester);
+    await tester.enterText(find.byKey(const Key('qv-amount')), '90');
+    await settle(tester);
 
-      await tester.tap(find.byKey(const Key('qv-pay')), warnIfMissed: false);
-      await settle(tester);
-      await tester.tap(find.text('تحويل').last, warnIfMissed: false);
-      await settle(tester);
-      await tester.tap(find.byKey(const Key('qv-save')), warnIfMissed: false);
-      await settle(tester);
+    await tester.tap(find.byKey(const Key('qv-pay')), warnIfMissed: false);
+    await settle(tester);
+    await tester.tap(find.text('تحويل').last, warnIfMissed: false);
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('qv-save')), warnIfMissed: false);
+    await settle(tester);
 
-      expect('${savedFilling()['payment']}', 'تحويل');
-    },
-  );
+    expect('${savedFilling()['payment']}', 'تحويل');
+  });
 
   testWidgets(
     'م236: طرقُ الدفع المُعرَّفةُ في الإعدادات تسبق الارتداد ولا تُدهَس',

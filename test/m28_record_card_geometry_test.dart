@@ -19,6 +19,7 @@ import 'package:flutter/material.dart' hide Row;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'staff_test_session.dart' show staffAdminSession;
+import 'patient_identity_test_fixture.dart' show stampPatientIdentityFixtures;
 
 void main() {
   late Directory tmp;
@@ -95,6 +96,7 @@ void main() {
       'amount': 1000,
       'payment': 'كاش',
     });
+    stampPatientIdentityFixtures(repos);
     seed.dispose();
 
     await tester.pumpWidget(

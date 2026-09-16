@@ -29,12 +29,14 @@ const List<({String entity, bool nameIsPatient})> kPatientLinkedTables = [
 String _nameKey(Object? v) => normAr('${v ?? ''}'.trim()).trim();
 
 /// معاينةٌ تُعرض على المالك **قبل** أن يقرّر — كم صفّاً ينتقل، وما الأرقام.
+/// م416 — وتسرد المفاتيح الطبية المتعارضة (تُعرض للمراجعة لا تُطمس).
 typedef MergePreview = ({
   int rows,
   Map<String, int> perTable,
   String? fromCode,
   String? intoCode,
   bool medicalConflict,
+  List<String> conflictingKeys,
   bool bothExist,
 });
 
@@ -70,14 +72,16 @@ MergePreview previewMerge(
         if (n > 0) perTable[t] = n;
       }
     }
-    final medicalConflict =
-        a != null && b != null && _medicalConflict(repos, selection, a, b);
+    final conflicts = a != null && b != null
+        ? _medicalConflicts(repos, selection, a, b)
+        : const <String>[];
     return (
       rows: perTable.values.fold<int>(0, (a, b) => a + b),
       perTable: perTable,
       fromCode: _code(a),
       intoCode: _code(b),
-      medicalConflict: medicalConflict,
+      medicalConflict: conflicts.isNotEmpty,
+      conflictingKeys: conflicts,
       bothExist: a != null && b != null,
     );
   } on IdentityDenied {
@@ -87,6 +91,7 @@ MergePreview previewMerge(
       fromCode: null,
       intoCode: null,
       medicalConflict: false,
+      conflictingKeys: const <String>[],
       bothExist: false,
     );
   }
@@ -99,12 +104,14 @@ String? _code(JMap? r) {
 
 /// Preview uses precisely the writer's key mapper, including phone changes.
 /// An ambiguous ownership plan is a warning, never a false 'no conflict'.
-bool _medicalConflict(
+/// م416 — تسرد المفاتيح المتعارضة (تُعرض للمراجعة سريرياً) لا تكتفي بعلمٍ.
+List<String> _medicalConflicts(
   dynamic repos,
   PatientIdentitySelection selection,
   JMap a,
   JMap b,
 ) {
+  final found = <String>{};
   final raw = repos.settings.get('app.config');
   final cfg = raw is Map ? raw : const {};
   String? mapped(String key) => selection.mappedMedicalKey(
@@ -122,7 +129,7 @@ bool _medicalConflict(
       for (final k in m.keys) {
         final dest = mapped('$k');
         if (dest == null || dest == k) continue;
-        if (m.containsKey(dest) || !queued.add(dest)) return true;
+        if (m.containsKey(dest) || !queued.add(dest)) found.add('$kind:$k');
       }
     }
     final plans = repos.settings.valuesWithPrefix('tp:') as Map;
@@ -135,12 +142,12 @@ bool _medicalConflict(
       if (destKey == null) continue;
       final dest = 'tp:$destKey${key.substring(cut)}';
       if (dest == key) continue;
-      if (plans.containsKey(dest) || !queued.add(dest)) return true;
+      if (plans.containsKey(dest) || !queued.add(dest)) found.add(key);
     }
   } on IdentityDenied {
-    return true;
+    found.add('ambiguous');
   }
-  return false;
+  return found.toList()..sort();
 }
 
 /// نتيجةُ الدمج — وكلُّ رفضٍ له علاجُه المختلف.
@@ -152,18 +159,26 @@ enum MergeOutcome {
   codeMismatch,
   readOnly,
   failed,
+
+  /// م416 — بصمة المعاينة لا تطابق النسخة الحالية (تغيّر ملفٌّ من جهاز آخر).
+  stalePreview,
 }
 
 /// 🔴 يدمج [from] في [into] — والرقمُ الباقي [keptCode] **اختيارُ المالك**.
 ///
-/// [keptCode] must normalize to the same valid nonempty code persisted on BOTH
-/// rows. Empty, invalid or differing codes return `codeMismatch` with no writes.
-/// Preview is informational, not authorization; the writer revalidates it.
+/// [keptCode] must normalize to a valid code held by ONE of the two patients
+/// (stage-3 general merge). Preview is informational, not authorization; the
+/// writer revalidates it.
+///
+/// م416 — [previewFingerprint]: حين تُمرَّر، تُقارن ببصمة النسخة الحالية داخل
+/// المعاملة؛ إن اختلفا (تغيّر ملفٌّ من جهاز آخر بعد المعاينة) يُرفض الدمج
+/// بلا كتابة. تركها فارغة يبقي المسار القديم (الكتابة المباشرة بلا معاينة).
 ({MergeOutcome outcome, String? mergeId, int rows}) mergePatients(
   dynamic repos, {
   required String from,
   required String into,
   required String keptCode,
+  String? previewFingerprint,
 }) {
   if (from.trim().isEmpty ||
       into.trim().isEmpty ||
@@ -189,6 +204,14 @@ enum MergeOutcome {
           }
           if (a['id'] == b['id']) {
             return (outcome: MergeOutcome.sameFile, mergeId: null, rows: 0);
+          }
+          // م416 — الموافقة مرتبطة بنسخة المعاينة: بصمةٌ قديمة (تغيّر ملفٌّ
+          // من جهاز آخر بعد فتح المعاينة) تُرفض بلا كتابة. الفحص داخل
+          // المعاملة كي لا يتسرب تغييرٌ بين القراءة والكتابة.
+          if (previewFingerprint != null &&
+              mergePreviewFingerprint(repos, from: from, into: into) !=
+                  previewFingerprint) {
+            return (outcome: MergeOutcome.stalePreview, mergeId: null, rows: 0);
           }
           final applied = mergePatientIdentity(
             repos,
@@ -331,7 +354,20 @@ enum UnmergeOutcome {
   final appliedTarget = Map<String, Object?>.from(
     appliedRegistry['into'] as Map,
   );
-  if (!patientSnapshotEqual(currentSource, appliedRegistry['from']) ||
+  if (currentSource == null ||
+      // م411 — المصدر يُقارن بحقول الهوية لا بلقطة خام: الACK يمسح `_dirty`
+      // ويُلحق `server_seq` على الصف المحذوف، وكلاهما بياناتُ مزامنة لا هوية.
+      // المقارنة الصارمة كانت تُسقط التراجع بعد أول مزامنة ناجحة.
+      !patientSnapshotEqual(
+        patientIdentityFields(
+          Map<String, Object?>.from(currentSource),
+          registry: true,
+        ),
+        patientIdentityFields(
+          Map<String, Object?>.from(appliedRegistry['from'] as Map),
+          registry: true,
+        ),
+      ) ||
       currentTarget == null ||
       !patientSnapshotEqual(
         patientIdentityFields(currentTarget, registry: true),
@@ -510,6 +546,46 @@ enum UnmergeOutcome {
   return (outcome: UnmergeOutcome.done, rows: count);
 }
 
+/// م416 — بصمة نسخة المعاينة: تُربط بها الموافقة، فأيُّ تغييرٍ جوهري من جهاز
+/// آخر (اسم/هاتف/رقم/صفوف/مفاتيح طبية) يبدّلها فيُلغي الموافقة القديمة.
+/// تحتوي معرّفات تقنية فقط — لا PII.
+String mergePreviewFingerprint(
+  dynamic repos, {
+  required String from,
+  required String into,
+}) {
+  final pv = previewMerge(repos, from: from, into: into);
+  String cell(Object? v) => '${v ?? ''}';
+  String rowFp(JMap? r) => r == null
+      ? ''
+      : [
+          cell(r['id']),
+          cell(r['name']),
+          cell(r['phone']),
+          cell(r['phone2']),
+          cell(r['file_code']),
+          cell(r['_mod']),
+        ].join('|');
+  final selection = PatientIdentitySelection(repos);
+  JMap? a, b;
+  try {
+    a = selection.resolve(from, allowLegacy: true)?.cast<String, Object?>();
+    b = selection.resolve(into, allowLegacy: true)?.cast<String, Object?>();
+  } catch (_) {
+    a = null;
+    b = null;
+  }
+  return [
+    rowFp(a),
+    rowFp(b),
+    cell(pv.rows),
+    cell(pv.fromCode),
+    cell(pv.intoCode),
+    pv.conflictingKeys.join(','),
+    cell(pv.medicalConflict),
+  ].join('::');
+}
+
 /// عمليّاتُ الدمج على **هذا الجهاز** — أحدثُها أوّلاً.
 typedef MergeEntry = ({
   String id,
@@ -563,6 +639,9 @@ String mergeOutcomeMessage(MergeOutcome o, {int rows = 0, String into = ''}) {
     case MergeOutcome.readOnly:
       return 'التطبيق في وضع القراءة لانتهاء الاشتراك — جدّد الاشتراك '
           'ليعود التعديل. والقراءة والتصدير يعملان الآن';
+    case MergeOutcome.stalePreview:
+      return 'تغيّر أحد الملفين بعد فتح المعاينة (من جهاز آخر غالباً) — '
+          'راجع المعاينة من جديد ثم أكّد';
     case MergeOutcome.failed:
       return 'تعذّر الدمج ولم يكتمل — تحقق من مساحة الجهاز ثم أعد المحاولة، '
           'وإن تكرر فأبلغ الدعم';

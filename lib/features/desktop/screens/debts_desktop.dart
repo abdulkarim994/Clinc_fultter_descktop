@@ -25,14 +25,12 @@ import '../../../core/widgets/double_confirm.dart' show confirmDelete;
 import '../../archive/month_stats.dart' show sortByDateNewest;
 import '../../finance/debt_actions.dart' hide JMap;
 import '../../finance/debts_section.dart' show debtsClinicFilterProvider;
-import '../../finance/money_tables.dart'
-    show debtsOnlyProvider;
+import '../../finance/money_tables.dart' show debtsOnlyProvider;
 import '../../finance/installment_dialog.dart'
     show showDebtPaymentsDialog, showInstallmentDialog;
 import '../../finance/treasury_logic.dart' show activeInstallments;
-import '../../patients/patient_profile_screen.dart' show PatientProfileScreen;
-import '../../patients/patients_logic.dart'
-    show identityOfRow, navIdentityOf;
+import '../../patients/open_patient_profile.dart' show openPatientProfileByName;
+import '../../patients/patients_logic.dart' show identityOfRow, navIdentityOf;
 import '../../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../../print/reports.dart' show simpleTablePdf;
 import '../../print/treatment_tables.dart' show formatNumber;
@@ -49,8 +47,7 @@ class DesktopDebtsScreen extends ConsumerStatefulWidget {
   const DesktopDebtsScreen({super.key});
 
   @override
-  ConsumerState<DesktopDebtsScreen> createState() =>
-      _DesktopDebtsScreenState();
+  ConsumerState<DesktopDebtsScreen> createState() => _DesktopDebtsScreenState();
 }
 
 class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
@@ -70,7 +67,8 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
     setState(() {});
   }
 
-  void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1400));
+  void _snack(String msg) =>
+      showAppToast(context, msg, duration: const Duration(milliseconds: 1400));
 
   /// منطق الفلترة — نفس _filtered في debts_section.dart حرفياً.
   // م343 — 🔴 الفرزُ **مرّةً لكلِّ قائمةِ ديونٍ جديدة** لا مع كلِّ حرفٍ في البحث.
@@ -107,9 +105,15 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
     }
     final clinic = ref.watch(debtsClinicFilterProvider);
     if (clinic.isNotEmpty) {
-      list = [for (final d in list) if (d['clinic'] == clinic) d];
+      list = [
+        for (final d in list)
+          if (d['clinic'] == clinic) d,
+      ];
     }
-    list = [for (final d in list) if (d['status'] != 'paid') d];
+    list = [
+      for (final d in list)
+        if (d['status'] != 'paid') d,
+    ];
     return list; // مفروزةٌ سلفاً — انظر _sortedDebts
   }
 
@@ -168,16 +172,16 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
                     debt: list[i],
                     cur: cur,
                     index: i,
-                    selected: debtDetail != null &&
-                        debtDetail['id'] == list[i]['id'],
+                    selected:
+                        debtDetail != null && debtDetail['id'] == list[i]['id'],
                     onTap: () => setState(() => _selected = list[i]),
                     onCopyName: () {
-                      Clipboard.setData(ClipboardData(
-                          text: '${list[i]['name'] ?? ''}'));
+                      Clipboard.setData(
+                        ClipboardData(text: '${list[i]['name'] ?? ''}'),
+                      );
                       _snack('نُسخ الاسم');
                     },
-                    onOpenDetail: () =>
-                        setState(() => _selected = list[i]),
+                    onOpenDetail: () => setState(() => _selected = list[i]),
                     onPay: (d) => _openInstallmentDialog(d),
                     onHistory: (d) => _openPayPopup(d),
                   ),
@@ -207,12 +211,14 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
           onDelete: () => _confirmDelete(dd),
           // م181 — هوية الحلّال الموروث من الصف نفسه (لا وسيط اللوحة
           // الخام): دينُ ما قبل م181 بلا هاتفٍ يتبع سجلَّه.
-          onOpenPatient: (name, clinic, _) => _goPatient(name,
-              clinic: clinic,
-              identity: navIdentityOf(ref.read(reposProvider), dd)),
+          onOpenPatient: (name, clinic, _) => _goPatient(
+            name,
+            patientId: '${dd['patient_id'] ?? ''}',
+            clinic: clinic,
+            identity: navIdentityOf(ref.read(reposProvider), dd),
+          ),
           onCopyName: () {
-            Clipboard.setData(
-                ClipboardData(text: '${dd['name'] ?? ''}'));
+            Clipboard.setData(ClipboardData(text: '${dd['name'] ?? ''}'));
             _snack('نُسخ الاسم');
           },
         ),
@@ -243,116 +249,142 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(children: [
-            Expanded(
-              child: SizedBox(
-                height: 36,
-                child: TextField(
-                  key: const Key('desk-debt-search'),
-                  controller: _searchCtl,
-                  style: const TextStyle(fontSize: 12),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: 'بحث بالاسم أو رقم الهاتف...',
-                    hintStyle: TextStyle(
-                        fontSize: 12, color: BrandColors.mut2),
-                    prefixIcon: Icon(Icons.search_rounded,
-                        size: 16, color: BrandColors.mut2),
-                    filled: true,
-                    fillColor: BrandColors.surface2,
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 10),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide:
-                          BorderSide(color: BrandColors.line, width: .8),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 36,
+                  child: TextField(
+                    key: const Key('desk-debt-search'),
+                    controller: _searchCtl,
+                    style: const TextStyle(fontSize: 12),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'بحث بالاسم أو رقم الهاتف...',
+                      hintStyle: TextStyle(
+                        fontSize: 12,
+                        color: BrandColors.mut2,
+                      ),
+                      prefixIcon: Icon(
+                        Icons.search_rounded,
+                        size: 16,
+                        color: BrandColors.mut2,
+                      ),
+                      filled: true,
+                      fillColor: BrandColors.surface2,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(
+                          color: BrandColors.line,
+                          width: .8,
+                        ),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(
+                          color: BrandColors.line,
+                          width: .8,
+                        ),
+                      ),
                     ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide:
-                          BorderSide(color: BrandColors.line, width: .8),
-                    ),
+                    onChanged: (_) => setState(() {}),
                   ),
-                  onChanged: (_) => setState(() {}),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            _DebtClinicFilter(
-              clinics: clinics,
-              selected: clinicFilter,
-              onChanged: (v) =>
-                  ref.read(debtsClinicFilterProvider.notifier).state = v,
-            ),
-            if (debtClinics.isNotEmpty) ...[
               const SizedBox(width: 8),
-              Material(
-                color: BrandColors.gold.withValues(alpha: .08),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  side: BorderSide(
-                      color: BrandColors.gold.withValues(alpha: .3)),
-                ),
-                child: InkWell(
-                  key: const Key('desk-debt-print'),
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => _printMenu(debtClinics, cur),
-                  child: const SizedBox(
-                    width: 38,
-                    height: 36,
-                    child: Icon(Icons.print_rounded,
-                        size: 16, color: BrandColors.goldDark),
+              _DebtClinicFilter(
+                clinics: clinics,
+                selected: clinicFilter,
+                onChanged: (v) =>
+                    ref.read(debtsClinicFilterProvider.notifier).state = v,
+              ),
+              if (debtClinics.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Material(
+                  color: BrandColors.gold.withValues(alpha: .08),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: BorderSide(
+                      color: BrandColors.gold.withValues(alpha: .3),
+                    ),
+                  ),
+                  child: InkWell(
+                    key: const Key('desk-debt-print'),
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => _printMenu(debtClinics, cur),
+                    child: const SizedBox(
+                      width: 38,
+                      height: 36,
+                      child: Icon(
+                        Icons.print_rounded,
+                        size: 16,
+                        color: BrandColors.goldDark,
+                      ),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ]),
+          ),
           if (clinicFilter.isNotEmpty) ...[
             const SizedBox(height: 6),
             Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 10, vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: BoxDecoration(
                 color: BrandColors.gold.withValues(alpha: .08),
                 border: Border.all(
-                    color: BrandColors.gold.withValues(alpha: .2)),
+                  color: BrandColors.gold.withValues(alpha: .2),
+                ),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Row(children: [
-                Text('العيادة:',
-                    style: TextStyle(
-                        fontSize: 11, color: BrandColors.mut)),
-                const SizedBox(width: 6),
-                Text(clinicFilter,
-                    style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: BrandColors.goldDark)),
-                const Spacer(),
-                InkWell(
-                  key: const Key('desk-debt-clinic-clear'),
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () => ref
-                      .read(debtsClinicFilterProvider.notifier)
-                      .state = '',
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: BrandColors.ink.withValues(alpha: .06),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text('✕',
-                        style: TextStyle(
-                            fontSize: 11, color: BrandColors.mut)),
+              child: Row(
+                children: [
+                  Text(
+                    'العيادة:',
+                    style: TextStyle(fontSize: 11, color: BrandColors.mut),
                   ),
-                ),
-              ]),
+                  const SizedBox(width: 6),
+                  Text(
+                    clinicFilter,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: BrandColors.goldDark,
+                    ),
+                  ),
+                  const Spacer(),
+                  InkWell(
+                    key: const Key('desk-debt-clinic-clear'),
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () =>
+                        ref.read(debtsClinicFilterProvider.notifier).state = '',
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: BrandColors.ink.withValues(alpha: .06),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '✕',
+                        style: TextStyle(fontSize: 11, color: BrandColors.mut),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
           const SizedBox(height: 6),
-          Text('$count دين نشط',
-              style: TextStyle(fontSize: 11, color: BrandColors.mut2)),
+          Text(
+            '$count دين نشط',
+            style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+          ),
         ],
       ),
     );
@@ -364,16 +396,24 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
         padding: const EdgeInsets.symmetric(vertical: 56),
         child: Opacity(
           opacity: .4,
-          child: Column(children: [
-            const Icon(Icons.paid_outlined,
-                size: 54, color: BrandColors.gold),
-            const SizedBox(height: 12),
-            Text('لا توجد ديون',
+          child: Column(
+            children: [
+              const Icon(
+                Icons.paid_outlined,
+                size: 54,
+                color: BrandColors.gold,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'لا توجد ديون',
                 style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: BrandColors.ink)),
-          ]),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: BrandColors.ink,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -391,14 +431,18 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
   }
 
   Future<void> _openPayPopup(_JMap debtRow) => showDebtPaymentsDialog(
-        context,
-        ref,
-        debtRow,
-        // م181 — نافذة الدفعات تحلّ الهوية داخلياً (installment_dialog).
-        onOpenPatient: (name, clinic, identity) =>
-            _goPatient(name, clinic: clinic, identity: identity),
-        onChanged: _bump,
-      );
+    context,
+    ref,
+    debtRow,
+    // م181 — نافذة الدفعات تحلّ الهوية داخلياً (installment_dialog).
+    onOpenPatient: (name, clinic, identity) => _goPatient(
+      name,
+      patientId: '${debtRow['patient_id'] ?? ''}',
+      clinic: clinic,
+      identity: identity,
+    ),
+    onChanged: _bump,
+  );
 
   /// توأم _openEditDialog في debts_section.dart.
   Future<void> _openEditDialog(_JMap d) async {
@@ -410,68 +454,81 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
     final notesCtl = TextEditingController(text: '${d['notes'] ?? ''}');
     final originalTotal = jsNumOr0(jsOr(d['totalAmount'], d['total']));
     final totalCtl = TextEditingController(
-        text: originalTotal.toStringAsFixed(0));
+      text: originalTotal.toStringAsFixed(0),
+    );
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {
-          final changed = jsNumOr0(totalCtl.text) > 0 &&
+          final changed =
+              jsNumOr0(totalCtl.text) > 0 &&
               jsNumOr0(totalCtl.text) != originalTotal;
           return AlertDialog(
-            title: const Text('تعديل بيانات الدين',
-                style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w800,
-                    color: BrandColors.goldDark)),
+            title: const Text(
+              'تعديل بيانات الدين',
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w800,
+                color: BrandColors.goldDark,
+              ),
+            ),
             content: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                TextField(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
                     key: const Key('desk-edit-debt-name'),
                     controller: nameCtl,
-                    decoration: const InputDecoration(
-                        labelText: 'اسم المريض')),
-                TextField(
-                  key: const Key('desk-edit-debt-total'),
-                  controller: totalCtl,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                      labelText: 'المبلغ الإجمالي ($cur)'),
-                  onChanged: (_) => setDialogState(() {}),
-                ),
-                if (changed)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 4),
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: Text(
+                    decoration: const InputDecoration(labelText: 'اسم المريض'),
+                  ),
+                  TextField(
+                    key: const Key('desk-edit-debt-total'),
+                    controller: totalCtl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'المبلغ الإجمالي ($cur)',
+                    ),
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                  if (changed)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
                           '⚠ سيتم إعادة حساب المتبقي تلقائياً',
                           style: TextStyle(
-                              fontSize: 11.5,
-                              color: BrandColors.orange)),
+                            fontSize: 11.5,
+                            color: BrandColors.orange,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                TextField(
+                  TextField(
                     key: const Key('desk-edit-debt-phone'),
                     controller: phoneCtl,
                     keyboardType: TextInputType.phone,
-                    decoration:
-                        const InputDecoration(labelText: 'رقم الهاتف')),
-                TextField(
+                    decoration: const InputDecoration(labelText: 'رقم الهاتف'),
+                  ),
+                  TextField(
                     key: const Key('desk-edit-debt-notes'),
                     controller: notesCtl,
                     maxLines: 2,
-                    decoration:
-                        const InputDecoration(labelText: 'ملاحظات')),
-              ]),
+                    decoration: const InputDecoration(labelText: 'ملاحظات'),
+                  ),
+                ],
+              ),
             ),
             actions: [
               TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('إلغاء')),
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('إلغاء'),
+              ),
               FilledButton(
-                  key: const Key('desk-edit-debt-save'),
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('حفظ')),
+                key: const Key('desk-edit-debt-save'),
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('حفظ'),
+              ),
             ],
           );
         },
@@ -485,8 +542,7 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
       name: nameCtl.text,
       phone: phoneCtl.text,
       notes: notesCtl.text,
-      total:
-          jsNumOr0(totalCtl.text) > 0 ? jsNumOr0(totalCtl.text) : null,
+      total: jsNumOr0(totalCtl.text) > 0 ? jsNumOr0(totalCtl.text) : null,
     );
     _bump();
     _snack('تم التحديث');
@@ -503,17 +559,20 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
       config: cfg,
       type: 'debt',
       title: 'مسامحة بالمبلغ المتبقي؟',
-      msg: 'المريض: ${d['name'] ?? '—'}\n'
+      msg:
+          'المريض: ${d['name'] ?? '—'}\n'
           'المتبقي: ${jsNumOr0(d['remaining'])}\n'
           'سيتم تعديل الإجمالي ليعكس المدفوع فعلياً.',
     );
     if (!ok) return;
     final newTotal = forgiveDebt(
-        ref.read(reposProvider), ref.read(appConfigProvider), '${d['id']}');
+      ref.read(reposProvider),
+      ref.read(appConfigProvider),
+      '${d['id']}',
+    );
     if (newTotal == null) return;
     _bump();
-    _snack(
-        'تم مسامحة المريض — الإجمالي الآن: ${formatNumber(newTotal)} $cur');
+    _snack('تم مسامحة المريض — الإجمالي الآن: ${formatNumber(newTotal)} $cur');
   }
 
   /// توأم _confirmDelete في debts_section.dart.
@@ -526,7 +585,8 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
       config: cfg,
       type: 'debt',
       title: 'حذف سجل الدين نهائياً؟',
-      msg: 'المريض: ${d['name'] ?? '—'}\n'
+      msg:
+          'المريض: ${d['name'] ?? '—'}\n'
           'سيتم حذف الدين + السجل الأصلي + كل الدفعات نهائياً.',
     );
     if (!ok) return;
@@ -537,31 +597,21 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
   }
 
   /// توأم _goPatient في debts_section.dart.
-  void _goPatient(String name,
-      {String clinic = '', String identity = ''}) {
-    if (name.isEmpty) return;
-    final repos = ref.read(reposProvider);
-    if (clinic.isEmpty) {
-      for (final d in repos.debts.getAll()) {
-        if ('${d['name'] ?? ''}' == name && jsTruthy(d['clinic'])) {
-          clinic = '${d['clinic']}';
-          break;
-        }
-      }
-    }
-    if (clinic.isEmpty) {
-      for (final r in repos.records.getAll()) {
-        if ('${r['name'] ?? ''}' == name && jsTruthy(r['clinic'])) {
-          clinic = '${r['clinic']}';
-          break;
-        }
-      }
-    }
-    if (clinic.isNotEmpty && mounted) {
-      Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => PatientProfileScreen(
-              patientName: name, clinic: clinic, identity: identity)));
-    }
+  void _goPatient(
+    String name, {
+    String patientId = '',
+    String clinic = '',
+    String identity = '',
+  }) {
+    if (!mounted) return;
+    openPatientProfileByName(
+      context,
+      ref,
+      name,
+      patientId: patientId,
+      clinic: clinic,
+      identity: identity,
+    );
   }
 
   // ── الطباعة ─────────────────────────────────────────────────────────────────
@@ -574,20 +624,26 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
     final v = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('طباعة ديون عيادة',
-            style: TextStyle(
-                fontSize: 13.5, fontWeight: FontWeight.w800)),
+        title: const Text(
+          'طباعة ديون عيادة',
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+        ),
         children: [
           for (final c in clinics)
             SimpleDialogOption(
               key: Key('desk-debt-print-$c'),
               onPressed: () => Navigator.pop(context, c),
-              child: Row(children: [
-                const Icon(Icons.print_rounded,
-                    size: 14, color: BrandColors.goldDark),
-                const SizedBox(width: 8),
-                Text(c, style: const TextStyle(fontSize: 12.5)),
-              ]),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.print_rounded,
+                    size: 14,
+                    color: BrandColors.goldDark,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(c, style: const TextStyle(fontSize: 12.5)),
+                ],
+              ),
             ),
         ],
       ),
@@ -598,17 +654,21 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
 
   Future<void> _printClinicDebts(String clinic, String cur) async {
     final n = formatNumber;
-    final debts = ref
-        .read(reposProvider)
-        .debts
-        .getAll()
-        .where((d) =>
-            d['clinic'] == clinic &&
-            d['status'] != 'paid' &&
-            jsNumOr0(d['remaining']) > 0)
-        .toList()
-      ..sort((a, b) =>
-          '${a['name'] ?? ''}'.compareTo('${b['name'] ?? ''}'));
+    final debts =
+        ref
+            .read(reposProvider)
+            .debts
+            .getAll()
+            .where(
+              (d) =>
+                  d['clinic'] == clinic &&
+                  d['status'] != 'paid' &&
+                  jsNumOr0(d['remaining']) > 0,
+            )
+            .toList()
+          ..sort(
+            (a, b) => '${a['name'] ?? ''}'.compareTo('${b['name'] ?? ''}'),
+          );
     if (debts.isEmpty) {
       _snack('لا توجد ديون متبقية لهذه العيادة');
       return;
@@ -622,9 +682,7 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
       rows.add([
         '${++idx}',
         '${d['name'] ?? '—'}',
-        staffAllowed('patients.phones')
-            ? '${jsOr(d['phone'], '—')}'
-            : '—',
+        staffAllowed('patients.phones') ? '${jsOr(d['phone'], '—')}' : '—',
         '${jsOr(d['service'], '—')}',
         n(jsNumOr0(jsOr(d['totalAmount'], d['total']))),
         n(jsNumOr0(d['paidAmount'])),
@@ -637,16 +695,24 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
       title: 'الديون المتبقية — $clinic',
       subtitle: '${debts.length} مدين · ${getCurrentDate()}',
       headers: const [
-        '#', 'اسم المريض', 'رقم الهاتف', 'الخدمة',
-        'الإجمالي', 'المدفوع', 'المتبقي',
+        '#',
+        'اسم المريض',
+        'رقم الهاتف',
+        'الخدمة',
+        'الإجمالي',
+        'المدفوع',
+        'المتبقي',
       ],
       rows: rows,
       totRow: ['', 'المجموع', '', '', '', '', '${n(totalRem)} $cur'],
     );
     if (!mounted) return;
     final msg = await printOrSharePdf(
-        ref.read(dbDirProvider), bytes, 'debts_$clinic.pdf',
-        context: context);
+      ref.read(dbDirProvider),
+      bytes,
+      'debts_$clinic.pdf',
+      context: context,
+    );
     if (mounted) _snack(msg);
   }
 }
@@ -675,9 +741,10 @@ class _DebtClinicFilter extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(
-              color: active
-                  ? BrandColors.goldDark
-                  : BrandColors.gold.withValues(alpha: .3)),
+            color: active
+                ? BrandColors.goldDark
+                : BrandColors.gold.withValues(alpha: .3),
+          ),
         ),
         child: InkWell(
           key: const Key('desk-debt-clinic-filter'),
@@ -686,29 +753,31 @@ class _DebtClinicFilter extends StatelessWidget {
           child: SizedBox(
             width: 38,
             height: 36,
-            child: Icon(Icons.filter_alt_outlined,
-                size: 16,
-                color:
-                    active ? Colors.white : BrandColors.goldDark),
+            child: Icon(
+              Icons.filter_alt_outlined,
+              size: 16,
+              color: active ? Colors.white : BrandColors.goldDark,
+            ),
           ),
         ),
       ),
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(BrandColors.surface),
         shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12))),
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
       ),
       menuChildren: [
         MenuItemButton(
           key: const Key('desk-debt-cf-all'),
           onPressed: () => onChanged(''),
           leadingIcon: Icon(
-              selected.isEmpty
-                  ? Icons.radio_button_checked_rounded
-                  : Icons.radio_button_off_rounded,
-              size: 15,
-              color: BrandColors.goldDark),
+            selected.isEmpty
+                ? Icons.radio_button_checked_rounded
+                : Icons.radio_button_off_rounded,
+            size: 15,
+            color: BrandColors.goldDark,
+          ),
           child: const Text('الكل', style: TextStyle(fontSize: 12.5)),
         ),
         for (final c in clinics)
@@ -716,11 +785,12 @@ class _DebtClinicFilter extends StatelessWidget {
             key: Key('desk-debt-cf-$c'),
             onPressed: () => onChanged(c),
             leadingIcon: Icon(
-                selected == c
-                    ? Icons.radio_button_checked_rounded
-                    : Icons.radio_button_off_rounded,
-                size: 15,
-                color: BrandColors.goldDark),
+              selected == c
+                  ? Icons.radio_button_checked_rounded
+                  : Icons.radio_button_off_rounded,
+              size: 15,
+              color: BrandColors.goldDark,
+            ),
             child: Text(c, style: const TextStyle(fontSize: 12.5)),
           ),
       ],
@@ -736,29 +806,34 @@ class _DebtHeaderRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget h(String s, int f) => Expanded(
-        flex: f,
-        child: Text(s,
-            maxLines: 1,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w800,
-                color: Colors.white)));
+      flex: f,
+      child: Text(
+        s,
+        maxLines: 1,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
+          color: Colors.white,
+        ),
+      ),
+    );
     return Container(
       decoration: BoxDecoration(
         color: BrandColors.brand600,
-        borderRadius:
-            const BorderRadius.vertical(top: Radius.circular(10)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
       ),
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-      child: Row(children: [
-        h('التاريخ', 14),
-        h('الاسم', 30),
-        h('العيادة', 16),
-        h('الإجمالي', 15),
-        h('المتبقي', 15),
-        const SizedBox(width: 34),
-      ]),
+      child: Row(
+        children: [
+          h('التاريخ', 14),
+          h('الاسم', 30),
+          h('العيادة', 16),
+          h('الإجمالي', 15),
+          h('المتبقي', 15),
+          const SizedBox(width: 34),
+        ],
+      ),
     );
   }
 }
@@ -816,27 +891,29 @@ class _DebtListTileState extends State<_DebtListTile> {
     final bg = widget.selected
         ? BrandColors.gold.withValues(alpha: .10)
         : _hovered
-            ? BrandColors.surface2
-            : widget.index.isOdd
-                ? const Color(0x06000000)
-                : null;
+        ? BrandColors.surface2
+        : widget.index.isOdd
+        ? const Color(0x06000000)
+        : null;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        onSecondaryTapUp: (details) => showDesktopContextMenu(
-          context,
-          details.globalPosition,
-          [
-            CtxItem('نسخ الاسم',
-                icon: Icons.copy_rounded, onTap: widget.onCopyName),
-            CtxItem('فتح التفاصيل',
+        onSecondaryTapUp: (details) =>
+            showDesktopContextMenu(context, details.globalPosition, [
+              CtxItem(
+                'نسخ الاسم',
+                icon: Icons.copy_rounded,
+                onTap: widget.onCopyName,
+              ),
+              CtxItem(
+                'فتح التفاصيل',
                 icon: Icons.info_outline_rounded,
-                onTap: widget.onOpenDetail),
-          ],
-        ),
+                onTap: widget.onOpenDetail,
+              ),
+            ]),
         behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 100),
@@ -844,128 +921,128 @@ class _DebtListTileState extends State<_DebtListTile> {
           decoration: BoxDecoration(
             color: bg,
             border: Border(
-              bottom: const BorderSide(
-                  color: Color(0x11000000), width: .5),
+              bottom: const BorderSide(color: Color(0x11000000), width: .5),
               right: widget.selected
-                  ? BorderSide(
-                      color: BrandColors.gold, width: 2.5)
+                  ? BorderSide(color: BrandColors.gold, width: 2.5)
                   : BorderSide.none,
             ),
           ),
-          padding: const EdgeInsets.symmetric(
-              vertical: 7, horizontal: 6),
-          child: Row(children: [
-            Expanded(
-              flex: 14,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(date,
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 14,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    date,
                     maxLines: 1,
                     style: TextStyle(
-                        fontSize: 9.5,
-                        height: 1.1,
-                        color: BrandColors.ink,
-                        fontFeatures: const [
-                          FontFeature.tabularFigures()
-                        ])),
+                      fontSize: 9.5,
+                      height: 1.1,
+                      color: BrandColors.ink,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
               ),
-            ),
-            Expanded(
-              flex: 30,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Text(name,
+              Expanded(
+                flex: 30,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Text(
+                      name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: paid
-                              ? BrandColors.mut
-                              : BrandColors.brandText)),
-                  if (sub.isNotEmpty)
-                    Text(sub,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: paid ? BrandColors.mut : BrandColors.brandText,
+                      ),
+                    ),
+                    if (sub.isNotEmpty)
+                      Text(
+                        sub,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
-                        style: TextStyle(
-                            fontSize: 9, color: BrandColors.mut2)),
-                ],
+                        style: TextStyle(fontSize: 9, color: BrandColors.mut2),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            Expanded(
-              flex: 16,
-              child: Text('${d['clinic'] ?? ''}',
+              Expanded(
+                flex: 16,
+                child: Text(
+                  '${d['clinic'] ?? ''}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                      fontSize: 10, color: BrandColors.mut)),
-            ),
-            Expanded(
-              flex: 15,
-              child: Text(n(total),
+                  style: TextStyle(fontSize: 10, color: BrandColors.mut),
+                ),
+              ),
+              Expanded(
+                flex: 15,
+                child: Text(
+                  n(total),
                   maxLines: 1,
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                      fontSize: 10.8,
-                      fontWeight: FontWeight.w800,
-                      color: BrandColors.ink,
-                      fontFeatures: const [
-                        FontFeature.tabularFigures()
-                      ])),
-            ),
-            Expanded(
-              flex: 15,
-              child: Text(n(rem),
+                    fontSize: 10.8,
+                    fontWeight: FontWeight.w800,
+                    color: BrandColors.ink,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 15,
+                child: Text(
+                  n(rem),
                   maxLines: 1,
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                      fontSize: 10.8,
-                      fontWeight: FontWeight.w800,
-                      color: rem > 0
-                          ? BrandColors.red
-                          : BrandColors.mut,
-                      fontFeatures: const [
-                        FontFeature.tabularFigures()
-                      ])),
-            ),
-            // زر الدفعة / سجل
-            SizedBox(
-              width: 34,
-              height: 30,
-              child: Material(
-                color: paid
-                    ? BrandColors.green.withValues(alpha: .10)
-                    : BrandColors.gold.withValues(alpha: .14),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(9)),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  key: Key('desk-debt-pay-$id'),
-                  onTap: () {
-                    if (!paid &&
-                        !gateStaff(context, 'debts.pay')) {
-                      return;
-                    }
-                    paid
-                        ? widget.onHistory(d)
-                        : widget.onPay(d);
-                  },
-                  child: Icon(
+                    fontSize: 10.8,
+                    fontWeight: FontWeight.w800,
+                    color: rem > 0 ? BrandColors.red : BrandColors.mut,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              // زر الدفعة / سجل
+              SizedBox(
+                width: 34,
+                height: 30,
+                child: Material(
+                  color: paid
+                      ? BrandColors.green.withValues(alpha: .10)
+                      : BrandColors.gold.withValues(alpha: .14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    key: Key('desk-debt-pay-$id'),
+                    onTap: () {
+                      if (!paid && !gateStaff(context, 'debts.pay')) {
+                        return;
+                      }
+                      paid ? widget.onHistory(d) : widget.onPay(d);
+                    },
+                    child: Icon(
                       paid
                           ? Icons.receipt_long_rounded
                           : Icons.payments_rounded,
                       size: 16,
-                      color: paid
-                          ? BrandColors.green
-                          : BrandColors.goldDark),
+                      color: paid ? BrandColors.green : BrandColors.goldDark,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ]),
+            ],
+          ),
         ),
       ),
     );
@@ -1010,9 +1087,7 @@ class _DebtDetailPanel extends StatelessWidget {
     final total = jsNumOr0(jsOr(d['totalAmount'], d['total']));
     final paidAmt = jsNumOr0(d['paidAmount']);
     final rem = jsNumOr0(d['remaining']);
-    final pct = total > 0
-        ? ((paidAmt / total) * 100).round().clamp(0, 100)
-        : 0;
+    final pct = total > 0 ? ((paidAmt / total) * 100).round().clamp(0, 100) : 0;
     final clinic = '${d['clinic'] ?? ''}'.trim();
     final service = '${d['service'] ?? ''}'.trim();
     final phone = '${d['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
@@ -1026,75 +1101,88 @@ class _DebtDetailPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // رأس
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: paid
-                    ? BrandColors.green.withValues(alpha: .12)
-                    : BrandColors.red.withValues(alpha: .10),
-                border: Border.all(
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: paid
+                      ? BrandColors.green.withValues(alpha: .12)
+                      : BrandColors.red.withValues(alpha: .10),
+                  border: Border.all(
                     color: paid
                         ? BrandColors.green.withValues(alpha: .35)
-                        : BrandColors.red.withValues(alpha: .3)),
+                        : BrandColors.red.withValues(alpha: .3),
+                  ),
+                ),
+                child: Icon(
+                  paid
+                      ? Icons.check_circle_rounded
+                      : Icons.hourglass_bottom_rounded,
+                  size: 22,
+                  color: paid ? BrandColors.green : BrandColors.red,
+                ),
               ),
-              child: Icon(
-                paid
-                    ? Icons.check_circle_rounded
-                    : Icons.hourglass_bottom_rounded,
-                size: 22,
-                color: paid ? BrandColors.green : BrandColors.red,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  GestureDetector(
-                    onTap: onCopyName,
-                    child: Text(name,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    GestureDetector(
+                      onTap: onCopyName,
+                      child: Text(
+                        name,
                         key: const Key('desk-debt-detail-name'),
                         style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w900,
-                            color: BrandColors.goldDark)),
-                  ),
-                  const SizedBox(height: 2),
-                  Text('$date · ${paid ? 'مسدد' : 'نشط'}',
-                      style: TextStyle(
-                          fontSize: 11.5, color: BrandColors.mut2)),
-                ],
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                          color: BrandColors.goldDark,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$date · ${paid ? 'مسدد' : 'نشط'}',
+                      style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.close_rounded, size: 18),
-              color: BrandColors.mut,
-              tooltip: 'إغلاق',
-              onPressed: onClose,
-            ),
-          ]),
+              IconButton(
+                icon: const Icon(Icons.close_rounded, size: 18),
+                color: BrandColors.mut,
+                tooltip: 'إغلاق',
+                onPressed: onClose,
+              ),
+            ],
+          ),
           const SizedBox(height: 14),
 
           // الأعمدة الثلاثة
-          Row(children: [
-            _AmountCell(
+          Row(
+            children: [
+              _AmountCell(
                 label: 'الإجمالي',
                 value: '${n(total)} $cur',
-                color: BrandColors.ink),
-            const SizedBox(width: 6),
-            _AmountCell(
+                color: BrandColors.ink,
+              ),
+              const SizedBox(width: 6),
+              _AmountCell(
                 label: 'المدفوع',
                 value: '${n(paidAmt)} $cur',
-                color: BrandColors.green),
-            const SizedBox(width: 6),
-            _AmountCell(
+                color: BrandColors.green,
+              ),
+              const SizedBox(width: 6),
+              _AmountCell(
                 label: 'المتبقي',
                 value: '${n(rem)} $cur',
-                color: rem > 0 ? BrandColors.red : BrandColors.green),
-          ]),
+                color: rem > 0 ? BrandColors.red : BrandColors.green,
+              ),
+            ],
+          ),
           const SizedBox(height: 10),
 
           // شريط التقدم
@@ -1106,17 +1194,16 @@ class _DebtDetailPanel extends StatelessWidget {
                 child: LinearProgressIndicator(
                   value: pct / 100,
                   minHeight: 7,
-                  backgroundColor:
-                      BrandColors.red.withValues(alpha: .15),
-                  valueColor:
-                      AlwaysStoppedAnimation(BrandColors.green),
+                  backgroundColor: BrandColors.red.withValues(alpha: .15),
+                  valueColor: AlwaysStoppedAnimation(BrandColors.green),
                 ),
               ),
               const SizedBox(height: 3),
-              Text('$pct٪ مسدد',
-                  textAlign: TextAlign.end,
-                  style: TextStyle(
-                      fontSize: 10.5, color: BrandColors.mut2)),
+              Text(
+                '$pct٪ مسدد',
+                textAlign: TextAlign.end,
+                style: TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -1140,16 +1227,16 @@ class _DebtDetailPanel extends StatelessWidget {
                   _FieldRow(label: 'الخدمة', value: service),
                   const SizedBox(height: 6),
                 ],
-                if (staffAllowed('patients.phones') &&
-                    phone.isNotEmpty) ...[
+                if (staffAllowed('patients.phones') && phone.isNotEmpty) ...[
                   _FieldRow(label: 'الهاتف', value: phone),
                   const SizedBox(height: 6),
                 ],
                 if (notes.isNotEmpty)
                   _FieldRow(
-                      label: 'ملاحظات',
-                      value: notes,
-                      color: BrandColors.mut),
+                    label: 'ملاحظات',
+                    value: notes,
+                    color: BrandColors.mut,
+                  ),
               ],
             ),
           ),
@@ -1161,11 +1248,14 @@ class _DebtDetailPanel extends StatelessWidget {
 
           // جدول الأقساط
           if (insts.isNotEmpty) ...[
-            Text('الأقساط والدفعات',
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: BrandColors.brandText)),
+            Text(
+              'الأقساط والدفعات',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: BrandColors.brandText,
+              ),
+            ),
             const SizedBox(height: 6),
             _InstallmentsTable(insts: insts, cur: cur),
           ],
@@ -1175,120 +1265,129 @@ class _DebtDetailPanel extends StatelessWidget {
   }
 
   Widget _buildActionButtons(
-      BuildContext context, _JMap d, bool paid, String phone) {
+    BuildContext context,
+    _JMap d,
+    bool paid,
+    String phone,
+  ) {
     Widget btn({
       required IconData icon,
       required String label,
       required VoidCallback onTap,
       Color? bg,
       Color? fg,
-    }) =>
-        Expanded(
-          child: FilledButton.icon(
-            onPressed: onTap,
-            icon: Icon(icon, size: 15),
-            label: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(label,
-                  style: const TextStyle(fontSize: 11.5)),
-            ),
-            style: FilledButton.styleFrom(
-              backgroundColor: bg ?? BrandColors.brand600,
-              foregroundColor: fg ?? Colors.white,
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 8, vertical: 10),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
-            ),
+    }) => Expanded(
+      child: FilledButton.icon(
+        onPressed: onTap,
+        icon: Icon(icon, size: 15),
+        label: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(label, style: const TextStyle(fontSize: 11.5)),
+        ),
+        style: FilledButton.styleFrom(
+          backgroundColor: bg ?? BrandColors.brand600,
+          foregroundColor: fg ?? Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
           ),
-        );
+        ),
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // صف 1: تسجيل دفعة + الدفعات
-        Row(children: [
-          if (!paid && staffAllowed('debts.pay')) ...[
-            btn(
-              icon: Icons.payments_rounded,
-              label: 'تسجيل دفعة',
-              onTap: onInstallment,
-              bg: BrandColors.goldDark,
-            ),
-            const SizedBox(width: 6),
-          ],
-          btn(
-            icon: Icons.receipt_long_rounded,
-            label: paid ? 'سجل الدفعات' : 'الدفعات',
-            onTap: onPayHistory,
-            bg: BrandColors.surface2,
-            fg: BrandColors.brandText,
-          ),
-        ]),
-        const SizedBox(height: 6),
-        // صف 2: ملف المريض + واتساب
-        Row(children: [
-          if (staffAllowed('patients.view'))
-            btn(
-              icon: Icons.person_rounded,
-              label: 'ملف المريض',
-              onTap: () => onOpenPatient(
-                '${d['name'] ?? ''}',
-                '${d['clinic'] ?? ''}',
-                identityOfRow(d),
+        Row(
+          children: [
+            if (!paid && staffAllowed('debts.pay')) ...[
+              btn(
+                icon: Icons.payments_rounded,
+                label: 'تسجيل دفعة',
+                onTap: onInstallment,
+                bg: BrandColors.goldDark,
               ),
+              const SizedBox(width: 6),
+            ],
+            btn(
+              icon: Icons.receipt_long_rounded,
+              label: paid ? 'سجل الدفعات' : 'الدفعات',
+              onTap: onPayHistory,
               bg: BrandColors.surface2,
               fg: BrandColors.brandText,
             ),
-          // م-تكافؤ — التواصل متاح دائماً (صلاحية patients.phones تحجب
-          // رؤية الرقم في العمود والتفاصيل فقط، لا القدرة على التواصل).
-          if (phone.isNotEmpty) ...[
-            const SizedBox(width: 6),
-            btn(
-              icon: Icons.chat_rounded,
-              label: 'واتساب',
-              onTap: () {
-                final msg = Uri.encodeComponent(
-                    'تذكير بالمبلغ المتبقي ${d['name'] ?? ''} - ${formatNumber(jsNumOr0(d['remaining']))}');
-                launchUrl(
-                  Uri.parse('https://wa.me/$phone?text=$msg'),
-                  mode: LaunchMode.externalApplication,
-                );
-              },
-              bg: const Color(0xFF25D366),
-            ),
           ],
-        ]),
+        ),
+        const SizedBox(height: 6),
+        // صف 2: ملف المريض + واتساب
+        Row(
+          children: [
+            if (staffAllowed('patients.view'))
+              btn(
+                icon: Icons.person_rounded,
+                label: 'ملف المريض',
+                onTap: () => onOpenPatient(
+                  '${d['name'] ?? ''}',
+                  '${d['clinic'] ?? ''}',
+                  identityOfRow(d),
+                ),
+                bg: BrandColors.surface2,
+                fg: BrandColors.brandText,
+              ),
+            // م-تكافؤ — التواصل متاح دائماً (صلاحية patients.phones تحجب
+            // رؤية الرقم في العمود والتفاصيل فقط، لا القدرة على التواصل).
+            if (phone.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              btn(
+                icon: Icons.chat_rounded,
+                label: 'واتساب',
+                onTap: () {
+                  final msg = Uri.encodeComponent(
+                    'تذكير بالمبلغ المتبقي ${d['name'] ?? ''} - ${formatNumber(jsNumOr0(d['remaining']))}',
+                  );
+                  launchUrl(
+                    Uri.parse('https://wa.me/$phone?text=$msg'),
+                    mode: LaunchMode.externalApplication,
+                  );
+                },
+                bg: const Color(0xFF25D366),
+              ),
+            ],
+          ],
+        ),
         // صف 3: إدارة
         if (staffAllowed('debts.manage')) ...[
           const SizedBox(height: 6),
-          Row(children: [
-            btn(
-              icon: Icons.edit_rounded,
-              label: 'تعديل',
-              onTap: onEdit,
-              bg: BrandColors.surface2,
-              fg: BrandColors.brandText,
-            ),
-            if (!paid) ...[
+          Row(
+            children: [
+              btn(
+                icon: Icons.edit_rounded,
+                label: 'تعديل',
+                onTap: onEdit,
+                bg: BrandColors.surface2,
+                fg: BrandColors.brandText,
+              ),
+              if (!paid) ...[
+                const SizedBox(width: 6),
+                btn(
+                  icon: Icons.volunteer_activism_rounded,
+                  label: 'مسامحة',
+                  onTap: onForgive,
+                  bg: BrandColors.orange.withValues(alpha: .15),
+                  fg: BrandColors.orange,
+                ),
+              ],
               const SizedBox(width: 6),
               btn(
-                icon: Icons.volunteer_activism_rounded,
-                label: 'مسامحة',
-                onTap: onForgive,
-                bg: BrandColors.orange.withValues(alpha: .15),
-                fg: BrandColors.orange,
+                icon: Icons.delete_rounded,
+                label: 'حذف',
+                onTap: onDelete,
+                bg: BrandColors.red.withValues(alpha: .12),
+                fg: BrandColors.red,
               ),
             ],
-            const SizedBox(width: 6),
-            btn(
-              icon: Icons.delete_rounded,
-              label: 'حذف',
-              onTap: onDelete,
-              bg: BrandColors.red.withValues(alpha: .12),
-              fg: BrandColors.red,
-            ),
-          ]),
+          ),
         ],
       ],
     );
@@ -1321,26 +1420,28 @@ class _AmountCell extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Text(label,
-                maxLines: 1,
-                style:
-                    TextStyle(fontSize: 9.5, color: BrandColors.mut2)),
+            Text(
+              label,
+              maxLines: 1,
+              style: TextStyle(fontSize: 9.5, color: BrandColors.mut2),
+            ),
             const SizedBox(height: 2),
             FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(value,
-                  maxLines: 1,
-                  key: label == 'المتبقي'
-                      ? const Key('desk-debt-detail-remaining')
-                      : null,
-                  textDirection: TextDirection.ltr,
-                  style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w900,
-                      color: color,
-                      fontFeatures: const [
-                        FontFeature.tabularFigures()
-                      ])),
+              child: Text(
+                value,
+                maxLines: 1,
+                key: label == 'المتبقي'
+                    ? const Key('desk-debt-detail-remaining')
+                    : null,
+                textDirection: TextDirection.ltr,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w900,
+                  color: color,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
             ),
           ],
         ),
@@ -1352,8 +1453,7 @@ class _AmountCell extends StatelessWidget {
 // ── صف حقل المعلومات ─────────────────────────────────────────────────────────
 
 class _FieldRow extends StatelessWidget {
-  const _FieldRow(
-      {required this.label, required this.value, this.color});
+  const _FieldRow({required this.label, required this.value, this.color});
 
   final String label;
   final String value;
@@ -1366,16 +1466,20 @@ class _FieldRow extends StatelessWidget {
       children: [
         SizedBox(
           width: 72,
-          child: Text(label,
-              style:
-                  TextStyle(fontSize: 11, color: BrandColors.mut2)),
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+          ),
         ),
         Expanded(
-          child: Text(value,
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: color ?? BrandColors.ink)),
+          child: Text(
+            value,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: color ?? BrandColors.ink,
+            ),
+          ),
         ),
       ],
     );
@@ -1395,14 +1499,18 @@ class _InstallmentsTable extends StatelessWidget {
     final n = formatNumber;
 
     Widget h(String s, int flex) => Expanded(
-        flex: flex,
-        child: Text(s,
-            maxLines: 1,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                color: Colors.white)));
+      flex: flex,
+      child: Text(
+        s,
+        maxLines: 1,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          color: Colors.white,
+        ),
+      ),
+    );
 
     return Container(
       decoration: BoxDecoration(
@@ -1414,58 +1522,66 @@ class _InstallmentsTable extends StatelessWidget {
         children: [
           Container(
             color: BrandColors.brand700,
-            padding: const EdgeInsets.symmetric(
-                vertical: 7, horizontal: 6),
-            child: Row(children: [
-              h('#', 10),
-              h('التاريخ', 25),
-              h('المبلغ', 22),
-              h('طريقة الدفع', 22),
-            ]),
+            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+            child: Row(
+              children: [
+                h('#', 10),
+                h('التاريخ', 25),
+                h('المبلغ', 22),
+                h('طريقة الدفع', 22),
+              ],
+            ),
           ),
           for (var i = 0; i < insts.length; i++)
             Container(
               color: i.isOdd ? const Color(0x06000000) : null,
-              padding: const EdgeInsets.symmetric(
-                  vertical: 7, horizontal: 6),
-              child: Row(children: [
-                Expanded(
-                  flex: 10,
-                  child: Text('${i + 1}',
+              padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 10,
+                    child: Text(
+                      '${i + 1}',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          color: BrandColors.mut2)),
-                ),
-                Expanded(
-                  flex: 25,
-                  child: Text('${insts[i]['date'] ?? ''}',
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: BrandColors.mut2,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 25,
+                    child: Text(
+                      '${insts[i]['date'] ?? ''}',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                          fontSize: 10.5, color: BrandColors.ink)),
-                ),
-                Expanded(
-                  flex: 22,
-                  child: Text(n(jsNumOr0(insts[i]['amount'])),
+                      style: TextStyle(fontSize: 10.5, color: BrandColors.ink),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 22,
+                    child: Text(
+                      n(jsNumOr0(insts[i]['amount'])),
                       textAlign: TextAlign.center,
                       textDirection: TextDirection.ltr,
                       style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: BrandColors.green,
-                          fontFeatures: const [
-                            FontFeature.tabularFigures()
-                          ])),
-                ),
-                Expanded(
-                  flex: 22,
-                  child: Text('${insts[i]['payment'] ?? '—'}',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: BrandColors.green,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 22,
+                    child: Text(
+                      '${insts[i]['payment'] ?? '—'}',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                          fontSize: 10.5, color: BrandColors.mut)),
-                ),
-              ]),
+                      style: TextStyle(fontSize: 10.5, color: BrandColors.mut),
+                    ),
+                  ),
+                ],
+              ),
             ),
         ],
       ),
