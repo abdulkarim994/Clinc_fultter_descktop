@@ -61,6 +61,12 @@ String fileCodeOutcomeMessage(SetFileCodeOutcome o, String code) {
     case SetFileCodeOutcome.taken:
       return 'الرقم $code مأخوذ لملف آخر (أو لملف محذوف بطاقته ما زالت '
           'بيد أحد). ابحث بالرقم لترى صاحبه، واختر رقماً غيره';
+    case SetFileCodeOutcome.freedFromDeleted:
+      // م418 — التحذير الصريح الذي وعد به القرار: الرقم حُرِّر من ملفٍّ
+      // محذوف — بطاقته المطبوعة القديمة قد تفتح هذا الملف الجديد.
+      return 'تم — رقم الملف الآن $code.\n'
+          '⚠️ هذا الرقم كان لملف محذوف سابقاً — إن كانت بطاقته القديمة '
+          'مطبوعة وبيد أحد، فمسحها سيفتح هذا الملف الجديد. اطبع بطاقة جديدة';
     case SetFileCodeOutcome.noSuchPatient:
       return 'لم يُعثر على هذا الملف — قد يكون أُعيدت تسميته أثناء عملك. '
           'أغلق الملف وافتحه من جديد';

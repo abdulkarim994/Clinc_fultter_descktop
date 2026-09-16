@@ -15,7 +15,7 @@ import '../../core/utils/js_compat.dart';
 import '../../data/db/local_db.dart' show LocalDb;
 import 'clinic_scope.dart' show clinicScopedRemove;
 import 'patients_logic.dart' show IdentityIndex, rowMatchesIdentity;
-import '../xrays/xray_store.dart' show xrayGalleryKey;
+import '../xrays/xray_store.dart' show XrayStore, xrayGalleryKey;
 import '../../data/rates/rate_snapshot.dart';
 import '../../data/repositories/repositories.dart';
 import '../xrays/storage_meter.dart' show StorageMeter;
@@ -267,6 +267,9 @@ int deletePatientData(
   String phone = '',
   required LocalDb db,
   required StorageMeter meter,
+  // م418 — مخزن الأشعة الفعلي: حذف المريض يحذف **ملف الصورة من القرص** لا
+  // صفَّها وحده. التنبيه يعد بشمول الصور — فلا تبقى على الجهاز بلا مالك.
+  XrayStore? xrayStore,
 }) {
   final nm = name.trim();
   if (nm.isEmpty) return 0;
@@ -330,7 +333,14 @@ int deletePatientData(
     }
     final xc = '${x['clinic_id'] ?? x['clinic'] ?? ''}'.trim();
     if (cl.isEmpty || xc.isEmpty || xc == cl) {
-      repos.xrays.delete('${x['id']}');
+      final xid = '${x['id']}';
+      // م418 — احذف ملف الصورة الفعلي مع صفها (الشاهد القبر يتزامن، والملف
+      // يُمحى من القرص — لا يبقى بلا مالك رغم أن التنبيه يعد بشمول الصور).
+      if (xrayStore != null) {
+        xrayStore.deleteXray(xid); // صف + ملف + مصغّرة + مخبأ المصغّرة
+      } else {
+        repos.xrays.delete(xid); // توافق قديم: الصف وحده (بلا مخزن)
+      }
       final rk = '${x['file_key'] ?? x['id'] ?? ''}'.trim();
       if (rk.isNotEmpty && !rk.startsWith('data:')) rowXrayKeys.add(rk);
       touched++;

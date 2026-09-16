@@ -3831,6 +3831,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       phone: idPhone,
       db: ref.read(localDbProvider), // م142 — حارس المحذوف + طابور R2
       meter: meter, // م142 — تحرير الحصة
+      // م418 — مخزن الأشعة الفعلي: يحذف ملفات الصور من القرص مع صفوفها.
+      xrayStore: ref.read(xrayStoreProvider),
     );
     ref.read(configRevProvider.notifier).state++;
     ref.read(patientsRevProvider.notifier).state++;

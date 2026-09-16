@@ -57,10 +57,17 @@ void main() {
     test('🔴 الفهرسُ غيرُ فريدٍ عمداً — التصادمُ لا يُعطّل المزامنة', () {
       // صفٌّ يصل من جهازٍ آخرَ بالرقم نفسِه يجب أن **يُخزَّن**، لا أن يرمي
       // استثناءً يوقف دفعةَ المزامنة كلَّها. والكشفُ وظيفةُ طبقةِ البحث.
-      repos.patients.upsertLocal({'id': 'أ', 'name': 'أ', 'file_code': '102AB'});
+      repos.patients.upsertLocal({
+        'id': 'أ',
+        'name': 'أ',
+        'file_code': '102AB',
+      });
       expect(
-        () => repos.patients
-            .upsertLocal({'id': 'ب', 'name': 'ب', 'file_code': '102AB'}),
+        () => repos.patients.upsertLocal({
+          'id': 'ب',
+          'name': 'ب',
+          'file_code': '102AB',
+        }),
         returnsNormally,
       );
       expect(repos.patients.byFileCode('102AB').length, 2);
@@ -130,25 +137,28 @@ void main() {
   // ══════════════════════════════════════════════════════════════════════
   group('م383 — المزامنة لا تدهس الرقم', () {
     setUp(() {
-      repos.patients.upsertLocal(
-          {'id': 'ليلى', 'name': 'ليلى', 'file_code': '102AB'});
+      repos.patients.upsertLocal({
+        'id': 'ليلى',
+        'name': 'ليلى',
+        'file_code': '102AB',
+      });
     });
 
-    String? codeOf() =>
-        repos.patients.getById('ليلى')?['file_code'] as String?;
+    String? codeOf() => repos.patients.getById('ليلى')?['file_code'] as String?;
 
     test('🔴 حمولةٌ قادمةٌ بلا العمود تُبقي الرقمَ المحليّ', () {
       // صفٌّ «بعيد» لا يذكر رقمَ الملفِّ إطلاقاً.
-      db.upsertRecord('patients', {
-        'id': 'ليلى',
-        'name': 'ليلى المعدَّلة',
-        '_hlc': '9999999999999:1',
-      }, [
-        'id', 'name', '_hlc', 'file_code'
-      ]);
+      db.upsertRecord(
+        'patients',
+        {'id': 'ليلى', 'name': 'ليلى المعدَّلة', '_hlc': '9999999999999:1'},
+        ['id', 'name', '_hlc', 'file_code'],
+      );
       expect(codeOf(), '102AB', reason: 'دُهس الرقمُ بحمولةٍ لا تحمله');
-      expect(repos.patients.getById('ليلى')?['name'], 'ليلى المعدَّلة',
-          reason: 'ما حملته الحمولةُ يجب أن يُطبَّق');
+      expect(
+        repos.patients.getById('ليلى')?['name'],
+        'ليلى المعدَّلة',
+        reason: 'ما حملته الحمولةُ يجب أن يُطبَّق',
+      );
     });
 
     // ملاحظةٌ على شكل الحمولة: `name` حاضرٌ في كلِّ حمولةِ مريضٍ حقيقية
@@ -156,28 +166,36 @@ void main() {
     // الإدراج أوّلاً فيلزمه العمودُ `NOT NULL` حتى حين ينتهي الأمرُ تحديثاً.
     test('حمولةٌ قادمةٌ تحمل رقماً تكتبه', () {
       db.upsertRecord(
-          'patients',
-          {'id': 'ليلى', 'name': 'ليلى', 'file_code': '777CD'},
-          ['id', 'name', 'file_code']);
+        'patients',
+        {'id': 'ليلى', 'name': 'ليلى', 'file_code': '777CD'},
+        ['id', 'name', 'file_code'],
+      );
       expect(codeOf(), '777CD');
     });
 
     test('🔴 حمولةٌ تحمل الرقمَ فارغاً صراحةً تمحوه — وهذا مقصود', () {
       // الفرقُ جوهريّ: «غائبٌ» تعني لا رأيَ لي، و«فارغٌ» تعني احذفه.
       db.upsertRecord(
-          'patients',
-          {'id': 'ليلى', 'name': 'ليلى', 'file_code': null},
-          ['id', 'name', 'file_code']);
+        'patients',
+        {'id': 'ليلى', 'name': 'ليلى', 'file_code': null},
+        ['id', 'name', 'file_code'],
+      );
       expect(codeOf(), isNull);
     });
   });
 
   group('م383 — البحثُ بالرقم', () {
     setUp(() {
-      repos.patients
-          .upsertLocal({'id': 'أحمد', 'name': 'أحمد', 'file_code': '102AB'});
-      repos.patients
-          .upsertLocal({'id': 'خالد', 'name': 'خالد', 'file_code': '1102AB'});
+      repos.patients.upsertLocal({
+        'id': 'أحمد',
+        'name': 'أحمد',
+        'file_code': '102AB',
+      });
+      repos.patients.upsertLocal({
+        'id': 'خالد',
+        'name': 'خالد',
+        'file_code': '1102AB',
+      });
       repos.patients.upsertLocal({'id': 'بلا', 'name': 'بلا'});
     });
 
@@ -213,26 +231,38 @@ void main() {
     });
 
     test('يعيد أعلى تسلسلٍ لا آخرَ مُدخَل', () {
-      repos.patients
-          .upsertLocal({'id': 'أ', 'name': 'أ', 'file_code': '340AB'});
-      repos.patients
-          .upsertLocal({'id': 'ب', 'name': 'ب', 'file_code': '105CD'});
+      repos.patients.upsertLocal({
+        'id': 'أ',
+        'name': 'أ',
+        'file_code': '340AB',
+      });
+      repos.patients.upsertLocal({
+        'id': 'ب',
+        'name': 'ب',
+        'file_code': '105CD',
+      });
       expect(repos.patients.highestFileCodeSeq(), 340);
     });
 
     test('🔴 يشمل المحذوفين — رقمُ ملفٍّ محذوفٍ لا يُعاد منحُه', () {
       // اللاصقةُ المطبوعةُ في جيب المريض لا تُستدعى. فلو أُعيد منحُ الرقم
       // لفتحت بطاقتُه القديمةُ ملفَّ مريضٍ آخر.
-      repos.patients.upsertLocal(
-          {'id': 'أ', 'name': 'أ', 'file_code': '500AB', '_deleted': 1});
+      repos.patients.upsertLocal({
+        'id': 'أ',
+        'name': 'أ',
+        'file_code': '500AB',
+        '_deleted': 1,
+      });
       expect(repos.patients.highestFileCodeSeq(), 500);
     });
 
     test('رقمٌ فاسدٌ في العمود يُتخطّى ولا يُفسد الحساب', () {
-      repos.patients
-          .upsertLocal({'id': 'أ', 'name': 'أ', 'file_code': 'هراء'});
-      repos.patients
-          .upsertLocal({'id': 'ب', 'name': 'ب', 'file_code': '200AB'});
+      repos.patients.upsertLocal({'id': 'أ', 'name': 'أ', 'file_code': 'هراء'});
+      repos.patients.upsertLocal({
+        'id': 'ب',
+        'name': 'ب',
+        'file_code': '200AB',
+      });
       expect(repos.patients.highestFileCodeSeq(), 200);
     });
 
@@ -241,8 +271,11 @@ void main() {
         highestSeq: repos.patients.highestFileCodeSeq(),
         suffix: fileCodeSuffixFor('جهاز-الاستقبال'),
       ).code;
-      repos.patients
-          .upsertLocal({'id': 'منى', 'name': 'منى', 'file_code': code});
+      repos.patients.upsertLocal({
+        'id': 'منى',
+        'name': 'منى',
+        'file_code': code,
+      });
       final hits = repos.patients.byFileCode(code);
       expect(hits.single['name'], 'منى');
     });
@@ -273,8 +306,10 @@ void main() {
 
     test('🔴 ولا يتغيّر حتى بلاحقةِ جهازٍ أخرى (فُتح من جهازٍ ثانٍ)', () {
       final a = repos.patients.assignFileCode('هدى', fingerprint: fp);
-      final b =
-          repos.patients.assignFileCode('هدى', fingerprint: 'جهازٌ-آخرُ-تماماً');
+      final b = repos.patients.assignFileCode(
+        'هدى',
+        fingerprint: 'جهازٌ-آخرُ-تماماً',
+      );
       expect(b, a, reason: 'الرقمُ ملكُ المريضِ لا ملكُ الجهاز');
     });
 
@@ -297,14 +332,20 @@ void main() {
       final db2 = LocalDb.open(p.join(tmp2.path, 'dental_clinic_offline.db'));
       final repos2 = Repositories(db2);
       repos2.patients.upsertLocal({'id': 'وليد', 'name': 'وليد'});
-      final onDeviceB = repos2.patients.assignFileCode('وليد', fingerprint: 'B');
+      final onDeviceB = repos2.patients.assignFileCode(
+        'وليد',
+        fingerprint: 'B',
+      );
       db2.close();
       tmp2.deleteSync(recursive: true);
 
       // التسلسلُ نفسُه (كلاهما أوّلُ مريض) — واللاحقةُ هي ما يفصلهما.
       expect(parseFileCode(onDeviceA)!.seq, parseFileCode(onDeviceB)!.seq);
-      expect(onDeviceA, isNot(onDeviceB),
-          reason: 'لاحقتا الجهازين متطابقتان ⇒ رقمان متطابقان لمريضين');
+      expect(
+        onDeviceA,
+        isNot(onDeviceB),
+        reason: 'لاحقتا الجهازين متطابقتان ⇒ رقمان متطابقان لمريضين',
+      );
     });
 
     // 🔴 تصحيحٌ بعد شواهدَ لم تسقط:
@@ -317,8 +358,11 @@ void main() {
     test('الرقمُ الجديدُ يعلو رقماً موجوداً وصل من جهازٍ آخر', () {
       final suffix = fileCodeSuffixFor(fp);
       final intruder = nextFileCode(highestSeq: null, suffix: suffix).code;
-      repos.patients
-          .upsertLocal({'id': 'دخيل', 'name': 'دخيل', 'file_code': intruder});
+      repos.patients.upsertLocal({
+        'id': 'دخيل',
+        'name': 'دخيل',
+        'file_code': intruder,
+      });
 
       final c = repos.patients.assignFileCode('هدى', fingerprint: fp);
       expect(c, isNot(intruder));
@@ -343,18 +387,33 @@ void main() {
 
   group('م383 — fileCodeTaken (شبكةُ الانحدار) مُختبَرةٌ مباشرةً', () {
     test('يعرف الرقمَ الموجود', () {
-      repos.patients
-          .upsertLocal({'id': 'أ', 'name': 'أ', 'file_code': '300AB'});
+      repos.patients.upsertLocal({
+        'id': 'أ',
+        'name': 'أ',
+        'file_code': '300AB',
+      });
       expect(repos.patients.fileCodeTaken('300AB'), isTrue);
     });
 
     test('🔴 يعدّ رقمَ المحذوفِ مأخوذاً — بخلاف البحث', () {
-      repos.patients.upsertLocal(
-          {'id': 'ب', 'name': 'ب', 'file_code': '301AB', '_deleted': 1});
-      expect(repos.patients.fileCodeTaken('301AB'), isTrue,
-          reason: 'رقمُ محذوفٍ لا يُعاد منحُه');
-      expect(repos.patients.byFileCode('301AB'), isEmpty,
-          reason: 'لكنّه لا يظهر في البحث — والفرقُ مقصود');
+      repos.patients.upsertLocal({
+        'id': 'ب',
+        'name': 'ب',
+        'file_code': '301AB',
+        '_deleted': 1,
+      });
+      // م418 — «حرّر مع تحذير صريح» (قرار المالك): رقم المحذوف يُتحرر للبحث
+      // وللمنح — والكتابة تُبلّغ التحرير (freedFromDeleted) فيُعرض التحذير.
+      expect(
+        repos.patients.fileCodeTaken('301AB'),
+        isFalse,
+        reason: 'م418: رقمُ محذوفٍ يُحرَّر — يُعاد منحُه بتحذير صريح',
+      );
+      expect(
+        repos.patients.byFileCode('301AB'),
+        isEmpty,
+        reason: 'ولا يظهر في البحث — المحذوف مخفيٌّ من القراءة',
+      );
     });
 
     test('رقمٌ لا وجودَ له ليس مأخوذاً', () {
@@ -367,7 +426,7 @@ void main() {
           db.query('SELECT COUNT(*) c FROM $t').first['c']! as int;
       final before = {
         for (final t in ['records', 'debts', 'prosthetics', 'expenses'])
-          t: countOf(t)
+          t: countOf(t),
       };
       repos.patients.assignFileCode('هدى', fingerprint: 'جهاز-الاستقبال');
       for (final e in before.entries) {
@@ -398,7 +457,8 @@ void main() {
         _mod INTEGER DEFAULT 0, _deleted INTEGER DEFAULT 0, data TEXT
       );''');
       raw.execute(
-          "INSERT INTO patients (id, name) VALUES ('مريضٌ قديم', 'مريضٌ قديم');");
+        "INSERT INTO patients (id, name) VALUES ('مريضٌ قديم', 'مريضٌ قديم');",
+      );
     });
 
     tearDown(() {
@@ -432,8 +492,10 @@ void main() {
     test('الهجرةُ تُعاد بلا ضرر (تكرارُ التشغيل آمن)', () {
       runMigrations(SqliteMigrationShim(raw), phoneIdentityEnabled: false);
       expect(
-        () => runMigrations(SqliteMigrationShim(raw),
-            phoneIdentityEnabled: false),
+        () => runMigrations(
+          SqliteMigrationShim(raw),
+          phoneIdentityEnabled: false,
+        ),
         returnsNormally,
       );
       expect(cols().where((c) => c == 'file_code').length, 1);
@@ -466,10 +528,13 @@ void main() {
           db.query('SELECT COUNT(*) c FROM $t').first['c']! as int;
       final before = {
         for (final t in ['records', 'debts', 'prosthetics', 'expenses'])
-          t: countOf(t)
+          t: countOf(t),
       };
-      repos.patients
-          .upsertLocal({'id': 'س', 'name': 'س', 'file_code': '102AB'});
+      repos.patients.upsertLocal({
+        'id': 'س',
+        'name': 'س',
+        'file_code': '102AB',
+      });
       repos.patients.updateLocal('س', {'file_code': '103AB'});
       for (final e in before.entries) {
         expect(countOf(e.key), e.value, reason: 'تغيّر عددُ صفوف ${e.key}');

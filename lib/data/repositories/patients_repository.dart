@@ -229,8 +229,10 @@ class PatientsRepository extends BaseRepository {
       final ownerSql = uid != null
           ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
           : '';
+      // م418 — رقم ملفٍّ محذوفٍ **حرٌّ**: بطاقته المطبوعة لا تفتح أحداً (البحث
+      // يفلتر _deleted=0)، فلا معنى لحجزه إلى الأبد. يُتحرر لملف جديد.
       final rows = db.query(
-        'SELECT 1 FROM patients WHERE file_code = ?$ownerSql LIMIT 1',
+        'SELECT 1 FROM patients WHERE file_code = ? AND _deleted = 0$ownerSql LIMIT 1',
         uid != null ? [code, uid] : [code],
       );
       return rows.isNotEmpty;
@@ -430,23 +432,13 @@ class PatientsRepository extends BaseRepository {
     }
     if (current == code) return SetFileCodeOutcome.unchanged;
 
-    // 🔴 **مأخوذٌ لمريضٍ آخر ⇒ رفضٌ تامّ.** والفحصُ يشمل المحذوفين عمداً
-    //  (`fileCodeTaken`): بطاقةُ مريضٍ حُذف ملفُّه **ما زالت في جيبٍ ما**،
-    //  فإعادةُ منحِ رقمها تجعل ورقةً مطبوعةً تفتح ملفَّ شخصٍ آخر.
+    // م418 — الرقم المحذوف يُتحرر: fileCodeTaken يستثني المحذوفين. لكن نكشف
+    // «كان لملف محذوف» ليعيده المنادي بحذر — بطاقة المحذوف المطبوعة قد تفتح
+    // هذا الملف الجديد إن مُسحت.
+    var freedFromDeleted = false;
     if (fileCodeTaken(code)) {
       // ...إلا إن كان الحاملُ **هو هذا المريضُ نفسُه** في صفٍّ محذوف: مالكٌ
       //  حذف ملفاً ثمّ أعاد إنشاءه بالاسم نفسِه له الحقُّ في رقمِه القديم.
-      //
-      // 🔴 **وقُيس أنّ هذا الفرعَ غيرُ قابلٍ للبلوغ اليوم** (مِسبارٌ حقيقيّ
-      //  لا قراءةُ كود): `upsertLocal` لا يُعيد `_deleted` إلى صفر، فالمريضُ
-      //  المُعادُ بالاسم نفسِه يُرَدُّ بـ`noSuchPatient` قبل الوصولِ هنا.
-      //  ⇒ يبقى الفرعُ **عمداً**: إن أُصلح ذلك الجذرُ (وهو حزمةٌ مستقلّةٌ
-      //  أُبلغ بها) صار هذا هو السلوكَ الصحيحَ بلا تعديلٍ آخر — ولو حُذف
-      //  اليومَ لعاد الرفضُ الخاطئُ حينها بلا أن يلاحظه أحد.
-      //
-      // 🔴 والاستعلامُ هنا مباشرٌ لا عبر [byFileCode]: تلك **تُخفي
-      //  المحذوفين** (وذلك صحيحٌ لوظيفتها — البحث)، فلو اعتمدتُها لعادت
-      //  دائماً فارغةً في هذه الحالةِ بعينها فيُرفض المالكُ بلا سبب.
       var onlySelf = false;
       try {
         final uid = db.getOwnerUid();
@@ -462,6 +454,21 @@ class PatientsRepository extends BaseRepository {
         onlySelf = false; // تعذّرت القراءةُ ⇒ نقول «مأخوذ» لا «حرّ».
       }
       if (!onlySelf) return SetFileCodeOutcome.taken;
+    } else {
+      // الرقم حرٌّ الآن — لكن هل كان لملفٍّ محذوف؟ نكشفه للتحذير.
+      try {
+        final uid = db.getOwnerUid();
+        final ownerSql = uid != null
+            ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+            : '';
+        final deletedHolder = db.queryFirst(
+          'SELECT 1 FROM patients WHERE file_code = ? AND _deleted = 1$ownerSql LIMIT 1',
+          uid != null ? [code, uid] : [code],
+        );
+        freedFromDeleted = deletedHolder != null;
+      } catch (_) {
+        freedFromDeleted = false; // تعذّر الكشف ⇒ نمضي بلا تحذير.
+      }
     }
 
     try {
@@ -471,6 +478,8 @@ class PatientsRepository extends BaseRepository {
     } catch (_) {
       return SetFileCodeOutcome.writeFailed;
     }
+    // م418 — التحرير من محذوفٍ يتقدّم على assigned/replaced ليُعرض التحذير.
+    if (freedFromDeleted) return SetFileCodeOutcome.freedFromDeleted;
     return current == null
         ? SetFileCodeOutcome.assigned
         : SetFileCodeOutcome.replaced;

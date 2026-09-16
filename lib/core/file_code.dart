@@ -238,6 +238,11 @@ enum SetFileCodeOutcome {
   /// 🔴 الرقمُ يحمله مريضٌ آخر (أو ملفٌّ محذوفٌ بطاقتُه ما زالت في جيب).
   taken,
 
+  /// م418 — الرقمُ كان لملفٍّ **محذوفٍ** فحُرِّر لهذا الملف. نجاحٌ لكن
+  /// بتحذيرٍ صريحٍ يعرضه المنادي: بطاقة الملف المحذوف المطبوعة قد تفتح
+  /// هذا الملف الجديد إن مُسحت.
+  freedFromDeleted,
+
   /// لا مريضَ بهذا المعرّف — ملفٌّ حُذف أو أُعيدت تسميتُه في أثناء العمل.
   noSuchPatient,
 
@@ -255,7 +260,9 @@ enum SetFileCodeOutcome {
 bool fileCodeOutcomeIsSuccess(SetFileCodeOutcome o) =>
     o == SetFileCodeOutcome.assigned ||
     o == SetFileCodeOutcome.replaced ||
-    o == SetFileCodeOutcome.unchanged;
+    o == SetFileCodeOutcome.unchanged ||
+    // م418 — تحرير رقم محذوف نجاحٌ (كتب فعلاً) وإن حمل تحذيراً يعرضه المنادي.
+    o == SetFileCodeOutcome.freedFromDeleted;
 
 /// حمولةُ QR التي تُطبع على اللاصقة.
 ///
