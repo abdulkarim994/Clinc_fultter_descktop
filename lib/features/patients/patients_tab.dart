@@ -40,6 +40,8 @@ import 'file_code_scan.dart'
 import 'quick_visit_sheet.dart' show showQuickVisitSheet;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../../core/widgets/double_confirm.dart' show confirmDelete;
+import 'profile_actions.dart' show deletePatientData;
 
 /// Capture before opening an editor. A display name / aggregated first phone is
 /// not an exact selection when several registry rows share that name. Leave
@@ -1645,8 +1647,73 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     );
   }
 
+  /// م421 — حذف ملف مريض (فردي أو جماعي) بنفس سلوك الحذف الكامل داخل الملف:
+  /// deletePatientData بعزل العيادة/الهوية + حذف الصور من الجهاز وR2 (م420).
+  /// يحترم صلاحية patients.delete وتحذير التأكيد المزدوج وتحرير الحصة.
+  Future<void> _deletePatients(List<ClinicPatientRow> pts) async {
+    if (pts.isEmpty) return;
+    if (!gateStaff(context, 'patients.delete')) return; // م191/ب-٢
+    final repos = ref.read(reposProvider);
+    final cfg = ref.read(appConfigProvider);
+    final db = ref.read(localDbProvider);
+    final meter = ref.read(storageMeterProvider);
+    final store = ref.read(xrayStoreProvider);
+    final queue = ref.read(xrayUploadQueueProvider);
+    final syncCtx = ref.read(syncContextProvider);
+    final isMany = pts.length > 1;
+    final first = pts.first.agg;
+    final ok = await confirmDelete(
+      context,
+      config: cfg,
+      type: 'pat',
+      title: isMany
+          ? 'حذف ${pts.length} ملفات مرضى نهائياً؟'
+          : 'حذف ملف المريض «${first.name}» نهائياً؟',
+      msg: 'سيتم حذف كل بيانات ${isMany ? "هؤلاء المرضى" : "هذا المريض"}: '
+          'سجلات العلاج والتركيبات والديون و**صور الأشعة من الجهاز والسحابة**.\n'
+          'لا يمكن التراجع عن هذا الحذف.',
+    );
+    if (!ok || !mounted) return;
+    var deleted = 0;
+    for (final p in pts) {
+      // نفس مسار الحذف الكامل: الهوية + العيادة + رقم الملف الدقيق.
+      final source = patientRenameSource(
+        repos,
+        name: p.agg.name,
+        phone: p.agg.phone,
+        identity: p.agg.identity,
+      );
+      deletePatientData(
+        repos,
+        cfg,
+        name: p.agg.name,
+        patientId: source.patientId ?? '',
+        clinic: p.agg.clinic,
+        identity: p.agg.identity,
+        phone: p.agg.phone,
+        db: db,
+        meter: meter,
+        xrayStore: store,
+        queue: queue, // م420 — حذف حقيقي من R2
+        syncCtx: syncCtx,
+      );
+      deleted++;
+    }
+    _exitSelect();
+    ref.read(configRevProvider.notifier).state++;
+    ref.read(patientsRevProvider.notifier).state++;
+    // متصل ⇒ تصريف طابور حذف R2 فوراً + تبليغ الخادم بالقياس الجديد.
+    if (syncCtx.isOnline()) unawaited(queue?.drainNow() ?? Future.value());
+    unawaited(meter.reportUp());
+    showAppToast(
+      context,
+      deleted == 1 ? 'تم حذف ملف المريض' : 'تم حذف $deleted ملفات مرضى',
+    );
+  }
+
   /// م75 — شريط التحديد: العدد + أرشفة/إلغاء + خروج. يعرض «إلغاء الأرشفة»
   /// حين يكون كل المحدَّدين مؤرشفين، و«أرشفة» فيما عدا ذلك.
+  /// م421 — يضاف زر «حذف» بجانبه: حذف ملف المريض (بلا عودة) مع دعم متعدد.
   Widget _selectionBar(List<ClinicPatientRow> visible) {
     final sel = [
       for (final p in visible)
@@ -1674,6 +1741,21 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
             ),
           ),
+          // م421 — زر حذف الملف (بجانب أرشفة): يظهر دوماً في وضع التحديد.
+          FilledButton.icon(
+            key: const Key('sel-delete'),
+            style: FilledButton.styleFrom(
+              backgroundColor: GlassColors.of(context).red,
+              foregroundColor: GlassColors.active(context)
+                  ? GlassColors.of(context).inkInverse
+                  : null,
+              visualDensity: VisualDensity.compact,
+            ),
+            onPressed: sel.isEmpty ? null : () => _deletePatients(sel),
+            icon: const Icon(Icons.delete_outline_rounded, size: 16),
+            label: const Text('حذف', style: TextStyle(fontSize: 12.5)),
+          ),
+          const SizedBox(width: 6),
           if (allArchived)
             FilledButton.icon(
               key: const Key('sel-unarchive'),
@@ -1840,6 +1922,16 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                   Icons.archive_rounded,
                   'أرشفة المريض',
                   () => _confirmArchive([p]),
+                ),
+              // م421 — «حذف المريض» آخر عنصر (طلب المالك): نفس سلوك حذف
+              // الملف الموجود داخل ملف المريض — حذف كامل بلا عودة مع الصور
+              // من الجهاز والسحابة (م420). يظهر بصلاحية patients.delete.
+              if (staffAllowed('patients.delete'))
+                action(
+                  Key('act-delete-$name'),
+                  Icons.delete_forever_rounded,
+                  'حذف المريض',
+                  () => _deletePatients([p]),
                 ),
               const SizedBox(height: 8),
             ],
