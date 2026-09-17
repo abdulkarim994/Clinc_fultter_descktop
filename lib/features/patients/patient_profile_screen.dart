@@ -30,6 +30,7 @@ import 'file_code_field.dart' show patientRowFor;
 import '../../core/device/hardware_id.dart' show HardwareId;
 import '../../data/rates/rate_snapshot.dart' show resolveDoctorPct;
 import '../../core/widgets/double_confirm.dart';
+import '../../core/widgets/fast_pick_sheet.dart' show showFastPickSheet;
 import '../archive/month_stats.dart' show byDateNewestFirst;
 import '../finance/installment_dialog.dart'
     show showDebtPaymentsDialog, showInstallmentDialog;
@@ -2765,7 +2766,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                 // ── ٥) قائمة ⋮ قرب الحافة اليسرى (فجوة ٦ نقاط فقط) ──
                 SizedBox(
                   width: 30,
-                  child: PopupMenuButton<String>(
+                  // م419 — ورقة سفلية سريعة بدل PopupMenuButton (بلاغ المالك:
+                  // «الخيارات بتفتح ببطء — تصميم النافذة الجانبية المنبثقة»).
+                  // تفتح من أسفل الشاشة وتُبنى كسولاً فتفتح أسرع. نفس
+                  // المفاتيح (rr-kebab/rr-edit/rr-teeth/rr-note/rr-del) ونفس
+                  // الإجراءات حرفياً — لا يتغيّر سلوكٌ غير السرعة والموضع.
+                  child: IconButton(
                     key: Key('rr-kebab-$i'),
                     tooltip: 'خيارات',
                     padding: EdgeInsets.zero,
@@ -2774,7 +2780,44 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                       size: 17,
                       color: GlassColors.of(context).mut2,
                     ),
-                    onSelected: (v) {
+                    onPressed: () async {
+                      final options = <String>[
+                        'edit-value',
+                        'select-teeth',
+                        'quick-info',
+                        if (linkedDebt != null) 'debt',
+                        'delete',
+                      ];
+                      // مفاتيح العناصر بنفس ترتيب options (عقد الاختبارات م11).
+                      final keys = <Key>[
+                        Key('rr-edit-$i'),
+                        Key('rr-teeth-$i'),
+                        Key('rr-note-$i'),
+                        if (linkedDebt != null) Key('rr-debt-$i'),
+                        Key('rr-del-$i'),
+                      ];
+                      final v = await showFastPickSheet<String>(
+                        context,
+                        title: 'خيارات السجل',
+                        options: options,
+                        itemKeys: keys,
+                        label: (o) => switch (o) {
+                          'edit-value' => 'تعديل القيمة',
+                          'select-teeth' => 'تحديد الأسنان المعالجة',
+                          'quick-info' => 'معلومات مختصرة',
+                          'debt' => 'الدين المرتبط',
+                          _ => 'حذف السجل',
+                        },
+                        icon: (o) => switch (o) {
+                          'edit-value' => Icons.edit_rounded,
+                          'select-teeth' => Icons.mood_rounded,
+                          'quick-info' => Icons.sticky_note_2_outlined,
+                          'debt' => Icons.error_outline_rounded,
+                          _ => Icons.delete_outline_rounded,
+                        },
+                        isDestructive: (o) => o == 'delete',
+                      );
+                      if (v == null || !mounted) return;
                       switch (v) {
                         case 'edit-value':
                           _editEntryAmount(e);
@@ -2796,104 +2839,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           _deleteEntry(e);
                       }
                     },
-                    itemBuilder: (context) => [
-                      PopupMenuItem(
-                        key: Key('rr-edit-$i'),
-                        value: 'edit-value',
-                        child: const Row(
-                          children: [
-                            Icon(Icons.edit_rounded, size: 15),
-                            SizedBox(width: 8),
-                            Text(
-                              'تعديل القيمة',
-                              style: TextStyle(fontSize: 12.5),
-                            ),
-                          ],
-                        ),
-                      ),
-                      PopupMenuItem(
-                        key: Key('rr-teeth-$i'),
-                        value: 'select-teeth',
-                        child: const Row(
-                          children: [
-                            Icon(Icons.mood_rounded, size: 15),
-                            SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                'تحديد الأسنان المعالجة',
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12.5),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      // معلومات مختصرة (قرار المالك — ميزة الملاحظات
-                      // المختصرة): عرض/تعديل ملاحظة هذا الصف وحده.
-                      PopupMenuItem(
-                        key: Key('rr-note-$i'),
-                        value: 'quick-info',
-                        child: const Row(
-                          children: [
-                            Icon(Icons.sticky_note_2_outlined, size: 15),
-                            SizedBox(width: 8),
-                            Text(
-                              'معلومات مختصرة',
-                              style: TextStyle(fontSize: 12.5),
-                            ),
-                          ],
-                        ),
-                      ),
-                      // v50 — «طباعة تقرير الأسنان» أُزيلت نهائياً من
-                      // القائمة بطلب المالك.
-                      if (linkedDebt != null)
-                        PopupMenuItem(
-                          value: 'debt',
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.error_outline_rounded,
-                                size: 15,
-                                color: (GlassColors.active(context)
-                                    ? GlassColors.of(context).brandIcon
-                                    : const Color(0xFF0E7490)),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'الدين المرتبط',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: (GlassColors.active(context)
-                                      ? GlassColors.of(context).brandIcon
-                                      : const Color(0xFF0E7490)),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      const PopupMenuDivider(height: 6),
-                      PopupMenuItem(
-                        key: Key('rr-del-$i'),
-                        value: 'delete',
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.delete_outline_rounded,
-                              size: 15,
-                              color: GlassColors.of(context).red,
-                            ),
-                            SizedBox(width: 8),
-                            Text(
-                              'حذف السجل',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: GlassColors.of(context).red,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
                   ),
                 ),
               ],
@@ -3833,6 +3778,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       meter: meter, // م142 — تحرير الحصة
       // م418 — مخزن الأشعة الفعلي: يحذف ملفات الصور من القرص مع صفوفها.
       xrayStore: ref.read(xrayStoreProvider),
+      // م420 — 🔴 طابور R2 + سياق المزامنة: ليمسّ الحذفُ الكائناتِ السحابية
+      // لا ملفاتِ الجهاز وحدها (بلاغ المالك: الصور باقية في النسخ الاحتياطي).
+      queue: ref.read(xrayUploadQueueProvider),
+      syncCtx: ref.read(syncContextProvider),
     );
     ref.read(configRevProvider.notifier).state++;
     ref.read(patientsRevProvider.notifier).state++;

@@ -26,6 +26,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/error_log.dart' show recordError;
 import '../../core/widgets/locked_field.dart' show LockedField;
+import '../../core/widgets/fast_pick_sheet.dart' show showFastPickSheet;
 import 'record_entry_pins.dart';
 import '../../core/locked_services.dart'
     show
@@ -1258,15 +1259,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             ),
           ),
         ),
-        // Glass follows the scaled text's intrinsic height instead of
-        // clipping it to the classic 46px row. The outer sheet still scrolls.
-        if (GlassColors.active(context))
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 46),
-            child: field,
-          )
-        else
-          SizedBox(height: 46, child: field),
+        // م419 — 🔴 قصُّ الخطِّ العربي (بلاغُ المالك بصورة): «حشو عصب خلفي»
+        // و«كاش» كانا يُقصّان من الأسفل داخل خانة الاختيار/الإدخال في
+        // «زيارة جديدة». الجذر: الوضع الكلاسيكي قفل الحقلَ على ارتفاعٍ ثابت
+        // 46px، والخطُّ العربي بارتفاعِ سطرٍ أكبر (ياء/حاء تَهبط تحت الأساس)
+        // يفيض فيُقصّ. العلاج: ارتفاعٌ أدنى 46 يتمدّد مع المحتوى في **الوضعين**
+        // — بلا قفلٍ ثابت. الورقة الخارجية تتمرّر فلا ينكسر التخطيط.
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 46),
+          child: field,
+        ),
       ],
     );
 
@@ -1727,40 +1729,78 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   Expanded(
                     child: labeled(
                       'المعالجة',
-                      DropdownButtonFormField<String>(
-                        isDense: !GlassColors.active(context),
-                        isExpanded: true,
+                      // م419 — ورقة سفلية سريعة بدل DropdownButtonFormField:
+                      // القائمة كانت تنبثق أعلى الشاشة وتُبنى كلها كلَّ فتح
+                      // (بطءٌ محسوس). الآن تفتح من الأسفل وتُبنى كسولاً.
+                      InkWell(
                         key: const Key('rec-service'),
-                        icon: const SizedBox.shrink(),
-                        initialValue: service.isEmpty ? null : service,
-                        decoration: dec(''),
-                        items: [
-                          for (final s in services)
-                            DropdownMenuItem(value: s, child: Text(s)),
-                        ],
-                        onChanged: (v) => setState(() {
-                          service = v ?? '';
-                          // م55 — اختيار المعالجة يُظهر سعرها المضبوط في
-                          // الإعدادات فوراً في حقل القيمة (كان يملأ الفارغ
-                          // فقط، فتبديل المعالجة يُبقي سعر السابقة). الحقل
-                          // يبقى حراً للتعديل اليدوي بعد الملء، ومعالجة
-                          // بلا سعر مضبوط لا تمس ما كتبه المستخدم.
-                          // م181 — المقفلة (تركيبات) سعرها متغيّر: لا ملء
-                          // تلقائياً أبداً حتى لو تسلّل رقم قديم مخزّن.
-                          if (isDocumentationOnly(service)) {
-                            amountCtl.text = '0';
-                            isDebt = false;
-                            firstPayCtl.text = '';
-                            return;
-                          }
-                          final prices = config['servicePrices'];
-                          final p0 = kVariablePriceServices.contains(service)
-                              ? null
-                              : (prices is Map ? prices[service] : null);
-                          if (jsNumOr0(p0) > 0) {
-                            amountCtl.text = jsNumOr0(p0).toStringAsFixed(0);
-                          }
-                        }),
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () async {
+                          final v = await showFastPickSheet<String>(
+                            context,
+                            title: 'المعالجة',
+                            options: services,
+                            label: (s) => s,
+                            selectedValue: service.isEmpty ? null : service,
+                          );
+                          if (v == null) return;
+                          setState(() {
+                            service = v;
+                            // م55 — اختيار المعالجة يُظهر سعرها المضبوط في
+                            // الإعدادات فوراً في حقل القيمة (كان يملأ الفارغ
+                            // فقط، فتبديل المعالجة يُبقي سعر السابقة). الحقل
+                            // يبقى حراً للتعديل اليدوي بعد الملء، ومعالجة
+                            // بلا سعر مضبوط لا تمس ما كتبه المستخدم.
+                            // م181 — المقفلة (تركيبات) سعرها متغيّر: لا ملء
+                            // تلقائياً أبداً حتى لو تسلّل رقم قديم مخزّن.
+                            if (isDocumentationOnly(service)) {
+                              amountCtl.text = '0';
+                              isDebt = false;
+                              firstPayCtl.text = '';
+                              return;
+                            }
+                            final prices = config['servicePrices'];
+                            final p0 = kVariablePriceServices.contains(service)
+                                ? null
+                                : (prices is Map ? prices[service] : null);
+                            if (jsNumOr0(p0) > 0) {
+                              amountCtl.text = jsNumOr0(p0).toStringAsFixed(0);
+                            }
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 13),
+                          decoration: BoxDecoration(
+                            color: GlassColors.of(context)
+                                .ink
+                                .withValues(alpha: .045),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                                color: GlassColors.of(context)
+                                    .line
+                                    .withValues(alpha: .7)),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  service.isEmpty ? 'اختر المعالجة' : service,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: service.isEmpty
+                                        ? GlassColors.of(context).faint
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                              Icon(Icons.keyboard_arrow_down_rounded,
+                                  size: 18,
+                                  color: GlassColors.of(context).mut2),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -2474,34 +2514,67 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       ),
     );
 
-    final serviceField = DropdownButtonFormField<String>(
-      isExpanded: true,
+    // م419 — ورقة سفلية سريعة للمعالجة (كان DropdownButtonFormField ينبثق
+    // أعلى الشاشة ويُبنى كله كلَّ فتح ⇒ بطء). يحافظ مفتاح rec-service ومنطق
+    // تعبئة السعر (م55/م181/م253) حرفياً.
+    final serviceField = InkWell(
       key: const Key('rec-service'),
-      icon: const SizedBox.shrink(),
-      initialValue: service.isEmpty ? null : service,
-      decoration: ddec('المعالجة'),
-      items: [
-        for (final s in services) DropdownMenuItem(value: s, child: Text(s)),
-      ],
-      onChanged: (v) => setState(() {
-        service = v ?? '';
-        // م253 — سجلُّ التوثيق: صفرٌ مقفولٌ وتصفيرُ الدين صراحةً (إخفاءُ
-        // الحقلِ وحدَه يُبقي القيمةَ فيُنشأ دَينٌ بصفر).
-        if (isDocumentationOnly(service)) {
-          amountCtl.text = '0';
-          isDebt = false;
-          firstPayCtl.text = '';
-          return;
-        }
-        // م181 — تركيبات سعرها متغيّر: لا ملء تلقائياً أبداً.
-        final prices = config['servicePrices'];
-        final p0 = kVariablePriceServices.contains(service)
-            ? null
-            : (prices is Map ? prices[service] : null);
-        if (jsNumOr0(p0) > 0) {
-          amountCtl.text = jsNumOr0(p0).toStringAsFixed(0);
-        }
-      }),
+      borderRadius: BorderRadius.circular(10),
+      onTap: () async {
+        final v = await showFastPickSheet<String>(
+          context,
+          title: 'المعالجة',
+          options: services,
+          label: (s) => s,
+          selectedValue: service.isEmpty ? null : service,
+        );
+        if (v == null) return;
+        setState(() {
+          service = v;
+          // م253 — سجلُّ التوثيق: صفرٌ مقفولٌ وتصفيرُ الدين صراحةً (إخفاءُ
+          // الحقلِ وحدَه يُبقي القيمةَ فيُنشأ دَينٌ بصفر).
+          if (isDocumentationOnly(service)) {
+            amountCtl.text = '0';
+            isDebt = false;
+            firstPayCtl.text = '';
+            return;
+          }
+          // م181 — تركيبات سعرها متغيّر: لا ملء تلقائياً أبداً.
+          final prices = config['servicePrices'];
+          final p0 = kVariablePriceServices.contains(service)
+              ? null
+              : (prices is Map ? prices[service] : null);
+          if (jsNumOr0(p0) > 0) {
+            amountCtl.text = jsNumOr0(p0).toStringAsFixed(0);
+          }
+        });
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+        decoration: BoxDecoration(
+          color: GlassColors.of(context).ink.withValues(alpha: .045),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+              color: GlassColors.of(context).line.withValues(alpha: .7)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                service.isEmpty ? 'المعالجة' : service,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  color:
+                      service.isEmpty ? GlassColors.of(context).faint : null,
+                ),
+              ),
+            ),
+            Icon(Icons.keyboard_arrow_down_rounded,
+                size: 18, color: GlassColors.of(context).mut2),
+          ],
+        ),
+      ),
     );
 
     // م146 — الحاسبة زرٌّ صغير داخل حقل القيمة نفسه (suffix) بدل زرٍّ ضخم

@@ -19,7 +19,10 @@ import '../xrays/xray_store.dart' show XrayStore, xrayGalleryKey;
 import '../../data/rates/rate_snapshot.dart';
 import '../../data/repositories/repositories.dart';
 import '../xrays/storage_meter.dart' show StorageMeter;
-import '../xrays/xray_pipeline.dart' show enqueuePendingDelete, markXrayDeleted;
+import '../xrays/xray_pipeline.dart'
+    show XrayUploadQueue, enqueuePendingDelete, markXrayDeleted;
+import '../xrays/xray_delete.dart' show applyXrayDeletes, XrayDeleteTarget;
+import '../../data/sync/context.dart' show SyncContext;
 
 typedef JMap = Map<String, Object?>;
 
@@ -270,6 +273,12 @@ int deletePatientData(
   // م418 — مخزن الأشعة الفعلي: حذف المريض يحذف **ملف الصورة من القرص** لا
   // صفَّها وحده. التنبيه يعد بشمول الصور — فلا تبقى على الجهاز بلا مالك.
   XrayStore? xrayStore,
+  // م420 — 🔴 **الحذف الحقيقي من R2** (بلاغ المالك: «حذفت المريض لكن الصورة
+  // باقية في النسخ الاحتياطي»). بلا [queue]/[syncCtx] كانت صور المحذوف تُمحى
+  // من الجهاز وحده وتبقى كائناتها في R2 السحابي وتعود بجهازٍ آخر. معهما يمرّ
+  // الحذف بطابور R2 + حارس المحذوف + تحرير الحصة (الدلالة الكاملة م352).
+  XrayUploadQueue? queue,
+  SyncContext? syncCtx,
 }) {
   final nm = name.trim();
   if (nm.isEmpty) return 0;
@@ -327,6 +336,10 @@ int deletePatientData(
   // اتحاداً مع مفاتيح الإعدادات: الجدولُ مصدرٌ كاملٌ فلا صورةَ في R2 بلا
   // مالكٍ لأنها غابت عن سطل الإعدادات.
   final rowXrayKeys = <String>{};
+  // م420 — 🔴 نجمع أهداف الأشعة أولاً ثم نحذفها **بالدلالة الكاملة**:
+  // ملفٌ محلي + طابورُ حذف R2 + حارسُ المحذوف + تحريرُ الحصة. قبل ذلك كانت
+  // تُحذف من الجهاز فقط فتبقى كائناتُها في السحابة وتظهر في النسخ الاحتياطي.
+  final xrayTargets = <XrayDeleteTarget>[];
   for (final x in xrayRows) {
     if (exact.isNotEmpty && '${x['patient_id'] ?? ''}'.trim() != exact) {
       continue;
@@ -334,16 +347,35 @@ int deletePatientData(
     final xc = '${x['clinic_id'] ?? x['clinic'] ?? ''}'.trim();
     if (cl.isEmpty || xc.isEmpty || xc == cl) {
       final xid = '${x['id']}';
-      // م418 — احذف ملف الصورة الفعلي مع صفها (الشاهد القبر يتزامن، والملف
-      // يُمحى من القرص — لا يبقى بلا مالك رغم أن التنبيه يعد بشمول الصور).
-      if (xrayStore != null) {
-        xrayStore.deleteXray(xid); // صف + ملف + مصغّرة + مخبأ المصغّرة
-      } else {
-        repos.xrays.delete(xid); // توافق قديم: الصف وحده (بلا مخزن)
-      }
+      xrayTargets.add((key: xid, patient: nm, phone: idPhone));
       final rk = '${x['file_key'] ?? x['id'] ?? ''}'.trim();
       if (rk.isNotEmpty && !rk.startsWith('data:')) rowXrayKeys.add(rk);
       touched++;
+    }
+  }
+  if (xrayTargets.isNotEmpty) {
+    if (xrayStore != null && syncCtx != null) {
+      // المسار الكامل (م352): صف + ملف + مصغّرة + طابور R2 + حارس + حصة.
+      applyXrayDeletes(
+        repos: repos,
+        store: xrayStore,
+        db: db,
+        meter: meter,
+        syncCtx: syncCtx,
+        queue: queue,
+        targets: xrayTargets,
+      );
+    } else {
+      // توافق قديم (بلا مخزن/سياق): الصف + حارس المحذوف + طابور R2 يدوياً.
+      for (final t in xrayTargets) {
+        if (xrayStore != null) {
+          xrayStore.deleteXray(t.key);
+        } else {
+          repos.xrays.delete(t.key);
+        }
+        markXrayDeleted(db, t.key);
+        enqueuePendingDelete(db, t.key);
+      }
     }
   }
   // صف المريض (معرفه اسمه — مشترك): يُحذف فقط إن لم يبق له أثر في أي
