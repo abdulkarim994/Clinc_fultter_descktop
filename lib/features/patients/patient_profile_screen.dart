@@ -47,7 +47,6 @@ import 'audit_log.dart' show appendAudit, hasAudit;
 import 'audit_trail.dart' show AuditAction, recordAudit;
 import '../xrays/xray_camera_screen.dart' show XrayCameraScreen;
 import '../xrays/xray_section.dart';
-import '../xrays/xray_gallery_keys.dart' show galleryXrayKeys;
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../appointments/appointments_tab.dart'
     show BookingFullScreen, apptBookDraftProvider, apptGoDayProvider;
@@ -3737,16 +3736,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final patPros = _prosRaw.length;
     final patDebts = _debtsRaw.length;
     // م142 — عدد صور الأشعة (يُحسب قبل تجريد config كي يطابق الفعلي المحذوف).
-    // م-عزل الهوية — بمعرض الهوية (سطل «اسم|هاتف») + الاسم القديم.
+    // م424 — 🔴 العدّاد يقرأ بنفس اتحاد الحذف (galleryRows بالهاتف + الاسم
+    // الصرف) — فما يظهر في العدّاد هو ما يُحذف هو ما يراه القسم، حرفياً.
     final cfg = ref.read(appConfigProvider);
-    // م355/ب — المصدرُ نفسُه الذي يعرضه القسم (الجدولُ خلف المفتاح).
-    final imgs = galleryXrayKeys(
-      xrays: repos.xrays,
-      db: ref.read(localDbProvider),
-      cfg: cfg,
-      patient: name,
-      phone: idPhone,
-    ).length;
+    final imgs = <String>{
+      for (final r in repos.xrays.galleryRows(null, name, phone: idPhone))
+        '${r['id']}',
+      for (final r in repos.xrays.getByPatient(name)) '${r['id']}',
+    }.length;
     final ok = await confirmDelete(
       context,
       config: cfg,

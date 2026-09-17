@@ -53,6 +53,10 @@ class _Fake implements ThermalTransport {
     return devices;
   }
 
+  // م426 — العضو الجديد في العقد: المزيّف يعيد قائمة فارغة (لا مقترنة).
+  @override
+  Future<List<ThermalDevice>> bondedDevices() async => const [];
+
   @override
   Future<ThermalLink> connect(String deviceId,
       {Duration timeout = const Duration(seconds: 12)}) async {

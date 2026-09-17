@@ -60,6 +60,12 @@ abstract interface class ThermalTransport {
   /// يبحث عن الأجهزة القريبةَ حتى [timeout].
   Future<List<ThermalDevice>> scan({Duration timeout});
 
+  /// م426 — الأجهزة **المقترنة/المعروفة** فقط (لا كلّ ما حولك). يميّزها
+  /// الإعداداتُ لاختيار الطابعة: فالبحثُ الحرّ يُظهر سماعاتٍ وتلفازاتٍ
+  /// وأجهزةَ الجيران، بينما المقترنةُ هي ما سبق أن وثق به الجهازُ فعلاً.
+  /// الافتراضي فارغٌ — التنفيذُ الحقيقيّ يملؤه من مكدَّس البلوتوث.
+  Future<List<ThermalDevice>> bondedDevices() => Future.value(const []);
+
   /// يفتح اتصالاً بجهازٍ ويُرجع دالّةَ كتابةٍ وقطعِ اتصال.
   Future<ThermalLink> connect(String deviceId, {Duration timeout});
 }
