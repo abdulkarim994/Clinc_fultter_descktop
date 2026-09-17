@@ -15,14 +15,19 @@
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32"/>
-    <!-- م386 — 🔴 **صلاحياتُ البلوتوث نُزعت مع نزعِ الحزمة.**
-         كانت: BLUETOOTH_SCAN (بـneverForLocation) · BLUETOOTH_CONNECT ·
-         BLUETOOTH · BLUETOOTH_ADMIN · uses-feature bluetooth_le.
-
-         ولماذا نُزعت ولم تُترك «جاهزةً»: صلاحيةٌ **يراها المستخدمُ عند
-         التثبيت** ولا يستعملها التطبيقُ هي طلبُ ثقةٍ بلا مقابل — وعلى
-         تطبيقٍ يحفظ بياناتِ مرضى ذاك أسوأُ من عدمِ الميزة. وحين تُستأنف
-         الطباعةُ المباشرةُ تُعاد بنصِّها المشروحِ من تاريخ git. -->
+    <!-- م425 — صلاحيات البلوتوث للطباعة المباشرة على الطابعات الحرارية.
+         أُعيدت بعد استبدال الحزمة بـ flutter_blue_plus (متوافقة SDK 34+).
+         أندرويد 12+ (API 31+): BLUETOOTH_SCAN + BLUETOOTH_CONNECT.
+         الأقدم (حتى API 30): BLUETOOTH + BLUETOOTH_ADMIN.
+         neverForLocation: البحث عن طابعات لا عن موقع — لا يطلب إذن الموقع. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <uses-permission android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30"/>
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
     <!-- م68/دفعة ثانٍ-أ — تقوية الخصوصية:
 
          allowBackup: كانت الخاصية **غائبة**، وغيابها يعني true. فمجلد

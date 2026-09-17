@@ -40,8 +40,11 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/widgets/app_toast.dart' show showAppToast;
-import '../printing/printer_picker.dart' show showDirectPrintSheet;
+import '../printing/printer_picker.dart'
+    show printOnSavedPrinter, showDirectPrintSheet;
 import 'file_code_label.dart';
+import '../../app/providers.dart' show appConfigProvider;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// يعرض بطاقةَ رقمِ الملفِّ ومسالكَ إخراجِها.
 Future<void> showFileCodeCard(BuildContext context, String code) async {
@@ -59,11 +62,26 @@ Future<void> showFileCodeCard(BuildContext context, String code) async {
   }
 
   if (!context.mounted) return;
+  // م426 — الطابعة المحفوظة في الإعدادات تُقرأ هنا وتُمرَّر للبطاقة: فوجودُها
+  // يجعل «طباعة مباشرة» تطبع فوراً عليها بلا منتقي (مطلب المالك)، وغيابُها
+  // يفتح المنتقي كما كان.
+  // 🔴 القراءة متساهلة عمداً: بلا ProviderScope (اختبارٌ أو مسارٌ مجرَّد)
+  // نعيد null فيعمل المنتقي — ولا يسقط الاستدعاء بـ«No ProviderScope found».
+  Map<String, Object?>? savedPrinter;
+  try {
+    final cfg = ProviderScope.containerOf(context, listen: false)
+        .read(appConfigProvider);
+    savedPrinter = cfg['thermalPrinter'] is Map
+        ? Map<String, Object?>.from(cfg['thermalPrinter'] as Map)
+        : null;
+  } catch (_) {
+    savedPrinter = null;
+  }
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    builder: (_) =>
-        _FileCodeCardSheet(code: code, label: label, thermal: thermal),
+    builder: (_) => _FileCodeCardSheet(
+        code: code, label: label, thermal: thermal, savedPrinter: savedPrinter),
   );
 }
 
@@ -72,6 +90,7 @@ class _FileCodeCardSheet extends StatefulWidget {
     required this.code,
     required this.label,
     required this.thermal,
+    this.savedPrinter,
   });
 
   final String code;
@@ -79,6 +98,10 @@ class _FileCodeCardSheet extends StatefulWidget {
 
   /// م386 — البتّاتُ الخامّةُ للطباعة المباشرة (لا `png` العرض).
   final ThermalRaster thermal;
+
+  /// م426 — الطابعة المحفوظة في الإعدادات ({id, name, family}). وجودُها
+  /// يجعل «طباعة مباشرة» تطبع فوراً بلا منتقي.
+  final Map<String, Object?>? savedPrinter;
 
   @override
   State<_FileCodeCardSheet> createState() => _FileCodeCardSheetState();
@@ -102,6 +125,23 @@ class _FileCodeCardSheetState extends State<_FileCodeCardSheet> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// م426 — طباعة مباشرة: على الطابعة المحفوظة فوراً بلا منتقي، وإلا المنتقي.
+  Future<void> _printDirect(BuildContext ctx) async {
+    final saved = widget.savedPrinter;
+    if (saved != null && '${saved['id'] ?? ''}'.isNotEmpty) {
+      final printed = await printOnSavedPrinter(
+        ctx,
+        widget.thermal,
+        deviceId: '${saved['id']}',
+        deviceName: '${saved['name'] ?? 'الطابعة'}',
+        familyId: saved['family']?.toString(),
+      );
+      if (printed) return;
+      // سقطت المحفوظة (حُذف إقرانها مثلاً) — نفتح المنتقي بدل الصمت.
+    }
+    if (ctx.mounted) showDirectPrintSheet(ctx, widget.thermal);
   }
 
   Future<void> _saveToGallery() => _run(() async {
@@ -201,8 +241,10 @@ class _FileCodeCardSheetState extends State<_FileCodeCardSheet> {
               key: const Key('fc-direct'),
               icon: Icons.bluetooth_rounded,
               title: 'طباعة مباشرة على الطابعة',
-              subtitle: 'بلوتوث — للطابعات الحرارية الصغيرة',
-              onTap: () => showDirectPrintSheet(context, widget.thermal),
+              subtitle: widget.savedPrinter != null
+                  ? 'فوراً على «${widget.savedPrinter!['name']}»'
+                  : 'بلوتوث — للطابعات الحرارية الصغيرة',
+              onTap: () => _printDirect(context),
             ),
             _action(
               key: const Key('fc-save'),

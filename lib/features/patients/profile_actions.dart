@@ -322,36 +322,37 @@ int deletePatientData(
   wipe(repos.prosthetics.getAll(), repos.prosthetics.delete);
   wipe(repos.debts.getAll(), repos.debts.delete);
   wipe(repos.appointments.getAll(), repos.appointments.delete);
-  // الأشعة: صور العيادة + غير الموسومة (تظهر في هذا الملف فتُحذف معه).
-  // م-عزل الهوية — صفوف الأشعة بهوية الملف وحدها (getByClinicPatient
-  // بالهاتف يطابق المعرّف الهوياتي مع تراجعٍ اسمي للصفوف عديمة المعرّف).
-  final xrayRows = identity.isEmpty && idPhone.isEmpty
-      ? repos.xrays.getByPatient(nm)
-      : repos.xrays.getByClinicPatient(
-          cl.isEmpty ? null : cl,
-          nm,
-          phone: idPhone,
-        );
+  // م423 — 🔴 **الجذر المُقاس نهائياً** (عدّاد «صورة 0» بينما القسم يرى 3):
+  // القسم والمعرض يقرآن بـ galleryRows التي تطابق patient_id بثلاث صيغ
+  // متساهلة (معرّف الهاتف + معرّف بلا هاتف + الاسم)، بينما الحذف قرأ بمسارٍ
+  // ضيّق لا يراها. **التوحيد على galleryRows نفسها** — ما يراه القسم هو ما
+  // يحذفه الحذف حرفياً، وبلا شرط عيادة (بلا فلتر cid) فيشمل كل العيادات.
+  // القرار (المالك 2026-09-17): حذف المريض يحذف كل صوره بالمعرّف/الاسم.
+  //
+  // م424 — 🔴 **شاهد m418 المقيس**: galleryRows بـ [idPhone] يبني معرّفات
+  // الهاتف، لكن صورةً كُتبت بمعرّفٍ لا يطابقه (هاتفٌ قديم/مختلف وقت الالتقاط)
+  // تفلت — كما في الاختبار (كُتبت بـ p:هاتف:سالم وحُذفت بلا هاتف). فنضيف
+  // **طبقةَ أمانٍ بالاسم الصرف**: getByPatient(nm) يلتقط كل صفٍّ باسم المريض
+  // مهما كان معرّفه المخزَّن. الاتحاد (dedup بالمفتاح) يضمن ألا تبقى صورة.
+  final xrayRows = <String, JMap>{
+    for (final r in repos.xrays.galleryRows(null, nm, phone: idPhone))
+      '${r['id']}': r,
+    for (final r in repos.xrays.getByPatient(nm)) '${r['id']}': r,
+  }.values.toList();
   // م355/ب — مفاتيحُ الصفوف المحذوفة تدخل تعطّفَ R2/الحصة/الحارس أدناه
   // اتحاداً مع مفاتيح الإعدادات: الجدولُ مصدرٌ كاملٌ فلا صورةَ في R2 بلا
   // مالكٍ لأنها غابت عن سطل الإعدادات.
   final rowXrayKeys = <String>{};
   // م420 — 🔴 نجمع أهداف الأشعة أولاً ثم نحذفها **بالدلالة الكاملة**:
-  // ملفٌ محلي + طابورُ حذف R2 + حارسُ المحذوف + تحريرُ الحصة. قبل ذلك كانت
-  // تُحذف من الجهاز فقط فتبقى كائناتُها في السحابة وتظهر في النسخ الاحتياطي.
+  // ملفٌ محلي + طابورُ حذف R2 + حارسُ المحذوف + تحريرُ الحصة.
   final xrayTargets = <XrayDeleteTarget>[];
   for (final x in xrayRows) {
-    if (exact.isNotEmpty && '${x['patient_id'] ?? ''}'.trim() != exact) {
-      continue;
-    }
-    final xc = '${x['clinic_id'] ?? x['clinic'] ?? ''}'.trim();
-    if (cl.isEmpty || xc.isEmpty || xc == cl) {
-      final xid = '${x['id']}';
-      xrayTargets.add((key: xid, patient: nm, phone: idPhone));
-      final rk = '${x['file_key'] ?? x['id'] ?? ''}'.trim();
-      if (rk.isNotEmpty && !rk.startsWith('data:')) rowXrayKeys.add(rk);
-      touched++;
-    }
+    // م424 — لا شرطَ عيادة ولا ترشيحَ معرّفٍ ضيّق: الاتحاد التقط أصلاً.
+    final xid = '${x['id']}';
+    xrayTargets.add((key: xid, patient: nm, phone: idPhone));
+    final rk = '${x['file_key'] ?? x['id'] ?? ''}'.trim();
+    if (rk.isNotEmpty && !rk.startsWith('data:')) rowXrayKeys.add(rk);
+    touched++;
   }
   if (xrayTargets.isNotEmpty) {
     if (xrayStore != null && syncCtx != null) {

@@ -139,23 +139,29 @@ class _ShinyFabState extends State<ShinyFab>
                 alignment: Alignment.center,
                 children: [
                   // شريط اللمعان المنزلق (قطري).
+                  // م427 — 🔴 حوافُ اللمعة كانت واضحةً (الشريط ضيّقٌ 22px
+                  // يُقصّ فجأةً عند حافة الدائرة). أعرض وأطول وبتدرّجٍ أنعم
+                  // (شفاف→فاتح→شفاف على مسافةٍ أطول) فلا يُرى له حدٌّ صلب.
                   IgnorePointer(
                     child: Transform.translate(
                       offset: Offset(dx, 0),
                       child: Transform.rotate(
                         angle: -0.6,
                         child: Container(
-                          width: 22,
-                          height: 90,
+                          width: 46,
+                          height: 130,
                           decoration: const BoxDecoration(
                             gradient: LinearGradient(
                               begin: Alignment.centerRight,
                               end: Alignment.centerLeft,
                               colors: [
                                 Color(0x00FFFFFF),
-                                Color(0x59FFFFFF),
+                                Color(0x14FFFFFF),
+                                Color(0x47FFFFFF),
+                                Color(0x14FFFFFF),
                                 Color(0x00FFFFFF),
                               ],
+                              stops: [0.0, 0.28, 0.5, 0.72, 1.0],
                             ),
                           ),
                         ),

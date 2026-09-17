@@ -679,54 +679,61 @@ class AppShellScreen extends ConsumerWidget {
         floatingActionButton:
             !(staffU == null || staffCan(staffU, 'records.add'))
             ? null
-            : switch (active) {
-                'home' => Padding(
-                  padding: EdgeInsets.only(
-                    bottom: glass ? 6 : (tabBottom ? 66 : 6),
-                  ),
-                  child: ShinyFab(
-                    key: const Key('fab-add'),
-                    tooltip: 'زيارة جديدة',
-                    // م356 — بتاريخ اليوم المفتوح في دفتر اليوم (إن لم يكن اليوم).
-                    onTap: () => openAddRecordSheet(
-                      context,
-                      initialDate: ledgerOpenDayOrNull(
-                        ref.read(ledgerDayProvider),
+            : Builder(
+                builder: (fabCtx) {
+                  // م427 — 🔴 الزر كان ملاصقاً للشريط السفلي (bottom: 6).
+                  // نرفعه فوق الشريط بارتفاعه الحقيقي (72) + الهامش السفلي
+                  // للجهاز (SafeArea) + فجوة 12 — فلا يلتصق ولا يُغطّى.
+                  final bottomGap = tabBottom
+                      ? 72 + MediaQuery.of(fabCtx).padding.bottom + 12
+                      : 12 + MediaQuery.of(fabCtx).padding.bottom;
+                  final Widget? fab = switch (active) {
+                    'home' => Padding(
+                      padding: EdgeInsets.only(bottom: bottomGap),
+                      child: ShinyFab(
+                        key: const Key('fab-add'),
+                        tooltip: 'زيارة جديدة',
+                        // م356 — بتاريخ اليوم المفتوح في دفتر اليوم (إن لم يكن اليوم).
+                        onTap: () => openAddRecordSheet(
+                          context,
+                          initialDate: ledgerOpenDayOrNull(
+                            ref.read(ledgerDayProvider),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-                'calendar' => Padding(
-                  padding: EdgeInsets.only(
-                    bottom: glass ? 6 : (tabBottom ? 66 : 6),
-                  ),
-                  child: ShinyFab(
-                    key: const Key('fab-book-appt'),
-                    tooltip: 'إضافة حجز',
-                    icon: Icons.event_available_rounded,
-                    // م177 — نوع الحجز «بالدور»: الورقة المنبثقة من
-                    // الأسفل (عيادة مفتوحة) وإلا إرشادٌ لفتح عيادة.
-                    // التقليدي: مسودة فارغة تفتح معالج الموعد كالسابق.
-                    onTap: () {
-                      if (bookingSystemOf(ref.read(appConfigProvider)) ==
-                          'queue') {
-                        if (ref.read(queueViewProvider).clinic != null) {
-                          showQueueAddSheet(context);
-                        } else {
-                          showAppToast(
-                            context,
-                            'افتح عيادةً أولاً — ثم أضف من زر الحجز داخل لوحتها',
-                          );
-                        }
-                        return;
-                      }
-                      ref.read(apptBookDraftProvider.notifier).state =
-                          <String, Object?>{};
-                    },
-                  ),
-                ),
-                _ => null,
-              },
+                    'calendar' => Padding(
+                      padding: EdgeInsets.only(bottom: bottomGap),
+                      child: ShinyFab(
+                        key: const Key('fab-book-appt'),
+                        tooltip: 'إضافة حجز',
+                        icon: Icons.event_available_rounded,
+                        // م177 — نوع الحجز «بالدور»: الورقة المنبثقة من
+                        // الأسفل (عيادة مفتوحة) وإلا إرشادٌ لفتح عيادة.
+                        // التقليدي: مسودة فارغة تفتح معالج الموعد كالسابق.
+                        onTap: () {
+                          if (bookingSystemOf(ref.read(appConfigProvider)) ==
+                              'queue') {
+                            if (ref.read(queueViewProvider).clinic != null) {
+                              showQueueAddSheet(context);
+                            } else {
+                              showAppToast(
+                                context,
+                                'افتح عيادةً أولاً — ثم أضف من زر الحجز داخل لوحتها',
+                              );
+                            }
+                            return;
+                          }
+                          ref.read(apptBookDraftProvider.notifier).state =
+                              <String, Object?>{};
+                        },
+                      ),
+                    ),
+                    _ => null,
+                  };
+                  return fab ?? const SizedBox.shrink();
+                },
+              ),
         floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       ),
     );

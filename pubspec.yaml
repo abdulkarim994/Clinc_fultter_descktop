@@ -100,6 +100,13 @@ dependencies:
   printing: ^5.15.0
   url_launcher: ^6.3.2
   archive: ^4.0.9
+  # م425 — الطباعة المباشرة بالبلوتوث (BLE) على الطابعات الحرارية الصغيرة.
+  # flutter_blue_plus متوافق مع SDK 34+ (بخلاف flutter_reactive_ble التي
+  # توقفت عند SDK 33 فأسقطت البناء في م386). المنطق كله مُختبَر سلفاً
+  # (thermal_protocol/thermal_transport/ble_uuids) — هذا الملف وحده يُستبدل.
+  # ⚠️ ترخيص: مجاني للاستعمال غير الربحي؛ الاستعمال التجاري يحتاج رخصة
+  # (قرار المالك 2026-09-17: تُشترى بعد المرحلة التجريبية).
+  flutter_blue_plus: ^2.3.12
   connectivity_plus: ^7.3.1
   sqlite3_flutter_libs: ^0.6.0+eol
   image_picker: ^1.2.3

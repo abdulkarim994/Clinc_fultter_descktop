@@ -78,6 +78,40 @@ Future<void> showDirectPrintSheet(
   );
 }
 
+/// م426 — طباعةٌ فوريةٌ على طابعةٍ محفوظةٍ (بلا منتقي).
+///
+/// مطلبُ المالك: «من ملف المريض يطبع فوراً بدون اختيار» — فبعد أن تُختار
+/// الطابعةُ في الإعدادات مرّةً، تُحفظ ويُطبع عليها بنقرةٍ واحدة. يعيد `true`
+/// حين يُطبع (أو يُحاول) على المختارة، و`false` حين لا مختارةَ فيُفتح
+/// المنتقي (السلوكُ القديم) بدل أن يصمت.
+Future<bool> printOnSavedPrinter(
+  BuildContext context,
+  ThermalRaster raster, {
+  required String? deviceId,
+  required String? deviceName,
+  String? familyId,
+}) async {
+  if (deviceId == null || deviceId.isEmpty) return false;
+  final transport = thermalTransportFactory();
+  if (!transport.isSupported) return false;
+  final family = familyId == null
+      ? null
+      : PrinterFamily.values
+          .where((f) => f.name == familyId)
+          .cast<PrinterFamily?>()
+          .firstWhere((f) => true, orElse: () => null);
+  _toast(context, 'أطبع على «$deviceName»… لا تُبعد الهاتف عن الطابعة');
+  final report = await printRaster(
+    transport: transport,
+    device: ThermalDevice(id: deviceId, name: deviceName ?? 'الطابعة'),
+    raster: raster,
+    overrideFamily: family,
+    betweenChunks: thermalChunkGap,
+  );
+  if (context.mounted) _toast(context, printReportMessage(report));
+  return true;
+}
+
 void _toast(BuildContext c, String m) => showDialog<void>(
       context: c,
       builder: (d) => AlertDialog(
