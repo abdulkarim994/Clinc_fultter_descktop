@@ -582,12 +582,28 @@ class BaseRepository {
   List<Row> getByExactPatientId(String patientId) {
     if (patientId.isEmpty) return const [];
     final oc = db.ownerClause();
+    // م429 — 🔴 **طابِق الصيغتين** (بلاغ المالك: دفعتان على نفس الدين، ظهرت
+    // إحداهما وغابت الأخرى). الجذر المقيس على الخادم: الدفعتان كُتبتا
+    // بمعرّفَي هوية مختلفين — «إيمان امجيحيد» (صرف) و«n:ايمان امجيحيد»
+    // (مطبَّع بـ normAr يحذف التشكيل). فالمطابقة الحرفية `patient_id = ?`
+    // تقصي إحداهما. فنطابق المعرّفَ الدقيقَ **أو** الاسمَ الصرفَ المشتقَّ
+    // منه (normAr يطيّب «n:X» و«X» للشخص نفسه) — فتظهر كل الصفوف مهما
+    // كُتبت. بلا لمس البيانات المكتوبة: قراءةٌ أوسع لا كتابة.
     final rows = db.query(
-      'SELECT * FROM $tableName WHERE patient_id = ? '
+      'SELECT * FROM $tableName WHERE (patient_id = ? OR patient_name = ?) '
       'AND _deleted = 0${oc.sql}',
-      [patientId, ...oc.params],
+      [patientId, _patientNameFromId(patientId), ...oc.params],
     );
     return [for (final row in rows) parseRowDataInPlace(row)];
+  }
+
+  /// م429 — الاسم الصرف من معرّف الهوية: «n:X»/«p:هاتف:X» ← X.
+  /// يفكّ البادئة الهوياتية فيطابق الصف المكتوب بالاسم الصرف والمكتوب
+  /// بالمعرّف المطبَّع معاً.
+  static String _patientNameFromId(String patientId) {
+    final t = patientId.trim();
+    final i = t.lastIndexOf(':');
+    return i >= 0 ? t.substring(i + 1) : t;
   }
 
   /// م410 — هل المفتاح محجوز صراحةً لمالك آخر في قاعدة الجهاز؟
