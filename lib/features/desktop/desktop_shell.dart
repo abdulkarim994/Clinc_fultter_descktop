@@ -27,7 +27,8 @@ import 'package:flutter_riverpod/legacy.dart';
 import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../records/add_record_screen.dart' show openAddRecordSheet;
-import '../records/ledger_day.dart' show ledgerDayProvider, ledgerOpenDayOrNull;
+import '../records/ledger_day.dart'
+    show ledgerDayProvider, ledgerOpenDayOrNull, viewDayProvider, ymdOf;
 import 'desktop_prefs.dart' show desktopPrefsProvider, saveDesktopPref;
 import 'widgets/add_record_dock.dart'
     show
@@ -140,9 +141,9 @@ class DesktopShell extends ConsumerWidget {
       helpText: 'اختر الشهر',
     );
     if (picked != null) {
-      ref.read(selectedMonthProvider.notifier).state =
-          '${picked.year.toString().padLeft(4, '0')}-'
-          '${picked.month.toString().padLeft(2, '0')}';
+      // م432 — يكتب يومَ العرض الموحّد (viewDayProvider) لا الشهرَ وحدَه —
+      // فيتبعه الدفترُ والماليةُ والمصروفاتُ والمختبراتُ معاً.
+      ref.read(viewDayProvider.notifier).state = ymdOf(picked);
     }
   }
 

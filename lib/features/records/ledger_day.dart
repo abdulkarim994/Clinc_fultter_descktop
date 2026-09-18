@@ -53,6 +53,22 @@ const Duration kLedgerHintDuration = Duration(seconds: 2);
 /// اليومُ المفتوحُ في دفتر اليوم — الافتراضُ اليومُ الحقيقي.
 final ledgerDayProvider = StateProvider<String>((_) => getCurrentDate());
 
+/// م432 — 🔴 **يومُ العرض الموحّد** (قرار المالك: «التاريخ يغيّر تاريخ إدخال
+/// اليوم + المالية بفروعها + المصروفات + المختبرات»). عدسةُ عرضٍ واحدة
+/// (`YYYY-MM-DD`) يقرأها الدفترُ والماليةُ والمصروفاتُ والمختبراتُ والشهرُ
+/// معاً — فيتبدّلون كلُّهم بيومٍ واحد. الافتراضُ اليومُ الحقيقي.
+///
+/// 🔴 **عدسةُ عرضٍ لا تسجيل**: تغييرُها يغيّر **ما يُعرض** فقط — التسجيلُ
+/// يبقى بتاريخ اليوم الفعلي (لا تسجيلَ بتاريخٍ ماضٍ). فلا يتغيّر رقمٌ ماليٌّ
+/// بقرش — نفسُ الصفوف، يومُ عرضٍ آخر.
+final viewDayProvider = StateProvider<String>((_) => getCurrentDate());
+
+/// شهرُ العرض المشتقُّ من [viewDayProvider] (`YYYY-MM`) — تقرؤه الماليةُ
+/// والمصروفاتُ والمختبراتُ بدل selectedMonthProvider فتتبع يومَ العرض.
+final viewMonthProvider = Provider<String>(
+  (ref) => ref.watch(viewDayProvider).substring(0, 7),
+);
+
 /// التسليح: بعد نقرتَين تسمح منطقةُ السحب/الأسهم بالتنقّل بين الأيام.
 final ledgerDayArmedProvider = StateProvider<bool>((_) => false);
 

@@ -34,7 +34,8 @@ import '../appointments/appointments_tab.dart';
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../patients/clinic_scope.dart' show migrateMedicalKeys;
 import '../records/add_record_screen.dart' show openAddRecordSheet;
-import '../records/ledger_day.dart' show ledgerDayProvider, ledgerOpenDayOrNull;
+import '../records/ledger_day.dart'
+    show ledgerDayProvider, ledgerOpenDayOrNull, viewDayProvider, ymdOf;
 import '../staff/staff_login_screen.dart' show StaffLoginScreen;
 import '../staff/staff_account_screen.dart' show StaffAccountScreen;
 import '../staff/staff_session.dart'
@@ -267,21 +268,23 @@ class AppShellScreen extends ConsumerWidget {
   const AppShellScreen({super.key});
 
   Future<void> _pickMonth(BuildContext context, WidgetRef ref) async {
-    final current = ref.read(selectedMonthProvider);
+    // م432 — 🔴 **يومٌ كاملٌ لا شهرٌ** (قرار المالك): المنتقي يختار يوماً
+    // كاملاً (لا أولَ الشهر)، ويكتب **يومَ العرض الموحّد** (viewDayProvider)
+    // فيتبعُه الدفترُ والماليةُ والمصروفاتُ والمختبراتُ والشهرُ معاً.
+    // عدسةُ عرضٍ لا تسجيل — التسجيلُ يبقى بتاريخ اليوم الفعلي.
+    final current = ref.read(viewDayProvider);
     final parts = current.split('-');
-    final initial =
-        DateTime(int.parse(parts[0]), int.parse(parts[1]), 1);
+    final initial = DateTime(
+        int.parse(parts[0]), int.parse(parts[1]), int.parse(parts[2]));
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
       firstDate: DateTime(2020),
-      lastDate: DateTime(2035),
-      helpText: 'اختر الشهر',
+      lastDate: DateTime.now(), // 🔴 لا يومَ مستقبليٌّ — العرضُ حتى اليوم.
+      helpText: 'اختر اليوم',
     );
     if (picked != null) {
-      ref.read(selectedMonthProvider.notifier).state =
-          '${picked.year.toString().padLeft(4, '0')}-'
-          '${picked.month.toString().padLeft(2, '0')}';
+      ref.read(viewDayProvider.notifier).state = ymdOf(picked);
     }
   }
 
@@ -528,7 +531,9 @@ class AppShellScreen extends ConsumerWidget {
                   tooltip: staffIsAdmin(staffU) || staffU == null
                       ? 'الإعدادات'
                       : 'حساب الموظف',
-                  icon: Icons.settings_rounded,
+                  // م431 — ☰ ثلاثة خطوط (هامبرغر، توأم فيسبوك) بدل الترس —
+                  // أيقونة القائمة العصرية (قرار المالك).
+                  icon: Icons.menu_rounded,
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
                         builder: (_) =>
@@ -540,23 +545,26 @@ class AppShellScreen extends ConsumerWidget {
                 const SizedBox(width: 8),
 
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Text(
-                        centerName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: BrandColors.goldLight,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12.5, // text-sm (14px) ÷ معايرة 1.12
+                      // م431 — 🔴 الدائرة الملوّنة يسار الاسم (بلا نص «متصل
+                      // الآن/جار الاتصال» — قرار المالك): الحالة تُقرأ بلونها
+                      // (خضراء/حمراء/برتقالية)، والاسمُ متوسّطٌ مع الأيقونات
+                      // في الصف نفسِه.
+                      NetChip(phase: phase, dotOnly: true),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          centerName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: BrandColors.goldLight,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12.5, // text-sm (14px) ÷ معايرة 1.12
+                          ),
                         ),
-                      ),
-                      // م41 — تقليص رشيق عند تكبير الخط بدل الفيضان.
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: NetChip(phase: phase, fontSize: 9),
                       ),
                     ],
                   ),
@@ -821,7 +829,8 @@ class _GlassShellHeader extends StatelessWidget {
                   const SizedBox(width: 4),
                   _HdrCircleBtn(
                     tooltip: settingsTooltip,
-                    icon: Icons.settings_rounded,
+                    // م431 — ☰ ثلاثة خطوط (هامبرغر) بدل الترس — توأم الكلاسيكي.
+                    icon: Icons.menu_rounded,
                     onTap: onSettings,
                   ),
                 ],
@@ -1521,13 +1530,14 @@ class _HdrCircleBtn extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: SizedBox(
-            width: glass ? 48 : 44,
-            height: glass ? 48 : 44,
+            // م431 — أصغر وأعصى (قرار المالك): 48/44 ← 40/38.
+            width: glass ? 40 : 38,
+            height: glass ? 40 : 38,
             child: spinning && !reduceMotion
                 ? Center(
                     child: SizedBox(
-                      width: 17,
-                      height: 17,
+                      width: 15,
+                      height: 15,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
                         color: glass ? colors.ink : BrandColors.goldLight,
@@ -1536,7 +1546,7 @@ class _HdrCircleBtn extends StatelessWidget {
                   )
                 : Icon(
                     icon,
-                    size: 20,
+                    size: 18,
                     color: glass ? colors.ink : BrandColors.goldLight,
                   ),
           ),

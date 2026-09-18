@@ -18,6 +18,7 @@ import '../core/auth/auth_contracts.dart'
     show RegisterOutcome, SdkSessionBridge;
 import '../core/app_version.dart' show appVersion;
 import '../core/error_log.dart' show errorLogFile, recordError;
+import '../features/records/ledger_day.dart' show viewDayProvider;
 import '../data/cloud/cloud_config.dart';
 import '../data/cloud/gotrue_client.dart';
 import '../data/cloud/session_store.dart' show SessionStore;
@@ -1227,8 +1228,10 @@ final centerNameProvider = Provider<String>((ref) {
 });
 
 /// الشهر المحدد في الهيدر (yyyy-MM) — توأم appStore.selectedMonth.
+/// م432 — 🔴 يشتق من يوم العرض الموحّد (viewDayProvider): المنتقي يختار
+/// يوماً كاملاً فيتبعه الشهر — فالمالية والمصروفات والمختبرات تقرأ شهرَ
+/// يومِ العرض. عدسةُ عرضٍ لا تسجيل — بلا تغييرِ رقمٍ ماليّ.
 final selectedMonthProvider = StateProvider<String>((ref) {
-  final now = DateTime.now();
-  return '${now.year.toString().padLeft(4, '0')}-'
-      '${now.month.toString().padLeft(2, '0')}';
+  final day = ref.watch(viewDayProvider);
+  return day.substring(0, 7);
 });

@@ -7,6 +7,9 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
+// م432 — يوم العرض الموحّد + تاريخ اليوم الفعلي.
+import '../../core/utils/js_compat.dart' show getCurrentDate;
+import '../records/ledger_day.dart' show viewDayProvider;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -49,10 +52,8 @@ class _StaffLoginScreenState extends ConsumerState<StaffLoginScreen> {
     // م121 — موظف بلا صلاحية التنقل بين الأشهر يبدأ على الشهر الحالي
     // دائماً (لا يرث شهراً سابقاً تركته جلسة الإدارة).
     if (!staffCan(user, 'months.nav')) {
-      final now = DateTime.now();
-      ref.read(selectedMonthProvider.notifier).state =
-          '${now.year.toString().padLeft(4, '0')}-'
-          '${now.month.toString().padLeft(2, '0')}';
+      // م432 — يكتب يومَ العرض الموحّد (اليوم الفعلي) لا الشهرَ وحدَه.
+      ref.read(viewDayProvider.notifier).state = getCurrentDate();
     }
     ref.read(currentStaffProvider.notifier).state = user;
   }

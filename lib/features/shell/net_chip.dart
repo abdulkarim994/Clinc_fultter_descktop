@@ -27,10 +27,21 @@ const Color _kChecking = Color(0xFFFBBF24); // ذهبيُّ الانتظار —
 /// رقاقةُ الحالة: نقطةٌ ونصّ، وأثناء التحقق **دوّارٌ** بدل النقطة — إشارةٌ
 /// حيّةٌ أن التطبيق يعمل على الأمر، لا صمتٌ ولا ادّعاء.
 class NetChip extends StatelessWidget {
-  const NetChip({super.key, required this.phase, this.fontSize = 9});
+  const NetChip({
+    super.key,
+    required this.phase,
+    this.fontSize = 9,
+    // م431 — 🔴 «الدائرة فقط» (قرار المالك): احذف نص «متصل الآن/جار الاتصال»
+    // وأبقِ الدائرة الملوّنة وحدها (خضراء/حمراء/برتقالية) يسار الاسم — فالحالة
+    // تُقرأ بلونها بلا نصٍّ يزاحم الترويسة.
+    this.dotOnly = false,
+  });
 
   final NetPhase phase;
   final double fontSize;
+
+  /// م431 — true ⇒ دائرةٌ ملوّنةٌ فقط بلا نص (توضع يسار اسم المركز).
+  final bool dotOnly;
 
   Color get _color => switch (phase) {
     NetPhase.online => _kOn,
@@ -47,30 +58,33 @@ class NetChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spin = phase == NetPhase.checking;
+    final dot = SizedBox(
+      width: 8,
+      height: 8,
+      child: spin
+          ? CircularProgressIndicator(
+              key: const Key('net-chip-spinner'),
+              strokeWidth: 1.4,
+              color: _color,
+            )
+          : Center(
+              child: Container(
+                key: const Key('net-chip-dot'),
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _color,
+                ),
+              ),
+            ),
+    );
+    // م431 — وضع «الدائرة فقط»: الدائرة الملوّنة وحدها بلا نص (يسار الاسم).
+    if (dotOnly) return dot;
     return Row(
       key: const Key('net-chip'),
       children: [
-        SizedBox(
-          width: 8,
-          height: 8,
-          child: spin
-              ? CircularProgressIndicator(
-                  key: const Key('net-chip-spinner'),
-                  strokeWidth: 1.4,
-                  color: _color,
-                )
-              : Center(
-                  child: Container(
-                    key: const Key('net-chip-dot'),
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: _color,
-                    ),
-                  ),
-                ),
-        ),
+        dot,
         const SizedBox(width: 4),
         Text(
           _label,
