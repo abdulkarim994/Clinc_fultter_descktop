@@ -11,6 +11,8 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
+// م432 — يوم العرض الموحّد: زر «اليوم» يكتبه فيتبعه الجميع.
+import 'ledger_day.dart' show viewDayProvider;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
@@ -129,6 +131,15 @@ List<JMap> labTypesFor(JMap config, String lab) {
     }
   }
   return labTypesList(config);
+}
+
+/// م430/ب — 🔴 **أنواع المختبر الافتراضي دائماً** (قرار المالك: «نفس المختبر
+/// دائماً — الذي أختاره في الإعدادات»). يقرأ قائمة المختبر المحفوظ
+/// (`config.defaultLab`) فيظهر نفسُها في الإعدادات وزر + دائماً. وإن لم
+/// يُضبط افتراضيٌّ نرجع لمختبر النموذج [fallbackLab] (توافقٌ كامل).
+List<JMap> labTypesForDefault(JMap config, String fallbackLab) {
+  final def = '${config['defaultLab'] ?? ''}'.trim();
+  return labTypesFor(config, def.isNotEmpty ? def : fallbackLab);
 }
 
 /// عدد الأسنان الفريدة في معالجات التقرير.
@@ -1489,9 +1500,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               visualDensity: VisualDensity.compact,
                               onPressed: () {
                                 setState(() => date = getCurrentDate());
-                                ref
-                                    .read(selectedMonthProvider.notifier)
-                                    .state = getCurrentDate().substring(0, 7);
+                                // م432 — زر «اليوم» يكتب يومَ العرض الموحّد
+                                // (فيتبعه الدفترُ والماليةُ والمصروفاتُ
+                                // والمختبراتُ) لا الشهرَ وحدَه.
+                                ref.read(viewDayProvider.notifier).state =
+                                    getCurrentDate();
                               },
                               icon: Icon(Icons.today_rounded,
                                   size: 17, color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700)),
@@ -1950,7 +1963,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                 labName = v ?? '';
                                 // م162 — النوع المختار ليس من أنواع
                                 // المختبر الجديد ⇒ يُفرَّغ ليُختار منه.
-                                final ts = labTypesFor(config, labName);
+                                final ts = labTypesForDefault(config, labName);
                                 if (prosType.isNotEmpty &&
                                     !ts.any(
                                         (t) => '${t['name']}' == prosType)) {
@@ -1968,8 +1981,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               initialValue: prosType.isEmpty ? null : prosType,
                               decoration: vdec('نوع التركيبة'),
                               items: [
-                                // م162 — أنواع المختبر المختار وحده.
-                                for (final t in labTypesFor(config, labName))
+                                // م430/ب — 🔴 **نفس المختبر دائماً** (قرار
+                                // المالك): نقرأ قائمة المختبر **الافتراضي**
+                                // (المحفوظ في الإعدادات) لا مختبر النموذج —
+                                // فالإعداداتُ وزرُ + يُظهران نفسَ الأنواع
+                                // دائماً. وإن لم يُضبط افتراضيٌّ نرجع لمختبر
+                                // النموذج (السلوك القديم — توافق كامل).
+                                for (final t in labTypesFor(
+                                    config,
+                                    '${config['defaultLab'] ?? ''}'.isNotEmpty
+                                        ? '${config['defaultLab']}'
+                                        : labName))
                                   DropdownMenuItem(
                                     value: '${t['name']}',
                                     child: Text('${t['name']}'),
@@ -1978,7 +2000,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               onChanged: (v) {
                                 prosType = v ?? '';
                                 _onProsTypeChange(
-                                    labTypesFor(config, labName));
+                                    labTypesForDefault(config, labName));
                               },
                             ),
                           ),
@@ -2270,8 +2292,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // مستقل في ترويسة القسم: أقرب لمكانه الوظيفي وأوفر مساحةً (طلب المالك).
     void setToday() {
       setState(() => date = getCurrentDate());
-      ref.read(selectedMonthProvider.notifier).state =
-          getCurrentDate().substring(0, 7);
+      // م432 — زر «اليوم» يكتب يومَ العرض الموحّد (فيتبعه الجميع).
+      ref.read(viewDayProvider.notifier).state = getCurrentDate();
     }
 
     // م146/و — نظام قياسٍ واحد موحد؛ (م167: صف الأرباع ألغى rowGap).
@@ -2919,7 +2941,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   decoration: ddec('نوع التركيبة'),
                   items: [
                     // م162 — أنواع المختبر المختار وحده.
-                    for (final t in labTypesFor(config, labName))
+                    for (final t in labTypesForDefault(config, labName))
                       DropdownMenuItem(
                         value: '${t['name']}',
                         child: Text('${t['name']}'),
@@ -2927,7 +2949,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   ],
                   onChanged: (v) {
                     prosType = v ?? '';
-                    _onProsTypeChange(labTypesFor(config, labName));
+                    _onProsTypeChange(labTypesForDefault(config, labName));
                   },
                 ),
               ),

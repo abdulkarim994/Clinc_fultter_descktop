@@ -416,6 +416,48 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ];
   }
 
+  /// م430 — 🔴 **حذفٌ حقيقيٌّ لا يعود** (بلاغ المالك: «مهما حذفت ترجع»).
+  ///
+  ///  الجذرُ المقيس: الحذف كان `removeAt` من محرّر الذاكرة وحدَه ثم ينتظر
+  ///  زرَّ «حفظ» — والأسوأ أنّ `_loadLabTypeCtls` **يتراجع** للقائمة العامة
+  ///  القديمة (`labTypes`) حين تفرغ قائمةُ المختبر، فتعود المحذوفةُ منها.
+  ///
+  ///  الإصلاح: الحذفُ **يحفظ فوراً** ويكتب المصدرَين معاً — قائمةَ المختبر
+  ///  (`labTypesByLab[lab]`) **والقائمةَ العامة** (`labTypes`) — فلا تراجعَ
+  ///  يعيدها. وإن فرغت قائمةُ المختبر تُكتب **فارغةً صراحةً** (لا تُحذف
+  ///  المفتاحُ فيتراجع للعامة) — فالفراغُ قرارٌ محفوظٌ لا غيابٌ يُملأ.
+  void _deleteLabType(int i) {
+    if (i < 0 || i >= labTypeCtls.length) return;
+    final name = labTypeCtls[i].$1.text.trim();
+    labTypeCtls[i].$1.dispose();
+    labTypeCtls[i].$2.dispose();
+    setState(() => labTypeCtls.removeAt(i));
+    if (labTypesEditLab.isEmpty) return;
+    final remaining = [
+      for (final (a, b) in labTypeCtls)
+        if (a.text.trim().isNotEmpty)
+          {'name': a.text.trim(), 'defaultPrice': jsNumOr0(b.text)},
+    ];
+    _update((c) {
+      // ① قائمة المختبر: تُكتب كما هي (حتى لو فارغة — فالفراغ قرارٌ محفوظ).
+      final byLab = c['labTypesByLab'] is Map
+          ? Map<String, Object?>.from(c['labTypesByLab'] as Map)
+          : <String, Object?>{};
+      byLab[labTypesEditLab] = remaining;
+      // ② القائمة العامة القديمة: يُحذف منها الاسم نفسُه — فلا تراجعَ يعيده
+      //    لمختبرٍ بلا قائمةٍ خاصة (مصدرُ «ترجع مهما حذفت»).
+      final global = c['labTypes'] is List
+          ? [
+              for (final t in c['labTypes'] as List)
+                if (t is Map && '${t['name'] ?? ''}'.trim() != name)
+                  Map<String, Object?>.from(t),
+            ]
+          : c['labTypes'];
+      return {...c, 'labTypesByLab': byLab, 'labTypes': global};
+    });
+    _snack('حُذف النوع «$name» نهائياً');
+  }
+
   void _update(JMap Function(JMap cfg) mutate) {
     final cfg = Map<String, Object?>.from(ref.read(appConfigProvider));
     // v30 — نمرّر اللقطة الأساس: يُكتب ما غيّرته هذه الشاشة فقط، فلا
@@ -4755,7 +4797,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 }
                 if (labTypesEditLab.isEmpty ||
                     !labNames.contains(labTypesEditLab)) {
-                  labTypesEditLab = labNames.first;
+                  // م430/ب — يفتح على المختبر الافتراضي المحفوظ (الذي يقرأه
+                  // زر +) إن وُجد — فالموضعان يُظهران نفس القائمة دائماً.
+                  final def = '${ref.read(appConfigProvider)['defaultLab'] ?? ''}'.trim();
+                  labTypesEditLab = def.isNotEmpty && labNames.contains(def)
+                      ? def
+                      : labNames.first;
+                }
+                // م430/ج — 🔴 **الأنواع تظهر فوراً عند فتح القسم** (بلاغ
+                // المالك: «لازم تظهر أنواعها فوراً بدون ما أضغط على اسم
+                // العيادة»). كانت تُحمَّل فقط عند **تغيير** المختبر
+                // (onChanged) فتبقى القائمةُ فارغةً عند الفتح حتى تضغط.
+                // فنحمّلها فوراً إن كانت فارغةً — أول فتحٍ يملؤها.
+                if (labTypeCtls.isEmpty) {
+                  _loadLabTypeCtls(
+                      ref.read(appConfigProvider), labTypesEditLab);
                 }
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 6),
@@ -4780,6 +4836,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           _loadLabTypeCtls(
                               ref.read(appConfigProvider),
                               labTypesEditLab);
+                          // م430/ب — 🔴 **نفس المختبر دائماً** (قرار المالك):
+                          // المختبرُ المختارُ هنا يُحفظ «المختبرَ الافتراضيَّ»
+                          // فيقرأه زر + في «زيارة جديدة» — فالإعداداتُ وزرُ +
+                          // يُظهران نفسَ الأنواع دائماً، مهما كان مختبرُ
+                          // النموذج. بلا هذا كانا يقرآن مختبرَين مختلفين
+                          // فيظهر النوعُ نفسُه بشكلٍ مختلف.
+                          _update((c) => {...c, 'defaultLab': labTypesEditLab});
                         }),
                       ),
                     ),
@@ -4871,11 +4934,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           child: Icon(Icons.close_rounded,
                               size: 13, color: GlassColors.of(context).red),
                         ),
-                        onPressed: () => setState(() {
-                          labTypeCtls[i].$1.dispose();
-                          labTypeCtls[i].$2.dispose();
-                          labTypeCtls.removeAt(i);
-                        }),
+                        onPressed: () => _deleteLabType(i),
                       ),
                     ],
                   ),
