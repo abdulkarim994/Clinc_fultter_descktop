@@ -27,10 +27,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart' show reposProvider;
-import '../../core/utils/ar_normalize.dart' show normAr, normPhone;
 import '../../core/utils/js_compat.dart' show jsTruthy;
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'patient_profile_screen.dart' show PatientProfileScreen;
+import 'patient_profile_identity.dart'
+    show resolvePatientProfileSource, identityForPatientProfileSource;
 import 'patients_tab.dart' show patientSearchProvider;
 
 void openPatientProfileByName(
@@ -48,63 +49,40 @@ void openPatientProfileByName(
     ref.read(activeTabProvider.notifier).state = 'clinics';
   }
 
-  var exact = patientId.trim();
-  if (exact.isEmpty) {
-    final wanted = identity.startsWith('p:')
-        ? normPhone(identity.substring(2))
-        : identity == 'none'
-        ? ''
-        : null;
-    final candidates = (repos.patients.getAll() as List)
-        .where(
-          (row) =>
-              normAr('${row['name'] ?? ''}').trim() == normAr(name).trim() &&
-              (wanted == null || normPhone(row['phone']) == wanted),
-        )
-        .toList();
-    if (candidates.length != 1) {
-      showChoices();
-      return;
-    }
-    exact = '${candidates.single['id'] ?? ''}'.trim();
-    if (exact.isEmpty) {
-      showChoices();
-      return;
-    }
+  // م438/ب — raw patient_id القادم من سجل/دين/تركيبة ليس patients.id
+  // بالضرورة. الحلال المشترك يعيده إلى صف registry حيّاً أو يرفض الغموض.
+  final source = resolvePatientProfileSource(
+    repos,
+    name: name,
+    patientId: patientId,
+    identity: identity,
+  );
+  final exact = source.patientId;
+  if (exact == null || exact.isEmpty) {
+    showChoices();
+    return;
   }
   final exactRow = repos.patients.getById(exact);
-  // ID اختفى أو لم يصل إلى registry: لا نفتحه باسمه القابل للالتباس.
-  if (exact.isNotEmpty && exactRow == null) {
+  if (exactRow == null) {
     showChoices();
     return;
   }
-  if (exact.isNotEmpty &&
-      exactRow != null &&
-      normAr('${exactRow['name'] ?? ''}').trim() != normAr(name).trim()) {
-    showChoices();
-    return;
-  }
-  var exactPhone = normPhone(exactRow?['phone']);
-  if (exactPhone.isEmpty && exact.startsWith('p:')) {
-    exactPhone = normPhone(exact.substring(2).split(':').first);
-  }
-  final exactIdentity = exact.isNotEmpty
-      ? exactPhone.isEmpty
-            ? 'none'
-            : 'p:$exactPhone'
-      : identity;
+
   var cl = clinic.isNotEmpty
       ? clinic
-      : '${exactRow?['clinic'] ?? exactRow?['clinic_id'] ?? ''}'.trim();
-  // م410 — عند توفر ID نبحث عن عيادته عبر روابطه الدقيقة قبل أي اسم.
-  if (cl.isEmpty && exact.isNotEmpty) {
+      : '${exactRow['clinic'] ?? exactRow['clinic_id'] ?? ''}'.trim();
+  // عند غياب العيادة نبحث بمعرّف registry **وبالـraw alias** الذي جاء من
+  // الطفل؛ البيانات القديمة قد لا تكون رُدمت بعد، ولا نكتب شيئاً هنا.
+  if (cl.isEmpty) {
+    final aliases = <String>{exact, patientId.trim()}..remove('');
     for (final rows in [
       repos.debts.getAll(),
       repos.records.getAll(),
       repos.prosthetics.getAll(),
     ]) {
       for (final row in rows) {
-        if ('${row['patient_id'] ?? ''}' == exact && jsTruthy(row['clinic'])) {
+        if (aliases.contains('${row['patient_id'] ?? ''}'.trim()) &&
+            jsTruthy(row['clinic'])) {
           cl = '${row['clinic']}';
           break;
         }
@@ -112,19 +90,18 @@ void openPatientProfileByName(
       if (cl.isNotEmpty) break;
     }
   }
-  if (cl.isNotEmpty) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PatientProfileScreen(
-          patientName: name,
-          patientId: exact,
-          clinic: cl,
-          identity: exactIdentity,
-        ),
-      ),
-    );
-  } else {
-    // لا عيادة معروفة — تبويب السجلات مع تعبئة البحث (حرفية الأصل).
+  if (cl.isEmpty) {
     showChoices();
+    return;
   }
+  Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => PatientProfileScreen(
+        patientName: '${exactRow['name'] ?? name}',
+        patientId: exact,
+        clinic: cl,
+        identity: identityForPatientProfileSource(source),
+      ),
+    ),
+  );
 }

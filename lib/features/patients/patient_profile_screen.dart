@@ -1185,24 +1185,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final readName = exactPatientId.isNotEmpty && patient != null
         ? '${patient['name'] ?? name}'
         : name;
-    final scopedRecords = exactPatientId.isEmpty
-        ? tb.records
-        : [
-            for (final row in tb.records)
-              if ('${row['patient_id'] ?? ''}'.trim() == exactPatientId) row,
-          ];
-    final scopedPros = exactPatientId.isEmpty
-        ? tb.prosthetics
-        : [
-            for (final row in tb.prosthetics)
-              if ('${row['patient_id'] ?? ''}'.trim() == exactPatientId) row,
-          ];
-    final scopedDebts = exactPatientId.isEmpty
-        ? tb.debts
-        : [
-            for (final row in tb.debts)
-              if ('${row['patient_id'] ?? ''}'.trim() == exactPatientId) row,
-          ];
+    // م438/ب — الملخص والبطاقات يستعملان **نفس الصفوف التي ستُعرض**، لا
+    // مساراً ثانياً يعيد فلترة moneyTables بمساواة raw patient_id الحرفية.
+    // كانت الزيارات تظهر عبر getByExactPatientId المتسامح (م429)، بينما
+    // الملخص يصفّر لأن raw alias لا يساوي registry id. توحيد المصدر يلغي
+    // افتراق «زيارتان ظاهرتان / إجمالي صفر» بنيوياً.
+    final scopedRecords = exactPatientId.isEmpty ? tb.records : records;
+    final scopedPros = exactPatientId.isEmpty ? tb.prosthetics : pros;
+    final scopedDebts = exactPatientId.isEmpty ? tb.debts : debts;
     // م235 — قيمةُ التحاليل تُحسب مرةً واحدةً لكلِّ بناء (لا خاصّةً تُنادى
     // في أربعة مواضعَ، وهو درسُ م234 مباشرةً).
     final anal = _analysesTotal;

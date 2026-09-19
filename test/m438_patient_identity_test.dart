@@ -25,6 +25,7 @@ import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/features/patients/patient_profile_screen.dart';
+import 'package:dental_clinic_flutter/features/patients/patient_profile_identity.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,6 +41,74 @@ void main() {
   });
   tearDown(() {
     if (dir.existsSync()) dir.deleteSync(recursive: true);
+  });
+
+  test('م438/ب — raw child patient_id القديم يُحلّ إلى patients.id الحقيقي', () {
+    final repos = c.read(reposProvider);
+    repos.patients.upsert({
+      'id': 'n:ادريس سلطان',
+      'name': 'ادريس سلطان',
+      'clinic_id': 'كاريزما',
+      'phone': '',
+      'file_code': '102XJ',
+    });
+
+    final fromHome = resolvePatientProfileSource(
+      repos,
+      name: 'ادريس سلطان',
+      // هذا ما يحمله سجل قديم: الاسم الخام قبل ردم n:<normAr(name)>.
+      patientId: 'ادريس سلطان',
+      identity: 'none',
+    );
+    final fromRecords = resolvePatientProfileSource(
+      repos,
+      name: 'ادريس سلطان',
+      patientId: 'n:ادريس سلطان',
+      identity: 'none',
+    );
+
+    expect(fromHome.patientId, 'n:ادريس سلطان',
+        reason: '🔴 Home مرّر alias الطفل بدلاً من registry patientId');
+    expect(fromRecords.patientId, fromHome.patientId,
+        reason: '🔴 المصدران لم يُحلّا إلى patientId واحد');
+    expect(identityForPatientProfileSource(fromHome), 'none');
+  });
+
+  test('م438/ج — الغموض لا يفتح أول ملف بالاسم', () {
+    final repos = c.read(reposProvider);
+    repos.patients.upsert({
+      'id': 'patient-a',
+      'name': 'ادريس سلطان',
+      'phone': '',
+    });
+    repos.patients.upsert({
+      'id': 'patient-b',
+      'name': 'ادريس سلطان',
+      'phone': '',
+    });
+    final source = resolvePatientProfileSource(
+      repos,
+      name: 'ادريس سلطان',
+      patientId: 'n:ادريس سلطان',
+      identity: 'none',
+    );
+    expect(source.patientId, isNull,
+        reason: '🔴 اختار أول سميّ بدلاً من رفض الغموض');
+  });
+
+  test('م438/د — نقاط Home الهاتف والمكتب تستعمل الحلال المشترك', () {
+    final mobile = File('lib/features/records/daily_income_screen.dart')
+        .readAsStringSync();
+    final desktop = File('lib/features/desktop/screens/home_desktop.dart')
+        .readAsStringSync();
+    for (final source in [mobile, desktop]) {
+      expect(source.contains('resolvePatientProfileSource('), isTrue,
+          reason: '🔴 نقطة دخول بقيت تمرر child patient_id مباشرة');
+      // raw child id يجب أن يظهر فقط كمدخل للحلال، أمّا شاشة الملف فتستقبل
+      // exactId المحلول. لذلك نحرس عقد الشاشة لا غياب raw من الملف كله.
+      expect(source.contains('patientId: exactId'), isTrue,
+          reason: '🔴 الشاشة لا تستقبل registry patientId المحلول');
+    }
   });
 
   testWidgets(
@@ -81,51 +150,74 @@ void main() {
       '_mod': 2,
     });
 
-    // 🔴 مسار الفتح: المعروضُ بصيغةٍ خام مختلفة التشكيل («إدريس» بألف
-    // ممدودة) لكن **نفس المعرّف الدقيق** — توأم مسار الدفتر الذي يمرّر
-    // patient_id الخام من السجل واسمَ الصف المعروض.
-    await t.pumpWidget(
-      UncontrolledProviderScope(
-        container: c,
-        child: const MaterialApp(
-          home: PatientProfileScreen(
-            patientName: 'إدريس سلطان', // تشكيلٌ مختلف عن المخزّن
-            patientId: 'n:ادريس سلطان',
-            clinic: 'كاريزما',
+    // Source A (Home): child row يحمل الاسم الخام legacy كـpatient_id.
+    final fromHome = resolvePatientProfileSource(
+      repos,
+      name: 'إدريس سلطان',
+      patientId: 'ادريس سلطان',
+      identity: 'none',
+    );
+    // Source B (Records): بطاقة سجل المرضى تحمل patients.id الحقيقي.
+    final fromRecords = resolvePatientProfileSource(
+      repos,
+      name: 'ادريس سلطان',
+      patientId: 'n:ادريس سلطان',
+      identity: 'none',
+    );
+    expect(fromHome.patientId, 'n:ادريس سلطان');
+    expect(fromRecords.patientId, fromHome.patientId,
+        reason: '🔴 نقطتا الدخول لم تُحلّا إلى patientId واحد');
+
+    Future<List<String>> openAndRead(String exactId) async {
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: MaterialApp(
+            home: PatientProfileScreen(
+              patientName: 'ادريس سلطان',
+              patientId: exactId,
+              clinic: 'كاريزما',
+            ),
           ),
         ),
-      ),
-    );
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 400));
-
-    expect(t.takeException(), isNull);
-    // 🔴 رقم الملف يجب أن يظهر — كان يختفي لأن patient==null بفشل التطابق
-    // الحرفي بين «إدريس» (الوسيط) و«ادريس» (المخزّن). النص يحمل علامة
-    // اتجاه LTR (\u202A…\u202C) حول الرمز — نطابق بالمحتوى لا الحرفية.
-    expect(
-      find.byWidgetPredicate(
-        (w) => w is Text && (w.data ?? '').contains('102XJ'),
-      ),
-      findsOneWidget,
-      reason: '🔴 رقم الملف اختفى — _patientRow رفضت الصف بفشل التطابق الحرفي',
-    );
-    // والمجاميع من سجلاته الحقيقية (300+250) لا 0. بطاقة الملخص مطوية
-    // افتراضياً (م65) — نوسّعها بزرّها ثم نقرأ الإجمالي. والإجمالي يُعرض
-    // عبر تنسيق الأرقام (formatNumber قد يفصل الآلاف) — نطابق بالنص المنسّق.
-    final toggle = find.byKey(const Key('pp-summary-toggle'));
-    if (toggle.evaluate().isNotEmpty) {
+      );
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      expect(t.takeException(), isNull);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Text && (w.data ?? '').contains('102XJ'),
+        ),
+        findsOneWidget,
+        reason: '🔴 رقم الملف اختفى بعد حل patientId',
+      );
+      expect(find.text('السجلات (2)'), findsOneWidget,
+          reason: '🔴 عدد الزيارات اختلف عن صفوف المريض الحقيقي');
+      final toggle = find.byKey(const Key('pp-summary-toggle'));
       await t.tap(toggle);
       await t.pump(const Duration(milliseconds: 400));
+      return find
+          .byType(Text)
+          .evaluate()
+          .map((e) => ((e.widget as Text).data ?? '')
+              .replaceAll(RegExp(r'[٬,\s]'), ''))
+          .toList();
     }
-    // الإجمالي = 550 من سجلّيه الحقيقيين — نبحث نصاً يحمل «550» بعد التوسيع.
-    final totalFound = find
-        .byWidgetPredicate(
-          (w) => w is Text && (w.data ?? '').replaceAll(RegExp(r'[٬,\s]'), '').contains('550'),
-        )
-        .evaluate()
-        .isNotEmpty;
-    expect(totalFound, isTrue,
-        reason: '🔴 الإجمالي صار 0 — التجميعة سقطت إلى PatientAgg(name) الفارغة');
+
+    final homeTexts = await openAndRead(fromHome.patientId!);
+    expect(homeTexts.where((x) => x.contains('550')).length,
+        greaterThanOrEqualTo(2),
+        reason: '🔴 Home لم يعرض الإجمالي والمدفوع 550');
+    expect(homeTexts.contains('0'), isTrue,
+        reason: '🔴 الدين 0 غير موجود في الملخص');
+
+    // نغلق الودجة ثم نفتح من Source B ونقارن النتائج الفعلية.
+    await t.pumpWidget(const SizedBox.shrink());
+    await t.pump();
+    final recordsTexts = await openAndRead(fromRecords.patientId!);
+    expect(recordsTexts.where((x) => x.contains('550')).length,
+        homeTexts.where((x) => x.contains('550')).length,
+        reason: '🔴 المجاميع تختلف بين Home وRecords');
+    expect(find.text('السجلات (2)'), findsOneWidget);
   });
 }

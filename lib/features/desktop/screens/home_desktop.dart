@@ -34,6 +34,8 @@ import '../../expenses/expenses_report.dart'
 import '../../expenses/expenses_screen.dart' show expensesRefreshProvider;
 import '../../finance/finance_screen.dart' show financeRevProvider;
 import '../../patients/patient_profile_screen.dart' show PatientProfileScreen;
+import '../../patients/patient_profile_identity.dart'
+    show resolvePatientProfileSource, identityForPatientProfileSource;
 import '../../patients/patients_logic.dart' show navIdentityOf;
 import '../../patients/patients_tab.dart' show patientsRevProvider;
 import '../../patients/profile_actions.dart' show deleteEntryCascade;
@@ -921,20 +923,33 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
   void _openProfile(LedgerRow row) {
     if (row.isExpense) return;
     final repos = ref.read(reposProvider);
-    final source = row.kind == 'p'
+    final child = row.kind == 'p'
         ? repos.prosthetics.getById(row.id)
         : repos.records.getById(row.id);
+    final source = resolvePatientProfileSource(
+      repos,
+      name: row.name,
+      patientId: '${child?['patient_id'] ?? ''}',
+      phone: '${child?['phone'] ?? row.phone}',
+      identity: _rowIdentity(row),
+    );
+    final exactId = source.patientId;
+    if (exactId == null || exactId.isEmpty) {
+      _snack('تعذّر تحديد ملف المريض بدقة — افتحه من السجلات');
+      return;
+    }
+    final patient = repos.patients.getById(exactId);
     showDesktopPanel<void>(
       context,
-      title: row.name,
+      title: '${patient?['name'] ?? row.name}',
       subtitle: row.clinic == kNoClinic ? null : row.clinic,
       builder: (_) => DetailHost(
-        hostKey: 'home-profile-${row.name}-${row.clinic}',
+        hostKey: 'home-profile-$exactId-${row.clinic}',
         child: PatientProfileScreen(
-          patientName: row.name,
-          patientId: '${source?['patient_id'] ?? ''}',
+          patientName: '${patient?['name'] ?? row.name}',
+          patientId: exactId,
           clinic: row.clinic == kNoClinic ? '' : row.clinic,
-          identity: _rowIdentity(row),
+          identity: identityForPatientProfileSource(source),
         ),
       ),
     );

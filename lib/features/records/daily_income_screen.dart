@@ -22,6 +22,8 @@ import '../expenses/expenses_report.dart'
 import '../expenses/expenses_screen.dart' show expensesRefreshProvider;
 import '../finance/finance_screen.dart' show financeRevProvider;
 import '../patients/patient_profile_screen.dart' show PatientProfileScreen;
+import '../patients/patient_profile_identity.dart'
+    show resolvePatientProfileSource, identityForPatientProfileSource;
 import '../patients/patients_logic.dart' show navIdentityOf;
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../patients/profile_actions.dart' show deleteEntryCascade;
@@ -287,16 +289,31 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
 
   void _openProfile(LedgerRow row) {
     final repos = ref.read(reposProvider);
-    final source = row.kind == 'p'
+    final child = row.kind == 'p'
         ? repos.prosthetics.getById(row.id)
         : repos.records.getById(row.id);
+    final source = resolvePatientProfileSource(
+      repos,
+      name: row.name,
+      // م438/ب — raw child patient_id تلميحٌ فقط؛ الحلال يعيده إلى
+      // patients.id الحيّ. لا نمرّره مباشرةً إلى PatientProfileScreen.
+      patientId: '${child?['patient_id'] ?? ''}',
+      phone: '${child?['phone'] ?? row.phone}',
+      identity: _rowIdentity(row),
+    );
+    final exactId = source.patientId;
+    if (exactId == null || exactId.isEmpty) {
+      _snack('تعذّر تحديد ملف المريض بدقة — افتحه من قائمة السجلات');
+      return;
+    }
+    final patient = repos.patients.getById(exactId);
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PatientProfileScreen(
-          patientName: row.name,
-          patientId: '${source?['patient_id'] ?? ''}',
+          patientName: '${patient?['name'] ?? row.name}',
+          patientId: exactId,
           clinic: row.clinic == kNoClinic ? '' : row.clinic,
-          identity: _rowIdentity(row),
+          identity: identityForPatientProfileSource(source),
         ),
       ),
     );
