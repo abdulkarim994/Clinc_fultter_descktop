@@ -72,6 +72,47 @@ void main() {
         reason: '🔴 _ReviewGhostField يجب ألّا يرسم أيَّ نصّ');
     expect(body.contains('width: .7'), isTrue,
         reason: 'المربّعُ الرماديُّ على حدود الحقول نفسِها (.7)');
+
+    // م437 — بنية العمود الأيسر الموحّد: «تسجيل كدين» فوق «المعلومات
+    // الطبية» مباشرةً في عمودٍ واحد، و«تحديد الأسنان» في العمود الأيمن.
+    final debtIdx = src.indexOf("key: const Key('rec-debt')");
+    final medIdx = src.indexOf("key: const Key('rec-medical-tgl')");
+    final repIdx = src.indexOf("key: const Key('rec-report-tgl')");
+    expect(debtIdx, greaterThan(0));
+    expect(medIdx, greaterThan(debtIdx),
+        reason: '🔴 م437 — «المعلومات الطبية» يجب أن تلي «تسجيل كدين» في العمود الأيسر');
+    expect(repIdx, greaterThan(medIdx),
+        reason: '🔴 م437 — «تحديد الأسنان» في العمود الأيمن بعد عمود اليسار');
+    // والعمود الأيسر عمودٌ (Column) لا صفّ بجانب القيمة — فلا يتسع بعرضها.
+    final amountIdx = src.indexOf("key: const Key('rec-amount')");
+    expect(amountIdx, lessThan(debtIdx),
+        reason: 'القيمة قبل عمود المفاتيح (الصف 4 ثم شبكة المفاتيح)');
+    // و«تسجيل كدين» و«المعلومات الطبية» داخل Column واحد (نفس العمود).
+    final between = src.substring(debtIdx, medIdx);
+    expect(between.contains('SizedBox(height: 10)'), isTrue,
+        reason: '🔴 م437 — بين المفتاحين مسافةُ شبكةٍ واحدة (10)');
+    expect(between.contains('Expanded('), isFalse,
+        reason: '🔴 م437 — المفتاحان في عمودٍ واحد لا صفَّين متجاورين');
+
+    // م437 — التاريخ: «اليوم» يمين النص (prefixIcon) والدبوس أقصى اليسار
+    // (suffixIcon) وحده — ولا يتجاوران في جهةٍ واحدة بعد الآن.
+    // rec-date يظهر في الهاتف والمكتب — وكتلة الهاتف تبدأ بـ labeled(
+    // 'التاريخ' قبل المفتاح. نرسي عليها فنلتقط prefixIcon داخلها.
+    final labeledIdx = src.indexOf("labeled(\n                      'التاريخ',");
+    expect(labeledIdx, greaterThan(0), reason: 'كتلة التاريخ غير موجودة');
+    final dateStart = src.indexOf("key: const Key('rec-date')", labeledIdx);
+    expect(dateStart, greaterThan(labeledIdx));
+    final dateBlock = src.substring(labeledIdx, dateStart + 3000);
+    final todayPos = dateBlock.indexOf("key: const Key('rec-today')");
+    final pinPos = dateBlock.indexOf('_pinBtn(date: true)');
+    expect(todayPos, greaterThan(0));
+    expect(pinPos, greaterThan(0));
+    expect(dateBlock.contains('prefixIcon: IconButton('), isTrue,
+        reason: '🔴 م437 — «اليوم» يجب أن يكون prefixIcon (يمين النص)');
+    expect(dateBlock.contains('suffixIcon: _pinBtn(date: true)'), isTrue,
+        reason: '🔴 م437 — الدبوس suffixIcon وحده (أقصى اليسار)');
+    expect(todayPos, lessThan(pinPos),
+        reason: '🔴 م437 — «اليوم» (يمين) قبل الدبوس (يسار) في الكود');
   });
 
   test('م435/ب — حارسُ مصدر: خانة الإجمالي بوزنٍ متوازن في بطاقة اليوم', () {
