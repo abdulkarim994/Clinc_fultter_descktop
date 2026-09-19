@@ -22,9 +22,8 @@ import '../../core/utils/js_compat.dart';
 import '../print/treatment_tables.dart' show formatNumber;
 import 'archive_store.dart' show PatientArchiveStore;
 import 'clinic_scope.dart' show medicalScopedKey;
-import 'file_code_field.dart' show patientRowFor;
-import '../../core/utils/ar_normalize.dart' show normAr, normPhone;
 import 'patient_profile_screen.dart' hide JMap;
+import 'patient_profile_identity.dart' show resolvePatientProfileSource;
 import '../finance/money_tables.dart'
     show dbNameSearchProvider, moneyTablesProvider, patientsPageEnabledProvider;
 import 'patients_logic.dart';
@@ -52,68 +51,13 @@ import 'profile_actions.dart' show deletePatientData;
   String patientId = '',
   String phone = '',
   String identity = '',
-}) {
-  String registryPhone(Map<String, Object?> row) {
-    final value = '${row['phone'] ?? ''}';
-    if (normPhone(value).isNotEmpty) return value;
-    final id = '${row['id'] ?? ''}';
-    return id.startsWith('p:') ? id.split(':')[1] : '';
-  }
-
-  // م410 — المعرّف القادم من نقطة اختيارٍ دقيقة يتقدّم على الاسم والهاتف.
-  // getById محكوم بالحساب ويخفي المحذوف؛ اختفاؤه يفشل بأمان بلا fallback.
-  final exact = patientId.trim();
-  if (exact.isNotEmpty) {
-    final row = repos.patients.getById(exact);
-    if (row is! Map ||
-        '${row['id'] ?? ''}' != exact ||
-        normAr('${row['name'] ?? ''}').trim() != normAr(name).trim()) {
-      return (patientId: null, phone: null, phone2: null);
-    }
-    return (
-      patientId: exact,
-      phone: registryPhone(Map<String, Object?>.from(row)),
-      phone2: '${row['phone2'] ?? ''}',
-    );
-  }
-
-  final selectedPhone = identity.startsWith('p:')
-      ? normPhone(identity.substring(2))
-      : identity == 'none'
-      ? ''
-      : normPhone(phone).isNotEmpty
-      ? normPhone(phone)
-      : null;
-  final candidates = (repos.patients.getAll() as List)
-      .cast<Map<String, Object?>>()
-      .where(
-        (r) =>
-            !jsTruthy(r['_deleted']) &&
-            normAr('${r['name'] ?? ''}').trim() == normAr(name).trim() &&
-            (selectedPhone == null ||
-                normPhone(registryPhone(r)) == selectedPhone),
-      )
-      .toList();
-  if (candidates.length != 1) {
-    return (patientId: null, phone: selectedPhone, phone2: null);
-  }
-  final only = candidates.single;
-  final row = patientRowFor(
-    repos,
-    name: name,
-    phone: '${only['phone'] ?? phone}',
-  );
-  // The helper may take a legacy direct-ID shortcut; accept it only when it
-  // agrees with the unique registry candidate, otherwise use no exact ID.
-  if (row == null || row['id'] != only['id']) {
-    return (patientId: null, phone: selectedPhone, phone2: null);
-  }
-  return (
-    patientId: '${row['id']}',
-    phone: registryPhone(row),
-    phone2: '${row['phone2'] ?? ''}',
-  );
-}
+}) => resolvePatientProfileSource(
+  repos,
+  name: name,
+  patientId: patientId,
+  phone: phone,
+  identity: identity,
+);
 
 /// نبضة إعادة قراءة بعد كتابات المرضى/السجلات.
 final patientsRevProvider = StateProvider<int>((ref) => 0);

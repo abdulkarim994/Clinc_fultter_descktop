@@ -30,6 +30,8 @@ import '../print/treatment_tables.dart' show formatNumber;
 import '../settings/analyses3.dart' show kTriAnalysesName, triAnalysesEnabled;
 import '../../core/utils/ar_normalize.dart' show normPhone;
 import '../patients/patient_profile_screen.dart' show PatientProfileScreen;
+import '../patients/patient_profile_identity.dart'
+    show resolvePatientProfileSource, identityForPatientProfileSource;
 import '../patients/patients_logic.dart'
     show LazyIdentityResolver, PhoneResolver, identityOfRow;
 import '../patients/patients_tab.dart' show patientsRevProvider;
@@ -473,13 +475,27 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       showAppToast(context, 'لا يمكن فتح الملف: بيانات الصف ناقصة');
       return;
     }
+    final repos = ref.read(reposProvider);
+    final source = resolvePatientProfileSource(
+      repos,
+      name: name,
+      patientId: '${r['patient_id'] ?? ''}',
+      phone: '${r['phone'] ?? ''}',
+      identity: identityOfRow(r, idx),
+    );
+    final exactId = source.patientId;
+    if (exactId == null || exactId.isEmpty) {
+      showAppToast(context, 'تعذّر تحديد ملف المريض بدقة');
+      return;
+    }
+    final patient = repos.patients.getById(exactId);
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PatientProfileScreen(
-          patientName: name,
-          patientId: '${r['patient_id'] ?? ''}',
+          patientName: '${patient?['name'] ?? name}',
+          patientId: exactId,
           clinic: clinic,
-          identity: identityOfRow(r, idx),
+          identity: identityForPatientProfileSource(source),
         ),
       ),
     );
