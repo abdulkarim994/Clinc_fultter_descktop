@@ -207,8 +207,10 @@ class _LedgerDayGesturesState extends ConsumerState<LedgerDayGestures> {
       child: GestureDetector(
         key: const Key('ledger-day-card'),
         behavior: HitTestBehavior.opaque,
-        onDoubleTap: _arm,
-        onTap: armed ? _disarm : null,
+        // م433 — 🔴 التبديلُ بالكامل بنقرتين (قرار المالك): نقرتان = تسليح،
+        // ونقرتان = إطفاء. والنقرةُ الواحدة **لا تفعل شيئاً** في الحالَين
+        // (كانت تُطفئ التوهّج منذ م356 — أُزيلت نهائياً).
+        onDoubleTap: armed ? _disarm : _arm,
         onLongPress: _backToToday,
         child: widget.child,
       ),
@@ -225,7 +227,8 @@ class _LedgerDayGesturesState extends ConsumerState<LedgerDayGestures> {
 /// تدخل قياسَ الحاوية، فلو نبضت لاهتزّ محتوى البطاقةَ كلَّ إطار.
 Border? ledgerArmedBorder(bool armed, [double t = 1]) => armed
     ? Border.all(
-        color: BrandColors.gold.withValues(alpha: .5 + .5 * t),
+        // م433 — أوضح قليلاً (قرار المالك: «توهّجٌ أقوى قليلاً لكن ناعم»).
+        color: BrandColors.gold.withValues(alpha: .6 + .4 * t),
         width: 1.4,
       )
     : null;
@@ -233,9 +236,11 @@ Border? ledgerArmedBorder(bool armed, [double t = 1]) => armed
 List<BoxShadow>? ledgerArmedShadow(bool armed, [double t = 1]) => armed
     ? [
         BoxShadow(
-          color: BrandColors.gold.withValues(alpha: .20 + .45 * t),
-          blurRadius: 2 + 8 * t,
-          spreadRadius: .5 * t,
+          // م433 — أوسع وأظهر (كان .20+.45t وبلور 2+8t): هالةٌ Premium
+          // تُقرأ بوضوح بلا أن تتحوّل إلى نيون ولا تغيّر لونَ البطاقة.
+          color: BrandColors.gold.withValues(alpha: .28 + .42 * t),
+          blurRadius: 6 + 10 * t,
+          spreadRadius: .6 * t,
         ),
       ]
     : null;
@@ -303,11 +308,9 @@ class _LedgerArmedGlowState extends State<LedgerArmedGlow>
     if (widget.armed) {
       _start();
     } else {
-      _c.stop();
-      _breaths = 0;
-      // يستقرُّ عند الأوضح كي لا يبدأ التسليحُ القادمُ بوميضٍ مفاجئ
-      // (البدايةُ من الصفر تجعله يظهر تدريجاً — انظر [_start]).
-      _c.value = 1;
+      // م433 — الإطفاءُ يتلاشى نحو الصفر (لا قفزة): يعكس إلى الصفر ويقف،
+      // والهالةُ تبقى مرسومةً وهي تخبو (انظر build: lit من _c.value).
+      _c.reverse();
     }
   }
 
@@ -317,7 +320,9 @@ class _LedgerArmedGlowState extends State<LedgerArmedGlow>
   }
 
   void _onStatus(AnimationStatus s) {
-    if (!mounted || !widget.armed) return;
+    if (!mounted) return;
+    // م433 — عند الإطفاء (reverse) نقف عند الصفر بلا إعادة انطلاق.
+    if (!widget.armed) return;
     if (s == AnimationStatus.completed) {
       _breaths++;
       if (_breaths < kLedgerPulseBreaths) _c.reverse();
@@ -334,18 +339,19 @@ class _LedgerArmedGlowState extends State<LedgerArmedGlow>
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.armed) {
-      return widget.builder(context, null, null, widget.child);
-    }
+    // م433 — انتقالٌ ناعمٌ قصير عند التشغيل **والإطفاء** (قرار المالك):
+    // فعاليةُ الهالة تُقرأ من قيمة المتحكّم لا من widget.armed — فأثناء
+    // التلاشي (armed=false لكن value > 0) تبقى مرسومةً وهي تخبو حتى الصفر.
     return AnimatedBuilder(
       animation: _c,
       child: widget.child,
       builder: (context, child) {
         final t = Curves.easeInOut.transform(_c.value);
+        final lit = widget.armed || _c.value > 0;
         return widget.builder(
           context,
-          ledgerArmedBorder(true, t),
-          ledgerArmedShadow(true, t),
+          ledgerArmedBorder(lit, t),
+          ledgerArmedShadow(lit, t),
           child,
         );
       },

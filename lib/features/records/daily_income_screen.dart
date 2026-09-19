@@ -167,25 +167,29 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       ),
     );
 
-    return Column(
-      children: [
-        LedgerDayGestures(
-          child: _Header(
-            date: day,
-            tot: tot,
-            cur: cur,
-            showExpenses: _showExpenses,
-            closed: _isDayClosed(day),
-            // م359 — الهالةُ على حافة البطاقة نفسِها.
-            armed: ref.watch(ledgerDayArmedProvider),
+    // م433 — 🔴 السحب من أي مكانٍ في المحتوى (قرار المالك: «لا Slider في
+    // المنتصف»): منطقةُ السحب تغلّف **البطاقةَ والجدولَ معاً** — منطقةَ
+    // المحتوى كاملةً. خاملةٌ تماماً حتى التسليح، والتمريرُ العموديُّ
+    // والبحثُ والفلاترُ والأزرارُ لا تُمسّ في الحالَين.
+    return LedgerSwipeArea(
+      child: Column(
+        children: [
+          LedgerDayGestures(
+            child: _Header(
+              date: day,
+              tot: tot,
+              cur: cur,
+              showExpenses: _showExpenses,
+              closed: _isDayClosed(day),
+              // م359 — الهالةُ على حافة البطاقة نفسِها.
+              armed: ref.watch(ledgerDayArmedProvider),
+            ),
           ),
-        ),
-        _toolbar(clinicOpts, payOpts),
-        _periodBar(compact: mobileDailyCompactTable),
-        if (_activeFilters > 0) _activeChips(),
-        // م357 — منطقةُ السحب بين الأيام هي الجدولُ (وسطُ الشاشة) لا البطاقة.
-        Expanded(
-          child: LedgerSwipeArea(
+          _toolbar(clinicOpts, payOpts),
+          _periodBar(compact: mobileDailyCompactTable),
+          if (_activeFilters > 0) _activeChips(),
+          // م357 — منطقةُ السحب تشمل الجدولَ أيضاً (وسطُ الشاشة).
+          Expanded(
             child: (all.isEmpty && expenseRows.isEmpty)
                 ? _empty(
                     day == getCurrentDate()
@@ -204,13 +208,13 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                           onCompactNameTap: (row) => setState(
                             () => _expandedCompactNameId =
                                 _expandedCompactNameId == row.id
-                                ? null
-                                : row.id,
+                                    ? null
+                                    : row.id,
                           ),
                         )),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -1878,7 +1882,9 @@ class _Header extends StatelessWidget {
     return LedgerArmedGlow(
       armed: armed,
       builder: (context, border, shadow, child) => Container(
-        key: armed ? const Key('ledger-day-armed') : null,
+        // م433 — المفتاح يُثبَّت من وجود الهالة الفعلي (border != null) لا من
+        // armed الخارجي، فيبقى أثناء التلاشي ويختفي عند اكتماله تماماً.
+        key: border != null ? const Key('ledger-day-armed') : null,
         // م395 — هامش هاتف صغير ومتناظر، مع فراغ داخلي أوسع للمقاييس.
         margin: const EdgeInsets.fromLTRB(8, 10, 8, 6),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),

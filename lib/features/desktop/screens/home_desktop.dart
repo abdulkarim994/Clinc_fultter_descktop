@@ -1973,7 +1973,9 @@ class _HeroCard extends StatelessWidget {
     return LedgerArmedGlow(
       armed: armed,
       builder: (context, border, shadow, child) => Container(
-        key: armed ? const Key('ledger-day-armed') : null,
+        // م433 — المفتاح من وجود الهالة الفعلي (border != null) لا من armed
+        // الخارجي، فيبقى أثناء التلاشي ويختفي عند اكتماله (توأم الهاتف).
+        key: border != null ? const Key('ledger-day-armed') : null,
         width: 250,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
