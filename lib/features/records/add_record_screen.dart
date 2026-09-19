@@ -1228,6 +1228,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: color, width: w),
         );
+    // م436 — 🔴 نصوص الحقول تتوسّط دائماً (قرار المالك: «خلي النصوص تتوسط
+    // داخل مربعات الإدخال والاختيار بشكل دائم — بدءاً من التاريخ»).
+    // alignLabelWithHint لا يكفي: التوسيط نصيٌّ لا إطاريّ — فنوسّم dec
+    // ونفرض textAlign.center على الحقول التي تقرؤه (انظر الاستعمالات).
     InputDecoration dec(String hint) => InputDecoration(
       hintText: hint,
       hintStyle: TextStyle(fontSize: 12.5, color: GlassColors.of(context).faint),
@@ -1338,17 +1342,25 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         //    يُشابه حجمَ العنوان ونصُّ الرقم **يمينُ مربّعه** (لا متوسّط).
         //  • زرُّ الحاسبة **غادر الترويسةَ إلى داخل حقل القيمة** (انظر
         //    الصفَّ الرابع) — فلا يبقى في الرأس زرٌّ عائم بلا صفّ.
+        // ═══ م436 — توازن الترويسة (قرار المالك بلقطة 19-09 مساءً): ═══
+        //  • العنوانُ صار بمستوى مربّع الرقم تماماً: خطٌّ أكبر (15) + أيقونة
+        //    تقويمٍ صغيرةٌ قبله — فيتناظر الطرفان بصرياً في السطر الواحد.
+        //  • ورقمُ الملفّ **يملأ مربّعه**: توسّطٌ تامٌّ وخطٌّ أوضح — لا
+        //    يمينَه بعد الآن (صوّبت لقطةُ المالك قراءتي السابقة).
         if (widget.compact) ...[
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
+              Icon(Icons.event_note_rounded,
+                  size: 16, color: GlassColors.of(context).brand700),
+              const SizedBox(width: 5),
               Text(
                 widget.editEntry != null ? 'تعديل زيارة' : 'زيارة جديدة',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
                   color: GlassColors.of(context).brandText,
                 ),
               ),
@@ -1358,7 +1370,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   controller: fileCodeCtl,
                   fieldKey: const Key('rec-file-code'),
                   compact: true,
-                  textAlign: TextAlign.right,
                   onChanged: (_) => fileCodeEdited = true,
                 ),
             ],
@@ -1513,25 +1524,55 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   Expanded(
                     child: labeled(
                       'العيادة',
-                      Row(children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            isDense: !GlassColors.active(context),
-                            isExpanded: true,
-                            key: const Key('rec-clinic'),
-                            icon: const SizedBox.shrink(),
-                            initialValue: clinic.isEmpty ? null : clinic,
-                            decoration: dec(''),
-                            items: [
-                              for (final c in clinics)
-                                DropdownMenuItem(value: c, child: Text(c)),
-                            ],
-                            onChanged: (v) => setState(() => clinic = v ?? ''),
-                          ),
+                      // م436 — 🔴 الدبوس داخل المربّع (قرار المالك) — لكن
+                      // 🔴 suffixIcon لا يُرسم داخل DropdownButtonFormField
+                      // بإخفاء الأيقونة (درس م341 نفسُه: كسر شاهدَه فوراً).
+                      // فالحاوية الخارجية تحمل حدودَ dec والدبوسَ، والقائمة
+                      // داخلها بلا إطار — فيملأ الاثنان مربّعاً واحداً.
+                      Container(
+                        constraints: const BoxConstraints(minHeight: 46),
+                        decoration: BoxDecoration(
+                          color: GlassColors.of(context).ink.withValues(alpha: .045),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                              color: GlassColors.of(context).line, width: .7),
                         ),
-                        // م341 — مشبكُ تثبيت العيادة (suffixIcon لا يُرسم في القائمة).
-                        _pinBtn(date: false),
-                      ]),
+                        child: Row(children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              isDense: !GlassColors.active(context),
+                              isExpanded: true,
+                              key: const Key('rec-clinic'),
+                              icon: const SizedBox.shrink(),
+                              initialValue: clinic.isEmpty ? null : clinic,
+                              // م436 — نصّها متوسّطٌ كباقي الحقول.
+                              decoration: dec('').copyWith(
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                filled: false,
+                              ),
+                              items: [
+                                for (final c in clinics)
+                                  DropdownMenuItem(
+                                    value: c,
+                                    child: Center(
+                                      child: Text(c, textAlign: TextAlign.center),
+                                    ),
+                                  ),
+                              ],
+                              selectedItemBuilder: (ctx) => [
+                                for (final c in clinics)
+                                  Center(child: Text(c, textAlign: TextAlign.center)),
+                              ],
+                              onChanged: (v) => setState(() => clinic = v ?? ''),
+                            ),
+                          ),
+                          // م341 — مشبكُ تثبيت العيادة.
+                          _pinBtn(date: false),
+                          const SizedBox(width: 2),
+                        ]),
+                      ),
                     ),
                   ),
                 ],
@@ -1550,6 +1591,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         key: const Key('rec-name'),
                         focusNode: nameFocus,
                         controller: nameCtl,
+                        textAlign: TextAlign.center, // م436
                         decoration: dec('ابحث أو أدخل اسماً'),
                         onChanged: _refreshNameSuggestions,
                       ),
@@ -1563,6 +1605,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         key: const Key('rec-phone'),
                         controller: phoneCtl,
                         keyboardType: TextInputType.phone,
+                        textAlign: TextAlign.center, // م436
                         textDirection: TextDirection.ltr,
                         decoration: dec('09XXXXXXXX').copyWith(
                           suffixIcon: showPhone2
@@ -1774,9 +1817,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                           ),
                           child: Row(
                             children: [
+                              // م436 — نصُّ المعالجة متوسّطٌ كباقي الحقول.
                               Expanded(
                                 child: Text(
                                   service.isEmpty ? 'اختر المعالجة' : service,
+                                  textAlign: TextAlign.center,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 14,
@@ -1813,9 +1858,19 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         icon: const SizedBox.shrink(),
                         initialValue: payment.isEmpty ? null : payment,
                         decoration: dec(''),
+                        // م436 — نصوصها متوسّطة كباقي الحقول.
                         items: [
                           for (final p in payments)
-                            DropdownMenuItem(value: p, child: Text(p)),
+                            DropdownMenuItem(
+                              value: p,
+                              child: Center(
+                                child: Text(p, textAlign: TextAlign.center),
+                              ),
+                            ),
+                        ],
+                        selectedItemBuilder: (ctx) => [
+                          for (final p in payments)
+                            Center(child: Text(p, textAlign: TextAlign.center)),
                         ],
                         onChanged: (v) => setState(() => payment = v ?? ''),
                       ),
@@ -1844,6 +1899,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               key: const Key('rec-amount'),
                               controller: amountCtl,
                               keyboardType: TextInputType.number,
+                              textAlign: TextAlign.center, // م436
                               // م435 — الحاسبة داخل الحقل: أيقونةٌ داخليةٌ
                               // صغيرةٌ أقصى اليسار (prefix في LTRِ الحقل
                               // الرقميّ) بخضرِ الهويّة — توأم _openCalcInsert
@@ -1882,6 +1938,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         : labeled(
                       'خيارات',
                       Container(
+                        // م436 — 🔴 ارتفاعٌ موحّد 46 مع كل مربّعات الصفوف
+                        // (كان يتمدّد بلا قفل فيبدو أطول من التوأمين تحته).
+                        height: 46,
                         decoration: BoxDecoration(
                           color: GlassColors.of(context).ink.withValues(alpha: .045),
                           borderRadius: BorderRadius.circular(12),
@@ -1889,9 +1948,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               color: GlassColors.of(context).line, width: .7),
                         ),
                         padding:
-                            const EdgeInsets.symmetric(horizontal: 8),
+                            const EdgeInsets.symmetric(horizontal: 10),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                          // م436 — 🔴 محاذاة صارمة (قرار المالك): المفتاح
+                          // يساراً والنصُّ يميناً بمسافةٍ ثابتة — توأمُ صفّ
+                          // «تحديد الأسنان/المعلومات الطبية» تحته حرفياً
+                          // (كانت MainAxisAlignment.center تجمعهما وسطاً
+                          // فيفترقان عن الصفّ التالي).
                           children: [
                             _miniSwitch(
                               key: const Key('rec-debt'),
@@ -1899,15 +1962,23 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               onChanged: (v) =>
                                   setState(() => isDebt = v),
                             ),
-                            const SizedBox(width: 2),
-                            Text(
-                              'دين',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                color: isDebt
-                                    ? GlassColors.of(context).goldDark
-                                    : GlassColors.of(context).mut,
+                            const Spacer(),
+                            // م436 — Flexible ضدّ الفيض: «تسجيل كدين» أطول
+                            // من «دين»، وضاق النصفُ بأقصى مقياس خطّ (كشفه
+                            // شاهدُ م167: فيضٌ 32px).
+                            Flexible(
+                              child: Text(
+                                // م436 — «تسجيل كدين» بدل «دين» (قرار المالك).
+                                'تسجيل كدين',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: isDebt
+                                      ? GlassColors.of(context).goldDark
+                                      : GlassColors.of(context).mut,
+                                ),
                               ),
                             ),
                           ],
@@ -2085,7 +2156,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   triAnalysesEnabled(config)) ...[
                 const SizedBox(height: 10),
                 Container(
-                  height: 44,
+                  // م436 — ارتفاع 46 وحشوة 10 مثل مربّعات المفاتيح فوقه
+                  // (كان 44 بلا حشوة — أقصرَ من أخواته بلا سبب).
+                  height: 46,
                   decoration: BoxDecoration(
                     color: hasAnalysis
                         ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .08)
@@ -2098,6 +2171,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                       width: hasAnalysis ? 1 : .7,
                     ),
                   ),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                   child: Center(child: _analToggle(config)),
                 ),
               ],
@@ -2116,14 +2190,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 children: [
                   Expanded(
                     child: Container(
-                      height: 42,
+                      // م436 — ارتفاع 46 وحشوة 10 توأم مربّع «تسجيل كدين»
+                      // وباقي حقول الصفوف (كانا 42/6 فبدوَا أصغر).
+                      height: 46,
                       decoration: BoxDecoration(
                         color: GlassColors.of(context).ink.withValues(alpha: .045),
                         borderRadius: BorderRadius.circular(12),
                         border:
                             Border.all(color: GlassColors.of(context).line, width: .7),
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
                       child: Row(
                         children: [
                           _miniSwitch(
@@ -2169,14 +2245,15 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Container(
-                      height: 42,
+                      // م436 — نفس مقاييس «تسجيل كدين» و«تحديد الأسنان» (46/10).
+                      height: 46,
                       decoration: BoxDecoration(
                         color: GlassColors.of(context).ink.withValues(alpha: .045),
                         borderRadius: BorderRadius.circular(12),
                         border:
                             Border.all(color: GlassColors.of(context).line, width: .7),
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
                       child: Row(
                         children: [
                           _miniSwitch(
