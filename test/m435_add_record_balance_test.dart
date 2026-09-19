@@ -21,8 +21,21 @@ void main() {
         File('lib/features/records/add_record_screen.dart').readAsStringSync();
 
     // ١) رقم الملف في الترويسة بمحاذاة يمين، ولا زرَّ حاسبةً فيها.
-    expect(src.contains('textAlign: TextAlign.right'), isTrue,
-        reason: '🔴 نصُّ رقم الملف يجب أن يمينَ مربّعه (قرار المالك)');
+    // م436 — صوّب المالك م435: «داخل المربع بالوسط ويملأه بالكامل» — فلا
+    // يجوز بقاءُ المحاذاة اليمنى التي فرضتها م435، ولا حذفُ الباراميتر
+    // (FileCodeBox يقبله لمواضع أخرى). الافتراضي center محفوظ في تعريفه.
+    expect(src.contains('textAlign: TextAlign.right'), isFalse,
+        reason: '🔴 م436 — الرقم يتوسّط مربّعه ويملؤه (لا يمينَه)');
+    final fc = File('lib/features/patients/file_code_field.dart')
+        .readAsStringSync();
+    expect(fc.contains('fontSize: 16, fontWeight: FontWeight.w800'), isTrue,
+        reason: '🔴 م436 — الرقم يملأ مربّعه بخطٍّ أوضح (16/w800)');
+    expect(src.contains("'تسجيل كدين'"), isTrue,
+        reason: '🔴 م436 — مفتاح «تسجيل كدين» بدل «دين» (قرار المالك)');
+    // نصُّ «دين» القصير القديم ممنوع في مربّع الخيارات (يبقى «دين» مقبولاً
+    // في سياقات أخرى كقسم الدين نفسه) — نبحث النمط الدقيق: Text('دين').
+    expect(RegExp(r"Text\(\s*'دين',").hasMatch(src), isFalse,
+        reason: '🔴 م436 — نصّ «دين» القديم باقٍ في مربّع الخيارات');
     final headerStart = src.indexOf('if (widget.compact) ...[');
     final headerEnd = src.indexOf('const SizedBox(height: 12),', headerStart);
     final header = src.substring(headerStart, headerEnd);

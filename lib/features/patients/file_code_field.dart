@@ -306,7 +306,9 @@ class FileCodeBox extends StatelessWidget {
             key: fieldKey,
             controller: controller,
             enabled: enabled,
-            style: const TextStyle(fontSize: 14),
+            // م436 — الرقم يملأ مربّعه: خطٌّ أوضح وأسمك قليلاً (قرار
+            // المالك: «بالوسط ويملأ المربع بالكامل»).
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
             textDirection: TextDirection.ltr,
             textAlign: textAlign,
             textCapitalization: TextCapitalization.characters,
