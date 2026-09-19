@@ -1476,10 +1476,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         },
                         child: InputDecorator(
                           decoration: dec('').copyWith(
-                            // م167/ب — «اليوم» أيقونة داخل الحقل (يساره).
-                            suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
-                              _pinBtn(date: true),
-                              IconButton(
+                            // م437 — 🔴 توزيع الأيقونات (قرار المالك):
+                            // «اليوم» **يمين النص** (prefixIcon — يتوسط
+                            // عمودياً معه في صفٍّ واحد حقيقي)، والدبوسُ
+                            // **أقصى اليسار وحده** (suffixIcon) — نفس موضع
+                            // دبوس العيادة حرفياً (توأمٌ بصريٌّ كامل). كانا
+                            // متجاورَين يساراً فيرتفع النصُّ عن خطّهما.
+                            prefixIcon: IconButton(
                               key: const Key('rec-today'),
                               tooltip: 'اليوم',
                               visualDensity: VisualDensity.compact,
@@ -1494,9 +1497,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               icon: Icon(Icons.today_rounded,
                                   size: 17, color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700)),
                             ),
-                            ]),
+                            prefixIconConstraints: const BoxConstraints(
+                                minWidth: 34, minHeight: 34),
+                            suffixIcon: _pinBtn(date: true),
                             suffixIconConstraints: const BoxConstraints(
-                                minWidth: 84, minHeight: 36),
+                                minWidth: 34, minHeight: 36),
                           ),
                           // م358 — كان النصُّ يُقصّ خلف أيقونتَي التثبيت واليوم
                           // على الهاتف («2026/08/2» بدل «2026/08/29») فظنّه
@@ -1880,13 +1885,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               ),
               const SizedBox(height: 10),
 
-              // ── الصف 4: القيمة + (دين/التحاليل) — نصفان متوازنان
-              // بنفس ارتفاع الحقل، بلا شريحة «موعد» (م167 — قرار المالك) ──
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: labeled(
+              // ── الصف 4: القيمة — بعرضٍ كامل بعد أن غادرها نصفُ «خيارات»
+              // إلى العمود الأيسر في م437 (قرار المالك) — وبلا شريحة «موعد»
+              // (م167). ──
+              labeled(
                       'القيمة ($cur)',
                       _isDoc
                           // م435 — سجلُّ التوثيق («مراجعة»): مربّعٌ رماديٌّ
@@ -1924,70 +1926,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               onChanged: (_) => setState(() {}),
                             ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _isDoc
-                        // م435 — ونصفُ الصفّ الآخر (خيارات) يبقى ظاهراً بشبكته
-                        // حتى في «مراجعة» — لا SizedBox.shrink يكسر الصفَّ…
-                        // لكن مفتاح «دين» لا معنى له بلا دفع ⇒ يُقفل رمادياً.
-                        ? labeled(
-                            'خيارات',
-                            const _ReviewGhostField(
-                                key: Key('rec-debt-locked')))
-                        : labeled(
-                      'خيارات',
-                      Container(
-                        // م436 — 🔴 ارتفاعٌ موحّد 46 مع كل مربّعات الصفوف
-                        // (كان يتمدّد بلا قفل فيبدو أطول من التوأمين تحته).
-                        height: 46,
-                        decoration: BoxDecoration(
-                          color: GlassColors.of(context).ink.withValues(alpha: .045),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                              color: GlassColors.of(context).line, width: .7),
-                        ),
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 10),
-                        child: Row(
-                          // م436 — 🔴 محاذاة صارمة (قرار المالك): المفتاح
-                          // يساراً والنصُّ يميناً بمسافةٍ ثابتة — توأمُ صفّ
-                          // «تحديد الأسنان/المعلومات الطبية» تحته حرفياً
-                          // (كانت MainAxisAlignment.center تجمعهما وسطاً
-                          // فيفترقان عن الصفّ التالي).
-                          children: [
-                            _miniSwitch(
-                              key: const Key('rec-debt'),
-                              value: isDebt,
-                              onChanged: (v) =>
-                                  setState(() => isDebt = v),
-                            ),
-                            const Spacer(),
-                            // م436 — Flexible ضدّ الفيض: «تسجيل كدين» أطول
-                            // من «دين»، وضاق النصفُ بأقصى مقياس خطّ (كشفه
-                            // شاهدُ م167: فيضٌ 32px).
-                            Flexible(
-                              child: Text(
-                                // م436 — «تسجيل كدين» بدل «دين» (قرار المالك).
-                                'تسجيل كدين',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: isDebt
-                                      ? GlassColors.of(context).goldDark
-                                      : GlassColors.of(context).mut,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
 
               // ── قسم الدين ──
               // م169 — فوراً أسفل مفتاح «دين» (كان في ذيل النموذج بعيداً
@@ -2184,14 +2122,106 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
               const SizedBox(height: 10),
 
-              // ── م167: رقاقتان متساويتان بارتفاع موحد (كانتا مفتاحين
-              // عائمين بلا احتواء) — نفس المفاتيح والسلوك حرفياً ──
+              // ── م437 — 🔴 العمود الأيسر الموحّد (قرار المالك): «تسجيل
+              // كدين» **فوق «المعلومات الطبية» مباشرةً** — نفس العرض ونفس
+              // العمود فيقع مفتاحاها فوق بعضهما تماماً. وفي العمود الأيمن:
+              // «تحديد الأسنان». الصفان السابقان (خيارات بجانب القيمة،
+              // ثم التوأمان) بقيا للمحاذاة العرضية فقط — انظر الصفَّ 4.
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // العمود الأيسر (أول عنصر في RTL): تسجيل كدين فوق
+                  // المعلومات الطبية — بلا ملصق حتى يتساوى الارتفاع مع
+                  // العمود الأيمن (تحديد الأسنان بلا ملصق أيضاً).
+                  Expanded(
+                    child: Column(
+                      children: [
+                        _isDoc
+                            ? const _ReviewGhostField(
+                                key: Key('rec-debt-locked'))
+                            : Container(
+                                height: 46,
+                                decoration: BoxDecoration(
+                                  color: GlassColors.of(context).ink.withValues(alpha: .045),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                      color: GlassColors.of(context).line, width: .7),
+                                ),
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                                child: Row(
+                                  children: [
+                                    _miniSwitch(
+                                      key: const Key('rec-debt'),
+                                      value: isDebt,
+                                      onChanged: (v) =>
+                                          setState(() => isDebt = v),
+                                    ),
+                                    const Spacer(),
+                                    Flexible(
+                                      child: Text(
+                                        'تسجيل كدين',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: isDebt
+                                              ? GlassColors.of(context).goldDark
+                                              : GlassColors.of(context).mut,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                        const SizedBox(height: 10),
+                        Container(
+                          height: 46,
+                          decoration: BoxDecoration(
+                            color: GlassColors.of(context).ink.withValues(alpha: .045),
+                            borderRadius: BorderRadius.circular(12),
+                            border:
+                                Border.all(color: GlassColors.of(context).line, width: .7),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Row(
+                            children: [
+                              _miniSwitch(
+                                key: const Key('rec-medical-tgl'),
+                                value: _hasMedical,
+                                // النقرة تفتح النافذة دائماً — الحالة انعكاس
+                                // للبيانات الحقيقية (سلوك الأصل).
+                                onChanged: (_) => _openMedicalInfo(),
+                              ),
+                              const Spacer(),
+                              Flexible(
+                                child: InkWell(
+                                  key: const Key('rec-medical-open'),
+                                  onTap: _openMedicalInfo,
+                                  child: Text(
+                                    'المعلومات الطبية',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: _hasMedical
+                                          ? GlassColors.of(context).brandText
+                                          : GlassColors.of(context).mut,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  // العمود الأيمن: تحديد الأسنان.
                   Expanded(
                     child: Container(
-                      // م436 — ارتفاع 46 وحشوة 10 توأم مربّع «تسجيل كدين»
-                      // وباقي حقول الصفوف (كانا 42/6 فبدوَا أصغر).
                       height: 46,
                       decoration: BoxDecoration(
                         color: GlassColors.of(context).ink.withValues(alpha: .045),
@@ -2218,6 +2248,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               }
                             },
                           ),
+                          const Spacer(),
                           Flexible(
                             child: InkWell(
                               key: const Key('rec-report-open'),
@@ -2242,53 +2273,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Container(
-                      // م436 — نفس مقاييس «تسجيل كدين» و«تحديد الأسنان» (46/10).
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color: GlassColors.of(context).ink.withValues(alpha: .045),
-                        borderRadius: BorderRadius.circular(12),
-                        border:
-                            Border.all(color: GlassColors.of(context).line, width: .7),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Row(
-                        children: [
-                          _miniSwitch(
-                            key: const Key('rec-medical-tgl'),
-                            value: _hasMedical,
-                            // النقرة تفتح النافذة دائماً — الحالة انعكاس
-                            // للبيانات الحقيقية (سلوك الأصل).
-                            onChanged: (_) => _openMedicalInfo(),
-                          ),
-                          Flexible(
-                            child: InkWell(
-                              key: const Key('rec-medical-open'),
-                              onTap: _openMedicalInfo,
-                              child: Text(
-                                'المعلومات الطبية',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: _hasMedical
-                                      ? GlassColors.of(context).brandText
-                                      : GlassColors.of(context).mut,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
                 ],
               ),
-
-
 
               // ── معلومات مختصرة (قرار المالك — ميزة الملاحظات المختصرة) ──
               // كانت «ملاحظات» حبيسةَ قسم الدين؛ صارت حقلاً دائماً لكل
