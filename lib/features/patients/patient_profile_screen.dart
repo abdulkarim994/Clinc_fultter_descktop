@@ -155,8 +155,24 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final exact = widget.patientId.trim();
     if (exact.isNotEmpty) {
       final row = repos.patients.getById(exact);
-      if (row is! Map ||
-          normAr('${row['name'] ?? ''}').trim() != normAr(name).trim()) {
+      // م438 — 🔴 **التحقق بالاسم المستخرج من المعرّف لا بوسيط الاسم الخام**
+      // (بلاغ المالك: «ادريس سلطان» يفتح ملفاً فارغاً من دفتر اليوم). الجذر:
+      // المعرّف `n:X` يحمل X **مطبَّعاً** بـ normAr (يطيّب التشكيل والحالة)،
+      // بينما يبقى widget.patientName خاماً (بـ«إدريس» مثلاً). فالتطابق
+      // الحرفيّ بين الخام والمخزّن يفشل ⇒ patient==null ⇒ رقم ملف فارغ
+      // ومجاميع 0 رغم ظهور الزيارات (getByExactPatientId تتسامح بـ
+      // _patientNameFromId — م429). فنطابق المخزّن مع الاسم المستخرج من
+      // المعرّف نفسِه (المقطع بعد آخر «:») — وهو ما كُتب فعلاً عند الإنشاء.
+      // ولا يضعف الأمان: المعرّف الدقيق غير الفارغ يبقى المرجعَ الوحيد،
+      // والتحقق يمنع ملفَّ سميٍّ مختلفٍ تماماً (اسمٌ آخر لا مجرد تشكيل).
+      if (row is! Map) return null;
+      final stored = normAr('${row['name'] ?? ''}').trim();
+      // الاسم المطبَّع من المعرّف (n:X ← X) أو من الوسيط إن كان المعرّف
+      // بلا مقطع اسمٍ (معرّف خادمي قديم PID لا يحمل اسماً).
+      final idName = exact.contains(':')
+          ? normAr(exact.substring(exact.lastIndexOf(':') + 1)).trim()
+          : normAr(name).trim();
+      if (stored != idName && stored != normAr(name).trim()) {
         return null;
       }
       return Map<String, Object?>.from(row);
@@ -1153,9 +1169,22 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // م-عزل الهوية — تُمرَّر الهوية الفعلية الآن فتُرشَّح الصفوف المجمَّعة
     // بها: ترويسةُ الإجمالي/المدفوع/الديون/الزيارات تطابق صفوف الهوية
     // (_records/_pros/_debts) نفسها — إصلاح لقطة المالك 0/0/0.
+    //
+    // م438 — 🔴 **التجميع باسم الصفّ المستخلص بالمعرّف لا بوسيط الاسم
+    // الخام** (بلاغ المالك: الإجمالي 0 من دفتر اليوم). الجذر المقيس:
+    // patientForClinic تطابق r['name'] المخزّن بالاسم الممرَّر **حرفياً**
+    // (trim فقط). فحين يحمل المعرّفُ الدقيق الاسمَ المطبَّع (n:X) بينما
+    // يبقى patientName الوسيطُ خاماً («إدريس» مقابل «ادريس» المخزّنة)،
+    // تفشل المطابقةُ فيسقط التجميعُ إلى PatientAgg(name) الفارغة = 0/0/0.
+    // فنقرأ باسم الصفّ الذي أقرّته _patientRow (storedName) حين يكون
+    // المعرّف دقيقاً — وهو الاسم الذي كُتبت به الصفوف فعلاً.
     final idNow = _identityNow();
     final tb = ref.watch(moneyTablesProvider);
     final exactPatientId = widget.patientId.trim();
+    // اسمُ القراءة: المخزّن حين أقرّه المعرّف (م438)، وإلا الوسيط كما كان.
+    final readName = exactPatientId.isNotEmpty && patient != null
+        ? '${patient['name'] ?? name}'
+        : name;
     final scopedRecords = exactPatientId.isEmpty
         ? tb.records
         : [
@@ -1179,14 +1208,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final anal = _analysesTotal;
     final agg =
         patientForClinic(
-          name,
+          readName,
           clinic,
           records: scopedRecords,
           prosthetics: scopedPros,
           debts: scopedDebts,
           identity: idNow,
         ) ??
-        PatientAgg(name);
+        PatientAgg(readName);
     final cards = treatmentCards(
       patient: agg,
       patientName: name,
