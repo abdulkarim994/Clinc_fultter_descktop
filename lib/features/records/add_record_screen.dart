@@ -27,7 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/error_log.dart' show recordError;
-import '../../core/widgets/locked_field.dart' show LockedField;
+import '../../core/widgets/locked_field.dart' show kReviewLockedMsg;
 import '../../core/widgets/fast_pick_sheet.dart' show showFastPickSheet;
 import 'record_entry_pins.dart';
 import '../../core/locked_services.dart'
@@ -1332,6 +1332,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         //
         //  🔴 وهذا يوفّر سطراً كاملاً من ارتفاع الورقة أيضاً — والورقةُ
         //  على الهاتف تُزاحمها لوحةُ المفاتيح، فكلُّ سطرٍ يُوفَّر مكسب.
+        // ═══ م435 — ترويسة الورقة بقرار المالك (19-09): ═══
+        //  • العنوانُ أقصى اليمين كما كان.
+        //  • رقمُ الملفّ **أقصى اليسار مكانَ زرّ الحاسبة القديم** — بمربّعٍ
+        //    يُشابه حجمَ العنوان ونصُّ الرقم **يمينُ مربّعه** (لا متوسّط).
+        //  • زرُّ الحاسبة **غادر الترويسةَ إلى داخل حقل القيمة** (انظر
+        //    الصفَّ الرابع) — فلا يبقى في الرأس زرٌّ عائم بلا صفّ.
         if (widget.compact) ...[
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -1346,47 +1352,15 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   color: GlassColors.of(context).brandText,
                 ),
               ),
-              // المربّعُ في الوسط بهامشٍ من الطرفين — لا ملتصقاً بأيِّهما.
+              const Spacer(),
               if (widget.editEntry == null)
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Align(
-                      alignment: Alignment.center,
-                      child: FileCodeBox(
-                        controller: fileCodeCtl,
-                        fieldKey: const Key('rec-file-code'),
-                        compact: true,
-                        onChanged: (_) => fileCodeEdited = true,
-                      ),
-                    ),
-                  ),
-                )
-              else
-                const Spacer(),
-              Material(
-                color: const Color.fromRGBO(201, 162, 75, .1),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(
-                    color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .3) : const Color.fromRGBO(201, 162, 75, .3)),
-                  ),
+                FileCodeBox(
+                  controller: fileCodeCtl,
+                  fieldKey: const Key('rec-file-code'),
+                  compact: true,
+                  textAlign: TextAlign.right,
+                  onChanged: (_) => fileCodeEdited = true,
                 ),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  key: const Key('rec-calc'),
-                  onTap: _openCalcInsert,
-                  child: SizedBox(
-                    width: 40,
-                    height: 40,
-                    child: Icon(
-                      Icons.calculate_rounded,
-                      size: 20,
-                      color: GlassColors.of(context).goldDark,
-                    ),
-                  ),
-                ),
-              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -1784,15 +1758,19 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 12, vertical: 13),
+                          // م435 — توحيد الحدود مع باقي الحقول (dec):
+                          // كان الحدُّ line.withValues(alpha:.7) — **أغمقَ**
+                          // من حدود dec (line .7 صريحة) فبدت المعالجةُ
+                          // محدَّدةً/نشطةً وحدَها. وسماكةُ الإطار الآن .7
+                          // ونصفُ القطر 12 مثل dec تماماً.
                           decoration: BoxDecoration(
                             color: GlassColors.of(context)
                                 .ink
                                 .withValues(alpha: .045),
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                                color: GlassColors.of(context)
-                                    .line
-                                    .withValues(alpha: .7)),
+                                color: GlassColors.of(context).line,
+                                width: .7),
                           ),
                           child: Row(
                             children: [
@@ -1820,10 +1798,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: _isDoc
+                        // م435 — «مراجعة»: مربّعٌ رماديٌّ بلا نصٍّ بنفس حجم
+                        // وحدود باقي الحقول (قرار المالك — كان نصَّ
+                        // LockedField «لا دفع — مراجعة» يُقصّ من الإطار
+                        // المُعطَّل فيطفو فوق الخطّ).
                         ? labeled('طريقة الدفع',
-                            const LockedField(
-                                key: Key('rec-pay-locked'),
-                                value: 'لا دفع — مراجعة'))
+                            const _ReviewGhostField(key: Key('rec-pay-locked')))
                         : labeled(
                       'طريقة الدفع',
                       DropdownButtonFormField<String>(
@@ -1851,17 +1831,40 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    // م254 — سجلُّ التوثيق: رماديٌّ ظاهرٌ يشرح نفسَه بلمسة.
                     child: labeled(
                       'القيمة ($cur)',
                       _isDoc
-                          ? const LockedField(
-                              key: Key('rec-amount-locked'), value: '0')
+                          // م435 — سجلُّ التوثيق («مراجعة»): مربّعٌ رماديٌّ
+                          // **بنفس حجم وحدود باقي الحقول وبلا نصٍّ إطلاقاً**
+                          // (قرار المالك) — كان LockedField بإطارٍ مُعطَّل
+                          // مقصوصِ النصّ فيكسر شبكةَ الصفّ.
+                          ? const _ReviewGhostField(
+                              key: Key('rec-amount-locked'))
                           : TextField(
                               key: const Key('rec-amount'),
                               controller: amountCtl,
                               keyboardType: TextInputType.number,
-                              decoration: dec('0'),
+                              // م435 — الحاسبة داخل الحقل: أيقونةٌ داخليةٌ
+                              // صغيرةٌ أقصى اليسار (prefix في LTRِ الحقل
+                              // الرقميّ) بخضرِ الهويّة — توأم _openCalcInsert
+                              // نفسُه: تدرج الناتجَ في هذا الحقل مباشرةً.
+                              decoration: dec('0').copyWith(
+                                prefixIcon: InkWell(
+                                  key: const Key('rec-calc'),
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: _openCalcInsert,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(6),
+                                    child: Icon(
+                                      Icons.calculate_rounded,
+                                      size: 18,
+                                      color: GlassColors.of(context).brand700,
+                                    ),
+                                  ),
+                                ),
+                                prefixIconConstraints: const BoxConstraints(
+                                    minWidth: 32, minHeight: 32),
+                              ),
                               onChanged: (_) => setState(() {}),
                             ),
                     ),
@@ -1869,7 +1872,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: _isDoc
-                        ? const SizedBox.shrink()
+                        // م435 — ونصفُ الصفّ الآخر (خيارات) يبقى ظاهراً بشبكته
+                        // حتى في «مراجعة» — لا SizedBox.shrink يكسر الصفَّ…
+                        // لكن مفتاح «دين» لا معنى له بلا دفع ⇒ يُقفل رمادياً.
+                        ? labeled(
+                            'خيارات',
+                            const _ReviewGhostField(
+                                key: Key('rec-debt-locked')))
                         : labeled(
                       'خيارات',
                       Container(
@@ -2606,11 +2615,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // حقلُ القيمة قابلاً للتعديل في «زيارة جديدة» من الشاشة الرئيسية.
     // ودرسُه: عدُّ التخطيطات صريحاً لا الاكتفاء بأوّلِ موضعٍ يظهر بالبحث.
     final amountField = _isDoc
-        ? const LockedField(
-            key: Key('rec-amount-locked'),
-            label: 'القيمة',
-            value: '0',
-          )
+        // م435 (توأم الهاتف) — «مراجعة»: مربّعٌ رماديٌّ بلا نصٍّ بنفس مقاييس
+        // حقول ddec حرفياً — كان LockedField يقصّ نصَّه ويكسر الشبكة.
+        ? const _ReviewGhostField(
+            key: Key('rec-amount-locked'), tall: true)
         : TextField(
       key: const Key('rec-amount'),
       textInputAction: TextInputAction.next,
@@ -3179,11 +3187,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         // م254 — سجلُّ التوثيق: حقلٌ رماديٌّ ظاهرٌ بدل إخفاءِ القسم
         // (طلبُ المالك: الظهورُ الرماديُّ أوضحُ من الغياب).
         if (_isDoc)
-          const LockedField(
-            key: Key('rec-pay-seg-locked'),
-            label: 'طريقة الدفع',
-            value: 'لا دفع — مراجعة',
-          )
+          // م435 (توأم الهاتف) — «مراجعة»: مربّعٌ رماديٌّ بلا نص «لا دفع —
+          // مراجعة» — بنفس مقاييس حقول ddec (قرار المالك بلقطة 19-09).
+          const _ReviewGhostField(
+              key: Key('rec-pay-seg-locked'), tall: true)
         else
           paySegmented,
         smooth(isDebt, debtRow),
@@ -4159,6 +4166,35 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// م435 — مربّعُ «مراجعة» الرماديّ: حقلٌ مُقفلٌ **بنفس مقاييس حقول dec
+/// حرفياً** (تعبئة ink .045 · حدّ line .7 · نصف قطر 12 · حشوة 13 عموديّة)
+/// وبلا أيِّ نصٍّ — قرار المالك: «المربع باللون الرمادي بدون نص».
+/// ويبقى قابلاً للمس كي يشرح نفسَه بلمسة (توأم LockedField في السلوك لا
+/// الشكل).
+class _ReviewGhostField extends StatelessWidget {
+  const _ReviewGhostField({super.key, this.tall = false});
+
+  /// م435 (المكتب) — صيغةُ ddec الأعلى: ملصقٌ عائمٌ فوق حقلٍ أطول.
+  final bool tall;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: kReviewLockedMsg,
+      triggerMode: TooltipTriggerMode.tap,
+      child: Container(
+        height: tall ? 48 : (GlassColors.active(context) ? 36 : 46),
+        decoration: BoxDecoration(
+          color: GlassColors.of(context).ink.withValues(alpha: .045),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+              color: GlassColors.of(context).line, width: .7),
         ),
       ),
     );

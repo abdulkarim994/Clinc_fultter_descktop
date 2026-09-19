@@ -257,12 +257,17 @@ class FileCodeBox extends StatelessWidget {
     this.enabled = true,
     this.onChanged,
     this.compact = false,
+    this.textAlign = TextAlign.center,
   });
 
   final TextEditingController controller;
   final Key fieldKey;
   final bool enabled;
   final ValueChanged<String>? onChanged;
+
+  /// م435 — محاذاة نصّ الرقم داخل مربّعه (افتراضياً center كما كان؛
+  /// ترويسةُ ورقة الإضافة تمرّر TextAlign.right بقرار المالك).
+  final TextAlign textAlign;
 
   /// 🔴 **صيغةٌ مُدمجةٌ لصفوفِ الأعمدة** — الحقلُ وحدَه بلا سطرِ التلميح.
   ///
@@ -303,7 +308,7 @@ class FileCodeBox extends StatelessWidget {
             enabled: enabled,
             style: const TextStyle(fontSize: 14),
             textDirection: TextDirection.ltr,
-            textAlign: TextAlign.center,
+            textAlign: textAlign,
             textCapitalization: TextCapitalization.characters,
             inputFormatters: [
               FilteringTextInputFormatter.deny(RegExp(r'[\s\n]')),

@@ -1847,7 +1847,10 @@ class _Header extends StatelessWidget {
     final dayLabel = appDigits(ledgerDayLabel(date, today: today));
     // م95 — خانات تتحمل 4 أعمدة بصفٍّ واحد: التسمية سطرٌ واحد،
     // والقيمة تنكمش بدل الفيضان (FittedBox).
-    Widget stat(String label, String value, Color color) => Expanded(
+    // م435 — توازن بصري (قرار المالك): خانة الإجمالي كانت تبدو «ضخمة»
+    // قبالة الثلاث الأخرى لأن لونها الفاتح المائل للخضرة يقرأ أكبر.
+    // فصارت قيمتُها بوزن الباقي (w900 → w700 على الهاتف) فتتقارب الأوزان.
+    Widget stat(String label, String value, Color color, {bool grand = false}) => Expanded(
       child: Column(
         children: [
           FittedBox(
@@ -1869,7 +1872,7 @@ class _Header extends StatelessWidget {
               maxLines: 1,
               style: TextStyle(
                 fontSize: 14,
-                fontWeight: FontWeight.w900,
+                fontWeight: grand ? FontWeight.w700 : FontWeight.w900,
                 color: color,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
@@ -1983,6 +1986,7 @@ class _Header extends StatelessWidget {
                 (GlassColors.active(context)
                     ? GlassColors.of(context).green
                     : const Color(0xFF7BE3AE)),
+                grand: true,
               ),
               const SizedBox(width: 8),
               stat('كاش', n(tot.paidBy['كاش'] ?? 0), Colors.white),
