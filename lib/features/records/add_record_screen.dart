@@ -2087,194 +2087,105 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 ),
               ],
 
-              // ── م167/ج: «التحاليل الثلاثية» سطرٌ كامل بارز ──
-              // م169/ب — أسفل مربعات المختبر (التركيبات) مباشرةً، وطريقة
-              // دفعها تحته فوراً (ملاحظة المالك على لقطة 2026-08-12).
-              if (widget.editEntry == null &&
-                  triAnalysesEnabled(config)) ...[
-                const SizedBox(height: 10),
-                Container(
-                  // م436 — ارتفاع 46 وحشوة 10 مثل مربّعات المفاتيح فوقه
-                  // (كان 44 بلا حشوة — أقصرَ من أخواته بلا سبب).
-                  height: 46,
-                  decoration: BoxDecoration(
-                    color: hasAnalysis
-                        ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .08)
-                        : GlassColors.of(context).ink.withValues(alpha: .045),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: hasAnalysis
-                          ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .45)
-                          : GlassColors.of(context).line,
-                      width: hasAnalysis ? 1 : .7,
+              // ── م439 — شبكة التبديلات المحترفة ───────────────────────
+              // كل بطاقة تمرّ عبر _formToggleCard: ارتفاع 46، حشوة 10، حد .7،
+              // ونفس موضع Switch (يسار) والنص (يمين) في RTL. لا Flexible
+              // مع ellipsis داخل مساحة ضيقة — FittedBox ينكمش عند الضرورة
+              // كي لا تظهر «تحديد الأ...» أو «تسجيل ...» كما في لقطة 2350.
+              //
+              // عندما تكون التحاليل مفعّلة: Grid 2×2 متساوٍ.
+              // عندما تكون معطلة: صف دين/أسنان ثم بطاقة المعلومات بعرض كامل
+              // بدلاً من خلية فارغة تكسر الإيقاع البصري.
+              Row(
+                children: [
+                  Expanded(
+                    child: _isDoc
+                        ? const _ReviewGhostField(key: Key('rec-debt-locked'))
+                        : _formToggleCard(
+                            switchKey: const Key('rec-debt'),
+                            value: isDebt,
+                            onChanged: (v) => setState(() => isDebt = v),
+                            label: 'تسجيل كدين',
+                            active: isDebt,
+                          ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _formToggleCard(
+                      switchKey: const Key('rec-report-tgl'),
+                      value: hasReport,
+                      onChanged: (v) {
+                        if (v) {
+                          setState(() => hasReport = true);
+                          _openReport();
+                        } else {
+                          setState(() {
+                            hasReport = false;
+                            reportEntries = [];
+                            reportMeta = {};
+                          });
+                        }
+                      },
+                      label: hasReport && reportEntries.isNotEmpty
+                          ? 'تحديد الأسنان (${teethCount(reportEntries)})'
+                          : 'تحديد الأسنان',
+                      active: hasReport,
+                      labelKey: const Key('rec-report-open'),
+                      onLabelTap: hasReport ? _openReport : null,
                     ),
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Center(child: _analToggle(config)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (widget.editEntry == null && triAnalysesEnabled(config))
+                Row(
+                  children: [
+                    Expanded(
+                      child: _formToggleCard(
+                        switchKey: const Key('rec-medical-tgl'),
+                        value: _hasMedical,
+                        onChanged: (_) => _openMedicalInfo(),
+                        label: 'المعلومات الطبية',
+                        active: _hasMedical,
+                        labelKey: const Key('rec-medical-open'),
+                        onLabelTap: _openMedicalInfo,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _formToggleCard(
+                        switchKey: const Key('rec-analysis-toggle'),
+                        value: hasAnalysis,
+                        onChanged: (v) => setState(() {
+                          hasAnalysis = v;
+                          if (hasAnalysis) {
+                            analysisPay = (payment == 'كاش' || payment == 'تحويل')
+                                ? payment
+                                : 'كاش';
+                          }
+                        }),
+                        label: 'التحاليل الثلاثية',
+                        active: hasAnalysis,
+                      ),
+                    ),
+                  ],
+                )
+              else
+                _formToggleCard(
+                  switchKey: const Key('rec-medical-tgl'),
+                  value: _hasMedical,
+                  onChanged: (_) => _openMedicalInfo(),
+                  label: 'المعلومات الطبية',
+                  active: _hasMedical,
+                  labelKey: const Key('rec-medical-open'),
+                  onLabelTap: _openMedicalInfo,
                 ),
-              ],
 
               // ── نظام «التحاليل» — منطقة التحليل المنبسطة ──
               if (hasAnalysis) ...[
                 const SizedBox(height: 10),
                 _analysisSection(keyPrefix: 'rec'),
               ],
-
-              const SizedBox(height: 10),
-
-              // ── م437 — 🔴 العمود الأيسر الموحّد (قرار المالك): «تسجيل
-              // كدين» **فوق «المعلومات الطبية» مباشرةً** — نفس العرض ونفس
-              // العمود فيقع مفتاحاها فوق بعضهما تماماً. وفي العمود الأيمن:
-              // «تحديد الأسنان». الصفان السابقان (خيارات بجانب القيمة،
-              // ثم التوأمان) بقيا للمحاذاة العرضية فقط — انظر الصفَّ 4.
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // العمود الأيسر (أول عنصر في RTL): تسجيل كدين فوق
-                  // المعلومات الطبية — بلا ملصق حتى يتساوى الارتفاع مع
-                  // العمود الأيمن (تحديد الأسنان بلا ملصق أيضاً).
-                  Expanded(
-                    child: Column(
-                      children: [
-                        _isDoc
-                            ? const _ReviewGhostField(
-                                key: Key('rec-debt-locked'))
-                            : Container(
-                                height: 46,
-                                decoration: BoxDecoration(
-                                  color: GlassColors.of(context).ink.withValues(alpha: .045),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                      color: GlassColors.of(context).line, width: .7),
-                                ),
-                                padding: const EdgeInsets.symmetric(horizontal: 10),
-                                child: Row(
-                                  children: [
-                                    _miniSwitch(
-                                      key: const Key('rec-debt'),
-                                      value: isDebt,
-                                      onChanged: (v) =>
-                                          setState(() => isDebt = v),
-                                    ),
-                                    const Spacer(),
-                                    Flexible(
-                                      child: Text(
-                                        'تسجيل كدين',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: isDebt
-                                              ? GlassColors.of(context).goldDark
-                                              : GlassColors.of(context).mut,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                        const SizedBox(height: 10),
-                        Container(
-                          height: 46,
-                          decoration: BoxDecoration(
-                            color: GlassColors.of(context).ink.withValues(alpha: .045),
-                            borderRadius: BorderRadius.circular(12),
-                            border:
-                                Border.all(color: GlassColors.of(context).line, width: .7),
-                          ),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          child: Row(
-                            children: [
-                              _miniSwitch(
-                                key: const Key('rec-medical-tgl'),
-                                value: _hasMedical,
-                                // النقرة تفتح النافذة دائماً — الحالة انعكاس
-                                // للبيانات الحقيقية (سلوك الأصل).
-                                onChanged: (_) => _openMedicalInfo(),
-                              ),
-                              const Spacer(),
-                              Flexible(
-                                child: InkWell(
-                                  key: const Key('rec-medical-open'),
-                                  onTap: _openMedicalInfo,
-                                  child: Text(
-                                    'المعلومات الطبية',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: _hasMedical
-                                          ? GlassColors.of(context).brandText
-                                          : GlassColors.of(context).mut,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  // العمود الأيمن: تحديد الأسنان.
-                  Expanded(
-                    child: Container(
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color: GlassColors.of(context).ink.withValues(alpha: .045),
-                        borderRadius: BorderRadius.circular(12),
-                        border:
-                            Border.all(color: GlassColors.of(context).line, width: .7),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Row(
-                        children: [
-                          _miniSwitch(
-                            key: const Key('rec-report-tgl'),
-                            value: hasReport,
-                            onChanged: (v) {
-                              if (v) {
-                                setState(() => hasReport = true);
-                                _openReport();
-                              } else {
-                                setState(() {
-                                  hasReport = false;
-                                  reportEntries = [];
-                                  reportMeta = {};
-                                });
-                              }
-                            },
-                          ),
-                          const Spacer(),
-                          Flexible(
-                            child: InkWell(
-                              key: const Key('rec-report-open'),
-                              onTap: hasReport ? _openReport : null,
-                              child: Text(
-                                hasReport && reportEntries.isNotEmpty
-                                    ? 'تحديد الأسنان (${teethCount(reportEntries)})'
-                                    : 'تحديد الأسنان',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: hasReport
-                                      ? GlassColors.of(context).brandText
-                                      : GlassColors.of(context).mut,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
 
               // ── معلومات مختصرة (قرار المالك — ميزة الملاحظات المختصرة) ──
               // كانت «ملاحظات» حبيسةَ قسم الدين؛ صارت حقلاً دائماً لكل
@@ -3412,6 +3323,71 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           DropdownMenuItem(value: 'تحويل', child: Text('تحويل')),
         ],
         onChanged: (v) => setState(() => analysisPay = v ?? 'كاش'),
+      ),
+    );
+  }
+
+  /// م439 — بطاقة تبديل موحّدة لكل مفاتيح ورقة الزيارة.
+  ///
+  /// أول طفل في Row تحت Directionality RTL يبدأ من اليمين: النصُّ ثابتٌ
+  /// يميناً، وSwitch آخر الطفل ثابتٌ يساراً. FittedBox يمنع قص الكلمات
+  /// العربية عند تكبير الخط أو ضيق الهاتف بلا تغيير ارتفاع Grid.
+  Widget _formToggleCard({
+    required Key switchKey,
+    required bool value,
+    required void Function(bool) onChanged,
+    required String label,
+    required bool active,
+    Key? labelKey,
+    VoidCallback? onLabelTap,
+  }) {
+    return Container(
+      height: 46,
+      decoration: BoxDecoration(
+        color: active
+            ? GlassColors.of(context).brand600.withValues(alpha: .06)
+            : GlassColors.of(context).ink.withValues(alpha: .045),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: active
+              ? GlassColors.of(context).brand600.withValues(alpha: .45)
+              : GlassColors.of(context).line,
+          width: active ? 1 : .7,
+        ),
+      ),
+      padding: const EdgeInsetsDirectional.only(start: 7, end: 10),
+      child: Row(
+        textDirection: TextDirection.rtl,
+        children: [
+          Expanded(
+            child: InkWell(
+              key: labelKey,
+              onTap: onLabelTap,
+              borderRadius: BorderRadius.circular(8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: active
+                          ? GlassColors.of(context).brandText
+                          : GlassColors.of(context).mut,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 5),
+          _miniSwitch(key: switchKey, value: value, onChanged: onChanged),
+        ],
       ),
     );
   }
