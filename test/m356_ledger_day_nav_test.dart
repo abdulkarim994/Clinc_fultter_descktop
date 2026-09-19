@@ -201,10 +201,16 @@ void main() {
       expect(find.text(kLedgerSwipeHint), findsNothing, reason: 'إشعارُ ثانيتَين ثم يختفي');
       expect(armed, findsOneWidget, reason: 'التسليحُ باقٍ بعد اختفاء الإشعار');
 
-      // م357 — السحبُ على البطاقة نفسِها لا يُحرّك اليوم.
+      // م433 — السحبُ يعمل من أي مكانٍ في المحتوى — **بما فيه البطاقة**
+      // (قرار المالك: «لا Slider في المنتصف»). فسحبُ البطاقة يساراً ⇒ أمس…
+      // ونعود يميناً فوراً كي تكمل بقيةُ الاختبار من اليوم الحقيقي.
       await t.fling(card, const Offset(-300, 0), 1200);
       await t.pumpAndSettle();
-      expect(container.read(ledgerDayProvider), today, reason: 'البطاقةُ ليست منطقةَ السحب');
+      expect(container.read(ledgerDayProvider), y,
+          reason: 'م433 — السحبُ يعمل من البطاقة أيضاً');
+      await t.fling(card, const Offset(300, 0), 1200);
+      await t.pumpAndSettle();
+      expect(container.read(ledgerDayProvider), today, reason: 'عدنا لليوم');
 
       await t.fling(swipe, const Offset(-300, 0), 1200); // يساراً ⇒ أقدم (م357 مقلوب)
       await t.pumpAndSettle();
@@ -225,7 +231,23 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
-    testWidgets('🔴 نقرةٌ واحدة تُثبِّت اليومَ المختار وتُطفئ التوهّج؛ ضغطٌ مطوّل يعود لليوم', (t) async {
+    testWidgets('م433 — سحبٌ خفيفٌ تحت العتبة لا يبدّل اليوم (لا تنقّلَ عرضيّ)', (t) async {
+      await seed();
+      await pump(t);
+      final today = getCurrentDate();
+      await doubleTap(t);
+      expect(container.read(ledgerDayArmedProvider), isTrue);
+
+      // سحبٌ بسرعةٍ دون عتبة 120 — يجب ألّا يبدّل اليوم (حراسةٌ ضد
+      // التنقّل العرضيّ حين صارت منطقةُ السحب كلَّ الشاشة).
+      await t.fling(swipe, const Offset(-300, 0), 80);
+      await t.pumpAndSettle();
+      expect(container.read(ledgerDayProvider), today,
+          reason: '🔴 سحبٌ تحت العتبة بدّل اليوم — العتبةُ مكسورة');
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('🔴 م433 — نقرةٌ واحدة لا تُطفئ التوهّج؛ نقرتان تُطفئانه؛ ضغطٌ مطوّل يعود لليوم', (t) async {
       await seed();
       await pump(t);
       final today = getCurrentDate();
@@ -235,21 +257,38 @@ void main() {
       await t.pumpAndSettle();
       expect(container.read(ledgerDayProvider), y);
 
+      // م433 — 🔴 النقرةُ الواحدة **لا تُطفئ** (قرار المالك الصريح):
+      // «لا تقم بإيقاف التوهج بضغطة واحدة» — كانت تُطفئ منذ م356.
       await t.tap(card);
-      await t.pumpAndSettle(const Duration(milliseconds: 400)); // مهلةُ تمييز النقرة المفردة
-      expect(armed, findsNothing, reason: '🔴 التسليحُ لم يتوقّف');
+      await t.pumpAndSettle(const Duration(milliseconds: 400)); // مهلةُ تمييز النقرة
+      expect(container.read(ledgerDayArmedProvider), isTrue,
+          reason: '🔴 م433 — النقرةُ الواحدة أطفأت التوهّج — ممنوع');
+      expect(armed, findsOneWidget, reason: 'التوهّجُ باقٍ بعد نقرةٍ واحدة');
       expect(container.read(ledgerDayProvider), y, reason: 'اليومُ المختارُ ثابت');
       expect(ledgerOpenDayOrNull(container.read(ledgerDayProvider)), y,
           reason: 'زرُّ + سيفتح بتاريخ اليوم المفتوح');
 
+      // والسحبُ يبقى يعمل — لا «تثبيت» بنقرةٍ واحدة بعد الآن.
       await t.fling(swipe, const Offset(300, 0), 1200);
       await t.pumpAndSettle();
-      expect(container.read(ledgerDayProvider), y, reason: 'بعد التثبيت لا سحبَ يُحرّك اليوم');
+      expect(container.read(ledgerDayProvider), today, reason: 'السحبُ يعمل ما دام مسلَّحاً');
+      await t.fling(swipe, const Offset(-300, 0), 1200);
+      await t.pumpAndSettle();
+      expect(container.read(ledgerDayProvider), y);
+
+      // م433 — الإطفاءُ بنقرتين — ثم لا سحبَ يُحرّك اليوم.
+      await doubleTap(t);
+      await t.pumpAndSettle(const Duration(milliseconds: 900)); // يكتمل التلاشي
+      expect(container.read(ledgerDayArmedProvider), isFalse,
+          reason: '🔴 م433 — نقرتان لم تُطفئا التوهّج');
+      expect(armed, findsNothing, reason: 'التوهّجُ انطفأ بعد التلاشي');
+      await t.fling(swipe, const Offset(300, 0), 1200);
+      await t.pumpAndSettle();
+      expect(container.read(ledgerDayProvider), y, reason: 'بعد الإطفاء لا سحبَ يُحرّك اليوم');
 
       await t.longPress(card);
       await t.pumpAndSettle();
       expect(container.read(ledgerDayProvider), today, reason: '🔴 الضغطُ المطوّل لم يعد لليوم');
-      expect(armed, findsNothing);
       expect(find.text('زيد اليومي'), findsOneWidget);
       expect(t.takeException(), isNull);
     });

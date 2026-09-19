@@ -548,12 +548,6 @@ class AppShellScreen extends ConsumerWidget {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      // م431 — 🔴 الدائرة الملوّنة يسار الاسم (بلا نص «متصل
-                      // الآن/جار الاتصال» — قرار المالك): الحالة تُقرأ بلونها
-                      // (خضراء/حمراء/برتقالية)، والاسمُ متوسّطٌ مع الأيقونات
-                      // في الصف نفسِه.
-                      NetChip(phase: phase, dotOnly: true),
-                      const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           centerName,
@@ -566,6 +560,14 @@ class AppShellScreen extends ConsumerWidget {
                           ),
                         ),
                       ),
+                      const SizedBox(width: 6),
+                      // م433 — 🔴 الدائرةُ تنتقل إلى الجهة المقابلة للاسم
+                      // (قرار المالك: «لا تبقى ملاصقةً للاسم من الجهة
+                      // الحالية»): فصارت على حافة مجموعة الاسم الخارجية،
+                      // والاسمُ يليها مباشرةً. والألوانُ الثلاثةُ
+                      // (خضراء/برتقالية/حمراء) تقرأ من NetPhase الحيّ نفسِه —
+                      // لا زخرفةَ ولا منطقَ جديد.
+                      NetChip(phase: phase, dotOnly: true),
                     ],
                   ),
                 ),

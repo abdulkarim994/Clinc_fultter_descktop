@@ -154,11 +154,29 @@ void main() {
         reason: 'الخطُّ الذهبيُّ صريحٌ في الاستقرار',
       );
 
-      // نقرةٌ واحدةٌ تُثبِّت اليوم ⇒ لا هالةَ ولا نبض.
+      // م433 — نقرةٌ واحدةٌ **لا تُطفئ** (قرار المالك الصريح) — تبقى الهالة.
       await t.tap(card);
       await t.pumpAndSettle(const Duration(milliseconds: 400));
-      expect(container.read(ledgerDayArmedProvider), isFalse);
-      expect(find.byKey(const Key('ledger-day-armed')), findsNothing);
+      expect(container.read(ledgerDayArmedProvider), isTrue,
+          reason: '🔴 م433 — النقرةُ الواحدة أطفأت التوهّج — ممنوع');
+
+      // نقرتان ⇒ إطفاءٌ بتلاشٍ ناعم: أثناء النزول تبقى الهالةُ مرسومةً
+      // وتخبو (لا قفزة)، وبعد الاستقرار تختفي تماماً.
+      await t.tap(card);
+      await t.pump(const Duration(milliseconds: 60));
+      await t.tap(card);
+      await t.pump(const Duration(milliseconds: 350)); // تجاوز مهلة النقرة
+      expect(container.read(ledgerDayArmedProvider), isFalse,
+          reason: '🔴 م433 — نقرتان لم تُطفئا التوهّج');
+      await t.pump(const Duration(milliseconds: 200)); // منتصف التلاشي
+      expect(find.byKey(const Key('ledger-day-armed')), findsOneWidget,
+          reason: '🔴 م433 — الهالةُ قفزت للاختفاء بدل التلاشي الناعم');
+      final fading = blur(t);
+      expect(fading, lessThan(ledgerArmedShadow(true, 1)!.single.blurRadius),
+          reason: 'الهالةُ تخبو أثناء الإطفاء');
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('ledger-day-armed')), findsNothing,
+          reason: 'الهالةُ اختفت بعد اكتمال التلاشي');
       expect(t.takeException(), isNull);
     });
   });
