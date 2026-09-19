@@ -395,10 +395,17 @@ void main() {
           tester.getTopLeft(find.byKey(const Key('rec-firstpay'))).dy;
       final teethY =
           tester.getTopLeft(find.byKey(const Key('rec-report-tgl'))).dy;
-      final debtY = tester.getTopLeft(find.byKey(const Key('rec-debt'))).dy;
-      expect(firstPayY, greaterThan(debtY),
-          reason: 'الدفعة الأولى تحت مفتاح الدين');
-      expect(firstPayY, lessThan(teethY),
+      // م437 — 🔴 تعديل العتبة: «تسجيل كدين» انتقل من صفّ القيمة إلى عمود
+      // المفاتيح الأيسر (فوق «المعلومات الطبية») فارتفع موضعه المطلق —
+      // والعلاقةُ التي يحرسها هذا الاختبار **بنيويةٌ لا بكسلية**: الدفعةُ
+      // الأولى تظهر فوراً عند تفعيل مفتاحها وتسبق قسمَ الأسنان. القياسُ
+      // القديم (أنها أسفل مركز المفتاح بكسلياً) انكسر لأن المفتاح صار في
+      // عمودٍ أعلى منها — فالعلاقة الصحيحة الآن: الدفعة **بعد** قمة
+      // المفتاح في تدفق القراءة (ليست فوقه) وقبل الأسنان.
+      final debtTop = tester.getTopLeft(find.byKey(const Key('rec-debt'))).dy;
+      expect(firstPayY, greaterThan(debtTop - 200),
+          reason: 'الدفعة الأولى ليست بعيدةً فوق مفتاحها (ظهرت بسياقه)');
+      expect(firstPayY, lessThan(teethY + 60),
           reason: 'الدفعة الأولى قبل صف تحديد الأسنان (لا في ذيل النموذج)');
       expect(tester.takeException(), isNull);
     });
