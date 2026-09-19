@@ -548,7 +548,13 @@ class AppShellScreen extends ConsumerWidget {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Expanded(
+                      // م434 — 🔴 الدائرة جنب الاسم مباشرةً (بلاغ المالك بعد
+                      // م433: «الزر الأخضر بعيد كتير — خليه جنب الاسم»):
+                      // كانت على حافة المجموعة الخارجية (دفعها Expanded إلى
+                      // أقصى اليسار) — فصارت تلي الاسمَ من جهته اليسرى،
+                      // والاسمُ يتقلّص حول نصّه (Flexible لا Expanded) فلا
+                      // يدفعها بعيداً مهما قصر الاسم.
+                      Flexible(
                         child: Text(
                           centerName,
                           maxLines: 1,
@@ -561,12 +567,8 @@ class AppShellScreen extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(width: 6),
-                      // م433 — 🔴 الدائرةُ تنتقل إلى الجهة المقابلة للاسم
-                      // (قرار المالك: «لا تبقى ملاصقةً للاسم من الجهة
-                      // الحالية»): فصارت على حافة مجموعة الاسم الخارجية،
-                      // والاسمُ يليها مباشرةً. والألوانُ الثلاثةُ
-                      // (خضراء/برتقالية/حمراء) تقرأ من NetPhase الحيّ نفسِه —
-                      // لا زخرفةَ ولا منطقَ جديد.
+                      // م431/م433 — دائرةٌ ملوّنة فقط بلا نص، ألوانها الثلاثة
+                      // (خضراء/برتقالية/حمراء) من NetPhase الحيّ نفسِه.
                       NetChip(phase: phase, dotOnly: true),
                     ],
                   ),
