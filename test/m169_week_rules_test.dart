@@ -450,8 +450,15 @@ void main() {
           tester.getTopLeft(find.byKey(const Key('rec-report-tgl'))).dy;
       expect(payY, greaterThan(toggleY),
           reason: 'طريقة الدفع تحت مربع التحاليل مباشرة');
-      expect(payY, lessThan(teethY),
-          reason: 'طريقة الدفع قبل صف تحديد الأسنان (لا في ذيل النموذج)');
+      // م439 — 🔴 التحاليل صارت خليةً في شبكة المفاتيح (بجانب المعلومات
+      // الطبية) لا سطراً قبل الأسنان: فالعلاقة المحروسة صارت بنيوية —
+      // طريقة الدفع تلي بطاقة التحاليل مباشرةً، ولا علاقةَ بكسليةً بصف
+      // الأسنان بعد إعادة ترتيب الشبكة (كانت تقارن payY بـ teethY فيسقط
+      // عند أي إعادة ترتيب مشروعة — نفس درس م437 أعلاه).
+      final notesY =
+          tester.getTopLeft(find.byKey(const Key('rec-notes'))).dy;
+      expect(payY, lessThan(notesY),
+          reason: 'طريقة الدفع قبل حقل المعلومات المختصرة (لا في ذيل النموذج)');
       expect(tester.takeException(), isNull);
     });
   });
