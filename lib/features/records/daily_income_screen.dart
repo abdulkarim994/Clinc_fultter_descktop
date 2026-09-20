@@ -207,11 +207,16 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                           compact: mobileDailyCompactTable,
                           showRemaining: _showRemainingColumn,
                           expandedNameId: _expandedCompactNameId,
-                          onCompactNameTap: (row) => setState(
-                            () => _expandedCompactNameId =
-                                _expandedCompactNameId == row.id
-                                    ? null
-                                    : row.id,
+                          // م444 — 🔴 مربع إشعار صغير داكن تحت الصف (بلاغ
+                          // المالك: «مابدي صف كامل — بدي مثل مربع الاشعار
+                          // الصغير تحت المربع»). كان الضغط يوسّع الصف بسطرٍ
+                          // أبيض كامل العرض داخل الجدول — ثقيلٌ ويكسر
+                          // الإيقاع. الآن showAppToast بالاسم الكامل — توأم
+                          // نمط الإشعارات الداكنة في التطبيق.
+                          onCompactNameTap: (row) => showAppToast(
+                            context,
+                            row.name,
+                            duration: const Duration(milliseconds: 1800),
                           ),
                         )),
           ),
@@ -2406,35 +2411,8 @@ class _LedgerRowTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [for (final column in columns) cell(column)],
             ),
-            if (compact && expandedName)
-              Semantics(
-                liveRegion: true,
-                label: 'الاسم الكامل: ${row.name}',
-                child: Container(
-                  key: Key('daily-compact-full-name-${row.id}'),
-                  width: double.infinity,
-                  margin: const EdgeInsets.only(top: 8),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 7,
-                  ),
-                  decoration: BoxDecoration(
-                    color: (GlassColors.active(context)
-                        ? GlassColors.of(context).surface2
-                        : const Color(0xFFF7F8F8)),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    row.name,
-                    textAlign: TextAlign.start,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: GlassColors.of(context).brandText,
-                    ),
-                  ),
-                ),
-              ),
+            // م444 — لا توسيعَ داخل الصف: الضغط يُظهر الإشعار الداكن
+            // (انظر onCompactNameTap) — كان يوسّع سطراً أبيض كامل العرض.
           ],
         ),
       ),
