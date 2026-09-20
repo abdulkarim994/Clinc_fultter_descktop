@@ -81,9 +81,17 @@ void main() {
     expect(preview, contains(r"'${words.take(2).join(' ')}…'"));
     expect(row, contains('final shownName = compact ? _compactNamePreview(row.name) : row.name;'));
     expect(row, contains('onTap: compact && onCompactNameTap != null'));
-    expect(row, contains('if (compact && expandedName)'));
-    expect(row, contains(r"Key('daily-compact-full-name-${row.id}')"));
-    expect(row, contains(r"label: 'الاسم الكامل: ${row.name}'"));
+    // م444 — 🔴 الكشف بالنقر صار إشعاراً داكناً صغيراً (showAppToast) لا
+    // توسيعَ صفٍّ أبيض كامل العرض داخل الجدول (بلاغ المالك: «مابدي صف
+    // كامل — بدي مربع اشعار صغير تحت المربع»). فالتوسيعُ الداخلي أُزيل
+    // نهائياً: لا daily-compact-full-name ولا expandedName في الصف.
+    expect(row, isNot(contains(r"Key('daily-compact-full-name-${row.id}')")),
+        reason: '🔴 م444 — التوسيع الداخلي عاد: يجب أن يبقى مُزالاً');
+    expect(row, isNot(contains('if (compact && expandedName)')),
+        reason: '🔴 م444 — كتلة expandedName عادت: الإشعار يغني عنها');
+    // والنداء يعرض الاسم الكامل عبر الإشعار الداكن (توأم نمط التطبيق).
+    expect(code, contains('onCompactNameTap: (row) => showAppToast('),
+        reason: '🔴 م444 — الضغط يجب أن يعرض showAppToast بالاسم الكامل');
   });
 
   test('م396 — شريط الفترة ثابت بأزرار موحدة ويضم كل أدواته عند المختصر', () {
