@@ -608,6 +608,21 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       final pins = ref.read(recordEntryPinsProvider);
       date = pins.startDate(date);
       clinic = pins.startClinic(clinics, clinic);
+      // م443 — 🔴 يومُ العرض المفتوح يُثبَّت تلقائياً (بلاغ المالك 20-09):
+      // «أضغط مرتين على دخل اليوم وأسحب ليومٍ سابق — التاريخ بزر + يتبعه،
+      // لكن «حفظ وإضافة أخرى» تعيد اليومَ الحقيقي». الجذر: `initialDate`
+      // يملأ الحقلَ عند الفتح فقط، وبعد الحفظ يرجع `startDate(today)` إلى
+      // اليوم الحقيقي لأن pinDate لم يُفعَّل بيوم السحب. فالتاريخ المختار
+      // (غير اليوم الحقيقي) يُثبَّت للجلسة: الإضافةُ التالية تفتح به وتبقى
+      // عليه بعد كل حفظ — ويزول بإعادة التشغيل كباقي التثبيت (لا يُحفظ).
+      final initial = widget.initialDate;
+      if (initial != null && initial != getCurrentDate()) {
+        final n = ref.read(recordEntryPinsProvider.notifier);
+        final p = n.state;
+        if (!p.pinDate || p.date != initial) {
+          n.state = p.copyWith(pinDate: true, date: initial);
+        }
+      }
     }
     // م34 — المعالجة الافتراضية: آخر اختيار للمستخدم ← المُعدّة في
     // الإعدادات ← أول القائمة (توأم defaultService في الأصل).
