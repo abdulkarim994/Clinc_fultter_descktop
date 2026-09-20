@@ -164,6 +164,85 @@ void main() {
       expect(find.byType(AddRecordScreen), findsNothing,
           reason: 'السلوكُ القديم يجب أن يبقى حرفاً');
     });
+
+    // م443 — 🔴 يومُ العرض المفتوح يُثبَّت: «حفظ وإضافة أخرى» تبقى عليه
+    // (بلاغ المالك 20-09: «أضغط مرتين على دخل اليوم وأسحب ليومٍ سابق —
+    // بزر + يتبعه، لكن الإضافة التالية بتاريخ اليوم الحقيقي»).
+    testWidgets(
+        '🔴 م443 — ورقةٌ بيوم عرضٍ سابق: الحفظُ وإضافةُ أخرى يبقيان على اليوم نفسِه',
+        (t) async {
+      await boot(t, desktop: false);
+      // نفتح الورقة بيوم عرضٍ سابق (توأم السحب في بطاقة دخل اليوم):
+      // initialDate يملأ الحقل عند الفتح — وبعد الحفظ يجب أن يبقى لا أن
+      // يرجع لليوم الحقيقي.
+      final prevDay = '2026-09-18'; // سابقٌ ليوم الاختبار الحقيقي
+      // نفتح الورقة مباشرةً كـScaffold مستقل بحاويها الخاص (لا حاوي
+      // DentalApp المستهلَك — عابر المزود يُرمى فيه فينهار). النموذج نفسُه
+      // بـ initialDate كما تمرّره زرُّ + الحقيقي.
+      final sheet = ProviderContainer(overrides: ov());
+      addTearDown(sheet.dispose);
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: sheet,
+          child: MaterialApp(
+            home: Scaffold(
+              body: AddRecordScreen(compact: true, initialDate: prevDay),
+            ),
+          ),
+        ),
+      );
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      expect(find.byType(AddRecordScreen), findsOneWidget);
+      expect(shownDate(t), contains('2026/09/18'),
+          reason: 'الورقةُ لم تفتح بيوم العرض');
+
+      await fillMinimal(t, 'مريض يوم سابق');
+      final more = find.byKey(const Key('rec-save-more'));
+      await t.ensureVisible(more);
+      await t.tap(more);
+      await t.pumpAndSettle();
+      // تاريخٌ غيرُ اليوم ⇒ يسأل التطبيقُ عن يوم الدخل (م101) — نجيب بتاريخ
+      // الوثيقة كما يفعل المستخدم (وإلا بقي الحوار ولم يُحفظ شيء — عيبُ
+      // الشاهد لا الكود، درس م341 نفسِه).
+      final incomeDoc = find.byKey(const Key('income-day-doc'));
+      if (incomeDoc.evaluate().isNotEmpty) {
+        await t.tap(incomeDoc);
+        await t.pumpAndSettle();
+      }
+      expect(find.byType(AddRecordScreen), findsOneWidget,
+          reason: 'الورقةُ أُغلقت رغم «إضافة أخرى»');
+      // 🔴 الجذر: بعد الحفظ يرجع التاريخ إلى startDate(today) لأن pinDate
+      // لم يُفعَّل بيوم العرض — فيجب أن يبقى على 2026/09/18.
+      expect(shownDate(t), contains('2026/09/18'),
+          reason: '🔴 م443 — الإضافة التالية رجعت لليوم الحقيقي بدل المختار');
+      // والتثبيت فُعِّل للجلسة: إعادة فتح الورقة تبدأ باليوم نفسه.
+      await t.tap(find.byKey(const Key('rec-save')));
+      await t.pumpAndSettle();
+      // وقد يفتح حوارَ يوم الدخل ثانيةً (الحفظُ الأخير أيضاً بتاريخ سابق).
+      final incomeDoc2 = find.byKey(const Key('income-day-doc'));
+      if (incomeDoc2.evaluate().isNotEmpty) {
+        await t.tap(incomeDoc2);
+        await t.pumpAndSettle();
+      }
+      // نعيد الفتح على حاوي الورقة نفسِه (recordEntryPinsProvider عالميٌّ
+      // لكلِّ حاوي — فنقرأ الحالة من حاويها لا من حاوي التطبيق).
+      // التثبيت على حاوي الورقة — ونتحقق أن الفتح الجديد يستعيده.
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: sheet,
+          child: MaterialApp(
+            home: Scaffold(
+              body: AddRecordScreen(compact: true),
+            ),
+          ),
+        ),
+      );
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      expect(shownDate(t), contains('2026/09/18'),
+          reason: '🔴 م443 — إعادة الفتح لم تستعد يوم العرض المثبَّت');
+    });
   });
 
   // ══════════════════════════════════════════════════════════════════════
