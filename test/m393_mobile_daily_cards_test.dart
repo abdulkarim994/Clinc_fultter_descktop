@@ -89,9 +89,13 @@ void main() {
         reason: '🔴 م444 — التوسيع الداخلي عاد: يجب أن يبقى مُزالاً');
     expect(row, isNot(contains('if (compact && expandedName)')),
         reason: '🔴 م444 — كتلة expandedName عادت: الإشعار يغني عنها');
-    // والنداء يعرض الاسم الكامل عبر الإشعار الداكن (توأم نمط التطبيق).
-    expect(code, contains('onCompactNameTap: (row) => showAppToast('),
-        reason: '🔴 م444 — الضغط يجب أن يعرض showAppToast بالاسم الكامل');
+    // والنداء يعرض الاسم الكامل بإشعارٍ داكن **يلاصق الصف** (م444/ج —
+    // بلاغ المالك: «مابدي إياه إشعار أسفل الشاشة»): showInlineToast
+    // الموضعي لا showAppToast الثابت أسفل الشاشة.
+    expect(code, contains('onCompactNameTap: (row) => showInlineToast('),
+        reason: '🔴 م444/ج — الضغط يجب أن يعرض showInlineToast الملاصق');
+    expect(code, isNot(contains('onCompactNameTap: (row) => showAppToast(')),
+        reason: '🔴 م444/ج — showAppToast عاد: الإشعار أسفل الشاشة مرفوض');
   });
 
   test('م396 — شريط الفترة ثابت بأزرار موحدة ويضم كل أدواته عند المختصر', () {

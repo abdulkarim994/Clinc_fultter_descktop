@@ -51,6 +51,7 @@ import '../finance/money_tables.dart'
         moneyTablesProvider,
         scopedDayReadsProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../../core/widgets/full_text_toast.dart' show showInlineToast;
 
 // أوزان أعمدة جدول الدخل (تُستعمل في الرأس والصفوف معاً ليتطابق الرصف).
 // بلا «نوع العلاج» — والجدول يملأ عرض الشاشة (لا تمرير أفقي).
@@ -213,10 +214,12 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                           // أبيض كامل العرض داخل الجدول — ثقيلٌ ويكسر
                           // الإيقاع. الآن showAppToast بالاسم الكامل — توأم
                           // نمط الإشعارات الداكنة في التطبيق.
-                          onCompactNameTap: (row) => showAppToast(
+                          // م444/ج — الإشعار يلاصق الصف من أسفله لا أسفل
+                          // الشاشة (بلاغ المالك: «مابدي إياه إشعار أسفل
+                          // الشاشة»): showInlineToast موضعيٌّ بالاسم الكامل.
+                          onCompactNameTap: (row) => showInlineToast(
                             context,
                             row.name,
-                            duration: const Duration(milliseconds: 1800),
                           ),
                         )),
           ),
