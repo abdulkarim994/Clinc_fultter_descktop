@@ -8,6 +8,8 @@ library;
 
 import 'dart:io';
 
+import 'package:dental_clinic_flutter/core/widgets/full_text_toast.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -15,18 +17,26 @@ void main() {
     // المساعد المشترك موجود.
     final helper =
         File('lib/core/widgets/full_text_toast.dart').readAsStringSync();
-    // م444/ج — الإشعار يلاصق العنصر (showInlineToast الموضعي) لا أسفل
-    // الشاشة (showAppToast الثابت) — بلاغ المالك بعد 2357.
-    expect(helper.contains('showInlineToast'), isTrue,
-        reason: '🔴 م444/ج — المساعد يجب أن يلاصق العنصر (showInlineToast)');
-    // المرساة بموضع العنصر: Positioned بـ top/right محسوبَين منها — فإسقاطهما
-    // يعيد الإشعار لموضع ثابت (بلاغ المالك). نقيسهما لا وجود Positioned وحده.
-    expect(helper.contains('Positioned(\n          top: top,'), isTrue,
-        reason: '🔴 م444/ج — الإشعار يجب أن يُوضَع بمرساة العنصر (top/right)');
-    expect(helper.contains('localToGlobal'), isTrue,
-        reason: '🔴 م444/ج — المرساة تُقرأ من موضع العنصر نفسه');
+    // م444/ج — الإشعار يلاصق النص عبر CompositedTransformTarget/Follower
+    // (وليس localToGlobal من سياق جدول خارجي — كان يترسّى بعيداً كما في
+    // لقطة المالك). LayerLink يجعله يتبع النص نفسه أثناء التمرير.
+    expect(helper.contains('InlineTextToast'), isTrue,
+        reason: '🔴 م444/ج — النص يحتاج ودجة مرساة خاصة');
+    expect(helper.contains('CompositedTransformTarget'), isTrue,
+        reason: '🔴 م444/ج — المرساة يجب أن تكون النص نفسه');
+    expect(helper.contains('CompositedTransformFollower'), isTrue,
+        reason: '🔴 م444/ج — الإشعار يجب أن يتبع النص نفسه');
+    expect(helper.contains('targetAnchor: Alignment.bottomRight'), isTrue,
+        reason: '🔴 م444/ج — الإشعار يبدأ أسفل الاسم في RTL');
+    expect(helper.contains('offset: const Offset(0, 6)'), isTrue,
+        reason: '🔴 م444/ج — الفاصل أسفل الاسم 6px فقط');
     expect(helper.contains('showAppToast('), isFalse,
         reason: '🔴 م444/ج — showAppToast عاد: الإشعار أسفل الشاشة مرفوض');
+    // localToGlobal قد يرد في التعليق التاريخي فقط؛ جسم الامتداد نفسه لا
+    // يحسب إحداثيات شاشة، بل يبني InlineTextToast المرتبط بـLayerLink.
+    final extensionBody = helper.substring(helper.indexOf('extension FullTextOnTap'));
+    expect(extensionBody.contains('localToGlobal'), isFalse,
+        reason: '🔴 م444/ج — حساب الشاشة القديم عاد إلى امتداد النص');
     expect(helper.contains('withFullTextOnTap'), isTrue);
     // المساعد يلفّ المقصوصَ القائم ولا يبني نصاً بنفسه: جسم الامتداد (بعد
     // الرأس التوثيقي) بلا Text( — يضيف GestureDetector فوق الودجة فقط.
@@ -64,5 +74,35 @@ void main() {
         treasury.substring(mainNameIdx, mainNameIdx + 700);
     expect(mainNameBlock.contains('.withFullTextOnTap('), isTrue,
         reason: '🔴 اسم صف الخزينة بلا كشف بالضغط — الإشعار لا يعمل عليه');
+  });
+
+  testWidgets('م444/ج — الإشعار يلاصق الاسم من أسفله (لا أسفل الشاشة)',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.only(top: 80, right: 40),
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Builder(
+                builder: (context) => Text(
+                  'ادريس سل…',
+                  key: const Key('truncated-name'),
+                ).withFullTextOnTap(context, 'ادريس سلطان محمد'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('truncated-name')));
+    await tester.pump();
+    final anchor = tester.getRect(find.byKey(const Key('truncated-name')));
+    final toast = tester.getRect(find.byKey(const Key('inline-toast')));
+    expect(toast.top, closeTo(anchor.bottom + 6, 2),
+        reason: '🔴 م444/ج — الإشعار ليس أسفل الاسم مباشرةً');
+    expect(toast.top, lessThan(200),
+        reason: '🔴 م444/ج — الإشعار هبط إلى أسفل الشاشة');
   });
 }

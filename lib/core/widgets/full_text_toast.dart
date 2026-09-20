@@ -9,118 +9,120 @@
 ///  **أسفل العنصر المنضوغ مباشرةً** بنمط التطبيق الداكن.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/phone_glass_theme.dart';
 
-/// يُظهر مربعاً داكناً صغيراً يلاصق [context] من أسفله بالنص [message].
-/// يُزال بلمسةٍ خارجه أو بعد [duration]. بلا أثر إن كان النص فارغاً.
-void showInlineToast(BuildContext context, String message,
-    {Duration duration = const Duration(milliseconds: 2000)}) {
-  if (message.trim().isEmpty) return;
-  final overlay = Overlay.maybeOf(context, rootOverlay: true);
-  if (overlay == null) return;
-  final box = context.findRenderObject() as RenderBox?;
-  if (box == null || !box.hasSize) return;
-  final topLeft = box.localToGlobal(Offset.zero);
-  final size = box.size;
-
-  late OverlayEntry entry;
-  entry = OverlayEntry(
-    builder: (_) => _InlineToastLayer(
-      message: message,
-      anchor: Rect.fromLTWH(topLeft.dx, topLeft.dy, size.width, size.height),
-      onDismiss: () {
-        if (entry.mounted) entry.remove();
-      },
-      duration: duration,
-    ),
-  );
-  overlay.insert(entry);
-}
-
-class _InlineToastLayer extends StatefulWidget {
-  const _InlineToastLayer({
-    required this.message,
-    required this.anchor,
-    required this.onDismiss,
-    required this.duration,
-  });
+/// م444/ج — ودجة مرساة النص المقصوص.
+///
+/// `CompositedTransformTarget/Follower` هو الفرق الحاسم عن محاولة م444/ج
+/// الأولى: محاولة `localToGlobal` أخذت سياق Build خارجي من الجدول، فكان
+/// الإشعار يترسّى أسفل الجدول بدل الاسم. LayerLink يربط الإشعار بـ**ودجة
+/// النص المنضوغة نفسها** ويتبعه أثناء التمرير.
+class InlineTextToast extends StatefulWidget {
+  const InlineTextToast({super.key, required this.message, required this.child});
 
   final String message;
-  final Rect anchor;
-  final VoidCallback onDismiss;
-  final Duration duration;
+  final Widget child;
 
   @override
-  State<_InlineToastLayer> createState() => _InlineToastLayerState();
+  State<InlineTextToast> createState() => _InlineTextToastState();
 }
 
-class _InlineToastLayerState extends State<_InlineToastLayer> {
-  @override
-  void initState() {
-    super.initState();
-    // العمر ملازم للودجة — يُلغى معها فلا يبقى مؤقّت بعد التفكيك (درس
-    // app_toast: المؤقّت العامّ أسقط 37 اختباراً حين كان عامّاً).
-    Future.delayed(widget.duration, () {
-      if (mounted) widget.onDismiss();
-    });
+class _InlineTextToastState extends State<InlineTextToast> {
+  final LayerLink _link = LayerLink();
+  OverlayEntry? _entry;
+  Timer? _timer;
+
+  void _dismiss() {
+    final e = _entry;
+    _entry = null;
+    e?.remove();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final a = widget.anchor;
-    // أسفل العنصر مباشرةً بقليل (6px) — وملاصقاً لحافته اليمنى في RTL.
-    // إن ضاق أسفلها (قرب قاع الشاشة) يظهر فوقها.
-    final below = a.bottom + 6;
-    final fitsBelow = below + 60 < media.size.height - media.padding.bottom;
-    final top = fitsBelow ? below : a.top - 6 - 60;
-    // يمتدّ من يمين العنصر يساراً (RTL) بحد أقصى 280 ولا يخرج عن الشاشة.
-    final right =
-        (media.size.width - a.right).clamp(8.0, media.size.width - 40);
-    return Stack(
-      children: [
-        // طبقة شفافة تلتقط اللمس الخارجي فيُغلق.
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: widget.onDismiss,
-            child: const SizedBox.expand(),
+  void _show() {
+    if (widget.message.trim().isEmpty) return;
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    _dismiss();
+    late final OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => Stack(
+        children: [
+          // اللمسة خارج المربع تغلقه ولا تحجب النقرات عند غيابه.
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _dismiss,
+              child: const SizedBox.expand(),
+            ),
           ),
-        ),
-        Positioned(
-          top: top,
-          right: right,
-          child: GestureDetector(
-            onTap: widget.onDismiss,
-            child: Material(
-              key: const Key('inline-toast'),
-              color: GlassColors.of(context).brand900,
-              elevation: 8,
-              borderRadius: BorderRadius.circular(10),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 280),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                  child: Text(
-                    widget.message,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      height: 1.3,
+          // 🔴 المرساة الحقيقية: topRight للتابع على bottomRight للنص (RTL)
+          // مع 6px فقط — لا حساب شاشة ولا سياق جدول خارجي.
+          CompositedTransformFollower(
+            link: _link,
+            showWhenUnlinked: false,
+            targetAnchor: Alignment.bottomRight,
+            followerAnchor: Alignment.topRight,
+            offset: const Offset(0, 6),
+            child: GestureDetector(
+              onTap: _dismiss,
+              child: Material(
+                key: const Key('inline-toast'),
+                color: GlassColors.of(context).brand900,
+                elevation: 8,
+                borderRadius: BorderRadius.circular(10),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 280),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 9),
+                    child: Text(
+                      widget.message,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        height: 1.3,
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
+    _entry = entry;
+    overlay.insert(entry);
+    // عمر الإشعار ملازم للـState — Timer قابل للإلغاء في dispose، لا
+    // Future.delayed يبقى معلّقاً ويسقط !timersPending في اختبارات الودجات.
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 2000), () {
+      if (mounted && _entry == entry) _dismiss();
+    });
   }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
+    _dismiss();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => CompositedTransformTarget(
+        link: _link,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: _show,
+          child: widget.child,
+        ),
+      );
 }
 
 extension FullTextOnTap on Widget {
@@ -128,10 +130,6 @@ extension FullTextOnTap on Widget {
   /// عند الضغط — لا أسفل الشاشة (م444/ج، بلاغ المالك).
   Widget withFullTextOnTap(BuildContext context, String fullText) {
     if (fullText.trim().isEmpty) return this;
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onTap: () => showInlineToast(context, fullText),
-      child: this,
-    );
+    return InlineTextToast(message: fullText, child: this);
   }
 }

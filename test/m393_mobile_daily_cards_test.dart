@@ -80,22 +80,19 @@ void main() {
     expect(preview, contains("words.take(2).join(' ')"));
     expect(preview, contains(r"'${words.take(2).join(' ')}…'"));
     expect(row, contains('final shownName = compact ? _compactNamePreview(row.name) : row.name;'));
-    expect(row, contains('onTap: compact && onCompactNameTap != null'));
-    // م444 — 🔴 الكشف بالنقر صار إشعاراً داكناً صغيراً (showAppToast) لا
-    // توسيعَ صفٍّ أبيض كامل العرض داخل الجدول (بلاغ المالك: «مابدي صف
-    // كامل — بدي مربع اشعار صغير تحت المربع»). فالتوسيعُ الداخلي أُزيل
-    // نهائياً: لا daily-compact-full-name ولا expandedName في الصف.
+    // م444/ج — المرساة داخل Text نفسه (لا callback من سياق الجدول):
+    // CompositedTransformTarget/Follower يتبعان الاسم عند التمرير ويضعان
+    // المربع تحته فوراً.
+    expect(row, contains('.withFullTextOnTap(context, compact ? row.name : \'\')'),
+        reason: '🔴 م444/ج — الاسم يجب أن يحمل مرساة الإشعار نفسها');
+    // لا توسيع داخلي ولا حالة كشف خارجية بعد الآن.
     expect(row, isNot(contains(r"Key('daily-compact-full-name-${row.id}')")),
         reason: '🔴 م444 — التوسيع الداخلي عاد: يجب أن يبقى مُزالاً');
-    expect(row, isNot(contains('if (compact && expandedName)')),
-        reason: '🔴 م444 — كتلة expandedName عادت: الإشعار يغني عنها');
-    // والنداء يعرض الاسم الكامل بإشعارٍ داكن **يلاصق الصف** (م444/ج —
-    // بلاغ المالك: «مابدي إياه إشعار أسفل الشاشة»): showInlineToast
-    // الموضعي لا showAppToast الثابت أسفل الشاشة.
-    expect(code, contains('onCompactNameTap: (row) => showInlineToast('),
-        reason: '🔴 م444/ج — الضغط يجب أن يعرض showInlineToast الملاصق');
-    expect(code, isNot(contains('onCompactNameTap: (row) => showAppToast(')),
-        reason: '🔴 م444/ج — showAppToast عاد: الإشعار أسفل الشاشة مرفوض');
+    expect(row, isNot(contains('expandedName')),
+        reason: '🔴 م444/ج — حالة التوسيع الخارجية عادت');
+    final helper = _live('lib/core/widgets/full_text_toast.dart');
+    expect(helper, contains('CompositedTransformTarget'),
+        reason: '🔴 م444/ج — الإشعار يجب أن يترسّى على الاسم نفسه');
   });
 
   test('م396 — شريط الفترة ثابت بأزرار موحدة ويضم كل أدواته عند المختصر', () {
