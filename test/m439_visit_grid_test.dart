@@ -88,5 +88,24 @@ void main() {
             .hasMatch(src),
         isFalse,
         reason: '🔴 م441 — stretch داخل قائمة متمرّرة يكسرها (درس م341)');
+
+    // م442 — (أ) المعالجة على شبكة الحقول: minHeight 46 مثل dec — كانت
+    // vertical:13 فقط فتقصر/تطول عن توأمها «طريقة الدفع» (المستطيل الأحمر).
+    final svcIdx = src.indexOf("key: const Key('rec-service')");
+    expect(svcIdx, greaterThan(0));
+    final svcBlock = src.substring(svcIdx, svcIdx + 2600);
+    expect(svcBlock.contains('constraints: const BoxConstraints(minHeight: 46)'),
+        isTrue,
+        reason: '🔴 م442 — المعالجة بلا ارتفاع شبكة الحقول (46)');
+
+    // (ب) خلية الدين تجلس على قاعدة حقل القيمة (CrossAxisAlignment.end) —
+    // بلا عنوان فوقها، فـstart يطفوها أعلى (بلاغ المالك: «طالع للاعلى»).
+    final amountRow = src.indexOf("child: labeled(\n                      'القيمة (\$cur)'");
+    expect(amountRow, greaterThan(0));
+    final rowBlock = src.substring(
+        src.lastIndexOf('Row(', amountRow), amountRow);
+    expect(rowBlock.contains('crossAxisAlignment: CrossAxisAlignment.end'),
+        isTrue,
+        reason: '🔴 م442 — خلية الدين يجب أن تحاذي قاعدة القيمة (end) لا تطفو (start)');
   });
 }
