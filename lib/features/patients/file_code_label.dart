@@ -132,6 +132,43 @@ QrImage buildFileCodeQr(String code) => QrImage(
       ),
     );
 
+/// يرسم QR وحده مع المنطقة الهادئة (بلا رقم نصي تحته).
+///
+/// م446 — يستعمله PDF ملف المريض في ترويسة الورقة: QR نفسه المستخدم
+/// لبطاقة المريض، لكن بلا شريط الرقم كي يملأ المساحة بين أعلى الورقة والخط.
+Uint8List renderFileCodeQrPng(
+  String code, {
+  int modulePx = kLabelModulePx,
+  int quietModules = kLabelQuietModules,
+}) {
+  final normalized = normalizeFileCode(code);
+  if (normalized == null) {
+    throw ArgumentError.value(code, 'code', 'رقمُ ملفٍّ غيرُ صالح');
+  }
+  final qr = buildFileCodeQr(normalized);
+  final n = qr.moduleCount;
+  final qrPixels = n * modulePx;
+  final quietPx = quietModules * modulePx;
+  final side = qrPixels + quietPx * 2;
+  final image = img.Image(width: side, height: side, numChannels: 3);
+  img.fill(image, color: img.ColorRgb8(255, 255, 255));
+  final black = img.ColorRgb8(0, 0, 0);
+  for (var r = 0; r < n; r++) {
+    for (var c = 0; c < n; c++) {
+      if (!qr.isDark(r, c)) continue;
+      img.fillRect(
+        image,
+        x1: quietPx + c * modulePx,
+        y1: quietPx + r * modulePx,
+        x2: quietPx + c * modulePx + modulePx - 1,
+        y2: quietPx + r * modulePx + modulePx - 1,
+        color: black,
+      );
+    }
+  }
+  return img.encodePng(image);
+}
+
 /// يرسم اللاصقة: الرمزُ في الأعلى والرقمُ نصاً تحته.
 ///
 /// يرمي [ArgumentError] إن لم يكن [code] رقمَ ملفٍّ صحيحاً — فلاصقةٌ برقمٍ
