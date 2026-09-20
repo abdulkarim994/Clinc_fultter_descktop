@@ -1885,10 +1885,14 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               ),
               const SizedBox(height: 10),
 
-              // ── الصف 4: القيمة — بعرضٍ كامل بعد أن غادرها نصفُ «خيارات»
-              // إلى العمود الأيسر في م437 (قرار المالك) — وبلا شريحة «موعد»
-              // (م167). ──
-              labeled(
+              // ── الصف 4: القيمة + «تسجيل كدين» بجانبها (قرار المالك
+              // 20-09: «انقل تسجيل كدين وحطه جنب القيمة») — القيمة يميناً
+              // والمفتاح في خلية يسارها بنفس ارتفاع الشبكة. ──
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: labeled(
                       'القيمة ($cur)',
                       _isDoc
                           // م435 — سجلُّ التوثيق («مراجعة»): مربّعٌ رماديٌّ
@@ -1926,6 +1930,25 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               onChanged: (_) => setState(() {}),
                             ),
                     ),
+                  ),
+                  const SizedBox(width: 10),
+                  // م440 — خلية «تسجيل كدين» بجانب القيمة (بلا ملصق: labeled
+                  // ترفع حقل القيمة فوق عنوانها، والخلية المجاورة بلا عنوان
+                  // تُحاذى قاعدة الحقل عبر CrossAxisAlignment.end).
+                  Expanded(
+                    child: _isDoc
+                        ? const _ReviewGhostField(
+                            key: Key('rec-debt-locked'))
+                        : _formToggleCard(
+                            switchKey: const Key('rec-debt'),
+                            value: isDebt,
+                            onChanged: (v) => setState(() => isDebt = v),
+                            label: 'تسجيل كدين',
+                            active: isDebt,
+                          ),
+                  ),
+                ],
+              ),
 
               // ── قسم الدين ──
               // م169 — فوراً أسفل مفتاح «دين» (كان في ذيل النموذج بعيداً
@@ -2086,8 +2109,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   ),
                 ),
               ],
+              // م440 — 🔴 المسافة بين القيمة/الأقسام وشبكة المفاتيح
+              // (بلاغ المالك: «مافي هامش») — أُسقطت عند كتابة م439.
+              const SizedBox(height: 10),
 
-              // ── م439 — شبكة التبديلات المحترفة ───────────────────────
+              // ── م439              // ── م439 — شبكة التبديلات المحترفة ───────────────────────
               // كل بطاقة تمرّ عبر _formToggleCard: ارتفاع 46، حشوة 10، حد .7،
               // ونفس موضع Switch (يسار) والنص (يمين) في RTL. لا Flexible
               // مع ellipsis داخل مساحة ضيقة — FittedBox ينكمش عند الضرورة
@@ -2096,20 +2122,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               // عندما تكون التحاليل مفعّلة: Grid 2×2 متساوٍ.
               // عندما تكون معطلة: صف دين/أسنان ثم بطاقة المعلومات بعرض كامل
               // بدلاً من خلية فارغة تكسر الإيقاع البصري.
+              // م440 — «تسجيل كدين» غادر الشبكة إلى جوار القيمة؛ الصفُّ
+              // الأول صار «تحديد الأسنان» بعرض كامل (بلا خلية فارغة).
               Row(
                 children: [
-                  Expanded(
-                    child: _isDoc
-                        ? const _ReviewGhostField(key: Key('rec-debt-locked'))
-                        : _formToggleCard(
-                            switchKey: const Key('rec-debt'),
-                            value: isDebt,
-                            onChanged: (v) => setState(() => isDebt = v),
-                            label: 'تسجيل كدين',
-                            active: isDebt,
-                          ),
-                  ),
-                  const SizedBox(width: 10),
                   Expanded(
                     child: _formToggleCard(
                       switchKey: const Key('rec-report-tgl'),
