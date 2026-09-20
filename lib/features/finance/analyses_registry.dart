@@ -16,6 +16,7 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/widgets/full_text_toast.dart';
 import 'dart:async' show Timer;
 
 import 'package:flutter/material.dart';
@@ -991,7 +992,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
                       color: GlassColors.of(context).mut,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
-                  ),
+                  ).withFullTextOnTap(context, _rowPhoneText(rows[i], ph)),
                 ),
                 SizedBox(width: gap),
                 Expanded(

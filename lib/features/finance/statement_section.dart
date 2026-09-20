@@ -18,6 +18,7 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/widgets/full_text_toast.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -534,6 +535,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     }
 
     /// خلية نصية متوسطة في عمودها.
+    // م444/ب — خلية كشف الحساب: النص المقصوص يُكشف كاملاً بالضغط (توأم
+    // م444 في الدفتر): إشعار داكن صغير لا توسيع صف.
     Widget cell(String txt, {required double size, Color? color}) => Text(
           txt,
           maxLines: 1,
@@ -541,7 +544,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
               fontSize: size, fontWeight: FontWeight.w700, color: color),
-        );
+        ).withFullTextOnTap(context, txt);
 
     final table = Container(
       padding: EdgeInsets.all(wide ? 10 : 6),
