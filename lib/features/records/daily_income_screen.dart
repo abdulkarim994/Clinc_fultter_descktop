@@ -51,7 +51,7 @@ import '../finance/money_tables.dart'
         moneyTablesProvider,
         scopedDayReadsProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
-import '../../core/widgets/full_text_toast.dart' show showInlineToast;
+import '../../core/widgets/full_text_toast.dart';
 
 // أوزان أعمدة جدول الدخل (تُستعمل في الرأس والصفوف معاً ليتطابق الرصف).
 // بلا «نوع العلاج» — والجدول يملأ عرض الشاشة (لا تمرير أفقي).
@@ -82,10 +82,6 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   LedgerPeriod? _period; // null = كل اليوم
   bool _showExpenses = false;
   bool _showRemainingColumn = false;
-
-  // م395 — كشف الاسم الكامل في الجدول المختصر فقط، من دون لمس اسم الصف
-  // الأصلي الذي تبقى عليه الفلاتر والعمليات.
-  String? _expandedCompactNameId;
 
   /// م358 — الحاويُ يُلتقط هنا لأن `ref` لا يُقرأ أثناء `dispose`.
   late final ProviderContainer _ledgerContainer;
@@ -207,20 +203,8 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                           onRowMenu: _openRowMenu,
                           compact: mobileDailyCompactTable,
                           showRemaining: _showRemainingColumn,
-                          expandedNameId: _expandedCompactNameId,
-                          // م444 — 🔴 مربع إشعار صغير داكن تحت الصف (بلاغ
-                          // المالك: «مابدي صف كامل — بدي مثل مربع الاشعار
-                          // الصغير تحت المربع»). كان الضغط يوسّع الصف بسطرٍ
-                          // أبيض كامل العرض داخل الجدول — ثقيلٌ ويكسر
-                          // الإيقاع. الآن showAppToast بالاسم الكامل — توأم
-                          // نمط الإشعارات الداكنة في التطبيق.
-                          // م444/ج — الإشعار يلاصق الصف من أسفله لا أسفل
-                          // الشاشة (بلاغ المالك: «مابدي إياه إشعار أسفل
-                          // الشاشة»): showInlineToast موضعيٌّ بالاسم الكامل.
-                          onCompactNameTap: (row) => showInlineToast(
-                            context,
-                            row.name,
-                          ),
+                          // م444/ج — الاسم المختصر يملك مرساة الإشعار بنفسه
+                          // داخل _LedgerRowTile، لا من سياق الجدول الخارجي.
                         )),
           ),
         ],
@@ -2156,8 +2140,6 @@ class _LedgerTable extends StatelessWidget {
     required this.compact,
     required this.showRemaining,
     this.onRowMenu,
-    this.expandedNameId,
-    this.onCompactNameTap,
   });
   final List<LedgerRow> rows;
   final bool compact;
@@ -2166,9 +2148,6 @@ class _LedgerTable extends StatelessWidget {
   /// م99 — ضغط مطول/نقر يميني على صف ⇒ قائمة خيارات.
   final void Function(LedgerRow row)? onRowMenu;
 
-  /// م395 — كشف اسم واحد في الوضع المختصر فقط.
-  final String? expandedNameId;
-  final ValueChanged<LedgerRow>? onCompactNameTap;
 
   @override
   Widget build(BuildContext context) {
@@ -2204,8 +2183,6 @@ class _LedgerTable extends StatelessWidget {
               columns: columns,
               onMenu: onRowMenu,
               compact: compact,
-              expandedName: compact && expandedNameId == rows[i].id,
-              onCompactNameTap: onCompactNameTap,
             ),
           ),
         ),
@@ -2258,18 +2235,14 @@ class _LedgerRowTile extends StatelessWidget {
     required this.n,
     required this.columns,
     required this.compact,
-    required this.expandedName,
     this.onMenu,
-    this.onCompactNameTap,
   });
   final LedgerRow row;
   final String seq;
   final String Function(num) n;
   final List<_LedgerColumn> columns;
   final bool compact;
-  final bool expandedName;
   final void Function(LedgerRow row)? onMenu;
-  final ValueChanged<LedgerRow>? onCompactNameTap;
 
   @override
   Widget build(BuildContext context) {
@@ -2303,25 +2276,22 @@ class _LedgerRowTile extends StatelessWidget {
           child: Semantics(
             button: compact,
             label: compact ? 'الاسم: $shownName. اضغط لعرض الاسم كاملاً' : null,
-            child: GestureDetector(
-              onTap: compact && onCompactNameTap != null
-                  ? () => onCompactNameTap!(row)
-                  : null,
-              child: Text(
-                shownName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 10.8,
-                  height: 1.1,
-                  color: exp
-                      ? GlassColors.of(context).red
-                      : GlassColors.of(context).brandText,
-                  fontWeight: FontWeight.w700,
-                ),
+            // م444/ج — المرساة داخل Text نفسه: CompositedTransformTarget
+            // يتبع موضع الاسم عند التمرير ويظهر المربع تحته فوراً.
+            child: Text(
+              shownName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 10.8,
+                height: 1.1,
+                color: exp
+                    ? GlassColors.of(context).red
+                    : GlassColors.of(context).brandText,
+                fontWeight: FontWeight.w700,
               ),
-            ),
+            ).withFullTextOnTap(context, compact ? row.name : ''),
           ),
         );
       }
