@@ -15,8 +15,18 @@ void main() {
     // المساعد المشترك موجود.
     final helper =
         File('lib/core/widgets/full_text_toast.dart').readAsStringSync();
-    expect(helper.contains('showAppToast'), isTrue,
-        reason: 'المساعد يجب أن يعرض عبر الإشعار الداكن (showAppToast)');
+    // م444/ج — الإشعار يلاصق العنصر (showInlineToast الموضعي) لا أسفل
+    // الشاشة (showAppToast الثابت) — بلاغ المالك بعد 2357.
+    expect(helper.contains('showInlineToast'), isTrue,
+        reason: '🔴 م444/ج — المساعد يجب أن يلاصق العنصر (showInlineToast)');
+    // المرساة بموضع العنصر: Positioned بـ top/right محسوبَين منها — فإسقاطهما
+    // يعيد الإشعار لموضع ثابت (بلاغ المالك). نقيسهما لا وجود Positioned وحده.
+    expect(helper.contains('Positioned(\n          top: top,'), isTrue,
+        reason: '🔴 م444/ج — الإشعار يجب أن يُوضَع بمرساة العنصر (top/right)');
+    expect(helper.contains('localToGlobal'), isTrue,
+        reason: '🔴 م444/ج — المرساة تُقرأ من موضع العنصر نفسه');
+    expect(helper.contains('showAppToast('), isFalse,
+        reason: '🔴 م444/ج — showAppToast عاد: الإشعار أسفل الشاشة مرفوض');
     expect(helper.contains('withFullTextOnTap'), isTrue);
     // المساعد يلفّ المقصوصَ القائم ولا يبني نصاً بنفسه: جسم الامتداد (بعد
     // الرأس التوثيقي) بلا Text( — يضيف GestureDetector فوق الودجة فقط.
