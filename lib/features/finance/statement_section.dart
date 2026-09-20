@@ -18,6 +18,7 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/money.dart' show toCents, fromCents;
 import '../../core/widgets/full_text_toast.dart';
 import 'dart:async';
 
@@ -38,6 +39,7 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// صفُّ الجدول المسطّح (م178/ب) + النوع (م360).
 typedef _StRow = ({
+  String id,
   String clinic,
   String date,
   String name,
@@ -61,6 +63,12 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
   final Set<String> _clinics = {}; // فارغ = الكل
   final Set<String> _cats = {}; // فارغ = الكل
   bool _printing = false;
+
+  // م445 — وضع تحديد محلي للعرض فقط: لا يكتب على صفوف الكشف ولا يغير
+  // فلاتره أو مجاميعه. المعرف من statement_logic ثابت لكل حركة.
+  final Set<String> _selectedRowIds = <String>{};
+  num? _selectedPercent;
+
 
   @override
   void initState() {
@@ -94,6 +102,54 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
         setState(() => _nameQuery = _nameCtl.text);
       },
     );
+  }
+
+  void _toggleSelection(_StRow row) {
+    setState(() {
+      if (!_selectedRowIds.add(row.id)) _selectedRowIds.remove(row.id);
+      if (_selectedRowIds.isEmpty) _selectedPercent = null;
+    });
+  }
+
+  void _clearSelection() => setState(() {
+        _selectedRowIds.clear();
+        _selectedPercent = null;
+      });
+
+  Future<void> _pickSelectedPercent(num selectedTotal) async {
+    final ctl = TextEditingController(
+        text: _selectedPercent == null ? '' : _selectedPercent!.toString());
+    final result = await showDialog<num>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حساب نسبة من المحدد'),
+        content: TextField(
+          key: const Key('st-selected-percent-input'),
+          controller: ctl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(
+            labelText: 'النسبة المئوية',
+            hintText: 'مثال: 40',
+            suffixText: '%',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(
+            key: const Key('st-selected-percent-confirm'),
+            onPressed: () {
+              final v = num.tryParse(ctl.text.trim().replaceAll(',', '.'));
+              if (v == null || v < 0 || v > 100) return;
+              Navigator.pop(ctx, v);
+            },
+            child: const Text('حساب'),
+          ),
+        ],
+      ),
+    );
+    ctl.dispose();
+    if (result != null && mounted) setState(() => _selectedPercent = result);
   }
 
   bool get _multiDay => _from != _to;
@@ -313,6 +369,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
       for (final g in groups)
         for (final p in g.patients)
           (
+            id: p.id,
             clinic: g.clinic,
             date: p.date,
             name: p.name,
@@ -322,6 +379,19 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
             amount: p.amount,
           ),
     ];
+
+    // م445 — الحساب بالقروش الصحيحة دائماً: لا double/fold على المال.
+    final selectedRows = [
+      for (final r in rows)
+        if (_selectedRowIds.contains(r.id)) r,
+    ];
+    final selectedTotal = fromCents(
+      selectedRows.fold<int>(0, (sum, r) => sum + toCents(r.amount)),
+    );
+    final pct = _selectedPercent;
+    final percentValue = pct == null
+        ? null
+        : fromCents((toCents(selectedTotal) * pct / 100).round());
 
     return Column(
       children: [
@@ -449,9 +519,30 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                       0,
                       isDesktopUi(context) ? 14 : 6,
                       90),
-                  children: [_resultsTable(rows, cur, n)],
+                  children: [
+                    _resultsTable(
+                      rows,
+                      cur,
+                      n,
+                      selectedIds: _selectedRowIds,
+                      onToggle: _toggleSelection,
+                    ),
+                  ],
                 ),
         ),
+        // م445 — شريط التحديد: يظهر فقط بعد ضغط مطوّل وتحديد صف/صفوف.
+        // حسابه محلي بالقروش، ولا يكتب أي قيمة في كشف الحساب.
+        if (selectedRows.isNotEmpty)
+          _selectedSummaryBar(
+            count: selectedRows.length,
+            total: selectedTotal,
+            percent: pct,
+            percentValue: percentValue,
+            cur: cur,
+            n: n,
+            onClear: _clearSelection,
+            onPercent: () => _pickSelectedPercent(selectedTotal),
+          ),
         // ── الإجمالي أسفل (يتبع كل الفلاتر) ──
         Container(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
@@ -500,11 +591,86 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
   /// (غلاف أبيض بزوايا 12 وحد .8 وحشوة 10، ترويسة `_thStyle`، صفوف
   /// بحشوة (8,5) وفواصل بينها، رقاقة دفعٍ ملوّنة، قيمة خضراء بأرقام
   /// جدولية، وتذييل مجموعٍ أخضر) — والكمبيوتر يعانق اليمين بعرضٍ محدود.
+  Widget _selectedSummaryBar({
+    required int count,
+    required num total,
+    required num? percent,
+    required num? percentValue,
+    required String cur,
+    required String Function(num) n,
+    required VoidCallback onClear,
+    required VoidCallback onPercent,
+  }) {
+    return Container(
+      key: const Key('st-selection-bar'),
+      margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: GlassColors.of(context).brand600.withValues(alpha: .08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: GlassColors.of(context).brand600.withValues(alpha: .35),
+        ),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            key: const Key('st-selection-clear'),
+            tooltip: 'إلغاء التحديد',
+            onPressed: onClear,
+            icon: const Icon(Icons.close_rounded, size: 19),
+            visualDensity: VisualDensity.compact,
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              '$count صف · ${n(total)} $cur',
+              key: const Key('st-selection-total'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w900,
+                color: GlassColors.of(context).brandText,
+              ),
+            ),
+          ),
+          if (percentValue != null) ...[
+            const SizedBox(width: 8),
+            Text(
+              '${n(percentValue)} $cur',
+              key: const Key('st-selection-percent-value'),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                color: GlassColors.of(context).green,
+              ),
+            ),
+          ],
+          const SizedBox(width: 6),
+          OutlinedButton.icon(
+            key: const Key('st-selection-percent'),
+            onPressed: onPercent,
+            icon: const Icon(Icons.percent_rounded, size: 17),
+            label: Text(percent == null ? '%' : '${n(percent)}%'),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+              minimumSize: const Size(0, 34),
+              visualDensity: VisualDensity.compact,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _resultsTable(
     List<_StRow> rows,
     String cur,
-    String Function(num) n,
-  ) {
+    String Function(num) n, {
+    required Set<String> selectedIds,
+    required void Function(_StRow) onToggle,
+  }) {
     final wide = isDesktopUi(context);
     // م178/ج — تنفّس الأعمدة (طلب المالك: «حس لاصقات ببعض»):
     //   • فاصل **بين كل عمودين** بلا استثناء (كان بين المجموعات فقط،
@@ -577,10 +743,21 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
           ),
           Divider(height: 1, color: GlassColors.of(context).line),
           for (final r in rows) ...[
-            Padding(
-              padding: EdgeInsets.symmetric(
-                  horizontal: wide ? 8 : 2, vertical: 6),
-              child: Row(children: [
+            // م445 — ضغط مطوّل يسلّح التحديد، والنقرة البسيطة بعده تضيف أو
+            // تزيل صفاً. لا تكتب شيئاً في البيانات — لون عرض محلي فقط.
+            GestureDetector(
+              key: Key('st-row-${r.id}'),
+              behavior: HitTestBehavior.opaque,
+              onLongPress: () => onToggle(r),
+              onTap: selectedIds.isEmpty ? null : () => onToggle(r),
+              child: Container(
+                color: selectedIds.contains(r.id)
+                    ? GlassColors.of(context).brand600.withValues(alpha: .10)
+                    : Colors.transparent,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                      horizontal: wide ? 8 : 2, vertical: 6),
+                  child: Row(children: [
                 SizedBox(
                   width: wDate,
                   child: Text(dateOf(r.date),
@@ -633,6 +810,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                   ),
                 ),
               ]),
+                ),
+              ),
             ),
             Divider(height: 1, color: GlassColors.of(context).line),
           ],
