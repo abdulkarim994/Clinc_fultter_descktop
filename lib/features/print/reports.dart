@@ -25,6 +25,8 @@ import '../records/tooth_notation.dart'
     show NotationSystem, toothLabelFromTooth;
 import '../records/tooth_summary.dart'
     show ToothGroupLabel, ToothCrossModel;
+import '../patients/file_code_label.dart' show renderFileCodeQrPng;
+import '../../core/file_code.dart' show normalizeFileCode;
 import 'treatment_tables.dart';
 import '../../data/audit/audit_trail.dart' show currentAuditStaffDisplay;
 
@@ -1401,6 +1403,8 @@ Future<Uint8List> patientFilePdf(
   required String centerName,
   required String patientName,
   required String phone,
+  /// م446 — رقم الملف الذي يصنع منه QR الترويسة؛ null/غير صالح ⇒ بلا QR.
+  String? patientFileCode,
   required int visitCount,
   required String currency,
   required String reportDate,
@@ -1437,6 +1441,12 @@ Future<Uint8List> patientFilePdf(
 }) {
   final doc = pw.Document(theme: fonts.theme());
   final logo = pdfLogoBytes;
+  // م446 — QR نفس بطاقة ملف المريض: لا نرسمه إن كان رقم الملف فارغاً أو
+  // غير صالح، كي لا نطبع رمزاً لا يقرأ. الذاكرة تحمل PNG مربعة جاهزة لـPDF.
+  final normalizedFileCode = normalizeFileCode(patientFileCode ?? '');
+  final qrBytes = normalizedFileCode == null
+      ? null
+      : renderFileCodeQrPng(normalizedFileCode);
 
   // v50 — تجهيز حقول القسم الطبي (يظهر فقط عند وجود أي بيانات).
   final med = medical ?? const <String, Object?>{};
@@ -1453,24 +1463,13 @@ Future<Uint8List> patientFilePdf(
     build: (ctx) => [
       // ── م107: ترويسة سطر واحد — شعار صغير + اسم المركز + «ملف
       // مريض • التاريخ» (مرة واحدة — كان مكرراً مرتين)، ثم خط أسود.
+      // م446 — ترويسة PDF: اسم الطبيب/المركز يميناً وQR المريض يساراً
+      // في المساحة قبل الخط الأسود. حجمه 42px + هامش 2: يوازي اسم الطبيب
+      // ولا يزاحم التاريخ أو جدول بيانات المريض تحته.
       pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
         crossAxisAlignment: pw.CrossAxisAlignment.center,
         children: [
-          if (logo != null) ...[
-            pw.Container(
-              width: 34,
-              height: 34,
-              decoration: pw.BoxDecoration(
-                shape: pw.BoxShape.circle,
-                border: pw.Border.all(color: _ink, width: .9),
-              ),
-              alignment: pw.Alignment.center,
-              child: pw.ClipOval(
-                  child: pw.Image(pw.MemoryImage(logo),
-                      width: 32, height: 32, fit: pw.BoxFit.cover)),
-            ),
-            pw.SizedBox(width: 8),
-          ],
           pw.Expanded(
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -1484,6 +1483,35 @@ Future<Uint8List> patientFilePdf(
               ],
             ),
           ),
+          if (qrBytes != null) ...[
+            pw.SizedBox(width: 10),
+            pw.Container(
+              width: 46,
+              height: 46,
+              padding: const pw.EdgeInsets.all(2),
+              decoration: pw.BoxDecoration(
+                border: pw.Border.all(color: _line, width: .5),
+              ),
+              child: pw.Image(
+                pw.MemoryImage(qrBytes),
+                fit: pw.BoxFit.contain,
+              ),
+            ),
+          ] else if (logo != null) ...[
+            pw.SizedBox(width: 8),
+            pw.Container(
+              width: 34,
+              height: 34,
+              decoration: pw.BoxDecoration(
+                shape: pw.BoxShape.circle,
+                border: pw.Border.all(color: _ink, width: .9),
+              ),
+              alignment: pw.Alignment.center,
+              child: pw.ClipOval(
+                  child: pw.Image(pw.MemoryImage(logo),
+                      width: 32, height: 32, fit: pw.BoxFit.cover)),
+            ),
+          ],
         ],
       ),
       pw.Container(

@@ -4960,6 +4960,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       fonts,
       centerName: '${jsOr(cfg['centerName'], 'عيادة الأسنان')}',
       patientName: name,
+      // م446 — QR الترويسة يأخذ رقم الملف نفسه (لا يعيد اشتقاق هوية/اسم).
+      patientFileCode:
+          '${_patientRow(ref.read(reposProvider))?['file_code'] ?? ''}',
       // م127 — فحص المنظومة: الهاتف محجوب بالشاشة فيُحجب بالطباعة أيضاً.
       phone: staffAllowed('patients.phones') ? phone : '—',
       visitCount: agg.visitCount,
