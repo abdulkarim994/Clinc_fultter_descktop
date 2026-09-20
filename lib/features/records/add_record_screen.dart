@@ -1232,10 +1232,14 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // داخل مربعات الإدخال والاختيار بشكل دائم — بدءاً من التاريخ»).
     // alignLabelWithHint لا يكفي: التوسيط نصيٌّ لا إطاريّ — فنوسّم dec
     // ونفرض textAlign.center على الحقول التي تقرؤه (انظر الاستعمالات).
+    // م441 — 🔴 ارتفاعٌ موحّد لكل الحقول: `isDense` يجعل القوائم المنسدلة
+    // أقصر من حقول النص (لقطة المالك: العيادة أطول من التاريخ، وطريقة الدفع
+    // من المعالجة). constraints تفرض 46px داخلياً فتتساوى الأنواع كلها.
     InputDecoration dec(String hint) => InputDecoration(
       hintText: hint,
       hintStyle: TextStyle(fontSize: 12.5, color: GlassColors.of(context).faint),
       isDense: true,
+      constraints: const BoxConstraints(minHeight: 46),
       filled: true,
       fillColor: GlassColors.of(context).ink.withValues(alpha: .045),
       contentPadding: EdgeInsets.symmetric(
@@ -1280,8 +1284,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         // 46px، والخطُّ العربي بارتفاعِ سطرٍ أكبر (ياء/حاء تَهبط تحت الأساس)
         // يفيض فيُقصّ. العلاج: ارتفاعٌ أدنى 46 يتمدّد مع المحتوى في **الوضعين**
         // — بلا قفلٍ ثابت. الورقة الخارجية تتمرّر فلا ينكسر التخطيط.
+        // م441 — الحقل يملأ عرض خليته دائماً: كانت ConstrainedBox تسمح
+        // للمحتوى بأن يضيق (القوائم المنسدلة تنكمش يميناً دون اليسار)،
+        // فيختلف موضعها الأفقي عن توأمها. width: double.infinity يجعل
+        // بداية ونهاية كل مربع على خطّ توأمه حرفياً.
         ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 46),
+          constraints: const BoxConstraints(
+              minHeight: 46, minWidth: double.infinity),
           child: field,
         ),
       ],
@@ -1450,6 +1459,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
               // ── الصف 1: التاريخ + العيادة (متناظران) ──
               Row(
+                // م441 — start مع ارتفاعٍ موحّد (46) من dec: لا stretch —
+                // داخل قائمة متمرّرة stretch يفرض ارتفاعاً لانهائياً (كسر
+                // شاهدَ م341 فوراً). التوازن يأتي من توحيد الارتفاع نفسِه.
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
@@ -1587,7 +1599,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               // ── الصف 2: الاسم أولاً ثم الهاتف (م167/ب — قرار المالك)،
               // نصفان متساويان وزر الرقم الثاني suffix داخل حقل الهاتف ──
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.start, // م441 — start: stretch يكسر القائمة المتمررة
                 children: [
                   Expanded(
                     child: labeled(
@@ -1759,7 +1771,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
               // ── الصف 3: المعالجة + طريقة الدفع (متناظران) ──
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.start, // م441 — start: stretch يكسر القائمة المتمررة
                 children: [
                   Expanded(
                     child: labeled(
@@ -1889,7 +1901,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               // 20-09: «انقل تسجيل كدين وحطه جنب القيمة») — القيمة يميناً
               // والمفتاح في خلية يسارها بنفس ارتفاع الشبكة. ──
               Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
+                // م441 — start لا stretch (القائمة المتمرّرة): القيمة وخلية
+                // الدين كلتاهما بحدٍّ أدنى 46 من dec/_formToggleCard فتتساوى
+                // القاعدةُ دون stretch.
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
                     child: labeled(
@@ -3358,7 +3373,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     VoidCallback? onLabelTap,
   }) {
     return Container(
-      height: 46,
+      // م441 — minHeight لا height ثابت: مع stretch يمتدّ لخطّ جاره (خلية
+      // الدين بجانب القيمة الممدودة)، ويبقى 46 أدنى كما كان.
+      constraints: const BoxConstraints(minHeight: 46),
       decoration: BoxDecoration(
         color: active
             ? GlassColors.of(context).brand600.withValues(alpha: .06)

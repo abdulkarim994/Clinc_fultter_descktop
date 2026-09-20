@@ -17,8 +17,10 @@ void main() {
     expect(helperAt, greaterThan(0));
     final helper = src.substring(helperAt, helperAt + 2800);
 
-    expect(helper.contains('height: 46'), isTrue,
-        reason: '🔴 بطاقات التبديل يجب أن تملك ارتفاعاً موحداً 46');
+    // م441 — minHeight لا height ثابت: البطاقة تمتدّ مع جارتها في الصف
+    // (بجانب القيمة الممدودة) ويبقى 46 أدنى.
+    expect(helper.contains('BoxConstraints(minHeight: 46)'), isTrue,
+        reason: '🔴 بطاقات التبديل يجب أن تملك حداً أدنى موحداً 46');
     expect(helper.contains('padding: const EdgeInsetsDirectional.only'), isTrue,
         reason: 'الحشوة يجب أن تكون Directional كي يبقى RTL صحيحاً');
     expect(helper.contains('textDirection: TextDirection.rtl'), isTrue,
@@ -63,5 +65,28 @@ void main() {
     expect(src.contains("else\n                _formToggleCard(\n                  switchKey: const Key('rec-medical-tgl')"),
         isTrue,
         reason: '🔴 عند إيقاف التحاليل يجب أن تتمدد المعلومات الطبية بلا فراغ');
+
+    // م441 — توازن الصفوف (لقطة المالك: كل مربع بحجم مختلف): dec يفرض
+    // ارتفاعاً داخلياً موحداً 46 على النصوص والقوائم معاً (isDense كان
+    // يجعل القوائم أقصر)، وlabeled يجعل الحقل يملأ عرض خليته، ولا stretch
+    // داخل القائمة المتمرّرة (يكسرها بارتفاع لانهائي — شاهد م341).
+    // نقيس داخل كتلة dec نفسها لا في الملف كله — فالنص قد يوجد في
+    // labeled أو غيره فيمرّ الحارس زوراً (وقع فعلاً: الكسر مرّ).
+    final decStart = src.indexOf('InputDecoration dec(String hint)');
+    expect(decStart, greaterThan(0));
+    final decBlock = src.substring(decStart, decStart + 700);
+    expect(decBlock.contains('constraints: const BoxConstraints(minHeight: 46),'),
+        isTrue,
+        reason: '🔴 م441 — dec بلا ارتفاع موحّد: القوائم تقصر عن النصوص');
+    expect(
+        src.contains(
+            'const BoxConstraints(\n              minHeight: 46, minWidth: double.infinity)'),
+        isTrue,
+        reason: '🔴 م441 — الحقل يجب أن يملأ عرض خليته (minWidth infinity)');
+    expect(
+        RegExp(r'Row\(\s*\n\s*//[^\n]*\n\s*crossAxisAlignment: CrossAxisAlignment\.stretch,')
+            .hasMatch(src),
+        isFalse,
+        reason: '🔴 م441 — stretch داخل قائمة متمرّرة يكسرها (درس م341)');
   });
 }
