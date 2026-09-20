@@ -32,14 +32,30 @@ void main() {
 
     // البطاقات الأربع تمر عبر المكوّن الواحد. وجودها بهذا الترتيب يحرس
     // صف الدين/الأسنان ثم صف الطبية/التحاليل عند تفعيلها.
+    // م440 — «تسجيل كدين» انتقل بجانب القيمة (قرار المالك): فيسبقها في
+    // المصدر، والأسنان أول خليةِ الشبكة بعدها، ثم الطبية فالتحاليل.
     final debt = src.indexOf("switchKey: const Key('rec-debt')");
     final teeth = src.indexOf("switchKey: const Key('rec-report-tgl')");
     final medical = src.indexOf("switchKey: const Key('rec-medical-tgl')");
     final analysis = src.indexOf("switchKey: const Key('rec-analysis-toggle')");
     expect(debt, greaterThan(0));
-    expect(teeth, greaterThan(debt));
+    expect(teeth, greaterThan(debt),
+        reason: '🔴 م440 — الأسنان تلي «تسجيل كدين» (بجانب القيمة) في الشبكة');
     expect(medical, greaterThan(teeth));
     expect(analysis, greaterThan(medical));
+    // والقيمة بجانب الدين: خلية الدين تسبق نهاية صف القيمة في المصدر.
+    final amount = src.indexOf("key: const Key('rec-amount')");
+    expect(amount, greaterThan(0));
+    expect(debt, greaterThan(amount),
+        reason: '🔴 م440 — «تسجيل كدين» يجب أن يجاور القيمة (بعدها في الصف)');
+    // والمسافة بين القيمة وشبكة المفاتيح محروسة (بلاغ المالك: مافي هامش).
+    final gridComment = src.indexOf('// ── م439 — شبكة التبديلات');
+    // نقيس فقط ما بين نهاية قسم الدين وقسم التركيبات وبين تعليق الشبكة —
+    // فالدفعة الأولى تحمل SizedBox خاصاً بها فلا يُحسب مسافةً للشبكة.
+    final gapAnchor = src.lastIndexOf('],', gridComment);
+    final gapBlock = src.substring(gapAnchor, gridComment);
+    expect(gapBlock.contains('SizedBox(height: 10)'), isTrue,
+        reason: '🔴 م440 — مسافة 10 بين القيمة وشبكة المفاتيح أُسقطت');
 
     expect(src.contains('if (widget.editEntry == null && triAnalysesEnabled(config))'),
         isTrue,
