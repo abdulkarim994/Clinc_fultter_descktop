@@ -59,6 +59,7 @@ const kStatementLegacyDebtCategory = 'دين';
 
 /// صفُّ كشفٍ واحد: `payment` طريقةُ الدفع كما خُزِّنت، و`kind` النوع.
 typedef StatementRow = ({
+  String id,
   String name,
   num amount,
   String payment,
@@ -209,6 +210,9 @@ List<StatementGroup> financialStatement(
     final r = t.row;
     cents[t.clinic] = (cents[t.clinic] ?? 0) + toCents(t.amount);
     (groups[t.clinic] ??= []).add((
+      // م445 — معرّف صف ثابت للعرض/التحديد فقط: لا يُكتب ولا يغيّر
+      // البيانات، لكنه يمنع صفين متشابهين من مشاركة تحديدٍ واحد.
+      id: '${r['id'] ?? ''}',
       name: jsTruthy(r['name']) ? '${r['name']}' : '—',
       amount: t.amount,
       payment: '${r['payment'] ?? ''}',
