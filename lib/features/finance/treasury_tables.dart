@@ -39,6 +39,7 @@ import 'treasury_logic.dart'
         prosPayDoc,
         prosPayLab;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../../core/widgets/full_text_toast.dart';
 
 typedef _JMap = Map<String, Object?>;
 
@@ -591,6 +592,9 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                     // بعرض مقبض الرأس نفسه كي تتحاذى الأعمدة.
                     SizedBox(width: widget.dense ? 8 : 10),
                     Expanded(
+                      // م444/ب — الاسم المقصوص يُكشف بالضغط (توأم م444):
+                      // إشعار داكن صغير لا توسيع صف. (بطاقة الحالة لا تُلفّ —
+                      // صفّها InkWell يفتح التفاصيل: م173).
                       child: Text(
                         '${r['name'] ?? r['patient_name'] ?? r['title'] ?? ''}',
                         maxLines: 1,
@@ -599,6 +603,9 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                           fontSize: fs,
                           fontWeight: FontWeight.w700,
                         ),
+                      ).withFullTextOnTap(
+                        context,
+                        '${r['name'] ?? r['patient_name'] ?? r['title'] ?? ''}',
                       ),
                     ),
                     if (widget.showService)
@@ -612,7 +619,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                             fontWeight: FontWeight.w700,
                             color: GlassColors.of(context).strong,
                           ),
-                        ),
+                        ).withFullTextOnTap(context, '${r['service'] ?? ''}'),
                       ),
                     SizedBox(width: widget.dense ? 8 : 10),
                     SizedBox(

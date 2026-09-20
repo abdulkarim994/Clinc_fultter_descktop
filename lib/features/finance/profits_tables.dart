@@ -18,6 +18,7 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/widgets/full_text_toast.dart';
 import 'package:flutter/material.dart';
 
 import '../print/treatment_tables.dart' show formatNumber;
@@ -125,13 +126,15 @@ class ProfitsClinicsTable extends StatelessWidget {
                   child: Row(children: [
                     Expanded(
                       flex: 2,
+                      // م444/ب — الاسم المقصوص يُكشف بالضغط (توأم الدفتر).
                       child: Text(rows[i].name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                               fontSize: fs - .5,
                               fontWeight: FontWeight.w800,
-                              color: GlassColors.of(context).brandText)),
+                              color: GlassColors.of(context).brandText)
+                      ).withFullTextOnTap(context, rows[i].name),
                     ),
                     _numCell(n(rows[i].revenue),
                         color: GlassColors.of(context).goldDark, fs: fs),
@@ -881,10 +884,11 @@ class YearKpiCards extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(k.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style:
-                      TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2))
+                  .withFullTextOnTap(context, k.label),
               const SizedBox(height: 3),
               FittedBox(
                 fit: BoxFit.scaleDown,

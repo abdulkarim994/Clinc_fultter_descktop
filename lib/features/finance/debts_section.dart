@@ -12,6 +12,7 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/widgets/full_text_toast.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -663,7 +664,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                             ? GlassColors.of(context).mut
                             : GlassColors.of(context).brandText,
                       ),
-                    ),
+                    ).withFullTextOnTap(context, name),
                     if (sub.isNotEmpty)
                       Text(
                         sub,
@@ -690,7 +691,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   fontSize: 10,
                   color: GlassColors.of(context).mut,
                 ),
-              ),
+              ).withFullTextOnTap(context, '${d['clinic'] ?? ''}'),
             ),
             Expanded(
               flex: _dxTot,
