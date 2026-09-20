@@ -1816,6 +1816,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                           });
                         },
                         child: Container(
+                          // م442 — المعالجة على شبكة الحقول: minHeight 46
+                          // مثل dec (كانت vertical:13 فقط فتقصر/تطول عن
+                          // توأمها «طريقة الدفع» — لقطة المالك الحمراء).
+                          constraints: const BoxConstraints(minHeight: 46),
                           padding: const EdgeInsets.symmetric(
                               horizontal: 12, vertical: 13),
                           // م435 — توحيد الحدود مع باقي الحقول (dec):
@@ -1901,10 +1905,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               // 20-09: «انقل تسجيل كدين وحطه جنب القيمة») — القيمة يميناً
               // والمفتاح في خلية يسارها بنفس ارتفاع الشبكة. ──
               Row(
-                // م441 — start لا stretch (القائمة المتمرّرة): القيمة وخلية
-                // الدين كلتاهما بحدٍّ أدنى 46 من dec/_formToggleCard فتتساوى
-                // القاعدةُ دون stretch.
-                crossAxisAlignment: CrossAxisAlignment.start,
+                // م442 — 🔴 end لا start (بلاغ المالك: «تسجيل الدين طالع
+                // للاعلى»): خلية الدين بلا عنوان فوقها، فـstart يعلّقها بقمة
+                // الصف (مستوى عنوان «القيمة») فتطفو. end يجلسها على قاعدة
+                // الحقل — تحاذي المربعين قاعدةً بقاعدة. وارتفاع القيمة
+                // محدود (46) فلا خطر لانهائية (درس stretch م441).
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Expanded(
                     child: labeled(
