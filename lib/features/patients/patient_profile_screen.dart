@@ -4877,9 +4877,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final debts = _debts;
     final entries = [
       ..._records
-          // م448/ب — أصل الدين لا يطبع صفاً مجمعاً؛ دفعاته تأتي أدناه من
-          // installments كل واحدة بسطرها. الدفعات التقنية نفسها كانت مستثناة.
-          .where((r) => !jsTruthy(r['isDebtPayment']) && !jsTruthy(r['isDebt']))
+          // م448/ج — المسار الطبيعي للسجلات المرتبطة يبقى كما كان؛ تُستثنى
+          // سجلات الدفع التقنية فقط، أما fallback القديم فيضاف أدناه بشرطه.
+          .where((r) => !jsTruthy(r['isDebtPayment']))
           .map((r) => ({...r, '_kind': 'r'})),
       ..._pros.map((p) => ({...p, '_kind': 'p'})),
     ]..sort(byDateNewestFirst); // م114 — الأحدث أعلى في الطباعة أيضاً.
@@ -4968,10 +4968,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             debt: debt != null ? jsNumOr0(debt['remaining']) : 0,
           );
         }(),
-      // م448/ب — سجلات الدفعات القديمة والجديدة: لا نعتمد recordId هنا؛
-      // نطبع installments مباشرة، لذلك لا ينهار العرض إن كانت الدفعة القديمة
-      // بلا رابط سجل. كل دفعة صف مستقل بالخدمة/الدفع/التاريخ المحفوظة.
+      // م448/ج — fallback **للسجل القديم فقط**: إن فقدت دفعة واحدة رابط
+      // recordId، لا يملك المسار الطبيعي ما يطابقه فنطبع installments مباشرة.
+      // الديون الحديثة المرتبطة لا تدخل هنا وتبقى بنتيجتها السابقة حرفياً.
       for (final debt in debts)
+        if ((debt['installments'] as List? ?? const [])
+            .whereType<Map>()
+            .any((inst) => !jsTruthy(inst['recordId'])))
         for (var i = 0;
             i < (debt['installments'] as List? ?? const []).length;
             i++)

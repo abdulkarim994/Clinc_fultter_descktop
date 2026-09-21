@@ -31,5 +31,7 @@ void main() {
     final profile = File('lib/features/patients/patient_profile_screen.dart').readAsStringSync();
     expect(profile.contains('installmentByRecordId'), isTrue);
     expect(profile.contains("linkedInstallment.debt['service']"), isTrue);
+    expect(profile.contains("any((inst) => !jsTruthy(inst['recordId']))"), isTrue,
+        reason: '🔴 fallback الدفعات يجب أن يقتصر على سجل قديم بلا recordId');
   });
 }
