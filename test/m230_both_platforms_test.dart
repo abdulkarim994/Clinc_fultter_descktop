@@ -213,7 +213,7 @@ void main() {
           expect(src.contains('ScrollController'), isTrue,
               reason: '🔴 لا مُتحكِّمَ تمريرٍ ⇒ لا وسيلةَ لبلوغِ ما بعد '
                   'الصفحة الأولى');
-          expect(src.contains('_pageLimit += kClinicPageSize'), isTrue,
+          expect(src.contains('_pageOffset += kClinicPageSize'), isTrue,
               reason: '🔴 الحدُّ لا يكبر ⇒ ${e.value} يُخفي مرضى كما فعلت '
                   'نسخةُ 2283 بالهاتف');
           expect(src.contains('maxScrollExtent'), isTrue,

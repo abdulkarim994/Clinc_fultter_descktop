@@ -473,6 +473,7 @@ class PatientAgg {
 List<String> activityPageNames(
   List<({String name, Object? date, Object? activityAt})> rows, {
   int limit = 20,
+  int offset = 0,
 }) {
   final byName = <String, num>{};
   for (final r in rows) {
@@ -491,7 +492,11 @@ List<String> activityPageNames(
         nameB: b,
       ),
     );
-  return names.take(limit).toList();
+  // م447 — صفحة مستقلة: offset 20 لا يعيد أول 20، بل يرجع الأسماء
+  // 20..39 فقط. الشاشة تحتفظ بما ظهر، فتنتقل 20→40 بلا إعادة تجميع الصفحة
+  // الأولى وبلا تقطيع.
+  if (offset >= names.length) return const <String>[];
+  return names.skip(offset).take(limit).toList();
 }
 
 /// ══ م323 — 🔴 **مقارِنُ «الأحدثِ نشاطاً» الوحيد** ══
