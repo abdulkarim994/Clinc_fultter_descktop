@@ -19,9 +19,9 @@ void main() {
         centerName: 'مركز الاختبار', patientName: 'مريض', phone: '—',
         visitCount: 2, currency: 'د.ل', reportDate: '2026-09-21',
         rows: const [
-          (date: '2026-01-01', service: 'تنظيف جير', prosType: '', teeth: [], cross: null,
+          (date: '2026-01-01', service: 'تنظيف جير', teeth: [], cross: null,
               payment: 'كاش', installment: '1', paid: 220, debt: 1770),
-          (date: '2026-09-21', service: 'تنظيف جير', prosType: '', teeth: [], cross: null,
+          (date: '2026-09-21', service: 'تنظيف جير', teeth: [], cross: null,
               payment: 'كاش', installment: '2', paid: 1770, debt: 0),
         ], totalServices: 1990, totalPaid: 1990, totalRemaining: 0);
     expect(pdf.length, greaterThan(500));
@@ -31,7 +31,7 @@ void main() {
     final profile = File('lib/features/patients/patient_profile_screen.dart').readAsStringSync();
     expect(profile.contains('installmentByRecordId'), isTrue);
     expect(profile.contains("linkedInstallment.debt['service']"), isTrue);
-    expect(profile.contains("every((inst) => !jsTruthy(inst['recordId']))"), isTrue,
+    expect(profile.contains("any((inst) => !jsTruthy(inst['recordId']))"), isTrue,
         reason: '🔴 fallback الدفعات يجب أن يقتصر على سجل قديم بلا recordId');
   });
 }

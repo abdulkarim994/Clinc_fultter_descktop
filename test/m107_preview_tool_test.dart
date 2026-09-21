@@ -35,7 +35,6 @@ void main() {
         (
           date: '2026-08-01',
           service: 'حشو عصب',
-          prosType: '',
           teeth: const <ToothGroupLabel>[],
           cross: const ToothCrossModel(
               upperRight: '53', upperLeft: '', lowerRight: '83',
@@ -48,7 +47,6 @@ void main() {
         (
           date: '2026-08-01',
           service: 'حشو عصب',
-          prosType: '',
           teeth: const <ToothGroupLabel>[],
           cross: const ToothCrossModel(
               upperRight: '55,54', upperLeft: '61,63-65',
@@ -61,7 +59,6 @@ void main() {
         (
           date: '2026-08-02',
           service: 'خلع',
-          prosType: '',
           teeth: const <ToothGroupLabel>[],
           cross: const ToothCrossModel(
               upperRight: '54-52', upperLeft: '64', lowerRight: '',
@@ -74,7 +71,6 @@ void main() {
         (
           date: '2026-08-02',
           service: 'تقويم',
-          prosType: '',
           teeth: const <ToothGroupLabel>[],
           cross: const ToothCrossModel(
               upperRight: '55', upperLeft: '65', lowerRight: '85',
@@ -87,7 +83,6 @@ void main() {
         (
           date: '2026-08-02',
           service: 'تقويم',
-          prosType: '',
           teeth: const <ToothGroupLabel>[],
           cross: const ToothCrossModel(
               upperRight: '18-11', upperLeft: '21-28',
