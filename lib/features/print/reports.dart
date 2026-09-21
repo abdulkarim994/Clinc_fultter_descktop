@@ -1552,23 +1552,25 @@ Future<Uint8List> patientFilePdf(
         // ولا يبقى مفتاحٌ لعمودٍ غيرِ موجود.
         columnWidths: hideRemaining
             ? {
-                0: const pw.FlexColumnWidth(1.2), // المدفوع
-                1: const pw.FlexColumnWidth(.7), // رقم الدفعة
-                2: const pw.FlexColumnWidth(1.0), // الدفع
-                3: const pw.FlexColumnWidth(1.8), // الأسنان المعالجة
-                4: const pw.FlexColumnWidth(2.0), // الخدمة
-                5: const pw.FlexColumnWidth(1.4), // التاريخ
-                6: const pw.FixedColumnWidth(22), // #
+                0: const pw.FlexColumnWidth(1.0), // المدفوع
+                1: const pw.FlexColumnWidth(.55), // رقم الدفعة
+                2: const pw.FlexColumnWidth(.75), // الدفع
+                3: const pw.FlexColumnWidth(1.15), // الأسنان المعالجة
+                4: const pw.FlexColumnWidth(1.0), // نوع التركيب
+                5: const pw.FlexColumnWidth(1.25), // الخدمة
+                6: const pw.FlexColumnWidth(.9), // التاريخ
+                7: const pw.FixedColumnWidth(18), // #
               }
             : {
-                0: const pw.FlexColumnWidth(1.0), // الدين
-                1: const pw.FlexColumnWidth(1.2), // المدفوع
-                2: const pw.FlexColumnWidth(.7), // رقم الدفعة
-                3: const pw.FlexColumnWidth(1.0), // الدفع
-                4: const pw.FlexColumnWidth(1.8), // الأسنان المعالجة
-                5: const pw.FlexColumnWidth(2.0), // الخدمة
-                6: const pw.FlexColumnWidth(1.4), // التاريخ
-                7: const pw.FixedColumnWidth(22), // #
+                0: const pw.FlexColumnWidth(.85), // الدين
+                1: const pw.FlexColumnWidth(1.0), // المدفوع
+                2: const pw.FlexColumnWidth(.55), // رقم الدفعة
+                3: const pw.FlexColumnWidth(.75), // الدفع
+                4: const pw.FlexColumnWidth(1.15), // الأسنان المعالجة
+                5: const pw.FlexColumnWidth(1.0), // نوع التركيب
+                6: const pw.FlexColumnWidth(1.25), // الخدمة
+                7: const pw.FlexColumnWidth(.9), // التاريخ
+                8: const pw.FixedColumnWidth(18), // #
               },
         defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
         children: [
@@ -1594,17 +1596,36 @@ Future<Uint8List> patientFilePdf(
           for (var i = 0; i < rows.length; i++)
             pw.TableRow(children: [
               _cell('${i + 1}'),
-              _cell(rows[i].date),
+              // م449/ب — سطر واحد دائماً: العمودان الجديدان لا يوسّعان
+              // الصف. FittedBox يقلّص النص عند الضرورة بدل التفافه.
               pw.Padding(
-                padding: const pw.EdgeInsets.symmetric(
-                    horizontal: 6, vertical: 4),
-                child: pw.Text(rows[i].service,
-                    style: pw.TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: pw.FontWeight.bold)),
+                padding: const pw.EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
+                child: pw.FittedBox(
+                  fit: pw.BoxFit.scaleDown,
+                  child: pw.Text(rows[i].date,
+                      style: const pw.TextStyle(fontSize: 8.5)),
+                ),
               ),
-              _cell(rows[i].prosType.isEmpty ? '—' : rows[i].prosType,
-                  color: rows[i].prosType.isEmpty ? _mut : null),
+              pw.Padding(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
+                child: pw.FittedBox(
+                  fit: pw.BoxFit.scaleDown,
+                  child: pw.Text(rows[i].service,
+                      style: pw.TextStyle(
+                          fontSize: 9,
+                          fontWeight: pw.FontWeight.bold)),
+                ),
+              ),
+              pw.Padding(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
+                child: pw.FittedBox(
+                  fit: pw.BoxFit.scaleDown,
+                  child: pw.Text(rows[i].prosType.isEmpty ? '—' : rows[i].prosType,
+                      style: pw.TextStyle(
+                          fontSize: 8.5,
+                          color: rows[i].prosType.isEmpty ? _mut : _ink)),
+                ),
+              ),
               // م104/م105 — خلية الأسنان: شبكة صليبية عند تعدد الأرباع،
               // وإلا مجموعات القوس الربعية، و«—» لصف بلا أسنان.
               rows[i].cross != null
