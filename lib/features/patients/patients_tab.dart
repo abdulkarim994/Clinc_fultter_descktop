@@ -1103,6 +1103,10 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   bool showArchived = false; // إظهار المؤرشفين في القائمة والبحث
   bool selectMode = false; // وضع التحديد المتعدد
   final Set<String> selected = {}; // مفاتيح (اسم|عيادة) المحدَّدين
+  // م450 — تقدم الحذف الجماعي؛ يمنع ضغطاً ثانياً ويجعل كل ملف واضحاً للمستخدم.
+  bool _deletingPatients = false;
+  int _deleteProgress = 0;
+  int _deleteTotal = 0;
 
   @override
   void initState() {
@@ -1650,6 +1654,13 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
           'لا يمكن التراجع عن هذا الحذف.',
     );
     if (!ok || !mounted) return;
+    setState(() {
+      _deletingPatients = true;
+      _deleteProgress = 0;
+      _deleteTotal = pts.length;
+    });
+    // نسلّم إطاراً للواجهة قبل عمل الحذف المتزامن الثقيل حتى يظهر التقدم.
+    await Future<void>.delayed(Duration.zero);
     var deleted = 0;
     for (final p in pts) {
       // نفس مسار الحذف الكامل: الهوية + العيادة + رقم الملف الدقيق.
@@ -1674,7 +1685,14 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
         syncCtx: syncCtx,
       );
       deleted++;
+      if (mounted) {
+        setState(() => _deleteProgress = deleted);
+        // يتيح رسم «جار حذف n من N» وحركته بين مريض وآخر.
+        await Future<void>.delayed(Duration.zero);
+      }
     }
+    if (!mounted) return;
+    setState(() => _deletingPatients = false);
     _exitSelect();
     ref.read(configRevProvider.notifier).state++;
     ref.read(patientsRevProvider.notifier).state++;
@@ -1696,6 +1714,34 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
         if (selected.contains(_pkey(p))) p,
     ];
     final allArchived = sel.isNotEmpty && sel.every((p) => p.archived);
+    if (_deletingPatients) {
+      final total = _deleteTotal == 0 ? 1 : _deleteTotal;
+      final progress = _deleteProgress / total;
+      return Container(
+        key: const Key('patients-delete-progress'),
+        margin: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: GlassColors.of(context).red.withValues(alpha: .10),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(children: [
+          SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(value: progress, strokeWidth: 2.5),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'جارٍ حذف $_deleteProgress من أصل $_deleteTotal',
+              key: const Key('patients-delete-progress-text'),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ]),
+      );
+    }
     return Container(
       margin: const EdgeInsets.fromLTRB(14, 0, 14, 6),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
