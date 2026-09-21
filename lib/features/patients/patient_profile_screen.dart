@@ -4990,11 +4990,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             ].fold<num>(0, (sum, value) => sum + value);
             final remaining = (jsNumOr0(debt['total']) - before - paid)
                 .clamp(0, double.infinity);
+            // م448/د — تحديد الأسنان محفوظ على أصل الدين (report). كل دفعة
+            // هي جزء من العلاج نفسه، فتأخذ الملخص/الشبكة نفسيهما بدل خلية —.
+            final debtTeeth = [
+              for (final t in _teethStructured(debt))
+                (q: t.q, n: t.n, primary: t.p),
+            ];
             return (
               date: '${inst['incomeDate'] ?? inst['date'] ?? debt['date'] ?? ''}',
               service: '${debt['service'] ?? 'تركيبة'}',
-              teeth: const <ToothGroupLabel>[],
-              cross: null,
+              teeth: summarizeTeethRefs(debtTeeth, system: notation),
+              cross: toothCrossModel(debtTeeth, system: notation),
               payment: '${inst['payment'] ?? debt['payment'] ?? ''}',
               installment: '${i + 1}',
               paid: paid,
