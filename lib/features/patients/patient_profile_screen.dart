@@ -4918,27 +4918,50 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         debtByPros.putIfAbsent(d['prostheticId'], () => d);
       }
     }
+    // م448 — recordId في installment هو رابط صف الدفعة الحقيقي. نحمله
+    // برقم تسلسلي كي لا تتحول تفاصيل الدين إلى نص خدمة «دفعة دين».
+    final installmentByRecordId = <Object?, ({JMap debt, JMap inst, int no})>{};
+    for (final debt in debts) {
+      final installments = (debt['installments'] as List? ?? const [])
+          .whereType<Map>()
+          .toList();
+      for (var i = 0; i < installments.length; i++) {
+        final inst = Map<String, Object?>.from(installments[i]);
+        if (jsTruthy(inst['recordId'])) {
+          installmentByRecordId[inst['recordId']] =
+              (debt: debt, inst: inst, no: i + 1);
+        }
+      }
+    }
     final notation = ref.read(notationSystemProvider);
     final rows = [
       for (final e in entries)
         () {
           final isP = e['_kind'] == 'p';
-          final JMap? debt = isP ? debtByPros[e['id']] : debtByRecord[e['id']];
+          final linkedInstallment = installmentByRecordId[e['id']];
+          final JMap? debt = linkedInstallment?.debt ??
+              (isP ? debtByPros[e['id']] : debtByRecord[e['id']]);
           final amount = jsNumOr0(isP ? e['total'] : e['amount']);
-          final paid = debt != null ? jsNumOr0(debt['paidAmount']) : amount;
+          final paid = linkedInstallment == null
+              ? (debt != null ? jsNumOr0(debt['paidAmount']) : amount)
+              : jsNumOr0(linkedInstallment.inst['amount']);
           // نداءٌ واحدٌ لكلِّ صف — والقائمتان أدناه تقرآن نتيجتَه.
           final teeth = [
             for (final t in _teethStructured(e)) (q: t.q, n: t.n, primary: t.p),
           ];
           return (
-            date: '${e['date'] ?? ''}',
-            service: '${e['service'] ?? 'تركيبة'}',
+            date: '${linkedInstallment?.inst['incomeDate'] ?? linkedInstallment?.inst['date'] ?? e['date'] ?? ''}',
+            // الخدمة الأصلية، لا عنوان سجل الدفعة التقني.
+            service: linkedInstallment == null
+                ? '${e['service'] ?? 'تركيبة'}'
+                : '${linkedInstallment.debt['service'] ?? e['service'] ?? 'تركيبة'}',
             // م104 — نفس تلخيص بطاقة الملف حرفياً في الورقة المطبوعة:
             // مجموعات ربعية بالمدى، بنظام العرض المُزامَن.
             teeth: summarizeTeethRefs(teeth, system: notation),
             // م105 — الشبكة الصليبية عند تعدد الأرباع (تتقدم على المجموعات).
             cross: toothCrossModel(teeth, system: notation),
-            payment: '${e['payment'] ?? ''}',
+            payment: '${linkedInstallment?.inst['payment'] ?? e['payment'] ?? ''}',
+            installment: linkedInstallment == null ? '' : '${linkedInstallment.no}',
             paid: paid,
             debt: debt != null ? jsNumOr0(debt['remaining']) : 0,
           );

@@ -1419,6 +1419,7 @@ Future<Uint8List> patientFilePdf(
         // المجموعات (null = ربع واحد ⇒ خلايا القوس أعلاه).
         ToothCrossModel? cross,
         String payment,
+        String installment,
         num paid,
         num debt,
       })>
@@ -1551,20 +1552,22 @@ Future<Uint8List> patientFilePdf(
         columnWidths: hideRemaining
             ? {
                 0: const pw.FlexColumnWidth(1.2), // المدفوع
-                1: const pw.FlexColumnWidth(1.0), // الدفع
-                2: const pw.FlexColumnWidth(1.8), // الأسنان المعالجة
-                3: const pw.FlexColumnWidth(2.0), // الخدمة
-                4: const pw.FlexColumnWidth(1.4), // التاريخ
-                5: const pw.FixedColumnWidth(22), // #
-              }
-            : {
-                0: const pw.FlexColumnWidth(1.0), // الدين
-                1: const pw.FlexColumnWidth(1.2), // المدفوع
+                1: const pw.FlexColumnWidth(.7), // رقم الدفعة
                 2: const pw.FlexColumnWidth(1.0), // الدفع
                 3: const pw.FlexColumnWidth(1.8), // الأسنان المعالجة
                 4: const pw.FlexColumnWidth(2.0), // الخدمة
                 5: const pw.FlexColumnWidth(1.4), // التاريخ
                 6: const pw.FixedColumnWidth(22), // #
+              }
+            : {
+                0: const pw.FlexColumnWidth(1.0), // الدين
+                1: const pw.FlexColumnWidth(1.2), // المدفوع
+                2: const pw.FlexColumnWidth(.7), // رقم الدفعة
+                3: const pw.FlexColumnWidth(1.0), // الدفع
+                4: const pw.FlexColumnWidth(1.8), // الأسنان المعالجة
+                5: const pw.FlexColumnWidth(2.0), // الخدمة
+                6: const pw.FlexColumnWidth(1.4), // التاريخ
+                7: const pw.FixedColumnWidth(22), // #
               },
         defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
         children: [
@@ -1581,7 +1584,7 @@ Future<Uint8List> patientFilePdf(
             children: [
               for (final h in [
                 '#', 'التاريخ', 'الخدمة',
-                'الأسنان المعالجة', 'الدفع', 'المدفوع',
+                'الأسنان المعالجة', 'الدفع', 'رقم الدفعة', 'المدفوع',
                 if (!hideRemaining) 'الدين',
               ])
                 _cell(h, bold: true, color: PdfColors.black),
@@ -1626,6 +1629,7 @@ Future<Uint8List> patientFilePdf(
                           ),
                         ),
               _cell(rows[i].payment),
+              _cell(rows[i].installment.isEmpty ? '—' : rows[i].installment),
               _cell(_n(rows[i].paid), bold: true),
               if (!hideRemaining)
                 _cell(rows[i].debt > 0 ? _n(rows[i].debt) : '—'),
