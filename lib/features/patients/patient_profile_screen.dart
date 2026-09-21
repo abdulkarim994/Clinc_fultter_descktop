@@ -4877,7 +4877,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final debts = _debts;
     final entries = [
       ..._records
-          .where((r) => !jsTruthy(r['isDebtPayment']))
+          // م448/ب — أصل الدين لا يطبع صفاً مجمعاً؛ دفعاته تأتي أدناه من
+          // installments كل واحدة بسطرها. الدفعات التقنية نفسها كانت مستثناة.
+          .where((r) => !jsTruthy(r['isDebtPayment']) && !jsTruthy(r['isDebt']))
           .map((r) => ({...r, '_kind': 'r'})),
       ..._pros.map((p) => ({...p, '_kind': 'p'})),
     ]..sort(byDateNewestFirst); // م114 — الأحدث أعلى في الطباعة أيضاً.
@@ -4966,7 +4968,48 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             debt: debt != null ? jsNumOr0(debt['remaining']) : 0,
           );
         }(),
-    ];
+      // م448/ب — سجلات الدفعات القديمة والجديدة: لا نعتمد recordId هنا؛
+      // نطبع installments مباشرة، لذلك لا ينهار العرض إن كانت الدفعة القديمة
+      // بلا رابط سجل. كل دفعة صف مستقل بالخدمة/الدفع/التاريخ المحفوظة.
+      for (final debt in debts)
+        for (var i = 0;
+            i < (debt['installments'] as List? ?? const []).length;
+            i++)
+          () {
+            final raw = (debt['installments'] as List)[i];
+            if (raw is! Map) return null;
+            final inst = Map<String, Object?>.from(raw);
+            final paid = jsNumOr0(inst['amount']);
+            final before = [
+              for (var j = 0; j < i; j++)
+                if ((debt['installments'] as List)[j] is Map)
+                  jsNumOr0(((debt['installments'] as List)[j] as Map)['amount']),
+            ].fold<num>(0, (sum, value) => sum + value);
+            final remaining = (jsNumOr0(debt['total']) - before - paid)
+                .clamp(0, double.infinity);
+            return (
+              date: '${inst['incomeDate'] ?? inst['date'] ?? debt['date'] ?? ''}',
+              service: '${debt['service'] ?? 'تركيبة'}',
+              teeth: const <ToothGroupLabel>[],
+              cross: null,
+              payment: '${inst['payment'] ?? debt['payment'] ?? ''}',
+              installment: '${i + 1}',
+              paid: paid,
+              debt: remaining,
+            );
+          }(),
+    ].whereType<({
+      String date,
+      String service,
+      List<ToothGroupLabel> teeth,
+      ToothCrossModel? cross,
+      String payment,
+      String installment,
+      num paid,
+      num debt,
+    })>()
+      .toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
 
     final fonts = await loadPdfBrand(ref);
     // v50 — شعار أبيض/أسود في الورقة الرسمية (تحويل رمادية قبل البناء).
