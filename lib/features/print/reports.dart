@@ -1412,7 +1412,6 @@ Future<Uint8List> patientFilePdf(
           ({
         String date,
         String service,
-        String prosType,
         // م104 — مجموعات ملخصة (مدى ربعي) بدل نصوص مفردة: تُرسم خلايا
         // Palmer حقيقية بحدود الربع في الورقة (وFDI صندوقاً نصياً كاملاً).
         List<ToothGroupLabel> teeth,
@@ -1456,8 +1455,6 @@ Future<Uint8List> patientFilePdf(
   final medAge = '${med['age'] ?? ''}'.trim();
   // م276/ج — الصفوفُ الطبيةُ من مصدرٍ واحدٍ نقيّ (لا ملاحظاتٍ فيه).
   final medRows = medicalPrintRows(med);
-  // م452 — العمود شرطي: وجود نوع تركيب واحد يكفي لإظهاره لكل الجدول.
-  final hasProstheticType = rows.any((r) => r.prosType.trim().isNotEmpty);
 
   doc.addPage(pw.MultiPage(
     pageFormat: PdfPageFormat.a4,
@@ -1586,7 +1583,7 @@ Future<Uint8List> patientFilePdf(
             ),
             children: [
               for (final h in [
-                '#', 'التاريخ', 'الخدمة', if (hasProstheticType) 'نوع التركيب',
+                '#', 'التاريخ', 'الخدمة',
                 'الأسنان المعالجة', 'الدفع', 'رقم الدفعة', 'المدفوع',
                 if (!hideRemaining) 'الدين',
               ])
@@ -1596,36 +1593,15 @@ Future<Uint8List> patientFilePdf(
           for (var i = 0; i < rows.length; i++)
             pw.TableRow(children: [
               _cell('${i + 1}'),
-              // م452 — سطر واحد: العمود الشرطي لا يرفع طول الصف الأصلي.
+              _cell(rows[i].date),
               pw.Padding(
-                padding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 2.5),
-                child: pw.FittedBox(
-                  fit: pw.BoxFit.scaleDown,
-                  child: pw.Text(rows[i].date,
-                      style: const pw.TextStyle(fontSize: 9)),
-                ),
+                padding: const pw.EdgeInsets.symmetric(
+                    horizontal: 6, vertical: 4),
+                child: pw.Text(rows[i].service,
+                    style: pw.TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: pw.FontWeight.bold)),
               ),
-              pw.Padding(
-                padding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 2.5),
-                child: pw.FittedBox(
-                  fit: pw.BoxFit.scaleDown,
-                  child: pw.Text(rows[i].service,
-                      style: pw.TextStyle(
-                          fontSize: 9,
-                          fontWeight: pw.FontWeight.bold)),
-                ),
-              ),
-              if (hasProstheticType)
-                pw.Padding(
-                  padding: const pw.EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
-                  child: pw.FittedBox(
-                    fit: pw.BoxFit.scaleDown,
-                    child: pw.Text(rows[i].prosType.isEmpty ? '—' : rows[i].prosType,
-                        style: pw.TextStyle(
-                            fontSize: 8.5,
-                            color: rows[i].prosType.isEmpty ? _mut : _ink)),
-                  ),
-                ),
               // م104/م105 — خلية الأسنان: شبكة صليبية عند تعدد الأرباع،
               // وإلا مجموعات القوس الربعية، و«—» لصف بلا أسنان.
               rows[i].cross != null
