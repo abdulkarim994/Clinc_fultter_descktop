@@ -1456,6 +1456,8 @@ Future<Uint8List> patientFilePdf(
   final medAge = '${med['age'] ?? ''}'.trim();
   // م276/ج — الصفوفُ الطبيةُ من مصدرٍ واحدٍ نقيّ (لا ملاحظاتٍ فيه).
   final medRows = medicalPrintRows(med);
+  // م449/ج — لا عمود «نوع التركيب» في ملف بلا أي تركيبة فعلية.
+  final hasProsType = rows.any((r) => r.prosType.trim().isNotEmpty);
 
   doc.addPage(pw.MultiPage(
     pageFormat: PdfPageFormat.a4,
@@ -1586,7 +1588,7 @@ Future<Uint8List> patientFilePdf(
             ),
             children: [
               for (final h in [
-                '#', 'التاريخ', 'الخدمة', 'نوع التركيب',
+                '#', 'التاريخ', 'الخدمة', if (hasProsType) 'نوع التركيب',
                 'الأسنان المعالجة', 'الدفع', 'رقم الدفعة', 'المدفوع',
                 if (!hideRemaining) 'الدين',
               ])
@@ -1616,16 +1618,17 @@ Future<Uint8List> patientFilePdf(
                           fontWeight: pw.FontWeight.bold)),
                 ),
               ),
-              pw.Padding(
-                padding: const pw.EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
-                child: pw.FittedBox(
-                  fit: pw.BoxFit.scaleDown,
-                  child: pw.Text(rows[i].prosType.isEmpty ? '—' : rows[i].prosType,
-                      style: pw.TextStyle(
-                          fontSize: 8.5,
-                          color: rows[i].prosType.isEmpty ? _mut : _ink)),
+              if (hasProsType)
+                pw.Padding(
+                  padding: const pw.EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
+                  child: pw.FittedBox(
+                    fit: pw.BoxFit.scaleDown,
+                    child: pw.Text(rows[i].prosType.isEmpty ? '—' : rows[i].prosType,
+                        style: pw.TextStyle(
+                            fontSize: 8.5,
+                            color: rows[i].prosType.isEmpty ? _mut : _ink)),
+                  ),
                 ),
-              ),
               // م104/م105 — خلية الأسنان: شبكة صليبية عند تعدد الأرباع،
               // وإلا مجموعات القوس الربعية، و«—» لصف بلا أسنان.
               rows[i].cross != null
