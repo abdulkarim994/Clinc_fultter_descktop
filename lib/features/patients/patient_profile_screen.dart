@@ -4933,9 +4933,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         }
       }
     }
-    final prosById = <Object?, JMap>{
-      for (final p in _pros) if (jsTruthy(p['id'])) p['id']: p,
-    };
     final notation = ref.read(notationSystemProvider);
     final rows = [
       for (final e in entries)
@@ -4954,9 +4951,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           final JMap? debt = linkedInstallment?.debt ??
               (isP ? debtByPros[e['id']] : debtByRecord[e['id']]);
           final amount = jsNumOr0(isP ? e['total'] : e['amount']);
-          final prosType = isP
-              ? '${e['prosType'] ?? ''}'
-              : '${debt?['prosType'] ?? prosById[debt?['prostheticId']]?['prosType'] ?? ''}';
           final paid = linkedInstallment == null
               ? (debt != null ? jsNumOr0(debt['paidAmount']) : amount)
               : jsNumOr0(linkedInstallment.inst['amount']);
@@ -4970,7 +4964,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             service: linkedInstallment == null
                 ? '${e['service'] ?? 'تركيبة'}'
                 : '${linkedInstallment.debt['service'] ?? e['service'] ?? 'تركيبة'}',
-            prosType: prosType,
             // م104 — نفس تلخيص بطاقة الملف حرفياً في الورقة المطبوعة:
             // مجموعات ربعية بالمدى، بنظام العرض المُزامَن.
             teeth: summarizeTeethRefs(teeth, system: notation),
@@ -5013,7 +5006,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             return (
               date: '${inst['incomeDate'] ?? inst['date'] ?? debt['date'] ?? ''}',
               service: '${debt['service'] ?? 'تركيبة'}',
-              prosType: '${debt['prosType'] ?? prosById[debt['prostheticId']]?['prosType'] ?? ''}',
               teeth: summarizeTeethRefs(debtTeeth, system: notation),
               cross: toothCrossModel(debtTeeth, system: notation),
               payment: '${inst['payment'] ?? debt['payment'] ?? ''}',
@@ -5025,7 +5017,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     ].whereType<({
       String date,
       String service,
-      String prosType,
       List<ToothGroupLabel> teeth,
       ToothCrossModel? cross,
       String payment,

@@ -19,9 +19,9 @@ void main() {
         centerName: 'مركز الاختبار', patientName: 'مريض', phone: '—',
         visitCount: 2, currency: 'د.ل', reportDate: '2026-09-21',
         rows: const [
-          (date: '2026-01-01', service: 'تنظيف جير', prosType: '', teeth: [], cross: null,
+          (date: '2026-01-01', service: 'تنظيف جير', teeth: [], cross: null,
               payment: 'كاش', installment: '1', paid: 220, debt: 1770),
-          (date: '2026-09-21', service: 'تنظيف جير', prosType: '', teeth: [], cross: null,
+          (date: '2026-09-21', service: 'تنظيف جير', teeth: [], cross: null,
               payment: 'كاش', installment: '2', paid: 1770, debt: 0),
         ], totalServices: 1990, totalPaid: 1990, totalRemaining: 0);
     expect(pdf.length, greaterThan(500));
