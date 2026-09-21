@@ -31,7 +31,11 @@ void main() {
     final profile = File('lib/features/patients/patient_profile_screen.dart').readAsStringSync();
     expect(profile.contains('installmentByRecordId'), isTrue);
     expect(profile.contains("linkedInstallment.debt['service']"), isTrue);
-    expect(profile.contains("any((inst) => !jsTruthy(inst['recordId']))"), isTrue,
+    expect(profile.contains("? debtByPros[e['id']]"), isTrue,
+        reason: '🔴 أصل تركيب الدين يجب أن يربط بـ prostheticId لا recordId');
+    expect(profile.contains('rows.fold<num>(0, (sum, row) => sum + row.paid)'), isTrue,
+        reason: '🔴 إجمالي PDF يجب أن يجمع المدفوع المطبوع فقط');
+    expect(profile.contains("every((inst) => !jsTruthy(inst['recordId']))"), isTrue,
         reason: '🔴 fallback الدفعات يجب أن يقتصر على سجل قديم بلا recordId');
   });
 }
