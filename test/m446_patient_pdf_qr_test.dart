@@ -41,6 +41,7 @@ void main() {
           teeth: [],
           cross: null,
           payment: 'كاش',
+          installment: '',
           paid: 100,
           debt: 0,
         ),
