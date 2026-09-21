@@ -4939,8 +4939,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         // م448/هـ — أصل الدين ليس دفعة. حين يملك installments نعرض دفعاته
         // المرتبطة فقط، فلا يظهر صف «دين» المجمع بجانبها.
         if (!(jsTruthy(e['isDebt']) &&
-            ((debtByRecord[e['id']]?['installments'] as List? ?? const [])
-                .isNotEmpty)))
+            // السجل العادي يربط بـrecordId، والتركيبة بـprostheticId.
+            // كان فحص recordId وحده يترك أصل تركيب الدين فيظهر 3,000/دين.
+            (((e['_kind'] == 'p'
+                        ? debtByPros[e['id']]
+                        : debtByRecord[e['id']])?['installments'] as List? ?? const [])
+                    .isNotEmpty)))
         () {
           final isP = e['_kind'] == 'p';
           final linkedInstallment = installmentByRecordId[e['id']];
@@ -5047,10 +5051,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       currency: cur,
       reportDate: getCurrentDate(),
       rows: rows,
-      // م235 — قيمةُ التحاليل تُضاف كما في ملخّصِ الشاشة **بنفس الدالة**،
-      // فلا يمكن أن يختلف رقمُ الورقةِ عن رقمِ الشاشة.
-      totalServices: agg.grossTotal + _analysesTotal,
-      totalPaid: agg.total + _analysesTotal,
+      // م451 — مصدر الإجمالي هو ما طُبع فعلياً: لا يمكن لأصل دين تركيب
+      // أن يدخل مع دفعاته حتى لو عاد مسار صف جديد مستقبلاً. التحاليل فقط
+      // تضاف خارج هذه الصفوف كما كانت.
+      totalServices: rows.fold<num>(0, (sum, row) => sum + row.paid) +
+          _analysesTotal,
+      totalPaid: rows.fold<num>(0, (sum, row) => sum + row.paid) +
+          _analysesTotal,
       totalRemaining: agg.debtRemaining,
       hideRemaining: hideRemaining,
       medical: med is Map ? Map<String, Object?>.from(med) : null,
