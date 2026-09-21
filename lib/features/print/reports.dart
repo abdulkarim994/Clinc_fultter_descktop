@@ -1412,6 +1412,7 @@ Future<Uint8List> patientFilePdf(
           ({
         String date,
         String service,
+        String prosType,
         // م104 — مجموعات ملخصة (مدى ربعي) بدل نصوص مفردة: تُرسم خلايا
         // Palmer حقيقية بحدود الربع في الورقة (وFDI صندوقاً نصياً كاملاً).
         List<ToothGroupLabel> teeth,
@@ -1583,7 +1584,7 @@ Future<Uint8List> patientFilePdf(
             ),
             children: [
               for (final h in [
-                '#', 'التاريخ', 'الخدمة',
+                '#', 'التاريخ', 'الخدمة', 'نوع التركيب',
                 'الأسنان المعالجة', 'الدفع', 'رقم الدفعة', 'المدفوع',
                 if (!hideRemaining) 'الدين',
               ])
@@ -1602,6 +1603,8 @@ Future<Uint8List> patientFilePdf(
                         fontSize: 9.5,
                         fontWeight: pw.FontWeight.bold)),
               ),
+              _cell(rows[i].prosType.isEmpty ? '—' : rows[i].prosType,
+                  color: rows[i].prosType.isEmpty ? _mut : null),
               // م104/م105 — خلية الأسنان: شبكة صليبية عند تعدد الأرباع،
               // وإلا مجموعات القوس الربعية، و«—» لصف بلا أسنان.
               rows[i].cross != null
