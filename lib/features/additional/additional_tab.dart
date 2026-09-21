@@ -13,7 +13,6 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/phone_glass_theme.dart';
-import '../../core/widgets/full_text_toast.dart';
 import '../expenses/expenses_screen.dart';
 import '../labs/lab_logo.dart';
 import '../labs/labs_tab.dart';
@@ -146,7 +145,9 @@ class _ExtraCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // م444/ب — عنوان البطاقة ووصفها يُكشفان كاملين بالضغط.
+                    // م444/هـ — بطاقات «إضافي» تنقل للمختبر/المصروفات
+                    // بالنقرة؛ العنوان والوصف ليسا كشفاً لنص جدول، ولا
+                    // يعرضان إشعاراً عند الضغط (قرار المالك 21-09).
                     Text(
                       item.title,
                       style: TextStyle(
@@ -154,12 +155,12 @@ class _ExtraCard extends StatelessWidget {
                         fontWeight: FontWeight.w800,
                         color: GlassColors.of(context).brandText,
                       ),
-                    ).withFullTextOnTap(context, item.title),
+                    ),
                     const SizedBox(height: 2),
                     Text(
                       item.subtitle,
                       style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
-                    ).withFullTextOnTap(context, item.subtitle),
+                    ),
                   ],
                 ),
               ),

@@ -44,14 +44,16 @@ void main() {
     expect(body.contains('Text('), isFalse,
         reason: 'المساعد لا يبني نصاً — يلفّ الودجة القائمة');
 
-    // ويطبَّق على كل الشاشات المطلوبة (بلاغ المالك حرفياً):
+    // م444/هـ — النطاق المصحح بقرار المالك: المالية + **جدول المختبر**
+    // فقط. بطاقتا «إضافي» وجملهُما تنقلان للشاشات بالنقرة ولا تعرضان
+    // إشعاراً أبداً.
     for (final f in [
       'lib/features/finance/treasury_tables.dart', // الخزينة
       'lib/features/finance/profits_tables.dart', // الأرباح
       'lib/features/finance/statement_section.dart', // كشف الحساب
       'lib/features/finance/debts_section.dart', // الديون
       'lib/features/finance/analyses_registry.dart', // سجل التحاليل
-      'lib/features/additional/additional_tab.dart', // تبويب إضافي
+      'lib/features/labs/labs_tab.dart', // جدول المختبر: مريض/عيادة/تركيب
     ]) {
       final src = File(f).readAsStringSync();
       expect(src.contains('full_text_toast.dart'), isTrue,
@@ -59,6 +61,19 @@ void main() {
       expect(src.contains('.withFullTextOnTap('), isTrue,
           reason: '🔴 $f بلا كشف نص مقصوص بالضغط');
     }
+    final additional =
+        File('lib/features/additional/additional_tab.dart').readAsStringSync();
+    expect(additional.contains('full_text_toast.dart'), isFalse,
+        reason: '🔴 م444/هـ — تبويب إضافي لا يجب أن يعرض إشعاراً');
+    expect(additional.contains('.withFullTextOnTap('), isFalse,
+        reason: '🔴 م444/هـ — عنوان/وصف إضافي لا يكشفان بإشعار');
+    // جدول المختبر تحديداً: الاسم والعيادة ونوع التركيب (الحقول داخل الصف)
+    // وحدها تكشف النص الكامل؛ اسم المختبر في بطاقة التنقل لا يُلفّ.
+    final labs = File('lib/features/labs/labs_tab.dart').readAsStringSync();
+    final labRow = labs.substring(labs.indexOf('for (final r in rows)'));
+    expect(labRow.contains('.withFullTextOnTap(context, r.name)'), isTrue);
+    expect(labRow.contains('.withFullTextOnTap(context, r.clinic)'), isTrue);
+    expect(labRow.contains('.withFullTextOnTap(context, r.prosType)'), isTrue);
     // والخزينة تحديداً: الاسم المقصوص في الجدول الرئيسي يلفّ بالكشف —
     // الاستيراد وحده لا يكفي (وقع فعلاً: حُذف الاستعمال وبقي الملف أخضر).
     // نقرأ خلية الاسم بالجدول الرئيسي (التي تحمل maxLines+ellipsis) لا

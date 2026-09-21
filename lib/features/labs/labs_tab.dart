@@ -8,6 +8,7 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/widgets/full_text_toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -455,29 +456,36 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
                 dcell(r.date),
                 const SizedBox(width: 6),
                 Expanded(
+                  // م444/هـ — كشف النص داخل **جدول المختبر فقط**: اسم
+                  // المريض (مثل إيمان…) يظهر كاملاً بإشعار موضعي عند الضغط.
                   child: Text(r.name.isEmpty ? '—' : r.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          fontSize: 11.5, fontWeight: FontWeight.w800)),
+                          fontSize: 11.5, fontWeight: FontWeight.w800))
+                    .withFullTextOnTap(context, r.name),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
+                  // م444/هـ — اسم العيادة المقصوص داخل صف المختبر يُكشف.
                   child: Text(r.clinic.isEmpty ? '—' : r.clinic,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style:
-                          TextStyle(fontSize: 11, color: GlassColors.of(context).mut)),
+                          TextStyle(fontSize: 11, color: GlassColors.of(context).mut))
+                    .withFullTextOnTap(context, r.clinic),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
+                  // م444/هـ — نوع التركيب المقصوص داخل صف المختبر يُكشف.
                   child: Text(r.prosType,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
-                          color: GlassColors.of(context).strong)),
+                          color: GlassColors.of(context).strong))
+                    .withFullTextOnTap(context, r.prosType),
                 ),
                 const SizedBox(width: 6),
                 SizedBox(
