@@ -176,7 +176,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   final _listCtl = ScrollController();
 
   /// سقفُ **الأسماء** المطلوبةُ الآن (لا البطاقات — م298).
-  int _pageLimit = kClinicPageSize;
+  int _pageOffset = 0;
 
   /// أسماءُ النطاقِ كلِّه — للعرض ولمعرفةِ متى نقف. `null` خارجَ الترقيم.
   int? _totalNames;
@@ -188,12 +188,12 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     if (!_hasMore || !_listCtl.hasClients) return;
     final pos = _listCtl.position;
     if (pos.pixels < pos.maxScrollExtent - 600) return;
-    setState(() => _pageLimit += kClinicPageSize);
+    setState(() => _pageOffset += kClinicPageSize);
   }
 
   /// تبديلُ الفلاتر أو العيادةِ يعيد الصفحةَ إلى أوّلها — وإلا حُمل نطاقٌ
   /// جديدٌ بحدٍّ ورثَه عن نطاقٍ آخر.
-  void _resetPage() => _pageLimit = kClinicPageSize;
+  void _resetPage() => _pageOffset = 0;
 
   /// تجاوزٌ محليٌّ لحالة طيّ شريط العيادات — null = اتبع المحفوظ (توأم نمط
   /// split_view: التجاوز المحلي يتقدّم على القرص كي يبين الأثر فوراً بلا
@@ -259,15 +259,19 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
 
     final List<ClinicPatientRow> rows;
     if (canPage) {
-      final page = ref.watch(
-        clinicsPageRowsProvider((
-          clinicsJoined: clinicsPageKeyOf(scope),
-          limit: _pageLimit,
-        )),
-      );
-      rows = page.rows;
-      _totalNames = page.totalNames;
-      _hasMore = _pageLimit < page.totalNames;
+      // م447 — صفحات مستقلة متذكرة: 20→40 يحسب صفحة 20 فقط، لا يعيد
+      // دمج/تجميع أول 40 في إطار واحد.
+      final pages = <({List<ClinicPatientRow> rows, int totalNames})>[
+        for (var offset = 0; offset <= _pageOffset; offset += kClinicPageSize)
+          ref.watch(clinicsPageRowsProvider((
+            clinicsJoined: clinicsPageKeyOf(scope),
+            offset: offset,
+            limit: kClinicPageSize,
+          ))),
+      ];
+      rows = [for (final p in pages) ...p.rows];
+      _totalNames = pages.isEmpty ? 0 : pages.last.totalNames;
+      _hasMore = _pageOffset + kClinicPageSize < (_totalNames ?? 0);
     } else {
       rows = <ClinicPatientRow>[
         for (final c in scope) ...ref.watch(clinicRowsProvider(c)),

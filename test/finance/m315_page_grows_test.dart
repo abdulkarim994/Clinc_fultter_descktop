@@ -87,12 +87,34 @@ void main() {
       );
     }
 
+    test('م447 — الصفحات المستقلة لا تعيد أول 20 ولا تتداخل 20→40→60', () {
+      final c = boot();
+      final cl = fx.clinics.first;
+      final p0 = c.read(clinicPageRowsProvider(
+          (clinic: cl, offset: 0, limit: kClinicPageSize)));
+      final p1 = c.read(clinicPageRowsProvider(
+          (clinic: cl, offset: kClinicPageSize, limit: kClinicPageSize)));
+      final p2 = c.read(clinicPageRowsProvider(
+          (clinic: cl, offset: kClinicPageSize * 2, limit: kClinicPageSize)));
+      final ids0 = {for (final r in p0.rows) _card(r)};
+      final ids1 = {for (final r in p1.rows) _card(r)};
+      final ids2 = {for (final r in p2.rows) _card(r)};
+      expect(p0.rows.length, lessThanOrEqualTo(kClinicPageSize));
+      expect(p1.rows.length, lessThanOrEqualTo(kClinicPageSize));
+      expect(ids0.intersection(ids1), isEmpty,
+          reason: '🔴 صفحة 40 أعادت بطاقات صفحة 20');
+      expect(ids0.intersection(ids2), isEmpty);
+      expect(ids1.intersection(ids2), isEmpty);
+      expect(p0.totalNames, p1.totalNames);
+      expect(p1.totalNames, p2.totalNames);
+    });
+
     test('٠ — العيّنةُ فيها عيادةٌ أكبرُ من صفحةٍ واحدة', () {
       final c = boot();
       var biggest = 0;
       for (final cl in fx.clinics) {
         final t = c
-            .read(clinicPageRowsProvider((clinic: cl, limit: kClinicPageSize)))
+            .read(clinicPageRowsProvider((clinic: cl, offset: 0, limit: kClinicPageSize)))
             .totalNames;
         if (t > biggest) biggest = t;
       }
@@ -115,7 +137,7 @@ void main() {
       var anyHidden = false;
       for (final cl in fx.clinics) {
         final p = c.read(
-          clinicPageRowsProvider((clinic: cl, limit: kClinicPageSize)),
+          clinicPageRowsProvider((clinic: cl, offset: 0, limit: kClinicPageSize)),
         );
         if (p.rows.length < fullRows(cl).length) anyHidden = true;
       }
@@ -134,7 +156,7 @@ void main() {
         final full = fullRows(cl);
         // حدٌّ يتجاوز كلَّ الأسماء — وهو ما تبلغه الشاشةُ بالتمرير خطوةً خطوة.
         final page = c.read(
-          clinicPageRowsProvider((clinic: cl, limit: 1 << 30)),
+          clinicPageRowsProvider((clinic: cl, offset: 0, limit: 1 << 30)),
         );
         expect(
           page.rows.map(_card).toSet(),
@@ -156,7 +178,7 @@ void main() {
         lim += kClinicPageSize
       ) {
         final now = c
-            .read(clinicPageRowsProvider((clinic: cl, limit: lim)))
+            .read(clinicPageRowsProvider((clinic: cl, offset: 0, limit: lim)))
             .rows
             .map(_card)
             .toSet();
@@ -181,7 +203,7 @@ void main() {
       // مصابٌ بنفسِ العيب، وهو سببُ سكوتِ حرّاسِ م310.
       final cl = fx.clinics.first;
       final c = boot();
-      final page = c.read(clinicPageRowsProvider((clinic: cl, limit: 1 << 30)));
+      final page = c.read(clinicPageRowsProvider((clinic: cl, offset: 0, limit: 1 << 30)));
       expect(page.rows, isNotEmpty);
 
       final store = PatientArchiveStore(fx.repos.settings);
@@ -200,7 +222,7 @@ void main() {
       );
       addTearDown(c2.dispose);
       final after = c2.read(
-        clinicPageRowsProvider((clinic: cl, limit: 1 << 30)),
+        clinicPageRowsProvider((clinic: cl, offset: 0, limit: 1 << 30)),
       );
       final same = after.rows.where(
         (r) =>
@@ -246,7 +268,7 @@ void main() {
       final c = boot();
       for (final cl in fx.clinics) {
         final p = c.read(
-          clinicPageRowsProvider((clinic: cl, limit: kClinicPageSize)),
+          clinicPageRowsProvider((clinic: cl, offset: 0, limit: kClinicPageSize)),
         );
         final expected = {
           for (final r in fx.repos.patients.clinicOrderRows(cl)) r.name,

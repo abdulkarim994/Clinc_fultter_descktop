@@ -91,7 +91,7 @@ void main() {
 
     ({List<ClinicPatientRow> rows, int totalNames}) page(int limit) =>
         boot().read(clinicsPageRowsProvider(
-            (clinicsJoined: clinicsPageKeyOf(fx.clinics), limit: limit)));
+            (clinicsJoined: clinicsPageKeyOf(fx.clinics), offset: 0, limit: limit)));
 
     test('٠ — النطاقُ فيه عياداتٌ عدّةٌ وبطاقاتٌ كثيرة', () {
       expect(fx.clinics.length, greaterThan(1),
@@ -158,7 +158,7 @@ void main() {
       final c = boot();
       final one = fx.clinics.first;
       final p = c.read(clinicsPageRowsProvider(
-          (clinicsJoined: clinicsPageKeyOf([one]), limit: 1 << 30)));
+          (clinicsJoined: clinicsPageKeyOf([one]), offset: 0, limit: 1 << 30)));
       final expected = fullMerged.where((r) => r.agg.clinic == one);
       expect(p.rows.map(_card).toSet(), expected.map(_card).toSet());
     });
@@ -166,7 +166,7 @@ void main() {
     test('٦ — 🔴 ونطاقٌ فارغٌ لا يُفسَّر «كلُّ العيادات»', () {
       final c = boot();
       final p = c.read(clinicsPageRowsProvider(
-          (clinicsJoined: clinicsPageKeyOf(const []), limit: kClinicPageSize)));
+          (clinicsJoined: clinicsPageKeyOf(const []), offset: 0, limit: kClinicPageSize)));
       expect(p.rows, isEmpty);
       expect(p.totalNames, 0);
     });

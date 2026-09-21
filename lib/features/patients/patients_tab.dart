@@ -154,7 +154,18 @@ final patientMapProvider = Provider<Map<String, PatientAgg>>((ref) {
 /// ## الإبطال
 /// يُبطَل عند نبضة البيانات (عبر `moneyTablesProvider` و`patientMapProvider`)
 /// **وعند الأرشفة** (`patientsRevProvider` — تنبضه الأرشفةُ وإلغاؤها).
-/// م310/ي-8 — **صفوفُ الصفحةِ الأولى لعيادةٍ**، بلا بناءِ خريطةِ المرضى.
+/// م447 — أسماء العيادة مرتبةً بالنشاط تُذكّر وحدها: صفوف ترتيب نحيفة
+/// فقط (اسم/تاريخ/نشاط)، فتبديل 20→40 لا يعيد ثلاث استعلامات ترتيب ولا فرز
+/// 1800 مريض. يُبطَل بنبضة المرضى نفسها.
+final clinicActivityNamesProvider =
+    Provider.family<List<String>, String>((ref, clinic) {
+      ref.watch(patientsRevProvider);
+      final repos = ref.watch(reposProvider);
+      final orderRows = repos.patients.clinicOrderRows(clinic);
+      return activityPageNames(orderRows, limit: orderRows.length);
+    });
+
+/// م310/ي-8 — **صفوفُ صفحة مستقلة** لعيادة، بلا بناءِ خريطةِ المرضى.
 ///
 /// ## المسار
 ///
@@ -207,7 +218,7 @@ final patientMapProvider = Provider<Map<String, PatientAgg>>((ref) {
 ///
 /// ⚠️ **الدرسُ**: مرجعٌ يُبنى بنفسِ نقصِ المسارِ المُختبَر لا يُثبت شيئاً —
 /// وحارسُ سلوكٍ من شاشةٍ حقيقيةٍ أمسكَ ما فاتَ حارسَ تكافؤٍ حسابيّ.
-typedef ClinicPageKey = ({String clinic, int limit});
+typedef ClinicPageKey = ({String clinic, int offset, int limit});
 
 /// حجمُ الصفحةِ الواحدة — تكبر الشاشةُ حدَّها بمضاعفاته.
 const kClinicPageSize = 20;
@@ -217,18 +228,16 @@ final clinicPageRowsProvider =
       ({List<ClinicPatientRow> rows, int totalNames}),
       ClinicPageKey
     >((ref, key) {
-      // نفسُ نبضةِ `patientMapProvider` حرفياً — فلا يُفقد إبطالٌ ولا يُزاد
-      // اعتمادٌ (درسُ م219 وم234: كلُّ تبعيةٍ زائدةٍ تُبطل بلا داعٍ أو تُقادِم).
-      ref.watch(patientsRevProvider);
       final repos = ref.watch(reposProvider);
-
-      final orderRows = repos.patients.clinicOrderRows(key.clinic);
-      // نفسُ مفاتيحِ `activityPageNames` حرفياً (الاسمُ كما هو) ⇒ العدُّ يطابق
-      // ما تُرقّمه فعلاً، فلا «تحميلُ المزيد» يقف قبل الأوان ولا يدور فارغاً.
-      final totalNames = {for (final r in orderRows) r.name}.length;
-      final names = activityPageNames(orderRows, limit: key.limit);
+      // م447 — من ذاكرة الأسماء المرتبة: كل صفحة تأخذ 20 اسماً فقط، ولا
+      // تعيد قراءة/فرز صفوف الترتيب عند الانتقال 20→40.
+      final allNames = ref.watch(clinicActivityNamesProvider(key.clinic));
+      final totalNames = allNames.length;
+      final names = key.offset >= allNames.length
+          ? const <String>[]
+          : allNames.skip(key.offset).take(key.limit).toList();
       if (names.isEmpty) {
-        return (rows: const <ClinicPatientRow>[], totalNames: 0);
+        return (rows: const <ClinicPatientRow>[], totalNames: totalNames);
       }
       final recs = repos.records.getByBlobNames(names).cast<JMap>();
       final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
@@ -279,12 +288,28 @@ final clinicPageRowsProvider =
 ///
 /// ⚠️ والمفتاحُ نصٌّ لأنّ عائلةَ Riverpod تحتاج تكافؤاً بنيوياً، و`List`
 /// لا يُقايس بمحتواه. فالعياداتُ تُوصل بـ` ` (لا يقع في اسمِ عيادة).
-typedef ClinicsPageKey = ({String clinicsJoined, int limit});
+typedef ClinicsPageKey = ({String clinicsJoined, int offset, int limit});
 
 /// فاصلُ مفتاحِ العائلة — محرفٌ لا يُكتب في اسمِ عيادة.
 const kClinicsKeySep = ' ';
 
 String clinicsPageKeyOf(List<String> clinics) => clinics.join(kClinicsKeySep);
+
+/// م447 — أسماء نطاق العيادات مرتبةً وتُذكّر مرة: صفحة جديدة لا تعيد
+/// دمج/فرز 10 سنوات عند كل 20 مريض.
+final clinicsActivityNamesProvider =
+    Provider.family<List<String>, String>((ref, clinicsJoined) {
+      ref.watch(patientsRevProvider);
+      final repos = ref.watch(reposProvider);
+      final clinics = clinicsJoined.isEmpty
+          ? const <String>[]
+          : clinicsJoined.split(kClinicsKeySep);
+      final merged = <({String name, Object? date, Object? activityAt})>[];
+      for (final c in clinics) {
+        merged.addAll(repos.patients.clinicOrderRows(c));
+      }
+      return activityPageNames(merged, limit: merged.length);
+    });
 
 final clinicsPageRowsProvider =
     Provider.family<
@@ -302,14 +327,14 @@ final clinicsPageRowsProvider =
       }
 
       final archived = PatientArchiveStore(repos.settings).archivedKeys();
-      final merged = <({String name, Object? date, Object? activityAt})>[];
-      for (final c in clinics) {
-        merged.addAll(repos.patients.clinicOrderRows(c));
-      }
-      final totalNames = {for (final r in merged) r.name}.length;
-      final names = activityPageNames(merged, limit: key.limit);
+      // م447 — نطاق العيادات يحتفظ بأسماء الترتيب الخفيفة عبر المزود أدناه.
+      final allNames = ref.watch(clinicsActivityNamesProvider(key.clinicsJoined));
+      final totalNames = allNames.length;
+      final names = key.offset >= allNames.length
+          ? const <String>[]
+          : allNames.skip(key.offset).take(key.limit).toList();
       if (names.isEmpty) {
-        return (rows: const <ClinicPatientRow>[], totalNames: 0);
+        return (rows: const <ClinicPatientRow>[], totalNames: totalNames);
       }
 
       // جلبةٌ واحدةٌ لكلِّ الأسماء، ثم ترشيحُ العيادةِ داخلَ `clinicPatients`
@@ -1053,7 +1078,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   final _listCtl = ScrollController();
 
   /// سقفُ **الأسماء** المطلوبةُ الآن (لا البطاقات — م298).
-  int _pageLimit = kClinicPageSize;
+  int _pageOffset = 0;
 
   /// عددُ أسماءِ العيادة كلِّها — للعرض ولمعرفةِ متى نقف. `null` خارجَ
   /// وضعِ الترقيم.
@@ -1067,7 +1092,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     final pos = _listCtl.position;
     // 🔴 والتوسيعُ **قبل** بلوغِ القاع بشاشةٍ تقريباً، فلا يرى المالكُ وقفةً.
     if (pos.pixels < pos.maxScrollExtent - 600) return;
-    setState(() => _pageLimit += kClinicPageSize);
+    setState(() => _pageOffset += kClinicPageSize);
   }
 
   bool phoneMode = false;
@@ -1153,12 +1178,19 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     var moreToLoad = false;
     List<ClinicPatientRow> rows;
     if (canPage) {
-      final page = ref.watch(
-        clinicPageRowsProvider((clinic: widget.clinicName, limit: _pageLimit)),
-      );
-      rows = page.rows;
-      _totalNames = page.totalNames;
-      moreToLoad = _pageLimit < page.totalNames;
+      // م447 — لا نموّ limit يعيد بناء أول 20: كل offset مزود مستقل
+      // متذكر. عند 20→40 تُحسب صفحة 20 فقط، والصفحة 0 تبقى من الذاكرة.
+      final pages = <({List<ClinicPatientRow> rows, int totalNames})>[
+        for (var offset = 0; offset <= _pageOffset; offset += kClinicPageSize)
+          ref.watch(clinicPageRowsProvider((
+            clinic: widget.clinicName,
+            offset: offset,
+            limit: kClinicPageSize,
+          ))),
+      ];
+      rows = [for (final p in pages) ...p.rows];
+      _totalNames = pages.isEmpty ? 0 : pages.last.totalNames;
+      moreToLoad = _pageOffset + kClinicPageSize < (_totalNames ?? 0);
     } else {
       rows = ref.watch(clinicRowsProvider(widget.clinicName));
       _totalNames = null;
@@ -1171,7 +1203,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_hasMore || !_listCtl.hasClients) return;
         if (_listCtl.position.maxScrollExtent > 0) return;
-        setState(() => _pageLimit += kClinicPageSize);
+        setState(() => _pageOffset += kClinicPageSize);
       });
     }
     final filtered = filterClinicPatients(
