@@ -4933,11 +4933,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         }
       }
     }
-    // م449 — نوع التركيب مصدره اختيار المعمل في أصل التركيبة، بينما سجل
-    // الدفعة يشير إليها عبر prostheticId ولا يحمل النوع دائماً.
-    final prosById = <Object?, JMap>{
-      for (final p in _pros) if (jsTruthy(p['id'])) p['id']: p,
-    };
     final notation = ref.read(notationSystemProvider);
     final rows = [
       for (final e in entries)
@@ -4952,11 +4947,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           final JMap? debt = linkedInstallment?.debt ??
               (isP ? debtByPros[e['id']] : debtByRecord[e['id']]);
           final amount = jsNumOr0(isP ? e['total'] : e['amount']);
-          final prosType = isP
-              ? '${e['prosType'] ?? ''}'
-              : debt == null
-                  ? ''
-                  : '${debt['prosType'] ?? prosById[debt['prostheticId']]?['prosType'] ?? ''}';
           final paid = linkedInstallment == null
               ? (debt != null ? jsNumOr0(debt['paidAmount']) : amount)
               : jsNumOr0(linkedInstallment.inst['amount']);
@@ -4970,7 +4960,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             service: linkedInstallment == null
                 ? '${e['service'] ?? 'تركيبة'}'
                 : '${linkedInstallment.debt['service'] ?? e['service'] ?? 'تركيبة'}',
-            prosType: prosType,
             // م104 — نفس تلخيص بطاقة الملف حرفياً في الورقة المطبوعة:
             // مجموعات ربعية بالمدى، بنظام العرض المُزامَن.
             teeth: summarizeTeethRefs(teeth, system: notation),
@@ -5013,7 +5002,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
             return (
               date: '${inst['incomeDate'] ?? inst['date'] ?? debt['date'] ?? ''}',
               service: '${debt['service'] ?? 'تركيبة'}',
-              prosType: '${debt['prosType'] ?? prosById[debt['prostheticId']]?['prosType'] ?? ''}',
               teeth: summarizeTeethRefs(debtTeeth, system: notation),
               cross: toothCrossModel(debtTeeth, system: notation),
               payment: '${inst['payment'] ?? debt['payment'] ?? ''}',
@@ -5025,7 +5013,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     ].whereType<({
       String date,
       String service,
-      String prosType,
       List<ToothGroupLabel> teeth,
       ToothCrossModel? cross,
       String payment,
@@ -5062,12 +5049,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       rows: rows,
       // م235 — قيمةُ التحاليل تُضاف كما في ملخّصِ الشاشة **بنفس الدالة**،
       // فلا يمكن أن يختلف رقمُ الورقةِ عن رقمِ الشاشة.
-      // م449 — ورقة الملف تسجل ما دُفع فعلياً. تركيب الدين لا يدخل بكامل
-      // قيمته قبل قبضه؛ المصدر هو صفوف PDF نفسها + التحاليل.
-      totalServices: rows.fold<num>(0, (sum, row) => sum + row.paid) +
-          _analysesTotal,
-      totalPaid: rows.fold<num>(0, (sum, row) => sum + row.paid) +
-          _analysesTotal,
+      totalServices: agg.grossTotal + _analysesTotal,
+      totalPaid: agg.total + _analysesTotal,
       totalRemaining: agg.debtRemaining,
       hideRemaining: hideRemaining,
       medical: med is Map ? Map<String, Object?>.from(med) : null,

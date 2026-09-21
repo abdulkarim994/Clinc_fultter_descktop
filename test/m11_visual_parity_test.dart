@@ -348,7 +348,6 @@ void main() {
           (
             date: '2026-07-15',
             service: 'تقويم',
-            prosType: '',
             // م104 — الخلية صارت مجموعات ملخصة: مدى Palmer بإطار الربع.
             teeth: const [ToothGroupLabel('5-7', 'UR', palmerBorder: true)],
             cross: null,
@@ -360,7 +359,6 @@ void main() {
           (
             date: '2026-07-20',
             service: 'حشو',
-            prosType: '',
             teeth: const <ToothGroupLabel>[],
             cross: const ToothCrossModel(
               upperRight: '8-6',
