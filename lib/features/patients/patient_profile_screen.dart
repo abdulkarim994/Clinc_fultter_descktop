@@ -4876,11 +4876,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         PatientAgg(name);
     final debts = _debts;
     final entries = [
-      ..._records
-          // م448/ج — المسار الطبيعي للسجلات المرتبطة يبقى كما كان؛ تُستثنى
-          // سجلات الدفع التقنية فقط، أما fallback القديم فيضاف أدناه بشرطه.
-          .where((r) => !jsTruthy(r['isDebtPayment']))
-          .map((r) => ({...r, '_kind': 'r'})),
+      // م448/هـ — تشمل صفوف دفعات الدين المرتبطة (isDebtPayment). كانت
+      // تُستثنى هنا ثم يبقى أصل الدين المجمع 550 فقط؛ وهذا أصل العيب.
+      ..._records.map((r) => ({...r, '_kind': 'r'})),
       ..._pros.map((p) => ({...p, '_kind': 'p'})),
     ]..sort(byDateNewestFirst); // م114 — الأحدث أعلى في الطباعة أيضاً.
 
@@ -4938,6 +4936,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final notation = ref.read(notationSystemProvider);
     final rows = [
       for (final e in entries)
+        // م448/هـ — أصل الدين ليس دفعة. حين يملك installments نعرض دفعاته
+        // المرتبطة فقط، فلا يظهر صف «دين» المجمع بجانبها.
+        if (!(jsTruthy(e['isDebt']) &&
+            ((debtByRecord[e['id']]?['installments'] as List? ?? const [])
+                .isNotEmpty)))
         () {
           final isP = e['_kind'] == 'p';
           final linkedInstallment = installmentByRecordId[e['id']];
@@ -4974,7 +4977,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       for (final debt in debts)
         if ((debt['installments'] as List? ?? const [])
             .whereType<Map>()
-            .any((inst) => !jsTruthy(inst['recordId'])))
+            .every((inst) => !jsTruthy(inst['recordId'])))
         for (var i = 0;
             i < (debt['installments'] as List? ?? const []).length;
             i++)
