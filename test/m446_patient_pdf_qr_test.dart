@@ -38,6 +38,7 @@ void main() {
         (
           date: '2026-09-20',
           service: 'حشو',
+          prosType: '',
           teeth: [],
           cross: null,
           payment: 'كاش',
