@@ -92,6 +92,9 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
   int _sel = 0;
   bool _swapped = false; // للثنائي: عكس قبل/بعد.
   bool _busy = false;
+  // م454/هـ — حالة gesture التحويل الحر بإصبعين (سحب/قرصة/تدوير مستمر).
+  Matrix4? _gestureStartMatrix;
+  Offset? _gestureStartFocal;
 
   // ── الشعار ──
   static const _corners = ['tr', 'tl', 'br', 'bl'];
@@ -199,6 +202,29 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
     m.rotateZ(radians);
     tc.value = m;
     if (mounted) setState(() {});
+  }
+
+  // م454/هـ — تدوير حر بإصبعين: مقدار details.rotation راديان مستمر،
+  // لذلك يمكن الوقوف على 30° أو 90° أو أي زاوية، لا خطوات ثابتة فقط.
+  void _twoFingerStart(int index, ScaleStartDetails details) {
+    _sel = index;
+    _gestureStartMatrix = _tcs[index].value.clone();
+    _gestureStartFocal = details.focalPoint;
+  }
+
+  void _twoFingerUpdate(int index, ScaleUpdateDetails details) {
+    final start = _gestureStartMatrix;
+    final focal = _gestureStartFocal;
+    if (start == null || focal == null) return;
+    final baseScale = start.getMaxScaleOnAxis();
+    final factor = (details.scale * baseScale).clamp(.45, 5.0) / baseScale;
+    final delta = details.focalPoint - focal;
+    final m = start.clone()
+      ..translateByDouble(delta.dx / baseScale, delta.dy / baseScale, 0, 1)
+      ..scaleByDouble(factor, factor, factor, 1)
+      ..rotateZ(details.rotation);
+    _tcs[index].value = m;
+    if (mounted) setState(() => _sel = index);
   }
 
   // ═══════════ التصدير ═══════════
@@ -822,11 +848,14 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
                   onPointerSignal: (event) {
                     if (event is PointerScrollEvent) _wheelScale(i, event.scrollDelta.dy);
                   },
-                  child: InteractiveViewer(
-                    transformationController: _tcs[i],
-                    // ضغط مستمر + سحب: تحريك الصورة بالماوس/اللمس.
-                    panEnabled: true,
-                    scaleEnabled: true,
+                  child: GestureDetector(
+                    onScaleStart: (details) => _twoFingerStart(i, details),
+                    onScaleUpdate: (details) => _twoFingerUpdate(i, details),
+                    child: InteractiveViewer(
+                      transformationController: _tcs[i],
+                      // GestureDetector أعلاه يملك التحويل الحر (ومنها الدوران).
+                      panEnabled: false,
+                      scaleEnabled: false,
                     minScale: .45,
                     maxScale: 5,
                     boundaryMargin: const EdgeInsets.all(double.infinity),
@@ -842,6 +871,7 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
             ),
           ),
         ),
+      ),
       ),
       const SizedBox(height: 4),
       // ── النص التحريري تحت الصورة (افتراضيه التاريخ) ──
