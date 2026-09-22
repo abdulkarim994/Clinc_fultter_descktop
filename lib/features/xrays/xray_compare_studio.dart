@@ -764,6 +764,8 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
           },
           child: Container(
             decoration: BoxDecoration(
+              // م454 — عند تصغير الصورة يظهر فراغ الإطار بلون أسود واضح.
+              color: Colors.black,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
                 color: selected
@@ -776,8 +778,11 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
               borderRadius: BorderRadius.circular(9),
               child: InteractiveViewer(
                 transformationController: _tcs[i],
-                minScale: 1,
+                // لمس: سحب/قرصة، مكتب: سحب وعجلة + أسهم/+/- في لوحة المفاتيح.
+                // السماح تحت 1 يكشف الخلفية السوداء ويزيل قص السن عند الحافة.
+                minScale: .45,
                 maxScale: 5,
+                boundaryMargin: const EdgeInsets.all(double.infinity),
                 child: SizedBox.expand(
                   child: Image.memory(it.bytes,
                       fit: BoxFit.cover, gaplessPlayback: true),
