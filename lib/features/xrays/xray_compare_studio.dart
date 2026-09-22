@@ -784,8 +784,10 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
                 maxScale: 5,
                 boundaryMargin: const EdgeInsets.all(double.infinity),
                 child: SizedBox.expand(
+                  // م454/ب — الأصل كاملاً، لا BoxFit.cover الذي يقص السن
+                  // قبل بدء التحريك. الفراغ داخل الإطار أسود من الحاوية.
                   child: Image.memory(it.bytes,
-                      fit: BoxFit.cover, gaplessPlayback: true),
+                      fit: BoxFit.contain, gaplessPlayback: true),
                 ),
               ),
             ),
