@@ -982,6 +982,9 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                 label: 'المصروفات',
                 selected: _showExpenses,
                 selectedColor: GlassColors.of(context).red,
+                // م454 — بلا شارة صح: اللون الأحمر وحده يوسّع «المصروفات»
+                // داخل المربع ويزيل قص النص.
+                showCheck: false,
                 onTap: () => setState(() => _showExpenses = !_showExpenses),
               ),
             ),
@@ -1732,12 +1735,14 @@ class _PeriodActionButton extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.selectedColor,
+    this.showCheck = true,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
   final Color? selectedColor;
+  final bool showCheck;
 
   @override
   Widget build(BuildContext context) {
@@ -1767,8 +1772,8 @@ class _PeriodActionButton extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Row(
                 children: [
-                  // حجز متماثل: يبقى النص في موضعه سواء ظهرت العلامة أم لا.
-                  const SizedBox(width: 16),
+                  // المصروفات لا تحتاج شارة: اللون الأحمر هو حالة التحديد.
+                  SizedBox(width: showCheck ? 16 : 0),
                   Expanded(
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
@@ -1785,8 +1790,8 @@ class _PeriodActionButton extends StatelessWidget {
                     ),
                   ),
                   SizedBox(
-                    width: 16,
-                    child: selected
+                    width: showCheck ? 16 : 0,
+                    child: showCheck && selected
                         ? Icon(Icons.check_rounded, size: 14, color: foreground)
                         : null,
                   ),
