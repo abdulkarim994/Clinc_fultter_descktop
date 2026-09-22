@@ -58,7 +58,7 @@ import '../appointments/appt_lifecycle.dart'
         bookingSystemOf,
         patientUpcomingAppointments;
 import '../queue/queue_screen.dart'
-    show QueueBoardScreen, queueAddDraftProvider, queueViewProvider;
+    show QueueBoardScreen, queueAddDraftProvider, queueViewProvider, queueRevProvider;
 import '../appointments/appointments_logic.dart' show to12h;
 import '../desktop/desktop_shell.dart' show desktopTabProvider;
 import '../records/analysis_actions.dart' show promptAddAnalysisToVisit;
@@ -1137,6 +1137,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   Widget build(BuildContext context) {
     final cfg = ref.watch(appConfigProvider); // مُراقب — يعيد البناء نظيفاً
     ref.watch(patientsRevProvider);
+    // م453 — حجز الدور يكتب في queue_patients لا appointments.
+    ref.watch(queueRevProvider);
     final repos = ref.watch(reposProvider);
     // ══════════════════════════════════════════════════════════════
     //  م390 — 🔴 **صفُّ المريض يُقرأ بهويّته لا باسمه وحدَه**
@@ -3228,10 +3230,27 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final rows = exact.isNotEmpty
         ? repos.appointments.getByExactPatientId(exact)
         : repos.appointments.getByPatient(name);
+    // م453 — الدور حجز أيضاً لكنه محفوظ بكيان مستقل. نطابقه بهوية الملف
+    // ونحوّله لشكل الموعد كي يستفيد من فرز/استبعاد المواعيد المنتهية نفسه.
+    final phone = _medPhone();
+    final queueRows = <JMap>[
+      for (final q in repos.queue.getByPatient(name).cast<JMap>())
+        if (_inClinic(q) &&
+            (phone.isEmpty || '${q['phone'] ?? ''}'.isEmpty ||
+                '${q['phone']}' == phone))
+          {
+            ...q,
+            'id': 'queue:${q['id']}',
+            'name': q['patient_name'],
+            'time': q['est_time'],
+            'status': '${q['state']}' == 'done' ? 'completed' : 'waiting',
+            '_bookingSource': 'queue',
+          },
+    ];
     return patientUpcomingAppointments(
-      rows.cast<JMap>(),
+      [...rows.cast<JMap>(), ...queueRows],
       name,
-      phone: _medPhone(),
+      phone: phone,
     ).cast<JMap>();
   }
 

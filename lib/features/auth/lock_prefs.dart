@@ -63,10 +63,14 @@ bool biometricPlatformSupported() => switch (defaultTargetPlatform) {
 /// نفسِه (بقاعدةٍ منقولة) يستعيدها كما كانت.
 bool biometricEnabled(LocalDb db) =>
     biometricPlatformSupported() &&
+    // م453 — البصمة تسريع فوق القفل عند البدء، لا قفل مستقل بلا شاشة قفل.
+    lockOnStartEnabled(db) &&
     '${getMetaValue(db, _kBiometricKey) ?? ''}' == '1';
 
 void setBiometricEnabled(LocalDb db, bool enabled) {
   try {
-    setMetaValue(db, _kBiometricKey, enabled ? '1' : '0', _owner(db));
+    // لا تسمح بسجل بصمة وحيد: فعّل قفل البدء أولاً (والواجهة تطلب PIN).
+    final effective = enabled && lockOnStartEnabled(db);
+    setMetaValue(db, _kBiometricKey, effective ? '1' : '0', _owner(db));
   } catch (_) {/* أفضل جهد */}
 }

@@ -108,10 +108,16 @@ List<StatementGroup> financialStatement(
   final cats = categories ?? const <String>{};
   bool catOk(String method, String kind, {bool debtPay = false}) {
     if (cats.isEmpty) return true;
-    if (cats.contains(method) || cats.contains(kind)) return true;
-    return debtPay &&
-        (cats.contains(kStatementKindDebtPay) ||
-            cats.contains(kStatementLegacyDebtCategory));
+    // م453 — النوع وطريقة الدفع بُعدان متلازمان لا OR: اختيار «علاجات»
+    // يجب ألا يمرّر دفعة تركيبات لأنها تحويل/كاش. وإذا اختيرت طريقة دفع
+    // وحدها تبقى كل الأنواع بهذه الطريقة كما كان.
+    final typeChoices = cats.where((c) => kStatementKinds.contains(c)).toSet();
+    final paymentChoices = cats.difference(typeChoices);
+    final kindOk = typeChoices.isEmpty || typeChoices.contains(kind) ||
+        (debtPay && typeChoices.contains(kStatementLegacyDebtCategory) &&
+            kind == kStatementKindDebtPay);
+    final paymentOk = paymentChoices.isEmpty || paymentChoices.contains(method);
+    return kindOk && paymentOk;
   }
 
   final tagged = <({

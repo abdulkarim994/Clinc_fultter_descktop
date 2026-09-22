@@ -3580,6 +3580,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       });
       return;
     }
+    if (!_lockOnStart) {
+      _snack('فعّل القفل عند فتح التطبيق أولاً، ثم يمكنك تفعيل الدخول بالبصمة.');
+      return;
+    }
     final ok = await _requirePinForToggle('الدخول بالبصمة');
     if (!mounted) return;
     setState(() {
