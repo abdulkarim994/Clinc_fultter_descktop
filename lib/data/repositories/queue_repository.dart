@@ -33,6 +33,22 @@ class QueueRepository extends BaseRepository {
     return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
+  /// م453 — صفوف الدور الخاصة بمريض، لعرضها في ملفه مثل الحجز التقليدي.
+  /// لا نغيّر المخطط: الدور القديم لا يحمل patient_id، فالاسم/الهاتف هما
+  /// هويته المتاحة (والملف يضيّق الهاتف عند وجوده).
+  List<Row> getByPatient(String patientName) {
+    final nm = patientName.trim();
+    if (nm.isEmpty) return const <Row>[];
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM queue_patients '
+      'WHERE _deleted = 0 AND patient_name = ?${oc.sql} '
+      'ORDER BY date ASC, est_time ASC, seq ASC',
+      [nm, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
   /// Distinct future dates (> today) that already have at least one row.
   List<String> getUpcomingDates(String today) {
     final all = getAll();
