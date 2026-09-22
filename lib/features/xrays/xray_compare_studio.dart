@@ -16,6 +16,7 @@
 library;
 
 import 'dart:convert' show base64Decode;
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -189,6 +190,15 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
     m.scaleByDouble(factor, factor, factor, 1);
     tc.value = m;
     if (mounted) setState(() => _sel = index);
+  }
+
+  // م454/د — تدوير الصورة المحددة: أزرار واضحة للهاتف والمكتب.
+  void _rotateSelected(double radians) {
+    final tc = _tcs[_sel];
+    final m = tc.value.clone();
+    m.rotateZ(radians);
+    tc.value = m;
+    if (mounted) setState(() {});
   }
 
   // ═══════════ التصدير ═══════════
@@ -385,8 +395,8 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
             const SizedBox(height: 6),
             Text(
               desktop
-                  ? 'اسحب بالفأرة وكبّر بعجلتها داخل أي صورة — والأسهم و +/− للفتحة المحددة'
-                  : 'اسحب بإصبعك داخل أي صورة لضبط القص وقرّب بإصبعين — لا حواف سوداء',
+                  ? 'اسحب بالفأرة، كبّر بعجلتها، ودوّر بالزرين — الأسهم و +/− للفتحة المحددة'
+                  : 'اسحب بإصبعك وقرّب بإصبعين، واستعمل زري التدوير للصورة المحددة',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
             ),
@@ -397,6 +407,18 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
               runSpacing: 6,
               alignment: WrapAlignment.center,
               children: [
+                _pill(
+                  key: const Key('cs-rotate-right'),
+                  icon: Icons.rotate_right_rounded,
+                  label: 'تدوير يمين',
+                  onTap: () => _rotateSelected(math.pi / 2),
+                ),
+                _pill(
+                  key: const Key('cs-rotate-left'),
+                  icon: Icons.rotate_left_rounded,
+                  label: 'تدوير يسار',
+                  onTap: () => _rotateSelected(-math.pi / 2),
+                ),
                 _pill(
                   key: const Key('cs-edit-title'),
                   icon: Icons.edit_rounded,
