@@ -20,6 +20,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -174,6 +175,20 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
     tc.value = m;
     setState(() {});
     return KeyEventResult.handled;
+  }
+
+  // م454/ج — عجلة الماوس تكبّر/تصغّر الصورة التي يقع عليها المؤشر.
+  // InteractiveViewer يتكفل بالضغط والسحب المستمر على الهاتف والمكتب؛ نضيف
+  // العجلة صراحةً لأن التمرير الافتراضي لا يوصل دائماً إلى مقياس الصورة.
+  void _wheelScale(int index, double dy) {
+    final tc = _tcs[index];
+    final factor = dy < 0 ? 1.12 : 1 / 1.12;
+    final m = tc.value.clone();
+    final next = m.getMaxScaleOnAxis() * factor;
+    if (next < .45 || next > 5) return;
+    m.scaleByDouble(factor, factor, factor, 1);
+    tc.value = m;
+    if (mounted) setState(() => _sel = index);
   }
 
   // ═══════════ التصدير ═══════════
@@ -776,18 +791,30 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(9),
-              child: InteractiveViewer(
-                transformationController: _tcs[i],
-                // لمس: سحب/قرصة، مكتب: سحب وعجلة + أسهم/+/- في لوحة المفاتيح.
-                // السماح تحت 1 يكشف الخلفية السوداء ويزيل قص السن عند الحافة.
-                minScale: .45,
-                maxScale: 5,
-                boundaryMargin: const EdgeInsets.all(double.infinity),
-                child: SizedBox.expand(
-                  // م454/ب — الأصل كاملاً، لا BoxFit.cover الذي يقص السن
-                  // قبل بدء التحريك. الفراغ داخل الإطار أسود من الحاوية.
-                  child: Image.memory(it.bytes,
-                      fit: BoxFit.contain, gaplessPlayback: true),
+              child: MouseRegion(
+                cursor: SystemMouseCursors.grab,
+                onEnter: (_) {
+                  if (_sel != i) setState(() => _sel = i);
+                },
+                child: Listener(
+                  onPointerSignal: (event) {
+                    if (event is PointerScrollEvent) _wheelScale(i, event.scrollDelta.dy);
+                  },
+                  child: InteractiveViewer(
+                    transformationController: _tcs[i],
+                    // ضغط مستمر + سحب: تحريك الصورة بالماوس/اللمس.
+                    panEnabled: true,
+                    scaleEnabled: true,
+                    minScale: .45,
+                    maxScale: 5,
+                    boundaryMargin: const EdgeInsets.all(double.infinity),
+                    child: SizedBox.expand(
+                      // م454/ب — الأصل كاملاً، لا BoxFit.cover الذي يقص السن
+                      // قبل بدء التحريك. الفراغ داخل الإطار أسود من الحاوية.
+                      child: Image.memory(it.bytes,
+                          fit: BoxFit.contain, gaplessPlayback: true),
+                    ),
+                  ),
                 ),
               ),
             ),
