@@ -851,21 +851,17 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
                   child: GestureDetector(
                     onScaleStart: (details) => _twoFingerStart(i, details),
                     onScaleUpdate: (details) => _twoFingerUpdate(i, details),
-                    child: InteractiveViewer(
-                      transformationController: _tcs[i],
-                      // GestureDetector أعلاه يملك التحويل الحر (ومنها الدوران).
-                      panEnabled: false,
-                      scaleEnabled: false,
-                    minScale: .45,
-                    maxScale: 5,
-                    boundaryMargin: const EdgeInsets.all(double.infinity),
-                    child: SizedBox.expand(
-                      // م454/ب — الأصل كاملاً، لا BoxFit.cover الذي يقص السن
-                      // قبل بدء التحريك. الفراغ داخل الإطار أسود من الحاوية.
-                      child: Image.memory(it.bytes,
-                          fit: BoxFit.contain, gaplessPlayback: true),
+                    // م454/و — التحويل يطبق مباشرةً على الصورة. InteractiveViewer
+                    // كان ينافس GestureDetector على اللمس ويمنع السحب/الدوران.
+                    child: Transform(
+                      alignment: Alignment.center,
+                      transform: _tcs[i].value,
+                      child: SizedBox.expand(
+                        // الأصل كاملاً، والفراغ داخل الإطار أسود من الحاوية.
+                        child: Image.memory(it.bytes,
+                            fit: BoxFit.contain, gaplessPlayback: true),
+                      ),
                     ),
-                  ),
                 ),
               ),
             ),
