@@ -16,6 +16,7 @@
 library;
 
 import 'dart:convert' show base64Decode;
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -91,6 +92,9 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
   int _sel = 0;
   bool _swapped = false; // للثنائي: عكس قبل/بعد.
   bool _busy = false;
+  // م454/هـ — حالة gesture التحويل الحر بإصبعين (سحب/قرصة/تدوير مستمر).
+  Matrix4? _gestureStartMatrix;
+  Offset? _gestureStartFocal;
 
   // ── الشعار ──
   static const _corners = ['tr', 'tl', 'br', 'bl'];
@@ -188,6 +192,38 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
     if (next < .45 || next > 5) return;
     m.scaleByDouble(factor, factor, factor, 1);
     tc.value = m;
+    if (mounted) setState(() => _sel = index);
+  }
+
+  // م454/د — تدوير الصورة المحددة: أزرار واضحة للهاتف والمكتب.
+  void _rotateSelected(double radians) {
+    final tc = _tcs[_sel];
+    final m = tc.value.clone();
+    m.rotateZ(radians);
+    tc.value = m;
+    if (mounted) setState(() {});
+  }
+
+  // م454/هـ — تدوير حر بإصبعين: مقدار details.rotation راديان مستمر،
+  // لذلك يمكن الوقوف على 30° أو 90° أو أي زاوية، لا خطوات ثابتة فقط.
+  void _twoFingerStart(int index, ScaleStartDetails details) {
+    _sel = index;
+    _gestureStartMatrix = _tcs[index].value.clone();
+    _gestureStartFocal = details.focalPoint;
+  }
+
+  void _twoFingerUpdate(int index, ScaleUpdateDetails details) {
+    final start = _gestureStartMatrix;
+    final focal = _gestureStartFocal;
+    if (start == null || focal == null) return;
+    final baseScale = start.getMaxScaleOnAxis();
+    final factor = (details.scale * baseScale).clamp(.45, 5.0) / baseScale;
+    final delta = details.focalPoint - focal;
+    final m = start.clone()
+      ..translateByDouble(delta.dx / baseScale, delta.dy / baseScale, 0, 1)
+      ..scaleByDouble(factor, factor, factor, 1)
+      ..rotateZ(details.rotation);
+    _tcs[index].value = m;
     if (mounted) setState(() => _sel = index);
   }
 
@@ -385,8 +421,8 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
             const SizedBox(height: 6),
             Text(
               desktop
-                  ? 'اسحب بالفأرة وكبّر بعجلتها داخل أي صورة — والأسهم و +/− للفتحة المحددة'
-                  : 'اسحب بإصبعك داخل أي صورة لضبط القص وقرّب بإصبعين — لا حواف سوداء',
+                  ? 'اسحب بالفأرة، كبّر بعجلتها، ودوّر بالزرين — الأسهم و +/− للفتحة المحددة'
+                  : 'اسحب بإصبعك وقرّب بإصبعين، واستعمل زري التدوير للصورة المحددة',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
             ),
@@ -397,6 +433,18 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
               runSpacing: 6,
               alignment: WrapAlignment.center,
               children: [
+                _pill(
+                  key: const Key('cs-rotate-right'),
+                  icon: Icons.rotate_right_rounded,
+                  label: 'تدوير يمين',
+                  onTap: () => _rotateSelected(math.pi / 2),
+                ),
+                _pill(
+                  key: const Key('cs-rotate-left'),
+                  icon: Icons.rotate_left_rounded,
+                  label: 'تدوير يسار',
+                  onTap: () => _rotateSelected(-math.pi / 2),
+                ),
                 _pill(
                   key: const Key('cs-edit-title'),
                   icon: Icons.edit_rounded,
@@ -800,11 +848,14 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
                   onPointerSignal: (event) {
                     if (event is PointerScrollEvent) _wheelScale(i, event.scrollDelta.dy);
                   },
-                  child: InteractiveViewer(
-                    transformationController: _tcs[i],
-                    // ضغط مستمر + سحب: تحريك الصورة بالماوس/اللمس.
-                    panEnabled: true,
-                    scaleEnabled: true,
+                  child: GestureDetector(
+                    onScaleStart: (details) => _twoFingerStart(i, details),
+                    onScaleUpdate: (details) => _twoFingerUpdate(i, details),
+                    child: InteractiveViewer(
+                      transformationController: _tcs[i],
+                      // GestureDetector أعلاه يملك التحويل الحر (ومنها الدوران).
+                      panEnabled: false,
+                      scaleEnabled: false,
                     minScale: .45,
                     maxScale: 5,
                     boundaryMargin: const EdgeInsets.all(double.infinity),
@@ -820,6 +871,7 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
             ),
           ),
         ),
+      ),
       ),
       const SizedBox(height: 4),
       // ── النص التحريري تحت الصورة (افتراضيه التاريخ) ──
