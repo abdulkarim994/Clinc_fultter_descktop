@@ -1107,6 +1107,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   bool _deletingPatients = false;
   int _deleteProgress = 0;
   int _deleteTotal = 0;
+  bool _cancelPatientDelete = false;
 
   @override
   void initState() {
@@ -1658,11 +1659,14 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       _deletingPatients = true;
       _deleteProgress = 0;
       _deleteTotal = pts.length;
+      _cancelPatientDelete = false;
     });
-    // نسلّم إطاراً للواجهة قبل عمل الحذف المتزامن الثقيل حتى يظهر التقدم.
-    await Future<void>.delayed(Duration.zero);
+    // ننتظر إطاراً مرئياً فعلياً، لا مجرد microtask، كي لا يقفز الحذف
+    // السريع من التأكيد إلى «تم الحذف» بلا أن يرى المالك التقدم.
+    await WidgetsBinding.instance.endOfFrame;
     var deleted = 0;
     for (final p in pts) {
+      if (_cancelPatientDelete) break;
       // نفس مسار الحذف الكامل: الهوية + العيادة + رقم الملف الدقيق.
       final source = patientRenameSource(
         repos,
@@ -1687,8 +1691,9 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       deleted++;
       if (mounted) {
         setState(() => _deleteProgress = deleted);
-        // يتيح رسم «جار حذف n من N» وحركته بين مريض وآخر.
-        await Future<void>.delayed(Duration.zero);
+        // م453/ب — نافذة مرئية بين المرضى (وليست تأخيراً صفرياً لا يرسمه
+        // Flutter). 280ms يكفي للقراءة والحركة ويتيح زر الإلغاء.
+        await Future<void>.delayed(const Duration(milliseconds: 280));
       }
     }
     if (!mounted) return;
@@ -1701,7 +1706,9 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     unawaited(meter.reportUp());
     showAppToast(
       context,
-      deleted == 1 ? 'تم حذف ملف المريض' : 'تم حذف $deleted ملفات مرضى',
+      _cancelPatientDelete
+          ? 'تم إيقاف الحذف — حُذف $deleted من أصل ${pts.length}'
+          : (deleted == 1 ? 'تم حذف ملف المريض' : 'تم حذف $deleted ملفات مرضى'),
     );
   }
 
@@ -1738,6 +1745,11 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
               key: const Key('patients-delete-progress-text'),
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
             ),
+          ),
+          TextButton(
+            key: const Key('patients-delete-cancel'),
+            onPressed: () => setState(() => _cancelPatientDelete = true),
+            child: const Text('إلغاء'),
           ),
         ]),
       );

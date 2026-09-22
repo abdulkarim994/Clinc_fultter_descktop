@@ -16,8 +16,12 @@ void main() {
         reason: '🔴 صور R2 يجب أن تدخل طابور الحذف');
     expect(src.contains(r"'جارٍ حذف $_deleteProgress من أصل $_deleteTotal'"), isTrue);
     expect(src.contains('patients-delete-progress'), isTrue);
-    expect(src.contains('await Future<void>.delayed(Duration.zero)'), isTrue,
-        reason: '🔴 يجب تسليم إطار للواجهة بين المرضى لا تجميد الشاشة');
+    expect(src.contains('WidgetsBinding.instance.endOfFrame'), isTrue,
+        reason: '🔴 يجب إظهار شريط التقدم في إطار مرئي قبل أول حذف');
+    expect(src.contains('Duration(milliseconds: 280)'), isTrue,
+        reason: '🔴 يجب أن يبقى التقدم مرئياً بين المرضى');
+    expect(src.contains('patients-delete-cancel'), isTrue,
+        reason: '🔴 الحذف المتعدد يحتاج زر إلغاء');
     expect(src.contains('patientsRevProvider.notifier).state++'), isTrue,
         reason: '🔴 بعد الحذف يجب إبطال قائمة المرضى كي لا تبقى بطاقات يتيمة');
   });
