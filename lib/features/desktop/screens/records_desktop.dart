@@ -796,6 +796,12 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     )[_kClinicStripExpandedKey];
     final clinicStripExpanded =
         _clinicStripExpanded ?? (savedExpanded is bool ? savedExpanded : false);
+    final showingClinicGateway = _clinicFilter == null &&
+        !_showAllPatients &&
+        !_selectMode &&
+        _searchCtl.text.trim().isEmpty &&
+        !_debtOnly &&
+        !_showArchived;
 
     // منطقة الاختصارات اللوحية: Ctrl+F للبحث وأسهم التنقل.
     return CallbackShortcuts(
@@ -833,9 +839,15 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
           masterWidth: 440,
           minMasterWidth: 360,
           maxMasterWidth: 540,
-          emptyIcon: Icons.person_search_rounded,
-          emptyTitle: 'اختر مريضاً لعرض التفاصيل',
-          emptyHint: 'انقر على مريض من القائمة على اليمين',
+          emptyIcon: showingClinicGateway
+              ? Icons.home_work_outlined
+              : Icons.person_search_rounded,
+          emptyTitle: showingClinicGateway
+              ? 'اختر عيادة لعرض المرضى'
+              : 'اختر مريضاً لعرض التفاصيل',
+          emptyHint: showingClinicGateway
+              ? 'انقر على عيادة من اليمين أو امسح باركود الملف'
+              : 'انقر على مريض من القائمة على اليمين',
           master: _MasterPanel(
             searchCtl: _searchCtl,
             searchFocus: _searchFocus,

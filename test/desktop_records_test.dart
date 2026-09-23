@@ -158,6 +158,7 @@ void main() {
       (tester) async {
     await boot(tester, showAllPatients: false);
     expect(find.byKey(const Key('dr-clinics-gateway')), findsOneWidget);
+    expect(find.text('اختر عيادة لعرض المرضى'), findsOneWidget);
     expect(find.byKey(const Key('dr-clinic-card-ع1')), findsOneWidget);
     expect(find.byKey(const Key('dr-patient-card-أحمد الزبير')), findsNothing);
     final clinic = find.byKey(const Key('dr-clinic-card-ع1'));
