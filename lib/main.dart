@@ -27,11 +27,12 @@ import 'features/desktop/desktop_gate.dart' show isDesktopPlatform;
 import 'features/desktop/security/temp_cleaner.dart' show sweepEphemeral;
 import 'features/login/login_screen.dart';
 
-/// م455 — شريط حالة فاتح وأيقونات داكنة واضحة على الهاتف.
+/// م44 — نمط شريط النظام الأصلي: شفاف ليكمل تدرج الهيدر الأخضر إلى أعلى
+/// الشاشة، بأيقونات فاتحة فوق الخلفية الداكنة.
 const kDentalSystemUiStyle = SystemUiOverlayStyle(
-  statusBarColor: Color(0xFFF5F3EA),
-  statusBarIconBrightness: Brightness.dark,
-  statusBarBrightness: Brightness.light,
+  statusBarColor: Colors.transparent,
+  statusBarIconBrightness: Brightness.light,
+  statusBarBrightness: Brightness.dark,
   systemNavigationBarColor: Color(0xFF0A3024),
   systemNavigationBarIconBrightness: Brightness.light,
 );
