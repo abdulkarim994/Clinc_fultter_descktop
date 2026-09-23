@@ -31,6 +31,7 @@ import 'package:dental_clinic_flutter/features/patients/patient_profile_screen.d
 import 'package:dental_clinic_flutter/main.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart' hide Row;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dental_clinic_flutter/features/patients/file_code_scan.dart'
     show kFileCodeSearchHint;
@@ -203,6 +204,52 @@ void main() {
     expect(find.byType(PatientProfileScreen), findsOneWidget);
     expect(find.byType(DesktopShell), findsOneWidget);
     expect(find.text('أحمد الزبير'), findsWidgets);
+  });
+
+  testWidgets('م458 — Ctrl+Shift+B يفتح السجلات ويركز حقل الماسح',
+      (tester) async {
+    await boot(tester, showAllPatients: false);
+    await tester.tap(find.byKey(const Key('desk-tab-home')));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byKey(const Key('dr-patient-search')), findsNothing);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump(const Duration(milliseconds: 300));
+    final search = find.byKey(const Key('dr-patient-search'));
+    expect(search, findsOneWidget);
+    expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
+    expect(find.byKey(const Key('desk-scanner-diagnostic')), findsNothing);
+  });
+
+  testWidgets('م458 — اختبار USB يعرض المحارف ثم Enter ولا يفتح مريضاً',
+      (tester) async {
+    await boot(tester, showAllPatients: false);
+    await tester.tap(find.byKey(const Key('dr-scanner-test')));
+    await tester.pumpAndSettle();
+    final testField = find.byKey(const Key('desk-scanner-test-input'));
+    expect(testField, findsOneWidget);
+    expect(tester.widget<TextField>(testField).focusNode!.hasFocus, isTrue);
+    await tester.enterText(testField, '101AB');
+    await tester.pump();
+    expect(find.textContaining('وصلت 5 محارف، لكن لم يصل Enter'),
+        findsOneWidget);
+    expect(find.byType(PatientProfileScreen), findsNothing);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(find.textContaining('نجح الاختبار: وصلت 5 محارف ثم Enter'),
+        findsOneWidget);
+    expect(find.byType(PatientProfileScreen), findsNothing);
+    expect(tester.widget<TextField>(find.byKey(const Key('dr-patient-search')))
+        .controller!.text, isEmpty);
+    await tester.tap(find.byKey(const Key('desk-scanner-test-reset')));
+    await tester.pump();
+    expect(find.textContaining('بانتظار المسح'), findsOneWidget);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(find.textContaining('وصل Enter دون رمز'), findsOneWidget);
   });
 
   testWidgets('فتح تبويب السجلات يعرض رسالة «اختر مريضاً لعرض التفاصيل»', (

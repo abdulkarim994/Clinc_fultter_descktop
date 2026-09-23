@@ -68,6 +68,8 @@ import '../desktop_prefs.dart' show desktopPrefsProvider, saveDesktopPref;
 import '../desktop_shell.dart' show desktopTabProvider;
 import '../widgets/context_menu.dart' show CtxItem, ContextMenuRegion;
 import '../widgets/split_view.dart' show DesktopSplitView, DetailHost;
+import '../widgets/scanner_diagnostic_dialog.dart'
+    show showDesktopScannerDiagnostic;
 import '../../../core/widgets/app_toast.dart' show showAppToast;
 
 // ── ثوابت الحجم ─────────────────────────────────────────────────────────────
@@ -1576,7 +1578,16 @@ class _SearchField extends ConsumerWidget {
               style: const TextStyle(fontSize: 13),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
+          Tooltip(
+            message: 'اختبار قارئ USB-HID (لا يفتح ملفاً)',
+            child: IconButton(
+              key: const Key('dr-scanner-test'),
+              icon: const Icon(Icons.usb_rounded, size: 19),
+              onPressed: () => showDesktopScannerDiagnostic(context),
+            ),
+          ),
+          const SizedBox(width: 4),
           // ── قمع الأدوات الواحد (توأم قمع الهاتف cp-tools): نمط البحث +
           // الفرز الخمسة + فلتر الدين + إظهار المؤرشفين. يتلوّن بالأحمر عند
           // تفعيل فلتر الدين كالهاتف. ──
