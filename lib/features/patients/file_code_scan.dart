@@ -62,8 +62,9 @@ import 'patients_tab.dart' show patientsRevProvider;
 void _openFileCodeRow(
   BuildContext context,
   WidgetRef ref,
-  Map<String, Object?> row,
-) {
+  Map<String, Object?> row, {
+  void Function(Map<String, Object?> row)? onOpenRow,
+}) {
   final id = '${row['id'] ?? ''}'.trim();
   final name = '${row['name'] ?? ''}'.trim();
   if (id.isEmpty || name.isEmpty) {
@@ -72,6 +73,12 @@ void _openFileCodeRow(
       'الملف المطابق ناقص الهوية — لم نفتح ملفاً آخر. '
       'أكمل المزامنة ثم أعد البحث',
     );
+    return;
+  }
+  if (onOpenRow != null) {
+    // توأم المكتب يفتح الملف الدقيق في اللوحة اليسرى؛ الهاتف يبقى على
+    // مسار فتحه القديم. المعرّف تأكد أعلاه ولم يُختر من الاسم وحده.
+    onOpenRow(row);
     return;
   }
   final phone = normPhone(row['phone']);
@@ -108,6 +115,7 @@ FileCodeSubmitOutcome handleFileCodeSubmit(
   WidgetRef ref,
   String raw, {
   VoidCallback? onConsumed,
+  void Function(Map<String, Object?> row)? onOpenRow,
 }) {
   final repos = ref.read(reposProvider);
   final res = lookupFileCode(repos.patients, raw);
@@ -120,12 +128,12 @@ FileCodeSubmitOutcome handleFileCodeSubmit(
       onConsumed?.call();
       // المفردةُ المشتركةُ نفسُها التي تفتح الملفَّ من كلِّ شاشةٍ ماليّة
       // (م379) ⇒ لا مسلكَ فتحٍ ثانياً يتباعد عند أوّل إصلاح.
-      _openFileCodeRow(context, ref, res.soleRow!);
+      _openFileCodeRow(context, ref, res.soleRow!, onOpenRow: onOpenRow);
       return FileCodeSubmitOutcome.handled;
 
     case FileCodeLookupKind.many:
       onConsumed?.call();
-      _showConflict(context, ref, res);
+      _showConflict(context, ref, res, onOpenRow: onOpenRow);
       return FileCodeSubmitOutcome.handled;
 
     case FileCodeLookupKind.none:
@@ -133,7 +141,8 @@ FileCodeSubmitOutcome handleFileCodeSubmit(
       // م384 — 🔴 **لا يُقال «لا يوجد» قبل سؤال الخادم.** المحليُّ لم يجد،
       //  فيُسأل الحسابُ في السحابة — والحوارُ يُبنى على جوابه لا على غيابه.
       //  (وهذا نصُّ مطلبِ المالك: «لا تكتفِ بالبحث المحليِّ وتعتبره إكمالاً».)
-      unawaited(_askServerThenTell(context, ref, res.code!));
+      unawaited(_askServerThenTell(context, ref, res.code!,
+          onOpenRow: onOpenRow));
       return FileCodeSubmitOutcome.handled;
 
     // الحالتان السحابيّتان لا تصلان من [lookupFileCode] المحليّة — تُنتَجان
@@ -154,8 +163,9 @@ FileCodeSubmitOutcome handleFileCodeSubmit(
 Future<void> _askServerThenTell(
   BuildContext context,
   WidgetRef ref,
-  String code,
-) async {
+  String code, {
+  void Function(Map<String, Object?> row)? onOpenRow,
+}) async {
   final repos = ref.read(reposProvider);
   Object? transport;
   try {
@@ -203,9 +213,9 @@ Future<void> _askServerThenTell(
   switch (res.kind) {
     case FileCodeLookupKind.one:
       // وصل الصفُّ بمزامنةٍ في أثناء السؤال — حالةٌ سعيدةٌ نادرة.
-      _openFileCodeRow(context, ref, res.soleRow!);
+      _openFileCodeRow(context, ref, res.soleRow!, onOpenRow: onOpenRow);
     case FileCodeLookupKind.many:
-      await _showConflict(context, ref, res);
+      await _showConflict(context, ref, res, onOpenRow: onOpenRow);
     case FileCodeLookupKind.none:
       await _showNotFound(context, ref, res.code ?? code);
     case FileCodeLookupKind.onServer:
@@ -262,8 +272,9 @@ void _showFileCodeInfo(BuildContext context, FileCodeLookupResult res) {
 Future<void> _showConflict(
   BuildContext context,
   WidgetRef ref,
-  FileCodeLookupResult res,
-) => showDialog<void>(
+  FileCodeLookupResult res, {
+  void Function(Map<String, Object?> row)? onOpenRow,
+}) => showDialog<void>(
   context: context,
   builder: (dCtx) => AlertDialog(
     key: const Key('file-code-conflict'),
@@ -297,7 +308,7 @@ Future<void> _showConflict(
               ),
               onTap: () {
                 Navigator.pop(dCtx);
-                _openFileCodeRow(context, ref, patient);
+                _openFileCodeRow(context, ref, patient, onOpenRow: onOpenRow);
               },
             ),
         ],
