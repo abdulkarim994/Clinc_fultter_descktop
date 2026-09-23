@@ -24,6 +24,7 @@ import 'data/db/db_boot.dart';
 import 'data/db/secure_key_store.dart';
 import 'features/auth/post_login_gate.dart';
 import 'features/desktop/desktop_gate.dart' show isDesktopPlatform;
+import 'features/queue/queue_routes.dart' show QueueBoardRouteObserver;
 import 'features/desktop/security/temp_cleaner.dart' show sweepEphemeral;
 import 'features/login/login_screen.dart';
 
@@ -36,6 +37,19 @@ const kDentalSystemUiStyle = SystemUiOverlayStyle(
   systemNavigationBarColor: Color(0xFF0A3024),
   systemNavigationBarIconBrightness: Brightness.light,
 );
+
+/// شاشة الدور فقط: أيقونات ونص زيتي داكن على خلفيتها الفاتحة الحالية.
+/// لا نغيّر statusBarColor أو أي حقل آخر، وتبقى بقية الشاشات كما كانت.
+SystemUiOverlayStyle statusBarStyleForQueueBooking(
+  SystemUiOverlayStyle base, {
+  required bool isQueueBooking,
+}) =>
+    isQueueBooking
+        ? base.copyWith(
+            statusBarIconBrightness: Brightness.dark,
+            statusBarBrightness: Brightness.light,
+          )
+        : base;
 
 /// بعض الأنظمة تعيد ضبط نمط الشريط عند العودة من الخلفية — يعاد تأكيده
 /// عند كل استئناف (سبب «تحول الخط من الأبيض للأسود عند التصغير»).
@@ -173,6 +187,24 @@ class DentalApp extends ConsumerStatefulWidget {
 
 class _DentalAppState extends ConsumerState<DentalApp> {
   bool _wasGlass = false;
+  final _queueRouteObserver = QueueBoardRouteObserver();
+
+  @override
+  void initState() {
+    super.initState();
+    _queueRouteObserver.queueBoardVisible.addListener(_onQueueRouteVisibility);
+  }
+
+  void _onQueueRouteVisibility() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _queueRouteObserver.queueBoardVisible.removeListener(_onQueueRouteVisibility);
+    _queueRouteObserver.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -194,7 +226,18 @@ class _DentalAppState extends ConsumerState<DentalApp> {
     final glassChanged = glass != _wasGlass;
     _wasGlass = glass;
     final classic = buildAppTheme(dark: isDark);
-    final systemStyle = glass ? GlassColors.systemUiStyle : kDentalSystemUiStyle;
+    final baseSystemStyle = glass ? GlassColors.systemUiStyle : kDentalSystemUiStyle;
+    // م455/ج — شاشة الدور الفاتحة Route مستقلة فوق تبويب الحجوزات.
+    // جذر MaterialApp وحده يغطي مساحة شريط النظام: نغيّر لون الأيقونات
+    // حين QueueBoardScreen هي الـRoute الأعلى فقط، لا في شاشة العيادات
+    // خلفها، ولا في الملف أو الإعدادات، ولا نغيّر خلفية الشريط الشفافة.
+    final queueBookingVisible = auth is SignedIn &&
+        !isDesktopPlatform() &&
+        _queueRouteObserver.queueBoardVisible.value;
+    final systemStyle = statusBarStyleForQueueBooking(
+      baseSystemStyle,
+      isQueueBooking: queueBookingVisible,
+    );
     _systemUiGuard.updateStyle(systemStyle);
     return MaterialApp(
       // Avoid interpolating incompatible palettes; retain classic transitions.
@@ -203,6 +246,7 @@ class _DentalAppState extends ConsumerState<DentalApp> {
           ? Duration.zero
           : kThemeAnimationDuration,
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        key: const Key('app-system-ui-region'),
         // م43 — تثبيت النمط على مستوى الشجرة كلها (كل الشاشات والمسارات).
         value: systemStyle,
         child: MediaQuery(
@@ -215,6 +259,7 @@ class _DentalAppState extends ConsumerState<DentalApp> {
         ),
       ),
       title: 'DENTSHINE',
+      navigatorObservers: [_queueRouteObserver],
       debugShowCheckedModeBanner: false,
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar'), Locale('en')],
