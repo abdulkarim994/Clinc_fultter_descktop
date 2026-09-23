@@ -9,6 +9,7 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/utils/js_compat.dart' show jsNumOr0, jsOr;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -77,6 +78,9 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
       TextEditingController(text: widget.phone);
   late final TextEditingController _notesCtl =
       TextEditingController(text: widget.notes);
+  final _timeCtl = TextEditingController();
+  final _durationCtl = TextEditingController();
+  bool _timeEditedManually = false;
   final _nameFocus = FocusNode();
   final _phoneFocus = FocusNode();
   final _notesFocus = FocusNode();
@@ -88,6 +92,8 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
     _nameCtl.dispose();
     _phoneCtl.dispose();
     _notesCtl.dispose();
+    _timeCtl.dispose();
+    _durationCtl.dispose();
     _nameFocus.dispose();
     _phoneFocus.dispose();
     _notesFocus.dispose();
@@ -128,14 +134,34 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
       _nameFocus.requestFocus();
       return;
     }
-    final added = ref.read(queueViewProvider.notifier).quickAdd(
+    final time = _timeCtl.text.trim();
+    final timeParts = time.split(':');
+    final hour = timeParts.length == 2 ? int.tryParse(timeParts[0]) : null;
+    final minute = timeParts.length == 2 ? int.tryParse(timeParts[1]) : null;
+    if (hour == null || minute == null || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      _snack('أدخل وقتاً صحيحاً بصيغة ساعة:دقيقة');
+      return;
+    }
+    final duration = int.tryParse(_durationCtl.text.trim());
+    if (duration == null || duration < 1 || duration > 360) {
+      _snack('أدخل مدة علاج من دقيقة إلى 360 دقيقة');
+      return;
+    }
+    final notifier = ref.read(queueViewProvider.notifier);
+    final added = notifier.quickAdd(
           name: _nameCtl.text,
           phone: _phoneCtl.text,
           status: _status,
           notes: _notesCtl.text,
+          estimatedTime: _timeEditedManually ? time : null,
+          durationMin: duration,
         );
     if (added != null) {
-      setState(() => _added++);
+      setState(() {
+        _added++;
+        _timeEditedManually = false;
+        _timeCtl.text = notifier.nextEstimatedTime();
+      });
       _snack('تمت الإضافة');
     }
     _nameCtl.clear();
@@ -162,7 +188,14 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
   @override
   Widget build(BuildContext context) {
     final view = ref.watch(queueViewProvider);
+    final queue = ref.read(queueViewProvider.notifier);
     final recentNames = _recentNames(view.clinic ?? '');
+    if (!_timeEditedManually) _timeCtl.text = queue.nextEstimatedTime();
+    if (_durationCtl.text.isEmpty) {
+      _durationCtl.text = jsNumOr0(
+        jsOr(ref.read(appConfigProvider)['queueSlotMin'], 15),
+      ).toInt().clamp(1, 360).toString();
+    }
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
@@ -236,6 +269,56 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => _save(),
               decoration: _dec('ملاحظات (اختياري)'),
+            ),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  key: const Key('queue-add-time'),
+                  controller: _timeCtl,
+                  keyboardType: TextInputType.datetime,
+                  textDirection: TextDirection.ltr,
+                  onChanged: (_) => _timeEditedManually = true,
+                  decoration: _dec('الوقت المتوقع (HH:MM)'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 112,
+                child: TextField(
+                  key: const Key('queue-add-duration'),
+                  controller: _durationCtl,
+                  keyboardType: TextInputType.number,
+                  textDirection: TextDirection.ltr,
+                  decoration: _dec('المدة (دقيقة)'),
+                ),
+              ),
+            ]),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: const Key('queue-add-time-picker'),
+                onPressed: () async {
+                  final parts = _timeCtl.text.split(':');
+                  final h = parts.length == 2 ? int.tryParse(parts[0]) : null;
+                  final m = parts.length == 2 ? int.tryParse(parts[1]) : null;
+                  final initial = h != null && m != null && h >= 0 && h < 24 && m >= 0 && m < 60
+                      ? TimeOfDay(hour: h, minute: m)
+                      : TimeOfDay.now();
+                  final picked = await showTimePicker(
+                    context: context,
+                    initialTime: initial,
+                  );
+                  if (picked == null || !mounted) return;
+                  setState(() {
+                    _timeEditedManually = true;
+                    _timeCtl.text = '${picked.hour.toString().padLeft(2, '0')}:'
+                        '${picked.minute.toString().padLeft(2, '0')}';
+                  });
+                },
+                icon: const Icon(Icons.schedule_rounded, size: 16),
+                label: const Text('اختيار الساعة'),
+              ),
             ),
             const SizedBox(height: 10),
             Wrap(spacing: 6, runSpacing: 6, children: [
