@@ -27,14 +27,11 @@ import 'features/desktop/desktop_gate.dart' show isDesktopPlatform;
 import 'features/desktop/security/temp_cleaner.dart' show sweepEphemeral;
 import 'features/login/login_screen.dart';
 
-/// م44 — نمط شريط النظام الثابت: شريط **شفاف** فيتصل تدرج هيدر الصدفة
-/// من أول بكسل (لون واحد بلا فاصل — كان اللون المعتم في v18 يفصل بين
-/// الشريط والتدرج الأفتح)، والأيقونات **بيضاء دائماً** — الشاشات الفاتحة
-/// (ملف المريض) ترسم شريحتها العلوية بنفسها بتدرج الهوية.
+/// م455 — شريط حالة فاتح وأيقونات داكنة واضحة على الهاتف.
 const kDentalSystemUiStyle = SystemUiOverlayStyle(
-  statusBarColor: Colors.transparent, // متصل بالهيدر — بلا فاصل
-  statusBarIconBrightness: Brightness.light, // أندرويد: أيقونات بيضاء
-  statusBarBrightness: Brightness.dark, // iOS: نص أبيض
+  statusBarColor: Color(0xFFF5F3EA),
+  statusBarIconBrightness: Brightness.dark,
+  statusBarBrightness: Brightness.light,
   systemNavigationBarColor: Color(0xFF0A3024),
   systemNavigationBarIconBrightness: Brightness.light,
 );

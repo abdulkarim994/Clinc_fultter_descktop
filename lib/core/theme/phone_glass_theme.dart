@@ -82,9 +82,9 @@ class GlassColors extends ThemeExtension<GlassColors> {
       : BrandColors.brandGradient;
 
   static const systemUiStyle = SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.light,
-    statusBarBrightness: Brightness.dark,
+    statusBarColor: Color(0xFFF5F3EA),
+    statusBarIconBrightness: Brightness.dark,
+    statusBarBrightness: Brightness.light,
     systemNavigationBarColor: Color(0xFF06152F),
     systemNavigationBarIconBrightness: Brightness.light,
   );

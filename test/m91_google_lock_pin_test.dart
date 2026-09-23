@@ -87,8 +87,8 @@ void _seedGoogleSession(
   });
   markSetupComplete(db, _googleUser.uid);
   if (pin != null) storeLockPin(db, pin);
-  if (biometric != null) setBiometricEnabled(db, biometric);
   if (lockOnStart != null) setLockOnStart(db, lockOnStart);
+  if (biometric != null) setBiometricEnabled(db, biometric);
   c.dispose();
 }
 
@@ -226,13 +226,12 @@ void main() {
         isFalse,
         reason: 'م97: مطفأ افتراضاً فلا فخّ',
       );
-      // ولو فُعِّل القفل صراحةً بلا وسيلةٍ لظهر التنبيه (شبكة أمان)…
+      // م453 — لا تُحفظ حالة قفل بدء بلا وسيلة فتح، ولا تُمكّن البصمة وحدها.
       setLockOnStart(db, true);
-      expect(lockTrapWarningDue(db), isTrue);
-      // …وبصمةٌ مفعَّلة تُسكته.
-      setBiometricEnabled(db, true);
+      expect(lockOnStartEnabled(db), isFalse);
       expect(lockTrapWarningDue(db), isFalse);
-      setBiometricEnabled(db, false);
+      setBiometricEnabled(db, true);
+      expect(biometricEnabled(db), isFalse);
       setLockOnStart(db, false);
       // جلسة مستعادة (لا دخول صريح) ⇒ لا حوار.
       expect(postLoginPinOfferDue(db, justLoggedIn: false), isFalse);
@@ -292,10 +291,10 @@ void main() {
       );
     });
 
-    testWidgets('البصمة تُعرض وتعمل **وحدها** بلا مُتحقِّق — جوهر الإصلاح', (
+    testWidgets('البصمة تعمل بعد الرمز وقفل البدء، لا تعمل منفردة', (
       tester,
     ) async {
-      _seedGoogleSession(tmp, biometric: true, lockOnStart: true);
+      _seedGoogleSession(tmp, pin: '2468', biometric: true, lockOnStart: true);
       final fake = _FakeBiometric(available: true, willSucceed: true);
       await _pumpApp(
         tester,
@@ -303,8 +302,7 @@ void main() {
         // م133 — `staffAdminSession()` مكرَّر مع ما تُدرجه `_pumpApp` ذاتياً.
         overrides: [biometricAuthProvider.overrideWithValue(fake)],
       );
-      // م91: قفل الإقلاع يشمل حالة البصمة-فقط (كان يتخطى صامتاً)…
-      // …والبصمة عُرضت فوراً فنجحت فرُفع القفل.
+      // قفل الإقلاع فعّال، والبصمة اختيارية فوق رمز PIN محفوظ؛ نجحت فرفعت القفل.
       expect(
         fake.authCalls,
         greaterThanOrEqualTo(1),
@@ -321,7 +319,7 @@ void main() {
     testWidgets('فشل البصمة لا يحبس: الزر باقٍ للإعادة والخروج متاح', (
       tester,
     ) async {
-      _seedGoogleSession(tmp, biometric: true, lockOnStart: true);
+      _seedGoogleSession(tmp, pin: '2468', biometric: true, lockOnStart: true);
       final fake = _FakeBiometric(available: true, willSucceed: false);
       await _pumpApp(
         tester,
@@ -335,7 +333,8 @@ void main() {
         reason: 'م91: قفل الإقلاع انعقد لمفعِّل البصمة بلا رمز',
       );
       expect(find.byKey(const Key('idle-lock-biometric')), findsOneWidget);
-      expect(find.byKey(const Key('idle-lock-field')), findsNothing);
+      expect(find.byKey(const Key('idle-lock-field')), findsOneWidget,
+          reason: 'PIN يبقى بديلاً بعد إخفاق البصمة');
       expect(find.byKey(const Key('idle-lock-signout')), findsOneWidget);
     });
   });

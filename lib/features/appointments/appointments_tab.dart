@@ -35,6 +35,8 @@ import '../../data/repositories/patients_repository.dart'
     show patientKeyFor, clinicKeyFor;
 import '../patients/patients_tab.dart'
     show patientSearchProvider, patientsRevProvider;
+import '../patients/patients_logic.dart' show activityPageNames;
+import 'recent_patient_name_field.dart';
 import '../shell/app_shell.dart' show activeTabProvider;
 import '../finance/money_tables.dart' show moneyTablesProvider;
 import 'appointments_table.dart' show appointmentsTableProvider;
@@ -1784,6 +1786,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
         TextEditingController(text: '${src['service'] ?? ''}');
     final notesCtl =
         TextEditingController(text: '${src['notes'] ?? ''}');
+    final nameFocus = FocusNode();
     final dur = jsNumOr0(src['durationMin']).toInt();
     final durationCtl =
         TextEditingController(text: dur > 0 ? '$dur' : (isBreak ? '30' : ''));
@@ -1837,33 +1840,68 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     color: GlassColors.of(context).brand600, width: 1.3)),
           ),
         );
+        final recentNamesCache = <String, List<String>>{};
         return StatefulBuilder(builder: (sheetCtx, setSheet) {
           // م220 — القراءاتُ الأربعُ رُفعت فوق `showModalBottomSheet`.
 
-          // م167/ب — اقتراحات مرضى العيادة المختارة فقط (قرار المالك):
-          // عند تعدد العيادات واختيار عيادةٍ تُفلتر المصادر الثلاثة بها؛
-          // عيادة واحدة ⇒ كل المرضى (توافق خلفي مع الصفوف القديمة).
+          // م455 — آخر عشرة مرضى من سجل العيادة مرتبةً بالنشاط. تُستخدم
+          // للسهم وللبحث في الحقل نفسه، بلا تحميل القائمة كلها تحت الحقل.
+          List<String> recentClinicNames() {
+            final scope = clinics.length > 1
+                ? (wClinic.isEmpty || wClinic == kNoClinic
+                    ? clinics
+                    : <String>[wClinic])
+                : clinics;
+            final cacheKey = scope.join('\u0000');
+            return recentNamesCache.putIfAbsent(cacheKey, () {
+              final order = <({String name, Object? date, Object? activityAt})>[];
+              for (final c in scope) {
+                order.addAll(repos.patients.clinicOrderRows(c));
+              }
+              return activityPageNames(order, limit: order.length)
+                  .take(10)
+                  .toList();
+            });
+          }
+
           List<JMap> clinicSuggest(String q) {
             final qt = q.trim();
-            if (qt.length < 2) return const [];
-            final strict = clinics.length > 1 &&
-                wClinic.isNotEmpty &&
-                wClinic != kNoClinic;
-            bool inClinic(JMap r) =>
-                !strict ||
-                '${jsOr(r['clinic'], jsOr(r['clinic_id'], ''))}' == wClinic;
-            final seen = <String>{};
-            final out = <JMap>[];
-            for (final r in [...records, ...prosthetics, ...appointments]) {
-              final nm = '${r['name'] ?? ''}';
-              if (nm.isEmpty || !inClinic(r) || !fuzzyMatch(qt, nm)) {
-                continue;
+            if (qt.isEmpty) return const [];
+            final names = recentClinicNames()
+                .where((name) => fuzzyMatch(qt, name))
+                .take(10);
+            return [
+              for (final nm in names)
+                {
+                  'name': nm,
+                  'phone': phoneForName(nm,
+                      records: records,
+                      prosthetics: prosthetics,
+                      debts: debts,
+                      appointments: appointments),
+                },
+            ];
+          }
+
+          void selectPatientName(String selectedName) {
+            setSheet(() {
+              nameCtl.text = selectedName;
+              suggestions = [];
+              final phone = phoneForName(selectedName,
+                  records: records,
+                  prosthetics: prosthetics,
+                  debts: debts,
+                  appointments: appointments);
+              if (phone.isNotEmpty) phoneCtl.text = phone;
+              if (serviceCtl.text.trim().isEmpty) {
+                final recs = [
+                  for (final r in records)
+                    if (r['name'] == selectedName && jsTruthy(r['service'])) r,
+                ]..sort((a, b) => '${b['date'] ?? ''}'
+                    .compareTo('${a['date'] ?? ''}'));
+                if (recs.isNotEmpty) serviceCtl.text = '${recs.first['service']}';
               }
-              if (!seen.add(nm)) continue;
-              out.add({'name': nm, 'phone': '${r['phone'] ?? ''}'});
-              if (out.length >= 5) break;
-            }
-            return out;
+            });
           }
 
           // صفوف يوم/عيادة الهدف — لتعطيل الأوقات المشغولة في الشبكة.
@@ -2204,9 +2242,12 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                       _wizH('المريض *'),
                       Row(children: [
                         Expanded(
-                          child: TextField(
-                            key: const Key('appt-name'),
+                          child: RecentPatientNameField(
+                            fieldId: 'appt-name',
                             controller: nameCtl,
+                            focusNode: nameFocus,
+                            recentNames: recentClinicNames(),
+                            onSelected: selectPatientName,
                             style: const TextStyle(fontSize: 12),
                             decoration: const InputDecoration(
                                 isDense: true, labelText: 'اسم المريض *'),
@@ -2238,65 +2279,40 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                 color: GlassColors.of(context).gold
                                     .withValues(alpha: .25)),
                           ),
-                          child: Column(children: [
-                            for (final sg in suggestions)
-                              InkWell(
-                                key: Key('appt-suggest-${sg['name']}'),
-                                borderRadius: BorderRadius.circular(8),
-                                onTap: () => setSheet(() {
-                                  final s = '${sg['name']}';
-                                  nameCtl.text = s;
-                                  // م167/ب — الاختيار يغلق اللوحة فوراً
-                                  // (مصدر اقتراح واحد نشط).
-                                  suggestions = [];
-                                  var phone = '${sg['phone'] ?? ''}';
-                                  if (phone.isEmpty) {
-                                    phone = phoneForName(s,
-                                        records: records,
-                                        prosthetics: prosthetics,
-                                        debts: debts,
-                                        appointments: appointments);
-                                  }
-                                  if (phone.isNotEmpty) {
-                                    phoneCtl.text = phone;
-                                  }
-                                  // تعبئة الخدمة من آخر سجل للمريض.
-                                  if (serviceCtl.text.trim().isEmpty) {
-                                    final recs = [
-                                      for (final r in records)
-                                        if (r['name'] == s &&
-                                            jsTruthy(r['service']))
-                                          r,
-                                    ]..sort((a, b) =>
-                                        '${b['date'] ?? ''}'.compareTo(
-                                            '${a['date'] ?? ''}'));
-                                    if (recs.isNotEmpty) {
-                                      serviceCtl.text =
-                                          '${recs.first['service']}';
-                                    }
-                                  }
-                                }),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 6),
-                                  child: Row(children: [
-                                    Expanded(
-                                      child: Text('${sg['name']}',
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700)),
-                                    ),
-                                    if ('${sg['phone'] ?? ''}'.isNotEmpty)
-                                      Text('${sg['phone']}',
-                                          textDirection: TextDirection.ltr,
-                                          style: TextStyle(
-                                              fontSize: 11,
-                                              color: GlassColors.of(context).mut2)),
-                                  ]),
-                                ),
-                              ),
-                          ]),
+                          child: SizedBox(
+                            height: (suggestions.length.clamp(1, 4) * 44).toDouble(),
+                            child: ListView.builder(
+                              padding: EdgeInsets.zero,
+                              itemCount: suggestions.length,
+                              itemBuilder: (context, index) {
+                                final sg = suggestions[index];
+                                return InkWell(
+                                  key: Key('appt-suggest-${sg['name']}'),
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: () => selectPatientName('${sg['name']}'),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 6),
+                                    child: Row(children: [
+                                      Expanded(
+                                        child: Text('${sg['name']}',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700)),
+                                      ),
+                                      if ('${sg['phone'] ?? ''}'.isNotEmpty)
+                                        Text('${sg['phone']}',
+                                            textDirection: TextDirection.ltr,
+                                            style: TextStyle(
+                                                fontSize: 11,
+                                                color: GlassColors.of(context).mut2)),
+                                    ]),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
                         ),
                       const SizedBox(height: 8),
                       TextField(
@@ -2388,6 +2404,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       // تحرير المتحكمات بعد إغلاق الورقة بإطار (لا استخدام بعد التحرير).
       WidgetsBinding.instance.addPostFrameCallback((_) {
         nameCtl.dispose();
+        nameFocus.dispose();
         phoneCtl.dispose();
         serviceCtl.dispose();
         notesCtl.dispose();

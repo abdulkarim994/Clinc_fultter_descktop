@@ -211,8 +211,15 @@ List<String> buildTimeSlots(JMap cfg, {int stepMin = 30}) {
   final s = hhmmToMinutes(jsOr(cfg['workdayStart'], '09:00')) ?? 540;
   final e = hhmmToMinutes(jsOr(cfg['workdayEnd'], '21:00')) ?? 1260;
   final out = <String>[];
+  // م455 — وقت نهاية الدوام خيارٌ متاحٌ أيضاً كآخر موعد؛ كان المجال [s,e)
+  // فيختفي آخر وقتٍ من القائمة. workdayEnd قابل للتعديل من الإعدادات.
   for (var m = s; m < e; m += stepMin) {
     out.add(minutesToHHMM(m));
+  }
+  // أضف نهاية الدوام نفسها كآخر خيار تلقائياً حتى إن لم تقع على خطوة
+  // الثلاثين دقيقة؛ workdayEnd قابل للتعديل من إعدادات ساعات الدوام.
+  if (e >= s && (out.isEmpty || out.last != minutesToHHMM(e))) {
+    out.add(minutesToHHMM(e));
   }
   return out;
 }

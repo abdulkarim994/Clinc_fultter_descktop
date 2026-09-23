@@ -32,16 +32,22 @@ const String _kBiometricKey = 'auth.biometric_enabled';
 
 String _owner(LocalDb db) => db.getOwnerUid() ?? '';
 
+// المفتاح نفسه الذي يكتبه idle_lock؛ إبقاء القراءة هنا يتجنب اعتماداً
+// دائرياً ويحرس التفضيلات حتى لو وصل سجل قديم/مزامن مباشرة.
+bool _hasUnlockVerifier(LocalDb db) =>
+    '${getMetaValue(db, 'auth.lock_verifier') ?? ''}'.isNotEmpty;
+
 /// هل يبدأ التطبيق مقفلاً على الإقلاع البارد؟ الغياب ⇒ **لا** (م97:
 /// معطَّل حتى يفعّله المالك بعد تعيين رمزه).
 bool lockOnStartEnabled(LocalDb db) {
   final v = getMetaValue(db, _kLockOnStartKey);
-  return v != null && '$v' == '1';
+  return v != null && '$v' == '1' && _hasUnlockVerifier(db);
 }
 
 void setLockOnStart(LocalDb db, bool enabled) {
   try {
-    setMetaValue(db, _kLockOnStartKey, enabled ? '1' : '0', _owner(db));
+    final effective = enabled && _hasUnlockVerifier(db);
+    setMetaValue(db, _kLockOnStartKey, effective ? '1' : '0', _owner(db));
   } catch (_) {/* أفضل جهد */}
 }
 

@@ -175,9 +175,15 @@ void main() {
     test('الشبكة من ساعات الدوام بخطوة 30', () {
       final slots = buildTimeSlots(
           {'workdayStart': '09:00', 'workdayEnd': '11:00'});
-      expect(slots, ['09:00', '09:30', '10:00', '10:30']);
-      // الافتراضي 09:00–21:00 = 24 خانة.
-      expect(buildTimeSlots(<String, Object?>{}).length, 24);
+      expect(slots, ['09:00', '09:30', '10:00', '10:30', '11:00']);
+      // م455 — نهاية الدوام متاحة كآخر وقت؛ الافتراضي 09:00–21:00 = 25 خياراً.
+      expect(buildTimeSlots(<String, Object?>{}).length, 25);
+      expect(buildTimeSlots(<String, Object?>{}).last, '21:00');
+      expect(
+        buildTimeSlots({'workdayStart': '09:00', 'workdayEnd': '10:45'}),
+        ['09:00', '09:30', '10:00', '10:30', '10:45'],
+        reason: 'آخر وقت دوام غير الواقع على خطوة يجب أن يضاف كآخر موعد',
+      );
     });
 
     test('التداخل [الوقت، الوقت+المدة): موعد قائم يتعارض والاستراحة تحجب',
