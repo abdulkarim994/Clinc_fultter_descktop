@@ -184,6 +184,8 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       await t.tap(find.byKey(const Key('desk-tab-clinics')));
       await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('dr-show-all-patients')));
+      await t.pumpAndSettle();
       await shot(t, 'm156_desktop_records_chips');
     }, skip: !_goldens);
 

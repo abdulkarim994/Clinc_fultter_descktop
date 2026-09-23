@@ -179,7 +179,10 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       await t.tap(find.byKey(const Key('desk-tab-clinics')));
       await t.pump(const Duration(milliseconds: 400));
-      // توسيع شريط العيادات — البطاقات الصفّية الجديدة.
+      // بوابة السجلات تبدأ ببطاقات العيادات؛ «كل المرضى» يفتح الشريط
+      // القديم عند الطلب لالتقاط لوحة الفرز والمرضى معاً.
+      await t.tap(find.byKey(const Key('dr-show-all-patients')));
+      await t.pump(const Duration(milliseconds: 300));
       await t.tap(find.byKey(const Key('dr-clinic-strip-toggle')));
       await t.pumpAndSettle();
       await shot(t, 'm155_desktop_records_clinics');

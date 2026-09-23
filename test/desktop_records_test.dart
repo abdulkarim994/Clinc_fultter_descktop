@@ -56,6 +56,7 @@ void main() {
   Future<void> boot(
     WidgetTester tester, {
     void Function(ProviderContainer c, String month)? seed,
+    bool showAllPatients = true,
   }) async {
     debugForceDesktopUi = true;
     tester.view.physicalSize = const Size(1600, 1000);
@@ -145,9 +146,31 @@ void main() {
     // الانتقال لتبويب السجلات (desk-tab-clinics كما في DesktopShell).
     await tester.tap(find.byKey(const Key('desk-tab-clinics')));
     await tester.pump(const Duration(milliseconds: 300));
+    if (showAllPatients) {
+      await tester.tap(find.byKey(const Key('dr-show-all-patients')));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
   }
 
   // ── الاختبارات الأصلية ──────────────────────────────────────────────────
+
+  testWidgets('م457/ب — بوابة السجلات تعرض بطاقات العيادات أولاً',
+      (tester) async {
+    await boot(tester, showAllPatients: false);
+    expect(find.byKey(const Key('dr-clinics-gateway')), findsOneWidget);
+    expect(find.byKey(const Key('dr-clinic-card-ع1')), findsOneWidget);
+    expect(find.byKey(const Key('dr-patient-card-أحمد الزبير')), findsNothing);
+    final clinic = find.byKey(const Key('dr-clinic-card-ع1'));
+    expect(find.descendant(of: clinic, matching: find.textContaining('2 مريض')),
+        findsOneWidget);
+    await tester.tap(clinic);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('dr-patient-card-أحمد الزبير')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('dr-patient-card-أحمد الزبير')));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byType(PatientProfileScreen), findsOneWidget);
+    expect(find.byType(DesktopShell), findsOneWidget);
+  });
 
   testWidgets('م457 — بطاقة المريض المكتبية تعرض المبلغ وتفتح الملف يساراً',
       (tester) async {
@@ -167,7 +190,7 @@ void main() {
 
   testWidgets('م457 — قارئ USB من الشريط يركز البحث ويفتح الرمز باليسار',
       (tester) async {
-    await boot(tester);
+    await boot(tester, showAllPatients: false);
     await tester.tap(find.byKey(const Key('desk-tab-scan-usb')));
     await tester.pump(const Duration(milliseconds: 250));
     final search = find.byKey(const Key('dr-patient-search'));

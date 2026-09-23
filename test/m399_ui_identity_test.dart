@@ -136,6 +136,7 @@ void main() {
 
   Future<void> openEditor(WidgetTester t, String surface) async {
     if (surface == 'desktop-list') {
+      await tap(t, 'dr-clinic-card-ع1');
       await t.tap(find.text('سالم').first, buttons: kSecondaryButton);
       await t.pumpAndSettle();
       await tap(t, 'ctx-records-edit-patient');

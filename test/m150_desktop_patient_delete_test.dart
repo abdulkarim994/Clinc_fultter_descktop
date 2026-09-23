@@ -95,6 +95,8 @@ void main() {
     // تبويب «السجلات» المكتبي (id: clinics).
     await tester.tap(find.byKey(const Key('desk-tab-clinics')));
     await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byKey(const Key('dr-clinic-card-ع1')));
+    await tester.pump(const Duration(milliseconds: 300));
   }
 
   Future<void> settle(WidgetTester tester) async {
