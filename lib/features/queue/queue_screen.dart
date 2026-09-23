@@ -1669,9 +1669,9 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                           ),
                           if (!isArchive &&
                               '${row['est_time'] ?? ''}'.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: Flexible(
+                            Flexible(
+                              child: Padding(
+                                padding: const EdgeInsets.only(right: 8),
                                 child: Text(
                                   '🕐 ${fmtQueueTime12(row['est_time'])}'
                                   '${jsNumOr0(row['est_manual']) == 1 ? ' ·يدوي' : ''}',
