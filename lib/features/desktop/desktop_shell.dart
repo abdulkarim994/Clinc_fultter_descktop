@@ -180,6 +180,12 @@ class DesktopShell extends ConsumerWidget {
       for (final t in desktopTabs)
         if (desktopTabAllowed(staffU, t.id)) t,
     ];
+    final canScan = visibleTabs.any((t) => t.id == 'clinics');
+    void prepareBarcodeScan() {
+      if (!canScan) return;
+      ref.read(desktopTabProvider.notifier).state = 'clinics';
+      ref.read(desktopBarcodeFocusRequestProvider.notifier).state++;
+    }
 
     const digitKeys = [
       LogicalKeyboardKey.digit1,
@@ -199,6 +205,10 @@ class DesktopShell extends ConsumerWidget {
           SingleActivator(digitKeys[i], control: true): () =>
               ref.read(desktopTabProvider.notifier).state =
                   visibleTabs[i].id,
+        // Ctrl+Shift+B — تحضير قارئ USB-HID في حقل السجلات فقط.
+        if (canScan)
+          const SingleActivator(LogicalKeyboardKey.keyB,
+              control: true, shift: true): prepareBarcodeScan,
         // Ctrl+N — زيارة جديدة.
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
             _newVisit(context, ref),
@@ -227,6 +237,7 @@ class DesktopShell extends ConsumerWidget {
                     _DesktopSidebar(
                       tabs: visibleTabs,
                       active: active,
+                      onBarcodeScan: prepareBarcodeScan,
                       onNewVisit: (staffU == null ||
                               staffCan(staffU, 'records.add'))
                           ? () => _newVisit(context, ref)
@@ -601,11 +612,13 @@ class _DesktopSidebar extends ConsumerWidget {
   const _DesktopSidebar({
     required this.tabs,
     required this.active,
+    required this.onBarcodeScan,
     this.onNewVisit,
   });
 
   final List<DesktopTab> tabs;
   final String active;
+  final VoidCallback onBarcodeScan;
   final VoidCallback? onNewVisit;
 
   static const _gold = Color(0xFFC9A24B);
@@ -718,11 +731,8 @@ class _DesktopSidebar extends ConsumerWidget {
                           Icons.qr_code_scanner_rounded),
                       active: false,
                       collapsed: collapsed,
-                      shortcutHint: 'USB · Enter',
-                      onTap: () {
-                        ref.read(desktopTabProvider.notifier).state = 'clinics';
-                        ref.read(desktopBarcodeFocusRequestProvider.notifier).state++;
-                      },
+                      shortcutHint: 'Ctrl+Shift+B',
+                      onTap: onBarcodeScan,
                     ),
                 ],
               ],
