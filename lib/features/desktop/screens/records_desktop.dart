@@ -131,8 +131,12 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   final _searchFocus = FocusNode();
   int _lastBarcodeFocusRequest = 0;
 
-  /// العيادة المختارة للفلترة — null = كل العيادات.
+  /// العيادة المختارة للفلترة — null = بوابة العيادات أو بحث عام.
   String? _clinicFilter;
+
+  /// بوابة السجلات تبدأ ببطاقات العيادات كما على الهاتف. «كل المرضى»
+  /// يعيد القائمة العامة لمن يحتاجها، دون حذف أي مسار سابق.
+  bool _showAllPatients = false;
 
   /// وضع بحث الهاتف بالأرقام (مبدّل — توأم phoneMode في الهاتف).
   bool _phoneMode = false;
@@ -839,6 +843,8 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             clinicCards: cards,
             currency: cur,
             clinicFilter: _clinicFilter,
+            showAllPatients: _showAllPatients,
+            onShowAllPatients: () => setState(() => _showAllPatients = true),
             // م205 — عيادات القراءة-فقط: المصدرُ نفسه الذي تلوّن به بوابة
             // الهاتف بطاقاتها. كانت شجرةُ الكمبيوتر كلُّها لا تقرؤه —
             // فالمنطق يعمل (الكتابة تُرفض في الطبقة الدنيا) والدلالةُ
@@ -872,6 +878,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             selectedKeys: _selected,
             onClinicChanged: (c) => setState(() {
               _clinicFilter = c;
+              _showAllPatients = false;
               _keyboardIndex = null;
               _resetPage(); // نطاقٌ جديدٌ ⇒ صفحةٌ من أوّلها
             }),
@@ -958,6 +965,8 @@ class _MasterPanel extends StatelessWidget {
     required this.clinicCards,
     required this.currency,
     required this.clinicFilter,
+    required this.showAllPatients,
+    required this.onShowAllPatients,
     required this.readonlyClinics,
     required this.archivedClinics,
     required this.showAnalysesEntry,
@@ -1000,6 +1009,8 @@ class _MasterPanel extends StatelessWidget {
   final List<ClinicCard> clinicCards;
   final String currency;
   final String? clinicFilter;
+  final bool showAllPatients;
+  final VoidCallback onShowAllPatients;
 
   /// م205 — أسماء عيادات القراءة-فقط (من [readonlyClinicsProvider]).
   final Set<String> readonlyClinics;
@@ -1048,6 +1059,12 @@ class _MasterPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final gateway = clinicFilter == null &&
+        !showAllPatients &&
+        !selectMode &&
+        searchCtl.text.trim().isEmpty &&
+        !debtOnly &&
+        !showArchived;
     return Container(
       decoration: BoxDecoration(
         color: BrandColors.surface,
@@ -1062,7 +1079,10 @@ class _MasterPanel extends StatelessWidget {
           // ── رأس القسم: عنوان + عداد (يُخفى حين عيادةٌ مفتوحة — م155/ب:
           // اسم الدكتور يحل محله تحت البحث كسلوك الهاتف). ──
           if (clinicFilter == null) ...[
-            _PanelHeader(count: rows.length),
+            _PanelHeader(
+              count: gateway ? clinicCards.length : rows.length,
+              title: gateway ? 'العيادات' : 'المرضى',
+            ),
             const Divider(height: 1),
           ],
           // ── حقل البحث الفوري + قمع الأدوات ──────────────────────────────
@@ -1241,7 +1261,7 @@ class _MasterPanel extends StatelessWidget {
             ),
           // ── شريط العيادات القابل للطي (رقائق أفقية مطويّة / بطاقات
           // موسّعة) — في البوابة فقط؛ يختفي كلياً حين عيادةٌ مفتوحة. ──
-          if (clinicFilter == null && clinicCards.isNotEmpty)
+          if (!gateway && clinicFilter == null && clinicCards.isNotEmpty)
             _ClinicStrip(
               cards: clinicCards,
               currency: currency,
@@ -1265,7 +1285,16 @@ class _MasterPanel extends StatelessWidget {
             ),
           // ── قائمة المرضى ────────────────────────────────────────────────
           Expanded(
-            child: rows.isEmpty
+            child: gateway
+                ? _ClinicsGateway(
+                    cards: clinicCards,
+                    currency: currency,
+                    readonly: readonlyClinics,
+                    archived: archivedClinics,
+                    onOpenClinic: (name) => onClinicChanged(name),
+                    onShowAllPatients: onShowAllPatients,
+                  )
+                : rows.isEmpty
                 ? _EmptyList(hasQuery: searchCtl.text.isNotEmpty)
                 : ListView.builder(
                     controller: listController,
@@ -1319,11 +1348,67 @@ class _MasterPanel extends StatelessWidget {
   }
 }
 
+/// بوابة العيادات في السجلات المكتبية — بطاقة لكل عيادة كما في الهاتف؛
+/// القائمة العامة تبقى متاحة بالبحث أو زر «كل المرضى»، لا تظهر تلقائياً
+/// تحت البطاقات فتعود الشاشة مزدحمة كما كانت.
+class _ClinicsGateway extends StatelessWidget {
+  const _ClinicsGateway({
+    required this.cards,
+    required this.currency,
+    required this.readonly,
+    required this.archived,
+    required this.onOpenClinic,
+    required this.onShowAllPatients,
+  });
+
+  final List<ClinicCard> cards;
+  final String currency;
+  final Set<String> readonly;
+  final Set<String> archived;
+  final ValueChanged<String> onOpenClinic;
+  final VoidCallback onShowAllPatients;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.builder(
+      key: const Key('dr-clinics-gateway'),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 16),
+      itemCount: cards.length + 1,
+      itemBuilder: (context, i) {
+        if (i == cards.length) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: TextButton.icon(
+              key: const Key('dr-show-all-patients'),
+              onPressed: onShowAllPatients,
+              icon: const Icon(Icons.people_outline_rounded, size: 17),
+              label: const Text('عرض كل المرضى'),
+            ),
+          );
+        }
+        final card = cards[i];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 9),
+          child: _ClinicCard(
+            card: card,
+            currency: currency,
+            selected: false,
+            readonly: readonly.contains(card.name.trim()),
+            archived: archived.contains(card.name.trim()),
+            onTap: () => onOpenClinic(card.name),
+          ),
+        );
+      },
+    );
+  }
+}
+
 // ── رأس القسم ────────────────────────────────────────────────────────────────
 
 class _PanelHeader extends StatelessWidget {
-  const _PanelHeader({required this.count});
+  const _PanelHeader({required this.count, this.title = 'المرضى'});
   final int count;
+  final String title;
 
   @override
   Widget build(BuildContext context) {
@@ -1335,7 +1420,7 @@ class _PanelHeader extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'المرضى',
+              title,
               style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w800,
@@ -2009,31 +2094,31 @@ class _ClinicCard extends StatelessWidget {
           : BrandColors.surface,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: border, width: selected ? 1.2 : .8),
       ),
       child: InkWell(
         key: Key('dr-clinic-card-${card.name}'),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 18),
           child: Row(
             children: [
               // ① قرص الأيقونة — قفلٌ رمادي للقراءة-فقط (كالهاتف حرفياً).
               Container(
-                width: 26,
-                height: 26,
+                width: 36,
+                height: 36,
                 decoration: BoxDecoration(
                   color: readonly
                       ? BrandColors.ink.withValues(alpha: .08)
                       : const Color.fromRGBO(27, 94, 71, .1),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(11),
                 ),
                 child: Icon(
                   readonly
                       ? Icons.lock_outline_rounded
                       : Icons.home_work_outlined,
-                  size: 14,
+                  size: 18,
                   color: readonly ? BrandColors.mut : BrandColors.brand,
                 ),
               ),
@@ -2051,7 +2136,7 @@ class _ClinicCard extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 14,
                               fontWeight: FontWeight.w800,
                               color: readonly
                                   ? BrandColors.ink.withValues(alpha: .55)
@@ -2112,8 +2197,8 @@ class _ClinicCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 10,
-                        height: 1.1,
+                        fontSize: 11.5,
+                        height: 1.2,
                         color: BrandColors.ink.withValues(alpha: .65),
                       ),
                     ),
@@ -2127,20 +2212,20 @@ class _ClinicCard extends StatelessWidget {
                   '${n(card.income)} $currency',
                   textDirection: TextDirection.ltr,
                   style: const TextStyle(
-                    fontSize: 12,
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w900,
                     color: BrandColors.goldDark,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
-              if (selected) ...[
-                const SizedBox(width: 6),
-                Icon(
-                  Icons.check_circle_rounded,
-                  size: 15,
-                  color: BrandColors.brand600,
-                ),
-              ],
+              const SizedBox(width: 6),
+              Icon(
+                selected
+                    ? Icons.check_circle_rounded
+                    : Icons.chevron_left_rounded,
+                size: 17,
+                color: selected ? BrandColors.brand600 : BrandColors.mut2,
+              ),
             ],
           ),
         ),

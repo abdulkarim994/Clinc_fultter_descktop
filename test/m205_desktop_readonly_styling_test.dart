@@ -108,12 +108,23 @@ void main() {
   /// يوسّع شريطَ العيادات (يبدأ مطوياً رقائق). الضخُّ يتجاوز مؤجِّلَ حفظ
   /// تفضيلات المكتب (400م.ث) كي لا يبقى مؤقتٌ معلقاً عند التخلص.
   Future<void> expandStrip(WidgetTester t) async {
+    await t.tap(find.byKey(const Key('dr-show-all-patients')));
+    await t.pump(const Duration(milliseconds: 300));
     await t.tap(find.byKey(const Key('dr-clinic-strip-toggle')));
     await t.pump(const Duration(milliseconds: 250));
     await t.pump(const Duration(milliseconds: 500));
   }
 
   group('م205/١ — فوق الحد: المحمية رمادية والنشطة كما هي', () {
+    testWidgets('بوابة السجلات الجديدة تميّز العيادة المحمية', (tester) async {
+      await mount(tester, maxClinics: 1, active: ['النشطة']);
+      expect(find.byKey(const Key('dr-clinics-gateway')), findsOneWidget);
+      expect(find.byKey(const Key('dr-clinic-ro-badge-المحمية')),
+          findsOneWidget);
+      expect(find.byKey(const Key('dr-clinic-ro-badge-النشطة')),
+          findsNothing);
+    });
+
     testWidgets('الوضع الموسّع: شارةُ «قراءة فقط» وقفلٌ للمحمية وحدها', (
       tester,
     ) async {
@@ -160,7 +171,9 @@ void main() {
 
     testWidgets('الرقائق المطوية: قفلٌ على المحمية وحدها', (tester) async {
       await mount(tester, maxClinics: 1, active: ['النشطة']);
-      // الوضع الافتراضي مطويٌّ (رقائق) — القفل داخل رقاقة المحمية.
+      await tester.tap(find.byKey(const Key('dr-show-all-patients')));
+      await tester.pump(const Duration(milliseconds: 300));
+      // وضع كل المرضى المطوي (رقائق) — القفل داخل رقاقة المحمية.
       final lockInProtected = find.descendant(
         of: find.byKey(const Key('dr-clinic-chip-المحمية')),
         matching: find.byIcon(Icons.lock_outline_rounded),
@@ -177,6 +190,8 @@ void main() {
       tester,
     ) async {
       await mount(tester, maxClinics: 1, active: ['النشطة']);
+      await tester.tap(find.byKey(const Key('dr-show-all-patients')));
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.byKey(const Key('dr-clinic-chip-المحمية')));
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 500));
