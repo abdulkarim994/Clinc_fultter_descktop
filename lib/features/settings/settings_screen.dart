@@ -3560,7 +3560,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (!enable) {
       setState(() {
         _lockOnStart = false;
+        _biometric = false;
         setLockOnStart(db, false);
+        // البصمة شرطها قفل البدء، فلا تترك مفتاحاً مفعلاً وحده.
+        setBiometricEnabled(db, false);
       });
       return;
     }
@@ -3616,8 +3619,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           if (biometricPlatformSupported())
             _toggleRow(
               'الدخول بالبصمة',
-              'فتحٌ أسرع للقفل ببصمة الجهاز. يتطلّب تعيين رمز قفلٍ أولاً، '
-                  'ويبقى الرمز متاحاً دائماً كبديل.',
+              'فتحٌ أسرع ببصمة الجهاز. يتطلّب تفعيل القفل عند فتح التطبيق '
+                  'وتعيين رمز PIN أولاً؛ ويبقى الرمز متاحاً دائماً كبديل.',
               _biometric,
               (v) => _setBiometricGated(v),
               key: const Key('set-biometric'),

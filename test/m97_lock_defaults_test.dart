@@ -99,6 +99,28 @@ void main() {
       expect(lockOnStartEnabled(db), isFalse, reason: 'م97: القفل مطفأ');
       expect(biometricEnabled(db), isFalse, reason: 'م97: البصمة مطفأة');
     });
+
+    test('م455 — البصمة لا تعمل وحدها وقفل البدء يحتاج وسيلة فتح', () {
+      final db = c.read(localDbProvider);
+      // legacy/direct writes بلا أي رمز لا تنشئ قفلاً أو بصمةً يتيمة.
+      setLockOnStart(db, true);
+      setBiometricEnabled(db, true);
+      expect(lockOnStartEnabled(db), isFalse);
+      expect(biometricEnabled(db), isFalse);
+
+      storeLockPin(db, '2468');
+      setLockOnStart(db, true);
+      expect(lockOnStartEnabled(db), isTrue);
+      expect(biometricEnabled(db), isFalse,
+          reason: 'PIN + قفل البدء لا يفعّلان البصمة تلقائياً');
+      setBiometricEnabled(db, true);
+      expect(biometricEnabled(db), isTrue);
+
+      setLockOnStart(db, false);
+      expect(lockOnStartEnabled(db), isFalse);
+      expect(biometricEnabled(db), isFalse,
+          reason: 'لا تبقى البصمة فعالة بعد تعطيل قفل البدء');
+    });
   });
 
   group('م97/ب — تفعيلُ كلٍّ يستلزم رمزاً إجبارياً', () {
