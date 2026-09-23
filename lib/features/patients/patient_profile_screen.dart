@@ -59,6 +59,7 @@ import '../appointments/appt_lifecycle.dart'
         patientUpcomingAppointments;
 import '../queue/queue_screen.dart'
     show QueueBoardScreen, queueAddDraftProvider, queueViewProvider, queueRevProvider;
+import '../queue/queue_routes.dart' show kQueueBoardRouteName;
 import '../appointments/appointments_logic.dart' show to12h;
 import '../desktop/desktop_shell.dart' show desktopTabProvider;
 import '../records/analysis_actions.dart' show promptAddAnalysisToVisit;
@@ -3513,6 +3514,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       } else {
         Navigator.of(context).push(
           MaterialPageRoute<void>(
+            settings: const RouteSettings(name: kQueueBoardRouteName),
             fullscreenDialog: true,
             builder: (_) => const QueueBoardScreen(),
           ),

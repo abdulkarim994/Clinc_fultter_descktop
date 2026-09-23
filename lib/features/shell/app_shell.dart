@@ -8,7 +8,6 @@ library;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
@@ -451,7 +450,7 @@ class AppShellScreen extends ConsumerWidget {
     // «داخل عيادة» تُراقب كي يعاد البناء فيتحدث canPop معها.
     final inClinic =
         active == 'clinics' && ref.watch(openClinicProvider) != null;
-    final shell = PopScope(
+    return PopScope(
       canPop: active == 'home' && !inClinic,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
@@ -750,19 +749,6 @@ class AppShellScreen extends ConsumerWidget {
         floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       ),
     );
-    // م455/ب — لون شريط النظام الزيتي يقتصر على شاشة نظام الدور في الهاتف.
-    // بقية التبويبات تبقى على النمط العام الشفاف والهيدر الأخضر المتصل.
-    if (active == 'calendar' && bookingSystemOf(cfg) == 'queue') {
-      return AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle(
-          statusBarColor: GlassColors.of(context).brand900,
-          statusBarIconBrightness: Brightness.light,
-          statusBarBrightness: Brightness.dark,
-        ),
-        child: shell,
-      );
-    }
-    return shell;
   }
 }
 

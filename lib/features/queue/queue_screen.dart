@@ -25,6 +25,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'queue_add_sheet.dart' show showQueueAddSheet;
 import 'queue_order.dart';
+import 'queue_routes.dart' show kQueueBoardRouteName;
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../appointments/appointments_tab.dart' show followUpDraftProvider;
@@ -390,6 +391,7 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     _boardOpen = true;
     Navigator.of(context)
         .push(MaterialPageRoute<void>(
+            settings: const RouteSettings(name: kQueueBoardRouteName),
             builder: (_) => const QueueBoardScreen()))
         .whenComplete(() => _boardOpen = false);
   }
