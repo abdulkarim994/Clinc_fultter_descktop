@@ -700,7 +700,7 @@ class _DesktopSidebar extends ConsumerWidget {
             child: ListView(
               padding: const EdgeInsets.symmetric(vertical: 4),
               children: [
-                for (var i = 0; i < tabs.length; i++)
+                for (var i = 0; i < tabs.length; i++) ...[
                   _SidebarItem(
                     tab: tabs[i],
                     active: active == tabs[i].id,
@@ -710,6 +710,21 @@ class _DesktopSidebar extends ConsumerWidget {
                         .read(desktopTabProvider.notifier)
                         .state = tabs[i].id,
                   ),
+                  // USB-HID يكتب الرمز في حقل السجلات ويرسل Enter؛ لا
+                  // مستمع لوحة مفاتيح عام قد يلوّث نموذجاً مالياً مفتوحاً.
+                  if (tabs[i].id == 'clinics')
+                    _SidebarItem(
+                      tab: const DesktopTab('scan-usb', 'قارئ الباركود',
+                          Icons.qr_code_scanner_rounded),
+                      active: false,
+                      collapsed: collapsed,
+                      shortcutHint: 'USB · Enter',
+                      onTap: () {
+                        ref.read(desktopTabProvider.notifier).state = 'clinics';
+                        ref.read(desktopBarcodeFocusRequestProvider.notifier).state++;
+                      },
+                    ),
+                ],
               ],
             ),
           ),

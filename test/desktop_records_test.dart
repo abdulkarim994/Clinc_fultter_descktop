@@ -88,6 +88,7 @@ void main() {
         'patient_id': 'p-ahmed',
         'name': 'أحمد الزبير',
         'phone': '0911234567',
+        'file_code': '101AB',
       },
       {
         'id': 'p-fatima',
@@ -147,6 +148,38 @@ void main() {
   }
 
   // ── الاختبارات الأصلية ──────────────────────────────────────────────────
+
+  testWidgets('م457 — بطاقة المريض المكتبية تعرض المبلغ وتفتح الملف يساراً',
+      (tester) async {
+    await boot(tester);
+    final card = find.byKey(const Key('dr-patient-card-أحمد الزبير'));
+    expect(card, findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('أحمد الزبير')),
+        findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('150')),
+        findsOneWidget, reason: 'المبلغ يظهر في نفس بطاقة السجلات كالهاتف');
+    await tester.tap(card);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byType(PatientProfileScreen), findsOneWidget);
+    expect(find.byType(DesktopShell), findsOneWidget,
+        reason: 'الملف يُعرض في اللوحة اليسرى، لا Route جديدة');
+  });
+
+  testWidgets('م457 — قارئ USB من الشريط يركز البحث ويفتح الرمز باليسار',
+      (tester) async {
+    await boot(tester);
+    await tester.tap(find.byKey(const Key('desk-tab-scan-usb')));
+    await tester.pump(const Duration(milliseconds: 250));
+    final search = find.byKey(const Key('dr-patient-search'));
+    expect(search, findsOneWidget);
+    expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
+    await tester.enterText(search, '101AB');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byType(PatientProfileScreen), findsOneWidget);
+    expect(find.byType(DesktopShell), findsOneWidget);
+    expect(find.text('أحمد الزبير'), findsWidgets);
+  });
 
   testWidgets('فتح تبويب السجلات يعرض رسالة «اختر مريضاً لعرض التفاصيل»', (
     tester,

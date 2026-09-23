@@ -11,8 +11,9 @@
 ///  مرضى العيادة في patients_tab.dart): بطاقات عيادات مكتبية أنيقة
 ///  بإحصاءات الشهر المختار، ومسار البحث/الفرز/الفلاتر الموحد عبر دوال
 ///  patients_logic.dart حرفياً (filterClinicPatients + clinicPatients)،
-///  وشارات الصف (دين/تركيبات/تقرير/مؤرشف)، وقائمة سياق كاملة بصلاحيات
-///  الهاتف نفسها، وتحديد جماعي بشريط أرشفة. لا منطق جديد — إعادة استخدام.
+///  وبطاقات مرضى بهوية الهاتف (اسم/زيارات/تاريخ/مبلغ، مع وسم المؤرشف)،
+///  وقائمة سياق كاملة بصلاحيات الهاتف نفسها وتحديد جماعي بشريط أرشفة.
+///  المسح بالباركود يفتح ملفاً دقيق الهوية في اللوح الأيسر لا صفحة جديدة.
 library;
 
 import 'dart:async';
@@ -21,6 +22,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show Clipboard, ClipboardData, LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
@@ -70,10 +72,13 @@ import '../../../core/widgets/app_toast.dart' show showAppToast;
 
 // ── ثوابت الحجم ─────────────────────────────────────────────────────────────
 
-/// ارتفاع بند المريض المضغوط — ثابت للأداء مع ListView.builder.
-/// (نُزّل 64→44: صفٌّ نحيل بأفاتار 28 وشارات 16 وسطر ثانوي نحيف بلا فراغ
-/// مهدور، فيبين ضِعفُ عددِ المرضى في نفس ارتفاع اللوح.)
-const _kItemHeight = 44.0;
+/// ارتفاع بطاقة المريض المكتبية — ثابت لأداء ListView.builder ويوازي
+/// بطاقة الهاتف: أفاتار واسم وزيارات/تاريخ ومبلغ بوضوح داخل حد مستدير.
+const _kItemHeight = 88.0;
+
+/// زر قارئ USB في الشريط الجانبي يطلب تركيز حقل الرقم فقط؛ لا يعترض
+/// لوحة المفاتيح من نوافذ أخرى ولا يفتح صفحة إضافية.
+final desktopBarcodeFocusRequestProvider = StateProvider<int>((ref) => 0);
 
 /// مفتاح حفظ حالة طيّ شريط العيادات (توأم `split.<id>` — محلي للجهاز).
 const _kClinicStripExpandedKey = 'records.clinicStrip.expanded';
@@ -124,6 +129,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   }
 
   final _searchFocus = FocusNode();
+  int _lastBarcodeFocusRequest = 0;
 
   /// العيادة المختارة للفلترة — null = كل العيادات.
   String? _clinicFilter;
@@ -315,6 +321,36 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       _analysesOpen = false; // م155 — اختيار مريض يغلق سجل التحاليل.
       _keyboardIndex = null; // إعادة تعيين التحديد اللوحي
     });
+  }
+
+  /// مسحة USB تملك معرّف registry دقيقاً: لا نعيد حل الهوية بالاسم ولا
+  /// نفتح صفحة كاملة؛ ملف المريض يُعرض في اللوحة اليسرى دائماً.
+  void _selectScannedPatient(Map<String, Object?> row,
+      List<ClinicPatientRow> visible) {
+    final id = '${row['id'] ?? ''}'.trim();
+    final name = '${row['name'] ?? ''}'.trim();
+    if (id.isEmpty || name.isEmpty) return;
+    final phone = '${row['phone'] ?? ''}'.trim();
+    final matching = [
+      for (final p in visible)
+        if (p.agg.name == name &&
+            (phone.isEmpty || p.agg.phone == phone))
+          p,
+    ];
+    final agg = matching.length == 1
+        ? matching.single.agg
+        : (PatientAgg(name, '${row['clinic'] ?? ''}', '', phone)
+          ..noteRawPhone(row['phone']));
+    setState(() {
+      _selectedAgg = agg;
+      _selectedPatientId = id;
+      _selectedAutoPrint = false;
+      _analysesOpen = false;
+      _keyboardIndex = null;
+      _searchCtl.clear();
+      _query = '';
+    });
+    _searchFocus.requestFocus(); // الماسح التالي يجد حقلَه جاهزاً.
   }
 
   /// م155 — فتح سجل التحاليل الثلاثية في اللوح التفصيلي.
@@ -713,6 +749,19 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   Widget build(BuildContext context) {
     // الاستماع لنبضات تحديث المرضى لإعادة البناء تلقائياً.
     ref.watch(patientsRevProvider);
+    final scanRequest = ref.watch(desktopBarcodeFocusRequestProvider);
+    if (scanRequest == 0) _lastBarcodeFocusRequest = 0;
+    if (scanRequest > 0 && scanRequest != _lastBarcodeFocusRequest) {
+      _lastBarcodeFocusRequest = scanRequest;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _searchCtl.clear();
+        setState(() => _query = '');
+        _searchFocus.requestFocus(); // قارئ USB يكتب في الحقل وحده.
+        // استهلاك الطلب: العودة لتبويب السجلات لاحقاً لا تسرق التركيز.
+        ref.read(desktopBarcodeFocusRequestProvider.notifier).state = 0;
+      });
+    }
 
     final clinics = ref.watch(clinicsProvider);
     final month = ref.watch(selectedMonthProvider);
@@ -777,9 +826,9 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
         autofocus: true,
         child: DesktopSplitView(
           id: 'patients',
-          masterWidth: 400,
-          minMasterWidth: 320,
-          maxMasterWidth: 520,
+          masterWidth: 440,
+          minMasterWidth: 360,
+          maxMasterWidth: 540,
           emptyIcon: Icons.person_search_rounded,
           emptyTitle: 'اختر مريضاً لعرض التفاصيل',
           emptyHint: 'انقر على مريض من القائمة على اليمين',
@@ -849,6 +898,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
               _resetPage();
             }),
             onSelect: (p) => _select(p.agg),
+            onBarcodeMatch: (row) => _selectScannedPatient(row, rows),
             onToggleSelect: _toggleSelect,
             onEnterSelect: _enterSelect,
             onExitSelect: _exitSelect,
@@ -934,6 +984,7 @@ class _MasterPanel extends StatelessWidget {
     required this.onDebtOnly,
     required this.onShowArchived,
     required this.onSelect,
+    required this.onBarcodeMatch,
     required this.onToggleSelect,
     required this.onEnterSelect,
     required this.onExitSelect,
@@ -986,6 +1037,7 @@ class _MasterPanel extends StatelessWidget {
   final ValueChanged<bool> onDebtOnly;
   final ValueChanged<bool> onShowArchived;
   final ValueChanged<ClinicPatientRow> onSelect;
+  final void Function(Map<String, Object?> row) onBarcodeMatch;
   final ValueChanged<ClinicPatientRow> onToggleSelect;
   final ValueChanged<ClinicPatientRow> onEnterSelect;
   final VoidCallback onExitSelect;
@@ -1022,6 +1074,7 @@ class _MasterPanel extends StatelessWidget {
             debtOnly: debtOnly,
             showArchived: showArchived,
             onChanged: onSearch,
+            onBarcodeMatch: onBarcodeMatch,
             onPhoneMode: onPhoneMode,
             onSortBy: onSortBy,
             onDebtOnly: onDebtOnly,
@@ -1329,6 +1382,7 @@ class _SearchField extends ConsumerWidget {
     required this.debtOnly,
     required this.showArchived,
     required this.onChanged,
+    required this.onBarcodeMatch,
     required this.onPhoneMode,
     required this.onSortBy,
     required this.onDebtOnly,
@@ -1342,6 +1396,7 @@ class _SearchField extends ConsumerWidget {
   final bool debtOnly;
   final bool showArchived;
   final VoidCallback onChanged;
+  final void Function(Map<String, Object?> row) onBarcodeMatch;
   final ValueChanged<bool> onPhoneMode;
   final ValueChanged<String> onSortBy;
   final ValueChanged<bool> onDebtOnly;
@@ -1355,6 +1410,7 @@ class _SearchField extends ConsumerWidget {
         children: [
           Expanded(
             child: TextField(
+              key: const Key('dr-patient-search'),
               controller: controller,
               focusNode: focusNode,
               onChanged: (_) => onChanged(),
@@ -1368,6 +1424,7 @@ class _SearchField extends ConsumerWidget {
                 context,
                 ref,
                 v,
+                onOpenRow: onBarcodeMatch,
                 onConsumed: () {
                   controller.clear();
                   onChanged();
@@ -2241,116 +2298,75 @@ class _PatientTileState extends State<_PatientTile> {
 
   @override
   Widget build(BuildContext context) {
-    // لون الخلفية: محدَّد جماعياً > مختار > hover > عادي.
-    final Color bg;
-    if (widget.isChecked) {
-      bg = BrandColors.brand600.withValues(alpha: .1);
-    } else if (widget.isSelected) {
-      bg = BrandColors.brand.withValues(alpha: .12);
-    } else if (widget.isKeyboardFocused) {
-      bg = BrandColors.gold.withValues(alpha: .08);
-    } else if (_hovered) {
-      // م155 — تظليل المرور: صبغة علامة فاتحة شفافة بدل surface2 الداكنة
-      // (كانت تظهر شريطاً غامقاً ثقيلاً — ملاحظة المالك بالصورة).
-      bg = BrandColors.brand.withValues(alpha: .05);
-    } else {
-      bg = Colors.transparent;
-    }
-
-    // حد الاختيار الجانبي: أخضر/ذهبي واضح كما مطلوب.
-    final bool showBorder = widget.isSelected || widget.isKeyboardFocused;
-    final Color borderColor = widget.isSelected
-        ? BrandColors.green
-        : BrandColors.goldDark;
-
     final p = widget.row;
     final agg = p.agg;
-    // نص ثانوي: العيادة + هاتف (سطر مختصر كالهاتف).
-    final parts = <String>[
-      if (agg.clinic.isNotEmpty) agg.clinic,
-      if (agg.phone.isNotEmpty) agg.phone,
-    ];
-    final subtitle = parts.isEmpty ? '' : parts.join(' · ');
-    final visits = agg.visitCount;
+    final active = widget.isChecked || widget.isSelected;
+    final bg = active
+        ? BrandColors.brand600.withValues(alpha: .075)
+        : _hovered
+            ? BrandColors.brand600.withValues(alpha: .035)
+            : BrandColors.surface;
+    final border = widget.isChecked || widget.isSelected
+        ? BrandColors.brand600.withValues(alpha: .55)
+        : widget.isKeyboardFocused
+            ? BrandColors.goldDark.withValues(alpha: .55)
+            : BrandColors.line;
+    final lastDate = agg.lastDate.isEmpty ? '—' : agg.lastDate;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: widget.onTap,
-        onLongPress: widget.onLongPress,
-        // م155 — Container فوري بدل AnimatedContainer (كان تأخير 100مل
-        // يجعل التظليل يبدو متثاقلاً عند المرور السريع فوق الصفوف).
-        child: Container(
-          height: _kItemHeight,
-          decoration: BoxDecoration(
-            color: bg,
-            // حد جانبي بديره = بداية RTL (اليمين فيزيائياً).
-            border: showBorder
-                ? BorderDirectional(
-                    start: BorderSide(color: borderColor, width: 3),
-                  )
-                : null,
-          ),
-          // صفٌّ نحيل: حشوٌ عموديّ ضئيل (3) يفسح لأفاتار 28 وسطرين متراصّين
-          // دون فراغ ميت؛ يُبقى حدُّ الاختيار الجانبي بديره حرفياً.
-          padding: EdgeInsetsDirectional.only(
-            start: showBorder ? 9 : 12,
-            end: 8,
-            top: 3,
-            bottom: 3,
-          ),
-          child: Row(
-            children: [
-              // في وضع التحديد: دائرة اختيار بدل الأفاتار (مصغّرة 22→20).
-              if (widget.selectMode)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: Icon(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: Key('dr-patient-card-${agg.name}'),
+          borderRadius: BorderRadius.circular(16),
+          onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: border, width: active ? 1.3 : .8),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: .035),
+                  blurRadius: 4,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                // توأم بطاقة الهاتف: الأفاتار عند اليمين، وقيمة الزيارة
+                // عند اليسار. في وضع التحديد تظهر الدائرة مكان الأفاتار.
+                if (widget.selectMode)
+                  Icon(
                     widget.isChecked
                         ? Icons.check_circle_rounded
                         : Icons.radio_button_unchecked_rounded,
-                    size: 20,
+                    size: 33,
                     color: widget.isChecked
                         ? BrandColors.brand600
                         : BrandColors.mut2,
+                  )
+                else
+                  CircleAvatar(
+                    radius: 17,
+                    backgroundColor: BrandColors.brand600.withValues(alpha: .10),
+                    child: Icon(Icons.person_rounded,
+                        size: 17, color: BrandColors.brand600),
                   ),
-                )
-              else ...[
-                // أيقونة المريض بخلفية ملونة (مصغّرة 36→28).
-                Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: widget.isSelected
-                        ? BrandColors.green.withValues(alpha: .15)
-                        : BrandColors.brand.withValues(alpha: .08),
-                  ),
-                  child: Center(
-                    child: Text(
-                      agg.name.isNotEmpty ? agg.name[0] : '؟',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: widget.isSelected
-                            ? BrandColors.green
-                            : BrandColors.brand,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 9),
-              ],
-              // النص الرئيسي (اسم + شارات مدمجة) والثانوي (عيادة·هاتف نحيف).
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Row(
-                      children: [
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Row(children: [
                         Flexible(
                           child: Text(
                             agg.name,
@@ -2359,149 +2375,60 @@ class _PatientTileState extends State<_PatientTile> {
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w800,
-                              height: 1.05,
-                              color: widget.isSelected
-                                  ? BrandColors.green
-                                  : BrandColors.brandText,
+                              color: BrandColors.brandText,
                             ),
                           ),
                         ),
-                        // ── الشارات المدمجة بجانب الاسم: دين/تركيبات/تقرير
-                        // (مصغّرة 20→16) + عدد الزيارات + «مؤرشف». المكتب
-                        // يرحّب بها بينما أخفاها الهاتف بصرياً بقرار المالك.
-                        if (p.hasDebt)
-                          const _StatusBadge(
-                            keyId: 'dr-badge-debt',
-                            icon: Icons.account_balance_wallet_rounded,
-                            color: BrandColors.red,
-                            tooltip: 'عليه دين',
-                          ),
-                        if (p.hasPros)
-                          const _StatusBadge(
-                            keyId: 'dr-badge-pros',
-                            icon: Icons.medical_services_rounded,
-                            color: BrandColors.goldDark,
-                            tooltip: 'تركيبات',
-                          ),
-                        if (p.hasReport)
-                          const _StatusBadge(
-                            keyId: 'dr-badge-report',
-                            icon: Icons.description_rounded,
-                            color: BrandColors.brand,
-                            tooltip: 'تقرير أسنان',
-                          ),
-                        // عدد الزيارات — شارة رقمية مضغوطة.
-                        if (visits > 0)
-                          Padding(
-                            padding: const EdgeInsetsDirectional.only(start: 4),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: widget.isSelected
-                                    ? BrandColors.green.withValues(alpha: .12)
-                                    : BrandColors.gold.withValues(alpha: .12),
-                                borderRadius: BorderRadius.circular(7),
-                              ),
-                              child: Text(
-                                '$visits',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  color: widget.isSelected
-                                      ? BrandColors.green
-                                      : BrandColors.goldDark,
-                                ),
-                              ),
+                        if (p.archived) ...[
+                          const SizedBox(width: 5),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: BrandColors.mut2.withValues(alpha: .13),
+                              borderRadius: BorderRadius.circular(6),
                             ),
-                          ),
-                        // م75 — شارة «مؤرشف» الرمادية (توأم الهاتف :824-839).
-                        if (p.archived)
-                          Padding(
-                            padding: const EdgeInsetsDirectional.only(start: 4),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: BrandColors.mut2.withValues(alpha: .15),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                'مؤرشف',
+                            child: Text('مؤرشف',
                                 style: TextStyle(
-                                  fontSize: 9,
-                                  color: BrandColors.mut2,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w600,
+                                    color: BrandColors.mut2)),
                           ),
-                      ],
-                    ),
-                    // سطر ثانوي نحيف (عيادة·هاتف) height:1.1 مع Tooltip كي
-                    // يظهر كاملاً عند اقتطاعه في اللوح الضيق.
-                    if (subtitle.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 1),
-                        child: Tooltip(
-                          message: subtitle,
-                          child: Text(
-                            subtitle,
+                        ],
+                      ]),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${agg.visitCount} زيارة • آخر: $lastDate',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+                      ),
+                      if (agg.identity.isNotEmpty && agg.phone.isNotEmpty)
+                        Text(agg.phone,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              height: 1.1,
-                              color: BrandColors.mut,
-                            ),
-                          ),
-                        ),
-                      ),
+                            textDirection: TextDirection.ltr,
+                            style: TextStyle(fontSize: 10, color: BrandColors.mut2)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(formatNumber(agg.total),
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: BrandColors.goldDark)),
+                    Text(widget.currency,
+                        style: TextStyle(fontSize: 10.5, color: BrandColors.mut2)),
                   ],
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-// ── شارة حالة صغيرة (أيقونة بتلميح) ────────────────────────────────────────────
-
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({
-    required this.keyId,
-    required this.icon,
-    required this.color,
-    required this.tooltip,
-  });
-
-  final String keyId;
-  final IconData icon;
-  final Color color;
-  final String tooltip;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      key: Key(keyId),
-      padding: const EdgeInsetsDirectional.only(start: 4),
-      child: Tooltip(
-        message: tooltip,
-        child: Container(
-          width: 16,
-          height: 16,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: .12),
-            borderRadius: BorderRadius.circular(5),
-          ),
-          child: Icon(icon, size: 11, color: color),
         ),
       ),
     );
