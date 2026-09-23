@@ -1090,7 +1090,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     // م425 — «الطابعة»: اختيار طابعة البلوتوث الحرارية واختبار طباعة.
     (
       id: 'printer',
-      icon: Icons.print_rounded,
+      icon: Icons.qr_code_2_rounded,
       iconColor: null,
       title: 'الطابعة',
       sub: 'اختيار طابعة البلوتوث الحرارية واختبار طباعة لاصقة QR',
@@ -3129,7 +3129,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               children: [
                 _secH('ساعات الدوام'),
                 Text(
-                  'مدى ساعات العمل الذي يعرضه جدول المواعيد الأسبوعي.',
+                  'مدى ساعات العمل الذي يعرضه جدول المواعيد؛ وقت نهاية الدوام '
+                  'يظهر تلقائياً كآخر خيار للحجز ويمكن تعديله هنا.',
                   style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
                 ),
                 const SizedBox(height: 8),
@@ -3522,7 +3523,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           'thermalPrinter': {
             'id': chosen.id,
             'name': chosen.name,
-            if (familyId != null) 'family': familyId,
+            'family': ?familyId,
           },
         });
     if (!mounted) return;

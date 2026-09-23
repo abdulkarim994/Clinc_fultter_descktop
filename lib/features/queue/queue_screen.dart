@@ -541,7 +541,7 @@ class _ClinicSelect extends ConsumerWidget {
                     ref.read(queueViewProvider.notifier).openClinic(c),
                 leading: CircleAvatar(
                   backgroundColor: GlassColors.of(context).paper,
-                  child: Icon(Icons.local_hospital_rounded,
+                  child: Icon(Icons.medical_services_rounded,
                       color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600), size: 20),
                 ),
                 title: Text(c,
@@ -660,7 +660,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
       ]);
 
   Widget _heroEmpty() => Row(children: [
-        Icon(Icons.hourglass_empty_rounded,
+        Icon(Icons.pending_actions_rounded,
             color: Colors.white.withValues(alpha: .8), size: 26),
         const SizedBox(width: 10),
         const Expanded(

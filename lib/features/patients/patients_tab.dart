@@ -1964,7 +1964,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                 action(
                   Key('act-delete-$name'),
                   Icons.delete_forever_rounded,
-                  'حذف المريض',
+                  p.archived ? 'حذف من الأرشيف' : 'حذف المريض',
                   () => _deletePatients([p]),
                 ),
               const SizedBox(height: 8),

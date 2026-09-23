@@ -12,11 +12,13 @@ import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../app/providers.dart' show readonlyClinicsProvider;
+import '../../app/providers.dart' show readonlyClinicsProvider, reposProvider, appConfigProvider;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 // م212 — نصُّ تنبيه العيادة المحميّة (المفردةُ الواحدة من م210).
 import '../settings/clinic_write_guard.dart' show kReadOnlyClinicTitle;
 import '../staff/staff_gate.dart' show gateStaff;
+import '../patients/patients_logic.dart' show activityPageNames;
+import '../appointments/recent_patient_name_field.dart';
 import 'queue_screen.dart' show queueViewProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -96,6 +98,18 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
   void _snack(String msg) => showAppToast(context, msg,
       duration: const Duration(milliseconds: 1200));
 
+  List<String> _recentNames(String clinic) {
+    final repos = ref.read(reposProvider);
+    final cfg = ref.read(appConfigProvider);
+    final clinics = clinic.isNotEmpty
+        ? <String>[clinic]
+        : [for (final c in (cfg['clinics'] as List? ?? const [])) '$c'];
+    final rows = [
+      for (final c in clinics) ...repos.patients.clinicOrderRows(c),
+    ];
+    return activityPageNames(rows, limit: rows.length).take(10).toList();
+  }
+
   /// الحفظ — quickAdd القائمة حرفياً؛ يبقى النموذج مفتوحاً للتالي.
   void _save() {
     // م191/ب-٢ — الدور كان بلا أي صلاحية: أي موظفٍ يضيف ويلغي ويرتّب.
@@ -148,6 +162,7 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
   @override
   Widget build(BuildContext context) {
     final view = ref.watch(queueViewProvider);
+    final recentNames = _recentNames(view.clinic ?? '');
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
@@ -156,7 +171,7 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-               Icon(Icons.person_add_alt_1_rounded,
+               Icon(Icons.medical_services_rounded,
                   size: 18, color: GlassColors.of(context).goldDark),
               const SizedBox(width: 7),
               Expanded(
@@ -191,13 +206,16 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
             ]),
             const SizedBox(height: 12),
             // ── سلسلة Enter: الاسم ⇒ الهاتف ⇒ الملاحظات ⇒ حفظ ──
-            TextField(
-              key: const Key('queue-add-name'),
+            RecentPatientNameField(
+              fieldId: 'queue-add-name',
               controller: _nameCtl,
               focusNode: _nameFocus,
               autofocus: true,
+              recentNames: recentNames,
+              onSelected: (_) => _phoneFocus.requestFocus(),
               textInputAction: TextInputAction.next,
               onSubmitted: (_) => _phoneFocus.requestFocus(),
+              style: const TextStyle(fontSize: 12),
               decoration: _dec('اسم المريض'),
             ),
             const SizedBox(height: 8),
