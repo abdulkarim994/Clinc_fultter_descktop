@@ -48,6 +48,17 @@ String fmtQueueTime12(Object? t) {
 }
 
 /// "HH:MM" + دقائق -> "HH:MM" (مثبتة داخل اليوم) — addMinutes حرفياً.
+int? _minutesOfQueueTime(Object? value) {
+  final parts = '${value ?? ''}'.split(':');
+  if (parts.length != 2) return null;
+  final h = int.tryParse(parts[0]);
+  final m = int.tryParse(parts[1]);
+  if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+    return null;
+  }
+  return h * 60 + m;
+}
+
 String addMinutesHHMM(String? hhmm, int minutes) {
   final parts = '${(hhmm ?? '').isEmpty ? '09:00' : hhmm}'.split(':');
   final h = int.tryParse(parts[0]) ?? 9;
@@ -131,20 +142,48 @@ class QueueController extends Notifier<QueueView> {
         : '${jsOr(cfg['queueMorningStart'], '09:00')}';
   }
 
+  int _durationOf(QRow row) {
+    final value = jsNumOr0(row['durationMin']).toInt();
+    return value > 0 ? value : _slotMin.toInt();
+  }
+
+  /// الوقت المتوقع التالي بعد مدد الحجوزات القائمة؛ يمكن تعديله في نموذج
+  /// الإضافة، وعندها يحفظ كوقت يدوي حتى لا تعيده المصالحة تلقائياً.
+  String nextEstimatedTime() {
+    final period = state.period == 'archive' ? 'morning' : state.period;
+    var cursor = _minutesOfQueueTime(_startOf(period)) ?? 9 * 60;
+    for (final row in sortWaiting(
+        _rows().where((r) => r['period'] == period && r['state'] == 'waiting'))) {
+      final manualTime = jsNumOr0(row['est_manual']) == 1
+          ? _minutesOfQueueTime(row['est_time'])
+          : null;
+      final start = manualTime ?? cursor;
+      final end = start + _durationOf(row);
+      if (end > cursor) cursor = end;
+    }
+    return addMinutesHHMM('00:00', cursor);
+  }
+
   /// إعادة حساب الأوقات المتوقعة لقائمة انتظار فترة (يتخطى اليدوي) —
   /// recomputeEst حرفياً.
   void _recomputeEst(String p) {
     final waiting = sortWaiting(
         _rows().where((r) => r['period'] == p && r['state'] == 'waiting'));
-    final start = _startOf(p);
     final repos = ref.read(reposProvider);
-    for (var i = 0; i < waiting.length; i++) {
-      final r = waiting[i];
-      if (jsNumOr0(r['est_manual']) == 1) continue;
-      final t = addMinutesHHMM(start, (i * _slotMin).toInt());
-      if (r['est_time'] != t) {
-        repos.queue.upsertLocal({...r, 'est_time': t}, base: r);
+    var cursor = _minutesOfQueueTime(_startOf(p)) ?? 9 * 60;
+    for (final r in waiting) {
+      final manualTime = jsNumOr0(r['est_manual']) == 1
+          ? _minutesOfQueueTime(r['est_time'])
+          : null;
+      final start = manualTime ?? cursor;
+      final end = start + _durationOf(r);
+      if (manualTime == null) {
+        final t = addMinutesHHMM('00:00', start);
+        if (r['est_time'] != t) {
+          repos.queue.upsertLocal({...r, 'est_time': t}, base: r);
+        }
       }
+      if (end > cursor) cursor = end;
     }
   }
 
@@ -211,6 +250,8 @@ class QueueController extends Notifier<QueueView> {
     String phone = '',
     String status = 'new',
     String notes = '',
+    String? estimatedTime,
+    int? durationMin,
   }) {
     if (name.trim().isEmpty || state.clinic == null) return null;
     final period = state.period == 'archive' ? 'morning' : state.period;
@@ -221,6 +262,11 @@ class QueueController extends Notifier<QueueView> {
                 ? jsNumOr0(r['seq']).toInt()
                 : m) +
         1;
+    final autoTime = nextEstimatedTime();
+    final chosenTime = _minutesOfQueueTime(estimatedTime) == null
+        ? autoTime
+        : estimatedTime!;
+    final chosenDuration = (durationMin ?? _slotMin.toInt()).clamp(1, 360);
     final row = <String, Object?>{
       'id': genId(),
       'clinic': state.clinic,
@@ -232,9 +278,9 @@ class QueueController extends Notifier<QueueView> {
       'phone': phone.trim(),
       'status': status,
       'notes': notes.trim(),
-      'est_time': addMinutesHHMM(
-          _startOf(period), ((nextSeq - 1) * _slotMin).toInt()),
-      'est_manual': 0,
+      'est_time': chosenTime,
+      'durationMin': chosenDuration,
+      'est_manual': estimatedTime == null ? 0 : 1,
       'state': 'waiting',
       // م56 — ختم created_at عند الإضافة (كان غائباً؛ الأصل يختمه).
       'created_at': jsIsoNow(),
@@ -1623,15 +1669,19 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                           ),
                           if (!isArchive &&
                               '${row['est_time'] ?? ''}'.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: Text(
-                                '🕐 ${fmtQueueTime12(row['est_time'])}'
-                                '${jsNumOr0(row['est_manual']) == 1 ? ' ·يدوي' : ''}',
-                                key: Key('est-${row['id']}'),
-                                style: TextStyle(
-                                    fontSize: 10.5,
-                                    color: GlassColors.of(context).mut),
+                            Flexible(
+                              child: Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: Text(
+                                  '🕐 ${fmtQueueTime12(row['est_time'])}'
+                                  '${jsNumOr0(row['est_manual']) == 1 ? ' ·يدوي' : ''}',
+                                  key: Key('est-${row['id']}'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 9.5,
+                                      color: GlassColors.of(context).mut),
+                                ),
                               ),
                             ),
                           if (hasNotes)

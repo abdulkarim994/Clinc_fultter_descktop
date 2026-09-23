@@ -165,10 +165,34 @@ void main() {
       expect(rows.single['phone'], '0911111111');
       expect(rows.single['notes'], 'حالة مستعجلة');
       expect(rows.single['est_time'], '10:00');
+      expect(rows.single['durationMin'], 20,
+          reason: 'مدة العلاج الافتراضية ترث queueSlotMin');
       // النموذج ما زال مفتوحاً بعدّاد «أُضيف 1».
       expect(find.byKey(const Key('queue-add-name')), findsOneWidget);
       expect(find.byKey(const Key('queue-add-count')), findsOneWidget);
       expect(t.takeException(), isNull);
+    });
+
+    testWidgets('م456 — وقت بدء ومدة افتراضيان مع تعديل يدوي للحجز',
+        (t) async {
+      final c = await bootShell(t);
+      await openBoard(t);
+      await t.tap(find.byKey(const Key('queue-fab-add')), warnIfMissed: false);
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(find.byKey(const Key('queue-add-time'))).controller!.text,
+          '10:00');
+      expect(t.widget<TextField>(find.byKey(const Key('queue-add-duration'))).controller!.text,
+          '20');
+      await t.enterText(find.byKey(const Key('queue-add-name')), 'مريض مخصص');
+      await t.enterText(find.byKey(const Key('queue-add-time')), '10:45');
+      await t.enterText(find.byKey(const Key('queue-add-duration')), '40');
+      await t.tap(find.byKey(const Key('queue-add-go')));
+      await t.pumpAndSettle();
+      final rows = c.read(reposProvider).queue.getByClinicDate('ع1', getCurrentDate());
+      final row = rows.singleWhere((r) => r['patient_name'] == 'مريض مخصص');
+      expect(row['est_time'], '10:45');
+      expect(row['durationMin'], 40);
+      expect(row['est_manual'], 1);
     });
   });
 
