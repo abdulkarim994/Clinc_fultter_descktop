@@ -495,7 +495,8 @@ Future<void> scanFileCodeWithCamera(
   WidgetRef ref, {
   VoidCallback? onManualEntry,
 }) async {
-  final res = await openFileCodeCamera(context);
+  final autoRead = ref.read(appConfigProvider)['fileCodeCameraAutoRead'] != false;
+  final res = await openFileCodeCamera(context, autoRead: autoRead);
   if (res == null || !context.mounted) return;
 
   if (res.isScanned) {

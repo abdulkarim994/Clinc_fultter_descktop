@@ -64,6 +64,55 @@ Uint8List _upscaled(Uint8List png, int width) {
 
 void main() {
   // ══════════════════════════════════════════════════════════════════════
+  group('م458 — فكّ إطار الكاميرا الحي دون JPEG', () {
+    test('YUV luma يدعم bytesPerRow مع padding', () {
+      final frame = img.decodeImage(renderFileCodeLabel('102AB').png)!;
+      final rowStride = frame.width + 13;
+      final yPlane = Uint8List(rowStride * frame.height);
+      for (var y = 0; y < frame.height; y++) {
+        for (var x = 0; x < frame.width; x++) {
+          final p = frame.getPixel(x, y);
+          yPlane[y * rowStride + x] =
+              ((p.r.toInt() * 299 + p.g.toInt() * 587 + p.b.toInt() * 114) ~/ 1000);
+        }
+      }
+      final result = decodeFileCodeFromLuminancePlane(
+        yPlane,
+        width: frame.width,
+        height: frame.height,
+        bytesPerRow: rowStride,
+      );
+      expect(result.outcome, QrDecodeOutcome.ok);
+      expect(result.code, '102AB');
+    });
+
+    test('BGRA camera plane يفكّ الرمز نفسه', () {
+      final frame = img.decodeImage(renderFileCodeLabel('102AB').png)!;
+      final rowStride = frame.width * 4 + 16;
+      final bgra = Uint8List(rowStride * frame.height);
+      for (var y = 0; y < frame.height; y++) {
+        for (var x = 0; x < frame.width; x++) {
+          final p = frame.getPixel(x, y);
+          final i = y * rowStride + x * 4;
+          bgra[i] = p.b.toInt();
+          bgra[i + 1] = p.g.toInt();
+          bgra[i + 2] = p.r.toInt();
+          bgra[i + 3] = 255;
+        }
+      }
+      final result = decodeFileCodeFromLuminancePlane(
+        bgra,
+        width: frame.width,
+        height: frame.height,
+        bytesPerRow: rowStride,
+        bgra8888: true,
+      );
+      expect(result.outcome, QrDecodeOutcome.ok);
+      expect(result.code, '102AB');
+    });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════
   group('م385/أ — 🔴 الدورةُ الكاملة: ما يطبعه التطبيقُ يفكُّه ماسحُه', () {
     test('🔴 لاصقةٌ حقيقيةٌ تُفكُّ ويُستخرج رقمُها', () {
       final label = renderFileCodeLabel('102AB');

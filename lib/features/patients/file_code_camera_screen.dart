@@ -34,24 +34,24 @@
 ///  نفسِها**. فلو رُفض الإذنُ أو لم يوجد عتادٌ فالشاشةُ لا تصير طريقاً
 ///  مسدوداً: تُغلق ويعود المستخدمُ إلى حقل البحث.
 ///
-///  ## ④ ولماذا لقطةٌ بالزرِّ لا بثٌّ مستمرّ — قرارٌ مقيسٌ لا تبسيط
+///  ## ④ القراءة التلقائية اختياريةٌ ومحدودة المعدّل
 ///
-///  فاكُّ الترميز **Dart نقيّةٌ تعمل على معالج الواجهة**. وبثُّ الإطارات
-///  (`startImageStream`) يعني فكّاً لعشرات الإطاراتِ في الثانية على المعالج
-///  نفسِه ⇒ تهنيجٌ محسوسٌ وبطاريّةٌ تُستهلك. والأثقلُ من ذلك أنّ تحويلَ
-///  إطارِ `YUV420` إلى صورةٍ يختلف بين المنصّات ولا يُختبر في بيئة التطوير
-///  إطلاقاً — فكان سيُشحن مسارٌ لم يُجرَّب منه سطر.
+///  افتراضياً تبقى اللقطة اليدوية كما هي. عند تفعيل الإعداد، تُلتقط صورةٌ
+///  منخفضة الدقّة كل فترة قصيرة (لا بثّ عشرات الإطارات في الثانية) وتُفكّ
+///  على معالج الواجهة؛ لا يكتب الرمز في أي حقل ولا يحفظه. أول رقم ملف صحيح
+///  يرفع [_done] ويلغي المؤقت قبل إرجاع النتيجة، فلا تتكرر الفتحة.
 ///
-///  ولقطةٌ واحدةٌ بالزرِّ تخدم الشرطَ الثاني مجّاناً: **حدثٌ واحدٌ لكلِّ
-///  ضغطة** ⇒ فتحةٌ واحدةٌ للملفّ، لا احتمالَ فتحٍ متكرّرٍ أصلاً.
+///  وتبقى اللقطة اليدوية متاحة في وضع القراءة التلقائية كبديل فوري. إذا تعذر
+///  الحصول على الإطار أو إذن الكاميرا يبقى الإدخال اليدوي متاحاً.
 ///
-///  ⚠️ **وحدٌّ مصرَّحٌ به**: لا تُجرَّب الكاميرا في بيئة التطوير — لا جهازَ
-///  ولا مُلحقَ منصّة. المُختبَرُ آلياً هو **فكُّ الترميز** (دورةً كاملةً في
-///  `m385_qr_decode_test`) ومنطقُ الأقفال. والتقاطُ الإطار وإذنُ الكاميرا
-///  **تحقّقٌ عند المالك**.
+///  ⚠️ **حدّ التحقق**: لا تتوفر كاميرا عتاد في بيئة التطوير؛ تُختبر الدورة
+///  باستخدام إطار QR اصطناعي ومنطق الأقفال. تجربة التركيز/الطاقة على هاتف
+///  حقيقي مطلوبة قبل اعتماد الإعداد عند المالك.
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
+import 'dart:async';
+import 'dart:io' show File;
 import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
@@ -90,13 +90,22 @@ class FileCodeCameraResult {
 }
 
 /// يفتح الكاميرا لقراءة بطاقة المريض ويعيد النتيجة.
-Future<FileCodeCameraResult?> openFileCodeCamera(BuildContext context) =>
+Future<FileCodeCameraResult?> openFileCodeCamera(
+  BuildContext context, {
+  bool autoRead = false,
+}) =>
     Navigator.of(context).push<FileCodeCameraResult>(
-      MaterialPageRoute(builder: (_) => const FileCodeCameraScreen()),
+      MaterialPageRoute(
+          builder: (_) => FileCodeCameraScreen(autoRead: autoRead)),
     );
 
 class FileCodeCameraScreen extends StatefulWidget {
-  const FileCodeCameraScreen({super.key, this.debugFrame, this.debugDelay});
+  const FileCodeCameraScreen({
+    super.key,
+    this.debugFrame,
+    this.debugDelay,
+    this.autoRead = false,
+  });
 
   /// منفذُ اختبارٍ على نمط `XrayCameraScreen.debugPreview` (م173/د): بايتاتُ
   /// صورةٍ تُستعمل بدل عتادِ الكاميرا، فتُختبر أقفالُ الشاشة ومساراتُ
@@ -115,6 +124,9 @@ class FileCodeCameraScreen extends StatefulWidget {
   /// ويُثبَت القفلُ. وفي الإنتاج `null` ⇒ صفرُ أثر.
   final Duration? debugDelay;
 
+  /// يقرأ الرمز آلياً بعد ثباته إذا كان خيار الكاميرا مفعّلاً.
+  final bool autoRead;
+
   @override
   State<FileCodeCameraScreen> createState() => _FileCodeCameraScreenState();
 }
@@ -122,6 +134,7 @@ class FileCodeCameraScreen extends StatefulWidget {
 class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
   CameraController? _controller;
   String? _error;
+  DateTime _lastStreamDecode = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// لقطةٌ جاريةٌ الآن (فكُّ الترميز يأخذ وقتاً).
   bool _busy = false;
@@ -137,7 +150,13 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.debugFrame == null) _init();
+    if (widget.debugFrame == null) {
+      _init();
+    } else if (widget.autoRead) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_busy && !_done) unawaited(_shoot());
+      });
+    }
   }
 
   Future<void> _init() async {
@@ -153,10 +172,9 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
           cams.indexWhere((c) => c.lensDirection == CameraLensDirection.back);
       final ctl = CameraController(
         cams[backIdx < 0 ? 0 : backIdx],
-        // 🔴 `high` لا `max`: الرمزُ يُقرأ عند هذه الدقّة (مُثبَتٌ باختبار
-        //  فكِّ الترميز)، و`max` تُنتج لقطةً أثقلَ بلا مكسبٍ في القراءة —
-        //  فتُصغَّر بعدها فوراً على أيِّ حال.
-        ResolutionPreset.high,
+        // الوضع اليدوي يستعمل high؛ القراءة المتكررة تخفّض إلى medium
+        // لتقليل حجم كل لقطة ووقت فكّها على الواجهة والبطارية.
+        widget.autoRead ? ResolutionPreset.medium : ResolutionPreset.high,
         enableAudio: false,
       );
       await ctl.initialize();
@@ -168,6 +186,7 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
         _controller = ctl;
         _error = null;
       });
+      if (widget.autoRead) await _startAutoRead(ctl);
     } on CameraException catch (e) {
       // 🔴 رسالةٌ **بمخرجٍ** لا رمزُ خطأٍ عارياً — وبنصِّ الشاشة المُجرَّبة
       //  نفسِه (`xray_camera_screen`) فلا رسالتان لعطبٍ واحد.
@@ -189,6 +208,79 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
   void dispose() {
     _controller?.dispose();
     super.dispose();
+  }
+
+  Future<void> _startAutoRead(CameraController controller) async {
+    try {
+      await controller.startImageStream(_onCameraFrame);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _hint =
+            'تعذّر بدء القراءة التلقائية على هذه الكاميرا — استخدم «التقاط يدوي»');
+      }
+    }
+  }
+
+  Future<void> _resumeAutoRead() async {
+    final ctl = _controller;
+    if (!mounted || !widget.autoRead || _done || ctl == null ||
+        ctl.value.isStreamingImages) {
+      return;
+    }
+    try {
+      await ctl.startImageStream(_onCameraFrame);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _hint =
+            'تعذّر استئناف القراءة التلقائية — استخدم «التقاط يدوي»');
+      }
+    }
+  }
+
+  void _onCameraFrame(CameraImage image) {
+    if (!mounted || _done || _busy || _error != null) return;
+    final now = DateTime.now();
+    if (now.difference(_lastStreamDecode).inMilliseconds < 650) return;
+    _lastStreamDecode = now;
+
+    final plane = image.planes.isEmpty ? null : image.planes.first;
+    if (plane == null) return;
+    _busy = true; // يمنع تراكب فكّ إطارين على معالج الواجهة.
+    QrDecodeResult result;
+    try {
+      result = decodeFileCodeFromLuminancePlane(
+        plane.bytes,
+        width: image.width,
+        height: image.height,
+        bytesPerRow: plane.bytesPerRow,
+        bytesPerPixel: plane.bytesPerPixel,
+        bgra8888: image.format.group == ImageFormatGroup.bgra8888,
+      );
+    } catch (_) {
+      _busy = false;
+      return;
+    }
+    if (!mounted || _done) return;
+
+    if (result.outcome == QrDecodeOutcome.ok) {
+      _done = true;
+      final ctl = _controller;
+      if (ctl?.value.isStreamingImages == true) {
+        unawaited(ctl!.stopImageStream().catchError((_) {}));
+      }
+      Navigator.of(context).pop(FileCodeCameraResult.scanned(result.code!));
+      return;
+    }
+
+    if (result.outcome == QrDecodeOutcome.noCode) {
+      _busy = false;
+      if (_hint != null) setState(() => _hint = null);
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _hint = qrDecodeMessage(result);
+    });
   }
 
   Future<void> _toggleTorch() async {
@@ -217,8 +309,17 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
       } else {
         final ctl = _controller;
         if (ctl == null) return;
+        if (ctl.value.isStreamingImages) await ctl.stopImageStream();
         final shot = await ctl.takePicture();
-        bytes = await shot.readAsBytes();
+        try {
+          bytes = await shot.readAsBytes();
+        } finally {
+          try {
+            await File(shot.path).delete();
+          } catch (_) {
+            // قد تنظف المنصة إطار الالتقاط المؤقت بنفسها.
+          }
+        }
       }
     } catch (_) {
       if (mounted) {
@@ -226,6 +327,7 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
           _busy = false;
           _hint = 'تعذّر التصوير — أعد المحاولة، أو اكتب الرقم بيدك';
         });
+        if (widget.autoRead) await _resumeAutoRead();
       }
       return;
     }
@@ -248,13 +350,20 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
 
     setState(() {
       _busy = false;
-      _hint = qrDecodeMessage(res);
+      _hint = widget.autoRead && res.outcome == QrDecodeOutcome.noCode
+          ? null
+          : qrDecodeMessage(res);
     });
+    if (widget.autoRead) await _resumeAutoRead();
   }
 
   void _manual() {
     if (_done) return;
     _done = true;
+    final ctl = _controller;
+    if (ctl?.value.isStreamingImages == true) {
+      unawaited(ctl!.stopImageStream().catchError((_) {}));
+    }
     Navigator.of(context)
         .pop(const FileCodeCameraResult.exit(FileCodeCameraExit.manualEntry));
   }
@@ -330,9 +439,9 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
             child: Column(
               children: [
                 Text(
-                  _hint ??
-                      'اجعل الرمز داخل الإطار ثم اضغط التقاط. '
-                          'ويمكنك كتابة الرقم بيدك في أي وقت.',
+                  _hint ?? (widget.autoRead
+                      ? 'أبقِ رمز بطاقة المريض داخل الإطار؛ سيفتح الملف عند قراءته. يمكنك الالتقاط يدوياً أو كتابة الرقم بيدك.'
+                      : 'اجعل الرمز داخل الإطار ثم اضغط التقاط. ويمكنك كتابة الرقم بيدك في أي وقت.'),
                   key: const Key('qr-hint'),
                   textAlign: TextAlign.center,
                   style: TextStyle(
@@ -367,9 +476,18 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
                                 child: CircularProgressIndicator(
                                     strokeWidth: 2, color: Colors.white),
                               )
-                            : const Icon(Icons.qr_code_scanner_rounded,
-                                size: 18),
-                        label: Text(_busy ? 'أقرأ…' : 'التقاط',
+                            : Icon(
+                                widget.autoRead
+                                    ? Icons.photo_camera_outlined
+                                    : Icons.qr_code_scanner_rounded,
+                                size: 18,
+                              ),
+                        label: Text(
+                            _busy
+                                ? 'أقرأ…'
+                                : widget.autoRead
+                                    ? 'التقاط يدوي'
+                                    : 'التقاط',
                             style: const TextStyle(fontSize: 12.5)),
                       ),
                     ),

@@ -376,5 +376,25 @@ void main() {
         '250',
       );
     });
+
+    testWidgets('م458 — مفتاح القراءة التلقائية محفوظ ويوقف سلوك الكاميرا',
+        (tester) async {
+      await boot(tester);
+      await openSettings(tester);
+      await openGroup(tester, 'camera-scan');
+      final toggle = find.byKey(const Key('camera-qr-auto-read'));
+      expect(toggle, findsOneWidget);
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue,
+          reason: 'الإعداد الافتراضي يحقق طلب الفتح بمجرد القراءة');
+      await tester.tap(toggle);
+      await settle(tester);
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      final appC = ProviderScope.containerOf(
+        tester.element(find.byType(DentalApp)),
+        listen: false,
+      );
+      expect(appC.read(appConfigProvider)['fileCodeCameraAutoRead'], isFalse,
+          reason: 'المفتاح لا يغيّر سلوك الكاميرا دون حفظه في إعدادات التطبيق');
+    });
   });
 }
