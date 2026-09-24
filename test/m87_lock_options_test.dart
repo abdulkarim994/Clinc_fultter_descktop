@@ -148,6 +148,8 @@ void main() {
         overrides: [
           dbDirProvider.overrideWithValue(tmp.path),
           biometricAuthProvider.overrideWithValue(fake),
+          idleTimeoutProvider.overrideWithValue(
+              const Duration(milliseconds: 100)),
         ],
         child: const DentalApp(),
       ));
@@ -158,6 +160,13 @@ void main() {
           reason: 'م87: البصمة تُطلَب فور القفل حين تكون مفعَّلة ومتاحة');
       expect(find.byKey(const Key('idle-lock-title')), findsNothing,
           reason: 'م87: نجاح البصمة يرفع القفل');
+      // عودة Android من نافذة النظام لا تعيد قفل الجلسة ولا تستدعي بصمة ثانية.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(fake.authCalls, 1,
+          reason: 'م460: النجاح يثبت ولا تتكرر النافذة عند resumed');
+      expect(find.byKey(const Key('idle-lock-title')), findsNothing);
     });
 
     testWidgets('بصمةٌ فاشلة تُبقي الرمز بديلاً — لا حبس', (tester) async {
