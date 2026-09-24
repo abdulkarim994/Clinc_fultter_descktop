@@ -19,9 +19,17 @@ library;
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/core/utils/js_compat.dart' show getCurrentDate;
+import 'package:dental_clinic_flutter/features/appointments/appointments_tab.dart'
+    show apptRevProvider;
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
+import 'package:dental_clinic_flutter/features/desktop/desktop_shell.dart'
+    show DesktopShell, desktopTabProvider;
+import 'package:dental_clinic_flutter/features/patients/patient_profile_screen.dart'
+    show PatientProfileScreen;
 import 'package:dental_clinic_flutter/main.dart';
 import 'package:flutter/material.dart' hide Row;
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -117,6 +125,45 @@ void main() {
     // التاريخ يبدأ باليوم افتراضياً — لا حاجة لفتح المنتقي.
   }
 
+  testWidgets('م461 — الزر اليميني على اسم الموعد يعرض إجراءات الهاتف',
+      (tester) async {
+    final container = await boot(tester);
+    const id = 'appt-context-list-1';
+    container.read(reposProvider).patients.upsertLocal({
+      'id': 'patient-lika',
+      'patient_id': 'patient-lika',
+      'name': 'لقاء مصطفى',
+      'phone': '0912345678',
+    });
+    container.read(reposProvider).appointments.upsertLocal({
+      'id': id,
+      'name': 'لقاء مصطفى',
+      'phone': '0912345678',
+      'patient_id': 'patient-lika',
+      'clinic': 'ع1',
+      'clinic_id': 'ع1',
+      'date': getCurrentDate(),
+      'time': '16:00',
+      'service': 'حشو',
+      'status': 'pending',
+    });
+    container.read(apptRevProvider.notifier).state++;
+    await tester.pump(const Duration(milliseconds: 250));
+    final row = find.byKey(const Key('appt-desk-context-appt-context-list-1'));
+    expect(row, findsOneWidget);
+    await tester.tap(row, buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ctx-appt-context-call-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-wa-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-finish-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-cancel-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-edit-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-copy-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-patient-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-delete-$id')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('فتح تبويب الحجوزات: الحالة الفارغة تظهر', (tester) async {
     await boot(tester);
     // رسالة القسم الأيسر الفارغ.
@@ -158,6 +205,84 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byKey(const Key('appt-desk-detail')), findsOneWidget);
     expect(find.text('اختر موعداً لعرض التفاصيل'), findsNothing);
+  });
+
+  testWidgets('م461 — الزر اليميني على الموعد يفتح خيارات الهاتف',
+      (tester) async {
+    final container = await boot(tester);
+    const id = 'appt-context-1';
+    container.read(reposProvider).patients.upsertLocal({
+      'id': 'patient-lika',
+      'patient_id': 'patient-lika',
+      'name': 'لقاء مصطفى',
+      'phone': '0912345678',
+    });
+    container.read(reposProvider).appointments.upsertLocal({
+      'id': id,
+      'name': 'لقاء مصطفى',
+      'phone': '0912345678',
+      'patient_id': 'patient-lika',
+      'clinic': 'ع1',
+      'clinic_id': 'ع1',
+      'date': getCurrentDate(),
+      'time': '16:00',
+      'service': 'حشو',
+      'status': 'pending',
+    });
+    container.read(apptRevProvider.notifier).state++;
+    await tester.pump(const Duration(milliseconds: 250));
+
+    final row = find.byKey(const Key('appt-desk-context-appt-context-1'));
+    expect(row, findsOneWidget);
+    await tester.tap(row, buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ctx-appt-context-call-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-wa-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-sms-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-finish-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-cancel-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-edit-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-copy-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-patient-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-delete-$id')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('م461 — فتح سجل المريض من قائمة الموعد الجانبية',
+      (tester) async {
+    final container = await boot(tester);
+    container.read(reposProvider).patients.upsertLocal({
+      'id': 'patient-lika',
+      'patient_id': 'patient-lika',
+      'name': 'لقاء مصطفى',
+      'phone': '0912345678',
+    });
+    const id = 'appt-context-profile';
+    container.read(reposProvider).appointments.upsertLocal({
+      'id': id,
+      'name': 'لقاء مصطفى',
+      'phone': '0912345678',
+      'patient_id': 'patient-lika',
+      'clinic': 'ع1',
+      'clinic_id': 'ع1',
+      'date': getCurrentDate(),
+      'time': '16:00',
+      'service': 'حشو',
+      'status': 'pending',
+    });
+    container.read(apptRevProvider.notifier).state++;
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(
+      find.byKey(const Key('appt-desk-context-appt-context-profile')),
+      buttons: kSecondaryButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ctx-appt-context-patient-$id')));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(container.read(desktopTabProvider), 'clinics');
+    expect(find.byType(PatientProfileScreen), findsOneWidget);
+    expect(find.byType(DesktopShell), findsOneWidget);
   });
 
   testWidgets(

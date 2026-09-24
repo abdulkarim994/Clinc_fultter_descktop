@@ -3471,12 +3471,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
         _glass(
-          child: Text(
-            'ℹ️ بعد اختيار الطابعة هنا، زر «طباعة مباشرة على الطابعة» في '
-            'بطاقة ملف المريض يطبع الـQR فوراً عليها بلا أن يسألك كل مرة — '
-            'لتلصقه على بطاقة المريض الورقية.',
-            style: TextStyle(
-                fontSize: 11, color: GlassColors.of(context).mut, height: 1.6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.info_outline_rounded,
+                  size: 17, color: GlassColors.of(context).brandIcon),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'بعد اختيار الطابعة هنا، زر «طباعة مباشرة على الطابعة» في '
+                  'بطاقة ملف المريض يطبع الـQR فوراً عليها بلا أن يسألك كل مرة — '
+                  'لتلصقه على بطاقة المريض الورقية.',
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: GlassColors.of(context).mut,
+                      height: 1.6),
+                ),
+              ),
+            ],
           ),
         ),
       ],

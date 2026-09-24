@@ -150,10 +150,15 @@ class ApptActions {
 // ── الودجة الرئيسية ─────────────────────────────────────────────────────────
 
 class WeeklyScheduler extends ConsumerStatefulWidget {
-  const WeeklyScheduler(
-      {super.key, required this.actions, this.clinicFilter = ''});
+  const WeeklyScheduler({
+    super.key,
+    required this.actions,
+    required this.onContextMenu,
+    this.clinicFilter = '',
+  });
 
   final ApptActions actions;
+  final Future<void> Function(BuildContext, Offset, JMap) onContextMenu;
 
   /// م164 — تبويب العيادة: يفلتر صفوف الأسبوع ('' = الكل).
   final String clinicFilter;
@@ -421,6 +426,7 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
                           onTapCard: _showDetails,
                           onDoubleTapCard: (a) =>
                               widget.actions.openForm(editing: a),
+                          onContextMenu: widget.onContextMenu,
                           // م169 — الأيام السابقة للعرض فقط: لا نقل ولا
                           // نسخ ولا تغيير مدة على موعدٍ في يومٍ ماضٍ.
                           onMove: (a, newDayStr, newMins) {
@@ -802,6 +808,7 @@ class _DayColumn extends StatefulWidget {
     required this.onEmptyTap,
     required this.onTapCard,
     required this.onDoubleTapCard,
+    required this.onContextMenu,
     required this.onMove,
     required this.onCopy,
     required this.onResize,
@@ -826,6 +833,7 @@ class _DayColumn extends StatefulWidget {
   final void Function(int mins) onEmptyTap;
   final void Function(JMap) onTapCard;
   final void Function(JMap) onDoubleTapCard;
+  final Future<void> Function(BuildContext, Offset, JMap) onContextMenu;
 
   /// نقل: (الموعد, تاريخ اليوم الجديد, دقائق البداية الجديدة).
   final void Function(JMap a, String newDayStr, int newMins) onMove;
@@ -1047,6 +1055,8 @@ class _DayColumnState extends State<_DayColumn> {
         dimmed: isDragging || widget.isPast,
         onTap: () => widget.onTapCard(a),
         onDoubleTap: () => widget.onDoubleTapCard(a),
+        onContextMenu: (ctx, position) =>
+            widget.onContextMenu(ctx, position, a),
         onDragStart: () {
           setState(() {
             _dragId = id;
@@ -1232,6 +1242,7 @@ class _ApptCardWidget extends StatefulWidget {
     required this.dimmed,
     required this.onTap,
     required this.onDoubleTap,
+    required this.onContextMenu,
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
@@ -1247,6 +1258,7 @@ class _ApptCardWidget extends StatefulWidget {
   final bool dimmed;
   final VoidCallback onTap;
   final VoidCallback onDoubleTap;
+  final Future<void> Function(BuildContext, Offset) onContextMenu;
   final VoidCallback onDragStart;
   final void Function(double dy) onDragUpdate;
   final VoidCallback onDragEnd;
@@ -1398,6 +1410,8 @@ class _ApptCardWidgetState extends State<_ApptCardWidget> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
           onDoubleTap: widget.onDoubleTap,
+          onSecondaryTapDown: (details) =>
+              widget.onContextMenu(context, details.globalPosition),
           // السحب الرأسي = نقل (شبح فقط؛ الكتابة عند الإفلات).
           onVerticalDragStart: (_) => widget.onDragStart(),
           onVerticalDragUpdate: (d) => widget.onDragUpdate(d.delta.dy),

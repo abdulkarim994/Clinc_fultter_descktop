@@ -91,6 +91,37 @@ void main() {
   }
 
   group('م177 — لوحة الدور الكاملة', () {
+    testWidgets('م461 — إحصاء العيادة يتبع تاريخ الدور ومغادرته تعيده لليوم',
+        (t) async {
+      final future = DateTime.parse(getCurrentDate())
+          .add(const Duration(days: 2));
+      final date = '${future.year.toString().padLeft(4, '0')}-'
+          '${future.month.toString().padLeft(2, '0')}-'
+          '${future.day.toString().padLeft(2, '0')}';
+      final c = await bootShell(t, seed: (container) {
+        container.read(reposProvider).queue.upsertLocal({
+          'id': 'queue-future-1',
+          'clinic': 'ع1',
+          'clinic_id': 'ع1',
+          'date': date,
+          'period': 'morning',
+          'seq': 1,
+          'patient_name': 'موعد مستقبلي',
+          'state': 'waiting',
+          'status': 'new',
+        });
+      });
+      await t.tap(find.text('الحجوزات'), warnIfMissed: false);
+      await settle(t);
+      c.read(queueViewProvider.notifier).setDate(date);
+      await settle(t);
+      expect(find.textContaining('1 في الانتظار بتاريخ $date'), findsOneWidget);
+      await t.tap(find.text('الرئيسية'), warnIfMissed: false);
+      await settle(t);
+      expect(c.read(queueViewProvider).date, getCurrentDate(),
+          reason: 'مغادرة تبويب الدور تعيد اليوم عند الرجوع');
+    });
+
     testWidgets('الترويسة والتبويبات المنزلقة وأسهم التاريخ — بلا مربع +',
         (t) async {
       final c = await bootShell(t);

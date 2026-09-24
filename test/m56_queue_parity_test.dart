@@ -13,12 +13,33 @@ import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart';
+import 'package:dental_clinic_flutter/core/display_prefs.dart'
+    show applyDisplayPrefs, k24Hour, kArabicDigits, kPeriodCutoffHour;
+import 'package:dental_clinic_flutter/features/appointments/appointments_logic.dart'
+    show to12h;
 import 'package:dental_clinic_flutter/features/queue/queue_order.dart';
 import 'package:dental_clinic_flutter/features/queue/queue_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('م461 — وقت الدور والتقليدي يتبعان اختيار 12/24 ساعة', () {
+    final old24 = k24Hour;
+    final oldDigits = kArabicDigits;
+    final oldCutoff = kPeriodCutoffHour;
+    addTearDown(() {
+      k24Hour = old24;
+      kArabicDigits = oldDigits;
+      kPeriodCutoffHour = oldCutoff;
+    });
+    applyDisplayPrefs({'timeFormat': '12', 'digitStyle': 'western'});
+    expect(fmtQueueTime12('16:00'), '4:00 م');
+    expect(to12h('16:00'), '4:00 م');
+    applyDisplayPrefs({'timeFormat': '24', 'digitStyle': 'western'});
+    expect(fmtQueueTime12('16:00'), '16:00');
+    expect(to12h('16:00'), '16:00');
+  });
+
   group('وحدة الترتيب الحتمي (queue_order)', () {
     QOrderRow row(String id, {int? seq, String? enteredAt}) => {
           'id': id,

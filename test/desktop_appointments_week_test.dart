@@ -21,6 +21,7 @@ import 'package:dental_clinic_flutter/features/appointments/appointments_tab.dar
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
 import 'package:dental_clinic_flutter/main.dart';
 import 'package:flutter/material.dart' hide Row;
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -114,6 +115,33 @@ void main() {
       listen: false,
     );
   }
+
+  testWidgets('م461 — الزر اليميني على بطاقة الأسبوع يعرض إجراءات الحجز',
+      (tester) async {
+    const id = 'week-context-1';
+    await boot(tester, seed: (c) {
+      c.read(reposProvider).appointments.upsertLocal({
+        'id': id,
+        'name': 'لقاء مصطفى',
+        'phone': '0912345678',
+        'patient_id': 'patient-lika',
+        'clinic': 'ع1',
+        'date': ymd(tomorrow()),
+        'time': '10:00',
+        'service': 'حشو',
+        'status': 'pending',
+      });
+    });
+    final card = find.byKey(const Key('appt-week-card-$id'));
+    expect(card, findsOneWidget);
+    await tester.tap(card, buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ctx-appt-context-edit-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-finish-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-cancel-$id')), findsOneWidget);
+    expect(find.byKey(const Key('ctx-appt-context-patient-$id')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('العرض الافتراضي هو الجدولة الأسبوعية', (tester) async {
     await boot(tester);
