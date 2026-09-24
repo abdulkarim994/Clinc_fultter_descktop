@@ -215,6 +215,11 @@ class _IdleLockScopeState extends ConsumerState<IdleLockScope>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(lockedProvider, (previous, next) {
+      // فك القفل نجاحٌ لنشاط المستخدم (PIN أو بصمة): ابدأ مهلة خمول جديدة
+      // كي لا يعاود الغطاء الظهور فور عودة التطبيق من نافذة النظام.
+      if (previous == true && !next) _lastActivity = DateTime.now();
+    });
     final locked = ref.watch(lockedProvider);
     return Listener(
       behavior: HitTestBehavior.translucent,
