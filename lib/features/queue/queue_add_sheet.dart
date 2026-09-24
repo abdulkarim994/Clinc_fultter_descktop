@@ -9,6 +9,7 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/display_prefs.dart' show k24Hour;
 import '../../core/utils/js_compat.dart' show jsNumOr0, jsOr;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -308,6 +309,11 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
                   final picked = await showTimePicker(
                     context: context,
                     initialTime: initial,
+                    builder: (context, child) => MediaQuery(
+                      data: MediaQuery.of(context)
+                          .copyWith(alwaysUse24HourFormat: k24Hour),
+                      child: child!,
+                    ),
                   );
                   if (picked == null || !mounted) return;
                   setState(() {

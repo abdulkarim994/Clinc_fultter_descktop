@@ -19,6 +19,7 @@ library;
 
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
+import '../../core/display_prefs.dart' show k24Hour;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -2210,6 +2211,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                           final picked = await showTimePicker(
                             context: sheetCtx,
                             initialTime: TimeOfDay.now(),
+                            builder: (context, child) => MediaQuery(
+                              data: MediaQuery.of(context).copyWith(
+                                  alwaysUse24HourFormat: k24Hour),
+                              child: child!,
+                            ),
                           );
                           if (picked != null) {
                             setSheet(() => wTime =
