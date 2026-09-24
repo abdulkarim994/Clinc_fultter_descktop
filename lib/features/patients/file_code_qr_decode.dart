@@ -104,41 +104,78 @@ QrDecodeResult decodeFileCodeFromImageBytes(Uint8List bytes) {
   }
 
   final prepared = _shrink(decoded);
+  // اقرأ الإطار الأوسط أولاً كي يطابق منطقة التوجيه ويقلّل اختيار رمز
+  // جانبي، ثم جرّب الإطار كاملاً كاحتياط.
+  return _decodeSourceCandidates(RGBLuminanceSource(
+    prepared.width,
+    prepared.height,
+    prepared
+        .convert(numChannels: 4)
+        .getBytes(order: img.ChannelOrder.abgr)
+        .buffer
+        .asInt32List(),
+  ));
+}
 
-  // محاولتان بترتيبٍ **مقصودٍ ومقيس**: قلبُ الإطار أوّلاً، ثمّ الإطارُ كاملاً.
-  //
-  // 🔴 **ولماذا القلبُ أوّلاً — عطبٌ مقيسٌ لا نظرية**
-  //
-  //  قِيس بلوحٍ فيه **بطاقتان**: المقصودةُ في وسط الإطار وأخرى في الحاشية.
-  //  فأعاد الفكُّ من الإطار الكامل **رقمَ بطاقةِ الحاشية** — أي فتحَ ملفَّ
-  //  مريضٍ آخر. و`QRCodeReader` يقرأ **رمزاً واحداً** ولا يضمن أيَّها، فترتيبُ
-  //  المحاولات هو ما يحدّد النتيجةَ فعلاً.
-  //
-  //  ومشهدُه واقعيٌّ تماماً: بطاقتان على مكتب الاستقبال. والنتيجةُ أسوأُ ما
-  //  يمكن — لا رسالةَ خطأٍ ولا شكّ، بل **ملفٌّ خاطئٌ يُفتح بثقة**.
-  //
-  //  ⇒ يُجرَّب أوّلاً ما **داخلَ إطارِ التوجيه** الذي يراه المستخدمُ على
-  //  الشاشة (٧٠٪ من الضلع الأقصر — والنسبةُ نفسُها هناك حرفياً). فالوعدُ
-  //  البصريُّ «ضع الرمزَ هنا» يصير وعداً منطقياً محروساً.
-  //
-  //  والإطارُ الكاملُ يبقى **احتياطاً**: بطاقةٌ خارجَ المربّعِ قليلاً تُقرأ
-  //  ولا يُطلب من المستخدم تكرارُ المحاولة بلا سبب.
-  //
-  // ⚠️ **وتصحيحُ ادّعاءٍ**: كان هذا الموضعُ يبرّر القصَّ بأنّ
-  //  `GlobalHistogramBinarizer` يحسب حدَّ السواد من الصورة كلِّها فتُفسده
-  //  خلفيةٌ داكنة. والقياسُ **كذّب ذلك**: بطاقةٌ على خلفيةٍ سوداءَ بأربعة
-  //  أضعافِ مقاسها قُرئت من الإطار الكامل بلا قصّ. وما يفشل فعلاً عند
-  //  التأطير الواسعِ جداً هو **الدقّةُ** (الرمزُ يصير أصغرَ من ثلاثة بكسلاتٍ
-  //  للوحدة بعد التصغير) — وذاك لا يُصلحه قصٌّ بل تقريبُ الكاميرا.
-  for (final candidate in [_centerCrop(prepared), prepared]) {
-    final text = _tryDecode(candidate);
+/// يفك رمز QR مباشرةً من مستوى الإضاءة في CameraImage؛ لا ينشئ ملف صورة.
+/// YUV420 يستخدم مستوى Y وBGRA يحسب الإضاءة من القنوات الملونة.
+QrDecodeResult decodeFileCodeFromLuminancePlane(
+  Uint8List bytes, {
+  required int width,
+  required int height,
+  required int bytesPerRow,
+  int? bytesPerPixel,
+  bool bgra8888 = false,
+}) {
+  if (width <= 0 || height <= 0 || width * height > 4 * 1024 * 1024) {
+    return const QrDecodeResult(QrDecodeOutcome.badImage);
+  }
+  final stride = bgra8888 ? 4 : (bytesPerPixel ?? 1);
+  if (stride <= 0 || bytesPerRow < width * stride ||
+      bytes.length < bytesPerRow * height) {
+    return const QrDecodeResult(QrDecodeOutcome.badImage);
+  }
+  final luminance = Int8List(width * height);
+  for (var y = 0; y < height; y++) {
+    final row = y * bytesPerRow;
+    final output = y * width;
+    for (var x = 0; x < width; x++) {
+      final offset = row + x * stride;
+      if (bgra8888) {
+        final b = bytes[offset];
+        final g = bytes[offset + 1];
+        final r = bytes[offset + 2];
+        luminance[output + x] = ((r * 299 + g * 587 + b * 114) ~/ 1000);
+      } else {
+        luminance[output + x] = bytes[offset];
+      }
+    }
+  }
+  LuminanceSource source = _PackedLuminanceSource(luminance, width, height);
+  for (var rotation = 0; rotation < 4; rotation++) {
+    final result = _decodeSourceCandidates(source);
+    if (result.outcome != QrDecodeOutcome.noCode) return result;
+    source = source.rotateCounterClockwise();
+  }
+  return const QrDecodeResult(QrDecodeOutcome.noCode);
+}
+
+QrDecodeResult _decodeSourceCandidates(LuminanceSource source) {
+  final shortest = source.width < source.height ? source.width : source.height;
+  final side = (shortest * 0.7).round();
+  final candidates = <LuminanceSource>[
+    if (side >= 40 && source.isCropSupported)
+      source.crop((source.width - side) ~/ 2, (source.height - side) ~/ 2,
+          side, side),
+    source,
+  ];
+  for (final candidate in candidates) {
+    final text = _tryDecodeSource(candidate);
     if (text == null) continue;
     final code = normalizeFileCode(text);
     if (code != null) {
       return QrDecodeResult(QrDecodeOutcome.ok, code: code, rawText: text);
     }
-    // رمزٌ قُرئ لكنّه ليس رقمَ ملفّ ⇒ لا فائدةَ من محاولةٍ أخرى: المحتوى
-    // نفسُه خاطئٌ لا الصورة.
     return QrDecodeResult(QrDecodeOutcome.notFileCode, rawText: text);
   }
   return const QrDecodeResult(QrDecodeOutcome.noCode);
@@ -153,42 +190,67 @@ img.Image _shrink(img.Image src) {
       : img.copyResize(src, height: _maxEdge);
 }
 
-/// يقصّ المربّعَ الأوسطَ (٧٠٪ من الضلع الأقصر) — مطابقٌ لإطارِ التوجيه.
-img.Image _centerCrop(img.Image src) {
-  final shortest = src.width < src.height ? src.width : src.height;
-  final side = (shortest * 0.7).round();
-  if (side < 40) return src; // أصغرُ من أن يُقصّ
-  return img.copyCrop(
-    src,
-    x: (src.width - side) ~/ 2,
-    y: (src.height - side) ~/ 2,
-    width: side,
-    height: side,
-  );
-}
-
-/// محاولةُ فكٍّ واحدة — تعيد نصَّ الرمز أو `null`.
-String? _tryDecode(img.Image image) {
+String? _tryDecodeSource(LuminanceSource source) {
   try {
-    final LuminanceSource source = RGBLuminanceSource(
-      image.width,
-      image.height,
-      image
-          .convert(numChannels: 4)
-          .getBytes(order: img.ChannelOrder.abgr)
-          .buffer
-          .asInt32List(),
-    );
     final result =
         QRCodeReader().decode(BinaryBitmap(GlobalHistogramBinarizer(source)));
-    final t = result.text.trim();
-    return t.isEmpty ? null : t;
+    final text = result.text.trim();
+    return text.isEmpty ? null : text;
   } catch (_) {
-    // `NotFoundException` وأخواتُها = «لا رمزَ هنا»، وهي الحالةُ الطبيعيّة.
-    return null;
+    return null; // لا رمزٍ في الإطار الحالي حالةٌ طبيعية في المسح الحي.
   }
 }
 
+/// مستوى إضاءة مع قصّ/دوران صريحين؛ CameraImage لا يحمل توجيه QR جاهزاً.
+class _PackedLuminanceSource extends LuminanceSource {
+  _PackedLuminanceSource(this._data, super.width, super.height);
+
+  final Int8List _data;
+
+  @override
+  Int8List getRow(int y, Int8List? row) {
+    if (y < 0 || y >= height) throw RangeError.index(y, this, 'y');
+    final output = row == null || row.length < width ? Int8List(width) : row;
+    output.setRange(0, width, _data, y * width);
+    return output;
+  }
+
+  @override
+  Int8List getMatrix() => _data;
+
+  @override
+  bool get isCropSupported => true;
+
+  @override
+  LuminanceSource crop(int left, int top, int width, int height) {
+    if (left < 0 || top < 0 || left + width > this.width ||
+        top + height > this.height || width <= 0 || height <= 0) {
+      throw ArgumentError('Crop rectangle does not fit within image data.');
+    }
+    final cropped = Int8List(width * height);
+    for (var y = 0; y < height; y++) {
+      cropped.setRange(y * width, (y + 1) * width, _data,
+          (top + y) * this.width + left);
+    }
+    return _PackedLuminanceSource(cropped, width, height);
+  }
+
+  @override
+  bool get isRotateSupported => true;
+
+  @override
+  LuminanceSource rotateCounterClockwise() {
+    final rotated = Int8List(width * height);
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        final newX = y;
+        final newY = width - 1 - x;
+        rotated[newY * height + newX] = _data[y * width + x];
+      }
+    }
+    return _PackedLuminanceSource(rotated, height, width);
+  }
+}
 /// رسالةٌ للمستخدم **بمخرجٍ** لكلِّ سببِ فشل.
 ///
 /// 🔴 ولا حالةَ تقول «فشل المسح» وتسكت: المستخدمُ يحتاج أن يعرف **ما يفعل**

@@ -1097,6 +1097,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: _printerBody,
     ),
     (
+      id: 'camera-scan',
+      icon: Icons.qr_code_scanner_rounded,
+      iconColor: null,
+      title: 'مسح الكاميرا',
+      sub: 'فتح ملف المريض تلقائياً عند قراءة رمز QR داخل الإطار',
+      body: _cameraScanBody,
+    ),
+    (
       id: 'protect',
       icon: Icons.shield_rounded,
       iconColor: null,
@@ -3296,6 +3304,53 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     style: TextStyle(fontSize: 12),
                   ),
                 ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// خيارُ المسح المتكرر بالكاميرا — مُطفأ افتراضياً للمحافظة على السلوك
+  /// الحالي والبطارية. عند تفعيله يلتقط التطبيق إطارات متباعدة، ويفتح الملف
+  /// عند أول قراءة صحيحة؛ الالتقاط اليدوي يبقى بديلاً على شاشة الكاميرا.
+  Widget _cameraScanBody(JMap cfg) {
+    final enabled = cfg['fileCodeCameraAutoRead'] != false;
+    return Column(
+      children: [
+        _glass(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _secH('القراءة التلقائية بالكاميرا'),
+              Material(
+                color: Colors.transparent,
+                child: SwitchListTile(
+                  key: const Key('camera-qr-auto-read'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'فتح الملف عند قراءة الرمز',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    enabled
+                        ? 'عند ظهور رمز بطاقة المريض داخل الإطار، يقرأه التطبيق ويفتح الملف تلقائياً.'
+                        : 'متوقف حالياً؛ تبقى الكاميرا على الالتقاط اليدوي.',
+                    style: TextStyle(
+                        fontSize: 11, color: GlassColors.of(context).mut2),
+                  ),
+                  value: enabled,
+                  onChanged: (value) => _update(
+                    (c) => {...c, 'fileCodeCameraAutoRead': value},
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'يمكن إيقاف القراءة من هذا الخيار. لن يفتح أي ملف إلا بعد قراءة رقم ملف صحيح؛ والرموز الأخرى لا تُفتح.',
+                style: TextStyle(
+                    fontSize: 11, height: 1.5, color: GlassColors.of(context).mut2),
               ),
             ],
           ),

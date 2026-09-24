@@ -38,6 +38,7 @@ Future<List<FileCodeCameraResult>> pumpCam(
   WidgetTester tester,
   Uint8List frame, {
   Duration? delay,
+  bool autoRead = false,
 }) async {
   final got = <FileCodeCameraResult>[];
   await tester.pumpWidget(MaterialApp(
@@ -49,8 +50,11 @@ Future<List<FileCodeCameraResult>> pumpCam(
             onPressed: () async {
               final r = await Navigator.of(ctx).push<FileCodeCameraResult>(
                 MaterialPageRoute(
-                  builder: (_) =>
-                      FileCodeCameraScreen(debugFrame: frame, debugDelay: delay),
+                  builder: (_) => FileCodeCameraScreen(
+                    debugFrame: frame,
+                    debugDelay: delay,
+                    autoRead: autoRead,
+                  ),
                 ),
               );
               if (r != null) got.add(r);
@@ -159,6 +163,43 @@ void main() {
       final btn = tester.widget<FilledButton>(
           find.byKey(const Key('qr-shoot')));
       expect(btn.onPressed, isNotNull, reason: 'مُعطَّلٌ ابتداءً بلا سبب');
+    });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════
+  group('م458 — القراءة التلقائية اختياريةٌ وتفتح من أول قراءة', () {
+    testWidgets('رمزٌ صالحٌ يفتح بلا ضغطة التقاط في وضع autoRead',
+        (tester) async {
+      final got = await pumpCam(tester, goodFrame, autoRead: true);
+      expect(got, hasLength(1));
+      expect(got.single.code, '102AB');
+      expect(find.byKey(const Key('qr-shoot')), findsNothing,
+          reason: 'الشاشة أُغلقت بعد قراءة الرمز من دون زر التقاط');
+    });
+
+    testWidgets('إطارٌ بلا رمز لا يغلق الكاميرا ويبقي الالتقاط اليدوي',
+        (tester) async {
+      final got = await pumpCam(tester, blankFrame, autoRead: true);
+      expect(got, isEmpty);
+      expect(find.byKey(const Key('qr-manual')), findsOneWidget);
+      expect(find.byKey(const Key('qr-shoot')), findsOneWidget);
+      expect(
+        tester.widget<FilledButton>(find.byKey(const Key('qr-shoot'))).onPressed,
+        isNotNull,
+      );
+    });
+
+    test('مفتاح الإعداد مربوط بمسار تشغيل كاميرا المريض', () {
+      final settings = liveCode('lib/features/settings/settings_screen.dart');
+      final scanner = liveCode('lib/features/patients/file_code_scan.dart');
+      final camera = liveCode('lib/features/patients/file_code_camera_screen.dart');
+      expect(settings, contains("id: 'camera-scan'"));
+      expect(settings, contains("'fileCodeCameraAutoRead'"));
+      expect(scanner, contains("['fileCodeCameraAutoRead'] != false"));
+      expect(scanner, contains('openFileCodeCamera(context, autoRead: autoRead)'));
+      expect(camera, contains('startImageStream(_onCameraFrame)'));
+      expect(camera, contains('stopImageStream()'));
+      expect(camera, contains('inMilliseconds < 650'));
     });
   });
 
