@@ -42,6 +42,7 @@ import '../../core/locked_services.dart'
         kVariablePriceServices,
         kZeroPriceLabel;
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../labs/lab_logo.dart';
 import 'app_update_card.dart' show AppUpdateCard;
 import 'data_export_card.dart' show DataExportCard;
@@ -462,14 +463,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final cfg = Map<String, Object?>.from(ref.read(appConfigProvider));
     // v30 — نمرّر اللقطة الأساس: يُكتب ما غيّرته هذه الشاشة فقط، فلا
     // تُرجَع قيمة قديمة فوق تعديل جهاز آخر وصل بين القراءة والحفظ.
+    final next = mutate(Map<String, Object?>.from(cfg));
     ref
         .read(reposProvider)
         .settings
-        .set(
-          'app.config',
-          mutate(Map<String, Object?>.from(cfg)),
-          configBase: cfg,
-        );
+        .set('app.config', next, configBase: cfg);
+    // التفضيل المرئي وقت/أرقام يُطبّق فور تبديله، حتى لو كانت شاشة
+    // الحجوزات ب route أعلى من الصدفة ولم تُعد الصدفة بناء نفسها بعد.
+    applyDisplayPrefs(next);
     ref.read(configRevProvider.notifier).state++;
     setState(() {});
   }

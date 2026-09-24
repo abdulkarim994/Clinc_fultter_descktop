@@ -32,6 +32,7 @@ import '../../settings/readonly_notice.dart'
     show blockedByReadOnly, showReadOnlyClinicNotice;
 import '../../staff/staff_gate.dart' show gateStaff;
 import '../../../core/theme/app_theme.dart';
+import '../../../core/display_prefs.dart' show k24Hour;
 import '../../../core/utils/js_compat.dart';
 import '../../../core/utils/uid.dart';
 import '../../../core/widgets/double_confirm.dart' show confirmDelete;
@@ -2542,6 +2543,11 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                       final picked = await showTimePicker(
                         context: context,
                         initialTime: TimeOfDay.now(),
+                        builder: (context, child) => MediaQuery(
+                          data: MediaQuery.of(context)
+                              .copyWith(alwaysUse24HourFormat: k24Hour),
+                          child: child!,
+                        ),
                       );
                       if (picked != null) {
                         setState(() => _time =

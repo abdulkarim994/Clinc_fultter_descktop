@@ -14,7 +14,7 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
-import '../../core/display_prefs.dart' show formatClockHm;
+import '../../core/display_prefs.dart' show formatClockHm, k24Hour;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -1460,6 +1460,11 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                           minute: int.tryParse(
                                   parts.length > 1 ? parts[1] : '') ??
                               0,
+                        ),
+                        builder: (context, child) => MediaQuery(
+                          data: MediaQuery.of(context)
+                              .copyWith(alwaysUse24HourFormat: k24Hour),
+                          child: child!,
                         ),
                       );
                       if (picked != null) {
