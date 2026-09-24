@@ -39,6 +39,7 @@ Future<List<FileCodeCameraResult>> pumpCam(
   Uint8List frame, {
   Duration? delay,
   bool autoRead = false,
+  Stream<Uint8List>? frameStream,
 }) async {
   final got = <FileCodeCameraResult>[];
   await tester.pumpWidget(MaterialApp(
@@ -51,7 +52,8 @@ Future<List<FileCodeCameraResult>> pumpCam(
               final r = await Navigator.of(ctx).push<FileCodeCameraResult>(
                 MaterialPageRoute(
                   builder: (_) => FileCodeCameraScreen(
-                    debugFrame: frame,
+                    debugFrame: frameStream == null ? frame : null,
+                    debugFrameStream: frameStream,
                     debugDelay: delay,
                     autoRead: autoRead,
                   ),
@@ -177,6 +179,33 @@ void main() {
           reason: 'الشاشة أُغلقت بعد قراءة الرمز من دون زر التقاط');
     });
 
+    testWidgets('إطارٌ أول بلا QR لا يوقف المسح؛ إطارٌ لاحق صالح يفتح الملف',
+        (tester) async {
+      final got = await pumpCam(
+        tester,
+        blankFrame,
+        autoRead: true,
+        frameStream: Stream<Uint8List>.fromIterable([blankFrame, goodFrame]),
+      );
+      expect(got, hasLength(1));
+      expect(got.single.code, '102AB');
+    });
+
+    testWidgets('إطارٌ تالف ثم صالح: الخطأ الأول لا يوقف المسح',
+        (tester) async {
+      final got = await pumpCam(
+        tester,
+        blankFrame,
+        autoRead: true,
+        frameStream: Stream<Uint8List>.fromIterable([
+          Uint8List.fromList([1, 2, 3, 4]),
+          goodFrame,
+        ]),
+      );
+      expect(got, hasLength(1));
+      expect(got.single.code, '102AB');
+    });
+
     testWidgets('إطارٌ بلا رمز لا يغلق الكاميرا ويبقي الالتقاط اليدوي',
         (tester) async {
       final got = await pumpCam(tester, blankFrame, autoRead: true);
@@ -198,6 +227,7 @@ void main() {
       expect(scanner, contains("['fileCodeCameraAutoRead'] != false"));
       expect(scanner, contains('openFileCodeCamera(context, autoRead: autoRead)'));
       expect(camera, contains('startImageStream(_onCameraFrame)'));
+      expect(camera, contains('_restartAutoRead'));
       expect(camera, contains('stopImageStream()'));
       expect(camera, contains('inMilliseconds < 650'));
     });
