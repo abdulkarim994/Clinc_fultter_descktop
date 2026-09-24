@@ -103,6 +103,7 @@ class FileCodeCameraScreen extends StatefulWidget {
   const FileCodeCameraScreen({
     super.key,
     this.debugFrame,
+    this.debugFrameStream,
     this.debugDelay,
     this.autoRead = false,
   });
@@ -111,6 +112,9 @@ class FileCodeCameraScreen extends StatefulWidget {
   /// صورةٍ تُستعمل بدل عتادِ الكاميرا، فتُختبر أقفالُ الشاشة ومساراتُ
   /// رسائلها بلا جهاز.
   final Uint8List? debugFrame;
+
+  /// إطاراتٌ اختباريةٌ متتابعة لمحاكاة «لم يُقرأ» ثم قراءةٍ ناجحة بلا عتاد.
+  final Stream<Uint8List>? debugFrameStream;
 
   /// م385 — تأخيرٌ اصطناعيٌّ قبل الفكِّ، **للاختبار وحدَه**.
   ///
@@ -134,6 +138,10 @@ class FileCodeCameraScreen extends StatefulWidget {
 class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
   CameraController? _controller;
   String? _error;
+  Timer? _streamWatchdog;
+  bool _startingStream = false;
+  bool _restartingStream = false;
+  DateTime _lastFrameSeen = DateTime.now();
   DateTime _lastStreamDecode = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// لقطةٌ جاريةٌ الآن (فكُّ الترميز يأخذ وقتاً).
@@ -150,7 +158,9 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.debugFrame == null) {
+    if (widget.debugFrameStream != null && widget.autoRead) {
+      unawaited(_readDebugFrames(widget.debugFrameStream!));
+    } else if (widget.debugFrame == null) {
       _init();
     } else if (widget.autoRead) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -206,39 +216,86 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
 
   @override
   void dispose() {
+    _streamWatchdog?.cancel();
     _controller?.dispose();
     super.dispose();
   }
 
   Future<void> _startAutoRead(CameraController controller) async {
+    if (!mounted || _done || _startingStream ||
+        controller.value.isStreamingImages) {
+      _armStreamWatchdog();
+      return;
+    }
+    _startingStream = true;
     try {
       await controller.startImageStream(_onCameraFrame);
+      _lastFrameSeen = DateTime.now();
+      _armStreamWatchdog();
     } catch (_) {
       if (mounted) {
         setState(() => _hint =
-            'تعذّر بدء القراءة التلقائية على هذه الكاميرا — استخدم «التقاط يدوي»');
+            'تعذّر بدء القراءة التلقائية — سأحاول مجدداً؛ يمكنك أيضاً استخدام الالتقاط اليدوي');
+        _armStreamWatchdog();
       }
+    } finally {
+      _startingStream = false;
     }
   }
 
   Future<void> _resumeAutoRead() async {
     final ctl = _controller;
-    if (!mounted || !widget.autoRead || _done || ctl == null ||
-        ctl.value.isStreamingImages) {
+    if (!mounted || !widget.autoRead || _done || ctl == null) return;
+    await _startAutoRead(ctl);
+  }
+
+  void _armStreamWatchdog() {
+    if (!widget.autoRead || _done || !mounted) return;
+    _streamWatchdog ??= Timer.periodic(const Duration(seconds: 2), (_) {
+      if (!mounted || _done || _busy || _restartingStream || _startingStream) {
+        return;
+      }
+      if (DateTime.now().difference(_lastFrameSeen) < const Duration(seconds: 4)) {
+        return;
+      }
+      unawaited(_restartAutoRead());
+    });
+  }
+
+  Future<void> _restartAutoRead() async {
+    final ctl = _controller;
+    if (!mounted || _done || _busy || _restartingStream || _startingStream ||
+        ctl == null) {
       return;
     }
+    _restartingStream = true;
     try {
-      await ctl.startImageStream(_onCameraFrame);
+      if (ctl.value.isStreamingImages) await ctl.stopImageStream();
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      if (mounted && !_done) await _startAutoRead(ctl);
     } catch (_) {
       if (mounted) {
         setState(() => _hint =
-            'تعذّر استئناف القراءة التلقائية — استخدم «التقاط يدوي»');
+            'أعيد تشغيل الكاميرا للمحاولة مجدداً — يمكنك أيضاً الضغط على الالتقاط اليدوي');
       }
+    } finally {
+      _restartingStream = false;
+    }
+  }
+
+  Future<void> _readDebugFrames(Stream<Uint8List> frames) async {
+    await for (final bytes in frames) {
+      if (!mounted || _done) return;
+      if (_busy) continue;
+      _busy = true;
+      _handleAutoResult(decodeFileCodeFromImageBytes(bytes));
     }
   }
 
   void _onCameraFrame(CameraImage image) {
-    if (!mounted || _done || _busy || _error != null) return;
+    if (!mounted || _done) return;
+    _lastFrameSeen = DateTime.now();
+    if (_busy || _error != null) return;
     final now = DateTime.now();
     if (now.difference(_lastStreamDecode).inMilliseconds < 650) return;
     _lastStreamDecode = now;
@@ -261,9 +318,14 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
       return;
     }
     if (!mounted || _done) return;
+    _handleAutoResult(result);
+  }
 
+  void _handleAutoResult(QrDecodeResult result) {
+    if (!mounted || _done) return;
     if (result.outcome == QrDecodeOutcome.ok) {
       _done = true;
+      _streamWatchdog?.cancel();
       final ctl = _controller;
       if (ctl?.value.isStreamingImages == true) {
         unawaited(ctl!.stopImageStream().catchError((_) {}));
@@ -272,7 +334,9 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
       return;
     }
 
-    if (result.outcome == QrDecodeOutcome.noCode) {
+    if (result.outcome == QrDecodeOutcome.noCode ||
+        result.outcome == QrDecodeOutcome.badImage) {
+      // صورةٌ غير صالحة/بلا QR في إطارٍ واحد ليست نهاية المسح؛ استمرّ بهدوء.
       _busy = false;
       if (_hint != null) setState(() => _hint = null);
       return;
@@ -350,7 +414,9 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
 
     setState(() {
       _busy = false;
-      _hint = widget.autoRead && res.outcome == QrDecodeOutcome.noCode
+      _hint = widget.autoRead &&
+              (res.outcome == QrDecodeOutcome.noCode ||
+                  res.outcome == QrDecodeOutcome.badImage)
           ? null
           : qrDecodeMessage(res);
     });
@@ -440,7 +506,7 @@ class _FileCodeCameraScreenState extends State<FileCodeCameraScreen> {
               children: [
                 Text(
                   _hint ?? (widget.autoRead
-                      ? 'أبقِ رمز بطاقة المريض داخل الإطار؛ سيفتح الملف عند قراءته. يمكنك الالتقاط يدوياً أو كتابة الرقم بيدك.'
+                      ? 'القراءة التلقائية مستمرة؛ حرّك الرمز ببطء داخل الإطار. سيفتح الملف عند قراءته، ويمكنك الالتقاط يدوياً أو كتابة الرقم.'
                       : 'اجعل الرمز داخل الإطار ثم اضغط التقاط. ويمكنك كتابة الرقم بيدك في أي وقت.'),
                   key: const Key('qr-hint'),
                   textAlign: TextAlign.center,

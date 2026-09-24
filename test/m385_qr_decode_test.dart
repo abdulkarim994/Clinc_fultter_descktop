@@ -68,7 +68,7 @@ void main() {
     test('YUV luma يدعم bytesPerRow مع padding', () {
       final frame = img.decodeImage(renderFileCodeLabel('102AB').png)!;
       final rowStride = frame.width + 13;
-      final yPlane = Uint8List(rowStride * frame.height);
+      final yPlane = Uint8List((frame.height - 1) * rowStride + frame.width);
       for (var y = 0; y < frame.height; y++) {
         for (var x = 0; x < frame.width; x++) {
           final p = frame.getPixel(x, y);
@@ -89,7 +89,7 @@ void main() {
     test('BGRA camera plane يفكّ الرمز نفسه', () {
       final frame = img.decodeImage(renderFileCodeLabel('102AB').png)!;
       final rowStride = frame.width * 4 + 16;
-      final bgra = Uint8List(rowStride * frame.height);
+      final bgra = Uint8List((frame.height - 1) * rowStride + frame.width * 4);
       for (var y = 0; y < frame.height; y++) {
         for (var x = 0; x < frame.width; x++) {
           final p = frame.getPixel(x, y);

@@ -131,8 +131,11 @@ QrDecodeResult decodeFileCodeFromLuminancePlane(
     return const QrDecodeResult(QrDecodeOutcome.badImage);
   }
   final stride = bgra8888 ? 4 : (bytesPerPixel ?? 1);
+  // كثيرٌ من CameraImage planes لا يتضمن padding للصف الأخير؛ يكفي وجود
+  // آخر بكسل مقروء لا rowStride*height حرفياً.
+  final minimumBytes = (height - 1) * bytesPerRow + width * stride;
   if (stride <= 0 || bytesPerRow < width * stride ||
-      bytes.length < bytesPerRow * height) {
+      bytes.length < minimumBytes) {
     return const QrDecodeResult(QrDecodeOutcome.badImage);
   }
   final luminance = Int8List(width * height);
