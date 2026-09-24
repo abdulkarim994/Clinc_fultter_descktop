@@ -19,6 +19,8 @@
 ///  - مفتاح DesktopSplitView: 'appointments'.
 library;
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -52,14 +54,19 @@ import '../../appointments/appt_lifecycle.dart'
         isBreakRow, // م169/ب — الاستراحات وكشف التعارض
         kNoClinic,
         normApptStatus,
+        nextApptStatus,
         overlappingRow; // م169/ب — كشف التعارض (توأم معالج الهاتف)
 import '../../appointments/appointments_tab.dart'
     show apptBookDraftProvider, apptGoDayProvider, apptRevProvider;
 import '../../patients/patients_tab.dart' show patientsRevProvider;
+import '../desktop_shell.dart' show desktopTabProvider;
+import 'records_desktop.dart' show desktopPatientOpenRequestProvider;
 import '../desktop_prefs.dart'
     show desktopPrefsProvider, saveDesktopPref;
 import '../widgets/desktop_dialogs.dart' show showDesktopDialog;
 import '../widgets/split_view.dart' show DesktopSplitView, DetailHost;
+import '../widgets/context_menu.dart'
+    show CtxItem, ContextMenuRegion, showDesktopContextMenu;
 import 'appointments_week_view.dart' show WeeklyScheduler, ApptActions;
 import '../../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -609,6 +616,129 @@ class _DesktopAppointmentsScreenState
     _bump();
   }
 
+  void _setContextStatus(String id, String status) {
+    if (!gateStaff(context, 'appointments.manage')) return;
+    final repo = ref.read(reposProvider).appointments;
+    final row = repo.getById(id);
+    if (row == null) return;
+    repo.upsertLocal({...row, 'status': status, '_mod': jsNow()});
+    _snack('تم تحديث حالة الموعد إلى ${apptStatusLabel(status)}');
+    _bump();
+  }
+
+  void _openPatientInDesktopRecords(JMap row) {
+    ref.read(desktopPatientOpenRequestProvider.notifier).state = {
+      'id': '${row['patient_id'] ?? ''}',
+      'patient_id': '${row['patient_id'] ?? ''}',
+      'name': '${row['name'] ?? ''}',
+      'phone': '${row['phone'] ?? ''}',
+      'clinic': '${row['clinic'] ?? ''}',
+    };
+    ref.read(desktopTabProvider.notifier).state = 'clinics';
+  }
+
+  List<CtxItem> _appointmentContextItems(JMap row) {
+    final id = '${row['id'] ?? ''}';
+    final name = '${row['name'] ?? ''}';
+    final phone = cleanPhone(row['phone']);
+    final group = '${row['repeatGroup'] ?? ''}';
+    final status = normApptStatus(row['status']);
+    final next = nextApptStatus(status);
+    final centerName = '${ref.read(appConfigProvider)['centerName'] ?? 'المركز'}';
+    final currency = ref.read(currencyProvider);
+    final debt = getPatientDebt(ref.read(moneyTablesProvider).debts,
+        name, phone: row['phone']);
+    return [
+      if (phone.isNotEmpty) ...[
+        CtxItem('اتصال',
+            keyId: 'appt-context-call-$id',
+            icon: Icons.call_rounded,
+            onTap: () => unawaited(_launch('tel:$phone'))),
+        CtxItem('تذكير واتساب',
+            keyId: 'appt-context-wa-$id',
+            icon: Icons.chat_rounded,
+            onTap: () => unawaited(_launch(
+                'https://wa.me/$phone?text=${Uri.encodeComponent(waReminderText(row, centerName))}'))),
+        CtxItem('رسالة SMS',
+            keyId: 'appt-context-sms-$id',
+            icon: Icons.sms_rounded,
+            onTap: () => unawaited(_launch(
+                'sms:$phone?body=${Uri.encodeComponent(smsReminderText(row, centerName))}'))),
+        if (debt > 0) ...[
+          CtxItem('تذكير الدين عبر واتساب',
+              keyId: 'appt-context-debt-wa-$id',
+              icon: Icons.account_balance_wallet_rounded,
+              onTap: () => unawaited(_launch(
+                  'https://wa.me/$phone?text=${Uri.encodeComponent(debtWaText(row, debt, currency, centerName))}'))),
+          CtxItem('تذكير الدين عبر SMS',
+              keyId: 'appt-context-debt-sms-$id',
+              icon: Icons.sms_outlined,
+              onTap: () => unawaited(_launch(
+                  'sms:$phone?body=${Uri.encodeComponent(debtSmsText(row, debt, currency, centerName))}'))),
+        ],
+        CtxItem.divider,
+      ],
+      if (next != null)
+        CtxItem('الحالة التالية: ${apptStatusLabel(next)}',
+            keyId: 'appt-context-next-$id',
+            icon: Icons.fast_forward_rounded,
+            onTap: () => _setContextStatus(id, next)),
+      CtxItem('إنهاء الزيارة — أرشيف اليوم',
+          keyId: 'appt-context-finish-$id',
+          icon: Icons.task_alt_rounded,
+          onTap: () => _markDone(id)),
+      CtxItem('إلغاء الموعد',
+          keyId: 'appt-context-cancel-$id',
+          icon: Icons.cancel_outlined,
+          destructive: true,
+          onTap: () => _cancelOne(id)),
+      CtxItem('لم يحضر',
+          keyId: 'appt-context-noshow-$id',
+          icon: Icons.person_off_outlined,
+          destructive: true,
+          onTap: () => _setContextStatus(id, 'no_show')),
+      if (group.isNotEmpty)
+        CtxItem('إلغاء بقية السلسلة',
+            keyId: 'appt-context-cancel-rest-$id',
+            icon: Icons.repeat_rounded,
+            destructive: true,
+            onTap: () => _cancelRestOfSeries(group)),
+      CtxItem.divider,
+      CtxItem('تعديل الموعد',
+          keyId: 'appt-context-edit-$id',
+          icon: Icons.edit_rounded,
+          onTap: () => unawaited(_openForm(editing: row))),
+      CtxItem('نسخ الموعد',
+          keyId: 'appt-context-copy-$id',
+          icon: Icons.copy_rounded,
+          onTap: () => unawaited(_openForm(prefill: {
+            'name': row['name'],
+            'phone': row['phone'],
+            'service': row['service'],
+            'notes': row['notes'],
+            'clinic': '${row['clinic'] ?? ''}',
+            'durationMin': row['durationMin'],
+          }))),
+      CtxItem('فتح سجل المريض',
+          keyId: 'appt-context-patient-$id',
+          icon: Icons.folder_shared_rounded,
+          onTap: () => _openPatientInDesktopRecords(row)),
+      CtxItem('حذف الموعد نهائياً',
+          keyId: 'appt-context-delete-$id',
+          icon: Icons.delete_outline_rounded,
+          destructive: true,
+          onTap: () => unawaited(_deleteOne(row))),
+    ];
+  }
+
+  Future<void> _showAppointmentContextMenu(
+      BuildContext menuContext, Offset position, JMap row) async {
+    // صف السجل أو الاستراحة ليس حجز موعد قابلاً لتغيير الحالة.
+    if (row['_src'] == 'rec' || isBreakRow(row)) return;
+    await showDesktopContextMenu(
+        menuContext, position, _appointmentContextItems(row));
+  }
+
   /// نسخ موعد قائم إلى تاريخ/وقت جديدين (المكافئ المكتبي لـ«نسخ الموعد»
   /// في الهاتف). التصميم المعتمد (قيد مطلق #5):
   ///   • معرّف جديد genId() — صفٌّ مستقلّ تماماً.
@@ -915,6 +1045,7 @@ class _DesktopAppointmentsScreenState
                 child: WeeklyScheduler(
                   key: const Key('appt-week-view'),
                   actions: _actions(centerName, currency),
+                  onContextMenu: _showAppointmentContextMenu,
                   // م169 — الفلتر الفعلي (قاعدة «الكل»).
                   clinicFilter: _effClinicFilter(clinicsOf(cfg)),
                 ),
@@ -948,6 +1079,7 @@ class _DesktopAppointmentsScreenState
       fullscreenDialog: true,
       builder: (_) => _FullscreenSchedule(
         actions: _actions(centerName, currency),
+        onContextMenu: _showAppointmentContextMenu,
       ),
     ));
   }
@@ -994,11 +1126,17 @@ class _DesktopAppointmentsScreenState
                       children: [
                         _DateHeader(date: date),
                         for (final a in rows)
-                          _ApptTile(
-                            row: a,
-                            selected: _selectedId == '${a['id']}',
-                            onTap: () => setState(
-                                () => _selectedId = '${a['id']}'),
+                          ContextMenuRegion(
+                            key: Key('appt-desk-context-${a['id']}'),
+                            enabled: a['_src'] != 'rec' &&
+                                !isBreakRow(a),
+                            itemsBuilder: () => _appointmentContextItems(a),
+                            child: _ApptTile(
+                              row: a,
+                              selected: _selectedId == '${a['id']}',
+                              onTap: () => setState(
+                                  () => _selectedId = '${a['id']}'),
+                            ),
                           ),
                       ],
                     );
@@ -1048,9 +1186,13 @@ class _DesktopAppointmentsScreenState
 /// شاشة ملء النافذة: شريط رفيع (خروج + تبويبات العيادات) + الجدولة ممتدة.
 /// تقرأ فلتر العيادة من تفضيلات الجهاز نفسها فتبقى متزامنة مع الشاشة الأم.
 class _FullscreenSchedule extends ConsumerStatefulWidget {
-  const _FullscreenSchedule({required this.actions});
+  const _FullscreenSchedule({
+    required this.actions,
+    required this.onContextMenu,
+  });
 
   final ApptActions actions;
+  final Future<void> Function(BuildContext, Offset, JMap) onContextMenu;
 
   @override
   ConsumerState<_FullscreenSchedule> createState() =>
@@ -1127,6 +1269,7 @@ class _FullscreenScheduleState extends ConsumerState<_FullscreenSchedule> {
                   child: WeeklyScheduler(
                     key: const Key('appt-week-view-full'),
                     actions: widget.actions,
+                    onContextMenu: widget.onContextMenu,
                     clinicFilter: clinicFilter,
                   ),
                 ),

@@ -1058,6 +1058,10 @@ class _ShellTabBar extends ConsumerWidget {
     if (ref.read(activeTabProvider) == 'clinics' && tab.id != 'clinics') {
       ref.read(patientSearchProvider.notifier).state = '';
     }
+    // م461 — تاريخ الدور مؤقتٌ عند تبديل التبويب؛ الرجوع يبدأ دائماً من اليوم.
+    if (ref.read(activeTabProvider) == 'calendar' && tab.id != 'calendar') {
+      ref.read(queueViewProvider.notifier).setDate(getCurrentDate());
+    }
     ref.read(activeTabProvider.notifier).state = tab.id;
   }
 

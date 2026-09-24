@@ -31,6 +31,8 @@ import '../../patients/clinic_scope.dart' show medicalScopedKey;
 import '../../patients/file_code_scan.dart'
     show handleFileCodeSubmit, kFileCodeSearchHint;
 import '../../patients/patient_profile_screen.dart' show PatientProfileScreen;
+import '../../patients/patient_profile_identity.dart'
+    show identityForPatientProfileSource, resolvePatientProfileSource;
 import '../../finance/money_tables.dart'
     show moneyTablesProvider, patientsPageEnabledProvider;
 import '../../patients/patients_logic.dart'
@@ -82,6 +84,10 @@ const _kItemHeight = 88.0;
 /// لوحة المفاتيح من نوافذ أخرى ولا يفتح صفحة إضافية.
 final desktopBarcodeFocusRequestProvider = StateProvider<int>((ref) => 0);
 
+/// طلبٌ مؤقت لفتح ملفٍ دقيق الهوية في اللوح اليساري من قائمة سياق موعد.
+final desktopPatientOpenRequestProvider =
+    StateProvider<Map<String, Object?>?>((ref) => null);
+
 /// مفتاح حفظ حالة طيّ شريط العيادات (توأم `split.<id>` — محلي للجهاز).
 const _kClinicStripExpandedKey = 'records.clinicStrip.expanded';
 
@@ -132,6 +138,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
 
   final _searchFocus = FocusNode();
   int _lastBarcodeFocusRequest = 0;
+  Map<String, Object?>? _lastPatientOpenRequest;
 
   /// العيادة المختارة للفلترة — null = بوابة العيادات أو بحث عام.
   String? _clinicFilter;
@@ -329,34 +336,57 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     });
   }
 
-  /// مسحة USB تملك معرّف registry دقيقاً: لا نعيد حل الهوية بالاسم ولا
-  /// نفتح صفحة كاملة؛ ملف المريض يُعرض في اللوحة اليسرى دائماً.
+  /// الباركود/قائمة الموعد يمران بهوية صف المرضى الدقيقة؛ لا نختار ملفاً
+  /// بالاسم وحده، ونعرض النتيجة في اللوحة اليسرى بدلاً من دفع صفحة جديدة.
   void _selectScannedPatient(Map<String, Object?> row,
       List<ClinicPatientRow> visible) {
-    final id = '${row['id'] ?? ''}'.trim();
     final name = '${row['name'] ?? ''}'.trim();
-    if (id.isEmpty || name.isEmpty) return;
+    if (name.isEmpty) return;
     final phone = '${row['phone'] ?? ''}'.trim();
+    final clinic = '${row['clinic'] ?? row['clinic_id'] ?? ''}'.trim();
+    final identity = '${row['identity'] ?? ''}'.trim();
+    final source = resolvePatientProfileSource(
+      ref.read(reposProvider),
+      name: name,
+      patientId: '${row['id'] ?? row['patient_id'] ?? ''}'.trim(),
+      phone: phone,
+      identity: identity,
+    );
+    final id = source.patientId;
+    if (id == null || id.isEmpty) {
+      showAppToast(context,
+          'لم أستطع تحديد ملف «$name» بهوية فريدة — ابحث بالاسم أو الهاتف');
+      return;
+    }
+    final resolvedPhone = source.phone ?? phone;
+    final resolvedIdentity = identityForPatientProfileSource(source);
     final matching = [
       for (final p in visible)
         if (p.agg.name == name &&
-            (phone.isEmpty || p.agg.phone == phone))
+            (clinic.isEmpty || p.agg.clinic == clinic) &&
+            (resolvedPhone.isEmpty || p.agg.phone == resolvedPhone))
           p,
     ];
     final agg = matching.length == 1
         ? matching.single.agg
-        : (PatientAgg(name, '${row['clinic'] ?? ''}', '', phone)
-          ..noteRawPhone(row['phone']));
+        : (PatientAgg(name, clinic, resolvedIdentity, resolvedPhone)
+          ..noteRawPhone(resolvedPhone));
+    final clinics = ref.read(clinicsProvider);
     setState(() {
       _selectedAgg = agg;
       _selectedPatientId = id;
       _selectedAutoPrint = false;
       _analysesOpen = false;
+      _selectMode = false;
+      _selected.clear();
       _keyboardIndex = null;
+      if (clinic.isNotEmpty && clinics.contains(clinic)) {
+        _clinicFilter = clinic;
+        _showAllPatients = false;
+      }
       _searchCtl.clear();
       _query = '';
     });
-    _searchFocus.requestFocus(); // الماسح التالي يجد حقلَه جاهزاً.
   }
 
   /// م155 — فتح سجل التحاليل الثلاثية في اللوح التفصيلي.
@@ -773,6 +803,17 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final month = ref.watch(selectedMonthProvider);
     final cur = ref.watch(currencyProvider);
     final rows = _buildRows(ref);
+    final openRequest = ref.watch(desktopPatientOpenRequestProvider);
+    if (openRequest != null && !identical(openRequest, _lastPatientOpenRequest)) {
+      _lastPatientOpenRequest = openRequest;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _selectScannedPatient(openRequest, const <ClinicPatientRow>[]);
+        ref.read(desktopPatientOpenRequestProvider.notifier).state = null;
+      });
+    } else if (openRequest == null) {
+      _lastPatientOpenRequest = null;
+    }
 
     // بطاقات العيادات — تُبنى من الدالة الجاهزة clinicCards (تتفاعل مع
     // selectedMonthProvider تلقائياً بحكم ref.watch أعلاه).

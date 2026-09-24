@@ -26,6 +26,8 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/display_prefs.dart' show applyDisplayPrefs;
+import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../records/add_record_screen.dart' show openAddRecordSheet;
 import '../records/ledger_day.dart'
     show ledgerDayProvider, ledgerOpenDayOrNull, viewDayProvider, ymdOf;
@@ -56,6 +58,7 @@ import 'screens/expenses_desktop.dart';
 import 'screens/finance_desktop.dart';
 import 'screens/home_desktop.dart';
 import 'screens/queue_desktop.dart';
+import '../queue/queue_screen.dart' show queueViewProvider;
 import 'screens/records_desktop.dart';
 import 'screens/treasury_desktop.dart';
 import '../shell/net_chip.dart' show NetChip, syncNowWithProbe;
@@ -159,6 +162,8 @@ class DesktopShell extends ConsumerWidget {
     var active = ref.watch(desktopTabProvider);
     if (!desktopTabAllowed(staffU, active)) active = 'home';
     final cfg = ref.watch(appConfigProvider);
+    // م461 — منسقات الوقت/الأرقام المركزية تُضبط في سطح المكتب كما الهاتف.
+    applyDisplayPrefs(cfg);
     // لوح «زيارة جديدة» الجانبي (م146) — null = مغلق. حين يُفتح يطفو فوق
     // مساحة العمل من حافة البداية (يمين RTL) بظلٍّ بلا حاجزٍ معتم.
     final dock = ref.watch(addRecordDockProvider);
@@ -181,9 +186,16 @@ class DesktopShell extends ConsumerWidget {
         if (desktopTabAllowed(staffU, t.id)) t,
     ];
     final canScan = visibleTabs.any((t) => t.id == 'clinics');
+    void selectDesktopTab(String id) {
+      if (ref.read(desktopTabProvider) == 'calendar' && id != 'calendar') {
+        ref.read(queueViewProvider.notifier).setDate(getCurrentDate());
+      }
+      ref.read(desktopTabProvider.notifier).state = id;
+    }
+
     void prepareBarcodeScan() {
       if (!canScan) return;
-      ref.read(desktopTabProvider.notifier).state = 'clinics';
+      selectDesktopTab('clinics');
       ref.read(desktopBarcodeFocusRequestProvider.notifier).state++;
     }
 
@@ -203,8 +215,7 @@ class DesktopShell extends ConsumerWidget {
         // Ctrl+1..8 — التنقل بين التبويبات الظاهرة بترتيبها.
         for (var i = 0; i < visibleTabs.length && i < digitKeys.length; i++)
           SingleActivator(digitKeys[i], control: true): () =>
-              ref.read(desktopTabProvider.notifier).state =
-                  visibleTabs[i].id,
+              selectDesktopTab(visibleTabs[i].id),
         // Ctrl+Shift+B — تحضير قارئ USB-HID في حقل السجلات فقط.
         if (canScan)
           const SingleActivator(LogicalKeyboardKey.keyB,
@@ -237,6 +248,7 @@ class DesktopShell extends ConsumerWidget {
                     _DesktopSidebar(
                       tabs: visibleTabs,
                       active: active,
+                      onSelectTab: selectDesktopTab,
                       onBarcodeScan: prepareBarcodeScan,
                       onNewVisit: (staffU == null ||
                               staffCan(staffU, 'records.add'))
@@ -612,12 +624,14 @@ class _DesktopSidebar extends ConsumerWidget {
   const _DesktopSidebar({
     required this.tabs,
     required this.active,
+    required this.onSelectTab,
     required this.onBarcodeScan,
     this.onNewVisit,
   });
 
   final List<DesktopTab> tabs;
   final String active;
+  final ValueChanged<String> onSelectTab;
   final VoidCallback onBarcodeScan;
   final VoidCallback? onNewVisit;
 
@@ -719,9 +733,7 @@ class _DesktopSidebar extends ConsumerWidget {
                     active: active == tabs[i].id,
                     collapsed: collapsed,
                     shortcutHint: i < 9 ? 'Ctrl+${i + 1}' : null,
-                    onTap: () => ref
-                        .read(desktopTabProvider.notifier)
-                        .state = tabs[i].id,
+                    onTap: () => onSelectTab(tabs[i].id),
                   ),
                   // USB-HID يكتب الرمز في حقل السجلات ويرسل Enter؛ لا
                   // مستمع لوحة مفاتيح عام قد يلوّث نموذجاً مالياً مفتوحاً.

@@ -14,6 +14,7 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/display_prefs.dart' show formatClockHm;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -34,17 +35,14 @@ import '../settings/settings_screen.dart' show kDefaultQueueWaTemplate;
 // م212 — نصُّ تنبيه العيادة المحميّة (المفردةُ الواحدة من م210).
 import '../settings/clinic_write_guard.dart' show kReadOnlyClinicTitle;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../desktop/widgets/context_menu.dart'
+    show CtxItem, ContextMenuRegion;
 
-/// تنسيق وقت 12 ساعة (4:30 PM) — fmtTime حرفياً من الأصل. الفارغ ⇒ «—».
+/// تنسيق ساعة الدور حسب إعداد الوقت المركزي (12/24) كما بقية المواعيد.
+/// الاسم القديم باقٍ توافقاً مع المستدعين والرسالة الجاهزة.
 String fmtQueueTime12(Object? t) {
-  final s = '${t ?? ''}';
-  if (s.isEmpty) return '—';
-  final parts = s.split(':');
-  final h = int.tryParse(parts.isNotEmpty ? parts[0] : '') ?? 0;
-  final m = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
-  final ap = h >= 12 ? 'PM' : 'AM';
-  final hh = ((h + 11) % 12) + 1;
-  return '$hh:${m.toString().padLeft(2, '0')} $ap';
+  final value = '${t ?? ''}'.trim();
+  return value.isEmpty ? '—' : formatClockHm(value);
 }
 
 /// "HH:MM" + دقائق -> "HH:MM" (مثبتة داخل اليوم) — addMinutes حرفياً.
@@ -530,12 +528,34 @@ class _ClinicSelect extends ConsumerWidget {
                   ],
                 ),
                 if (isFuture)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      '🗓 حجز مسبق ليوم ${view.date} — اختر العيادة لفتح قائمة انتظار مستقلة لهذا اليوم.',
-                      style: TextStyle(
-                          fontSize: 11.5, color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700)),
+                  Container(
+                    key: const Key('queue-prebook-hint'),
+                    margin: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: GlassColors.of(context).brand600.withValues(alpha: .06),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: GlassColors.of(context).brand600.withValues(alpha: .18)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.event_available_rounded,
+                            size: 16, color: GlassColors.of(context).brandIcon),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            'حجز مسبق ليوم ${view.date} — اختر العيادة لفتح قائمة انتظار مستقلة لهذا اليوم.',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                height: 1.45,
+                                color: GlassColors.active(context)
+                                    ? GlassColors.of(context).brandText
+                                    : GlassColors.of(context).brand700),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 if (upcoming.isNotEmpty) ...[
@@ -596,7 +616,7 @@ class _ClinicSelect extends ConsumerWidget {
                     style:
                         const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text(
-                  '${repos.queue.getByClinicDate(c, today).where((r) => r['state'] == 'waiting').length} في الانتظار اليوم'
+                  '${repos.queue.getByClinicDate(c, view.date).where((r) => r['state'] == 'waiting').length} في الانتظار ${view.date == today ? 'اليوم' : 'بتاريخ ${view.date}'}'
                   // م212 — وسمُ المحميّة قبل الدخول لا بعد الصدمة.
                   '${roSet.contains(c.trim()) ? ' — قراءة فقط' : ''}',
                   style: TextStyle(
@@ -1572,6 +1592,63 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
     }
   }
 
+  List<CtxItem> _desktopContextItems() {
+    final id = '${row['id']}';
+    final isArchive = view.period == 'archive';
+    final hasPhone = '${row['phone'] ?? ''}'.trim().isNotEmpty;
+    final items = <CtxItem>[
+      if (hasPhone)
+        CtxItem('اتصال',
+            keyId: 'queue-call-$id',
+            icon: Icons.call_rounded,
+            onTap: () => _launch(Uri.parse('tel:${row['phone']}'))),
+      if (hasPhone)
+        CtxItem('واتساب',
+            keyId: 'queue-wa-$id',
+            icon: Icons.chat_rounded,
+            onTap: () => _launch(
+                Uri.parse('https://wa.me/${_digits(row['phone'])}'))),
+      if (hasPhone)
+        CtxItem('رسالة',
+            keyId: 'queue-msg-$id',
+            icon: Icons.send_rounded,
+            onTap: _openMsg),
+      CtxItem('تفاصيل الحجز',
+          keyId: 'queue-details-$id',
+          icon: Icons.info_outline_rounded,
+          onTap: () => setState(() => open = !open)),
+      if (!isArchive) ...[
+        CtxItem.divider,
+        CtxItem('تم الدخول',
+            keyId: 'queue-admit-$id',
+            icon: Icons.check_circle_rounded,
+            onTap: () {
+              if (!gateStaff(context, 'queue.manage')) return;
+              ref.read(queueViewProvider.notifier).finish(row);
+              _snack('تم نقل المريض لأرشيف اليوم');
+            }),
+        CtxItem('تخطّي إلى آخر الدور',
+            keyId: 'queue-skip-$id',
+            icon: Icons.low_priority_rounded,
+            onTap: () {
+              if (!gateStaff(context, 'queue.manage')) return;
+              ref.read(queueViewProvider.notifier).skip(row);
+              _snack('نُقل لآخر الدور');
+            }),
+        CtxItem('تعديل',
+            keyId: 'queue-edit-$id',
+            icon: Icons.edit_rounded,
+            onTap: _openEdit),
+        CtxItem('إلغاء الحجز',
+            keyId: 'queue-cancel-$id',
+            icon: Icons.close_rounded,
+            destructive: true,
+            onTap: _confirmCancel),
+      ],
+    ];
+    return items;
+  }
+
   @override
   Widget build(BuildContext context) {
     final isArchive = view.period == 'archive';
@@ -1580,7 +1657,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
     final hasPhone = '${row['phone'] ?? ''}'.trim().isNotEmpty;
     final hasNotes = '${row['notes'] ?? ''}'.trim().isNotEmpty;
 
-    return Card(
+    final tile = Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
@@ -1887,6 +1964,13 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
         ],
       ),
     );
+    return isDesktopUi(context)
+        ? ContextMenuRegion(
+            key: Key('queue-context-${row['id']}'),
+            itemsBuilder: _desktopContextItems,
+            child: tile,
+          )
+        : tile;
   }
 }
 
