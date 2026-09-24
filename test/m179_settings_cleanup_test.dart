@@ -10,6 +10,8 @@ library;
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/core/display_prefs.dart'
+    show formatClockHm;
 import 'package:dental_clinic_flutter/features/settings/analyses3.dart'
     show kTriAnalysesCfgKey, triAnalysesPrice;
 import 'package:dental_clinic_flutter/features/settings/settings_screen.dart'
@@ -375,6 +377,25 @@ void main() {
             .text,
         '250',
       );
+    });
+
+    testWidgets('م461 — اختيار 12/24 ينعكس فوراً على منسق وقت الحجوزات',
+        (tester) async {
+      await boot(tester);
+      await openSettings(tester);
+      await openGroup(tester, 'theme');
+      final time24 = find.byKey(const Key('time-24'));
+      final time12 = find.byKey(const Key('time-12'));
+      await tester.scrollUntilVisible(
+          time24, 250, scrollable: vScrollable());
+      await tester.pumpAndSettle();
+      await tester.tap(time24);
+      await settle(tester);
+      expect(formatClockHm('16:00'), '16:00');
+      await tester.tap(time12);
+      await settle(tester);
+      expect(formatClockHm('16:00'), '4:00 م',
+          reason: 'يحدّث المنسق المركزي حتى لو الشاشة الداخلية في route');
     });
 
     testWidgets('م458 — مفتاح القراءة التلقائية محفوظ ويوقف سلوك الكاميرا',

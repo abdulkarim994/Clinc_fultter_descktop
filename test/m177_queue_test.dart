@@ -38,9 +38,9 @@ void main() {
   }
 
   Future<ProviderContainer> bootShell(WidgetTester t,
-      {void Function(ProviderContainer c)? seed}) async {
-    debugForceDesktopUi = false;
-    t.view.physicalSize = const Size(420, 1100);
+      {void Function(ProviderContainer c)? seed, bool desktop = false}) async {
+    debugForceDesktopUi = desktop;
+    t.view.physicalSize = desktop ? const Size(1600, 1000) : const Size(420, 1100);
     t.view.devicePixelRatio = 1.0;
     addTearDown(t.view.reset);
     final s = ProviderContainer(overrides: [
@@ -120,6 +120,42 @@ void main() {
       await settle(t);
       expect(c.read(queueViewProvider).date, getCurrentDate(),
           reason: 'مغادرة تبويب الدور تعيد اليوم عند الرجوع');
+    });
+
+    testWidgets('م461 — سطح المكتب يتبع تاريخ الدور ثم يعيد اليوم عند الخروج',
+        (t) async {
+      final future = DateTime.parse(getCurrentDate())
+          .add(const Duration(days: 2));
+      final date = '${future.year.toString().padLeft(4, '0')}-'
+          '${future.month.toString().padLeft(2, '0')}-'
+          '${future.day.toString().padLeft(2, '0')}';
+      final c = await bootShell(t, desktop: true, seed: (container) {
+        container.read(reposProvider).queue.upsertLocal({
+          'id': 'queue-future-desktop',
+          'clinic': 'ع1',
+          'clinic_id': 'ع1',
+          'date': date,
+          'period': 'morning',
+          'seq': 1,
+          'patient_name': 'حجز مستقبلي',
+          'state': 'waiting',
+          'status': 'new',
+        });
+      });
+      await t.tap(find.byKey(const Key('desk-tab-calendar')));
+      await settle(t);
+      c.read(queueViewProvider.notifier).setDate(date);
+      await settle(t);
+      final clinicCard = find.byKey(const Key('clinic-ع1'));
+      expect(clinicCard, findsOneWidget);
+      expect(
+          find.descendant(
+              of: clinicCard,
+              matching: find.textContaining('1 في الانتظار بتاريخ $date')),
+          findsOneWidget);
+      await t.tap(find.byKey(const Key('desk-tab-home')));
+      await settle(t);
+      expect(c.read(queueViewProvider).date, getCurrentDate());
     });
 
     testWidgets('الترويسة والتبويبات المنزلقة وأسهم التاريخ — بلا مربع +',
