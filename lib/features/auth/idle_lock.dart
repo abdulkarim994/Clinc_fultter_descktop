@@ -248,6 +248,9 @@ class _LockOverlayState extends ConsumerState<_LockOverlay> {
   /// **و** متاحةٌ على العتاد. تبقى `false` حتى يعود الفحص كي لا يومض الزر.
   bool _bioOffered = false;
 
+  /// لا نعيد طلب المصادقة آلياً بعد إلغاء/فشل المحاولة الأولى.
+  bool _autoBiometricAttempted = false;
+
   // م91 — خنق المحاولات (انظر lockThrottleProvider): عدّاد إخفاقات وسقف
   // انتظار، في ذاكرة الغطاء وحدها.
   int _fails = 0;
@@ -266,6 +269,8 @@ class _LockOverlayState extends ConsumerState<_LockOverlay> {
   }
 
   Future<void> _maybeOfferBiometric() async {
+    if (_autoBiometricAttempted) return;
+    _autoBiometricAttempted = true; // مرةٌ واحدة لكل غطاء قفل، ولو عاد التطبيق
     // م91 — كان هنا شرطُ `hasLockVerifier` أيضاً، فحُجبت البصمة عمّن
     // يحتاجها أشدّ الحاجة: داخلُ Google بلا مُتحقِّق (توثيق م88 وَعَد
     // بعكس ذلك حرفياً). مصادقة نظام التشغيل حجّةٌ كافية بذاتها — البصمة
@@ -273,24 +278,35 @@ class _LockOverlayState extends ConsumerState<_LockOverlay> {
     final db = ref.read(localDbProvider);
     if (!biometricEnabled(db)) return;
     final available = await ref.read(biometricAuthProvider).isAvailable();
-    if (available && mounted) {
+    if (available && mounted && ref.read(lockedProvider)) {
       setState(() => _bioOffered = true);
-      _promptBiometric(); // اعرضها فوراً — هذا سببُ تفعيلها: سرعة
+      await _promptBiometric(); // محاولةٌ تلقائية واحدة عند ظهور القفل.
     }
   }
 
   Future<void> _promptBiometric() async {
     if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     final db = ref.read(localDbProvider);
     final ok = await ref
         .read(biometricAuthProvider)
         .authenticate('افتح جلسة العيادة ببصمتك');
-    // نجاحٌ ⇒ رفعُ القفل. إخفاقٌ/إلغاءٌ ⇒ لا شيء: يبقى الرمز متاحاً.
-    if (ok && mounted) {
+    if (!mounted) return;
+    if (ok) {
       recordAudit(db, action: AuditAction.unlock);
       _ctl.clear();
       ref.read(lockedProvider.notifier).state = false;
+      return;
     }
+    // 🔴 الإلغاء/الفشل ينهي هذه المحاولة ويُظهر الرمز؛ لا إعادة تلقائية.
+    // يظل زر البصمة متاحاً لمحاولة جديدة يطلبها المستخدم بنفسه.
+    setState(() {
+      _busy = false;
+      _error = 'لم تُقبل البصمة — أدخل رمز القفل أو اضغط البصمة للمحاولة مجدداً';
+    });
   }
 
   void _unlock() {
