@@ -57,7 +57,8 @@ class PlatformBiometricAuth implements BiometricAuth {
       return await _auth.authenticate(
         localizedReason: reason,
         biometricOnly: true, // بصمةٌ فقط لا رمز الجهاز — الرمز عندنا داخليّ
-        persistAcrossBackgrounding: true, // يصمد عبر انقطاع التطبيق أثناء الطلب
+        // الإلغاء/الخلفية ينهي المحاولة الحالية؛ لا تُستأنف نافذة النظام وحدها.
+        persistAcrossBackgrounding: false,
       );
     } catch (_) {
       return false; // إلغاء/إخفاق ⇒ يبقى الرمز متاحاً

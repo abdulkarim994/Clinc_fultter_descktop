@@ -60,12 +60,17 @@ void main() {
 
     test('التبديل يُحفَظ ويُقرأ', () {
       final db = c.read(localDbProvider);
-      setLockOnStart(db, false);
-      setBiometricEnabled(db, true);
-      expect(lockOnStartEnabled(db), isFalse);
-      expect(biometricEnabled(db), isTrue);
+      storeLockPin(db, '1234');
       setLockOnStart(db, true);
+      setBiometricEnabled(db, true);
       expect(lockOnStartEnabled(db), isTrue);
+      expect(biometricEnabled(db), isTrue);
+      setLockOnStart(db, false);
+      expect(lockOnStartEnabled(db), isFalse);
+      expect(biometricEnabled(db), isFalse,
+          reason: 'البصمة لا تعمل مستقلةً عن قفل البدء');
+      setLockOnStart(db, true);
+      expect(biometricEnabled(db), isTrue);
     });
   });
 
@@ -125,10 +130,9 @@ void main() {
       await seed.read(authServiceProvider).register('d@c.ly', 'secret12');
       await seed.read(authProvider.notifier).login('d@c.ly', 'secret12', true);
       final db = seed.read(localDbProvider);
-      setBiometricEnabled(db, true); // مفعَّلة
-      // م97 — القفل معطَّل افتراضاً؛ نفعّله صراحةً كي ينعقد قفلُ الإقلاع
-      // فتُعرَض البصمة (مُتحقِّق كلمة المرور موجود من الدخول).
+      // البصمة خيارٌ فوق قفل البدء؛ فعّله أولاً كي يقبل setBiometricEnabled.
       setLockOnStart(db, true);
+      setBiometricEnabled(db, true);
       seed.read(reposProvider).settings.set('app.config', {
         'centerName': 'مركز',
         'clinics': ['ع'],
@@ -172,8 +176,17 @@ void main() {
       expect(find.byKey(const Key('idle-lock-title')), findsOneWidget);
       expect(find.byKey(const Key('idle-lock-field')), findsOneWidget,
           reason: 'م87: الرمز يبقى متاحاً دائماً بعد فشل البصمة');
-      // زرّ البصمة معروضٌ لإعادة المحاولة.
-      expect(find.byKey(const Key('idle-lock-biometric')), findsOneWidget);
+      // زرّ البصمة معروضٌ لإعادة المحاولة، لكن لا يعيد التطبيقُ نافذتها وحده.
+      final retry = find.byKey(const Key('idle-lock-biometric'));
+      expect(retry, findsOneWidget);
+      expect(fake.authCalls, 1);
+      await tester.pump(const Duration(seconds: 2));
+      expect(fake.authCalls, 1,
+          reason: 'بعد الإلغاء تبقى شاشة الرمز ولا تعاد نافذة البصمة تلقائياً');
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(fake.authCalls, 2,
+          reason: 'محاولة ثانية تحصل فقط بعد ضغط المستخدم على زر البصمة');
     });
 
     testWidgets('بصمةٌ غير متاحة ⇒ لا زرّ بصمة، الرمز فقط', (tester) async {

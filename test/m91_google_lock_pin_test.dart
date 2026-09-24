@@ -332,10 +332,18 @@ void main() {
         findsOneWidget,
         reason: 'م91: قفل الإقلاع انعقد لمفعِّل البصمة بلا رمز',
       );
-      expect(find.byKey(const Key('idle-lock-biometric')), findsOneWidget);
+      final retry = find.byKey(const Key('idle-lock-biometric'));
+      expect(retry, findsOneWidget);
       expect(find.byKey(const Key('idle-lock-field')), findsOneWidget,
           reason: 'PIN يبقى بديلاً بعد إخفاق البصمة');
       expect(find.byKey(const Key('idle-lock-signout')), findsOneWidget);
+      expect(fake.authCalls, 1);
+      await tester.pump(const Duration(seconds: 2));
+      expect(fake.authCalls, 1,
+          reason: 'إلغاء البصمة لا يعيد مطالبة النظام دون طلب المستخدم');
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(fake.authCalls, 2);
     });
   });
 
