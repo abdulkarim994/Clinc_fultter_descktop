@@ -53,6 +53,9 @@ class LicenseService {
   final LicenseTransport? _cloud;
   final DateTime Function() _now;
 
+  bool get hasCloudTransport => _cloud != null;
+  bool get hasCachedSnapshot => _cache.isNotEmpty;
+
   String? _readMeta(String k) {
     final row = _db.queryFirst('SELECT value FROM metadata WHERE key = ?', [k]);
     final v = '${row?['value'] ?? ''}';
@@ -194,6 +197,33 @@ class LicenseService {
     return dev < lastMs - 24 * 3600 * 1000;
   }
 
+  /// قرارٌ محليٌّ فوري من التخبئة — بلا أي انتظار للشبكة.
+  /// يحافظ على فترة السماح، حسم انتهاء التخبئة، ودفاع تلاعب الساعة نفسها.
+  LicenseSnapshot evaluateCached() {
+    if (_clockTampered()) {
+      return _snap(LicenseGateResult.clockTampered, _cache, cached: true);
+    }
+    final cache = _cache;
+    if (cache.isEmpty) {
+      return _snap(LicenseGateResult.allowed, const {'enforce': false},
+          cached: true);
+    }
+    final atMs = int.tryParse(_readMeta(_kCacheAt) ?? '') ?? 0;
+    final ageDays =
+        (_effectiveNow().millisecondsSinceEpoch - atMs) / (24 * 3600 * 1000);
+    final hardCapDays = (_graceDays * 2) < 2 ? 2 : (_graceDays * 2);
+    if (atMs > 0 && ageDays > hardCapDays) {
+      return _snap(LicenseGateResult.offlineExpired, cache, cached: true);
+    }
+    if (cache['enforce'] != true) {
+      return _snap(LicenseGateResult.allowed, cache, cached: true);
+    }
+    if (atMs > 0 && ageDays > _graceDays) {
+      return _snap(LicenseGateResult.offlineExpired, cache, cached: true);
+    }
+    return _snap(_classify(cache, cached: true), cache, cached: true);
+  }
+
   /// القرار الكامل: يحاول الخادم؛ فإن تعذّر سقط للتخبئة ضمن السماح.
   Future<LicenseSnapshot> evaluate() async {
     // ١) تلاعب الساعة يُحسم أولاً — لا يُنقذه اتصالٌ ولا تخبئة.
@@ -222,37 +252,8 @@ class LicenseService {
       }
     }
 
-    // ٣) بلا اتصال (أو بلا سحابة): التخبئة ضمن فترة السماح.
-    final cache = _cache;
-    if (cache.isEmpty) {
-      // بلا سحابة أصلاً (وضع محلي) ⇒ اسمح؛ ومع سحابةٍ بلا تخبئةٍ بعد،
-      // لا نحجب أول إقلاعٍ أوفلاين (فشل آمن، والإجبار يُحسم أول اتصال).
-      return _snap(LicenseGateResult.allowed, const {
-        'enforce': false,
-      }, cached: true);
-    }
-    // عمرُ التخبئة يُقاس بالزمن **المقاوم للتلاعب**: أكبر ساعة الجهاز وآخر
-    // وقت خادمٍ رأيناه. إرجاعُ الساعة لا يُطيل السماح (م194).
-    final atMs = int.tryParse(_readMeta(_kCacheAt) ?? '') ?? 0;
-    final ageDays =
-        (_effectiveNow().millisecondsSinceEpoch - atMs) / (24 * 3600 * 1000);
-
-    // م194 (تحسين المالك «ب») — **سقف صلابة قاطع**: مضيُّ ضِعف فترة السماح
-    // بلا أي تحقق ناجح يحجب مهما قالت التخبئة، حتى لو كانت enforce=false
-    // فيها (تخبئةٌ قديمة من زمن إطفاء الإجبار لا تصلح رخصةً أبدية).
-    // الأرضية يومان كي لا يحجب إعداد grace=0 جهازاً بلا سببٍ لحظياً.
-    final hardCapDays = (_graceDays * 2) < 2 ? 2 : (_graceDays * 2);
-    if (atMs > 0 && ageDays > hardCapDays) {
-      return _snap(LicenseGateResult.offlineExpired, cache, cached: true);
-    }
-
-    if (cache['enforce'] != true) {
-      return _snap(LicenseGateResult.allowed, cache, cached: true);
-    }
-    if (atMs > 0 && ageDays > _graceDays) {
-      return _snap(LicenseGateResult.offlineExpired, cache, cached: true);
-    }
-    return _snap(_classify(cache, cached: true), cache, cached: true);
+    // ٣) بلا اتصال (أو بلا سحابة): نفس قرار التخزين المؤقت الفوري.
+    return evaluateCached();
   }
 
   /// تفعيل بكود — يعيد لقطةً محسومة (مسموحة عند النجاح).

@@ -122,6 +122,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   // المرحلة هـ — لقطةٌ واحدةٌ لتسلسل إشعارات فتح التطبيق: تشتعل مرةً فقط
   // عند أول عبورٍ لحالة `done` في عمر هذه البوابة (لا تتكرر مع إعادة البناء).
   bool _notifShown = false;
+  bool _fileCodeSweepQueued = false;
   // ظهور الأسطر الأربعة المتدرّج (wm-line 1..4).
   final List<bool> _lineIn = [false, false, false, false];
   String _centerName = '';
@@ -251,7 +252,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     };
     if (!live.contains(_state)) return;
     final snap = await ref.read(licenseServiceProvider).evaluate();
-    if (!mounted) return;
+    if (!mounted || _state == _GateState.mustUpdate) return;
     _license = snap;
     ref.read(currentLicenseProvider.notifier).state = snap;
     // 🔴 م372 — **نبضةُ إعادة الحسم بعد كلِّ تقييمٍ ناجح.**
@@ -379,10 +380,46 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     ref.read(financeSectionProvider.notifier).state = 'menu';
   }
 
+  /// استئناف سريع لحسابٍ مكتمل على هذا الجهاز: نحسم من التخبئة المحلية
+  /// (بما فيها فترة السماح/انتهاء التخبئة/تلاعب الساعة) ونرسم الصدفة أولاً؛
+  /// التحقق الحي من الترخيص والنسخة يعملان بعد أول إطار. الحظر الصريح أو
+  /// غياب إعداد محلي مكتمل يبقيان على البوابة الصارمة المعتادة.
+  bool _resumeConfiguredSessionFromCache() {
+    final r = _r;
+    if (ref.read(authProvider.notifier).justLoggedIn ||
+        !isSetupComplete(r.db, r.uid, _configFresh())) {
+      return false;
+    }
+    final license = ref.read(licenseServiceProvider);
+    // حسابٌ سحابي بلا تخبئةٍ محلية بعد ما زال يحتاج الحسم الصريح قبل الدخول.
+    if (license.hasCloudTransport && !license.hasCachedSnapshot) return false;
+    final snap = license.evaluateCached();
+    if (!snap.allowed && !snap.readOnlyEntry) return false;
+    _license = snap;
+    ref.read(currentLicenseProvider.notifier).state = snap;
+    ref.read(clinicAccessRevProvider.notifier).state++;
+    final clinicsOkay = _checkClinicsWithinPlan();
+    if (clinicsOkay) {
+      if ((hasLockVerifier(r.db) || biometricEnabled(r.db)) &&
+          lockOnStartEnabled(r.db)) {
+        ref.read(lockedProvider.notifier).state = true;
+      }
+      _goHome();
+    }
+    // لا نحجب أول إطار بانتظار الشبكة. القيود الصريحة عند وصولها ما زالت
+    // تغيّر الحالة إلى شاشة التحديث/التفعيل أو تُسقط الجلسة الملغاة.
+    unawaited(ref.read(storageMeterProvider).refreshFromServer());
+    unawaited(_recheckLicense());
+    unawaited(_checkMinVersion().timeout(const Duration(seconds: 3),
+        onTimeout: () => true));
+    return true;
+  }
+
   /// القرار على الإقلاع — توأم onMounted في الأصل.
   Future<void> _decide() async {
     _refreshAllCaches();
     _resetUiState();
+    if (_resumeConfiguredSessionFromCache()) return;
     // إصلاح تبديل الحساب (حرج): بذر حصة/استهلاك الحساب الحالي من الخادم فور
     // العبور. خريطة الأحجام المحلية فارغةٌ لحسابٍ جديد على الجهاز نفسه، فلولا
     // هذا البذر لظهر حسابٌ ممتلئ على الخادم فارغاً محلياً وسُمح له بالرفع.
@@ -419,7 +456,6 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     //      الحسابَ مأذونٌ له بالكتابة أصلاً.
     //   ③ **خارج معاملة المال** تماماً: `record_saver` يولّد المريضَ داخل
     //      معاملةٍ تُكتب فيها مبالغ، وهذا يجري بعدها بجلسةٍ كاملة.
-    _sweepFileCodes();
     final r = _r;
     // ١) مكتمل محلياً (قديم/نفس الجهاز) ⇒ ترحيب (إن كان دخولاً صريحاً)
     //    أو الرئيسية مباشرة عند استعادة الجلسة.
@@ -1065,6 +1101,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       _notifShown = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) showPendingNotifications(context, ref);
+      });
+    }
+    if (!_fileCodeSweepQueued) {
+      _fileCodeSweepQueued = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _sweepFileCodes();
       });
     }
     // م96 — أُزيل اقتراحُ «رمز قفل التطبيق» عند أول دخول (قرار المالك):
