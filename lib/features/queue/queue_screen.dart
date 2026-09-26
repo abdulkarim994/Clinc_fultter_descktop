@@ -14,7 +14,8 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
-import '../../core/display_prefs.dart' show formatClockHm, k24Hour;
+import '../../core/display_prefs.dart'
+    show applyDisplayPrefs, formatClockHm, k24Hour;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -925,6 +926,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
 
   @override
   Widget build(BuildContext context) {
+    applyDisplayPrefs(ref.watch(appConfigProvider));
     final view = ref.watch(queueViewProvider);
     final rows = ref.watch(queueRowsProvider);
     final today = getCurrentDate();

@@ -9,7 +9,8 @@
 library;
 
 import '../../core/theme/phone_glass_theme.dart';
-import '../../core/display_prefs.dart' show k24Hour;
+import '../../core/display_prefs.dart'
+    show applyDisplayPrefs, formatClockHm, k24Hour;
 import '../../core/utils/js_compat.dart' show jsNumOr0, jsOr;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -58,6 +59,28 @@ Future<void> showQueueAddSheet(
       child: form,
     ),
   );
+}
+
+/// يحوّل إدخال 12h (3:30 م/AM) أو 24h إلى صيغة التخزين HH:mm.
+String? parseQueueClockInput(String raw) {
+  final match = RegExp(r'^\s*(\d{1,2}):(\d{2})\s*(ص|م|AM|PM)?\s*$',
+          caseSensitive: false)
+      .firstMatch(raw);
+  if (match == null) return null;
+  var hour = int.tryParse(match.group(1) ?? '');
+  final minute = int.tryParse(match.group(2) ?? '');
+  if (hour == null || minute == null || minute < 0 || minute > 59) {
+    return null;
+  }
+  final suffix = (match.group(3) ?? '').toUpperCase();
+  if (suffix.isNotEmpty) {
+    if (hour < 1 || hour > 12) return null;
+    final isPm = suffix == 'م' || suffix == 'PM';
+    hour = hour % 12 + (isPm ? 12 : 0);
+  } else if (hour < 0 || hour > 23) {
+    return null;
+  }
+  return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
 }
 
 class QueueAddForm extends ConsumerStatefulWidget {
@@ -135,12 +158,9 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
       _nameFocus.requestFocus();
       return;
     }
-    final time = _timeCtl.text.trim();
-    final timeParts = time.split(':');
-    final hour = timeParts.length == 2 ? int.tryParse(timeParts[0]) : null;
-    final minute = timeParts.length == 2 ? int.tryParse(timeParts[1]) : null;
-    if (hour == null || minute == null || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-      _snack('أدخل وقتاً صحيحاً بصيغة ساعة:دقيقة');
+    final time = parseQueueClockInput(_timeCtl.text);
+    if (time == null) {
+      _snack('أدخل وقتاً صحيحاً حسب الإعداد (مثال: 3:30 م أو 15:30)');
       return;
     }
     final duration = int.tryParse(_durationCtl.text.trim());
@@ -161,7 +181,7 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
       setState(() {
         _added++;
         _timeEditedManually = false;
-        _timeCtl.text = notifier.nextEstimatedTime();
+        _timeCtl.text = formatClockHm(notifier.nextEstimatedTime());
       });
       _snack('تمت الإضافة');
     }
@@ -188,13 +208,17 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
 
   @override
   Widget build(BuildContext context) {
+    final cfg = ref.watch(appConfigProvider);
+    applyDisplayPrefs(cfg);
     final view = ref.watch(queueViewProvider);
     final queue = ref.read(queueViewProvider.notifier);
     final recentNames = _recentNames(view.clinic ?? '');
-    if (!_timeEditedManually) _timeCtl.text = queue.nextEstimatedTime();
+    if (!_timeEditedManually) {
+      _timeCtl.text = formatClockHm(queue.nextEstimatedTime());
+    }
     if (_durationCtl.text.isEmpty) {
       _durationCtl.text = jsNumOr0(
-        jsOr(ref.read(appConfigProvider)['queueSlotMin'], 15),
+        jsOr(cfg['queueSlotMin'], 15),
       ).toInt().clamp(1, 360).toString();
     }
     return SafeArea(
@@ -280,7 +304,9 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
                   keyboardType: TextInputType.datetime,
                   textDirection: TextDirection.ltr,
                   onChanged: (_) => _timeEditedManually = true,
-                  decoration: _dec('الوقت المتوقع (HH:MM)'),
+                  decoration: _dec(k24Hour
+                      ? 'الوقت المتوقع (HH:MM)'
+                      : 'الوقت المتوقع (س:د ص/م)'),
                 ),
               ),
               const SizedBox(width: 8),
@@ -318,8 +344,9 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
                   if (picked == null || !mounted) return;
                   setState(() {
                     _timeEditedManually = true;
-                    _timeCtl.text = '${picked.hour.toString().padLeft(2, '0')}:'
+                    final hm = '${picked.hour.toString().padLeft(2, '0')}:'
                         '${picked.minute.toString().padLeft(2, '0')}';
+                    _timeCtl.text = formatClockHm(hm);
                   });
                 },
                 icon: const Icon(Icons.schedule_rounded, size: 16),

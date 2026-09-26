@@ -247,7 +247,7 @@ void main() {
       await t.tap(find.byKey(const Key('queue-fab-add')), warnIfMissed: false);
       await t.pumpAndSettle();
       expect(t.widget<TextField>(find.byKey(const Key('queue-add-time'))).controller!.text,
-          '10:00');
+          '10:00 ص');
       expect(t.widget<TextField>(find.byKey(const Key('queue-add-duration'))).controller!.text,
           '20');
       await t.enterText(find.byKey(const Key('queue-add-name')), 'مريض مخصص');
