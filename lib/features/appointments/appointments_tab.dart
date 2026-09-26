@@ -19,7 +19,7 @@ library;
 
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
-import '../../core/display_prefs.dart' show k24Hour;
+import '../../core/display_prefs.dart' show applyDisplayPrefs, k24Hour;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -359,6 +359,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     final prosthetics = tb.prosthetics;
     final debts = tb.debts;
     final cfg = ref.watch(appConfigProvider);
+    applyDisplayPrefs(cfg);
     final centerName = '${jsOr(cfg['centerName'], 'المركز')}';
     final currency = ref.watch(currencyProvider);
     final clinics = clinicsOf(cfg);

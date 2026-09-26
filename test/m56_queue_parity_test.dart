@@ -19,10 +19,20 @@ import 'package:dental_clinic_flutter/features/appointments/appointments_logic.d
     show to12h;
 import 'package:dental_clinic_flutter/features/queue/queue_order.dart';
 import 'package:dental_clinic_flutter/features/queue/queue_screen.dart';
+import 'package:dental_clinic_flutter/features/queue/queue_add_sheet.dart'
+    show parseQueueClockInput;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('م462 — مدخل وقت الدور يقبل ص/م و24 ساعة ويخزن HH:mm', () {
+    expect(parseQueueClockInput('3:30 م'), '15:30');
+    expect(parseQueueClockInput('12:05 ص'), '00:05');
+    expect(parseQueueClockInput('16:00'), '16:00');
+    expect(parseQueueClockInput('3:30 PM'), '15:30');
+    expect(parseQueueClockInput('25:00'), isNull);
+  });
+
   test('م461 — وقت الدور والتقليدي يتبعان اختيار 12/24 ساعة', () {
     final old24 = k24Hour;
     final oldDigits = kArabicDigits;

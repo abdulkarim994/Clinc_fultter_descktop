@@ -489,10 +489,10 @@ void main() {
       expect(rows, hasLength(2));
       expect(rows[0]['est_time'], '10:00'); // (1-1)×20
       expect(rows[1]['est_time'], '10:20'); // (2-1)×20
-      // م56/v62 — بنظام ١٢ ساعة: وقت الأول يظهر مرتين (لوحة «التالي»
+      // م461 — بنظام ١٢ ساعة عربي: وقت الأول يظهر مرتين (لوحة «التالي»
       // البطلة + بطاقته)، والثاني على بطاقته فقط.
-      expect(find.textContaining('🕐 10:00 AM'), findsNWidgets(2));
-      expect(find.textContaining('🕐 10:20 AM'), findsOneWidget);
+      expect(find.textContaining('🕐 10:00 ص'), findsNWidgets(2));
+      expect(find.textContaining('🕐 10:20 ص'), findsOneWidget);
     });
 
     // م179 — اختبار واجهة «استعادة JSON» حُذف: بطاقة النسخ الاحتياطي
