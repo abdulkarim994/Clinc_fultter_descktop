@@ -33,6 +33,13 @@ void main() {
     expect(parseQueueClockInput('25:00'), isNull);
   });
 
+  test('م463 — تحديد الفترة من حد بداية المساء', () {
+    expect(queuePeriodForTime('11:00', eveningStart: '16:00'), 'morning');
+    expect(queuePeriodForTime('15:59', eveningStart: '16:00'), 'morning');
+    expect(queuePeriodForTime('16:00', eveningStart: '16:00'), 'evening');
+    expect(queuePeriodForTime('18:30', eveningStart: '16:00'), 'evening');
+  });
+
   test('م461 — وقت الدور والتقليدي يتبعان اختيار 12/24 ساعة', () {
     final old24 = k24Hour;
     final oldDigits = kArabicDigits;
@@ -195,7 +202,60 @@ void main() {
           .where((r) => r['state'] == 'done')
           .toList();
       expect(jsNumOr0(done.first['archive_seq']).toInt(), 1);
+      expect(done.first['archiveOutcome'], 'attended');
       expect('${done.first['entered_at']}'.isNotEmpty, isTrue);
+    });
+
+    test('م463 — الأرشيف يسترجع ويحذف ويميز من لم يحضر', () {
+      ctrl().openClinic('ع1');
+      final row = ctrl().quickAdd(name: 'لم يحضر');
+      expect(row, isNotNull);
+      ctrl().markNoShow(row!);
+      var archived = c
+          .read(reposProvider)
+          .queue
+          .getByClinicDate('ع1', getCurrentDate())
+          .single;
+      expect(archived['state'], 'done');
+      expect(archived['archiveOutcome'], 'no_show');
+      expect(archived['archive_seq'], 1);
+      ctrl().restoreFromArchive(archived);
+      archived = c
+          .read(reposProvider)
+          .queue
+          .getByClinicDate('ع1', getCurrentDate())
+          .single;
+      expect(archived['state'], 'waiting');
+      expect(archived['archiveOutcome'], isNull);
+      expect(archived['seq'], 1);
+      ctrl().markNoShow(archived);
+      archived = c
+          .read(reposProvider)
+          .queue
+          .getByClinicDate('ع1', getCurrentDate())
+          .single;
+      ctrl().deleteArchived(archived);
+      expect(c.read(reposProvider).queue.getByClinicDate(
+          'ع1', getCurrentDate()), isEmpty);
+    });
+
+    test('م463 — نقل الفترة يعيد الترقيم ويتجاوز التحذير لهذا التاريخ فقط', () {
+      ctrl().openClinic('ع1');
+      ctrl().quickAdd(name: 'أ');
+      ctrl().quickAdd(name: 'ب');
+      final row = waiting().firstWhere((r) => r['patient_name'] == 'أ');
+      ctrl().updatePatient(row, {'period': 'evening', 'est_time': '17:15'});
+      final all = c.read(reposProvider).queue.getByClinicDate('ع1', getCurrentDate());
+      final moved = all.singleWhere((r) => r['patient_name'] == 'أ');
+      expect(moved['period'], 'evening');
+      expect(moved['seq'], 1);
+      expect(moved['est_time'], '17:15');
+      expect(all.singleWhere((r) => r['patient_name'] == 'ب')['seq'], 1);
+      expect(ctrl().periodWarningSkippedToday('ع1'), isFalse);
+      ctrl().skipPeriodWarningToday('ع1');
+      expect(ctrl().periodWarningSkippedToday('ع1'), isTrue);
+      ctrl().setDate('2099-12-31');
+      expect(ctrl().periodWarningSkippedToday('ع1'), isFalse);
     });
 
     test('تعديل الوقت يدوياً يرفع علم est_manual فلا يدهسه الحساب التلقائي',
