@@ -13,7 +13,7 @@ import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart';
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
 import 'package:dental_clinic_flutter/features/queue/queue_screen.dart'
-    show QueueBoardScreen, queueViewProvider;
+    show QueueBoardScreen, queueViewProvider, queueWeekdayName;
 import 'package:dental_clinic_flutter/features/records/record_saver.dart'
     hide JMap;
 import 'package:dental_clinic_flutter/main.dart';
@@ -113,6 +113,7 @@ void main() {
       });
       await t.tap(find.text('الحجوزات'), warnIfMissed: false);
       await settle(t);
+      expect(find.text('${queueWeekdayName(date)} · $date'), findsOneWidget);
       c.read(queueViewProvider.notifier).setDate(date);
       await settle(t);
       expect(find.textContaining('1 في الانتظار بتاريخ $date'), findsOneWidget);
@@ -120,6 +121,114 @@ void main() {
       await settle(t);
       expect(c.read(queueViewProvider).date, getCurrentDate(),
           reason: 'مغادرة تبويب الدور تعيد اليوم عند الرجوع');
+    });
+
+    testWidgets('م463 — لمس اسم الدور يفتح الموعد الأقرب ويحدده بإطار',
+        (t) async {
+      final c = await bootShell(t, seed: (container) {
+        container.read(reposProvider).queue.upsertLocal({
+          'id': 'queue-link-1',
+          'clinic': 'ع1',
+          'clinic_id': 'ع1',
+          'patient_id': 'patient-link-1',
+          'date': getCurrentDate(),
+          'period': 'morning',
+          'seq': 1,
+          'patient_name': 'عبدالكريم',
+          'phone': '0912345678',
+          'est_time': '10:00',
+          'state': 'waiting',
+          'status': 'new',
+        });
+        container.read(reposProvider).appointments.upsertLocal({
+          'id': 'appointment-link-1',
+          'patient_id': 'patient-link-1',
+          'name': 'عبدالكريم',
+          'phone': '0912345678',
+          'clinic': 'ع1',
+          'clinic_id': 'ع1',
+          'date': getCurrentDate(),
+          'time': '11:30',
+          'service': 'كشف',
+          'status': 'pending',
+        });
+      });
+      await openBoard(t);
+      await t.tap(find.byKey(const Key('queue-open-appointment-queue-link-1')));
+      await t.pumpAndSettle();
+      expect(find.text('مواعيد المريض'), findsOneWidget);
+      expect(
+        find.byKey(const Key('queue-linked-appt-appointment-link-1')),
+        findsOneWidget,
+      );
+      final selected = t.widget<Material>(
+        find.byKey(const Key('queue-linked-appt-card-appointment-link-1')),
+      );
+      expect((selected.shape as RoundedRectangleBorder).side.width, 2);
+      expect(find.textContaining('11:30 ص'), findsOneWidget);
+      expect(c.read(queueViewProvider).date, getCurrentDate());
+    });
+
+    testWidgets('م463 — لم يحضر يميّز الأرشيف ويتيح الاسترجاع والحذف',
+        (t) async {
+      final c = await bootShell(t, seed: (container) {
+        container.read(reposProvider).queue.upsertLocal({
+          'id': 'queue-no-show-1',
+          'clinic': 'ع1',
+          'clinic_id': 'ع1',
+          'date': getCurrentDate(),
+          'period': 'morning',
+          'seq': 1,
+          'patient_name': 'مريض لم يحضر',
+          'state': 'waiting',
+          'status': 'new',
+          'est_time': '10:00',
+        });
+      });
+      await openBoard(t);
+      final row = find.byKey(const Key('qrow-queue-no-show-1'));
+      Future<void> expandRow() async {
+        await t.tap(find.descendant(of: row, matching: find.byType(CircleAvatar)));
+        await t.pumpAndSettle();
+      }
+
+      await expandRow();
+      await t.tap(find.byKey(const Key('no-show-queue-no-show-1')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('period-archive')));
+      await settle(t);
+      expect(
+        find.byKey(const Key('queue-archive-attendance-queue-no-show-1')),
+        findsOneWidget,
+      );
+      expect(
+        t.widget<Card>(find.byKey(const Key('queue-card-queue-no-show-1'))).color,
+        isNotNull,
+      );
+      await expandRow();
+      expect(find.byKey(const Key('restore-queue-no-show-1')), findsOneWidget);
+      expect(find.byKey(const Key('delete-archive-queue-no-show-1')),
+          findsOneWidget);
+      await t.tap(find.byKey(const Key('restore-queue-no-show-1')));
+      await settle(t);
+      expect(
+        c.read(reposProvider).queue.getByClinicDate('ع1', getCurrentDate()).single['state'],
+        'waiting',
+      );
+      await t.tap(find.byKey(const Key('period-morning')));
+      await settle(t);
+      await expandRow();
+      await t.tap(find.byKey(const Key('no-show-queue-no-show-1')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('period-archive')));
+      await settle(t);
+      await expandRow();
+      await t.tap(find.byKey(const Key('delete-archive-queue-no-show-1')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('q-archive-delete-confirm')));
+      await settle(t);
+      expect(c.read(reposProvider).queue.getByClinicDate('ع1', getCurrentDate()),
+          isEmpty);
     });
 
     testWidgets('م461 — سطح المكتب يتبع تاريخ الدور ثم يعيد اليوم عند الخروج',

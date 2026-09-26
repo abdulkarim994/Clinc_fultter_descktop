@@ -31,6 +31,8 @@ import 'queue_routes.dart' show kQueueBoardRouteName;
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../appointments/appointments_tab.dart' show followUpDraftProvider;
+import '../appointments/appt_lifecycle.dart'
+    show isBreakRow, isTerminalStatus;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../settings/settings_screen.dart' show kDefaultQueueWaTemplate;
 // م212 — نصُّ تنبيه العيادة المحميّة (المفردةُ الواحدة من م210).
@@ -56,6 +58,26 @@ int? _minutesOfQueueTime(Object? value) {
     return null;
   }
   return h * 60 + m;
+}
+
+String queueWeekdayName(String ymd) {
+  final parsed = DateTime.tryParse(ymd);
+  if (parsed == null) return '';
+  const names = ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
+  return names[parsed.weekday - 1];
+}
+
+String queuePeriodForTime(String time, {String eveningStart = '16:00'}) {
+  final minutes = _minutesOfQueueTime(time);
+  final boundary = _minutesOfQueueTime(eveningStart) ?? 16 * 60;
+  if (minutes == null) return 'morning';
+  return minutes >= boundary ? 'evening' : 'morning';
+}
+
+class _PeriodChangeDialogResult {
+  const _PeriodChangeDialogResult(this.confirmed, this.skipToday);
+  final bool confirmed;
+  final bool skipToday;
 }
 
 String addMinutesHHMM(String? hhmm, int minutes) {
@@ -296,8 +318,47 @@ class QueueController extends Notifier<QueueView> {
     if (f.containsKey('est_time') && f['est_time'] != r['est_time']) {
       f = {...f, 'est_manual': 1};
     }
-    ref.read(reposProvider).queue.upsertLocal({...r, ...f}, base: r);
+    final requestedPeriod = '${f.remove('period') ?? r['period']}';
+    final previousPeriod = '${r['period'] ?? 'morning'}';
+    if (requestedPeriod != previousPeriod && r['state'] == 'waiting') {
+      final waiting = _rows().where((x) =>
+          x['period'] == requestedPeriod &&
+          x['state'] == 'waiting' &&
+          x['id'] != r['id']);
+      final nextSeq = waiting.fold<int>(
+            0,
+            (max, x) => jsNumOr0(x['seq']).toInt() > max
+                ? jsNumOr0(x['seq']).toInt()
+                : max,
+          ) +
+          1;
+      f = {...f, 'period': requestedPeriod, 'seq': nextSeq};
+      ref.read(reposProvider).queue.upsertLocal({...r, ...f}, base: r);
+      _renumber(previousPeriod);
+      _renumber(requestedPeriod);
+    } else {
+      ref.read(reposProvider).queue.upsertLocal({...r, ...f}, base: r);
+    }
     _bump();
+  }
+
+  String _periodWarningSkipKey(String clinic) =>
+      'queue_period_warning_skip_${Uri.encodeComponent(clinic)}_${state.date}';
+
+  bool periodWarningSkippedToday(String clinic) {
+    final key = _periodWarningSkipKey(clinic);
+    return ref.read(localDbProvider).queryFirst(
+            'SELECT value FROM metadata WHERE key = ?', [key])?['value'] ==
+        '1';
+  }
+
+  void skipPeriodWarningToday(String clinic) {
+    final key = _periodWarningSkipKey(clinic);
+    ref.read(localDbProvider).execute(
+      'INSERT OR REPLACE INTO metadata(key, value, updated_at) '
+      "VALUES (?, '1', datetime('now'))",
+      [key],
+    );
   }
 
   /// م56 — تطبيق ترتيب صريح من السحب والإفلات على فترة — applyOrder.
@@ -314,6 +375,60 @@ class QueueController extends Notifier<QueueView> {
     _bump();
   }
 
+  /// وسم «لم يحضر» ثم أرشفة الحجز مع تمييز مستقل عن الحضور.
+  void markNoShow(QRow r) {
+    if (r['state'] != 'waiting') return;
+    final rows = _rows();
+    final maxArchive = rows
+        .where((x) => x['state'] == 'done')
+        .fold<int>(0, (m, x) => jsNumOr0(x['archive_seq']).toInt() > m
+            ? jsNumOr0(x['archive_seq']).toInt()
+            : m);
+    ref.read(reposProvider).queue.upsertLocal({
+      ...r,
+      'state': 'done',
+      'archive_seq': maxArchive + 1,
+      'archiveOutcome': 'no_show',
+      'entered_at': jsIsoNow(),
+    }, base: r);
+    _renumber('${r['period']}');
+    _bump();
+  }
+
+  void restoreFromArchive(QRow r) {
+    if (r['state'] != 'done') return;
+    final period = '${r['period']}' == 'evening' ? 'evening' : 'morning';
+    final waiting = _rows().where((x) =>
+        x['period'] == period && x['state'] == 'waiting');
+    final nextSeq = waiting.fold<int>(
+          0,
+          (m, x) => jsNumOr0(x['seq']).toInt() > m
+              ? jsNumOr0(x['seq']).toInt()
+              : m,
+        ) +
+        1;
+    ref.read(reposProvider).queue.upsertLocal({
+      ...r,
+      'state': 'waiting',
+      'period': period,
+      'seq': nextSeq,
+      'archive_seq': null,
+      'archiveOutcome': null,
+      'entered_at': null,
+      'est_manual': 0,
+    }, base: r);
+    _renumberArchive();
+    _renumber(period);
+    _bump();
+  }
+
+  void deleteArchived(QRow r) {
+    if (r['state'] != 'done') return;
+    ref.read(reposProvider).queue.delete('${r['id']}');
+    _renumberArchive();
+    _bump();
+  }
+
   /// «تم الدخول» — أرشفة برقم أرشيف اليوم التالي ثم إغلاق فجوة الانتظار.
   void finish(QRow r) {
     final rows = _rows();
@@ -326,6 +441,7 @@ class QueueController extends Notifier<QueueView> {
       ...r,
       'state': 'done',
       'archive_seq': maxArchive + 1,
+      'archiveOutcome': 'attended',
       'entered_at': jsIsoNow(),
     }, base: r);
     // م56 — إعادة ترقيم كاملة تُغلق الفجوة (كان يعيد الأوقات فقط فتبقى
@@ -570,8 +686,13 @@ class _ClinicSelect extends ConsumerWidget {
                     children: [
                       for (final d in upcoming)
                         ChoiceChip(
-                          label: Text(d,
-                              style: const TextStyle(fontSize: 11)),
+                          label: Text(
+                            '${queueWeekdayName(d)} · $d',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
                           selected: d == view.date,
                           onSelected: (_) => ref
                               .read(queueViewProvider.notifier)
@@ -1398,6 +1519,198 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
     }
   }
 
+  Future<void> _openLinkedAppointment() async {
+    final queueId = '${row['patient_id'] ?? ''}'.trim();
+    final queueName = '${row['patient_name'] ?? ''}'.trim().toLowerCase();
+    final queuePhone = _digits(row['phone']);
+    bool belongsToPatient(Map<String, Object?> appointment) {
+      if (isBreakRow(appointment)) return false;
+      final patientId = '${appointment['patient_id'] ?? ''}'.trim();
+      if (queueId.isNotEmpty && queueId != 'null' && patientId == queueId) {
+        return true;
+      }
+      final phone = _digits(appointment['phone']);
+      if (queuePhone.isNotEmpty && phone == queuePhone) return true;
+      return '${appointment['name'] ?? ''}'.trim().toLowerCase() == queueName;
+    }
+
+    final repos = ref.read(reposProvider);
+    final related = repos.appointments.getAll().where(belongsToPatient).toList();
+    final upcoming = related
+        .where((a) => !isTerminalStatus(a['status']))
+        .toList();
+    final appointments = upcoming.isNotEmpty ? upcoming : related;
+    if (appointments.isEmpty) {
+      _snack('لا يوجد موعد مرتبط بهذا المريض حالياً');
+      return;
+    }
+
+    final sourceDate = '${row['date'] ?? ''}';
+    final sourceTime = _minutesOfQueueTime(row['est_time']);
+    final sourceClinic = '${row['clinic_id'] ?? row['clinic'] ?? ''}';
+    int score(Map<String, Object?> a) {
+      final date = DateTime.tryParse('${a['date'] ?? ''}');
+      final source = DateTime.tryParse(sourceDate);
+      final days = date == null || source == null
+          ? 999999
+          : date.difference(source).inDays.abs();
+      final time = _minutesOfQueueTime(a['time']);
+      final minutes = sourceTime == null || time == null
+          ? 1500
+          : (sourceTime - time).abs();
+      final clinic = '${a['clinic_id'] ?? a['clinic'] ?? ''}';
+      return days * 10000 + minutes + (clinic == sourceClinic ? 0 : 2000);
+    }
+
+    appointments.sort((a, b) {
+      final byRelevance = score(a).compareTo(score(b));
+      return byRelevance != 0
+          ? byRelevance
+          : '${a['id'] ?? ''}'.compareTo('${b['id'] ?? ''}');
+    });
+    var selectedId = '${appointments.first['id'] ?? ''}';
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+          title: const Text('مواعيد المريض'),
+          content: SizedBox(
+            width: (MediaQuery.sizeOf(dialogContext).width - 48)
+                .clamp(280.0, 520.0)
+                .toDouble(),
+            height: (MediaQuery.sizeOf(dialogContext).height * .5)
+                .clamp(220.0, 440.0)
+                .toDouble(),
+            child: ListView.separated(
+              itemCount: appointments.length,
+              separatorBuilder: (_, index) => const SizedBox(height: 6),
+              itemBuilder: (context, index) {
+                final appointment = appointments[index];
+                final id = '${appointment['id'] ?? ''}';
+                final selected = id == selectedId;
+                final date = '${appointment['date'] ?? ''}';
+                final time = '${appointment['time'] ?? ''}';
+                final clinic =
+                    '${appointment['clinic'] ?? appointment['clinic_id'] ?? '—'}';
+                final service = '${appointment['service'] ?? '—'}';
+                return Material(
+                  key: Key('queue-linked-appt-card-$id'),
+                  color: selected
+                      ? GlassColors.of(context).gold.withValues(alpha: .12)
+                      : GlassColors.of(context).surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(
+                      color: selected
+                          ? GlassColors.of(context).goldDark
+                          : GlassColors.of(context).line,
+                      width: selected ? 2 : 1,
+                    ),
+                  ),
+                  child: InkWell(
+                    key: Key('queue-linked-appt-$id'),
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => setDialogState(() => selectedId = id),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(children: [
+                        Icon(
+                          selected
+                              ? Icons.radio_button_checked_rounded
+                              : Icons.radio_button_unchecked_rounded,
+                          color: selected
+                              ? GlassColors.of(context).goldDark
+                              : GlassColors.of(context).mut,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${queueWeekdayName(date)} · $date · ${fmtQueueTime12(time)}',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w900,
+                                  color: GlassColors.of(context).brandText,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text('العيادة: $clinic · الخدمة: $service'),
+                              Text('الحالة: ${appointment['status'] ?? '—'}'),
+                            ],
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              key: const Key('queue-linked-appt-close'),
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<_PeriodChangeDialogResult> _confirmPeriodMove({
+    required String name,
+    required String date,
+    required String fromPeriod,
+    required String toPeriod,
+  }) async {
+    var skipToday = false;
+    final from = fromPeriod == 'morning' ? 'الصباحي' : 'المسائي';
+    final to = toPeriod == 'morning' ? 'الصباحي' : 'المسائي';
+    return await showDialog<_PeriodChangeDialogResult>(
+          context: context,
+          builder: (ctx) => StatefulBuilder(
+            builder: (ctx, setLocal) => AlertDialog(
+              title: const Text('نقل الحجز بين الفترتين'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('تغيير وقت $name ينقله من $from إلى $to يوم $date. هل توافق؟'),
+                  CheckboxListTile(
+                    key: const Key('queue-period-skip-today'),
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: skipToday,
+                    onChanged: (value) => setLocal(() => skipToday = value ?? false),
+                    title: const Text('تجاوز هذا التنبيه لبقية اليوم فقط',
+                        style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  key: const Key('queue-period-move-no'),
+                  onPressed: () => Navigator.pop(
+                      ctx, const _PeriodChangeDialogResult(false, false)),
+                  child: const Text('لا، أبقِ الوقت والفترة'),
+                ),
+                FilledButton(
+                  key: const Key('queue-period-move-yes'),
+                  onPressed: () => Navigator.pop(
+                      ctx, _PeriodChangeDialogResult(true, skipToday)),
+                  child: Text('انقل إلى $to'),
+                ),
+              ],
+            ),
+          ),
+        ) ??
+        const _PeriodChangeDialogResult(false, false);
+  }
+
   // م56 — نافذة التعديل الكاملة (توأم form modal): اسم/هاتف/حالة/وقت
   // متوقع/ملاحظات. تحرير الوقت يؤتمت علم est_manual في المتحكم.
   Future<void> _openEdit() async {
@@ -1505,14 +1818,52 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
       ),
     );
     if (saved == true) {
-      ref.read(queueViewProvider.notifier).updatePatient(row, {
+      final controller = ref.read(queueViewProvider.notifier);
+      final oldPeriod = '${row['period'] ?? 'morning'}';
+      final cfg = ref.read(appConfigProvider);
+      final targetPeriod = row['state'] == 'waiting'
+          ? queuePeriodForTime(
+              est,
+              eveningStart: '${cfg['queueEveningStart'] ?? '16:00'}',
+            )
+          : oldPeriod;
+      var moveAccepted = targetPeriod == oldPeriod;
+      if (targetPeriod != oldPeriod) {
+        final clinic = '${row['clinic_id'] ?? row['clinic'] ?? ''}';
+        if (controller.periodWarningSkippedToday(clinic)) {
+          moveAccepted = true;
+        } else {
+          final result = await _confirmPeriodMove(
+            name: '${row['patient_name'] ?? ''}',
+            date: '${row['date'] ?? view.date}',
+            fromPeriod: oldPeriod,
+            toPeriod: targetPeriod,
+          );
+          moveAccepted = result.confirmed;
+          if (result.confirmed && result.skipToday) {
+            controller.skipPeriodWarningToday(clinic);
+          }
+        }
+      }
+      final fields = <String, Object?>{
         'patient_name': nameCtl.text.trim(),
         'phone': phoneCtl.text.trim(),
         'status': status,
         'notes': notesCtl.text,
-        'est_time': est,
-      });
-      _snack('تم التعديل');
+        'est_time': moveAccepted ? est : row['est_time'],
+      };
+      if (targetPeriod != oldPeriod && moveAccepted) {
+        fields['period'] = targetPeriod;
+      }
+      controller.updatePatient(row, fields);
+      if (targetPeriod != oldPeriod && moveAccepted) {
+        controller.setPeriod(targetPeriod);
+        _snack('نُقل الحجز إلى الفترة ${targetPeriod == 'morning' ? 'الصباحية' : 'المسائية'} وأُعيد ترتيب الدور');
+      } else if (targetPeriod != oldPeriod) {
+        _snack('حُفظت بقية التعديلات؛ بقي الوقت والفترة كما كانا');
+      } else {
+        _snack('تم التعديل');
+      }
     }
     nameCtl.dispose();
     phoneCtl.dispose();
@@ -1570,6 +1921,32 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
     );
   }
 
+  Future<void> _confirmDeleteArchived() async {
+    if (!gateStaff(context, 'queue.manage')) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف من الأرشيف'),
+        content: Text('حذف سجل ${row['patient_name'] ?? ''} نهائياً من هذا الأرشيف؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('تراجع'),
+          ),
+          FilledButton(
+            key: const Key('q-archive-delete-confirm'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      ref.read(queueViewProvider.notifier).deleteArchived(row);
+      _snack('حُذف السجل من الأرشيف');
+    }
+  }
+
   // م56 — تأكيد الإلغاء قبل الحذف (توأم confirm في onCancel).
   Future<void> _confirmCancel() async {
     // م191/ب-٢ — الحارس قبل الحوار.
@@ -1620,12 +1997,25 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
             keyId: 'queue-msg-$id',
             icon: Icons.send_rounded,
             onTap: _openMsg),
+      CtxItem('عرض الموعد المرتبط',
+          keyId: 'queue-open-appointment-$id',
+          icon: Icons.event_note_rounded,
+          onTap: _openLinkedAppointment),
       CtxItem('تفاصيل الحجز',
           keyId: 'queue-details-$id',
           icon: Icons.info_outline_rounded,
           onTap: () => setState(() => open = !open)),
       if (!isArchive) ...[
         CtxItem.divider,
+        CtxItem('لم يحضر',
+            keyId: 'queue-no-show-$id',
+            icon: Icons.person_off_rounded,
+            destructive: true,
+            onTap: () {
+              if (!gateStaff(context, 'queue.manage')) return;
+              ref.read(queueViewProvider.notifier).markNoShow(row);
+              _snack('نُقل الحجز للأرشيف بعلامة «لم يحضر»');
+            }),
         CtxItem('تم الدخول',
             keyId: 'queue-admit-$id',
             icon: Icons.check_circle_rounded,
@@ -1651,6 +2041,21 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
             icon: Icons.close_rounded,
             destructive: true,
             onTap: _confirmCancel),
+      ] else ...[
+        CtxItem.divider,
+        CtxItem('استرجاع إلى الدور',
+            keyId: 'queue-restore-$id',
+            icon: Icons.restore_rounded,
+            onTap: () {
+              if (!gateStaff(context, 'queue.manage')) return;
+              ref.read(queueViewProvider.notifier).restoreFromArchive(row);
+              _snack('أُعيد المريض إلى آخر الدور');
+            }),
+        CtxItem('حذف من الأرشيف',
+            keyId: 'queue-delete-archive-$id',
+            icon: Icons.delete_forever_rounded,
+            destructive: true,
+            onTap: _confirmDeleteArchived),
       ],
     ];
     return items;
@@ -1659,23 +2064,30 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
   @override
   Widget build(BuildContext context) {
     final isArchive = view.period == 'archive';
+    final isNoShow = isArchive && row['archiveOutcome'] == 'no_show';
     final isReview = row['status'] == 'review';
     final seq = isArchive ? row['archive_seq'] : row['seq'];
     final hasPhone = '${row['phone'] ?? ''}'.trim().isNotEmpty;
     final hasNotes = '${row['notes'] ?? ''}'.trim().isNotEmpty;
 
     final tile = Card(
+      key: Key('queue-card-${row['id']}'),
       margin: const EdgeInsets.symmetric(vertical: 4),
+      color: isNoShow
+          ? GlassColors.of(context).red.withValues(alpha: .08)
+          : null,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        // v62 — الأول في الانتظار: حد ذهبي أوضح (توأم اللوحة البطلة).
-        side: widget.isNext
-            ?  BorderSide(color: GlassColors.of(context).gold, width: 1.4)
-            : BorderSide(
-                color:
-                    (isReview ? GlassColors.of(context).gold : GlassColors.of(context).brand600)
+        side: isNoShow
+            ? BorderSide(color: GlassColors.of(context).red, width: 1.4)
+            : widget.isNext
+                ? BorderSide(color: GlassColors.of(context).gold, width: 1.4)
+                : BorderSide(
+                    color: (isReview
+                            ? GlassColors.of(context).gold
+                            : GlassColors.of(context).brand600)
                         .withValues(alpha: .35),
-              ),
+                  ),
       ),
       child: Column(
         children: [
@@ -1711,11 +2123,26 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                       children: [
                         Row(children: [
                           Flexible(
-                            child: Text('${row['patient_name'] ?? '—'}',
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13.5)),
+                            child: Tooltip(
+                              message: 'عرض الموعد المرتبط بالمريض',
+                              child: InkWell(
+                                key: Key('queue-open-appointment-${row['id']}'),
+                                borderRadius: BorderRadius.circular(5),
+                                onTap: _openLinkedAppointment,
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 2),
+                                  child: Text(
+                                    '${row['patient_name'] ?? '—'}',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                           // v62 — شارة «التالي» للأول في الانتظار.
                           if (widget.isNext)
@@ -1814,9 +2241,15 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                       ),
                   ] else
                     Text(
-                      'دخل: ${'${row['entered_at'] ?? ''}'.length >= 16 ? fmtQueueTime12('${row['entered_at']}'.substring(11, 16)) : '—'}',
+                      '${isNoShow ? 'لم يحضر' : 'حضر'} · ${'${row['entered_at'] ?? ''}'.length >= 16 ? fmtQueueTime12('${row['entered_at']}'.substring(11, 16)) : '—'}',
+                      key: Key('queue-archive-attendance-${row['id']}'),
                       style: TextStyle(
-                          fontSize: 11.5, color: GlassColors.of(context).mut),
+                        fontSize: 11.5,
+                        fontWeight: isNoShow ? FontWeight.w700 : FontWeight.w500,
+                        color: isNoShow
+                            ? GlassColors.of(context).red
+                            : GlassColors.of(context).green,
+                      ),
                     ),
                   Icon(
                     open
@@ -1935,6 +2368,17 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                                 color: GlassColors.of(context).mut2)),
                       if (!isArchive) ...[
                         _MiniBtn(
+                          key: Key('no-show-${row['id']}'),
+                          icon: Icons.person_off_rounded,
+                          label: 'لم يحضر',
+                          color: GlassColors.of(context).red,
+                          onTap: () {
+                            if (!gateStaff(context, 'queue.manage')) return;
+                            ref.read(queueViewProvider.notifier).markNoShow(row);
+                            _snack('نُقل الحجز للأرشيف بعلامة «لم يحضر»');
+                          },
+                        ),
+                        _MiniBtn(
                           icon: Icons.low_priority_rounded,
                           label: 'تخطّي',
                           color: GlassColors.of(context).goldDark,
@@ -1961,6 +2405,25 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                           label: 'إلغاء',
                           color: GlassColors.of(context).red,
                           onTap: _confirmCancel,
+                        ),
+                      ] else ...[
+                        _MiniBtn(
+                          key: Key('restore-${row['id']}'),
+                          icon: Icons.restore_rounded,
+                          label: 'استرجاع للدور',
+                          color: GlassColors.of(context).brand600,
+                          onTap: () {
+                            if (!gateStaff(context, 'queue.manage')) return;
+                            ref.read(queueViewProvider.notifier).restoreFromArchive(row);
+                            _snack('أُعيد المريض إلى آخر الدور');
+                          },
+                        ),
+                        _MiniBtn(
+                          key: Key('delete-archive-${row['id']}'),
+                          icon: Icons.delete_forever_rounded,
+                          label: 'حذف من الأرشيف',
+                          color: GlassColors.of(context).red,
+                          onTap: _confirmDeleteArchived,
                         ),
                       ],
                     ],
