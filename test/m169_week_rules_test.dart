@@ -44,17 +44,21 @@ void main() {
 
   /// إقلاعٌ مكتبي على تبويب الحجوزات بقائمة عيادات معطاة (نمط
   /// desktop_appointments_week_test حرفياً).
-  Future<void> bootDesk(WidgetTester tester,
-      {required List<String> clinics}) async {
+  Future<void> bootDesk(
+    WidgetTester tester, {
+    required List<String> clinics,
+  }) async {
     debugForceDesktopUi = true;
     tester.view.physicalSize = const Size(1600, 1000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final s = ProviderContainer(overrides: [
-      staffAdminSession(),
-      dbDirProvider.overrideWithValue(tmp.path),
-    ]);
+    final s = ProviderContainer(
+      overrides: [
+        staffAdminSession(),
+        dbDirProvider.overrideWithValue(tmp.path),
+      ],
+    );
     final auth = s.read(authServiceProvider);
     await auth.register('doc@clinic.ly', 'secret12');
     await auth.login('doc@clinic.ly', 'secret12', remember: true);
@@ -96,26 +100,35 @@ void main() {
       final today = day0();
       expect(find.byKey(Key('appt-week-empty-${ymd(today)}')), findsOneWidget);
       expect(
-          find.byKey(Key(
-              'appt-week-empty-${ymd(today.add(const Duration(days: 6)))}')),
-          findsOneWidget);
+        find.byKey(
+          Key('appt-week-empty-${ymd(today.add(const Duration(days: 6)))}'),
+        ),
+        findsOneWidget,
+      );
       expect(
-          find.byKey(Key(
-              'appt-week-empty-${ymd(today.subtract(const Duration(days: 1)))}')),
-          findsNothing);
+        find.byKey(
+          Key(
+            'appt-week-empty-${ymd(today.subtract(const Duration(days: 1)))}',
+          ),
+        ),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('النقر على يومٍ سابق يُظهر رسالة القفل ولا يفتح النموذج',
-        (tester) async {
+    testWidgets('النقر على يومٍ سابق يُظهر رسالة القفل ولا يفتح النموذج', (
+      tester,
+    ) async {
       await bootDesk(tester, clinics: ['ع1']);
       // أسبوعٌ للخلف — الأمس صار ضمن الأعمدة المعروضة.
       await tester.tap(find.byKey(const Key('appt-week-prev')));
       await tester.pump(const Duration(milliseconds: 200));
       final yesterday = ymd(day0().subtract(const Duration(days: 1)));
       expect(find.byKey(Key('appt-week-empty-$yesterday')), findsOneWidget);
-      await tester.tap(find.byKey(Key('appt-week-empty-$yesterday')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(Key('appt-week-empty-$yesterday')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.textContaining('الأيام السابقة للعرض فقط'), findsOneWidget);
       expect(find.text('موعد جديد'), findsNothing);
@@ -124,33 +137,40 @@ void main() {
   });
 
   group('م169 — قاعدة «الكل» وقفل العيادة', () {
-    testWidgets('عيادتان ⇒ تبويب «الكل» حاضر، والإضافة معه محجوبة برسالة',
-        (tester) async {
+    testWidgets('عيادتان ⇒ تبويب «الكل» حاضر، والإضافة معه محجوبة برسالة', (
+      tester,
+    ) async {
       await bootDesk(tester, clinics: ['ع1', 'ع2']);
       expect(find.byKey(const Key('appt-desk-clinic-all')), findsOneWidget);
       // الافتراضي «الكل» — النقر على خانة اليوم لا يفتح النموذج بل رسالة.
-      await tester.tap(find.byKey(Key('appt-week-empty-${ymd(day0())}')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(Key('appt-week-empty-${ymd(day0())}')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.textContaining('للعرض فقط — اختر عيادةً'), findsOneWidget);
       expect(find.text('موعد جديد'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('ثلاث عيادات ⇒ لا تبويب «الكل» والفلتر يؤول لأول عيادة',
-        (tester) async {
+    testWidgets('ثلاث عيادات ⇒ لا تبويب «الكل» والفلتر يؤول لأول عيادة', (
+      tester,
+    ) async {
       await bootDesk(tester, clinics: ['ع1', 'ع2', 'ع3']);
       expect(find.byKey(const Key('appt-desk-clinic-all')), findsNothing);
       expect(find.byKey(const Key('appt-desk-clinic-ع1')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('الإضافة من تبويب عيادةٍ محددة تقفل حقل العيادة بالنموذج',
-        (tester) async {
+    testWidgets('الإضافة من تبويب عيادةٍ محددة تقفل حقل العيادة بالنموذج', (
+      tester,
+    ) async {
       await bootDesk(tester, clinics: ['ع1', 'ع2', 'ع3']);
       // الفلتر الفعلي = ع1 (لا «الكل» مع ثلاث عيادات) — نضيف من خانة اليوم.
-      await tester.tap(find.byKey(Key('appt-week-empty-${ymd(day0())}')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(Key('appt-week-empty-${ymd(day0())}')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('موعد جديد'), findsOneWidget);
       // الحقل المقفول حاضرٌ بنص العيادة، والقائمة المنسدلة غائبة.
@@ -164,8 +184,10 @@ void main() {
       await bootDesk(tester, clinics: ['ع1', 'ع2', 'ع3']);
       await tester.tap(find.byKey(const Key('appt-desk-clinic-ع2')));
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.byKey(Key('appt-week-empty-${ymd(day0())}')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(Key('appt-week-empty-${ymd(day0())}')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('العيادة: ع2'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -190,8 +212,9 @@ void main() {
       return c.read(reposProvider).appointments.getAll().length;
     }
 
-    testWidgets('الحجز فوق استراحة ⇒ منعٌ قاطع برسالة (لا كتابة)',
-        (tester) async {
+    testWidgets('الحجز فوق استراحة ⇒ منعٌ قاطع برسالة (لا كتابة)', (
+      tester,
+    ) async {
       await bootDesk(tester, clinics: ['ع1']);
       // استراحة تغطي كامل الدوام اليوم — أي وقتٍ يتعارض معها.
       seedRow(tester, {
@@ -206,22 +229,29 @@ void main() {
         '_t': 'a',
       });
       await tester.pump(const Duration(milliseconds: 200));
-      await tester.tap(find.byKey(Key('appt-week-empty-${ymd(day0())}')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(Key('appt-week-empty-${ymd(day0())}')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 400));
       await tester.enterText(
-          find.byKey(const Key('appt-form-name')), 'مريض جديد');
+        find.byKey(const Key('appt-form-name')),
+        'مريض جديد',
+      );
       final before = apptCount(tester);
-      await tester.tap(find.byKey(const Key('appt-form-save')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('appt-form-save')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.textContaining('لا يمكن الحجز فوق استراحة'), findsOneWidget);
       expect(apptCount(tester), before, reason: 'المنع قاطع — لا صف جديد');
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('تعارض موعد مريضٍ آخر ⇒ حوارٌ بالاسم، والإلغاء لا يكتب',
-        (tester) async {
+    testWidgets('تعارض موعد مريضٍ آخر ⇒ حوارٌ بالاسم، والإلغاء لا يكتب', (
+      tester,
+    ) async {
       await bootDesk(tester, clinics: ['ع1']);
       // موعدٌ يغطي كامل الدوام اليوم — أي وقتٍ يتعارض معه.
       seedRow(tester, {
@@ -235,14 +265,20 @@ void main() {
         '_t': 'a',
       });
       await tester.pump(const Duration(milliseconds: 200));
-      await tester.tap(find.byKey(Key('appt-week-empty-${ymd(day0())}')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(Key('appt-week-empty-${ymd(day0())}')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 400));
       await tester.enterText(
-          find.byKey(const Key('appt-form-name')), 'مريض جديد');
+        find.byKey(const Key('appt-form-name')),
+        'مريض جديد',
+      );
       final before = apptCount(tester);
-      await tester.tap(find.byKey(const Key('appt-form-save')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('appt-form-save')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 400));
       // حوار التعارض باسم صاحب الموعد — توأم معالج الهاتف.
       expect(find.text('تعارض بالوقت'), findsOneWidget);
@@ -252,8 +288,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(apptCount(tester), before);
       // إعادة الحفظ ثم «حفظ رغم التعارض» ⇒ تُكتب.
-      await tester.tap(find.byKey(const Key('appt-form-save')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('appt-form-save')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.byKey(const Key('appt-conflict-save')));
       await tester.pump(const Duration(milliseconds: 400));
@@ -261,20 +299,27 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('حجز استراحة من الجدول: مفتاح ☕ يكتب isBreak: 1',
-        (tester) async {
+    testWidgets('حجز استراحة من الجدول: مفتاح ☕ يكتب isBreak: 1', (
+      tester,
+    ) async {
       await bootDesk(tester, clinics: ['ع1']);
-      await tester.tap(find.byKey(Key('appt-week-empty-${ymd(day0())}')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(Key('appt-week-empty-${ymd(day0())}')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 400));
       // تفعيل وضع الاستراحة — الهاتف/الخدمة/التكرار تختفي.
-      await tester.tap(find.byKey(const Key('appt-form-break')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('appt-form-break')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.byKey(const Key('appt-form-phone')), findsNothing);
       expect(find.byKey(const Key('appt-form-service')), findsNothing);
-      await tester.tap(find.byKey(const Key('appt-form-save')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('appt-form-save')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 400));
       final c = ProviderScope.containerOf(
         tester.element(find.byType(DentalApp)),
@@ -283,15 +328,19 @@ void main() {
       final rows = c.read(reposProvider).appointments.getAll();
       expect(rows.length, 1);
       expect('${rows.first['isBreak']}', '1', reason: 'علم رقمي لا bool');
-      expect('${rows.first['name']}', 'استراحة',
-          reason: 'الاسم الافتراضي عند تركه فارغاً');
+      expect(
+        '${rows.first['name']}',
+        'استراحة',
+        reason: 'الاسم الافتراضي عند تركه فارغاً',
+      );
       expect(tester.takeException(), isNull);
     });
   });
 
   group('م169/ج — الجدول والقائمة أساسٌ واحد', () {
-    testWidgets('حجزٌ مشتق من سجل زيارة (appointment) يظهر في جدول الأسبوع',
-        (tester) async {
+    testWidgets('حجزٌ مشتق من سجل زيارة (appointment) يظهر في جدول الأسبوع', (
+      tester,
+    ) async {
       await bootDesk(tester, clinics: ['ع1']);
       final c = ProviderScope.containerOf(
         tester.element(find.byType(DentalApp)),
@@ -317,8 +366,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('الإضافة من الجدول ثم الحذف يزيل البطاقة فوراً (مصدر واحد)',
-        (tester) async {
+    testWidgets('الإضافة من الجدول ثم الحذف يزيل البطاقة فوراً (مصدر واحد)', (
+      tester,
+    ) async {
       await bootDesk(tester, clinics: ['ع1']);
       final c = ProviderScope.containerOf(
         tester.element(find.byType(DentalApp)),
@@ -337,8 +387,7 @@ void main() {
       });
       c.read(apptRevProvider.notifier).state++;
       await tester.pump(const Duration(milliseconds: 300));
-      expect(
-          find.byKey(const Key('appt-week-card-sync-1')), findsOneWidget);
+      expect(find.byKey(const Key('appt-week-card-sync-1')), findsOneWidget);
       // الحذف من المستودع (مسار القائمة نفسه) يزيل بطاقة الجدول.
       c.read(reposProvider).appointments.delete('sync-1');
       c.read(apptRevProvider.notifier).state++;
@@ -354,10 +403,12 @@ void main() {
       tester.view.physicalSize = const Size(420, 1400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
-      final s = ProviderContainer(overrides: [
-        staffAdminSession(),
-        dbDirProvider.overrideWithValue(tmp.path),
-      ]);
+      final s = ProviderContainer(
+        overrides: [
+          staffAdminSession(),
+          dbDirProvider.overrideWithValue(tmp.path),
+        ],
+      );
       final auth = s.read(authServiceProvider);
       await auth.register('doc@clinic.ly', 'secret12');
       await auth.login('doc@clinic.ly', 'secret12', remember: true);
@@ -384,17 +435,19 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('«الدفعة الأولى» فوراً أسفل مفتاح «دين» (قبل صف الأسنان)',
-        (tester) async {
+    testWidgets('«الدفعة الأولى» فوراً أسفل مفتاح «دين» (قبل صف الأسنان)', (
+      tester,
+    ) async {
       await bootPhoneForm(tester);
       // تفعيل الدين — الحقل يظهر تحت الصف مباشرة لا في ذيل النموذج.
-      await tester.tap(find.byKey(const Key('rec-debt')),
-          warnIfMissed: false);
+      await tester.tap(find.byKey(const Key('rec-debt')), warnIfMissed: false);
       await tester.pump(const Duration(milliseconds: 200));
-      final firstPayY =
-          tester.getTopLeft(find.byKey(const Key('rec-firstpay'))).dy;
-      final teethY =
-          tester.getTopLeft(find.byKey(const Key('rec-report-tgl'))).dy;
+      final firstPayY = tester
+          .getTopLeft(find.byKey(const Key('rec-firstpay')))
+          .dy;
+      final teethY = tester
+          .getTopLeft(find.byKey(const Key('rec-report-tgl')))
+          .dy;
       // م437 — 🔴 تعديل العتبة: «تسجيل كدين» انتقل من صفّ القيمة إلى عمود
       // المفاتيح الأيسر (فوق «المعلومات الطبية») فارتفع موضعه المطلق —
       // والعلاقةُ التي يحرسها هذا الاختبار **بنيويةٌ لا بكسلية**: الدفعةُ
@@ -403,62 +456,87 @@ void main() {
       // عمودٍ أعلى منها — فالعلاقة الصحيحة الآن: الدفعة **بعد** قمة
       // المفتاح في تدفق القراءة (ليست فوقه) وقبل الأسنان.
       final debtTop = tester.getTopLeft(find.byKey(const Key('rec-debt'))).dy;
-      expect(firstPayY, greaterThan(debtTop - 200),
-          reason: 'الدفعة الأولى ليست بعيدةً فوق مفتاحها (ظهرت بسياقه)');
-      expect(firstPayY, lessThan(teethY + 60),
-          reason: 'الدفعة الأولى قبل صف تحديد الأسنان (لا في ذيل النموذج)');
+      expect(
+        firstPayY,
+        greaterThan(debtTop - 200),
+        reason: 'الدفعة الأولى ليست بعيدةً فوق مفتاحها (ظهرت بسياقه)',
+      );
+      expect(
+        firstPayY,
+        lessThan(teethY + 60),
+        reason: 'الدفعة الأولى قبل صف تحديد الأسنان (لا في ذيل النموذج)',
+      );
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('مع «تركيبات»: مربع التحاليل وطريقته أسفل مربعات المختبر',
-        (tester) async {
+    testWidgets('مع «تركيبات»: مربع التحاليل وطريقته أسفل مربعات المختبر', (
+      tester,
+    ) async {
       await bootPhoneForm(tester);
       // اختيار معالجة «تركيبات» يظهر مربعات المختبر.
-      await tester.tap(find.byKey(const Key('rec-service')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('rec-service')),
+        warnIfMissed: false,
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('تركيبات').last, warnIfMissed: false);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('rec-analysis-toggle')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('rec-analysis-toggle')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 200));
-      final labY =
-          tester.getTopLeft(find.byKey(const Key('rec-labname'))).dy;
+      final labY = tester.getTopLeft(find.byKey(const Key('rec-labname'))).dy;
       final triY = tester
           .getTopLeft(find.byKey(const Key('rec-analysis-toggle')))
           .dy;
-      final payY =
-          tester.getTopLeft(find.byKey(const Key('rec-analysis-pay'))).dy;
-      expect(triY, greaterThan(labY),
-          reason: 'مربع التحاليل أسفل مربعات المختبر (م169/ب)');
-      expect(payY, greaterThan(triY),
-          reason: 'طريقة الدفع أسفل مربع التحاليل مباشرة');
+      final payY = tester
+          .getTopLeft(find.byKey(const Key('rec-analysis-pay')))
+          .dy;
+      expect(
+        triY,
+        greaterThan(labY),
+        reason: 'مربع التحاليل أسفل مربعات المختبر (م169/ب)',
+      );
+      expect(
+        payY,
+        greaterThan(triY),
+        reason: 'طريقة الدفع أسفل مربع التحاليل مباشرة',
+      );
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('«طريقة دفع التحاليل» فوراً أسفل مربع التحاليل',
-        (tester) async {
+    testWidgets('«طريقة دفع التحاليل» فوراً أسفل مربع التحاليل', (
+      tester,
+    ) async {
       await bootPhoneForm(tester);
-      await tester.tap(find.byKey(const Key('rec-analysis-toggle')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('rec-analysis-toggle')),
+        warnIfMissed: false,
+      );
       await tester.pump(const Duration(milliseconds: 200));
-      final payY =
-          tester.getTopLeft(find.byKey(const Key('rec-analysis-pay'))).dy;
-      final toggleY =
-          tester.getTopLeft(find.byKey(const Key('rec-analysis-toggle'))).dy;
-      final teethY =
-          tester.getTopLeft(find.byKey(const Key('rec-report-tgl'))).dy;
-      expect(payY, greaterThan(toggleY),
-          reason: 'طريقة الدفع تحت مربع التحاليل مباشرة');
+      final payY = tester
+          .getTopLeft(find.byKey(const Key('rec-analysis-pay')))
+          .dy;
+      final toggleY = tester
+          .getTopLeft(find.byKey(const Key('rec-analysis-toggle')))
+          .dy;
+      expect(
+        payY,
+        greaterThan(toggleY),
+        reason: 'طريقة الدفع تحت مربع التحاليل مباشرة',
+      );
       // م439 — 🔴 التحاليل صارت خليةً في شبكة المفاتيح (بجانب المعلومات
       // الطبية) لا سطراً قبل الأسنان: فالعلاقة المحروسة صارت بنيوية —
       // طريقة الدفع تلي بطاقة التحاليل مباشرةً، ولا علاقةَ بكسليةً بصف
       // الأسنان بعد إعادة ترتيب الشبكة (كانت تقارن payY بـ teethY فيسقط
       // عند أي إعادة ترتيب مشروعة — نفس درس م437 أعلاه).
-      final notesY =
-          tester.getTopLeft(find.byKey(const Key('rec-notes'))).dy;
-      expect(payY, lessThan(notesY),
-          reason: 'طريقة الدفع قبل حقل المعلومات المختصرة (لا في ذيل النموذج)');
+      final notesY = tester.getTopLeft(find.byKey(const Key('rec-notes'))).dy;
+      expect(
+        payY,
+        lessThan(notesY),
+        reason: 'طريقة الدفع قبل حقل المعلومات المختصرة (لا في ذيل النموذج)',
+      );
       expect(tester.takeException(), isNull);
     });
   });

@@ -55,6 +55,7 @@ bool updateRecAmount(
             config,
             clinic: '${old['clinic'] ?? ''}',
             isPros: true,
+            effectiveDate: date ?? '${old['date'] ?? ''}',
           )['doctorPct'],
         );
     final doc = net * (prosPct / 100);
@@ -186,15 +187,31 @@ int deleteEntryCascade(
         final labVal = jsNumOr0(debt['labValue']);
         final labPaid = paid < labVal ? paid : labVal;
         debt['labPaid'] = labPaid;
-        final profit = (paid - labPaid).clamp(0, double.infinity);
-        final dp = jsNumOr0(
-          buildRateSnapshot(
-            config,
-            clinic: '${debt['clinic'] ?? ''}',
-            isPros: true,
-          )['doctorPct'],
-        );
-        debt['doctorEarned'] = profit * (dp / 100);
+        final removedDocShare = r.containsKey('_docAmount')
+            ? jsNumOr0(r['_docAmount'])
+            : (() {
+                final snap = r['_rateSnapshot'];
+                final dp = snap is Map
+                    ? jsNumOr0(snap['doctorPct'])
+                    : jsNumOr0(
+                        buildRateSnapshot(
+                          config,
+                          clinic: '${debt['clinic'] ?? ''}',
+                          isPros: true,
+                          effectiveDate: '${r['date'] ?? ''}',
+                        )['doctorPct'],
+                      );
+                final profit =
+                    (jsNumOr0(r['_fullAmount'] ?? r['amount']) -
+                            jsNumOr0(r['_labAmount']))
+                        .clamp(0, double.infinity);
+                return profit * dp / 100;
+              })();
+        debt['doctorEarned'] =
+            (jsNumOr0(debt['doctorEarned']) - removedDocShare).clamp(
+              0,
+              double.infinity,
+            );
       }
       // إزالة القسط المطابق.
       var idx = -1;

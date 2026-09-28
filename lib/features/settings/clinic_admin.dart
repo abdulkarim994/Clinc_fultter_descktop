@@ -20,17 +20,12 @@ import '../../data/repositories/repositories.dart';
 import '../finance/analyses_filter.dart' show monthAnalysesTotals;
 import '../finance/profits_logic.dart' show getMonthlyReport;
 import '../finance/treasury_logic.dart'
-    show
-        TreasurySlice,
-        clinicCash,
-        clinicXfer,
-        prosPaidByMethod;
+    show TreasurySlice, clinicCash, clinicXfer, prosPaidByMethod;
 import '../patients/profile_actions.dart' show deletePatientData;
 // م210 — حارسُ العيادة المحميّة (مسندُ حقيقةٍ واحد للواجهة والمنطق).
 import 'clinic_write_guard.dart' show clinicIsReadOnly;
 import '../xrays/storage_meter.dart' show StorageMeter;
-import '../xrays/xray_pipeline.dart'
-    show enqueuePendingDelete, markXrayDeleted;
+import '../xrays/xray_pipeline.dart' show enqueuePendingDelete, markXrayDeleted;
 
 typedef JMap = Map<String, Object?>;
 
@@ -137,15 +132,14 @@ bool clinicHasRows(LocalDb db, String clinic) {
 ///
 /// التكلفةُ ≤ 11 استعلامَ وجودٍ لكلِّ اسمٍ مؤرشف، لا تنمو مع حجم القاعدة.
 List<String> archivedClinicsHavingRows(LocalDb db, JMap cfg) => [
-      for (final a in archivedClinicsOf(cfg))
-        if (clinicHasRows(db, a)) a,
-    ];
+  for (final a in archivedClinicsOf(cfg))
+    if (clinicHasRows(db, a)) a,
+];
 
 /// اللقطات المالية المجمدة للعيادات المحذوفة.
-JMap frozenClinicsFinanceOf(JMap cfg) =>
-    cfg[kDeletedClinicsFinanceKey] is Map
-        ? Map<String, Object?>.from(cfg[kDeletedClinicsFinanceKey] as Map)
-        : const {};
+JMap frozenClinicsFinanceOf(JMap cfg) => cfg[kDeletedClinicsFinanceKey] is Map
+    ? Map<String, Object?>.from(cfg[kDeletedClinicsFinanceKey] as Map)
+    : const {};
 
 /// صف لقطةٍ مجمدة لشهرٍ: (اسم العيادة المحذوفة، حقول الشهر).
 typedef FrozenRow = ({String clinic, JMap fields});
@@ -165,15 +159,14 @@ List<FrozenRow> frozenRowsForMonth(JMap cfg, String month) {
 
 /// مجاميع الشهر المجمدة (تُضاف لصفوف جدول الإجمالي كي يبقى الشهر التاريخي
 /// بأرقامه الصحيحة حرفياً بعد الحذف).
-({
-  num cash,
-  num xfer,
-  num prosCash,
-  num prosXfer,
-  num analCash,
-  num analXfer,
-}) frozenTotalsForMonth(JMap cfg, String month) {
-  num cash = 0, xfer = 0, prosCash = 0, prosXfer = 0, analCash = 0, analXfer = 0;
+({num cash, num xfer, num prosCash, num prosXfer, num analCash, num analXfer})
+frozenTotalsForMonth(JMap cfg, String month) {
+  num cash = 0,
+      xfer = 0,
+      prosCash = 0,
+      prosXfer = 0,
+      analCash = 0,
+      analXfer = 0;
   for (final row in frozenRowsForMonth(cfg, month)) {
     cash += jsNumOr0(row.fields['cash']);
     xfer += jsNumOr0(row.fields['xfer']);
@@ -190,6 +183,36 @@ List<FrozenRow> frozenRowsForMonth(JMap cfg, String month) {
     analCash: analCash,
     analXfer: analXfer,
   );
+}
+
+/// نسخ جداول سريان النسب مع نسب العيادة عند تغيير الاسم. يُحتفظ بالمفتاح
+/// القديم في «الجديدة فقط»، وتُنسخ قواعده بمعرّفات مستقلة للاسم النشط.
+int copyClinicRatePeriods(
+  Repositories repos,
+  JMap cfg,
+  String oldName,
+  String newName,
+) {
+  final raw = cfg['clinicRatePeriods'];
+  if (raw is! List) return 0;
+  var order = raw.length;
+  var copied = 0;
+  for (final entry in raw) {
+    if (entry is! Map || '${entry['clinic'] ?? ''}'.trim() != oldName.trim()) {
+      continue;
+    }
+    final rule = Map<String, Object?>.from(entry);
+    final oldId = '${rule['id'] ?? 'rate'}';
+    rule['id'] = '$oldId:clinic:${newName.trim()}';
+    rule['clinic'] = newName.trim();
+    repos.settings.configAddItem(
+      const ['clinicRatePeriods'],
+      rule,
+      order: order++,
+    );
+    copied++;
+  }
+  return copied;
 }
 
 /// نسخ نسب الطبيب لعيادةٍ (من مدخل الاسم القديم إلى الجديد) — تُستدعى في
@@ -228,7 +251,11 @@ JMap copyClinicRates(JMap cfg, String oldName, String newName) {
 /// م210 — ويرفض العيادةَ القراءة-فقط قبل أي كتابة: كان هذا المسارُ هو
 /// الثغرة، إذ يعطّل الحوارُ «كامل السجل» ويترك «الجديدة فقط» يكتب.
 bool renameClinicNewOnly(
-    Repositories repos, String oldName, String newName, {DateTime? now}) {
+  Repositories repos,
+  String oldName,
+  String newName, {
+  DateTime? now,
+}) {
   final n = newName.trim();
   if (n.isEmpty) return false;
   // م210 — الحارسُ في المنطق لا في الزر: أرشفةُ الاسم القديم وإضافةُ
@@ -236,9 +263,7 @@ bool renameClinicNewOnly(
   if (clinicIsReadOnly(repos, oldName)) return false;
   final v = repos.settings.get('app.config');
   final cfg = v is Map ? Map<String, Object?>.from(v) : <String, Object?>{};
-  final clinics = [
-    for (final c in (cfg['clinics'] as List? ?? const [])) '$c',
-  ];
+  final clinics = [for (final c in (cfg['clinics'] as List? ?? const [])) '$c'];
   // القيمة المخزَّنة حرفياً: نطابق بالتشذيب لكن نُبقي الخام للشاهدة.
   final rawOld = clinics.firstWhere(
     (c) => c.trim() == oldName.trim(),
@@ -250,8 +275,11 @@ bool renameClinicNewOnly(
 
   // ١) شاهدةُ القديم بمفتاحه المخزَّن + ٢) الجديدُ في موضعه.
   repos.settings.configRemoveItem(const ['clinics'], rawOld);
-  repos.settings.configAddItem(const ['clinics'], n,
-      order: order < 0 ? clinics.length : order);
+  repos.settings.configAddItem(
+    const ['clinics'],
+    n,
+    order: order < 0 ? clinics.length : order,
+  );
   // ٣) أرشفةُ الاسم القديم (عرضٌ تاريخي) — عنصرُ قائمةٍ مستقل.
   final archived = archivedClinicsOf(cfg);
   if (!archived.any((a) => a.trim() == rawOld.trim())) {
@@ -262,12 +290,14 @@ bool renameClinicNewOnly(
   if (ratesV is Map) {
     final rc = ratesV['clinics'];
     if (rc is Map && rc[rawOld] is Map) {
-      repos.settings.configSetLeaf(
-        ['clinicRates', 'clinics', n],
-        jsonDeepCopy(rc[rawOld]),
-      );
+      repos.settings.configSetLeaf([
+        'clinicRates',
+        'clinics',
+        n,
+      ], jsonDeepCopy(rc[rawOld]));
     }
   }
+  copyClinicRatePeriods(repos, cfg, rawOld, n);
 
   // ══ م324 — 🔴 **محاذاةُ الشهر ونقلُ ما لم يمضِ** ══
   //
@@ -349,8 +379,11 @@ void _sweepPresentAndFuture(
   bool mine(JMap r) => '${r['clinic'] ?? ''}'.trim() == cl;
   String dateOf(JMap r) => '${r['date'] ?? ''}';
 
-  void sweep(List<JMap> rows, void Function(JMap) save,
-      bool Function(JMap) take) {
+  void sweep(
+    List<JMap> rows,
+    void Function(JMap) save,
+    bool Function(JMap) take,
+  ) {
     for (final r in rows) {
       if (mine(r) && take(r)) save({...r, 'clinic': newName});
     }
@@ -365,8 +398,11 @@ void _sweepPresentAndFuture(
 
   // 🔴 المستقبلُ ينتقل كلُّه: موعدٌ على اسمٍ مؤرشفٍ يغيب عن كلِّ منتقٍ.
   // (والمقارنةُ نصّيةٌ صالحةٌ لأنّ الصيغةَ `YYYY-MM-DD` مرتَّبةٌ معجمياً.)
-  sweep(repos.appointments.getAll(), repos.appointments.upsertLocal,
-      (r) => dateOf(r).compareTo(today) >= 0);
+  sweep(
+    repos.appointments.getAll(),
+    repos.appointments.upsertLocal,
+    (r) => dateOf(r).compareTo(today) >= 0,
+  );
 
   // والحاضر: الدورُ صفوفُ يومٍ جارٍ.
   sweep(repos.queue.getAll(), repos.queue.upsertLocal, (_) => true);
@@ -381,7 +417,8 @@ void _sweepPresentAndFuture(
   int appts,
   int xrays,
   int patients,
-}) clinicDeleteInventory(Repositories repos, JMap cfg, String clinic) {
+})
+clinicDeleteInventory(Repositories repos, JMap cfg, String clinic) {
   final cl = clinic.trim();
   bool inClinic(JMap r) => '${r['clinic'] ?? ''}'.trim() == cl;
   final recs = repos.records.getAll().where(inClinic).toList();
@@ -426,8 +463,11 @@ void _sweepPresentAndFuture(
 /// تجميد اللقطة المالية الشهرية للعيادة قبل حذفها: لكل شهرٍ فيه نشاط —
 /// كاش/تحويل الإيراد، التركيبات المدفوعة كاش/تحويل، التحاليل كاش/تحويل،
 /// وأرباح الشهر (الإيراد/حصة الطبيب/حصة العيادة) بلقطات الصفوف نفسها.
-Map<String, JMap> freezeClinicFinance(Repositories repos, JMap cfg,
-    String clinic) {
+Map<String, JMap> freezeClinicFinance(
+  Repositories repos,
+  JMap cfg,
+  String clinic,
+) {
   final cl = clinic.trim();
   final records = repos.records.getAll().cast<JMap>();
   final prosthetics = repos.prosthetics.getAll().cast<JMap>();
@@ -436,7 +476,10 @@ Map<String, JMap> freezeClinicFinance(Repositories repos, JMap cfg,
 
   // أشهر النشاط من تواريخ صفوف العيادة (سجلات + تركيبات).
   final months = <String>{};
-  for (final r in [...records.where(inClinic), ...prosthetics.where(inClinic)]) {
+  for (final r in [
+    ...records.where(inClinic),
+    ...prosthetics.where(inClinic),
+  ]) {
     final d = '${r['date'] ?? ''}';
     if (d.length >= 7) months.add(d.substring(0, 7));
   }
@@ -444,8 +487,12 @@ Map<String, JMap> freezeClinicFinance(Repositories repos, JMap cfg,
   final out = <String, JMap>{};
   final doctorPct = jsNumOr0(jsOr(cfg['doctorPct'], 50));
   for (final month in months) {
-    final s = TreasurySlice(month,
-        records: records, prosthetics: prosthetics, debts: debts);
+    final s = TreasurySlice(
+      month,
+      records: records,
+      prosthetics: prosthetics,
+      debts: debts,
+    );
     final cash = clinicCash(s, cl);
     final xfer = clinicXfer(s, cl);
     final prosPay = prosPaidByMethod(
@@ -453,9 +500,9 @@ Map<String, JMap> freezeClinicFinance(Repositories repos, JMap cfg,
       [...s.pdPays.where((r) => r['clinic'] == cl)],
     );
     // التحاليل الثلاثية للعيادة في الشهر (معزولة مالياً — قسم مستقل).
-    final anal = monthAnalysesTotals(
-        [...records.where((r) => inClinic(r))],
-        month: month);
+    final anal = monthAnalysesTotals([
+      ...records.where((r) => inClinic(r)),
+    ], month: month);
     // أرباح الشهر بنطاق العيادة (لقطات الصفوف أولاً — الحساب القائم).
     final rep = getMonthlyReport(
       [
@@ -601,6 +648,16 @@ int deleteClinicCascade(
       rates['clinics'] = m;
       next = {...next, 'clinicRates': rates};
     }
+  }
+  final periods = next['clinicRatePeriods'];
+  if (periods is List) {
+    next = {
+      ...next,
+      'clinicRatePeriods': [
+        for (final rule in periods)
+          if (rule is! Map || '${rule['clinic'] ?? ''}'.trim() != cl) rule,
+      ],
+    };
   }
   repos.settings.set('app.config', next);
   return touched;

@@ -44,10 +44,7 @@ int shipSettings(LocalDb from, LocalDb to) {
   var shipped = 0;
   for (final r in rows) {
     final id = '${r['id']}';
-    final cur = to.queryFirst(
-      'SELECT _hlc FROM settings WHERE id = ?',
-      [id],
-    );
+    final cur = to.queryFirst('SELECT _hlc FROM settings WHERE id = ?', [id]);
     final remoteHlc = '${r['_hlc'] ?? ''}';
     final localHlc = '${cur?['_hlc'] ?? ''}';
     // آخرُ ساعةٍ تفوز — مقارنةً نصيةً تكفي هنا (نفس الجهازين المزيفين).
@@ -104,15 +101,24 @@ void main() {
       expect(clinicsOf(phoneR), isNot(contains('د.ملاذ رجب')));
 
       final shipped = shipSettings(phone, desktop);
-      expect(shipped, greaterThanOrEqualTo(2),
-          reason: 'شاهدةُ القديم + صفُّ الجديد على الأقل');
+      expect(
+        shipped,
+        greaterThanOrEqualTo(2),
+        reason: 'شاهدةُ القديم + صفُّ الجديد على الأقل',
+      );
 
       final desk = clinicsOf(desktopR);
       expect(desk, contains('محمد حسين'), reason: 'وصل الكمبيوتر');
-      expect(desk, isNot(contains('د.ملاذ رجب')),
-          reason: 'الشاهدة كبست القديم');
-      expect(desk, containsAll(['د.عبدالكريم', 'د.عبدالفتاح']),
-          reason: 'الباقي لم يُمس');
+      expect(
+        desk,
+        isNot(contains('د.ملاذ رجب')),
+        reason: 'الشاهدة كبست القديم',
+      );
+      expect(
+        desk,
+        containsAll(['د.عبدالكريم', 'د.عبدالفتاح']),
+        reason: 'الباقي لم يُمس',
+      );
     });
 
     test('الاتجاه المعاكس: كمبيوتر يعيد التسمية والهاتف يرى', () {
@@ -126,20 +132,27 @@ void main() {
     test('الترتيبُ محفوظ: الاسم الجديد في موضع القديم', () {
       renameClinicNewOnly(phoneR, 'د.ملاذ رجب', 'محمد حسين');
       final list = clinicsOf(phoneR);
-      expect(list.indexOf('محمد حسين'), 1,
-          reason: 'كان القديمُ ثانياً فليبق الجديدُ ثانياً');
+      expect(
+        list.indexOf('محمد حسين'),
+        1,
+        reason: 'كان القديمُ ثانياً فليبق الجديدُ ثانياً',
+      );
     });
 
     test('الاسمُ القديم يؤرشف (عرضاً تاريخياً) بالنية الصريحة', () {
       renameClinicNewOnly(phoneR, 'د.ملاذ رجب', 'محمد حسين');
       final cfg = phoneR.settings.get('app.config') as Map;
-      expect(archivedClinicsOf(Map<String, Object?>.from(cfg)),
-          contains('د.ملاذ رجب'));
+      expect(
+        archivedClinicsOf(Map<String, Object?>.from(cfg)),
+        contains('د.ملاذ رجب'),
+      );
       // ويصل الأرشيفُ الجهازَ الآخر أيضاً.
       shipSettings(phone, desktop);
       final dcfg = desktopR.settings.get('app.config') as Map;
-      expect(archivedClinicsOf(Map<String, Object?>.from(dcfg)),
-          contains('د.ملاذ رجب'));
+      expect(
+        archivedClinicsOf(Map<String, Object?>.from(dcfg)),
+        contains('د.ملاذ رجب'),
+      );
     });
   });
 
@@ -156,8 +169,11 @@ void main() {
       expect(ok, isTrue);
       final list = clinicsOf(phoneR);
       expect(list, contains('عيادة حديثة'));
-      expect(list.where((c) => c.trim() == 'عيادة قديمة'), isEmpty,
-          reason: 'الشاهدةُ استهدفت القيمةَ المخزَّنة حرفياً');
+      expect(
+        list.where((c) => c.trim() == 'عيادة قديمة'),
+        isEmpty,
+        reason: 'الشاهدةُ استهدفت القيمةَ المخزَّنة حرفياً',
+      );
 
       shipSettings(phone, desktop);
       final desk = clinicsOf(desktopR);
@@ -205,19 +221,21 @@ void main() {
       expect(ok, isTrue);
       final list = clinicsOf(phoneR);
       expect(list, contains('محمد حسين'));
-      expect(list, contains('وصلت بالمزامنة'),
-          reason: 'ما وصل بالمزامنة لا يُمحى بإعادة التسمية');
+      expect(
+        list,
+        contains('وصلت بالمزامنة'),
+        reason: 'ما وصل بالمزامنة لا يُمحى بإعادة التسمية',
+      );
     });
   });
 
   group('م204/٤ — اسم المركز ورقةٌ تتزامن', () {
     test('تعديلُ الاسم يصل الجهازَ الآخر وآخرُ ساعةٍ تفوز', () {
       final cfg = phoneR.settings.get('app.config') as Map;
-      phoneR.settings.set(
-        'app.config',
-        {...Map<String, Object?>.from(cfg), 'centerName': 'مركز محدَّث'},
-        configBase: Map<String, Object?>.from(cfg),
-      );
+      phoneR.settings.set('app.config', {
+        ...Map<String, Object?>.from(cfg),
+        'centerName': 'مركز محدَّث',
+      }, configBase: Map<String, Object?>.from(cfg));
       shipSettings(phone, desktop);
       final d = desktopR.settings.get('app.config') as Map;
       expect(d['centerName'], 'مركز محدَّث');
@@ -235,29 +253,40 @@ void main() {
         final fn = t.contains('renameClinicNewOnly')
             ? t.substring(t.indexOf('bool renameClinicNewOnly'))
             : t.substring(t.indexOf('int renameClinicCascade'));
-        final body = fn.substring(0, fn.indexOf('\n}'));
+        // تجاهل قوس إغلاق ترويسة المعاملات المسمّاة بعد تنسيق Dart.
+        final body = fn.substring(0, fn.indexOf('\n}\n'));
         expect(body.contains('configRemoveItem'), isTrue, reason: f);
         expect(body.contains('configAddItem'), isTrue, reason: f);
-        expect(body.contains("set('app.config'"), isFalse,
-            reason: '$f — اللقطةُ الكاملة هي فئةُ العطل نفسها');
+        expect(
+          body.contains("set('app.config'"),
+          isFalse,
+          reason: '$f — اللقطةُ الكاملة هي فئةُ العطل نفسها',
+        );
       }
     });
 
     test('حارسُ الخادم يرفض العملية وحدها ولا يرفع استثناء', () {
-      final sql =
-          File('supabase/migrations/0078_clinic_rename_batch_guard.sql')
-              .readAsStringSync();
+      final sql = File(
+        'supabase/migrations/0078_clinic_rename_batch_guard.sql',
+      ).readAsStringSync();
       expect(sql.contains("'rejected', 'clinics_over_limit'"), isTrue);
       // لا يبقى استثناءُ حدّ العيادات في حارس صفوف العناصر.
-      final i = sql.indexOf("v_id like 'cfg:l:clinics:%'",
-          sql.indexOf('for op in'));
+      final i = sql.indexOf(
+        "v_id like 'cfg:l:clinics:%'",
+        sql.indexOf('for op in'),
+      );
       final guard = sql.substring(i, i + 2600);
-      expect(guard.contains('raise exception'), isFalse,
-          reason: 'الاستثناءُ كان يقتل الدفعةَ كلها ويحجر ما لا علاقة له');
+      expect(
+        guard.contains('raise exception'),
+        isFalse,
+        reason: 'الاستثناءُ كان يقتل الدفعةَ كلها ويحجر ما لا علاقة له',
+      );
       // والحسابُ قبل الحلقة (لقطةُ ما قبل الدفعة).
-      expect(sql.indexOf('v_cl_live_start :='),
-          lessThan(sql.indexOf('for op in')),
-          reason: 'بعد أول شاهدةٍ مطبَّقة يختل العدّ — قيس ورُفض');
+      expect(
+        sql.indexOf('v_cl_live_start :='),
+        lessThan(sql.indexOf('for op in')),
+        reason: 'بعد أول شاهدةٍ مطبَّقة يختل العدّ — قيس ورُفض',
+      );
     });
   });
 }

@@ -20,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
+import '../../data/rates/rate_snapshot.dart' show resolveDoctorPct;
 import '../../core/utils/js_compat.dart';
 import '../patients/patients_logic.dart' show navIdentityOf;
 import '../print/treatment_tables.dart' show formatNumber;
@@ -57,73 +58,109 @@ Future<InstallmentOutcome?> showInstallmentDialog(
   final n = formatNumber;
   final ip = debt['type'] == 'prosthetic';
   final labRem = ip
-      ? (jsNumOr0(debt['labValue']) - jsNumOr0(debt['labPaid']))
-          .clamp(0, double.infinity)
+      ? (jsNumOr0(debt['labValue']) - jsNumOr0(debt['labPaid'])).clamp(
+          0,
+          double.infinity,
+        )
       : 0;
-  // نسبة العرض في المعاينة — العامة (حرفية قالب الأصل).
-  final dpLabel = jsNumOr0(jsOr(cfg['doctorPct'], 50));
-
   final ok = await showDialog<bool>(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setDialogState) {
         final amount = jsNumOr0(amountCtl.text);
-        final preview =
-            amount > 0 ? previewInstallment(cfg, debt, amount) : null;
+        final dpLabel = resolveDoctorPct(
+          cfg,
+          clinic: '${debt['clinic'] ?? ''}',
+          service: '${debt['service'] ?? ''}',
+          isPros: ip,
+          effectiveDate: date,
+        );
+        final preview = amount > 0
+            ? previewInstallment(cfg, debt, amount, effectiveDate: date)
+            : null;
         return AlertDialog(
-          title: Row(children: [
-            Icon(Icons.add_circle_outline_rounded,
-                size: 15, color: GlassColors.of(context).goldDark),
-            SizedBox(width: 6),
-            Text('تسجيل دفعة',
+          title: Row(
+            children: [
+              Icon(
+                Icons.add_circle_outline_rounded,
+                size: 15,
+                color: GlassColors.of(context).goldDark,
+              ),
+              SizedBox(width: 6),
+              Text(
+                'تسجيل دفعة',
                 style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w800,
-                    color: GlassColors.of(context).goldDark)),
-          ]),
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                  color: GlassColors.of(context).goldDark,
+                ),
+              ),
+            ],
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('المتبقي:',
-                          style: TextStyle(
-                              fontSize: 11.5, color: GlassColors.of(context).mut)),
-                      Text('${n(jsNumOr0(debt['remaining']))} $cur',
-                          style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w900,
-                              color: GlassColors.of(context).red)),
-                    ]),
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'المتبقي:',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: GlassColors.of(context).mut,
+                      ),
+                    ),
+                    Text(
+                      '${n(jsNumOr0(debt['remaining']))} $cur',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w900,
+                        color: GlassColors.of(context).red,
+                      ),
+                    ),
+                  ],
+                ),
                 if (ip && labRem > 0) ...[
                   const SizedBox(height: 6),
                   Row(
-                      mainAxisAlignment:
-                          MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text('المعمل المتبقي:',
-                            style: TextStyle(
-                                fontSize: 11.5,
-                                color: GlassColors.of(context).mut)),
-                        Text('${n(labRem)} $cur',
-                            style: TextStyle(
-                                fontSize: 12,
-                                color: GlassColors.of(context).orange)),
-                      ]),
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'المعمل المتبقي:',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: GlassColors.of(context).mut,
+                        ),
+                      ),
+                      Text(
+                        '${n(labRem)} $cur',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: GlassColors.of(context).orange,
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 6),
                   Container(
                     padding: const EdgeInsets.only(top: 6),
                     decoration: BoxDecoration(
                       border: Border(
-                          top: BorderSide(
-                              color: GlassColors.of(context).line, width: .6)),
+                        top: BorderSide(
+                          color: GlassColors.of(context).line,
+                          width: .6,
+                        ),
+                      ),
                     ),
-                    child: Text('⚠ تُخصم أولاً من المعمل ثم الربح',
-                        style: TextStyle(
-                            fontSize: 11.5, color: GlassColors.of(context).orange)),
+                    child: Text(
+                      '⚠ تُخصم أولاً من المعمل ثم الربح',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: GlassColors.of(context).orange,
+                      ),
+                    ),
                   ),
                 ],
                 const SizedBox(height: 10),
@@ -132,49 +169,50 @@ Future<InstallmentOutcome?> showInstallmentDialog(
                   controller: amountCtl,
                   autofocus: true,
                   keyboardType: TextInputType.number,
-                  decoration:
-                      const InputDecoration(labelText: 'قيمة الدفعة'),
+                  decoration: const InputDecoration(labelText: 'قيمة الدفعة'),
                   onChanged: (_) => setDialogState(() {}),
                 ),
                 const SizedBox(height: 8),
-                Row(children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      key: const Key('inst-date'),
-                      onPressed: () async {
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: DateTime.parse(date),
-                          firstDate: DateTime(2020),
-                          lastDate: DateTime(2035),
-                        );
-                        if (picked != null) {
-                          setDialogState(() => date =
-                              '${picked.year.toString().padLeft(4, '0')}-'
-                              '${picked.month.toString().padLeft(2, '0')}-'
-                              '${picked.day.toString().padLeft(2, '0')}');
-                        }
-                      },
-                      child: Text(date,
-                          style: const TextStyle(fontSize: 12)),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        key: const Key('inst-date'),
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: DateTime.parse(date),
+                            firstDate: DateTime(2020),
+                            lastDate: DateTime(2035),
+                          );
+                          if (picked != null) {
+                            setDialogState(
+                              () => date =
+                                  '${picked.year.toString().padLeft(4, '0')}-'
+                                  '${picked.month.toString().padLeft(2, '0')}-'
+                                  '${picked.day.toString().padLeft(2, '0')}',
+                            );
+                          }
+                        },
+                        child: Text(date, style: const TextStyle(fontSize: 12)),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      key: const Key('inst-payment'),
-                      initialValue: payment,
-                      items: [
-                        for (final p in payments)
-                          DropdownMenuItem(value: p, child: Text(p)),
-                      ],
-                      onChanged: (v) =>
-                          setDialogState(() => payment = v ?? payment),
-                      decoration:
-                          const InputDecoration(labelText: 'الدفع'),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        key: const Key('inst-payment'),
+                        initialValue: payment,
+                        items: [
+                          for (final p in payments)
+                            DropdownMenuItem(value: p, child: Text(p)),
+                        ],
+                        onChanged: (v) =>
+                            setDialogState(() => payment = v ?? payment),
+                        decoration: const InputDecoration(labelText: 'الدفع'),
+                      ),
                     ),
-                  ),
-                ]),
+                  ],
+                ),
                 if (preview != null) ...[
                   const SizedBox(height: 10),
                   Container(
@@ -186,33 +224,51 @@ Future<InstallmentOutcome?> showInstallmentDialog(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text('معاينة:',
-                            style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: GlassColors.of(context).mut)),
+                        Text(
+                          'معاينة:',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: GlassColors.of(context).mut,
+                          ),
+                        ),
                         const SizedBox(height: 6),
                         if (ip) ...[
                           if (preview.toLab > 0)
-                            _pvRow(context, 'للمعمل:', '${n(preview.toLab)} $cur',
-                                GlassColors.of(context).orange),
+                            _pvRow(
+                              context,
+                              'للمعمل:',
+                              '${n(preview.toLab)} $cur',
+                              GlassColors.of(context).orange,
+                            ),
                           if (preview.toProfit > 0) ...[
-                            _pvRow(context,
-                                'ربح الطبيب ($dpLabel%):',
-                                '${n(preview.docShare)} $cur',
-                                GlassColors.of(context).green),
-                            _pvRow(context,
-                                'ربح العيادة (${100 - dpLabel}%):',
-                                '${n(preview.clinShare)} $cur',
-                                GlassColors.of(context).green),
+                            _pvRow(
+                              context,
+                              'ربح الطبيب ($dpLabel%):',
+                              '${n(preview.docShare)} $cur',
+                              GlassColors.of(context).green,
+                            ),
+                            _pvRow(
+                              context,
+                              'ربح العيادة (${100 - dpLabel}%):',
+                              '${n(preview.clinShare)} $cur',
+                              GlassColors.of(context).green,
+                            ),
                           ] else
-                             Text('كل الدفعة للمعمل فقط',
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    color: GlassColors.of(context).orange)),
+                            Text(
+                              'كل الدفعة للمعمل فقط',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: GlassColors.of(context).orange,
+                              ),
+                            ),
                         ] else
-                          _pvRow(context, 'قيمة الدفعة:', '${n(amount)} $cur',
-                              GlassColors.of(context).green),
+                          _pvRow(
+                            context,
+                            'قيمة الدفعة:',
+                            '${n(amount)} $cur',
+                            GlassColors.of(context).green,
+                          ),
                       ],
                     ),
                   ),
@@ -222,12 +278,14 @@ Future<InstallmentOutcome?> showInstallmentDialog(
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('إلغاء')),
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('إلغاء'),
+            ),
             FilledButton(
-                key: const Key('inst-confirm'),
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('تأكيد الدفعة')),
+              key: const Key('inst-confirm'),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('تأكيد الدفعة'),
+            ),
           ],
         );
       },
@@ -241,7 +299,10 @@ Future<InstallmentOutcome?> showInstallmentDialog(
   // م104 — يوم الاحتساب مقفول؟ تنبيه ومتابعة بالتأكيد فقط.
   if (!context.mounted) return null;
   if (!await confirmClosedDayWrite(
-      context, ref.read(reposProvider).settings, incomeDay)) {
+    context,
+    ref.read(reposProvider).settings,
+    incomeDay,
+  )) {
     return null;
   }
   try {
@@ -263,29 +324,36 @@ Future<InstallmentOutcome?> showInstallmentDialog(
   }
 }
 
-Widget _pvRow(BuildContext context, String label, String value, Color color) => Padding(
+Widget _pvRow(BuildContext context, String label, String value, Color color) =>
+    Padding(
       padding: const EdgeInsets.symmetric(vertical: 1.5),
       child: Row(
         children: [
           Expanded(
-            child: Text(label,
-                overflow: TextOverflow.ellipsis,
-                style:
-                    TextStyle(fontSize: 11, color: GlassColors.of(context).mut)),
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: GlassColors.of(context).mut,
+              ),
+            ),
           ),
           // م41 — القيمة تتقلص رشيقاً عند الضيق بدل الفيضان.
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(value,
-                style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: color)),
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
+            ),
           ),
         ],
       ),
     );
-
 
 /// ============================================================================
 ///  نافذة «سجل الدفعات» الموحّدة — v34 (توأم Payment History Popup حرفياً)
@@ -300,6 +368,7 @@ Future<void> showDebtPaymentsDialog(
   BuildContext context,
   WidgetRef ref,
   JMap debtRow, {
+
   /// فتح ملف المريض — يمررها قسم المالية؛ وفي ملف المريض تُترك null (نحن
   /// داخل الملف أصلاً) فيظهر الاسم نصاً بلا رابط.
   ///
@@ -328,23 +397,32 @@ Future<void> showDebtPaymentsDialog(
         final paid = debt['status'] == 'paid';
         final total = jsNumOr0(jsOr(debt['totalAmount'], debt['total']));
         final payPct = total > 0
-            ? ((jsNumOr0(debt['paidAmount']) / total) * 100)
-                .round()
-                .clamp(0, 100)
+            ? ((jsNumOr0(debt['paidAmount']) / total) * 100).round().clamp(
+                0,
+                100,
+              )
             : 0;
         return AlertDialog(
-          title: Row(children: [
-             Icon(Icons.receipt_long_rounded,
-                size: 15, color: GlassColors.of(context).goldDark),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text('سجل الدفعات — ${debt['name'] ?? ''}',
+          title: Row(
+            children: [
+              Icon(
+                Icons.receipt_long_rounded,
+                size: 15,
+                color: GlassColors.of(context).goldDark,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'سجل الدفعات — ${debt['name'] ?? ''}',
                   style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).goldDark)),
-            ),
-          ]),
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: GlassColors.of(context).goldDark,
+                  ),
+                ),
+              ),
+            ],
+          ),
           content: SizedBox(
             width: 340,
             child: SingleChildScrollView(
@@ -362,129 +440,169 @@ Future<void> showDebtPaymentsDialog(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(children: [
-                           Expanded(
-                            child: Text('معلومات الدين',
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'معلومات الدين',
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
-                          ),
-                          // م41 — الشارة تتقلص رشيقاً عند الضيق.
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: _payBadge(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: (GlassColors.active(context)
+                                      ? GlassColors.of(context).brandText
+                                      : GlassColors.of(context).brand700),
+                                ),
+                              ),
+                            ),
+                            // م41 — الشارة تتقلص رشيقاً عند الضيق.
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: _payBadge(
                                 paid ? 'مسدد بالكامل' : 'غير مسدد',
                                 paid
                                     ? GlassColors.of(context).green
-                                    : GlassColors.of(context).red),
-                          ),
-                        ]),
+                                    : GlassColors.of(context).red,
+                              ),
+                            ),
+                          ],
+                        ),
                         const SizedBox(height: 8),
                         Row(
-                            mainAxisAlignment:
-                                MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text('المريض:',
-                                  style: TextStyle(
-                                      fontSize: 11,
-                                      color: GlassColors.of(context).mut)),
-                              Flexible(
-                                  child: onOpenPatient != null
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'المريض:',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: GlassColors.of(context).mut,
+                              ),
+                            ),
+                            Flexible(
+                              child: onOpenPatient != null
                                   ? InkWell(
                                       key: const Key('pays-patient'),
                                       onTap: () {
                                         Navigator.pop(context);
                                         onOpenPatient(
-                                            '${debt['name'] ?? ''}',
-                                            '${debt['clinic'] ?? ''}',
-                                            // م181 — هوية الحلّال الموروث
-                                            navIdentityOf(
-                                                ref.read(reposProvider),
-                                                debt));
+                                          '${debt['name'] ?? ''}',
+                                          '${debt['clinic'] ?? ''}',
+                                          // م181 — هوية الحلّال الموروث
+                                          navIdentityOf(
+                                            ref.read(reposProvider),
+                                            debt,
+                                          ),
+                                        );
                                       },
                                       child: Text(
-                                          '${debt['name'] ?? ''}',
-                                          style: TextStyle(
-                                              fontSize: 12.5,
-                                              fontWeight:
-                                                  FontWeight.w900,
-                                              color: GlassColors.of(context)
-                                                  .goldDark)),
+                                        '${debt['name'] ?? ''}',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: GlassColors.of(
+                                            context,
+                                          ).goldDark,
+                                        ),
+                                      ),
                                     )
-                                  : Text('${debt['name'] ?? ''}',
+                                  : Text(
+                                      '${debt['name'] ?? ''}',
                                       key: const Key('pays-patient'),
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w900,
-                                          color:
-                                              GlassColors.of(context).goldDark))),
-                            ]),
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w900,
+                                        color: GlassColors.of(context).goldDark,
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        ),
                         if (jsTruthy(debt['phone'])) ...[
                           const SizedBox(height: 4),
                           Row(
-                              mainAxisAlignment:
-                                  MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text('الهاتف:',
-                                    style: TextStyle(
-                                        fontSize: 11,
-                                        color: GlassColors.of(context).mut)),
-                                // م-تكافؤ — سدّ تسريب: الرقم كان يظهر
-                                // هنا بلا فحص patients.phones إطلاقاً.
-                                // الرؤية بالصلاحية، والاتصال متاح دائماً
-                                // (نفس فلسفة بقية الشاشات بعد الفصل).
-                                InkWell(
-                                  onTap: () => launchUrl(Uri.parse(
-                                      'tel:${debt['phone']}')),
-                                  child: Text(
-                                      staffAllowed('patients.phones')
-                                          ? '${debt['phone']}'
-                                          : 'اتصال ☎ (الرقم محجوب)',
-                                      style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: GlassColors.of(context).green)),
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'الهاتف:',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: GlassColors.of(context).mut,
                                 ),
-                              ]),
+                              ),
+                              // م-تكافؤ — سدّ تسريب: الرقم كان يظهر
+                              // هنا بلا فحص patients.phones إطلاقاً.
+                              // الرؤية بالصلاحية، والاتصال متاح دائماً
+                              // (نفس فلسفة بقية الشاشات بعد الفصل).
+                              InkWell(
+                                onTap: () => launchUrl(
+                                  Uri.parse('tel:${debt['phone']}'),
+                                ),
+                                child: Text(
+                                  staffAllowed('patients.phones')
+                                      ? '${debt['phone']}'
+                                      : 'اتصال ☎ (الرقم محجوب)',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: GlassColors.of(context).green,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ],
                         const SizedBox(height: 4),
-                        _pvRow(context, 'المبلغ الكلي:', '${n(total)} $cur',
-                            GlassColors.of(context).orange),
-                        _pvRow(context,
-                            'المدفوع:',
-                            '${n(jsNumOr0(debt['paidAmount']))} $cur',
-                            GlassColors.of(context).green),
-                        _pvRow(context,
-                            'المتبقي:',
-                            '${n(jsNumOr0(debt['remaining']))} $cur',
-                            GlassColors.of(context).red),
+                        _pvRow(
+                          context,
+                          'المبلغ الكلي:',
+                          '${n(total)} $cur',
+                          GlassColors.of(context).orange,
+                        ),
+                        _pvRow(
+                          context,
+                          'المدفوع:',
+                          '${n(jsNumOr0(debt['paidAmount']))} $cur',
+                          GlassColors.of(context).green,
+                        ),
+                        _pvRow(
+                          context,
+                          'المتبقي:',
+                          '${n(jsNumOr0(debt['remaining']))} $cur',
+                          GlassColors.of(context).red,
+                        ),
                         const SizedBox(height: 6),
                         ClipRRect(
                           borderRadius: BorderRadius.circular(4),
                           child: SizedBox(
                             height: 8,
-                            child: Stack(children: [
-                              Container(
-                                  color: GlassColors.of(context).line
-                                      .withValues(alpha: .45)),
-                              FractionallySizedBox(
-                                widthFactor: payPct / 100,
-                                child: Container(
+                            child: Stack(
+                              children: [
+                                Container(
+                                  color: GlassColors.of(
+                                    context,
+                                  ).line.withValues(alpha: .45),
+                                ),
+                                FractionallySizedBox(
+                                  widthFactor: payPct / 100,
+                                  child: Container(
                                     color: payPct >= 100
                                         ? GlassColors.of(context).green
-                                        : GlassColors.of(context).gold),
-                              ),
-                            ]),
+                                        : GlassColors.of(context).gold,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         const SizedBox(height: 4),
                         Center(
-                          child: Text('$payPct% مسدد',
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  color: GlassColors.of(context).mut2)),
+                          child: Text(
+                            '$payPct% مسدد',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: GlassColors.of(context).mut2,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -493,11 +611,16 @@ Future<void> showDebtPaymentsDialog(
 
                   // ── قائمة الدفعات ──
                   if (insts.isNotEmpty) ...[
-                    Text('الدفعات (${insts.length})',
-                        style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                            color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
+                    Text(
+                      'الدفعات (${insts.length})',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: (GlassColors.active(context)
+                            ? GlassColors.of(context).brandText
+                            : GlassColors.of(context).brand700),
+                      ),
+                    ),
                     const SizedBox(height: 6),
                     for (final inst in insts)
                       Container(
@@ -506,115 +629,135 @@ Future<void> showDebtPaymentsDialog(
                         decoration: BoxDecoration(
                           color: GlassColors.of(context).surface,
                           border: Border.all(
-                              color: GlassColors.of(context).brand
-                                  .withValues(alpha: .08)),
+                            color: GlassColors.of(
+                              context,
+                            ).brand.withValues(alpha: .08),
+                          ),
                           borderRadius: BorderRadius.circular(14),
                         ),
-                        child: Row(children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment:
-                                  CrossAxisAlignment.start,
-                              children: [
-                                Text(
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
                                     '${n(jsNumOr0(inst['amount']))} $cur',
                                     style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: GlassColors.of(context).green)),
-                                const SizedBox(height: 2),
-                                Text(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: GlassColors.of(context).green,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
                                     '${inst['date'] ?? ''} — ${inst['payment'] ?? ''}',
                                     style: TextStyle(
-                                        fontSize: 11,
-                                        color: GlassColors.of(context).mut2)),
-                              ],
+                                      fontSize: 11,
+                                      color: GlassColors.of(context).mut2,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                          Text('دفعة ${jsNumOr0(inst['seq']).toInt()}',
+                            Text(
+                              'دفعة ${jsNumOr0(inst['seq']).toInt()}',
                               style: TextStyle(
-                                  fontSize: 11,
-                                  color: GlassColors.of(context).mut)),
-                          const SizedBox(width: 8),
-                          Material(
-                            color:
-                                GlassColors.of(context).red.withValues(alpha: .06),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              side: BorderSide(
-                                  color: GlassColors.of(context).red
-                                      .withValues(alpha: .18)),
+                                fontSize: 11,
+                                color: GlassColors.of(context).mut,
+                              ),
                             ),
-                            child: InkWell(
-                              key: Key('pay-cancel-${inst['id']}'),
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () {
-                                // م191/ب-١ — إلغاء دفعةٍ مسجَّلة كان بلا
-                                // أي فحص إطلاقاً: مالٌ مقبوضٌ يُشطَب.
-                                if (!gateStaff(context, 'debts.manage')) {
-                                  return;
-                                }
-                                final instId = '${inst['id']}';
-                                if (armedInstId == instId) {
-                                  armTimer?.cancel();
-                                  armedInstId = null;
-                                  final done = cancelDebtInstallment(
+                            const SizedBox(width: 8),
+                            Material(
+                              color: GlassColors.of(
+                                context,
+                              ).red.withValues(alpha: .06),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                side: BorderSide(
+                                  color: GlassColors.of(
+                                    context,
+                                  ).red.withValues(alpha: .18),
+                                ),
+                              ),
+                              child: InkWell(
+                                key: Key('pay-cancel-${inst['id']}'),
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () {
+                                  // م191/ب-١ — إلغاء دفعةٍ مسجَّلة كان بلا
+                                  // أي فحص إطلاقاً: مالٌ مقبوضٌ يُشطَب.
+                                  if (!gateStaff(context, 'debts.manage')) {
+                                    return;
+                                  }
+                                  final instId = '${inst['id']}';
+                                  if (armedInstId == instId) {
+                                    armTimer?.cancel();
+                                    armedInstId = null;
+                                    final done = cancelDebtInstallment(
                                       ref.read(reposProvider),
                                       ref.read(appConfigProvider),
                                       debtId,
-                                      instId);
-                                  if (done) {
-                                    onChanged?.call();
-                                    showAppToast(context, 'تم إلغاء الدفعة');
-                                  }
-                                  setDialogState(() {});
-                                } else {
-                                  armTimer?.cancel();
-                                  setDialogState(
-                                      () => armedInstId = instId);
-                                  armTimer = Timer(
-                                      const Duration(seconds: 3), () {
-                                    armedInstId = null;
-                                    if (context.mounted) {
-                                      setDialogState(() {});
+                                      instId,
+                                    );
+                                    if (done) {
+                                      onChanged?.call();
+                                      showAppToast(context, 'تم إلغاء الدفعة');
                                     }
-                                  });
-                                }
-                              },
-                              child: SizedBox(
-                                width: armedInstId == '${inst['id']}'
-                                    ? 44
-                                    : 28,
-                                height: 28,
-                                child: Center(
-                                  child: armedInstId ==
-                                          '${inst['id']}'
-                                      ?  Text('تأكيد',
-                                          style: TextStyle(
+                                    setDialogState(() {});
+                                  } else {
+                                    armTimer?.cancel();
+                                    setDialogState(() => armedInstId = instId);
+                                    armTimer = Timer(
+                                      const Duration(seconds: 3),
+                                      () {
+                                        armedInstId = null;
+                                        if (context.mounted) {
+                                          setDialogState(() {});
+                                        }
+                                      },
+                                    );
+                                  }
+                                },
+                                child: SizedBox(
+                                  width: armedInstId == '${inst['id']}'
+                                      ? 44
+                                      : 28,
+                                  height: 28,
+                                  child: Center(
+                                    child: armedInstId == '${inst['id']}'
+                                        ? Text(
+                                            'تأكيد',
+                                            style: TextStyle(
                                               fontSize: 11,
-                                              fontWeight:
-                                                  FontWeight.w800,
-                                              color: GlassColors.of(context).red))
-                                      : Icon(
-                                          Icons
-                                              .delete_outline_rounded,
-                                          size: 13,
-                                          color: GlassColors.of(context).red),
+                                              fontWeight: FontWeight.w800,
+                                              color: GlassColors.of(
+                                                context,
+                                              ).red,
+                                            ),
+                                          )
+                                        : Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 13,
+                                            color: GlassColors.of(context).red,
+                                          ),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ]),
+                          ],
+                        ),
                       ),
                   ] else
                     Padding(
-                      padding:
-                          const EdgeInsets.symmetric(vertical: 14),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
                       child: Center(
-                        child: Text('لا توجد دفعات مسجلة',
-                            style: TextStyle(
-                                fontSize: 11.5,
-                                color: GlassColors.of(context).mut2)),
+                        child: Text(
+                          'لا توجد دفعات مسجلة',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: GlassColors.of(context).mut2,
+                          ),
+                        ),
                       ),
                     ),
                 ],
@@ -639,16 +782,14 @@ Future<void> showDebtPaymentsDialog(
 }
 
 Widget _payBadge(String text, Color color) => Container(
-      padding:
-          const EdgeInsets.symmetric(horizontal: 8, vertical: 1.5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: .12),
-        border: Border.all(color: color.withValues(alpha: .28)),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(text,
-          style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              color: color)),
-    );
+  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1.5),
+  decoration: BoxDecoration(
+    color: color.withValues(alpha: .12),
+    border: Border.all(color: color.withValues(alpha: .28)),
+    borderRadius: BorderRadius.circular(20),
+  ),
+  child: Text(
+    text,
+    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color),
+  ),
+);
