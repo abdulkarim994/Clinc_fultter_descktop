@@ -97,6 +97,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
   bool _onlyRemaining = false;
   LedgerPeriod? _period;
   bool _showExpenses = false;
+  bool _multiSelectMode = false;
 
   /// نظام «التحاليل» — فلتر التحاليل (ما-بعد فوق filterLedgerRows النقية).
   _AnalFilter _analFilter = _AnalFilter.all;
@@ -275,6 +276,11 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
         ? _todayExpenseRows(_period, day)
         : const <LedgerRow>[];
     final rows = [...income, ...expenseRows];
+    // يُسحب رقم الملف دفعةً واحدة من هويات المرضى المرتبطة بصفوف الدخل.
+    // غياب هوية حاسمة يترك الخلية فارغة بدلاً من إسناد رقم ملف لسميّ.
+    final fileCodes = repos.patients.fileCodesByIds(
+      income.map((r) => r.patientId).where((id) => id.isNotEmpty),
+    );
     // م151 — الحساب المالي للتحاليل من صفوفها المستقلة حصراً (منع تكرار
     // بالمعرّف)، بنفس فلاتر الشاشة: العيادة/طريقة الدفع/الفترة — فيُعاد
     // الحساب فوراً مع كل تغيير. علامات ✓ وعدد الصفوف ليسا مصدراً أبداً.
@@ -347,7 +353,8 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
               controller: _tableCtl,
               rows: rows,
               rowId: _rowKey,
-              searchText: (r) => '${r.name} ${r.clinic} ${r.service}',
+              searchText: (r) =>
+                  '${r.name} ${fileCodes[r.patientId] ?? ''} ${r.clinic} ${r.service}',
               searchHint: 'بحث بالاسم…',
               defaultSortId: 'time',
               defaultSortAsc: false,
@@ -357,7 +364,8 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
               // م-تحسين (بلاغ المالك) — صف أعلى قليلاً ليتنفّس سطرا الكاش
               // والتحويل في صفوف الدفع المختلط (الجدول مُوحَّد الارتفاع).
               rowHeight: 46,
-              defaultPinned: const ['name'],
+              defaultPinned: const ['num'],
+              selectable: _multiSelectMode,
               emptyTitle: all.isEmpty
                   ? 'لا دخل مسجّل اليوم'
                   : 'لا نتائج مطابقة',
@@ -366,7 +374,14 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
                   : 'جرّب تعديل البحث أو الفلاتر.',
               // م168 — تمرير رؤية التحاليل لشريط الفلاتر (إخفاء فلترها).
               toolbarLeading: _filtersBar(clinicOpts, payOpts, triSee),
-              toolbarTrailing: _dayActions(),
+              toolbarTrailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _multiSelectToggle(),
+                  const SizedBox(width: 6),
+                  _dayActions(),
+                ],
+              ),
               rowTagOf: (r) => tags[_rowKey(r)],
               // م376 — الوسمُ يكتب `app.config` كاملاً عبر مستودع الإعدادات،
               // فهو **كتابةٌ تُزامَن** لا تفضيلَ عرضٍ محلياً — يمنعه الحارسُ
@@ -428,9 +443,11 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
                   sortKey: (r) => r.timeMs,
                   cell: (_, r) => Text(
                     formatClock(r.timeMs),
+                    key: Key('desk-time-${_rowKey(r)}'),
                     textDirection: TextDirection.ltr,
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
                       color: BrandColors.mut,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
@@ -455,6 +472,27 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
                           : BrandColors.brandText,
                     ),
                   ),
+                ),
+                DeskCol<LedgerRow>(
+                  id: 'file_code',
+                  label: 'رقم الملف',
+                  width: 104,
+                  minWidth: 80,
+                  sortKey: (r) => fileCodes[r.patientId] ?? '',
+                  cell: (_, r) {
+                    final code = fileCodes[r.patientId] ?? '';
+                    return Text(
+                      code.isEmpty ? '—' : code,
+                      textDirection: TextDirection.ltr,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: code.isEmpty ? BrandColors.faint : BrandColors.ink,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    );
+                  },
                 ),
                 DeskCol.text<LedgerRow>(
                   id: 'clinic',
@@ -729,6 +767,42 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
             onSelected: (v) => setState(() => _showExpenses = v),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _multiSelectToggle() {
+    final color = _multiSelectMode ? Colors.white : BrandColors.brandIcon;
+    return Tooltip(
+      message: _multiSelectMode
+          ? 'إنهاء التحديد المتعدد'
+          : 'تفعيل التحديد المتعدد',
+      child: InkWell(
+        key: const Key('desk-ledger-multi-select-toggle'),
+        borderRadius: BorderRadius.circular(9),
+        onTap: () => setState(() {
+          _multiSelectMode = !_multiSelectMode;
+          if (!_multiSelectMode) _tableCtl.clearSelection();
+        }),
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: _multiSelectMode ? BrandColors.brand600 : BrandColors.surface2,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: _multiSelectMode ? BrandColors.brand600 : BrandColors.line,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Icon(
+            _multiSelectMode
+                ? Icons.check_box_rounded
+                : Icons.check_box_outline_blank_rounded,
+            size: 17,
+            color: color,
+          ),
+        ),
       ),
     );
   }

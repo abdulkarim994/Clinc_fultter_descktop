@@ -769,18 +769,17 @@ class _HourColumn extends StatelessWidget {
         children: [
           for (var h = startHour; h < endHour; h++)
             SizedBox(
+              key: Key('appt-week-hour-cell-${h.toString().padLeft(2, '0')}'),
               height: _kHourH,
               child: Align(
                 alignment: Alignment.topCenter,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
+                child: Text(
                     to12h('${h.toString().padLeft(2, '0')}:00'),
+                    key: Key('appt-week-hour-label-${h.toString().padLeft(2, '0')}'),
                     style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w700,
                         color: BrandColors.mut2),
-                  ),
                 ),
               ),
             ),

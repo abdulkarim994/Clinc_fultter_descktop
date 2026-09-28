@@ -152,6 +152,14 @@ void main() {
     // رأس الأسبوع وأزرار التنقل موجودة.
     expect(find.byKey(const Key('appt-week-range')), findsOneWidget);
     expect(find.byKey(const Key('appt-week-today')), findsOneWidget);
+    final hourLine = tester.getRect(
+      find.byKey(const Key('appt-week-hour-label-09')),
+    );
+    final dayGrid = tester.getRect(
+      find.byKey(Key('appt-week-empty-${ymd(tomorrow())}')),
+    );
+    expect((hourLine.top - dayGrid.top).abs(), lessThanOrEqualTo(1),
+        reason: 'اسم الساعة يطابق خط بداية الساعة لا منتصف المسافة');
   });
 
   testWidgets('بطاقة الموعد تظهر في يومها ووقتها', (tester) async {
