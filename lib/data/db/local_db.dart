@@ -160,13 +160,29 @@ class LocalDb {
 
   /// Owner predicate + params. When an owner is active we accept rows that
   /// belong to this uid OR are unstamped legacy rows (owner_uid IS NULL).
+  ///
+  /// م469 — 🔴 **`+` الأحادية مقصودة**: تمنع SQLite من اختيار
+  /// `idx_*_owner` لهذا الشرط. كلُّ صفوف قاعدة الجهاز لحسابٍ واحد (الخروج
+  /// يحذف صفوف الحساب الآخر — `onboarding_service`)، ففهرسُ الحساب لا يصفّي
+  /// شيئاً؛ ومع ذلك كان المخطِّطُ يختاره بدل فهرس التاريخ فتنقلب القراءةُ
+  /// «المقصورة على شهر» إلى مسحٍ للجدول كلِّه (`MULTI-INDEX OR`). مقيسٌ على
+  /// 300 ألف سجلّ بمحرّك SQLCipher: قراءةُ الشهر 411←80 مث · مجموعُ الشهر
+  /// 288←52 · بحثُ المرضى FTS **21,174←1 مث**. والدلالةُ لم تتغيّر حرفاً —
+  /// `+x` تساوي `x` قيمةً وتُسقط الفهرسَ فقط. انظر [ownerPredicate].
   OwnerClause ownerClause([String prefix = 'AND']) {
     if (_ownerUid == null) return (sql: '', params: const []);
     return (
-      sql: ' $prefix (owner_uid = ? OR owner_uid IS NULL)',
+      sql: ' $prefix ${ownerPredicate()}',
       params: [_ownerUid],
     );
   }
+
+  /// م469 — نصُّ شرط الحساب الوحيد في المشروع (بلا بادئة AND). [alias]
+  /// لاسم الجدول في الاستعلامات المركّبة (مثل `p.` في وصل فهرس البحث).
+  /// كلُّ موضعٍ يكتب شرطَ الحساب بنفسه يجب أن يمرَّ من هنا — ويحرسه
+  /// `test/m469_phase0_scale_test.dart`.
+  static String ownerPredicate([String alias = '']) =>
+      '(+${alias}owner_uid = ? OR +${alias}owner_uid IS NULL)';
 
   // ── Primitives ─────────────────────────────────────────────────────────────
 

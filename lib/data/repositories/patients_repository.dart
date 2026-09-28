@@ -117,7 +117,7 @@ class PatientsRepository extends BaseRepository {
     try {
       final uid = db.getOwnerUid();
       final ownerSql = uid != null
-          ? ' AND (p.owner_uid = ? OR p.owner_uid IS NULL)'
+          ? ' AND ${LocalDb.ownerPredicate('p.')}'
           : '';
       final match = '"${q.replaceAll('"', '""')}"';
       final rows = db.query(
@@ -146,7 +146,7 @@ class PatientsRepository extends BaseRepository {
     try {
       final uid = db.getOwnerUid();
       final ownerSql = uid != null
-          ? ' AND (p.owner_uid = ? OR p.owner_uid IS NULL)'
+          ? ' AND ${LocalDb.ownerPredicate('p.')}'
           : '';
       final match = '"${q.replaceAll('"', '""')}"';
       final rows = db.query(
@@ -168,7 +168,7 @@ class PatientsRepository extends BaseRepository {
     if (ids.isEmpty) return const {};
     final out = <String, String>{};
     final uid = db.getOwnerUid();
-    final ownerSql = uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+    final ownerSql = uid != null ? ' AND ${LocalDb.ownerPredicate()}' : '';
     for (var start = 0; start < ids.length; start += 400) {
       final chunk = ids.skip(start).take(400).toList();
       final marks = List.filled(chunk.length, '?').join(',');
@@ -208,7 +208,7 @@ class PatientsRepository extends BaseRepository {
     try {
       final uid = db.getOwnerUid();
       final ownerSql = uid != null
-          ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+          ? ' AND ${LocalDb.ownerPredicate()}'
           : '';
       return db.query(
         'SELECT * FROM patients '
@@ -229,7 +229,7 @@ class PatientsRepository extends BaseRepository {
     try {
       final uid = db.getOwnerUid();
       final ownerSql = uid != null
-          ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+          ? ' AND ${LocalDb.ownerPredicate()}'
           : '';
       final rows = db.query(
         'SELECT file_code FROM patients '
@@ -256,7 +256,7 @@ class PatientsRepository extends BaseRepository {
     try {
       final uid = db.getOwnerUid();
       final ownerSql = uid != null
-          ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+          ? ' AND ${LocalDb.ownerPredicate()}'
           : '';
       // م418 — رقم ملفٍّ محذوفٍ **حرٌّ**: بطاقته المطبوعة لا تفتح أحداً (البحث
       // يفلتر _deleted=0)، فلا معنى لحجزه إلى الأبد. يُتحرر لملف جديد.
@@ -385,7 +385,7 @@ class PatientsRepository extends BaseRepository {
     try {
       final uid = db.getOwnerUid();
       final ownerSql = uid != null
-          ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+          ? ' AND ${LocalDb.ownerPredicate()}'
           : '';
       pending = db.query(
         'SELECT id FROM patients '
@@ -472,7 +472,7 @@ class PatientsRepository extends BaseRepository {
       try {
         final uid = db.getOwnerUid();
         final ownerSql = uid != null
-            ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+            ? ' AND ${LocalDb.ownerPredicate()}'
             : '';
         final holders = db.query(
           'SELECT DISTINCT id FROM patients WHERE file_code = ?$ownerSql',
@@ -488,7 +488,7 @@ class PatientsRepository extends BaseRepository {
       try {
         final uid = db.getOwnerUid();
         final ownerSql = uid != null
-            ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+            ? ' AND ${LocalDb.ownerPredicate()}'
             : '';
         final deletedHolder = db.queryFirst(
           'SELECT 1 FROM patients WHERE file_code = ? AND _deleted = 1$ownerSql LIMIT 1',
@@ -525,7 +525,7 @@ class PatientsRepository extends BaseRepository {
     try {
       final uid = db.getOwnerUid();
       final ownerSql = uid != null
-          ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+          ? ' AND ${LocalDb.ownerPredicate()}'
           : '';
       // ⚠️ تُهرَّب محارفُ LIKE: مريضٌ رقمُه يحوي `%` مستحيلٌ بصيغتنا، لكنّ
       //  الإفلاتَ من التهريب عادةٌ سيّئةٌ تُورث.
@@ -559,7 +559,7 @@ class PatientsRepository extends BaseRepository {
     try {
       final uid = db.getOwnerUid();
       final ownerSql = uid != null
-          ? ' AND (owner_uid = ? OR owner_uid IS NULL)'
+          ? ' AND ${LocalDb.ownerPredicate()}'
           : '';
       final rows = db.query(
         'SELECT id, file_code, name, phone FROM patients '
@@ -675,7 +675,7 @@ class PatientsRepository extends BaseRepository {
             .join(' ');
         final uid = db.getOwnerUid();
         final ownerSql = uid != null
-            ? ' AND (p.owner_uid = ? OR p.owner_uid IS NULL)'
+            ? ' AND ${LocalDb.ownerPredicate('p.')}'
             : '';
         final rows = db.query(
           'SELECT p.* FROM patients_fts f JOIN patients p ON p.rowid = f.rowid '
