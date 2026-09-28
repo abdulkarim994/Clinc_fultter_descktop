@@ -337,6 +337,7 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
     final prefs = ref.read(desktopPrefsProvider);
     final t = prefs[_prefsKey];
     if (t is! Map) return;
+    var migratedHomeFileCode = false;
     final w = t['widths'];
     if (w is Map) {
       w.forEach((k, v) {
@@ -361,6 +362,15 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
         ..clear()
         ..addAll(o.map((e) => '$e'));
     }
+    // رقم الملف عمودٌ جديدٌ غير قابلٍ للترتيب الموروث: أدخله بعد الاسم
+    // مع الحفاظ على ترتيب كل الأعمدة التي اختارها المستخدم سابقاً.
+    if (widget.tableId == 'home.ledger' &&
+        _order.isNotEmpty &&
+        !_order.contains('file_code')) {
+      final nameIndex = _order.indexOf('name');
+      _order.insert(nameIndex < 0 ? _order.length : nameIndex + 1, 'file_code');
+      migratedHomeFileCode = true;
+    }
     final s = t['sort'];
     if (widget.persistSort && s is Map && s['id'] is String) {
       _sortId = s['id'] as String;
@@ -368,18 +378,28 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
     }
     final ps = t['pageSize'];
     if (ps is num) _pageSize = ps.toInt();
+    if (migratedHomeFileCode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _savePrefs(immediate: true);
+      });
+    }
   }
 
-  void _savePrefs() {
-    saveDesktopPref(ref, _prefsKey, {
-      'widths': _widths,
-      'hidden': _hidden.toList(),
-      'pinned': _pinned,
-      'order': _order,
-      if (widget.persistSort && _sortId != null)
-        'sort': {'id': _sortId, 'asc': _sortAsc},
-      'pageSize': _pageSize,
-    });
+  void _savePrefs({bool immediate = false}) {
+    saveDesktopPref(
+      ref,
+      _prefsKey,
+      {
+        'widths': _widths,
+        'hidden': _hidden.toList(),
+        'pinned': _pinned,
+        'order': _order,
+        if (widget.persistSort && _sortId != null)
+          'sort': {'id': _sortId, 'asc': _sortAsc},
+        'pageSize': _pageSize,
+      },
+      immediate: immediate,
+    );
   }
 
   // ── الأعمدة المرئية ──
@@ -750,7 +770,7 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
           shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14)),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 340, maxHeight: 480),
+            constraints: const BoxConstraints(maxWidth: 440, maxHeight: 480),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -779,7 +799,7 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
                                 ..clear()
                                 ..addAll(widget.defaultPinned);
                             });
-                            _savePrefs();
+                            _savePrefs(immediate: true);
                           });
                         },
                         child: const Text('إعادة الضبط',
@@ -817,7 +837,7 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
                             ..clear()
                             ..addAll(ids);
                         });
-                        _savePrefs();
+                        _savePrefs(immediate: true);
                       });
                     },
                     children: [
@@ -1179,6 +1199,7 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
   Widget _headerCell(DeskCol<T> c, double w, {bool pinned = false}) {
     final sorted = _sortId == c.id;
     return SizedBox(
+      key: Key('desk-header-${widget.tableId}-${c.id}'),
       width: w,
       child: Stack(
         children: [
@@ -1430,9 +1451,13 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
                     ),
                   ),
                 ),
-              for (final c in cols)
+              for (final (ci, c) in cols.indexed)
                 SizedBox(
-                  width: wOf(c),
+                  // شريط الوسم يأخذ 5px من مساحة اللوح المثبت؛ احسمها
+                  // من أول عمود حين تكون checkboxes مطفأة (وإلا حُسمت من
+                  // عرض خانة الاختيار أعلاه).
+                  width: wOf(c) -
+                      (withStripe && !withSelBox && ci == 0 ? 5 : 0),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     child: Align(

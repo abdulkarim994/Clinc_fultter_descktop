@@ -19,7 +19,15 @@ import 'package:dental_clinic_flutter/core/utils/js_compat.dart'
     show getCurrentDate;
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart'
     show debugForceDesktopUi;
+import 'package:dental_clinic_flutter/features/desktop/widgets/desktop_table.dart'
+    show DeskCol, DesktopDataTable;
+import 'package:dental_clinic_flutter/features/desktop/desktop_prefs.dart'
+    show desktopPrefsProvider;
+import 'package:dental_clinic_flutter/features/finance/finance_screen.dart'
+    show financeRevProvider;
 import 'package:dental_clinic_flutter/features/records/record_saver.dart';
+import 'package:dental_clinic_flutter/features/records/home_logic.dart'
+    show todayLedgerRows;
 import 'package:dental_clinic_flutter/features/staff/staff_session.dart'
     show kCurrentStaff;
 import 'package:dental_clinic_flutter/main.dart';
@@ -147,6 +155,147 @@ void main() {
     await t.tap(find.byKey(Key('desk-anal-filter-$name')));
     await t.pumpAndSettle();
   }
+
+  testWidgets('م465 — ترتيب الأعمدة المعدّل يبقى بعد إعادة إنشاء الجدول',
+      (tester) async {
+    await boot(tester);
+    expect(find.byKey(const Key('desk-cols-home.ledger')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('desk-cols-home.ledger')));
+    await tester.pumpAndSettle();
+    final handle = find.descendant(
+      of: find.byKey(const ValueKey('colmanage-time')),
+      matching: find.byIcon(Icons.drag_indicator_rounded),
+    );
+    expect(handle, findsOneWidget);
+    await tester.drag(handle, const Offset(0, 130));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+
+    final root = ProviderScope.containerOf(
+      tester.element(find.byType(DentalApp)),
+      listen: false,
+    );
+    final prefs = root.read(desktopPrefsProvider);
+    final tablePrefs = prefs['table.home.ledger'] as Map;
+    final savedOrder = (tablePrefs['order'] as List).map((e) => '$e').toList();
+    expect(savedOrder.indexOf('name'), lessThan(savedOrder.indexOf('time')),
+        reason: 'السحب يُحفظ فوراً قبل أن يغلق التطبيق');
+
+    // لا نعتمد على حالة الودجت القديمة: إعادة بنائه بنفس tableId يجب أن
+    // تقرأ ترتيب القرص نفسه.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(ProviderScope(
+      overrides: [staffAdminSession(), dbDirProvider.overrideWithValue(tmp.path)],
+      child: MaterialApp(
+        home: Scaffold(
+          body: Directionality(
+            textDirection: TextDirection.rtl,
+            child: SizedBox(
+              width: 1500,
+            height: 700,
+            child: DesktopDataTable<int>(
+              tableId: 'home.ledger',
+              rows: const [1],
+              rowId: (r) => '$r',
+              columns: [
+                for (final id in ['num', 'time', 'name', 'file_code', 'clinic'])
+                  DeskCol.text<int>(
+                    id: id,
+                    label: id,
+                    value: (_) => id,
+                  ),
+              ],
+              defaultPinned: const ['num'],
+              selectable: false,
+            ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final timeX = tester
+        .getCenter(find.byKey(const Key('desk-header-home.ledger-time')))
+        .dx;
+    final nameX = tester
+        .getCenter(find.byKey(const Key('desk-header-home.ledger-name')))
+        .dx;
+    expect(nameX, greaterThan(timeX),
+        reason: 'الترتيب المخصّص يعود بعد التخلص من الواجهة وإعادة بنائها');
+  });
+
+  testWidgets('م465 — ترتيب إدخال المكتب ورقم الملف والتحديد عند الطلب',
+      (tester) async {
+    await boot(tester);
+    final root = ProviderScope.containerOf(
+      tester.element(find.byType(DentalApp)),
+      listen: false,
+    );
+    final sample = root.read(reposProvider).records.getAll().firstWhere(
+      (r) => '${r['name']}' == 'أحمد',
+    );
+    final timeCell = tester.widget<Text>(
+      find.byKey(Key('desk-time-r:${sample['id']}')),
+    );
+    expect(timeCell.style?.fontSize, 12.5,
+        reason: 'خط الساعة مماثل لحجم نص خلايا الجدول');
+    const tableId = 'home.ledger';
+    double x(String id) => tester
+        .getCenter(find.byKey(Key('desk-header-$tableId-$id')))
+        .dx;
+    expect(x('num') > x('time'), isTrue);
+    expect(x('time') > x('name'), isTrue);
+    expect(x('name') > x('file_code'), isTrue);
+    expect(x('file_code') > x('clinic'), isTrue);
+    expect(find.text('رقم الملف'), findsOneWidget);
+    expect(find.byKey(const Key('desk-select-all-home.ledger')), findsNothing,
+        reason: 'لا تظهر مربعات الصفوف حتى يفعّل المستخدم وضع التحديد');
+
+    final appC = ProviderScope.containerOf(
+      tester.element(find.byType(DentalApp)),
+      listen: false,
+    );
+    final repos = appC.read(reposProvider);
+    final existing = repos.records.getAll().firstWhere(
+      (r) => '${r['name']}' == 'أحمد',
+    );
+    repos.patients.upsertLocal({
+      'id': 'patient-file-code-test',
+      'patient_id': 'patient-file-code-test',
+      'name': 'أحمد',
+      'file_code': 'F465',
+    });
+    repos.records.upsertLocal({
+      ...existing,
+      'patient_id': 'patient-file-code-test',
+    }, base: existing);
+    appC.read(financeRevProvider.notifier).state++;
+    await tester.pumpAndSettle();
+    expect(repos.patients.getById('patient-file-code-test')?['file_code'], 'F465');
+    expect(repos.records.getById('${existing['id']}')?['patient_id'],
+        'patient-file-code-test');
+    final ledger = todayLedgerRows(
+      repos.records.getAll(),
+      repos.prosthetics.getAll(),
+      repos.debts.getAll(),
+      day: getCurrentDate(),
+    ).firstWhere((r) => r.name == 'أحمد');
+    expect(ledger.patientId, 'patient-file-code-test');
+    expect(
+      repos.patients.fileCodesByIds([ledger.patientId]),
+      {'patient-file-code-test': 'F465'},
+    );
+    expect(find.textContaining('F465'), findsOneWidget);
+
+    final toggle = find.byKey(const Key('desk-ledger-multi-select-toggle'));
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('desk-select-all-home.ledger')), findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('desk-select-all-home.ledger')), findsNothing);
+  });
 
   testWidgets('✓ واحدة لكل مريضٍ أجرى التحليل وأوضاع الملخص الخمسة صحيحة',
       (tester) async {

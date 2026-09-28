@@ -12,6 +12,7 @@ library;
 
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
+import '../../data/repositories/patients_repository.dart' show resolvePid;
 import '../appointments/appointments_logic.dart' show fuzzyMatch;
 
 
@@ -484,6 +485,7 @@ class LedgerRow {
     this.id = '',
     this.kind = '',
     this.phone = '',
+    this.patientId = '',
     this.by = '',
     this.payParts = const {},
   });
@@ -504,6 +506,7 @@ class LedgerRow {
   final String id;
   final String kind;
   final String phone;
+  final String patientId;
 
   /// م120 — اسم دخول الموظف الذي أدخل الصف (createdBy)؛ فارغ للقديم.
   final String by;
@@ -790,6 +793,7 @@ List<LedgerRow> todayLedgerRows(
         id: '${r['id'] ?? ''}',
         kind: 'r',
         phone: ph(r),
+        patientId: resolvePid(r) ?? '',
         by: '${r['createdBy'] ?? ''}',
         timeMs: timeOf(r),
         value: value,
@@ -805,6 +809,7 @@ List<LedgerRow> todayLedgerRows(
         id: '${r['id'] ?? ''}',
         kind: 'r',
         phone: ph(r),
+        patientId: resolvePid(r) ?? '',
         by: '${r['createdBy'] ?? ''}',
         timeMs: timeOf(r),
         value: amt,
@@ -835,6 +840,7 @@ List<LedgerRow> todayLedgerRows(
         id: '${p['id'] ?? ''}',
         kind: 'p',
         phone: ph(p),
+        patientId: resolvePid(p) ?? '',
         by: '${p['createdBy'] ?? ''}',
         timeMs: timeOf(p),
         value: value,
@@ -850,6 +856,7 @@ List<LedgerRow> todayLedgerRows(
         id: '${p['id'] ?? ''}',
         kind: 'p',
         phone: ph(p),
+        patientId: resolvePid(p) ?? '',
         by: '${p['createdBy'] ?? ''}',
         timeMs: timeOf(p),
         value: amt,
@@ -893,6 +900,7 @@ List<LedgerRow> todayLedgerRows(
       id: '${r['id'] ?? ''}',
       kind: 'dp',
       phone: ph(r),
+      patientId: resolvePid(r) ?? '',
       by: '${r['createdBy'] ?? ''}',
       timeMs: timeOf(r),
       value: due,
@@ -941,6 +949,7 @@ List<LedgerRow> todayLedgerRows(
         id: merged.id,
         kind: merged.kind,
         phone: merged.phone,
+        patientId: merged.patientId,
         by: merged.by,
         timeMs: timeOf(group.last),
         value: merged.value,
@@ -1230,6 +1239,7 @@ List<LedgerRow> filterLedgerRows(
       id: r.id,
       kind: r.kind,
       phone: r.phone,
+      patientId: r.patientId,
       by: r.by,
       timeMs: r.timeMs,
       isExpense: r.isExpense,

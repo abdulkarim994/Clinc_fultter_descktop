@@ -161,6 +161,35 @@ class PatientsRepository extends BaseRepository {
     }
   }
 
+  /// أرقامُ الملفات للمرضى المشار إليهم في صفوف إدخال اليوم — استعلامٌ
+  /// مجمّعٌ بالـIDs حتى لا نُصدر استعلاماً لكل صف.
+  Map<String, String> fileCodesByIds(Iterable<String> patientIds) {
+    final ids = patientIds.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
+    if (ids.isEmpty) return const {};
+    final out = <String, String>{};
+    final uid = db.getOwnerUid();
+    final ownerSql = uid != null ? ' AND (owner_uid = ? OR owner_uid IS NULL)' : '';
+    for (var start = 0; start < ids.length; start += 400) {
+      final chunk = ids.skip(start).take(400).toList();
+      final marks = List.filled(chunk.length, '?').join(',');
+      try {
+        final rows = db.query(
+          'SELECT id, file_code FROM patients '
+          'WHERE (_deleted = 0 OR _deleted IS NULL) AND id IN ($marks)$ownerSql',
+          [...chunk, ?uid],
+        );
+        for (final row in rows) {
+          final id = '${row['id'] ?? ''}';
+          final code = '${row['file_code'] ?? ''}'.trim();
+          if (id.isNotEmpty && code.isNotEmpty) out[id] = code;
+        }
+      } catch (_) {
+        // رقم الملف تحسيني في دفتر اليوم؛ فشل الاستعلام لا يمنع عرض الدخل.
+      }
+    }
+    return out;
+  }
+
   /// م383 — **المرضى الحاملون رقمَ الملفِّ هذا بالضبط**.
   ///
   /// ## لماذا تُرجع قائمةً لا صفّاً واحداً
