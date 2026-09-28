@@ -67,10 +67,28 @@ void main() {
   }
 
   Future<void> skipLogo(WidgetTester tester) async {
-    await tester.tap(find.byKey(const Key('gate-logo-skip')));
+    final button = find.byKey(const Key('gate-logo-skip'));
+    await tester.ensureVisible(button);
+    await tester.pump();
+    await tester.tap(button);
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 400));
     }
+  }
+
+  Future<void> tapSetupBack(WidgetTester tester) async {
+    final button = find.byKey(const Key('gate-setup-back'));
+    await tester.ensureVisible(button);
+    await tester.pump();
+    await tester.tap(button);
+    await settle(tester);
+  }
+
+  Future<void> tapSetupLogout(WidgetTester tester) async {
+    final button = find.byKey(const Key('gate-logout'));
+    await tester.ensureVisible(button);
+    await tester.pump();
+    await tester.tap(button);
   }
 
   Map<String, Object?> readCfg() {
@@ -100,6 +118,15 @@ void main() {
     await bootFresh(tester);
     // ── الخطوة ١: المركز والعيادات ──
     expect(find.byKey(const Key('gate-step-dot-0')), findsOneWidget);
+    expect(find.byKey(const Key('gate-setup-back')), findsOneWidget);
+    expect(find.byKey(const Key('gate-logout')), findsOneWidget);
+    expect(
+      tester
+          .widget<OutlinedButton>(find.byKey(const Key('gate-setup-back')))
+          .onPressed,
+      isNull,
+      reason: 'الخطوة الأولى لا تملك خطوة سابقة للعودة إليها',
+    );
     await tester.enterText(
       find.byKey(const Key('gate-center-name')),
       'مركز الصفوة',
@@ -183,6 +210,144 @@ void main() {
     expect((types[0] as Map)['defaultPrice'], 300);
     expect((types[1] as Map)['name'], 'بورسلان');
     expect(setupFlag(tester), isTrue);
+  });
+
+  testWidgets('م467 — رجوع/تقدم يحفظ الحقول ويمنع تكرار عناصر الإعداد', (
+    tester,
+  ) async {
+    await bootFresh(tester);
+    await tester.enterText(
+      find.byKey(const Key('gate-center-name')),
+      'مركز الرجوع',
+    );
+    await tester.enterText(
+      find.byKey(const Key('gate-clinic-0')),
+      'عيادة رجوع',
+    );
+    await tester.tap(find.byKey(const Key('gate-submit')));
+    await settle(tester);
+    expect(find.byKey(const Key('gate-logout')), findsOneWidget);
+    expect(find.byKey(const Key('gate-setup-back')), findsOneWidget);
+    expect(find.byKey(const Key('gate-logout')), findsOneWidget);
+    await tapSetupBack(tester);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('gate-center-name')))
+          .controller!
+          .text,
+      'مركز الرجوع',
+    );
+    await tester.tap(find.byKey(const Key('gate-submit')));
+    await settle(tester);
+
+    await tester.enterText(find.byKey(const Key('gate-svc-name-0')), 'حشو');
+    await tester.enterText(find.byKey(const Key('gate-svc-price-0')), '150');
+    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await settle(tester);
+    expect(find.byKey(const Key('gate-setup-back')), findsOneWidget);
+    expect(find.byKey(const Key('gate-logout')), findsOneWidget);
+
+    await tapSetupBack(tester);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('gate-svc-name-0')))
+          .controller!
+          .text,
+      'حشو',
+    );
+    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await settle(tester);
+    final afterForward = readCfg();
+    expect(afterForward['services'], [
+      'حشو',
+      'حشو عصب خلفي',
+      ...kLockedServices,
+    ]);
+
+    await skipRates(tester);
+    expect(find.byKey(const Key('gate-setup-back')), findsOneWidget);
+    expect(find.byKey(const Key('gate-logout')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('gate-lab-name-0')),
+      'مختبر واحد',
+    );
+    await tester.enterText(find.byKey(const Key('gate-labtype-0-0')), 'زيركون');
+    await tapSetupBack(tester);
+    await skipRates(tester);
+    await settle(tester);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('gate-lab-name-0')))
+          .controller!
+          .text,
+      'مختبر واحد',
+    );
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('gate-labtype-0-0')))
+          .controller!
+          .text,
+      'زيركون',
+    );
+    await tester.ensureVisible(find.byKey(const Key('gate-labs-finish')));
+    await tester.tap(find.byKey(const Key('gate-labs-finish')));
+    await settle(tester);
+    expect(find.byKey(const Key('gate-setup-back')), findsOneWidget);
+    expect(find.byKey(const Key('gate-logout')), findsOneWidget);
+    await skipLogo(tester);
+    final cfg = readCfg();
+    expect(cfg['services'], ['حشو', 'حشو عصب خلفي', ...kLockedServices]);
+    expect(cfg['labs'], ['مختبر واحد']);
+  });
+
+  testWidgets('م467 — تسجيل الخروج يلغي الحقول الجزئية قبل إنهاء الجلسة', (
+    tester,
+  ) async {
+    await bootFresh(tester);
+    await tester.enterText(
+      find.byKey(const Key('gate-center-name')),
+      'مركز مؤقت',
+    );
+    await tester.enterText(
+      find.byKey(const Key('gate-clinic-0')),
+      'عيادة مؤقتة',
+    );
+    await tester.tap(find.byKey(const Key('gate-submit')));
+    await settle(tester);
+    await tester.enterText(
+      find.byKey(const Key('gate-svc-name-0')),
+      'معالجة مؤقتة',
+    );
+    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await settle(tester);
+    final signedInContainer = ProviderScope.containerOf(
+      tester.element(find.byType(DentalApp)),
+      listen: false,
+    );
+    final signedIn = signedInContainer.read(authProvider) as SignedIn;
+    final uid = signedIn.user.uid;
+    await tapSetupLogout(tester);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final c = ProviderScope.containerOf(
+      tester.element(find.byType(DentalApp)),
+      listen: false,
+    );
+    expect(c.read(authProvider), isA<SignedOut>());
+    final cfg = readCfg();
+    expect(cfg['centerName'], '');
+    expect(cfg['clinics'], isEmpty);
+    expect(cfg['services'], isEmpty);
+    expect(cfg['labs'], isEmpty);
+    expect(cfg[kSetupStepKey], 0);
+    expect(cfg[kSetupRateChoicePendingKey], isFalse);
+    expect(cfg[kSetupLabsPendingKey], isFalse);
+    expect(cfg[kSetupLogoPendingKey], isFalse);
+    expect(
+      isSetupFlagSet(signedInContainer.read(localDbProvider), uid),
+      isFalse,
+    );
   });
 
   testWidgets('م466 — اختيار تفعيل النسب يُحفظ قبل خطوة المختبرات', (

@@ -82,6 +82,32 @@ void main() {
       );
     });
 
+    test('إلغاء الإعداد يعيد حقول الحساب الأصلية ولا يمس الحقول الأخرى', () {
+      final cfg = <String, Object?>{
+        'centerName': 'مركز سابق',
+        'clinics': ['عيادة سابقة'],
+        'services': ['تنظيف'],
+        'payments': ['كاش'],
+        'currency': 'د.ل',
+      };
+      final snapshot = captureSetupRollback(cfg);
+      final partial = <String, Object?>{
+        ...cfg,
+        kSetupRollbackKey: snapshot,
+        'centerName': 'مركز جزئي',
+        'clinics': ['عيادة جزئية'],
+        'services': ['حشو'],
+      };
+      restoreSetupRollback(partial);
+      expect(partial['centerName'], 'مركز سابق');
+      expect(partial['clinics'], ['عيادة سابقة']);
+      expect(partial['services'], ['تنظيف']);
+      expect(partial['payments'], ['كاش']);
+      expect(partial['currency'], 'د.ل');
+      expect(partial[kSetupRollbackKey], isFalse);
+      expect(setupInProgress(partial), isFalse);
+    });
+
     test('بيانات صحيحة وعلم غير مضبوط ⇒ ترحيل يضبط العلم ويعدّه مكتملاً', () {
       final db = c.read(localDbProvider);
       expect(isSetupFlagSet(db, 'u2'), isFalse);

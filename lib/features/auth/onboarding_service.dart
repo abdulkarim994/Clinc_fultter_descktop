@@ -82,6 +82,69 @@ const kSetupStepKey = 'setupStep';
 const kSetupRateChoicePendingKey = 'setupRateChoicePending';
 const kSetupLabsPendingKey = 'setupLabsPending';
 const kSetupLogoPendingKey = 'setupLogoPending';
+const kSetupRollbackKey = 'setupRollback';
+
+const _setupOwnedFields = <String>[
+  'centerName',
+  'clinics',
+  'services',
+  'servicePrices',
+  'labs',
+  'labTypesByLab',
+  'payments',
+  'ratesEnabled',
+  'clinicRates',
+  'clinicRatePeriods',
+];
+
+/// لقطات الحقول التي قد يغيّرها المعالج، لا قاعدة المرضى أو سجلاتها.
+Map<String, Object?> captureSetupRollback(Map<String, Object?> config) {
+  final present = [
+    for (final key in _setupOwnedFields)
+      if (config.containsKey(key)) key,
+  ];
+  return {
+    'present': present,
+    'values': {for (final key in present) key: config[key]},
+  };
+}
+
+/// استرجاع الإعداد السابق عند إلغاء معالجٍ جزئي قبل الخروج.
+/// إن كان المعالج قديماً ولا يحمل لقطةً أصلية، تزال فقط حقول إعداد الحساب.
+void restoreSetupRollback(Map<String, Object?> config) {
+  final raw = config[kSetupRollbackKey];
+  final present = raw is Map && raw['present'] is List
+      ? (raw['present'] as List).map((e) => '$e').toSet()
+      : <String>{};
+  final values = raw is Map && raw['values'] is Map
+      ? Map<String, Object?>.from(raw['values'] as Map)
+      : <String, Object?>{};
+  const emptyDefaults = <String, Object?>{
+    'centerName': '',
+    'clinics': <String>[],
+    'services': <String>[],
+    'servicePrices': <String, Object?>{},
+    'labs': <String>[],
+    'labTypesByLab': <String, Object?>{},
+    'payments': <String>[],
+    'ratesEnabled': false,
+    'clinicRates': <String, Object?>{
+      'version': 1,
+      'clinics': <String, Object?>{},
+    },
+    'clinicRatePeriods': <Map<String, Object?>>[],
+  };
+  for (final key in _setupOwnedFields) {
+    config[key] = present.contains(key) && values.containsKey(key)
+        ? values[key]
+        : emptyDefaults[key];
+  }
+  config[kSetupRollbackKey] = false;
+  config[kSetupStepKey] = 0;
+  config[kSetupRateChoicePendingKey] = false;
+  config[kSetupLabsPendingKey] = false;
+  config[kSetupLogoPendingKey] = false;
+}
 
 /// آخر خطوةٍ اجتازها المعالج (0 = لم يبدأ أو حسابٌ قديم بلا مفتاح).
 int setupStepOf(Map<String, Object?>? config) =>

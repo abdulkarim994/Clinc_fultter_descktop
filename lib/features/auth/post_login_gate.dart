@@ -157,6 +157,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   // 0 المركز والعيادات · 1 المعالجات · 2 تفعيل النسب الاختياري ·
   // 3 المختبرات · 4 الشعار الاختياري. الختم بعد آخر اختيار فقط.
   int _step = 0;
+  String _setupLogoDataUrl = '';
 
   /// معالجات الخطوة ٢: (الاسم، السعر) — مبذورة بالافتراضية القائمة.
   /// م181 — «تركيبات» لم تعد صفاً حراً هنا: معالجة نظامية مثبتة تُعرض
@@ -1180,7 +1181,78 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// وبلا هذا الرابط تصير **فخاً** لمن سجّل بحساب Google غير المقصود — لا
   /// طريق له إلا إكمال إعدادٍ لحسابٍ لا يريده. الخروج يعيده لشاشة الدخول،
   /// وعودتُه بنفس الحساب تعيده إلى الإعداد الإجباري نفسه (لم يكتمل بعد).
+  void _goBackSetup() {
+    if (_saving || _step <= 0) return;
+    setState(() {
+      _step--;
+      _formError = '';
+    });
+  }
+
+  void _restoreSetupEditors(Map<String, Object?> config) {
+    _centerCtl.text = '${config['centerName'] ?? ''}';
+    for (final controller in _clinicCtls) {
+      controller.dispose();
+    }
+    final clinics = [
+      for (final clinic in config['clinics'] as List? ?? const []) '$clinic',
+    ];
+    _clinicCtls
+      ..clear()
+      ..addAll([
+        for (final clinic in clinics) TextEditingController(text: clinic),
+      ]);
+    if (_clinicCtls.isEmpty) _clinicCtls.add(TextEditingController());
+    _setupLogoDataUrl = '';
+    _step = 0;
+  }
+
   Future<void> _logoutFromSetup() async {
+    if (_saving) return;
+    final auth = ref.read(authProvider);
+    if (auth is! SignedIn) return;
+    setState(() => _saving = true);
+    final repos = ref.read(reposProvider);
+    final current = Map<String, Object?>.from(_configFresh());
+
+    // إن أكمل جهازٌ آخر الحساب أثناء فتح المعالج، لا نُرجِع إعداده الحقيقي.
+    final setupIncomplete = !isSetupComplete(repos.db, auth.user.uid, current);
+    if (setupIncomplete) {
+      final next = Map<String, Object?>.from(current);
+      restoreSetupRollback(next);
+      try {
+        repos.db.transaction(() {
+          repos.settings.set('app.config', next, configBase: current);
+          clearSetupComplete(repos.db, auth.user.uid);
+        });
+        ref.read(configRevProvider.notifier).state++;
+      } catch (_) {
+        if (mounted) {
+          setState(() {
+            _saving = false;
+            _formError = 'تعذّر إلغاء الإعداد الجزئي — لم يتم تسجيل الخروج.';
+          });
+        }
+        return;
+      }
+
+      // إذا كان الحساب سحابياً، لا نُخرج المستخدم قبل مزامنة إلغاء الإعداد؛
+      // وإلا فقد يبقى الإعداد الجزئي على الخادم أو على جهازٍ آخر.
+      if (ref.read(cloudConfigProvider) != null) {
+        final result = await ref.read(syncEngineProvider).syncNow(force: true);
+        if (!mounted) return;
+        if (!result.ok) {
+          _restoreSetupEditors(next);
+          setState(() {
+            _saving = false;
+            _state = _GateState.setup;
+            _formError =
+                'أُعيد الإعداد محلياً لكن تعذرت مزامنته؛ اتصل بالإنترنت ثم أعد تسجيل الخروج.';
+          });
+          return;
+        }
+      }
+    }
     await ref.read(authProvider.notifier).logout();
     // لا setState: تغيّر حالة المصادقة يعيد بناء الجذر إلى شاشة الدخول.
   }
@@ -1224,6 +1296,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final cfg = cur is Map
         ? Map<String, Object?>.from(cur)
         : <String, Object?>{};
+    if (cfg[kSetupRollbackKey] is! Map) {
+      cfg[kSetupRollbackKey] = setupStepOf(cfg) <= 0
+          ? captureSetupRollback(cfg)
+          : {'present': <String>[], 'values': <String, Object?>{}};
+    }
     cfg['centerName'] = name;
     cfg['clinics'] = clinics;
     // م143 — بذر افتراضيّ لطرق الدفع والمعالجات: يُكتب **فقط** حين تكون
@@ -1282,13 +1359,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         ? Map<String, Object?>.from(cur)
         : <String, Object?>{};
     cfg['services'] = names;
-    if (prices.isNotEmpty) {
-      final old = cfg['servicePrices'];
-      cfg['servicePrices'] = {
-        if (old is Map) ...Map<String, Object?>.from(old),
-        ...prices,
-      };
-    }
+    // القائمة والأسعار جزءٌ واحد من هذه الخطوة؛ استبدال الخريطة يمنع بقاء
+    // سعرٍ يتيم لمعالجة غُيّر اسمها بعد الرجوع إلى هذه الشاشة.
+    cfg['servicePrices'] = Map<String, Object?>.from(prices);
     cfg[kSetupStepKey] = 2; // م191/ز — المعالج ما زال جارياً.
     cfg[kSetupRateChoicePendingKey] = true;
     cfg[kSetupLabsPendingKey] = false;
@@ -1397,17 +1470,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       setState(() => _formError = 'اختر صورة PNG أو JPG صالحة');
       return;
     }
-    final current = _config();
-    final cfg = Map<String, Object?>.from(current)..['logo'] = dataUrl;
-    ref
-        .read(reposProvider)
-        .settings
-        .set('app.config', cfg, configBase: current);
-    ref.read(configRevProvider.notifier).state++;
-    setState(() => _formError = '');
+    setState(() {
+      _setupLogoDataUrl = dataUrl;
+      _formError = '';
+    });
   }
 
-  Future<void> _finishSetup() async {
+  Future<void> _finishSetup({bool saveLogo = false}) async {
     if (_saving || _abortIfConfigured()) return;
     setState(() {
       _saving = true;
@@ -1418,9 +1487,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final current = _config();
     final cfg = Map<String, Object?>.from(current)
       ..[kSetupStepKey] = 3
+      ..[kSetupRollbackKey] = false
       ..[kSetupRateChoicePendingKey] = false
       ..[kSetupLabsPendingKey] = false
       ..[kSetupLogoPendingKey] = false;
+    if (saveLogo && _setupLogoDataUrl.isNotEmpty) {
+      cfg['logo'] = _setupLogoDataUrl;
+    }
     repos.settings.set('app.config', cfg, configBase: current);
     ref.read(configRevProvider.notifier).state++;
     final r = _r;
@@ -2746,6 +2819,28 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         ),
       );
 
+  Widget _setupNavigationFooter() => Row(
+    children: [
+      Expanded(
+        child: OutlinedButton.icon(
+          key: const Key('gate-setup-back'),
+          onPressed: _saving || _step <= 0 ? null : _goBackSetup,
+          icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+          label: const Text('رجوع'),
+        ),
+      ),
+      const SizedBox(width: 8),
+      Expanded(
+        child: TextButton.icon(
+          key: const Key('gate-logout'),
+          onPressed: _saving ? null : _logoutFromSetup,
+          icon: const Icon(Icons.logout_rounded, size: 17),
+          label: const Text('تسجيل الخروج'),
+        ),
+      ),
+    ],
+  );
+
   /// كبسولة «إضافة …» بحد ذهبي (توأم «إضافة عيادة»).
   Widget _addBtn(String label, VoidCallback onTap, {required Key key}) =>
       Material(
@@ -2918,6 +3013,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           _saving ? null : _submitServices,
           key: const Key('gate-services-next'),
         ),
+        const SizedBox(height: 8),
+        _setupNavigationFooter(),
       ],
     ),
   );
@@ -3016,6 +3113,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           _saving ? null : _submitLabs,
           key: const Key('gate-labs-finish'),
         ),
+        const SizedBox(height: 8),
+        _setupNavigationFooter(),
       ],
     ),
   );
@@ -3045,12 +3144,15 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           onPressed: _saving ? null : () => _submitRatesChoice(false),
           child: const Text('لا، تخطَّ هذه الخطوة'),
         ),
+        const SizedBox(height: 8),
+        _setupNavigationFooter(),
       ],
     ),
   );
 
   Widget _logoCard() {
-    final logo = ref.watch(clinicLogoProvider);
+    final savedLogo = ref.watch(clinicLogoProvider);
+    final logo = _setupLogoDataUrl.isNotEmpty ? _setupLogoDataUrl : savedLogo;
     Widget preview;
     try {
       final i = logo.indexOf('base64,');
@@ -3103,7 +3205,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           const SizedBox(height: 12),
           _primaryBtn(
             'حفظ الشعار وإنهاء الإعداد',
-            _saving || !logo.startsWith('data:') ? null : _finishSetup,
+            _saving || !logo.startsWith('data:')
+                ? null
+                : () => _finishSetup(saveLogo: true),
             key: const Key('gate-logo-finish'),
           ),
           TextButton(
@@ -3111,6 +3215,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             onPressed: _saving ? null : _finishSetup,
             child: const Text('تخطي الشعار وإنهاء الإعداد'),
           ),
+          const SizedBox(height: 4),
+          _setupNavigationFooter(),
         ],
       ),
     );
@@ -3304,37 +3410,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           ),
         ),
 
-        // م88/ج — مخرج صغير أسفل الإعداد الإجباري (طلب المالك حرفياً:
-        // «بخط صغير صغير»): دخل بالحساب الخطأ ⇒ يخرج ويعود لشاشة
-        // الدخول؛ وعودته بنفس الحساب تعيده لهذا الإعداد حتى يكمله.
-        const SizedBox(height: 12),
-        Center(
-          child: InkWell(
-            key: const Key('gate-logout'),
-            onTap: _saving ? null : _logoutFromSetup,
-            borderRadius: BorderRadius.circular(6),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text(
-                'تسجيل الخروج',
-                style: TextStyle(
-                  fontSize: 11,
-                  color:
-                      (GlassColors.active(context)
-                              ? GlassColors.of(context).ink
-                              : _ink)
-                          .withValues(alpha: .55),
-                  decoration: TextDecoration.underline,
-                  decorationColor:
-                      (GlassColors.active(context)
-                              ? GlassColors.of(context).ink
-                              : _ink)
-                          .withValues(alpha: .35),
-                ),
-              ),
-            ),
-          ),
-        ),
+        const SizedBox(height: 10),
+        _setupNavigationFooter(),
       ],
     ),
   );
