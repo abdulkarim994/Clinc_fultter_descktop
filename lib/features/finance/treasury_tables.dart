@@ -28,6 +28,9 @@ import '../print/reports.dart' show simpleTablePdf, treatmentTablesPdf;
 import '../print/treatment_tables.dart' show buildTreatmentTables;
 import '../print/treatment_tables.dart' show formatNumber;
 import 'reports_bridge.dart';
+import 'money_tables.dart' show scopedMonthReadsProvider;
+import 'scoped_money_reads.dart'
+    show prosCaseDetailTablesFor, prosCaseDetailTablesProvider, prosCaseKeyOf;
 import 'treasury_logic.dart'
     show
         ProsCaseRow,
@@ -884,9 +887,15 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
       for (final k in widget.cases)
         if (q.isEmpty || k.name.contains(q)) k,
     ];
-    final repos = ref.read(reposProvider);
-    final allRecords = repos.records.getAll().cast<Map<String, Object?>>();
-    final allPros = repos.prosthetics.getAll().cast<Map<String, Object?>>();
+    // م470 — روابطُ الحالاتِ المطبوعة وحدَها (سجلُّ الدفعة · دفعاتُ الدَّين
+    // من كلِّ الشهور · التركيبة) بدل الجدولين كاملين — برهانُه عند
+    // [prosCaseDetailTables]. وطازجةٌ عند الطلب كما كانت (لا ذاكرة)،
+    // ومخرجُ الطوارئ: المفتاحُ مطفأٌ ⇒ القراءتان الكاملتان حرفياً.
+    final linked = prosCaseDetailTablesFor(
+        ref.read(reposProvider), [for (final k in cases) prosCaseKeyOf(k)],
+        scoped: ref.read(scopedMonthReadsProvider));
+    final allRecords = linked.records;
+    final allPros = linked.prosthetics;
     final bytes = await prosCasesReportPdf(
       fonts,
       title: 'تركيبات ${widget.clinic}',
@@ -929,11 +938,14 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
     // ── المستوى الثاني (م158): تفاصيل الحالة الواحدة المفتوحة ──────────
     if (_openCase != null) {
       final oc = _openCase!;
-      final repos = ref.read(reposProvider);
+      // م470 — كان هنا مسحان كاملان **في كلِّ بناء** (خطُّ م300 الأساس)،
+      // وكلُّ نقرةِ فلترِ كاش/تحويل تُعيدهما. والحالةُ الواحدةُ لا تحتاج إلا
+      // روابطَها بالمفتاح ⇒ مزوّدٌ مذكَّرٌ لكلِّ نبضة، والدالّةُ النقيةُ نفسُها.
+      final linked = ref.watch(prosCaseDetailTablesProvider(prosCaseKeyOf(oc)));
       final all = prosCaseDetailRows(
         oc,
-        allRecords: repos.records.getAll().cast<Map<String, Object?>>(),
-        allPros: repos.prosthetics.getAll().cast<Map<String, Object?>>(),
+        allRecords: linked.records,
+        allPros: linked.prosthetics,
         doctorPct: widget.doctorPct,
       );
       final rows = [

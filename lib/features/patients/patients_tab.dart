@@ -25,14 +25,23 @@ import 'clinic_scope.dart' show medicalScopedKey;
 import 'patient_profile_screen.dart' hide JMap;
 import 'patient_profile_identity.dart' show resolvePatientProfileSource;
 import '../finance/money_tables.dart'
-    show dbNameSearchProvider, moneyTablesProvider, patientsPageEnabledProvider;
+    show
+        clinicCardTables,
+        dbNameSearchProvider,
+        moneyTablesProvider,
+        patientsPageEnabledProvider,
+        scopedMonthReadsProvider;
+import '../finance/finance_screen.dart' show financeRevProvider;
+import '../../data/db/local_db.dart' show parseRowDataInPlace;
+import '../../data/repositories/repositories.dart' show Repositories;
 import 'patients_logic.dart';
 import '../finance/analyses_registry.dart'
     show AnalysesRegistryEntry, AnalysesRegistryScreen;
 // م168 — مدخل السجل يظهر بالتفعيل أو بوجود تاريخٍ ظاهر (قبل الإيقاف).
-import '../settings/analyses3.dart' show triHasVisibleHistory;
+import '../settings/analyses3.dart' show triDisabledOn, triHasVisibleHistory;
 // م170 — بطاقات العيادات المؤرشفة (عرض تاريخي).
-import '../appointments/appointments_tab.dart' show apptBookDraftProvider;
+import '../appointments/appointments_tab.dart'
+    show apptBookDraftProvider, apptRevProvider;
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'file_code_scan.dart'
     show handleFileCodeSubmit, kFileCodeSearchHint, scanFileCodeWithCamera;
@@ -386,6 +395,87 @@ final clinicRowsProvider = Provider.family<List<ClinicPatientRow>, String>((
   );
 });
 
+/// م470 — مفتاحُ [clinicCardsProvider]: الشهرُ وقائمةُ البطاقات بترتيبها.
+typedef ClinicCardsKey = ({String month, String clinicsJoined});
+
+/// م470 — المفتاحُ من المصادر نفسِها التي تراقبها الشاشتان. تُبنى القائمةُ
+/// هنا (العياداتُ ثم المؤرشفةُ ذاتُ التاريخ غيرُ المكرّرة — م170/م326).
+ClinicCardsKey clinicCardsKeyOf(
+  String month,
+  List<String> clinics,
+  List<String> archivedShown,
+) =>
+    (
+      month: month,
+      clinicsJoined: [
+        ...clinics,
+        for (final a in archivedShown)
+          if (!clinics.contains(a)) a,
+      ].join('\u0000'),
+    );
+
+/// م470 — **بطاقاتُ العيادات لشهرٍ واحد**، مصدرٌ واحدٌ للهاتف والكمبيوتر.
+///
+/// كانت الشاشتان تراقبان `moneyTablesProvider` (التاريخُ كلُّه في الذاكرة)
+/// لتعرضا شهراً. والآن تُقرأ صفوفُ الشهر وحدَها مع الديونِ المرتبطة بها
+/// والمفتوحة ([clinicCardTables]) — والناتجُ بطاقاتٌ صغيرةٌ لا صفوف.
+///
+/// 🔴 **الشهرُ والعياداتُ مفتاحٌ من الشاشة، لا مراقبةٌ داخل المزوّد** — قيدٌ
+/// مقيس: النسخةُ الأولى راقبت `clinicsProvider` بداخله، وهو يعيد قائمةً
+/// جديدةً عند كلِّ تغيّرٍ في الإعدادات. فحين تعود الشاشةُ من «الإعدادات»
+/// (`TickerMode` يستأنف الاشتراكات) كانت القائمةُ الجديدةُ تُبطل هذا المزوّدَ
+/// **أثناء البناء** ⇒ `setState during build` (أسقط م6ر×2 وم4ج) — عَرَضُ
+/// م299 نفسُه. وتبعيّاتُه الداخليةُ الآن نبضاتٌ وعَلَمٌ منطقيٌّ لا يُخطِر إلا
+/// إن تغيّرت قيمتُه.
+///
+/// و**لا `autoDispose`** (قيدُ م299). والعائلةُ صغيرة: مفتاحٌ لكلِّ شهرٍ
+/// يُفتح، وقيمتُه بطاقاتٌ معدودة.
+///
+/// وعند إطفاء `scopedMonthReads` (مخرجُ الطوارئ) يعود إلى الجداول الكاملة.
+final clinicCardsProvider =
+    Provider.family<List<ClinicCard>, ClinicCardsKey>((ref, key) {
+  ref.watch(patientsRevProvider);
+  ref.watch(financeRevProvider);
+  ref.watch(apptRevProvider);
+  final tb = ref.watch(scopedMonthReadsProvider)
+      ? clinicCardTables(ref.watch(reposProvider), key.month)
+      : ref.watch(moneyTablesProvider);
+  return clinicCards(
+    clinics: key.clinicsJoined.isEmpty
+        ? const <String>[]
+        : key.clinicsJoined.split('\u0000'),
+    month: key.month,
+    records: tb.records,
+    prosthetics: tb.prosthetics,
+    debts: tb.debts,
+  );
+});
+
+/// م470 — صفوفُ «التحاليل» التي قد يحتاجها [triHasVisibleHistory]، **كسولةً**.
+///
+/// الدالّةُ لا تمرّ على الصفوف أصلاً في الحالتين الغالبتين (الميزةُ مفعّلة،
+/// أو لم تُوقَف قطّ) — فالاستعلامُ لا يجري إلا إن بدأ التكرار. والمجموعةُ
+/// أعمُّ مضمونة لشرطها: `isAnalysis` حاضرٌ، و`TRIM(date) <= off` ⇒ العمودُ
+/// الخامُ `<= off || U+10FFFF` (المسافاتُ البادئةُ تُصغّره، واللاحقةُ تبقيه
+/// دون الحدّ) — ثم تطبّق الدالّةُ شرطَها الأصليَّ.
+Iterable<Map<String, Object?>> triHistoryCandidates(
+  Repositories repos,
+  Map<String, Object?> cfg,
+) sync* {
+  final off = triDisabledOn(cfg);
+  final db = repos.db;
+  final oc = db.ownerClause();
+  final bound = off.isEmpty ? '\u{10FFFF}' : '$off\u{10FFFF}';
+  final rows = db.query(
+    'SELECT * FROM records WHERE _deleted = 0 AND date <= ? '
+    "AND json_extract(data, '\$.isAnalysis') IS NOT NULL${oc.sql}",
+    [bound, ...oc.params],
+  );
+  for (final r in rows) {
+    yield parseRowDataInPlace(r);
+  }
+}
+
 class PatientsTab extends ConsumerWidget {
   const PatientsTab({super.key});
 
@@ -446,23 +536,22 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
 
     // م170 — العيادات المؤرشفة (اسمٌ قديم بعد تعديل «للجديد فقط») تبقى
     // ببطاقاتها التاريخية في السجلات — عرضٌ وتصفح فقط، لا إدخال عليها.
-    final tb = ref.watch(moneyTablesProvider);
-    final cards = clinicCards(
-      clinics: [
-        ...clinics,
-        // م326 — ذاتُ التاريخ وحدَها: الفارغةُ بطاقةٌ شبحيةٌ بلا معنى.
-        for (final a in ref.watch(archivedClinicsShownProvider))
-          if (!clinics.contains(a)) a,
-      ],
-      month: month,
-      records: tb.records,
-      prosthetics: tb.prosthetics,
-      debts: tb.debts,
-    );
+    // م470 — شهرٌ واحدٌ بمزوّدٍ مشترك مع الكمبيوتر، لا التاريخُ كلُّه.
+    final cards = ref.watch(clinicCardsProvider(clinicCardsKeyOf(
+      month,
+      clinics,
+      ref.watch(archivedClinicsShownProvider),
+    )));
     // م307/ي-5 — البحثُ من القاعدة حين يكفي، وإلا فالمسحُ القديم كما هو.
     // (مطفأٌ افتراضياً: `dbNameSearch` — والغيابُ إطفاءٌ.)
     final dbSearch = ref.watch(dbNameSearchProvider);
-    final patientMap = ref.watch(patientMapProvider);
+    // م470 — 🔴 خريطةُ المرضى (التاريخُ كلُّه) **فقط حين يُكتب بحث**:
+    // `landingSearchResults` تعيد قائمةً فارغةً لبحثٍ فارغ قبل أن تلمس
+    // الخريطة ⇒ فتحُ البوابة نفسُه لا يقرأ صفاً من التاريخ.
+    final searching = query.trim().isNotEmpty;
+    final patientMap = searching
+        ? ref.watch(patientMapProvider)
+        : const <String, PatientAgg>{};
     final nameResults = landingSearchResults(
       query,
       patientMap: patientMap,
@@ -817,9 +906,13 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         // الخزينة إلى السجلات (قرار المالك) — يظهر حين الميزة مفعّلة.
         // م168 — أو حين يوجد تاريخُ تحاليلَ سابقٌ لتاريخ الإيقاف (عرضٌ
         // تاريخي فقط — البيانات القديمة تبقى وصولة ولا مدخل بلا تاريخ).
+        // م470 — صفوفٌ كسولةٌ مقصورة لا الجدولُ كلُّه (انظر المولّد).
         if (triHasVisibleHistory(
           ref.watch(appConfigProvider),
-          ref.watch(moneyTablesProvider).records,
+          triHistoryCandidates(
+            ref.watch(reposProvider),
+            ref.watch(appConfigProvider),
+          ),
         )) ...[
           AnalysesRegistryEntry(
             onTap: () => Navigator.of(context).push(

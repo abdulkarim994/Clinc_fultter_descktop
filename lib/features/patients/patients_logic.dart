@@ -312,7 +312,7 @@ String identityOfRow(JMap r, [PhoneResolver? idx]) {
 }
 
 /// الهواتف المميزة غير الفارغة داخل صفوف مجموعةٍ واحدة — قرار الانقسام.
-Set<String> distinctIdentityPhones(Iterable<JMap> rows, [IdentityIndex? idx]) =>
+Set<String> distinctIdentityPhones(Iterable<JMap> rows, [PhoneResolver? idx]) =>
     {
       for (final r in rows)
         if ((idx?.phoneOf(r) ?? rowIdentityPhone(r)).isNotEmpty)
@@ -321,7 +321,7 @@ Set<String> distinctIdentityPhones(Iterable<JMap> rows, [IdentityIndex? idx]) =>
 
 /// هل يخصّ الصفُّ الهويةَ المطلوبة؟ هويةٌ فارغة = الكل (السلوك القائم).
 /// م181 — بالحلّال الموروث عند تمرير [idx].
-bool rowMatchesIdentity(JMap r, String identity, [IdentityIndex? idx]) {
+bool rowMatchesIdentity(JMap r, String identity, [PhoneResolver? idx]) {
   if (identity.isEmpty) return true;
   final ph = idx?.phoneOf(r) ?? rowIdentityPhone(r);
   return identity == 'none' ? ph.isEmpty : identity == 'p:$ph';
@@ -806,6 +806,12 @@ List<ClinicCard> clinicCards({
   required List<JMap> debts,
 }) {
   final prosIds = {for (final p in prosthetics) '${p['id']}'};
+  // م470 — 🔴 كان `hasDebt` يمسح **كلَّ الديون** لكلِّ صفٍّ من صفوف الشهر
+  // (`debts.any`) ⇒ O(صفوفِ الشهر × الديون): نحو مليار مقارنةٍ عند حجم عشر
+  // سنين، وعلى الهاتف تُعاد مع كلِّ حرفٍ في البحث. المجموعتان تُبنيان مرّةً
+  // من القيمة **الخام** نفسِها (لا نصِّها) فـ`contains` هي `==` الأصلية حرفياً.
+  final debtRecordIds = <Object?>{for (final d in debts) d['recordId']};
+  final debtProsIds = <Object?>{for (final d in debts) d['prostheticId']};
   final allRecs = [...records, ...prosthetics];
   final monthRecs = [
     for (final r in allRecs)
@@ -838,8 +844,8 @@ List<ClinicCard> clinicCards({
         for (final r in cRecs) {
           final isPros = prosIds.contains('${r['id']}');
           final hasDebt = isPros
-              ? debts.any((d) => d['prostheticId'] == r['id'])
-              : debts.any((d) => d['recordId'] == r['id']);
+              ? debtProsIds.contains(r['id'])
+              : debtRecordIds.contains(r['id']);
           if (hasDebt) continue;
           income += recordAmount(r);
         }
@@ -1134,6 +1140,15 @@ List<ClinicPatientRow> clinicPatients(
     phoneIdxByName[name] = ('${phoneIdxByName[name] ?? ''} $ph').trim();
   }
 
+  // م470 — دلوُ الديون **بالاسم الخام** (نمطُ م226): كان `debts.any` يمسح
+  // كلَّ الديون لكلِّ مريضٍ معروض ⇒ O(مرضى × ديون). والشرطُ الأوّلُ في
+  // المسند نفسِه `d['name'] == p.name` ⇒ ما خارج الدلو لا يطابق أصلاً،
+  // وبقيةُ الشروط تُطبَّق كما هي على عناصره.
+  final debtsByName = <Object?, List<JMap>>{};
+  for (final d in debts) {
+    (debtsByName[d['name']] ??= <JMap>[]).add(d);
+  }
+
   return [
     // م35 — التجميعات صارت (اسم|عيادة): مرضى هذه العيادة هم تجميعاتها
     // فقط، وشارة الدين من ديون العيادة نفسها لا من عيادة أخرى.
@@ -1142,7 +1157,7 @@ List<ClinicPatientRow> clinicPatients(
         ClinicPatientRow(
           agg: p,
           // م90 — دين السميّ لا يشعل شارة سميّه: الدين يُنسب لهويته.
-          hasDebt: debts.any(
+          hasDebt: (debtsByName[p.name] ?? const <JMap>[]).any(
             (d) =>
                 d['name'] == p.name &&
                 '${d['clinic'] ?? ''}' == clinicName &&
@@ -1435,7 +1450,7 @@ List<TreatmentCardGroup> treatmentCards({
   String identity = '',
   // م181 — حلّال الهوية الموروث من المنادي (الملف يبنيه من قوائمه الخام
   // الثلاث) — فيتبع دينٌ بلا هاتفٍ سجلَّه لا هويةَ «بلا رقم».
-  IdentityIndex? idx,
+  PhoneResolver? idx,
 }) {
   bool scoped(JMap r) =>
       r['name'] == patientName &&

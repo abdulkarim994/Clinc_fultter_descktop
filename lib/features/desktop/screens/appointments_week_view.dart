@@ -39,7 +39,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/providers.dart' show appConfigProvider, reposProvider;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
-import '../../finance/money_tables.dart' show moneyTablesProvider;
 import '../../appointments/appointments_logic.dart'
     show
         JMap,
@@ -47,14 +46,17 @@ import '../../appointments/appointments_logic.dart'
         cleanPhone,
         debtSmsText,
         debtWaText,
-        getPatientDebt,
         smsReminderText,
         to12h,
         waReminderText;
 import '../../appointments/appt_lifecycle.dart'
     show apptStatusColor, filterByClinic, normApptStatus;
 import '../../appointments/appointments_tab.dart'
-    show apptGoDayProvider, apptRevProvider;
+    show
+        apptFlaggedTablesProvider,
+        apptGoDayProvider,
+        apptPatientDebt,
+        apptRevProvider;
 import '../../patients/patients_tab.dart' show patientsRevProvider;
 import '../desktop_prefs.dart'
     show desktopPrefsProvider, saveDesktopPref;
@@ -315,8 +317,9 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     final mergedMap = buildApptMap(
       appointments: weekRepos.appointments
           .getByDateRange(_ymd(_weekStart), _ymd(weekEnd)),
-      records: ref.watch(moneyTablesProvider).records,
-      prosthetics: ref.watch(moneyTablesProvider).prosthetics,
+      // م470 — الصفوفُ الحاملةُ موعداً وحدَها (`buildApptMap` لا يأخذ غيرَها).
+      records: ref.watch(apptFlaggedTablesProvider).records,
+      prosthetics: ref.watch(apptFlaggedTablesProvider).prosthetics,
     );
     // الصفوف الحقيقية تُجرَّد من علامة _src العارضة قبل بلوغ مسارات
     // الكتابة (upsertLocal ينشر الخريطة كاملة)؛ المشتقة تُبقيها كوسم
@@ -481,7 +484,9 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
       showAppToast(context, 'حجزٌ من سجل الزيارة («${a['name']}») — يُدار من ملف المريض');
       return;
     }
-    final debts = ref.read(moneyTablesProvider).debts;
+    // م470 — ديونُ اسمِ صاحب الموعد وحدَه (`getPatientDebt` يطابقه حرفياً).
+    final debt = apptPatientDebt(ref.read(reposProvider), '${a['name'] ?? ''}',
+        phone: a['phone']);
     showDialog<void>(
       context: context,
       barrierColor: const Color.fromRGBO(10, 48, 36, .45),
@@ -489,7 +494,7 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
         row: a,
         actions: widget.actions,
         // م-عزل الهوية — دين هوية صاحب الموعد (هاتفه) لا سميّه.
-        debt: getPatientDebt(debts, '${a['name'] ?? ''}', phone: a['phone']),
+        debt: debt,
       ),
     );
   }

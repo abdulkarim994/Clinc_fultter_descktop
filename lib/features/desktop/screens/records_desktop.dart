@@ -33,14 +33,12 @@ import '../../patients/file_code_scan.dart'
 import '../../patients/patient_profile_screen.dart' show PatientProfileScreen;
 import '../../patients/patient_profile_identity.dart'
     show identityForPatientProfileSource, resolvePatientProfileSource;
-import '../../finance/money_tables.dart'
-    show moneyTablesProvider, patientsPageEnabledProvider;
+import '../../finance/money_tables.dart' show patientsPageEnabledProvider;
 import '../../patients/patients_logic.dart'
     show
         ClinicCard,
         ClinicPatientRow,
         PatientAgg,
-        clinicCards,
         clinicSortLabels,
         CascadeResult,
         editPatientCascadeDetailed,
@@ -50,13 +48,16 @@ import '../../patients/patients_logic.dart'
 import '../../patients/patients_tab.dart'
     show
         addVisitDraftProvider,
+        clinicCardsKeyOf,
+        clinicCardsProvider,
         clinicRowsProvider,
         clinicsPageKeyOf,
         clinicsPageRowsProvider,
         homeJumpProvider,
         kClinicPageSize,
         patientsRevProvider,
-        patientRenameSource;
+        patientRenameSource,
+        triHistoryCandidates;
 import '../../appointments/appointments_tab.dart' show apptBookDraftProvider;
 import '../../appointments/appt_lifecycle.dart' show kNoClinic;
 import '../../patients/quick_visit_sheet.dart' show showQuickVisitSheet;
@@ -817,20 +818,14 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
 
     // بطاقات العيادات — تُبنى من الدالة الجاهزة clinicCards (تتفاعل مع
     // selectedMonthProvider تلقائياً بحكم ref.watch أعلاه).
-    final bTb = ref.watch(moneyTablesProvider);
     // م170 — بطاقات المؤرشفة التاريخية تبقى في السجلات (عرضٌ وتصفح).
-    final cards = clinicCards(
-      clinics: [
-        ...clinics,
-        // م326 — ذاتُ التاريخ وحدَها: الفارغةُ بطاقةٌ شبحيةٌ بلا معنى.
-        for (final a in ref.watch(archivedClinicsShownProvider))
-          if (!clinics.contains(a)) a,
-      ],
-      month: month,
-      records: bTb.records,
-      prosthetics: bTb.prosthetics,
-      debts: bTb.debts,
-    );
+    // م470 — المزوّدُ المشترك مع الهاتف: شهرٌ واحدٌ لا التاريخُ كلُّه، ويُبنى
+    // من المصادر نفسِها (`clinicsProvider`/`selectedMonthProvider`/المؤرشفة).
+    final cards = ref.watch(clinicCardsProvider(clinicCardsKeyOf(
+      month,
+      clinics,
+      ref.watch(archivedClinicsShownProvider),
+    )));
 
     // حالة طيّ شريط العيادات: التجاوز المحلي أولاً، ثم المحفوظ، ثم المطويّ
     // افتراضاً (الوضع المضغوط هو السلوك المطلوب عند أول فتح).
@@ -912,9 +907,13 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
                 .toSet(),
             // م155 — مدخل التحاليل الثلاثية الثابت (خلف علم الميزة).
             // م168 — أو بوجود تاريخٍ ظاهر قبل الإيقاف (عرضٌ تاريخي فقط).
+            // م470 — صفوفٌ كسولةٌ مقصورة (توأمُ الهاتف) لا الجدولُ كلُّه.
             showAnalysesEntry: triHasVisibleHistory(
               ref.watch(appConfigProvider),
-              bTb.records,
+              triHistoryCandidates(
+                ref.watch(reposProvider),
+                ref.watch(appConfigProvider),
+              ),
             ),
             analysesSelected: _analysesOpen,
             onOpenAnalyses: _openAnalyses,

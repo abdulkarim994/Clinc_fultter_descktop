@@ -50,6 +50,12 @@ import '../finance/money_tables.dart'
         dayTablesFromFull,
         moneyTablesProvider,
         scopedDayReadsProvider;
+import '../finance/scoped_money_reads.dart'
+    show
+        editDebtCandidates,
+        findEditDebt,
+        firstRecordWithId,
+        recordsForIdLookup;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/widgets/full_text_toast.dart';
 
@@ -735,15 +741,15 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   Future<void> _addRowAnalysis(LedgerRow row) async {
     // م191/ب-١ — إيرادٌ يُضاف: حراسةٌ في الفعل لا في إخفاء بند القائمة.
     if (!gateStaff(context, 'records.add')) return;
-    // م262/ب-5 — من المصدر المذكَّر: البحثُ بالمعرّف لا بالاسم فلا تصلح
-    // قراءةٌ بنطاق المريض، لكنَّ المذكَّرَ يُغني عن مسحٍ جديدٍ لكلِّ تعديل.
-    Map<String, Object?>? rec;
-    for (final r in ref.read(moneyTablesProvider).records) {
-      if ('${r['id']}' == row.id) {
-        rec = Map<String, Object?>.from(r);
-        break;
-      }
-    }
+    // م262/ب-5 — البحثُ بالمعرّف لا بالاسم فلا تصلح قراءةٌ بنطاق المريض.
+    // م470 — ولأنه **بالمعرّف** فالمفتاحُ الأوّليُّ يكفيه: كان يستدعي
+    // التاريخَ كلَّه إلى الذاكرة لصفٍّ واحد. والحلقةُ الأصليةُ نفسُها تحكم،
+    // ومخرجُ الطوارئ (المفتاحُ مطفأٌ) الجدولُ الكاملُ كما كان.
+    final rec = firstRecordWithId(
+        ref.read(scopedDayReadsProvider)
+            ? recordsForIdLookup(ref.read(reposProvider), row.id)
+            : ref.read(moneyTablesProvider).records,
+        row.id);
     final added = await promptAddAnalysisToVisit(
       context,
       ref,
@@ -835,16 +841,18 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
         e['isDebt'] == '1';
     if (isDebtCase) {
       final link = row.kind == 'p' ? 'prostheticId' : 'recordId';
-      // م262/ب-5 — المصدرُ المذكَّر (ربطٌ بالمعرّف).
-      for (final x in ref.read(moneyTablesProvider).debts) {
-        final m = Map<String, Object?>.from(x as Map);
-        if ('${m[link] ?? ''}' == row.id ||
-            ('${e['debtId'] ?? ''}'.isNotEmpty &&
-                '${m['id']}' == '${e['debtId']}')) {
-          d = m;
-          break;
-        }
-      }
+      // م262/ب-5 — ربطٌ بالمعرّف. م470 — فيُجلب المرشَّحون بفهرسَي الرابط
+      // والمفتاحِ الأوّليِّ **بترتيب الجدول** (أوّلُ مطابقٍ يفوز) بدل ديونِ
+      // التاريخِ كلِّه، والحلقةُ الأصليةُ نفسُها تختار (`findEditDebt`).
+      // ومخرجُ الطوارئ (المفتاحُ مطفأٌ) ديونُ المصدرِ الكاملِ كما كانت.
+      d = findEditDebt(
+          ref.read(scopedDayReadsProvider)
+              ? editDebtCandidates(repos,
+                  link: link, rowId: row.id, eDebtId: e['debtId'])
+              : ref.read(moneyTablesProvider).debts,
+          link: link,
+          rowId: row.id,
+          eDebtId: e['debtId']);
       // دين بأقساط متعددة: الاستبدال يفقد الأقساط اللاحقة — يُوجَّه للملف.
       final inst = d?['installments'];
       if (inst is List && inst.length > 1) {
@@ -1168,7 +1176,11 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     final repos = ref.read(reposProvider);
     final today = _day; // م356 — اليومُ المفتوح في الدفتر
     // م262/ب-5 — المصدرُ المذكَّر بدل ثلاثِ قراءاتٍ كاملةٍ لكلِّ تقرير.
-    final tbRep = ref.read(moneyTablesProvider);
+    // م470 — ومن **جداولِ اليوم نفسِها** التي يعرضها الدفتر (تكافؤُ م303
+    // لـ`todayLedgerRows`)، والكاملُ مخرجُ طوارئٍ كما في `build`.
+    final tbRep = ref.read(scopedDayReadsProvider)
+        ? ref.read(dayTablesForProvider(_day))
+        : dayTablesFromFull(ref.read(moneyTablesProvider));
     final all = todayLedgerRows(
       tbRep.records,
       tbRep.prosthetics,
@@ -1193,7 +1205,11 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       ledgerTotals(rows),
       dayAnalysesTotals(
         // م230 — نفسُ القائمةِ المذكّرةِ أعلاه (كانت مسحاً رابعاً كاملاً).
-        ref.read(moneyTablesProvider).records,
+        // م470 — وسجلاتُ اليوم تكفيها: شرطُها `effDay == اليوم` (incomeDate
+        // وإلا date)، و`getForIncomeDay` يجلب `date = اليوم أو incomeDate =
+        // اليوم` — مجموعةٌ أعمّ، وبترتيب الجدول فمنعُ التكرار بالمعرّف هو هو.
+        // ولا تصلح `analysisRows`: تحليلٌ تاريخُه أمسِ وقبضُه اليومَ ليس منها.
+        tbRep.records,
         day: _day, // م356
         by: username,
       ),
@@ -1378,7 +1394,11 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     final repos = ref.read(reposProvider);
     // م114 — التقرير بأحدث ساعة أولاً (كالشاشة).
     // م262/ب-5 — المصدرُ المذكَّر بدل ثلاثِ قراءاتٍ كاملةٍ لكلِّ تقرير.
-    final tbRep = ref.read(moneyTablesProvider);
+    // م470 — ومن **جداولِ اليوم نفسِها** التي يعرضها الدفتر (تكافؤُ م303
+    // لـ`todayLedgerRows`)، والكاملُ مخرجُ طوارئٍ كما في `build`.
+    final tbRep = ref.read(scopedDayReadsProvider)
+        ? ref.read(dayTablesForProvider(_day))
+        : dayTablesFromFull(ref.read(moneyTablesProvider));
     final all = todayLedgerRows(
       tbRep.records,
       tbRep.prosthetics,
@@ -1392,7 +1412,11 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       ledgerTotals(rows),
       dayAnalysesTotals(
         // م230 — نفسُ القائمةِ المذكّرةِ أعلاه (كانت مسحاً رابعاً كاملاً).
-        ref.read(moneyTablesProvider).records,
+        // م470 — وسجلاتُ اليوم تكفيها: شرطُها `effDay == اليوم` (incomeDate
+        // وإلا date)، و`getForIncomeDay` يجلب `date = اليوم أو incomeDate =
+        // اليوم` — مجموعةٌ أعمّ، وبترتيب الجدول فمنعُ التكرار بالمعرّف هو هو.
+        // ولا تصلح `analysisRows`: تحليلٌ تاريخُه أمسِ وقبضُه اليومَ ليس منها.
+        tbRep.records,
         day: _day, // م356
       ),
     );
