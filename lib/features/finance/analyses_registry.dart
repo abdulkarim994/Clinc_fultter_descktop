@@ -235,6 +235,12 @@ final analysesPhoneIndexProvider = Provider<AnalysesPhoneIndex>((ref) {
 final analysesRegistryRowsProvider = Provider<List<Map<String, Object?>>>((
   ref,
 ) {
+  // م470 — `moneyTablesProvider` هنا **مخرجُ طوارئٍ وحدَه** (المفتاحُ مطفأٌ
+  // ⇒ السلوكُ القديمُ حرفياً). والمسارُ المشحونُ مقصورٌ منذ م291: الحكمُ
+  // `jsTruthy(isAnalysis)` على الصفِّ نفسِه لا على أبيه، و`isAnalysis` ليس
+  // عموداً ⇒ «المفتاحُ في الكتلة غيرُ null» مجموعةٌ أعمُّ مضمونة، ومسحُها
+  // بترتيب `rowid` كـ`getAll()` فالفرزُ غيرُ المستقرّ يعطي الترتيبَ نفسَه.
+  // وتكافؤُه حقلاً بحقلٍ وترتيباً في m470_finance_scoped.
   if (!ref.watch(scopedAnalysesReadsProvider)) {
     return analysesRegistryRows(ref.watch(moneyTablesProvider).records);
   }

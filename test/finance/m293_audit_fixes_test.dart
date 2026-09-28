@@ -95,15 +95,22 @@ void main() {
       // `prosCaseRows` تُخرج «حالاتِ الشهر + دفعاتِ ديونِ الشهور السابقة»
       // (م157)، فدفعةُ اليومَ على تركيبةٍ من شهرٍ ماضٍ تحتاج التركيبةَ
       // الأمَّ ودَينَها — وكلاهما خارجَ نافذةِ الشهر.
+      //
+      // تحديثُ صياغةٍ لا إضعافُ حارس (م470).
+      // م470 — «الكمالُ» المطلوبُ كمالُ **الروابط** لا كمالُ الجدول: صارتا من
+      // `prosCaseLinkTables` (بالمعرّف، من أيِّ شهر) — وتكافؤُهما مع الجدولين
+      // الكاملين مُثبَتٌ حقلاً بحقلٍ في m470_finance_scoped. والمحظورُ باقٍ:
+      // لا تُؤخذان من جداولِ الشهر المقصورة.
       for (final f in [_treasuryMobile, _treasuryDesktop]) {
         final code = liveCode(f);
-        expect(
-            code.contains('allPros: ref.watch(moneyTablesProvider).prosthetics'),
-            isTrue,
-            reason: '$f — `allPros` يجب أن تبقى من المصدر الكامل');
-        expect(code.contains('allDebts: ref.watch(moneyTablesProvider).debts'),
-            isTrue,
-            reason: '$f — `allDebts` يجب أن تبقى من المصدر الكامل');
+        expect(code.contains('allPros: _prosLinks(tb).prosthetics'), isTrue,
+            reason: '$f — `allPros` يجب أن تكون روابطَ كاملة');
+        expect(code.contains('allDebts: _prosLinks(tb).debts'), isTrue,
+            reason: '$f — `allDebts` يجب أن تكون روابطَ كاملة');
+        for (final bad in ['allPros: tb.prosthetics', 'allDebts: tb.debts']) {
+          expect(code.contains(bad), isFalse,
+              reason: '🔴 $f — جداولُ الشهر تُخفي دفعاتِ الشهور السابقة');
+        }
       }
     });
 
@@ -170,8 +177,11 @@ void main() {
       // وتصل كلَّ تركيبةٍ بدَينها ودفعاتِه — عابرةً للشهور. فتقصيرُها يقلب
       // حالةَ التحصيل من «محصّل» إلى «دَين» صامتاً.
       final code = liveCode(_labsDesktop);
-      expect(code.contains('moneyTablesProvider'), isTrue,
-          reason: 'المكتبُ يجب أن يقرأ المصدرَ **الكامل** المذكَّر');
+      // تحديثُ صياغةٍ لا إضعافُ حارس (م470).
+      // م470 — «الكاملُ» صار تاريخَ **مختبرات الإعدادات** كلَّه (لا الجداولَ
+      // كلَّها) — بلا شهر، وتكافؤُه في m470_finance_scoped.
+      expect(code.contains('labsDeskTablesProvider'), isTrue,
+          reason: 'المكتبُ يجب أن يقرأ تاريخَ المختبرات **كاملاً** مذكَّراً');
       expect(code.contains('monthMoneyTablesProvider'), isFalse,
           reason: '🔴 تقصيرُ المكتب يُخفي حالاتٍ ويقلب حالةَ التحصيل');
       // والهاتفُ عكسُه: يُرشّح بالشهر أصلاً في `labMonthRows`.

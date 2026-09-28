@@ -319,7 +319,9 @@ void main() {
         isFalse,
         reason: 'مسحٌ كاملٌ × 14 لكلِّ بناء',
       );
-      expect(pros.contains('moneyTablesProvider'), isTrue);
+      // م470 — ولا المذكَّرُ الكامل: مجموعةٌ أعمُّ مفهرسةٌ بترتيب الجدول.
+      expect(pros.contains('moneyTablesProvider'), isFalse);
+      expect(pros.contains('prosByLegacyName('), isTrue);
       // و`_linkedDebtOf` **طازجةٌ بقصد** — حدٌّ معلَنٌ لا سهو.
       //
       // جرّبتُ تغذيتَها من المذكّر فأسقطت الحزمةُ اختبارَ م103:
@@ -340,8 +342,10 @@ void main() {
       );
       // والمسحُ يبقى للمسار القديم وحدَه، **بعد** فرعِ المفتاح.
       final idx = linked.indexOf('debts.getById(');
+      // م470 — والمسارُ القديمُ صار مجموعةً أعمَّ مفهرسة (`_debtsLinkedTo`)،
+      // ومسحُها الكاملُ ارتدادٌ لمعرّفٍ لا يصلح مفتاحاً وحدَه.
       expect(
-        linked.indexOf('debts.getAll()'),
+        linked.indexOf('_debtsLinkedTo('),
         greaterThan(idx),
         reason: 'المسحُ للمسار القديم (recordId/prostheticId) فقط',
       );

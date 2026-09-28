@@ -167,10 +167,15 @@ void main() {
     });
 
     test('والتوأمان يستعملان المصدرَ المذكَّر نفسَه (§17-٣)', () {
+      // تحديثُ صياغةٍ لا إضعافُ حارس (م470).
+      // م470 — المصدرُ المشتركُ صار **المقصورَ المذكَّر** (الشهرُ) مع روابطِ
+      // جدول التركيبات بالمعرّف (`prosCaseLinkTables`) — والتوأمان عليه معاً.
       for (final f in [desktop, phone]) {
-        expect(File(f).readAsStringSync().contains('moneyTablesProvider'),
-            isTrue,
+        final src = File(f).readAsStringSync();
+        expect(src.contains('monthMoneyTablesProvider('), isTrue,
             reason: '$f لا يقرأ من المصدر المذكَّر');
+        expect(src.contains('prosCaseLinkTables('), isTrue,
+            reason: '$f — روابطُ جدول التركيبات ليست من المصدر المشترك');
       }
     });
   });

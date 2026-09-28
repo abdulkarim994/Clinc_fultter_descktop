@@ -340,13 +340,72 @@ void main() {
 
     test('كلُّها على المصدر المذكَّر الكامل، ولا واحدةَ منها على صفوفِ عيادة',
         () {
+      // تحديثُ صياغةٍ لا إضعافُ حارس (م470): خرج `moneyTablesProvider` من
+      // هذه الشاشات إلى قراءاتٍ مقصورةٍ **بالمدى أو بالمعرّف** — لا بالعيادة —
+      // وكلٌّ منها يُعيد المصدرَ الكاملَ نفسَه عند إطفاء مفتاحه. فالمقصدُ
+      // المحروسُ نفسُه: لا شاشةَ ماليةً تُغذّى من صفوفِ عيادة (تُسقط الصفوفَ
+      // موروثةَ الهوية)، ولا مزوّدَ مقصورٌ يستند إليها.
+      const clinicScoped = [
+        'clinicRowsProvider',
+        'clinicPageRowsProvider',
+        'clinicsPageRowsProvider',
+      ];
+      const sources = <String, List<String>>{
+        'lib/features/finance/treasury_section.dart': [
+          'monthMoneyTablesProvider(',
+          'prosCaseLinkTables(',
+        ],
+        'lib/features/desktop/screens/treasury_desktop.dart': [
+          'monthMoneyTablesProvider(',
+          'prosCaseLinkTables(',
+        ],
+        'lib/features/finance/statement_section.dart': [
+          'statementTablesProvider(',
+        ],
+      };
+      expect(sources.keys.toSet(), finance.toSet());
       for (final f in finance) {
         final live = liveCode(f);
-        expect(live.contains('moneyTablesProvider'), isTrue,
-            reason: '$f لا يقرأ من المصدر المذكَّر');
-        expect(live.contains('clinicRowsProvider'), isFalse,
-            reason: '$f تغذّى من صفوفِ عيادةٍ — تضييقٌ يُسقط صفوفاً '
-                'موروثةَ الهوية ويغيّر رقماً مالياً');
+        for (final src in sources[f]!) {
+          expect(live.contains(src), isTrue,
+              reason: '$f لا يقرأ من المصدر المقصورِ المُثبَت ($src)');
+        }
+        for (final bad in clinicScoped) {
+          expect(live.contains(bad), isFalse,
+              reason: '$f تغذّى من صفوفِ عيادةٍ ($bad) — تضييقٌ يُسقط '
+                  'صفوفاً موروثةَ الهوية ويغيّر رقماً مالياً');
+        }
+      }
+      // والمزوّداتُ المقصورةُ نفسُها: مخرجُ طوارئها المصدرُ الكاملُ حرفياً،
+      // ولا واحدَ منها يقرأ صفوفَ عيادة.
+      for (final f in [
+        'lib/features/finance/money_tables.dart',
+        'lib/features/finance/scoped_money_reads.dart',
+      ]) {
+        final live = liveCode(f);
+        expect(live.contains('return ref.watch(moneyTablesProvider);'), isTrue,
+            reason: '$f — مخرجُ الطوارئ ليس المصدرَ الكامل');
+        for (final bad in clinicScoped) {
+          expect(live.contains(bad), isFalse, reason: '🔴 $f يقرأ $bad');
+        }
+      }
+      String body(String src, String head) {
+        final i = src.indexOf(head);
+        expect(i, isNot(-1), reason: head);
+        final rest = src.substring(i);
+        return rest.substring(0, rest.indexOf('\n});') + 4);
+      }
+
+      final mt = liveCode('lib/features/finance/money_tables.dart');
+      final sm = liveCode('lib/features/finance/scoped_money_reads.dart');
+      for (final b in [
+        body(mt, 'final rangeMoneyTablesProvider'),
+        body(sm, 'final statementTablesProvider'),
+      ]) {
+        expect(b.contains('if (!ref.watch(scopedMonthReadsProvider)) {\n'
+                '    return ref.watch(moneyTablesProvider);'),
+            isTrue,
+            reason: 'المفتاحُ مطفأٌ ⇒ المصدرُ الكاملُ نفسُه أوّلاً:\n$b');
       }
     });
   });

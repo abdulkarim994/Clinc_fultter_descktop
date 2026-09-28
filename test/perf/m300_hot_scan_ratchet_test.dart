@@ -48,10 +48,9 @@ import 'package:flutter_test/flutter_test.dart';
 ///
 /// وسببُ كلِّ بقيّةٍ مكتوبٌ — فلا يُظنّ سهواً:
 const _buildBaseline = <String, int>{
-  // تفصيلُ حالةِ التركيبات: قراءتان عند فتحِ تفاصيلِ حالةٍ. تحتاج مراجعةً
-  // عابرةً للشهور (`allPros`/`allDebts` — م157)، فتقصيرُها يُخفي دفعاتِ
-  // ديونِ الشهور السابقة. المخرجُ: مزوّدٌ مذكَّرٌ لا تضييق.
-  'features/finance/treasury_tables.dart': 2,
+  // م470 — شُطب تفصيلُ حالةِ التركيبات (`treasury_tables.dart`، كان 2):
+  // المراجعةُ العابرةُ للشهور (م157) صارت بالمعرّف من مزوّدٍ مذكَّرٍ
+  // (`prosCaseDetailTablesProvider`) — وتكافؤُه في m470_finance_scoped.
 };
 
 /// `builder:` و`StatefulBuilder` — لا تمرّ بـ`Widget build` فتفوت الفحصَ

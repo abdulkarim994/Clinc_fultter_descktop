@@ -25,7 +25,12 @@ import '../../expenses/expenses_report.dart' show expenseCategoryLabel;
 import '../../finance/analyses_filter.dart'
     show monthAnalysesRows, monthAnalysesTotals;
 import '../../finance/money_tables.dart'
-    show moneyTablesProvider, monthMoneyTablesProvider;
+    show
+        MoneyTables,
+        monthMoneyTablesProvider,
+        scopedDebtReadsProvider,
+        scopedMonthReadsProvider;
+import '../../finance/scoped_money_reads.dart' show prosCaseLinkTables;
 import '../../finance/treasury_logic.dart';
 // م168 — رؤية الشهر المركزية للتحاليل (اختفاء شامل بعد تاريخ الإيقاف).
 import '../../settings/analyses3.dart' show triVisibleInMonth;
@@ -55,6 +60,21 @@ class _DesktopTreasuryScreenState
     extends ConsumerState<DesktopTreasuryScreen> {
   /// الاختيار في وضع التفصيل: null | 'anal' | 'exp' | عيادة بسابقة c:.
   String? _sel;
+
+  /// م470 — روابطُ جدول التركيبات مذكَّرةً **بهويةِ جداول الشهر** (توأمُ
+  /// الهاتف): تتغيّر الهويةُ مع كلِّ نبضةِ بيانات أو قلبِ مفتاحَي التقصير
+  /// فقط، فإعاداتُ البناء الأخرى (اختيارٌ · تبويب) بلا استعلام.
+  MoneyTables? _linksSrc;
+  ({List<_JMap> debts, List<_JMap> prosthetics})? _links;
+  ({List<_JMap> debts, List<_JMap> prosthetics}) _prosLinks(MoneyTables tb) {
+    if (!identical(tb, _linksSrc) || _links == null) {
+      _links = prosCaseLinkTables(ref.read(reposProvider), tb,
+          scopedMonth: ref.read(scopedMonthReadsProvider),
+          scopedDebts: ref.read(scopedDebtReadsProvider));
+      _linksSrc = tb;
+    }
+    return _links!;
+  }
 
   /// تبويب تفصيل العيادة: false = الحركات، true = التركيبات.
   bool _prosTab = false;
@@ -286,7 +306,7 @@ class _DesktopTreasuryScreenState
           ? null
           : KeyedSubtree(
               key: ValueKey('tr2-detail-$effSel-$_prosTab'),
-              child: _detail(s, records, cur, effSel),
+              child: _detail(s, tb, cur, effSel),
             ),
     );
   }
@@ -322,7 +342,8 @@ class _DesktopTreasuryScreenState
   // ── لوح التفصيل ───────────────────────────────────────────────────────
 
   // م168 — البند المعروض يُمرَّر صراحةً (effSel) بدل قراءة _sel مباشرة.
-  Widget _detail(TreasurySlice s, List<_JMap> records, String cur, String sel) {
+  Widget _detail(TreasurySlice s, MoneyTables tb, String cur, String sel) {
+    final records = tb.records;
     final isClinic = sel.startsWith('c:');
     final clinic = isClinic ? sel.substring(2) : '';
     final title = isClinic
@@ -422,8 +443,10 @@ class _DesktopTreasuryScreenState
               s,
               clinic,
               // م260/ب-1 — من المصدر المذكَّر لا قراءتين كاملتين.
-              allDebts: ref.watch(moneyTablesProvider).debts,
-              allPros: ref.watch(moneyTablesProvider).prosthetics,
+              // م470 — وبالروابط لا بالتاريخ كلِّه: توأمُ الهاتف حرفياً
+              // (§17-٣)، والبرهانُ عند [prosCaseLinkTables].
+              allDebts: _prosLinks(tb).debts,
+              allPros: _prosLinks(tb).prosthetics,
               doctorPct: doctorPct,
             ),
             doctorPct: doctorPct,

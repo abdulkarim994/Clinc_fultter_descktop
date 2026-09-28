@@ -294,18 +294,22 @@ void main() {
       // الأصلي لا أضعف. فالحارسُ يفحص المقصدَ: كلُّ متغيّرٍ مربوطٌ فوق
       // الورقة، والمالُ من المذكّر، والمواعيدُ **طازجةٌ بقصد** لأنها مدخلُ
       // فحصِ التعارض (قرارُ منعٍ قاطع — انظر م231).
+      //
+      // م470 — واشتدّ مرّةً أخرى: المالُ لم يعد من الجداول الكاملة المذكّرة
+      // بل من `ApptNameRows` — صفوفُ الاسم المطلوب وحدَه، تُقرأ عند أوّلِ
+      // حاجةٍ وتُحفظ لقطةً طوالَ عمرِ الورقة (تكافؤُه في اختبار م470).
+      // فالمقصدُ نفسُه (المصدرُ مربوطٌ فوق الورقة، ولا مسحَ كاملَ لكلِّ
+      // حرف) قائمٌ، ولا جدولَ مالٍ كاملٌ يُقرأ أصلاً.
       for (final v in [
-        'final records =',
-        'final prosthetics =',
-        'final debts =',
+        'final nameRows = ApptNameRows(repos)',
         'final appointments =',
       ]) {
         expect(before.contains(v), isTrue, reason: 'مربوطٌ فوق الورقة: $v');
       }
       expect(
-        before.contains('ref.read(moneyTablesProvider)'),
-        isTrue,
-        reason: 'مالُ الورقة من المصدر المذكّر — لا مسحٌ أصلاً',
+        wizard.contains('moneyTablesProvider'),
+        isFalse,
+        reason: 'م470 — لا جداولَ مالٍ كاملةً في الورقة إطلاقاً',
       );
       expect(
         before.contains('repos.appointments.getAll()'),

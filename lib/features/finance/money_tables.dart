@@ -40,6 +40,7 @@ library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/utils/js_compat.dart' show getCurrentDate;
+import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../../data/repositories/repositories.dart' show Repositories;
 import '../../app/providers.dart';
 import '../appointments/appointments_tab.dart' show apptRevProvider;
@@ -214,6 +215,73 @@ List<Map<String, Object?>> debtsForRange(
       ])
       .cast<Map<String, Object?>>());
   return byId.values.toList();
+}
+
+/// م470 — **الديونُ غيرُ المسدَّدة** (مجموعةٌ أعمُّ مضمونة) بفهرس `status`.
+///
+/// المستهلكون يطبّقون شرطَهم الأصليَّ `d['status'] != 'paid'` على الصفّ
+/// المدموج. و`status` **عمودٌ معروفٌ** لجدول الديون، فـ`prepareForStorage`
+/// يضعه في العمود ولا يدخل الكتلةَ أبداً ⇒ قيمةُ الصفِّ المدموج هي قيمةُ
+/// العمود حرفياً، و`IS NULL OR <> 'paid'` تطابق `!= 'paid'` في دارت (null
+/// غيرُ مسدَّد). وحارسُه: `test/m470_clinic_cards_scoped_test.dart`.
+List<Map<String, Object?>> openDebtsSuperset(Repositories repos) {
+  final db = repos.db;
+  final oc = db.ownerClause();
+  // ثلاثةُ فروعٍ لا `OR` واحد: الـ`OR` مع `IS NULL` يُسقط المخطِّطَ إلى مسحٍ
+  // كامل (مقيس). و`INDEXED BY` لأن الإحصاءاتِ تجعله يمسح فرعَ `IS NULL`
+  // وهو فارغٌ غالباً؛ والفهرسُ من المخطّط الأساس فوجودُه مضمون.
+  final branches = [
+    for (final w in const [
+      "status < 'paid'",
+      "status > 'paid'",
+      'status IS NULL',
+    ])
+      'SELECT * FROM debts INDEXED BY idx_debts_status '
+          'WHERE _deleted = 0 AND $w${oc.sql}',
+  ];
+  final rows = db.query(branches.join(' UNION ALL '),
+      [for (var i = 0; i < branches.length; i++) ...oc.params]);
+  return [for (final r in rows) parseRowDataInPlace(r)];
+}
+
+/// م470 — مصدرُ **بطاقات العيادات** لشهرٍ واحد، بدل التاريخ كلِّه.
+///
+/// `clinicCards` تقرأ ثلاثةَ أشياء، وكلٌّ منها مجموعةٌ أعمُّ مضمونة هنا:
+///   • صفوفُ الشهر (مرضى · زيارات · دخل · دفعاتُ ديون): شرطُها
+///     `date.substring(0,7) == month` ⇒ كلُّ مطابقٍ في `[month, التالي)`.
+///   • `hasDebt`: دَينٌ **من أيِّ شهر** يشير إلى صفٍّ من صفوف الشهر
+///     (`recordId`/`prostheticId`) ⇒ يُجلب بالمعرّفات عبر فهرسيهما — وهو
+///     قيدُ م299 الذي أوقف الوصلَ أوّلَ مرّة: الديونُ **لا تُقصَر بالشهر**.
+///   • `cDebts`: كلُّ ديون العيادة غيرِ المسدَّدة بلا قيدِ شهر ⇒
+///     [openDebtsSuperset].
+///   و`prosIds` يصنّف صفَّ الشهر تركيبةً إن طابق معرّفَ **أيِّ** تركيبة ⇒
+///   تُضاف التركيباتُ التي تحمل معرّفَ سجلٍّ من صفوف الشهر (تصادمٌ نظريّ).
+MoneyTables clinicCardTables(Repositories repos, String month) {
+  final range = monthRange(month);
+  final records = repos.records
+      .getForRange(range.from, range.toExcl)
+      .cast<Map<String, Object?>>();
+  final monthPros = repos.prosthetics
+      .getForRange(range.from, range.toExcl)
+      .cast<Map<String, Object?>>();
+  final recIds = [for (final r in records) '${r['id']}'];
+  final pros = <Map<String, Object?>>[...monthPros];
+  final seenPros = <Object?>{for (final q in monthPros) q['id']};
+  for (final q in repos.prosthetics.getByIds(recIds)) {
+    if (seenPros.add(q['id'])) pros.add(q);
+  }
+  final ids = [...recIds, for (final q in monthPros) '${q['id']}'];
+  final byId = <Object?, Map<String, Object?>>{};
+  void take(Iterable<Map<String, Object?>> rows) {
+    for (final d in rows) {
+      byId.putIfAbsent(d['id'], () => d);
+    }
+  }
+
+  take(repos.debts.getByJsonFieldIn('recordId', ids).cast());
+  take(repos.debts.getByJsonFieldIn('prostheticId', ids).cast());
+  take(openDebtsSuperset(repos));
+  return (records: records, prosthetics: pros, debts: byId.values.toList());
 }
 
 /// م280/ي-1 — جداولُ المال **لشهرٍ واحد**: السجلاتُ والتركيباتُ من الفهرس،
