@@ -17,6 +17,8 @@
 /// الكتابة كلها عبر upsertLocal/delete ⇒ مختومة dirty وجاهزة للمزامنة.
 library;
 
+import 'dart:convert' show jsonDecode, jsonEncode;
+
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import '../../core/display_prefs.dart' show applyDisplayPrefs, k24Hour;
@@ -25,6 +27,9 @@ import 'package:flutter_riverpod/legacy.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
+import '../../data/db/local_db.dart' show parseRowDataInPlace;
+import '../../data/repositories/base_repository.dart' show BaseRepository;
+import '../../data/repositories/repositories.dart' show Repositories;
 // م212 — تنبيهُ العيادة المحميّة الموحّد (مصدرُه م210).
 import '../settings/readonly_notice.dart'
     show blockedByReadOnly, showReadOnlyClinicNotice;
@@ -39,7 +44,7 @@ import '../patients/patients_tab.dart'
 import '../patients/patients_logic.dart' show activityPageNames;
 import 'recent_patient_name_field.dart';
 import '../shell/app_shell.dart' show activeTabProvider;
-import '../finance/money_tables.dart' show moneyTablesProvider;
+import '../finance/finance_screen.dart' show financeRevProvider;
 import 'appointments_table.dart' show appointmentsTableProvider;
 import 'appointments_logic.dart';
 import 'appt_lifecycle.dart' hide JMap;
@@ -81,6 +86,220 @@ final apptClinicProvider = StateProvider<String>((ref) => '');
 /// م173 — التبويب المفتوح في شاشة الحجز (0 الجدول، 1 أرشيف اليوم،
 /// 2 القادمة) — يبقى عبر مغادرة التبويب والعودة إليه خلال الجلسة.
 final apptViewTabProvider = StateProvider<int>((ref) => 0);
+
+// ══════════ م470 — قراءاتٌ مقصورةٌ بدل `moneyTablesProvider` ══════════
+//
+// شاشاتُ الحجز كانت تراقب التاريخَ كلَّه (سجلاتٍ وتركيباتٍ وديوناً) لتقرأ
+// منه ثلاثةَ أسئلةٍ ضيّقة: «الصفوفُ الحاملةُ موعداً» و«ديونُ هذه الأسماء»
+// و«صفوفُ هذا الاسم». وعند شكلِ العشر سنين يكلّف ذلك ثوانيَ وجيجابايتين
+// بعد كلِّ حفظ. فالقاعدةُ هنا: **SQL يُحضر مجموعةً أوسعَ مضمونةً، والمرشِّحُ
+// الأصليُّ في Dart يُطبَّق عليها بلا تغيير** — فلا يتغيّر صفٌّ ولا قرش.
+//
+// وثلاثةُ شروطٍ تجعل «الأوسع» مضموناً لا مرجّحاً:
+//   • `name` و`appointment` **في الكتلة وحدَها** (لا عمودَ بهما في الجداول
+//     الثلاثة)، و`parseRowDataInPlace` يأخذهما منها ⇒ `json_extract` يرى
+//     القيمةَ نفسَها التي يراها Dart.
+//   • **الترتيبُ ترتيبُ `getAll()`** (مسحُ rowid): `phoneForName` والفرزُ
+//     بالوقت ليسا مستقرَّين حتماً، فتغيّرُ ترتيبِ المدخل قد يغيّر المعروض.
+//     ويُفرز في Dart لا بـ`ORDER BY rowid` — مقيسٌ: المخطِّطُ يُسقط الفهرسَ
+//     الجزئيَّ حينها ويمسح الجدولَ كلَّه ليتجنّب الفرز.
+//   • أيُّ خطأٍ في القراءة المقصورة (كتلةٌ تالفةٌ منعت بناءَ الفهرس في
+//     الهجرة) ⇒ **الجدولُ الكاملُ كما كان**، لا نتيجةٌ ناقصة.
+
+/// م470 — نصٌّ سليمُ الترميز (لا نصفَ بديلٍ يتيم).
+///
+/// SQLite يفكّ `"\ud800"` في الكتلة إلى بايتاتٍ غيرِ صالحة، ومعاملُ Dart
+/// يُرمَّز بديلاً (U+FFFD) ⇒ لا تطابقَ في SQL مع أنّ Dart يطابق. مقيسٌ في
+/// اختبار م470. فالاسمُ المعيبُ يسقط إلى الجدول الكامل.
+bool _m470WellFormed(String s) {
+  for (var i = 0; i < s.length; i++) {
+    final c = s.codeUnitAt(i);
+    if (c >= 0xD800 && c <= 0xDBFF) {
+      if (i + 1 < s.length) {
+        final d = s.codeUnitAt(i + 1);
+        if (d >= 0xDC00 && d <= 0xDFFF) {
+          i++;
+          continue;
+        }
+      }
+      return false;
+    }
+    if (c >= 0xDC00 && c <= 0xDFFF) return false;
+  }
+  return true;
+}
+
+/// م470 — صفوفُ [repo] المطابقةُ لأيٍّ من [wheres] (كلٌّ بمعاملاته)، مفكوكةً
+/// **بترتيب rowid** — أو `null` عند أيِّ خطأٍ فيعود المستدعي للجدول الكامل.
+List<JMap>? _m470Rows(
+    BaseRepository repo, List<(String, List<Object?>)> wheres) {
+  try {
+    final db = repo.db;
+    final oc = db.ownerClause();
+    final rows = <JMap>[];
+    for (final (where, params) in wheres) {
+      rows.addAll(db.query(
+        'SELECT rowid AS _m470_rid, * FROM ${repo.tableName} '
+        'WHERE _deleted = 0 AND $where${oc.sql}',
+        [...params, ...oc.params],
+      ));
+    }
+    rows.sort(
+        (a, b) => (a['_m470_rid'] as int).compareTo(b['_m470_rid'] as int));
+    return [for (final r in rows) parseRowDataInPlace(r..remove('_m470_rid'))];
+  } on Exception {
+    return null;
+  }
+}
+
+/// م470 — مدخلُ `buildApptMap` من [repo]: الصفوفُ التي في كتلتها
+/// `appointment` غيرُ فارغ (فهرسٌ جزئيٌّ `idx_*_jappt`).
+///
+/// أوسعُ مضمون: `buildApptMap` لا يأخذ إلا `jsTruthy(r['appointment'])`،
+/// والقيمةُ الصادقةُ ليست `null` قطعاً ⇒ `json_extract` ليس NULL.
+List<JMap> apptFlaggedRows(BaseRepository repo) =>
+    _m470Rows(repo, [
+      ("json_extract(data, '\$.appointment') IS NOT NULL", const []),
+    ]) ??
+    repo.getAll();
+
+/// م470 — صفوفُ [repo] التي `name` في كتلتها **يساوي حرفياً** أحدَ [names].
+///
+/// أوسعُ مضمون لكلِّ مرشِّحٍ يطابق `r['name'] == name` (`getPatientDebt`
+/// و`phoneForName` وآخرُ خدمة): نصٌّ يساوي نصّاً في Dart ⇔ بايتاتُ UTF-8
+/// نفسُها في SQL. وعمداً **بلا `trim`** — بخلاف `getByBlobNames` الذي
+/// يقصّ المسافات فيُسقط ديْنَ «علي » عن صاحب الموعد «علي ».
+List<JMap> apptRowsForNames(BaseRepository repo, Iterable<String> names) {
+  final want = names.toSet().toList();
+  if (want.isEmpty) return const [];
+  if (!want.every(_m470WellFormed)) return repo.getAll();
+  const chunk = 500; // حدُّ متغيّرات SQLite
+  return _m470Rows(repo, [
+        for (var i = 0; i < want.length; i += chunk)
+          () {
+            final slice = want.sublist(
+                i, i + chunk > want.length ? want.length : i + chunk);
+            return (
+              "json_extract(data, '\$.name') IN "
+                  '(${List.filled(slice.length, '?').join(',')})',
+              slice,
+            );
+          }(),
+      ]) ??
+      repo.getAll();
+}
+
+/// م470 — بذورُ اقتراحِ الأسماء: **أوّلُ صفٍّ لكلِّ قيمةِ `name` خام**
+/// بترتيب rowid، مختزلاً إلى `{'name': القيمة}`.
+///
+/// `apptNameSuggestions` يبني مجموعةً مرتّبةً بأوّلِ ظهورٍ لكلِّ نصّ؛ وأوّلُ
+/// ظهورٍ لأيِّ نصٍّ هو أصغرُ rowid في مجموعةِ قيمته الخام ⇒ البذورُ تعطي
+/// المجموعةَ نفسَها بالترتيب نفسِه. والتجميعُ على **النصِّ الخام للقيمة**
+/// (`->` يرجعه حرفياً، ومقيسٌ في اختبار م470) ثم `jsonDecode` في Dart —
+/// فالقيمةُ مفكوكةٌ بمفكّك Dart نفسِه لا بمفكّك SQLite. والاسمُ الضبابيُّ
+/// لا يُضيَّق بفهرس، فهذا مسحٌ بلا خرائطَ صفوفٍ لا قراءةٌ مقصورة.
+///
+/// و**`json_valid` قبل `->`** (داخل `CASE` ليُضمن الترتيب): SQLite يقبل
+/// JSON5 (`{name:'x'}`) ويُرجع منه اسماً، بينما `jsonDecode` يرفضه فلا يرى
+/// Dart فيه اسماً — مقيسٌ في اختبار م470. والكتلةُ التالفةُ تُتخطّى كما
+/// يتخطّاها `parseRowDataInPlace`، لا تُسقط القراءةَ كلَّها إلى الجدول الكامل.
+List<JMap> apptNameSeedRows(BaseRepository repo) {
+  try {
+    final db = repo.db;
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT MIN(rowid) AS rid, '
+      "CASE WHEN json_valid(data) THEN data -> '\$.name' END AS tok "
+      'FROM ${repo.tableName} '
+      "WHERE _deleted = 0 AND typeof(data) = 'text'${oc.sql} GROUP BY tok",
+      oc.params,
+    );
+    rows.sort((a, b) => (a['rid'] as int).compareTo(b['rid'] as int));
+    return [
+      for (final r in rows)
+        if (r['tok'] != null) {'name': jsonDecode(r['tok'] as String)},
+    ];
+  } on Exception {
+    return repo.getAll();
+  }
+}
+
+/// م470 — الصفوفُ الحاملةُ موعداً من السجلات والتركيبات، لـ`buildApptMap`.
+///
+/// يراقب **نبضاتِ `moneyTablesProvider` الثلاثَ نفسَها** ⇒ يُبطَل في
+/// اللحظات نفسِها (ومنها `apptRev` وحدَه — درسُ م231).
+final apptFlaggedTablesProvider =
+    Provider.autoDispose<({List<JMap> records, List<JMap> prosthetics})>(
+        (ref) {
+  ref.watch(patientsRevProvider);
+  ref.watch(financeRevProvider);
+  ref.watch(apptRevProvider);
+  final repos = ref.watch(reposProvider);
+  return (
+    records: apptFlaggedRows(repos.records),
+    prosthetics: apptFlaggedRows(repos.prosthetics),
+  );
+});
+
+/// م470 — مفتاحُ [apptDebtsForNamesProvider]: قائمةٌ مرتّبةٌ بلا تكرار،
+/// بـJSON كي ترجع الأسماءُ حرفياً أيّاً كانت محارفُها.
+String apptNamesKey(Iterable<String> names) =>
+    jsonEncode(names.toSet().toList()..sort());
+
+/// م470 — ديونُ أسماءٍ معروضةٍ بعينها (مفتاحُها [apptNamesKey]) بدل جدول
+/// الديون كلِّه، ولنفس النبضات الثلاث.
+final apptDebtsForNamesProvider =
+    Provider.autoDispose.family<List<JMap>, String>((ref, key) {
+  ref.watch(patientsRevProvider);
+  ref.watch(financeRevProvider);
+  ref.watch(apptRevProvider);
+  final names = (jsonDecode(key) as List).cast<String>();
+  return apptRowsForNames(ref.watch(reposProvider).debts, names);
+});
+
+/// م470 — دينُ صاحبِ موعدٍ عند فتح قائمته: `getPatientDebt` نفسُه على
+/// ديونِ اسمه وحدَه (قراءةٌ لحظيةٌ كما كانت `ref.read` للجداول).
+num apptPatientDebt(Repositories repos, String name, {Object? phone}) =>
+    getPatientDebt(apptRowsForNames(repos.debts, [name]), name, phone: phone);
+
+/// م470 — صفوفُ الأسماء لنموذجَي الحجز: تُقرأ عند أوّلِ حاجةٍ لكلِّ اسم ثم
+/// تُحفظ طوالَ عمرِ النموذج (لقطةٌ كما كانت لقطةُ م220).
+class ApptNameRows {
+  ApptNameRows(this._repos);
+
+  final Repositories _repos;
+  final _byName = <String,
+      ({List<JMap> records, List<JMap> prosthetics, List<JMap> debts})>{};
+  ({List<JMap> records, List<JMap> prosthetics})? _seed;
+
+  /// صفوفُ [name] حرفياً من الجداول الثلاثة، بترتيب `getAll()`.
+  ({List<JMap> records, List<JMap> prosthetics, List<JMap> debts}) forName(
+          String name) =>
+      _byName.putIfAbsent(
+          name,
+          () => (
+                records: apptRowsForNames(_repos.records, [name]),
+                prosthetics: apptRowsForNames(_repos.prosthetics, [name]),
+                debts: apptRowsForNames(_repos.debts, [name]),
+              ));
+
+  /// `phoneForName` نفسُه على صفوفِ الاسم.
+  String phoneFor(String name, List<JMap> appointments) {
+    final t = forName(name);
+    return phoneForName(name,
+        records: t.records,
+        prosthetics: t.prosthetics,
+        debts: t.debts,
+        appointments: appointments);
+  }
+
+  /// بذورُ `apptNameSuggestions` ([apptNameSeedRows]) — عند أوّلِ حرفين.
+  ({List<JMap> records, List<JMap> prosthetics}) get nameSeed =>
+      _seed ??= (
+        records: apptNameSeedRows(_repos.records),
+        prosthetics: apptNameSeedRows(_repos.prosthetics),
+      );
+}
 
 class AppointmentsTab extends ConsumerStatefulWidget {
   const AppointmentsTab(
@@ -354,10 +573,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     ref.watch(apptClinicProvider);
     // م231 — مصدرانِ مذكّران: نقرةُ اليوم لا تقرأ صفاً واحداً.
     final appointments = ref.watch(appointmentsTableProvider);
-    final tb = ref.watch(moneyTablesProvider);
-    final records = tb.records;
-    final prosthetics = tb.prosthetics;
-    final debts = tb.debts;
+    // م470 — الصفوفُ الحاملةُ موعداً وحدَها، لا التاريخُ كلُّه.
+    final flagged = ref.watch(apptFlaggedTablesProvider);
     final cfg = ref.watch(appConfigProvider);
     applyDisplayPrefs(cfg);
     final centerName = '${jsOr(cfg['centerName'], 'المركز')}';
@@ -376,8 +593,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     });
     final apptMap = buildApptMap(
       appointments: appointments,
-      records: records,
-      prosthetics: prosthetics,
+      records: flagged.records,
+      prosthetics: flagged.prosthetics,
     );
 
     // صفوف اليوم المختار للعيادة الحالية — مرتبةً بالوقت (بلا وقتٍ آخراً).
@@ -391,6 +608,10 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
         return ta.compareTo(tb);
       });
     final (active, archived) = splitDayRows(dayAll);
+    // م470 — الديونُ لا تُستشار إلا بأسماء صفوف `active` (ورقةُ الإجراءات
+    // السريعة ← `getPatientDebt`) ⇒ ديونُ هذه الأسماء أوسعُ مضمون.
+    final debts = ref.watch(apptDebtsForNamesProvider(
+        apptNamesKey([for (final a in active) '${a['name'] ?? ''}'])));
     final upcoming = upcomingForClinic(apptMap, filterKey, today: today);
     final needClinic = clinicRequired(cfg) && clinic.isEmpty;
 
@@ -1805,10 +2026,10 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     // (`Navigator.pop` ثم `_bump`) — فلا تحتاج الورقةُ يوماً أن ترى صفاً
     // كُتب في عمرها. والاقتراحاتُ نفسُها من نفسِ الصفوف ⇒ نتيجةٌ مطابقة.
     final repos = ref.read(reposProvider);
-    final wTb = ref.read(moneyTablesProvider);
-    final records = wTb.records;
-    final prosthetics = wTb.prosthetics;
-    final debts = wTb.debts;
+    // م470 — لا جداولَ كاملة: الورقةُ لا تسأل المالَ إلا «صفوفَ هذا الاسم»
+    // (`phoneForName` وآخرُ خدمة، وكلاهما بتطابقٍ تامٍّ للاسم) ⇒ تُقرأ
+    // صفوفُ كلِّ اسمٍ عند أوّلِ حاجةٍ وتبقى لقطةً طوالَ عمرِ الورقة.
+    final nameRows = ApptNameRows(repos);
     // م231 — طازجةٌ بقصد: مدخلُ فحصِ التعارض والاستراحة (انظر نظيرَه
     // المكتبيَّ). قراءةٌ واحدةٌ عند فتح الورقة لا وزنَ لها.
     final appointments = repos.appointments.getAll();
@@ -1876,11 +2097,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
               for (final nm in names)
                 {
                   'name': nm,
-                  'phone': phoneForName(nm,
-                      records: records,
-                      prosthetics: prosthetics,
-                      debts: debts,
-                      appointments: appointments),
+                  'phone': nameRows.phoneFor(nm, appointments),
                 },
             ];
           }
@@ -1889,15 +2106,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             setSheet(() {
               nameCtl.text = selectedName;
               suggestions = [];
-              final phone = phoneForName(selectedName,
-                  records: records,
-                  prosthetics: prosthetics,
-                  debts: debts,
-                  appointments: appointments);
+              final phone = nameRows.phoneFor(selectedName, appointments);
               if (phone.isNotEmpty) phoneCtl.text = phone;
               if (serviceCtl.text.trim().isEmpty) {
                 final recs = [
-                  for (final r in records)
+                  for (final r in nameRows.forName(selectedName).records)
                     if (r['name'] == selectedName && jsTruthy(r['service'])) r,
                 ]..sort((a, b) => '${b['date'] ?? ''}'
                     .compareTo('${a['date'] ?? ''}'));

@@ -40,7 +40,6 @@ import '../../../data/repositories/patients_repository.dart'
     show patientKeyFor, clinicKeyFor;
 import '../../appointments/appointments_table.dart'
     show appointmentsTableProvider;
-import '../../finance/money_tables.dart' show moneyTablesProvider;
 import '../../appointments/appointments_logic.dart';
 import '../../appointments/appt_lifecycle.dart'
     show
@@ -58,7 +57,13 @@ import '../../appointments/appt_lifecycle.dart'
         nextApptStatus,
         overlappingRow; // م169/ب — كشف التعارض (توأم معالج الهاتف)
 import '../../appointments/appointments_tab.dart'
-    show apptBookDraftProvider, apptGoDayProvider, apptRevProvider;
+    show
+        ApptNameRows,
+        apptBookDraftProvider,
+        apptFlaggedTablesProvider,
+        apptGoDayProvider,
+        apptPatientDebt,
+        apptRevProvider;
 import '../../patients/patients_tab.dart' show patientsRevProvider;
 import '../desktop_shell.dart' show desktopTabProvider;
 import 'records_desktop.dart' show desktopPatientOpenRequestProvider;
@@ -193,7 +198,8 @@ class _DesktopAppointmentsScreenState
   /// خريطة المواعيد الكاملة (توأم build في الهاتف) — لعرض القائمة اليمنى:
   /// تدمج مصادر القراءة الثلاثة عبر buildApptMap حرفياً.
   Map<String, List<JMap>> _apptMap() {
-    final tb = ref.watch(moneyTablesProvider);
+    // م470 — الصفوفُ الحاملةُ موعداً وحدَها (`buildApptMap` لا يأخذ غيرَها).
+    final tb = ref.watch(apptFlaggedTablesProvider);
     return buildApptMap(
       appointments: ref.watch(appointmentsTableProvider),
       records: tb.records,
@@ -647,8 +653,9 @@ class _DesktopAppointmentsScreenState
     final next = nextApptStatus(status);
     final centerName = '${ref.read(appConfigProvider)['centerName'] ?? 'المركز'}';
     final currency = ref.read(currencyProvider);
-    final debt = getPatientDebt(ref.read(moneyTablesProvider).debts,
-        name, phone: row['phone']);
+    // م470 — ديونُ هذا الاسم وحدَه (`getPatientDebt` يطابق الاسمَ حرفياً).
+    final debt =
+        apptPatientDebt(ref.read(reposProvider), name, phone: row['phone']);
     return [
       if (phone.isNotEmpty) ...[
         CtxItem('اتصال',
@@ -890,9 +897,8 @@ class _DesktopAppointmentsScreenState
       builder: (_) => _AppointmentForm(
         editing: editing,
         // اقتراحات الأسماء وتعبئة الهاتف من نفس مصادر الهاتف.
-        records: ref.read(moneyTablesProvider).records,
-        prosthetics: ref.read(moneyTablesProvider).prosthetics,
-        debts: ref.read(moneyTablesProvider).debts,
+        // م470 — صفوفُ الاسم وبذورُ الاقتراح عند الحاجة، لا جداولَ كاملة.
+        nameRows: ApptNameRows(ref.read(reposProvider)),
         // م231 — **قراءةٌ طازجةٌ بقصد، لا مذكّرة.**
         //
         //   هذه القائمةُ مدخلُ **فحصِ التعارضِ والاستراحة** — قرارُ منعٍ
@@ -2210,9 +2216,7 @@ class _FormResult {
 class _AppointmentForm extends StatefulWidget {
   const _AppointmentForm({
     required this.editing,
-    required this.records,
-    required this.prosthetics,
-    required this.debts,
+    required this.nameRows,
     required this.appointments,
     required this.clinics,
     required this.defaultDate,
@@ -2233,9 +2237,9 @@ class _AppointmentForm extends StatefulWidget {
   final String? lockedClinic;
 
   final JMap? editing;
-  final List<JMap> records;
-  final List<JMap> prosthetics;
-  final List<JMap> debts;
+
+  /// م470 — مصدرُ الاقتراح والهاتف بدل الجداول الثلاثة الكاملة.
+  final ApptNameRows nameRows;
   final List<JMap> appointments;
   final String defaultDate;
 
@@ -2443,8 +2447,15 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                         labelText:
                             _isBreak ? 'اسم الاستراحة (اختياري)' : 'اسم المريض *'),
                     onChanged: (v) => setState(() {
-                      _suggestions = apptNameSuggestions(
-                          v, widget.records, widget.prosthetics);
+                      // م470 — أقلُّ من حرفين ⇒ لا اقتراح (أوّلُ سطرٍ في
+                      // `apptNameSuggestions` نفسِه)، فلا تُمسح البذورُ لها.
+                      final seed = v.trim().length < 2
+                          ? null
+                          : widget.nameRows.nameSeed;
+                      _suggestions = seed == null
+                          ? const []
+                          : apptNameSuggestions(
+                              v, seed.records, seed.prosthetics);
                     }),
                   ),
                 ),
@@ -2482,11 +2493,8 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                         onPressed: () => setState(() {
                           _nameCtl.text = s;
                           _suggestions = [];
-                          final phone = phoneForName(s,
-                              records: widget.records,
-                              prosthetics: widget.prosthetics,
-                              debts: widget.debts,
-                              appointments: widget.appointments);
+                          final phone = widget.nameRows
+                              .phoneFor(s, widget.appointments);
                           if (phone.isNotEmpty) _phoneCtl.text = phone;
                         }),
                       ),

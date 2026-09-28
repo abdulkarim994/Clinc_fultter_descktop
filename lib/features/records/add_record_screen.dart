@@ -47,6 +47,9 @@ import '../finance/money_tables.dart'
         scopedDayReadsProvider;
 import '../patients/patients_logic.dart'
     show IdentityIndex, distinctIdentityPhones;
+import '../patients/patient_identity_guard.dart' show identityLinkTargets;
+import '../appointments/appointments_tab.dart' show apptRevProvider;
+import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../patients/patients_tab.dart'
     show addVisitDraftProvider, patientsRevProvider;
 import '../print/treatment_tables.dart' show formatNumber;
@@ -100,6 +103,144 @@ Map<String, Object?>? visitSelectionRow(
     throw ArgumentError('يوجد أكثر من ملف بهذا الاسم والهاتف — تعذّر تحديد الملف. راجع هوية المريض قبل الحفظ');
   }
   return rows.isEmpty ? null : Map<String, Object?>.from(rows.single);
+}
+
+// ── م470 — قراءاتٌ مقصورةٌ لشاشة الإدخال بدل `moneyTablesProvider` ────────
+//
+//  كلُّ دالّةٍ هنا تُرجع **مجموعةً أعمَّ مضمونة** من الصفوف التي يقبلها شرطُ
+//  المستهلك الأصليّ، وبعضويةِ `getAll()` نفسِها (`_deleted = 0` + الحساب)
+//  وبترتيبها الفعليّ (rowid) — ثم يبقى الحكمُ لمنطق Dart الأصليّ بلا تعديل.
+//  و`date`/`patient_name` عمودان معروفان للسجلات والتركيبات ⇒ يضعهما
+//  `prepareForStorage` في العمود ولا يدخلان الكتلة (قاعدةُ م279 نفسُها).
+
+/// صفوفٌ حيّةٌ بشرطٍ مفهرس، **بترتيب rowid** (ترتيبُ `getAll()` — مسحُ
+/// الجدول). والترتيبُ شرطُ تكافؤ: التجميعُ بأول ظهور، و`sort` غيرُ مستقرّ.
+List<JMap> entryLiveRows(
+  Repositories repos,
+  String table,
+  String where,
+  List<Object?> params,
+) {
+  final db = repos.db;
+  final oc = db.ownerClause();
+  final rows = db.query(
+    'SELECT * FROM $table WHERE _deleted = 0 AND ($where)${oc.sql} '
+    'ORDER BY rowid',
+    [...params, ...oc.params],
+  );
+  return [for (final r in rows) parseRowDataInPlace(r)];
+}
+
+/// اليومُ التالي لـ`YYYY-MM-DD` (حدٌّ أعلى غيرُ شامل)، أو null لغير ذلك.
+/// ويُشترط أن يكون **أكبرَ معجمياً** من [day] — وإلا فليس حدّاً أعمّ.
+String? entryNextDay(String day) {
+  final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(day);
+  if (m == null) return null;
+  final d = DateTime.utc(
+      int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!) + 1);
+  final out = '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+  return out.compareTo(day) > 0 ? out : null;
+}
+
+/// «كشف الحساب» `[from..to]` — شرطُ الأصل (`incomeByClinicRange`) على
+/// `date` وحدَه: `from <= date <= to` ⊂ `from <= date < اليومِ التالي`.
+({List<JMap> records, List<JMap> prosthetics}) entryIncomeRangeTables(
+  Repositories repos,
+  String from,
+  String to,
+) {
+  final toExcl = entryNextDay(to);
+  if (from.isEmpty || toExcl == null) {
+    // مدىً لا نفهمه ⇒ السلوكُ القديم حرفياً (الجدولان كاملين).
+    return (
+      records: repos.records.getAll().cast<JMap>(),
+      prosthetics: repos.prosthetics.getAll().cast<JMap>(),
+    );
+  }
+  const w = 'date >= ? AND date < ?';
+  return (
+    records: entryLiveRows(repos, 'records', w, [from, toExcl]),
+    prosthetics: entryLiveRows(repos, 'prosthetics', w, [from, toExcl]),
+  );
+}
+
+/// م470 — تركيباتُ «حارس السميّين»: شرطُ الأصل
+/// `'${p['patient_name'] ?? p['name'] ?? ''}' == nm` ⇒ إمّا العمودُ يساوي
+/// [nm] أو الاسمُ في الكتلة نصُّه [nm] — والأخيرُ قد يكون عدداً/منطقياً
+/// نصُّه في Dart [nm] فتُضاف صيغتُه في SQL. وكلاهما مفهرس.
+List<JMap> twinProstheticsSuperset(Repositories repos, String nm) {
+  final vals = <Object?>[
+    nm,
+    if (num.tryParse(nm) case final num n) n,
+    if (nm == 'true') 1,
+    if (nm == 'false') 0,
+  ];
+  final marks = List.filled(vals.length, '?').join(',');
+  return entryLiveRows(
+    repos,
+    'prosthetics',
+    "patient_name = ? OR json_extract(data, '\$.name') IN ($marks)",
+    [nm, ...vals],
+  );
+}
+
+/// م470 — [IdentityIndex] نفسُه على **إغلاقِ الروابط** بدل الجداول كاملةً.
+///
+/// `phoneOf` لا يلمس الجداول إلا بالبحث بالمعرّف على [IdentityIndex.linkKeys]
+/// ⇒ كلُّ صفٍّ يمكن أن يُسأل عنه = سلسلةُ روابطٍ تبدأ من [rows]. فنجلبها
+/// بالمعرّف (`getByIds`: عضويةُ getAll نفسُها) حتى الإغلاق. وتركيباتُ
+/// [pros] تدخل الفهرسَ **بكائناتها نفسِها** كما كانت (صفوفُ الحارس منها)،
+/// فيبقى فحصُ `identical` كما كان؛ والسجلاتُ والديونُ كائناتٌ مستقلة عن
+/// صفوف [rows] — كما كانت أيضاً (تلك من `getByPatient`).
+IdentityIndex twinIdentityIndex(
+  Repositories repos,
+  List<JMap> rows,
+  List<JMap> pros,
+) {
+  final byTable = <String, Map<String, JMap>>{
+    'records': {},
+    'prosthetics': {for (final p in pros) '${p['id']}': p},
+    'debts': {},
+  };
+  final probed = <String, Set<String>>{
+    for (final e in byTable.entries) e.key: {...e.value.keys},
+  };
+  var frontier = <JMap>[...rows, ...pros];
+  while (frontier.isNotEmpty) {
+    final want = <String, Set<String>>{
+      for (final t in byTable.keys) t: <String>{},
+    };
+    for (final r in frontier) {
+      for (final k in IdentityIndex.linkKeys) {
+        final id = '${r[k] ?? ''}';
+        if (id.isEmpty || id == 'null') continue;
+        final t = identityLinkTargets[k]!;
+        if (probed[t]!.add(id)) want[t]!.add(id);
+      }
+    }
+    frontier = [];
+    for (final e in want.entries) {
+      if (e.value.isEmpty) continue;
+      final repo = switch (e.key) {
+        'records' => repos.records,
+        'prosthetics' => repos.prosthetics,
+        _ => repos.debts,
+      };
+      for (final row in repo.getByIds(e.value).cast<JMap>()) {
+        final id = '${row['id']}';
+        if (byTable[e.key]!.containsKey(id)) continue;
+        byTable[e.key]![id] = row;
+        frontier.add(row);
+      }
+    }
+  }
+  return IdentityIndex(
+    byTable['records']!.values.toList(),
+    byTable['prosthetics']!.values.toList(),
+    byTable['debts']!.values.toList(),
+  );
 }
 
 /// config.labs — كما في labsList computed.
@@ -637,24 +778,34 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   }
 
   // ── الاقتراحات (الهاتف أولاً + الاسم) ──
+  // م470 — فهرسُ الاقتراحات لهذه الشاشة (يُحرَّر معها). كان المصدرُ
+  // `moneyTablesProvider` (التاريخُ كلُّه في الذاكرة) — والناتجُ نفسُه حرفياً.
+  EntrySuggestIndex? _suggestIx;
+
+  EntrySuggestIndex get _suggest {
+    final repos = ref.read(reposProvider);
+    final cur = _suggestIx;
+    if (cur != null && identical(cur.repos, repos)) return cur;
+    return _suggestIx = EntrySuggestIndex(repos);
+  }
+
+  /// نبضاتُ البيانات نفسُها التي كانت تُبطل المصدرَ الكامل ⇒ حدُّ التقادم هو هو.
+  Object get _dataRev => (
+        ref.read(patientsRevProvider),
+        ref.read(financeRevProvider),
+        ref.read(apptRevProvider),
+      );
+
   void _refreshNameSuggestions(String q) {
     _clearVisitSelection();
     _refreshFileCode();
-    // م231 — المصدرُ المذكّرُ المشترك بدل ثلاثِ قراءاتٍ كاملةٍ **لكلِّ حرف**.
-    final tb = ref.read(moneyTablesProvider);
     setState(() {
       if (selectedPatient.isNotEmpty && q.trim() != selectedPatient.trim()) {
         selectedPatient = ''; // فكّ الربط عند تغيير الاسم (الحارس).
       }
       suggestions = q.trim().length < 2
           ? const []
-          : localNameSearch(
-              q,
-              selectedClinic: clinic,
-              records: tb.records,
-              prosthetics: tb.prosthetics,
-              debts: tb.debts,
-            );
+          : _suggest.names(q, selectedClinic: clinic, revKey: _dataRev);
     });
   }
 
@@ -662,14 +813,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     _clearVisitSelection();
     selectedPatient = '';
     _refreshFileCode();
-    final tb = ref.read(moneyTablesProvider);
-    final found = phoneFirstSearch(
-      phone,
-      selectedClinic: clinic,
-      records: tb.records,
-      prosthetics: tb.prosthetics,
-      debts: tb.debts,
-    );
+    final found =
+        _suggest.phones(phone, selectedClinic: clinic, revKey: _dataRev);
     if (found.isNotEmpty || suggestions.isNotEmpty) {
       setState(() => suggestions = found);
     }
@@ -791,11 +936,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // البدء، فما طابق أبداً هويةَ مريضٍ قائم ⇒ حوار «سميّ جديد» كذباً
     // للمريض نفسه.
     final typedPhone = normPhone(phoneCtl.text);
-    final twinTb = ref.read(moneyTablesProvider);
+    // م470 — تركيباتُ الاسم بالفهرس (مجموعةٌ أعمّ) بدل الجدول كاملاً، والشرطُ
+    // الأصليُّ أدناه يحكم عليها كما هو.
+    final twinPros = twinProstheticsSuperset(repos, nm);
     final rows = <Map<String, Object?>>[
       for (final r in repos.records.getByPatient(nm))
         if ('${r['clinic'] ?? ''}' == clinic) r,
-      for (final p in twinTb.prosthetics)
+      for (final p in twinPros)
         if ('${p['patient_name'] ?? p['name'] ?? ''}' == nm &&
             '${p['clinic'] ?? ''}' == clinic)
           p,
@@ -805,13 +952,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     if (rows.isEmpty) return true;
     // م181 — قرار التوأمة بالحلّال الموروث: دفعةُ ما قبل م181 بلا هاتفٍ
     // تُحلّ لهوية أصلها فلا تُحسب «بلا هاتف» زوراً.
-    final phones = distinctIdentityPhones(
-        rows,
-        IdentityIndex(
-          twinTb.records,
-          twinTb.prosthetics,
-          twinTb.debts,
-        ));
+    // م470 — الفهرسُ نفسُه على إغلاق روابط الصفوف لا على الجداول كاملةً.
+    final phones =
+        distinctIdentityPhones(rows, twinIdentityIndex(repos, rows, twinPros));
 
     if (typedPhone.isEmpty) {
       if (phones.isEmpty) return true; // كلاهما بلا هاتف — نفس الملف كما كان.
@@ -3551,10 +3694,23 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   // ═══ لوحات تفصيل العدادات ═══
 
   void _openSheet(String kind) {
-    final tb = ref.read(moneyTablesProvider);
-    final records = tb.records;
-    final prosthetics = tb.prosthetics;
-    final debts = tb.debts;
+    // م470 — كلُّ لوحةٍ بمداها المفهرس لا بالتاريخ كلِّه: «مرضى اليوم»
+    // يقرأ `date == اليوم` من السجلات والتركيبات، و«دين اليوم» `date ==
+    // اليوم` من كتلة الديون (فهرسُ م225) — وهما شرطا منطقهما الأصليّ
+    // حرفياً، بترتيب rowid. و«كشف الحساب» يجلب مداه عند كلِّ تغيير.
+    final repos = ref.read(reposProvider);
+    final today = getCurrentDate();
+    final isPatients = kind == 'patients';
+    final records = isPatients
+        ? entryLiveRows(repos, 'records', 'date = ?', [today])
+        : const <JMap>[];
+    final prosthetics = isPatients
+        ? entryLiveRows(repos, 'prosthetics', 'date = ?', [today])
+        : const <JMap>[];
+    final debts = kind != 'income' && !isPatients
+        ? entryLiveRows(
+            repos, 'debts', "json_extract(data, '\$.date') = ?", [today])
+        : const <JMap>[];
     final cur = ref.read(currencyProvider);
     final n = formatNumber;
 
@@ -3579,8 +3735,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
         builder: (_) => _IncomeStatementSheet(
-          records: records,
-          prosthetics: prosthetics,
+          load: (from, to) => entryIncomeRangeTables(repos, from, to),
           clinics: clinics,
           payments: payments,
           currency: cur,
@@ -3837,15 +3992,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 ///  الإجمالي `sheet-income-total` القديم بعينه فلا يمسّ اختبار م23.
 class _IncomeStatementSheet extends StatefulWidget {
   const _IncomeStatementSheet({
-    required this.records,
-    required this.prosthetics,
+    required this.load,
     required this.clinics,
     required this.payments,
     required this.currency,
   });
 
-  final List<Map<String, Object?>> records;
-  final List<Map<String, Object?>> prosthetics;
+  /// م470 — صفوفُ المدى `[from..to]` (مجموعةٌ أعمُّ مضمونة لشرط
+  /// `incomeByClinicRange`) بدل الجدولين كاملين في الذاكرة.
+  final ({List<JMap> records, List<JMap> prosthetics}) Function(
+      String from, String to) load;
   final List<String> clinics;
   final List<String> payments;
   final String currency;
@@ -3857,6 +4013,18 @@ class _IncomeStatementSheet extends StatefulWidget {
 class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
   late String _from;
   late String _to;
+
+  // م470 — آخرُ مدىً جُلب وصفوفُه: يُعاد الجلبُ عند تغيّر المدى فقط.
+  (String, String)? _loadedRange;
+  ({List<JMap> records, List<JMap> prosthetics})? _loaded;
+
+  ({List<JMap> records, List<JMap> prosthetics}) get _tables {
+    final range = (_from, _to);
+    final cached = _loaded;
+    if (cached != null && _loadedRange == range) return cached;
+    _loadedRange = range;
+    return _loaded = widget.load(_from, _to);
+  }
   String? _clinic; // null = الكل
   String? _payment; // null = الكل
 
@@ -4008,9 +4176,10 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
   Widget build(BuildContext context) {
     final n = formatNumber;
     final cur = widget.currency;
+    final src = _tables;
     final groups = incomeByClinicRange(
-      widget.records,
-      widget.prosthetics,
+      src.records,
+      src.prosthetics,
       from: _from,
       to: _to,
       clinic: _clinic,
