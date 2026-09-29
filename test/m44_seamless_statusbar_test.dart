@@ -58,10 +58,18 @@ void main() {
       'services': ['حشو'],
       'payments': ['كاش'],
     });
+    repos.patients.upsertLocal({
+      'id': 'p-salem',
+      'name': 'سالم',
+      'phone': '0911111111',
+      'clinic': 'ع1',
+    });
     repos.records.upsertLocal({
       'id': 'r1',
+      'patient_id': 'p-salem',
       'name': 'سالم',
       'patient_name': 'سالم',
+      'phone': '0911111111',
       'clinic': 'ع1',
       'service': 'حشو',
       'date': '2026-07-20',
@@ -106,10 +114,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.enterText(find.byKey(const Key('patient-search')), 'سالم');
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(
-      find.byKey(const Key('patient-card-سالم')),
-      warnIfMissed: false,
+    final patientCard = find.byWidgetPredicate(
+      (widget) =>
+          widget.key is ValueKey<String> &&
+          (widget.key! as ValueKey<String>).value.startsWith('patient-card-سالم'),
     );
+    await tester.ensureVisible(patientCard);
+    await tester.pump();
+    await tester.tap(patientCard);
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -122,11 +134,10 @@ void main() {
       closeTo(40, .5),
       reason: 'الشريحة بارتفاع شريط النظام تماماً',
     );
-    final capBox = tester.widget<Container>(cap);
-    expect(
-      (capBox.decoration as BoxDecoration).gradient,
-      BrandColors.brandGradient,
-      reason: 'شريحة الملف بتدرج الهوية نفسه',
-    );
+    final capDecoration = tester.widget<Container>(cap).decoration! as BoxDecoration;
+    expect(capDecoration.gradient, isNull,
+        reason: 'في المظهر الكلاسيكي لا نضيف تدرجاً فوق الشريط');
+    expect(capDecoration.color, BrandColors.paper,
+        reason: 'الشريحة تملأ منطقة الشريط بلون سطح المظهر الكلاسيكي');
   });
 }
