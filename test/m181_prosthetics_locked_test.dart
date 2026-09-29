@@ -85,8 +85,17 @@ void main() {
       expect(find.text(kVariablePriceLabel), findsOneWidget);
       // صفان حرّان فقط (0 و1) — لا ثالث.
       expect(find.byKey(const Key('gate-svc-name-2')), findsNothing);
-      await tester.tap(find.byKey(const Key('gate-services-next')));
+      await tester.enterText(find.byKey(const Key('gate-svc-name-0')), 'حشو');
+      final next = find.byKey(const Key('gate-services-next'));
+      await tester.ensureVisible(next);
       await tester.pump();
+      await tester.tap(next);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      final ratesSkip = find.byKey(const Key('gate-rates-skip'));
+      await tester.ensureVisible(ratesSkip);
+      await tester.pump();
+      await tester.tap(ratesSkip);
       await tester.pump(const Duration(milliseconds: 350));
       final cfg = readCfg();
       final services = (cfg['services'] as List).cast<String>();
@@ -101,7 +110,10 @@ void main() {
       await bootFresh(tester);
       await tester.enterText(
           find.byKey(const Key('gate-svc-name-0')), 'تركيبات');
-      await tester.tap(find.byKey(const Key('gate-services-next')));
+      final next = find.byKey(const Key('gate-services-next'));
+      await tester.ensureVisible(next);
+      await tester.pump();
+      await tester.tap(next);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.byKey(const Key('gate-error')), findsOneWidget);
