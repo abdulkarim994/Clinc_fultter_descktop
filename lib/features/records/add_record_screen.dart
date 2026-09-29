@@ -19,7 +19,10 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../../core/device/hardware_id.dart' show HardwareId;
 import '../patients/file_code_field.dart'
-    show FileCodeBox, applyFileCodeAfterSave, nextFreeFileCode,
+    show
+        FileCodeBox,
+        applyFileCodeAfterSave,
+        nextFreeFileCode,
         suggestedFileCode;
 import '../desktop/widgets/add_record_dock.dart'
     show addRecordDockProvider, AddRecordDockRequest;
@@ -31,10 +34,7 @@ import '../../core/widgets/locked_field.dart' show kReviewLockedMsg;
 import '../../core/widgets/fast_pick_sheet.dart' show showFastPickSheet;
 import 'record_entry_pins.dart';
 import '../../core/locked_services.dart'
-    show
-        isDocumentationOnly,
-        kVariablePriceServices,
-        visibleServices;
+    show isDocumentationOnly, kVariablePriceServices, visibleServices;
 import '../../core/utils/js_compat.dart';
 import '../../data/rates/rate_snapshot.dart';
 import '../../core/utils/ar_normalize.dart' show arNorm, normPhone;
@@ -86,18 +86,29 @@ Map<String, Object?>? visitSelectionRow(
   if (originalId.isNotEmpty) {
     final row = repos.patients.getById(originalId);
     if (row != null && matches(row)) return Map<String, Object?>.from(row);
-    throw ArgumentError('تغيّر الملف المختار أو اسمه أو هاتفه — أعد اختيار المريض قبل حفظ الزيارة');
+    throw ArgumentError(
+      'تغيّر الملف المختار أو اسمه أو هاتفه — أعد اختيار المريض قبل حفظ الزيارة',
+    );
   }
   if (name.trim().isEmpty) return null;
   final all = repos.patients.getAll();
-  if (!explicitSelection && normPhone(phone).isEmpty && all.any((row) =>
-      !jsTruthy(row['_deleted']) && arNorm('${row['name'] ?? ''}') == arNorm(name) &&
-      normPhone(row['phone']).isNotEmpty)) {
-    throw ArgumentError('الهاتف فارغ ويوجد ملف بهذا الاسم وله هاتف — اختر المريض صراحة وأكّد هاتفه قبل حفظ الزيارة');
+  if (!explicitSelection &&
+      normPhone(phone).isEmpty &&
+      all.any(
+        (row) =>
+            !jsTruthy(row['_deleted']) &&
+            arNorm('${row['name'] ?? ''}') == arNorm(name) &&
+            normPhone(row['phone']).isNotEmpty,
+      )) {
+    throw ArgumentError(
+      'الهاتف فارغ ويوجد ملف بهذا الاسم وله هاتف — اختر المريض صراحة وأكّد هاتفه قبل حفظ الزيارة',
+    );
   }
   final rows = all.where(matches).toList();
   if (rows.length > 1) {
-    throw ArgumentError('يوجد أكثر من ملف بهذا الاسم والهاتف — تعذّر تحديد الملف. راجع هوية المريض قبل الحفظ');
+    throw ArgumentError(
+      'يوجد أكثر من ملف بهذا الاسم والهاتف — تعذّر تحديد الملف. راجع هوية المريض قبل الحفظ',
+    );
   }
   return rows.isEmpty ? null : Map<String, Object?>.from(rows.single);
 }
@@ -177,9 +188,10 @@ Future<void> openAddRecordSheet(
   // الأعمدة) — لا حوارٌ ولا overlay. النموذج نفسه بكل حقوله ومنطقه حرفياً؛
   // الإغلاق يعيد المزود إلى null. مسار الهاتف أدناه لا يتغير بحرف.
   if (isDesktopUi(context)) {
-    ProviderScope.containerOf(context, listen: false)
-        .read(addRecordDockProvider.notifier)
-        .state = AddRecordDockRequest(
+    ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(addRecordDockProvider.notifier).state = AddRecordDockRequest(
       editEntry: editEntry,
       editKind: editKind,
       editDebt: editDebt,
@@ -189,6 +201,10 @@ Future<void> openAddRecordSheet(
   }
   return showModalBottomSheet<void>(
     context: context,
+    sheetAnimationStyle: const AnimationStyle(
+      duration: Duration(milliseconds: 180),
+      reverseDuration: Duration(milliseconds: 150),
+    ),
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     builder: (sheetCtx) {
@@ -205,7 +221,11 @@ Future<void> openAddRecordSheet(
               borderRadius: const BorderRadius.vertical(
                 top: Radius.circular(22),
               ),
-              side: BorderSide(color: (GlassColors.active(context) ? GlassColors.of(context).gold.withValues(alpha: .25) : const Color.fromRGBO(201, 162, 75, .25))),
+              side: BorderSide(
+                color: (GlassColors.active(context)
+                    ? GlassColors.of(context).gold.withValues(alpha: .25)
+                    : const Color.fromRGBO(201, 162, 75, .25)),
+              ),
             ),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
@@ -308,8 +328,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (widget.editEntry != null) {
-        _captureVisitSelection(originalId:
-            '${widget.editEntry!['patient_id'] ?? ''}');
+        _captureVisitSelection(
+          originalId: '${widget.editEntry!['patient_id'] ?? ''}',
+        );
         // Hidden in edit mode: preserve original row evidence, never invent a
         // new-patient candidate for a field the user cannot see.
         _originalFileCode = '${_selectedRow?['file_code'] ?? ''}'.trim();
@@ -436,8 +457,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       return;
     }
     if (_codeCandidate.isEmpty) {
-      _codeCandidate =
-          nextFreeFileCode(repos, fingerprint: HardwareId.raw ?? '');
+      _codeCandidate = nextFreeFileCode(
+        repos,
+        fingerprint: HardwareId.raw ?? '',
+      );
     }
     if (selectedPatientId.isNotEmpty) {
       // An explicitly selected uncoded row must not borrow a legacy twin's code.
@@ -454,6 +477,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     );
     if (next != fileCodeCtl.text) fileCodeCtl.text = next;
   }
+
   final phone2Ctl = TextEditingController();
   final amountCtl = TextEditingController();
   final firstPayCtl = TextEditingController();
@@ -502,9 +526,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   bool _captureVisitSelection({String originalId = ''}) {
     _clearVisitSelection();
     try {
-      _selectedRow = visitSelectionRow(ref.read(reposProvider),
-          name: nameCtl.text, phone: phoneCtl.text, originalId: originalId,
-          explicitSelection: true);
+      _selectedRow = visitSelectionRow(
+        ref.read(reposProvider),
+        name: nameCtl.text,
+        phone: phoneCtl.text,
+        originalId: originalId,
+        explicitSelection: true,
+      );
       selectedPatientId = '${_selectedRow?['id'] ?? ''}';
       return true;
     } on ArgumentError catch (e) {
@@ -542,8 +570,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     super.dispose();
   }
 
-  void _snack(String msg) =>
-      showAppToast(context, msg);
+  void _snack(String msg) => showAppToast(context, msg);
 
   /// onReportTgl + فتح الحوار: التفعيل يفتح المحدد؛ الإلغاء يمسح كل شيء.
   Future<void> _openReport() async {
@@ -806,16 +833,15 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // م181 — قرار التوأمة بالحلّال الموروث: دفعةُ ما قبل م181 بلا هاتفٍ
     // تُحلّ لهوية أصلها فلا تُحسب «بلا هاتف» زوراً.
     final phones = distinctIdentityPhones(
-        rows,
-        IdentityIndex(
-          twinTb.records,
-          twinTb.prosthetics,
-          twinTb.debts,
-        ));
+      rows,
+      IdentityIndex(twinTb.records, twinTb.prosthetics, twinTb.debts),
+    );
 
     if (typedPhone.isEmpty) {
       if (phones.isEmpty) return true; // كلاهما بلا هاتف — نفس الملف كما كان.
-      _snack('الهاتف فارغ ويوجد ملف بهذا الاسم وله هاتف — اختر المريض صراحة وأكّد هاتفه قبل حفظ الزيارة');
+      _snack(
+        'الهاتف فارغ ويوجد ملف بهذا الاسم وله هاتف — اختر المريض صراحة وأكّد هاتفه قبل حفظ الزيارة',
+      );
       return false;
     }
     if (phones.isEmpty || phones.contains(typedPhone)) return true;
@@ -921,10 +947,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     return IconButton(
       key: Key(date ? 'rec-pin-date' : 'rec-pin-clinic'),
       tooltip: on
-          ? (date ? 'التاريخُ مثبَّت — اضغط للإطلاق' : 'العيادةُ مثبَّتة — اضغط للإطلاق')
+          ? (date
+                ? 'التاريخُ مثبَّت — اضغط للإطلاق'
+                : 'العيادةُ مثبَّتة — اضغط للإطلاق')
           : (date
-              ? 'تثبيتُ هذا التاريخ للإدخالات التالية'
-              : 'تثبيتُ هذه العيادة للإدخالات التالية'),
+                ? 'تثبيتُ هذا التاريخ للإدخالات التالية'
+                : 'تثبيتُ هذه العيادة للإدخالات التالية'),
       visualDensity: VisualDensity.compact,
       onPressed: date ? _togglePinDate : _togglePinClinic,
       icon: Icon(
@@ -937,20 +965,23 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   /// «حفظ وإضافة أخرى» — يحفظ ولا يُغلق، ويُعيد التركيزَ إلى الاسم.
   Widget _saveMoreBtn({bool fullWidth = true}) => OutlinedButton.icon(
-        key: const Key('rec-save-more'),
-        onPressed: () => _save(keepOpen: true),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700),
-          // 🔴 Size.fromHeight = عرضٌ لا نهائيّ: داخل Row (التخطيطُ الأفقيّ)
-          //    يرمي performLayout — وقع فعلاً في أوّل تشغيلٍ لشاهد المكتب.
-          minimumSize: fullWidth ? const Size.fromHeight(44) : const Size(0, 44),
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12)),
-        ),
-        icon: const Icon(Icons.playlist_add_rounded, size: 18),
-        label: const Text('حفظ وإضافة أخرى',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
-      );
+    key: const Key('rec-save-more'),
+    onPressed: () => _save(keepOpen: true),
+    style: OutlinedButton.styleFrom(
+      foregroundColor: (GlassColors.active(context)
+          ? GlassColors.of(context).brandText
+          : GlassColors.of(context).brand700),
+      // 🔴 Size.fromHeight = عرضٌ لا نهائيّ: داخل Row (التخطيطُ الأفقيّ)
+      //    يرمي performLayout — وقع فعلاً في أوّل تشغيلٍ لشاهد المكتب.
+      minimumSize: fullWidth ? const Size.fromHeight(44) : const Size(0, 44),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ),
+    icon: const Icon(Icons.playlist_add_rounded, size: 18),
+    label: const Text(
+      'حفظ وإضافة أخرى',
+      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+    ),
+  );
 
   Future<void> _save({bool keepOpen = false}) async {
     _syncPins();
@@ -968,7 +999,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // **كله** برسالة الخطأ حتى يزيل المستخدم العلامة — قرار المالك الصريح.
     {
       final cfg = ref.read(appConfigProvider);
-      final wouldWriteAnalysis = widget.editEntry == null &&
+      final wouldWriteAnalysis =
+          widget.editEntry == null &&
           hasAnalysis &&
           triAnalysesEnabled(cfg) &&
           triAnalysesPrice(cfg) > 0;
@@ -1022,8 +1054,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       if (selectedPatientId.isEmpty) {
         // Even the legacy name-only suggestion UI must not silently select
         // the first of two registry rows with the same name and phone.
-        exactRow = visitSelectionRow(repos,
-            name: nameCtl.text, phone: phoneCtl.text);
+        exactRow = visitSelectionRow(
+          repos,
+          name: nameCtl.text,
+          phone: phoneCtl.text,
+        );
       }
       final exactCode = '${exactRow?['file_code'] ?? ''}'.trim();
       if (widget.editEntry == null && !fileCodeEdited && exactCode.isNotEmpty) {
@@ -1232,6 +1267,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       clinic: clinic,
       service: service,
       isPros: true,
+      effectiveDate: date,
     );
     final prosDocShare = prosNet * (prosPctLive / 100);
     final prosClinShare = prosNet * ((100 - prosPctLive) / 100);
@@ -1252,7 +1288,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // من المعالجة). constraints تفرض 46px داخلياً فتتساوى الأنواع كلها.
     InputDecoration dec(String hint) => InputDecoration(
       hintText: hint,
-      hintStyle: TextStyle(fontSize: 12.5, color: GlassColors.of(context).faint),
+      hintStyle: TextStyle(
+        fontSize: 12.5,
+        color: GlassColors.of(context).faint,
+      ),
       isDense: true,
       constraints: const BoxConstraints(minHeight: 46),
       filled: true,
@@ -1305,7 +1344,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         // بداية ونهاية كل مربع على خطّ توأمه حرفياً.
         ConstrainedBox(
           constraints: const BoxConstraints(
-              minHeight: 46, minWidth: double.infinity),
+            minHeight: 46,
+            minWidth: double.infinity,
+          ),
           child: field,
         ),
       ],
@@ -1375,8 +1416,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Icon(Icons.event_note_rounded,
-                  size: 16, color: GlassColors.of(context).brand700),
+              Icon(
+                Icons.event_note_rounded,
+                size: 16,
+                color: GlassColors.of(context).brand700,
+              ),
               const SizedBox(width: 5),
               Text(
                 widget.editEntry != null ? 'تعديل زيارة' : 'زيارة جديدة',
@@ -1432,7 +1476,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   key: const Key('today-debt'),
                   value: tDebt > 0 ? n(tDebt) : '—',
                   label: 'دين اليوم',
-                  color: tDebt > 0 ? GlassColors.of(context).red : GlassColors.of(context).goldDark,
+                  color: tDebt > 0
+                      ? GlassColors.of(context).red
+                      : GlassColors.of(context).goldDark,
                   onTap: () => _openSheet('debt'),
                 ),
               ],
@@ -1521,14 +1567,23 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                 ref.read(viewDayProvider.notifier).state =
                                     getCurrentDate();
                               },
-                              icon: Icon(Icons.today_rounded,
-                                  size: 17, color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700)),
+                              icon: Icon(
+                                Icons.today_rounded,
+                                size: 17,
+                                color: (GlassColors.active(context)
+                                    ? GlassColors.of(context).brandText
+                                    : GlassColors.of(context).brand700),
+                              ),
                             ),
                             prefixIconConstraints: const BoxConstraints(
-                                minWidth: 34, minHeight: 34),
+                              minWidth: 34,
+                              minHeight: 34,
+                            ),
                             suffixIcon: _pinBtn(date: true),
                             suffixIconConstraints: const BoxConstraints(
-                                minWidth: 34, minHeight: 36),
+                              minWidth: 34,
+                              minHeight: 36,
+                            ),
                           ),
                           // م358 — كان النصُّ يُقصّ خلف أيقونتَي التثبيت واليوم
                           // على الهاتف («2026/08/2» بدل «2026/08/29») فظنّه
@@ -1543,8 +1598,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                 softWrap: false,
                                 textDirection: TextDirection.ltr,
                                 style: const TextStyle(
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w800),
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
                             ),
                           ),
@@ -1564,46 +1620,61 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                       Container(
                         constraints: const BoxConstraints(minHeight: 46),
                         decoration: BoxDecoration(
-                          color: GlassColors.of(context).ink.withValues(alpha: .045),
+                          color: GlassColors.of(
+                            context,
+                          ).ink.withValues(alpha: .045),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                              color: GlassColors.of(context).line, width: .7),
-                        ),
-                        child: Row(children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              isDense: !GlassColors.active(context),
-                              isExpanded: true,
-                              key: const Key('rec-clinic'),
-                              icon: const SizedBox.shrink(),
-                              initialValue: clinic.isEmpty ? null : clinic,
-                              // م436 — نصّها متوسّطٌ كباقي الحقول.
-                              decoration: dec('').copyWith(
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                filled: false,
-                              ),
-                              items: [
-                                for (final c in clinics)
-                                  DropdownMenuItem(
-                                    value: c,
-                                    child: Center(
-                                      child: Text(c, textAlign: TextAlign.center),
-                                    ),
-                                  ),
-                              ],
-                              selectedItemBuilder: (ctx) => [
-                                for (final c in clinics)
-                                  Center(child: Text(c, textAlign: TextAlign.center)),
-                              ],
-                              onChanged: (v) => setState(() => clinic = v ?? ''),
-                            ),
+                            color: GlassColors.of(context).line,
+                            width: .7,
                           ),
-                          // م341 — مشبكُ تثبيت العيادة.
-                          _pinBtn(date: false),
-                          const SizedBox(width: 2),
-                        ]),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                isDense: !GlassColors.active(context),
+                                isExpanded: true,
+                                key: const Key('rec-clinic'),
+                                icon: const SizedBox.shrink(),
+                                initialValue: clinic.isEmpty ? null : clinic,
+                                // م436 — نصّها متوسّطٌ كباقي الحقول.
+                                decoration: dec('').copyWith(
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  filled: false,
+                                ),
+                                items: [
+                                  for (final c in clinics)
+                                    DropdownMenuItem(
+                                      value: c,
+                                      child: Center(
+                                        child: Text(
+                                          c,
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                                selectedItemBuilder: (ctx) => [
+                                  for (final c in clinics)
+                                    Center(
+                                      child: Text(
+                                        c,
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                ],
+                                onChanged: (v) =>
+                                    setState(() => clinic = v ?? ''),
+                              ),
+                            ),
+                            // م341 — مشبكُ تثبيت العيادة.
+                            _pinBtn(date: false),
+                            const SizedBox(width: 2),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -1614,7 +1685,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               // ── الصف 2: الاسم أولاً ثم الهاتف (م167/ب — قرار المالك)،
               // نصفان متساويان وزر الرقم الثاني suffix داخل حقل الهاتف ──
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start, // م441 — start: stretch يكسر القائمة المتمررة
+                crossAxisAlignment: CrossAxisAlignment
+                    .start, // م441 — start: stretch يكسر القائمة المتمررة
                 children: [
                   Expanded(
                     child: labeled(
@@ -1651,11 +1723,15 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                   icon: Icon(
                                     Icons.add_rounded,
                                     size: 16,
-                                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700),
+                                    color: (GlassColors.active(context)
+                                        ? GlassColors.of(context).brandText
+                                        : GlassColors.of(context).brand700),
                                   ),
                                 ),
                           suffixIconConstraints: const BoxConstraints(
-                              minWidth: 34, minHeight: 34),
+                            minWidth: 34,
+                            minHeight: 34,
+                          ),
                         ),
                         onChanged: _refreshPhoneSuggestions,
                       ),
@@ -1720,7 +1796,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     color: GlassColors.of(context).gold.withValues(alpha: .06),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: GlassColors.of(context).gold.withValues(alpha: .25),
+                      color: GlassColors.of(
+                        context,
+                      ).gold.withValues(alpha: .25),
                     ),
                   ),
                   child: Column(
@@ -1759,7 +1837,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                             s.clinic,
                                             style: TextStyle(
                                               fontSize: 11,
-                                              color: GlassColors.of(context).brandText,
+                                              color: GlassColors.of(
+                                                context,
+                                              ).brandText,
                                             ),
                                           ),
                                         ),
@@ -1786,7 +1866,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
               // ── الصف 3: المعالجة + طريقة الدفع (متناظران) ──
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start, // م441 — start: stretch يكسر القائمة المتمررة
+                crossAxisAlignment: CrossAxisAlignment
+                    .start, // م441 — start: stretch يكسر القائمة المتمررة
                 children: [
                   Expanded(
                     child: labeled(
@@ -1836,20 +1917,23 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                           // توأمها «طريقة الدفع» — لقطة المالك الحمراء).
                           constraints: const BoxConstraints(minHeight: 46),
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 13),
+                            horizontal: 12,
+                            vertical: 13,
+                          ),
                           // م435 — توحيد الحدود مع باقي الحقول (dec):
                           // كان الحدُّ line.withValues(alpha:.7) — **أغمقَ**
                           // من حدود dec (line .7 صريحة) فبدت المعالجةُ
                           // محدَّدةً/نشطةً وحدَها. وسماكةُ الإطار الآن .7
                           // ونصفُ القطر 12 مثل dec تماماً.
                           decoration: BoxDecoration(
-                            color: GlassColors.of(context)
-                                .ink
-                                .withValues(alpha: .045),
+                            color: GlassColors.of(
+                              context,
+                            ).ink.withValues(alpha: .045),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                                color: GlassColors.of(context).line,
-                                width: .7),
+                              color: GlassColors.of(context).line,
+                              width: .7,
+                            ),
                           ),
                           child: Row(
                             children: [
@@ -1867,9 +1951,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                   ),
                                 ),
                               ),
-                              Icon(Icons.keyboard_arrow_down_rounded,
-                                  size: 18,
-                                  color: GlassColors.of(context).mut2),
+                              Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: 18,
+                                color: GlassColors.of(context).mut2,
+                              ),
                             ],
                           ),
                         ),
@@ -1883,34 +1969,42 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         // وحدود باقي الحقول (قرار المالك — كان نصَّ
                         // LockedField «لا دفع — مراجعة» يُقصّ من الإطار
                         // المُعطَّل فيطفو فوق الخطّ).
-                        ? labeled('طريقة الدفع',
-                            const _ReviewGhostField(key: Key('rec-pay-locked')))
+                        ? labeled(
+                            'طريقة الدفع',
+                            const _ReviewGhostField(key: Key('rec-pay-locked')),
+                          )
                         : labeled(
-                      'طريقة الدفع',
-                      DropdownButtonFormField<String>(
-                        isDense: !GlassColors.active(context),
-                        isExpanded: true,
-                        key: const Key('rec-payment'),
-                        icon: const SizedBox.shrink(),
-                        initialValue: payment.isEmpty ? null : payment,
-                        decoration: dec(''),
-                        // م436 — نصوصها متوسّطة كباقي الحقول.
-                        items: [
-                          for (final p in payments)
-                            DropdownMenuItem(
-                              value: p,
-                              child: Center(
-                                child: Text(p, textAlign: TextAlign.center),
-                              ),
+                            'طريقة الدفع',
+                            DropdownButtonFormField<String>(
+                              isDense: !GlassColors.active(context),
+                              isExpanded: true,
+                              key: const Key('rec-payment'),
+                              icon: const SizedBox.shrink(),
+                              initialValue: payment.isEmpty ? null : payment,
+                              decoration: dec(''),
+                              // م436 — نصوصها متوسّطة كباقي الحقول.
+                              items: [
+                                for (final p in payments)
+                                  DropdownMenuItem(
+                                    value: p,
+                                    child: Center(
+                                      child: Text(
+                                        p,
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                              selectedItemBuilder: (ctx) => [
+                                for (final p in payments)
+                                  Center(
+                                    child: Text(p, textAlign: TextAlign.center),
+                                  ),
+                              ],
+                              onChanged: (v) =>
+                                  setState(() => payment = v ?? ''),
                             ),
-                        ],
-                        selectedItemBuilder: (ctx) => [
-                          for (final p in payments)
-                            Center(child: Text(p, textAlign: TextAlign.center)),
-                        ],
-                        onChanged: (v) => setState(() => payment = v ?? ''),
-                      ),
-                    ),
+                          ),
                   ),
                 ],
               ),
@@ -1936,7 +2030,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                           // (قرار المالك) — كان LockedField بإطارٍ مُعطَّل
                           // مقصوصِ النصّ فيكسر شبكةَ الصفّ.
                           ? const _ReviewGhostField(
-                              key: Key('rec-amount-locked'))
+                              key: Key('rec-amount-locked'),
+                            )
                           : TextField(
                               key: const Key('rec-amount'),
                               controller: amountCtl,
@@ -1961,7 +2056,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                   ),
                                 ),
                                 prefixIconConstraints: const BoxConstraints(
-                                    minWidth: 32, minHeight: 32),
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
                               ),
                               onChanged: (_) => setState(() {}),
                             ),
@@ -1973,8 +2070,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   // تُحاذى قاعدة الحقل عبر CrossAxisAlignment.end).
                   Expanded(
                     child: _isDoc
-                        ? const _ReviewGhostField(
-                            key: Key('rec-debt-locked'))
+                        ? const _ReviewGhostField(key: Key('rec-debt-locked'))
                         : _formToggleCard(
                             switchKey: const Key('rec-debt'),
                             value: isDebt,
@@ -1996,8 +2092,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   decoration: BoxDecoration(
                     color: GlassColors.of(context).surface2,
                     borderRadius: BorderRadius.circular(12),
-                    border:
-                        Border.all(color: GlassColors.of(context).line, width: .7),
+                    border: Border.all(
+                      color: GlassColors.of(context).line,
+                      width: .7,
+                    ),
                   ),
                   child: TextField(
                     key: const Key('rec-firstpay'),
@@ -2008,8 +2106,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 ),
               ],
 
-
-
               // ── قسم التركيبات ──
               if (pros) ...[
                 const SizedBox(height: 10),
@@ -2018,8 +2114,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   decoration: BoxDecoration(
                     color: GlassColors.of(context).surface2,
                     borderRadius: BorderRadius.circular(12),
-                    border:
-                        Border.all(color: GlassColors.of(context).line, width: .7),
+                    border: Border.all(
+                      color: GlassColors.of(context).line,
+                      width: .7,
+                    ),
                   ),
                   child: Column(
                     children: [
@@ -2043,7 +2141,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                 final ts = labTypesForDefault(config, labName);
                                 if (prosType.isNotEmpty &&
                                     !ts.any(
-                                        (t) => '${t['name']}' == prosType)) {
+                                      (t) => '${t['name']}' == prosType,
+                                    )) {
                                   prosType = '';
                                 }
                               }),
@@ -2065,10 +2164,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                 // دائماً. وإن لم يُضبط افتراضيٌّ نرجع لمختبر
                                 // النموذج (السلوك القديم — توافق كامل).
                                 for (final t in labTypesFor(
-                                    config,
-                                    '${config['defaultLab'] ?? ''}'.isNotEmpty
-                                        ? '${config['defaultLab']}'
-                                        : labName))
+                                  config,
+                                  '${config['defaultLab'] ?? ''}'.isNotEmpty
+                                      ? '${config['defaultLab']}'
+                                      : labName,
+                                ))
                                   DropdownMenuItem(
                                     value: '${t['name']}',
                                     child: Text('${t['name']}'),
@@ -2077,7 +2177,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               onChanged: (v) {
                                 prosType = v ?? '';
                                 _onProsTypeChange(
-                                    labTypesForDefault(config, labName));
+                                  labTypesForDefault(config, labName),
+                                );
                               },
                             ),
                           ),
@@ -2131,13 +2232,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         _previewRow(
                           'نسبة الطبيب (${prosPctLive.toStringAsFixed(0)}%):',
                           n(prosDocShare),
-                          (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46)),
+                          (GlassColors.active(context)
+                              ? GlassColors.of(context).green
+                              : const Color(0xFF065F46)),
                           key: const Key('pros-doc'),
                         ),
                         _previewRow(
                           'نسبة العيادة (${(100 - prosPctLive).toStringAsFixed(0)}%):',
                           n(prosClinShare),
-                          (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF047857)),
+                          (GlassColors.active(context)
+                              ? GlassColors.of(context).green
+                              : const Color(0xFF047857)),
                           key: const Key('pros-clin'),
                         ),
                       ],
@@ -2211,7 +2316,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         onChanged: (v) => setState(() {
                           hasAnalysis = v;
                           if (hasAnalysis) {
-                            analysisPay = (payment == 'كاش' || payment == 'تحويل')
+                            analysisPay =
+                                (payment == 'كاش' || payment == 'تحويل')
                                 ? payment
                                 : 'كاش';
                           }
@@ -2339,10 +2445,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // م342 — حشوٌ أرحبُ للمكتب وحدَه (الهاتفُ على dec الأصليّ): 13 ← 16
     //    عمودياً، والتلميحُ 12.5 ← 13.5. «أحسها مضغوطة شوية» — قرارُ المالك.
     InputDecoration hdec(String hint) => dec(hint).copyWith(
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-          hintStyle: TextStyle(fontSize: 13.5, color: GlassColors.of(context).faint),
-        );
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+      hintStyle: TextStyle(
+        fontSize: 13.5,
+        color: GlassColors.of(context).faint,
+      ),
+    );
 
     InputDecoration ddec(String label, {String hint = ''}) =>
         hdec(hint).copyWith(
@@ -2382,17 +2490,25 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       child: InputDecorator(
         decoration: ddec('التاريخ').copyWith(
           // م167/ب — «اليوم» أيقونة فقط داخل الحقل (يساره).
-          suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
-            _pinBtn(date: true),
-            IconButton(
-            key: const Key('rec-today'),
-            tooltip: 'اليوم',
-            visualDensity: VisualDensity.compact,
-            onPressed: setToday,
-            icon: Icon(Icons.today_rounded,
-                size: 17, color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700)),
+          suffixIcon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _pinBtn(date: true),
+              IconButton(
+                key: const Key('rec-today'),
+                tooltip: 'اليوم',
+                visualDensity: VisualDensity.compact,
+                onPressed: setToday,
+                icon: Icon(
+                  Icons.today_rounded,
+                  size: 17,
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).brandText
+                      : GlassColors.of(context).brand700),
+                ),
+              ),
+            ],
           ),
-          ]),
           suffixIconConstraints: const BoxConstraints(
             minWidth: 84,
             minHeight: 32,
@@ -2403,32 +2519,34 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           child: Text(
             _enDate(date),
             textDirection: TextDirection.ltr,
-            style: const TextStyle(
-                fontSize: 14.5, fontWeight: FontWeight.w800),
+            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
             maxLines: 1,
           ),
         ),
       ),
     );
 
-    final clinicField = Row(children: [
-      Expanded(
-        child: DropdownButtonFormField<String>(
-          isDense: !GlassColors.active(context),
-        isExpanded: true,
-        key: const Key('rec-clinic'),
-        icon: const SizedBox.shrink(),
-        initialValue: clinic.isEmpty ? null : clinic,
-        decoration: ddec('العيادة'),
-        items: [
-          for (final c in clinics) DropdownMenuItem(value: c, child: Text(c)),
-        ],
-        onChanged: (v) => setState(() => clinic = v ?? ''),
-      ),
-      ),
-      // م341 — مشبكُ تثبيت العيادة (suffixIcon لا يُرسم في القائمة).
-      _pinBtn(date: false),
-    ]);
+    final clinicField = Row(
+      children: [
+        Expanded(
+          child: DropdownButtonFormField<String>(
+            isDense: !GlassColors.active(context),
+            isExpanded: true,
+            key: const Key('rec-clinic'),
+            icon: const SizedBox.shrink(),
+            initialValue: clinic.isEmpty ? null : clinic,
+            decoration: ddec('العيادة'),
+            items: [
+              for (final c in clinics)
+                DropdownMenuItem(value: c, child: Text(c)),
+            ],
+            onChanged: (v) => setState(() => clinic = v ?? ''),
+          ),
+        ),
+        // م341 — مشبكُ تثبيت العيادة (suffixIcon لا يُرسم في القائمة).
+        _pinBtn(date: false),
+      ],
+    );
 
     // م167 — حقلان مفردان لشبكة الأرباع؛ زر الرقم الثاني suffix داخل
     // حقل الهاتف (كان مربعاً عائماً يكسر تساوي الأعمدة).
@@ -2450,11 +2568,15 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 icon: Icon(
                   Icons.add_rounded,
                   size: 16,
-                  color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700),
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).brandText
+                      : GlassColors.of(context).brand700),
                 ),
               ),
-        suffixIconConstraints:
-            const BoxConstraints(minWidth: 32, minHeight: 32),
+        suffixIconConstraints: const BoxConstraints(
+          minWidth: 32,
+          minHeight: 32,
+        ),
       ),
       onChanged: _refreshPhoneSuggestions,
     );
@@ -2506,7 +2628,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       decoration: BoxDecoration(
         color: GlassColors.of(context).gold.withValues(alpha: .06),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: GlassColors.of(context).gold.withValues(alpha: .25)),
+        border: Border.all(
+          color: GlassColors.of(context).gold.withValues(alpha: .25),
+        ),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 126),
@@ -2612,7 +2736,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           color: GlassColors.of(context).ink.withValues(alpha: .045),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-              color: GlassColors.of(context).line.withValues(alpha: .7)),
+            color: GlassColors.of(context).line.withValues(alpha: .7),
+          ),
         ),
         child: Row(
           children: [
@@ -2622,13 +2747,15 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 14,
-                  color:
-                      service.isEmpty ? GlassColors.of(context).faint : null,
+                  color: service.isEmpty ? GlassColors.of(context).faint : null,
                 ),
               ),
             ),
-            Icon(Icons.keyboard_arrow_down_rounded,
-                size: 18, color: GlassColors.of(context).mut2),
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 18,
+              color: GlassColors.of(context).mut2,
+            ),
           ],
         ),
       ),
@@ -2643,33 +2770,32 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     final amountField = _isDoc
         // م435 (توأم الهاتف) — «مراجعة»: مربّعٌ رماديٌّ بلا نصٍّ بنفس مقاييس
         // حقول ddec حرفياً — كان LockedField يقصّ نصَّه ويكسر الشبكة.
-        ? const _ReviewGhostField(
-            key: Key('rec-amount-locked'), tall: true)
+        ? const _ReviewGhostField(key: Key('rec-amount-locked'), tall: true)
         : TextField(
-      key: const Key('rec-amount'),
-      textInputAction: TextInputAction.next,
-      controller: amountCtl,
-      style: const TextStyle(fontSize: 14),
-      keyboardType: TextInputType.number,
-      decoration: ddec('القيمة ($cur)', hint: '0').copyWith(
-        suffixIcon: IconButton(
-          key: const Key('rec-calc'),
-          tooltip: 'الحاسبة',
-          onPressed: _openCalcInsert,
-          visualDensity: VisualDensity.compact,
-          icon: Icon(
-            Icons.calculate_rounded,
-            size: 19,
-            color: GlassColors.of(context).goldDark,
-          ),
-        ),
-        suffixIconConstraints: const BoxConstraints(
-          minWidth: 36,
-          minHeight: 36,
-        ),
-      ),
-      onChanged: (_) => setState(() {}),
-    );
+            key: const Key('rec-amount'),
+            textInputAction: TextInputAction.next,
+            controller: amountCtl,
+            style: const TextStyle(fontSize: 14),
+            keyboardType: TextInputType.number,
+            decoration: ddec('القيمة ($cur)', hint: '0').copyWith(
+              suffixIcon: IconButton(
+                key: const Key('rec-calc'),
+                tooltip: 'الحاسبة',
+                onPressed: _openCalcInsert,
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  Icons.calculate_rounded,
+                  size: 19,
+                  color: GlassColors.of(context).goldDark,
+                ),
+              ),
+              suffixIconConstraints: const BoxConstraints(
+                minWidth: 36,
+                minHeight: 36,
+              ),
+            ),
+            onChanged: (_) => setState(() {}),
+          );
 
     // م146 — «رقاقة ميزة» موحّدة: بديل مفاتيح التبديل (toggles) لفتح
     // المحرّرات. المفتاح كان يوحي بإعدادٍ ثنائي بينما الفعل «افتح محرراً»؛
@@ -2684,7 +2810,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       Key? clearKey,
       VoidCallback? onClear,
     }) {
-      final fg = active ? GlassColors.of(context).brandText : GlassColors.of(context).mut;
+      final fg = active
+          ? GlassColors.of(context).brandText
+          : GlassColors.of(context).mut;
       return Material(
         color: active
             ? GlassColors.of(context).brand600.withValues(alpha: .10)
@@ -2780,7 +2908,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 Icon(
                   Icons.grid_view_rounded,
                   size: 18,
-                  color: teethActive ? GlassColors.of(context).brandText : GlassColors.of(context).mut,
+                  color: teethActive
+                      ? GlassColors.of(context).brandText
+                      : GlassColors.of(context).mut,
                 ),
                 if (teethActive)
                   PositionedDirectional(
@@ -2851,9 +2981,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         visualDensity: VisualDensity.compact,
         backgroundColor: GlassColors.of(context).surface2,
         foregroundColor: GlassColors.of(context).goldDark,
-        selectedBackgroundColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).goldDark),
+        selectedBackgroundColor: (GlassColors.active(context)
+            ? GlassColors.of(context).brand600
+            : GlassColors.of(context).goldDark),
         selectedForegroundColor: Colors.white,
-        side: BorderSide(color: GlassColors.of(context).gold.withValues(alpha: .45)),
+        side: BorderSide(
+          color: GlassColors.of(context).gold.withValues(alpha: .45),
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
       ),
       showSelectedIcon: false,
@@ -2895,16 +3029,21 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         // سطراً صغيراً معزولاً وهي ميزة أساسية — ملاحظة المالك).
         if (widget.editEntry == null && triAnalysesEnabled(config))
           Container(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
               color: hasAnalysis
-                  ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .10)
+                  ? (GlassColors.active(context)
+                            ? GlassColors.of(context).brandIcon
+                            : GlassColors.of(context).green)
+                        .withValues(alpha: .10)
                   : GlassColors.of(context).surface2,
               borderRadius: BorderRadius.circular(18),
               border: Border.all(
                 color: hasAnalysis
-                    ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .50)
+                    ? (GlassColors.active(context)
+                              ? GlassColors.of(context).brandIcon
+                              : GlassColors.of(context).green)
+                          .withValues(alpha: .50)
                     : GlassColors.of(context).line,
               ),
             ),
@@ -3043,7 +3182,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 child: _previewRow(
                   'الطبيب (${prosPctLive.toStringAsFixed(0)}%):',
                   n(prosDocShare),
-                  (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF065F46)),
+                  (GlassColors.active(context)
+                      ? GlassColors.of(context).green
+                      : const Color(0xFF065F46)),
                   key: const Key('pros-doc'),
                 ),
               ),
@@ -3052,7 +3193,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 child: _previewRow(
                   'العيادة (${(100 - prosPctLive).toStringAsFixed(0)}%):',
                   n(prosClinShare),
-                  (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF047857)),
+                  (GlassColors.active(context)
+                      ? GlassColors.of(context).green
+                      : const Color(0xFF047857)),
                   key: const Key('pros-clin'),
                 ),
               ),
@@ -3127,10 +3270,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       curve: Curves.easeOutCubic,
       alignment: Alignment.topCenter,
       child: show
-          ? Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: child,
-            )
+          ? Padding(padding: const EdgeInsets.only(top: 8), child: child)
           : const SizedBox(width: double.infinity),
     );
 
@@ -3144,155 +3284,169 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.enter, control: true): () =>
             _save(),
-        const SingleActivator(LogicalKeyboardKey.enter,
-            control: true, shift: true): () => _save(keepOpen: true),
-        const SingleActivator(LogicalKeyboardKey.numpadEnter, control: true):
-            () => _save(),
+        const SingleActivator(
+          LogicalKeyboardKey.enter,
+          control: true,
+          shift: true,
+        ): () =>
+            _save(keepOpen: true),
+        const SingleActivator(
+          LogicalKeyboardKey.numpadEnter,
+          control: true,
+        ): () =>
+            _save(),
       },
       child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // ── 1) هوية المريض — شبكة أرباع متساوية تماماً (م167):
-        // التاريخ | العيادة | اسم المريض | رقم الهاتف ──
-        colTitle(Icons.person_rounded, 'هوية المريض'),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: dateField),
-            const SizedBox(width: 12),
-            Expanded(child: clinicField),
-            const SizedBox(width: 12),
-            Expanded(child: nameField),
-            const SizedBox(width: 12),
-            Expanded(child: phoneField),
-            // 🔴 م390 — رقمُ الملفِّ **عمودٌ خامسٌ ضيّقٌ داخل صفِّ الهويّة**
-            //  لا صفّاً مستقلاً: لوحُ المكتب يجب أن يسع في 1366×768 بلا
-            //  تمرير (م146)، والصفُّ المستقلُّ أخرج زرَّ الحفظ 48 بكسل فوق
-            //  الميزانية — قِيس بسقوطِ حارسِها. وعرضُه ثابتٌ صغيرٌ فلا
-            //  يزاحم الأرباعَ الأربعة.
-            if (widget.editEntry == null) ...[
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // ── 1) هوية المريض — شبكة أرباع متساوية تماماً (م167):
+          // التاريخ | العيادة | اسم المريض | رقم الهاتف ──
+          colTitle(Icons.person_rounded, 'هوية المريض'),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: dateField),
               const SizedBox(width: 12),
-              FileCodeBox(
-                controller: fileCodeCtl,
-                fieldKey: const Key('rec-file-code'),
-                compact: true,
-                onChanged: (_) => fileCodeEdited = true,
-              ),
+              Expanded(child: clinicField),
+              const SizedBox(width: 12),
+              Expanded(child: nameField),
+              const SizedBox(width: 12),
+              Expanded(child: phoneField),
+              // 🔴 م390 — رقمُ الملفِّ **عمودٌ خامسٌ ضيّقٌ داخل صفِّ الهويّة**
+              //  لا صفّاً مستقلاً: لوحُ المكتب يجب أن يسع في 1366×768 بلا
+              //  تمرير (م146)، والصفُّ المستقلُّ أخرج زرَّ الحفظ 48 بكسل فوق
+              //  الميزانية — قِيس بسقوطِ حارسِها. وعرضُه ثابتٌ صغيرٌ فلا
+              //  يزاحم الأرباعَ الأربعة.
+              if (widget.editEntry == null) ...[
+                const SizedBox(width: 12),
+                FileCodeBox(
+                  controller: fileCodeCtl,
+                  fieldKey: const Key('rec-file-code'),
+                  compact: true,
+                  onChanged: (_) => fileCodeEdited = true,
+                ),
+              ],
             ],
-          ],
-        ),
-        if (showPhone2) ...[const SizedBox(height: 8), phone2Row],
-        if (suggestions.isNotEmpty) suggestionsPanel,
-        sectionGap(),
-
-        // ── 2) المعالجة والقيمة (الرقاقة انتقلت لشريط الدفع — م167) ──
-        colTitle(Icons.medical_services_rounded, 'المعالجة والقيمة'),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // حقل المعالجة وبجانبه زر تحديد الأسنان الأيقوني الصغير.
-            Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: serviceField),
-                  const SizedBox(width: 8),
-                  teethIconBtn,
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(child: amountField),
-          ],
-        ),
-        smooth(pros, prosSection),
-        sectionGap(),
-
-        // ── 3) الدفع ──
-        // م254 — سجلُّ التوثيق: حقلٌ رماديٌّ ظاهرٌ بدل إخفاءِ القسم
-        // (طلبُ المالك: الظهورُ الرماديُّ أوضحُ من الغياب).
-        if (_isDoc)
-          // م435 (توأم الهاتف) — «مراجعة»: مربّعٌ رماديٌّ بلا نص «لا دفع —
-          // مراجعة» — بنفس مقاييس حقول ddec (قرار المالك بلقطة 19-09).
-          const _ReviewGhostField(
-              key: Key('rec-pay-seg-locked'), tall: true)
-        else
-          paySegmented,
-        smooth(isDebt, debtRow),
-        // م167/ج — الصحُّ انتقل لشريط الدفع؛ يبقى هنا شريطُ دفعِ
-        // التحليل وحده حين تكون الميزة مفعّلة ومؤشَّرة.
-        if (widget.editEntry == null && triAnalysesEnabled(config))
-          AnimatedSize(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Row(
-                children: [
-                  if (hasAnalysis) ...[
-                    SizedBox(
-                      width: 118,
-                      child: Text(
-                        'دفع التحليل',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                          color: GlassColors.of(context).brandText,
-                        ),
-                      ),
-                    ),
-                    SegmentedButton<String>(
-                      key: const Key('rec-analysis-pay'),
-                      style: SegmentedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        backgroundColor: GlassColors.of(context).surface2,
-                        foregroundColor: GlassColors.of(context).mut,
-                        selectedBackgroundColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).green),
-                        selectedForegroundColor: Colors.white,
-                        side: BorderSide(
-                          color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .40),
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 5,
-                        ),
-                      ),
-                      showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment(value: 'كاش', label: Text('كاش')),
-                        ButtonSegment(value: 'تحويل', label: Text('تحويل')),
-                      ],
-                      selected: {analysisPay},
-                      onSelectionChanged: (s) =>
-                          setState(() => analysisPay = s.first),
-                    ),
-                  ],
-                ],
-              ),
-            ),
           ),
-        sectionGap(),
+          if (showPhone2) ...[const SizedBox(height: 8), phone2Row],
+          if (suggestions.isNotEmpty) suggestionsPanel,
+          sectionGap(),
 
-        // ── 4) معلومات مختصرة + الحفظ — ارتفاعان متطابقان (م167) ──
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(child: notesField),
-            const SizedBox(width: 12),
-            if (widget.editEntry == null) ...[
-              SizedBox(
+          // ── 2) المعالجة والقيمة (الرقاقة انتقلت لشريط الدفع — م167) ──
+          colTitle(Icons.medical_services_rounded, 'المعالجة والقيمة'),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // حقل المعالجة وبجانبه زر تحديد الأسنان الأيقوني الصغير.
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: serviceField),
+                    const SizedBox(width: 8),
+                    teethIconBtn,
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: amountField),
+            ],
+          ),
+          smooth(pros, prosSection),
+          sectionGap(),
+
+          // ── 3) الدفع ──
+          // م254 — سجلُّ التوثيق: حقلٌ رماديٌّ ظاهرٌ بدل إخفاءِ القسم
+          // (طلبُ المالك: الظهورُ الرماديُّ أوضحُ من الغياب).
+          if (_isDoc)
+            // م435 (توأم الهاتف) — «مراجعة»: مربّعٌ رماديٌّ بلا نص «لا دفع —
+            // مراجعة» — بنفس مقاييس حقول ddec (قرار المالك بلقطة 19-09).
+            const _ReviewGhostField(key: Key('rec-pay-seg-locked'), tall: true)
+          else
+            paySegmented,
+          smooth(isDebt, debtRow),
+          // م167/ج — الصحُّ انتقل لشريط الدفع؛ يبقى هنا شريطُ دفعِ
+          // التحليل وحده حين تكون الميزة مفعّلة ومؤشَّرة.
+          if (widget.editEntry == null && triAnalysesEnabled(config))
+            AnimatedSize(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(
+                  children: [
+                    if (hasAnalysis) ...[
+                      SizedBox(
+                        width: 118,
+                        child: Text(
+                          'دفع التحليل',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: GlassColors.of(context).brandText,
+                          ),
+                        ),
+                      ),
+                      SegmentedButton<String>(
+                        key: const Key('rec-analysis-pay'),
+                        style: SegmentedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          backgroundColor: GlassColors.of(context).surface2,
+                          foregroundColor: GlassColors.of(context).mut,
+                          selectedBackgroundColor: (GlassColors.active(context)
+                              ? GlassColors.of(context).brand600
+                              : GlassColors.of(context).green),
+                          selectedForegroundColor: Colors.white,
+                          side: BorderSide(
+                            color:
+                                (GlassColors.active(context)
+                                        ? GlassColors.of(context).brandIcon
+                                        : GlassColors.of(context).green)
+                                    .withValues(alpha: .40),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
+                          ),
+                        ),
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: 'كاش', label: Text('كاش')),
+                          ButtonSegment(value: 'تحويل', label: Text('تحويل')),
+                        ],
+                        selected: {analysisPay},
+                        onSelectionChanged: (s) =>
+                            setState(() => analysisPay = s.first),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          sectionGap(),
+
+          // ── 4) معلومات مختصرة + الحفظ — ارتفاعان متطابقان (م167) ──
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(child: notesField),
+              const SizedBox(width: 12),
+              if (widget.editEntry == null) ...[
+                SizedBox(
                   width: 186,
                   height: 46,
-                  child: _saveMoreBtn(fullWidth: false)),
-              const SizedBox(width: 8),
+                  child: _saveMoreBtn(fullWidth: false),
+                ),
+                const SizedBox(width: 8),
+              ],
+              SizedBox(width: 158, height: 46, child: saveBtn),
             ],
-            SizedBox(width: 158, height: 46, child: saveBtn),
-          ],
-        ),
-      ],
-    ));
+          ),
+        ],
+      ),
+    );
   }
 
   /// م94 — غلاف البطاقة: في المضغوط (ورقة الإدخال) تُرسم الحقول على سطح
@@ -3325,7 +3479,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           child: Checkbox(
             key: const Key('rec-analysis-toggle'),
             value: hasAnalysis,
-            activeColor: (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).green),
+            activeColor: (GlassColors.active(context)
+                ? GlassColors.of(context).brand600
+                : GlassColors.of(context).green),
             visualDensity: VisualDensity.compact,
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             onChanged: (v) => setState(() {
@@ -3339,12 +3495,18 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           ),
         ),
         const SizedBox(width: 5),
-        Text('التحاليل الثلاثية',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w800,
-              color: hasAnalysis ? (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green) : GlassColors.of(context).mut,
-            )),
+        Text(
+          'التحاليل الثلاثية',
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w800,
+            color: hasAnalysis
+                ? (GlassColors.active(context)
+                      ? GlassColors.of(context).brandIcon
+                      : GlassColors.of(context).green)
+                : GlassColors.of(context).mut,
+          ),
+        ),
       ],
     );
   }
@@ -3361,7 +3523,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       decoration: BoxDecoration(
         color: GlassColors.of(context).surface2,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).green).withValues(alpha: .35)),
+        border: Border.all(
+          color:
+              (GlassColors.active(context)
+                      ? GlassColors.of(context).brandIcon
+                      : GlassColors.of(context).green)
+                  .withValues(alpha: .35),
+        ),
       ),
       child: DropdownButtonFormField<String>(
         isDense: !GlassColors.active(context),
@@ -3369,7 +3537,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         key: Key('$keyPrefix-analysis-pay'),
         initialValue: analysisPay,
         decoration: const InputDecoration(
-            labelText: 'طريقة دفع التحاليل الثلاثية', isDense: true),
+          labelText: 'طريقة دفع التحاليل الثلاثية',
+          isDense: true,
+        ),
         items: const [
           DropdownMenuItem(value: 'كاش', child: Text('كاش')),
           DropdownMenuItem(value: 'تحويل', child: Text('تحويل')),
@@ -3461,7 +3631,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         onChanged: onChanged,
         activeTrackColor: GlassColors.of(context).brand600,
         thumbColor: const WidgetStatePropertyAll(Colors.white),
-        inactiveTrackColor: GlassColors.of(context).faint2.withValues(alpha: .25),
+        inactiveTrackColor: GlassColors.of(
+          context,
+        ).faint2.withValues(alpha: .25),
         trackOutlineColor: WidgetStatePropertyAll(GlassColors.of(context).line),
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
@@ -3506,9 +3678,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 label,
                 style: TextStyle(
                   fontSize: 11.5,
-                  color: (color ?? GlassColors.of(context).brandText).withValues(
-                    alpha: .72,
-                  ),
+                  color: (color ?? GlassColors.of(context).brandText)
+                      .withValues(alpha: .72),
                 ),
               ),
             ],
@@ -3531,7 +3702,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           Expanded(
             child: Text(
               label,
-              style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: GlassColors.of(context).mut,
+              ),
             ),
           ),
           Text(
@@ -3735,7 +3909,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     Expanded(
                       child: Text(
                         'إجمالي ${g.clinic}',
-                        style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: GlassColors.of(context).mut,
+                        ),
                       ),
                     ),
                     Text(
@@ -3817,7 +3994,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   Widget _sheetEmpty(String msg) => Padding(
     padding: const EdgeInsets.all(18),
     child: Center(
-      child: Text(msg, style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2)),
+      child: Text(
+        msg,
+        style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2),
+      ),
     ),
   );
 }
@@ -3931,7 +4111,10 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
             const SizedBox(width: 5),
             Text(
               '$label: ',
-              style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+              style: TextStyle(
+                fontSize: 11,
+                color: GlassColors.of(context).mut2,
+              ),
             ),
             Expanded(
               child: Text(
@@ -3978,7 +4161,10 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
           ),
           hint: Text(
             '$label: الكل',
-            style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
+            style: TextStyle(
+              fontSize: 11.5,
+              color: GlassColors.of(context).mut2,
+            ),
           ),
           items: [
             DropdownMenuItem<String?>(
@@ -4070,7 +4256,10 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
           child: Center(
             child: Text(
               _isToday ? 'لا دخل اليوم' : 'لا دخل في المدى المحدد',
-              style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2),
+              style: TextStyle(
+                fontSize: 12,
+                color: GlassColors.of(context).mut2,
+              ),
             ),
           ),
         ),
@@ -4131,7 +4320,10 @@ class _IncomeStatementSheetState extends State<_IncomeStatementSheet> {
               Expanded(
                 child: Text(
                   'إجمالي ${g.clinic}',
-                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: GlassColors.of(context).mut,
+                  ),
                 ),
               ),
               Text(
@@ -4286,8 +4478,7 @@ class _ReviewGhostField extends StatelessWidget {
         decoration: BoxDecoration(
           color: GlassColors.of(context).ink.withValues(alpha: .045),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-              color: GlassColors.of(context).line, width: .7),
+          border: Border.all(color: GlassColors.of(context).line, width: .7),
         ),
       ),
     );

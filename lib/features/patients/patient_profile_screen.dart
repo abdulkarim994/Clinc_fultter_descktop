@@ -49,7 +49,11 @@ import '../xrays/xray_camera_screen.dart' show XrayCameraScreen;
 import '../xrays/xray_section.dart';
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../appointments/appointments_tab.dart'
-    show BookingFullScreen, apptBookDraftProvider, apptGoDayProvider;
+    show
+        BookingFullScreen,
+        apptBookDraftProvider,
+        apptGoDayProvider,
+        apptGoFocusProvider;
 import '../shell/app_shell.dart' show activeTabProvider;
 import '../appointments/appt_lifecycle.dart'
     show
@@ -58,7 +62,12 @@ import '../appointments/appt_lifecycle.dart'
         bookingSystemOf,
         patientUpcomingAppointments;
 import '../queue/queue_screen.dart'
-    show QueueBoardScreen, queueAddDraftProvider, queueViewProvider, queueRevProvider;
+    show
+        QueueBoardScreen,
+        queueAddDraftProvider,
+        queueGoFocusIdProvider,
+        queueViewProvider,
+        queueRevProvider;
 import '../queue/queue_routes.dart' show kQueueBoardRouteName;
 import '../appointments/appointments_logic.dart' show to12h;
 import '../desktop/desktop_shell.dart' show desktopTabProvider;
@@ -3237,7 +3246,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final queueRows = <JMap>[
       for (final q in repos.queue.getByPatient(name).cast<JMap>())
         if (_inClinic(q) &&
-            (phone.isEmpty || '${q['phone'] ?? ''}'.isEmpty ||
+            (phone.isEmpty ||
+                '${q['phone'] ?? ''}'.isEmpty ||
                 '${q['phone']}' == phone))
           {
             ...q,
@@ -3319,8 +3329,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     size: 12,
                     color: GlassColors.of(context).faint,
                   ),
-                  // النقر يأخذ ليوم الحجز في تبويب المواعيد (طلب المالك).
-                  onTap: () => _goToApptDay('${a['date'] ?? ''}'),
+                  // الانتقال إلى وجه الحجز نفسه، مع إبراز صف الموعد.
+                  onTap: () => _goToPatientBooking(a),
                 ),
               ),
             ),
@@ -3328,15 +3338,56 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     );
   }
 
-  /// م171 — الانتقال ليوم حجزٍ محدد في تبويب المواعيد: يُبذر يوم الهبوط
-  /// ثم يُفتح التبويب (الكمبيوتر: الأسبوع يبدأ منه؛ الهاتف: قائمة اليوم).
-  void _goToApptDay(String date) {
+  /// الانتقال من الملف إلى الموعد المحدد نفسه؛ الدور يفتح لوحته وتاريخه،
+  /// والتقليدي يفتح الجدول/الأسبوع مع إبراز بطاقة الموعد.
+  void _goToPatientBooking(JMap booking) {
+    final date = '${booking['date'] ?? ''}'.trim();
     if (date.isEmpty) return;
+    if ('${booking['_bookingSource'] ?? ''}' == 'queue') {
+      final clinics = ref.read(clinicsProvider);
+      var targetClinic = '${booking['clinic'] ?? clinic}'.trim();
+      if (!clinics.contains(targetClinic) && clinics.length == 1) {
+        targetClinic = clinics.first;
+      }
+      if (!clinics.contains(targetClinic)) {
+        _snackMsg('تعذّر تحديد عيادة هذا الحجز');
+        return;
+      }
+      final queue = ref.read(queueViewProvider.notifier);
+      queue.openClinic(targetClinic);
+      queue.setDate(date);
+      final period = '${booking['period'] ?? 'morning'}';
+      queue.setPeriod(period == 'evening' ? 'evening' : 'morning');
+      ref.read(queueGoFocusIdProvider.notifier).state = '${booking['id'] ?? ''}'
+          .replaceFirst('queue:', '');
+      ref.read(apptGoFocusProvider.notifier).state = null;
+      if (isDesktopUi(context)) {
+        ref.read(desktopTabProvider.notifier).state = 'calendar';
+      } else {
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: kQueueBoardRouteName),
+            builder: (_) => const QueueBoardScreen(),
+          ),
+        );
+      }
+      return;
+    }
+
+    ref.read(apptGoFocusProvider.notifier).state = {
+      'id': '${booking['id'] ?? ''}',
+      'date': date,
+      'time': '${booking['time'] ?? ''}',
+      'clinic': '${booking['clinic'] ?? ''}',
+    };
+    // اكتب الهدف أولاً؛ المستمعُ لأيام الهبوط قد يعمل فوراً عند تغيير اليوم
+    // ويستهلك المعرّف في الإطار نفسه.
     ref.read(apptGoDayProvider.notifier).state = date;
     if (isDesktopUi(context)) {
       ref.read(desktopTabProvider.notifier).state = 'calendar';
     } else {
-      Navigator.of(context).popUntil((r) => r.isFirst);
+      final navigator = Navigator.of(context);
+      navigator.popUntil((route) => route.isFirst);
       ref.read(activeTabProvider.notifier).state = 'calendar';
     }
   }
@@ -3494,21 +3545,72 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     await _xrayCtl.addCaptured(shots);
   }
 
-  /// م173 — «حجز موعد» من بطاقة المريض (قرار المالك): نافذة بملء الشاشة
-  /// تستضيف شاشة الحجز بمسودةٍ معبأة {اسم/هاتف/عيادة} — والرجوع يعيد
-  /// للبطاقة نفسها (لا تبديل تبويب الصدفة). الكمبيوتر كما كان.
-  /// م177 — نوع الحجز «بالدور» ⇒ تبديلٌ تلقائي: لوحة دور عيادة المريض
-  /// بورقة إضافةٍ منبثقة معبأةً بالاسم والهاتف.
-  void _bookAppointment() {
+  String _ymd(DateTime day) =>
+      '${day.year.toString().padLeft(4, '0')}-'
+      '${day.month.toString().padLeft(2, '0')}-'
+      '${day.day.toString().padLeft(2, '0')}';
+
+  Future<String?> _choosePatientBookingDate() async {
+    final now = DateTime.tryParse(getCurrentDate()) ?? DateTime.now();
+    var selected = DateTime(now.year, now.month, now.day);
+    final picked = await showDialog<DateTime>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('اختر تاريخ الحجز أولاً'),
+          content: SizedBox(
+            width: 330,
+            height: 365,
+            child: CalendarDatePicker(
+              key: const Key('patient-book-date-picker'),
+              initialDate: selected,
+              firstDate: DateTime(2000),
+              lastDate: DateTime(2100),
+              onDateChanged: (date) => setDialogState(() {
+                selected = DateTime(date.year, date.month, date.day);
+              }),
+            ),
+          ),
+          actions: [
+            TextButton(
+              key: const Key('patient-book-date-cancel'),
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              key: const Key('patient-book-date-confirm'),
+              onPressed: () => Navigator.pop(dialogContext, selected),
+              child: const Text('اختيار هذا اليوم'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return picked == null ? null : _ymd(picked);
+  }
+
+  /// من ملف المريض نختار التاريخ أولاً؛ ثم يفتح النظام المحدد نموذجاً
+  /// معبأً بالاسم والهاتف والعيادة في ذلك اليوم.
+  Future<void> _bookAppointment() async {
+    final date = await _choosePatientBookingDate();
+    if (date == null || !mounted) return;
+
     if (bookingSystemOf(ref.read(appConfigProvider)) == 'queue') {
       final clinics = ref.read(clinicsProvider);
+      final targetClinic = clinics.contains(clinic)
+          ? clinic
+          : (clinics.length == 1 ? clinics.first : '');
+      if (targetClinic.isEmpty) {
+        _snackMsg('اختر عيادةً أولاً لفتح لوحة الدور');
+        return;
+      }
       ref.read(queueAddDraftProvider.notifier).state = {
         'name': name,
         'phone': _medPhone(),
       };
-      if (clinics.contains(clinic)) {
-        ref.read(queueViewProvider.notifier).openClinic(clinic);
-      }
+      final queue = ref.read(queueViewProvider.notifier);
+      queue.openClinic(targetClinic);
+      queue.setDate(date);
       if (isDesktopUi(context)) {
         ref.read(desktopTabProvider.notifier).state = 'calendar';
       } else {
@@ -3522,11 +3624,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       }
       return;
     }
+
     if (isDesktopUi(context)) {
       ref.read(apptBookDraftProvider.notifier).state = {
         'name': name,
         'phone': _medPhone(),
         'clinic': clinic,
+        'date': date,
       };
       ref.read(desktopTabProvider.notifier).state = 'calendar';
       return;
@@ -3535,7 +3639,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       MaterialPageRoute<void>(
         fullscreenDialog: true,
         builder: (_) => BookingFullScreen(
-          preset: {'name': name, 'phone': _medPhone(), 'clinic': clinic},
+          preset: {
+            'name': name,
+            'phone': _medPhone(),
+            'clinic': clinic,
+            'date': date,
+          },
         ),
       ),
     );
@@ -4432,7 +4541,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final snapPct = snap is Map ? num.tryParse('${snap['doctorPct']}') : null;
     final prosPct =
         snapPct ??
-        resolveDoctorPct(cfg, clinic: '${e['clinic'] ?? ''}', isPros: true);
+        resolveDoctorPct(
+          cfg,
+          clinic: '${e['clinic'] ?? ''}',
+          isPros: true,
+          effectiveDate: date,
+        );
 
     final ok = await showDialog<bool>(
       context: context,
@@ -4949,104 +5063,128 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       for (var i = 0; i < installments.length; i++) {
         final inst = Map<String, Object?>.from(installments[i]);
         if (jsTruthy(inst['recordId'])) {
-          installmentByRecordId[inst['recordId']] =
-              (debt: debt, inst: inst, no: i + 1);
+          installmentByRecordId[inst['recordId']] = (
+            debt: debt,
+            inst: inst,
+            no: i + 1,
+          );
         }
       }
     }
     final notation = ref.read(notationSystemProvider);
-    final rows = [
-      for (final e in entries)
-        // م448/هـ — أصل الدين ليس دفعة. حين يملك installments نعرض دفعاته
-        // المرتبطة فقط، فلا يظهر صف «دين» المجمع بجانبها.
-        if (!(jsTruthy(e['isDebt']) &&
-            // السجل العادي يربط بـrecordId، والتركيبة بـprostheticId.
-            // كان فحص recordId وحده يترك أصل تركيب الدين فيظهر 3,000/دين.
-            (((e['_kind'] == 'p'
-                        ? debtByPros[e['id']]
-                        : debtByRecord[e['id']])?['installments'] as List? ?? const [])
-                    .isNotEmpty)))
-        () {
-          final isP = e['_kind'] == 'p';
-          final linkedInstallment = installmentByRecordId[e['id']];
-          final JMap? debt = linkedInstallment?.debt ??
-              (isP ? debtByPros[e['id']] : debtByRecord[e['id']]);
-          final amount = jsNumOr0(isP ? e['total'] : e['amount']);
-          final paid = linkedInstallment == null
-              ? (debt != null ? jsNumOr0(debt['paidAmount']) : amount)
-              : jsNumOr0(linkedInstallment.inst['amount']);
-          // نداءٌ واحدٌ لكلِّ صف — والقائمتان أدناه تقرآن نتيجتَه.
-          final teeth = [
-            for (final t in _teethStructured(e)) (q: t.q, n: t.n, primary: t.p),
-          ];
-          return (
-            date: '${linkedInstallment?.inst['incomeDate'] ?? linkedInstallment?.inst['date'] ?? e['date'] ?? ''}',
-            // الخدمة الأصلية، لا عنوان سجل الدفعة التقني.
-            service: linkedInstallment == null
-                ? '${e['service'] ?? 'تركيبة'}'
-                : '${linkedInstallment.debt['service'] ?? e['service'] ?? 'تركيبة'}',
-            // م104 — نفس تلخيص بطاقة الملف حرفياً في الورقة المطبوعة:
-            // مجموعات ربعية بالمدى، بنظام العرض المُزامَن.
-            teeth: summarizeTeethRefs(teeth, system: notation),
-            // م105 — الشبكة الصليبية عند تعدد الأرباع (تتقدم على المجموعات).
-            cross: toothCrossModel(teeth, system: notation),
-            payment: '${linkedInstallment?.inst['payment'] ?? e['payment'] ?? ''}',
-            installment: linkedInstallment == null ? '' : '${linkedInstallment.no}',
-            paid: paid,
-            debt: debt != null ? jsNumOr0(debt['remaining']) : 0,
-          );
-        }(),
-      // م448/ج — fallback **للسجل القديم فقط**: إن فقدت دفعة واحدة رابط
-      // recordId، لا يملك المسار الطبيعي ما يطابقه فنطبع installments مباشرة.
-      // الديون الحديثة المرتبطة لا تدخل هنا وتبقى بنتيجتها السابقة حرفياً.
-      for (final debt in debts)
-        if ((debt['installments'] as List? ?? const [])
-            .whereType<Map>()
-            .every((inst) => !jsTruthy(inst['recordId'])))
-        for (var i = 0;
-            i < (debt['installments'] as List? ?? const []).length;
-            i++)
-          () {
-            final raw = (debt['installments'] as List)[i];
-            if (raw is! Map) return null;
-            final inst = Map<String, Object?>.from(raw);
-            final paid = jsNumOr0(inst['amount']);
-            final before = [
-              for (var j = 0; j < i; j++)
-                if ((debt['installments'] as List)[j] is Map)
-                  jsNumOr0(((debt['installments'] as List)[j] as Map)['amount']),
-            ].fold<num>(0, (sum, value) => sum + value);
-            final remaining = (jsNumOr0(debt['total']) - before - paid)
-                .clamp(0, double.infinity);
-            // م448/د — تحديد الأسنان محفوظ على أصل الدين (report). كل دفعة
-            // هي جزء من العلاج نفسه، فتأخذ الملخص/الشبكة نفسيهما بدل خلية —.
-            final debtTeeth = [
-              for (final t in _teethStructured(debt))
-                (q: t.q, n: t.n, primary: t.p),
-            ];
-            return (
-              date: '${inst['incomeDate'] ?? inst['date'] ?? debt['date'] ?? ''}',
-              service: '${debt['service'] ?? 'تركيبة'}',
-              teeth: summarizeTeethRefs(debtTeeth, system: notation),
-              cross: toothCrossModel(debtTeeth, system: notation),
-              payment: '${inst['payment'] ?? debt['payment'] ?? ''}',
-              installment: '${i + 1}',
-              paid: paid,
-              debt: remaining,
-            );
-          }(),
-    ].whereType<({
-      String date,
-      String service,
-      List<ToothGroupLabel> teeth,
-      ToothCrossModel? cross,
-      String payment,
-      String installment,
-      num paid,
-      num debt,
-    })>()
-      .toList()
-      ..sort((a, b) => b.date.compareTo(a.date));
+    final rows =
+        [
+              for (final e in entries)
+                // م448/هـ — أصل الدين ليس دفعة. حين يملك installments نعرض دفعاته
+                // المرتبطة فقط، فلا يظهر صف «دين» المجمع بجانبها.
+                if (!(jsTruthy(e['isDebt']) &&
+                    // السجل العادي يربط بـrecordId، والتركيبة بـprostheticId.
+                    // كان فحص recordId وحده يترك أصل تركيب الدين فيظهر 3,000/دين.
+                    (((e['_kind'] == 'p'
+                                    ? debtByPros[e['id']]
+                                    : debtByRecord[e['id']])?['installments']
+                                as List? ??
+                            const [])
+                        .isNotEmpty)))
+                  () {
+                    final isP = e['_kind'] == 'p';
+                    final linkedInstallment = installmentByRecordId[e['id']];
+                    final JMap? debt =
+                        linkedInstallment?.debt ??
+                        (isP ? debtByPros[e['id']] : debtByRecord[e['id']]);
+                    final amount = jsNumOr0(isP ? e['total'] : e['amount']);
+                    final paid = linkedInstallment == null
+                        ? (debt != null ? jsNumOr0(debt['paidAmount']) : amount)
+                        : jsNumOr0(linkedInstallment.inst['amount']);
+                    // نداءٌ واحدٌ لكلِّ صف — والقائمتان أدناه تقرآن نتيجتَه.
+                    final teeth = [
+                      for (final t in _teethStructured(e))
+                        (q: t.q, n: t.n, primary: t.p),
+                    ];
+                    return (
+                      date:
+                          '${linkedInstallment?.inst['incomeDate'] ?? linkedInstallment?.inst['date'] ?? e['date'] ?? ''}',
+                      // الخدمة الأصلية، لا عنوان سجل الدفعة التقني.
+                      service: linkedInstallment == null
+                          ? '${e['service'] ?? 'تركيبة'}'
+                          : '${linkedInstallment.debt['service'] ?? e['service'] ?? 'تركيبة'}',
+                      // م104 — نفس تلخيص بطاقة الملف حرفياً في الورقة المطبوعة:
+                      // مجموعات ربعية بالمدى، بنظام العرض المُزامَن.
+                      teeth: summarizeTeethRefs(teeth, system: notation),
+                      // م105 — الشبكة الصليبية عند تعدد الأرباع (تتقدم على المجموعات).
+                      cross: toothCrossModel(teeth, system: notation),
+                      payment:
+                          '${linkedInstallment?.inst['payment'] ?? e['payment'] ?? ''}',
+                      installment: linkedInstallment == null
+                          ? ''
+                          : '${linkedInstallment.no}',
+                      paid: paid,
+                      debt: debt != null ? jsNumOr0(debt['remaining']) : 0,
+                    );
+                  }(),
+              // م448/ج — fallback **للسجل القديم فقط**: إن فقدت دفعة واحدة رابط
+              // recordId، لا يملك المسار الطبيعي ما يطابقه فنطبع installments مباشرة.
+              // الديون الحديثة المرتبطة لا تدخل هنا وتبقى بنتيجتها السابقة حرفياً.
+              for (final debt in debts)
+                if ((debt['installments'] as List? ?? const [])
+                    .whereType<Map>()
+                    .every((inst) => !jsTruthy(inst['recordId'])))
+                  for (
+                    var i = 0;
+                    i < (debt['installments'] as List? ?? const []).length;
+                    i++
+                  )
+                    () {
+                      final raw = (debt['installments'] as List)[i];
+                      if (raw is! Map) return null;
+                      final inst = Map<String, Object?>.from(raw);
+                      final paid = jsNumOr0(inst['amount']);
+                      final before = [
+                        for (var j = 0; j < i; j++)
+                          if ((debt['installments'] as List)[j] is Map)
+                            jsNumOr0(
+                              ((debt['installments'] as List)[j]
+                                  as Map)['amount'],
+                            ),
+                      ].fold<num>(0, (sum, value) => sum + value);
+                      final remaining =
+                          (jsNumOr0(debt['total']) - before - paid).clamp(
+                            0,
+                            double.infinity,
+                          );
+                      // م448/د — تحديد الأسنان محفوظ على أصل الدين (report). كل دفعة
+                      // هي جزء من العلاج نفسه، فتأخذ الملخص/الشبكة نفسيهما بدل خلية —.
+                      final debtTeeth = [
+                        for (final t in _teethStructured(debt))
+                          (q: t.q, n: t.n, primary: t.p),
+                      ];
+                      return (
+                        date:
+                            '${inst['incomeDate'] ?? inst['date'] ?? debt['date'] ?? ''}',
+                        service: '${debt['service'] ?? 'تركيبة'}',
+                        teeth: summarizeTeethRefs(debtTeeth, system: notation),
+                        cross: toothCrossModel(debtTeeth, system: notation),
+                        payment: '${inst['payment'] ?? debt['payment'] ?? ''}',
+                        installment: '${i + 1}',
+                        paid: paid,
+                        debt: remaining,
+                      );
+                    }(),
+            ]
+            .whereType<
+              ({
+                String date,
+                String service,
+                List<ToothGroupLabel> teeth,
+                ToothCrossModel? cross,
+                String payment,
+                String installment,
+                num paid,
+                num debt,
+              })
+            >()
+            .toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
 
     final fonts = await loadPdfBrand(ref);
     // v50 — شعار أبيض/أسود في الورقة الرسمية (تحويل رمادية قبل البناء).
@@ -5075,10 +5213,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       // م451 — مصدر الإجمالي هو ما طُبع فعلياً: لا يمكن لأصل دين تركيب
       // أن يدخل مع دفعاته حتى لو عاد مسار صف جديد مستقبلاً. التحاليل فقط
       // تضاف خارج هذه الصفوف كما كانت.
-      totalServices: rows.fold<num>(0, (sum, row) => sum + row.paid) +
-          _analysesTotal,
-      totalPaid: rows.fold<num>(0, (sum, row) => sum + row.paid) +
-          _analysesTotal,
+      totalServices:
+          rows.fold<num>(0, (sum, row) => sum + row.paid) + _analysesTotal,
+      totalPaid:
+          rows.fold<num>(0, (sum, row) => sum + row.paid) + _analysesTotal,
       totalRemaining: agg.debtRemaining,
       hideRemaining: hideRemaining,
       medical: med is Map ? Map<String, Object?>.from(med) : null,

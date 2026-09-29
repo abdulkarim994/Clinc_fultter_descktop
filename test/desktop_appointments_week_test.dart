@@ -17,7 +17,7 @@ import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/features/appointments/appointments_tab.dart'
-    show apptRevProvider;
+    show apptCopiedAppointmentProvider, apptRevProvider;
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
 import 'package:dental_clinic_flutter/main.dart';
 import 'package:flutter/material.dart' hide Row;
@@ -60,10 +60,12 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final s = ProviderContainer(overrides: [
-      staffAdminSession(),
-      dbDirProvider.overrideWithValue(tmp.path),
-    ]);
+    final s = ProviderContainer(
+      overrides: [
+        staffAdminSession(),
+        dbDirProvider.overrideWithValue(tmp.path),
+      ],
+    );
     final auth = s.read(authServiceProvider);
     await auth.register('doc@clinic.ly', 'secret12');
     await auth.login('doc@clinic.ly', 'secret12', remember: true);
@@ -116,30 +118,55 @@ void main() {
     );
   }
 
-  testWidgets('م461 — الزر اليميني على بطاقة الأسبوع يعرض إجراءات الحجز',
-      (tester) async {
+  testWidgets('م461 — الزر اليميني على بطاقة الأسبوع يعرض إجراءات الحجز', (
+    tester,
+  ) async {
     const id = 'week-context-1';
-    await boot(tester, seed: (c) {
-      c.read(reposProvider).appointments.upsertLocal({
-        'id': id,
-        'name': 'لقاء مصطفى',
-        'phone': '0912345678',
-        'patient_id': 'patient-lika',
-        'clinic': 'ع1',
-        'date': ymd(tomorrow()),
-        'time': '10:00',
-        'service': 'حشو',
-        'status': 'pending',
-      });
-    });
+    final container = await boot(
+      tester,
+      seed: (c) {
+        c.read(reposProvider).appointments.upsertLocal({
+          'id': id,
+          'name': 'لقاء مصطفى',
+          'phone': '0912345678',
+          'patient_id': 'patient-lika',
+          'clinic': 'ع1',
+          'date': ymd(tomorrow()),
+          'time': '10:00',
+          'service': 'حشو',
+          'status': 'pending',
+        });
+      },
+    );
     final card = find.byKey(const Key('appt-week-card-$id'));
     expect(card, findsOneWidget);
     await tester.tap(card, buttons: kSecondaryButton);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ctx-appt-context-edit-$id')), findsOneWidget);
-    expect(find.byKey(const Key('ctx-appt-context-finish-$id')), findsOneWidget);
-    expect(find.byKey(const Key('ctx-appt-context-cancel-$id')), findsOneWidget);
-    expect(find.byKey(const Key('ctx-appt-context-patient-$id')), findsOneWidget);
+    expect(
+      find.byKey(const Key('ctx-appt-context-finish-$id')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('ctx-appt-context-cancel-$id')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('ctx-appt-context-patient-$id')),
+      findsOneWidget,
+    );
+    final copyForPaste = find.byKey(
+      const Key('ctx-appt-context-copy-to-day-$id'),
+    );
+    expect(
+      copyForPaste,
+      findsOneWidget,
+      reason: 'قائمة الموعد تعرض النسخ المؤقت للصقه في خانة يوم/وقت آخر',
+    );
+    await tester.tap(copyForPaste);
+    await tester.pumpAndSettle();
+    expect(container.read(apptCopiedAppointmentProvider)?['id'], id);
+    expect(find.byKey(const Key('appt-week-paste-banner')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -158,26 +185,32 @@ void main() {
     final dayGrid = tester.getRect(
       find.byKey(Key('appt-week-empty-${ymd(tomorrow())}')),
     );
-    expect((hourLine.top - dayGrid.top).abs(), lessThanOrEqualTo(1),
-        reason: 'اسم الساعة يطابق خط بداية الساعة لا منتصف المسافة');
+    expect(
+      (hourLine.top - dayGrid.top).abs(),
+      lessThanOrEqualTo(1),
+      reason: 'اسم الساعة يطابق خط بداية الساعة لا منتصف المسافة',
+    );
   });
 
   testWidgets('بطاقة الموعد تظهر في يومها ووقتها', (tester) async {
     // موعدٌ يوم الاثنين من الأسبوع الحالي الساعة 10:00.
     final date = ymd(tomorrow()); // م169 — الغد: مرئيٌّ وغير ماضٍ.
-    final container = await boot(tester, seed: (c) {
-      c.read(reposProvider).appointments.upsertLocal({
-        'id': 'w1',
-        'name': 'سالم الأسبوعي',
-        'phone': '0911000000',
-        'date': date,
-        'time': '10:00',
-        'service': 'كشف',
-        'status': 'pending',
-        'clinic_id': '',
-        '_t': 'a',
-      });
-    });
+    final container = await boot(
+      tester,
+      seed: (c) {
+        c.read(reposProvider).appointments.upsertLocal({
+          'id': 'w1',
+          'name': 'سالم الأسبوعي',
+          'phone': '0911000000',
+          'date': date,
+          'time': '10:00',
+          'service': 'كشف',
+          'status': 'pending',
+          'clinic_id': '',
+          '_t': 'a',
+        });
+      },
+    );
 
     // البطاقة ظاهرة.
     expect(find.byKey(const Key('appt-week-card-w1')), findsOneWidget);
@@ -190,18 +223,21 @@ void main() {
 
   testWidgets('النقل بالسحب الرأسي يحدّث الوقت ويُبقي التاريخ', (tester) async {
     final date = ymd(tomorrow()); // م169 — الغد: مرئيٌّ وغير ماضٍ.
-    final container = await boot(tester, seed: (c) {
-      c.read(reposProvider).appointments.upsertLocal({
-        'id': 'w2',
-        'name': 'نقل الموعد',
-        'date': date,
-        'time': '10:00',
-        'service': 'كشف',
-        'status': 'pending',
-        'clinic_id': '',
-        '_t': 'a',
-      });
-    });
+    final container = await boot(
+      tester,
+      seed: (c) {
+        c.read(reposProvider).appointments.upsertLocal({
+          'id': 'w2',
+          'name': 'نقل الموعد',
+          'date': date,
+          'time': '10:00',
+          'service': 'كشف',
+          'status': 'pending',
+          'clinic_id': '',
+          '_t': 'a',
+        });
+      },
+    );
 
     final card = find.byKey(const Key('appt-week-card-w2'));
     expect(card, findsOneWidget);
@@ -218,65 +254,65 @@ void main() {
     final t = '${row['time']}';
     expect(t, isNot('10:00'), reason: 'الوقت تغيّر بالسحب');
     // الوقت الجديد بعد 10:00 (سحبٌ للأسفل) ومقطّعٌ على 15 دقيقة.
-    expect(t.compareTo('10:00') > 0, isTrue,
-        reason: 'السحب للأسفل يقدّم الوقت');
+    expect(
+      t.compareTo('10:00') > 0,
+      isTrue,
+      reason: 'السحب للأسفل يقدّم الوقت',
+    );
     final mm = int.parse(t.split(':')[1]);
     expect(mm % 15, 0, reason: 'الوقت مقطّعٌ على 15 دقيقة (snap)');
     // لا صفٌّ جديد — نقلٌ لا نسخ.
     expect(container.read(reposProvider).appointments.getAll().length, 1);
   });
 
-  testWidgets('النسخ من الـpopover ينشئ صفاً جديداً بمعرّفٍ مختلف',
-      (tester) async {
-    final date = ymd(tomorrow()); // م169 — الغد: مرئيٌّ وغير ماضٍ.
-    final container = await boot(tester, seed: (c) {
-      c.read(reposProvider).appointments.upsertLocal({
-        'id': 'w3',
-        'name': 'نسخة الموعد',
-        'phone': '0912000000',
-        'date': date,
-        'time': '12:00',
-        'service': 'تنظيف',
-        'notes': 'ملاحظة',
-        'durationMin': 45,
-        'status': 'pending',
-        'clinic_id': '',
-        '_t': 'a',
-      });
-    });
+  testWidgets('م468 — نسخ الموعد من التفاصيل ثم لصقه في يوم آخر في الجدول', (
+    tester,
+  ) async {
+    final sourceDay = ymd(tomorrow());
+    final targetDay = ymd(tomorrow().add(const Duration(days: 2)));
+    final container = await boot(
+      tester,
+      seed: (c) {
+        c.read(reposProvider).appointments.upsertLocal({
+          'id': 'w3',
+          'name': 'نسخة الموعد',
+          'phone': '0912000000',
+          'date': sourceDay,
+          'time': '12:00',
+          'service': 'تنظيف',
+          'notes': 'ملاحظة',
+          'durationMin': 45,
+          'status': 'pending',
+          'clinic_id': '',
+          '_t': 'a',
+        });
+      },
+    );
 
-    // افتح الـpopover ثم «نسخ».
     await tester.tap(find.byKey(const Key('appt-week-card-w3')));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('appt-week-details-w3')), findsOneWidget);
     await tester.tap(find.byKey(const Key('appt-week-copy-w3')));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('appt-week-paste-banner')), findsOneWidget);
 
-    // نموذج الإضافة مفتوحٌ مسبق التعبئة — احفظ.
-    expect(find.byKey(const Key('appt-form-name')), findsOneWidget);
-    // الاسم والمدة معبّآن.
-    final nameField =
-        tester.widget<TextField>(find.byKey(const Key('appt-form-name')));
-    expect(nameField.controller!.text, 'نسخة الموعد');
-    final durField =
-        tester.widget<TextField>(find.byKey(const Key('appt-form-duration')));
-    expect(durField.controller!.text, '45');
+    final targetCell = find.byKey(Key('appt-week-empty-$targetDay'));
+    await tester.ensureVisible(targetCell);
+    await tester.tap(targetCell, warnIfMissed: false);
+    await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('appt-form-save')));
-    await tester.pump(const Duration(milliseconds: 300));
-
-    // صفّان الآن: الأصل + النسخة بمعرّفٍ مختلف، والنسخة موعدٌ مفرد pending.
     final all = container.read(reposProvider).appointments.getAll();
-    expect(all.length, 2, reason: 'النسخ ينشئ صفاً جديداً');
-    final copy = all.firstWhere((r) => '${r['id']}' != 'w3');
-    expect('${copy['id']}'.isNotEmpty, isTrue);
-    expect(copy['id'], isNot('w3'), reason: 'معرّفٌ جديد');
+    expect(all.length, 2, reason: 'اللصق ينشئ موعداً مستقلاً بمعرّف جديد');
+    final copy = all.singleWhere((r) => '${r['id']}' != 'w3');
+    expect(copy['id'], isNot('w3'));
+    expect(copy['date'], targetDay);
     expect(copy['name'], 'نسخة الموعد');
     expect(copy['service'], 'تنظيف');
     expect((copy['durationMin'] as num).toInt(), 45);
     expect(copy['status'], 'pending');
-    // بلا حقول تكرار.
     expect(copy['repeatGroup'], isNull);
+    expect(container.read(apptCopiedAppointmentProvider), isNull);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('durationMin يُحفظ من النموذج ويُقرأ', (tester) async {
@@ -291,18 +327,22 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     await tester.enterText(
-        find.byKey(const Key('appt-form-name')), 'صاحب المدة');
+      find.byKey(const Key('appt-form-name')),
+      'صاحب المدة',
+    );
     await tester.pump();
-    await tester.enterText(
-        find.byKey(const Key('appt-form-duration')), '90');
+    await tester.enterText(find.byKey(const Key('appt-form-duration')), '90');
     await tester.pump();
     await tester.tap(find.byKey(const Key('appt-form-save')));
     await tester.pump(const Duration(milliseconds: 300));
 
     final row = container.read(reposProvider).appointments.getAll().single;
     expect(row['name'], 'صاحب المدة');
-    expect((row['durationMin'] as num).toInt(), 90,
-        reason: 'المدة محفوظة في كتلة data وتُقرأ');
+    expect(
+      (row['durationMin'] as num).toInt(),
+      90,
+      reason: 'المدة محفوظة في كتلة data وتُقرأ',
+    );
   });
 
   testWidgets('مبدّل العرض يبدّل بين الجدولة والقائمة ويُحفظ', (tester) async {
@@ -323,29 +363,32 @@ void main() {
     expect(find.byKey(const Key('appt-desk-add')), findsNothing);
   });
 
-  testWidgets('durationMin من نموذج تعديل يُحدّث الصف عبر الجدولة',
-      (tester) async {
+  testWidgets('durationMin من نموذج تعديل يُحدّث الصف عبر الجدولة', (
+    tester,
+  ) async {
     final date = ymd(tomorrow()); // م169 — الغد: مرئيٌّ وغير ماضٍ.
-    final container = await boot(tester, seed: (c) {
-      c.read(reposProvider).appointments.upsertLocal({
-        'id': 'w4',
-        'name': 'تعديل المدة',
-        'date': date,
-        'time': '13:00',
-        'service': 'حشو',
-        'status': 'pending',
-        'clinic_id': '',
-        '_t': 'a',
-      });
-    });
+    final container = await boot(
+      tester,
+      seed: (c) {
+        c.read(reposProvider).appointments.upsertLocal({
+          'id': 'w4',
+          'name': 'تعديل المدة',
+          'date': date,
+          'time': '13:00',
+          'service': 'حشو',
+          'status': 'pending',
+          'clinic_id': '',
+          '_t': 'a',
+        });
+      },
+    );
 
     // popover ⇒ تعديل ⇒ اضبط المدة 60 ⇒ حفظ.
     await tester.tap(find.byKey(const Key('appt-week-card-w4')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const Key('appt-week-edit-w4')));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.enterText(
-        find.byKey(const Key('appt-form-duration')), '60');
+    await tester.enterText(find.byKey(const Key('appt-form-duration')), '60');
     await tester.pump();
     await tester.tap(find.byKey(const Key('appt-form-save')));
     await tester.pump(const Duration(milliseconds: 300));

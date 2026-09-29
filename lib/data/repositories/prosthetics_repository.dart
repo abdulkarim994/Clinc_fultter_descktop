@@ -8,9 +8,22 @@ import '../db/local_db.dart';
 import 'base_repository.dart';
 
 const _columns = [
-  'id', 'patient_name', 'date', 'type', 'amount',
-  'created_at', 'updated_at', '_mod', '_deleted', 'data',
-  'clinic_id', '_hlc', '_dirty', '_origin', 'server_seq', 'owner_uid',
+  'id',
+  'patient_name',
+  'date',
+  'type',
+  'amount',
+  'created_at',
+  'updated_at',
+  '_mod',
+  '_deleted',
+  'data',
+  'clinic_id',
+  '_hlc',
+  '_dirty',
+  '_origin',
+  'server_seq',
+  'owner_uid',
   'patient_id',
 ];
 
@@ -39,13 +52,25 @@ class ProstheticsMonthlyTotals {
 class ProstheticsRepository extends BaseRepository {
   ProstheticsRepository(LocalDb db) : super(db, 'prosthetics', _columns);
 
+  List<Row> getByDateRange(String from, String through) {
+    final oc = db.ownerClause();
+    final bounded = through.trim().isNotEmpty;
+    final rows = db.query(
+      'SELECT * FROM prosthetics WHERE _deleted = 0 AND date >= ? '
+      '${bounded ? 'AND date <= ? ' : ''}${oc.sql} ORDER BY date ASC',
+      [from, if (bounded) through, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
   List<Row> getByMonth(String month) {
     final oc = db.ownerClause();
     // م216 — نطاقٌ مفهرس بدل `LIKE 'شهر%'` (انظر `monthUpperBound`).
     final upper = monthUpperBound(month);
     final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
-    final dateParams =
-        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
+    final dateParams = upper == null
+        ? <Object?>['$month%']
+        : <Object?>['$month-01', upper];
     final rows = db.query(
       'SELECT * FROM prosthetics WHERE _deleted = 0 AND $dateSql${oc.sql} '
       'ORDER BY date DESC',
@@ -63,10 +88,12 @@ class ProstheticsRepository extends BaseRepository {
     // م216 — نطاقٌ مفهرس بدل `LIKE 'شهر%'` في جزأي الاستعلام معاً.
     final upper = monthUpperBound(month);
     final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
-    final dateParams =
-        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
-    final recDateSql =
-        upper == null ? 'rec.date LIKE ?' : 'rec.date >= ? AND rec.date < ?';
+    final dateParams = upper == null
+        ? <Object?>['$month%']
+        : <Object?>['$month-01', upper];
+    final recDateSql = upper == null
+        ? 'rec.date LIKE ?'
+        : 'rec.date >= ? AND rec.date < ?';
     // Part A — the prosthetics table.
     final pRows = db.query(
       '''SELECT

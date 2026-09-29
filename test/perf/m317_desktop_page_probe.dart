@@ -28,69 +28,89 @@ int _median(List<int> xs) {
 }
 
 int _timeMedian(void Function() body) => _median([
-      for (var i = 0; i < _reps; i++)
-        (() {
-          final sw = Stopwatch()..start();
-          body();
-          sw.stop();
-          return sw.elapsedMicroseconds;
-        })(),
-    ]);
+  for (var i = 0; i < _reps; i++)
+    (() {
+      final sw = Stopwatch()..start();
+      body();
+      sw.stop();
+      return sw.elapsedMicroseconds;
+    })(),
+]);
 
 String _ms(int us) => (us / 1000).toStringAsFixed(1);
 
 void main() {
   for (final total in const [20000, 100000]) {
-    test('م317/ب — صفحةُ المكتب على نطاقٍ مدموج · $total صف', () {
-      final fx = buildMoneyFixture(total: total);
-      addTearDown(fx.dispose);
+    test(
+      'م317/ب — صفحةُ المكتب على نطاقٍ مدموج · $total صف',
+      () {
+        final fx = buildMoneyFixture(total: total);
+        addTearDown(fx.dispose);
 
-      // ── أ) المسارُ القائم: كلُّ عيادةٍ كاملةً ثم الدمج ────────────────
-      var fullCards = 0;
-      final fullPath = _timeMedian(() {
-        final r = fx.repos.records.getAll();
-        final q = fx.repos.prosthetics.getAll();
-        final d = fx.repos.debts.getAll();
-        final map = buildPatientMap(r, q, d, collectEntries: false);
-        fullCards = 0;
-        for (final c in fx.clinics) {
-          fullCards += clinicPatients(c,
-                  patientMap: map,
-                  records: r.cast<JMap>(),
-                  prosthetics: q.cast<JMap>(),
-                  debts: d.cast<JMap>())
-              .length;
-        }
-      });
+        // ── أ) المسارُ القائم: كلُّ عيادةٍ كاملةً ثم الدمج ────────────────
+        var fullCards = 0;
+        final fullPath = _timeMedian(() {
+          final r = fx.repos.records.getAll();
+          final q = fx.repos.prosthetics.getAll();
+          final d = fx.repos.debts.getAll();
+          final map = buildPatientMap(r, q, d, collectEntries: false);
+          fullCards = 0;
+          for (final c in fx.clinics) {
+            fullCards += clinicPatients(
+              c,
+              patientMap: map,
+              records: r.cast<JMap>(),
+              prosthetics: q.cast<JMap>(),
+              debts: d.cast<JMap>(),
+            ).length;
+          }
+        });
 
-      // ── ب) صفحةُ المكتب — 🔴 حاوٍ جديدٌ لكلِّ دورةٍ فلا يُقاس مذكَّرٌ ──
-      var pageCards = 0;
-      var totalNames = 0;
-      final pagePath = _timeMedian(() {
-        final c = ProviderContainer(
-            overrides: [reposProvider.overrideWithValue(fx.repos)]);
-        final p = c.read(clinicsPageRowsProvider((
-          clinicsJoined: clinicsPageKeyOf(fx.clinics),
-          limit: kClinicPageSize,
-        )));
-        pageCards = p.rows.length;
-        totalNames = p.totalNames;
-        c.dispose();
-      });
+        // ── ب) صفحةُ المكتب — 🔴 حاوٍ جديدٌ لكلِّ دورةٍ فلا يُقاس مذكَّرٌ ──
+        var pageCards = 0;
+        var totalNames = 0;
+        final pagePath = _timeMedian(() {
+          final c = ProviderContainer(
+            overrides: [reposProvider.overrideWithValue(fx.repos)],
+          );
+          final p = c.read(
+            clinicsPageRowsProvider((
+              clinicsJoined: clinicsPageKeyOf(fx.clinics),
+              offset: 0,
+              limit: kClinicPageSize,
+            )),
+          );
+          pageCards = p.rows.length;
+          totalNames = p.totalNames;
+          c.dispose();
+        });
 
-      final bar = '═' * 78;
-      stdout.writeln('\n$bar');
-      stdout.writeln('م317/ب · $total صفّاً · ${fx.clinics.length} عيادةً '
-          'مدموجةً · $totalNames اسماً · $fullCards بطاقةً كاملةً');
-      stdout.writeln('─' * 78);
-      stdout.writeln('  ${'أ) المسارُ القائم (كما يفتح 2284)'.padRight(40)}'
-          '${_ms(fullPath)} مث'.padLeft(12));
-      stdout.writeln('  ${'ب) صفحةُ $kClinicPageSize اسماً ($pageCards بطاقة)'.padRight(40)}'
-          '${_ms(pagePath)} مث'.padLeft(12));
-      stdout.writeln('─' * 78);
-      stdout.writeln('  ⇒ ${'التسريعُ على المكتب'.padRight(38)}'
-          '×${(fullPath / pagePath).toStringAsFixed(1)}'.padLeft(12));
-      stdout.writeln('$bar\n');
-    }, timeout: const Timeout(Duration(minutes: 10)));
+        final bar = '═' * 78;
+        stdout.writeln('\n$bar');
+        stdout.writeln(
+          'م317/ب · $total صفّاً · ${fx.clinics.length} عيادةً '
+          'مدموجةً · $totalNames اسماً · $fullCards بطاقةً كاملةً',
+        );
+        stdout.writeln('─' * 78);
+        stdout.writeln(
+          '  ${'أ) المسارُ القائم (كما يفتح 2284)'.padRight(40)}'
+                  '${_ms(fullPath)} مث'
+              .padLeft(12),
+        );
+        stdout.writeln(
+          '  ${'ب) صفحةُ $kClinicPageSize اسماً ($pageCards بطاقة)'.padRight(40)}'
+                  '${_ms(pagePath)} مث'
+              .padLeft(12),
+        );
+        stdout.writeln('─' * 78);
+        stdout.writeln(
+          '  ⇒ ${'التسريعُ على المكتب'.padRight(38)}'
+                  '×${(fullPath / pagePath).toStringAsFixed(1)}'
+              .padLeft(12),
+        );
+        stdout.writeln('$bar\n');
+      },
+      timeout: const Timeout(Duration(minutes: 10)),
+    );
   }
 }

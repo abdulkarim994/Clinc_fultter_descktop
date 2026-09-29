@@ -26,7 +26,10 @@ import '../finance/finance_screen.dart'
     show FinanceScreen, financeSectionProvider;
 import '../additional/additional_tab.dart';
 import '../patients/patients_tab.dart'
-    show PatientsTab, homeJumpProvider, openClinicProvider,
+    show
+        PatientsTab,
+        homeJumpProvider,
+        openClinicProvider,
         patientSearchProvider;
 import '../appointments/appointments_logic.dart' show to12h;
 import '../appointments/appt_lifecycle.dart' show bookingSystemOf;
@@ -39,13 +42,16 @@ import '../records/ledger_day.dart'
 import '../staff/staff_login_screen.dart' show StaffLoginScreen;
 import '../staff/staff_account_screen.dart' show StaffAccountScreen;
 import '../staff/staff_session.dart'
-    show applyStaffSession, currentStaffProvider, kCurrentStaff, staffCan,
+    show
+        applyStaffSession,
+        currentStaffProvider,
+        kCurrentStaff,
+        staffCan,
         staffIsAdmin;
 import '../staff/staff_store.dart' show StaffStore;
 import '../staff/staff_gate.dart' show gateStaff;
 import '../records/daily_income_screen.dart';
 import '../settings/settings_screen.dart';
-import '../queue/queue_add_sheet.dart' show showQueueAddSheet;
 import '../queue/queue_screen.dart';
 import '../xrays/pending_uploads_dialog.dart';
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
@@ -78,15 +84,17 @@ bool shellTabAllowed(Map<String, Object?>? u, String id) {
   return switch (id) {
     'clinics' => staffCan(u, 'patients.view'),
     // م122 — يكفي أي قسم مالي واحد لإظهار التبويب (كلٌّ بصلاحيته).
-    'finance' => staffCan(u, 'finance.view') ||
-        staffCan(u, 'treasury.view') ||
-        staffCan(u, 'profits.view') ||
-        staffCan(u, 'statement.view') ||
-        staffCan(u, 'debts.pay') ||
-        staffCan(u, 'debts.manage'),
-    'extra' => staffCan(u, 'labs.view') ||
-        staffCan(u, 'expenses.add') ||
-        staffCan(u, 'expenses.delete'),
+    'finance' =>
+      staffCan(u, 'finance.view') ||
+          staffCan(u, 'treasury.view') ||
+          staffCan(u, 'profits.view') ||
+          staffCan(u, 'statement.view') ||
+          staffCan(u, 'debts.pay') ||
+          staffCan(u, 'debts.manage'),
+    'extra' =>
+      staffCan(u, 'labs.view') ||
+          staffCan(u, 'expenses.add') ||
+          staffCan(u, 'expenses.delete'),
     _ => true,
   };
 }
@@ -113,14 +121,17 @@ void _maybeMigrateRatesFlag(WidgetRef ref) {
   try {
     final cfg = ref.read(appConfigProvider);
     if (cfg.containsKey('ratesEnabled')) return; // مضبوط سلفاً — لا شيء.
-    final legacyRates = cfg['doctorPct'] != null ||
+    final legacyRates =
+        cfg['doctorPct'] != null ||
         (cfg['clinicRates'] is Map &&
             ((cfg['clinicRates'] as Map)['clinics'] is Map) &&
             ((cfg['clinicRates'] as Map)['clinics'] as Map).isNotEmpty);
     if (!legacyRates) return; // حساب جديد/لم يستعمل النسب ⇒ مطفأة.
     final repos = ref.read(reposProvider);
-    repos.settings.set('app.config', {...cfg, 'ratesEnabled': true},
-        configBase: cfg);
+    repos.settings.set('app.config', {
+      ...cfg,
+      'ratesEnabled': true,
+    }, configBase: cfg);
     ref.read(configRevProvider.notifier).state++;
   } catch (_) {
     // ترحيل تحسيني — فشله لا يوقف الإقلاع ويعاد بالإقلاع التالي.
@@ -206,8 +217,8 @@ void _maybeMigrateMedicalKeys(WidgetRef ref) {
     final medical = cfg['patientMedical'];
     final plans = cfg['treatmentPlans'];
     // فحص رخيص: لا مسح للجداول إلا عند وجود مفاتيح بحاجة هجرة.
-    final medNeeds = medical is Map &&
-        medical.keys.any((k) => '$k'.split('|').length <= 2);
+    final medNeeds =
+        medical is Map && medical.keys.any((k) => '$k'.split('|').length <= 2);
     // م97 — كتلة الخطة القديمة: العاري بالاسم فقط (بلا ترقية هاتف للكتلة).
     final planNeeds =
         plans is Map && plans.keys.any((k) => !'$k'.contains('|'));
@@ -221,7 +232,8 @@ void _maybeMigrateMedicalKeys(WidgetRef ref) {
         final cl = '${r['clinic'] ?? ''}'.trim();
         if (nm.isEmpty || cl.isEmpty) continue;
         final t = jsNumOr0(
-            jsOr(r['_activityAt'], jsOr(r['_mod'], r['createdAt'])));
+          jsOr(r['_activityAt'], jsOr(r['_mod'], r['createdAt'])),
+        );
         final cur = latest[nm];
         if (cur == null || t >= cur.$1) latest[nm] = (t, cl);
       }
@@ -239,16 +251,21 @@ void _maybeMigrateMedicalKeys(WidgetRef ref) {
     String? latestClinicOf(String nm) => latest[nm]?.$2;
 
     final migratedMed = medNeeds
-        ? migrateMedicalKeys(medical,
-            latestClinicOf: latestClinicOf, rowPhoneOf: rowPhoneOf)
+        ? migrateMedicalKeys(
+            medical,
+            latestClinicOf: latestClinicOf,
+            rowPhoneOf: rowPhoneOf,
+          )
         : null;
     // م97 — خطة العلاج: هجرة الكتلة بالعيادة فقط؛ ترقية الهاتف لصفوف
     // المخزن تجري عند القراءة في TreatmentPlanStore.
     final migratedPlans = planNeeds
-        ? migrateMedicalKeys(plans,
+        ? migrateMedicalKeys(
+            plans,
             latestClinicOf: latestClinicOf,
             rowPhoneOf: rowPhoneOf,
-            upgradePhones: false)
+            upgradePhones: false,
+          )
         : null;
     if (migratedMed == null && migratedPlans == null) return;
     final cur = Map<String, Object?>.from(cfg);
@@ -275,7 +292,10 @@ class AppShellScreen extends ConsumerWidget {
     final current = ref.read(viewDayProvider);
     final parts = current.split('-');
     final initial = DateTime(
-        int.parse(parts[0]), int.parse(parts[1]), int.parse(parts[2]));
+      int.parse(parts[0]),
+      int.parse(parts[1]),
+      int.parse(parts[2]),
+    );
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
@@ -306,9 +326,13 @@ class AppShellScreen extends ConsumerWidget {
     ref.listen<int>(readonlyRejectedNoticeProvider, (prev, next) {
       if (next <= 0) return;
       ref.read(readonlyRejectedNoticeProvider.notifier).state = 0;
-      showAppToast(context, '$next ${next == 1 ? 'تعديل' : 'تعديلات'} لعيادة قراءة فقط '
-            'لم يقبلها الخادم — حُفظت على جهازك ولن تُرفع. '
-            'لتفعيل العيادة راجع مزوّد الخدمة.', duration: const Duration(seconds: 6));
+      showAppToast(
+        context,
+        '$next ${next == 1 ? 'تعديل' : 'تعديلات'} لعيادة قراءة فقط '
+        'لم يقبلها الخادم — حُفظت على جهازك ولن تُرفع. '
+        'لتفعيل العيادة راجع مزوّد الخدمة.',
+        duration: const Duration(seconds: 6),
+      );
     });
     // ═══ بوابة الدخول — نظام الموظفين **اختياري** (قرار المالك) ═══
     // الوضع الفردي (طبيبٌ وحده): ما دام لا حساب موظفٍ واحد على الأقل،
@@ -348,7 +372,8 @@ class AppShellScreen extends ConsumerWidget {
       // التحكم: بصمةُ `pwdAt` في الصف الحيّ تخالف بصمةَ الجلسة ⇒ خروجٌ
       // إجباري. جلسةٌ فُتحت بالكلمة القديمة لا يجوز أن تنجو من تغييرها،
       // وإلا لبقي من نُسيت كلمتُه داخلاً بعد إعادة التعيين.
-      final pwdChanged = live.isNotEmpty &&
+      final pwdChanged =
+          live.isNotEmpty &&
           '${live.single['pwdAt'] ?? ''}' != '${session['pwdAt'] ?? ''}';
       if (live.isEmpty || pwdChanged) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -365,8 +390,10 @@ class AppShellScreen extends ConsumerWidget {
     ref.listen(homeJumpProvider, (prev, next) {
       // مسار «إضافة زيارة» صار يفتح نموذج الإدخال كورقة سفلية بدل تبويب.
       if (!gateStaff(context, 'records.add')) return;
-      openAddRecordSheet(context,
-          initialDate: ledgerOpenDayOrNull(ref.read(ledgerDayProvider)));
+      openAddRecordSheet(
+        context,
+        initialDate: ledgerOpenDayOrNull(ref.read(ledgerDayProvider)),
+      );
     });
     final staffU = ref.watch(currentStaffProvider);
     var active = ref.watch(activeTabProvider);
@@ -381,26 +408,30 @@ class AppShellScreen extends ConsumerWidget {
     // يعني أسفل، ولا يصعد إلا باختيارٍ صريح 'top' من الإعدادات.
     final classicTabBottom = cfg['tabBarPosition'] != 'top';
     // تفعيل/إيقاف المزامنة التلقائية بعد الإطار (خارج البناء — آمن).
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => applyAutoSync(ref));
+    WidgetsBinding.instance.addPostFrameCallback((_) => applyAutoSync(ref));
     // م96 — هجرة مفاتيح المعلومات الطبية (مرة لكل إقلاع، خارج البناء).
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _maybeMigrateMedicalKeys(ref));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _maybeMigrateMedicalKeys(ref),
+    );
     // م180 — ترحيل مفتاح النسب (خارج البناء — كتابة إعدادات آمنة).
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _maybeMigrateRatesFlag(ref));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _maybeMigrateRatesFlag(ref),
+    );
     // م181 — تطهير سعر «تركيبات» المخزّن (سعر متغيّر — لا رقم ثابتاً).
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _maybePurgeLockedServicePrices(ref));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _maybePurgeLockedServicePrices(ref),
+    );
     // م253 — إلحاقُ المعالجات المثبَّتة الغائبة («مراجعة») للحسابات القائمة.
     // 🔴 في رَدِّ إطارٍ **منفصل** بعد التطهير لا في نفسِه: كلٌّ منهما يبني
     // خريطتَه على `cfg` قرأه هو، فتشغيلُهما على لقطةٍ واحدةٍ يجعل الثانيَ
     // يكتب فوق الأول. والفصلُ يضمن قراءةً طازجةً بعد كتابةِ الأول.
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _maybeEnsurePinnedServices(ref));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _maybeEnsurePinnedServices(ref),
+    );
     // تذكير مواعيد اليوم والغد عند فتح التطبيق — showApptNotification.
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _maybeShowApptNotif(context, ref));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _maybeShowApptNotif(context, ref),
+    );
 
     // ═══ بوابة نسخة الكمبيوتر (Desktop UI) ═══
     // بعد بوابة الدخول وكل مستمعي الإقلاع أعلاه (فهي مشتركة للنسختين
@@ -421,7 +452,9 @@ class AppShellScreen extends ConsumerWidget {
     final phase = ref.watch(netPhaseProvider);
     // م26 — عدد الصور بانتظار الرفع (أيقونة بجانب زر المزامنة).
     // م352 — تختفي الشارةُ كلياً حين تُوقَف الأشعةُ للحساب.
-    final pendingX = ref.watch(xrayAllowedProvider) ? ref.watch(pendingXrayUploadsProvider) : 0;
+    final pendingX = ref.watch(xrayAllowedProvider)
+        ? ref.watch(pendingXrayUploadsProvider)
+        : 0;
 
     final body = switch (active) {
       'home' => const DailyIncomeScreen(),
@@ -478,198 +511,214 @@ class AppShellScreen extends ConsumerWidget {
           children: [
             Column(
               children: [
-            // ── هيدر العلامة — توأم .brand-header حرفياً: تدرج 160deg مع
-            // نقش معيّنات ذهبي بشفافية 6% (brand-header-pattern)، أزرار
-            // دائرية 44px بخلفية بيضاء 8% وحد ذهبي 20% وأيقونات ذهبية
-            // فاتحة (brand-hdr-btn)، وشريحة شهر بنص ذهبي (brand-hdr-inp).
-            if (glass)
-              _GlassShellHeader(
-                centerName: centerName,
-                connection: NetChip(phase: phase, fontSize: 10),
-                month: month,
-                settingsTooltip: staffIsAdmin(staffU) || staffU == null
-                    ? 'الإعدادات'
-                    : 'حساب الموظف',
-                onSettings: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => staffIsAdmin(staffU) || staffU == null
-                        ? const SettingsScreen()
-                        : const StaffAccountScreen(),
-                  ),
-                ),
-                syncing: syncUi.syncing,
-                onSync: syncUi.syncing
-                    ? null
-                    : () => syncNowWithProbe(context, ref),
-                pendingUploads: pendingX,
-                onPendingUploads: () => showPendingUploadsDialog(context),
-                onMonth: () {
-                  if (!gateStaff(context, 'months.nav')) return;
-                  _pickMonth(context, ref);
-                },
-              )
-            else
-          Container(
-            decoration:
-                const BoxDecoration(gradient: BrandColors.brandGradient),
-            child: CustomPaint(
-              painter: const _HeaderPatternPainter(),
-              child: Padding(
-                padding: EdgeInsets.only(
-                  top: MediaQuery.of(context).padding.top + 12,
-                  bottom: 12,
-                  left: 16,
-                  right: 16,
-                ),
-                child: Row(
-              children: [
-                // م124 — ترس واحد للجميع (ترتيب الهيدر — قرار المالك):
-                // الإدارة ⇒ الإعدادات الكاملة (وبأعلاها بطاقة الحساب)،
-                // وغيرها ⇒ شاشة «حساب الموظف» المصغرة فقط — فيبقى
-                // قرار حجب الإعدادات عن الموظف قائماً.
-                _HdrCircleBtn(
-                  tooltip: staffIsAdmin(staffU) || staffU == null
-                      ? 'الإعدادات'
-                      : 'حساب الموظف',
-                  // م431 — ☰ ثلاثة خطوط (هامبرغر، توأم فيسبوك) بدل الترس —
-                  // أيقونة القائمة العصرية (قرار المالك).
-                  icon: Icons.menu_rounded,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                        builder: (_) =>
-                            staffIsAdmin(staffU) || staffU == null
-                                ? const SettingsScreen()
-                                : const StaffAccountScreen()),
-                  ),
-                ),
-                const SizedBox(width: 8),
+                // ── هيدر العلامة — توأم .brand-header حرفياً: تدرج 160deg مع
+                // نقش معيّنات ذهبي بشفافية 6% (brand-header-pattern)، أزرار
+                // دائرية 44px بخلفية بيضاء 8% وحد ذهبي 20% وأيقونات ذهبية
+                // فاتحة (brand-hdr-btn)، وشريحة شهر بنص ذهبي (brand-hdr-inp).
+                if (glass)
+                  _GlassShellHeader(
+                    centerName: centerName,
+                    connection: NetChip(phase: phase, fontSize: 10),
+                    month: month,
+                    settingsTooltip: staffIsAdmin(staffU) || staffU == null
+                        ? 'الإعدادات'
+                        : 'حساب الموظف',
+                    onSettings: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => staffIsAdmin(staffU) || staffU == null
+                            ? const SettingsScreen()
+                            : const StaffAccountScreen(),
+                      ),
+                    ),
+                    syncing: syncUi.syncing,
+                    onSync: syncUi.syncing
+                        ? null
+                        : () => syncNowWithProbe(context, ref),
+                    pendingUploads: pendingX,
+                    onPendingUploads: () => showPendingUploadsDialog(context),
+                    onMonth: () {
+                      if (!gateStaff(context, 'months.nav')) return;
+                      _pickMonth(context, ref);
+                    },
+                  )
+                else
+                  Container(
+                    decoration: const BoxDecoration(
+                      gradient: BrandColors.brandGradient,
+                    ),
+                    child: CustomPaint(
+                      painter: const _HeaderPatternPainter(),
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          top: MediaQuery.of(context).padding.top + 12,
+                          bottom: 12,
+                          left: 16,
+                          right: 16,
+                        ),
+                        child: Row(
+                          children: [
+                            // م124 — ترس واحد للجميع (ترتيب الهيدر — قرار المالك):
+                            // الإدارة ⇒ الإعدادات الكاملة (وبأعلاها بطاقة الحساب)،
+                            // وغيرها ⇒ شاشة «حساب الموظف» المصغرة فقط — فيبقى
+                            // قرار حجب الإعدادات عن الموظف قائماً.
+                            _HdrCircleBtn(
+                              tooltip: staffIsAdmin(staffU) || staffU == null
+                                  ? 'الإعدادات'
+                                  : 'حساب الموظف',
+                              // م431 — ☰ ثلاثة خطوط (هامبرغر، توأم فيسبوك) بدل الترس —
+                              // أيقونة القائمة العصرية (قرار المالك).
+                              icon: Icons.menu_rounded,
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      staffIsAdmin(staffU) || staffU == null
+                                      ? const SettingsScreen()
+                                      : const StaffAccountScreen(),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
 
-                Expanded(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      // م434 — 🔴 الدائرة جنب الاسم مباشرةً (بلاغ المالك بعد
-                      // م433: «الزر الأخضر بعيد كتير — خليه جنب الاسم»):
-                      // كانت على حافة المجموعة الخارجية (دفعها Expanded إلى
-                      // أقصى اليسار) — فصارت تلي الاسمَ من جهته اليسرى،
-                      // والاسمُ يتقلّص حول نصّه (Flexible لا Expanded) فلا
-                      // يدفعها بعيداً مهما قصر الاسم.
-                      Flexible(
-                        child: Text(
-                          centerName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: BrandColors.goldLight,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12.5, // text-sm (14px) ÷ معايرة 1.12
-                          ),
+                            Expanded(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  // م434 — 🔴 الدائرة جنب الاسم مباشرةً (بلاغ المالك بعد
+                                  // م433: «الزر الأخضر بعيد كتير — خليه جنب الاسم»):
+                                  // كانت على حافة المجموعة الخارجية (دفعها Expanded إلى
+                                  // أقصى اليسار) — فصارت تلي الاسمَ من جهته اليسرى،
+                                  // والاسمُ يتقلّص حول نصّه (Flexible لا Expanded) فلا
+                                  // يدفعها بعيداً مهما قصر الاسم.
+                                  Flexible(
+                                    child: Text(
+                                      centerName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: BrandColors.goldLight,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize:
+                                            12.5, // text-sm (14px) ÷ معايرة 1.12
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  // م431/م433 — دائرةٌ ملوّنة فقط بلا نص، ألوانها الثلاثة
+                                  // (خضراء/برتقالية/حمراء) من NetPhase الحيّ نفسِه.
+                                  NetChip(phase: phase, dotOnly: true),
+                                ],
+                              ),
+                            ),
+                            // م26 — أيقونة الصور المعلقة بجانب زر المزامنة (توأم زر
+                            // AppShell في الأصل: تظهر فقط عند وجود معلقات، بشارة
+                            // العدد، وتفتح نافذة «صور بانتظار الرفع»).
+                            if (pendingX > 0)
+                              IconButton(
+                                key: const Key('pending-uploads-icon'),
+                                tooltip: '$pendingX صور بانتظار الرفع',
+                                onPressed: () =>
+                                    showPendingUploadsDialog(context),
+                                icon: Badge(
+                                  label: Text(
+                                    '$pendingX',
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                  backgroundColor: const Color(0xFFD97706),
+                                  child: const Icon(
+                                    Icons.cloud_upload_rounded,
+                                    color: Color(0xFFFBBF24),
+                                  ),
+                                ),
+                              ),
+                            _HdrCircleBtn(
+                              tooltip: 'مزامنة',
+                              icon: Icons.sync_rounded,
+                              spinning: syncUi.syncing,
+                              onTap: syncUi.syncing
+                                  ? null
+                                  : () => syncNowWithProbe(context, ref),
+                            ),
+                            const SizedBox(width: 6),
+                            // شريحة الشهر — brand-hdr-inp: خلفية بيضاء 8%، حد ذهبي
+                            // 20%، نص ذهبي فاتح، قطر 12.
+                            InkWell(
+                              // م121 — التنقل بين الأشهر السابقة صلاحية مستقلة
+                              // (الموظف يعمل بشهره الحالي فقط).
+                              onTap: () {
+                                if (!gateStaff(context, 'months.nav')) return;
+                                _pickMonth(context, ref);
+                              },
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: .08),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: const Color.fromRGBO(
+                                      201,
+                                      162,
+                                      75,
+                                      .2,
+                                    ),
+                                  ),
+                                ),
+                                child: Text(
+                                  month,
+                                  style: const TextStyle(
+                                    color: BrandColors.goldLight,
+                                    fontSize: 12.5, // 14px ÷ المعايرة
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      // م431/م433 — دائرةٌ ملوّنة فقط بلا نص، ألوانها الثلاثة
-                      // (خضراء/برتقالية/حمراء) من NetPhase الحيّ نفسِه.
-                      NetChip(phase: phase, dotOnly: true),
-                    ],
-                  ),
-                ),
-                // م26 — أيقونة الصور المعلقة بجانب زر المزامنة (توأم زر
-                // AppShell في الأصل: تظهر فقط عند وجود معلقات، بشارة
-                // العدد، وتفتح نافذة «صور بانتظار الرفع»).
-                if (pendingX > 0)
-                  IconButton(
-                    key: const Key('pending-uploads-icon'),
-                    tooltip: '$pendingX صور بانتظار الرفع',
-                    onPressed: () => showPendingUploadsDialog(context),
-                    icon: Badge(
-                      label: Text('$pendingX',
-                          style: const TextStyle(fontSize: 11.5)),
-                      backgroundColor: const Color(0xFFD97706),
-                      child: const Icon(Icons.cloud_upload_rounded,
-                          color: Color(0xFFFBBF24)),
                     ),
                   ),
-                _HdrCircleBtn(
-                  tooltip: 'مزامنة',
-                  icon: Icons.sync_rounded,
-                  spinning: syncUi.syncing,
-                  onTap: syncUi.syncing
-                      ? null
-                      : () => syncNowWithProbe(context, ref),
-                ),
-                const SizedBox(width: 6),
-                // شريحة الشهر — brand-hdr-inp: خلفية بيضاء 8%، حد ذهبي
-                // 20%، نص ذهبي فاتح، قطر 12.
-                InkWell(
-                  // م121 — التنقل بين الأشهر السابقة صلاحية مستقلة
-                  // (الموظف يعمل بشهره الحالي فقط).
-                  onTap: () {
-                    if (!gateStaff(context, 'months.nav')) return;
-                    _pickMonth(context, ref);
-                  },
-                  borderRadius: BorderRadius.circular(12),
+
+                // م78 — شريط «الوضع المحلي». يظهر فقط حين لا يوجد إعداد سحابي.
+                const LocalModeBanner(),
+
+                // م371 — شريطُ قرب انتهاء الاشتراك. يظهر في السبعة أيامٍ الأخيرة
+                // وبعد الانتهاء، ويغيب فيما عدا ذلك وفي الوضع المحليّ. جارُ الشريط
+                // أعلاه ومثلُه: ودجةٌ واحدةٌ تخدم الهاتفَ والمكتبَ معاً (م240).
+                const SubscriptionBanner(),
+
+                if (!tabBottom) tabBar,
+
+                // ── محتوى التبويب — خلفية body الحرفية: paper + تدرجان
+                // شعاعيان خافتان (أخضر 4% أعلى اليمين وذهبي 3% أسفل اليسار
+                // في RTL) يعطيان عمق الأصل بدل اللون المسطح. ──
+                Expanded(
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: .08),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                          color:
-                              const Color.fromRGBO(201, 162, 75, .2)),
-                    ),
-                    child: Text(
-                      month,
-                      style: const TextStyle(
-                          color: BrandColors.goldLight,
-                          fontSize: 12.5, // 14px ÷ المعايرة
-                          fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ),
-              ],
-                ),
-              ),
-            ),
-          ),
-
-            // م78 — شريط «الوضع المحلي». يظهر فقط حين لا يوجد إعداد سحابي.
-            const LocalModeBanner(),
-
-            // م371 — شريطُ قرب انتهاء الاشتراك. يظهر في السبعة أيامٍ الأخيرة
-            // وبعد الانتهاء، ويغيب فيما عدا ذلك وفي الوضع المحليّ. جارُ الشريط
-            // أعلاه ومثلُه: ودجةٌ واحدةٌ تخدم الهاتفَ والمكتبَ معاً (م240).
-            const SubscriptionBanner(),
-
-            if (!tabBottom) tabBar,
-
-            // ── محتوى التبويب — خلفية body الحرفية: paper + تدرجان
-            // شعاعيان خافتان (أخضر 4% أعلى اليمين وذهبي 3% أسفل اليسار
-            // في RTL) يعطيان عمق الأصل بدل اللون المسطح. ──
-            Expanded(
-              child: Container(
-                color: glass ? Colors.transparent : BrandColors.paper,
-                child: CustomPaint(
-                  painter: glass || BrandColors.darkMode
-                      ? null
-                      : const _PaperGlowPainter(),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 640),
-                      // The Scaffold already reserves the navigation slot.
-                      // FAB clearance belongs to the tab's scrollable content,
-                      // not a second fixed lane that also squeezes its summary.
-                      child: body,
+                    color: glass ? Colors.transparent : BrandColors.paper,
+                    child: CustomPaint(
+                      painter: glass || BrandColors.darkMode
+                          ? null
+                          : const _PaperGlowPainter(),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 640),
+                          // The Scaffold already reserves the navigation slot.
+                          // FAB clearance belongs to the tab's scrollable content,
+                          // not a second fixed lane that also squeezes its summary.
+                          child: body,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
 
-            // الفرعان الداكن وموضع الأعلى يحافظان على التخطيط المحجوز
-            // السابق؛ الكلاسيكي الفاتح السفلي يُرسم فوق المحتوى أدناه.
-            if (tabBottom && !glass && !classicLightBottomOverlay)
-              SafeArea(top: false, child: tabBar),
+                // الفرعان الداكن وموضع الأعلى يحافظان على التخطيط المحجوز
+                // السابق؛ الكلاسيكي الفاتح السفلي يُرسم فوق المحتوى أدناه.
+                if (tabBottom && !glass && !classicLightBottomOverlay)
+                  SafeArea(top: false, child: tabBar),
               ],
             ),
             if (classicLightBottomOverlay)
@@ -714,33 +763,25 @@ class AppShellScreen extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    'calendar' => Padding(
-                      padding: EdgeInsets.only(bottom: bottomGap),
-                      child: ShinyFab(
-                        key: const Key('fab-book-appt'),
-                        tooltip: 'إضافة حجز',
-                        icon: Icons.event_available_rounded,
-                        // م177 — نوع الحجز «بالدور»: الورقة المنبثقة من
-                        // الأسفل (عيادة مفتوحة) وإلا إرشادٌ لفتح عيادة.
-                        // التقليدي: مسودة فارغة تفتح معالج الموعد كالسابق.
-                        onTap: () {
-                          if (bookingSystemOf(ref.read(appConfigProvider)) ==
-                              'queue') {
-                            if (ref.read(queueViewProvider).clinic != null) {
-                              showQueueAddSheet(context);
-                            } else {
-                              showAppToast(
-                                context,
-                                'افتح عيادةً أولاً — ثم أضف من زر الحجز داخل لوحتها',
-                              );
-                            }
-                            return;
-                          }
-                          ref.read(apptBookDraftProvider.notifier).state =
-                              <String, Object?>{};
-                        },
-                      ),
-                    ),
+                    'calendar' =>
+                      bookingSystemOf(cfg) == 'queue'
+                          ? null
+                          : Padding(
+                              padding: EdgeInsets.only(bottom: bottomGap),
+                              child: ShinyFab(
+                                key: const Key('fab-book-appt'),
+                                tooltip: 'إضافة حجز',
+                                icon: Icons.event_available_rounded,
+                                // زر الصدفة للحجز التقليدي فقط؛ نظام الدور
+                                // يستخدم زر الإضافة داخل لوحة العيادة.
+                                onTap: () {
+                                  ref
+                                          .read(apptBookDraftProvider.notifier)
+                                          .state =
+                                      <String, Object?>{};
+                                },
+                              ),
+                            ),
                     _ => null,
                   };
                   return fab ?? const SizedBox.shrink();
@@ -1326,11 +1367,14 @@ class _TabItem extends ConsumerWidget {
               children: [
                 Container(
                   decoration: active
-                      ? const BoxDecoration(boxShadow: [
-                          BoxShadow(
+                      ? const BoxDecoration(
+                          boxShadow: [
+                            BoxShadow(
                               color: Color.fromRGBO(201, 162, 75, .4),
-                              blurRadius: 8),
-                        ])
+                              blurRadius: 8,
+                            ),
+                          ],
+                        )
                       : null,
                   child: AnimatedOpacity(
                     opacity: active ? 1 : .35,
@@ -1338,9 +1382,7 @@ class _TabItem extends ConsumerWidget {
                     child: TabIcon(
                       tab.id,
                       size: 28,
-                      color: active
-                          ? _ShellTabBar._gold
-                          : _ShellTabBar._ink72,
+                      color: active ? _ShellTabBar._gold : _ShellTabBar._ink72,
                     ),
                   ),
                 ),
@@ -1395,7 +1437,8 @@ Future<void> _maybeShowApptNotif(BuildContext context, WidgetRef ref) async {
   if (cfg['apptNotif'] == false) return;
   final today = getCurrentDate();
   final t = DateTime.now().add(const Duration(days: 1));
-  final tmrw = '${t.year.toString().padLeft(4, '0')}-'
+  final tmrw =
+      '${t.year.toString().padLeft(4, '0')}-'
       '${t.month.toString().padLeft(2, '0')}-'
       '${t.day.toString().padLeft(2, '0')}';
   // م262/ب-3 — قراءةٌ **مفهرسةٌ بالنطاق** بدل مسحِ كلِّ المواعيد.
@@ -1410,61 +1453,72 @@ Future<void> _maybeShowApptNotif(BuildContext context, WidgetRef ref) async {
       .getByDateRange(today, tmrw)
       .cast<Map<String, Object?>>();
   List<Map<String, Object?>> forDay(String d) => [
-        for (final a in appts)
-          if (a['date'] == d && a['status'] != 'cancelled') a,
-      ]..sort(
-          (a, b) => '${a['time'] ?? ''}'.compareTo('${b['time'] ?? ''}'));
+    for (final a in appts)
+      if (a['date'] == d && a['status'] != 'cancelled') a,
+  ]..sort((a, b) => '${a['time'] ?? ''}'.compareTo('${b['time'] ?? ''}'));
   final todayAppts = forDay(today);
   final tmrwAppts = forDay(tmrw);
   if (todayAppts.isEmpty && tmrwAppts.isEmpty) return;
   if (!context.mounted) return;
 
-  Widget section(String title, Color color,
-          List<Map<String, Object?>> list) =>
+  Widget section(String title, Color color, List<Map<String, Object?>> list) =>
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 8, bottom: 4),
-            child: Text('$title (${list.length})',
-                style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: color)),
+            child: Text(
+              '$title (${list.length})',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
+            ),
           ),
           for (final a in list)
             Container(
               margin: const EdgeInsets.symmetric(vertical: 2),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
                 color: BrandColors.surface2,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: BrandColors.line),
               ),
-              child: Row(children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('${a['name'] ?? '—'}',
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${a['name'] ?? '—'}',
                           style: const TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.w700)),
-                      if ('${a['service'] ?? ''}'.isNotEmpty)
-                        Text('${a['service']}',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if ('${a['service'] ?? ''}'.isNotEmpty)
+                          Text(
+                            '${a['service']}',
                             style: TextStyle(
-                                fontSize: 11, color: BrandColors.mut2)),
-                    ],
+                              fontSize: 11,
+                              color: BrandColors.mut2,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-                Text(
-                  jsTruthy(a['time']) ? to12h('${a['time']}') : '—',
-                  style: const TextStyle(
+                  Text(
+                    jsTruthy(a['time']) ? to12h('${a['time']}') : '—',
+                    style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
-                      color: BrandColors.goldDark),
-                ),
-              ]),
+                      color: BrandColors.goldDark,
+                    ),
+                  ),
+                ],
+              ),
             ),
         ],
       );
@@ -1473,12 +1527,17 @@ Future<void> _maybeShowApptNotif(BuildContext context, WidgetRef ref) async {
     context: context,
     builder: (context) => AlertDialog(
       key: const Key('appt-notif-dialog'),
-      title: const Row(children: [
-        Icon(Icons.notifications_rounded,
-            size: 18, color: BrandColors.goldDark),
-        SizedBox(width: 6),
-        Text('المواعيد القادمة', style: TextStyle(fontSize: 15)),
-      ]),
+      title: const Row(
+        children: [
+          Icon(
+            Icons.notifications_rounded,
+            size: 18,
+            color: BrandColors.goldDark,
+          ),
+          SizedBox(width: 6),
+          Text('المواعيد القادمة', style: TextStyle(fontSize: 15)),
+        ],
+      ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1607,8 +1666,7 @@ class _HeaderPatternPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _HeaderPatternPainter oldDelegate) =>
-      false;
+  bool shouldRepaint(covariant _HeaderPatternPainter oldDelegate) => false;
 }
 
 /// توهج الورق — التوأم الحرفي لخلفية body: تدرجان شعاعيان خافتان
@@ -1713,7 +1771,11 @@ class LocalModeBanner extends ConsumerWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.cloud_off_rounded, size: 15, color: Colors.white),
+              const Icon(
+                Icons.cloud_off_rounded,
+                size: 15,
+                color: Colors.white,
+              ),
               const SizedBox(width: 7),
               const Flexible(
                 child: Text(
@@ -1728,8 +1790,11 @@ class LocalModeBanner extends ConsumerWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              const Icon(Icons.info_outline_rounded,
-                  size: 13, color: Colors.white70),
+              const Icon(
+                Icons.info_outline_rounded,
+                size: 13,
+                color: Colors.white70,
+              ),
             ],
           ),
         ),

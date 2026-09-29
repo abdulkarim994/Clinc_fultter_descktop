@@ -170,8 +170,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         textDirection: TextDirection.rtl,
         child: AlertDialog(
           key: const Key('forgot-dialog'),
-          title: const Text('إعادة تعيين كلمة المرور',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+          title: const Text(
+            'إعادة تعيين كلمة المرور',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -195,8 +197,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(dctx, false),
-                child: const Text('إلغاء')),
+              onPressed: () => Navigator.pop(dctx, false),
+              child: const Text('إلغاء'),
+            ),
             FilledButton(
               key: const Key('forgot-send'),
               onPressed: () => Navigator.pop(dctx, true),
@@ -243,38 +246,43 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     required List<Widget> Function(
       BuildContext dctx,
       void Function(void Function()) setDialog,
-    ) actions,
+    )
+    actions,
     Key? key,
   }) {
     Widget body(BuildContext dctx) => StatefulBuilder(
-          builder: (dctx, setDialog) => isDesktopUi(context)
-              ? Column(
-                  key: key,
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+      builder: (dctx, setDialog) => isDesktopUi(context)
+          ? Column(
+              key: key,
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                content(setDialog),
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    content(setDialog),
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        for (final a in actions(dctx, setDialog)) ...[
-                          a,
-                          const SizedBox(width: 8),
-                        ],
-                      ],
-                    ),
+                    for (final a in actions(dctx, setDialog)) ...[
+                      a,
+                      const SizedBox(width: 8),
+                    ],
                   ],
-                )
-              : AlertDialog(
-                  key: key,
-                  title: Text(title,
-                      style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w900)),
-                  content: SingleChildScrollView(child: content(setDialog)),
-                  actions: actions(dctx, setDialog),
                 ),
-        );
+              ],
+            )
+          : AlertDialog(
+              key: key,
+              title: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              content: SingleChildScrollView(child: content(setDialog)),
+              actions: actions(dctx, setDialog),
+            ),
+    );
 
     if (isDesktopUi(context)) {
       return showDesktopDialog<T>(
@@ -288,10 +296,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     return showDialog<T>(
       context: context,
       barrierDismissible: false,
-      builder: (dctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: body(dctx),
-      ),
+      builder: (dctx) =>
+          Directionality(textDirection: TextDirection.rtl, child: body(dctx)),
     );
   }
 
@@ -1004,6 +1010,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ),
                     Switch(
+                      key: const Key('login-remember-switch'),
                       value: _remember,
                       activeTrackColor: (GlassColors.active(context)
                           ? GlassColors.of(context).gold
@@ -1266,17 +1273,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   );
 
   Widget _glow(Color color, double size) => IgnorePointer(
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: RadialGradient(
-              colors: [color, color.withValues(alpha: 0)],
-            ),
-          ),
-        ),
-      );
+    child: Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(colors: [color, color.withValues(alpha: 0)]),
+      ),
+    ),
+  );
 }
 
 /// النقش الهندسي الذهبي — نفس بلاطة login-header-pattern (60×60،
