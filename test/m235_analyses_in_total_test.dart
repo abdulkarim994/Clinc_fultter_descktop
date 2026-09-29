@@ -220,29 +220,43 @@ void main() {
           reason: 'ولا قراءةً جديدةً — درسُ م234');
     });
 
-    test('ورقةُ الـPDF: نفسُ رقمِ الشاشة بنفس الدالة', () {
-      expect(prof.contains('totalServices: agg.grossTotal + _analysesTotal'),
-          isTrue);
-      expect(prof.contains('totalPaid: agg.total + _analysesTotal'), isTrue);
-      // والمتبقي كما هو — التحليلُ لا يكون ديناً أبداً.
-      expect(prof.contains('totalRemaining: agg.debtRemaining'), isTrue);
+    test('ورقةُ الـPDF: الإجمالي والمدفوع من الصفوف المطبوعة والتحاليل', () {
+      // م451 — مصدرُ إجمالي الطباعة صار الصفوفَ المعروضة فعلياً؛ لا أصلَ
+      // دينٍ مجمّعٍ يدخل مع دفعاته. يبقى التحليل مضافاً والمديونية من التجميعة.
+      final normalized = prof.replaceAll(RegExp(r'\s+'), ' ');
+      expect(
+        normalized.contains(
+          'totalServices: rows.fold<num>(0, (sum, row) => sum + row.paid) + _analysesTotal',
+        ),
+        isTrue,
+      );
+      expect(
+        normalized.contains(
+          'totalPaid: rows.fold<num>(0, (sum, row) => sum + row.paid) + _analysesTotal',
+        ),
+        isTrue,
+      );
+      expect(normalized.contains('totalRemaining: agg.debtRemaining'), isTrue);
     });
 
     test('**خيارُ بلا المتبقي**: يُسقط العمودَ والصندوق، ولا يضع صفراً', () {
       expect(rep.contains('bool hideRemaining = false,'), isTrue);
-      // رأسُ الجدول.
-      expect(rep.contains("if (!hideRemaining) 'الدين',"), isTrue);
-      // خليةُ كلِّ صف.
+      // الرأسُ وخليةُ كلِّ صف وصندوقُ المجاميع، دون الاعتماد على تنسيق الأسطر.
+      final normalized = rep.replaceAll(RegExp(r'\s+'), ' ');
+      expect(normalized.contains("if (!hideRemaining) 'الدين',"), isTrue);
       expect(
-          rep.contains('if (!hideRemaining)\n'
-              "                _cell(rows[i].debt > 0 ? _n(rows[i].debt) : '—')"),
-          isTrue,
-          reason: 'الخليةُ تُسقط لا تُفرَّغ');
-      // صندوقُ المجاميع.
+        normalized.contains(
+          "if (!hideRemaining) _cell(rows[i].debt > 0 ? _n(rows[i].debt) : '—')",
+        ),
+        isTrue,
+        reason: 'الخليةُ تُسقط لا تُفرَّغ',
+      );
       expect(
-          rep.contains("if (!hideRemaining)\n"
-              "            _pfLedgerTotal('الرصيد المتبقي'"),
-          isTrue);
+        normalized.contains(
+          "if (!hideRemaining) _pfLedgerTotal('الرصيد المتبقي'",
+        ),
+        isTrue,
+      );
       // وعرضُ الأعمدة يتبع: ستةٌ عند الإسقاط لا سبعةٌ بمفتاحٍ معلَّق.
       expect(rep.contains('columnWidths: hideRemaining'), isTrue,
           reason: 'مفتاحُ عمودٍ لا وجودَ له يُفسد التخطيط');
