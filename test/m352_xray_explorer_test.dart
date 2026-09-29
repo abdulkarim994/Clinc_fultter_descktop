@@ -365,9 +365,12 @@ void main() {
           contains('ref.watch(xrayAllowedProvider)'),
           reason: '🔴 بطاقةُ «حصة تخزين صور الأشعة» تُعرض رغم إيقاف الأشعة');
       for (final f in ['lib/features/shell/app_shell.dart', 'lib/features/desktop/desktop_shell.dart']) {
-        expect(_live(f),
-            contains('ref.watch(xrayAllowedProvider) ? ref.watch(pendingXrayUploadsProvider) : 0'),
-            reason: '🔴 شارةُ الرفع المعلّق في $f لا تتبع إيقافَ الأشعة');
+        final normalized = _live(f).replaceAll(RegExp(r'\s+'), ' ');
+        expect(
+          normalized,
+          contains('ref.watch(xrayAllowedProvider) ? ref.watch(pendingXrayUploadsProvider) : 0'),
+          reason: '🔴 شارةُ الرفع المعلّق في $f لا تتبع إيقافَ الأشعة',
+        );
       }
       final card = settings.substring(settings.indexOf('class _StorageQuotaCard'));
       expect(card, contains("Key('storage-open-explorer')"), reason: 'مدخلُ المستكشف في البطاقة');
