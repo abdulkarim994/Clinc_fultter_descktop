@@ -8,9 +8,23 @@ import '../db/local_db.dart';
 import 'base_repository.dart';
 
 const _columns = [
-  'id', 'patient_name', 'total_amount', 'paid_amount', 'remaining',
-  'status', 'created_at', 'updated_at', '_mod', '_deleted', 'data', 'owner_uid',
-  '_hlc', '_dirty', '_origin', 'server_seq', 'clinic_id',
+  'id',
+  'patient_name',
+  'total_amount',
+  'paid_amount',
+  'remaining',
+  'status',
+  'created_at',
+  'updated_at',
+  '_mod',
+  '_deleted',
+  'data',
+  'owner_uid',
+  '_hlc',
+  '_dirty',
+  '_origin',
+  'server_seq',
+  'clinic_id',
   'patient_id',
 ];
 
@@ -112,11 +126,12 @@ class DebtsRepository extends BaseRepository {
     if (debt == null) return null;
     final paidAmount =
         jsNumOr0(jsOr(debt['paidAmount'], debt['paid_amount'])) +
-            jsNumber(amount);
+        jsNumber(amount);
     final remaining =
-        jsNumOr0(jsOr(jsOr(debt['totalAmount'], debt['total_amount']),
-                debt['total'])) -
-            paidAmount;
+        jsNumOr0(
+          jsOr(jsOr(debt['totalAmount'], debt['total_amount']), debt['total']),
+        ) -
+        paidAmount;
     final updated = <String, Object?>{
       ...debt,
       'id': id,

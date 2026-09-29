@@ -42,13 +42,35 @@ class RecordsMonthlyTotals {
 class RecordsRepository extends BaseRepository {
   RecordsRepository(LocalDb db) : super(db, 'records', _columns);
 
+  List<Row> getByDateRange(String from, String through) {
+    final oc = db.ownerClause();
+    final bounded = through.trim().isNotEmpty;
+    final rows = db.query(
+      'SELECT * FROM records WHERE _deleted = 0 AND date >= ? '
+      '${bounded ? 'AND date <= ? ' : ''}${oc.sql} ORDER BY date ASC',
+      [from, if (bounded) through, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
+  List<Row> getByDebtId(String debtId) {
+    if (debtId.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM records WHERE _deleted = 0 AND debtId = ?${oc.sql}',
+      [debtId, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
   List<Row> getByMonth(String month) {
     final oc = db.ownerClause();
     // م216 — نطاقٌ مفهرس بدل `LIKE 'شهر%'` (انظر `monthUpperBound`).
     final upper = monthUpperBound(month);
     final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
-    final dateParams =
-        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
+    final dateParams = upper == null
+        ? <Object?>['$month%']
+        : <Object?>['$month-01', upper];
     final rows = db.query(
       'SELECT * FROM records WHERE _deleted = 0 AND $dateSql${oc.sql} '
       'ORDER BY date DESC',
@@ -63,14 +85,13 @@ class RecordsRepository extends BaseRepository {
     int limit = 50,
     PageCursor? cursor,
     bool includePros = false,
-  }) =>
-      getPage(
-        orderBy: 'date',
-        dir: 'DESC',
-        limit: limit,
-        cursor: cursor,
-        where: includePros ? '' : 'COALESCE(isPros,0) = 0',
-      );
+  }) => getPage(
+    orderBy: 'date',
+    dir: 'DESC',
+    limit: limit,
+    cursor: cursor,
+    where: includePros ? '' : 'COALESCE(isPros,0) = 0',
+  );
 
   /// Phase 4.1 — records by the stable `patient_id` link key (indexed).
   List<Row> getByPatientId(String? patientId) {
@@ -105,8 +126,9 @@ class RecordsRepository extends BaseRepository {
     // التطبيق وكان يمسح `records` كاملاً في كل عرضٍ للأرباح.
     final upper = monthUpperBound(month);
     final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
-    final dateParams =
-        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
+    final dateParams = upper == null
+        ? <Object?>['$month%']
+        : <Object?>['$month-01', upper];
     final rows = db.query(
       '''WITH rec AS (
          SELECT amount, payment,

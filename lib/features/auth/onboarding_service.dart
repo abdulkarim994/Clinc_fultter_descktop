@@ -33,7 +33,8 @@ bool isAccountConfigured(Map<String, Object?>? config) {
     for (final c in (config['clinics'] as List? ?? const []))
       if ('$c'.trim().isNotEmpty) '$c',
   ];
-  final nameOk = name.isNotEmpty &&
+  final nameOk =
+      name.isNotEmpty &&
       name != defaultCenterName &&
       name != legacyDefaultCenterName;
   return nameOk && clinics.isNotEmpty;
@@ -46,17 +47,19 @@ const _lastUidKey = 'dental_last_uid';
 /// توأم localStorage per-uid.
 bool isSetupFlagSet(LocalDb db, String? uid) {
   if (uid == null || uid.isEmpty) return false;
-  final row = db.queryFirst(
-      'SELECT value FROM metadata WHERE key = ?', [_flagKey(uid)]);
+  final row = db.queryFirst('SELECT value FROM metadata WHERE key = ?', [
+    _flagKey(uid),
+  ]);
   return '${row?['value'] ?? ''}' == '1';
 }
 
 void markSetupComplete(LocalDb db, String? uid) {
   if (uid == null || uid.isEmpty) return;
   db.execute(
-      "INSERT OR REPLACE INTO metadata(key, value, updated_at) "
-      "VALUES (?, '1', datetime('now'))",
-      [_flagKey(uid)]);
+    "INSERT OR REPLACE INTO metadata(key, value, updated_at) "
+    "VALUES (?, '1', datetime('now'))",
+    [_flagKey(uid)],
+  );
 }
 
 void clearSetupComplete(LocalDb db, String? uid) {
@@ -72,13 +75,76 @@ void clearSetupComplete(LocalDb db, String? uid) {
 /// [isSetupComplete] العلمَ ترحيلاً ويدخله التطبيقَ **بلا معالجةٍ ولا
 /// مختبر** — وهو «الحساب الناقص» بعينه.
 ///
-/// القيمة تتصاعد ولا تعود: ١ بعد المركز · ٢ بعد المعالجات · ٣ = مكتمل.
-/// و**لا نحذف المفتاح** عند الإتمام بل نرفعه إلى ٣: الحذف شاهدُ قبرٍ
-/// يتسابق مع المزامنة، والتصاعد كتابةٌ محضة لا تُبعث ولا تُنقض.
-///
-/// ولأن الحسابات القائمة لا تحمل المفتاح إطلاقاً، يبقى ترحيلها كما كان
-/// حرفياً — الحارس لا يرى إلا معالجاً بدأ فعلاً ولم يُختم.
+/// القيمة تتصاعد ولا تعود: ١ بعد المركز · ٢ بعد المعالجات · ٣ بعد المختبرات.
+/// علامات المراحل اللاحقة تميّز سؤال النسب الاختياري وخطوة الشعار الاختيارية؛
+/// فـ٣ مع `setupLogoPending` لا يعني أن الإعداد اكتمل بعد.
 const kSetupStepKey = 'setupStep';
+const kSetupRateChoicePendingKey = 'setupRateChoicePending';
+const kSetupLabsPendingKey = 'setupLabsPending';
+const kSetupLogoPendingKey = 'setupLogoPending';
+const kSetupRollbackKey = 'setupRollback';
+
+const _setupOwnedFields = <String>[
+  'centerName',
+  'clinics',
+  'services',
+  'servicePrices',
+  'labs',
+  'labTypesByLab',
+  'payments',
+  'ratesEnabled',
+  'clinicRates',
+  'clinicRatePeriods',
+];
+
+/// لقطات الحقول التي قد يغيّرها المعالج، لا قاعدة المرضى أو سجلاتها.
+Map<String, Object?> captureSetupRollback(Map<String, Object?> config) {
+  final present = [
+    for (final key in _setupOwnedFields)
+      if (config.containsKey(key)) key,
+  ];
+  return {
+    'present': present,
+    'values': {for (final key in present) key: config[key]},
+  };
+}
+
+/// استرجاع الإعداد السابق عند إلغاء معالجٍ جزئي قبل الخروج.
+/// إن كان المعالج قديماً ولا يحمل لقطةً أصلية، تزال فقط حقول إعداد الحساب.
+void restoreSetupRollback(Map<String, Object?> config) {
+  final raw = config[kSetupRollbackKey];
+  final present = raw is Map && raw['present'] is List
+      ? (raw['present'] as List).map((e) => '$e').toSet()
+      : <String>{};
+  final values = raw is Map && raw['values'] is Map
+      ? Map<String, Object?>.from(raw['values'] as Map)
+      : <String, Object?>{};
+  const emptyDefaults = <String, Object?>{
+    'centerName': '',
+    'clinics': <String>[],
+    'services': <String>[],
+    'servicePrices': <String, Object?>{},
+    'labs': <String>[],
+    'labTypesByLab': <String, Object?>{},
+    'payments': <String>[],
+    'ratesEnabled': false,
+    'clinicRates': <String, Object?>{
+      'version': 1,
+      'clinics': <String, Object?>{},
+    },
+    'clinicRatePeriods': <Map<String, Object?>>[],
+  };
+  for (final key in _setupOwnedFields) {
+    config[key] = present.contains(key) && values.containsKey(key)
+        ? values[key]
+        : emptyDefaults[key];
+  }
+  config[kSetupRollbackKey] = false;
+  config[kSetupStepKey] = 0;
+  config[kSetupRateChoicePendingKey] = false;
+  config[kSetupLabsPendingKey] = false;
+  config[kSetupLogoPendingKey] = false;
+}
 
 /// آخر خطوةٍ اجتازها المعالج (0 = لم يبدأ أو حسابٌ قديم بلا مفتاح).
 int setupStepOf(Map<String, Object?>? config) =>
@@ -92,6 +158,11 @@ int setupResumeStep(Map<String, Object?>? config) {
 
 /// معالجٌ بدأ ولم يبلغ نهايته ⇒ الحساب ناقصٌ مهما بدت بياناته صحيحة.
 bool setupInProgress(Map<String, Object?>? config) {
+  if (config?[kSetupRateChoicePendingKey] == true ||
+      config?[kSetupLabsPendingKey] == true ||
+      config?[kSetupLogoPendingKey] == true) {
+    return true;
+  }
   final s = setupStepOf(config);
   return s >= 1 && s < 3;
 }
@@ -112,17 +183,19 @@ bool isSetupComplete(LocalDb db, String? uid, Map<String, Object?>? config) {
 // ── تبديل الحساب ومسح بياناته (دلالات clearLocalData) ───────────────────────
 
 String? lastUid(LocalDb db) {
-  final row = db.queryFirst(
-      'SELECT value FROM metadata WHERE key = ?', const [_lastUidKey]);
+  final row = db.queryFirst('SELECT value FROM metadata WHERE key = ?', const [
+    _lastUidKey,
+  ]);
   final v = '${row?['value'] ?? ''}';
   return v.isEmpty ? null : v;
 }
 
 void setLastUid(LocalDb db, String? uid) {
   db.execute(
-      "INSERT OR REPLACE INTO metadata(key, value, updated_at) "
-      "VALUES (?, ?, datetime('now'))",
-      [_lastUidKey, uid ?? '']);
+    "INSERT OR REPLACE INTO metadata(key, value, updated_at) "
+    "VALUES (?, ?, datetime('now'))",
+    [_lastUidKey, uid ?? ''],
+  );
 }
 
 /// م33 — تعافي الملكية الذاتي (علة «بيانات الحساب القديم تظهر عند الفتح»):
@@ -151,20 +224,24 @@ void healOwnershipAtBoot(
       if (cloud) {
         if (claimDirty) {
           db.execute(
-              'UPDATE $t SET owner_uid = ? '
-              'WHERE owner_uid IS NULL AND _dirty = 1',
-              [uid]);
+            'UPDATE $t SET owner_uid = ? '
+            'WHERE owner_uid IS NULL AND _dirty = 1',
+            [uid],
+          );
         }
         db.execute(
-            'DELETE FROM $t WHERE owner_uid IS NULL '
-            'OR (owner_uid IS NOT NULL AND owner_uid <> ?)',
-            [uid]);
+          'DELETE FROM $t WHERE owner_uid IS NULL '
+          'OR (owner_uid IS NOT NULL AND owner_uid <> ?)',
+          [uid],
+        );
       } else {
-        db.execute(
-            'UPDATE $t SET owner_uid = ? WHERE owner_uid IS NULL',
-            [uid]);
+        db.execute('UPDATE $t SET owner_uid = ? WHERE owner_uid IS NULL', [
+          uid,
+        ]);
       }
-    } catch (_) {/* جدول بلا هذه الأعمدة — تخطَّ */}
+    } catch (_) {
+      /* جدول بلا هذه الأعمدة — تخطَّ */
+    }
   }
   if (cloud) {
     // تصفير مؤشر السحب ⇒ الدورة التالية تسحب بيانات الحساب كاملة.
@@ -177,10 +254,14 @@ void healOwnershipAtBoot(
     // كتبته هناك.
     try {
       db.execute("DELETE FROM sync_meta WHERE key = 'sync.cursor.txid'");
-    } catch (_) {/* best-effort */}
+    } catch (_) {
+      /* best-effort */
+    }
     try {
       db.execute("DELETE FROM metadata WHERE key = 'sync.cursor.txid'");
-    } catch (_) {/* best-effort */}
+    } catch (_) {
+      /* best-effort */
+    }
   }
   setLastUid(db, uid);
 }
@@ -193,7 +274,9 @@ void wipeAllAccountData(LocalDb db) {
   for (final t in migrationTables) {
     try {
       db.execute('DELETE FROM $t');
-    } catch (_) {/* جدول غائب — تخطَّ */}
+    } catch (_) {
+      /* جدول غائب — تخطَّ */
+    }
   }
   // إصلاح ثغرة تسرّب: `migrationTables` ثمانيةٌ فقط ويفوتها جدولا
   // `employees` (رواتب الموظفين) و`expenses` (المصروفات) — وكلاهما
@@ -202,33 +285,44 @@ void wipeAllAccountData(LocalDb db) {
   for (final t in ['employees', 'expenses']) {
     try {
       db.execute('DELETE FROM $t');
-    } catch (_) {/* جدول غائب — تخطَّ */}
+    } catch (_) {
+      /* جدول غائب — تخطَّ */
+    }
   }
-  for (final t in ['conflict_log', 'sync_meta', 'sync_queue',
-    'pending_uploads']) {
+  for (final t in [
+    'conflict_log',
+    'sync_meta',
+    'sync_queue',
+    'pending_uploads',
+  ]) {
     try {
       db.execute('DELETE FROM $t');
-    } catch (_) {/* اختياري */}
+    } catch (_) {
+      /* اختياري */
+    }
   }
   // مفاتيح المزامنة/الحُرّاس في metadata (المؤشر، الظلال، الحجر، الطوابير)
   // — نُبقي هوية الجهاز وساعة HLC وأعلام الإعداد per-uid.
   try {
     db.execute(
-        "DELETE FROM metadata WHERE key LIKE 'sync.%' "
-        "OR key LIKE 'shadow:%' "
-        "OR key LIKE 'dental_%xray%' "
-        "OR key LIKE 'dental_superseded%' "
-        "OR key LIKE 'dental_deleted%' "
-        "OR key LIKE 'xray.upload.reserved.%' "
-        // إصلاح تبديل الحساب (حرج): حصة التخزين واستهلاكه المخبَّآن،
-        // وتخبئة الرخصة — كلاهما per-account ولم يكونا ضمن أنماط المسح،
-        // فيتسرّبان للحساب الجديد: مقياسٌ يعرض حصة الحساب السابق (فيرفع
-        // الجديد الممتلئ)، ورخصةٌ تحكم بحقوق حسابٍ آخر. يُمسحان مع بياناته.
-        "OR key LIKE 'xray.storage.%' "
-        "OR key LIKE 'license.%' "
-        // فتتراكم هاشات مرور **كل** حساب استُعمل على الجهاز إلى الأبد. على
-        // لوحيّ عيادة مشترك هذا أرشيف اعتمادات. يُمسح مع بيانات الحساب.
-        "OR key = 'local_auth_accounts' "
-        "OR key = 'local_auth_session'");
-  } catch (_) {/* best-effort */}
+      "DELETE FROM metadata WHERE key LIKE 'sync.%' "
+      "OR key LIKE 'shadow:%' "
+      "OR key LIKE 'dental_%xray%' "
+      "OR key LIKE 'dental_superseded%' "
+      "OR key LIKE 'dental_deleted%' "
+      "OR key LIKE 'xray.upload.reserved.%' "
+      // إصلاح تبديل الحساب (حرج): حصة التخزين واستهلاكه المخبَّآن،
+      // وتخبئة الرخصة — كلاهما per-account ولم يكونا ضمن أنماط المسح،
+      // فيتسرّبان للحساب الجديد: مقياسٌ يعرض حصة الحساب السابق (فيرفع
+      // الجديد الممتلئ)، ورخصةٌ تحكم بحقوق حسابٍ آخر. يُمسحان مع بياناته.
+      "OR key LIKE 'xray.storage.%' "
+      "OR key LIKE 'license.%' "
+      // فتتراكم هاشات مرور **كل** حساب استُعمل على الجهاز إلى الأبد. على
+      // لوحيّ عيادة مشترك هذا أرشيف اعتمادات. يُمسح مع بيانات الحساب.
+      "OR key = 'local_auth_accounts' "
+      "OR key = 'local_auth_session'",
+    );
+  } catch (_) {
+    /* best-effort */
+  }
 }

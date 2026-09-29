@@ -37,16 +37,23 @@ void main() {
     await t.pump(const Duration(milliseconds: 400));
   }
 
-  Future<ProviderContainer> bootShell(WidgetTester t,
-      {void Function(ProviderContainer c)? seed, bool desktop = false}) async {
+  Future<ProviderContainer> bootShell(
+    WidgetTester t, {
+    void Function(ProviderContainer c)? seed,
+    bool desktop = false,
+  }) async {
     debugForceDesktopUi = desktop;
-    t.view.physicalSize = desktop ? const Size(1600, 1000) : const Size(420, 1100);
+    t.view.physicalSize = desktop
+        ? const Size(1600, 1000)
+        : const Size(420, 1100);
     t.view.devicePixelRatio = 1.0;
     addTearDown(t.view.reset);
-    final s = ProviderContainer(overrides: [
-      staffAdminSession(),
-      dbDirProvider.overrideWithValue(tmp.path),
-    ]);
+    final s = ProviderContainer(
+      overrides: [
+        staffAdminSession(),
+        dbDirProvider.overrideWithValue(tmp.path),
+      ],
+    );
     final auth = s.read(authServiceProvider);
     await auth.register('doc@clinic.ly', 'secret12');
     await auth.login('doc@clinic.ly', 'secret12', remember: true);
@@ -91,26 +98,32 @@ void main() {
   }
 
   group('م177 — لوحة الدور الكاملة', () {
-    testWidgets('م461 — إحصاء العيادة يتبع تاريخ الدور ومغادرته تعيده لليوم',
-        (t) async {
-      final future = DateTime.parse(getCurrentDate())
-          .add(const Duration(days: 2));
-      final date = '${future.year.toString().padLeft(4, '0')}-'
+    testWidgets('م461 — إحصاء العيادة يتبع تاريخ الدور ومغادرته تعيده لليوم', (
+      t,
+    ) async {
+      final future = DateTime.parse(
+        getCurrentDate(),
+      ).add(const Duration(days: 2));
+      final date =
+          '${future.year.toString().padLeft(4, '0')}-'
           '${future.month.toString().padLeft(2, '0')}-'
           '${future.day.toString().padLeft(2, '0')}';
-      final c = await bootShell(t, seed: (container) {
-        container.read(reposProvider).queue.upsertLocal({
-          'id': 'queue-future-1',
-          'clinic': 'ع1',
-          'clinic_id': 'ع1',
-          'date': date,
-          'period': 'morning',
-          'seq': 1,
-          'patient_name': 'موعد مستقبلي',
-          'state': 'waiting',
-          'status': 'new',
-        });
-      });
+      final c = await bootShell(
+        t,
+        seed: (container) {
+          container.read(reposProvider).queue.upsertLocal({
+            'id': 'queue-future-1',
+            'clinic': 'ع1',
+            'clinic_id': 'ع1',
+            'date': date,
+            'period': 'morning',
+            'seq': 1,
+            'patient_name': 'موعد مستقبلي',
+            'state': 'waiting',
+            'status': 'new',
+          });
+        },
+      );
       await t.tap(find.text('الحجوزات'), warnIfMissed: false);
       await settle(t);
       expect(find.text('${queueWeekdayName(date)} · $date'), findsOneWidget);
@@ -119,40 +132,47 @@ void main() {
       expect(find.textContaining('1 في الانتظار بتاريخ $date'), findsOneWidget);
       await t.tap(find.text('الرئيسية'), warnIfMissed: false);
       await settle(t);
-      expect(c.read(queueViewProvider).date, getCurrentDate(),
-          reason: 'مغادرة تبويب الدور تعيد اليوم عند الرجوع');
+      expect(
+        c.read(queueViewProvider).date,
+        getCurrentDate(),
+        reason: 'مغادرة تبويب الدور تعيد اليوم عند الرجوع',
+      );
     });
 
-    testWidgets('م463 — لمس اسم الدور يفتح الموعد الأقرب ويحدده بإطار',
-        (t) async {
-      final c = await bootShell(t, seed: (container) {
-        container.read(reposProvider).queue.upsertLocal({
-          'id': 'queue-link-1',
-          'clinic': 'ع1',
-          'clinic_id': 'ع1',
-          'patient_id': 'patient-link-1',
-          'date': getCurrentDate(),
-          'period': 'morning',
-          'seq': 1,
-          'patient_name': 'عبدالكريم',
-          'phone': '0912345678',
-          'est_time': '10:00',
-          'state': 'waiting',
-          'status': 'new',
-        });
-        container.read(reposProvider).appointments.upsertLocal({
-          'id': 'appointment-link-1',
-          'patient_id': 'patient-link-1',
-          'name': 'عبدالكريم',
-          'phone': '0912345678',
-          'clinic': 'ع1',
-          'clinic_id': 'ع1',
-          'date': getCurrentDate(),
-          'time': '11:30',
-          'service': 'كشف',
-          'status': 'pending',
-        });
-      });
+    testWidgets('م463 — لمس اسم الدور يفتح الموعد الأقرب ويحدده بإطار', (
+      t,
+    ) async {
+      final c = await bootShell(
+        t,
+        seed: (container) {
+          container.read(reposProvider).queue.upsertLocal({
+            'id': 'queue-link-1',
+            'clinic': 'ع1',
+            'clinic_id': 'ع1',
+            'patient_id': 'patient-link-1',
+            'date': getCurrentDate(),
+            'period': 'morning',
+            'seq': 1,
+            'patient_name': 'عبدالكريم',
+            'phone': '0912345678',
+            'est_time': '10:00',
+            'state': 'waiting',
+            'status': 'new',
+          });
+          container.read(reposProvider).appointments.upsertLocal({
+            'id': 'appointment-link-1',
+            'patient_id': 'patient-link-1',
+            'name': 'عبدالكريم',
+            'phone': '0912345678',
+            'clinic': 'ع1',
+            'clinic_id': 'ع1',
+            'date': getCurrentDate(),
+            'time': '11:30',
+            'service': 'كشف',
+            'status': 'pending',
+          });
+        },
+      );
       await openBoard(t);
       await t.tap(find.byKey(const Key('queue-open-appointment-queue-link-1')));
       await t.pumpAndSettle();
@@ -169,26 +189,32 @@ void main() {
       expect(c.read(queueViewProvider).date, getCurrentDate());
     });
 
-    testWidgets('م463 — لم يحضر يميّز الأرشيف ويتيح الاسترجاع والحذف',
-        (t) async {
-      final c = await bootShell(t, seed: (container) {
-        container.read(reposProvider).queue.upsertLocal({
-          'id': 'queue-no-show-1',
-          'clinic': 'ع1',
-          'clinic_id': 'ع1',
-          'date': getCurrentDate(),
-          'period': 'morning',
-          'seq': 1,
-          'patient_name': 'مريض لم يحضر',
-          'state': 'waiting',
-          'status': 'new',
-          'est_time': '10:00',
-        });
-      });
+    testWidgets('م463 — لم يحضر يميّز الأرشيف ويتيح الاسترجاع والحذف', (
+      t,
+    ) async {
+      final c = await bootShell(
+        t,
+        seed: (container) {
+          container.read(reposProvider).queue.upsertLocal({
+            'id': 'queue-no-show-1',
+            'clinic': 'ع1',
+            'clinic_id': 'ع1',
+            'date': getCurrentDate(),
+            'period': 'morning',
+            'seq': 1,
+            'patient_name': 'مريض لم يحضر',
+            'state': 'waiting',
+            'status': 'new',
+            'est_time': '10:00',
+          });
+        },
+      );
       await openBoard(t);
       final row = find.byKey(const Key('qrow-queue-no-show-1'));
       Future<void> expandRow() async {
-        await t.tap(find.descendant(of: row, matching: find.byType(CircleAvatar)));
+        await t.tap(
+          find.descendant(of: row, matching: find.byType(CircleAvatar)),
+        );
         await t.pumpAndSettle();
       }
 
@@ -202,17 +228,25 @@ void main() {
         findsOneWidget,
       );
       expect(
-        t.widget<Card>(find.byKey(const Key('queue-card-queue-no-show-1'))).color,
+        t
+            .widget<Card>(find.byKey(const Key('queue-card-queue-no-show-1')))
+            .color,
         isNotNull,
       );
       await expandRow();
       expect(find.byKey(const Key('restore-queue-no-show-1')), findsOneWidget);
-      expect(find.byKey(const Key('delete-archive-queue-no-show-1')),
-          findsOneWidget);
+      expect(
+        find.byKey(const Key('delete-archive-queue-no-show-1')),
+        findsOneWidget,
+      );
       await t.tap(find.byKey(const Key('restore-queue-no-show-1')));
       await settle(t);
       expect(
-        c.read(reposProvider).queue.getByClinicDate('ع1', getCurrentDate()).single['state'],
+        c
+            .read(reposProvider)
+            .queue
+            .getByClinicDate('ع1', getCurrentDate())
+            .single['state'],
         'waiting',
       );
       await t.tap(find.byKey(const Key('period-morning')));
@@ -227,30 +261,39 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('q-archive-delete-confirm')));
       await settle(t);
-      expect(c.read(reposProvider).queue.getByClinicDate('ع1', getCurrentDate()),
-          isEmpty);
+      expect(
+        c.read(reposProvider).queue.getByClinicDate('ع1', getCurrentDate()),
+        isEmpty,
+      );
     });
 
-    testWidgets('م461 — سطح المكتب يتبع تاريخ الدور ثم يعيد اليوم عند الخروج',
-        (t) async {
-      final future = DateTime.parse(getCurrentDate())
-          .add(const Duration(days: 2));
-      final date = '${future.year.toString().padLeft(4, '0')}-'
+    testWidgets('م461 — سطح المكتب يتبع تاريخ الدور ثم يعيد اليوم عند الخروج', (
+      t,
+    ) async {
+      final future = DateTime.parse(
+        getCurrentDate(),
+      ).add(const Duration(days: 2));
+      final date =
+          '${future.year.toString().padLeft(4, '0')}-'
           '${future.month.toString().padLeft(2, '0')}-'
           '${future.day.toString().padLeft(2, '0')}';
-      final c = await bootShell(t, desktop: true, seed: (container) {
-        container.read(reposProvider).queue.upsertLocal({
-          'id': 'queue-future-desktop',
-          'clinic': 'ع1',
-          'clinic_id': 'ع1',
-          'date': date,
-          'period': 'morning',
-          'seq': 1,
-          'patient_name': 'حجز مستقبلي',
-          'state': 'waiting',
-          'status': 'new',
-        });
-      });
+      final c = await bootShell(
+        t,
+        desktop: true,
+        seed: (container) {
+          container.read(reposProvider).queue.upsertLocal({
+            'id': 'queue-future-desktop',
+            'clinic': 'ع1',
+            'clinic_id': 'ع1',
+            'date': date,
+            'period': 'morning',
+            'seq': 1,
+            'patient_name': 'حجز مستقبلي',
+            'state': 'waiting',
+            'status': 'new',
+          });
+        },
+      );
       await t.tap(find.byKey(const Key('desk-tab-calendar')));
       await settle(t);
       c.read(queueViewProvider.notifier).setDate(date);
@@ -258,17 +301,20 @@ void main() {
       final clinicCard = find.byKey(const Key('clinic-ع1'));
       expect(clinicCard, findsOneWidget);
       expect(
-          find.descendant(
-              of: clinicCard,
-              matching: find.textContaining('1 في الانتظار بتاريخ $date')),
-          findsOneWidget);
+        find.descendant(
+          of: clinicCard,
+          matching: find.textContaining('1 في الانتظار بتاريخ $date'),
+        ),
+        findsOneWidget,
+      );
       await t.tap(find.byKey(const Key('desk-tab-home')));
       await settle(t);
       expect(c.read(queueViewProvider).date, getCurrentDate());
     });
 
-    testWidgets('الترويسة والتبويبات المنزلقة وأسهم التاريخ — بلا مربع +',
-        (t) async {
+    testWidgets('الترويسة والتبويبات المنزلقة وأسهم التاريخ — بلا مربع +', (
+      t,
+    ) async {
       final c = await bootShell(t);
       await openBoard(t);
 
@@ -302,32 +348,55 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
-    testWidgets('سلسلة Enter: اسم ⇒ هاتف ⇒ ملاحظات ⇒ حفظ وتبقى مفتوحة',
-        (t) async {
+    testWidgets('سلسلة Enter: اسم ⇒ هاتف ⇒ ملاحظات ⇒ حفظ وتبقى مفتوحة', (
+      t,
+    ) async {
       final c = await bootShell(t);
       await openBoard(t);
 
-      await t.tap(find.byKey(const Key('queue-fab-add')),
-          warnIfMissed: false);
+      await t.tap(find.byKey(const Key('queue-fab-add')), warnIfMissed: false);
       await t.pumpAndSettle();
       expect(find.byKey(const Key('queue-add-name')), findsOneWidget);
+      expect(
+        t
+            .widget<TextField>(find.byKey(const Key('queue-add-name')))
+            .style
+            ?.fontSize,
+        t
+            .widget<TextField>(find.byKey(const Key('queue-add-phone')))
+            .style
+            ?.fontSize,
+        reason: 'حقل اسم المريض يساوي الهاتف حجماً كما طلب المالك',
+      );
+      expect(
+        t
+            .widget<TextField>(find.byKey(const Key('queue-add-name')))
+            .style
+            ?.fontSize,
+        t
+            .widget<TextField>(find.byKey(const Key('queue-add-notes')))
+            .style
+            ?.fontSize,
+        reason: 'الاسم والملاحظات متساويان حجماً',
+      );
 
       // الاسم ثم Enter ⇒ التركيز ينتقل للهاتف.
       await t.enterText(find.byKey(const Key('queue-add-name')), 'سالم');
       await t.testTextInput.receiveAction(TextInputAction.next);
       await t.pumpAndSettle();
       expect(
-          FocusScope.of(t.element(find.byKey(const Key('queue-add-phone'))))
-              .focusedChild
-              ?.context
-              ?.widget,
-          isNotNull);
-      await t.enterText(
-          find.byKey(const Key('queue-add-phone')), '0911111111');
+        FocusScope.of(
+          t.element(find.byKey(const Key('queue-add-phone'))),
+        ).focusedChild?.context?.widget,
+        isNotNull,
+      );
+      await t.enterText(find.byKey(const Key('queue-add-phone')), '0911111111');
       await t.testTextInput.receiveAction(TextInputAction.next);
       await t.pumpAndSettle();
       await t.enterText(
-          find.byKey(const Key('queue-add-notes')), 'حالة مستعجلة');
+        find.byKey(const Key('queue-add-notes')),
+        'حالة مستعجلة',
+      );
       // آخر Enter (done) يحفظ — والنموذج يبقى مفتوحاً بحقولٍ مفرغة.
       await t.testTextInput.receiveAction(TextInputAction.done);
       await t.pumpAndSettle();
@@ -341,30 +410,45 @@ void main() {
       expect(rows.single['phone'], '0911111111');
       expect(rows.single['notes'], 'حالة مستعجلة');
       expect(rows.single['est_time'], '10:00');
-      expect(rows.single['durationMin'], 20,
-          reason: 'مدة العلاج الافتراضية ترث queueSlotMin');
+      expect(
+        rows.single['durationMin'],
+        20,
+        reason: 'مدة العلاج الافتراضية ترث queueSlotMin',
+      );
       // النموذج ما زال مفتوحاً بعدّاد «أُضيف 1».
       expect(find.byKey(const Key('queue-add-name')), findsOneWidget);
       expect(find.byKey(const Key('queue-add-count')), findsOneWidget);
       expect(t.takeException(), isNull);
     });
 
-    testWidgets('م456 — وقت بدء ومدة افتراضيان مع تعديل يدوي للحجز',
-        (t) async {
+    testWidgets('م456 — وقت بدء ومدة افتراضيان مع تعديل يدوي للحجز', (t) async {
       final c = await bootShell(t);
       await openBoard(t);
       await t.tap(find.byKey(const Key('queue-fab-add')), warnIfMissed: false);
       await t.pumpAndSettle();
-      expect(t.widget<TextField>(find.byKey(const Key('queue-add-time'))).controller!.text,
-          '10:00 ص');
-      expect(t.widget<TextField>(find.byKey(const Key('queue-add-duration'))).controller!.text,
-          '20');
+      expect(
+        t
+            .widget<TextField>(find.byKey(const Key('queue-add-time')))
+            .controller!
+            .text,
+        '10:00 ص',
+      );
+      expect(
+        t
+            .widget<TextField>(find.byKey(const Key('queue-add-duration')))
+            .controller!
+            .text,
+        '20',
+      );
       await t.enterText(find.byKey(const Key('queue-add-name')), 'مريض مخصص');
       await t.enterText(find.byKey(const Key('queue-add-time')), '10:45');
       await t.enterText(find.byKey(const Key('queue-add-duration')), '40');
       await t.tap(find.byKey(const Key('queue-add-go')));
       await t.pumpAndSettle();
-      final rows = c.read(reposProvider).queue.getByClinicDate('ع1', getCurrentDate());
+      final rows = c
+          .read(reposProvider)
+          .queue
+          .getByClinicDate('ع1', getCurrentDate());
       final row = rows.singleWhere((r) => r['patient_name'] == 'مريض مخصص');
       expect(row['est_time'], '10:45');
       expect(row['durationMin'], 40);
@@ -373,44 +457,52 @@ void main() {
   });
 
   group('م177 — الحجز من بطاقة المريض (تبديل تلقائي)', () {
-    testWidgets('نوع الحجز «بالدور» ⇒ لوحة الدور بورقةٍ معبأة',
-        (t) async {
-      await bootShell(t, seed: (s) {
-        saveNewRecord(
-          s.read(reposProvider),
-          {'clinics': ['ع1'], 'services': ['حشو'], 'payments': ['كاش']},
-          SaveRecordInput(
-            name: 'هدى',
-            date: getCurrentDate(),
-            amount: 100,
-            clinic: 'ع1',
-            service: 'حشو',
-            payment: 'كاش',
-          ),
-        );
-      });
+    testWidgets('نوع الحجز «بالدور» ⇒ لوحة الدور بورقةٍ معبأة', (t) async {
+      await bootShell(
+        t,
+        seed: (s) {
+          saveNewRecord(
+            s.read(reposProvider),
+            {
+              'clinics': ['ع1'],
+              'services': ['حشو'],
+              'payments': ['كاش'],
+            },
+            SaveRecordInput(
+              name: 'هدى',
+              date: getCurrentDate(),
+              amount: 100,
+              clinic: 'ع1',
+              service: 'حشو',
+              payment: 'كاش',
+            ),
+          );
+        },
+      );
       // فتح بطاقة المريضة من السجلات.
       await t.tap(find.text('السجلات'), warnIfMissed: false);
       await settle(t);
       await t.enterText(find.byKey(const Key('patient-search')), 'هدى');
       await settle(t);
-      await t.tap(find.byKey(const Key('patient-card-هدى')),
-          warnIfMissed: false);
+      await t.tap(
+        find.byKey(const Key('patient-card-هدى')),
+        warnIfMissed: false,
+      );
       await settle(t);
       await t.tap(find.byKey(const Key('psec-appts')), warnIfMissed: false);
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('pp-fab-book')),
-          warnIfMissed: false);
+      await t.tap(find.byKey(const Key('pp-fab-book')), warnIfMissed: false);
       await t.pumpAndSettle();
 
       // لوحة الدور فُتحت على عيادة المريضة وورقة الإضافة معبأة باسمها.
       expect(find.byType(QueueBoardScreen), findsOneWidget);
       expect(
-          t
-              .widget<TextField>(find.byKey(const Key('queue-add-name')))
-              .controller!
-              .text,
-          'هدى');
+        t
+            .widget<TextField>(find.byKey(const Key('queue-add-name')))
+            .controller!
+            .text,
+        'هدى',
+      );
       expect(t.takeException(), isNull);
     });
   });

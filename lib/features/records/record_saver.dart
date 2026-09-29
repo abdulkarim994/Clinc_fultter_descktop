@@ -461,6 +461,7 @@ SaveRecordResult saveNewRecord(
         clinic: f.clinic,
         service: f.service,
         isPros: true,
+        effectiveDate: f.date,
       );
       final pct = jsNumOr0(prosSnap['doctorPct']);
       // الحصّتان بالقروش الصحيحة، والعيادة بالطرح ⇒ مجموعهما = net بالضبط.
@@ -611,6 +612,7 @@ SaveRecordResult saveNewRecord(
           clinic: f.clinic,
           service: f.service,
           isPros: false,
+          effectiveDate: f.date,
         ),
         'clinic': f.clinic,
         'clinic_id': f.clinic,
@@ -693,6 +695,7 @@ SaveRecordResult saveNewRecord(
               clinic: f.clinic,
               service: f.service,
               isPros: false,
+              effectiveDate: f.date,
             ),
             'clinic': f.clinic,
             'clinic_id': f.clinic,
