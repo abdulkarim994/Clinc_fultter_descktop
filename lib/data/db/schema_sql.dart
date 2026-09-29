@@ -421,6 +421,10 @@ const List<String> migrationIndexes = [
   // م355/أ — قراءةُ المصغّرة من الصف (`getThumbnail`) وحرّاسُ الرفع يسألون
   // `WHERE file_key = ?` بلا فهرسٍ ⇒ مسحٌ كاملٌ لكل بلاطة. إضافةٌ آمنة.
   'CREATE INDEX IF NOT EXISTS idx_xrays_file_key ON xrays(file_key)',
+  // م469 — `getDirtyRows` يسأل `WHERE _dirty = 1` على الأشعة 3–4 مرّاتٍ في
+  // كلِّ دورة مزامنة، ولم يكن لها وحدَها فهرسُ `_dirty` (السجلاتُ والمرضى
+  // والمواعيد والديون لها) ⇒ مسحٌ كاملٌ يمرّ بصفحات المصغّرات المضمَّنة.
+  'CREATE INDEX IF NOT EXISTS idx_xrays_dirty ON xrays(_dirty)',
 ];
 
 /// Phase 1b: entities whose sync flags are promoted from the `data` blob.

@@ -180,6 +180,9 @@ Future<PullResult> pullOnce(SyncContext ctx) async {
       (num.tryParse('${getMetaValue(ctx.db, cursorKey) ?? ''}') ?? 0).toInt();
   var merged = 0;
   var batches = 0;
+  // م469 — معرّفاتُ ما وصل في هذا الاستنزاف لكلِّ كيان؛ مكنسةُ الشفاء
+  // تُقصَر عليها بدل مسحِ كلِّ الجداول في كلِّ دورة.
+  final touched = <String, Set<String>>{};
   int? pageTxid; // keyset position within the pinned window
   var pageSeq = 0;
   int? upto; // pinned safe watermark for this drain
@@ -240,6 +243,10 @@ Future<PullResult> pullOnce(SyncContext ctx) async {
     }
 
     if (rows.isNotEmpty) {
+      for (final sr in rows) {
+        if (sr.entity.isEmpty || sr.id.isEmpty) continue;
+        (touched[sr.entity] ??= <String>{}).add(sr.id);
+      }
       merged += mergePage(ctx, rows);
       batches++;
       pageTxid = rows.last.txid;
@@ -269,8 +276,16 @@ Future<PullResult> pullOnce(SyncContext ctx) async {
       // idempotent محروسة (لا تمس قيمة حاضرة) تشتق patient_name/patient_id
       // من كتلة الـ blob — توأم backfill الهجرات لكن بعد كل سحب لا عند
       // الفتح فقط.
+      //
+      // م469 — 🔴 كانت تُنادى **كاملةً بعد كلِّ استنزاف** — حتى بلا صفٍّ
+      // واحدٍ واصل (فرعُ «الصفحةُ قصيرة» صادقٌ في كلِّ دورة): نحو 13 أمر
+      // UPDATE بشروطٍ لا فهرسَ لها (`TRIM(patient_name) = ''`…) ⇒ مسحُ
+      // السجلات سبعَ مرّاتٍ وبقيةِ الجداول مرّتين، على خيط الواجهة، كلَّ 30
+      // ثانية أثناء العمل. الآن: مقصورةٌ على ما وصل فعلاً في هذا الاستنزاف،
+      // ومكنسةٌ كاملةٌ واحدة كلَّ [backfillFullSweepEvery] كشبكة أمان للصفوف
+      // القديمة (أو ما دُمج في استنزافٍ انقطع قبل نهايته).
       try {
-        backfillPulledRows(ctx.db);
+        runPostPullBackfill(ctx.db, touched);
       } catch (_) {/* best-effort */}
       // Post-drain, best-effort tombstone compaction (self-guards on horizon).
       try {
@@ -281,39 +296,108 @@ Future<PullResult> pullOnce(SyncContext ctx) async {
   }
 }
 
+bool _hasColumn(LocalDb db, String table, String column) {
+  try {
+    return db
+        .query('PRAGMA table_info($table)')
+        .any((r) => r['name'] == column);
+  } catch (_) {
+    return false;
+  }
+}
+
+/// م469 — مفتاحُ آخرِ مكنسةِ شفاءٍ **كاملة** (ميلي ثانية).
+const backfillFullSweepKey = 'sync.backfill.full_sweep_ms';
+
+/// م469 — دوريةُ المكنسة الكاملة (شبكةُ أمانٍ لا مسارٌ يومي).
+const backfillFullSweepEvery = Duration(days: 7);
+
+/// م469 — ما يجري بعد كلِّ استنزاف: مكنسةٌ كاملةٌ إن حان موعدُها (أو لم
+/// تجرِ قطّ على هذا الجهاز)، وإلا فمقصورةٌ على معرّفات [touched] — وإن
+/// لم يصل شيءٌ فلا أمرَ واحداً. يعيد `'full'` أو `'scoped'` أو `'none'`.
+String runPostPullBackfill(LocalDb db, Map<String, Set<String>> touched,
+    {DateTime? now}) {
+  final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
+  final last =
+      int.tryParse('${getMetaValue(db, backfillFullSweepKey) ?? ''}') ?? 0;
+  // ساعةٌ رجعت للخلف (last في المستقبل) ⇒ تُعامل كمستحقّة فلا تُحبس للأبد.
+  if (last <= 0 ||
+      last > nowMs ||
+      nowMs - last >= backfillFullSweepEvery.inMilliseconds) {
+    backfillPulledRows(db);
+    setMetaValue(db, backfillFullSweepKey, '$nowMs');
+    return 'full';
+  }
+  if (touched.values.every((ids) => ids.isEmpty)) return 'none';
+  backfillPulledRows(db, onlyIds: touched);
+  return 'scoped';
+}
+
 /// م21 — تحديثات الشفاء المحروسة (رخيصة؛ آمنة التكرار). تعالج الجداول
 /// الستة ذات ربط المريض + مفتاح المرضى + الأعمدة المالية الساخنة للسجلات
 /// (احتياطاً لصفوف بالغة القدم كانت حقولها داخل data وقت الدفع).
-void backfillPulledRows(LocalDb db) {
+///
+/// م469 — [onlyIds] (كيان ← معرّفات) يقصر كلَّ UPDATE على تلك الصفوف عبر
+/// المفتاح الأوّلي (`AND id IN (…)` على دفعات)، فكلفتُه بعدد الواصل لا
+/// بحجم التاريخ. غيابُه = السلوكُ الكامل القديم حرفياً.
+void backfillPulledRows(LocalDb db, {Map<String, Set<String>>? onlyIds}) {
+  void run(String table, String sql) {
+    if (onlyIds == null) {
+      db.execute(sql);
+      return;
+    }
+    final ids = onlyIds[table];
+    if (ids == null || ids.isEmpty) return;
+    final list = ids.toList();
+    const chunk = 400;
+    for (var i = 0; i < list.length; i += chunk) {
+      final part = list.sublist(
+          i, i + chunk > list.length ? list.length : i + chunk);
+      final marks = List.filled(part.length, '?').join(',');
+      db.execute('$sql AND id IN ($marks)', part);
+    }
+  }
+
   const linked = [
     'records', 'prosthetics', 'debts', 'appointments', 'xrays',
     'queue_patients',
   ];
   for (final t in linked) {
-    db.execute(
+    run(
+        t,
         "UPDATE $t SET patient_name = TRIM(json_extract(data,'\$.name')) "
         "WHERE (patient_name IS NULL OR TRIM(patient_name) = '') "
         'AND data IS NOT NULL '
         "AND TRIM(COALESCE(json_extract(data,'\$.name'),'')) <> ''");
-    db.execute(
+    // م469 — 🔴 `queue_patients` **بلا عمود `patient_id`** (ليس في
+    // `pidTables`). كان هذا الأمرُ يرمي عليه في كلِّ نداء، والنداءُ محاطٌ
+    // بـ`catch` صامت ⇒ كلُّ ما بعده **لم يُنفَّذ قطّ**: `patient_id` للمرضى
+    // وأعمدةُ السجلات المالية الساخنة. أمرٌ لا يصحّ على جدولٍ لا يُرسل.
+    if (!_hasColumn(db, t, 'patient_id')) continue;
+    run(
+        t,
         'UPDATE $t SET patient_id = TRIM(patient_name) '
         "WHERE (patient_id IS NULL OR TRIM(patient_id) = '') "
         "AND TRIM(COALESCE(patient_name,'')) <> ''");
   }
-  db.execute(
+  run(
+      'patients',
       'UPDATE patients SET patient_id = TRIM(name) '
       "WHERE (patient_id IS NULL OR TRIM(patient_id) = '') "
       "AND TRIM(COALESCE(name,'')) <> ''");
-  db.execute(
+  run(
+      'records',
       "UPDATE records SET payment = json_extract(data,'\$.payment') "
       'WHERE payment IS NULL AND data IS NOT NULL '
       "AND json_extract(data,'\$.payment') IS NOT NULL");
-  db.execute(
+  run(
+      'records',
       "UPDATE records SET debtId = json_extract(data,'\$.debtId') "
       'WHERE debtId IS NULL AND data IS NOT NULL '
       "AND json_extract(data,'\$.debtId') IS NOT NULL");
   for (final c in ['isDebt', 'isPros', 'isDebtPayment']) {
-    db.execute(
+    run(
+        'records',
         "UPDATE records SET $c = COALESCE(json_extract(data,'\$.$c'), 0) "
         'WHERE $c IS NULL');
   }

@@ -157,10 +157,17 @@ void main() {
       //   أحدَهما جعل شاهدَ «نزعِ حوارِ التعارض» **لا يسقط**: نُزع النداءُ
       //   المحليُّ وبقي السحابيُّ فمرّ الحارس. ⇒ يُشترط **كلاهما**، فلكلٍّ
       //   منهما مسلكٌ يمكن أن يفقده وحدَه.
-      expect(scan, contains('      _showConflict(context, ref, res);'),
-          reason: '🔴 الفرعُ **المحليُّ** لا يعرض حواراً ⇒ تعارضٌ يُحسم بصمت');
-      expect(scan, contains('await _showConflict(context, ref, res);'),
-          reason: '🔴 المسلكُ **بعد سؤالِ الخادم** لا يعرض حوارَ التعارض');
+      final normalized = scan.replaceAll(RegExp(r'\s+'), ' ');
+      expect(
+        normalized,
+        contains('_showConflict(context, ref, res, onOpenRow: onOpenRow);'),
+        reason: '🔴 الفرعُ المحليُّ لا يعرض حواراً ⇒ تعارضٌ يُحسم بصمت',
+      );
+      expect(
+        normalized,
+        contains('await _showConflict(context, ref, res, onOpenRow: onOpenRow);'),
+        reason: '🔴 المسلكُ بعد سؤالِ الخادم لا يعرض حوارَ التعارض',
+      );
       expect(scan, isNot(contains('rows.first')),
           reason: '🔴 «الأوّل» — وهو العطبُ الذي تُمنع الميزةُ من ارتكابه');
     });
@@ -169,8 +176,12 @@ void main() {
       // 🔴 تحديثُ ادّعاءٍ (م384/سحابيّ): كان الفرعُ يعرض «لا يوجد» فوراً،
       //  وصار يسأل الحسابَ في السحابة أوّلاً ثمّ يبني الحوارَ على الجواب.
       //  فالمقصودُ الآن هو **نداءُ السؤال** لا نداءُ الحوار.
-      expect(scan, contains('_askServerThenTell(context, ref, res.code!)'),
-          reason: '🔴 يُقال «لا يوجد» بلا سؤالِ السحابة — وهو ما رفضه المالك');
+      final normalized = scan.replaceAll(RegExp(r'\s+'), ' ');
+      expect(
+        normalized,
+        contains('_askServerThenTell(context, ref, res.code!, onOpenRow: onOpenRow)'),
+        reason: '🔴 يُقال «لا يوجد» بلا سؤالِ السحابة — وهو ما رفضه المالك',
+      );
       // والحوارُ ما زال مبنيّاً على جوابِ الخادم داخل ذلك المسلك.
       expect(scan, contains('_showNotFound(context, ref, res.code ?? code)'),
           reason: 'جوابُ «لا يعرفه» لا يعرض شيئاً');

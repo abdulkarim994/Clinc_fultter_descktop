@@ -15,6 +15,7 @@ import '../../core/money.dart' show quantize;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
+import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/rates/rate_snapshot.dart';
 import '../../data/repositories/repositories.dart';
 import '../../data/sync/feature_flags.dart';
@@ -335,7 +336,7 @@ String? validateRecordInput(SaveRecordInput f) {
     final candidates = repos.db.query(
       'SELECT id, name, phone FROM patients WHERE _deleted = 0 '
       'AND ${arNormSql('name')} = ?'
-      '${owner == null ? '' : ' AND (owner_uid = ? OR owner_uid IS NULL)'}',
+      '${owner == null ? '' : ' AND ${LocalDb.ownerPredicate()}'}',
       [arNorm(name), ?owner],
     );
     if (phone.isEmpty &&
@@ -460,6 +461,7 @@ SaveRecordResult saveNewRecord(
         clinic: f.clinic,
         service: f.service,
         isPros: true,
+        effectiveDate: f.date,
       );
       final pct = jsNumOr0(prosSnap['doctorPct']);
       // الحصّتان بالقروش الصحيحة، والعيادة بالطرح ⇒ مجموعهما = net بالضبط.
@@ -610,6 +612,7 @@ SaveRecordResult saveNewRecord(
           clinic: f.clinic,
           service: f.service,
           isPros: false,
+          effectiveDate: f.date,
         ),
         'clinic': f.clinic,
         'clinic_id': f.clinic,
@@ -692,6 +695,7 @@ SaveRecordResult saveNewRecord(
               clinic: f.clinic,
               service: f.service,
               isPros: false,
+              effectiveDate: f.date,
             ),
             'clinic': f.clinic,
             'clinic_id': f.clinic,

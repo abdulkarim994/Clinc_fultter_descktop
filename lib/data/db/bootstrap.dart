@@ -59,6 +59,35 @@ class SqliteMigrationShim implements MigrationDb {
   return result;
 }
 
+/// م469 — إعداداتُ أداءٍ لقاعدةٍ تكبر عشر سنين (تُطبَّق عند كلِّ فتح).
+///
+/// * `cache_size = -16384` ⇒ 16 م.ب من الصفحات المفكوكة التشفير بدل
+///   الافتراضيّ ~2 م.ب؛ كلُّ صفحةٍ تُطرد تُفكّ ثانيةً عند الحاجة.
+/// * `journal_size_limit` ⇒ ملفُّ WAL يُقصّ إلى 64 م.ب بعد كلِّ نقطة
+///   تفتيش، فلا يبقى بحجم أكبر معاملةٍ مرّت (مثل VACUUM) إلى الأبد.
+/// * `optimize = 0x10002` مع `analysis_limit = 400` ⇒ إحصاءاتُ المخطِّط
+///   (`sqlite_stat1`) تُبنى مرّةً وتُجدَّد فقط حين يتغيّر حجمُ جدولٍ كثيراً.
+///   مقيسٌ على 300 ألف سجل: 135 مث في أوّل فتحٍ ثم ~2 مث.
+///
+/// 🔴 وعمداً **لا** `synchronous = NORMAL`: يربح زمنَ الكتابة (وهو 0.4 مث
+/// للسجلّ أصلاً) مقابلَ احتمال ضياع آخر المعاملات عند انقطاع الكهرباء —
+/// والانقطاعُ مألوفٌ في العيادات. الأمانُ الماليّ مقدَّمٌ هنا على السرعة.
+///
+/// أفضلُ جهد: فشلُ أيِّ براغما لا يمنع الإقلاع (مكتبةٌ أقدم لا تعرف
+/// `analysis_limit` مثلاً).
+void tunePerformancePragmas(Database db) {
+  for (final sql in const [
+    'PRAGMA cache_size = -16384;',
+    'PRAGMA journal_size_limit = 67108864;',
+    'PRAGMA analysis_limit = 400;',
+    'PRAGMA optimize = 0x10002;',
+  ]) {
+    try {
+      db.execute(sql);
+    } catch (_) {/* best-effort */}
+  }
+}
+
 /// Open (creating if missing) and fully bootstrap the database at [path].
 Database openBootstrappedDb(
   String path, {
@@ -117,6 +146,7 @@ Database openBootstrappedDb(
       phoneIdentityEnabled: phoneIdentityEnabled,
       warn: warn,
     );
+    tunePerformancePragmas(db);
   } catch (_) {
     try {
       db.close();

@@ -111,23 +111,36 @@ List<StatementGroup> financialStatement(
     // م453 — النوع وطريقة الدفع بُعدان متلازمان لا OR: اختيار «علاجات»
     // يجب ألا يمرّر دفعة تركيبات لأنها تحويل/كاش. وإذا اختيرت طريقة دفع
     // وحدها تبقى كل الأنواع بهذه الطريقة كما كان.
-    final typeChoices = cats.where((c) => kStatementKinds.contains(c)).toSet();
+    final typeChoices = cats
+        .where(
+          (c) =>
+              kStatementKinds.contains(c) || c == kStatementLegacyDebtCategory,
+        )
+        .toSet();
     final paymentChoices = cats.difference(typeChoices);
-    final kindOk = typeChoices.isEmpty || typeChoices.contains(kind) ||
-        (debtPay && typeChoices.contains(kStatementLegacyDebtCategory) &&
-            kind == kStatementKindDebtPay);
+    final debtPayChoice =
+        debtPay &&
+        (typeChoices.contains(kStatementKindDebtPay) ||
+            typeChoices.contains(kStatementLegacyDebtCategory));
+    // دفعةُ دين التركيبة مصنّفةٌ «تركيبات»، لكنها تظلُّ ضمن مرشّح «دفعات
+    // ديون»/«دين» أيضاً — كما تدخل مجموع الخزينة.
+    final kindOk =
+        typeChoices.isEmpty || typeChoices.contains(kind) || debtPayChoice;
     final paymentOk = paymentChoices.isEmpty || paymentChoices.contains(method);
     return kindOk && paymentOk;
   }
 
-  final tagged = <({
-    JMap row,
-    String clinic,
-    String kind,
-    String service,
-    num amount,
-    num key,
-  })>[];
+  final tagged =
+      <
+        ({
+          JMap row,
+          String clinic,
+          String kind,
+          String service,
+          num amount,
+          num key,
+        })
+      >[];
 
   void add(
     JMap r, {
@@ -162,10 +175,12 @@ List<StatementGroup> financialStatement(
       final label = service.isEmpty
           ? (an.isEmpty ? kStatementKindAnalysis : an)
           : (an.isEmpty || service.contains(an) ? service : '$service · $an');
-      add(r,
-          kind: kStatementKindAnalysis,
-          amount: jsNumOr0(r['amount']),
-          service: label);
+      add(
+        r,
+        kind: kStatementKindAnalysis,
+        amount: jsNumOr0(r['amount']),
+        service: label,
+      );
       continue;
     }
     // دفعاتُ الديون (regDebtPays/pdPays) — قبل أيِّ استبعادٍ آخر كالخزينة.
@@ -174,23 +189,27 @@ List<StatementGroup> financialStatement(
       final label = service.isEmpty
           ? 'دفعة دين'
           : (service.contains('دفعة') ? service : 'دفعة دين · $service');
-      add(r,
-          kind: pros ? kStatementKindPros : kStatementKindDebtPay,
-          amount: pros
-              ? jsNumOr0(jsOr(r['_fullAmount'], r['amount']))
-              : jsNumOr0(r['amount']),
-          service: label,
-          debtPay: true);
+      add(
+        r,
+        kind: pros ? kStatementKindPros : kStatementKindDebtPay,
+        amount: pros
+            ? jsNumOr0(jsOr(r['_fullAmount'], r['amount']))
+            : jsNumOr0(r['amount']),
+        service: label,
+        debtPay: true,
+      );
       continue;
     }
     // recs — بشروط الخزينة حرفياً.
     if (isDocumentationOnly(r['service'])) continue;
     if (jsTruthy(r['isDebt']) || jsTruthy(r['isPros'])) continue;
     if (r['payment'] == 'دين') continue;
-    add(r,
-        kind: kStatementKindVisit,
-        amount: jsNumOr0(r['amount']),
-        service: service);
+    add(
+      r,
+      kind: kStatementKindVisit,
+      amount: jsNumOr0(r['amount']),
+      service: service,
+    );
   }
 
   for (final p in prosthetics) {
@@ -198,10 +217,12 @@ List<StatementGroup> financialStatement(
     // الدَّينيةُ يدخل مالُها عبر دفعاتها (pdPays) لا هنا — كالخزينة.
     if (jsTruthy(p['isDebt'])) continue;
     final t = '${p['prosType'] ?? ''}'.trim().replaceAll('null', '');
-    add(p,
-        kind: kStatementKindPros,
-        amount: jsNumOr0(p['total']),
-        service: t.isEmpty ? kStatementKindPros : '$kStatementKindPros · $t');
+    add(
+      p,
+      kind: kStatementKindPros,
+      amount: jsNumOr0(p['total']),
+      service: t.isEmpty ? kStatementKindPros : '$kStatementKindPros · $t',
+    );
   }
 
   // م114 — بالتاريخ أولاً ثم الأحدثُ إنشاءً ضمن اليوم.
@@ -237,7 +258,8 @@ List<StatementGroup> financialStatement(
 /// كاش/غير كاش (اصطلاحُ الخزينة: كاش وإلا فتحويل، فـ cash + xfer == grand)،
 /// و«منها تحاليل» (جزءٌ من الإجمالي لا إضافةٌ عليه).
 ({num grand, num cash, num xfer, num analyses}) statementTotals(
-    List<StatementGroup> groups) {
+  List<StatementGroup> groups,
+) {
   var g = 0, c = 0, x = 0, a = 0;
   for (final grp in groups) {
     for (final r in grp.patients) {

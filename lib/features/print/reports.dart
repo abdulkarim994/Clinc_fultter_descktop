@@ -9,8 +9,7 @@
 /// البناة دوال نقية (بايتات خطوط ← بايتات PDF) — قابلة للاختبار بلا منصة.
 library;
 
-import '../records/medical_lines.dart'
-    show medLinesPlain;
+import '../records/medical_lines.dart' show medLinesPlain;
 import 'dart:typed_data';
 
 import 'package:pdf/pdf.dart';
@@ -23,8 +22,7 @@ import '../finance/treasury_logic.dart'
 import '../labs/labs_logic.dart';
 import '../records/tooth_notation.dart'
     show NotationSystem, toothLabelFromTooth;
-import '../records/tooth_summary.dart'
-    show ToothGroupLabel, ToothCrossModel;
+import '../records/tooth_summary.dart' show ToothGroupLabel, ToothCrossModel;
 import '../patients/file_code_label.dart' show renderFileCodeQrPng;
 import '../../core/file_code.dart' show normalizeFileCode;
 import 'treatment_tables.dart';
@@ -76,19 +74,23 @@ class PdfFonts {
 
 final _n = formatNumber;
 
-pw.Widget _cell(String s,
-        {bool bold = false, PdfColor? color, double size = 9}) =>
-    pw.Padding(
-      // م107 — حشوة الليدجر المضغوطة (5/3←4/2.5).
-      padding:
-          const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2.5),
-      child: pw.Text(s,
-          style: pw.TextStyle(
-            fontSize: size,
-            color: color ?? _ink,
-            fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
-          )),
-    );
+pw.Widget _cell(
+  String s, {
+  bool bold = false,
+  PdfColor? color,
+  double size = 9,
+}) => pw.Padding(
+  // م107 — حشوة الليدجر المضغوطة (5/3←4/2.5).
+  padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2.5),
+  child: pw.Text(
+    s,
+    style: pw.TextStyle(
+      fontSize: size,
+      color: color ?? _ink,
+      fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+    ),
+  ),
+);
 
 /// جدول RTL — التوأم البصري الحرفي لقالب pdf.service.js (م28):
 ///   • ترويسة **سوداء بنص أبيض** (thead {background:#000;color:#fff}).
@@ -98,51 +100,56 @@ pw.Widget _cell(String s,
 /// **ترتيب RTL (إصلاح م27):** حزمة pdf لا تدعم اتجاه الأعمدة في pw.Table
 /// إطلاقاً (تُخطّط دائماً يساراً-يميناً بترتيب المصفوفة)، فنعكس كل صف
 /// عكساً موحّداً فيهبط العنصر الأول يميناً وتبقى كل خلية تحت عنوانها.
-pw.Widget _table(List<String> headers, List<List<String>> rows,
-    {List<String>? totRow,
-    // م108 — عروض أعمدة ثابتة (بمؤشرات ما بعد عكس RTL): تمريرها يوحّد
-    // الرصف بين جداول متتالية فيتراصف كل عمود تحت نظيره طول الورقة.
-    Map<int, pw.TableColumnWidth>? columnWidths}) {
+pw.Widget _table(
+  List<String> headers,
+  List<List<String>> rows, {
+  List<String>? totRow,
+  // م108 — عروض أعمدة ثابتة (بمؤشرات ما بعد عكس RTL): تمريرها يوحّد
+  // الرصف بين جداول متتالية فيتراصف كل عمود تحت نظيره طول الورقة.
+  Map<int, pw.TableColumnWidth>? columnWidths,
+}) {
   List<String> rtl(List<String> cells) => cells.reversed.toList();
-  pw.TableRow tr(List<String> cells,
-          {bool head = false, bool total = false, bool zebra = false}) =>
-      pw.TableRow(
-        // م107 — رأسٌ فاتح بنصٍّ أسود بين خطّين (ليدجر)، مجموعٌ فاتح
-        // بخطٍّ علوي أسود، وتظليل متناوب فاتح — لا أبيض على داكن بعد.
-        decoration: head
-            ? const pw.BoxDecoration(
-                color: _hdrBg,
-                border: pw.Border(
-                    top: pw.BorderSide(
-                        color: PdfColors.black, width: .9),
-                    bottom: pw.BorderSide(
-                        color: PdfColors.black, width: .9)),
-              )
-            : total
-                ? const pw.BoxDecoration(
-                    color: PdfColor.fromInt(0xFFF2F2F2),
-                    border: pw.Border(
-                        top: pw.BorderSide(
-                            color: PdfColors.black, width: 1.2)),
-                  )
-                : zebra
-                    ? const pw.BoxDecoration(
-                        color: PdfColor.fromInt(0xFFF7F7F7))
-                    : null,
-        children: [
-          for (final c in rtl(cells))
-            _cell(c, bold: head || total, color: PdfColors.black),
-        ],
-      );
+  pw.TableRow tr(
+    List<String> cells, {
+    bool head = false,
+    bool total = false,
+    bool zebra = false,
+  }) => pw.TableRow(
+    // م107 — رأسٌ فاتح بنصٍّ أسود بين خطّين (ليدجر)، مجموعٌ فاتح
+    // بخطٍّ علوي أسود، وتظليل متناوب فاتح — لا أبيض على داكن بعد.
+    decoration: head
+        ? const pw.BoxDecoration(
+            color: _hdrBg,
+            border: pw.Border(
+              top: pw.BorderSide(color: PdfColors.black, width: .9),
+              bottom: pw.BorderSide(color: PdfColors.black, width: .9),
+            ),
+          )
+        : total
+        ? const pw.BoxDecoration(
+            color: PdfColor.fromInt(0xFFF2F2F2),
+            border: pw.Border(
+              top: pw.BorderSide(color: PdfColors.black, width: 1.2),
+            ),
+          )
+        : zebra
+        ? const pw.BoxDecoration(color: PdfColor.fromInt(0xFFF7F7F7))
+        : null,
+    children: [
+      for (final c in rtl(cells))
+        _cell(c, bold: head || total, color: PdfColors.black),
+    ],
+  );
   return pw.Table(
     border: pw.TableBorder.all(
-        color: const PdfColor.fromInt(0xFFD9D9D9), width: .6),
+      color: const PdfColor.fromInt(0xFFD9D9D9),
+      width: .6,
+    ),
     columnWidths: columnWidths,
     defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
     children: [
       tr(headers, head: true),
-      for (var i = 0; i < rows.length; i++)
-        tr(rows[i], zebra: i.isOdd),
+      for (var i = 0; i < rows.length; i++) tr(rows[i], zebra: i.isOdd),
       if (totRow != null) tr(totRow, total: true),
     ],
   );
@@ -151,34 +158,42 @@ pw.Widget _table(List<String> headers, List<List<String>> rows,
 /// م107 — عنوان قسمٍ محاسبي: نصٌّ أسود عريض فوق خطٍّ فاصل رفيع —
 /// بلا أي شريطٍ داكن (اعتراض المالك على .sec-title القديم).
 pw.Widget _secTitle(String s, {bool centered = false}) => pw.Container(
-      width: double.infinity,
-      margin: const pw.EdgeInsets.only(top: 8, bottom: 3),
-      padding: const pw.EdgeInsets.only(bottom: 2),
-      decoration: const pw.BoxDecoration(
-        border: pw.Border(
-            bottom: pw.BorderSide(color: PdfColors.black, width: .9)),
-      ),
-      // م108 — عناوين مجموعات الكشف في الوسط (طلب المالك).
-      alignment: centered ? pw.Alignment.center : null,
-      child: pw.Text(s,
-          textAlign: centered ? pw.TextAlign.center : null,
-          style: pw.TextStyle(
-              fontSize: 10.5,
-              fontWeight: pw.FontWeight.bold,
-              color: PdfColors.black)),
-    );
+  width: double.infinity,
+  margin: const pw.EdgeInsets.only(top: 8, bottom: 3),
+  padding: const pw.EdgeInsets.only(bottom: 2),
+  decoration: const pw.BoxDecoration(
+    border: pw.Border(bottom: pw.BorderSide(color: PdfColors.black, width: .9)),
+  ),
+  // م108 — عناوين مجموعات الكشف في الوسط (طلب المالك).
+  alignment: centered ? pw.Alignment.center : null,
+  child: pw.Text(
+    s,
+    textAlign: centered ? pw.TextAlign.center : null,
+    style: pw.TextStyle(
+      fontSize: 10.5,
+      fontWeight: pw.FontWeight.bold,
+      color: PdfColors.black,
+    ),
+  ),
+);
 
 pw.Widget _h1(String s) => pw.Center(
-    child: pw.Text(s,
-        style: pw.TextStyle(
-            fontSize: 14,
-            fontWeight: pw.FontWeight.bold,
-            color: PdfColors.black)));
+  child: pw.Text(
+    s,
+    style: pw.TextStyle(
+      fontSize: 14,
+      fontWeight: pw.FontWeight.bold,
+      color: PdfColors.black,
+    ),
+  ),
+);
 
 pw.Widget _sub(String s) => pw.Center(
-    child: pw.Text(s,
-        style: const pw.TextStyle(
-            fontSize: 9, color: PdfColor.fromInt(0xFF555555))));
+  child: pw.Text(
+    s,
+    style: const pw.TextStyle(fontSize: 9, color: PdfColor.fromInt(0xFF555555)),
+  ),
+);
 
 /// شعار الطباعة (من config.logo) — يضبطه loadPdfBrand قبل كل بناء.
 Uint8List? pdfLogoBytes;
@@ -186,41 +201,46 @@ Uint8List? pdfLogoBytes;
 Future<Uint8List> _doc(PdfFonts fonts, List<pw.Widget> children) {
   final doc = pw.Document(theme: fonts.theme());
   final logo = pdfLogoBytes;
-  doc.addPage(pw.MultiPage(
-    pageFormat: PdfPageFormat.a4,
-    // م107 — هوامش أضيق (32←24): أقل ورق بنفس الوضوح.
-    margin: const pw.EdgeInsets.all(24),
-    textDirection: pw.TextDirection.rtl,
-    build: (ctx) => [
-      // م107 — خط ترويسة أسود رفيع بدل الشريط الرمادي الداكن.
-      pw.Container(
+  doc.addPage(
+    pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      // م107 — هوامش أضيق (32←24): أقل ورق بنفس الوضوح.
+      margin: const pw.EdgeInsets.all(24),
+      textDirection: pw.TextDirection.rtl,
+      build: (ctx) => [
+        // م107 — خط ترويسة أسود رفيع بدل الشريط الرمادي الداكن.
+        pw.Container(
           height: 2,
           color: PdfColors.black,
-          margin: const pw.EdgeInsets.only(bottom: 6)),
-      if (logo != null)
-        pw.Center(
-          child: pw.Padding(
-            padding: const pw.EdgeInsets.only(bottom: 6),
-            child: pw.Image(pw.MemoryImage(logo), height: 34),
-          ),
+          margin: const pw.EdgeInsets.only(bottom: 6),
         ),
-      ...children,
-      // م121 — هوية الطابع في كل تقرير (قرار المالك): سطر تذييل موحد
-      // من هذه النقطة الوحيدة التي تمر بها كل الطباعات.
-      if (currentAuditStaffDisplay.isNotEmpty) ...[
-        pw.SizedBox(height: 12),
-        pw.Container(height: 1, color: PdfColors.grey400),
-        pw.Padding(
-          padding: const pw.EdgeInsets.only(top: 3),
-          child: pw.Text(
-            'طبعه: $currentAuditStaffDisplay — ${_printStamp()}',
-            style:
-                const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey700),
+        if (logo != null)
+          pw.Center(
+            child: pw.Padding(
+              padding: const pw.EdgeInsets.only(bottom: 6),
+              child: pw.Image(pw.MemoryImage(logo), height: 34),
+            ),
           ),
-        ),
+        ...children,
+        // م121 — هوية الطابع في كل تقرير (قرار المالك): سطر تذييل موحد
+        // من هذه النقطة الوحيدة التي تمر بها كل الطباعات.
+        if (currentAuditStaffDisplay.isNotEmpty) ...[
+          pw.SizedBox(height: 12),
+          pw.Container(height: 1, color: PdfColors.grey400),
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 3),
+            child: pw.Text(
+              'طبعه: $currentAuditStaffDisplay — ${_printStamp()}',
+              style: const pw.TextStyle(
+                fontSize: 8.5,
+                color: PdfColors.grey700,
+              ),
+            ),
+          ),
+        ],
       ],
-    ],
-  ));
+    ),
+  );
   return doc.save();
 }
 
@@ -276,13 +296,16 @@ Future<Uint8List> dayClosePdf(
   required String netTransfer,
 }) {
   pw.Widget h2(String s) => pw.Padding(
-        padding: const pw.EdgeInsets.only(top: 12, bottom: 4),
-        child: pw.Text(s,
-            style: pw.TextStyle(
-                fontSize: 11,
-                fontWeight: pw.FontWeight.bold,
-                color: PdfColors.black)),
-      );
+    padding: const pw.EdgeInsets.only(top: 12, bottom: 4),
+    child: pw.Text(
+      s,
+      style: pw.TextStyle(
+        fontSize: 11,
+        fontWeight: pw.FontWeight.bold,
+        color: PdfColors.black,
+      ),
+    ),
+  );
   // جدول إجمالياتٍ من صفٍّ واحد: رأس بعناوين الأعمدة وصفٌّ معبأ بنمط
   // «المجموع» (عريض بخط علوي أسود) — فتصطف الأرقام تحت عناوينها بدقة.
   pw.Widget totals(List<String> headers, List<String> values) =>
@@ -291,23 +314,30 @@ Future<Uint8List> dayClosePdf(
   return _doc(fonts, [
     // ترويسة عريضة كبيرة للأرشفة الشهرية.
     pw.Center(
-        child: pw.Text('تقرير دخل $date',
-            style: pw.TextStyle(
-                fontSize: 19,
-                fontWeight: pw.FontWeight.bold,
-                color: PdfColors.black))),
-    if (centerName.isNotEmpty) ...[
-      pw.SizedBox(height: 2),
-      _sub(centerName),
-    ],
+      child: pw.Text(
+        'تقرير دخل $date',
+        style: pw.TextStyle(
+          fontSize: 19,
+          fontWeight: pw.FontWeight.bold,
+          color: PdfColors.black,
+        ),
+      ),
+    ),
+    if (centerName.isNotEmpty) ...[pw.SizedBox(height: 2), _sub(centerName)],
     pw.SizedBox(height: 10),
     h2('أولاً — دخل اليوم'),
     if (incomeRows.isEmpty)
       _sub('لا دخل مسجّل هذا اليوم')
     else
       _table(const [
-        '#', 'الساعة', 'الاسم', 'العيادة', 'الدفع',
-        'القيمة', 'المدفوع', 'المتبقي',
+        '#',
+        'الساعة',
+        'الاسم',
+        'العيادة',
+        'الدفع',
+        'القيمة',
+        'المدفوع',
+        'المتبقي',
       ], incomeRows),
     pw.SizedBox(height: 5),
     totals(
@@ -318,8 +348,14 @@ Future<Uint8List> dayClosePdf(
     if (expenseRows.isEmpty)
       _sub('لا مصروفات مسجّلة هذا اليوم')
     else
-      _table(const ['#', 'الساعة', 'البند', 'الفئة', 'الدفع', 'المبلغ'],
-          expenseRows),
+      _table(const [
+        '#',
+        'الساعة',
+        'البند',
+        'الفئة',
+        'الدفع',
+        'المبلغ',
+      ], expenseRows),
     pw.SizedBox(height: 5),
     totals(
       ['إجمالي المصروف', 'مصروف كاش', 'مصروف تحويل'],
@@ -370,7 +406,9 @@ Future<Uint8List> _treatmentTablesPdfNoRates(
     pw.SizedBox(height: 8),
     pw.Table(
       border: pw.TableBorder.all(
-          color: const PdfColor.fromInt(0xFFD9D9D9), width: .6),
+        color: const PdfColor.fromInt(0xFFD9D9D9),
+        width: .6,
+      ),
       columnWidths: grid,
       defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
       children: [
@@ -378,11 +416,15 @@ Future<Uint8List> _treatmentTablesPdfNoRates(
           decoration: const pw.BoxDecoration(
             color: PdfColor.fromInt(0xFFF2F2F2),
             border: pw.Border(
-                top: pw.BorderSide(color: PdfColors.black, width: 1.2)),
+              top: pw.BorderSide(color: PdfColors.black, width: 1.2),
+            ),
           ),
           children: [
             for (final v in [
-              '', 'الإجمالي النهائي', '${_n(tables.revenue)} $c', '',
+              '',
+              'الإجمالي النهائي',
+              '${_n(tables.revenue)} $c',
+              '',
             ].reversed)
               _cell(v, bold: true, color: PdfColors.black),
           ],
@@ -391,7 +433,6 @@ Future<Uint8List> _treatmentTablesPdfNoRates(
     ),
   ]);
 }
-
 
 /// توأم طباعة تفصيل الخزينة في الأصل (TreasuryTab): جدول لكل معالجة
 /// متشابهة بعنوان «نسبة الطبيب X% • نسبة العيادة Y%» وعمودي «طبيب/عيادة»،
@@ -409,11 +450,13 @@ Future<Uint8List> treatmentTablesPdf(
 }) {
   final c = currency;
   if (!showRates) {
-    return _treatmentTablesPdfNoRates(fonts,
-        title: title,
-        subtitle: subtitle,
-        currency: currency,
-        tables: tables);
+    return _treatmentTablesPdfNoRates(
+      fonts,
+      title: title,
+      subtitle: subtitle,
+      currency: currency,
+      tables: tables,
+    );
   }
   // م108 — «تناظرٌ رهيب»: شبكة أعمدة واحدة مثبّتة لكل الجداول من أول
   // الورقة لآخرها (المؤشرات بعد عكس RTL: 0=الدفع .. 5=التاريخ) — فيقع
@@ -451,9 +494,12 @@ Future<Uint8List> treatmentTablesPdf(
             ],
         ],
         totRow: [
-          'المجموع', '', '${_n(g.revenue)} $c',
+          'المجموع',
+          '',
+          '${_n(g.revenue)} $c',
           g.zeroPct ? '—' : '${_n(g.doctor)} $c',
-          g.zeroPct ? '—' : '${_n(g.clinic)} $c', '',
+          g.zeroPct ? '—' : '${_n(g.clinic)} $c',
+          '',
         ],
         columnWidths: grid,
       ),
@@ -463,7 +509,9 @@ Future<Uint8List> treatmentTablesPdf(
     // الإيراد وربح الطبيب تحت طبيب وربح العيادة تحت عيادة (طلب المالك).
     pw.Table(
       border: pw.TableBorder.all(
-          color: const PdfColor.fromInt(0xFFD9D9D9), width: .6),
+        color: const PdfColor.fromInt(0xFFD9D9D9),
+        width: .6,
+      ),
       columnWidths: grid,
       defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
       children: [
@@ -471,12 +519,17 @@ Future<Uint8List> treatmentTablesPdf(
           decoration: const pw.BoxDecoration(
             color: PdfColor.fromInt(0xFFF2F2F2),
             border: pw.Border(
-                top: pw.BorderSide(color: PdfColors.black, width: 1.2)),
+              top: pw.BorderSide(color: PdfColors.black, width: 1.2),
+            ),
           ),
           children: [
             for (final v in [
-              '', 'الإجمالي النهائي', '${_n(tables.revenue)} $c',
-              '${_n(tables.doctor)} $c', '${_n(tables.clinic)} $c', '',
+              '',
+              'الإجمالي النهائي',
+              '${_n(tables.revenue)} $c',
+              '${_n(tables.doctor)} $c',
+              '${_n(tables.clinic)} $c',
+              '',
             ].reversed)
               _cell(v, bold: true, color: PdfColors.black),
           ],
@@ -499,15 +552,20 @@ Future<Uint8List> monthlyReportPdf(
   required List<JMap> pendingDebts,
 }) {
   final c = currency;
-  final totClinShare =
-      prosRows.fold<num>(0, (s, p) => s + jsNumOr0(p['clinicShare']));
+  final totClinShare = prosRows.fold<num>(
+    0,
+    (s, p) => s + jsNumOr0(p['clinicShare']),
+  );
   final prosProfit = data.prosDoc + totClinShare;
   // النسبة المعروضة = الفعلية المستخدمة (طبيب ÷ ربح) — لا 50 عامة أبداً.
-  final effProsPct =
-      prosProfit > 0 ? (data.prosDoc / prosProfit * 100).round() : 0;
+  final effProsPct = prosProfit > 0
+      ? (data.prosDoc / prosProfit * 100).round()
+      : 0;
   final hasRecs = recTables.groups.isNotEmpty;
-  final pendingTotal =
-      pendingDebts.fold<num>(0, (s, d) => s + jsNumOr0(d['remaining']));
+  final pendingTotal = pendingDebts.fold<num>(
+    0,
+    (s, d) => s + jsNumOr0(d['remaining']),
+  );
 
   return _doc(fonts, [
     _h1('تقرير شهر $month'),
@@ -547,19 +605,31 @@ Future<Uint8List> monthlyReportPdf(
         else
           _table(
             [
-              'التاريخ', 'الاسم', 'الإيراد',
-              'طبيب (${g.effPct}%)', 'عيادة (${100 - g.effPct}%)', 'الدفع',
+              'التاريخ',
+              'الاسم',
+              'الإيراد',
+              'طبيب (${g.effPct}%)',
+              'عيادة (${100 - g.effPct}%)',
+              'الدفع',
             ],
             [
               for (final r in g.rows)
                 [
-                  r.date, r.name, '${_n(r.amount)} $c',
-                  '${_n(r.doctor)} $c', '${_n(r.clinic)} $c', r.payment,
+                  r.date,
+                  r.name,
+                  '${_n(r.amount)} $c',
+                  '${_n(r.doctor)} $c',
+                  '${_n(r.clinic)} $c',
+                  r.payment,
                 ],
             ],
             totRow: [
-              'المجموع', '', '${_n(g.revenue)} $c',
-              '${_n(g.doctor)} $c', '${_n(g.clinic)} $c', '',
+              'المجموع',
+              '',
+              '${_n(g.revenue)} $c',
+              '${_n(g.doctor)} $c',
+              '${_n(g.clinic)} $c',
+              '',
             ],
           ),
       ],
@@ -581,8 +651,13 @@ Future<Uint8List> monthlyReportPdf(
       _secTitle('التركيبات'),
       _table(
         [
-          'التاريخ', 'الاسم', 'النوع', 'الإجمالي', 'المعمل',
-          'طبيب ($effProsPct%)', 'عيادة (${100 - effProsPct}%)',
+          'التاريخ',
+          'الاسم',
+          'النوع',
+          'الإجمالي',
+          'المعمل',
+          'طبيب ($effProsPct%)',
+          'عيادة (${100 - effProsPct}%)',
         ],
         [
           for (final p in prosRows)
@@ -597,8 +672,13 @@ Future<Uint8List> monthlyReportPdf(
             ],
         ],
         totRow: [
-          'المجموع', '', '', '', '',
-          '${_n(data.prosDoc)} $c', '${_n(totClinShare)} $c',
+          'المجموع',
+          '',
+          '',
+          '',
+          '',
+          '${_n(data.prosDoc)} $c',
+          '${_n(totClinShare)} $c',
         ],
       ),
     ],
@@ -609,8 +689,11 @@ Future<Uint8List> monthlyReportPdf(
       _secTitle('الإجمالي المجمّع'),
       _table(
         [
-          '', 'طبيب — معالجات', 'طبيب — تركيبات ($effProsPct%)',
-          'إجمالي الطبيب', 'إجمالي العيادة',
+          '',
+          'طبيب — معالجات',
+          'طبيب — تركيبات ($effProsPct%)',
+          'إجمالي الطبيب',
+          'إجمالي العيادة',
         ],
         const [],
         totRow: [
@@ -627,8 +710,7 @@ Future<Uint8List> monthlyReportPdf(
     if (pendingDebts.isNotEmpty)
       pw.Container(
         margin: const pw.EdgeInsets.only(top: 14),
-        padding:
-            const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: pw.BoxDecoration(
           color: _warnBg,
           border: pw.Border.all(color: _warnBd),
@@ -637,9 +719,10 @@ Future<Uint8List> monthlyReportPdf(
         child: pw.Text(
           'ديون معلقة: ${pendingDebts.length} دين بإجمالي متبقٍ ${_n(pendingTotal)} $c',
           style: pw.TextStyle(
-              fontSize: 10.5,
-              color: _warnTx,
-              fontWeight: pw.FontWeight.bold),
+            fontSize: 10.5,
+            color: _warnTx,
+            fontWeight: pw.FontWeight.bold,
+          ),
         ),
       ),
   ]);
@@ -668,8 +751,7 @@ Future<Uint8List> labsValuesPdf(
     _table(
       const ['المختبر', 'عدد الحالات', 'قيمة الشهر'],
       [
-        for (final k in cards)
-          [k.name, '${k.count}', '${_n(k.monthValue)} $c'],
+        for (final k in cards) [k.name, '${k.count}', '${_n(k.monthValue)} $c'],
       ],
       totRow: ['الإجمالي', '', '${_n(total)} $c'],
     ),
@@ -689,26 +771,31 @@ Future<Uint8List> labMonthReportPdf(
 }) {
   final c = currency;
   List<List<String>> body(List<LabRow> rs) => [
-        for (final r in rs)
-          [
-            r.date,
-            r.name,
-            r.clinic.isEmpty ? '—' : r.clinic,
-            r.prosType,
-            _n(r.units),
-            '${_n(r.value)} $c',
-          ],
-      ];
+    for (final r in rs)
+      [
+        r.date,
+        r.name,
+        r.clinic.isEmpty ? '—' : r.clinic,
+        r.prosType,
+        _n(r.units),
+        '${_n(r.value)} $c',
+      ],
+  ];
   List<String> tot(List<LabRow> rs) => [
-        'الإجمالي',
-        '',
-        '',
-        '',
-        _n(rs.fold<num>(0, (t, r) => t + r.units)),
-        '${_n(rs.fold<num>(0, (t, r) => t + r.value))} $c',
-      ];
+    'الإجمالي',
+    '',
+    '',
+    '',
+    _n(rs.fold<num>(0, (t, r) => t + r.units)),
+    '${_n(rs.fold<num>(0, (t, r) => t + r.value))} $c',
+  ];
   const headers = [
-    'التاريخ', 'الاسم', 'العيادة', 'نوع التركيب', 'الوحدات', 'القيمة',
+    'التاريخ',
+    'الاسم',
+    'العيادة',
+    'نوع التركيب',
+    'الوحدات',
+    'القيمة',
   ];
 
   return _doc(fonts, [
@@ -749,16 +836,27 @@ Future<Uint8List> labReportPdf(
     _sub('${cases.length} حالة'),
     pw.SizedBox(height: 8),
     // صناديق الإحصاء العلوية — نفس صناديق المجاميع الرسمية.
-    pw.Row(children: [
-      _pfTotalBox('عدد الحالات', '${cases.length}', ''),
-      _pfTotalBox('إجمالي الوحدات', _n(units), ''),
-      _pfTotalBox('إجمالي المخبر', _n(totalAll), c),
-    ]),
+    pw.Row(
+      children: [
+        _pfTotalBox('عدد الحالات', '${cases.length}', ''),
+        _pfTotalBox('إجمالي الوحدات', _n(units), ''),
+        _pfTotalBox('إجمالي المخبر', _n(totalAll), c),
+      ],
+    ),
     _secTitle('حالات التركيبات'),
     pw.SizedBox(height: 4),
     _table(
-      ['#', 'المريض', 'التاريخ', 'العيادة', 'النوع', 'الوحدات',
-        'سعر الوحدة', 'إجمالي المخبر', 'الحالة'],
+      [
+        '#',
+        'المريض',
+        'التاريخ',
+        'العيادة',
+        'النوع',
+        'الوحدات',
+        'سعر الوحدة',
+        'إجمالي المخبر',
+        'الحالة',
+      ],
       [
         for (var i = 0; i < cases.length; i++)
           [
@@ -774,18 +872,27 @@ Future<Uint8List> labReportPdf(
           ],
       ],
       totRow: [
-        'المجموع', '', '', '', '',
-        _n(units), '', '${_n(totalAll)} $c', '',
+        'المجموع',
+        '',
+        '',
+        '',
+        '',
+        _n(units),
+        '',
+        '${_n(totalAll)} $c',
+        '',
       ],
     ),
     pw.SizedBox(height: 6),
     _secTitle('الخلاصة المالية'),
     pw.SizedBox(height: 4),
-    pw.Row(children: [
-      _pfTotalBox('المحصّل', _n(collected), c),
-      _pfTotalBox('الديون', _n(debt), c),
-      _pfTotalBox('الصافي', _n(collected - debt), c),
-    ]),
+    pw.Row(
+      children: [
+        _pfTotalBox('المحصّل', _n(collected), c),
+        _pfTotalBox('الديون', _n(debt), c),
+        _pfTotalBox('الصافي', _n(collected - debt), c),
+      ],
+    ),
   ]);
 }
 
@@ -822,7 +929,8 @@ Future<Uint8List> prostheticsReportPdf(
     if (r['_t'] == 'p') {
       final isDebt = jsTruthy(r['isDebt']);
       final units = jsNumOr0(jsOr(r['prosUnits'], 1));
-      final kind = '${jsOr(r['prosType'], 'تركيبة')}'
+      final kind =
+          '${jsOr(r['prosType'], 'تركيبة')}'
           '${units > 1 ? ' × ${_n(units)}' : ''}'
           '${isDebt ? ' (دين)' : ''}';
       return [
@@ -849,19 +957,22 @@ Future<Uint8List> prostheticsReportPdf(
     _sub(subtitle),
     pw.SizedBox(height: 8),
     // صناديق الإحصاء العلوية — قراءة فورية لأرقام الشهر.
-    pw.Row(children: [
-      _pfTotalBox('إجمالي التركيبات', _n(totalAll), c),
-      _pfTotalBox('إجمالي المخبر', _n(labAll), c),
-      _pfTotalBox('حصة الطبيب', _n(docAll), c),
-      _pfTotalBox('حصة العيادة', _n(clinAll), c),
-    ]),
+    pw.Row(
+      children: [
+        _pfTotalBox('إجمالي التركيبات', _n(totalAll), c),
+        _pfTotalBox('إجمالي المخبر', _n(labAll), c),
+        _pfTotalBox('حصة الطبيب', _n(docAll), c),
+        _pfTotalBox('حصة العيادة', _n(clinAll), c),
+      ],
+    ),
     for (final g in groups) ...[
       _secTitle(secOf(g)),
       _table(
         const ['التاريخ', 'البيان', 'القيمة', 'المخبر', 'طبيب', 'عيادة'],
         [for (final r in g.items) rowOf(r)],
         totRow: [
-          'المجموع', '',
+          'المجموع',
+          '',
           '${_n(g.total)} $c',
           '${_n(g.labTotal)} $c',
           '${_n(g.docTotal)} $c',
@@ -926,18 +1037,26 @@ Future<Uint8List> prosCasesReportPdf(
     _sub(subtitle),
     pw.SizedBox(height: 8),
     // صناديق الإحصاء — نفس أرقام صف إجمالي الجدول في الشاشة.
-    pw.Row(children: [
-      _pfTotalBox('الإجمالي', _n(tTotal), c),
-      _pfTotalBox('المدفوع', _n(tPaid), c),
-      _pfTotalBox('المتبقي', _n(tRem), c),
-      _pfTotalBox('قيم المعامل', _n(tLab), c),
-    ]),
+    pw.Row(
+      children: [
+        _pfTotalBox('الإجمالي', _n(tTotal), c),
+        _pfTotalBox('المدفوع', _n(tPaid), c),
+        _pfTotalBox('المتبقي', _n(tRem), c),
+        _pfTotalBox('قيم المعامل', _n(tLab), c),
+      ],
+    ),
     // ── الجدول الرئيسي — مرآة جدول الشاشة الثماني ──
     _secTitle('جدول الحالات'),
     _table(
       const [
-        'التاريخ', 'الاسم', 'المعمل', 'نوع العمل', 'وحدات',
-        'الإجمالي', 'المدفوع', 'المتبقي',
+        'التاريخ',
+        'الاسم',
+        'المعمل',
+        'نوع العمل',
+        'وحدات',
+        'الإجمالي',
+        'المدفوع',
+        'المتبقي',
       ],
       [
         for (final k in cases)
@@ -955,7 +1074,8 @@ Future<Uint8List> prosCasesReportPdf(
       totRow: [
         'الإجمالي',
         'قيم المعامل: ${_n(tLab)} $c',
-        '', '',
+        '',
+        '',
         tUnits > 0 ? _n(tUnits) : '—',
         '${_n(tTotal)} $c',
         '${_n(tPaid)} $c',
@@ -967,7 +1087,10 @@ Future<Uint8List> prosCasesReportPdf(
       _secTitle(caseTitle(cases[i], caseDetails[i])),
       _table(
         [
-          'التاريخ', 'الدفعة', 'الدفع', 'المخبر',
+          'التاريخ',
+          'الدفعة',
+          'الدفع',
+          'المخبر',
           if (showRates) 'الطبيب',
           'العيادة',
         ],
@@ -1011,7 +1134,9 @@ Future<Uint8List> prosCasesReportPdf(
       }
       return _table(
         [
-          '', 'إجمالي الدفعات', 'المخبر',
+          '',
+          'إجمالي الدفعات',
+          'المخبر',
           if (showRates) 'نصيب الطبيب',
           'نصيب العيادة',
         ],
@@ -1044,53 +1169,56 @@ Future<Uint8List> toothReportPdf(
   final total = entries.fold<num>(0, (s, e) => s + jsNumOr0(e['cost']));
   // م100 — الرمز الصحيح بدل المفتاح الخام `UR:6`، مع قراءة وسم اللبني.
   String teethOf(JMap e) => [
-        for (final t in (e['teeth'] as List? ?? const []))
-          if (t is Map && jsNumOr0(t['_deleted']) != 1)
-            toothLabelFromTooth(t, system: notation).text,
-      ].join('، ');
+    for (final t in (e['teeth'] as List? ?? const []))
+      if (t is Map && jsNumOr0(t['_deleted']) != 1)
+        toothLabelFromTooth(t, system: notation).text,
+  ].join('، ');
   final conds = (meta['conditions'] as List?)?.join(' • ');
 
   pw.Widget sig(String label) => pw.Expanded(
-        child: pw.Column(children: [
-          pw.Container(
-              height: 24,
-              margin: const pw.EdgeInsets.symmetric(horizontal: 10),
-              decoration: const pw.BoxDecoration(
-                  border: pw.Border(
-                      bottom: pw.BorderSide(color: _mut, width: 1)))),
-          pw.SizedBox(height: 4),
-          pw.Text(label,
-              style: const pw.TextStyle(fontSize: 9, color: _mut)),
-        ]),
-      );
-
-  pw.Widget info(String label, String v) => pw.Expanded(
-        child: pw.Container(
-          padding:
-              const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: pw.BoxDecoration(border: pw.Border.all(color: _line)),
-          child: pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
-              pw.Text(label,
-                  style: const pw.TextStyle(fontSize: 8.5, color: _mut)),
-              pw.Text(v.isEmpty ? '—' : v,
-                  style: pw.TextStyle(
-                      fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
-            ],
+    child: pw.Column(
+      children: [
+        pw.Container(
+          height: 24,
+          margin: const pw.EdgeInsets.symmetric(horizontal: 10),
+          decoration: const pw.BoxDecoration(
+            border: pw.Border(bottom: pw.BorderSide(color: _mut, width: 1)),
           ),
         ),
-      );
+        pw.SizedBox(height: 4),
+        pw.Text(label, style: const pw.TextStyle(fontSize: 9, color: _mut)),
+      ],
+    ),
+  );
+
+  pw.Widget info(String label, String v) => pw.Expanded(
+    child: pw.Container(
+      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: _line)),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(label, style: const pw.TextStyle(fontSize: 8.5, color: _mut)),
+          pw.Text(
+            v.isEmpty ? '—' : v,
+            style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold),
+          ),
+        ],
+      ),
+    ),
+  );
 
   return _doc(fonts, [
     _h1(clinicName),
     _sub('تقرير طب الأسنان — $date'),
     pw.SizedBox(height: 10),
-    pw.Row(children: [
-      info('الاسم', '${meta['name'] ?? ''}'),
-      info('الجوال', '${meta['phone'] ?? ''}'),
-      info('العمر', '${meta['age'] ?? ''}'),
-    ]),
+    pw.Row(
+      children: [
+        info('الاسم', '${meta['name'] ?? ''}'),
+        info('الجوال', '${meta['phone'] ?? ''}'),
+        info('العمر', '${meta['age'] ?? ''}'),
+      ],
+    ),
     pw.SizedBox(height: 10),
     _table(
       ['#', 'الأسنان', 'الخدمة', 'التكلفة'],
@@ -1111,34 +1239,45 @@ Future<Uint8List> toothReportPdf(
         border: pw.Border.all(color: _brand900, width: 1.5),
         borderRadius: pw.BorderRadius.circular(5),
       ),
-      child: pw.Column(children: [
-        pw.Text('إجمالي التكلفة',
-            style: const pw.TextStyle(fontSize: 9, color: _mut)),
-        pw.Text('${_n(total)} $c',
+      child: pw.Column(
+        children: [
+          pw.Text(
+            'إجمالي التكلفة',
+            style: const pw.TextStyle(fontSize: 9, color: _mut),
+          ),
+          pw.Text(
+            '${_n(total)} $c',
             style: pw.TextStyle(
-                fontSize: 15,
-                fontWeight: pw.FontWeight.bold,
-                color: _brand900)),
-      ]),
+              fontSize: 15,
+              fontWeight: pw.FontWeight.bold,
+              color: _brand900,
+            ),
+          ),
+        ],
+      ),
     ),
     pw.SizedBox(height: 10),
-    pw.Text('التشخيص: ${medPlainOrDash(meta['diagnosis'])}',
-        style: const pw.TextStyle(fontSize: 10)),
-    pw.Text('ملاحظات: ${medPlainOrDash(meta['notes'])}',
-        style: const pw.TextStyle(fontSize: 10)),
     pw.Text(
-        'الأمراض المزمنة: ${(conds == null || conds.isEmpty) ? 'لا يوجد' : conds}',
-        style: const pw.TextStyle(fontSize: 10)),
+      'التشخيص: ${medPlainOrDash(meta['diagnosis'])}',
+      style: const pw.TextStyle(fontSize: 10),
+    ),
+    pw.Text(
+      'ملاحظات: ${medPlainOrDash(meta['notes'])}',
+      style: const pw.TextStyle(fontSize: 10),
+    ),
+    pw.Text(
+      'الأمراض المزمنة: ${(conds == null || conds.isEmpty) ? 'لا يوجد' : conds}',
+      style: const pw.TextStyle(fontSize: 10),
+    ),
     pw.SizedBox(height: 26),
     pw.Container(
       padding: const pw.EdgeInsets.only(top: 12),
       decoration: const pw.BoxDecoration(
-          border: pw.Border(top: pw.BorderSide(color: _line))),
-      child: pw.Row(children: [
-        sig('توقيع الطبيب'),
-        sig('توقيع المريض'),
-        sig('ختم المركز'),
-      ]),
+        border: pw.Border(top: pw.BorderSide(color: _line)),
+      ),
+      child: pw.Row(
+        children: [sig('توقيع الطبيب'), sig('توقيع المريض'), sig('ختم المركز')],
+      ),
     ),
   ]);
 }
@@ -1148,26 +1287,25 @@ Future<Uint8List> toothReportPdf(
 /// صف بيانات (تسمية فوق قيمة بخط سفلي) — خلايا جدول بيانات المريض.
 // م108 — خلية تسمية النموذج: رمادية فاتحة بنص أسود عريض صغير.
 pw.Widget _pfFormLabel(String s) => pw.Container(
-      color: _hdrBg,
-      padding:
-          const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 3.5),
-      child: pw.Text(s,
-          style: pw.TextStyle(
-              fontSize: 8.5, fontWeight: pw.FontWeight.bold)),
-    );
+  color: _hdrBg,
+  padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 3.5),
+  child: pw.Text(
+    s,
+    style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
+  ),
+);
 
 pw.Widget _pfFormValue(String s) => pw.Padding(
-      padding:
-          const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3.5),
-      child: pw.Text(s.isEmpty ? '—' : s,
-          style: pw.TextStyle(
-              fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
-    );
+  padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3.5),
+  child: pw.Text(
+    s.isEmpty ? '—' : s,
+    style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+  ),
+);
 
 /// جدول نموذجٍ بأربعة أعمدة (تسمية|قيمة|تسمية|قيمة) — عرضا التسمية
 /// مثبّتان فيتراصف النموذج كله (والجدول الثنائي أدناه يشاركه العرض).
-pw.Widget _pfFormTable4(
-        List<(String, String, String, String)> rows) =>
+pw.Widget _pfFormTable4(List<(String, String, String, String)> rows) =>
     pw.Table(
       border: pw.TableBorder.all(color: _line, width: .6),
       columnWidths: const {
@@ -1180,105 +1318,110 @@ pw.Widget _pfFormTable4(
       defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
       children: [
         for (final (l1, v1, l2, v2) in rows)
-          pw.TableRow(children: [
-            _pfFormValue(v2),
-            _pfFormLabel(l2),
-            _pfFormValue(v1),
-            _pfFormLabel(l1),
-          ]),
+          pw.TableRow(
+            children: [
+              _pfFormValue(v2),
+              _pfFormLabel(l2),
+              _pfFormValue(v1),
+              _pfFormLabel(l1),
+            ],
+          ),
       ],
     );
 
 /// أسطرُ الحقول الطويلة: تسمية بنفس عرض عمود التسمية الأول + قيمة ممتدة.
 pw.Widget _pfFormTable2(List<(String, String)> rows) => pw.Table(
-      border: const pw.TableBorder(
-        left: pw.BorderSide(color: _line, width: .6),
-        right: pw.BorderSide(color: _line, width: .6),
-        bottom: pw.BorderSide(color: _line, width: .6),
-        horizontalInside: pw.BorderSide(color: _line, width: .6),
-        verticalInside: pw.BorderSide(color: _line, width: .6),
-      ),
-      columnWidths: const {
-        0: pw.FlexColumnWidth(),
-        1: pw.FixedColumnWidth(64),
-      },
-      defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
-      children: [
-        for (final (l, v) in rows)
-          pw.TableRow(children: [
-            _pfFormValue(v),
-            _pfFormLabel(l),
-          ]),
-      ],
-    );
+  border: const pw.TableBorder(
+    left: pw.BorderSide(color: _line, width: .6),
+    right: pw.BorderSide(color: _line, width: .6),
+    bottom: pw.BorderSide(color: _line, width: .6),
+    horizontalInside: pw.BorderSide(color: _line, width: .6),
+    verticalInside: pw.BorderSide(color: _line, width: .6),
+  ),
+  columnWidths: const {0: pw.FlexColumnWidth(), 1: pw.FixedColumnWidth(64)},
+  defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
+  children: [
+    for (final (l, v) in rows)
+      pw.TableRow(children: [_pfFormValue(v), _pfFormLabel(l)]),
+  ],
+);
 
 pw.Widget _pfSectionBar(String title) => pw.Container(
-      width: double.infinity,
-      margin: const pw.EdgeInsets.only(bottom: 3),
-      padding: const pw.EdgeInsets.only(bottom: 2),
-      decoration: const pw.BoxDecoration(
-        border: pw.Border(
-            bottom: pw.BorderSide(color: PdfColors.black, width: .9)),
-      ),
-      child: pw.Text(title,
-          style: pw.TextStyle(
-              color: PdfColors.black,
-              fontSize: 10,
-              fontWeight: pw.FontWeight.bold)),
-    );
+  width: double.infinity,
+  margin: const pw.EdgeInsets.only(bottom: 3),
+  padding: const pw.EdgeInsets.only(bottom: 2),
+  decoration: const pw.BoxDecoration(
+    border: pw.Border(bottom: pw.BorderSide(color: PdfColors.black, width: .9)),
+  ),
+  child: pw.Text(
+    title,
+    style: pw.TextStyle(
+      color: PdfColors.black,
+      fontSize: 10,
+      fontWeight: pw.FontWeight.bold,
+    ),
+  ),
+);
 
 // v50 — صناديق مجاميع مضغوطة (حشوة 8←4 وخط 13←11.5): مساحة أقل
 // بوضوح كامل — هدف الورقة الرسمية الواحدة.
-pw.Widget _pfTotalBox(String label, String value, String cur) =>
-    pw.Expanded(
-      child: pw.Container(
-        padding: const pw.EdgeInsets.symmetric(vertical: 4),
-        decoration: pw.BoxDecoration(
-            border: pw.Border.all(color: _ink, width: .8)),
-        child: pw.Column(children: [
-          pw.Text(label,
-              style: pw.TextStyle(
-                  fontSize: 9, fontWeight: pw.FontWeight.bold)),
-          pw.SizedBox(height: 2),
-          pw.Text(value,
-              style: pw.TextStyle(
-                  fontSize: 11.5, fontWeight: pw.FontWeight.bold)),
-          if (cur.isNotEmpty)
-            pw.Text(cur,
-                style: const pw.TextStyle(fontSize: 8, color: _mut)),
-        ]),
-      ),
-    );
+pw.Widget _pfTotalBox(String label, String value, String cur) => pw.Expanded(
+  child: pw.Container(
+    padding: const pw.EdgeInsets.symmetric(vertical: 4),
+    decoration: pw.BoxDecoration(border: pw.Border.all(color: _ink, width: .8)),
+    child: pw.Column(
+      children: [
+        pw.Text(
+          label,
+          style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+        ),
+        pw.SizedBox(height: 2),
+        pw.Text(
+          value,
+          style: pw.TextStyle(fontSize: 11.5, fontWeight: pw.FontWeight.bold),
+        ),
+        if (cur.isNotEmpty)
+          pw.Text(cur, style: const pw.TextStyle(fontSize: 8, color: _mut)),
+      ],
+    ),
+  ),
+);
 
 /// م107 — خلية مجموعٍ في شريط الليدجر: «تسمية: قيمة عملة» بسطرٍ واحد.
-pw.Widget _pfLedgerTotal(String label, String value, String cur) =>
-    pw.Expanded(
-      child: pw.Row(
-        mainAxisAlignment: pw.MainAxisAlignment.center,
-        crossAxisAlignment: pw.CrossAxisAlignment.center,
-        children: [
-          pw.Text('$label:  ',
-              style: const pw.TextStyle(fontSize: 8.5, color: _mut)),
-          pw.Text('$value $cur',
-              style: pw.TextStyle(
-                  fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
-        ],
+pw.Widget _pfLedgerTotal(String label, String value, String cur) => pw.Expanded(
+  child: pw.Row(
+    mainAxisAlignment: pw.MainAxisAlignment.center,
+    crossAxisAlignment: pw.CrossAxisAlignment.center,
+    children: [
+      pw.Text(
+        '$label:  ',
+        style: const pw.TextStyle(fontSize: 8.5, color: _mut),
       ),
-    );
+      pw.Text(
+        '$value $cur',
+        style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold),
+      ),
+    ],
+  ),
+);
 
 pw.Widget _pfSignature(String label) => pw.Expanded(
-      child: pw.Column(children: [
-        pw.Container(
-            width: 100,
-            decoration: const pw.BoxDecoration(
-                border: pw.Border(
-                    bottom: pw.BorderSide(color: _ink, width: .8)))),
-        pw.SizedBox(height: 3),
-        pw.Text(label,
-            style: pw.TextStyle(
-                fontSize: 9, fontWeight: pw.FontWeight.bold)),
-      ]),
-    );
+  child: pw.Column(
+    children: [
+      pw.Container(
+        width: 100,
+        decoration: const pw.BoxDecoration(
+          border: pw.Border(bottom: pw.BorderSide(color: _ink, width: .8)),
+        ),
+      ),
+      pw.SizedBox(height: 3),
+      pw.Text(
+        label,
+        style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+      ),
+    ],
+  ),
+);
 
 // v50 — عناصر القسم الطبي: زوج «تسمية: قيمة» وسطرُ نصٍّ ممتد.
 /// ملف المريض للطباعة — البنية الحرفية: ترويسة الشعار (شعار الإعدادات أو
@@ -1308,11 +1451,14 @@ pw.Widget _pwToothGroupCell(ToothGroupLabel g) {
     // LTR صريح: المدى «1-8» وسط نص عربي RTL يظل بترتيبه الصحيح.
     child: pw.Directionality(
       textDirection: pw.TextDirection.ltr,
-      child: pw.Text(g.text,
-          style: pw.TextStyle(
-              fontSize: 8,
-              fontWeight: pw.FontWeight.bold,
-              color: _brand600)),
+      child: pw.Text(
+        g.text,
+        style: pw.TextStyle(
+          fontSize: 8,
+          fontWeight: pw.FontWeight.bold,
+          color: _brand600,
+        ),
+      ),
     ),
   );
 }
@@ -1326,22 +1472,22 @@ pw.Widget _pwToothCross(ToothCrossModel m) {
   const side = pw.BorderSide(color: _brand600, width: 0.8);
 
   pw.Widget cell(String text, {required bool alignEnd}) => pw.Padding(
-        padding:
-            const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-        child: pw.Align(
-          alignment: alignEnd
-              ? pw.Alignment.centerRight
-              : pw.Alignment.centerLeft,
-          child: pw.Directionality(
-            textDirection: pw.TextDirection.ltr,
-            child: pw.Text(text,
-                style: pw.TextStyle(
-                    fontSize: 7,
-                    fontWeight: pw.FontWeight.bold,
-                    color: _brand600)),
+    padding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+    child: pw.Align(
+      alignment: alignEnd ? pw.Alignment.centerRight : pw.Alignment.centerLeft,
+      child: pw.Directionality(
+        textDirection: pw.TextDirection.ltr,
+        child: pw.Text(
+          text,
+          style: pw.TextStyle(
+            fontSize: 7,
+            fontWeight: pw.FontWeight.bold,
+            color: _brand600,
           ),
         ),
-      );
+      ),
+    ),
+  );
 
   final both = m.hasUpper && m.hasLower;
   return pw.Table(
@@ -1360,15 +1506,19 @@ pw.Widget _pwToothCross(ToothCrossModel m) {
     ),
     children: [
       if (m.hasUpper)
-        pw.TableRow(children: [
-          cell(m.upperRight, alignEnd: true),
-          cell(m.upperLeft, alignEnd: false),
-        ]),
+        pw.TableRow(
+          children: [
+            cell(m.upperRight, alignEnd: true),
+            cell(m.upperLeft, alignEnd: false),
+          ],
+        ),
       if (m.hasLower)
-        pw.TableRow(children: [
-          cell(m.lowerRight, alignEnd: true),
-          cell(m.lowerLeft, alignEnd: false),
-        ]),
+        pw.TableRow(
+          children: [
+            cell(m.lowerRight, alignEnd: true),
+            cell(m.lowerLeft, alignEnd: false),
+          ],
+        ),
     ],
   );
 }
@@ -1403,30 +1553,33 @@ Future<Uint8List> patientFilePdf(
   required String centerName,
   required String patientName,
   required String phone,
+
   /// م446 — رقم الملف الذي يصنع منه QR الترويسة؛ null/غير صالح ⇒ بلا QR.
   String? patientFileCode,
   required int visitCount,
   required String currency,
   required String reportDate,
   required List<
-          ({
-        String date,
-        String service,
-        // م104 — مجموعات ملخصة (مدى ربعي) بدل نصوص مفردة: تُرسم خلايا
-        // Palmer حقيقية بحدود الربع في الورقة (وFDI صندوقاً نصياً كاملاً).
-        List<ToothGroupLabel> teeth,
-        // م105 — عند تعدد الأرباع: نموذج الشبكة الصليبية يتقدم على
-        // المجموعات (null = ربع واحد ⇒ خلايا القوس أعلاه).
-        ToothCrossModel? cross,
-        String payment,
-        String installment,
-        num paid,
-        num debt,
-      })>
-      rows,
+    ({
+      String date,
+      String service,
+      // م104 — مجموعات ملخصة (مدى ربعي) بدل نصوص مفردة: تُرسم خلايا
+      // Palmer حقيقية بحدود الربع في الورقة (وFDI صندوقاً نصياً كاملاً).
+      List<ToothGroupLabel> teeth,
+      // م105 — عند تعدد الأرباع: نموذج الشبكة الصليبية يتقدم على
+      // المجموعات (null = ربع واحد ⇒ خلايا القوس أعلاه).
+      ToothCrossModel? cross,
+      String payment,
+      String installment,
+      num paid,
+      num debt,
+    })
+  >
+  rows,
   required num totalServices,
   required num totalPaid,
   required num totalRemaining,
+
   /// م235 — **نسخةٌ بلا المتبقي** (خيارُ طباعةٍ ثالثٌ بطلب المالك).
   ///
   ///  تُسقط **عمودَ «الدين» من كلِّ صفٍّ** و**صندوقَ «الرصيد المتبقي» من
@@ -1456,169 +1609,207 @@ Future<Uint8List> patientFilePdf(
   // م276/ج — الصفوفُ الطبيةُ من مصدرٍ واحدٍ نقيّ (لا ملاحظاتٍ فيه).
   final medRows = medicalPrintRows(med);
 
-  doc.addPage(pw.MultiPage(
-    pageFormat: PdfPageFormat.a4,
-    // م107 — هوامش 22←18: أقل ورق ممكن.
-    margin: const pw.EdgeInsets.all(18),
-    textDirection: pw.TextDirection.rtl,
-    build: (ctx) => [
-      // ── م107: ترويسة سطر واحد — شعار صغير + اسم المركز + «ملف
-      // مريض • التاريخ» (مرة واحدة — كان مكرراً مرتين)، ثم خط أسود.
-      // م446 — ترويسة PDF: اسم الطبيب/المركز يميناً وQR المريض يساراً
-      // في المساحة قبل الخط الأسود. حجمه 42px + هامش 2: يوازي اسم الطبيب
-      // ولا يزاحم التاريخ أو جدول بيانات المريض تحته.
-      pw.Row(
-        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: pw.CrossAxisAlignment.center,
-        children: [
-          pw.Expanded(
-            child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Text(centerName,
-                    style: pw.TextStyle(
-                        fontSize: 13, fontWeight: pw.FontWeight.bold)),
-                pw.Text('ملف مريض • $reportDate',
-                    style:
-                        const pw.TextStyle(fontSize: 8.5, color: _mut)),
-              ],
-            ),
-          ),
-          if (qrBytes != null) ...[
-            pw.SizedBox(width: 10),
-            pw.Container(
-              width: 46,
-              height: 46,
-              padding: const pw.EdgeInsets.all(2),
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: _line, width: .5),
+  doc.addPage(
+    pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      // م107 — هوامش 22←18: أقل ورق ممكن.
+      margin: const pw.EdgeInsets.all(18),
+      textDirection: pw.TextDirection.rtl,
+      build: (ctx) => [
+        // ── م107: ترويسة سطر واحد — شعار صغير + اسم المركز + «ملف
+        // مريض • التاريخ» (مرة واحدة — كان مكرراً مرتين)، ثم خط أسود.
+        // م446 — ترويسة PDF: اسم الطبيب/المركز يميناً وQR المريض يساراً
+        // في المساحة قبل الخط الأسود. حجمه 42px + هامش 2: يوازي اسم الطبيب
+        // ولا يزاحم التاريخ أو جدول بيانات المريض تحته.
+        pw.Row(
+          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: pw.CrossAxisAlignment.center,
+          children: [
+            pw.Expanded(
+              child: pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.center,
+                children: [
+                  if (logo != null) ...[
+                    pw.Container(
+                      width: 34,
+                      height: 34,
+                      decoration: pw.BoxDecoration(
+                        shape: pw.BoxShape.circle,
+                        border: pw.Border.all(color: _ink, width: .9),
+                      ),
+                      alignment: pw.Alignment.center,
+                      child: pw.ClipOval(
+                        child: pw.Image(
+                          pw.MemoryImage(logo),
+                          width: 32,
+                          height: 32,
+                          fit: pw.BoxFit.cover,
+                        ),
+                      ),
+                    ),
+                    pw.SizedBox(width: 8),
+                  ],
+                  pw.Expanded(
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text(
+                          centerName,
+                          style: pw.TextStyle(
+                            fontSize: 13,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
+                        pw.Text(
+                          'ملف مريض • $reportDate',
+                          style: const pw.TextStyle(fontSize: 8.5, color: _mut),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              child: pw.Image(
-                pw.MemoryImage(qrBytes),
-                fit: pw.BoxFit.contain,
-              ),
             ),
-          ] else if (logo != null) ...[
-            pw.SizedBox(width: 8),
-            pw.Container(
-              width: 34,
-              height: 34,
-              decoration: pw.BoxDecoration(
-                shape: pw.BoxShape.circle,
-                border: pw.Border.all(color: _ink, width: .9),
+            if (qrBytes != null) ...[
+              pw.SizedBox(width: 10),
+              pw.Container(
+                width: 46,
+                height: 46,
+                padding: const pw.EdgeInsets.all(2),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(color: _line, width: .5),
+                ),
+                child: pw.Image(
+                  pw.MemoryImage(qrBytes),
+                  fit: pw.BoxFit.contain,
+                ),
               ),
-              alignment: pw.Alignment.center,
-              child: pw.ClipOval(
-                  child: pw.Image(pw.MemoryImage(logo),
-                      width: 32, height: 32, fit: pw.BoxFit.cover)),
-            ),
+            ],
           ],
-        ],
-      ),
-      pw.Container(
+        ),
+        pw.Container(
           height: 1.4,
           color: PdfColors.black,
-          margin: const pw.EdgeInsets.only(top: 5, bottom: 6)),
+          margin: const pw.EdgeInsets.only(top: 5, bottom: 6),
+        ),
 
-      // ── م108: بيانات المريض والمعلومات الطبية في جدول نموذجٍ
-      // متناظرٍ واحد (تسمية رمادية فاتحة | قيمة) — «تناظر ومريح للعين».
-      // الحقول القصيرة أزواجاً بأربعة أعمدة، والطويلة (الحالات/التشخيص/
-      // الملاحظات) أسطرُ تسمية|قيمة بنفس عرض عمود التسمية فيبدو الكل
-      // جدولاً واحداً موحّد الرصف. ──
-      // م109 — حُذف صف «عدد الزيارات/العملة» (طلب المالك): المعلومة
-      // تبقى في النظام، والعملة ظاهرة في شريط المجاميع بجانب الأرقام.
-      _pfFormTable4([
-        ('الاسم الكامل', patientName, 'رقم الجوال', phone),
+        // ── بيانات المريض: الاسم ثم الهاتف ثم رقم الملف كما طلب المالك.
+        // م109 — حُذف صف «عدد الزيارات/العملة»؛ تبقى العملة في شريط المجاميع.
+        _pfFormTable2([
+          ('اسم المريض', patientName),
+          ('رقم الهاتف', phone),
+          ('رقم الملف', normalizedFileCode ?? '—'),
+        ]),
         if (medGender.isNotEmpty || medAge.isNotEmpty)
-          ('الجنس', medGender.isEmpty ? '—' : medGender, 'العمر',
-              medAge.isEmpty ? '—' : medAge),
-      ]),
-      // م109 — التسمية الموحدة (توأم حوار المعلومات الطبية).
-      if (medRows.isNotEmpty) _pfFormTable2(medRows),
-      pw.SizedBox(height: 6),
-
-      // ── سجل الخدمات والمدفوعات ──
-      _pfSectionBar('سجل الخدمات والمدفوعات'),
-      pw.Table(
-        border: pw.TableBorder.all(color: _line, width: .6),
-        // م27 — أعمدة معكوسة لعرض RTL (pw.Table لا يدعم الاتجاه): العرض
-        // مُعاد التخطيط new[i]=old[6-i] فيبقى عمود «#» الضيق أقصى اليمين
-        // مع خلاياه، و«الاسم/الخدمة» تُقرأ يميناً كجدول Vue.
-        // v49 — عمود «الأسنان المعالجة» المستقل بعد الخدمة (طلب المالك):
-        // الرقاقات التي كانت تحت اسم الخدمة انتقلت إليه.
-        // م235 — عند إسقاط «الدين» تصير الأعمدةُ ستةً، فتُزاح المفاتيحُ
-        // كلُّها بواحد (الترتيبُ معكوسٌ لـRTL كما هو موضَّحٌ أعلاه) —
-        // ولا يبقى مفتاحٌ لعمودٍ غيرِ موجود.
-        columnWidths: hideRemaining
-            ? {
-                0: const pw.FlexColumnWidth(1.2), // المدفوع
-                1: const pw.FlexColumnWidth(.7), // رقم الدفعة
-                2: const pw.FlexColumnWidth(1.0), // الدفع
-                3: const pw.FlexColumnWidth(1.8), // الأسنان المعالجة
-                4: const pw.FlexColumnWidth(2.0), // الخدمة
-                5: const pw.FlexColumnWidth(1.4), // التاريخ
-                6: const pw.FixedColumnWidth(22), // #
-              }
-            : {
-                0: const pw.FlexColumnWidth(1.0), // الدين
-                1: const pw.FlexColumnWidth(1.2), // المدفوع
-                2: const pw.FlexColumnWidth(.7), // رقم الدفعة
-                3: const pw.FlexColumnWidth(1.0), // الدفع
-                4: const pw.FlexColumnWidth(1.8), // الأسنان المعالجة
-                5: const pw.FlexColumnWidth(2.0), // الخدمة
-                6: const pw.FlexColumnWidth(1.4), // التاريخ
-                7: const pw.FixedColumnWidth(22), // #
-              },
-        defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
-        children: [
-          // م107 — رأس ليدجر: فاتح بنص أسود بين خطين.
-          pw.TableRow(
-            decoration: const pw.BoxDecoration(
-              color: _hdrBg,
-              border: pw.Border(
-                  top: pw.BorderSide(
-                      color: PdfColors.black, width: .9),
-                  bottom: pw.BorderSide(
-                      color: PdfColors.black, width: .9)),
+          _pfFormTable4([
+            (
+              'الجنس',
+              medGender.isEmpty ? '—' : medGender,
+              'العمر',
+              medAge.isEmpty ? '—' : medAge,
             ),
-            children: [
-              for (final h in [
-                '#', 'التاريخ', 'الخدمة',
-                'الأسنان المعالجة', 'الدفع', 'رقم الدفعة', 'المدفوع',
-                if (!hideRemaining) 'الدين',
-              ])
-                _cell(h, bold: true, color: PdfColors.black),
-            ].reversed.toList(),
-          ),
-          for (var i = 0; i < rows.length; i++)
-            pw.TableRow(children: [
-              _cell('${i + 1}'),
-              _cell(rows[i].date),
-              pw.Padding(
-                padding: const pw.EdgeInsets.symmetric(
-                    horizontal: 6, vertical: 4),
-                child: pw.Text(rows[i].service,
-                    style: pw.TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: pw.FontWeight.bold)),
+          ]),
+        // م109 — التسمية الموحدة (توأم حوار المعلومات الطبية).
+        if (medRows.isNotEmpty) _pfFormTable2(medRows),
+        pw.SizedBox(height: 6),
+
+        // ── سجل الخدمات والمدفوعات ──
+        _pfSectionBar('سجل الخدمات والمدفوعات'),
+        pw.Table(
+          border: pw.TableBorder.all(color: _line, width: .6),
+          // م27 — أعمدة معكوسة لعرض RTL (pw.Table لا يدعم الاتجاه): العرض
+          // مُعاد التخطيط new[i]=old[6-i] فيبقى عمود «#» الضيق أقصى اليمين
+          // مع خلاياه، و«الاسم/الخدمة» تُقرأ يميناً كجدول Vue.
+          // v49 — عمود «الأسنان المعالجة» المستقل بعد الخدمة (طلب المالك):
+          // الرقاقات التي كانت تحت اسم الخدمة انتقلت إليه.
+          // م235 — عند إسقاط «الدين» تصير الأعمدةُ ستةً، فتُزاح المفاتيحُ
+          // كلُّها بواحد (الترتيبُ معكوسٌ لـRTL كما هو موضَّحٌ أعلاه) —
+          // ولا يبقى مفتاحٌ لعمودٍ غيرِ موجود.
+          columnWidths: hideRemaining
+              ? {
+                  0: const pw.FlexColumnWidth(1.2), // المدفوع
+                  1: const pw.FlexColumnWidth(.7), // رقم الدفعة
+                  2: const pw.FlexColumnWidth(1.0), // الدفع
+                  3: const pw.FlexColumnWidth(1.8), // الأسنان المعالجة
+                  4: const pw.FlexColumnWidth(2.0), // الخدمة
+                  5: const pw.FlexColumnWidth(1.4), // التاريخ
+                  6: const pw.FixedColumnWidth(22), // #
+                }
+              : {
+                  0: const pw.FlexColumnWidth(1.0), // الدين
+                  1: const pw.FlexColumnWidth(1.2), // المدفوع
+                  2: const pw.FlexColumnWidth(.7), // رقم الدفعة
+                  3: const pw.FlexColumnWidth(1.0), // الدفع
+                  4: const pw.FlexColumnWidth(1.8), // الأسنان المعالجة
+                  5: const pw.FlexColumnWidth(2.0), // الخدمة
+                  6: const pw.FlexColumnWidth(1.4), // التاريخ
+                  7: const pw.FixedColumnWidth(22), // #
+                },
+          defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
+          children: [
+            // م107 — رأس ليدجر: فاتح بنص أسود بين خطين.
+            pw.TableRow(
+              decoration: const pw.BoxDecoration(
+                color: _hdrBg,
+                border: pw.Border(
+                  top: pw.BorderSide(color: PdfColors.black, width: .9),
+                  bottom: pw.BorderSide(color: PdfColors.black, width: .9),
+                ),
               ),
-              // م104/م105 — خلية الأسنان: شبكة صليبية عند تعدد الأرباع،
-              // وإلا مجموعات القوس الربعية، و«—» لصف بلا أسنان.
-              rows[i].cross != null
-                  ? pw.Padding(
-                      padding: const pw.EdgeInsets.symmetric(
-                          horizontal: 5, vertical: 2),
-                      // م106 — بلا FittedBox: كان يتمدد لملء عرض العمود
-                      // فيتضخم ارتفاع الصف عشوائياً حسب المحتوى؛ الشبكة
-                      // بحجمها الطبيعي المضغوط وسط الخلية = صفوف موحدة.
-                      child: pw.Center(
-                          child: _pwToothCross(rows[i].cross!)),
-                    )
-                  : rows[i].teeth.isEmpty
+              children: [
+                for (final h in [
+                  '#',
+                  'التاريخ',
+                  'الخدمة',
+                  'الأسنان المعالجة',
+                  'الدفع',
+                  'رقم الدفعة',
+                  'المدفوع',
+                  if (!hideRemaining) 'الدين',
+                ])
+                  _cell(h, bold: true, color: PdfColors.black),
+              ].reversed.toList(),
+            ),
+            for (var i = 0; i < rows.length; i++)
+              pw.TableRow(
+                children: [
+                  _cell('${i + 1}'),
+                  _cell(rows[i].date),
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
+                    child: pw.Text(
+                      rows[i].service,
+                      style: pw.TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  // م104/م105 — خلية الأسنان: شبكة صليبية عند تعدد الأرباع،
+                  // وإلا مجموعات القوس الربعية، و«—» لصف بلا أسنان.
+                  rows[i].cross != null
+                      ? pw.Padding(
+                          padding: const pw.EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 2,
+                          ),
+                          // م106 — بلا FittedBox: كان يتمدد لملء عرض العمود
+                          // فيتضخم ارتفاع الصف عشوائياً حسب المحتوى؛ الشبكة
+                          // بحجمها الطبيعي المضغوط وسط الخلية = صفوف موحدة.
+                          child: pw.Center(
+                            child: _pwToothCross(rows[i].cross!),
+                          ),
+                        )
+                      : rows[i].teeth.isEmpty
                       ? _cell('—', color: _mut)
                       : pw.Padding(
                           padding: const pw.EdgeInsets.symmetric(
-                              horizontal: 5, vertical: 3),
+                            horizontal: 5,
+                            vertical: 3,
+                          ),
                           child: pw.Wrap(
                             spacing: 3,
                             runSpacing: 3,
@@ -1628,49 +1819,60 @@ Future<Uint8List> patientFilePdf(
                             ],
                           ),
                         ),
-              _cell(rows[i].payment),
-              _cell(rows[i].installment.isEmpty ? '—' : rows[i].installment),
-              _cell(_n(rows[i].paid), bold: true),
-              if (!hideRemaining)
-                _cell(rows[i].debt > 0 ? _n(rows[i].debt) : '—'),
-            ].reversed.toList()),
-        ],
-      ),
-      pw.SizedBox(height: 6),
-
-      // ── م107: المجاميع شريطُ ليدجرٍ واحد بخطٍّ علوي أسود (بدل
-      // ثلاثة صناديق كبيرة). ──
-      pw.Container(
-        decoration: const pw.BoxDecoration(
-          color: PdfColor.fromInt(0xFFF2F2F2),
-          border: pw.Border(
-              top: pw.BorderSide(color: PdfColors.black, width: 1.2),
-              bottom: pw.BorderSide(color: _line, width: .6)),
+                  _cell(rows[i].payment),
+                  _cell(
+                    rows[i].installment.isEmpty ? '—' : rows[i].installment,
+                  ),
+                  _cell(_n(rows[i].paid), bold: true),
+                  if (!hideRemaining)
+                    _cell(rows[i].debt > 0 ? _n(rows[i].debt) : '—'),
+                ].reversed.toList(),
+              ),
+          ],
         ),
-        padding: const pw.EdgeInsets.symmetric(vertical: 5),
-        child: pw.Row(children: [
-          _pfLedgerTotal('إجمالي الخدمات', _n(totalServices), currency),
-          _pfLedgerTotal('المدفوع فعلياً', _n(totalPaid), currency),
-          if (!hideRemaining)
-            _pfLedgerTotal('الرصيد المتبقي', _n(totalRemaining), currency),
-        ]),
-      ),
-      pw.SizedBox(height: 10),
+        pw.SizedBox(height: 6),
 
-      // ── التواقيع ──
-      pw.Row(children: [
-        _pfSignature('توقيع الطبيب'),
-        _pfSignature('توقيع المريض'),
-        _pfSignature('ختم المركز'),
-      ]),
-      pw.SizedBox(height: 6),
-      pw.Divider(color: _line, thickness: .6),
-      pw.Center(
-        child: pw.Text('$centerName — $reportDate',
-            style: const pw.TextStyle(fontSize: 7.5, color: _mut)),
-      ),
-    ],
-  ));
+        // ── م107: المجاميع شريطُ ليدجرٍ واحد بخطٍّ علوي أسود (بدل
+        // ثلاثة صناديق كبيرة). ──
+        pw.Container(
+          decoration: const pw.BoxDecoration(
+            color: PdfColor.fromInt(0xFFF2F2F2),
+            border: pw.Border(
+              top: pw.BorderSide(color: PdfColors.black, width: 1.2),
+              bottom: pw.BorderSide(color: _line, width: .6),
+            ),
+          ),
+          padding: const pw.EdgeInsets.symmetric(vertical: 5),
+          child: pw.Row(
+            children: [
+              _pfLedgerTotal('إجمالي الخدمات', _n(totalServices), currency),
+              _pfLedgerTotal('المدفوع فعلياً', _n(totalPaid), currency),
+              if (!hideRemaining)
+                _pfLedgerTotal('الرصيد المتبقي', _n(totalRemaining), currency),
+            ],
+          ),
+        ),
+        pw.SizedBox(height: 10),
+
+        // ── التواقيع ──
+        pw.Row(
+          children: [
+            _pfSignature('توقيع الطبيب'),
+            _pfSignature('توقيع المريض'),
+            _pfSignature('ختم المركز'),
+          ],
+        ),
+        pw.SizedBox(height: 6),
+        pw.Divider(color: _line, thickness: .6),
+        pw.Center(
+          child: pw.Text(
+            '$centerName — $reportDate',
+            style: const pw.TextStyle(fontSize: 7.5, color: _mut),
+          ),
+        ),
+      ],
+    ),
+  );
   return doc.save();
 }
 
@@ -1699,23 +1901,30 @@ Future<Uint8List> shiftReportPdf(
   String unattributedNote = '',
 }) {
   pw.Widget h2(String t) => pw.Padding(
-        padding: const pw.EdgeInsets.only(top: 12, bottom: 4),
-        child: pw.Text(t,
-            style: pw.TextStyle(
-                fontSize: 11,
-                fontWeight: pw.FontWeight.bold,
-                color: PdfColors.black)),
-      );
+    padding: const pw.EdgeInsets.only(top: 12, bottom: 4),
+    child: pw.Text(
+      t,
+      style: pw.TextStyle(
+        fontSize: 11,
+        fontWeight: pw.FontWeight.bold,
+        color: PdfColors.black,
+      ),
+    ),
+  );
   pw.Widget totals(List<String> headers, List<String> values) =>
       _table(headers, const [], totRow: values);
 
   return _doc(fonts, [
     pw.Center(
-        child: pw.Text('تقرير تسليم وردية — $date',
-            style: pw.TextStyle(
-                fontSize: 18,
-                fontWeight: pw.FontWeight.bold,
-                color: PdfColors.black))),
+      child: pw.Text(
+        'تقرير تسليم وردية — $date',
+        style: pw.TextStyle(
+          fontSize: 18,
+          fontWeight: pw.FontWeight.bold,
+          color: PdfColors.black,
+        ),
+      ),
+    ),
     pw.SizedBox(height: 2),
     _sub('الموظف: $staffName'),
     if (centerName.isNotEmpty) _sub(centerName),
@@ -1726,8 +1935,14 @@ Future<Uint8List> shiftReportPdf(
       _sub('لا مقبوضات مسجَّلة لهذا الموظف اليوم')
     else
       _table(const [
-        '#', 'الساعة', 'الاسم', 'العيادة', 'الدفع',
-        'القيمة', 'المدفوع', 'المتبقي',
+        '#',
+        'الساعة',
+        'الاسم',
+        'العيادة',
+        'الدفع',
+        'القيمة',
+        'المدفوع',
+        'المتبقي',
       ], incomeRows),
     pw.SizedBox(height: 5),
     totals(
@@ -1738,8 +1953,14 @@ Future<Uint8List> shiftReportPdf(
     if (expenseRows.isEmpty)
       _sub('لا مصروفات مسجَّلة لهذا الموظف اليوم')
     else
-      _table(const ['#', 'الساعة', 'البند', 'الفئة', 'الدفع', 'المبلغ'],
-          expenseRows),
+      _table(const [
+        '#',
+        'الساعة',
+        'البند',
+        'الفئة',
+        'الدفع',
+        'المبلغ',
+      ], expenseRows),
     pw.SizedBox(height: 5),
     totals(
       ['إجمالي المصروف', 'مصروف كاش', 'مصروف تحويل'],
@@ -1755,15 +1976,21 @@ Future<Uint8List> shiftReportPdf(
       _sub(unattributedNote),
     ],
     pw.SizedBox(height: 14),
-    pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-      pw.Text('توقيع الموظف: ______________',
-          style: const pw.TextStyle(fontSize: 10)),
-      pw.Text('توقيع الإدارة: ______________',
-          style: const pw.TextStyle(fontSize: 10)),
-    ]),
+    pw.Row(
+      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+      children: [
+        pw.Text(
+          'توقيع الموظف: ______________',
+          style: const pw.TextStyle(fontSize: 10),
+        ),
+        pw.Text(
+          'توقيع الإدارة: ______________',
+          style: const pw.TextStyle(fontSize: 10),
+        ),
+      ],
+    ),
   ]);
 }
-
 
 /// م344 — سطورُ التشخيص/الملاحظة بلا ختمِ التاريخ، أو شَرطةٌ حين تفرغ.
 /// (الختمُ «⟨YYYY-MM-DD⟩» للحوار الطبيّ لا لورقةٍ تُسلَّم للمريض.)

@@ -78,11 +78,14 @@ void main() {
     expect(decBlock.contains('constraints: const BoxConstraints(minHeight: 46),'),
         isTrue,
         reason: '🔴 م441 — dec بلا ارتفاع موحّد: القوائم تقصر عن النصوص');
+    final normalized = src.replaceAll(RegExp(r'\s+'), ' ');
     expect(
-        src.contains(
-            'const BoxConstraints(\n              minHeight: 46, minWidth: double.infinity)'),
-        isTrue,
-        reason: '🔴 م441 — الحقل يجب أن يملأ عرض خليته (minWidth infinity)');
+      normalized.contains(
+        'const BoxConstraints( minHeight: 46, minWidth: double.infinity,',
+      ),
+      isTrue,
+      reason: '🔴 م441 — الحقل يجب أن يملأ عرض خليته (minWidth infinity)',
+    );
     expect(
         RegExp(r'Row\(\s*\n\s*//[^\n]*\n\s*crossAxisAlignment: CrossAxisAlignment\.stretch,')
             .hasMatch(src),

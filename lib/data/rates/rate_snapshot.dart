@@ -3,14 +3,49 @@
 /// ============================================================================
 ///
 ///  القاعدة: أي عملية مالية تُنشأ تحمل `_rateSnapshot` غير قابل للتغيير يصف
-///  التقسيم لحظة الإنشاء (عيادة ← معالجة ← نسبة)، فلا تُعاد قسمتها أبداً
-///  بالنسب الحية. التسلسل: clinicRates.clinics[clinic].treatments[service]
-///  (أو .prosthetics للتركيبات) ← config.doctorPct ← 50.
+///  التقسيم لحظة الإنشاء (عيادة ← معالجة ← نسبة). لا تغيّر النسبُ التاريخية
+///  تلقائياً؛ إعادة الحساب لا تحدث إلا بنطاقٍ صريح يختاره المستخدم. القراءة:
+///  clinicRatePeriods بحسب يوم العملية، ثم clinicRates الأساسية، ثم 50.
 library;
 
 import '../../core/utils/js_compat.dart';
 
 const rateSnapshotVersion = 1;
+const clinicRatePeriodsKey = 'clinicRatePeriods';
+
+/// آخرُ نطاقٍ مطابقٍ بالترتيب يفوز، فيمكن استبدال نسبةٍ لفترةٍ من دون
+/// المساس بتاريخ خارجها. التاريخان شاملان (YYYY-MM-DD)، والفراغ في through
+/// يعني استمرار النطاق إلى المستقبل.
+double? _scheduledDoctorPct(
+  Map<String, Object?> config, {
+  required String? clinic,
+  required String? service,
+  required bool isPros,
+  required String? effectiveDate,
+}) {
+  if (clinic == null || effectiveDate == null || effectiveDate.length < 10) {
+    return null;
+  }
+  final raw = config[clinicRatePeriodsKey];
+  if (raw is! List) return null;
+  final treatmentId = isPros ? '__prosthetics__' : (service ?? '');
+  double? match;
+  for (final entry in raw) {
+    if (entry is! Map) continue;
+    if ('${entry['clinic'] ?? ''}' != clinic ||
+        '${entry['treatmentId'] ?? ''}' != treatmentId ||
+        (entry['isPros'] == true) != isPros) {
+      continue;
+    }
+    final from = '${entry['from'] ?? ''}';
+    final through = '${entry['through'] ?? ''}';
+    if (from.isEmpty || effectiveDate.compareTo(from) < 0) continue;
+    if (through.isNotEmpty && effectiveDate.compareTo(through) > 0) continue;
+    final pct = jsNumber(entry['doctorPct']);
+    if (pct.isFinite) match = pct.clamp(0, 100).toDouble();
+  }
+  return match;
+}
 
 /// م180 — مفتاح ميزة «نسبة المعالجات» (قرار المالك): **مطفأة افتراضياً**
 /// — طبيبٌ وحده لا يحتاجها والإجمالي كله للعيادة.
@@ -50,8 +85,17 @@ double resolveDoctorPct(
   String? clinic,
   String? service,
   bool isPros = false,
+  String? effectiveDate,
 }) {
   if (!ratesFeatureEnabled(config)) return 0;
+  final scheduled = _scheduledDoctorPct(
+    config,
+    clinic: clinic,
+    service: service,
+    isPros: isPros,
+    effectiveDate: effectiveDate,
+  );
+  if (scheduled != null) return scheduled;
   final rates = config['clinicRates'];
   if (rates is Map) {
     final clinics = rates['clinics'];
@@ -88,9 +132,15 @@ Map<String, Object?> buildRateSnapshot(
   String? service,
   bool isPros = false,
   String? at,
+  String? effectiveDate,
 }) {
-  final doctorPct =
-      resolveDoctorPct(config, clinic: clinic, service: service, isPros: isPros);
+  final doctorPct = resolveDoctorPct(
+    config,
+    clinic: clinic,
+    service: service,
+    isPros: isPros,
+    effectiveDate: effectiveDate,
+  );
   return {
     'v': rateSnapshotVersion,
     'clinicId': clinic,
@@ -98,6 +148,7 @@ Map<String, Object?> buildRateSnapshot(
     'isPros': isPros,
     'doctorPct': doctorPct,
     'clinicPct': _clampPct(100 - doctorPct),
+    'effectiveDate': effectiveDate,
     'at': at ?? jsIsoNow(),
   };
 }

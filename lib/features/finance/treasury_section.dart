@@ -31,7 +31,12 @@ import '../settings/analyses3.dart' show triVisibleInMonth;
 import '../settings/clinic_admin.dart'
     show FrozenRow, archivedClinicsOf, frozenRowsForMonth, frozenTotalsForMonth;
 import 'money_tables.dart'
-    show MoneyTables, moneyTablesProvider, monthMoneyTablesProvider;
+    show
+        MoneyTables,
+        monthMoneyTablesProvider,
+        scopedDebtReadsProvider,
+        scopedMonthReadsProvider;
+import 'scoped_money_reads.dart' show prosCaseLinkTables;
 import 'treasury_logic.dart';
 import 'treasury_tables.dart';
 
@@ -271,6 +276,21 @@ class _TreasuryDetailScreenState
   /// م173 — مقبض رجوع جدول التركيبات (يغلق تفاصيل الحالة المفتوحة).
   final _prosBack = ProsTableBackHandle();
 
+  /// م470 — روابطُ جدول التركيبات مذكَّرةً **بهويةِ جداول الشهر**: المزوّدُ
+  /// يُعيد بناءَها مع كلِّ نبضةِ بيانات (ومع قلبِ مفتاحَي التقصير)، فهويتُها
+  /// تتغيّر حين يلزم الإبطالُ وحده — وإعاداتُ البناء الأخرى بلا استعلام.
+  MoneyTables? _linksSrc;
+  ({List<_JMap> debts, List<_JMap> prosthetics})? _links;
+  ({List<_JMap> debts, List<_JMap> prosthetics}) _prosLinks(MoneyTables tb) {
+    if (!identical(tb, _linksSrc) || _links == null) {
+      _links = prosCaseLinkTables(ref.read(reposProvider), tb,
+          scopedMonth: ref.read(scopedMonthReadsProvider),
+          scopedDebts: ref.read(scopedDebtReadsProvider));
+      _linksSrc = tb;
+    }
+    return _links!;
+  }
+
   /// م293 — 🔴 **شاشةُ التفصيل فاتت م280، وحارسُها لم يمسكها.**
   ///
   /// كشفه تدقيقُ م292: شاشةُ الملخّص (`_TreasurySectionState`) انتقلت إلى
@@ -409,8 +429,14 @@ class _TreasuryDetailScreenState
                 //
                 // والقراءةُ الكاملةُ هنا **داخلَ فرعِ تبويبِ التركيبات
                 // وحدَه** — فلا تُدفع عند فتح التفصيل العاديّ.
-                allDebts: ref.watch(moneyTablesProvider).debts,
-                allPros: ref.watch(moneyTablesProvider).prosthetics,
+                //
+                // م470 — **والكمالُ المطلوبُ كمالُ الروابط لا كمالُ الجدول**:
+                // `prosCaseRows` لا تلمسهما إلا ببحوثٍ بمعرّفاتٍ من صفوف
+                // الشهر نفسِها (دَينُ التركيبة · دَينُ الدفعة · تركيبتُه الأمّ)
+                // ⇒ تُجلب بالمعرّف **من أيِّ شهر** — فالدفعةُ العابرةُ باقية
+                // (برهانُه عند [prosCaseLinkTables]). ومذكَّرةٌ بهويةِ `tb`.
+                allDebts: _prosLinks(tb).debts,
+                allPros: _prosLinks(tb).prosthetics,
                 doctorPct: doctorPct,
               ),
               doctorPct: doctorPct,

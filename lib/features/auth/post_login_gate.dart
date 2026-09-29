@@ -19,11 +19,21 @@ library;
 import '../../core/theme/phone_glass_theme.dart';
 
 import 'dart:async' show StreamSubscription, Timer, unawaited;
+import 'dart:convert' show base64Decode, jsonEncode;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/logo_source_picker.dart'
+    show chooseLogoImage, logoDataUrlFromPick;
+import '../../core/utils/uid.dart' show genId;
+import '../../core/utils/js_compat.dart' show getCurrentDate;
+import '../../data/rates/rate_snapshot.dart'
+    show clinicRatePeriodsKey, resolveDoctorPct;
+import '../../data/rates/rate_period_actions.dart'
+    show applyRateRulesToSavedRows, ratePeriodYmd, replaceRatePeriodRule;
+import '../records/record_saver.dart' show isProsthetic;
 import '../../data/sync/transport.dart' show AccountProbeTransport;
 import '../../data/license/clinic_access.dart';
 import '../../data/license/license_state.dart'
@@ -83,6 +93,8 @@ const _brand700 = Color(0xFF114A38); // --brand-700
 const _brand = Color(0xFF1B5E47); // --brand
 const _ink = Color(0xFF0F2A20); // --ink
 const _softRed = Color(0xFFF87171); // pg-del
+
+typedef _SetupRateWindow = ({String from, String through});
 
 // م135 — activation: حالةٌ سادسة قبل setup — شاشة تفعيل الاشتراك حين يمنع
 // الترخيصُ الدخول (منتهٍ/محظور/مجمَّد/بلا اشتراك) والإجبارُ مفعَّل.
@@ -148,13 +160,15 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   int _verifyAttempt = 0;
 
   final _centerCtl = TextEditingController();
+  final _currencyCtl = TextEditingController(text: 'د.ل');
   final List<TextEditingController> _clinicCtls = [TextEditingController()];
 
-  // ═══ م180/ج — معالج الإعداد ثلاثي الخطوات (قرار المالك) ═══
-  // 0 = المركز والعيادات · 1 = المعالجات وأسعارها · 2 = المختبرات وأنواعها.
-  // «حفظ ومتابعة» يكتب خطوته في app.config فوراً ثم ينتقل؛ و«حفظ وإنهاء»
-  // في الأخيرة يختم علم الإكمال ويتابع لشاشة البدء بالسلوك القديم نفسه.
+  // ═══ م180/ج — معالج الإعداد (قرار المالك) ═══
+  // 0 المركز والعيادات · 1 المعالجات · 2 تفعيل النسب الاختياري ·
+  // 3 المختبرات · 4 الشعار · 5 العملة. الختم بعد آخر اختيار فقط.
   int _step = 0;
+  String _setupLogoDataUrl = '';
+  bool _saveSetupLogo = false;
 
   /// معالجات الخطوة ٢: (الاسم، السعر) — مبذورة بالافتراضية القائمة.
   /// م181 — «تركيبات» لم تعد صفاً حراً هنا: معالجة نظامية مثبتة تُعرض
@@ -169,10 +183,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// م191/ز — تبدأ بمختبرٍ واحدٍ فارغ لا بقائمةٍ خالية (توأم `_clinicCtls`):
   /// الخطوة صارت إلزامية، وبطاقةٌ خاليةُ الصفوف كانت تُوحي بأنها تُتخطّى.
   final List<
-      ({
-        TextEditingController name,
-        List<(TextEditingController, TextEditingController)> types,
-      })> _labCtls = [
+    ({
+      TextEditingController name,
+      List<(TextEditingController, TextEditingController)> types,
+    })
+  >
+  _labCtls = [
     (
       name: TextEditingController(),
       types: <(TextEditingController, TextEditingController)>[
@@ -222,8 +238,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final src = ref.read(licensePokeSourceProvider);
     final uid = ref.read(localDbProvider).getOwnerUid();
     if (src != null && uid != null && uid.isNotEmpty) {
-      _pokeSub = src.pokes(uid).listen((_) => _onLicensePoke(),
-          onError: (Object _) {/* القناةُ سقطت — الفحصُ الدوريُّ يغطّي */});
+      _pokeSub = src
+          .pokes(uid)
+          .listen(
+            (_) => _onLicensePoke(),
+            onError: (Object _) {
+              /* القناةُ سقطت — الفحصُ الدوريُّ يغطّي */
+            },
+          );
     }
     _periodicRecheck = Timer.periodic(kLicenseRecheckEvery, (_) {
       if (_state == _GateState.done) _recheckLicense();
@@ -313,6 +335,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     _pokeDebounce?.cancel();
     _periodicRecheck?.cancel();
     _centerCtl.dispose();
+    _currencyCtl.dispose();
     // م180/ج — متحكمات خطوتَي المعالجات والمختبرات.
     for (final (a, b) in _svcCtls) {
       a.dispose();
@@ -410,8 +433,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // تغيّر الحالة إلى شاشة التحديث/التفعيل أو تُسقط الجلسة الملغاة.
     unawaited(ref.read(storageMeterProvider).refreshFromServer());
     unawaited(_recheckLicense());
-    unawaited(_checkMinVersion().timeout(const Duration(seconds: 3),
-        onTimeout: () => true));
+    unawaited(
+      _checkMinVersion().timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => true,
+      ),
+    );
     return true;
   }
 
@@ -532,7 +559,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   Future<bool> _resolveNewAccount() async {
     final r = _r;
     final t = ref.read(transportProvider);
-    final probe = t is AccountProbeTransport ? t as AccountProbeTransport : null;
+    final probe = t is AccountProbeTransport
+        ? t as AccountProbeTransport
+        : null;
 
     // وضعٌ محليٌّ بلا سحابة (أو خادمٌ أقدم بلا الدالة): السلوك القديم حرفياً
     // — سحبةٌ واحدة ثم حكم. لا شيء نسأله، والحكم المحلي هو كل ما لدينا.
@@ -540,7 +569,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       setState(() => _state = _GateState.loading);
       try {
         await ref.read(syncEngineProvider).syncNow();
-      } catch (_) {/* أوفلاين */}
+      } catch (_) {
+        /* أوفلاين */
+      }
       if (!mounted) return false;
       if (isSetupComplete(r.db, r.uid, _configFresh())) {
         await _runWelcome();
@@ -590,7 +621,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       });
       try {
         await ref.read(syncEngineProvider).syncNow();
-      } catch (_) {/* نُعيد المحاولة */}
+      } catch (_) {
+        /* نُعيد المحاولة */
+      }
       if (!mounted) return false;
       // نبضةٌ للمخبأ كي تُبنى الواجهة على ما وصل فعلاً.
       ref.read(configRevProvider.notifier).state++;
@@ -615,12 +648,27 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// كُتب في `app.config`. حسابٌ جديد (بلا المفتاح) لا يتأثر إطلاقاً.
   void _resumeSetupFromConfig() {
     final cfg = _config();
-    final step = setupResumeStep(cfg);
+    final storedStep = setupResumeStep(cfg);
+    final ratesPending = cfg[kSetupRateChoicePendingKey] == true;
+    final labsPending = cfg[kSetupLabsPendingKey] == true;
+    final logoPending = cfg[kSetupLogoPendingKey] == true;
+    final currencyPending = cfg[kSetupCurrencyPendingKey] == true;
+    final step = currencyPending
+        ? 5
+        : logoPending
+        ? 4
+        : labsPending
+        ? 3
+        : ratesPending
+        ? 2
+        : storedStep;
     if (step <= 0) return;
     _step = step;
 
     final name = '${cfg['centerName'] ?? ''}'.trim();
     if (name.isNotEmpty) _centerCtl.text = name;
+    final currency = '${cfg['currency'] ?? ''}'.trim();
+    if (currency.isNotEmpty) _currencyCtl.text = currency;
 
     final clinics = <String>[
       for (final c in (cfg['clinics'] as List? ?? const []))
@@ -704,12 +752,15 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// مخرج» بسبب ميزةِ راحة. فكلُّ شيءٍ داخلَ `try`.
   void _sweepFileCodes() {
     try {
-      ref.read(reposProvider).patients.assignMissingFileCodes(
-        // بصمةُ **الجهاز** لا الحساب: المطلوبُ أن يفترق جهازان، وهي نفسُ
-        // البصمة التي يستعملها المنحُ اليدويّ ⇒ لاحقةٌ واحدةٌ للجهاز مهما
-        // كان مصدرُ المنح، فلا يحمل جهازٌ لاحقتين.
-        fingerprint: HardwareId.raw ?? '',
-      );
+      ref
+          .read(reposProvider)
+          .patients
+          .assignMissingFileCodes(
+            // بصمةُ **الجهاز** لا الحساب: المطلوبُ أن يفترق جهازان، وهي نفسُ
+            // البصمة التي يستعملها المنحُ اليدويّ ⇒ لاحقةٌ واحدةٌ للجهاز مهما
+            // كان مصدرُ المنح، فلا يحمل جهازٌ لاحقتين.
+            fingerprint: HardwareId.raw ?? '',
+          );
     } catch (_) {
       /* تهيئةٌ خلفيةٌ — لا تُعطّل دخولاً */
     }
@@ -789,8 +840,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final access = clinicAccessOf(ref.read(localDbProvider));
     final max = access.maxClinics;
     if (max > 0 && _pickedClinics.length >= max) {
-      setState(() => _clinicsPickError =
-          'لا توجد خانةٌ حرّة — خطتك تسمح بـ$max.');
+      setState(
+        () => _clinicsPickError = 'لا توجد خانةٌ حرّة — خطتك تسمح بـ$max.',
+      );
       return;
     }
     final ctl = TextEditingController();
@@ -830,8 +882,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     }
     final repos = ref.read(reposProvider);
     final cur = repos.settings.get('app.config');
-    final cfg =
-        cur is Map ? Map<String, Object?>.from(cur) : <String, Object?>{};
+    final cfg = cur is Map
+        ? Map<String, Object?>.from(cur)
+        : <String, Object?>{};
     final list = [...access.allClinics, name];
     cfg['clinics'] = list;
     repos.settings.set('app.config', cfg);
@@ -1121,8 +1174,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // يفرضه أيضاً خلف مفتاحه). 0 = بلا حدّ.
     final max = _maxClinics;
     if (max > 0 && _clinicCtls.length >= max) {
-      showAppToast(context, 'خطتك تسمح بـ$max ${max == 1 ? 'عيادة واحدة' : 'عيادات'} فقط. '
-            'للمزيد رقِّ خطتك من لوحة الاشتراك.');
+      showAppToast(
+        context,
+        'خطتك تسمح بـ$max ${max == 1 ? 'عيادة واحدة' : 'عيادات'} فقط. '
+        'للمزيد رقِّ خطتك من لوحة الاشتراك.',
+      );
       return;
     }
     setState(() => _clinicCtls.add(TextEditingController()));
@@ -1142,7 +1198,143 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// وبلا هذا الرابط تصير **فخاً** لمن سجّل بحساب Google غير المقصود — لا
   /// طريق له إلا إكمال إعدادٍ لحسابٍ لا يريده. الخروج يعيده لشاشة الدخول،
   /// وعودتُه بنفس الحساب تعيده إلى الإعداد الإجباري نفسه (لم يكتمل بعد).
+  void _goBackSetup() {
+    if (_saving || _step <= 0) return;
+    setState(() {
+      _step--;
+      _formError = '';
+    });
+  }
+
+  void _restoreSetupEditors(Map<String, Object?> config) {
+    _centerCtl.text = '${config['centerName'] ?? ''}';
+    _currencyCtl.text = '${config['currency'] ?? 'د.ل'}';
+    _setupLogoDataUrl = '';
+    _saveSetupLogo = false;
+    for (final controller in _clinicCtls) {
+      controller.dispose();
+    }
+    final clinics = [
+      for (final clinic in config['clinics'] as List? ?? const []) '$clinic',
+    ];
+    _clinicCtls
+      ..clear()
+      ..addAll([
+        for (final clinic in clinics) TextEditingController(text: clinic),
+      ]);
+    if (_clinicCtls.isEmpty) _clinicCtls.add(TextEditingController());
+
+    final rawPrices = config['servicePrices'];
+    final prices = rawPrices is Map
+        ? Map<String, Object?>.from(rawPrices)
+        : const <String, Object?>{};
+    for (final (name, price) in _svcCtls) {
+      name.dispose();
+      price.dispose();
+    }
+    final services = [
+      for (final raw in config['services'] as List? ?? const [])
+        if ('$raw'.trim().isNotEmpty &&
+            !kLockedServices.contains('$raw'.trim()))
+          '$raw'.trim(),
+    ];
+    final serviceNames = services.isEmpty
+        ? const ['حشو عصب أمامي', 'حشو عصب خلفي']
+        : services;
+    _svcCtls
+      ..clear()
+      ..addAll([
+        for (final service in serviceNames)
+          (
+            TextEditingController(text: service),
+            TextEditingController(text: _priceText(prices[service])),
+          ),
+      ]);
+
+    for (final lab in _labCtls) {
+      lab.name.dispose();
+      for (final (name, price) in lab.types) {
+        name.dispose();
+        price.dispose();
+      }
+    }
+    _labCtls.clear();
+    final labNames = [
+      for (final raw in config['labs'] as List? ?? const [])
+        if ('$raw'.trim().isNotEmpty) '$raw'.trim(),
+    ];
+    final rawTypesByLab = config['labTypesByLab'];
+    final typesByLab = rawTypesByLab is Map
+        ? Map<String, Object?>.from(rawTypesByLab)
+        : const <String, Object?>{};
+    final names = labNames.isEmpty ? const [''] : labNames;
+    for (final labName in names) {
+      final rawTypes = typesByLab[labName];
+      final types = <(TextEditingController, TextEditingController)>[];
+      if (rawTypes is List) {
+        for (final rawType in rawTypes) {
+          if (rawType is! Map) continue;
+          types.add((
+            TextEditingController(text: '${rawType['name'] ?? ''}'),
+            TextEditingController(text: _priceText(rawType['defaultPrice'])),
+          ));
+        }
+      }
+      if (types.isEmpty) {
+        types.add((TextEditingController(), TextEditingController()));
+      }
+      _labCtls.add((name: TextEditingController(text: labName), types: types));
+    }
+    _setupLogoDataUrl = '';
+    _step = 0;
+  }
+
   Future<void> _logoutFromSetup() async {
+    if (_saving) return;
+    final auth = ref.read(authProvider);
+    if (auth is! SignedIn) return;
+    setState(() => _saving = true);
+    final repos = ref.read(reposProvider);
+    final current = Map<String, Object?>.from(_configFresh());
+
+    // إن أكمل جهازٌ آخر الحساب أثناء فتح المعالج، لا نُرجِع إعداده الحقيقي.
+    final setupIncomplete = !isSetupComplete(repos.db, auth.user.uid, current);
+    if (setupIncomplete) {
+      final next = Map<String, Object?>.from(current);
+      restoreSetupRollback(next);
+      try {
+        repos.db.transaction(() {
+          repos.settings.set('app.config', next, configBase: current);
+          clearSetupComplete(repos.db, auth.user.uid);
+        });
+        ref.read(configRevProvider.notifier).state++;
+      } catch (_) {
+        if (mounted) {
+          setState(() {
+            _saving = false;
+            _formError = 'تعذّر إلغاء الإعداد الجزئي — لم يتم تسجيل الخروج.';
+          });
+        }
+        return;
+      }
+
+      // إذا كان الحساب سحابياً، لا نُخرج المستخدم قبل مزامنة إلغاء الإعداد؛
+      // وإلا فقد يبقى الإعداد الجزئي على الخادم أو على جهازٍ آخر.
+      if (ref.read(cloudConfigProvider) != null) {
+        final result = await ref.read(syncEngineProvider).syncNow(force: true);
+        if (!mounted) return;
+        if (!result.ok) {
+          _restoreSetupEditors(next);
+          setState(() {
+            _saving = false;
+            _state = _GateState.setup;
+            _formError =
+                'أُعيد الإعداد محلياً لكن تعذرت مزامنته؛ اتصل بالإنترنت ثم أعد تسجيل الخروج.';
+          });
+          return;
+        }
+      }
+    }
     await ref.read(authProvider.notifier).logout();
     // لا setState: تغيّر حالة المصادقة يعيد بناء الجذر إلى شاشة الدخول.
   }
@@ -1186,6 +1378,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final cfg = cur is Map
         ? Map<String, Object?>.from(cur)
         : <String, Object?>{};
+    if (cfg[kSetupRollbackKey] is! Map) {
+      cfg[kSetupRollbackKey] = setupStepOf(cfg) <= 0
+          ? captureSetupRollback(cfg)
+          : {'present': <String>[], 'values': <String, Object?>{}};
+    }
     cfg['centerName'] = name;
     cfg['clinics'] = clinics;
     // م143 — بذر افتراضيّ لطرق الدفع والمعالجات: يُكتب **فقط** حين تكون
@@ -1221,8 +1418,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       final nm = n.text.trim();
       if (nm.isEmpty) continue;
       if (kLockedServices.contains(nm)) {
-        setState(() =>
-            _formError = '«$nm» مثبتة تلقائياً — لا حاجة لإدخالها');
+        setState(() => _formError = '«$nm» مثبتة تلقائياً — لا حاجة لإدخالها');
         return;
       }
       if (names.contains(nm)) {
@@ -1245,14 +1441,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         ? Map<String, Object?>.from(cur)
         : <String, Object?>{};
     cfg['services'] = names;
-    if (prices.isNotEmpty) {
-      final old = cfg['servicePrices'];
-      cfg['servicePrices'] = {
-        if (old is Map) ...Map<String, Object?>.from(old),
-        ...prices,
-      };
-    }
+    // القائمة والأسعار جزءٌ واحد من هذه الخطوة؛ استبدال الخريطة يمنع بقاء
+    // سعرٍ يتيم لمعالجة غُيّر اسمها بعد الرجوع إلى هذه الشاشة.
+    cfg['servicePrices'] = Map<String, Object?>.from(prices);
     cfg[kSetupStepKey] = 2; // م191/ز — المعالج ما زال جارياً.
+    cfg[kSetupRateChoicePendingKey] = true;
+    cfg[kSetupLabsPendingKey] = false;
+    cfg[kSetupLogoPendingKey] = false;
+    cfg[kSetupCurrencyPendingKey] = false;
     repos.settings.set('app.config', cfg);
     ref.read(configRevProvider.notifier).state++;
     setState(() {
@@ -1261,22 +1457,491 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     });
   }
 
-  /// م180/ج — الخطوة ٣: المختبرات وأنواعها ⇒ **حفظ وإنهاء**. هنا فقط
-  /// يُختم علم الإكمال ويتابع لشاشة البدء بالسلوك القديم.
+  Future<_SetupRateWindow?> _chooseInitialRatesWindow() async {
+    final today = DateTime.tryParse(getCurrentDate()) ?? DateTime.now();
+    final startToday = DateTime(today.year, today.month, today.day);
+    var mode = 'month';
+    var customFrom = startToday;
+    var customThrough = startToday;
+    String ymd(DateTime value) => ratePeriodYmd(value);
+    return showDialog<_SetupRateWindow>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          Widget option(String value, String label) => RadioListTile<String>(
+            key: Key('gate-rates-window-$value'),
+            value: value,
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(label, style: const TextStyle(fontSize: 12.5)),
+          );
+          final invalid =
+              mode == 'custom' && customThrough.isBefore(customFrom);
+          return AlertDialog(
+            title: const Text('متى تسري النسب؟'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  RadioGroup<String>(
+                    groupValue: mode,
+                    onChanged: (value) =>
+                        setDialogState(() => mode = value ?? mode),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        option('month', 'من بداية هذا الشهر'),
+                        option('today', 'من بداية هذا اليوم'),
+                        option('next', 'من بداية الشهر القادم'),
+                        option('custom', 'من تاريخ إلى تاريخ'),
+                      ],
+                    ),
+                  ),
+                  if (mode == 'custom')
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextButton(
+                            key: const Key('gate-rates-window-from'),
+                            onPressed: () async {
+                              final picked = await showDatePicker(
+                                context: dialogContext,
+                                initialDate: customFrom,
+                                firstDate: DateTime(2000),
+                                lastDate: DateTime(2100),
+                              );
+                              if (picked != null) {
+                                setDialogState(
+                                  () => customFrom = DateTime(
+                                    picked.year,
+                                    picked.month,
+                                    picked.day,
+                                  ),
+                                );
+                              }
+                            },
+                            child: Text('من ${ymd(customFrom)}'),
+                          ),
+                        ),
+                        Expanded(
+                          child: TextButton(
+                            key: const Key('gate-rates-window-to'),
+                            onPressed: () async {
+                              final picked = await showDatePicker(
+                                context: dialogContext,
+                                initialDate: customThrough,
+                                firstDate: DateTime(2000),
+                                lastDate: DateTime(2100),
+                              );
+                              if (picked != null) {
+                                setDialogState(
+                                  () => customThrough = DateTime(
+                                    picked.year,
+                                    picked.month,
+                                    picked.day,
+                                  ),
+                                );
+                              }
+                            },
+                            child: Text('إلى ${ymd(customThrough)}'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (invalid)
+                    const Text(
+                      'تاريخ النهاية يجب أن يساوي البداية أو يأتي بعدها.',
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                key: const Key('gate-rates-window-confirm'),
+                onPressed: invalid
+                    ? null
+                    : () {
+                        late DateTime from;
+                        var through = '';
+                        switch (mode) {
+                          case 'today':
+                            from = startToday;
+                            break;
+                          case 'next':
+                            from = DateTime(today.year, today.month + 1, 1);
+                            break;
+                          case 'custom':
+                            from = customFrom;
+                            through = ymd(customThrough);
+                            break;
+                          default:
+                            from = DateTime(today.year, today.month, 1);
+                        }
+                        Navigator.pop(dialogContext, (
+                          from: ymd(from),
+                          through: through,
+                        ));
+                      },
+                child: const Text('متابعة'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<List<Map<String, Object?>>?> _chooseInitialRateRules(
+    _SetupRateWindow window,
+    Map<String, Object?> current,
+  ) async {
+    final clinics = [
+      for (final raw in current['clinics'] as List? ?? const []) '$raw',
+    ];
+    final treatments = [
+      for (final raw in current['services'] as List? ?? const [])
+        if (!isProsthetic('$raw')) '$raw',
+      '__prosthetics__',
+    ];
+    final active = {...current, 'ratesEnabled': true};
+    String key(String clinic, String treatment) =>
+        jsonEncode([clinic, treatment]);
+    final selected = <String, bool>{};
+    final values = <String, TextEditingController>{};
+    for (final clinic in clinics) {
+      for (final treatment in treatments) {
+        final id = key(clinic, treatment);
+        selected[id] = false;
+        final isPros = treatment == '__prosthetics__';
+        values[id] = TextEditingController(
+          text: resolveDoctorPct(
+            active,
+            clinic: clinic,
+            service: isPros ? null : treatment,
+            isPros: isPros,
+            effectiveDate: window.from,
+          ).toString(),
+        );
+      }
+    }
+    var applyAll = false;
+    var error = '';
+    try {
+      return await showDialog<List<Map<String, Object?>>>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            final selectedCount = selected.values.where((v) => v).length;
+            void selectClinic(String clinic, bool value) {
+              for (final treatment in treatments) {
+                selected[key(clinic, treatment)] = value;
+              }
+            }
+
+            return AlertDialog(
+              title: const Text('اختر العيادات والمعالجات ونسبة الطبيب'),
+              content: SizedBox(
+                width: double.maxFinite,
+                height: MediaQuery.sizeOf(dialogContext).height * .58,
+                child: Column(
+                  children: [
+                    CheckboxListTile(
+                      key: const Key('gate-rates-apply-all'),
+                      contentPadding: EdgeInsets.zero,
+                      value: applyAll,
+                      title: const Text(
+                        'تطبيق الفترة والنسب المختارة على كل العيادات والمعالجات',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                      onChanged: (value) => setDialogState(() {
+                        applyAll = value ?? false;
+                        for (final clinic in clinics) {
+                          selectClinic(clinic, applyAll);
+                        }
+                        error = '';
+                      }),
+                    ),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        'السريان: ${window.from}${window.through.isEmpty ? ' فصاعداً' : ' إلى ${window.through}'}',
+                        key: const Key('gate-rates-window-summary'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: GlassColors.of(context).mut,
+                        ),
+                      ),
+                    ),
+                    if (error.isNotEmpty)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 5),
+                          child: Text(
+                            error,
+                            key: const Key('gate-rates-selection-error'),
+                            style: TextStyle(
+                              color: GlassColors.of(context).red,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 5),
+                    Expanded(
+                      child: ListView(
+                        children: [
+                          for (final clinic in clinics)
+                            Card(
+                              margin: const EdgeInsets.symmetric(vertical: 3),
+                              child: ExpansionTile(
+                                key: Key('gate-rates-clinic-group-$clinic'),
+                                initiallyExpanded: clinics.length == 1,
+                                title: Text(
+                                  clinic,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                leading: Checkbox(
+                                  key: Key('gate-rates-clinic-$clinic'),
+                                  value: treatments.every(
+                                    (t) => selected[key(clinic, t)] == true,
+                                  ),
+                                  onChanged: (value) => setDialogState(() {
+                                    selectClinic(clinic, value ?? false);
+                                    applyAll = clinics.every(
+                                      (c) => treatments.every(
+                                        (t) => selected[key(c, t)] == true,
+                                      ),
+                                    );
+                                    error = '';
+                                  }),
+                                ),
+                                children: [
+                                  for (final treatment in treatments)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        12,
+                                        0,
+                                        12,
+                                        6,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Checkbox(
+                                            key: Key(
+                                              'gate-rates-item-${key(clinic, treatment)}',
+                                            ),
+                                            value:
+                                                selected[key(
+                                                  clinic,
+                                                  treatment,
+                                                )] ??
+                                                false,
+                                            onChanged: (value) =>
+                                                setDialogState(() {
+                                                  selected[key(
+                                                        clinic,
+                                                        treatment,
+                                                      )] =
+                                                      value ?? false;
+                                                  applyAll = selected.values
+                                                      .every((v) => v);
+                                                  error = '';
+                                                }),
+                                          ),
+                                          Expanded(
+                                            child: Text(
+                                              treatment == '__prosthetics__'
+                                                  ? 'التركيبات'
+                                                  : treatment,
+                                              style: const TextStyle(
+                                                fontSize: 11.5,
+                                              ),
+                                            ),
+                                          ),
+                                          SizedBox(
+                                            width: 92,
+                                            child: TextField(
+                                              key: Key(
+                                                'gate-rates-value-${key(clinic, treatment)}',
+                                              ),
+                                              controller:
+                                                  values[key(
+                                                    clinic,
+                                                    treatment,
+                                                  )],
+                                              enabled:
+                                                  selected[key(
+                                                    clinic,
+                                                    treatment,
+                                                  )] ==
+                                                  true,
+                                              keyboardType:
+                                                  const TextInputType.numberWithOptions(
+                                                    decimal: true,
+                                                  ),
+                                              decoration: const InputDecoration(
+                                                labelText: 'نسبة %',
+                                                isDense: true,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        'المحدد: $selectedCount',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: GlassColors.of(context).mut,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('إلغاء'),
+                ),
+                FilledButton(
+                  key: const Key('gate-rates-selection-save'),
+                  onPressed: selectedCount == 0
+                      ? null
+                      : () {
+                          final rules = <Map<String, Object?>>[];
+                          for (final clinic in clinics) {
+                            for (final treatment in treatments) {
+                              final id = key(clinic, treatment);
+                              if (selected[id] != true) continue;
+                              final pct = num.tryParse(values[id]!.text.trim());
+                              if (pct == null || pct < 0 || pct > 100) {
+                                setDialogState(
+                                  () => error =
+                                      'أدخل نسبة صحيحة بين 0 و100 لكل اختيار.',
+                                );
+                                return;
+                              }
+                              final isPros = treatment == '__prosthetics__';
+                              rules.add({
+                                'id': genId(),
+                                'clinic': clinic,
+                                'treatmentId': treatment,
+                                'isPros': isPros,
+                                'doctorPct': pct,
+                                'from': window.from,
+                                'through': window.through,
+                              });
+                            }
+                          }
+                          Navigator.pop(dialogContext, rules);
+                        },
+                  child: const Text('حفظ النسب ومتابعة'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    } finally {
+      // TextField يبقى مربوطاً بمتحكمه حتى تنتهي حركة إغلاق AlertDialog.
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      for (final controller in values.values) {
+        controller.dispose();
+      }
+    }
+  }
+
+  Future<void> _enableInitialRates() async {
+    if (_abortIfConfigured()) return;
+    final window = await _chooseInitialRatesWindow();
+    if (window == null || !mounted) return;
+    final current = Map<String, Object?>.from(_configFresh());
+    final rules = await _chooseInitialRateRules(window, current);
+    if (rules == null || rules.isEmpty || !mounted) return;
+    var periods = [
+      for (final raw in current[clinicRatePeriodsKey] as List? ?? const [])
+        if (raw is Map) Map<String, Object?>.from(raw),
+    ];
+    for (final rule in rules) {
+      periods = replaceRatePeriodRule(periods, rule);
+    }
+    final next = <String, Object?>{
+      ...current,
+      'ratesEnabled': true,
+      clinicRatePeriodsKey: periods,
+      kSetupStepKey: 2,
+      kSetupRateChoicePendingKey: false,
+      kSetupLabsPendingKey: true,
+      kSetupLogoPendingKey: false,
+      kSetupCurrencyPendingKey: false,
+    };
+    final repos = ref.read(reposProvider);
+    repos.db.transaction(() {
+      applyRateRulesToSavedRows(repos, rules);
+      repos.settings.set('app.config', next, configBase: current);
+    });
+    ref.read(configRevProvider.notifier).state++;
+    ref.read(financeRevProvider.notifier).state++;
+    setState(() {
+      _formError = '';
+      _saving = false;
+      _step = 3;
+    });
+  }
+
+  /// الاختيارُ الاختياري بعد المعالجات: تفعيل النسب أو تخطيها.
+  void _submitRatesChoice(bool enabled) {
+    if (_abortIfConfigured()) return;
+    final repos = ref.read(reposProvider);
+    final current = _config();
+    final cfg = Map<String, Object?>.from(current);
+    cfg['ratesEnabled'] = enabled;
+    cfg[kSetupStepKey] = 2;
+    cfg[kSetupRateChoicePendingKey] = false;
+    cfg[kSetupLabsPendingKey] = true;
+    cfg[kSetupLogoPendingKey] = false;
+    cfg[kSetupCurrencyPendingKey] = false;
+    repos.settings.set('app.config', cfg);
+    ref.read(configRevProvider.notifier).state++;
+    setState(() {
+      _formError = '';
+      _step = 3;
+    });
+  }
+
+  /// م180/ج — المختبرات إلزامية؛ حفظها ينقل إلى خطوة الشعار الاختيارية.
   ///
   /// م191/ز — الخطوة صارت **إلزامية** (قرار المالك): مختبرٌ واحد على
   /// الأقل، ولكلِّ مختبرٍ **تركيبةٌ واحدة على الأقل خاصةٌ به**. وكان
   /// الاسمُ الفارغ يُتخطّى صامتاً والمختبرُ بلا تركيبةٍ يُقبل — فالآن
   /// كلاهما رسالةُ خطأٍ تسمّي المختبر بعينه لا رفضاً مبهماً.
-  Future<void> _submitLabs() async {
+  void _submitLabs() {
     final labs = <String>[];
     final byLab = <String, Object?>{};
     for (var i = 0; i < _labCtls.length; i++) {
       final l = _labCtls[i];
       final nm = l.name.text.trim();
       if (nm.isEmpty) {
-        setState(() =>
-            _formError = 'اكتب اسم المختبر رقم ${i + 1} أو احذف بطاقته');
+        setState(
+          () => _formError = 'اكتب اسم المختبر رقم ${i + 1} أو احذف بطاقته',
+        );
         return;
       }
       if (labs.contains(nm)) {
@@ -1289,15 +1954,18 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         final t = tn.text.trim();
         if (t.isEmpty) continue;
         if (!seen.add(t)) {
-          setState(() =>
-              _formError = 'التركيبة «$t» مكررة في المختبر «$nm»');
+          setState(() => _formError = 'التركيبة «$t» مكررة في المختبر «$nm»');
           return;
         }
-        types.add({'name': t, 'defaultPrice': num.tryParse(tp.text.trim()) ?? 0});
+        types.add({
+          'name': t,
+          'defaultPrice': num.tryParse(tp.text.trim()) ?? 0,
+        });
       }
       if (types.isEmpty) {
-        setState(() =>
-            _formError = 'أضِف تركيبةً واحدة على الأقل للمختبر «$nm»');
+        setState(
+          () => _formError = 'أضِف تركيبةً واحدة على الأقل للمختبر «$nm»',
+        );
         return;
       }
       labs.add(nm);
@@ -1308,11 +1976,6 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       return;
     }
     if (_abortIfConfigured()) return; // م199
-    setState(() {
-      _saving = true;
-      _formError = '';
-      _state = _GateState.preparing;
-    });
     final repos = ref.read(reposProvider);
     final cur = repos.settings.get('app.config');
     final cfg = cur is Map
@@ -1320,21 +1983,94 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         : <String, Object?>{};
     cfg['labs'] = labs;
     cfg['labTypesByLab'] = byLab;
-    // م191/ز — ختمُ المعالج في الإعدادات المُزامَنة قبل العلم المحلي:
-    // ٣ = بلغ نهايته، فلا يعود إليه هذا الجهاز ولا جهازٌ آخر.
+    // المختبرات حُفظت؛ تبقى خطوة الشعار الاختيارية قبل الختم النهائي.
     cfg[kSetupStepKey] = 3;
+    cfg[kSetupLabsPendingKey] = false;
+    cfg[kSetupLogoPendingKey] = true;
+    cfg[kSetupCurrencyPendingKey] = false;
     repos.settings.set('app.config', cfg);
     ref.read(configRevProvider.notifier).state++;
-    final r = _r;
-    markSetupComplete(r.db, r.uid);
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    _goHome();
+    setState(() {
+      _saving = false;
+      _state = _GateState.setup;
+      _step = 4;
+    });
   }
 
   // ── م180/ج — مقابض صفوف الخطوتين ──
-  void _addService() =>
-      setState(() => _svcCtls.add((TextEditingController(),
-          TextEditingController())));
+  Future<void> _pickLogoForSetup() async {
+    final picked = await chooseLogoImage(context, ref);
+    if (picked == null || !mounted) return;
+    final dataUrl = logoDataUrlFromPick(picked);
+    if (dataUrl == null) {
+      setState(() => _formError = 'اختر صورة PNG أو JPG صالحة');
+      return;
+    }
+    setState(() {
+      _setupLogoDataUrl = dataUrl;
+      _formError = '';
+    });
+  }
+
+  void _submitLogoStep({required bool saveLogo}) {
+    if (_saving || _abortIfConfigured()) return;
+    final repos = ref.read(reposProvider);
+    final current = _config();
+    final cfg = Map<String, Object?>.from(current)
+      ..[kSetupStepKey] = 3
+      ..[kSetupLogoPendingKey] = false
+      ..[kSetupCurrencyPendingKey] = true;
+    repos.settings.set('app.config', cfg, configBase: current);
+    ref.read(configRevProvider.notifier).state++;
+    setState(() {
+      _saveSetupLogo = saveLogo;
+      _formError = '';
+      _step = 5;
+    });
+  }
+
+  void _chooseCurrency({required bool keepDefault}) {
+    final value = keepDefault
+        ? ref.read(currencyProvider).trim()
+        : _currencyCtl.text.trim();
+    if (value.isEmpty) {
+      setState(() => _formError = 'اكتب العملة أو اختر إبقاء الافتراضية');
+      return;
+    }
+    _finishSetup(currency: value);
+  }
+
+  Future<void> _finishSetup({required String currency}) async {
+    if (_saving || _abortIfConfigured()) return;
+    setState(() {
+      _saving = true;
+      _state = _GateState.preparing;
+      _formError = '';
+    });
+    final repos = ref.read(reposProvider);
+    final current = _config();
+    final cfg = Map<String, Object?>.from(current)
+      ..[kSetupStepKey] = 3
+      ..[kSetupRollbackKey] = false
+      ..[kSetupRateChoicePendingKey] = false
+      ..[kSetupLabsPendingKey] = false
+      ..[kSetupLogoPendingKey] = false
+      ..[kSetupCurrencyPendingKey] = false
+      ..['currency'] = currency.trim().isEmpty ? 'د.ل' : currency.trim();
+    if (_saveSetupLogo && _setupLogoDataUrl.isNotEmpty) {
+      cfg['logo'] = _setupLogoDataUrl;
+    }
+    repos.settings.set('app.config', cfg, configBase: current);
+    ref.read(configRevProvider.notifier).state++;
+    final r = _r;
+    markSetupComplete(r.db, r.uid);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    if (mounted) _goHome();
+  }
+
+  void _addService() => setState(
+    () => _svcCtls.add((TextEditingController(), TextEditingController())),
+  );
 
   void _removeService(int i) {
     if (_svcCtls.length == 1) return;
@@ -1345,12 +2081,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     });
   }
 
-  void _addLab() => setState(() => _labCtls.add((
-        name: TextEditingController(),
-        types: <(TextEditingController, TextEditingController)>[
-          (TextEditingController(), TextEditingController()),
-        ],
-      )));
+  void _addLab() => setState(
+    () => _labCtls.add((
+      name: TextEditingController(),
+      types: <(TextEditingController, TextEditingController)>[
+        (TextEditingController(), TextEditingController()),
+      ],
+    )),
+  );
 
   void _removeLab(int i) {
     // م191/ز — أرضيةُ صفٍّ واحد كالعيادات والمعالجات: الخطوة إلزامية
@@ -1366,9 +2104,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     });
   }
 
-  void _addLabType(int li) => setState(() => _labCtls[li].types.add(
-        (TextEditingController(), TextEditingController()),
-      ));
+  void _addLabType(int li) => setState(
+    () => _labCtls[li].types.add((
+      TextEditingController(),
+      TextEditingController(),
+    )),
+  );
 
   void _removeLabType(int li, int ti) {
     if (_labCtls[li].types.length == 1) return;
@@ -1435,7 +2176,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                   _GateState.clinicsPick => _clinicsPickCard(),
                   _GateState.setup => switch (_step) {
                     1 => _servicesCard(),
-                    2 => _labsCard(),
+                    2 => _ratesChoiceCard(),
+                    3 => _labsCard(),
+                    4 => _logoCard(),
+                    5 => _currencyCard(),
                     _ => _setupCard(),
                   },
                   _GateState.verifying => _verifyCard(),
@@ -2116,7 +2860,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       for (final k in const ['sync.cursor.txid', 'sync.pull.resume']) {
         try {
           r.db.execute('DELETE FROM metadata WHERE key = ?', [k]);
-        } catch (_) {/* أفضل جهد */}
+        } catch (_) {
+          /* أفضل جهد */
+        }
       }
     } finally {
       if (mounted) setState(() => _repairing = false);
@@ -2520,11 +3266,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   // ═══ م180/ج — عناصر معالج الإعداد المشتركة (هوية البطاقة نفسها) ═══
 
-  /// مؤشر التقدم: ثلاث حبّات ذهبية — المكتملة والحالية ممتلئتان.
+  /// مؤشر التقدم: ست حبّات ذهبية — المكتملة والحالية ممتلئتان.
   Widget _stepDots() => Row(
     mainAxisAlignment: MainAxisAlignment.center,
     children: [
-      for (var i = 0; i < 3; i++) ...[
+      for (var i = 0; i < 6; i++) ...[
         if (i > 0)
           Container(
             width: 22,
@@ -2556,10 +3302,29 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     ],
   );
 
-  /// ترويسة خطوة: عنوان ذهبي + سطر شرح + مؤشر التقدم.
+  /// زر الرجوع: أيقونة فقط في أعلى يمين البطاقة (RTL).
+  Widget _setupBackButton() => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: Tooltip(
+      message: _step <= 0
+          ? 'هذه أول خطوة في الإعداد'
+          : 'العودة إلى الخطوة السابقة',
+      child: IconButton(
+        key: const Key('gate-setup-back'),
+        visualDensity: VisualDensity.compact,
+        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+        padding: EdgeInsets.zero,
+        onPressed: _saving || _step <= 0 ? null : _goBackSetup,
+        icon: const Icon(Icons.arrow_back_rounded, size: 20),
+      ),
+    ),
+  );
+
+  /// ترويسة خطوة: زر رجوع أعلى اليمين، عنوان ذهبي + شرح + مؤشر التقدم.
   Widget _stepHead(String title, String sub) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      _setupBackButton(),
       Text(
         title,
         textAlign: TextAlign.center,
@@ -2639,6 +3404,19 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           ),
         ),
       );
+
+  Widget _setupNavigationFooter() => Center(
+        child: TextButton.icon(
+          key: const Key('gate-logout'),
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+      ),
+          onPressed: _saving ? null : _logoutFromSetup,
+      icon: const Icon(Icons.logout_rounded, size: 14),
+          label: const Text('تسجيل الخروج'),
+        ),
+  );
 
   /// كبسولة «إضافة …» بحد ذهبي (توأم «إضافة عيادة»).
   Widget _addBtn(String label, VoidCallback onTap, {required Key key}) =>
@@ -2812,6 +3590,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           _saving ? null : _submitServices,
           key: const Key('gate-services-next'),
         ),
+        const SizedBox(height: 8),
+        _setupNavigationFooter(),
       ],
     ),
   );
@@ -2906,10 +3686,156 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         _errorLine(),
         const SizedBox(height: 18),
         _primaryBtn(
-          'حفظ وإنهاء',
+          'حفظ ومتابعة',
           _saving ? null : _submitLabs,
           key: const Key('gate-labs-finish'),
         ),
+        const SizedBox(height: 8),
+        _setupNavigationFooter(),
+      ],
+    ),
+  );
+
+  Widget _ratesChoiceCard() => _glass(
+    maxWidth: 400,
+    padding: const EdgeInsets.fromLTRB(26, 32, 26, 26),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _stepHead(
+          'نِسَب الأطباء',
+          'هل تريد تفعيل تقسيم دخل المعالجات بين الطبيب والعيادة؟ '
+              'يمكنك ضبط نسبة كل معالجة لكل عيادة لاحقاً من الإعدادات.',
+        ),
+        const Icon(Icons.percent_rounded, size: 40),
+        const SizedBox(height: 14),
+        _primaryBtn(
+          'نعم، فعّل النسب',
+          _saving ? null : _enableInitialRates,
+          key: const Key('gate-rates-enable'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          key: const Key('gate-rates-skip'),
+          onPressed: _saving ? null : () => _submitRatesChoice(false),
+          child: const Text('لا، تخطَّ هذه الخطوة'),
+        ),
+        const SizedBox(height: 8),
+        _setupNavigationFooter(),
+      ],
+    ),
+  );
+
+  Widget _logoCard() {
+    final savedLogo = ref.watch(clinicLogoProvider);
+    final logo = _setupLogoDataUrl.isNotEmpty ? _setupLogoDataUrl : savedLogo;
+    Widget preview;
+    try {
+      final i = logo.indexOf('base64,');
+      preview = i < 0
+          ? const Icon(Icons.add_photo_alternate_outlined, size: 42)
+          : Image.memory(
+              base64Decode(logo.substring(i + 7)),
+              height: 72,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) =>
+                  const Icon(Icons.broken_image_outlined, size: 42),
+            );
+    } catch (_) {
+      preview = const Icon(Icons.broken_image_outlined, size: 42);
+    }
+    return _glass(
+      maxWidth: 400,
+      padding: const EdgeInsets.fromLTRB(26, 32, 26, 26),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _stepHead(
+            'شعار العيادة',
+            'أضف شعاراً ليظهر بجانب اسم المركز في ملف المريض المطبوع. '
+                'هذه الخطوة اختيارية ويمكن تخطيها.',
+          ),
+          Center(
+            child: Container(
+              key: const Key('gate-logo-preview'),
+              width: 104,
+              height: 88,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: GlassColors.of(context).line),
+                color: GlassColors.of(context).surface2,
+              ),
+              child: preview,
+            ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const Key('gate-logo-pick'),
+            onPressed: _saving ? null : _pickLogoForSetup,
+            icon: const Icon(Icons.upload_rounded),
+            label: const Text('اختيار شعار'),
+          ),
+          _errorLine(),
+          const SizedBox(height: 12),
+          _primaryBtn(
+            'حفظ الشعار ومتابعة',
+            _saving || !logo.startsWith('data:')
+                ? null
+                : () => _submitLogoStep(saveLogo: true),
+            key: const Key('gate-logo-finish'),
+          ),
+          TextButton(
+            key: const Key('gate-logo-skip'),
+            onPressed: _saving ? null : () => _submitLogoStep(saveLogo: false),
+            child: const Text('تخطي الشعار'),
+          ),
+          const SizedBox(height: 4),
+          _setupNavigationFooter(),
+        ],
+      ),
+    );
+  }
+
+  Widget _currencyCard() => _glass(
+    maxWidth: 400,
+    padding: const EdgeInsets.fromLTRB(26, 32, 26, 26),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _stepHead(
+          'عملة الدفع',
+          'يمكنك تغيير العملة الآن أو الإبقاء على العملة الافتراضية '
+              '${ref.watch(currencyProvider)}؛ ويمكن تعديلها لاحقاً من الإعدادات.',
+        ),
+        _secH('العملة المستخدمة في الحساب'),
+        const SizedBox(height: 8),
+        _inp(
+          _currencyCtl,
+          'مثال: د.ل',
+          key: const Key('gate-currency-input'),
+          onSubmitted: (_) => _chooseCurrency(keepDefault: false),
+        ),
+        _errorLine(),
+        const SizedBox(height: 16),
+        _primaryBtn(
+          'حفظ العملة وإنهاء الإعداد',
+          _saving ? null : () => _chooseCurrency(keepDefault: false),
+          key: const Key('gate-currency-save'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          key: const Key('gate-currency-default'),
+          onPressed: _saving ? null : () => _chooseCurrency(keepDefault: true),
+          child: Text(
+            'الإبقاء على الافتراضية (${ref.watch(currencyProvider)})',
+          ),
+        ),
+        const SizedBox(height: 4),
+        _setupNavigationFooter(),
       ],
     ),
   );
@@ -2922,6 +3848,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _setupBackButton(),
         // العنوان: مرحباً بك + لنبدأ بإعداد حسابك.
         Text(
           'مرحباً بك',
@@ -3102,37 +4029,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           ),
         ),
 
-        // م88/ج — مخرج صغير أسفل الإعداد الإجباري (طلب المالك حرفياً:
-        // «بخط صغير صغير»): دخل بالحساب الخطأ ⇒ يخرج ويعود لشاشة
-        // الدخول؛ وعودته بنفس الحساب تعيده لهذا الإعداد حتى يكمله.
-        const SizedBox(height: 12),
-        Center(
-          child: InkWell(
-            key: const Key('gate-logout'),
-            onTap: _saving ? null : _logoutFromSetup,
-            borderRadius: BorderRadius.circular(6),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text(
-                'تسجيل الخروج',
-                style: TextStyle(
-                  fontSize: 11,
-                  color:
-                      (GlassColors.active(context)
-                              ? GlassColors.of(context).ink
-                              : _ink)
-                          .withValues(alpha: .55),
-                  decoration: TextDecoration.underline,
-                  decorationColor:
-                      (GlassColors.active(context)
-                              ? GlassColors.of(context).ink
-                              : _ink)
-                          .withValues(alpha: .35),
-                ),
-              ),
-            ),
-          ),
-        ),
+        const SizedBox(height: 10),
+        _setupNavigationFooter(),
       ],
     ),
   );

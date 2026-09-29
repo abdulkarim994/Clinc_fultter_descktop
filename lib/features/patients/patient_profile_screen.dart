@@ -49,7 +49,12 @@ import '../xrays/xray_camera_screen.dart' show XrayCameraScreen;
 import '../xrays/xray_section.dart';
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../appointments/appointments_tab.dart'
-    show BookingFullScreen, apptBookDraftProvider, apptGoDayProvider;
+    show
+        BookingFullScreen,
+        apptBookDraftProvider,
+        apptGoDayProvider,
+        apptGoFocusProvider,
+        apptRevProvider;
 import '../shell/app_shell.dart' show activeTabProvider;
 import '../appointments/appt_lifecycle.dart'
     show
@@ -58,7 +63,12 @@ import '../appointments/appt_lifecycle.dart'
         bookingSystemOf,
         patientUpcomingAppointments;
 import '../queue/queue_screen.dart'
-    show QueueBoardScreen, queueAddDraftProvider, queueViewProvider, queueRevProvider;
+    show
+        QueueBoardScreen,
+        queueAddDraftProvider,
+        queueGoFocusIdProvider,
+        queueViewProvider,
+        queueRevProvider;
 import '../queue/queue_routes.dart' show kQueueBoardRouteName;
 import '../appointments/appointments_logic.dart' show to12h;
 import '../desktop/desktop_shell.dart' show desktopTabProvider;
@@ -70,12 +80,17 @@ import '../records/medical_conditions.dart';
 import '../records/tooth_notation.dart' show ToothLabel;
 import '../records/tooth_label_widget.dart';
 import '../records/tooth_summary.dart';
-import '../finance/money_tables.dart' show moneyTablesProvider;
+import '../finance/money_tables.dart' show MoneyTables;
+import '../../data/db/local_db.dart' show parseRowDataInPlace;
+import '../../data/repositories/base_repository.dart' show BaseRepository;
+import '../../data/repositories/repositories.dart' show Repositories;
+import 'patient_identity_guard.dart' show identityLinkTargets;
 import 'patients_logic.dart'
     show
         CascadeResult,
-        IdentityIndex,
+        LazyIdentityResolver,
         PatientAgg,
+        PhoneResolver,
         TreatmentCardGroup,
         distinctIdentityPhones,
         editPatientCascadeDetailed,
@@ -97,6 +112,268 @@ import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 typedef JMap = Map<String, Object?>;
+
+// ══════════════════════════════════════════════════════════════════════
+//  م470 — قراءاتُ الملفِّ **بلا جداولَ كاملة**: مجموعةٌ أعمُّ من SQL
+//  مفهرس، ثم المسندُ الأصليُّ في دارت حرفياً (SQL يُضيّق، ودارت يحكم).
+// ══════════════════════════════════════════════════════════════════════
+//
+//  كان الملفُّ يراقب `moneyTablesProvider` (التاريخُ كلُّه: ~1.1 مليون صفٍّ
+//  عند عشر سنين) ويبني فوقه `IdentityIndex` في كلِّ بناء ⇒ ثوانٍ وغيغابايتان
+//  فيقتل أندرويد التطبيق. و`name` في الكتلة لا عمود (م382) ⇒ فهارسُ التعبير
+//  `idx_*_jname` (م470/6.9).
+
+/// م470 — محارفُ المسافة التي يقصّها `String.trim` في دارت (White_Space في
+/// يونيكود + BOM)، تُمرَّر لـ`trim(X, Y)` في SQLite فيتطابق القصّان.
+/// حارسُها يمرّ على كلِّ محارف BMP (`m470_patient_profile_scoped_test`).
+const kDartTrimChars = '\t\n\u000B\f\r \u0085\u00A0\u1680'
+    '\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A'
+    '\u2028\u2029\u202F\u205F\u3000\uFEFF';
+
+/// مدياتُ «يبدأ بمسافة» `[lo, hi)` على الفهرس — محارفُ [kDartTrimChars]
+/// المتتالية تُدمج مدىً واحداً.
+final List<(String, String)> _trimStartRanges = () {
+  final cs = kDartTrimChars.codeUnits.toSet().toList()..sort();
+  final out = <(String, String)>[];
+  var lo = cs.first, hi = cs.first;
+  for (final c in cs.skip(1)) {
+    if (c == hi + 1) {
+      hi = c;
+      continue;
+    }
+    out.add((String.fromCharCode(lo), String.fromCharCode(hi + 1)));
+    lo = hi = c;
+  }
+  out.add((String.fromCharCode(lo), String.fromCharCode(hi + 1)));
+  return out;
+}();
+
+/// م470 — هل قد يطابق الاسمَ نصُّ قيمةٍ **غيرِ نصّية** (`'${5}'` · `'${true}'`
+/// · `'${[..]}'` · `'${{..}}'`)؟ فهرسُ النصِّ لا يراها، فتُضاف لها حينئذٍ
+/// فقط شعبةٌ غيرُ مفهرسة. وكلُّ `num.toString` يقبله `num.tryParse`.
+bool nameMayMatchNonText(String s) =>
+    num.tryParse(s) != null ||
+    s == 'true' ||
+    s == 'false' ||
+    s.startsWith('[') ||
+    s.startsWith('{');
+
+const _ridKey = '__m470_rid';
+
+/// م470 — صفوفُ اتحادِ شُعَبٍ (كلٌّ شرطٌ مفهرس) **بترتيب الجدول** (`rowid`)،
+/// وهو ترتيبُ `getAll()` (مسحٌ كامل؛ وشرطُ الحساب بـ`+` لا يخطف فهرساً —
+/// م469). والترتيبُ شرطُ تكافؤ: `buildPatientMap` والفرزُ غيرُ المستقرّ
+/// و«أوّلُ مطابق» كلُّها تتبعه. والتفريدُ بـ`rowid` لا بالمعرّف.
+List<JMap> _rowsInTableOrder(
+  BaseRepository repo,
+  List<(String, List<Object?>)> branches,
+) {
+  final oc = repo.db.ownerClause();
+  final byRid = <int, JMap>{};
+  for (final (where, params) in branches) {
+    for (final r in repo.db.query(
+      'SELECT rowid AS $_ridKey, * FROM ${repo.tableName} '
+      'WHERE _deleted = 0 AND ($where)${oc.sql}',
+      [...params, ...oc.params],
+    )) {
+      // يُنزع قبل الدمج فيبقى الصفُّ مفتاحاً بمفتاح كصفِّ getAll.
+      final rid = r.remove(_ridKey) as int;
+      byRid.putIfAbsent(rid, () => parseRowDataInPlace(r));
+    }
+  }
+  final keys = byRid.keys.toList()..sort();
+  return [for (final k in keys) byRid[k]!];
+}
+
+const _jName = "json_extract(data, '\$.name')";
+
+/// م470 — مجموعةٌ أعمُّ لـ`r['name'] == name` (مساواةٌ خامّة): نصٌّ لا
+/// يساوي نصاً إلا حرفياً، و`json_extract` يعيد النصَّ كما هو ⇒ شعبةٌ واحدة.
+/// (لا `getByBlobNames`: تقصّ الاسمَ المطلوب فلا تكون أعمّ لاسمٍ بمسافة.)
+List<JMap> rowsByExactBlobName(BaseRepository repo, String name) =>
+    _rowsInTableOrder(repo, [
+      ('$_jName = ?', [name]),
+    ]);
+
+/// م470 — مجموعةٌ أعمُّ لمسند `_prosRaw` القديم:
+/// `'${r['patient_name'] ?? r['name'] ?? ''}' == name`. و`patient_name`
+/// عمودٌ معروف (لا يدخل الكتلة — `prepareForStorage`) فيطابق بالعمود
+/// (`idx_pros_patient`)، أو بـ`data.name` حين يكون العمودُ فارغاً.
+List<JMap> prosByLegacyName(BaseRepository repo, String name) =>
+    _rowsInTableOrder(repo, [
+      ('patient_name = ?', [name]),
+      ('$_jName = ?', [name]),
+      // اسمٌ فارغ يطابق صفّاً عمودُه واسمُه غائبان معاً.
+      if (name.isEmpty) ('patient_name IS NULL', const []),
+      if (nameMayMatchNonText(name))
+        (
+          "typeof(patient_name) NOT IN ('text', 'null') OR "
+              "json_type(data, '\$.name') NOT IN ('text', 'null')",
+          const [],
+        ),
+    ]);
+
+/// م470 — مجموعةٌ أعمُّ لمسند `patientForClinic`:
+/// `'${r['name'] ?? ''}'.trim() == nm` ⇒ والمسندُ نفسُه مطبَّقٌ بعدها.
+///
+/// اسمٌ نصّيٌّ يُقصّ إلى [nm] إمّا **يبدأ بـnm** (مسافةٌ في آخره فقط ⇒ مدى
+/// البادئة `[nm, nm+U+10FFFF)` على الفهرس) وإمّا **يبدأ بمسافة** (مدياتُ
+/// [_trimStartRanges]). و`trim(…, kDartTrimChars) = nm` يُضيّق داخل المدى
+/// فلا يُحضَر كلُّ من يبدأ اسمُه بـnm.
+List<JMap> rowsByTrimmedName(BaseRepository repo, String nm) {
+  if (nm.isEmpty) return const [];
+  const cut = '$_jName >= ? AND $_jName < ? AND trim($_jName, ?) = ?';
+  return [
+    for (final r in _rowsInTableOrder(repo, [
+      (cut, [nm, '$nm\u{10FFFF}', kDartTrimChars, nm]),
+      for (final (lo, hi) in _trimStartRanges)
+        (cut, [lo, hi, kDartTrimChars, nm]),
+      if (nameMayMatchNonText(nm))
+        ("json_type(data, '\$.name') NOT IN ('text', 'null')", const []),
+    ]))
+      if ('${r['name'] ?? ''}'.trim() == nm) r,
+  ];
+}
+
+/// م470 — جداولُ `patientForClinic` بدل الثلاثة الكاملة، **بلا تغيير ناتج**:
+///
+///   • `mine(r)` يبدأ بـ`'${r['name']}'.trim() == nm` ⇒ ما خارج
+///     [rowsByTrimmedName] لا يُجمَّع أصلاً (وبترتيب الجدول نفسه).
+///   • و`IdentityIndex` الداخليُّ (فوق ما يُمرَّر) لا يُسأل إلا عن صفوفٍ
+///     اجتازت الاسم، ولا يلمس من الجدول إلا **آباءها بالمعرّف** عبر
+///     `identityLinkTargets` ⇒ يُضاف إغلاقُها المتعدّي (أبٌ فجدُّه…) حتى
+///     الثبات، فكلُّ بحثٍ يجد ما كان يجده في الجدول الكامل. ولا أبَ يجتاز
+///     الاسمَ إلا وهو من المرشّحين أصلاً ⇒ موضعُ الآباء في الذيل لا يُرى.
+///   • وتكفي `treatmentCards` أيضاً: مساواتُها الخامّةُ للاسم أضيقُ من القصّ.
+///
+/// و[canon] يوحّد مثيلَ الصفِّ بمعرّفه (توأمُ مثيلات moneyTables — انظر
+/// `ProfileRevCache`).
+MoneyTables profileAggTables(
+  Repositories repos,
+  String name, {
+  JMap Function(String table, JMap row)? canon,
+}) {
+  final nm = name.trim();
+  final repoOf = <String, BaseRepository>{
+    'records': repos.records,
+    'prosthetics': repos.prosthetics,
+    'debts': repos.debts,
+  };
+  final lists = {for (final t in repoOf.keys) t: <JMap>[]};
+  final present = {for (final t in repoOf.keys) t: <String>{}};
+  final missing = {for (final t in repoOf.keys) t: <String>{}};
+  JMap take(String t, JMap r) {
+    final c = canon == null ? r : canon(t, r);
+    lists[t]!.add(c);
+    present[t]!.add('${c['id']}');
+    return c;
+  }
+
+  // م470 — اسمٌ مقصوصُه فارغ: `patientForClinic` يعيد null فلا يُجمَّع شيء،
+  // لكنّ `treatmentCards` تطابق `r['name'] == name` **خاماً** ('' أو مسافات)
+  // ⇒ مرشّحوه المساواةُ الخامّة لا القصّ (وإلا اختفت بطاقاتٌ كانت تظهر).
+  var frontier = <JMap>[
+    for (final t in repoOf.keys)
+      for (final r in nm.isEmpty
+          ? rowsByExactBlobName(repoOf[t]!, name)
+          : rowsByTrimmedName(repoOf[t]!, nm))
+        take(t, r),
+  ];
+  while (frontier.isNotEmpty) {
+    final want = {for (final t in repoOf.keys) t: <String>{}};
+    for (final r in frontier) {
+      for (final link in identityLinkTargets.entries) {
+        final id = '${r[link.key] ?? ''}';
+        if (id.isEmpty || id == 'null') continue;
+        if (present[link.value]!.contains(id)) continue;
+        if (missing[link.value]!.contains(id)) continue;
+        want[link.value]!.add(id);
+      }
+    }
+    frontier = [];
+    for (final t in repoOf.keys) {
+      if (want[t]!.isEmpty) continue;
+      for (final r in repoOf[t]!.getByIds(want[t]!)) {
+        if (present[t]!.contains('${r['id']}')) continue;
+        frontier.add(take(t, r));
+      }
+      for (final id in want[t]!) {
+        if (!present[t]!.contains(id)) missing[t]!.add(id);
+      }
+    }
+  }
+  return (
+    records: lists['records']!,
+    prosthetics: lists['prosthetics']!,
+    debts: lists['debts']!,
+  );
+}
+
+/// م470 — ديونٌ يشير حقلٌ من [fields] في كتلتها إلى [id]، بترتيب الجدول
+/// (فهرسا `recordId`/`prostheticId` — م302/م303). `null` = معرّفٌ لا يصلح
+/// مفتاحاً (غائب/فارغ/«null»/غير نصّ): `d[f] == null` حينها يطابق كلَّ دَينٍ
+/// بلا رابط، فيرجع المستدعي إلى المسح القديم حرفياً.
+List<JMap>? debtsLinkedSuperset(
+  BaseRepository debts,
+  Object? id,
+  List<String> fields,
+) {
+  if (id is! String || id.isEmpty || id == 'null') return null;
+  return _rowsInTableOrder(debts, [
+    for (final f in fields) ("json_extract(data, '\$.$f') = ?", [id]),
+  ]);
+}
+
+/// م470 — ذاكرةُ الملفِّ **لمراجعة بياناتٍ واحدة** (نبضاتُ patients/finance/
+/// appt والمستودعات — المفتاحُ نفسُه الذي كان يُبطل moneyTablesProvider).
+///
+/// تحمل الحلّالَ الكسول (مخبؤه الداخليّ يعيش ما عاشت المراجعة) و**خريطةَ
+/// مثيلاتٍ بالمعرّف**: الصفوفُ التي كانت تأتي من moneyTables كانت مثيلاً
+/// واحداً لكلِّ (جدول، معرّف)، و`phoneOf` تفحص `identical(parent, r)`. فكلُّ
+/// صفٍّ يحلّ محلَّ صفٍّ منها يمرّ من [canon]، والآباءُ تُجلب منه، فيبقى
+/// `identical` صادقاً حيث كان وكاذباً حيث كان (صفوفُ الاستعلامات الطازجة
+/// كـ`_recordsRaw` لا تُوحَّد — ولم تكن من moneyTables). عامّةٌ لحارسها.
+class ProfileRevCache {
+  ProfileRevCache(this.key, this.repos) {
+    resolver = LazyIdentityResolver(
+      records: (id) => _fetch('records', id),
+      prosthetics: (id) => _fetch('prosthetics', id),
+      debts: (id) => _fetch('debts', id),
+    );
+  }
+
+  final Object key;
+  final Repositories repos;
+  late final LazyIdentityResolver resolver;
+  final Map<String, Map<String, JMap?>> _rows = {
+    'records': {},
+    'prosthetics': {},
+    'debts': {},
+  };
+  final Map<String, MoneyTables> _agg = {};
+
+  JMap? _fetch(String table, String id) {
+    final m = _rows[table]!;
+    if (m.containsKey(id)) return m[id];
+    final BaseRepository repo = switch (table) {
+      'records' => repos.records,
+      'prosthetics' => repos.prosthetics,
+      _ => repos.debts,
+    };
+    return m[id] = repo.getById(id);
+  }
+
+  /// معرّفٌ لا يكون أباً (فارغ/«null»/غائب — `phoneOf` تتخطّاه) لا يُوحَّد،
+  /// كي لا يُطوى صفّان مختلفان في مثيلٍ واحد.
+  JMap canon(String table, JMap row) {
+    final id = row['id'];
+    if (id is! String || id.isEmpty || id == 'null') return row;
+    return _rows[table]![id] ??= row;
+  }
+
+  MoneyTables aggTables(String name) =>
+      _agg[name] ??= profileAggTables(repos, name, canon: canon);
+}
 
 class PatientProfileScreen extends ConsumerStatefulWidget {
   const PatientProfileScreen({
@@ -208,14 +485,19 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   ///  حرفياً ناتجُ `repos.prosthetics.getAll()` — نفسُ الصفوف بنفس الترتيب،
   ///  ويُبطَل بنبضةِ البيانات نفسِها التي كان الملفُّ يعتمد عليها. فالمرشّحُ
   ///  بعده لم يُمَسّ، والنتيجةُ مطابقةٌ صفاً بصف.
+  ///
+  ///  م470 — ولا moneyTables أيضاً (التاريخُ كلُّه في الذاكرة): مجموعةٌ أعمُّ
+  ///  مفهرسةٌ بترتيب الجدول ([prosByLegacyName]) ثم **المسندُ نفسُه**،
+  ///  وتوحيدُ المثيل ([ProfileRevCache.canon]) لأن صفوفَه كانت من moneyTables.
   List<JMap> get _prosRaw {
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
     final rows = exact.isNotEmpty
         ? repos.prosthetics.getByExactPatientId(exact)
         : [
-            for (final row in ref.read(moneyTablesProvider).prosthetics)
-              if ('${row['patient_name'] ?? row['name'] ?? ''}' == name) row,
+            for (final row in prosByLegacyName(repos.prosthetics, name))
+              if ('${row['patient_name'] ?? row['name'] ?? ''}' == name)
+                _cache().canon('prosthetics', row),
           ];
     return [
       for (final row in rows)
@@ -238,10 +520,31 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// م181 — حلّال الهوية الموروث للملف: من قوائم المستودعات **الكاملة**
   /// (لا المرشّحة بالاسم) كي تجد دفعةُ ما قبل م181 دينَها وسجلَّها حتى
   /// خارج ترشيح العيادة، فتتبع هوية صاحبها لا «بلا رقم».
-  IdentityIndex _identityIdx() {
-    // م231 — المصدرُ المذكّر: القوائمُ **الكاملةُ** نفسُها، بلا قراءةٍ جديدة.
-    final tb = ref.read(moneyTablesProvider);
-    return IdentityIndex(tb.records, tb.prosthetics, tb.debts);
+  ///
+  /// م470 — 🔴 كان `IdentityIndex` فوق الجداول الثلاثة **كاملةً** في كلِّ
+  /// بناء (ثوانٍ وغيغابايتان عند عشر سنين). و`phoneOf` لا تلمس منها إلا
+  /// الآباءَ **بالمعرّف** ⇒ [LazyIdentityResolver] يسير الخوارزميةَ نفسَها
+  /// (نفسُ `linkKeys` وجدولِ كلِّ رابط وحارسِ الدورات و`identical`) ويجلب
+  /// الأبَ بـ`getById` (`_deleted = 0` وشرطُ الحساب = صفوفُ getAll نفسُها).
+  /// تكافؤُه مُثبَتٌ في م294/م329 و`m470_patient_profile_scoped_test`.
+  /// ويُذكَّر لكلِّ مراجعة بيانات لا لكلِّ نداء ([_cache]).
+  PhoneResolver _identityIdx() => _cache().resolver;
+
+  ProfileRevCache? _revCache;
+
+  /// م470 — ذاكرةُ المراجعة الحالية: تُجدَّد متى تغيّرت نبضةٌ من النبضات
+  /// التي كانت تُبطل moneyTablesProvider (أو المستودعات) — لا قبل ولا بعد.
+  ProfileRevCache _cache() {
+    final repos = ref.read(reposProvider);
+    final key = (
+      repos,
+      ref.read(patientsRevProvider),
+      ref.read(financeRevProvider),
+      ref.read(apptRevProvider),
+    );
+    final c = _revCache;
+    if (c != null && c.key == key) return c;
+    return _revCache = ProfileRevCache(key, repos);
   }
 
   /// م90 — الهوية الفعلية الآن: تُعتمد هوية الفتح ما دامت مجموعة
@@ -399,13 +702,27 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // رقاقةُ السنّ. وهو نصُّ القاعدة: **ما يكتب يقرأ طازجاً** (§17-٢).
     // والمكسبُ هنا يأتي من فرع `getById` أعلاه (استعلامٌ مفهرس)، وهذا
     // المسحُ ارتدادٌ للبيانات القديمة التي بلا `debtId` وحدَها.
-    final debts = ref.read(reposProvider).debts.getAll();
-    for (final d in debts) {
+    // م470 — كان هذا المسحُ يجري **لكلِّ صفٍّ معروض** بلا debtId (من
+    // `_teethStructured` في البناء). الرابطان مفهرسان الآن ⇒ الديونُ المشيرةُ
+    // إلى الصفِّ وحدَها بترتيب الجدول، والمسندُ نفسُه و«أوّلُ مطابق». طازجٌ
+    // كما كان (استعلامٌ لا ذاكرة) فلا يمسّ حارسَ م234.
+    final linked =
+        _debtsLinkedTo(rec['id'], const ['recordId', 'prostheticId']);
+    for (final d in linked) {
       if (d['recordId'] == rec['id'] || d['prostheticId'] == rec['id']) {
         return d;
       }
     }
     return null;
+  }
+
+  /// م470 — ديونٌ تشير إلى [id] بأحد [fields] (مجموعةٌ أعمُّ مفهرسة بترتيب
+  /// الجدول). ومعرّفٌ لا يصلح مفتاحاً يرجع إلى المسح القديم حرفياً — وهو
+  /// الموضعُ الوحيدُ للمسح الكامل في الملف (حارس م262).
+  List<JMap> _debtsLinkedTo(Object? id, List<String> fields) {
+    final repos = ref.read(reposProvider);
+    return debtsLinkedSuperset(repos.debts, id, fields) ??
+        repos.debts.getAll();
   }
 
   /// القراءة القانونية للأسنان — _resolveTeeth: أسنان الدين المرتبط تفوز،
@@ -1138,6 +1455,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   Widget build(BuildContext context) {
     final cfg = ref.watch(appConfigProvider); // مُراقب — يعيد البناء نظيفاً
     ref.watch(patientsRevProvider);
+    // م470 — النبضتان اللتان كان moneyTablesProvider يراقبهما نيابةً عنّا:
+    // تُراقَبان مباشرةً فيبقى سلوكُ إعادة البناء كما كان حرفياً.
+    ref.watch(financeRevProvider);
+    ref.watch(apptRevProvider);
     // م453 — حجز الدور يكتب في queue_patients لا appointments.
     ref.watch(queueRevProvider);
     final repos = ref.watch(reposProvider);
@@ -1182,7 +1503,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // فنقرأ باسم الصفّ الذي أقرّته _patientRow (storedName) حين يكون
     // المعرّف دقيقاً — وهو الاسم الذي كُتبت به الصفوف فعلاً.
     final idNow = _identityNow();
-    final tb = ref.watch(moneyTablesProvider);
     final exactPatientId = widget.patientId.trim();
     // اسمُ القراءة: المخزّن حين أقرّه المعرّف (م438)، وإلا الوسيط كما كان.
     final readName = exactPatientId.isNotEmpty && patient != null
@@ -1193,9 +1513,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // كانت الزيارات تظهر عبر getByExactPatientId المتسامح (م429)، بينما
     // الملخص يصفّر لأن raw alias لا يساوي registry id. توحيد المصدر يلغي
     // افتراق «زيارتان ظاهرتان / إجمالي صفر» بنيوياً.
-    final scopedRecords = exactPatientId.isEmpty ? tb.records : records;
-    final scopedPros = exactPatientId.isEmpty ? tb.prosthetics : pros;
-    final scopedDebts = exactPatientId.isEmpty ? tb.debts : debts;
+    //
+    // م470 — ومسارُ legacy (بلا معرّف) كان يمرّر الجداولَ **كاملةً**؛ صار
+    // [profileAggTables]: مرشّحو الاسم المقصوص + إغلاقُ آبائهم — كلُّ ما
+    // يراه patientForClinic وtreatmentCards منها، بلا صفٍّ واحدٍ زائد الأثر.
+    final legacy = exactPatientId.isEmpty ? _cache().aggTables(readName) : null;
+    final scopedRecords = legacy?.records ?? records;
+    final scopedPros = legacy?.prosthetics ?? pros;
+    final scopedDebts = legacy?.debts ?? debts;
     // م235 — قيمةُ التحاليل تُحسب مرةً واحدةً لكلِّ بناء (لا خاصّةً تُنادى
     // في أربعة مواضعَ، وهو درسُ م234 مباشرةً).
     final anal = _analysesTotal;
@@ -3237,7 +3562,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final queueRows = <JMap>[
       for (final q in repos.queue.getByPatient(name).cast<JMap>())
         if (_inClinic(q) &&
-            (phone.isEmpty || '${q['phone'] ?? ''}'.isEmpty ||
+            (phone.isEmpty ||
+                '${q['phone'] ?? ''}'.isEmpty ||
                 '${q['phone']}' == phone))
           {
             ...q,
@@ -3319,8 +3645,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     size: 12,
                     color: GlassColors.of(context).faint,
                   ),
-                  // النقر يأخذ ليوم الحجز في تبويب المواعيد (طلب المالك).
-                  onTap: () => _goToApptDay('${a['date'] ?? ''}'),
+                  // الانتقال إلى وجه الحجز نفسه، مع إبراز صف الموعد.
+                  onTap: () => _goToPatientBooking(a),
                 ),
               ),
             ),
@@ -3328,15 +3654,56 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     );
   }
 
-  /// م171 — الانتقال ليوم حجزٍ محدد في تبويب المواعيد: يُبذر يوم الهبوط
-  /// ثم يُفتح التبويب (الكمبيوتر: الأسبوع يبدأ منه؛ الهاتف: قائمة اليوم).
-  void _goToApptDay(String date) {
+  /// الانتقال من الملف إلى الموعد المحدد نفسه؛ الدور يفتح لوحته وتاريخه،
+  /// والتقليدي يفتح الجدول/الأسبوع مع إبراز بطاقة الموعد.
+  void _goToPatientBooking(JMap booking) {
+    final date = '${booking['date'] ?? ''}'.trim();
     if (date.isEmpty) return;
+    if ('${booking['_bookingSource'] ?? ''}' == 'queue') {
+      final clinics = ref.read(clinicsProvider);
+      var targetClinic = '${booking['clinic'] ?? clinic}'.trim();
+      if (!clinics.contains(targetClinic) && clinics.length == 1) {
+        targetClinic = clinics.first;
+      }
+      if (!clinics.contains(targetClinic)) {
+        _snackMsg('تعذّر تحديد عيادة هذا الحجز');
+        return;
+      }
+      final queue = ref.read(queueViewProvider.notifier);
+      queue.openClinic(targetClinic);
+      queue.setDate(date);
+      final period = '${booking['period'] ?? 'morning'}';
+      queue.setPeriod(period == 'evening' ? 'evening' : 'morning');
+      ref.read(queueGoFocusIdProvider.notifier).state = '${booking['id'] ?? ''}'
+          .replaceFirst('queue:', '');
+      ref.read(apptGoFocusProvider.notifier).state = null;
+      if (isDesktopUi(context)) {
+        ref.read(desktopTabProvider.notifier).state = 'calendar';
+      } else {
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: kQueueBoardRouteName),
+            builder: (_) => const QueueBoardScreen(),
+          ),
+        );
+      }
+      return;
+    }
+
+    ref.read(apptGoFocusProvider.notifier).state = {
+      'id': '${booking['id'] ?? ''}',
+      'date': date,
+      'time': '${booking['time'] ?? ''}',
+      'clinic': '${booking['clinic'] ?? ''}',
+    };
+    // اكتب الهدف أولاً؛ المستمعُ لأيام الهبوط قد يعمل فوراً عند تغيير اليوم
+    // ويستهلك المعرّف في الإطار نفسه.
     ref.read(apptGoDayProvider.notifier).state = date;
     if (isDesktopUi(context)) {
       ref.read(desktopTabProvider.notifier).state = 'calendar';
     } else {
-      Navigator.of(context).popUntil((r) => r.isFirst);
+      final navigator = Navigator.of(context);
+      navigator.popUntil((route) => route.isFirst);
       ref.read(activeTabProvider.notifier).state = 'calendar';
     }
   }
@@ -3494,21 +3861,72 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     await _xrayCtl.addCaptured(shots);
   }
 
-  /// م173 — «حجز موعد» من بطاقة المريض (قرار المالك): نافذة بملء الشاشة
-  /// تستضيف شاشة الحجز بمسودةٍ معبأة {اسم/هاتف/عيادة} — والرجوع يعيد
-  /// للبطاقة نفسها (لا تبديل تبويب الصدفة). الكمبيوتر كما كان.
-  /// م177 — نوع الحجز «بالدور» ⇒ تبديلٌ تلقائي: لوحة دور عيادة المريض
-  /// بورقة إضافةٍ منبثقة معبأةً بالاسم والهاتف.
-  void _bookAppointment() {
+  String _ymd(DateTime day) =>
+      '${day.year.toString().padLeft(4, '0')}-'
+      '${day.month.toString().padLeft(2, '0')}-'
+      '${day.day.toString().padLeft(2, '0')}';
+
+  Future<String?> _choosePatientBookingDate() async {
+    final now = DateTime.tryParse(getCurrentDate()) ?? DateTime.now();
+    var selected = DateTime(now.year, now.month, now.day);
+    final picked = await showDialog<DateTime>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('اختر تاريخ الحجز أولاً'),
+          content: SizedBox(
+            width: 330,
+            height: 365,
+            child: CalendarDatePicker(
+              key: const Key('patient-book-date-picker'),
+              initialDate: selected,
+              firstDate: DateTime(2000),
+              lastDate: DateTime(2100),
+              onDateChanged: (date) => setDialogState(() {
+                selected = DateTime(date.year, date.month, date.day);
+              }),
+            ),
+          ),
+          actions: [
+            TextButton(
+              key: const Key('patient-book-date-cancel'),
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              key: const Key('patient-book-date-confirm'),
+              onPressed: () => Navigator.pop(dialogContext, selected),
+              child: const Text('اختيار هذا اليوم'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return picked == null ? null : _ymd(picked);
+  }
+
+  /// من ملف المريض نختار التاريخ أولاً؛ ثم يفتح النظام المحدد نموذجاً
+  /// معبأً بالاسم والهاتف والعيادة في ذلك اليوم.
+  Future<void> _bookAppointment() async {
+    final date = await _choosePatientBookingDate();
+    if (date == null || !mounted) return;
+
     if (bookingSystemOf(ref.read(appConfigProvider)) == 'queue') {
       final clinics = ref.read(clinicsProvider);
+      final targetClinic = clinics.contains(clinic)
+          ? clinic
+          : (clinics.length == 1 ? clinics.first : '');
+      if (targetClinic.isEmpty) {
+        _snackMsg('اختر عيادةً أولاً لفتح لوحة الدور');
+        return;
+      }
       ref.read(queueAddDraftProvider.notifier).state = {
         'name': name,
         'phone': _medPhone(),
       };
-      if (clinics.contains(clinic)) {
-        ref.read(queueViewProvider.notifier).openClinic(clinic);
-      }
+      final queue = ref.read(queueViewProvider.notifier);
+      queue.openClinic(targetClinic);
+      queue.setDate(date);
       if (isDesktopUi(context)) {
         ref.read(desktopTabProvider.notifier).state = 'calendar';
       } else {
@@ -3522,11 +3940,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       }
       return;
     }
+
     if (isDesktopUi(context)) {
       ref.read(apptBookDraftProvider.notifier).state = {
         'name': name,
         'phone': _medPhone(),
         'clinic': clinic,
+        'date': date,
       };
       ref.read(desktopTabProvider.notifier).state = 'calendar';
       return;
@@ -3535,7 +3955,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       MaterialPageRoute<void>(
         fullscreenDialog: true,
         builder: (_) => BookingFullScreen(
-          preset: {'name': name, 'phone': _medPhone(), 'clinic': clinic},
+          preset: {
+            'name': name,
+            'phone': _medPhone(),
+            'clinic': clinic,
+            'date': date,
+          },
         ),
       ),
     );
@@ -3592,10 +4017,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // كان هذا يمسح كلَّ السجلات والتركيبات والديون ليأخذ صفوفَ مريضٍ واحد
     // — وهو حرفياً ما وصفه المالك بـ«فتحُ السجل يحمّل كل شيء».
     // والتركيباتُ بلا قراءةٍ مفهرسةٍ بالاسم، فتأتي من المصدر المذكَّر.
+    // م470 — صار لها فهرسُ `data.name`: مساواةٌ خامّةٌ بترتيب الجدول، والمسندُ
+    // أدناه (`r['name'] == name`) يحكم كما كان.
     final all =
         [
           ...repos.records.getByPatient(name),
-          ...ref.read(moneyTablesProvider).prosthetics,
+          ...rowsByExactBlobName(repos.prosthetics, name),
           ...repos.debts.getDebtsByPatient(name),
         ].where((r) => r['name'] == name && _inClinic(r)).toList()..sort(
           (a, b) => '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}'),
@@ -4410,10 +4837,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // الحارس: لا تغيير للنوع عند وجود دين مرتبط (دفعات/رصيد) — الأصل.
     // م262/ب-6 — من المصدر المذكَّر: الربطُ بالمعرّف لا بالاسم فلا تصلح
     // قراءةٌ بنطاق المريض هنا، لكنَّ المذكَّرَ يُغني عن مسحٍ جديد.
-    final hasLinkedDebt = ref
-        .read(moneyTablesProvider)
-        .debts
-        .any(
+    // م470 — والربطُ بالمعرّف **مفهرسٌ** (recordId/prostheticId في الكتلة):
+    // الديونُ المشيرةُ إليه وحدَها، والمسندُ نفسُه يحكم.
+    final hasLinkedDebt =
+        _debtsLinkedTo(e['id'], [isP ? 'prostheticId' : 'recordId']).any(
           (d) => isP ? d['prostheticId'] == e['id'] : d['recordId'] == e['id'],
         );
     final canChangeService = !isP && !hasLinkedDebt;
@@ -4432,7 +4859,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final snapPct = snap is Map ? num.tryParse('${snap['doctorPct']}') : null;
     final prosPct =
         snapPct ??
-        resolveDoctorPct(cfg, clinic: '${e['clinic'] ?? ''}', isPros: true);
+        resolveDoctorPct(
+          cfg,
+          clinic: '${e['clinic'] ?? ''}',
+          isPros: true,
+          effectiveDate: date,
+        );
 
     final ok = await showDialog<bool>(
       context: context,
@@ -4880,7 +5312,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   Future<void> _printPatientSummary({bool hideRemaining = false}) async {
     final cfg = ref.read(appConfigProvider);
     final cur = ref.read(currencyProvider);
-    final tbPrint = ref.read(moneyTablesProvider);
+    // م470 — لا الجداولُ الكاملة: `patientForClinic` لا يجمّع إلا صفَّ الاسم
+    // المقصوص، ووراثتُه لا تلمس إلا آباءَه بالمعرّف ⇒ [profileAggTables]
+    // (المرشّحون + إغلاقُ الآباء) يعطي الناتجَ نفسَه حرفياً.
+    final tbPrint = _cache().aggTables(name);
     final agg =
         patientForClinic(
           name,
@@ -4888,6 +5323,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           // م262/ب-6 — المصدرُ المذكَّر. ولا تُضيَّق هذه بنطاق المريض عمداً:
           // `patientForClinic` يرث الهويةَ عبر روابط الدين/التركيبة، فقد
           // يحمل صفٌّ اسماً آخرَ وينتمي للمريض. تضييقُها يُسقط صفوفاً.
+          // (م470: والإغلاقُ أعلاه يحمل تلك الروابطَ كلَّها — لا صفَّ يسقط.)
           records: tbPrint.records,
           prosthetics: tbPrint.prosthetics,
           debts: tbPrint.debts,
@@ -4920,11 +5356,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     //     ١٦٠٠ ديناً عند المالك، فملفٌ بأربعين صفاً = ٦٤ ألف مقارنة.
     //     والفهرسُ يُبنى **مرّةً** فتصير الكلفةُ خطّية.
     //
-    //  ٢) 🔴 **`_teethStructured(e)` كانت تُنادى مرّتين لكلِّ صف** (للمجموعات
-    //     الربعية ثم للشبكة الصليبية)، وكلُّ نداءٍ يدخل `_resolveTeeth`
-    //     فينادي `_linkedDebtOf` — ومسارُه القديم (`recordId`) **مسحٌ كامل
-    //     لجدول الديون**. أي مسحان كاملان لكلِّ صف، ونصفُهما هدرٌ صِرف:
-    //     النداءان متطابقا الدخل والخرج في نفس اللحظة.
+    //  ٢) 🔴 تُحضَّر الأسنانُ مرّةً واحدةً لكلِّ صف عبر `structuredTeeth`
+    //     وتُستعمل نتيجتُها للمجموعات الربعية والشبكة الصليبية معاً؛ فلا نعيد
+    //     حلَّ روابط الهوية والديون لنفس الصف مرتين.
     //
     // 🔴 ولا يُخالف هذا حارسَ م234 («ما يكتب يقرأ طازجاً»): التذكيرُ هنا
     // عمرُه **بناءُ ورقةٍ واحدة** ولا كتابةَ داخله — لا مخبأٌ يعمّر بين
@@ -4949,104 +5383,125 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       for (var i = 0; i < installments.length; i++) {
         final inst = Map<String, Object?>.from(installments[i]);
         if (jsTruthy(inst['recordId'])) {
-          installmentByRecordId[inst['recordId']] =
-              (debt: debt, inst: inst, no: i + 1);
+          installmentByRecordId[inst['recordId']] = (
+            debt: debt,
+            inst: inst,
+            no: i + 1,
+          );
         }
       }
     }
     final notation = ref.read(notationSystemProvider);
-    final rows = [
-      for (final e in entries)
-        // م448/هـ — أصل الدين ليس دفعة. حين يملك installments نعرض دفعاته
-        // المرتبطة فقط، فلا يظهر صف «دين» المجمع بجانبها.
-        if (!(jsTruthy(e['isDebt']) &&
-            // السجل العادي يربط بـrecordId، والتركيبة بـprostheticId.
-            // كان فحص recordId وحده يترك أصل تركيب الدين فيظهر 3,000/دين.
-            (((e['_kind'] == 'p'
-                        ? debtByPros[e['id']]
-                        : debtByRecord[e['id']])?['installments'] as List? ?? const [])
-                    .isNotEmpty)))
-        () {
-          final isP = e['_kind'] == 'p';
-          final linkedInstallment = installmentByRecordId[e['id']];
-          final JMap? debt = linkedInstallment?.debt ??
-              (isP ? debtByPros[e['id']] : debtByRecord[e['id']]);
-          final amount = jsNumOr0(isP ? e['total'] : e['amount']);
-          final paid = linkedInstallment == null
-              ? (debt != null ? jsNumOr0(debt['paidAmount']) : amount)
-              : jsNumOr0(linkedInstallment.inst['amount']);
-          // نداءٌ واحدٌ لكلِّ صف — والقائمتان أدناه تقرآن نتيجتَه.
-          final teeth = [
-            for (final t in _teethStructured(e)) (q: t.q, n: t.n, primary: t.p),
-          ];
-          return (
-            date: '${linkedInstallment?.inst['incomeDate'] ?? linkedInstallment?.inst['date'] ?? e['date'] ?? ''}',
-            // الخدمة الأصلية، لا عنوان سجل الدفعة التقني.
-            service: linkedInstallment == null
-                ? '${e['service'] ?? 'تركيبة'}'
-                : '${linkedInstallment.debt['service'] ?? e['service'] ?? 'تركيبة'}',
-            // م104 — نفس تلخيص بطاقة الملف حرفياً في الورقة المطبوعة:
-            // مجموعات ربعية بالمدى، بنظام العرض المُزامَن.
-            teeth: summarizeTeethRefs(teeth, system: notation),
-            // م105 — الشبكة الصليبية عند تعدد الأرباع (تتقدم على المجموعات).
-            cross: toothCrossModel(teeth, system: notation),
-            payment: '${linkedInstallment?.inst['payment'] ?? e['payment'] ?? ''}',
-            installment: linkedInstallment == null ? '' : '${linkedInstallment.no}',
-            paid: paid,
-            debt: debt != null ? jsNumOr0(debt['remaining']) : 0,
-          );
-        }(),
-      // م448/ج — fallback **للسجل القديم فقط**: إن فقدت دفعة واحدة رابط
-      // recordId، لا يملك المسار الطبيعي ما يطابقه فنطبع installments مباشرة.
-      // الديون الحديثة المرتبطة لا تدخل هنا وتبقى بنتيجتها السابقة حرفياً.
-      for (final debt in debts)
-        if ((debt['installments'] as List? ?? const [])
-            .whereType<Map>()
-            .every((inst) => !jsTruthy(inst['recordId'])))
-        for (var i = 0;
-            i < (debt['installments'] as List? ?? const []).length;
-            i++)
-          () {
-            final raw = (debt['installments'] as List)[i];
-            if (raw is! Map) return null;
-            final inst = Map<String, Object?>.from(raw);
-            final paid = jsNumOr0(inst['amount']);
-            final before = [
-              for (var j = 0; j < i; j++)
-                if ((debt['installments'] as List)[j] is Map)
-                  jsNumOr0(((debt['installments'] as List)[j] as Map)['amount']),
-            ].fold<num>(0, (sum, value) => sum + value);
-            final remaining = (jsNumOr0(debt['total']) - before - paid)
-                .clamp(0, double.infinity);
-            // م448/د — تحديد الأسنان محفوظ على أصل الدين (report). كل دفعة
-            // هي جزء من العلاج نفسه، فتأخذ الملخص/الشبكة نفسيهما بدل خلية —.
-            final debtTeeth = [
-              for (final t in _teethStructured(debt))
-                (q: t.q, n: t.n, primary: t.p),
-            ];
-            return (
-              date: '${inst['incomeDate'] ?? inst['date'] ?? debt['date'] ?? ''}',
-              service: '${debt['service'] ?? 'تركيبة'}',
-              teeth: summarizeTeethRefs(debtTeeth, system: notation),
-              cross: toothCrossModel(debtTeeth, system: notation),
-              payment: '${inst['payment'] ?? debt['payment'] ?? ''}',
-              installment: '${i + 1}',
-              paid: paid,
-              debt: remaining,
-            );
-          }(),
-    ].whereType<({
-      String date,
-      String service,
-      List<ToothGroupLabel> teeth,
-      ToothCrossModel? cross,
-      String payment,
-      String installment,
-      num paid,
-      num debt,
-    })>()
-      .toList()
-      ..sort((a, b) => b.date.compareTo(a.date));
+    List<({String q, int n, bool primary})> structuredTeeth(JMap row) => [
+      for (final t in _teethStructured(row)) (q: t.q, n: t.n, primary: t.p),
+    ];
+    final rows =
+        [
+              for (final e in entries)
+                // م448/هـ — أصل الدين ليس دفعة. حين يملك installments نعرض دفعاته
+                // المرتبطة فقط، فلا يظهر صف «دين» المجمع بجانبها.
+                if (!(jsTruthy(e['isDebt']) &&
+                    // السجل العادي يربط بـrecordId، والتركيبة بـprostheticId.
+                    // كان فحص recordId وحده يترك أصل تركيب الدين فيظهر 3,000/دين.
+                    (((e['_kind'] == 'p'
+                                    ? debtByPros[e['id']]
+                                    : debtByRecord[e['id']])?['installments']
+                                as List? ??
+                            const [])
+                        .isNotEmpty)))
+                  () {
+                    final isP = e['_kind'] == 'p';
+                    final linkedInstallment = installmentByRecordId[e['id']];
+                    final JMap? debt =
+                        linkedInstallment?.debt ??
+                        (isP ? debtByPros[e['id']] : debtByRecord[e['id']]);
+                    final amount = jsNumOr0(isP ? e['total'] : e['amount']);
+                    final paid = linkedInstallment == null
+                        ? (debt != null ? jsNumOr0(debt['paidAmount']) : amount)
+                        : jsNumOr0(linkedInstallment.inst['amount']);
+                    // نداءٌ واحدٌ لكلِّ صف — والقائمتان أدناه تقرآن نتيجتَه.
+                    final teeth = structuredTeeth(e);
+                    return (
+                      date:
+                          '${linkedInstallment?.inst['incomeDate'] ?? linkedInstallment?.inst['date'] ?? e['date'] ?? ''}',
+                      // الخدمة الأصلية، لا عنوان سجل الدفعة التقني.
+                      service: linkedInstallment == null
+                          ? '${e['service'] ?? 'تركيبة'}'
+                          : '${linkedInstallment.debt['service'] ?? e['service'] ?? 'تركيبة'}',
+                      // م104 — نفس تلخيص بطاقة الملف حرفياً في الورقة المطبوعة:
+                      // مجموعات ربعية بالمدى، بنظام العرض المُزامَن.
+                      teeth: summarizeTeethRefs(teeth, system: notation),
+                      // م105 — الشبكة الصليبية عند تعدد الأرباع (تتقدم على المجموعات).
+                      cross: toothCrossModel(teeth, system: notation),
+                      payment:
+                          '${linkedInstallment?.inst['payment'] ?? e['payment'] ?? ''}',
+                      installment: linkedInstallment == null
+                          ? ''
+                          : '${linkedInstallment.no}',
+                      paid: paid,
+                      debt: debt != null ? jsNumOr0(debt['remaining']) : 0,
+                    );
+                  }(),
+              // م448/ج — fallback **للسجل القديم فقط**: إن فقدت دفعة واحدة رابط
+              // recordId، لا يملك المسار الطبيعي ما يطابقه فنطبع installments مباشرة.
+              // الديون الحديثة المرتبطة لا تدخل هنا وتبقى بنتيجتها السابقة حرفياً.
+              for (final debt in debts)
+                if ((debt['installments'] as List? ?? const [])
+                    .whereType<Map>()
+                    .every((inst) => !jsTruthy(inst['recordId'])))
+                  for (
+                    var i = 0;
+                    i < (debt['installments'] as List? ?? const []).length;
+                    i++
+                  )
+                    () {
+                      final raw = (debt['installments'] as List)[i];
+                      if (raw is! Map) return null;
+                      final inst = Map<String, Object?>.from(raw);
+                      final paid = jsNumOr0(inst['amount']);
+                      final before = [
+                        for (var j = 0; j < i; j++)
+                          if ((debt['installments'] as List)[j] is Map)
+                            jsNumOr0(
+                              ((debt['installments'] as List)[j]
+                                  as Map)['amount'],
+                            ),
+                      ].fold<num>(0, (sum, value) => sum + value);
+                      final remaining =
+                          (jsNumOr0(debt['total']) - before - paid).clamp(
+                            0,
+                            double.infinity,
+                          );
+                      // م448/د — تحديد الأسنان محفوظ على أصل الدين (report). كل دفعة
+                      // هي جزء من العلاج نفسه، فتأخذ الملخص/الشبكة نفسيهما بدل خلية —.
+                      final debtTeeth = structuredTeeth(debt);
+                      return (
+                        date:
+                            '${inst['incomeDate'] ?? inst['date'] ?? debt['date'] ?? ''}',
+                        service: '${debt['service'] ?? 'تركيبة'}',
+                        teeth: summarizeTeethRefs(debtTeeth, system: notation),
+                        cross: toothCrossModel(debtTeeth, system: notation),
+                        payment: '${inst['payment'] ?? debt['payment'] ?? ''}',
+                        installment: '${i + 1}',
+                        paid: paid,
+                        debt: remaining,
+                      );
+                    }(),
+            ]
+            .whereType<
+              ({
+                String date,
+                String service,
+                List<ToothGroupLabel> teeth,
+                ToothCrossModel? cross,
+                String payment,
+                String installment,
+                num paid,
+                num debt,
+              })
+            >()
+            .toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
 
     final fonts = await loadPdfBrand(ref);
     // v50 — شعار أبيض/أسود في الورقة الرسمية (تحويل رمادية قبل البناء).
@@ -5075,10 +5530,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       // م451 — مصدر الإجمالي هو ما طُبع فعلياً: لا يمكن لأصل دين تركيب
       // أن يدخل مع دفعاته حتى لو عاد مسار صف جديد مستقبلاً. التحاليل فقط
       // تضاف خارج هذه الصفوف كما كانت.
-      totalServices: rows.fold<num>(0, (sum, row) => sum + row.paid) +
-          _analysesTotal,
-      totalPaid: rows.fold<num>(0, (sum, row) => sum + row.paid) +
-          _analysesTotal,
+      totalServices:
+          rows.fold<num>(0, (sum, row) => sum + row.paid) + _analysesTotal,
+      totalPaid:
+          rows.fold<num>(0, (sum, row) => sum + row.paid) + _analysesTotal,
       totalRemaining: agg.debtRemaining,
       hideRemaining: hideRemaining,
       medical: med is Map ? Map<String, Object?>.from(med) : null,

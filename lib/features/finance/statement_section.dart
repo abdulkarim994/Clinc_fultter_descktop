@@ -33,7 +33,9 @@ import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../print/reports.dart' show simpleTablePdf;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../records/home_logic.dart' show kNoClinic;
-import 'money_tables.dart' show moneyTablesProvider;
+import 'money_tables.dart'
+    show scopedDebtReadsProvider, scopedMonthReadsProvider;
+import 'scoped_money_reads.dart' show statementTables, statementTablesProvider;
 import 'statement_logic.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -272,10 +274,23 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
       final repos = ref.read(reposProvider);
       final cur = ref.read(currencyProvider);
       final n = formatNumber;
+      // م470 — صفوفُ المدى وديونُ مفاتيحِها (برهانُه عند [statementTables])،
+      // طازجةً عند الطلب كما كانت. ومخرجُ الطوارئ: المفتاحُ مطفأٌ ⇒ القراءاتُ
+      // الكاملةُ الثلاثُ حرفياً.
+      final src = ref.read(scopedMonthReadsProvider)
+          ? statementTables(repos,
+              from: _from,
+              to: _to,
+              scopedDebts: ref.read(scopedDebtReadsProvider))
+          : (
+              records: repos.records.getAll(),
+              prosthetics: repos.prosthetics.getAll(),
+              debts: repos.debts.getAll(),
+            );
       final groups = financialStatement(
-        repos.records.getAll(),
-        repos.prosthetics.getAll(),
-        repos.debts.getAll(),
+        src.records,
+        src.prosthetics,
+        src.debts,
         from: _from,
         to: _to,
         clinics: _clinics,
@@ -346,7 +361,10 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     // بناء. وكشفُ الحساب **يُعاد بناؤه مع كلِّ حرفٍ في حقل الاسم** ومع كلِّ
     // تغييرِ مدّةٍ أو عيادةٍ أو فئة — ولا واحدةٌ منها تُغيّر صفاً.
     // وهذه الشاشةُ مشتركةٌ بين النسختين، فالمكسبُ للاثنين.
-    final src = ref.watch(moneyTablesProvider);
+    // م470 — والمذكَّرُ صار **مقصوراً على المدى المعروض** بدل التاريخِ كلِّه:
+    // `financialStatement` يرشّح `from <= date <= to` أوّلاً، والديونُ لا
+    // تُلمس إلا بمفاتيحِ صفوفِ المدى. والمفتاحُ لا يتغيّر مع البحث والفلاتر.
+    final src = ref.watch(statementTablesProvider((from: _from, to: _to)));
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
     final groups = financialStatement(

@@ -283,16 +283,31 @@ void main() {
     test('٧ — 🔴 وحين يُوصَل: الديونُ لا تُقصَر في أيِّ توأم', () {
       // شرطُ الصحّة المقيسُ في هذا الملف. يُحرس **قبل** الوصل فلا يُنسى
       // يومَ يُوصَل — والتقصيرُ هنا يُدخل دخلاً مرّتين ويُنقص عدّادَ الديون.
+      //
+      // 🔴 **م470 — تحديثُ صياغةٍ لا إضعافُ حارس.** وُصلت البطاقاتُ فعلاً:
+      // الشاشتان تقرآن `clinicCardsProvider` المشترك، ومصدرُه
+      // `clinicCardTables` يجلب **كلَّ** دَينٍ مرتبطٍ بصفوف الشهر (من أيِّ
+      // شهر، بـ`recordId`/`prostheticId`) وكلَّ دَينٍ مفتوح — لا ديونَ الشهر.
+      // والخاصّيةُ المحروسة نفسُها تُفحص هنا نصّاً، وتُثبَت **سلوكاً** حقلاً
+      // بحقل في `test/m470_clinic_cards_scoped_test.dart` (ومعه شاهدٌ سالبٌ
+      // يُقصر الديونَ على الشهر فيرى الفرق).
       for (final f in [_mobile, _desktop]) {
         final code = liveCode(f);
-        expect(code.contains('debts: bTb.debts') ||
-                code.contains('debts: tb.debts'),
-            isTrue,
-            reason: '🔴 $f — الديونُ يجب أن تُمرَّر من المصدر كما هي '
-                '(والمصدرُ المقصورُ يُبقيها كاملةً بالتصميم)');
+        expect(code.contains('ref.watch(clinicCardsProvider('), isTrue,
+            reason: '🔴 $f — البطاقاتُ خارجَ المصدر المشترك المُثبَت');
         expect(code.contains('debts.getForMonth'), isFalse,
             reason: '🔴 $f — تقصيرُ الديون يُدخل دخلاً مرّتين');
       }
+      final src = liveCode('lib/features/finance/money_tables.dart');
+      final body = src.substring(src.indexOf('MoneyTables clinicCardTables('));
+      final fn = body.substring(0, body.indexOf('\n}') + 2);
+      expect(fn.contains("getByJsonFieldIn('recordId'"), isTrue);
+      expect(fn.contains("getByJsonFieldIn('prostheticId'"), isTrue);
+      expect(fn.contains('openDebtsSuperset(repos)'), isTrue);
+      expect(RegExp(r'debts\s*\.\s*get(ForMonth|ForRange|ByJsonDateRange)')
+              .hasMatch(fn),
+          isFalse,
+          reason: '🔴 تقصيرُ الديون بالتاريخ يُدخل دخلاً مرّتين');
     });
 
     test('٨ — 🔴 والقائمةُ **لم تُرقَّم**: البحثُ الشاملُ يمنعه (ي-5 أوّلاً)',

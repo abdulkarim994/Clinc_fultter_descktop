@@ -129,6 +129,16 @@ void main() {
     );
     await tester.tap(find.byTooltip('الإعدادات'));
     await settle(tester);
+    final staffSection = find.byKey(const Key('group-staff'));
+    await tester.scrollUntilVisible(
+      staffSection,
+      250,
+      scrollable: find.descendant(
+        of: find.byKey(const ValueKey('settings-hub')),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await settle(tester);
     expect(
       find.text('الموظفون والصلاحيات'),
       findsWidgets,

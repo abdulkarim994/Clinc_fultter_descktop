@@ -271,7 +271,12 @@ void main() {
         expect(
             build.contains('moneyTablesProvider') ||
                 build.contains('appointmentsTableProvider') ||
-                src.contains('moneyTablesProvider'),
+                src.contains('moneyTablesProvider') ||
+                // تحديثُ صياغةٍ لا إضعافُ حارس (م470).
+                // م470 — الخزينةُ على المقصورِ المذكَّر وحدَه (الشهرُ من
+                // `monthMoneyTablesProvider` والروابطُ بالمعرّف) — تكافؤُه
+                // في m470_finance_scoped.
+                src.contains('monthMoneyTablesProvider'),
             isTrue,
             reason: 'يجب أن تقرأ من مصدرٍ مذكّر');
       });
@@ -293,8 +298,19 @@ void main() {
           expect(body.contains(t), isFalse,
               reason: '$fn تُنادى **لكلِّ حرف** — لا يجوز فيها $t');
         }
-        expect(body.contains('ref.read(moneyTablesProvider)'), isTrue,
-            reason: '$fn يجب أن تقرأ من المصدر المذكّر');
+        // 🔴 م470 — تحديثُ صياغةٍ لا إضعافُ حارس: المصدرُ المذكّرُ صار
+        // `EntrySuggestIndex` (دليلٌ مفهرسٌ مذكَّرٌ بنبضات البيانات نفسِها)
+        // بدل الجداول الكاملة. والخاصّيةُ المحروسة كما هي — لا قراءةَ جدولٍ
+        // لكلِّ حرف — وتكافؤُ الناتج حرفاً بحرف في
+        // `test/m470_entry_suggestions_test.dart`.
+        expect(body.contains('moneyTablesProvider'), isFalse,
+            reason: '$fn لا تحمّل التاريخ كلَّه لكلِّ حرف');
+        expect(
+            body.contains(fn == '_refreshNameSuggestions'
+                ? '_suggest.names('
+                : '_suggest.phones('),
+            isTrue,
+            reason: '$fn يجب أن تقرأ من الدليل المذكّر');
       }
       // والوصلُ نفسُه ما زال قائماً — لم نحذف الاقتراحات.
       expect(src.contains('onChanged: _refreshNameSuggestions'), isTrue);
@@ -334,8 +350,11 @@ void main() {
           reason: 'نافذةٌ قصيرةٌ = حارسٌ يفحص لا شيء');
       expect(wizard.contains('repos.appointments.getAll()'), isTrue,
           reason: 'ورقةُ الهاتف: المدخلُ نفسُه طازجٌ كذلك');
-      // ومع ذلك المالُ فيها مذكّرٌ — فالحدُّ على جدولِ المواعيد وحدَه.
-      expect(wizard.contains('ref.read(moneyTablesProvider)'), isTrue);
+      // ومع ذلك المالُ فيها غيرُ طازجٍ لكلِّ حرف — فالحدُّ على جدولِ المواعيد
+      // وحدَه. م470: وصار المالُ صفوفَ الاسم وحدَه (`ApptNameRows`) لقطةً
+      // طوالَ عمرِ الورقة، بدل الجداول الكاملة المذكّرة.
+      expect(wizard.contains('ApptNameRows(repos)'), isTrue);
+      expect(wizard.contains('moneyTablesProvider'), isFalse);
     });
 
     test('مصدرُ المواعيد مشتركٌ لا مكتبيّ، ويُعرَّف مرةً واحدة', () {

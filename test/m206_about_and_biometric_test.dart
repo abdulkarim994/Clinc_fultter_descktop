@@ -30,6 +30,7 @@ import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/app_build.dart'
     show kAppBuildDate, kBuildDateDefine;
 import 'package:dental_clinic_flutter/core/app_version.dart';
+import 'package:dental_clinic_flutter/features/auth/idle_lock.dart' show storeLockPin;
 import 'package:dental_clinic_flutter/features/auth/lock_prefs.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -184,6 +185,8 @@ void main() {
     test('مفتاحٌ مفعَّلٌ فعلاً يبقى بلا مفعولٍ على الكمبيوتر', () {
       final db = c.read(localDbProvider);
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      storeLockPin(db, '2468');
+      setLockOnStart(db, true);
       setBiometricEnabled(db, true);
       expect(biometricEnabled(db), isTrue, reason: 'على الهاتف يعمل');
 
@@ -195,6 +198,8 @@ void main() {
     test('ولا تُمسّ القيمةُ المخزَّنة: الهاتفُ يستعيدها كما كانت', () {
       final db = c.read(localDbProvider);
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      storeLockPin(db, '2468');
+      setLockOnStart(db, true);
       setBiometricEnabled(db, true);
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       expect(biometricEnabled(db), isFalse);
@@ -207,6 +212,7 @@ void main() {
       final db = c.read(localDbProvider);
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       expect(lockOnStartEnabled(db), isFalse);
+      storeLockPin(db, '2468');
       setLockOnStart(db, true);
       expect(lockOnStartEnabled(db), isTrue,
           reason: 'م206 يلغي البصمة وحدها، والرمزُ كما هو');

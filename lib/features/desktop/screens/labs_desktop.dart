@@ -22,6 +22,8 @@
 ///  مفتاح DesktopSplitView: 'labs'.
 library;
 
+import 'dart:convert' show jsonEncode;
+
 import 'package:flutter/material.dart';
 // م161 — لوغو المختبر الموحّد.
 // ignore: directives_ordering
@@ -34,7 +36,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
 import '../../labs/labs_logic.dart';
 // م293 — المصدرُ المالُّ المذكَّرُ المشترك (م260/ب-1).
-import '../../finance/money_tables.dart' show moneyTablesProvider;
+import '../../finance/scoped_money_reads.dart' show labsDeskTablesProvider;
 import '../../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../../print/reports.dart'
     show labMonthReportPdf, labsValuesPdf;
@@ -139,7 +141,14 @@ class _DesktopLabsScreenState extends ConsumerState<DesktopLabsScreen> {
     // «محصّل» إلى «دَين» **صامتاً**. ⇒ التصحيحُ **تذكيرٌ لا تضييق**: نفسُ
     // الصفوف بالضبط، مبنيّةً مرّةً لكلِّ نبضةِ بيانات لا لكلِّ إطار.
     // وهو نمطُ م260/ب-1 حرفياً («من المصدر المذكَّر لا قراءتين كاملتين»).
-    final tb = ref.watch(moneyTablesProvider);
+    //
+    // م470 — **والتذكيرُ لم يعد يكفي**: المذكَّرُ نفسُه هو التاريخُ كلُّه
+    // (مليونُ صفٍّ عند عشر سنين). وحكمُ م293 قائمٌ — لا تقصيرَ بالشهر — لكنّ
+    // كلَّ مستهلكٍ هنا يبدأ بـ`labName == lab` لمختبرٍ من الإعدادات ⇒ فالمُحضَر
+    // تاريخُ **هذه المختبرات** كلُّه ودَينُ كلِّ تركيبةٍ ودفعاتُه، بلا شهر
+    // (برهانُه عند [labsDeskTables]). والمفتاحُ نصُّ JSON لأن القائمةَ لا
+    // تتساوى بنيوياً.
+    final tb = ref.watch(labsDeskTablesProvider(jsonEncode(labs)));
     final prosthetics = tb.prosthetics;
     final debts = tb.debts;
     final records = tb.records;

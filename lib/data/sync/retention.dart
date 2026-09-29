@@ -46,6 +46,7 @@ class RetentionPolicy {
     this.auditRetainMonths = 12,
     this.vacuumMinFreePages = 2000,
     this.vacuumEveryDays = 30,
+    this.vacuumMinFreeFraction = 0.10,
   });
 
   /// عمر الموعد الماضي قبل الشطب (بتاريخ الموعد).
@@ -78,6 +79,9 @@ class RetentionPolicy {
 
   /// م335 — أقلُّ فاصلٍ بين كنستين.
   final int vacuumEveryDays;
+
+  /// م469 — أدنى نسبةِ صفحاتٍ حرّةٍ إلى صفحاتِ الملف كلِّها (0.10 = عُشر).
+  final double vacuumMinFreeFraction;
 }
 
 class RetentionSweepResult {
@@ -228,8 +232,11 @@ class RetentionSweeper {
   /// transaction». ولذلك يُنادى هنا في آخرِ الكنسة، بعد أن أُغلقت كلُّ
   /// معاملاتِ الشطب.
   bool _maybeVacuum({bool force = false}) {
+    // م469 — 🔴 كانت `'\${…}'` (دولارٌ مهرَّب) ⇒ نصٌّ حرفيٌّ لا قيمة، فـ
+    // `lastMs` صفرٌ دائماً وبوّابةُ الشهر **لا تعمل أبداً**: كلُّ دورةٍ
+    // مكتملةٍ تجد 2000 صفحةٍ حرّة تُعيد كتابةَ القاعدة كلِّها.
     final lastMs =
-        int.tryParse('\${getMetaValue(ctx.db, _vacuumKey(_uid)) ?? ''}') ?? 0;
+        int.tryParse('${getMetaValue(ctx.db, _vacuumKey(_uid)) ?? ''}') ?? 0;
     final due = _now().millisecondsSinceEpoch - lastMs >
         policy.vacuumEveryDays * 24 * 60 * 60 * 1000;
     if (!force && !due) return false;
@@ -239,10 +246,24 @@ class RetentionSweeper {
     final free = ctx.db.queryFirst('PRAGMA freelist_count');
     final pages = (free?.values.first as int?) ?? 0;
     if (pages < policy.vacuumMinFreePages) return false;
+    // م469 — والجدوى **نسبيةٌ** أيضاً: قاعدةٌ بعدّة غيغابايتات لا تُعاد
+    // كتابتُها كاملةً لتحرير 8 م.ب. يلزم أن تبلغ الصفحاتُ الحرّةُ عُشرَ
+    // الملف على الأقل ([RetentionPolicy.vacuumMinFreeFraction]).
+    final total = ctx.db.queryFirst('PRAGMA page_count');
+    final totalPages = (total?.values.first as int?) ?? 0;
+    if (totalPages > 0 &&
+        pages < totalPages * policy.vacuumMinFreeFraction) {
+      return false;
+    }
 
     ctx.db.execute('VACUUM');
+    // م469 — بعد VACUUM يبقى WAL بحجم القاعدة؛ نقطةُ تفتيشٍ مقتطِعة تعيده
+    // صفراً (ويقصّه `journal_size_limit` بعد كلِّ نقطة لاحقة).
+    try {
+      ctx.db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch (_) {/* best-effort */}
     setMetaValue(
-        ctx.db, _vacuumKey(_uid), '\${_now().millisecondsSinceEpoch}', _uid);
+        ctx.db, _vacuumKey(_uid), '${_now().millisecondsSinceEpoch}', _uid);
     return true;
   }
 

@@ -37,6 +37,13 @@ class _Rows {
       case #getById:
         final row = rows[args.first];
         return row == null ? null : JMap.from(row);
+      // م470 — إغلاقُ روابط حارس السميّين (`twinIdentityIndex`) بالمعرّف.
+      case #getByIds:
+        final want = {for (final x in args.first as Iterable) '$x'};
+        return [
+          for (final r in rows.values)
+            if (want.contains('${r['id']}')) JMap.from(r),
+        ];
       case #getByPatient:
       case #getDebtsByPatient:
         return rows.values
@@ -122,6 +129,10 @@ class _Db implements LocalDb {
 
   @override
   String? getOwnerUid() => null;
+  // م470 — قراءاتُ الشاشة المقصورة تبني شرطَ الحساب (لا حسابَ هنا).
+  @override
+  OwnerClause ownerClause([String prefix = 'AND']) =>
+      (sql: '', params: const []);
   @override
   List<JMap> query(String sql, [List<Object?> params = const []]) {
     if (sql.contains('FROM patients')) {

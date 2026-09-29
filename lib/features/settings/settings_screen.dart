@@ -12,9 +12,6 @@ import 'dart:convert';
 // م211 — exit للخروج المكتبي: بعد المسح المصنعي يُغلق التطبيقُ فوراً كي
 // لا يُبنى إطارٌ يقرأ localDbProvider المُبطل فيُنشئ قاعدةً بمفتاحٍ محذوف.
 import 'dart:io' show exit;
-import 'dart:typed_data';
-
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart'
@@ -52,14 +49,17 @@ import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../xrays/storage_meter.dart'
     show StorageMeter, StorageLevel, humanBytesAr;
 import '../../core/utils/js_compat.dart';
-import '../../data/sync/archive/cold_archive.dart'
-    show ArchiveRestoreResult;
+import '../../core/utils/uid.dart' show genId;
+import '../../data/sync/archive/cold_archive.dart' show ArchiveRestoreResult;
 import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/rates/rate_snapshot.dart';
+import '../../data/rates/rate_period_actions.dart'
+    show applyRateRulesToSavedRows, replaceRatePeriodRule;
 import '../../data/license/clinic_access.dart';
 import '../../data/repositories/repositories.dart' show Repositories;
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
 import '../patients/patients_tab.dart' show patientsRevProvider;
+import '../finance/finance_screen.dart' show financeRevProvider;
 import '../records/default_treatment.dart' show clearLastTreatment;
 import '../records/record_saver.dart' show isProsthetic;
 import 'settings_actions.dart';
@@ -73,6 +73,7 @@ import 'clinic_admin.dart'
     show
         clinicDeleteInventory,
         jsonDeepCopy,
+        copyClinicRatePeriods,
         deleteClinicCascade,
         renameMonthAlignedEnabled,
         renameClinicNewOnly;
@@ -80,7 +81,7 @@ import 'clinic_admin.dart'
 import 'clinic_write_guard.dart' show kReadOnlyClinicTitle;
 import '../records/medical_conditions.dart';
 // م212 — الودجةُ المشتركة للتنبيه (الإعدادات + مداخل الحجز).
-import 'readonly_notice.dart' show showReadOnlyClinicNotice;
+import 'readonly_notice.dart' show blockedByReadOnly, showReadOnlyClinicNotice;
 import 'analyses3.dart'
     show
         kTriAnalysesCfgKey,
@@ -89,7 +90,14 @@ import 'analyses3.dart'
         triAnalysesPrice,
         triCfgWrite, // م168 — كاتب الكتلة المركزي (يدير disabledOn)
         triRepeatMonths;
-import '../../core/widgets/app_toast.dart' show AppToastHandle, captureAppToast, showAppToast;
+import '../../core/widgets/app_toast.dart'
+    show AppToastHandle, captureAppToast, showAppToast;
+import '../../core/widgets/logo_source_picker.dart'
+    show
+        chooseLogoImage,
+        logoDataUrlFromPick,
+        logoFilePickProvider,
+        LogoImagePick;
 // م425/م426 — الطباعة المباشرة بالبلوتوث: منتقي الطابعات + لاصقة QR.
 import '../printing/printer_picker.dart'
     show printOnSavedPrinter, thermalTransportFactory;
@@ -99,6 +107,14 @@ import '../printing/thermal_protocol.dart'
 import '../patients/file_code_label.dart' show renderFileCodeThermal;
 
 typedef JMap = Map<String, Object?>;
+typedef ImagePick = LogoImagePick;
+final logoPickProvider = logoFilePickProvider;
+typedef _RateWindow = ({String from, String through});
+
+String _rateYmd(DateTime day) =>
+    '${day.year.toString().padLeft(4, '0')}-'
+    '${day.month.toString().padLeft(2, '0')}-'
+    '${day.day.toString().padLeft(2, '0')}';
 
 // م143 — الافتراضات المقفولة: طرق الدفع كاش/تحويل لا تُحذف (والإضافة
 // موقوفة حالياً)، والمعالجة «تركيبات» لا تُحذف — حمايةً من بثِّ حذفٍ
@@ -129,26 +145,14 @@ int xrayDeleteUndoSecs(LocalDb db) {
 void setXrayDeleteUndoSecs(LocalDb db, int secs) {
   try {
     setMetaValue(db, _kXrayDeleteUndoSecsKey, '$secs', db.getOwnerUid() ?? '');
-  } catch (_) {/* أفضل جهد */}
+  } catch (_) {
+    /* أفضل جهد */
+  }
 }
 
 /// م179 — بريد المطور (بطاقة التواصل في «حول التطبيق»).
 const String kDeveloperEmail = 'abdulkareem.1994@hotmail.com';
 
-/// منتقيات قابلة للحقن للاختبارات.
-typedef ImagePick = Future<(String, Uint8List)?> Function();
-
-Future<(String, Uint8List)?> _defaultImagePick() async {
-  const group = XTypeGroup(
-    label: 'صور',
-    extensions: ['png', 'jpg', 'jpeg', 'svg', 'webp'],
-  );
-  final f = await openFile(acceptedTypeGroups: [group]);
-  if (f == null) return null;
-  return (f.name, await f.readAsBytes());
-}
-
-final logoPickProvider = Provider<ImagePick>((ref) => _defaultImagePick);
 // م179 — منتقي JSON ومزوّده (TextFilePick/jsonPickProvider) حُذفا مع
 // «استعادة JSON»: لا مستدعٍ لهما بعد إلغاء النسخ الاحتياطي.
 
@@ -183,6 +187,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// المتحكمات وعقد التركيز (الحفظ عند فقد التركيز م55) ودوال الحفظ،
   /// وRoute منفصل يقطع setState عن شجرته فتتجمد مفاتيح التبديل.
   String? openSection;
+  final Set<String> _rateScopeAllClinics = {};
 
   /// م92 — مغادرة القسم تمرّ من هنا حصراً (سهم الرجوع وزر النظام معاً).
   ///
@@ -399,7 +404,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
     List src = const [];
     final byLab = cfg['labTypesByLab'];
-    if (lab.isNotEmpty && byLab is Map && byLab[lab] is List &&
+    if (lab.isNotEmpty &&
+        byLab is Map &&
+        byLab[lab] is List &&
         (byLab[lab] as List).isNotEmpty) {
       src = byLab[lab] as List;
     } else if (cfg['labTypes'] is List) {
@@ -464,10 +471,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     // v30 — نمرّر اللقطة الأساس: يُكتب ما غيّرته هذه الشاشة فقط، فلا
     // تُرجَع قيمة قديمة فوق تعديل جهاز آخر وصل بين القراءة والحفظ.
     final next = mutate(Map<String, Object?>.from(cfg));
-    ref
-        .read(reposProvider)
-        .settings
-        .set('app.config', next, configBase: cfg);
+    ref.read(reposProvider).settings.set('app.config', next, configBase: cfg);
     // التفضيل المرئي وقت/أرقام يُطبّق فور تبديله، حتى لو كانت شاشة
     // الحجوزات ب route أعلى من الصدفة ولم تُعد الصدفة بناء نفسها بعد.
     applyDisplayPrefs(next);
@@ -499,8 +503,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (h != null) {
       h.show(msg, actionLabel: actionLabel, onAction: onAction);
     } else {
-      showAppToast(context, msg,
-          actionLabel: actionLabel, onAction: onAction);
+      showAppToast(context, msg, actionLabel: actionLabel, onAction: onAction);
     }
   }
 
@@ -527,16 +530,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ref.read(configRevProvider.notifier).state++;
     ref.read(_archiveRev.notifier).state++;
     if (r == null) {
-      _snack('تعذّر إتمام الاسترجاع. أعد تشغيل التطبيق ثمّ أعد المحاولة.',
-          actionLabel: 'إعادة المحاولة', onAction: _restoreArchive);
+      _snack(
+        'تعذّر إتمام الاسترجاع. أعد تشغيل التطبيق ثمّ أعد المحاولة.',
+        actionLabel: 'إعادة المحاولة',
+        onAction: _restoreArchive,
+      );
       return;
     }
     // `r.ok` كان **لا يُقرأ إطلاقاً**: الفشلُ يُرسم بنفس الشريط المحايد
     // تماماً كالنجاح. والآن يحمل الفشلُ **زرَّ إعادةٍ حقيقياً** — مخرجٌ
     // يُضغط لا كلمةٌ تُقرأ (والقناةُ موجودةٌ في `showAppToast` سلفاً).
-    _snack(r.reason,
-        actionLabel: r.ok ? null : 'إعادة المحاولة',
-        onAction: r.ok ? null : _restoreArchive);
+    _snack(
+      r.reason,
+      actionLabel: r.ok ? null : 'إعادة المحاولة',
+      onAction: r.ok ? null : _restoreArchive,
+    );
   }
 
   List<String> _list(JMap cfg, String key) =>
@@ -591,8 +599,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             : GlassColors.of(context).ink.withValues(alpha: .045),
         hintStyle: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2),
         labelStyle: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 10,
+        ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide.none,
@@ -600,12 +610,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           // حدٌّ شعري خفيف يمنح الصندوق تعريفاً على خلفية البطاقة.
-          borderSide: BorderSide(color: GlassColors.of(context).line, width: .7),
+          borderSide: BorderSide(
+            color: GlassColors.of(context).line,
+            width: .7,
+          ),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide:
-              BorderSide(color: GlassColors.of(context).brand600, width: 1.3),
+          borderSide: BorderSide(
+            color: GlassColors.of(context).brand600,
+            width: 1.3,
+          ),
         ),
       ),
     );
@@ -617,129 +632,133 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       child: Theme(
         data: inputTheme,
         child: Scaffold(
-        body: Column(
-          children: [
-            Container(
-              key: const Key('settings-header'),
-              decoration: BoxDecoration(
-                gradient: GlassColors.of(context).brandGradient,
-              ),
-              padding: EdgeInsets.only(
-                top: MediaQuery.paddingOf(context).top + 10,
-                bottom: 10,
-                left: 12,
-                right: 12,
-              ),
-              child: Row(
-                children: [
-                  section == null
-                      ? BackButton(
+          body: Column(
+            children: [
+              Container(
+                key: const Key('settings-header'),
+                decoration: BoxDecoration(
+                  gradient: GlassColors.of(context).brandGradient,
+                ),
+                padding: EdgeInsets.only(
+                  top: MediaQuery.paddingOf(context).top + 10,
+                  bottom: 10,
+                  left: 12,
+                  right: 12,
+                ),
+                child: Row(
+                  children: [
+                    section == null
+                        ? BackButton(
+                            color: Colors.white,
+                            onPressed: () => Navigator.of(context).maybePop(),
+                          )
+                        : BackButton(
+                            key: const Key('settings-section-back'),
+                            color: Colors.white,
+                            onPressed: _closeSection,
+                          ),
+                    Expanded(
+                      child: Text(
+                        section?.title ?? 'الإعدادات',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
                           color: Colors.white,
-                          onPressed: () => Navigator.of(context).maybePop(),
-                        )
-                      : BackButton(
-                          key: const Key('settings-section-back'),
-                          color: Colors.white,
-                          onPressed: _closeSection,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
                         ),
-                  Expanded(
-                    child: Text(
-                      section?.title ?? 'الإعدادات',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 48), // موازنة زر الرجوع.
-                ],
-              ),
-            ),
-            Expanded(
-              // انتقالٌ ناعم بإيقاع حركة التطبيق (تلاشٍ + انزياح خفيف).
-              child: AnimatedSwitcher(
-                duration: GlassColors.active(context) &&
-                        MediaQuery.of(context).disableAnimations
-                    ? Duration.zero
-                    : const Duration(milliseconds: 220),
-                switchInCurve: Curves.easeOut,
-                switchOutCurve: Curves.easeIn,
-                transitionBuilder: (child, anim) => FadeTransition(
-                  opacity: anim,
-                  child: SlideTransition(
-                    position: Tween<Offset>(
-                      begin: const Offset(0, .015),
-                      end: Offset.zero,
-                    ).animate(anim),
-                    child: child,
-                  ),
+                    const SizedBox(width: 48), // موازنة زر الرجوع.
+                  ],
                 ),
-                child: section != null
-                    ? ListView(
-                        key: ValueKey('section-${section.id}'),
-                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 60),
-                        children: [section.body(cfg)],
-                      )
-                    : ListView(
-                        key: const ValueKey('settings-hub'),
-                        padding: const EdgeInsets.fromLTRB(8, 6, 8, 60),
-                        children: [
-                          // م124 — بطاقة حساب الموظف أعلى الإعدادات (ترتيب الهيدر):
-                          // التبديل والخروج انتقلا هنا من زر الترويسة المحذوف.
-                          if (ref.watch(currentStaffProvider) != null) ...[
-                            _glass(child: const StaffAccountCard()),
-                            const SizedBox(height: 6),
-                          ],
-                          for (final s in _sections) _hubRow(s),
-                          // م64 — مجموعة «السحابة والترحيل» أُزيلت: الاتصال السحابي
-                          // يُبنى وقت البناء (dart-define) ومحرك المزامنة يعمل تلقائياً
-                          // بلا حاجة لمحرر داخل التطبيق أو أداة ترحيل.
+              ),
+              Expanded(
+                // انتقالٌ ناعم بإيقاع حركة التطبيق (تلاشٍ + انزياح خفيف).
+                child: AnimatedSwitcher(
+                  duration:
+                      GlassColors.active(context) &&
+                          MediaQuery.of(context).disableAnimations
+                      ? Duration.zero
+                      : const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOut,
+                  switchOutCurve: Curves.easeIn,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, .015),
+                        end: Offset.zero,
+                      ).animate(anim),
+                      child: child,
+                    ),
+                  ),
+                  child: section != null
+                      ? ListView(
+                          key: ValueKey('section-${section.id}'),
+                          padding: const EdgeInsets.fromLTRB(14, 8, 14, 60),
+                          children: [section.body(cfg)],
+                        )
+                      : ListView(
+                          key: const ValueKey('settings-hub'),
+                          padding: const EdgeInsets.fromLTRB(8, 6, 8, 60),
+                          children: [
+                            // م124 — بطاقة حساب الموظف أعلى الإعدادات (ترتيب الهيدر):
+                            // التبديل والخروج انتقلا هنا من زر الترويسة المحذوف.
+                            if (ref.watch(currentStaffProvider) != null) ...[
+                              _glass(child: const StaffAccountCard()),
+                              const SizedBox(height: 6),
+                            ],
+                            for (final s in _sections) _hubRow(s),
+                            // م64 — مجموعة «السحابة والترحيل» أُزيلت: الاتصال السحابي
+                            // يُبنى وقت البناء (dart-define) ومحرك المزامنة يعمل تلقائياً
+                            // بلا حاجة لمحرر داخل التطبيق أو أداة ترحيل.
 
-                          // ── تسجيل الخروج ──
-                          const SizedBox(height: 6),
-                          _glass(
-                            child: SizedBox(
-                              width: double.infinity,
-                              child: TextButton.icon(
-                                key: const Key('logout-btn'),
-                                style: TextButton.styleFrom(
-                                  foregroundColor: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFFF4455)),
-                                  backgroundColor: const Color(
-                                    0xFFFF4455,
-                                  ).withValues(alpha: .1),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 12,
+                            // ── تسجيل الخروج ──
+                            const SizedBox(height: 6),
+                            _glass(
+                              child: SizedBox(
+                                width: double.infinity,
+                                child: TextButton.icon(
+                                  key: const Key('logout-btn'),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor:
+                                        (GlassColors.active(context)
+                                        ? GlassColors.of(context).red
+                                        : const Color(0xFFFF4455)),
+                                    backgroundColor: const Color(
+                                      0xFFFF4455,
+                                    ).withValues(alpha: .1),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 12,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
                                   ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
+                                  onPressed: _confirmLogout,
+                                  icon: const Icon(
+                                    Icons.logout_rounded,
+                                    size: 17,
                                   ),
-                                ),
-                                onPressed: _confirmLogout,
-                                icon: const Icon(
-                                  Icons.logout_rounded,
-                                  size: 17,
-                                ),
-                                label: const Text(
-                                  'تسجيل الخروج',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
+                                  label: const Text(
+                                    'تسجيل الخروج',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
 
-                          // م94 — بطاقةُ البريد المستقلة أُزيلت (طلب المالك): البريد
-                          // وإدارتُه صارا داخل قسم «إعدادات الحساب» نفسه، وبطاقتا الحالة
-                          // والدعم انتقلتا إلى قسم «حول التطبيق» — فلا يبقى هنا إلا الخروج.
-                        ],
-                      ),
+                            // م94 — بطاقةُ البريد المستقلة أُزيلت (طلب المالك): البريد
+                            // وإدارتُه صارا داخل قسم «إعدادات الحساب» نفسه، وبطاقتا الحالة
+                            // والدعم انتقلتا إلى قسم «حول التطبيق» — فلا يبقى هنا إلا الخروج.
+                          ],
+                        ),
+                ),
               ),
-            ),
-          ],
+            ],
           ),
         ),
       ),
@@ -774,7 +793,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(width: 6),
               Text(
                 'نسخة التطبيق',
-                style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
               const Spacer(),
               Text(
@@ -916,26 +938,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 // والرسالةُ من نتيجتها الفعلية.
                 var ok = false;
                 try {
-                  ok = (await ref
-                          .read(syncEngineProvider)
-                          .retryFailedAndSync())
+                  ok = (await ref.read(syncEngineProvider).retryFailedAndSync())
                       .ok;
                 } catch (_) {
                   /* أفضل جهد */
                 }
                 if (mounted) {
-                  _snack(ok
-                      ? 'أُعيد إرسال العناصر المتوقفة'
-                      : 'ما زال الإرسال متعذراً — تحقق من الاتصال');
+                  _snack(
+                    ok
+                        ? 'أُعيد إرسال العناصر المتوقفة'
+                        : 'ما زال الإرسال متعذراً — تحقق من الاتصال',
+                  );
                   ref.read(_archiveRev.notifier).state++;
                   setState(() {});
                 }
               },
               icon: const Icon(Icons.refresh_rounded, size: 16),
-              label: const Text(
-                'أعد المحاولة',
-                style: TextStyle(fontSize: 12),
-              ),
+              label: const Text('أعد المحاولة', style: TextStyle(fontSize: 12)),
             ),
           ),
         ],
@@ -1008,7 +1027,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   value,
                   maxLines: 1,
                   textDirection: TextDirection.ltr,
-                  style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: GlassColors.of(context).mut2,
+                  ),
                 ),
               ),
             ],
@@ -1277,7 +1299,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     margin: const EdgeInsets.symmetric(vertical: 5),
     padding: const EdgeInsets.all(13),
     decoration: BoxDecoration(
-      color: GlassColors.active(context) &&
+      color:
+          GlassColors.active(context) &&
               !MediaQuery.of(context).highContrast &&
               !MediaQuery.of(context).disableAnimations
           ? GlassColors.of(context).surface2.withValues(alpha: .88)
@@ -1365,7 +1388,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 if (sub.isNotEmpty)
                   Text(
                     sub,
-                    style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: GlassColors.of(context).mut2,
+                    ),
                   ),
               ],
             ),
@@ -1441,33 +1467,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 child: OutlinedButton.icon(
                   key: const Key('logo-upload'),
                   onPressed: () async {
-                    final picked = await ref.read(logoPickProvider)();
+                    final picked = await chooseLogoImage(context, ref);
                     if (picked == null) return;
-                    final (name, bytes) = picked;
-                    final ext = name.split('.').last.toLowerCase();
-                    final mime = ext == 'svg'
-                        ? 'image/svg+xml'
-                        : ext == 'png'
-                        ? 'image/png'
-                        : 'image/jpeg';
-                    _update(
-                      (c) => {
-                        ...c,
-                        'logo': 'data:$mime;base64,${base64Encode(bytes)}',
-                      },
-                    );
+                    final dataUrl = logoDataUrlFromPick(picked);
+                    if (dataUrl == null) {
+                      _snack('اختر صورة PNG أو JPG صالحة');
+                      return;
+                    }
+                    _update((c) => {...c, 'logo': dataUrl});
                     _snack('تم حفظ الشعار');
                   },
                   icon: const Icon(Icons.upload_rounded, size: 15),
                   label: const Text(
-                    'رفع صورة من الجهاز',
+                    'اختيار مصدر الشعار',
                     style: TextStyle(fontSize: 12),
                   ),
                 ),
               ),
               Text(
-                'PNG/JPG/SVG — يظهر في أعلى صفحة الطباعة وبقوالب المقارنة',
-                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                'PNG/JPG — يظهر قرب اسم المركز في أعلى ملف المريض المطبوع',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
             ],
           ),
@@ -1498,7 +1520,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final i = dataUrl.indexOf('base64,');
       if (i < 0 || dataUrl.contains('svg')) {
-        return Icon(Icons.image_rounded, size: 34, color: GlassColors.of(context).faint);
+        return Icon(
+          Icons.image_rounded,
+          size: 34,
+          color: GlassColors.of(context).faint,
+        );
       }
       return Image.memory(
         base64Decode(dataUrl.substring(i + 7)),
@@ -1536,15 +1562,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget _medicalBody(JMap cfg) {
     final list = medConditionsOf(cfg);
     Widget row(Widget content, {required List<Widget> actions}) => Container(
-          margin: const EdgeInsets.symmetric(vertical: 2),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: GlassColors.of(context).surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: GlassColors.of(context).line),
-          ),
-          child: Row(children: [Expanded(child: content), ...actions]),
-        );
+      margin: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: GlassColors.of(context).surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: GlassColors.of(context).line),
+      ),
+      child: Row(
+        children: [
+          Expanded(child: content),
+          ...actions,
+        ],
+      ),
+    );
 
     return Column(
       children: [
@@ -1558,7 +1589,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 child: Text(
                   'تظهر رقائقَ في بطاقة «المعلومات الطبية» للمريض. حذفُ مرضٍ '
                   'من هنا لا يمحوه ممّن سُجّل له — يبقى في بطاقته موسوماً «سابق».',
-                  style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: GlassColors.of(context).mut,
+                  ),
                 ),
               ),
               for (var i = 0; i < list.length; i++)
@@ -1576,20 +1610,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           TextButton(
                             key: const Key('medcond-edit-save'),
                             onPressed: () => _commitMedRename(cfg, list, i),
-                            child: const Text('حفظ',
-                                style: TextStyle(fontSize: 11)),
+                            child: const Text(
+                              'حفظ',
+                              style: TextStyle(fontSize: 11),
+                            ),
                           ),
                           TextButton(
                             onPressed: () =>
                                 setState(() => editingMedIdx = null),
-                            child: const Text('إلغاء',
-                                style: TextStyle(fontSize: 11)),
+                            child: const Text(
+                              'إلغاء',
+                              style: TextStyle(fontSize: 11),
+                            ),
                           ),
                         ],
                       )
                     : row(
-                        Text(list[i],
-                            style: const TextStyle(fontSize: 12.5)),
+                        Text(list[i], style: const TextStyle(fontSize: 12.5)),
                         actions: [
                           IconButton(
                             key: Key('medcond-edit-${list[i]}'),
@@ -1599,8 +1636,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               editingMedIdx = i;
                               medCondEditCtl.text = list[i];
                             }),
-                            icon: Icon(Icons.edit_rounded,
-                                size: 16, color: GlassColors.of(context).mut),
+                            icon: Icon(
+                              Icons.edit_rounded,
+                              size: 16,
+                              color: GlassColors.of(context).mut,
+                            ),
                           ),
                           IconButton(
                             key: Key('medcond-del-${list[i]}'),
@@ -1610,39 +1650,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               for (var j = 0; j < list.length; j++)
                                 if (j != i) list[j],
                             ]),
-                            icon: Icon(Icons.close_rounded,
-                                size: 16, color: GlassColors.of(context).red),
+                            icon: Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: GlassColors.of(context).red,
+                            ),
                           ),
                         ],
                       ),
               const SizedBox(height: 6),
-              Row(children: [
-                Expanded(
-                  child: TextField(
-                    key: const Key('medcond-add'),
-                    controller: medCondAddCtl,
-                    style: const TextStyle(fontSize: 12.5),
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      hintText: 'مرضٌ جديد…',
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('medcond-add'),
+                      controller: medCondAddCtl,
+                      style: const TextStyle(fontSize: 12.5),
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        hintText: 'مرضٌ جديد…',
+                      ),
+                      onSubmitted: (_) => _commitMedAdd(cfg, list),
                     ),
-                    onSubmitted: (_) => _commitMedAdd(cfg, list),
                   ),
-                ),
-                TextButton(
-                  key: const Key('medcond-add-btn'),
-                  onPressed: () => _commitMedAdd(cfg, list),
-                  child: const Text('إضافة', style: TextStyle(fontSize: 12)),
-                ),
-              ]),
+                  TextButton(
+                    key: const Key('medcond-add-btn'),
+                    onPressed: () => _commitMedAdd(cfg, list),
+                    child: const Text('إضافة', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton.icon(
                   key: const Key('medcond-reset'),
-                  onPressed: () => _writeMedConditions(cfg, kDefaultMedConditions),
+                  onPressed: () =>
+                      _writeMedConditions(cfg, kDefaultMedConditions),
                   icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                  label: const Text('استعادة القائمة الافتراضية',
-                      style: TextStyle(fontSize: 11.5)),
+                  label: const Text(
+                    'استعادة القائمة الافتراضية',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
                 ),
               ),
             ],
@@ -1757,8 +1805,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           PopupMenuButton<String>(
                             key: Key('clinic-menu-$i'),
                             tooltip: 'خيارات العيادة',
-                            icon: Icon(Icons.more_vert_rounded,
-                                size: 17, color: GlassColors.of(context).mut),
+                            icon: Icon(
+                              Icons.more_vert_rounded,
+                              size: 17,
+                              color: GlassColors.of(context).mut,
+                            ),
                             onSelected: (v) {
                               if (v == 'why-readonly') {
                                 _readOnlyClinicNotice();
@@ -1780,35 +1831,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   PopupMenuItem(
                                     key: Key('clinic-readonly-$i'),
                                     value: 'why-readonly',
-                                    child: Text(kReadOnlyClinicTitle,
-                                        style: TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: GlassColors.of(context).red)),
+                                    child: Text(
+                                      kReadOnlyClinicTitle,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: GlassColors.of(context).red,
+                                      ),
+                                    ),
                                   ),
                                 PopupMenuItem(
                                   key: Key('clinic-rename-$i'),
                                   value: 'rename',
                                   enabled: !ro,
                                   child: Text(
-                                      ro
-                                          ? 'تعديل الاسم — غير متاح'
-                                          : 'تعديل الاسم',
-                                      style: const TextStyle(fontSize: 12)),
+                                    ro
+                                        ? 'تعديل الاسم — غير متاح'
+                                        : 'تعديل الاسم',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
                                 ),
                                 PopupMenuItem(
                                   key: Key('clinic-del-$i'),
                                   value: 'delete',
                                   enabled: !ro,
                                   child: Text(
-                                      ro
-                                          ? 'حذف العيادة — غير متاح'
-                                          : 'حذف العيادة نهائياً',
-                                      style: TextStyle(
-                                          fontSize: 12,
-                                          color: ro
-                                              ? GlassColors.of(context).mut
-                                              : GlassColors.of(context).red)),
+                                    ro
+                                        ? 'حذف العيادة — غير متاح'
+                                        : 'حذف العيادة نهائياً',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: ro
+                                          ? GlassColors.of(context).mut
+                                          : GlassColors.of(context).red,
+                                    ),
+                                  ),
                                 ),
                               ];
                             },
@@ -1845,11 +1902,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   final v = newClinicCtl.text.trim();
                   if (v.isEmpty) return;
                   // المرحلة ب — حد العيادات: لا تجاوز max_clinics (0 = بلا حدّ).
-                  final max = ref.read(licenseServiceProvider).cachedMaxClinics();
+                  final max = ref
+                      .read(licenseServiceProvider)
+                      .cachedMaxClinics();
                   if (max > 0 && clinics.length >= max) {
-                    showAppToast(context, 'خطتك تسمح بـ$max '
-                          '${max == 1 ? 'عيادة واحدة' : 'عيادات'} فقط. '
-                          'رقِّ خطتك لإضافة المزيد.');
+                    showAppToast(
+                      context,
+                      'خطتك تسمح بـ$max '
+                      '${max == 1 ? 'عيادة واحدة' : 'عيادات'} فقط. '
+                      'رقِّ خطتك لإضافة المزيد.',
+                    );
                     return;
                   }
                   _addItem(const ['clinics'], v);
@@ -1877,26 +1939,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       Container(
                         key: Key('svc-variable-${services[i]}'),
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 5),
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
                         decoration: BoxDecoration(
-                          color: GlassColors.of(context).gold.withValues(alpha: .10),
+                          color: GlassColors.of(
+                            context,
+                          ).gold.withValues(alpha: .10),
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
-                              color:
-                                  GlassColors.of(context).gold.withValues(alpha: .35),
-                              width: .8),
+                            color: GlassColors.of(
+                              context,
+                            ).gold.withValues(alpha: .35),
+                            width: .8,
+                          ),
                         ),
                         child: Text(
-                            // م253 — شارتان لا واحدة: «تركيبات» سعرُها
-                            // متغيّرٌ يُدخل مع كل حالة، و«مراجعة» صفرٌ
-                            // دائمٌ لا يُدخل أبداً. توحيدُ النصِّ تضليل.
-                            kVariablePriceServices.contains(services[i])
-                                ? kVariablePriceLabel
-                                : kZeroPriceLabel,
-                            style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: GlassColors.of(context).goldDark)),
+                          // م253 — شارتان لا واحدة: «تركيبات» سعرُها
+                          // متغيّرٌ يُدخل مع كل حالة، و«مراجعة» صفرٌ
+                          // دائمٌ لا يُدخل أبداً. توحيدُ النصِّ تضليل.
+                          kVariablePriceServices.contains(services[i])
+                              ? kVariablePriceLabel
+                              : kZeroPriceLabel,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: GlassColors.of(context).goldDark,
+                          ),
+                        ),
                       )
                     else
                       SizedBox(
@@ -1939,11 +2009,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           width: 24,
                           height: 24,
                           decoration: BoxDecoration(
-                            color: GlassColors.of(context).red.withValues(alpha: .10),
+                            color: GlassColors.of(
+                              context,
+                            ).red.withValues(alpha: .10),
                             shape: BoxShape.circle,
                           ),
-                          child: Icon(Icons.close_rounded,
-                              size: 13, color: GlassColors.of(context).red),
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 13,
+                            color: GlassColors.of(context).red,
+                          ),
                         ),
                         // م170 — تنبيه تأكيد (قرار المالك): الحذف من
                         // قائمة الاختيار فقط والسجلات التاريخية تبقى
@@ -1968,7 +2043,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               Text(
                 'السعر يملأ قيمة السجل تلقائياً عند اختيار المعالجة — '
                 'يُحفظ تلقائياً بمجرد مغادرة الحقل',
-                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
             ],
           ),
@@ -1989,7 +2067,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(height: 4),
               Text(
                 'تُعبأ تلقائياً في نموذج الزيارة بالواجهة الرئيسية.',
-                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
               const SizedBox(height: 8),
               Builder(
@@ -2073,11 +2154,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           width: 24,
                           height: 24,
                           decoration: BoxDecoration(
-                            color: GlassColors.of(context).red.withValues(alpha: .10),
+                            color: GlassColors.of(
+                              context,
+                            ).red.withValues(alpha: .10),
                             shape: BoxShape.circle,
                           ),
-                          child: Icon(Icons.close_rounded,
-                              size: 13, color: GlassColors.of(context).red),
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 13,
+                            color: GlassColors.of(context).red,
+                          ),
                         ),
                         onPressed: () =>
                             _removeItem(const ['payments'], payments[i]),
@@ -2088,7 +2174,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               // الافتراضين كاش/تحويل، فلا حقلَ إضافةٍ (يبقى المتحكّم للتفكيك).
               Text(
                 'طرق الدفع محصورةٌ حالياً في كاش وتحويل.',
-                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
             ],
           ),
@@ -2158,14 +2247,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         width: 24,
         height: 24,
         decoration: BoxDecoration(
-          color: (hidden ? GlassColors.of(context).mut : GlassColors.of(context).goldDark)
-              .withValues(alpha: .12),
+          color:
+              (hidden
+                      ? GlassColors.of(context).mut
+                      : GlassColors.of(context).goldDark)
+                  .withValues(alpha: .12),
           shape: BoxShape.circle,
         ),
         child: Icon(
           hidden ? Icons.visibility_off_rounded : Icons.visibility_rounded,
           size: 13,
-          color: hidden ? GlassColors.of(context).mut : GlassColors.of(context).goldDark,
+          color: hidden
+              ? GlassColors.of(context).mut
+              : GlassColors.of(context).goldDark,
         ),
       ),
       onPressed: () {
@@ -2231,9 +2325,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       triAnalPriceCtl.text = want;
     }
     // م149 — المدة بالأشهر (الافتراضي 6؛ 0 = القاعدة معطّلة).
-    final wantR = triRepeatMonths(fresh.isEmpty ? cfg : fresh).toInt().toString();
-    if (!triAnalRepeatFocus.hasFocus &&
-        triAnalRepeatCtl.text.trim() != wantR) {
+    final wantR = triRepeatMonths(
+      fresh.isEmpty ? cfg : fresh,
+    ).toInt().toString();
+    if (!triAnalRepeatFocus.hasFocus && triAnalRepeatCtl.text.trim() != wantR) {
       triAnalRepeatCtl.text = wantR;
     }
   }
@@ -2289,21 +2384,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (now == stored) return;
     final repos = _repos;
     if (repos == null) return;
-    repos.settings.set(
-      'app.config',
-      {
-        ...cfg,
-        // م168 — عبر triCfgWrite: كتابة السعر تحافظ على disabledOn كما هو.
-        kTriAnalysesCfgKey: triCfgWrite(
-          cfg,
-          price: now,
-          enabled: triAnalysesEnabled(cfg),
-          repeatMonths: triRepeatMonths(cfg),
-          today: getCurrentDate(),
-        ),
-      },
-      configBase: cfg,
-    );
+    repos.settings.set('app.config', {
+      ...cfg,
+      // م168 — عبر triCfgWrite: كتابة السعر تحافظ على disabledOn كما هو.
+      kTriAnalysesCfgKey: triCfgWrite(
+        cfg,
+        price: now,
+        enabled: triAnalysesEnabled(cfg),
+        repeatMonths: triRepeatMonths(cfg),
+        today: getCurrentDate(),
+      ),
+    }, configBase: cfg);
     _configRev?.state++;
     if (!ui || !mounted) return;
     setState(() {});
@@ -2323,21 +2414,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (now == stored) return;
     final repos = _repos;
     if (repos == null) return;
-    repos.settings.set(
-      'app.config',
-      {
-        ...cfg,
-        // م168 — عبر triCfgWrite: كتابة المدة تحافظ على disabledOn كما هو.
-        kTriAnalysesCfgKey: triCfgWrite(
-          cfg,
-          price: triAnalysesPrice(cfg),
-          enabled: triAnalysesEnabled(cfg),
-          repeatMonths: now,
-          today: getCurrentDate(),
-        ),
-      },
-      configBase: cfg,
-    );
+    repos.settings.set('app.config', {
+      ...cfg,
+      // م168 — عبر triCfgWrite: كتابة المدة تحافظ على disabledOn كما هو.
+      kTriAnalysesCfgKey: triCfgWrite(
+        cfg,
+        price: triAnalysesPrice(cfg),
+        enabled: triAnalysesEnabled(cfg),
+        repeatMonths: now,
+        today: getCurrentDate(),
+      ),
+    }, configBase: cfg);
     _configRev?.state++;
     if (!ui || !mounted) return;
     setState(() {});
@@ -2470,8 +2557,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     showDialog<void>(
       context: context,
       builder: (dCtx) => AlertDialog(
-        title: Text('حذف معالجة «$service»؟',
-            style: const TextStyle(fontSize: 14)),
+        title: Text(
+          'حذف معالجة «$service»؟',
+          style: const TextStyle(fontSize: 14),
+        ),
         content: const Text(
           'ستُحذف المعالجة نهائياً من قائمة الاختيار في نماذج الإدخال '
           '(على هذا الجهاز وكل الأجهزة).\n\n'
@@ -2487,14 +2576,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           FilledButton(
             key: const Key('svc-del-confirm'),
             style: FilledButton.styleFrom(
-                backgroundColor: GlassColors.of(context).red,
-                foregroundColor: GlassColors.active(context)
-                    ? GlassColors.of(context).inkInverse : Colors.white),
+              backgroundColor: GlassColors.of(context).red,
+              foregroundColor: GlassColors.active(context)
+                  ? GlassColors.of(context).inkInverse
+                  : Colors.white,
+            ),
             onPressed: () {
               Navigator.pop(dCtx);
               _removeItem(const ['services'], service);
-              _snack('حُذفت معالجة «$service» من قائمة الاختيار — '
-                  'السجلات القديمة باقية');
+              _snack(
+                'حُذفت معالجة «$service» من قائمة الاختيار — '
+                'السجلات القديمة باقية',
+              );
             },
             child: const Text('حذف'),
           ),
@@ -2551,14 +2644,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         content: Text(
           _monthAligned
               ? '«$oldName» ← «$newName»\n\n'
-                  'سجلاتُ هذا الشهر تنتقل للاسم الجديد، والأشهرُ السابقة '
-                  'تبقى باسم «$oldName» في التقارير.\n'
-                  'والمواعيدُ القادمةُ وقائمةُ الدور تنتقل كلُّها.'
+                    'سجلاتُ هذا الشهر تنتقل للاسم الجديد، والأشهرُ السابقة '
+                    'تبقى باسم «$oldName» في التقارير.\n'
+                    'والمواعيدُ القادمةُ وقائمةُ الدور تنتقل كلُّها.'
               : '«$oldName» ← «$newName»\n\n'
-                  'كلُّ شيءٍ ينتقل للاسم الجديد: السجلاتُ والتركيباتُ '
-                  'والديونُ والمواعيدُ والأشعةُ وقائمةُ الدور.\n\n'
-                  '⚠️ وتقاريرُ الأشهر والسنوات السابقة ستُظهر الاسمَ '
-                  'الجديد أيضاً — لا رجعةَ إلا بتسميةٍ معاكسة.',
+                    'كلُّ شيءٍ ينتقل للاسم الجديد: السجلاتُ والتركيباتُ '
+                    'والديونُ والمواعيدُ والأشعةُ وقائمةُ الدور.\n\n'
+                    '⚠️ وتقاريرُ الأشهر والسنوات السابقة ستُظهر الاسمَ '
+                    'الجديد أيضاً — لا رجعةَ إلا بتسميةٍ معاكسة.',
           style: const TextStyle(fontSize: 12.5),
         ),
         actions: [
@@ -2595,13 +2688,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   /// م170 — «كامل السجل»: الكنس القائم + نسخ نسب الطبيب للاسم الجديد.
 
-
   /// م324 — هل محاذاةُ الشهر مُشغَّلة؟ يُقرأ من الإعدادات المُركَّبة، فنصُّ
   /// الحوار يصف **ما سيحدث فعلاً** لا ما قد يحدث. (الغيابُ إطفاءٌ — انظر
   /// `renameMonthAlignedEnabled`.)
   bool get _monthAligned =>
       renameMonthAlignedEnabled(ref.read(appConfigProvider));
-
 
   /// م318 — إعادةُ التسمية تحمل معها **اختيارَ العيادات النشطة**.
   ///
@@ -2640,12 +2731,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (ratesV is Map) {
       final rc = ratesV['clinics'];
       if (rc is Map && rc[oldName] is Map) {
-        repos.settings.configSetLeaf(
-          ['clinicRates', 'clinics', newName.trim()],
-          jsonDeepCopy(rc[oldName]),
-        );
+        repos.settings.configSetLeaf([
+          'clinicRates',
+          'clinics',
+          newName.trim(),
+        ], jsonDeepCopy(rc[oldName]));
       }
     }
+    copyClinicRatePeriods(repos, cfg, oldName, newName);
     ref.read(configRevProvider.notifier).state++;
     ref.read(patientsRevProvider.notifier).state++;
     setState(() => editingClinicIdx = null);
@@ -2654,8 +2747,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   /// م170 — «الجديدة فقط»: أرشفة الاسم القديم (عرضٌ تاريخي) والجديد نشط.
   void _applyRenameNewOnly(String oldName, String newName) {
-    final ok =
-        renameClinicNewOnly(ref.read(reposProvider), oldName, newName);
+    final ok = renameClinicNewOnly(ref.read(reposProvider), oldName, newName);
     if (!ok) {
       _snack('تعذر التعديل — تحقق من الاسم');
       return;
@@ -2683,8 +2775,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context: context,
       builder: (dCtx) => StatefulBuilder(
         builder: (dCtx, setD) => AlertDialog(
-          title: Text('حذف عيادة «$clinic» نهائياً؟',
-              style: TextStyle(fontSize: 14, color: GlassColors.of(context).red)),
+          title: Text(
+            'حذف عيادة «$clinic» نهائياً؟',
+            style: TextStyle(fontSize: 14, color: GlassColors.of(context).red),
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -2729,9 +2823,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             FilledButton(
               key: const Key('clinic-del-confirm-btn'),
               style: FilledButton.styleFrom(
-                  backgroundColor: GlassColors.of(context).red,
-                  foregroundColor: GlassColors.active(context)
-                    ? GlassColors.of(context).inkInverse : Colors.white),
+                backgroundColor: GlassColors.of(context).red,
+                foregroundColor: GlassColors.active(context)
+                    ? GlassColors.of(context).inkInverse
+                    : Colors.white,
+              ),
               onPressed: confirmCtl.text.trim() == clinic
                   ? () {
                       Navigator.pop(dCtx);
@@ -2761,15 +2857,317 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     // متصل ⇒ تصريف طابور حذف R2 فوراً وتبليغ الخادم بالقياس الجديد.
     if (ref.read(syncContextProvider).isOnline()) {
       unawaited(
-          ref.read(xrayUploadQueueProvider)?.drainNow() ?? Future.value());
+        ref.read(xrayUploadQueueProvider)?.drainNow() ?? Future.value(),
+      );
     }
     unawaited(meter.reportUp());
     setState(() {});
-    _snack('حُذفت عيادة «$clinic» نهائياً ($touched صفاً) — '
-        'السجل المالي التاريخي محفوظ');
+    _snack(
+      'حُذفت عيادة «$clinic» نهائياً ($touched صفاً) — '
+      'السجل المالي التاريخي محفوظ',
+    );
   }
 
   // ═══ 3) نسب الطبيب لكل عيادة ═══
+
+  Future<_RateWindow?> _chooseRatesWindow() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    var mode = 'month';
+    var customFrom = today;
+    var customThrough = today;
+    return showDialog<_RateWindow>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setLocal) {
+          Widget option(String value, String label) => RadioListTile<String>(
+            key: Key('rates-window-$value'),
+            value: value,
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(label, style: const TextStyle(fontSize: 12.5)),
+          );
+          final invalid =
+              mode == 'custom' && customThrough.isBefore(customFrom);
+          return AlertDialog(
+            title: const Text('متى تسري النسبة؟'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  RadioGroup<String>(
+                    groupValue: mode,
+                    onChanged: (value) => setLocal(() => mode = value ?? mode),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        option('month', 'من بداية هذا الشهر'),
+                        option('today', 'من بداية هذا اليوم'),
+                        option('nextMonth', 'من بداية الشهر القادم'),
+                        option('custom', 'من تاريخ إلى تاريخ'),
+                      ],
+                    ),
+                  ),
+                  if (mode == 'custom')
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextButton(
+                            key: const Key('rates-window-from'),
+                            onPressed: () async {
+                              final picked = await showDatePicker(
+                                context: dialogContext,
+                                initialDate: customFrom,
+                                firstDate: DateTime(2000),
+                                lastDate: DateTime(2100),
+                              );
+                              if (picked != null) {
+                                setLocal(
+                                  () => customFrom = DateTime(
+                                    picked.year,
+                                    picked.month,
+                                    picked.day,
+                                  ),
+                                );
+                              }
+                            },
+                            child: Text('من ${_rateYmd(customFrom)}'),
+                          ),
+                        ),
+                        Expanded(
+                          child: TextButton(
+                            key: const Key('rates-window-through'),
+                            onPressed: () async {
+                              final picked = await showDatePicker(
+                                context: dialogContext,
+                                initialDate: customThrough,
+                                firstDate: DateTime(2000),
+                                lastDate: DateTime(2100),
+                              );
+                              if (picked != null) {
+                                setLocal(
+                                  () => customThrough = DateTime(
+                                    picked.year,
+                                    picked.month,
+                                    picked.day,
+                                  ),
+                                );
+                              }
+                            },
+                            child: Text('إلى ${_rateYmd(customThrough)}'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (invalid)
+                    const Text(
+                      'تاريخ النهاية يجب أن يساوي البداية أو يأتي بعدها.',
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                key: const Key('rates-window-confirm'),
+                onPressed: invalid
+                    ? null
+                    : () {
+                        late DateTime from;
+                        var through = '';
+                        switch (mode) {
+                          case 'today':
+                            from = today;
+                            break;
+                          case 'nextMonth':
+                            from = DateTime(now.year, now.month + 1, 1);
+                            break;
+                          case 'custom':
+                            from = customFrom;
+                            through = _rateYmd(customThrough);
+                            break;
+                          default:
+                            from = DateTime(now.year, now.month, 1);
+                        }
+                        Navigator.pop(dialogContext, (
+                          from: _rateYmd(from),
+                          through: through,
+                        ));
+                      },
+                child: const Text('متابعة'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Map<String, Object?> _ratePeriodRule({
+    required String clinic,
+    required String treatmentId,
+    required bool isPros,
+    required num doctorPct,
+    required _RateWindow window,
+  }) => {
+    'id': genId(),
+    'clinic': clinic,
+    'treatmentId': treatmentId,
+    'isPros': isPros,
+    'doctorPct': doctorPct.clamp(0, 100),
+    'from': window.from,
+    'through': window.through,
+  };
+
+  double _configuredRate(
+    JMap cfg, {
+    required String clinic,
+    required String? service,
+    required bool isPros,
+    required String effectiveDate,
+  }) => resolveDoctorPct(
+    {...cfg, 'ratesEnabled': true},
+    clinic: clinic,
+    service: service,
+    isPros: isPros,
+    effectiveDate: effectiveDate,
+  );
+
+  List<Map<String, Object?>> _rulesForAllClinicTreatments({
+    required JMap current,
+    required String clinic,
+    required _RateWindow window,
+    Map<String, double> edited = const {},
+  }) {
+    final activeConfig = {...current, 'ratesEnabled': true};
+    final out = <Map<String, Object?>>[];
+    for (final service in _list(current, 'services')) {
+      if (isProsthetic(service)) continue;
+      out.add(
+        _ratePeriodRule(
+          clinic: clinic,
+          treatmentId: service,
+          isPros: false,
+          doctorPct:
+              edited[service] ??
+              _configuredRate(
+                activeConfig,
+                clinic: clinic,
+                service: service,
+                isPros: false,
+                effectiveDate: window.from,
+              ),
+          window: window,
+        ),
+      );
+    }
+    out.add(
+      _ratePeriodRule(
+        clinic: clinic,
+        treatmentId: '__prosthetics__',
+        isPros: true,
+        doctorPct:
+            edited['__prosthetics__'] ??
+            _configuredRate(
+              activeConfig,
+              clinic: clinic,
+              service: null,
+              isPros: true,
+              effectiveDate: window.from,
+            ),
+        window: window,
+      ),
+    );
+    return out;
+  }
+
+  int _commitRatePeriodRules(
+    JMap current,
+    List<Map<String, Object?>> rules, {
+    required bool enableRates,
+  }) {
+    final raw = current[clinicRatePeriodsKey];
+    var merged = raw is List
+        ? [
+            for (final e in raw)
+              if (e is Map) Map<String, Object?>.from(e),
+          ]
+        : <Map<String, Object?>>[];
+    for (final rule in rules) {
+      merged = replaceRatePeriodRule(merged, rule);
+    }
+    final next = <String, Object?>{
+      ...current,
+      'ratesEnabled': enableRates,
+      clinicRatePeriodsKey: merged,
+    };
+    final repos = ref.read(reposProvider);
+    var changed = 0;
+    repos.db.transaction(() {
+      changed = applyRateRulesToSavedRows(repos, rules);
+      repos.settings.set('app.config', next, configBase: current);
+    });
+    ref.read(configRevProvider.notifier).state++;
+    ref.read(financeRevProvider.notifier).state++;
+    ref.read(patientsRevProvider.notifier).state++;
+    setState(() {});
+    return changed;
+  }
+
+  Future<void> _toggleRates(bool enabled) async {
+    if (!enabled) {
+      if (blockedByReadOnly(context, ref)) return;
+      _update((c) => {...c, 'ratesEnabled': false});
+      _snack('أُوقفت النسب للعمليات الجديدة؛ السجلات تبقى كما هي');
+      return;
+    }
+    if (blockedByReadOnly(context, ref)) return;
+    final window = await _chooseRatesWindow();
+    if (window == null || !mounted) return;
+    final current = Map<String, Object?>.from(ref.read(appConfigProvider));
+    final rules = [
+      for (final clinic in _list(current, 'clinics'))
+        ..._rulesForAllClinicTreatments(
+          current: current,
+          clinic: clinic,
+          window: window,
+        ),
+    ];
+    try {
+      final changed = _commitRatePeriodRules(current, rules, enableRates: true);
+      _snack(
+        'فُعّلت النسب من ${window.from}${window.through.isEmpty ? '' : ' إلى ${window.through}'} وأعيد حساب $changed عملية محفوظة ضمن الفترة',
+      );
+    } on SubscriptionReadOnlyException {
+      blockedByReadOnly(context, ref);
+    }
+  }
+
+  Future<bool?> _askApplyClinicRatesToAll(String clinic) => showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text('تعميم النطاق — $clinic'),
+      content: const Text(
+        'هل تطبق فترة السريان نفسها على جميع معالجات هذه العيادة؟ '
+        'ستبقى نسبة كل معالجة كما أدخلتها، ولن يتكرر هذا السؤال لهذه العيادة في هذه الجلسة.',
+      ),
+      actions: [
+        TextButton(
+          key: const Key('rates-scope-this-treatment'),
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('هذه المعالجة فقط'),
+        ),
+        FilledButton(
+          key: const Key('rates-scope-all-treatments'),
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('كل معالجات العيادة'),
+        ),
+      ],
+    ),
+  );
 
   Widget _ratesBody(JMap cfg) {
     final clinics = _list(cfg, 'clinics');
@@ -2789,75 +3187,85 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 key: const Key('set-rates-enabled'),
                 value: ratesOn,
                 activeTrackColor: GlassColors.of(context).brand600,
-                onChanged: (v) =>
-                    _update((c) => {...c, 'ratesEnabled': v}),
+                onChanged: _toggleRates,
               ),
             ],
           ),
           Text(
             ratesOn
-                ? 'مفعّلة: للعمليات الجديدة نسبة طبيبٍ تُجمَّد لقطةً لحظة '
-                    'الحفظ. إيقافها يخفي حصة الطبيب من كل الشاشات '
-                    'والطباعة ويجعل الجديد كله للعيادة — القيم القديمة '
-                    'تبقى محفوظة بلقطاتها.'
+                ? 'مفعّلة: نسب المعالجات تُحفظ بتاريخ السريان؛ عند تعديلها '
+                      'يمكن تحديد فترة وإعادة حساب العمليات المحفوظة داخلها. '
+                      'إيقافها لا يمحو السجلات ولا لقطاتها.'
                 : 'مطفأة: الإجمالي كله للعيادة ولا تظهر حصة طبيبٍ في أي '
-                    'شاشة أو طباعة. فعّلها إن كان يعمل معك أطباء بنسبة '
-                    'من المعالجات — تسري على الجديد من يوم التفعيل.',
+                      'شاشة أو طباعة. فعّلها إن كان يعمل معك أطباء بنسبة '
+                      'من المعالجات، ثم حدد فترة السريان.',
             style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
           ),
           if (ratesOn) ...[
             const SizedBox(height: 10),
             const Divider(height: 1),
             const SizedBox(height: 10),
-          _secH('نسب الطبيب لكل عيادة'),
-          Text(
-            'اختر عيادة لضبط نسبة الطبيب لكل معالجة على حِدة — تشمل '
-            'المعالجات الافتراضية والمضافة والتركيبات. القيمة 0% مسموحة.',
-            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
-          ),
-          const SizedBox(height: 8),
-          if (clinics.isEmpty)
+            _secH('نسب الطبيب لكل عيادة'),
             Text(
-              'لا توجد عيادات بعد — أضِف عيادة من قسم «العيادات والمعالجات».',
-              style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
-            )
-          else
-            for (final cli in clinics)
-              Container(
-                margin: const EdgeInsets.symmetric(vertical: 3),
-                child: Material(
-                  color: GlassColors.of(context).surface,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    side: BorderSide(color: GlassColors.of(context).line),
-                  ),
-                  child: ListTile(
-                    key: Key('rates-card-$cli'),
-                    dense: true,
+              'اختر عيادة لضبط نسبة الطبيب لكل معالجة على حِدة — تشمل '
+              'المعالجات الافتراضية والمضافة والتركيبات. القيمة 0% مسموحة.',
+              style: TextStyle(
+                fontSize: 11,
+                color: GlassColors.of(context).mut,
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (clinics.isEmpty)
+              Text(
+                'لا توجد عيادات بعد — أضِف عيادة من قسم «العيادات والمعالجات».',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut2,
+                ),
+              )
+            else
+              for (final cli in clinics)
+                Container(
+                  margin: const EdgeInsets.symmetric(vertical: 3),
+                  child: Material(
+                    color: GlassColors.of(context).surface,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: GlassColors.of(context).line),
                     ),
-                    leading: Icon(
-                      Icons.local_hospital_rounded,
-                      size: 18,
-                      color: GlassColors.of(context).brandIcon,
-                    ),
-                    title: Text(
-                      cli,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
+                    child: ListTile(
+                      key: Key('rates-card-$cli'),
+                      dense: true,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
+                      leading: Icon(
+                        Icons.local_hospital_rounded,
+                        size: 18,
+                        color: GlassColors.of(context).brandIcon,
+                      ),
+                      title: Text(
+                        cli,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: Text(
+                        '${services.where((s) => !isProsthetic(s)).length} معالجة + التركيبات',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: GlassColors.of(context).mut2,
+                        ),
+                      ),
+                      trailing: const Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                      ),
+                      onTap: () => _openClinicRatesSheet(cli),
                     ),
-                    subtitle: Text(
-                      '${services.where((s) => !isProsthetic(s)).length} معالجة + التركيبات',
-                      style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
-                    ),
-                    trailing: const Icon(Icons.chevron_right_rounded, size: 18),
-                    onTap: () => _openClinicRatesSheet(cli),
                   ),
                 ),
-              ),
           ],
         ],
       ),
@@ -2878,6 +3286,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             cfg,
             clinic: clinic,
             service: s,
+            effectiveDate: getCurrentDate(),
           ).toStringAsFixed(0),
         ),
     };
@@ -2886,8 +3295,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         cfg,
         clinic: clinic,
         isPros: true,
+        effectiveDate: getCurrentDate(),
       ).toStringAsFixed(0),
     );
+    var rateControllersDisposed = false;
+    void disposeRateControllers() {
+      if (rateControllersDisposed) return;
+      rateControllersDisposed = true;
+      for (final controller in ctls.values) {
+        controller.dispose();
+      }
+      prosCtl.dispose();
+    }
 
     bool validPct(String v) {
       final n = num.tryParse(v);
@@ -2900,96 +3319,68 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         bottom: MediaQuery.of(context).viewInsets.bottom,
       ),
       child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 42,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: GlassColors.of(context).faint2,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: GlassColors.of(context).faint2,
+                  borderRadius: BorderRadius.circular(3),
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'نسب الطبيب — $clinic',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                        ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'نسب الطبيب — $clinic',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
-                    IconButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                    ),
-                  ],
-                ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      children: [
-                        if (services.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.all(10),
-                            child: Text(
-                              'لا توجد معالجات — أضِفها من قسم «العيادات والمعالجات».',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: GlassColors.of(context).mut2,
-                              ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                  ),
+                ],
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      if (services.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Text(
+                            'لا توجد معالجات — أضِفها من قسم «العيادات والمعالجات».',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: GlassColors.of(context).mut2,
                             ),
                           ),
-                        for (final s in services)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 3),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    s,
-                                    style: const TextStyle(fontSize: 12.5),
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: 92,
-                                  child: TextField(
-                                    key: Key('rate-input-$s'),
-                                    controller: ctls[s],
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(
-                                      isDense: true,
-                                      suffixText: '%',
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        ),
+                      for (final s in services)
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 3),
                           child: Row(
                             children: [
-                              const Expanded(
+                              Expanded(
                                 child: Text(
-                                  'تركيبات',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                  s,
+                                  style: const TextStyle(fontSize: 12.5),
                                 ),
                               ),
                               SizedBox(
                                 width: 92,
                                 child: TextField(
-                                  key: const Key('rate-input-pros'),
-                                  controller: prosCtl,
+                                  key: Key('rate-input-$s'),
+                                  controller: ctls[s],
                                   keyboardType: TextInputType.number,
                                   decoration: const InputDecoration(
                                     isDense: true,
@@ -3000,44 +3391,68 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ],
                           ),
                         ),
-                      ],
-                    ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'تركيبات',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 92,
+                              child: TextField(
+                                key: const Key('rate-input-pros'),
+                                controller: prosCtl,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  isDense: true,
+                                  suffixText: '%',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: const Text('إلغاء'),
-                      ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('إلغاء'),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton(
-                        key: const Key('rates-save'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: GlassColors.of(context).gold,
-                          foregroundColor: GlassColors.of(context).brand900,
-                        ),
-                        onPressed: () => Navigator.pop(context, true),
-                        child: const Text('حفظ النسب'),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton(
+                      key: const Key('rates-save'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: GlassColors.of(context).gold,
+                        foregroundColor: GlassColors.of(context).brand900,
                       ),
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('حفظ النسب'),
                     ),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
-      );
+      ),
+    );
     final ok = isDesktopUi(context)
-        ? await showDesktopDialog<bool>(
-            context,
-            width: 480,
-            builder: ratesBody,
-          )
+        ? await showDesktopDialog<bool>(context, width: 480, builder: ratesBody)
         : await showModalBottomSheet<bool>(
             context: context,
             isScrollControlled: true,
@@ -3047,45 +3462,97 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             builder: ratesBody,
           );
-    if (ok != true) return;
+    if (ok != true) {
+      disposeRateControllers();
+      return;
+    }
 
     for (final s in services) {
       if (!validPct(ctls[s]!.text)) {
         _snack('النسبة يجب أن تكون بين 0 و 100');
+        disposeRateControllers();
         return;
       }
     }
     if (!validPct(prosCtl.text)) {
       _snack('النسبة يجب أن تكون بين 0 و 100');
+      disposeRateControllers();
       return;
     }
-    // الحفاظ على المعالجات القديمة غير المعروضة (الأصل لا يحذفها).
-    _update((c) {
-      final rates = c['clinicRates'] is Map
-          ? Map<String, Object?>.from(c['clinicRates'] as Map)
-          : <String, Object?>{};
-      final clinicsMap = rates['clinics'] is Map
-          ? Map<String, Object?>.from(rates['clinics'] as Map)
-          : <String, Object?>{};
-      final existing = clinicsMap[clinic] is Map
-          ? Map<String, Object?>.from(clinicsMap[clinic] as Map)
-          : <String, Object?>{};
-      final treatments = existing['treatments'] is Map
-          ? Map<String, Object?>.from(existing['treatments'] as Map)
-          : <String, Object?>{};
-      for (final s in services) {
-        treatments[s] = jsNumOr0(ctls[s]!.text).clamp(0, 100);
+    final current = Map<String, Object?>.from(ref.read(appConfigProvider));
+    final effectiveDate = getCurrentDate();
+    final edited = <String, double>{};
+    for (final service in services) {
+      final value = jsNumOr0(ctls[service]!.text).clamp(0, 100).toDouble();
+      final previous = _configuredRate(
+        current,
+        clinic: clinic,
+        service: service,
+        isPros: false,
+        effectiveDate: effectiveDate,
+      );
+      if ((value - previous).abs() > .000001) edited[service] = value;
+    }
+    final prosValue = jsNumOr0(prosCtl.text).clamp(0, 100).toDouble();
+    final oldPros = _configuredRate(
+      current,
+      clinic: clinic,
+      service: null,
+      isPros: true,
+      effectiveDate: effectiveDate,
+    );
+    if ((prosValue - oldPros).abs() > .000001) {
+      edited['__prosthetics__'] = prosValue;
+    }
+    if (edited.isEmpty) {
+      _snack('لم تتغير أي نسبة');
+      disposeRateControllers();
+      return;
+    }
+
+    final window = await _chooseRatesWindow();
+    if (window == null || !mounted) {
+      disposeRateControllers();
+      return;
+    }
+    var applyAll = _rateScopeAllClinics.contains(clinic);
+    if (!applyAll) {
+      final choice = await _askApplyClinicRatesToAll(clinic);
+      if (choice == null || !mounted) {
+        disposeRateControllers();
+        return;
       }
-      clinicsMap[clinic] = {
-        ...existing,
-        'treatments': treatments,
-        'prosthetics': jsNumOr0(prosCtl.text).clamp(0, 100),
-      };
-      rates['version'] = 1;
-      rates['clinics'] = clinicsMap;
-      return {...c, 'clinicRates': rates};
-    });
-    _snack('تم حفظ النسب');
+      applyAll = choice;
+    }
+    final latest = Map<String, Object?>.from(ref.read(appConfigProvider));
+    final rules = applyAll
+        ? _rulesForAllClinicTreatments(
+            current: latest,
+            clinic: clinic,
+            window: window,
+            edited: edited,
+          )
+        : [
+            for (final entry in edited.entries)
+              _ratePeriodRule(
+                clinic: clinic,
+                treatmentId: entry.key,
+                isPros: entry.key == '__prosthetics__',
+                doctorPct: entry.value,
+                window: window,
+              ),
+          ];
+    try {
+      final changed = _commitRatePeriodRules(latest, rules, enableRates: true);
+      if (applyAll) _rateScopeAllClinics.add(clinic);
+      _snack(
+        'حُفظ نطاق النسبة (${window.from}${window.through.isEmpty ? '' : ' إلى ${window.through}'}) وأُعيد حساب $changed عملية محفوظة',
+      );
+    } on SubscriptionReadOnlyException {
+      if (mounted) blockedByReadOnly(context, ref);
+    } finally {
+      disposeRateControllers();
+    }
   }
 
   // ═══ 4) نظام الحجز ═══
@@ -3116,7 +3583,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(height: 4),
               Text(
                 'يمكن التبديل في أي وقت دون فقدان أي بيانات — كل نظام يحتفظ بسجلاته.',
-                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
             ],
           ),
@@ -3124,10 +3594,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _glass(
           child: Text(
             '🗑 تُحذف سجلات الأيام السابقة تلقائياً من الجهاز والسحابة في نهاية كل يوم — دون أي إعداد أو إذن.',
-            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut, height: 1.6),
+            style: TextStyle(
+              fontSize: 11,
+              color: GlassColors.of(context).mut,
+              height: 1.6,
+            ),
           ),
         ),
-  // ═══ ساعات الدوام (النظام التقليدي) — تحكم مدى جدول المواعيد ═══
+        // ═══ ساعات الدوام (النظام التقليدي) — تحكم مدى جدول المواعيد ═══
         // تظهر على المنصتين وتعبر app.config المتزامن؛ الافتراضي 09:00–21:00.
         // تستعملها الجدولة الأسبوعية المكتبية لرسم مدى الساعات، والهاتف
         // يقرؤها كمرجعٍ لأوقات العمل. مفتاحان نصّيان HH:MM.
@@ -3140,7 +3614,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 Text(
                   'مدى ساعات العمل الذي يعرضه جدول المواعيد؛ وقت نهاية الدوام '
                   'يظهر تلقائياً كآخر خيار للحجز ويمكن تعديله هنا.',
-                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: GlassColors.of(context).mut2,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -3183,15 +3660,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       final e = _normHHMM(workdayEndCtl.text, '21:00');
                       workdayStartCtl.text = s;
                       workdayEndCtl.text = e;
-                      _update((c) => {
-                            ...c,
-                            'workdayStart': s,
-                            'workdayEnd': e,
-                          });
+                      _update(
+                        (c) => {...c, 'workdayStart': s, 'workdayEnd': e},
+                      );
                       _snack('تم حفظ ساعات الدوام');
                     },
-                    child: const Text('حفظ ساعات الدوام',
-                        style: TextStyle(fontSize: 12)),
+                    child: const Text(
+                      'حفظ ساعات الدوام',
+                      style: TextStyle(fontSize: 12),
+                    ),
                   ),
                 ),
               ],
@@ -3284,7 +3761,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(height: 4),
               Text(
                 'المتغيرات: {name} الاسم · {center} المركز · {clinic} العيادة · {time} الوقت المتوقع',
-                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
               const SizedBox(height: 6),
               SizedBox(
@@ -3332,26 +3812,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text(
                     'فتح الملف عند قراءة الرمز',
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   subtitle: Text(
                     enabled
                         ? 'عند ظهور رمز بطاقة المريض داخل الإطار، يقرأه التطبيق ويفتح الملف تلقائياً.'
                         : 'متوقف حالياً؛ تبقى الكاميرا على الالتقاط اليدوي.',
                     style: TextStyle(
-                        fontSize: 11, color: GlassColors.of(context).mut2),
+                      fontSize: 11,
+                      color: GlassColors.of(context).mut2,
+                    ),
                   ),
                   value: enabled,
-                  onChanged: (value) => _update(
-                    (c) => {...c, 'fileCodeCameraAutoRead': value},
-                  ),
+                  onChanged: (value) =>
+                      _update((c) => {...c, 'fileCodeCameraAutoRead': value}),
                 ),
               ),
               const SizedBox(height: 4),
               Text(
                 'يمكن إيقاف القراءة من هذا الخيار. لن يفتح أي ملف إلا بعد قراءة رقم ملف صحيح؛ والرموز الأخرى لا تُفتح.',
                 style: TextStyle(
-                    fontSize: 11, height: 1.5, color: GlassColors.of(context).mut2),
+                  fontSize: 11,
+                  height: 1.5,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
             ],
           ),
@@ -3378,13 +3865,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               SwitchListTile(
                 key: const Key('printer-enabled'),
                 contentPadding: EdgeInsets.zero,
-                title: const Text('استخدام طابعة بلوتوث',
-                    style:
-                        TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                title: const Text(
+                  'استخدام طابعة بلوتوث',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
                 subtitle: Text(
                   'لطباعة لاصقة QR لبطاقة المريض مباشرةً من التطبيق',
                   style: TextStyle(
-                      fontSize: 11, color: GlassColors.of(context).mut2),
+                    fontSize: 11,
+                    color: GlassColors.of(context).mut2,
+                  ),
                 ),
                 value: enabled,
                 onChanged: (v) =>
@@ -3392,11 +3882,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               if (enabled) ...[
                 const SizedBox(height: 8),
-                Text('الطابعة المختارة',
-                    style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: GlassColors.of(context).mut)),
+                Text(
+                  'الطابعة المختارة',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: GlassColors.of(context).mut,
+                  ),
+                ),
                 const SizedBox(height: 6),
                 // قائمة الأجهزة المقترنة (لا كل أجهزة البلوتوث القريبة).
                 InkWell(
@@ -3406,13 +3899,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   child: Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 12),
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
                     decoration: BoxDecoration(
-                      color: GlassColors.of(context).ink.withValues(alpha: .045),
+                      color: GlassColors.of(
+                        context,
+                      ).ink.withValues(alpha: .045),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                          color:
-                              GlassColors.of(context).line.withValues(alpha: .7)),
+                        color: GlassColors.of(
+                          context,
+                        ).line.withValues(alpha: .7),
+                      ),
                     ),
                     child: Row(
                       children: [
@@ -3431,8 +3930,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ),
                           ),
                         ),
-                        Icon(Icons.bluetooth_searching_rounded,
-                            size: 18, color: GlassColors.of(context).mut2),
+                        Icon(
+                          Icons.bluetooth_searching_rounded,
+                          size: 18,
+                          color: GlassColors.of(context).mut2,
+                        ),
                       ],
                     ),
                   ),
@@ -3442,9 +3944,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   'تُعرض الأجهزة المقترنة بهاتفك فقط — قرّب الطابعة وأقرنها '
                   'من إعدادات البلوتوث أولاً إن لم تظهر.',
                   style: TextStyle(
-                      fontSize: 10.5,
-                      color: GlassColors.of(context).faint,
-                      height: 1.6),
+                    fontSize: 10.5,
+                    color: GlassColors.of(context).faint,
+                    height: 1.6,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 SizedBox(
@@ -3459,12 +3962,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onPressed: saved == null
                         ? null
                         : () => printOnSavedPrinter(
-                              context,
-                              renderFileCodeThermal('TEST1'),
-                              deviceId: '${saved['id']}',
-                              deviceName: '${saved['name']}',
-                              familyId: saved['family']?.toString(),
-                            ),
+                            context,
+                            renderFileCodeThermal('TEST1'),
+                            deviceId: '${saved['id']}',
+                            deviceName: '${saved['name']}',
+                            familyId: saved['family']?.toString(),
+                          ),
                   ),
                 ),
               ],
@@ -3475,8 +3978,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.info_outline_rounded,
-                  size: 17, color: GlassColors.of(context).brandIcon),
+              Icon(
+                Icons.info_outline_rounded,
+                size: 17,
+                color: GlassColors.of(context).brandIcon,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -3484,9 +3990,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   'بطاقة ملف المريض يطبع الـQR فوراً عليها بلا أن يسألك كل مرة — '
                   'لتلصقه على بطاقة المريض الورقية.',
                   style: TextStyle(
-                      fontSize: 11,
-                      color: GlassColors.of(context).mut,
-                      height: 1.6),
+                    fontSize: 11,
+                    color: GlassColors.of(context).mut,
+                    height: 1.6,
+                  ),
                 ),
               ),
             ],
@@ -3521,8 +4028,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           children: [
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
-              child: Text('اختر الطابعة المقترنة',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+              child: Text(
+                'اختر الطابعة المقترنة',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+              ),
             ),
             const Divider(height: 1),
             Flexible(
@@ -3540,13 +4049,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         size: 18,
                         color: GlassColors.of(context).brandIcon,
                       ),
-                      title: Text(d.name,
-                          style: const TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w600)),
-                      subtitle: Text(printerFamilyMessage(d.family, d.name),
-                          style: TextStyle(
-                              fontSize: 10.5,
-                              color: GlassColors.of(context).mut2)),
+                      title: Text(
+                        d.name,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        printerFamilyMessage(d.family, d.name),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: GlassColors.of(context).mut2,
+                        ),
+                      ),
                       onTap: () => Navigator.pop(sheetCtx, d),
                     ),
                 ],
@@ -3586,14 +4102,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     } else {
       familyId = chosen.family.name;
     }
-    _update((c) => {
-          ...c,
-          'thermalPrinter': {
-            'id': chosen.id,
-            'name': chosen.name,
-            'family': ?familyId,
-          },
-        });
+    _update(
+      (c) => {
+        ...c,
+        'thermalPrinter': {
+          'id': chosen.id,
+          'name': chosen.name,
+          'family': ?familyId,
+        },
+      },
+    );
     if (!mounted) return;
     showAppToast(context, 'حُفظت الطابعة: ${chosen.name}');
   }
@@ -3653,7 +4171,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       return;
     }
     if (!_lockOnStart) {
-      _snack('فعّل القفل عند فتح التطبيق أولاً، ثم يمكنك تفعيل الدخول بالبصمة.');
+      _snack(
+        'فعّل القفل عند فتح التطبيق أولاً، ثم يمكنك تفعيل الدخول بالبصمة.',
+      );
       return;
     }
     final ok = await _requirePinForToggle('الدخول بالبصمة');
@@ -3766,7 +4286,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   Icon(
                     Icons.warning_amber_rounded,
                     size: 20,
-                    color: (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB45309)),
+                    color: (GlassColors.active(context)
+                        ? GlassColors.of(context).orange
+                        : const Color(0xFFB45309)),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -3777,7 +4299,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       style: TextStyle(
                         fontSize: 11.5,
                         height: 1.5,
-                        color: (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFF92400E)),
+                        color: (GlassColors.active(context)
+                            ? GlassColors.of(context).orange
+                            : const Color(0xFF92400E)),
                       ),
                     ),
                   ),
@@ -3806,7 +4330,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Text(
             'تحكم في عرض نافذة التأكيد مع العداد لكل نوع سجل — '
             'اضغط Enter بعد تعديل المدة',
-            style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
+            style: TextStyle(
+              fontSize: 11.5,
+              color: GlassColors.of(context).mut2,
+            ),
           ),
           const SizedBox(height: 6),
           for (final (key, label, sub) in dcItems)
@@ -3849,7 +4376,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   Text(
                     ' ثانية',
-                    style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: GlassColors.of(context).mut2,
+                    ),
                   ),
                   Switch(
                     key: Key('dc-on-$key'),
@@ -3867,7 +4397,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Text(
             'بعد حذف صورة أشعة يظهر شريطٌ يتيح التراجع خلال هذه المدة قبل '
             'الحذف النهائي. «إيقاف المؤقّت» يجعل الحذف فورياً.',
-            style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
+            style: TextStyle(
+              fontSize: 11.5,
+              color: GlassColors.of(context).mut2,
+            ),
           ),
           const SizedBox(height: 6),
           Row(
@@ -3883,7 +4416,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 width: 150,
                 child: DropdownButtonFormField<int>(
                   key: const Key('pref-delete-undo'),
-                  initialValue: _kXrayDeleteUndoChoices.contains(_deleteUndoSecs)
+                  initialValue:
+                      _kXrayDeleteUndoChoices.contains(_deleteUndoSecs)
                       ? _deleteUndoSecs
                       : _kXrayDeleteUndoDefault,
                   isExpanded: true,
@@ -4012,7 +4546,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   'الوضع الحالي: فردي — بلا تسجيل دخولٍ ولا كلمة مرور. '
                   'فعّل النظام إن كان يعمل معك موظفون، لتمنح كلَّ واحدٍ '
                   'حساباً بصلاحياتٍ محدودة.',
-                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: GlassColors.of(context).mut2,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
@@ -4025,12 +4562,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     onPressed: () async {
                       final nav = Navigator.of(context);
-                      final done =
-                          await showEnableStaffSystemDialog(context, ref);
+                      final done = await showEnableStaffSystemDialog(
+                        context,
+                        ref,
+                      );
                       if (done && mounted) nav.maybePop();
                     },
-                    icon: const Icon(Icons.admin_panel_settings_rounded,
-                        size: 18),
+                    icon: const Icon(
+                      Icons.admin_panel_settings_rounded,
+                      size: 18,
+                    ),
                     label: const Text('تفعيل نظام الموظفين'),
                   ),
                 ),
@@ -4049,7 +4590,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 _secH('المستخدمون والصلاحيات'),
                 Text(
                   'حسابات موظفي الاستعلامات وصلاحياتهم وكلمات مرورهم',
-                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: GlassColors.of(context).mut2,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -4081,7 +4625,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         style: FilledButton.styleFrom(
                           backgroundColor: GlassColors.of(context).goldDark,
                           foregroundColor: GlassColors.active(context)
-                    ? GlassColors.of(context).inkInverse : Colors.white,
+                              ? GlassColors.of(context).inkInverse
+                              : Colors.white,
                         ),
                         onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -4108,8 +4653,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     onPressed: () async {
                       final nav = Navigator.of(context);
-                      final done =
-                          await showDisableStaffSystemDialog(context, ref);
+                      final done = await showDisableStaffSystemDialog(
+                        context,
+                        ref,
+                      );
                       if (done && mounted) nav.maybePop();
                     },
                     icon: const Icon(Icons.person_off_rounded, size: 18),
@@ -4124,13 +4671,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _glass(
             child: Row(
               children: [
-                Icon(Icons.lock_person_rounded,
-                    size: 18, color: GlassColors.of(context).mut2),
+                Icon(
+                  Icons.lock_person_rounded,
+                  size: 18,
+                  color: GlassColors.of(context).mut2,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'إدارة الموظفين والصلاحيات متاحة لحساب الإدارة فقط.',
-                    style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: GlassColors.of(context).mut,
+                    ),
                   ),
                 ),
               ],
@@ -4232,7 +4785,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               // Local only: never overwrite the user's classic dental_theme.
               try {
                 metaSet('dental_phone_glass', value ? 'true' : 'false');
-              } catch (_) {/* Preference writes are best effort. */}
+              } catch (_) {
+                /* Preference writes are best effort. */
+              }
               ref.read(phoneGlassProvider.notifier).state = value;
             },
             key: const Key('set-phone-glass-theme'),
@@ -4248,7 +4803,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 _secH('موقع شريط التبويبات'),
                 Text(
                   'تحديد مكان شريط التبويبات (الرئيسية ← الحجوزات): في الأعلى أو في الأسفل',
-                  style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: GlassColors.of(context).mut2,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Row(
@@ -4289,7 +4847,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 'طريقة عرض رقم السن في المخطط والتقارير — Palmer '
                 '(رقم داخل زاوية الربع) أو FDI (رقمان حسب ISO 3950). '
                 'لا يغيّر أي بيانات محفوظة، ويُطبَّق على أجهزة العيادة كلها.',
-                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
               const SizedBox(height: 6),
               Row(
@@ -4327,7 +4888,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               _secH('العرض والتوقيت'),
               Text(
                 'نظام الوقت والأرقام وفاصل الفترة — تسري على كل التطبيق',
-                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
               const SizedBox(height: 8),
               Text(
@@ -4426,7 +4990,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(height: 2),
               Text(
                 'ما قبلها «صباحي» وما بعدها «مسائي» في جدول دخل اليوم.',
-                style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
             ],
           ),
@@ -4528,7 +5095,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   Expanded(
                     child: Text(
                       'مزامنة تلقائية',
-                      style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: GlassColors.of(context).mut,
+                      ),
                     ),
                   ),
                   Switch(
@@ -4547,7 +5117,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 children: [
                   Text(
                     'كل: ',
-                    style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: GlassColors.of(context).mut,
+                    ),
                   ),
                   Expanded(
                     child: TextField(
@@ -4562,7 +5135,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   Text(
                     ' دقيقة ',
-                    style: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: GlassColors.of(context).mut,
+                    ),
                   ),
                   FilledButton(
                     key: const Key('syncmin-save'),
@@ -4586,7 +5162,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               Text(
                 'أقصى فاصل بين مزامنتين في الخمول — أي نشاط أو فتح '
                 'للتطبيق يزامن فوراً خلال ثوانٍ',
-                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: GlassColors.of(context).mut2,
+                ),
               ),
               const SizedBox(height: 6),
               SizedBox(
@@ -4631,7 +5210,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         children: [
           Text(
             'استخدم {name} لاسم المريض و {center} لاسم العيادة',
-            style: TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut2),
+            style: TextStyle(
+              fontSize: 11.5,
+              color: GlassColors.of(context).mut2,
+            ),
           ),
           const SizedBox(height: 6),
           for (var i = 0; i < waTpls.length; i++)
@@ -4773,11 +5355,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           width: 24,
                           height: 24,
                           decoration: BoxDecoration(
-                            color: GlassColors.of(context).red.withValues(alpha: .10),
+                            color: GlassColors.of(
+                              context,
+                            ).red.withValues(alpha: .10),
                             shape: BoxShape.circle,
                           ),
-                          child: Icon(Icons.close_rounded,
-                              size: 13, color: GlassColors.of(context).red),
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 13,
+                            color: GlassColors.of(context).red,
+                          ),
                         ),
                         onPressed: () => setState(() {
                           labCtls[i].dispose();
@@ -4858,115 +5445,142 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             children: [
               _secH('أنواع التركيبات وأسعارها — لكل مختبر'),
               // م162 — اختيار المختبر الذي تُحرَّر أنواعه + نسخ من آخر.
-              Builder(builder: (context) {
-                final labNames = [
-                  for (final c in labCtls)
-                    if (c.text.trim().isNotEmpty) c.text.trim(),
-                ];
-                if (labNames.isEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Text('أضف مختبراً أولاً من القائمة أعلاه',
+              Builder(
+                builder: (context) {
+                  final labNames = [
+                    for (final c in labCtls)
+                      if (c.text.trim().isNotEmpty) c.text.trim(),
+                  ];
+                  if (labNames.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Text(
+                        'أضف مختبراً أولاً من القائمة أعلاه',
                         style: TextStyle(
-                            fontSize: 11.5, color: GlassColors.of(context).mut2)),
-                  );
-                }
-                if (labTypesEditLab.isEmpty ||
-                    !labNames.contains(labTypesEditLab)) {
-                  // م430/ب — يفتح على المختبر الافتراضي المحفوظ (الذي يقرأه
-                  // زر +) إن وُجد — فالموضعان يُظهران نفس القائمة دائماً.
-                  final def = '${ref.read(appConfigProvider)['defaultLab'] ?? ''}'.trim();
-                  labTypesEditLab = def.isNotEmpty && labNames.contains(def)
-                      ? def
-                      : labNames.first;
-                }
-                // م430/ج — 🔴 **الأنواع تظهر فوراً عند فتح القسم** (بلاغ
-                // المالك: «لازم تظهر أنواعها فوراً بدون ما أضغط على اسم
-                // العيادة»). كانت تُحمَّل فقط عند **تغيير** المختبر
-                // (onChanged) فتبقى القائمةُ فارغةً عند الفتح حتى تضغط.
-                // فنحمّلها فوراً إن كانت فارغةً — أول فتحٍ يملؤها.
-                if (labTypeCtls.isEmpty) {
-                  _loadLabTypeCtls(
-                      ref.read(appConfigProvider), labTypesEditLab);
-                }
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Row(children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        key: const Key('labtypes-lab'),
-                        isExpanded: true,
-                        initialValue: labTypesEditLab,
-                        decoration: const InputDecoration(
-                            isDense: true, labelText: 'المختبر'),
-                        items: [
-                          for (final l in labNames)
-                            DropdownMenuItem(
-                                value: l,
-                                child: Text(l,
-                                    style:
-                                        const TextStyle(fontSize: 12))),
-                        ],
-                        onChanged: (v) => setState(() {
-                          labTypesEditLab = v ?? labNames.first;
-                          _loadLabTypeCtls(
-                              ref.read(appConfigProvider),
-                              labTypesEditLab);
-                          // م430/ب — 🔴 **نفس المختبر دائماً** (قرار المالك):
-                          // المختبرُ المختارُ هنا يُحفظ «المختبرَ الافتراضيَّ»
-                          // فيقرأه زر + في «زيارة جديدة» — فالإعداداتُ وزرُ +
-                          // يُظهران نفسَ الأنواع دائماً، مهما كان مختبرُ
-                          // النموذج. بلا هذا كانا يقرآن مختبرَين مختلفين
-                          // فيظهر النوعُ نفسُه بشكلٍ مختلف.
-                          _update((c) => {...c, 'defaultLab': labTypesEditLab});
-                        }),
+                          fontSize: 11.5,
+                          color: GlassColors.of(context).mut2,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    // م162 — اقتراح المساعد: نسخ أنواع مختبرٍ آخر.
-                    PopupMenuButton<String>(
-                      key: const Key('labtypes-copy'),
-                      tooltip: 'نسخ الأنواع من مختبر آخر',
-                      icon: Icon(Icons.copy_all_rounded,
-                          size: 17, color: GlassColors.of(context).goldDark),
-                      onSelected: (from) => setState(() {
-                        final cfg0 = ref.read(appConfigProvider);
-                        final byLab = cfg0['labTypesByLab'];
-                        List src = const [];
-                        if (byLab is Map && byLab[from] is List) {
-                          src = byLab[from] as List;
-                        } else if (cfg0['labTypes'] is List) {
-                          src = cfg0['labTypes'] as List;
-                        }
-                        for (final (a, b) in labTypeCtls) {
-                          a.dispose();
-                          b.dispose();
-                        }
-                        labTypeCtls = [
-                          for (final t in src)
-                            if (t is Map)
-                              (
-                                TextEditingController(
-                                    text: '${t['name'] ?? ''}'),
-                                TextEditingController(
-                                    text: jsNumOr0(t['defaultPrice'])
-                                        .toStringAsFixed(0)),
-                              ),
-                        ];
-                      }),
-                      itemBuilder: (context) => [
-                        for (final l in labNames)
-                          if (l != labTypesEditLab)
-                            PopupMenuItem(
-                                value: l,
-                                child: Text('نسخ من: $l',
-                                    style: const TextStyle(
-                                        fontSize: 12))),
+                    );
+                  }
+                  if (labTypesEditLab.isEmpty ||
+                      !labNames.contains(labTypesEditLab)) {
+                    // م430/ب — يفتح على المختبر الافتراضي المحفوظ (الذي يقرأه
+                    // زر +) إن وُجد — فالموضعان يُظهران نفس القائمة دائماً.
+                    final def =
+                        '${ref.read(appConfigProvider)['defaultLab'] ?? ''}'
+                            .trim();
+                    labTypesEditLab = def.isNotEmpty && labNames.contains(def)
+                        ? def
+                        : labNames.first;
+                  }
+                  // م430/ج — 🔴 **الأنواع تظهر فوراً عند فتح القسم** (بلاغ
+                  // المالك: «لازم تظهر أنواعها فوراً بدون ما أضغط على اسم
+                  // العيادة»). كانت تُحمَّل فقط عند **تغيير** المختبر
+                  // (onChanged) فتبقى القائمةُ فارغةً عند الفتح حتى تضغط.
+                  // فنحمّلها فوراً إن كانت فارغةً — أول فتحٍ يملؤها.
+                  if (labTypeCtls.isEmpty) {
+                    _loadLabTypeCtls(
+                      ref.read(appConfigProvider),
+                      labTypesEditLab,
+                    );
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            key: const Key('labtypes-lab'),
+                            isExpanded: true,
+                            initialValue: labTypesEditLab,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'المختبر',
+                            ),
+                            items: [
+                              for (final l in labNames)
+                                DropdownMenuItem(
+                                  value: l,
+                                  child: Text(
+                                    l,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                            ],
+                            onChanged: (v) => setState(() {
+                              labTypesEditLab = v ?? labNames.first;
+                              _loadLabTypeCtls(
+                                ref.read(appConfigProvider),
+                                labTypesEditLab,
+                              );
+                              // م430/ب — 🔴 **نفس المختبر دائماً** (قرار المالك):
+                              // المختبرُ المختارُ هنا يُحفظ «المختبرَ الافتراضيَّ»
+                              // فيقرأه زر + في «زيارة جديدة» — فالإعداداتُ وزرُ +
+                              // يُظهران نفسَ الأنواع دائماً، مهما كان مختبرُ
+                              // النموذج. بلا هذا كانا يقرآن مختبرَين مختلفين
+                              // فيظهر النوعُ نفسُه بشكلٍ مختلف.
+                              _update(
+                                (c) => {...c, 'defaultLab': labTypesEditLab},
+                              );
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        // م162 — اقتراح المساعد: نسخ أنواع مختبرٍ آخر.
+                        PopupMenuButton<String>(
+                          key: const Key('labtypes-copy'),
+                          tooltip: 'نسخ الأنواع من مختبر آخر',
+                          icon: Icon(
+                            Icons.copy_all_rounded,
+                            size: 17,
+                            color: GlassColors.of(context).goldDark,
+                          ),
+                          onSelected: (from) => setState(() {
+                            final cfg0 = ref.read(appConfigProvider);
+                            final byLab = cfg0['labTypesByLab'];
+                            List src = const [];
+                            if (byLab is Map && byLab[from] is List) {
+                              src = byLab[from] as List;
+                            } else if (cfg0['labTypes'] is List) {
+                              src = cfg0['labTypes'] as List;
+                            }
+                            for (final (a, b) in labTypeCtls) {
+                              a.dispose();
+                              b.dispose();
+                            }
+                            labTypeCtls = [
+                              for (final t in src)
+                                if (t is Map)
+                                  (
+                                    TextEditingController(
+                                      text: '${t['name'] ?? ''}',
+                                    ),
+                                    TextEditingController(
+                                      text: jsNumOr0(
+                                        t['defaultPrice'],
+                                      ).toStringAsFixed(0),
+                                    ),
+                                  ),
+                            ];
+                          }),
+                          itemBuilder: (context) => [
+                            for (final l in labNames)
+                              if (l != labTypesEditLab)
+                                PopupMenuItem(
+                                  value: l,
+                                  child: Text(
+                                    'نسخ من: $l',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                          ],
+                        ),
                       ],
                     ),
-                  ]),
-                );
-              }),
+                  );
+                },
+              ),
               for (var i = 0; i < labTypeCtls.length; i++)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 2),
@@ -5004,11 +5618,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           width: 24,
                           height: 24,
                           decoration: BoxDecoration(
-                            color: GlassColors.of(context).red.withValues(alpha: .10),
+                            color: GlassColors.of(
+                              context,
+                            ).red.withValues(alpha: .10),
                             shape: BoxShape.circle,
                           ),
-                          child: Icon(Icons.close_rounded,
-                              size: 13, color: GlassColors.of(context).red),
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 13,
+                            color: GlassColors.of(context).red,
+                          ),
                         ),
                         onPressed: () => _deleteLabType(i),
                       ),
@@ -5089,7 +5708,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         'labTypesByLab': {
                           ...(c['labTypesByLab'] is Map
                               ? Map<String, Object?>.from(
-                                  c['labTypesByLab'] as Map)
+                                  c['labTypesByLab'] as Map,
+                                )
                               : <String, Object?>{}),
                           labTypesEditLab: [
                             for (final (nameCtl, priceCtl) in labTypeCtls)
@@ -5157,9 +5777,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             FilledButton(
               key: const Key('logout-confirm'),
-              style: FilledButton.styleFrom(backgroundColor: GlassColors.of(context).red,
-                  foregroundColor: GlassColors.active(context)
-                      ? GlassColors.of(context).inkInverse : null),
+              style: FilledButton.styleFrom(
+                backgroundColor: GlassColors.of(context).red,
+                foregroundColor: GlassColors.active(context)
+                    ? GlassColors.of(context).inkInverse
+                    : null,
+              ),
               onPressed: () => Navigator.pop(context, true),
               child: const Text('تسجيل الخروج'),
             ),
@@ -5194,12 +5817,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       barrierDismissible: false,
       builder: (dctx) => StatefulBuilder(
         builder: (dctx, setSt) => AlertDialog(
-          title: Row(children: [
-            Icon(Icons.warning_amber_rounded,
-                color: GlassColors.of(context).red, size: 22),
-            SizedBox(width: 8),
-            Expanded(child: Text('خروج نهائي — مسح كل البيانات')),
-          ]),
+          title: Row(
+            children: [
+              Icon(
+                Icons.warning_amber_rounded,
+                color: GlassColors.of(context).red,
+                size: 22,
+              ),
+              SizedBox(width: 8),
+              Expanded(child: Text('خروج نهائي — مسح كل البيانات')),
+            ],
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -5233,9 +5861,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             FilledButton(
               key: const Key('wipe-confirm-btn'),
               style: FilledButton.styleFrom(
-                  backgroundColor: GlassColors.of(context).red,
-                  foregroundColor: GlassColors.active(context)
-                      ? GlassColors.of(context).inkInverse : null),
+                backgroundColor: GlassColors.of(context).red,
+                foregroundColor: GlassColors.active(context)
+                    ? GlassColors.of(context).inkInverse
+                    : null,
+              ),
               onPressed: ctl.text.trim() == phrase
                   ? () => Navigator.pop(dctx, true)
                   : null,
@@ -5285,44 +5915,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<String?> _pendingUploadsLogoutDialog(int count) {
     final ro = _readonlyPendingCount();
     return showDialog<String>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('تسجيل الخروج'),
-      content: Text(
-        ro == 0
-            ? 'لديك $count ${count == 1 ? 'صورة' : 'صور'} بانتظار الرفع.'
-            : ro == count
-                ? 'لديك $count ${count == 1 ? 'صورة' : 'صور'} بانتظار الرفع '
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('تسجيل الخروج'),
+        content: Text(
+          ro == 0
+              ? 'لديك $count ${count == 1 ? 'صورة' : 'صور'} بانتظار الرفع.'
+              : ro == count
+              ? 'لديك $count ${count == 1 ? 'صورة' : 'صور'} بانتظار الرفع '
                     'كلها لعيادات قراءة فقط — لا يمكن رفعها ضمن خطتك، '
                     'ويمكن حذفها والخروج (بياناتك الأخرى محفوظة).'
-                : 'لديك $count صور بانتظار الرفع، منها $ro لعيادات قراءة '
+              : 'لديك $count صور بانتظار الرفع، منها $ro لعيادات قراءة '
                     'فقط لا يمكن رفعها — سيُرفع الممكن ويُعرض حسم الباقي.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, 'cancel'),
-          child: const Text('إلغاء'),
         ),
-        TextButton(
-          key: const Key('logout-delete-imgs'),
-          onPressed: () => Navigator.pop(context, 'delete'),
-          child: Text(
-            'حذف وخروج',
-            style: TextStyle(color: GlassColors.of(context).red),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'cancel'),
+            child: const Text('إلغاء'),
           ),
-        ),
-        FilledButton(
-          key: const Key('logout-upload-imgs'),
-          onPressed: () => Navigator.pop(context, 'upload'),
-          child: const Text('رفع ثم خروج'),
-        ),
-      ],
-    ),
-   );
+          TextButton(
+            key: const Key('logout-delete-imgs'),
+            onPressed: () => Navigator.pop(context, 'delete'),
+            child: Text(
+              'حذف وخروج',
+              style: TextStyle(color: GlassColors.of(context).red),
+            ),
+          ),
+          FilledButton(
+            key: const Key('logout-upload-imgs'),
+            onPressed: () => Navigator.pop(context, 'upload'),
+            child: const Text('رفع ثم خروج'),
+          ),
+        ],
+      ),
+    );
   }
 
-  Future<void> _runLogout(String action,
-      {required bool cloud, bool factoryReset = false}) async {
+  Future<void> _runLogout(
+    String action, {
+    required bool cloud,
+    bool factoryReset = false,
+  }) async {
     final navigator = Navigator.of(context);
     // شاشة حجب أثناء المعالجة (لا يمكن الإلغاء).
     showDialog<void>(
@@ -5357,9 +5990,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         // تُبقي «جارٍ تجهيز الخروج...» معلقاً للأبد على الكمبيوتر
         // (الحوار barrierDismissible: false ولا مخرجَ آخر).
         await queue?.drainNow().timeout(
-              const Duration(seconds: 90),
-              onTimeout: () => throw Exception('drain timeout'),
-            );
+          const Duration(seconds: 90),
+          onTimeout: () => throw Exception('drain timeout'),
+        );
         var remaining = ref.read(pendingXrayUploadsProvider);
         // م193 — بقايا الرفع كلها لعيادات قراءة-فقط (لا تُرفع أبداً):
         // اعرض حسمها بدل خروجٍ فاشلٍ غامض — حذفٌ محلي (لم تصل الخادم
@@ -5384,9 +6017,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   FilledButton(
                     key: const Key('logout-delete-ro'),
                     style: FilledButton.styleFrom(
-                        backgroundColor: GlassColors.of(context).red,
-                  foregroundColor: GlassColors.active(context)
-                      ? GlassColors.of(context).inkInverse : null),
+                      backgroundColor: GlassColors.of(context).red,
+                      foregroundColor: GlassColors.active(context)
+                          ? GlassColors.of(context).inkInverse
+                          : null,
+                    ),
                     onPressed: () => Navigator.pop(dctx, true),
                     child: const Text('حذف وخروج'),
                   ),
@@ -5467,7 +6102,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final s = ref.read(syncEngineProvider).getEngineStatus();
       pending = s.pending;
       quarantined = s.quarantined;
-    } catch (_) {/* وضع محلي أو محرك غير جاهز */}
+    } catch (_) {
+      /* وضع محلي أو محرك غير جاهز */
+    }
     final parts = <String>[
       if (pending > 0) '$pending بانتظار الرفع',
       if (quarantined > 0) '$quarantined متوقفاً بعد محاولات فاشلة',
@@ -5484,15 +6121,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       onAction: quarantined == 0
           ? null
           : () async {
-                try {
-                  final r = await ref
-                      .read(syncEngineProvider)
-                      .retryFailedAndSync();
-                  if (mounted) {
-                    _snack(r.ok
+              try {
+                final r = await ref
+                    .read(syncEngineProvider)
+                    .retryFailedAndSync();
+                if (mounted) {
+                  _snack(
+                    r.ok
                         ? 'تم الإرسال — أعد تسجيل الخروج الآن'
-                        : 'ما زال الإرسال متعذراً — تحقق من الاتصال');
-                  }
+                        : 'ما زال الإرسال متعذراً — تحقق من الاتصال',
+                  );
+                }
               } catch (_) {
                 if (mounted) _snack('ما زال الإرسال متعذراً');
               }
@@ -5536,7 +6175,9 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
       Icons.warning_amber_rounded,
     ),
     StorageLevel.warn80 => (
-      (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFD97706)),
+      (GlassColors.active(context)
+          ? GlassColors.of(context).orange
+          : const Color(0xFFD97706)),
       'التخزين تجاوز ٨٠٪ — يُنصح بحذف صور قديمة قريباً.',
       Icons.warning_amber_rounded,
     ),
@@ -5684,7 +6325,9 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
                   fontSize: 11,
                   height: 1.6,
                   fontWeight: FontWeight.w700,
-                  color: (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB8860B)),
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).orange
+                      : const Color(0xFFB8860B)),
                 ),
               ),
             ),
@@ -5698,7 +6341,10 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
               key: const Key('storage-card-estimated'),
               '${meter.unsizedFiles} صورة قديمة محسوبة بالتقدير '
               '(متوسط صور حسابك) — تتحول إلى قياسٍ دقيق تدريجياً.',
-              style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
+              style: TextStyle(
+                fontSize: 11,
+                color: GlassColors.of(context).mut,
+              ),
             ),
           ],
           // م192/ج — تفصيل الحصة حين توجد مساحة إضافية من مزوّد الخدمة:
@@ -5709,7 +6355,10 @@ class _StorageQuotaCardState extends ConsumerState<_StorageQuotaCard> {
               key: const Key('storage-card-breakdown'),
               'الأساسية ${humanBytesAr(meter.baseMb * 1048576)} + إضافية '
               '${humanBytesAr(meter.extraMb * 1048576)} = ${humanBytesAr(quota)}',
-              style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
+              style: TextStyle(
+                fontSize: 11,
+                color: GlassColors.of(context).mut,
+              ),
             ),
           ],
         ],

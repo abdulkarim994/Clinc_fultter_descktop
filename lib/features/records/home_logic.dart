@@ -11,8 +11,11 @@
 library;
 
 import '../../core/locked_services.dart' show isDocumentationOnly;
+import '../../core/utils/ar_normalize.dart' show normAr;
 import '../../core/utils/js_compat.dart';
+import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/repositories/patients_repository.dart' show resolvePid;
+import '../../data/repositories/repositories.dart' show Repositories;
 import '../appointments/appointments_logic.dart' show fuzzyMatch;
 
 
@@ -451,6 +454,422 @@ String normPhoneDigits(String? p) {
   if (d.startsWith('218')) d = d.substring(3);
   d = d.replaceFirst(RegExp(r'^0+'), '');
   return d;
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+//  م470 — اقتراحاتُ «زيارة جديدة» بالفهرس، **بالناتج نفسِه حرفياً**
+// ══════════════════════════════════════════════════════════════════════════
+//
+//  كان المصدرُ `moneyTablesProvider`: الجداولُ الثلاثةُ كاملةً (≈ 1.1 مليون
+//  صفٍّ بعد عشر سنين) لأجل ثمانيةِ اقتراحات. والقاعدةُ هنا: **SQL يجلب
+//  مجموعةً أعمَّ مضمونة، ثم [localNameSearch]/[phoneFirstSearch] نفسُهما
+//  تحكمان عليها بلا تعديل** — فالترتيبُ والقصُّ بثمانيةٍ من الأصل حرفياً.
+//
+//  🔴 ولماذا لا فهرسُ الثلاثيات (`patients_tri`): يغطّي جدولَ المرضى وحدَه،
+//  والاقتراحُ يُبنى من أسماء السجلات/التركيبات/الديون. وصفُّ المريض **غيرُ
+//  مضمونٍ** لكلِّ اسم: ردمُ الهوية في الهجرات يُنشئه لمن له هاتفٌ فقط
+//  (`p:%`)، وصفوفُ Vue/المزامنة القديمة تسبقه. فالاعتمادُ عليه يُخفي مرضى.
+//
+//  ⇒ **دليلُ أسماءٍ من فهرس `idx_*_jname` نفسِه** (مسحُ فهرسٍ مُغطٍّ: لا
+//  كتلةَ تُقرأ ولا خريطةَ Dart لكلِّ صف)، مذكَّرٌ بنبضات البيانات التي كان
+//  المصدرُ الكاملُ يُبطَل بها. ولكلِّ قيمةِ اسمٍ أصغرُ rowid في كلِّ جدول.
+
+/// اسمُ عمودِ rowid المستعار في الجلب المقصور — يُنزع قبل تسليم الصف.
+const _kRid = '__m470_rid';
+
+/// قيمةُ اسمٍ مميّزةٌ في الدليل (كما يعيدها `json_extract`).
+class _NameEntry {
+  _NameEntry(this.value)
+      : str = '$value',
+        // غيرُ النصّ (رقمٌ، `true` تصير 1…) أو نصُّ كائنٍ/مصفوفة: نصُّه في
+        // Dart قد يخالف نصَّ SQL ⇒ «مرشَّحٌ دائماً» ويحكم الصفُّ المدموج.
+        wild = value is! String ||
+            value.startsWith('{') ||
+            value.startsWith('[');
+
+  final Object value;
+  final String str;
+  final bool wild;
+  late final String norm = normAr(str);
+
+  /// أصغرُ rowid للقيمة في [records, prosthetics, debts] — **حدٌّ أدنى**:
+  /// يشمل المحذوفَ وحسابَ غيرِ المالك (الفهرسُ لا يعرفهما)، فالموضعُ
+  /// الفعليُّ (أولُ صفٍّ مؤهَّل) لا يسبقه أبداً.
+  final mins = List<int?>.filled(3, null);
+
+  /// (الجدول، rowid) — ترتيبُ الأصل: السجلاتُ ثم التركيباتُ ثم الديون.
+  (int, int) get lowerBound {
+    if (wild) return (-1, 0);
+    for (var t = 0; t < 3; t++) {
+      final m = mins[t];
+      if (m != null) return (t, m);
+    }
+    return (3, 0);
+  }
+}
+
+int _cmpPos((int, int) a, (int, int) b) =>
+    a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2.compareTo(b.$2);
+
+class _NameDir {
+  _NameDir(this.entries, this.byStr, this.clinicCol);
+  final List<_NameEntry> entries;
+  final Map<String, List<_NameEntry>> byStr;
+
+  /// هل لكلِّ جدولٍ عمودُ `clinic`؟ (يحدد صيغةَ مرشِّح العيادة الأعمّ).
+  final List<bool> clinicCol;
+}
+
+/// دليلُ الهواتف: قيمُ `$.phone` بصيغتها المطبَّعة ← rowid صفوفها لكلِّ جدول.
+class _PhoneDir {
+  _PhoneDir(this.byNorm, this.wild);
+
+  /// normPhoneDigits(القيمة) ← [ids للسجلات، للتركيبات، للديون].
+  final Map<String, List<List<String>>> byNorm;
+
+  /// قيمٌ لا يُضمن تطابقُ نصِّها بين SQL وDart (عشريٌّ/كائن) ⇒ تُجلب دائماً.
+  final List<List<String>> wild;
+}
+
+/// م470 — **اقتراحاتُ الاسم والهاتف لشاشة الإدخال** بلا الجداول الكاملة.
+///
+/// تُنشأ لكلِّ شاشة (حالتها) فتُحرَّر معها، وتُذكِّر دليلَيها بمفتاح
+/// [revKey] (نبضاتُ البيانات + الحساب) — نفسُ حدِّ تقادمِ المصدر القديم.
+/// وأيُّ فشلٍ في SQL (فهرسٌ مفقود، عمودٌ غيرُ متوقَّع) ⇒ المسارُ القديمُ
+/// حرفياً على `getAll()` — لا فراغٌ كاذب.
+class EntrySuggestIndex {
+  EntrySuggestIndex(this.repos);
+
+  final Repositories repos;
+  LocalDb get _db => repos.db;
+
+  static const tables = ['records', 'prosthetics', 'debts'];
+
+  Object? _nameKey;
+  _NameDir? _names;
+  Object? _phoneKey;
+  _PhoneDir? _phones;
+
+  /// عددُ مرّات السقوط إلى المسار القديم — للاختبار والقياس.
+  int fallbacks = 0;
+
+  /// عددُ قيمِ الأسماء التي جُلبت صفوفُها في آخر بحث — للاختبار والقياس.
+  int lastExamined = 0;
+
+  /// نظيرُ [localNameSearch] حرفياً (الناتجُ نفسُه صفاً بصف وترتيباً).
+  List<PatientSuggestion> names(
+    String q, {
+    required String selectedClinic,
+    required Object? revKey,
+  }) {
+    try {
+      return _namesIndexed(q, selectedClinic, revKey);
+    } catch (_) {
+      fallbacks++;
+      return localNameSearch(
+        q,
+        selectedClinic: selectedClinic,
+        records: repos.records.getAll().cast<JMap>(),
+        prosthetics: repos.prosthetics.getAll().cast<JMap>(),
+        debts: repos.debts.getAll().cast<JMap>(),
+      );
+    }
+  }
+
+  /// نظيرُ [phoneFirstSearch] حرفياً.
+  List<PatientSuggestion> phones(
+    String phone, {
+    required String selectedClinic,
+    required Object? revKey,
+  }) {
+    // نفسُ حارس الأصل قبل أيِّ قراءة: أقلُّ من ثلاثة أرقامٍ ⇒ لا شيء.
+    if (normPhoneDigits(phone).length < 3) return const [];
+    try {
+      return _phonesIndexed(phone, selectedClinic, revKey);
+    } catch (_) {
+      fallbacks++;
+      return phoneFirstSearch(
+        phone,
+        selectedClinic: selectedClinic,
+        records: repos.records.getAll().cast<JMap>(),
+        prosthetics: repos.prosthetics.getAll().cast<JMap>(),
+        debts: repos.debts.getAll().cast<JMap>(),
+      );
+    }
+  }
+
+  // ── الأدلّة ─────────────────────────────────────────────────────────────
+
+  Set<String> _columns(String table) {
+    final cols = {
+      for (final r in _db.query('PRAGMA table_info($table)')) '${r['name']}',
+    };
+    // م470 — لا أعمدةَ = جدولٌ لا نعرفه (أو قاعدةٌ لا تنفّذ SQL) ⇒ الصمتُ
+    // هنا فراغٌ كاذب، فالمسارُ القديم.
+    if (!cols.contains('data')) throw StateError('no $table.data');
+    return cols;
+  }
+
+  _NameDir _nameDir(Object? revKey) {
+    final key = (revKey, _db.getOwnerUid());
+    final cached = _names;
+    if (cached != null && _nameKey == key) return cached;
+    final clinicCol = <bool>[];
+    final byValue = <Object, _NameEntry>{};
+    for (var t = 0; t < 3; t++) {
+      final cols = _columns(tables[t]);
+      // الاسمُ في الكتلة وحدَها شرطُ البرهان (prepareForStorage) — عمودٌ
+      // باسم `name` يعني أنّ الصفَّ المدموج قد يأخذه ⇒ المسارُ القديم.
+      if (cols.contains('name')) throw StateError('name column');
+      clinicCol.add(cols.contains('clinic'));
+      // بلا شرطٍ على `_deleted`/الحساب عمداً: كي يبقى المسحُ في الفهرس
+      // المُغطّي وحدَه — والزائدُ حدٌّ أدنى أصغرُ لا اسمٌ مفقود.
+      // م470 — 🔴 الاستعلامُ الفرعيُّ بـ`ORDER BY` مقصود: الصيغةُ المسطَّحة
+      // (`SELECT json_extract(..), MIN(rowid) .. GROUP BY 1`) ليست مُغطّاة —
+      // «العمودُ العاري» مع `MIN` يقرأ الكتلةَ مرّةً لكلِّ اسمٍ مميّز (مقيس:
+      // 295←34 مث لعشرين ألف اسم). والـ`ORDER BY` يمنع التسطيحَ فيُمسح
+      // الفهرسُ وحدَه (`COVERING INDEX` — يحرسه اختبارُ م470).
+      for (final r in _db.query(
+        'SELECT v, MIN(rid) AS m FROM ('
+        "SELECT json_extract(data, '\$.name') AS v, rowid AS rid "
+        'FROM ${tables[t]} ORDER BY 1) GROUP BY v',
+      )) {
+        final v = r['v'];
+        final m = r['m'];
+        if (v == null || m is! int) continue;
+        byValue.putIfAbsent(v, () => _NameEntry(v)).mins[t] = m;
+      }
+    }
+    final entries = byValue.values.toList();
+    final byStr = <String, List<_NameEntry>>{};
+    for (final e in entries) {
+      (byStr[e.str] ??= []).add(e);
+    }
+    _nameKey = key;
+    return _names = _NameDir(entries, byStr, clinicCol);
+  }
+
+  _PhoneDir _phoneDir(Object? revKey) {
+    final key = (revKey, _db.getOwnerUid());
+    final cached = _phones;
+    if (cached != null && _phoneKey == key) return cached;
+    final byNorm = <String, List<List<String>>>{};
+    final wild = [<String>[], <String>[], <String>[]];
+    for (var t = 0; t < 3; t++) {
+      if (_columns(tables[t]).contains('phone')) {
+        throw StateError('phone column');
+      }
+      // م470 — مسحُ **فهرسٍ مُغطٍّ** (`idx_<t>_jphone` الجزئيّ، مرتّبٌ بالقيمة
+      // فلا شجرةَ تجميعٍ مؤقّتة): مقيسٌ على 300 ألف صفّ 269 مث مقابل 1,109
+      // لمسحِ الكتل. ولذلك **بلا** `_deleted`/شرطِ الحساب هنا (عمودان خارج
+      // الفهرس يُسقطان التغطية): الدليلُ مجموعةٌ أعمّ، والجلبُ في
+      // [_rowsWhereIn] يطبّقهما على كلِّ صفّ ⇒ العضويةُ هي عضويةُ getAll.
+      //
+      // والتصنيفُ بنوع القيمة في دارت بدل `json_type` (يحتاج الكتلة):
+      // النصُّ الصِّرف والعددُ الصحيح نصُّهما في SQL = نصُّهما في دارت.
+      // و`true/false` تعودان 1/0 ⇒ أقلُّ من ثلاثة أرقام فتُتخطّيان — كما لا
+      // تطابق `'true'` شيئاً في الأصل. وكلُّ ما سواهما (عشريٌّ، كائنٌ أو
+      // مصفوفةٌ تعود نصَّ JSON، أو نصٌّ يبدأ بهما) ⇒ «مرشَّحٌ دائماً».
+      for (final r in _db.query(
+        'SELECT v, group_concat(rid) AS ids FROM ('
+        "SELECT json_extract(data, '\$.phone') AS v, rowid AS rid "
+        'FROM ${tables[t]} INDEXED BY idx_${tables[t]}_jphone '
+        "WHERE json_extract(data, '\$.phone') IS NOT NULL ORDER BY 1"
+        ') GROUP BY v',
+      )) {
+        final v = r['v'];
+        final ids = '${r['ids'] ?? ''}';
+        if (ids.isEmpty) continue;
+        final exact = v is int ||
+            (v is String && !v.startsWith('{') && !v.startsWith('['));
+        if (exact) {
+          final k = normPhoneDigits('$v');
+          // أقلُّ من ثلاثةٍ لا يساوي أبداً هاتفاً مطبَّعاً مقبولاً.
+          if (k.length < 3) continue;
+          (byNorm[k] ??= [<String>[], <String>[], <String>[]])[t].add(ids);
+        } else {
+          wild[t].add(ids);
+        }
+      }
+    }
+    _phoneKey = key;
+    return _phones = _PhoneDir(byNorm, wild);
+  }
+
+  // ── الجلب المقصور ───────────────────────────────────────────────────────
+
+  /// صفوفٌ **بعضويةِ getAll نفسِها** (`_deleted = 0` + شرطُ الحساب) يطابق
+  /// فيها [expr] إحدى [values]، مع rowid كلٍّ منها، مرتّبةً بـrowid عبر
+  /// الدفعات كلِّها — وهو ترتيبُ getAll الفعليّ (مسحُ الجدول).
+  List<(int, JMap)> _rowsWhereIn(
+    int t,
+    String expr,
+    List<Object?> values, {
+    String andSql = '',
+    List<Object?> andParams = const [],
+  }) {
+    final oc = _db.ownerClause();
+    final out = <(int, JMap)>[];
+    const chunk = 400;
+    for (var i = 0; i < values.length; i += chunk) {
+      final slice = values.sublist(
+          i, i + chunk > values.length ? values.length : i + chunk);
+      final marks = List.filled(slice.length, '?').join(',');
+      for (final r in _db.query(
+        'SELECT rowid AS $_kRid, * FROM ${tables[t]} WHERE _deleted = 0 '
+        'AND $expr IN ($marks)$andSql${oc.sql}',
+        [...slice, ...andParams, ...oc.params],
+      )) {
+        final rid = r.remove(_kRid);
+        if (rid is! int) continue;
+        out.add((rid, parseRowDataInPlace(r)));
+      }
+    }
+    out.sort((a, b) => a.$1.compareTo(b.$1));
+    return out;
+  }
+
+  /// مرشِّحُ عيادةٍ **أعمّ** من شرط الأصل `r['clinic'] != selectedClinic`
+  /// على الصفّ المدموج (الكتلةُ تفوز): صفٌّ في كتلته مفتاحُ `clinic` يُقبل
+  /// بقيمتها، وصفٌّ بلا مفتاحٍ يُحكم بعموده إن وُجد العمود (وإلا فقيمتُه
+  /// null لا تساوي عيادةً أبداً — لكنه يُقبل هنا احتياطاً ويحكم Dart).
+  (String, List<Object?>) _clinicFilter(int t, String clinic, _NameDir dir) {
+    if (clinic.isEmpty) return ('', const []);
+    return dir.clinicCol[t]
+        ? (
+            " AND (clinic = ? OR json_type(data, '\$.clinic') IS NOT NULL)",
+            [clinic],
+          )
+        : (
+            " AND (json_extract(data, '\$.clinic') = ? "
+                "OR json_type(data, '\$.clinic') IS NULL)",
+            [clinic],
+          );
+  }
+
+  List<(int, JMap)> _rowsByNames(
+      int t, List<Object?> values, String clinic, _NameDir dir) {
+    final (sql, params) = _clinicFilter(t, clinic, dir);
+    return _rowsWhereIn(t, "json_extract(data, '\$.name')", values,
+        andSql: sql, andParams: params);
+  }
+
+  // ── البحث بالاسم ────────────────────────────────────────────────────────
+
+  List<PatientSuggestion> _namesIndexed(
+      String q, String selectedClinic, Object? revKey) {
+    final dir = _nameDir(revKey);
+    // ١) المرشَّحون: كلُّ قيمةٍ يمكن أن يقبلها [fuzzyMatch]. والمرشِّحُ
+    //    المسبق **شرطٌ لازمٌ** له: الاحتواءُ، أو (للاستعلام > حرفين) فرقُ
+    //    طولٍ ≤ الحدِّ الأقصى لأن مسافة التحرير ≥ فرقَ الطولين. ثم الحكمُ
+    //    لـ[fuzzyMatch] نفسِها على من لم يَثبت احتواؤه.
+    final qn = normAr(q);
+    final third = qn.length ~/ 3;
+    final maxDist = third > 2 ? third : 2;
+    final cands = <_NameEntry>[
+      for (final e in dir.entries)
+        if (e.wild ||
+            e.norm.contains(qn) ||
+            (qn.length > 2 &&
+                (e.norm.length - qn.length).abs() <= maxDist &&
+                fuzzyMatch(q, e.str)))
+          e,
+    ]..sort((a, b) => _cmpPos(a.lowerBound, b.lowerBound));
+
+    // ٢) العتبة: موضعُ الاسم الفعليّ = أولُ صفٍّ مؤهَّلٍ له (حيٌّ، للحساب،
+    //    اسمٌ غيرُ فارغ، العيادة، ويقبله fuzzyMatch) بترتيب الأصل. نعالج
+    //    بالحدِّ الأدنى تصاعدياً، ونقف حين يتجاوز حدُّ التالي موضعَ الثامن.
+    final best = <String, (int, int)>{};
+    var i = 0;
+    var batch = 16;
+    lastExamined = 0;
+    while (i < cands.length) {
+      if (best.length >= 8) {
+        final pos = best.values.toList()..sort(_cmpPos);
+        if (_cmpPos(cands[i].lowerBound, pos[7]) > 0) break;
+      }
+      final end = i + batch > cands.length ? cands.length : i + batch;
+      final slice = cands.sublist(i, end);
+      i = end;
+      lastExamined += slice.length;
+      if (batch < 256) batch *= 2;
+      for (var t = 0; t < 3; t++) {
+        final vals = [
+          for (final e in slice)
+            if (e.mins[t] != null) e.value,
+        ];
+        if (vals.isEmpty) continue;
+        for (final (rid, r) in _rowsByNames(t, vals, selectedClinic, dir)) {
+          if (!jsTruthy(r['name'])) continue;
+          if (selectedClinic.isNotEmpty && r['clinic'] != selectedClinic) {
+            continue;
+          }
+          final s = '${r['name']}';
+          if (!fuzzyMatch(q, s)) continue;
+          final pos = (t, rid);
+          final cur = best[s];
+          if (cur == null || _cmpPos(pos, cur) < 0) best[s] = pos;
+        }
+      }
+    }
+
+    // ٣) الثمانيةُ الأوائل ⇒ صفوفُهم **كلُّها** (ومعها كلُّ «مرشَّحٍ دائم»)
+    //    إلى [localNameSearch] نفسِها: هواتفُهم وعياداتُهم من صفوفهم كاملةً
+    //    وبترتيبها، وترتيبُهم النسبيُّ محفوظٌ لأن الجلبَ بترتيب rowid.
+    final top = best.entries.toList()
+      ..sort((a, b) => _cmpPos(a.value, b.value));
+    final chosen = <_NameEntry>{
+      for (final e in top.take(8)) ...?dir.byStr[e.key],
+      for (final e in dir.entries)
+        if (e.wild) e,
+    };
+    final lists = [<JMap>[], <JMap>[], <JMap>[]];
+    for (var t = 0; t < 3; t++) {
+      final vals = [
+        for (final e in chosen)
+          if (e.mins[t] != null) e.value,
+      ];
+      if (vals.isEmpty) continue;
+      for (final (_, r) in _rowsByNames(t, vals, selectedClinic, dir)) {
+        lists[t].add(r);
+      }
+    }
+    return localNameSearch(
+      q,
+      selectedClinic: selectedClinic,
+      records: lists[0],
+      prosthetics: lists[1],
+      debts: lists[2],
+    );
+  }
+
+  // ── البحث بالهاتف ───────────────────────────────────────────────────────
+
+  List<PatientSuggestion> _phonesIndexed(
+      String phone, String selectedClinic, Object? revKey) {
+    final dir = _phoneDir(revKey);
+    final hit = dir.byNorm[normPhoneDigits(phone)];
+    final lists = [<JMap>[], <JMap>[], <JMap>[]];
+    for (var t = 0; t < 3; t++) {
+      final ids = <int>{
+        for (final csv in [...?hit?[t], ...dir.wild[t]])
+          for (final s in csv.split(','))
+            if (int.tryParse(s) case final int id) id,
+      }.toList();
+      if (ids.isEmpty) continue;
+      // الصفُّ يُعاد جلبُه حيّاً بمعرّف صفّه، والحكمُ لـ[phoneFirstSearch].
+      for (final (_, r) in _rowsWhereIn(t, 'rowid', ids)) {
+        lists[t].add(r);
+      }
+    }
+    return phoneFirstSearch(
+      phone,
+      selectedClinic: selectedClinic,
+      records: lists[0],
+      prosthetics: lists[1],
+      debts: lists[2],
+    );
+  }
 }
 
 /// medicalHasData — هل لسجل المريض الطبي بيانات فعلية؟

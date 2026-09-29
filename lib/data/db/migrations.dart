@@ -488,6 +488,45 @@ bool _isDupCol(Object e) =>
     }
   }
 
+  // ── 6.9) م470 — فهارسُ **الاسمِ والموعدِ** داخل الكتلة ────────────────
+  //
+  // المرحلةُ 1 من دراسة التحمّل تُخرج `moneyTablesProvider` (التاريخُ كلُّه
+  // في الذاكرة) من الشاشات. وأكثرُ ما تحتاجه الشاشاتُ منه سؤالان:
+  //   • «صفوفُ هذا الاسم» — `getByBlobNames` (ملفُّ المريض، دَينُ صاحبِ
+  //     الموعد، هاتفُ الاقتراح). و`name` **في الكتلة** لا عمود (عمودُه
+  //     `patient_name` قد يتخلّف — م382) ⇒ بلا فهرسٍ كان مسحاً كاملاً.
+  //   • «الصفوفُ الحاملةُ موعداً» — `buildApptMap`. **جزئيٌّ** على الحاضر
+  //     وحده: قلّةٌ من السجلات تحمل موعداً، فلا يُدفع حجمُ فهرسٍ لكلِّها.
+  //
+  // لا مصدرَ حقيقةٍ ثانياً (SQLite يبنيها من `data` نفسِها) ⇒ بلا مفتاح.
+  for (final ix in [
+    'CREATE INDEX IF NOT EXISTS idx_records_jname '
+        "ON records(json_extract(data, '\$.name'));",
+    'CREATE INDEX IF NOT EXISTS idx_pros_jname '
+        "ON prosthetics(json_extract(data, '\$.name'));",
+    'CREATE INDEX IF NOT EXISTS idx_debts_jname '
+        "ON debts(json_extract(data, '\$.name'));",
+    'CREATE INDEX IF NOT EXISTS idx_records_jappt '
+        "ON records(json_extract(data, '\$.appointment')) "
+        "WHERE json_extract(data, '\$.appointment') IS NOT NULL;",
+    'CREATE INDEX IF NOT EXISTS idx_pros_jappt '
+        "ON prosthetics(json_extract(data, '\$.appointment')) "
+        "WHERE json_extract(data, '\$.appointment') IS NOT NULL;",
+    // دليلُ الهواتف لاقتراحات «زيارة جديدة» (`EntrySuggestIndex`): يُعاد بناؤه
+    // بعد كلِّ حفظ، فبلا فهرسٍ كان مسحاً للجداول الثلاثة بكتلها. والجزئيُّ
+    // المُغطّي يجعله مسحَ فهرسٍ صغيرٍ مرتّبٍ بلا شجرةِ تجميعٍ مؤقّتة.
+    for (final t in const ['records', 'prosthetics', 'debts'])
+      'CREATE INDEX IF NOT EXISTS idx_${t}_jphone '
+          "ON $t(json_extract(data, '\$.phone')) "
+          "WHERE json_extract(data, '\$.phone') IS NOT NULL;",
+  ]) {
+    try {
+      db.exec(ix);
+    } catch (e) {
+      w('م470 فهرسُ تعبير: $e');
+    }
+  }
+
   // ── 7) Phase 4.2: FTS5 patient-name index + triggers + one-time populate ─
   try {
     for (final stmt in ftsStatements()) {

@@ -59,9 +59,15 @@ Future<void> _openProtect(WidgetTester tester) async {
   await tester.tap(find.byTooltip('الإعدادات'));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
-  // م370 — القائمةُ غيرُ كسولةٍ فالودجةُ موجودةٌ دائماً ⇒ `scrollUntilVisible`
-  // يعود فوراً بلا تمريرٍ فتقع النقرةُ خارج النافذة. `ensureVisible` يمرّر فعلاً.
-  await tester.ensureVisible(find.byKey(const Key('group-protect')));
+  // قائمة الإعدادات كسولة؛ مرّر حاويتها حتى تُبنى بطاقة الحماية.
+  await tester.scrollUntilVisible(
+    find.byKey(const Key('group-protect')),
+    250,
+    scrollable: find.descendant(
+      of: find.byKey(const ValueKey('settings-hub')),
+      matching: find.byType(Scrollable),
+    ).first,
+  );
   await tester.pump();
   await tester.tap(find.byKey(const Key('group-protect')));
   await tester.pump();
@@ -173,32 +179,36 @@ void main() {
       expect(lockOnStartEnabled(db), isTrue);
     });
 
-    testWidgets('البصمة: تشغيلُها بلا رمزٍ يفتح حوار التعيين', (tester) async {
+    testWidgets('البصمة لا تُفعّل قبل قفل البدء والرمز', (tester) async {
       await _seedPassword(tmp);
       await _pump(tester, tmp);
       await _openProtect(tester);
-      expect(
-        _sw(tester, 'set-biometric').value,
-        isFalse,
-        reason: 'م97: البصمة مطفأة افتراضاً',
-      );
-      // م370 — نفسُ الجذر: تمريرٌ حقيقيٌّ لا انتظارُ وجود.
-      await tester.ensureVisible(find.byKey(const Key('set-biometric')));
-      await tester.pump();
+      expect(_sw(tester, 'set-biometric').value, isFalse);
+
+      // البصمة وحدها لا تفتح مُدخل الرمز ولا تُفعَّل قبل القفل.
       await tester.tap(find.byKey(const Key('set-biometric')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
-      expect(
-        find.byKey(const Key('pin-setup-title')),
-        findsOneWidget,
-        reason: 'م97: البصمة أيضاً تستلزم رمزاً أولاً',
-      );
-      // الإلغاء ⇒ تبقى مطفأة.
-      await tester.tap(find.byKey(const Key('pin-setup-later')));
+      expect(find.byKey(const Key('pin-setup-title')), findsNothing);
+      expect(_sw(tester, 'set-biometric').value, isFalse);
+
+      // تفعيل القفل يطلب رمزاً؛ حفظه يفعّل القفل أولاً.
+      await tester.tap(find.byKey(const Key('set-lock-on-start')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
-      expect(_sw(tester, 'set-biometric').value, isFalse);
-      expect(biometricEnabled(_db(tester)), isFalse);
+      expect(find.byKey(const Key('pin-setup-title')), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('pin-setup-field')), '246810');
+      await tester.enterText(find.byKey(const Key('pin-setup-confirm')), '246810');
+      await tester.tap(find.byKey(const Key('pin-setup-save')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(_sw(tester, 'set-lock-on-start').value, isTrue);
+
+      await tester.tap(find.byKey(const Key('set-biometric')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(_sw(tester, 'set-biometric').value, isTrue);
+      expect(biometricEnabled(_db(tester)), isTrue);
     });
   });
 

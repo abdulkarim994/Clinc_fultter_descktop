@@ -70,7 +70,43 @@ import '../../finance/money_tables.dart'
         moneyTablesProvider,
         scopedDayReadsProvider;
 import '../widgets/split_view.dart' show DetailHost;
+import '../../../data/repositories/repositories.dart' show Repositories;
 import '../../../core/widgets/app_toast.dart' show showAppToast;
+
+/// م100 — الدينُ المرتبط بصفِّ التعديل: **أولُ** دينٍ (بترتيب الجدول) رابطُه
+/// [link] يساوي [rowId]، أو معرّفُه `debtId` السجل. الحلقةُ الأصلية حرفياً.
+Map<String, Object?>? pickLinkedDebt(
+  Iterable<Object?> debts,
+  String link,
+  String rowId,
+  Map<String, Object?> e,
+) {
+  for (final x in debts) {
+    final m = Map<String, Object?>.from(x as Map);
+    if ('${m[link] ?? ''}' == rowId ||
+        ('${e['debtId'] ?? ''}'.isNotEmpty &&
+            '${m['id']}' == '${e['debtId']}')) {
+      return m;
+    }
+  }
+  return null;
+}
+
+/// م470 — مرشَّحو [pickLinkedDebt] بالفهرس بدل جدول الديون كاملاً: رابطُ
+/// الكتلة (`idx_debts_jrecord` · فهرسُ `prostheticId`) ∪ المعرّف، **بترتيب
+/// الجدول** وعضويةِ getAll — فـ«أولُ مطابقٍ» هو هو.
+List<Object?> linkedDebtCandidates(
+  Repositories repos,
+  String link,
+  String rowId,
+  Map<String, Object?> e,
+) {
+  final debtId = '${e['debtId'] ?? ''}';
+  return repos.debts.getByIdsInTableOrder({
+    ...repos.debts.getIdsByJsonFieldIn(link, [rowId]),
+    if (debtId.isNotEmpty) debtId,
+  });
+}
 
 class DesktopHomeScreen extends ConsumerStatefulWidget {
   const DesktopHomeScreen({super.key});
@@ -1057,15 +1093,9 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
         e['isDebt'] == '1';
     if (isDebtCase) {
       final link = row.kind == 'p' ? 'prostheticId' : 'recordId';
-      for (final x in repos.debts.getAll()) {
-        final m = Map<String, Object?>.from(x as Map);
-        if ('${m[link] ?? ''}' == row.id ||
-            ('${e['debtId'] ?? ''}'.isNotEmpty &&
-                '${m['id']}' == '${e['debtId']}')) {
-          d = m;
-          break;
-        }
-      }
+      // م470 — المرشَّحون بالفهرس بدل جدول الديون كاملاً.
+      d = pickLinkedDebt(
+          linkedDebtCandidates(repos, link, row.id, e), link, row.id, e);
       final inst = d?['installments'];
       if (inst is List && inst.length > 1) {
         _snack('لهذا الدين دفعات متعددة — عدّله من ملف المريض');

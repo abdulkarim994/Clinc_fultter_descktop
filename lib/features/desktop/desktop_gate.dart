@@ -19,34 +19,4 @@
 ///  ولا بالـ APIs ولا بأي سلوك هاتفي.
 library;
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
-import '../../core/desktop_ui_test_override.dart';
-export '../../core/desktop_ui_test_override.dart' show debugForceDesktopUi;
-
-/// حد الفصل المعتمد (قرار الخطة المعتمدة): 1100 بكسل منطقي.
-const double kDesktopBreakpoint = 1100;
-
-// The shared override is declared in core; existing importers retain this API.
-
-/// هل المنصة الحالية منصة سطح مكتب؟
-bool isDesktopPlatform() => switch (defaultTargetPlatform) {
-      TargetPlatform.windows ||
-      TargetPlatform.linux ||
-      TargetPlatform.macOS =>
-        true,
-      _ => false,
-    };
-
-/// القرار المركزي: هل تُعرض واجهة سطح المكتب في هذا السياق؟
-///
-/// يقرأ عرض النافذة عبر [MediaQuery.sizeOf] فيُعاد بناء المستمعين عند
-/// تغيّر الحجم فقط (لا كامل الـ MediaQuery) — وهو ما يحقق «Responsive
-/// Breakpoints» حيّة بين الواجهتين.
-bool isDesktopUi(BuildContext context) {
-  // Intentional legacy test override; the declaration now lives in core.
-  // ignore: invalid_use_of_visible_for_testing_member
-  if (debugForceDesktopUi != null) return debugForceDesktopUi!;
-  if (!isDesktopPlatform()) return false;
-  return MediaQuery.sizeOf(context).width >= kDesktopBreakpoint;
-}
+export '../../core/desktop_ui.dart';

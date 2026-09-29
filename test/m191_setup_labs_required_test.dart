@@ -128,13 +128,35 @@ void main() {
 
     await launch(tester);
     await settle(tester);
-    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await tester.enterText(find.byKey(const Key('gate-svc-name-0')), 'حشو');
+    final next = find.byKey(const Key('gate-services-next'));
+    await tester.ensureVisible(next);
+    await tester.pump();
+    await tester.tap(next);
     await settle(tester);
-    await tester.enterText(
-        find.byKey(const Key('gate-lab-name-0')), 'مخبر النور');
-    await tester.enterText(
-        find.byKey(const Key('gate-labtype-0-0')), 'زيركون');
+    final ratesSkip = find.byKey(const Key('gate-rates-skip'));
+    await tester.ensureVisible(ratesSkip);
+    await tester.pump();
+    await tester.tap(ratesSkip);
+    await settle(tester);
+    final labName = find.byKey(const Key('gate-lab-name-0'));
+    await tester.ensureVisible(labName);
+    await tester.enterText(labName, 'مخبر النور');
+    final labType = find.byKey(const Key('gate-labtype-0-0'));
+    await tester.ensureVisible(labType);
+    await tester.enterText(labType, 'زيركون');
     await tapFinish(tester);
+    await settle(tester);
+    final logoSkip = find.byKey(const Key('gate-logo-skip'));
+    await tester.ensureVisible(logoSkip);
+    await tester.pump();
+    await tester.tap(logoSkip);
+    await settle(tester);
+    final currencyDefault = find.byKey(const Key('gate-currency-default'));
+    await tester.ensureVisible(currencyDefault);
+    await tester.pump();
+    await tester.tap(currencyDefault);
+    await settle(tester);
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(milliseconds: 400));
     }

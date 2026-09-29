@@ -192,7 +192,7 @@ void main() {
           .whereType<File>()
           .where((f) => f.path.endsWith('.dart'))) {
         final live = liveCode(f.path);
-        if (RegExp(r"""(appConfig|cfg)\w*\s*(as Map)?\)?\[\s*'logo'\s*\]""")
+        if (RegExp(r"""(appConfig|cfg)\w*\s*(as Map)?\)?\[\s*'logo'\s*\](?!\s*=)""")
             .hasMatch(live)) {
           hits.add(f.path);
         }

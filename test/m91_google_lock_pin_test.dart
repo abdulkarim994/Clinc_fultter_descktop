@@ -378,24 +378,40 @@ void main() {
         'العيادة أ',
       );
       await tester.tap(find.byKey(const Key('gate-submit')));
-      // م180/ج — المعالج صار ثلاث خطوات: نُكمل الخطوتين التاليتين
-      // (المعالجات مبذورة، والمختبرات إلزامية) حتى يُختم الإعداد.
+      // م180/ج — complete services, rate choice, labs, logo and currency steps.
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.byKey(const Key('gate-services-next')),
-          warnIfMissed: false);
+      await tester.enterText(find.byKey(const Key('gate-svc-name-0')), 'حشو');
+      final servicesNext = find.byKey(const Key('gate-services-next'));
+      await tester.ensureVisible(servicesNext);
       await tester.pump();
+      await tester.tap(servicesNext);
       await tester.pump(const Duration(milliseconds: 300));
-      // م191/ز — المختبرات صارت إلزامية: مختبرٌ واحد بتركيبةٍ واحدة.
-      await tester.enterText(
-          find.byKey(const Key('gate-lab-name-0')), 'مخبر');
-      await tester.enterText(
-          find.byKey(const Key('gate-labtype-0-0')), 'زيركون');
-      await tester.ensureVisible(find.byKey(const Key('gate-labs-finish')));
+      final ratesSkip = find.byKey(const Key('gate-rates-skip'));
+      await tester.ensureVisible(ratesSkip);
       await tester.pump();
-      await tester.tap(find.byKey(const Key('gate-labs-finish')),
-          warnIfMissed: false);
+      await tester.tap(ratesSkip);
+      await tester.pump(const Duration(milliseconds: 300));
+      final labName = find.byKey(const Key('gate-lab-name-0'));
+      await tester.ensureVisible(labName);
+      await tester.enterText(labName, 'مخبر');
+      final labType = find.byKey(const Key('gate-labtype-0-0'));
+      await tester.ensureVisible(labType);
+      await tester.enterText(labType, 'زيركون');
+      final labsFinish = find.byKey(const Key('gate-labs-finish'));
+      await tester.ensureVisible(labsFinish);
       await tester.pump();
+      await tester.tap(labsFinish);
+      await tester.pump(const Duration(milliseconds: 300));
+      final logoSkip = find.byKey(const Key('gate-logo-skip'));
+      await tester.ensureVisible(logoSkip);
+      await tester.pump();
+      await tester.tap(logoSkip);
+      await tester.pump(const Duration(milliseconds: 300));
+      final currencyDefault = find.byKey(const Key('gate-currency-default'));
+      await tester.ensureVisible(currencyDefault);
+      await tester.pump();
+      await tester.tap(currencyDefault);
       await tester.pump(const Duration(milliseconds: 700));
       await tester.pump(const Duration(milliseconds: 100));
     }
@@ -520,10 +536,15 @@ void main() {
       await tester.tap(find.byTooltip('الإعدادات'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      // م370 — القائمةُ غيرُ كسولةٍ فالودجةُ موجودةٌ دائماً ⇒ `scrollUntilVisible`
-      // يعود فوراً بلا تمريرٍ فتقع النقرةُ خارج النافذة. `ensureVisible` يمرّر
-      // فعلاً — وهو المستعملُ سلفاً في هذا الملفِّ نفسِه لزرِّ دخول Google.
-      await tester.ensureVisible(find.byKey(const Key('group-protect')));
+      // قائمة الإعدادات كسولة؛ مرّرها حتى تُبنى بطاقة الحماية قبل النقر.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('group-protect')),
+        250,
+        scrollable: find.descendant(
+          of: find.byKey(const ValueKey('settings-hub')),
+          matching: find.byType(Scrollable),
+        ).first,
+      );
       await tester.pump();
       await tester.tap(find.byKey(const Key('group-protect')));
       await tester.pump();

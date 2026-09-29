@@ -170,8 +170,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         textDirection: TextDirection.rtl,
         child: AlertDialog(
           key: const Key('forgot-dialog'),
-          title: const Text('إعادة تعيين كلمة المرور',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+          title: const Text(
+            'إعادة تعيين كلمة المرور',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -196,7 +198,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(dctx, false),
-                child: const Text('إلغاء')),
+              child: const Text('إلغاء'),
+            ),
             FilledButton(
               key: const Key('forgot-send'),
               onPressed: () => Navigator.pop(dctx, true),
@@ -243,7 +246,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     required List<Widget> Function(
       BuildContext dctx,
       void Function(void Function()) setDialog,
-    ) actions,
+    )
+    actions,
     Key? key,
   }) {
     Widget body(BuildContext dctx) => StatefulBuilder(
@@ -268,9 +272,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 )
               : AlertDialog(
                   key: key,
-                  title: Text(title,
+              title: Text(
+                title,
                       style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w900)),
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
                   content: SingleChildScrollView(child: content(setDialog)),
                   actions: actions(dctx, setDialog),
                 ),
@@ -288,10 +296,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     return showDialog<T>(
       context: context,
       barrierDismissible: false,
-      builder: (dctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: body(dctx),
-      ),
+      builder: (dctx) =>
+          Directionality(textDirection: TextDirection.rtl, child: body(dctx)),
     );
   }
 
@@ -1004,6 +1010,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ),
                     Switch(
+                      key: const Key('login-remember-switch'),
                       value: _remember,
                       activeTrackColor: (GlassColors.active(context)
                           ? GlassColors.of(context).gold
@@ -1271,9 +1278,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           height: size,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            gradient: RadialGradient(
-              colors: [color, color.withValues(alpha: 0)],
-            ),
+        gradient: RadialGradient(colors: [color, color.withValues(alpha: 0)]),
           ),
         ),
       );
