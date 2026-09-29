@@ -201,6 +201,10 @@ Future<void> openAddRecordSheet(
   }
   return showModalBottomSheet<void>(
     context: context,
+    sheetAnimationStyle: const AnimationStyle(
+      duration: Duration(milliseconds: 180),
+      reverseDuration: Duration(milliseconds: 150),
+    ),
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     builder: (sheetCtx) {

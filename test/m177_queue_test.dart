@@ -13,7 +13,11 @@ import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart';
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
 import 'package:dental_clinic_flutter/features/queue/queue_screen.dart'
-    show QueueBoardScreen, queueViewProvider, queueWeekdayName;
+    show
+        QueueBoardScreen,
+        queueGoFocusIdProvider,
+        queueViewProvider,
+        queueWeekdayName;
 import 'package:dental_clinic_flutter/features/records/record_saver.dart'
     hide JMap;
 import 'package:dental_clinic_flutter/main.dart';
@@ -98,6 +102,32 @@ void main() {
   }
 
   group('م177 — لوحة الدور الكاملة', () {
+    testWidgets(
+      'م468 — تاريخ اختيار العيادة والحجز المسبق يعرضان يوم الأسبوع',
+      (t) async {
+        final future = DateTime.parse(
+          getCurrentDate(),
+        ).add(const Duration(days: 4));
+        final target =
+            '${future.year.toString().padLeft(4, '0')}-'
+            '${future.month.toString().padLeft(2, '0')}-'
+            '${future.day.toString().padLeft(2, '0')}';
+        final container = await bootShell(t);
+        container.read(queueViewProvider.notifier).setDate(target);
+        await t.tap(find.text('الحجوزات'), warnIfMissed: false);
+        await settle(t);
+        expect(
+          t.widget<Text>(find.byKey(const Key('queue-select-date-label'))).data,
+          '$target · ${queueWeekdayName(target)}',
+        );
+        expect(
+          find.textContaining('حجز مسبق ليوم ${queueWeekdayName(target)}'),
+          findsOneWidget,
+        );
+        expect(t.takeException(), isNull);
+      },
+    );
+
     testWidgets('م461 — إحصاء العيادة يتبع تاريخ الدور ومغادرته تعيده لليوم', (
       t,
     ) async {
@@ -457,8 +487,17 @@ void main() {
   });
 
   group('م177 — الحجز من بطاقة المريض (تبديل تلقائي)', () {
-    testWidgets('نوع الحجز «بالدور» ⇒ لوحة الدور بورقةٍ معبأة', (t) async {
-      await bootShell(
+    testWidgets('نوع الحجز «بالدور» ⇒ اختيار تاريخ ثم لوحةٌ بورقةٍ معبأة', (
+      t,
+    ) async {
+      final chosenDay = DateTime.parse(
+        getCurrentDate(),
+      ).add(const Duration(days: 5));
+      final targetDate =
+          '${chosenDay.year.toString().padLeft(4, '0')}-'
+          '${chosenDay.month.toString().padLeft(2, '0')}-'
+          '${chosenDay.day.toString().padLeft(2, '0')}';
+      final container = await bootShell(
         t,
         seed: (s) {
           saveNewRecord(
@@ -493,6 +532,16 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('pp-fab-book')), warnIfMissed: false);
       await t.pumpAndSettle();
+      expect(find.byKey(const Key('patient-book-date-picker')), findsOneWidget);
+      t
+          .widget<CalendarDatePicker>(
+            find.byKey(const Key('patient-book-date-picker')),
+          )
+          .onDateChanged(chosenDay);
+      await t.pump();
+      await t.tap(find.byKey(const Key('patient-book-date-confirm')));
+      await t.pumpAndSettle();
+      expect(container.read(queueViewProvider).date, targetDate);
 
       // لوحة الدور فُتحت على عيادة المريضة وورقة الإضافة معبأة باسمها.
       expect(find.byType(QueueBoardScreen), findsOneWidget);
@@ -503,6 +552,74 @@ void main() {
             .text,
         'هدى',
       );
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('م468 — اختيار حجز الدور من الملف يفتح اليوم ويبرز صف المريض', (
+      t,
+    ) async {
+      final date = DateTime.parse(
+        getCurrentDate(),
+      ).add(const Duration(days: 5));
+      final target =
+          '${date.year.toString().padLeft(4, '0')}-'
+          '${date.month.toString().padLeft(2, '0')}-'
+          '${date.day.toString().padLeft(2, '0')}';
+      late String queueId;
+      final container = await bootShell(
+        t,
+        seed: (container) {
+          saveNewRecord(
+            container.read(reposProvider),
+            {
+              'clinics': ['ع1'],
+              'services': ['حشو'],
+              'payments': ['كاش'],
+            },
+            SaveRecordInput(
+              name: 'هدى',
+              date: getCurrentDate(),
+              amount: 100,
+              clinic: 'ع1',
+              service: 'حشو',
+              payment: 'كاش',
+            ),
+          );
+          final queue = container.read(queueViewProvider.notifier);
+          queue.openClinic('ع1');
+          queue.setDate(target);
+          final row = queue.quickAdd(
+            name: 'هدى',
+            phone: '0912345678',
+            estimatedTime: '10:20',
+            durationMin: 20,
+          );
+          queueId = '${row!['id']}';
+        },
+      );
+      await t.tap(find.text('السجلات'), warnIfMissed: false);
+      await settle(t);
+      await t.enterText(find.byKey(const Key('patient-search')), 'هدى');
+      await settle(t);
+      await t.tap(
+        find.byKey(const Key('patient-card-هدى')),
+        warnIfMissed: false,
+      );
+      await settle(t);
+      await t.tap(find.byKey(const Key('psec-appts')), warnIfMissed: false);
+      await t.pumpAndSettle();
+      final patientQueueAppointment = find.byKey(Key('pp-appt-queue:$queueId'));
+      expect(patientQueueAppointment, findsOneWidget);
+      await t.tap(patientQueueAppointment);
+      await t.pumpAndSettle();
+      expect(find.byType(QueueBoardScreen), findsOneWidget);
+      expect(find.byKey(Key('queue-card-$queueId')), findsOneWidget);
+      expect(
+        container.read(queueGoFocusIdProvider),
+        isNull,
+        reason: 'يُستهلك التركيز بعد إبراز الصف المحدد',
+      );
+      expect(container.read(queueViewProvider).date, target);
       expect(t.takeException(), isNull);
     });
   });

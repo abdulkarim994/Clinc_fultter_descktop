@@ -28,7 +28,7 @@
 ///  جديدٌ بتاريخ/وقتٍ مسبقين.
 library;
 
-import 'dart:async' show Timer;
+import 'dart:async' show Timer, unawaited;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
@@ -54,10 +54,13 @@ import '../../appointments/appointments_logic.dart'
 import '../../appointments/appt_lifecycle.dart'
     show apptStatusColor, filterByClinic, normApptStatus;
 import '../../appointments/appointments_tab.dart'
-    show apptGoDayProvider, apptRevProvider;
+    show
+        apptCopiedAppointmentProvider,
+        apptGoDayProvider,
+        apptGoFocusProvider,
+        apptRevProvider;
 import '../../patients/patients_tab.dart' show patientsRevProvider;
-import '../desktop_prefs.dart'
-    show desktopPrefsProvider, saveDesktopPref;
+import '../desktop_prefs.dart' show desktopPrefsProvider, saveDesktopPref;
 import '../../../core/widgets/app_toast.dart' show showAppToast;
 
 // ── ثوابت التخطيط ───────────────────────────────────────────────────────────
@@ -87,8 +90,15 @@ const int _kDefaultDuration = 30;
 const int _kSnapMin = 15;
 
 /// أسماء الأيام العربية مرتّبةً من السبت (بداية الأسبوع في العقد).
-const _weekdayNamesSat = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء',
-    'الأربعاء', 'الخميس', 'الجمعة'];
+const _weekdayNamesSat = [
+  'السبت',
+  'الأحد',
+  'الاثنين',
+  'الثلاثاء',
+  'الأربعاء',
+  'الخميس',
+  'الجمعة',
+];
 
 /// عقد الإجراءات المشتركة — تُمرَّرها الشاشة الأم فتستدعي الجدولة نفس
 /// مسارات الكتابة الحرفية (لا تكرار منطقٍ ولا كتابة مباشرة من هنا للمستودع
@@ -115,15 +125,16 @@ class ApptActions {
     String? defaultDate,
     String? defaultTime,
     JMap? prefill,
-  }) openForm;
+  })
+  openForm;
 
   /// نقل موعد (upsertLocal بدمجٍ ثلاثي عبر base).
   final void Function(JMap prev, {required String date, required String time})
-      move;
+  move;
 
   /// نسخ موعد (معرّفٌ جديد، حقولٌ ميدانية فقط، بلا base).
   final void Function(JMap src, {required String date, required String time})
-      copy;
+  copy;
 
   /// ضبط مدة موعد (durationMin) بدمجٍ ثلاثي.
   final void Function(JMap prev, int durationMin) setDuration;
@@ -170,6 +181,8 @@ class WeeklyScheduler extends ConsumerStatefulWidget {
 class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
   /// بداية الأسبوع المعروض (سبتٌ، منتصف الليل).
   late DateTime _weekStart;
+  String _focusAppointmentId = '';
+  final GlobalKey _focusAppointmentKey = GlobalKey();
 
   /// مؤقّت تحديث خط «الآن» كل دقيقة.
   Timer? _nowTimer;
@@ -196,21 +209,64 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     // («النقر يأخذني ليوم الحجز»). القراءة هنا وتصفيرُ المزود بعد الإطار
     // (تعديله أثناء initState يرمي «modify provider while building»).
     final go = ref.read(apptGoDayProvider);
+    final focus = ref.read(apptGoFocusProvider);
+    _focusAppointmentId = '${focus?['id'] ?? ''}';
     if (go.isNotEmpty) {
       final d = DateTime.tryParse(go);
       if (d != null) _weekStart = DateTime(d.year, d.month, d.day);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) ref.read(apptGoDayProvider.notifier).state = '';
+        if (!mounted) return;
+        ref.read(apptGoDayProvider.notifier).state = '';
+        ref.read(apptGoFocusProvider.notifier).state = null;
+        if (_focusAppointmentId.isEmpty) return;
+        final target = _focusAppointmentKey.currentContext;
+        if (target != null) {
+          unawaited(
+            Scrollable.ensureVisible(
+              target,
+              duration: const Duration(milliseconds: 320),
+              curve: Curves.easeOutCubic,
+              alignment: .35,
+            ),
+          );
+        }
       });
     }
     // م166 — استرجاع مقياس الجدول المحفوظ (40–160).
     final saved = double.tryParse(
-        '${ref.read(desktopPrefsProvider)[_kHourHKey] ?? ''}');
+      '${ref.read(desktopPrefsProvider)[_kHourHKey] ?? ''}',
+    );
     if (saved != null) _kHourH = saved.clamp(40.0, 160.0);
     HardwareKeyboard.instance.addHandler(_onKey);
     // تحديث خط «الآن» كل دقيقة (يُلغى في dispose — لا مؤقتٌ معلّق).
     _nowTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
+    });
+  }
+
+  void _receivePatientAppointmentJump(String day) {
+    final parsed = DateTime.tryParse(day);
+    if (parsed == null) return;
+    final focus = ref.read(apptGoFocusProvider);
+    setState(() {
+      _weekStart = DateTime(parsed.year, parsed.month, parsed.day);
+      _focusAppointmentId = '${focus?['id'] ?? ''}';
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(apptGoDayProvider.notifier).state = '';
+      ref.read(apptGoFocusProvider.notifier).state = null;
+      final target = _focusAppointmentKey.currentContext;
+      if (target != null) {
+        unawaited(
+          Scrollable.ensureVisible(
+            target,
+            duration: const Duration(milliseconds: 320),
+            curve: Curves.easeOutCubic,
+            alignment: .35,
+          ),
+        );
+      }
     });
   }
 
@@ -293,6 +349,9 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(apptGoDayProvider, (previous, next) {
+      if (next.isNotEmpty) _receivePatientAppointmentJump(next);
+    });
     ref.watch(apptRevProvider);
     ref.watch(patientsRevProvider);
 
@@ -302,9 +361,12 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     final hours = endHour - startHour;
     final gridHeight = hours * _kHourH;
 
-    final days = [for (var i = 0; i < 7; i++) _weekStart.add(Duration(days: i))];
+    final days = [
+      for (var i = 0; i < 7; i++) _weekStart.add(Duration(days: i)),
+    ];
     final weekEnd = days.last;
     final todayStr = getCurrentDate();
+    final copiedAppointment = ref.watch(apptCopiedAppointmentProvider);
 
     // م169/ج — الجدول والقائمة أساسٌ واحد بطريقتَي عرض (قرار المالك):
     // المصدر الموحد buildApptMap نفسه — صفوف المستودع الحقيقية القابلة
@@ -313,8 +375,10 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     // م164 — تبويب العيادة يفلتر الجدولة أيضاً (توأم فلترة القائمة).
     final weekRepos = ref.watch(reposProvider);
     final mergedMap = buildApptMap(
-      appointments: weekRepos.appointments
-          .getByDateRange(_ymd(_weekStart), _ymd(weekEnd)),
+      appointments: weekRepos.appointments.getByDateRange(
+        _ymd(_weekStart),
+        _ymd(weekEnd),
+      ),
       records: ref.watch(moneyTablesProvider).records,
       prosthetics: ref.watch(moneyTablesProvider).prosthetics,
     );
@@ -322,12 +386,9 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     // الكتابة (upsertLocal ينشر الخريطة كاملة)؛ المشتقة تُبقيها كوسم
     // «عرضٌ فقط» يفحصه _showDetails.
     final rows = [
-      for (final r in filterByClinic(
-        [
-          for (final day in days) ...(mergedMap[_ymd(day)] ?? const <JMap>[]),
-        ],
-        widget.clinicFilter,
-      ))
+      for (final r in filterByClinic([
+        for (final day in days) ...(mergedMap[_ymd(day)] ?? const <JMap>[]),
+      ], widget.clinicFilter))
         if (r['_src'] == 'rec') r else ({...r}..remove('_src')),
     ];
 
@@ -337,9 +398,8 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
       final d = '${r['date'] ?? ''}';
       if (d.isEmpty) continue;
       final mins = _timeToMinutes(r['time']);
-      final within = mins != null &&
-          mins >= startHour * 60 &&
-          mins < endHour * 60;
+      final within =
+          mins != null && mins >= startHour * 60 && mins < endHour * 60;
       if (within) {
         (byDay[d] ??= []).add(r);
       } else {
@@ -353,26 +413,70 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
         _WeekNav(
           weekStart: _weekStart,
           weekEnd: weekEnd,
-          onPrev: () => setState(() =>
-              _weekStart = _weekStart.subtract(const Duration(days: 7))),
-          onNext: () => setState(() =>
-              _weekStart = _weekStart.add(const Duration(days: 7))),
+          onPrev: () => setState(
+            () => _weekStart = _weekStart.subtract(const Duration(days: 7)),
+          ),
+          onNext: () => setState(
+            () => _weekStart = _weekStart.add(const Duration(days: 7)),
+          ),
           // م169 — «اليوم» يعيد الأسبوع المتدحرج (اليوم أول الأعمدة).
           onToday: () => setState(() => _weekStart = _todayMidnight()),
           // م166 — مؤشر المقياس وزر العودة لـ 100% (Ctrl+عجلة للتغيير).
           zoomPct: (_kHourH / _kHourHDefault * 100).round(),
           onResetZoom: () {
             setState(() => _kHourH = _kHourHDefault);
-            saveDesktopPref(ref, _kHourHKey, '$_kHourHDefault',
-                immediate: true);
+            saveDesktopPref(
+              ref,
+              _kHourHKey,
+              '$_kHourHDefault',
+              immediate: true,
+            );
           },
         ),
         _DayHeaderRow(days: days, todayStr: todayStr),
-        if (noTime.isNotEmpty)
-          _NoTimeBar(
-            rows: noTime,
-            onTap: (a) => _showDetails(a),
+        if (copiedAppointment != null)
+          Container(
+            key: const Key('appt-week-paste-banner'),
+            margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0xFFC9A24B).withValues(alpha: .12),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: const Color(0xFFC9A24B).withValues(alpha: .48),
+              ),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.copy_all_rounded,
+                  size: 16,
+                  color: Color(0xFF9C7A2E),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'نسخة جاهزة من «${copiedAppointment['name'] ?? 'الموعد'}» — '
+                    'انقر خانةً فارغة في اليوم والوقت الجديدين للصقها.',
+                    key: const Key('appt-week-paste-hint'),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  key: const Key('appt-week-paste-cancel'),
+                  onPressed: () =>
+                      ref.read(apptCopiedAppointmentProvider.notifier).state =
+                          null,
+                  child: const Text('إلغاء'),
+                ),
+              ],
+            ),
           ),
+        if (noTime.isNotEmpty)
+          _NoTimeBar(rows: noTime, onTap: (a) => _showDetails(a)),
         Expanded(
           // م166 — Ctrl+عجلة = تكبير/تصغير (السكرول العادي بلا Ctrl).
           child: Listener(
@@ -383,85 +487,108 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
               }
             },
             child: SingleChildScrollView(
-            key: const Key('appt-week-scroll'),
-            physics: _ctrlDown
-                ? const NeverScrollableScrollPhysics()
-                : null,
-            child: SizedBox(
-              height: gridHeight,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // عمود الساعات على اليمين (بداية RTL).
-                  _HourColumn(startHour: startHour, endHour: endHour),
-                  // أعمدة الأيام.
-                  for (final day in days)
-                    Expanded(
-                      child: RepaintBoundary(
-                        child: _DayColumn(
-                          day: day,
-                          dayStr: _ymd(day),
-                          isToday: _ymd(day) == todayStr,
-                          // م169 — الأيام السابقة تُعرض مبهتة (عرضٌ فقط).
-                          isPast: _ymd(day).compareTo(todayStr) < 0,
-                          startHour: startHour,
-                          endHour: endHour,
-                          now: _now,
-                          rows: byDay[_ymd(day)] ?? const [],
-                          durationOf: _durationOf,
-                          timeToMinutes: _timeToMinutes,
-                          minutesToTime: _minutesToTime,
-                          // م169 — قفل الإنشاء في الأيام السابقة: الماضي
-                          // للعرض فقط (يبقى مبهتاً)، ورسالة عند المحاولة.
-                          onEmptyTap: (mins) {
-                            if (_ymd(day).compareTo(todayStr) < 0) {
-                              _pastDaySnack();
-                              return;
-                            }
-                            widget.actions.openForm(
-                              defaultDate: _ymd(day),
-                              defaultTime: _minutesToTime(mins),
-                            );
-                          },
-                          onTapCard: _showDetails,
-                          onDoubleTapCard: (a) =>
-                              widget.actions.openForm(editing: a),
-                          onContextMenu: widget.onContextMenu,
-                          // م169 — الأيام السابقة للعرض فقط: لا نقل ولا
-                          // نسخ ولا تغيير مدة على موعدٍ في يومٍ ماضٍ.
-                          onMove: (a, newDayStr, newMins) {
-                            if (newDayStr.compareTo(todayStr) < 0) {
-                              _pastDaySnack();
-                              return;
-                            }
-                            widget.actions.move(a,
+              key: const Key('appt-week-scroll'),
+              physics: _ctrlDown ? const NeverScrollableScrollPhysics() : null,
+              child: SizedBox(
+                height: gridHeight,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // عمود الساعات على اليمين (بداية RTL).
+                    _HourColumn(startHour: startHour, endHour: endHour),
+                    // أعمدة الأيام.
+                    for (final day in days)
+                      Expanded(
+                        child: RepaintBoundary(
+                          child: _DayColumn(
+                            day: day,
+                            dayStr: _ymd(day),
+                            isToday: _ymd(day) == todayStr,
+                            // م169 — الأيام السابقة تُعرض مبهتة (عرضٌ فقط).
+                            isPast: _ymd(day).compareTo(todayStr) < 0,
+                            startHour: startHour,
+                            endHour: endHour,
+                            now: _now,
+                            focusedAppointmentId: _focusAppointmentId,
+                            focusedAppointmentKey: _focusAppointmentKey,
+                            rows: byDay[_ymd(day)] ?? const [],
+                            durationOf: _durationOf,
+                            timeToMinutes: _timeToMinutes,
+                            minutesToTime: _minutesToTime,
+                            // م169 — قفل الإنشاء في الأيام السابقة: الماضي
+                            // للعرض فقط (يبقى مبهتاً)، ورسالة عند المحاولة.
+                            onEmptyTap: (mins) {
+                              final targetDay = _ymd(day);
+                              if (targetDay.compareTo(todayStr) < 0) {
+                                _pastDaySnack();
+                                return;
+                              }
+                              final clipboard = ref.read(
+                                apptCopiedAppointmentProvider,
+                              );
+                              if (clipboard != null) {
+                                widget.actions.copy(
+                                  clipboard,
+                                  date: targetDay,
+                                  time: _minutesToTime(mins),
+                                );
+                                ref
+                                        .read(
+                                          apptCopiedAppointmentProvider
+                                              .notifier,
+                                        )
+                                        .state =
+                                    null;
+                                return;
+                              }
+                              widget.actions.openForm(
+                                defaultDate: targetDay,
+                                defaultTime: _minutesToTime(mins),
+                              );
+                            },
+                            onTapCard: _showDetails,
+                            onDoubleTapCard: (a) =>
+                                widget.actions.openForm(editing: a),
+                            onContextMenu: widget.onContextMenu,
+                            // م169 — الأيام السابقة للعرض فقط: لا نقل ولا
+                            // نسخ ولا تغيير مدة على موعدٍ في يومٍ ماضٍ.
+                            onMove: (a, newDayStr, newMins) {
+                              if (newDayStr.compareTo(todayStr) < 0) {
+                                _pastDaySnack();
+                                return;
+                              }
+                              widget.actions.move(
+                                a,
                                 date: newDayStr,
-                                time: _minutesToTime(newMins));
-                          },
-                          onCopy: (a, newDayStr, newMins) {
-                            if (newDayStr.compareTo(todayStr) < 0) {
-                              _pastDaySnack();
-                              return;
-                            }
-                            widget.actions.copy(a,
+                                time: _minutesToTime(newMins),
+                              );
+                            },
+                            onCopy: (a, newDayStr, newMins) {
+                              if (newDayStr.compareTo(todayStr) < 0) {
+                                _pastDaySnack();
+                                return;
+                              }
+                              widget.actions.copy(
+                                a,
                                 date: newDayStr,
-                                time: _minutesToTime(newMins));
-                          },
-                          onResize: (a, newDuration) {
-                            if (_ymd(day).compareTo(todayStr) < 0) {
-                              _pastDaySnack();
-                              return;
-                            }
-                            widget.actions.setDuration(a, newDuration);
-                          },
-                          weekStart: _weekStart,
+                                time: _minutesToTime(newMins),
+                              );
+                            },
+                            onResize: (a, newDuration) {
+                              if (_ymd(day).compareTo(todayStr) < 0) {
+                                _pastDaySnack();
+                                return;
+                              }
+                              widget.actions.setDuration(a, newDuration);
+                            },
+                            weekStart: _weekStart,
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
           ),
         ),
       ],
@@ -470,7 +597,10 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
 
   /// م169 — رسالة قفل الأيام السابقة الموحدة.
   void _pastDaySnack() {
-    showAppToast(context, 'الأيام السابقة للعرض فقط — لا إضافة ولا تعديل مواعيد فيها');
+    showAppToast(
+      context,
+      'الأيام السابقة للعرض فقط — لا إضافة ولا تعديل مواعيد فيها',
+    );
   }
 
   // ── popover التفاصيل ──
@@ -478,7 +608,10 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     // م169/ج — الصف المشتق من سجل زيارةٍ (rec) عرضٌ فقط هنا: لا إجراءات
     // موعدٍ عليه — يُدار من ملف المريض نفسه (توأم وسمه بالهاتف).
     if (a['_src'] == 'rec') {
-      showAppToast(context, 'حجزٌ من سجل الزيارة («${a['name']}») — يُدار من ملف المريض');
+      showAppToast(
+        context,
+        'حجزٌ من سجل الزيارة («${a['name']}») — يُدار من ملف المريض',
+      );
       return;
     }
     final debts = ref.read(moneyTablesProvider).debts;
@@ -529,75 +662,86 @@ class _WeekNav extends StatelessWidget {
     return Container(
       color: BrandColors.surface,
       padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
-      child: Row(children: [
-        // في RTL: «السابق» يمينٌ بأيقونة chevron_right.
-        IconButton(
-          key: const Key('appt-week-prev'),
-          visualDensity: VisualDensity.compact,
-          tooltip: 'الأسبوع السابق',
-          onPressed: onPrev,
-          icon: const Icon(Icons.chevron_left_rounded, size: 22),
-        ),
-        OutlinedButton.icon(
-          key: const Key('appt-week-today'),
-          style: OutlinedButton.styleFrom(
+      child: Row(
+        children: [
+          // في RTL: «السابق» يمينٌ بأيقونة chevron_right.
+          IconButton(
+            key: const Key('appt-week-prev'),
+            visualDensity: VisualDensity.compact,
+            tooltip: 'الأسبوع السابق',
+            onPressed: onPrev,
+            icon: const Icon(Icons.chevron_left_rounded, size: 22),
+          ),
+          OutlinedButton.icon(
+            key: const Key('appt-week-today'),
+            style: OutlinedButton.styleFrom(
               visualDensity: VisualDensity.compact,
-              foregroundColor: BrandColors.brand700),
-          onPressed: onToday,
-          icon: const Icon(Icons.today_rounded, size: 15),
-          label: const Text('اليوم', style: TextStyle(fontSize: 11.5)),
-        ),
-        IconButton(
-          key: const Key('appt-week-next'),
-          visualDensity: VisualDensity.compact,
-          tooltip: 'الأسبوع التالي',
-          onPressed: onNext,
-          icon: const Icon(Icons.chevron_right_rounded, size: 22),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            _range(),
-            key: const Key('appt-week-range'),
-            textDirection: TextDirection.ltr,
-            textAlign: TextAlign.center,
-            style: TextStyle(
+              foregroundColor: BrandColors.brand700,
+            ),
+            onPressed: onToday,
+            icon: const Icon(Icons.today_rounded, size: 15),
+            label: const Text('اليوم', style: TextStyle(fontSize: 11.5)),
+          ),
+          IconButton(
+            key: const Key('appt-week-next'),
+            visualDensity: VisualDensity.compact,
+            tooltip: 'الأسبوع التالي',
+            onPressed: onNext,
+            icon: const Icon(Icons.chevron_right_rounded, size: 22),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _range(),
+              key: const Key('appt-week-range'),
+              textDirection: TextDirection.ltr,
+              textAlign: TextAlign.center,
+              style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w800,
-                color: BrandColors.brand700),
-          ),
-        ),
-        const SizedBox(width: 8),
-        // م166 — شارة المقياس: تظهر عند غير 100% ونقرها يعيد الضبط
-        // (التغيير بـ Ctrl + عجلة الفأرة).
-        if (zoomPct != 100)
-          Tooltip(
-            message: 'المقياس $zoomPct% — انقر للعودة إلى 100%\n(Ctrl + عجلة الفأرة للتكبير/التصغير)',
-            child: InkWell(
-              key: const Key('appt-week-zoom-reset'),
-              borderRadius: BorderRadius.circular(12),
-              onTap: onResetZoom,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: BrandColors.gold.withValues(alpha: .12),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                      color: BrandColors.gold.withValues(alpha: .4)),
-                ),
-                child: Text('$zoomPct% ⟲',
-                    style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: BrandColors.goldDark)),
+                color: BrandColors.brand700,
               ),
             ),
-          )
-        else
-          // موازنة بصرية لعرض الأزرار على اليسار.
-          const SizedBox(width: 40),
-      ]),
+          ),
+          const SizedBox(width: 8),
+          // م166 — شارة المقياس: تظهر عند غير 100% ونقرها يعيد الضبط
+          // (التغيير بـ Ctrl + عجلة الفأرة).
+          if (zoomPct != 100)
+            Tooltip(
+              message:
+                  'المقياس $zoomPct% — انقر للعودة إلى 100%\n(Ctrl + عجلة الفأرة للتكبير/التصغير)',
+              child: InkWell(
+                key: const Key('appt-week-zoom-reset'),
+                borderRadius: BorderRadius.circular(12),
+                onTap: onResetZoom,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: BrandColors.gold.withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: BrandColors.gold.withValues(alpha: .4),
+                    ),
+                  ),
+                  child: Text(
+                    '$zoomPct% ⟲',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: BrandColors.goldDark,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            // موازنة بصرية لعرض الأزرار على اليسار.
+            const SizedBox(width: 40),
+        ],
+      ),
     );
   }
 }
@@ -622,18 +766,20 @@ class _DayHeaderRow extends StatelessWidget {
         color: BrandColors.surface,
         border: Border(bottom: BorderSide(color: BrandColors.line)),
       ),
-      child: Row(children: [
-        // ركن عمود الساعات (فارغ).
-        const SizedBox(width: _kTimeColW, height: 46),
-        for (var i = 0; i < days.length; i++)
-          Expanded(
-            child: _DayHeaderCell(
-              name: _weekdayNamesSat[i],
-              day: days[i],
-              isToday: _ymd(days[i]) == todayStr,
+      child: Row(
+        children: [
+          // ركن عمود الساعات (فارغ).
+          const SizedBox(width: _kTimeColW, height: 46),
+          for (var i = 0; i < days.length; i++)
+            Expanded(
+              child: _DayHeaderCell(
+                name: _weekdayNamesSat[i],
+                day: days[i],
+                isToday: _ymd(days[i]) == todayStr,
+              ),
             ),
-          ),
-      ]),
+        ],
+      ),
     );
   }
 }
@@ -656,9 +802,7 @@ class _DayHeaderCell extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: isToday ? BrandColors.gold.withValues(alpha: .14) : null,
-        border: Border(
-          right: BorderSide(color: BrandColors.line, width: .6),
-        ),
+        border: Border(right: BorderSide(color: BrandColors.line, width: .6)),
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -705,50 +849,61 @@ class _NoTimeBar extends StatelessWidget {
         color: BrandColors.surface2,
         border: Border(bottom: BorderSide(color: BrandColors.line)),
       ),
-      child: Row(children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 8),
-          child: Text('بلا وقت',
+      child: Row(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: Text(
+              'بلا وقت',
               style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w800,
-                  color: BrandColors.mut)),
-        ),
-        Expanded(
-          child: Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            children: [
-              for (final a in rows)
-                InkWell(
-                  key: Key('appt-week-notime-${a['id']}'),
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => onTap(a),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: _statusColor('${a['status'] ?? 'pending'}')
-                          .withValues(alpha: .12),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                          color: _statusColor('${a['status'] ?? 'pending'}')
-                              .withValues(alpha: .3)),
-                    ),
-                    child: Text(
-                      '${a['name'] ?? '—'}'
-                      '${'${a['date'] ?? ''}'.isNotEmpty ? ' · ${a['date']}' : ''}',
-                      style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                color: BrandColors.mut,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final a in rows)
+                  InkWell(
+                    key: Key('appt-week-notime-${a['id']}'),
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => onTap(a),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _statusColor(
+                          '${a['status'] ?? 'pending'}',
+                        ).withValues(alpha: .12),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: _statusColor(
+                            '${a['status'] ?? 'pending'}',
+                          ).withValues(alpha: .3),
+                        ),
+                      ),
+                      child: Text(
+                        '${a['name'] ?? '—'}'
+                        '${'${a['date'] ?? ''}'.isNotEmpty ? ' · ${a['date']}' : ''}',
+                        style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
-                          color: BrandColors.ink),
+                          color: BrandColors.ink,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 }
@@ -774,12 +929,15 @@ class _HourColumn extends StatelessWidget {
               child: Align(
                 alignment: Alignment.topCenter,
                 child: Text(
-                    to12h('${h.toString().padLeft(2, '0')}:00'),
-                    key: Key('appt-week-hour-label-${h.toString().padLeft(2, '0')}'),
-                    style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: BrandColors.mut2),
+                  to12h('${h.toString().padLeft(2, '0')}:00'),
+                  key: Key(
+                    'appt-week-hour-label-${h.toString().padLeft(2, '0')}',
+                  ),
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: BrandColors.mut2,
+                  ),
                 ),
               ),
             ),
@@ -800,6 +958,8 @@ class _DayColumn extends StatefulWidget {
     required this.startHour,
     required this.endHour,
     required this.now,
+    required this.focusedAppointmentId,
+    required this.focusedAppointmentKey,
     required this.rows,
     required this.durationOf,
     required this.timeToMinutes,
@@ -823,6 +983,8 @@ class _DayColumn extends StatefulWidget {
   final int startHour;
   final int endHour;
   final DateTime now;
+  final String focusedAppointmentId;
+  final GlobalKey focusedAppointmentKey;
   final List<JMap> rows;
   final int Function(JMap) durationOf;
   final int? Function(Object?) timeToMinutes;
@@ -878,8 +1040,7 @@ class _DayColumnState extends State<_DayColumn> {
     return snapped;
   }
 
-  double _minutesToTop(int mins) =>
-      (mins - widget.startHour * 60) * _minutePx;
+  double _minutesToTop(int mins) => (mins - widget.startHour * 60) * _minutePx;
 
   @override
   Widget build(BuildContext context) {
@@ -893,61 +1054,68 @@ class _DayColumnState extends State<_DayColumn> {
       durationOf: widget.durationOf,
     );
 
-    return LayoutBuilder(builder: (context, constraints) {
-      final colWidth = constraints.maxWidth;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final colWidth = constraints.maxWidth;
 
-      return Container(
-        decoration: BoxDecoration(
-          // م169 — الأيام السابقة مبهتة بطبقةٍ حبرية خفيفة (عرضٌ فقط).
-          color: widget.isPast
-              ? BrandColors.ink.withValues(alpha: .05)
-              : widget.isToday
-                  ? BrandColors.gold.withValues(alpha: .04)
-                  : null,
-          border: Border(
-            right: BorderSide(color: BrandColors.line, width: .6),
+        return Container(
+          decoration: BoxDecoration(
+            // م169 — الأيام السابقة مبهتة بطبقةٍ حبرية خفيفة (عرضٌ فقط).
+            color: widget.isPast
+                ? BrandColors.ink.withValues(alpha: .05)
+                : widget.isToday
+                ? BrandColors.gold.withValues(alpha: .04)
+                : null,
+            border: Border(
+              right: BorderSide(color: BrandColors.line, width: .6),
+            ),
           ),
-        ),
-        child: Stack(
-          children: [
-            // شبكة الخلفية: خطوط الساعات + خطوط نصف الساعة الباهتة.
-            Positioned.fill(
-              child: CustomPaint(
-                painter: _GridPainter(
-                  hours: widget.endHour - widget.startHour,
+          child: Stack(
+            children: [
+              // شبكة الخلفية: خطوط الساعات + خطوط نصف الساعة الباهتة.
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _GridPainter(
+                    hours: widget.endHour - widget.startHour,
+                  ),
                 ),
               ),
-            ),
-            // طبقة النقر على الخانات الفارغة (خلف البطاقات).
-            Positioned.fill(
-              child: GestureDetector(
-                key: Key('appt-week-empty-${widget.dayStr}'),
-                behavior: HitTestBehavior.translucent,
-                onTapUp: (d) {
-                  final mins = _topToMinutes(d.localPosition.dy);
-                  widget.onEmptyTap(mins.clamp(
-                      widget.startHour * 60, widget.endHour * 60 - _kSnapMin));
-                },
+              // طبقة النقر على الخانات الفارغة (خلف البطاقات).
+              Positioned.fill(
+                child: GestureDetector(
+                  key: Key('appt-week-empty-${widget.dayStr}'),
+                  behavior: HitTestBehavior.translucent,
+                  onTapUp: (d) {
+                    final mins = _topToMinutes(d.localPosition.dy);
+                    widget.onEmptyTap(
+                      mins.clamp(
+                        widget.startHour * 60,
+                        widget.endHour * 60 - _kSnapMin,
+                      ),
+                    );
+                  },
+                ),
               ),
-            ),
-            // البطاقات.
-            for (final item in layout)
-              _buildCard(item, colWidth, gridMinutes, height),
-            // شبح السحب — يتحرّك وحده أثناء السحب بلا إعادة بناءٍ للشبكة.
-            if (_dragId != null) _dragGhost(),
-            // خط «الآن» على اليوم الحالي فقط، ضمن مدى الدوام.
-            if (widget.isToday) ..._nowLine(),
-          ],
-        ),
-      );
-    });
+              // البطاقات.
+              for (final item in layout)
+                _buildCard(item, colWidth, gridMinutes, height),
+              // شبح السحب — يتحرّك وحده أثناء السحب بلا إعادة بناءٍ للشبكة.
+              if (_dragId != null) _dragGhost(),
+              // خط «الآن» على اليوم الحالي فقط، ضمن مدى الدوام.
+              if (widget.isToday) ..._nowLine(),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   /// شبح السحب: مستطيلٌ شفافٌ متقطّعُ الحدّ عند الموضع الجاري + شارة الوقت
   /// المقترح. لا يلتقط اللمس (IgnorePointer).
   Widget _dragGhost() {
-    final newMins = _topToMinutes(_ghostTop).clamp(
-        widget.startHour * 60, widget.endHour * 60 - _kSnapMin);
+    final newMins = _topToMinutes(
+      _ghostTop,
+    ).clamp(widget.startHour * 60, widget.endHour * 60 - _kSnapMin);
     return Positioned(
       top: _ghostTop,
       left: _ghostLeft,
@@ -966,9 +1134,10 @@ class _DayColumnState extends State<_DayColumn> {
             child: Text(
               widget.minutesToTime(newMins),
               style: TextStyle(
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w800,
-                  color: _ghostColor),
+                fontSize: 9.5,
+                fontWeight: FontWeight.w800,
+                color: _ghostColor,
+              ),
             ),
           ),
         ),
@@ -988,30 +1157,36 @@ class _DayColumnState extends State<_DayColumn> {
         left: 0,
         right: 0,
         child: IgnorePointer(
-          child: Row(children: [
-            Container(
-              width: 7,
-              height: 7,
-              decoration: const BoxDecoration(
-                color: Color(0xFFEF4444),
-                shape: BoxShape.circle,
+          child: Row(
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFEF4444),
+                  shape: BoxShape.circle,
+                ),
               ),
-            ),
-            Expanded(
-              child: Container(
-                key: const Key('appt-week-nowline'),
-                height: 2,
-                color: const Color(0xFFEF4444),
+              Expanded(
+                child: Container(
+                  key: const Key('appt-week-nowline'),
+                  height: 2,
+                  color: const Color(0xFFEF4444),
+                ),
               ),
-            ),
-          ]),
+            ],
+          ),
         ),
       ),
     ];
   }
 
   Widget _buildCard(
-      _LaidOut item, double colWidth, int gridMinutes, double gridHeight) {
+    _LaidOut item,
+    double colWidth,
+    int gridMinutes,
+    double gridHeight,
+  ) {
     final a = item.row;
     final id = '${a['id']}';
     final mins = widget.timeToMinutes(a['time']) ?? widget.startHour * 60;
@@ -1019,6 +1194,7 @@ class _DayColumnState extends State<_DayColumn> {
 
     final isDragging = _dragId == id;
     final isResizing = _resizeId == id;
+    final isFocused = id == widget.focusedAppointmentId;
 
     // الموضع الرأسي: البطاقة الحقيقية تبقى ثابتةً في مكانها أثناء السحب كي
     // لا ينزلق هدف اللمس من تحت المؤشّر — الحركة تُعرض عبر «شبحٍ» منفصل
@@ -1028,8 +1204,10 @@ class _DayColumnState extends State<_DayColumn> {
 
     // الارتفاع: أثناء تغيير الحجم نتبع المعاينة، وإلا من المدة (بحدٍّ أدنى).
     final rawH = duration * _minutePx;
-    final height =
-        (isResizing ? (_resizeH ?? rawH) : rawH).clamp(_kMinCardH, gridHeight);
+    final height = (isResizing ? (_resizeH ?? rawH) : rawH).clamp(
+      _kMinCardH,
+      gridHeight,
+    );
 
     // القص البصري إن تجاوز الموعد نهاية الدوام.
     final overflow = (top + height) > gridHeight;
@@ -1044,79 +1222,87 @@ class _DayColumnState extends State<_DayColumn> {
       left: left,
       width: subW,
       height: height,
-      child: _ApptCardWidget(
-        key: Key('appt-week-card-$id'),
-        row: a,
-        heightPx: height,
-        durationMin: duration,
-        overflow: overflow,
-        // م169 — بطاقات الأيام السابقة مبهتة (عرضٌ فقط).
-        dimmed: isDragging || widget.isPast,
-        onTap: () => widget.onTapCard(a),
-        onDoubleTap: () => widget.onDoubleTapCard(a),
-        onContextMenu: (ctx, position) =>
-            widget.onContextMenu(ctx, position, a),
-        onDragStart: () {
-          setState(() {
-            _dragId = id;
-            _ghostTop = baseTop;
-            _ghostLeft = left;
-            _ghostW = subW;
-            _ghostH = height;
-            _ghostColor = _statusColor('${a['status'] ?? 'pending'}');
-          });
-        },
-        onDragUpdate: (dy) {
-          setState(() {
-            _ghostTop = (_ghostTop + dy)
-                .clamp(0.0, gridHeight - _kMinCardH);
-          });
-        },
-        onDragEnd: () {
-          final newMins = _topToMinutes(_ghostTop).clamp(
-              widget.startHour * 60, widget.endHour * 60 - _kSnapMin);
-          final ctrl = HardwareKeyboard.instance.logicalKeysPressed.any(
+      child: KeyedSubtree(
+        key: isFocused ? widget.focusedAppointmentKey : null,
+        child: _ApptCardWidget(
+          key: Key('appt-week-card-$id'),
+          row: a,
+          heightPx: height,
+          durationMin: duration,
+          overflow: overflow,
+          isFocused: isFocused,
+          // م169 — بطاقات الأيام السابقة مبهتة (عرضٌ فقط).
+          dimmed: isDragging || widget.isPast,
+          onTap: () => widget.onTapCard(a),
+          onDoubleTap: () => widget.onDoubleTapCard(a),
+          onContextMenu: (ctx, position) =>
+              widget.onContextMenu(ctx, position, a),
+          onDragStart: () {
+            setState(() {
+              _dragId = id;
+              _ghostTop = baseTop;
+              _ghostLeft = left;
+              _ghostW = subW;
+              _ghostH = height;
+              _ghostColor = _statusColor('${a['status'] ?? 'pending'}');
+            });
+          },
+          onDragUpdate: (dy) {
+            setState(() {
+              _ghostTop = (_ghostTop + dy).clamp(0.0, gridHeight - _kMinCardH);
+            });
+          },
+          onDragEnd: () {
+            final newMins = _topToMinutes(
+              _ghostTop,
+            ).clamp(widget.startHour * 60, widget.endHour * 60 - _kSnapMin);
+            final ctrl = HardwareKeyboard.instance.logicalKeysPressed.any(
               (k) =>
                   k == LogicalKeyboardKey.controlLeft ||
-                  k == LogicalKeyboardKey.controlRight);
-          final movedId = _dragId;
-          setState(() {
-            _dragId = null;
-          });
-          if (movedId == null) return;
-          // النقل/النسخ داخل نفس اليوم (النقل عبر الأيام: تحرير التاريخ من
-          // النموذج، وهو المكافئ المضمون بلا سحبٍ أفقيٍّ هشّ).
-          if (ctrl) {
-            widget.onCopy(a, widget.dayStr, newMins);
-          } else {
-            widget.onMove(a, widget.dayStr, newMins);
-          }
-        },
-        onResizeStart: () {
-          setState(() {
-            _resizeId = id;
-            _resizeH = rawH;
-          });
-        },
-        onResizeUpdate: (dy) {
-          setState(() {
-            _resizeH = ((_resizeH ?? rawH) + dy).clamp(_kMinCardH, gridHeight);
-          });
-        },
-        onResizeEnd: () {
-          final h = _resizeH ?? rawH;
-          // تحويل الارتفاع لدقائق مع تقطيع 15 وحدٍّ أدنى 15.
-          var newDur = (h / _minutePx).round();
-          newDur = (newDur / _kSnapMin).round() * _kSnapMin;
-          if (newDur < _kSnapMin) newDur = _kSnapMin;
-          final resizedId = _resizeId;
-          setState(() {
-            _resizeId = null;
-            _resizeH = null;
-          });
-          if (resizedId == null) return;
-          if (newDur != duration) widget.onResize(a, newDur);
-        },
+                  k == LogicalKeyboardKey.controlRight,
+            );
+            final movedId = _dragId;
+            setState(() {
+              _dragId = null;
+            });
+            if (movedId == null) return;
+            // النقل/النسخ داخل نفس اليوم (النقل عبر الأيام: تحرير التاريخ من
+            // النموذج، وهو المكافئ المضمون بلا سحبٍ أفقيٍّ هشّ).
+            if (ctrl) {
+              widget.onCopy(a, widget.dayStr, newMins);
+            } else {
+              widget.onMove(a, widget.dayStr, newMins);
+            }
+          },
+          onResizeStart: () {
+            setState(() {
+              _resizeId = id;
+              _resizeH = rawH;
+            });
+          },
+          onResizeUpdate: (dy) {
+            setState(() {
+              _resizeH = ((_resizeH ?? rawH) + dy).clamp(
+                _kMinCardH,
+                gridHeight,
+              );
+            });
+          },
+          onResizeEnd: () {
+            final h = _resizeH ?? rawH;
+            // تحويل الارتفاع لدقائق مع تقطيع 15 وحدٍّ أدنى 15.
+            var newDur = (h / _minutePx).round();
+            newDur = (newDur / _kSnapMin).round() * _kSnapMin;
+            if (newDur < _kSnapMin) newDur = _kSnapMin;
+            final resizedId = _resizeId;
+            setState(() {
+              _resizeId = null;
+              _resizeH = null;
+            });
+            if (resizedId == null) return;
+            if (newDur != duration) widget.onResize(a, newDur);
+          },
+        ),
       ),
     );
   }
@@ -1239,6 +1425,7 @@ class _ApptCardWidget extends StatefulWidget {
     required this.durationMin,
     required this.overflow,
     required this.dimmed,
+    required this.isFocused,
     required this.onTap,
     required this.onDoubleTap,
     required this.onContextMenu,
@@ -1255,6 +1442,7 @@ class _ApptCardWidget extends StatefulWidget {
   final int durationMin;
   final bool overflow;
   final bool dimmed;
+  final bool isFocused;
   final VoidCallback onTap;
   final VoidCallback onDoubleTap;
   final Future<void> Function(BuildContext, Offset) onContextMenu;
@@ -1280,8 +1468,7 @@ class _ApptCardWidgetState extends State<_ApptCardWidget> {
     final cancelled = status == 'cancelled';
     // م164 — الاستراحة ☕ بلونٍ كهرماني مميز (ليست مريضاً).
     final isBreak = jsTruthy(a['isBreak']);
-    final color =
-        isBreak ? const Color(0xFFB45309) : _statusColor(status);
+    final color = isBreak ? const Color(0xFFB45309) : _statusColor(status);
     final time = '${a['time'] ?? ''}';
     final name = isBreak
         ? '☕ ${jsOr(a['name'], 'استراحة')}'
@@ -1297,14 +1484,33 @@ class _ApptCardWidgetState extends State<_ApptCardWidget> {
     if (service.isNotEmpty) tooltip.write('\n$service');
 
     Widget card = Opacity(
-      opacity: (completed || cancelled) ? .65 : (widget.dimmed ? .4 : 1),
+      opacity: widget.isFocused
+          ? .96
+          : (completed || cancelled)
+          ? .65
+          : (widget.dimmed ? .4 : 1),
       child: Container(
+        key: widget.isFocused ? const Key('appt-week-focused-card') : null,
         margin: const EdgeInsets.symmetric(horizontal: 1, vertical: .5),
         clipBehavior: Clip.hardEdge,
         decoration: BoxDecoration(
-          color: color.withValues(alpha: .12),
+          color: color.withValues(alpha: widget.isFocused ? .24 : .12),
           borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: color.withValues(alpha: .30), width: .8),
+          border: Border.all(
+            color: widget.isFocused
+                ? const Color(0xFFC9A24B)
+                : color.withValues(alpha: .30),
+            width: widget.isFocused ? 2.2 : .8,
+          ),
+          boxShadow: widget.isFocused
+              ? const [
+                  BoxShadow(
+                    color: Color(0x33C9A24B),
+                    blurRadius: 8,
+                    offset: Offset(0, 2),
+                  ),
+                ]
+              : const [],
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1318,36 +1524,42 @@ class _ApptCardWidgetState extends State<_ApptCardWidget> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Row(children: [
-                      if (time.isNotEmpty) ...[
-                        Text(
-                          to12h(time),
-                          style: TextStyle(
+                    Row(
+                      children: [
+                        if (time.isNotEmpty) ...[
+                          Text(
+                            to12h(time),
+                            style: TextStyle(
                               fontSize: 9.5,
                               fontWeight: FontWeight.w700,
-                              color: color),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      if (isRecurring) ...[
-                        Icon(Icons.repeat_rounded,
+                              color: color,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        if (isRecurring) ...[
+                          Icon(
+                            Icons.repeat_rounded,
                             key: Key('appt-week-recur-${a['id']}'),
                             size: 10,
-                            color: BrandColors.goldDark),
-                        const SizedBox(width: 2),
-                      ],
-                      Flexible(
-                        child: Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
+                            color: BrandColors.goldDark,
+                          ),
+                          const SizedBox(width: 2),
+                        ],
+                        Flexible(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
-                              color: BrandColors.brandText),
+                              color: BrandColors.brandText,
+                            ),
+                          ),
                         ),
-                      ),
-                    ]),
+                      ],
+                    ),
                     if (showService)
                       Padding(
                         padding: const EdgeInsets.only(top: 1),
@@ -1357,10 +1569,10 @@ class _ApptCardWidgetState extends State<_ApptCardWidget> {
                           overflow: TextOverflow.ellipsis,
                           // م165ب — أغمق: كان فاتحاً تصعب قراءته.
                           style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w600,
-                              color:
-                                  BrandColors.ink.withValues(alpha: .72)),
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w600,
+                            color: BrandColors.ink.withValues(alpha: .72),
+                          ),
                         ),
                       ),
                   ],
@@ -1374,29 +1586,31 @@ class _ApptCardWidgetState extends State<_ApptCardWidget> {
 
     // مؤشر القص إن تجاوز الدوام.
     if (widget.overflow) {
-      card = Stack(children: [
-        Positioned.fill(child: card),
-        Positioned(
-          bottom: 0,
-          left: 0,
-          right: 0,
-          child: IgnorePointer(
-            child: Container(
-              height: 4,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    color.withValues(alpha: 0),
-                    color.withValues(alpha: .5),
-                  ],
+      card = Stack(
+        children: [
+          Positioned.fill(child: card),
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: Container(
+                height: 4,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      color.withValues(alpha: 0),
+                      color.withValues(alpha: .5),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      ]);
+        ],
+      );
     }
 
     return MouseRegion(
@@ -1535,205 +1749,257 @@ class _DetailsDialog extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: BrandColors.gold.withValues(alpha: .12),
-                    border: Border.all(
-                        color: BrandColors.gold.withValues(alpha: .35)),
-                  ),
-                  child: Icon(
-                    isRecurring ? Icons.repeat_rounded : Icons.event_rounded,
-                    size: 20,
-                    color: BrandColors.goldDark,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(name,
-                          style: TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w900,
-                              color: BrandColors.brandText)),
-                      const SizedBox(height: 2),
-                      Text(
-                        '$date${time.isNotEmpty ? ' · ${to12h(time)}' : ''} · $durText د',
-                        style: TextStyle(
-                            fontSize: 11, color: BrandColors.mut2),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: BrandColors.gold.withValues(alpha: .12),
+                      border: Border.all(
+                        color: BrandColors.gold.withValues(alpha: .35),
                       ),
-                    ],
+                    ),
+                    child: Icon(
+                      isRecurring ? Icons.repeat_rounded : Icons.event_rounded,
+                      size: 20,
+                      color: BrandColors.goldDark,
+                    ),
                   ),
-                ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: .1),
-                    borderRadius: BorderRadius.circular(8),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w900,
+                            color: BrandColors.brandText,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '$date${time.isNotEmpty ? ' · ${to12h(time)}' : ''} · $durText د',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: BrandColors.mut2,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  child: Text(statusLabel,
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: .1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      statusLabel,
                       style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          color: statusColor)),
-                ),
-              ]),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: statusColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
               if (service.isNotEmpty || notes.isNotEmpty) ...[
                 const SizedBox(height: 12),
-                if (service.isNotEmpty)
-                  _field('الخدمة / الإجراء', service),
+                if (service.isNotEmpty) _field('الخدمة / الإجراء', service),
                 if (notes.isNotEmpty) _field('الملاحظات', notes),
               ],
 
               // أفعال التواصل.
               if (phone.isNotEmpty) ...[
                 const SizedBox(height: 12),
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  _chip('اتصال', Icons.call_rounded, const Color(0xFF15604A),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _chip(
+                      'اتصال',
+                      Icons.call_rounded,
+                      const Color(0xFF15604A),
                       key: Key('appt-week-call-$id'),
-                      onTap: () => actions.launch('tel:$phone')),
-                  _chip('واتساب', Icons.chat_rounded, const Color(0xFF25D366),
+                      onTap: () => actions.launch('tel:$phone'),
+                    ),
+                    _chip(
+                      'واتساب',
+                      Icons.chat_rounded,
+                      const Color(0xFF25D366),
                       key: Key('appt-week-wa-$id'),
                       onTap: () => actions.launch(
-                          'https://wa.me/$phone?text=${Uri.encodeComponent(waReminderText(a, actions.centerName))}')),
-                  _chip('SMS', Icons.sms_rounded, BrandColors.goldDark,
+                        'https://wa.me/$phone?text=${Uri.encodeComponent(waReminderText(a, actions.centerName))}',
+                      ),
+                    ),
+                    _chip(
+                      'SMS',
+                      Icons.sms_rounded,
+                      BrandColors.goldDark,
                       key: Key('appt-week-sms-$id'),
                       onTap: () => actions.launch(
-                          'sms:$phone?body=${Uri.encodeComponent(smsReminderText(a, actions.centerName))}')),
-                  if (debt > 0) ...[
-                    _chip('دين $debt ${actions.currency}',
+                        'sms:$phone?body=${Uri.encodeComponent(smsReminderText(a, actions.centerName))}',
+                      ),
+                    ),
+                    if (debt > 0) ...[
+                      _chip(
+                        'دين $debt ${actions.currency}',
                         Icons.account_balance_wallet_rounded,
                         const Color(0xFFEF4444),
                         key: Key('appt-week-debtwa-$id'),
                         onTap: () => actions.launch(
-                            'https://wa.me/$phone?text=${Uri.encodeComponent(debtWaText(a, debt, actions.currency, actions.centerName))}')),
-                    _chip('SMS دين', Icons.sms_failed_rounded,
+                          'https://wa.me/$phone?text=${Uri.encodeComponent(debtWaText(a, debt, actions.currency, actions.centerName))}',
+                        ),
+                      ),
+                      _chip(
+                        'SMS دين',
+                        Icons.sms_failed_rounded,
                         const Color(0xFFEF4444),
                         key: Key('appt-week-debtsms-$id'),
                         onTap: () => actions.launch(
-                            'sms:$phone?body=${Uri.encodeComponent(debtSmsText(a, debt, actions.currency, actions.centerName))}')),
+                          'sms:$phone?body=${Uri.encodeComponent(debtSmsText(a, debt, actions.currency, actions.centerName))}',
+                        ),
+                      ),
+                    ],
                   ],
-                ]),
+                ),
               ],
 
               const SizedBox(height: 14),
               // الحالة (تم/تراجع).
-              Row(children: [
-                if (!completed)
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      key: Key('appt-week-done-$id'),
-                      style: OutlinedButton.styleFrom(
+              Row(
+                children: [
+                  if (!completed)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: Key('appt-week-done-$id'),
+                        style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF22C55E),
-                          visualDensity: VisualDensity.compact),
-                      onPressed: () {
-                        close();
-                        actions.markDone(id);
-                      },
-                      icon: const Icon(Icons.check_rounded, size: 15),
-                      label: const Text('تم', style: TextStyle(fontSize: 12)),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () {
+                          close();
+                          actions.markDone(id);
+                        },
+                        icon: const Icon(Icons.check_rounded, size: 15),
+                        label: const Text('تم', style: TextStyle(fontSize: 12)),
+                      ),
+                    )
+                  else
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: Key('appt-week-undone-$id'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFF59E0B),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () {
+                          close();
+                          actions.markDone(id, done: false);
+                        },
+                        icon: const Icon(Icons.replay_rounded, size: 15),
+                        label: const Text(
+                          'تراجع',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
                     ),
-                  )
-                else
+                  const SizedBox(width: 8),
                   Expanded(
                     child: OutlinedButton.icon(
-                      key: Key('appt-week-undone-$id'),
+                      key: Key('appt-week-edit-$id'),
                       style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFF59E0B),
-                          visualDensity: VisualDensity.compact),
+                        visualDensity: VisualDensity.compact,
+                      ),
                       onPressed: () {
                         close();
-                        actions.markDone(id, done: false);
+                        actions.openForm(editing: a);
                       },
-                      icon: const Icon(Icons.replay_rounded, size: 15),
-                      label:
-                          const Text('تراجع', style: TextStyle(fontSize: 12)),
+                      icon: Icon(
+                        Icons.edit_rounded,
+                        size: 15,
+                        color: BrandColors.brandIcon,
+                      ),
+                      label: const Text(
+                        'تعديل',
+                        style: TextStyle(fontSize: 12),
+                      ),
                     ),
                   ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    key: Key('appt-week-edit-$id'),
-                    style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact),
-                    onPressed: () {
-                      close();
-                      actions.openForm(editing: a);
-                    },
-                    icon: Icon(Icons.edit_rounded,
-                        size: 15, color: BrandColors.brandIcon),
-                    label: const Text('تعديل', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-              ]),
+                ],
+              ),
               const SizedBox(height: 8),
-              Row(children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    key: Key('appt-week-copy-$id'),
-                    style: OutlinedButton.styleFrom(
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: Key('appt-week-copy-$id'),
+                      style: OutlinedButton.styleFrom(
                         foregroundColor: BrandColors.brand700,
-                        visualDensity: VisualDensity.compact),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () {
+                        ProviderScope.containerOf(context, listen: false)
+                            .read(apptCopiedAppointmentProvider.notifier)
+                            .state = Map<String, Object?>.from(
+                          a,
+                        );
+                        close();
+                      },
+                      icon: const Icon(Icons.copy_all_rounded, size: 15),
+                      label: const Text(
+                        'نسخ للصق',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: Key('appt-week-cancel-$id'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFEF4444),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: cancelled
+                          ? null
+                          : () {
+                              close();
+                              actions.cancelOne(id);
+                            },
+                      icon: const Icon(Icons.block_rounded, size: 15),
+                      label: const Text(
+                        'إلغاء',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    key: Key('appt-week-delete-$id'),
+                    tooltip: 'حذف نهائياً',
+                    visualDensity: VisualDensity.compact,
                     onPressed: () {
                       close();
-                      // نسخٌ: يفتح نموذج موعدٍ جديد مسبق التعبئة بالحقول
-                      // الميدانية (بلا id/تكرار/تخزين) بتاريخ الموعد ووقتٍ
-                      // فارغٍ ليختار الطبيب موضعاً جديداً. الحفظ ينشئ صفاً
-                      // جديداً بمعرّفٍ جديد (قيد النسخ #5).
-                      actions.openForm(
-                        prefill: {
-                          'name': a['name'],
-                          'phone': a['phone'],
-                          'service': a['service'],
-                          'notes': a['notes'],
-                          if (jsNumOr0(a['durationMin']) > 0)
-                            'durationMin': a['durationMin'],
-                        },
-                        defaultDate: date,
-                        defaultTime: '',
-                      );
+                      actions.deleteOne(a);
                     },
-                    icon: const Icon(Icons.copy_rounded, size: 15),
-                    label: const Text('نسخ', style: TextStyle(fontSize: 12)),
+                    icon: const Icon(
+                      Icons.delete_outline_rounded,
+                      size: 18,
+                      color: BrandColors.red,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    key: Key('appt-week-cancel-$id'),
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFFEF4444),
-                        visualDensity: VisualDensity.compact),
-                    onPressed: cancelled
-                        ? null
-                        : () {
-                            close();
-                            actions.cancelOne(id);
-                          },
-                    icon: const Icon(Icons.block_rounded, size: 15),
-                    label:
-                        const Text('إلغاء', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                IconButton(
-                  key: Key('appt-week-delete-$id'),
-                  tooltip: 'حذف نهائياً',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    close();
-                    actions.deleteOne(a);
-                  },
-                  icon: const Icon(Icons.delete_outline_rounded,
-                      size: 18, color: BrandColors.red),
-                ),
-              ]),
+                ],
+              ),
 
               // «عرض السلسلة» للموعد الدوري.
               if (isRecurring) ...[
@@ -1743,14 +2009,17 @@ class _DetailsDialog extends StatelessWidget {
                   child: TextButton.icon(
                     key: Key('appt-week-series-$id'),
                     style: TextButton.styleFrom(
-                        foregroundColor: BrandColors.goldDark),
+                      foregroundColor: BrandColors.goldDark,
+                    ),
                     onPressed: () {
                       close();
                       actions.openSeriesList('${a['repeatGroup']}');
                     },
                     icon: const Icon(Icons.list_alt_rounded, size: 15),
-                    label: const Text('عرض السلسلة',
-                        style: TextStyle(fontSize: 11.5)),
+                    label: const Text(
+                      'عرض السلسلة',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
                   ),
                 ),
               ],
@@ -1762,24 +2031,31 @@ class _DetailsDialog extends StatelessWidget {
   }
 
   Widget _field(String label, String value) => Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label,
-                style: TextStyle(fontSize: 10, color: BrandColors.mut2)),
-            const SizedBox(height: 1),
-            Text(value,
-                style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: BrandColors.ink)),
-          ],
+    padding: const EdgeInsets.only(top: 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: TextStyle(fontSize: 10, color: BrandColors.mut2)),
+        const SizedBox(height: 1),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: BrandColors.ink,
+          ),
         ),
-      );
+      ],
+    ),
+  );
 
-  Widget _chip(String label, IconData icon, Color color,
-      {required Key key, required VoidCallback onTap}) {
+  Widget _chip(
+    String label,
+    IconData icon,
+    Color color, {
+    required Key key,
+    required VoidCallback onTap,
+  }) {
     return InkWell(
       key: key,
       borderRadius: BorderRadius.circular(20),
@@ -1791,13 +2067,21 @@ class _DetailsDialog extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: color.withValues(alpha: .3)),
         ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: 5),
-          Text(label,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: color),
+            const SizedBox(width: 5),
+            Text(
+              label,
               style: TextStyle(
-                  fontSize: 11, fontWeight: FontWeight.w700, color: color)),
-        ]),
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

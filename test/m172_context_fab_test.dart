@@ -37,16 +37,20 @@ void main() {
       '${d.day.toString().padLeft(2, '0')}';
 
   /// بطاقة مريضٍ هاتفية — [withDebt] يبذر ديناً مفتوحاً.
-  Future<ProviderContainer> bootProfile(WidgetTester tester,
-      {bool withDebt = false}) async {
+  Future<ProviderContainer> bootProfile(
+    WidgetTester tester, {
+    bool withDebt = false,
+  }) async {
     debugForceDesktopUi = false;
     tester.view.physicalSize = const Size(420, 1400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    final s = ProviderContainer(overrides: [
-      staffAdminSession(),
-      dbDirProvider.overrideWithValue(tmp.path),
-    ]);
+    final s = ProviderContainer(
+      overrides: [
+        staffAdminSession(),
+        dbDirProvider.overrideWithValue(tmp.path),
+      ],
+    );
     final auth = s.read(authServiceProvider);
     await auth.register('doc@clinic.ly', 'secret12');
     await auth.login('doc@clinic.ly', 'secret12', remember: true);
@@ -123,69 +127,85 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('الديون: لا دين = لا زر، ودينٌ مفتوح = «تسجيل دفعة»',
-        (tester) async {
+    testWidgets('الديون: لا دين = لا زر، ودينٌ مفتوح = «تسجيل دفعة»', (
+      tester,
+    ) async {
       await bootProfile(tester);
       await goSection(tester, 'debts');
-      expect(find.byKey(const Key('pp-fab-pay')), findsNothing,
-          reason: 'لا دين مفتوحاً ⇒ لا يظهر شيء (قرار المالك)');
+      expect(
+        find.byKey(const Key('pp-fab-pay')),
+        findsNothing,
+        reason: 'لا دين مفتوحاً ⇒ لا يظهر شيء (قرار المالك)',
+      );
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('دينٌ مفتوح: الزر يظهر ونقره يفتح نافذة الدفعة مباشرة',
-        (tester) async {
+    testWidgets('دينٌ مفتوح: الزر يظهر ونقره يفتح نافذة الدفعة مباشرة', (
+      tester,
+    ) async {
       await bootProfile(tester, withDebt: true);
       await goSection(tester, 'debts');
       expect(find.byKey(const Key('pp-fab-pay')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('pp-fab-pay')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('pp-fab-pay')),
+        warnIfMissed: false,
+      );
       await tester.pumpAndSettle();
       // نافذة الدفعة الموحدة (v33) فُتحت مباشرة (دينٌ واحد).
       expect(find.textContaining('دفعة'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('المواعيد: «حجز موعد» دائري بدل المربع المزال',
-        (tester) async {
+    testWidgets('المواعيد: «حجز موعد» دائري بدل المربع المزال', (tester) async {
       await bootProfile(tester);
       await goSection(tester, 'appts');
       expect(find.byKey(const Key('pp-fab-book')), findsOneWidget);
-      expect(find.byKey(const Key('pp-appt-book')), findsNothing,
-          reason: 'زر المربع أزيل (قرار المالك)');
-      await tester.tap(find.byKey(const Key('pp-fab-book')),
-          warnIfMissed: false);
+      expect(
+        find.byKey(const Key('pp-appt-book')),
+        findsNothing,
+        reason: 'زر المربع أزيل (قرار المالك)',
+      );
+      await tester.tap(
+        find.byKey(const Key('pp-fab-book')),
+        warnIfMissed: false,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('patient-book-date-picker')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('patient-book-date-confirm')));
       await tester.pumpAndSettle();
       // م173 — الزر يفتح شاشة الحجز الكاملة (لا مسودة مزوّد بعد الآن).
       expect(find.byType(BookingFullScreen), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('الأشعة: زرا «تصوير» و«رفع» متراصان (هاتف)',
-        (tester) async {
+    testWidgets('الأشعة: زرا «تصوير» و«رفع» متراصان (هاتف)', (tester) async {
       await bootProfile(tester);
       await goSection(tester, 'xrays');
       expect(find.byKey(const Key('pp-fab-camera')), findsOneWidget);
       expect(find.byKey(const Key('pp-fab-upload')), findsOneWidget);
       // التصوير فوق الرفع (dy أصغر).
-      final camY =
-          tester.getCenter(find.byKey(const Key('pp-fab-camera'))).dy;
-      final upY =
-          tester.getCenter(find.byKey(const Key('pp-fab-upload'))).dy;
+      final camY = tester.getCenter(find.byKey(const Key('pp-fab-camera'))).dy;
+      final upY = tester.getCenter(find.byKey(const Key('pp-fab-upload'))).dy;
       expect(camY, lessThan(upY));
       expect(tester.takeException(), isNull);
     });
   });
 
   group('م172 — صدفة الهاتف: الزر لكل تبويب', () {
-    Future<void> bootShell(WidgetTester tester) async {
+    Future<void> bootShell(
+      WidgetTester tester, {
+      String bookingSystem = 'appointments',
+    }) async {
       debugForceDesktopUi = false;
       tester.view.physicalSize = const Size(420, 1200);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
-      final s = ProviderContainer(overrides: [
-        staffAdminSession(),
-        dbDirProvider.overrideWithValue(tmp.path),
-      ]);
+      final s = ProviderContainer(
+        overrides: [
+          staffAdminSession(),
+          dbDirProvider.overrideWithValue(tmp.path),
+        ],
+      );
       final auth = s.read(authServiceProvider);
       await auth.register('doc@clinic.ly', 'secret12');
       await auth.login('doc@clinic.ly', 'secret12', remember: true);
@@ -194,6 +214,7 @@ void main() {
         'clinics': ['ع1'],
         'services': ['حشو'],
         'payments': ['كاش', 'تحويل'],
+        'bookingSystem': bookingSystem,
       });
       s.dispose();
       await tester.pumpWidget(
@@ -214,8 +235,9 @@ void main() {
       }
     }
 
-    testWidgets('«+» في الرئيسية فقط ويختفي في السجلات والمالية',
-        (tester) async {
+    testWidgets('«+» في الرئيسية فقط ويختفي في السجلات والمالية', (
+      tester,
+    ) async {
       await bootShell(tester);
       expect(find.byKey(const Key('fab-add')), findsOneWidget);
       // السجلات ⇒ لا زر عائم.
@@ -231,14 +253,26 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('م468 — زر الصدفة التقليدي يختفي في نمط حجز الدور', (
+      tester,
+    ) async {
+      await bootShell(tester, bookingSystem: 'queue');
+      await tester.tap(find.text('الحجوزات'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('fab-book-appt')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('الحجوزات: زر «إضافة حجز» يفتح معالج الموعد', (tester) async {
       await bootShell(tester);
       await tester.tap(find.text('الحجوزات'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('fab-add')), findsNothing);
       expect(find.byKey(const Key('fab-book-appt')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('fab-book-appt')),
-          warnIfMissed: false);
+      await tester.tap(
+        find.byKey(const Key('fab-book-appt')),
+        warnIfMissed: false,
+      );
       await tester.pumpAndSettle();
       // معالج الموعد فُتح (حقل اسم المريض في الورقة).
       expect(find.text('حفظ الموعد'), findsWidgets);

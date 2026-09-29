@@ -82,6 +82,7 @@ const kSetupStepKey = 'setupStep';
 const kSetupRateChoicePendingKey = 'setupRateChoicePending';
 const kSetupLabsPendingKey = 'setupLabsPending';
 const kSetupLogoPendingKey = 'setupLogoPending';
+const kSetupCurrencyPendingKey = 'setupCurrencyPending';
 const kSetupRollbackKey = 'setupRollback';
 
 const _setupOwnedFields = <String>[
@@ -93,6 +94,7 @@ const _setupOwnedFields = <String>[
   'labTypesByLab',
   'payments',
   'ratesEnabled',
+  'currency',
   'clinicRates',
   'clinicRatePeriods',
 ];
@@ -128,6 +130,7 @@ void restoreSetupRollback(Map<String, Object?> config) {
     'labTypesByLab': <String, Object?>{},
     'payments': <String>[],
     'ratesEnabled': false,
+    'currency': '',
     'clinicRates': <String, Object?>{
       'version': 1,
       'clinics': <String, Object?>{},
@@ -144,6 +147,7 @@ void restoreSetupRollback(Map<String, Object?> config) {
   config[kSetupRateChoicePendingKey] = false;
   config[kSetupLabsPendingKey] = false;
   config[kSetupLogoPendingKey] = false;
+  config[kSetupCurrencyPendingKey] = false;
 }
 
 /// آخر خطوةٍ اجتازها المعالج (0 = لم يبدأ أو حسابٌ قديم بلا مفتاح).
@@ -160,7 +164,8 @@ int setupResumeStep(Map<String, Object?>? config) {
 bool setupInProgress(Map<String, Object?>? config) {
   if (config?[kSetupRateChoicePendingKey] == true ||
       config?[kSetupLabsPendingKey] == true ||
-      config?[kSetupLogoPendingKey] == true) {
+      config?[kSetupLogoPendingKey] == true ||
+      config?[kSetupCurrencyPendingKey] == true) {
     return true;
   }
   final s = setupStepOf(config);

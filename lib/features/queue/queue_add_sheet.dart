@@ -49,6 +49,10 @@ Future<void> showQueueAddSheet(
   }
   return showModalBottomSheet<void>(
     context: context,
+    sheetAnimationStyle: const AnimationStyle(
+      duration: Duration(milliseconds: 180),
+      reverseDuration: Duration(milliseconds: 150),
+    ),
     isScrollControlled: true,
     backgroundColor: GlassColors.of(context).surface,
     shape: const RoundedRectangleBorder(
@@ -119,6 +123,20 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
   final _notesFocus = FocusNode();
   String _status = 'new';
   int _added = 0;
+  List<String> _recentNameCandidates = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    // أظهر الورقة أولاً ثم حمّل اقتراحات الأسماء مرةً واحدةً؛ كانت
+    // clinicOrderRows تُقرأ كاملةً في كل rebuild مع كل حرفٍ يُكتب.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final clinic = (ref.read(queueViewProvider).clinic ?? '').trim();
+      final names = _recentNames(clinic);
+      if (mounted) setState(() => _recentNameCandidates = names);
+    });
+  }
 
   @override
   void dispose() {
@@ -187,8 +205,10 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
       durationMin: duration,
     );
     if (added != null) {
+      final recentNames = _recentNames(cl);
       setState(() {
         _added++;
+        _recentNameCandidates = recentNames;
         _timeEditedManually = false;
         _timeCtl.text = formatClockHm(notifier.nextEstimatedTime());
       });
@@ -221,7 +241,7 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
     applyDisplayPrefs(cfg);
     final view = ref.watch(queueViewProvider);
     final queue = ref.read(queueViewProvider.notifier);
-    final recentNames = _recentNames(view.clinic ?? '');
+    final recentNames = _recentNameCandidates;
     if (!_timeEditedManually) {
       _timeCtl.text = formatClockHm(queue.nextEstimatedTime());
     }
