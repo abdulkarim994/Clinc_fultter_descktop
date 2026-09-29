@@ -41,13 +41,17 @@ class LocalAuthService implements AuthService {
 
   Map<String, Object?> _accounts() {
     final row = db.queryFirst(
-        'SELECT value FROM metadata WHERE key = ?', const [_accountsKey]);
+      'SELECT value FROM metadata WHERE key = ?',
+      const [_accountsKey],
+    );
     final v = row?['value'];
     if (v is String && v.isNotEmpty) {
       try {
         final m = jsonDecode(v);
         if (m is Map) return Map<String, Object?>.from(m);
-      } catch (_) {/* fresh */}
+      } catch (_) {
+        /* fresh */
+      }
     }
     return {};
   }
@@ -61,7 +65,9 @@ class LocalAuthService implements AuthService {
   @override
   AuthUser? restoreSession() {
     final row = db.queryFirst(
-        'SELECT value FROM metadata WHERE key = ?', const [_sessionKey]);
+      'SELECT value FROM metadata WHERE key = ?',
+      const [_sessionKey],
+    );
     final v = row?['value'];
     if (v is! String || v.isEmpty) return null;
     try {
@@ -73,8 +79,11 @@ class LocalAuthService implements AuthService {
   }
 
   @override
-  Future<AuthUser> login(String email, String password,
-      {bool remember = true}) async {
+  Future<AuthUser> login(
+    String email,
+    String password, {
+    bool remember = true,
+  }) async {
     final err = validateCredentials(email, password);
     if (err != null) throw Exception(err);
     final em = email.trim().toLowerCase();
@@ -112,6 +121,10 @@ class LocalAuthService implements AuthService {
     final user = AuthUser(uid: 'local:$em', email: em);
     if (remember) {
       _saveMeta(_sessionKey, jsonEncode({'uid': user.uid, 'email': em}));
+    } else {
+      // إيقاف التذكّر يمحو جلسةً قديمة أيضاً، لا يتركها لتُستعاد بعد
+      // إعادة التشغيل على جهازٍ مشترك.
+      _saveMeta(_sessionKey, '');
     }
     return user;
   }
@@ -157,8 +170,7 @@ class LocalAuthService implements AuthService {
   /// م180/د — الوضع المحلي بلا خادم بريد: نُفصح بصراحة بدل صمتٍ مضلِّل.
   @override
   Future<void> sendPasswordReset(String email) async {
-    throw Exception(
-        'إعادة تعيين كلمة المرور تحتاج اتصالاً بالحساب السحابي');
+    throw Exception('إعادة تعيين كلمة المرور تحتاج اتصالاً بالحساب السحابي');
   }
 
   @override
@@ -167,8 +179,7 @@ class LocalAuthService implements AuthService {
     required String code,
     required String newPassword,
   }) async {
-    throw Exception(
-        'إعادة تعيين كلمة المرور تحتاج اتصالاً بالحساب السحابي');
+    throw Exception('إعادة تعيين كلمة المرور تحتاج اتصالاً بالحساب السحابي');
   }
 
   @override
