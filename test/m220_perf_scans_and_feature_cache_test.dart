@@ -256,7 +256,11 @@ void main() {
       final src = File(
         'lib/features/appointments/appointments_tab.dart',
       ).readAsStringSync();
-      final header = _memberBody(src, 'Widget _headerBar(');
+      final headerStart = src.indexOf('Widget _headerBar(');
+      final headerEnd = src.indexOf('Widget _clinicMenuItem(', headerStart);
+      expect(headerStart, greaterThan(0));
+      expect(headerEnd, greaterThan(headerStart));
+      final header = src.substring(headerStart, headerEnd);
       expect(
         header.contains('getAll()'),
         isFalse,
