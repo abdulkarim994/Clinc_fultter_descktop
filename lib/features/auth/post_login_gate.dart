@@ -3311,11 +3311,24 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           : 'العودة إلى الخطوة السابقة',
       child: IconButton(
         key: const Key('gate-setup-back'),
-        visualDensity: VisualDensity.compact,
-        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-        padding: EdgeInsets.zero,
+        style: IconButton.styleFrom(
+          fixedSize: const Size.square(46),
+          padding: const EdgeInsets.all(10),
+          backgroundColor: GlassColors.of(context).gold.withValues(alpha: .12),
+          disabledBackgroundColor: GlassColors.of(
+            context,
+          ).gold.withValues(alpha: .08),
+          foregroundColor: GlassColors.of(context).brand600,
+          disabledForegroundColor: GlassColors.of(
+            context,
+          ).brand600.withValues(alpha: .55),
+          shape: const CircleBorder(),
+          side: BorderSide(
+            color: GlassColors.of(context).gold.withValues(alpha: .42),
+          ),
+        ),
         onPressed: _saving || _step <= 0 ? null : _goBackSetup,
-        icon: const Icon(Icons.arrow_back_rounded, size: 20),
+        icon: const Icon(Icons.arrow_back_rounded, size: 22),
       ),
     ),
   );
@@ -3408,13 +3421,34 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   Widget _setupNavigationFooter() => Center(
         child: TextButton.icon(
           key: const Key('gate-logout'),
-      style: TextButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-      ),
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            foregroundColor: GlassColors.of(context).brand600,
+            textStyle: const TextStyle(
+              fontFamily: 'Qomra',
+              fontFamilyFallback: ['Cairo'],
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
           onPressed: _saving ? null : _logoutFromSetup,
-      icon: const Icon(Icons.logout_rounded, size: 14),
-          label: const Text('تسجيل الخروج'),
+          icon: const Icon(Icons.logout_rounded, size: 16),
+          label: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('تسجيل الخروج'),
+              const SizedBox(height: 3),
+              Container(
+                key: const Key('gate-logout-underline'),
+                width: 54,
+                height: 1.5,
+                decoration: BoxDecoration(
+                  color: GlassColors.of(context).gold.withValues(alpha: .72),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
         ),
   );
 
