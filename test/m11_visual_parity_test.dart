@@ -399,6 +399,10 @@ void main() {
       tester,
     ) async {
       await boot(tester);
+      // boot() leaves the shared test app on the records tab; the FAB is
+      // intentionally home-only, so navigate back before asserting that flow.
+      await tester.tap(find.text('الرئيسية').last, warnIfMissed: false);
+      await settle(tester);
       await tester.tap(find.byKey(const Key('fab-add')), warnIfMissed: false);
       await settle(tester);
 
