@@ -13,6 +13,8 @@ import 'dart:io';
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/theme/app_theme.dart';
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart';
+import 'package:dental_clinic_flutter/core/widgets/logo_source_picker.dart'
+    show logoDataUrlFromPick;
 import 'package:dental_clinic_flutter/features/queue/queue_screen.dart';
 import 'package:dental_clinic_flutter/features/records/record_saver.dart';
 import 'package:dental_clinic_flutter/features/settings/settings_actions.dart';
@@ -223,19 +225,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     }
 
-    Finder vScrollable() => find
-        .byWidgetPredicate(
-          (w) =>
-              w is Scrollable &&
-              axisDirectionToAxis(w.axisDirection) == Axis.vertical,
-        )
-        .first;
-
     Future<void> openGroup(WidgetTester tester, String id) async {
       await tester.scrollUntilVisible(
         find.byKey(Key('group-$id')),
         300,
-        scrollable: vScrollable(),
+        scrollable: find.descendant(
+          of: find.byKey(const ValueKey('settings-hub')),
+          matching: find.byType(Scrollable),
+        ).first,
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key('group-$id')), warnIfMissed: false);
@@ -319,14 +316,19 @@ void main() {
       await settle(tester);
       await openGroup(tester, 'center');
       await hitKey(tester, 'logo-upload');
+      // م466 — الهاتف يختار المصدر أولاً؛ يحقن هذا الاختبار منتقي الملفات.
+      await hitKey(tester, 'logo-source-files');
 
       // م264/د-8أ — الشعارُ خرج من كتلة الإعدادات (1.9 م.ب لكلِّ قراءة)
       // وصار له بابٌ واحد. التوكيداتُ نفسُها حرفياً، والمصدرُ هو ما تغيّر.
       var c = container();
       var logo = c.read(reposProvider).settings.logoDataUrl();
       c.dispose();
-      expect(logo.startsWith('data:image/png;base64,'), isTrue);
-      expect(base64Decode(logo.split('base64,').last), png);
+      expect(
+        logo,
+        logoDataUrlFromPick(('logo.png', png)),
+        reason: 'التحميل يطبّع الصورة إلى PNG قبل التخزين',
+      );
 
       // الحذف يعيد الشعار فارغاً.
       await hitKey(tester, 'logo-remove');
