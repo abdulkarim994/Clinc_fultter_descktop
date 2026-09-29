@@ -62,7 +62,11 @@ import '../appointments/appt_lifecycle.dart'
         bookingSystemOf,
         patientUpcomingAppointments;
 import '../queue/queue_screen.dart'
-    show QueueBoardScreen, queueAddDraftProvider, queueViewProvider, queueRevProvider;
+    show
+        QueueBoardScreen,
+        queueAddDraftProvider,
+        queueViewProvider,
+        queueRevProvider;
 import '../queue/queue_routes.dart' show kQueueBoardRouteName;
 import '../appointments/appointments_logic.dart' show to12h;
 import '../desktop/desktop_shell.dart' show desktopTabProvider;
@@ -3556,7 +3560,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final queueRows = <JMap>[
       for (final q in repos.queue.getByPatient(name).cast<JMap>())
         if (_inClinic(q) &&
-            (phone.isEmpty || '${q['phone'] ?? ''}'.isEmpty ||
+            (phone.isEmpty ||
+                '${q['phone'] ?? ''}'.isEmpty ||
                 '${q['phone']}' == phone))
           {
             ...q,
@@ -4753,7 +4758,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final snapPct = snap is Map ? num.tryParse('${snap['doctorPct']}') : null;
     final prosPct =
         snapPct ??
-        resolveDoctorPct(cfg, clinic: '${e['clinic'] ?? ''}', isPros: true);
+        resolveDoctorPct(
+          cfg,
+          clinic: '${e['clinic'] ?? ''}',
+          isPros: true,
+          effectiveDate: date,
+        );
 
     final ok = await showDialog<bool>(
       context: context,
@@ -5274,104 +5284,128 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       for (var i = 0; i < installments.length; i++) {
         final inst = Map<String, Object?>.from(installments[i]);
         if (jsTruthy(inst['recordId'])) {
-          installmentByRecordId[inst['recordId']] =
-              (debt: debt, inst: inst, no: i + 1);
+          installmentByRecordId[inst['recordId']] = (
+            debt: debt,
+            inst: inst,
+            no: i + 1,
+          );
         }
       }
     }
     final notation = ref.read(notationSystemProvider);
-    final rows = [
-      for (final e in entries)
-        // م448/هـ — أصل الدين ليس دفعة. حين يملك installments نعرض دفعاته
-        // المرتبطة فقط، فلا يظهر صف «دين» المجمع بجانبها.
-        if (!(jsTruthy(e['isDebt']) &&
-            // السجل العادي يربط بـrecordId، والتركيبة بـprostheticId.
-            // كان فحص recordId وحده يترك أصل تركيب الدين فيظهر 3,000/دين.
-            (((e['_kind'] == 'p'
-                        ? debtByPros[e['id']]
-                        : debtByRecord[e['id']])?['installments'] as List? ?? const [])
-                    .isNotEmpty)))
-        () {
-          final isP = e['_kind'] == 'p';
-          final linkedInstallment = installmentByRecordId[e['id']];
-          final JMap? debt = linkedInstallment?.debt ??
-              (isP ? debtByPros[e['id']] : debtByRecord[e['id']]);
-          final amount = jsNumOr0(isP ? e['total'] : e['amount']);
-          final paid = linkedInstallment == null
-              ? (debt != null ? jsNumOr0(debt['paidAmount']) : amount)
-              : jsNumOr0(linkedInstallment.inst['amount']);
-          // نداءٌ واحدٌ لكلِّ صف — والقائمتان أدناه تقرآن نتيجتَه.
-          final teeth = [
-            for (final t in _teethStructured(e)) (q: t.q, n: t.n, primary: t.p),
-          ];
-          return (
-            date: '${linkedInstallment?.inst['incomeDate'] ?? linkedInstallment?.inst['date'] ?? e['date'] ?? ''}',
-            // الخدمة الأصلية، لا عنوان سجل الدفعة التقني.
-            service: linkedInstallment == null
-                ? '${e['service'] ?? 'تركيبة'}'
-                : '${linkedInstallment.debt['service'] ?? e['service'] ?? 'تركيبة'}',
-            // م104 — نفس تلخيص بطاقة الملف حرفياً في الورقة المطبوعة:
-            // مجموعات ربعية بالمدى، بنظام العرض المُزامَن.
-            teeth: summarizeTeethRefs(teeth, system: notation),
-            // م105 — الشبكة الصليبية عند تعدد الأرباع (تتقدم على المجموعات).
-            cross: toothCrossModel(teeth, system: notation),
-            payment: '${linkedInstallment?.inst['payment'] ?? e['payment'] ?? ''}',
-            installment: linkedInstallment == null ? '' : '${linkedInstallment.no}',
-            paid: paid,
-            debt: debt != null ? jsNumOr0(debt['remaining']) : 0,
-          );
-        }(),
-      // م448/ج — fallback **للسجل القديم فقط**: إن فقدت دفعة واحدة رابط
-      // recordId، لا يملك المسار الطبيعي ما يطابقه فنطبع installments مباشرة.
-      // الديون الحديثة المرتبطة لا تدخل هنا وتبقى بنتيجتها السابقة حرفياً.
-      for (final debt in debts)
-        if ((debt['installments'] as List? ?? const [])
-            .whereType<Map>()
-            .every((inst) => !jsTruthy(inst['recordId'])))
-        for (var i = 0;
-            i < (debt['installments'] as List? ?? const []).length;
-            i++)
-          () {
-            final raw = (debt['installments'] as List)[i];
-            if (raw is! Map) return null;
-            final inst = Map<String, Object?>.from(raw);
-            final paid = jsNumOr0(inst['amount']);
-            final before = [
-              for (var j = 0; j < i; j++)
-                if ((debt['installments'] as List)[j] is Map)
-                  jsNumOr0(((debt['installments'] as List)[j] as Map)['amount']),
-            ].fold<num>(0, (sum, value) => sum + value);
-            final remaining = (jsNumOr0(debt['total']) - before - paid)
-                .clamp(0, double.infinity);
-            // م448/د — تحديد الأسنان محفوظ على أصل الدين (report). كل دفعة
-            // هي جزء من العلاج نفسه، فتأخذ الملخص/الشبكة نفسيهما بدل خلية —.
-            final debtTeeth = [
-              for (final t in _teethStructured(debt))
-                (q: t.q, n: t.n, primary: t.p),
-            ];
-            return (
-              date: '${inst['incomeDate'] ?? inst['date'] ?? debt['date'] ?? ''}',
-              service: '${debt['service'] ?? 'تركيبة'}',
-              teeth: summarizeTeethRefs(debtTeeth, system: notation),
-              cross: toothCrossModel(debtTeeth, system: notation),
-              payment: '${inst['payment'] ?? debt['payment'] ?? ''}',
-              installment: '${i + 1}',
-              paid: paid,
-              debt: remaining,
-            );
-          }(),
-    ].whereType<({
-      String date,
-      String service,
-      List<ToothGroupLabel> teeth,
-      ToothCrossModel? cross,
-      String payment,
-      String installment,
-      num paid,
-      num debt,
-    })>()
-      .toList()
-      ..sort((a, b) => b.date.compareTo(a.date));
+    final rows =
+        [
+              for (final e in entries)
+                // م448/هـ — أصل الدين ليس دفعة. حين يملك installments نعرض دفعاته
+                // المرتبطة فقط، فلا يظهر صف «دين» المجمع بجانبها.
+                if (!(jsTruthy(e['isDebt']) &&
+                    // السجل العادي يربط بـrecordId، والتركيبة بـprostheticId.
+                    // كان فحص recordId وحده يترك أصل تركيب الدين فيظهر 3,000/دين.
+                    (((e['_kind'] == 'p'
+                                    ? debtByPros[e['id']]
+                                    : debtByRecord[e['id']])?['installments']
+                                as List? ??
+                            const [])
+                        .isNotEmpty)))
+                  () {
+                    final isP = e['_kind'] == 'p';
+                    final linkedInstallment = installmentByRecordId[e['id']];
+                    final JMap? debt =
+                        linkedInstallment?.debt ??
+                        (isP ? debtByPros[e['id']] : debtByRecord[e['id']]);
+                    final amount = jsNumOr0(isP ? e['total'] : e['amount']);
+                    final paid = linkedInstallment == null
+                        ? (debt != null ? jsNumOr0(debt['paidAmount']) : amount)
+                        : jsNumOr0(linkedInstallment.inst['amount']);
+                    // نداءٌ واحدٌ لكلِّ صف — والقائمتان أدناه تقرآن نتيجتَه.
+                    final teeth = [
+                      for (final t in _teethStructured(e))
+                        (q: t.q, n: t.n, primary: t.p),
+                    ];
+                    return (
+                      date:
+                          '${linkedInstallment?.inst['incomeDate'] ?? linkedInstallment?.inst['date'] ?? e['date'] ?? ''}',
+                      // الخدمة الأصلية، لا عنوان سجل الدفعة التقني.
+                      service: linkedInstallment == null
+                          ? '${e['service'] ?? 'تركيبة'}'
+                          : '${linkedInstallment.debt['service'] ?? e['service'] ?? 'تركيبة'}',
+                      // م104 — نفس تلخيص بطاقة الملف حرفياً في الورقة المطبوعة:
+                      // مجموعات ربعية بالمدى، بنظام العرض المُزامَن.
+                      teeth: summarizeTeethRefs(teeth, system: notation),
+                      // م105 — الشبكة الصليبية عند تعدد الأرباع (تتقدم على المجموعات).
+                      cross: toothCrossModel(teeth, system: notation),
+                      payment:
+                          '${linkedInstallment?.inst['payment'] ?? e['payment'] ?? ''}',
+                      installment: linkedInstallment == null
+                          ? ''
+                          : '${linkedInstallment.no}',
+                      paid: paid,
+                      debt: debt != null ? jsNumOr0(debt['remaining']) : 0,
+                    );
+                  }(),
+              // م448/ج — fallback **للسجل القديم فقط**: إن فقدت دفعة واحدة رابط
+              // recordId، لا يملك المسار الطبيعي ما يطابقه فنطبع installments مباشرة.
+              // الديون الحديثة المرتبطة لا تدخل هنا وتبقى بنتيجتها السابقة حرفياً.
+              for (final debt in debts)
+                if ((debt['installments'] as List? ?? const [])
+                    .whereType<Map>()
+                    .every((inst) => !jsTruthy(inst['recordId'])))
+                  for (
+                    var i = 0;
+                    i < (debt['installments'] as List? ?? const []).length;
+                    i++
+                  )
+                    () {
+                      final raw = (debt['installments'] as List)[i];
+                      if (raw is! Map) return null;
+                      final inst = Map<String, Object?>.from(raw);
+                      final paid = jsNumOr0(inst['amount']);
+                      final before = [
+                        for (var j = 0; j < i; j++)
+                          if ((debt['installments'] as List)[j] is Map)
+                            jsNumOr0(
+                              ((debt['installments'] as List)[j]
+                                  as Map)['amount'],
+                            ),
+                      ].fold<num>(0, (sum, value) => sum + value);
+                      final remaining =
+                          (jsNumOr0(debt['total']) - before - paid).clamp(
+                            0,
+                            double.infinity,
+                          );
+                      // م448/د — تحديد الأسنان محفوظ على أصل الدين (report). كل دفعة
+                      // هي جزء من العلاج نفسه، فتأخذ الملخص/الشبكة نفسيهما بدل خلية —.
+                      final debtTeeth = [
+                        for (final t in _teethStructured(debt))
+                          (q: t.q, n: t.n, primary: t.p),
+                      ];
+                      return (
+                        date:
+                            '${inst['incomeDate'] ?? inst['date'] ?? debt['date'] ?? ''}',
+                        service: '${debt['service'] ?? 'تركيبة'}',
+                        teeth: summarizeTeethRefs(debtTeeth, system: notation),
+                        cross: toothCrossModel(debtTeeth, system: notation),
+                        payment: '${inst['payment'] ?? debt['payment'] ?? ''}',
+                        installment: '${i + 1}',
+                        paid: paid,
+                        debt: remaining,
+                      );
+                    }(),
+            ]
+            .whereType<
+              ({
+                String date,
+                String service,
+                List<ToothGroupLabel> teeth,
+                ToothCrossModel? cross,
+                String payment,
+                String installment,
+                num paid,
+                num debt,
+              })
+            >()
+            .toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
 
     final fonts = await loadPdfBrand(ref);
     // v50 — شعار أبيض/أسود في الورقة الرسمية (تحويل رمادية قبل البناء).
@@ -5400,10 +5434,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       // م451 — مصدر الإجمالي هو ما طُبع فعلياً: لا يمكن لأصل دين تركيب
       // أن يدخل مع دفعاته حتى لو عاد مسار صف جديد مستقبلاً. التحاليل فقط
       // تضاف خارج هذه الصفوف كما كانت.
-      totalServices: rows.fold<num>(0, (sum, row) => sum + row.paid) +
-          _analysesTotal,
-      totalPaid: rows.fold<num>(0, (sum, row) => sum + row.paid) +
-          _analysesTotal,
+      totalServices:
+          rows.fold<num>(0, (sum, row) => sum + row.paid) + _analysesTotal,
+      totalPaid:
+          rows.fold<num>(0, (sum, row) => sum + row.paid) + _analysesTotal,
       totalRemaining: agg.debtRemaining,
       hideRemaining: hideRemaining,
       medical: med is Map ? Map<String, Object?>.from(med) : null,

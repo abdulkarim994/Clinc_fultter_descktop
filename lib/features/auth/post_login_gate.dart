@@ -19,11 +19,14 @@ library;
 import '../../core/theme/phone_glass_theme.dart';
 
 import 'dart:async' show StreamSubscription, Timer, unawaited;
+import 'dart:convert' show base64Decode;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/logo_source_picker.dart'
+    show chooseLogoImage, logoDataUrlFromPick;
 import '../../data/sync/transport.dart' show AccountProbeTransport;
 import '../../data/license/clinic_access.dart';
 import '../../data/license/license_state.dart'
@@ -150,11 +153,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   final _centerCtl = TextEditingController();
   final List<TextEditingController> _clinicCtls = [TextEditingController()];
 
-  // ═══ م180/ج — معالج الإعداد ثلاثي الخطوات (قرار المالك) ═══
-  // 0 = المركز والعيادات · 1 = المعالجات وأسعارها · 2 = المختبرات وأنواعها.
-  // «حفظ ومتابعة» يكتب خطوته في app.config فوراً ثم ينتقل؛ و«حفظ وإنهاء»
-  // في الأخيرة يختم علم الإكمال ويتابع لشاشة البدء بالسلوك القديم نفسه.
+  // ═══ م180/ج — معالج الإعداد (قرار المالك) ═══
+  // 0 المركز والعيادات · 1 المعالجات · 2 تفعيل النسب الاختياري ·
+  // 3 المختبرات · 4 الشعار الاختياري. الختم بعد آخر اختيار فقط.
   int _step = 0;
+  String _setupLogoDataUrl = '';
 
   /// معالجات الخطوة ٢: (الاسم، السعر) — مبذورة بالافتراضية القائمة.
   /// م181 — «تركيبات» لم تعد صفاً حراً هنا: معالجة نظامية مثبتة تُعرض
@@ -169,10 +172,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// م191/ز — تبدأ بمختبرٍ واحدٍ فارغ لا بقائمةٍ خالية (توأم `_clinicCtls`):
   /// الخطوة صارت إلزامية، وبطاقةٌ خاليةُ الصفوف كانت تُوحي بأنها تُتخطّى.
   final List<
-      ({
-        TextEditingController name,
-        List<(TextEditingController, TextEditingController)> types,
-      })> _labCtls = [
+    ({
+      TextEditingController name,
+      List<(TextEditingController, TextEditingController)> types,
+    })
+  >
+  _labCtls = [
     (
       name: TextEditingController(),
       types: <(TextEditingController, TextEditingController)>[
@@ -222,8 +227,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final src = ref.read(licensePokeSourceProvider);
     final uid = ref.read(localDbProvider).getOwnerUid();
     if (src != null && uid != null && uid.isNotEmpty) {
-      _pokeSub = src.pokes(uid).listen((_) => _onLicensePoke(),
-          onError: (Object _) {/* القناةُ سقطت — الفحصُ الدوريُّ يغطّي */});
+      _pokeSub = src
+          .pokes(uid)
+          .listen(
+            (_) => _onLicensePoke(),
+            onError: (Object _) {
+              /* القناةُ سقطت — الفحصُ الدوريُّ يغطّي */
+            },
+          );
     }
     _periodicRecheck = Timer.periodic(kLicenseRecheckEvery, (_) {
       if (_state == _GateState.done) _recheckLicense();
@@ -410,8 +421,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // تغيّر الحالة إلى شاشة التحديث/التفعيل أو تُسقط الجلسة الملغاة.
     unawaited(ref.read(storageMeterProvider).refreshFromServer());
     unawaited(_recheckLicense());
-    unawaited(_checkMinVersion().timeout(const Duration(seconds: 3),
-        onTimeout: () => true));
+    unawaited(
+      _checkMinVersion().timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => true,
+      ),
+    );
     return true;
   }
 
@@ -532,7 +547,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   Future<bool> _resolveNewAccount() async {
     final r = _r;
     final t = ref.read(transportProvider);
-    final probe = t is AccountProbeTransport ? t as AccountProbeTransport : null;
+    final probe = t is AccountProbeTransport
+        ? t as AccountProbeTransport
+        : null;
 
     // وضعٌ محليٌّ بلا سحابة (أو خادمٌ أقدم بلا الدالة): السلوك القديم حرفياً
     // — سحبةٌ واحدة ثم حكم. لا شيء نسأله، والحكم المحلي هو كل ما لدينا.
@@ -540,7 +557,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       setState(() => _state = _GateState.loading);
       try {
         await ref.read(syncEngineProvider).syncNow();
-      } catch (_) {/* أوفلاين */}
+      } catch (_) {
+        /* أوفلاين */
+      }
       if (!mounted) return false;
       if (isSetupComplete(r.db, r.uid, _configFresh())) {
         await _runWelcome();
@@ -590,7 +609,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       });
       try {
         await ref.read(syncEngineProvider).syncNow();
-      } catch (_) {/* نُعيد المحاولة */}
+      } catch (_) {
+        /* نُعيد المحاولة */
+      }
       if (!mounted) return false;
       // نبضةٌ للمخبأ كي تُبنى الواجهة على ما وصل فعلاً.
       ref.read(configRevProvider.notifier).state++;
@@ -615,7 +636,17 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// كُتب في `app.config`. حسابٌ جديد (بلا المفتاح) لا يتأثر إطلاقاً.
   void _resumeSetupFromConfig() {
     final cfg = _config();
-    final step = setupResumeStep(cfg);
+    final storedStep = setupResumeStep(cfg);
+    final ratesPending = cfg[kSetupRateChoicePendingKey] == true;
+    final labsPending = cfg[kSetupLabsPendingKey] == true;
+    final logoPending = cfg[kSetupLogoPendingKey] == true;
+    final step = logoPending
+        ? 4
+        : labsPending
+        ? 3
+        : ratesPending
+        ? 2
+        : storedStep;
     if (step <= 0) return;
     _step = step;
 
@@ -704,12 +735,15 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// مخرج» بسبب ميزةِ راحة. فكلُّ شيءٍ داخلَ `try`.
   void _sweepFileCodes() {
     try {
-      ref.read(reposProvider).patients.assignMissingFileCodes(
-        // بصمةُ **الجهاز** لا الحساب: المطلوبُ أن يفترق جهازان، وهي نفسُ
-        // البصمة التي يستعملها المنحُ اليدويّ ⇒ لاحقةٌ واحدةٌ للجهاز مهما
-        // كان مصدرُ المنح، فلا يحمل جهازٌ لاحقتين.
-        fingerprint: HardwareId.raw ?? '',
-      );
+      ref
+          .read(reposProvider)
+          .patients
+          .assignMissingFileCodes(
+            // بصمةُ **الجهاز** لا الحساب: المطلوبُ أن يفترق جهازان، وهي نفسُ
+            // البصمة التي يستعملها المنحُ اليدويّ ⇒ لاحقةٌ واحدةٌ للجهاز مهما
+            // كان مصدرُ المنح، فلا يحمل جهازٌ لاحقتين.
+            fingerprint: HardwareId.raw ?? '',
+          );
     } catch (_) {
       /* تهيئةٌ خلفيةٌ — لا تُعطّل دخولاً */
     }
@@ -789,8 +823,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final access = clinicAccessOf(ref.read(localDbProvider));
     final max = access.maxClinics;
     if (max > 0 && _pickedClinics.length >= max) {
-      setState(() => _clinicsPickError =
-          'لا توجد خانةٌ حرّة — خطتك تسمح بـ$max.');
+      setState(
+        () => _clinicsPickError = 'لا توجد خانةٌ حرّة — خطتك تسمح بـ$max.',
+      );
       return;
     }
     final ctl = TextEditingController();
@@ -830,8 +865,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     }
     final repos = ref.read(reposProvider);
     final cur = repos.settings.get('app.config');
-    final cfg =
-        cur is Map ? Map<String, Object?>.from(cur) : <String, Object?>{};
+    final cfg = cur is Map
+        ? Map<String, Object?>.from(cur)
+        : <String, Object?>{};
     final list = [...access.allClinics, name];
     cfg['clinics'] = list;
     repos.settings.set('app.config', cfg);
@@ -1121,8 +1157,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // يفرضه أيضاً خلف مفتاحه). 0 = بلا حدّ.
     final max = _maxClinics;
     if (max > 0 && _clinicCtls.length >= max) {
-      showAppToast(context, 'خطتك تسمح بـ$max ${max == 1 ? 'عيادة واحدة' : 'عيادات'} فقط. '
-            'للمزيد رقِّ خطتك من لوحة الاشتراك.');
+      showAppToast(
+        context,
+        'خطتك تسمح بـ$max ${max == 1 ? 'عيادة واحدة' : 'عيادات'} فقط. '
+        'للمزيد رقِّ خطتك من لوحة الاشتراك.',
+      );
       return;
     }
     setState(() => _clinicCtls.add(TextEditingController()));
@@ -1142,7 +1181,78 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// وبلا هذا الرابط تصير **فخاً** لمن سجّل بحساب Google غير المقصود — لا
   /// طريق له إلا إكمال إعدادٍ لحسابٍ لا يريده. الخروج يعيده لشاشة الدخول،
   /// وعودتُه بنفس الحساب تعيده إلى الإعداد الإجباري نفسه (لم يكتمل بعد).
+  void _goBackSetup() {
+    if (_saving || _step <= 0) return;
+    setState(() {
+      _step--;
+      _formError = '';
+    });
+  }
+
+  void _restoreSetupEditors(Map<String, Object?> config) {
+    _centerCtl.text = '${config['centerName'] ?? ''}';
+    for (final controller in _clinicCtls) {
+      controller.dispose();
+    }
+    final clinics = [
+      for (final clinic in config['clinics'] as List? ?? const []) '$clinic',
+    ];
+    _clinicCtls
+      ..clear()
+      ..addAll([
+        for (final clinic in clinics) TextEditingController(text: clinic),
+      ]);
+    if (_clinicCtls.isEmpty) _clinicCtls.add(TextEditingController());
+    _setupLogoDataUrl = '';
+    _step = 0;
+  }
+
   Future<void> _logoutFromSetup() async {
+    if (_saving) return;
+    final auth = ref.read(authProvider);
+    if (auth is! SignedIn) return;
+    setState(() => _saving = true);
+    final repos = ref.read(reposProvider);
+    final current = Map<String, Object?>.from(_configFresh());
+
+    // إن أكمل جهازٌ آخر الحساب أثناء فتح المعالج، لا نُرجِع إعداده الحقيقي.
+    final setupIncomplete = !isSetupComplete(repos.db, auth.user.uid, current);
+    if (setupIncomplete) {
+      final next = Map<String, Object?>.from(current);
+      restoreSetupRollback(next);
+      try {
+        repos.db.transaction(() {
+          repos.settings.set('app.config', next, configBase: current);
+          clearSetupComplete(repos.db, auth.user.uid);
+        });
+        ref.read(configRevProvider.notifier).state++;
+      } catch (_) {
+        if (mounted) {
+          setState(() {
+            _saving = false;
+            _formError = 'تعذّر إلغاء الإعداد الجزئي — لم يتم تسجيل الخروج.';
+          });
+        }
+        return;
+      }
+
+      // إذا كان الحساب سحابياً، لا نُخرج المستخدم قبل مزامنة إلغاء الإعداد؛
+      // وإلا فقد يبقى الإعداد الجزئي على الخادم أو على جهازٍ آخر.
+      if (ref.read(cloudConfigProvider) != null) {
+        final result = await ref.read(syncEngineProvider).syncNow(force: true);
+        if (!mounted) return;
+        if (!result.ok) {
+          _restoreSetupEditors(next);
+          setState(() {
+            _saving = false;
+            _state = _GateState.setup;
+            _formError =
+                'أُعيد الإعداد محلياً لكن تعذرت مزامنته؛ اتصل بالإنترنت ثم أعد تسجيل الخروج.';
+          });
+          return;
+        }
+      }
+    }
     await ref.read(authProvider.notifier).logout();
     // لا setState: تغيّر حالة المصادقة يعيد بناء الجذر إلى شاشة الدخول.
   }
@@ -1186,6 +1296,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final cfg = cur is Map
         ? Map<String, Object?>.from(cur)
         : <String, Object?>{};
+    if (cfg[kSetupRollbackKey] is! Map) {
+      cfg[kSetupRollbackKey] = setupStepOf(cfg) <= 0
+          ? captureSetupRollback(cfg)
+          : {'present': <String>[], 'values': <String, Object?>{}};
+    }
     cfg['centerName'] = name;
     cfg['clinics'] = clinics;
     // م143 — بذر افتراضيّ لطرق الدفع والمعالجات: يُكتب **فقط** حين تكون
@@ -1221,8 +1336,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       final nm = n.text.trim();
       if (nm.isEmpty) continue;
       if (kLockedServices.contains(nm)) {
-        setState(() =>
-            _formError = '«$nm» مثبتة تلقائياً — لا حاجة لإدخالها');
+        setState(() => _formError = '«$nm» مثبتة تلقائياً — لا حاجة لإدخالها');
         return;
       }
       if (names.contains(nm)) {
@@ -1245,14 +1359,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         ? Map<String, Object?>.from(cur)
         : <String, Object?>{};
     cfg['services'] = names;
-    if (prices.isNotEmpty) {
-      final old = cfg['servicePrices'];
-      cfg['servicePrices'] = {
-        if (old is Map) ...Map<String, Object?>.from(old),
-        ...prices,
-      };
-    }
+    // القائمة والأسعار جزءٌ واحد من هذه الخطوة؛ استبدال الخريطة يمنع بقاء
+    // سعرٍ يتيم لمعالجة غُيّر اسمها بعد الرجوع إلى هذه الشاشة.
+    cfg['servicePrices'] = Map<String, Object?>.from(prices);
     cfg[kSetupStepKey] = 2; // م191/ز — المعالج ما زال جارياً.
+    cfg[kSetupRateChoicePendingKey] = true;
+    cfg[kSetupLabsPendingKey] = false;
     repos.settings.set('app.config', cfg);
     ref.read(configRevProvider.notifier).state++;
     setState(() {
@@ -1261,22 +1373,40 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     });
   }
 
-  /// م180/ج — الخطوة ٣: المختبرات وأنواعها ⇒ **حفظ وإنهاء**. هنا فقط
-  /// يُختم علم الإكمال ويتابع لشاشة البدء بالسلوك القديم.
+  /// الاختيارُ الاختياري بعد المعالجات: تفعيل النسب أو تخطيها.
+  void _submitRatesChoice(bool enabled) {
+    if (_abortIfConfigured()) return;
+    final repos = ref.read(reposProvider);
+    final current = _config();
+    final cfg = Map<String, Object?>.from(current);
+    cfg['ratesEnabled'] = enabled;
+    cfg[kSetupStepKey] = 2;
+    cfg[kSetupRateChoicePendingKey] = false;
+    cfg[kSetupLabsPendingKey] = true;
+    repos.settings.set('app.config', cfg);
+    ref.read(configRevProvider.notifier).state++;
+    setState(() {
+      _formError = '';
+      _step = 3;
+    });
+  }
+
+  /// م180/ج — المختبرات إلزامية؛ حفظها ينقل إلى خطوة الشعار الاختيارية.
   ///
   /// م191/ز — الخطوة صارت **إلزامية** (قرار المالك): مختبرٌ واحد على
   /// الأقل، ولكلِّ مختبرٍ **تركيبةٌ واحدة على الأقل خاصةٌ به**. وكان
   /// الاسمُ الفارغ يُتخطّى صامتاً والمختبرُ بلا تركيبةٍ يُقبل — فالآن
   /// كلاهما رسالةُ خطأٍ تسمّي المختبر بعينه لا رفضاً مبهماً.
-  Future<void> _submitLabs() async {
+  void _submitLabs() {
     final labs = <String>[];
     final byLab = <String, Object?>{};
     for (var i = 0; i < _labCtls.length; i++) {
       final l = _labCtls[i];
       final nm = l.name.text.trim();
       if (nm.isEmpty) {
-        setState(() =>
-            _formError = 'اكتب اسم المختبر رقم ${i + 1} أو احذف بطاقته');
+        setState(
+          () => _formError = 'اكتب اسم المختبر رقم ${i + 1} أو احذف بطاقته',
+        );
         return;
       }
       if (labs.contains(nm)) {
@@ -1289,15 +1419,18 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         final t = tn.text.trim();
         if (t.isEmpty) continue;
         if (!seen.add(t)) {
-          setState(() =>
-              _formError = 'التركيبة «$t» مكررة في المختبر «$nm»');
+          setState(() => _formError = 'التركيبة «$t» مكررة في المختبر «$nm»');
           return;
         }
-        types.add({'name': t, 'defaultPrice': num.tryParse(tp.text.trim()) ?? 0});
+        types.add({
+          'name': t,
+          'defaultPrice': num.tryParse(tp.text.trim()) ?? 0,
+        });
       }
       if (types.isEmpty) {
-        setState(() =>
-            _formError = 'أضِف تركيبةً واحدة على الأقل للمختبر «$nm»');
+        setState(
+          () => _formError = 'أضِف تركيبةً واحدة على الأقل للمختبر «$nm»',
+        );
         return;
       }
       labs.add(nm);
@@ -1308,11 +1441,6 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       return;
     }
     if (_abortIfConfigured()) return; // م199
-    setState(() {
-      _saving = true;
-      _formError = '';
-      _state = _GateState.preparing;
-    });
     final repos = ref.read(reposProvider);
     final cur = repos.settings.get('app.config');
     final cfg = cur is Map
@@ -1320,21 +1448,63 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         : <String, Object?>{};
     cfg['labs'] = labs;
     cfg['labTypesByLab'] = byLab;
-    // م191/ز — ختمُ المعالج في الإعدادات المُزامَنة قبل العلم المحلي:
-    // ٣ = بلغ نهايته، فلا يعود إليه هذا الجهاز ولا جهازٌ آخر.
+    // المختبرات حُفظت؛ تبقى خطوة الشعار الاختيارية قبل الختم النهائي.
     cfg[kSetupStepKey] = 3;
+    cfg[kSetupLabsPendingKey] = false;
+    cfg[kSetupLogoPendingKey] = true;
     repos.settings.set('app.config', cfg);
     ref.read(configRevProvider.notifier).state++;
-    final r = _r;
-    markSetupComplete(r.db, r.uid);
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    _goHome();
+    setState(() {
+      _saving = false;
+      _state = _GateState.setup;
+      _step = 4;
+    });
   }
 
   // ── م180/ج — مقابض صفوف الخطوتين ──
-  void _addService() =>
-      setState(() => _svcCtls.add((TextEditingController(),
-          TextEditingController())));
+  Future<void> _pickLogoForSetup() async {
+    final picked = await chooseLogoImage(context, ref);
+    if (picked == null || !mounted) return;
+    final dataUrl = logoDataUrlFromPick(picked);
+    if (dataUrl == null) {
+      setState(() => _formError = 'اختر صورة PNG أو JPG صالحة');
+      return;
+    }
+    setState(() {
+      _setupLogoDataUrl = dataUrl;
+      _formError = '';
+    });
+  }
+
+  Future<void> _finishSetup({bool saveLogo = false}) async {
+    if (_saving || _abortIfConfigured()) return;
+    setState(() {
+      _saving = true;
+      _state = _GateState.preparing;
+      _formError = '';
+    });
+    final repos = ref.read(reposProvider);
+    final current = _config();
+    final cfg = Map<String, Object?>.from(current)
+      ..[kSetupStepKey] = 3
+      ..[kSetupRollbackKey] = false
+      ..[kSetupRateChoicePendingKey] = false
+      ..[kSetupLabsPendingKey] = false
+      ..[kSetupLogoPendingKey] = false;
+    if (saveLogo && _setupLogoDataUrl.isNotEmpty) {
+      cfg['logo'] = _setupLogoDataUrl;
+    }
+    repos.settings.set('app.config', cfg, configBase: current);
+    ref.read(configRevProvider.notifier).state++;
+    final r = _r;
+    markSetupComplete(r.db, r.uid);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    if (mounted) _goHome();
+  }
+
+  void _addService() => setState(
+    () => _svcCtls.add((TextEditingController(), TextEditingController())),
+  );
 
   void _removeService(int i) {
     if (_svcCtls.length == 1) return;
@@ -1345,12 +1515,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     });
   }
 
-  void _addLab() => setState(() => _labCtls.add((
-        name: TextEditingController(),
-        types: <(TextEditingController, TextEditingController)>[
-          (TextEditingController(), TextEditingController()),
-        ],
-      )));
+  void _addLab() => setState(
+    () => _labCtls.add((
+      name: TextEditingController(),
+      types: <(TextEditingController, TextEditingController)>[
+        (TextEditingController(), TextEditingController()),
+      ],
+    )),
+  );
 
   void _removeLab(int i) {
     // م191/ز — أرضيةُ صفٍّ واحد كالعيادات والمعالجات: الخطوة إلزامية
@@ -1366,9 +1538,12 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     });
   }
 
-  void _addLabType(int li) => setState(() => _labCtls[li].types.add(
-        (TextEditingController(), TextEditingController()),
-      ));
+  void _addLabType(int li) => setState(
+    () => _labCtls[li].types.add((
+      TextEditingController(),
+      TextEditingController(),
+    )),
+  );
 
   void _removeLabType(int li, int ti) {
     if (_labCtls[li].types.length == 1) return;
@@ -1435,7 +1610,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                   _GateState.clinicsPick => _clinicsPickCard(),
                   _GateState.setup => switch (_step) {
                     1 => _servicesCard(),
-                    2 => _labsCard(),
+                    2 => _ratesChoiceCard(),
+                    3 => _labsCard(),
+                    4 => _logoCard(),
                     _ => _setupCard(),
                   },
                   _GateState.verifying => _verifyCard(),
@@ -2116,7 +2293,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       for (final k in const ['sync.cursor.txid', 'sync.pull.resume']) {
         try {
           r.db.execute('DELETE FROM metadata WHERE key = ?', [k]);
-        } catch (_) {/* أفضل جهد */}
+        } catch (_) {
+          /* أفضل جهد */
+        }
       }
     } finally {
       if (mounted) setState(() => _repairing = false);
@@ -2520,11 +2699,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   // ═══ م180/ج — عناصر معالج الإعداد المشتركة (هوية البطاقة نفسها) ═══
 
-  /// مؤشر التقدم: ثلاث حبّات ذهبية — المكتملة والحالية ممتلئتان.
+  /// مؤشر التقدم: خمس حبّات ذهبية — المكتملة والحالية ممتلئتان.
   Widget _stepDots() => Row(
     mainAxisAlignment: MainAxisAlignment.center,
     children: [
-      for (var i = 0; i < 3; i++) ...[
+      for (var i = 0; i < 5; i++) ...[
         if (i > 0)
           Container(
             width: 22,
@@ -2639,6 +2818,28 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           ),
         ),
       );
+
+  Widget _setupNavigationFooter() => Row(
+    children: [
+      Expanded(
+        child: OutlinedButton.icon(
+          key: const Key('gate-setup-back'),
+          onPressed: _saving || _step <= 0 ? null : _goBackSetup,
+          icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+          label: const Text('رجوع'),
+        ),
+      ),
+      const SizedBox(width: 8),
+      Expanded(
+        child: TextButton.icon(
+          key: const Key('gate-logout'),
+          onPressed: _saving ? null : _logoutFromSetup,
+          icon: const Icon(Icons.logout_rounded, size: 17),
+          label: const Text('تسجيل الخروج'),
+        ),
+      ),
+    ],
+  );
 
   /// كبسولة «إضافة …» بحد ذهبي (توأم «إضافة عيادة»).
   Widget _addBtn(String label, VoidCallback onTap, {required Key key}) =>
@@ -2812,6 +3013,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           _saving ? null : _submitServices,
           key: const Key('gate-services-next'),
         ),
+        const SizedBox(height: 8),
+        _setupNavigationFooter(),
       ],
     ),
   );
@@ -2906,13 +3109,118 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         _errorLine(),
         const SizedBox(height: 18),
         _primaryBtn(
-          'حفظ وإنهاء',
+          'حفظ ومتابعة',
           _saving ? null : _submitLabs,
           key: const Key('gate-labs-finish'),
         ),
+        const SizedBox(height: 8),
+        _setupNavigationFooter(),
       ],
     ),
   );
+
+  Widget _ratesChoiceCard() => _glass(
+    maxWidth: 400,
+    padding: const EdgeInsets.fromLTRB(26, 32, 26, 26),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _stepHead(
+          'نِسَب الأطباء',
+          'هل تريد تفعيل تقسيم دخل المعالجات بين الطبيب والعيادة؟ '
+              'يمكنك ضبط نسبة كل معالجة لكل عيادة لاحقاً من الإعدادات.',
+        ),
+        const Icon(Icons.percent_rounded, size: 40),
+        const SizedBox(height: 14),
+        _primaryBtn(
+          'نعم، فعّل النسب',
+          _saving ? null : () => _submitRatesChoice(true),
+          key: const Key('gate-rates-enable'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          key: const Key('gate-rates-skip'),
+          onPressed: _saving ? null : () => _submitRatesChoice(false),
+          child: const Text('لا، تخطَّ هذه الخطوة'),
+        ),
+        const SizedBox(height: 8),
+        _setupNavigationFooter(),
+      ],
+    ),
+  );
+
+  Widget _logoCard() {
+    final savedLogo = ref.watch(clinicLogoProvider);
+    final logo = _setupLogoDataUrl.isNotEmpty ? _setupLogoDataUrl : savedLogo;
+    Widget preview;
+    try {
+      final i = logo.indexOf('base64,');
+      preview = i < 0
+          ? const Icon(Icons.add_photo_alternate_outlined, size: 42)
+          : Image.memory(
+              base64Decode(logo.substring(i + 7)),
+              height: 72,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) =>
+                  const Icon(Icons.broken_image_outlined, size: 42),
+            );
+    } catch (_) {
+      preview = const Icon(Icons.broken_image_outlined, size: 42);
+    }
+    return _glass(
+      maxWidth: 400,
+      padding: const EdgeInsets.fromLTRB(26, 32, 26, 26),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _stepHead(
+            'شعار العيادة',
+            'أضف شعاراً ليظهر بجانب اسم المركز في ملف المريض المطبوع. '
+                'هذه الخطوة اختيارية ويمكن تخطيها.',
+          ),
+          Center(
+            child: Container(
+              key: const Key('gate-logo-preview'),
+              width: 104,
+              height: 88,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: GlassColors.of(context).line),
+                color: GlassColors.of(context).surface2,
+              ),
+              child: preview,
+            ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const Key('gate-logo-pick'),
+            onPressed: _saving ? null : _pickLogoForSetup,
+            icon: const Icon(Icons.upload_rounded),
+            label: const Text('اختيار شعار'),
+          ),
+          _errorLine(),
+          const SizedBox(height: 12),
+          _primaryBtn(
+            'حفظ الشعار وإنهاء الإعداد',
+            _saving || !logo.startsWith('data:')
+                ? null
+                : () => _finishSetup(saveLogo: true),
+            key: const Key('gate-logo-finish'),
+          ),
+          TextButton(
+            key: const Key('gate-logo-skip'),
+            onPressed: _saving ? null : _finishSetup,
+            child: const Text('تخطي الشعار وإنهاء الإعداد'),
+          ),
+          const SizedBox(height: 4),
+          _setupNavigationFooter(),
+        ],
+      ),
+    );
+  }
 
   // ── شاشة الإعداد الإجباري (setup) — توأم القالب حرفياً ─────────────────────
   Widget _setupCard() => _glass(
@@ -3102,37 +3410,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           ),
         ),
 
-        // م88/ج — مخرج صغير أسفل الإعداد الإجباري (طلب المالك حرفياً:
-        // «بخط صغير صغير»): دخل بالحساب الخطأ ⇒ يخرج ويعود لشاشة
-        // الدخول؛ وعودته بنفس الحساب تعيده لهذا الإعداد حتى يكمله.
-        const SizedBox(height: 12),
-        Center(
-          child: InkWell(
-            key: const Key('gate-logout'),
-            onTap: _saving ? null : _logoutFromSetup,
-            borderRadius: BorderRadius.circular(6),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text(
-                'تسجيل الخروج',
-                style: TextStyle(
-                  fontSize: 11,
-                  color:
-                      (GlassColors.active(context)
-                              ? GlassColors.of(context).ink
-                              : _ink)
-                          .withValues(alpha: .55),
-                  decoration: TextDecoration.underline,
-                  decorationColor:
-                      (GlassColors.active(context)
-                              ? GlassColors.of(context).ink
-                              : _ink)
-                          .withValues(alpha: .35),
-                ),
-              ),
-            ),
-          ),
-        ),
+        const SizedBox(height: 10),
+        _setupNavigationFooter(),
       ],
     ),
   );
