@@ -95,19 +95,34 @@ void main() {
       // (المعالجات مبذورة، والمختبرات إلزامية) حتى يُختم الإعداد.
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.byKey(const Key('gate-services-next')),
-          warnIfMissed: false);
+      await tester.enterText(find.byKey(const Key('gate-svc-name-0')), 'حشو');
+      await tapSeen(tester, find.byKey(const Key('gate-services-next')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      await tapSeen(tester, find.byKey(const Key('gate-rates-skip')));
+      await tester.pump(const Duration(milliseconds: 300));
       // م191/ز — المختبرات صارت إلزامية: مختبرٌ واحد بتركيبةٍ واحدة.
-      await tester.enterText(
-          find.byKey(const Key('gate-lab-name-0')), 'مخبر');
-      await tester.enterText(
-          find.byKey(const Key('gate-labtype-0-0')), 'زيركون');
-      await tester.ensureVisible(find.byKey(const Key('gate-labs-finish')));
+      final labName = find.byKey(const Key('gate-lab-name-0'));
+      await tester.ensureVisible(labName);
+      await tester.enterText(labName, 'مخبر');
+      final labType = find.byKey(const Key('gate-labtype-0-0'));
+      await tester.ensureVisible(labType);
+      await tester.enterText(labType, 'زيركون');
+      final labsFinish = find.byKey(const Key('gate-labs-finish'));
+      await tester.ensureVisible(labsFinish);
       await tester.pump();
-      await tester.tap(find.byKey(const Key('gate-labs-finish')),
-          warnIfMissed: false);
+      await tester.tap(labsFinish);
+      await tester.pump(const Duration(milliseconds: 350));
+      final logoSkip = find.byKey(const Key('gate-logo-skip'));
+      await tester.ensureVisible(logoSkip);
+      await tester.pump();
+      await tester.tap(logoSkip);
+      await tester.pump(const Duration(milliseconds: 350));
+      final currencyDefault = find.byKey(const Key('gate-currency-default'));
+      await tester.ensureVisible(currencyDefault);
+      await tester.pump();
+      await tester.tap(currencyDefault);
+      await tester.pump(const Duration(milliseconds: 350));
       for (var i = 0; i < 4; i++) {
         await tester.pump(const Duration(milliseconds: 400));
       }
