@@ -113,7 +113,7 @@ void main() {
     expect(period, contains("Key('daily-remaining-column')"));
     expect(period, contains("Key('daily-expenses-toggle')"));
     expect(button, contains('height: 36'));
-    expect(button, contains('width: 16'));
+    expect(button, contains('width: showCheck ? 16 : 0'));
     expect(button, contains('selected ? selectedColor : GlassColors.of(context).surface'));
     // The scoped surface is tested against the classic value in m397.
     expect(File('lib/core/theme/phone_glass_theme.dart').readAsStringSync(),
