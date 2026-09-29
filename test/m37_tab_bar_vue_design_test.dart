@@ -49,43 +49,38 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   }
 
-  testWidgets('الشريط أبيض والأيقونات مخططة والنقطة الذهبية تحت النشط', (
+  testWidgets('الأيقونات المخططة ومؤشر الشريط الكلاسيكي المتحرك', (
     tester,
   ) async {
     await boot(tester);
 
-    // خمس أيقونات مخططة مخصصة (توأم SVG الأصل) — لا Material ممتلئة.
+    // خمس أيقونات مخططة مخصصة داخل شريط الهاتف الكلاسيكي.
     expect(find.byType(TabIcon), findsNWidgets(5));
+    expect(find.byKey(const Key('classic-spring-nav')), findsOneWidget);
+    expect(find.byKey(const Key('classic-spring-active-pill')), findsOneWidget);
+    expect(find.byKey(const Key('classic-spring-tab-home')), findsOneWidget);
+    expect(find.byKey(const Key('classic-spring-tab-clinics')), findsOneWidget);
 
-    // النشط الافتراضي «الرئيسية»: نقطته الذهبية ظاهرة.
-    expect(find.byKey(const Key('tab-dot-home')), findsOneWidget);
-    expect(find.byKey(const Key('tab-dot-clinics')), findsNothing);
-
-    // الشريط أبيض: الحاوية الحاملة للصف بيضاء (--surface).
-    final barBox = tester.widget<Container>(
-      find
-          .ancestor(
-            of: find.byType(TabIcon).first,
-            matching: find.byType(Container),
-          )
-          .last,
+    final panel = tester.widget<Container>(
+      find.byKey(const Key('classic-spring-glass-panel')),
     );
-    final deco = barBox.decoration;
-    expect(
-      deco is BoxDecoration && deco.color == Colors.white,
-      isTrue,
-      reason: 'خلفية الشريط بيضاء كالأصل لا داكنة',
-    );
+    final decoration = panel.decoration! as BoxDecoration;
+    expect(decoration.color!.a, closeTo(.18, .001));
 
-    // تبديل التبويب ينقل النقطة الذهبية.
-    await tester.tap(find.text('السجلات'), warnIfMissed: false);
+    final before = tester.widget<AnimatedPositionedDirectional>(
+      find.byKey(const Key('classic-spring-active-pill')),
+    );
+    expect(before.start, 0);
+
+    await tester.tap(find.byKey(const Key('classic-spring-tab-clinics')));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.byKey(const Key('tab-dot-clinics')), findsOneWidget);
-    expect(find.byKey(const Key('tab-dot-home')), findsNothing);
+    final after = tester.widget<AnimatedPositionedDirectional>(
+      find.byKey(const Key('classic-spring-active-pill')),
+    );
+    expect(after.start, greaterThan(before.start!));
 
-    // نص النشط أخضر عريض والخامل أخضر داكن شفاف (لوحة الأصل).
-    final activeLbl = tester.widget<Text>(find.text('السجلات'));
-    expect(activeLbl.style?.fontWeight, FontWeight.w800);
-    expect(activeLbl.style?.color, const Color(0xFF1B5E47));
+    final activeLabel = tester.widget<Text>(find.text('السجلات'));
+    expect(activeLabel.style?.fontWeight, FontWeight.w800);
+    expect(activeLabel.style?.color, const Color(0xFF1B5E47));
   });
 }
