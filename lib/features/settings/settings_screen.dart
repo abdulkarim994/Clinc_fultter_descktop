@@ -13,6 +13,7 @@ import 'dart:convert';
 // لا يُبنى إطارٌ يقرأ localDbProvider المُبطل فيُنشئ قاعدةً بمفتاحٍ محذوف.
 import 'dart:io' show exit;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart'
     show StateController, StateProvider;
@@ -104,6 +105,11 @@ import '../printing/printer_picker.dart'
 import '../printing/thermal_transport.dart' show ThermalDevice;
 import '../printing/thermal_protocol.dart'
     show PrinterFamily, printerFamilyMessage;
+import '../printing/thermal_printer_preferences.dart'
+    show
+        readThermalPrinterPreferences,
+        saveThermalPrinterPreferences,
+        thermalPrinterPermissionRequestProvider;
 import '../patients/file_code_label.dart' show renderFileCodeThermal;
 
 typedef JMap = Map<String, Object?>;
@@ -188,6 +194,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// وRoute منفصل يقطع setState عن شجرته فتتجمد مفاتيح التبديل.
   String? openSection;
   final Set<String> _rateScopeAllClinics = {};
+  bool _printerBusy = false;
 
   /// م92 — مغادرة القسم تمرّ من هنا حصراً (سهم الرجوع وزر النظام معاً).
   ///
@@ -1308,7 +1315,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       borderRadius: BorderRadius.circular(14),
       border: Border.all(color: GlassColors.of(context).line),
     ),
-    child: child,
+    child: Material(
+      type: MaterialType.transparency,
+      child: child,
+    ),
   );
 
   Widget _secH(String s) => Padding(
@@ -3849,11 +3859,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   // ═══ م425 — قسم «الطابعة»: اختيار البلوتوث الحرارية + اختبار طباعة ═══
   // ═══ م426 — قسم «الطابعة»: اختيار البلوتوث المقترنة + اختبار طباعة ═══
-  Widget _printerBody(JMap cfg) {
-    final enabled = cfg['thermalPrinterEnabled'] == true;
-    final saved = cfg['thermalPrinter'] is Map
-        ? Map<String, Object?>.from(cfg['thermalPrinter'] as Map)
-        : null;
+  Widget _printerBody(JMap _) {
+    // م471 — الإذن والطابعة المختارة تفضيلان محليان لهذا الجهاز والحساب.
+    // أي اختيارٍ قديمٍ متزامن في app.config لا يُفعّل الطباعة تلقائياً.
+    final printerPrefs = readThermalPrinterPreferences(
+      ref.read(localDbProvider),
+    );
+    final enabled = printerPrefs.enabled;
+    final saved = printerPrefs.device;
     return Column(
       children: [
         _glass(
@@ -3870,15 +3883,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                 ),
                 subtitle: Text(
-                  'لطباعة لاصقة QR لبطاقة المريض مباشرةً من التطبيق',
+                  'عند التفعيل سيطلب التطبيق إذن الأجهزة القريبة، ثم يعرض الطابعات المقترنة لتختار منها.',
                   style: TextStyle(
                     fontSize: 11,
                     color: GlassColors.of(context).mut2,
                   ),
                 ),
                 value: enabled,
-                onChanged: (v) =>
-                    _update((c) => {...c, 'thermalPrinterEnabled': v}),
+                onChanged: _printerBusy
+                    ? null
+                    : (v) {
+                        if (v) {
+                          unawaited(_pickBondedPrinter(enableAfterPick: true));
+                        } else {
+                          saveThermalPrinterPreferences(
+                            ref.read(localDbProvider),
+                            enabled: false,
+                          );
+                          setState(() {});
+                        }
+                      },
               ),
               if (enabled) ...[
                 const SizedBox(height: 8),
@@ -3895,7 +3919,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 InkWell(
                   key: const Key('printer-pick'),
                   borderRadius: BorderRadius.circular(10),
-                  onTap: () => _pickBondedPrinter(cfg),
+                  onTap: _printerBusy
+                      ? null
+                      : () => _pickBondedPrinter(enableAfterPick: true),
                   child: Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(
@@ -4003,117 +4029,153 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  /// م426 — منتقي الطابعة المقترنة (الأجهزة المعروفة فقط، لا كل ما حولك).
-  Future<void> _pickBondedPrinter(JMap cfg) async {
-    final transport = thermalTransportFactory();
-    final bonded = await transport.bondedDevices();
-    if (!mounted) return;
-    if (bonded.isEmpty) {
-      showAppToast(
-        context,
-        'لا أجهزة بلوتوث مقترنة. أقرن الطابعة من إعدادات هاتفك أولاً '
-        '(البلوتوث ← إقران جهاز) ثم عد هنا.',
-      );
-      return;
-    }
-    final chosen = await showModalBottomSheet<ThermalDevice>(
-      context: context,
-      backgroundColor: GlassColors.of(context).surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
-              child: Text(
-                'اختر الطابعة المقترنة',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-              ),
-            ),
-            const Divider(height: 1),
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final d in bonded)
-                    ListTile(
-                      key: Key('bonded-${d.id}'),
-                      dense: true,
-                      leading: Icon(
-                        d.family == PrinterFamily.unknown
-                            ? Icons.bluetooth_rounded
-                            : Icons.print_rounded,
-                        size: 18,
-                        color: GlassColors.of(context).brandIcon,
-                      ),
-                      title: Text(
-                        d.name,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      subtitle: Text(
-                        printerFamilyMessage(d.family, d.name),
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: GlassColors.of(context).mut2,
-                        ),
-                      ),
-                      onTap: () => Navigator.pop(sheetCtx, d),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (chosen == null || !mounted) return;
-    // إن لم يُكشف النوع من الاسم نسأل يدوياً ونحفظه — فلا يُسأل ثانيةً.
-    String? familyId;
-    if (chosen.family == PrinterFamily.unknown) {
+  /// م471 — طلبُ صلاحية الأجهزة القريبة عند تفعيل الطباعة فقط، ثم عرضُ
+  /// الأجهزة المقترنة داخل التطبيق. لا يُفعَّل المفتاح ولا يُحفظ جهازٌ قبل
+  /// أن يمنح المستخدم الإذن ويختار طابعةً صراحةً.
+  Future<void> _pickBondedPrinter({required bool enableAfterPick}) async {
+    if (_printerBusy) return;
+    setState(() => _printerBusy = true);
+    try {
+      final requestPermission =
+          ref.read(thermalPrinterPermissionRequestProvider);
+      if (!await requestPermission()) {
+        if (mounted) {
+          showAppToast(
+            context,
+            'لم يُمنح إذن الأجهزة القريبة؛ بقيت الطباعة متوقفة.',
+          );
+        }
+        return;
+      }
       if (!mounted) return;
-      final f = await showDialog<PrinterFamily>(
+      final transport = thermalTransportFactory();
+      final bonded = await transport.bondedDevices();
+      if (!mounted) return;
+      if (bonded.isEmpty) {
+        showAppToast(
+          context,
+          'لا أجهزة بلوتوث مقترنة. أقرن الطابعة من إعدادات هاتفك أولاً '
+          '(البلوتوث ← إقران جهاز) ثم عد هنا.',
+        );
+        return;
+      }
+      final chosen = await showModalBottomSheet<ThermalDevice>(
         context: context,
-        builder: (dCtx) => AlertDialog(
-          title: const Text('حدّد نوع الطابعة', style: TextStyle(fontSize: 14)),
-          content: const Text(
-            'لم أتعرّف على النوع من الاسم. جرّب «الشائع» أولاً — فهو الأشيع. '
-            'وإن خرج ورق فارغ أو أسود فأوقف الطابعة وبدّل النوع من هنا.',
-            style: TextStyle(fontSize: 12.5, height: 1.7),
+        backgroundColor: GlassColors.of(context).surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        builder: (sheetCtx) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
+                child: Text(
+                  'اختر الطابعة المقترنة',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                ),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final d in bonded)
+                      ListTile(
+                        key: Key('bonded-${d.id}'),
+                        dense: true,
+                        leading: Icon(
+                          d.family == PrinterFamily.unknown
+                              ? Icons.bluetooth_rounded
+                              : Icons.print_rounded,
+                          size: 18,
+                          color: GlassColors.of(context).brandIcon,
+                        ),
+                        title: Text(
+                          d.name,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          printerFamilyMessage(d.family, d.name),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: GlassColors.of(context).mut2,
+                          ),
+                        ),
+                        onTap: () => Navigator.pop(sheetCtx, d),
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dCtx, PrinterFamily.escPos),
-              child: const Text('الشائع (ESC/POS)'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(dCtx, PrinterFamily.catBle),
-              child: const Text('طابعة صغيرة خاصة'),
-            ),
-          ],
         ),
       );
-      familyId = f?.name;
-    } else {
-      familyId = chosen.family.name;
-    }
-    _update(
-      (c) => {
-        ...c,
-        'thermalPrinter': {
+      if (chosen == null || !mounted) return;
+
+      // إن لم يُكشف النوع من الاسم نسأل يدوياً ونحفظه — فلا يُسأل ثانيةً.
+      final String familyId;
+      if (chosen.family == PrinterFamily.unknown) {
+        final family = await showDialog<PrinterFamily>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('حدّد نوع الطابعة', style: TextStyle(fontSize: 14)),
+            content: const Text(
+              'لم أتعرّف على النوع من الاسم. جرّب «الشائع» أولاً — فهو الأشيع. '
+              'وإن خرج ورق فارغ أو أسود فأوقف الطابعة وبدّل النوع من هنا.',
+              style: TextStyle(fontSize: 12.5, height: 1.7),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, PrinterFamily.escPos),
+                child: const Text('الشائع (ESC/POS)'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, PrinterFamily.catBle),
+                child: const Text('طابعة صغيرة خاصة'),
+              ),
+            ],
+          ),
+        );
+        if (family == null) return;
+        familyId = family.name;
+      } else {
+        familyId = chosen.family.name;
+      }
+      saveThermalPrinterPreferences(
+        ref.read(localDbProvider),
+        enabled: enableAfterPick,
+        device: {
           'id': chosen.id,
           'name': chosen.name,
-          'family': ?familyId,
+          'family': familyId,
         },
-      },
-    );
-    if (!mounted) return;
-    showAppToast(context, 'حُفظت الطابعة: ${chosen.name}');
+      );
+      if (!mounted) return;
+      setState(() {});
+      showAppToast(context, 'حُفظت الطابعة: ${chosen.name} على هذا الجهاز');
+    } on PlatformException catch (_) {
+      if (mounted) {
+        showAppToast(
+          context,
+          'لم يمنح النظام إذن الأجهزة القريبة؛ بقيت الطباعة متوقفة.',
+        );
+      }
+    } catch (error, stack) {
+      recordError(error, stack, context: 'settings:select_thermal_printer');
+      if (mounted) {
+        showAppToast(
+          context,
+          'تعذّر قراءة الطابعات المقترنة. تحقق من البلوتوث وحاول ثانيةً.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _printerBusy = false);
+    }
   }
 
   // ═══ 5) الحماية والتأكيدات ═══

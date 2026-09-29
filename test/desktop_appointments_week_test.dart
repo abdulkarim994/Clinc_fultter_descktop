@@ -190,6 +190,17 @@ void main() {
       lessThanOrEqualTo(1),
       reason: 'اسم الساعة يطابق خط بداية الساعة لا منتصف المسافة',
     );
+    final nextHourLine = tester.getRect(
+      find.byKey(const Key('appt-week-hour-label-10')),
+    );
+    final hourCell = tester.getRect(
+      find.byKey(const Key('appt-week-hour-cell-09')),
+    );
+    expect(
+      nextHourLine.top - hourLine.top,
+      closeTo(hourCell.height, .5),
+      reason: 'خط نصف الساعة بين 9 و10، وتسمية 10 عند خط الساعة التالي',
+    );
   });
 
   testWidgets('بطاقة الموعد تظهر في يومها ووقتها', (tester) async {
