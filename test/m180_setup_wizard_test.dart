@@ -16,6 +16,8 @@ import 'dart:io';
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/locked_services.dart'
     show kLockedServices;
+import 'package:dental_clinic_flutter/data/rates/rate_snapshot.dart'
+    show clinicRatePeriodsKey;
 import 'package:dental_clinic_flutter/features/auth/onboarding_service.dart';
 import 'package:dental_clinic_flutter/features/shell/app_shell.dart';
 import 'package:dental_clinic_flutter/main.dart';
@@ -61,16 +63,28 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
   }
 
+  Future<void> tapVisible(WidgetTester tester, Key key) async {
+    final target = find.byKey(key);
+    await tester.ensureVisible(target);
+    await tester.pump();
+    await tester.tap(target);
+  }
+
   Future<void> skipRates(WidgetTester tester) async {
-    await tester.tap(find.byKey(const Key('gate-rates-skip')));
+    await tapVisible(tester, const Key('gate-rates-skip'));
     await settle(tester);
   }
 
-  Future<void> skipLogo(WidgetTester tester) async {
-    final button = find.byKey(const Key('gate-logo-skip'));
-    await tester.ensureVisible(button);
+  Future<void> finishWithDefaultCurrency(WidgetTester tester) async {
+    final skip = find.byKey(const Key('gate-logo-skip'));
+    await tester.ensureVisible(skip);
     await tester.pump();
-    await tester.tap(button);
+    await tester.tap(skip);
+    await settle(tester);
+    final keepDefault = find.byKey(const Key('gate-currency-default'));
+    await tester.ensureVisible(keepDefault);
+    await tester.pump();
+    await tester.tap(keepDefault);
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 400));
     }
@@ -122,7 +136,7 @@ void main() {
     expect(find.byKey(const Key('gate-logout')), findsOneWidget);
     expect(
       tester
-          .widget<OutlinedButton>(find.byKey(const Key('gate-setup-back')))
+          .widget<IconButton>(find.byKey(const Key('gate-setup-back')))
           .onPressed,
       isNull,
       reason: 'الخطوة الأولى لا تملك خطوة سابقة للعودة إليها',
@@ -153,7 +167,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('gate-svc-price-0')), '150');
     await tester.enterText(find.byKey(const Key('gate-svc-name-1')), 'تنظيف');
     await tester.enterText(find.byKey(const Key('gate-svc-price-1')), '80');
-    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await tapVisible(tester, const Key('gate-services-next'));
     await settle(tester);
 
     // ── سؤال تفعيل النسب اختياري؛ هذا المسار يختار «تخطَّ» ──
@@ -183,7 +197,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     }
     expect(find.byKey(const Key('gate-logo-skip')), findsOneWidget);
-    await skipLogo(tester);
+    await tester.tap(find.byKey(const Key('gate-logo-skip')));
+    await settle(tester);
+    await tester.enterText(find.byKey(const Key('gate-currency-input')), 'د.ك');
+    await tester.tap(find.byKey(const Key('gate-currency-save')));
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
 
     // ── النتيجة: الصدفة + كل المفاتيح مكتوبة + الختم ──
     expect(find.byType(AppShellScreen), findsOneWidget);
@@ -199,6 +219,7 @@ void main() {
     expect((cfg['servicePrices'] as Map)['حشو'], 150);
     expect((cfg['servicePrices'] as Map)['تنظيف'], 80);
     expect(cfg['labs'], ['مخبر النور']);
+    expect(cfg['currency'], 'د.ك');
     expect(
       cfg['ratesEnabled'],
       isFalse,
@@ -242,7 +263,7 @@ void main() {
 
     await tester.enterText(find.byKey(const Key('gate-svc-name-0')), 'حشو');
     await tester.enterText(find.byKey(const Key('gate-svc-price-0')), '150');
-    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await tapVisible(tester, const Key('gate-services-next'));
     await settle(tester);
     expect(find.byKey(const Key('gate-setup-back')), findsOneWidget);
     expect(find.byKey(const Key('gate-logout')), findsOneWidget);
@@ -255,7 +276,7 @@ void main() {
           .text,
       'حشو',
     );
-    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await tapVisible(tester, const Key('gate-services-next'));
     await settle(tester);
     final afterForward = readCfg();
     expect(afterForward['services'], [
@@ -294,7 +315,7 @@ void main() {
     await settle(tester);
     expect(find.byKey(const Key('gate-setup-back')), findsOneWidget);
     expect(find.byKey(const Key('gate-logout')), findsOneWidget);
-    await skipLogo(tester);
+    await finishWithDefaultCurrency(tester);
     final cfg = readCfg();
     expect(cfg['services'], ['حشو', 'حشو عصب خلفي', ...kLockedServices]);
     expect(cfg['labs'], ['مختبر واحد']);
@@ -318,7 +339,7 @@ void main() {
       find.byKey(const Key('gate-svc-name-0')),
       'معالجة مؤقتة',
     );
-    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await tapVisible(tester, const Key('gate-services-next'));
     await settle(tester);
     final signedInContainer = ProviderScope.containerOf(
       tester.element(find.byType(DentalApp)),
@@ -362,18 +383,29 @@ void main() {
     await tester.tap(find.byKey(const Key('gate-submit')));
     await settle(tester);
     await tester.enterText(find.byKey(const Key('gate-svc-name-0')), 'حشو');
-    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await tapVisible(tester, const Key('gate-services-next'));
     await settle(tester);
     await tester.tap(find.byKey(const Key('gate-rates-enable')));
     await settle(tester);
+    expect(find.byKey(const Key('gate-rates-window-confirm')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('gate-rates-window-confirm')));
+    await settle(tester);
+    expect(find.byKey(const Key('gate-rates-apply-all')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('gate-rates-apply-all')));
+    await settle(tester);
+    final saveRates = find.byKey(const Key('gate-rates-selection-save'));
+    await tester.ensureVisible(saveRates);
+    await tester.tap(saveRates);
+    await settle(tester);
     final cfg = readCfg();
     expect(cfg['ratesEnabled'], isTrue);
+    expect((cfg[clinicRatePeriodsKey] as List), isNotEmpty);
     expect(cfg[kSetupLabsPendingKey], isTrue);
     expect(find.byKey(const Key('gate-lab-name-0')), findsOneWidget);
     expect(
       setupFlag(tester),
       isFalse,
-      reason: 'اختيار النسب لا يختم إعداد الحساب قبل المختبرات والشعار',
+      reason: 'اختيار النسب لا يختم إعداد الحساب قبل المختبرات والشعار والعملة',
     );
   });
 
@@ -386,7 +418,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('gate-clinic-0')), 'ع1');
     await tester.tap(find.byKey(const Key('gate-submit')));
     await settle(tester);
-    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await tapVisible(tester, const Key('gate-services-next'));
     await settle(tester);
     await skipRates(tester);
     // البطاقة المبذورة فارغةُ الاسم ⇒ الإنهاء مرفوض.
@@ -417,7 +449,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('gate-clinic-0')), 'ع1');
     await tester.tap(find.byKey(const Key('gate-submit')));
     await settle(tester);
-    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await tapVisible(tester, const Key('gate-services-next'));
     await settle(tester);
     await skipRates(tester);
     // اسمٌ بلا نوع تركيبةٍ واحد.
@@ -443,7 +475,7 @@ void main() {
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(milliseconds: 400));
     }
-    await skipLogo(tester);
+    await finishWithDefaultCurrency(tester);
     expect(find.byType(AppShellScreen), findsOneWidget);
     final types = (readCfg()['labTypesByLab'] as Map)['مخبر الأمل'] as List;
     expect((types.first as Map)['name'], 'زيركون');
@@ -458,7 +490,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('gate-clinic-0')), 'ع1');
     await tester.tap(find.byKey(const Key('gate-submit')));
     await settle(tester);
-    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await tapVisible(tester, const Key('gate-services-next'));
     await settle(tester);
     await skipRates(tester);
     await tester.enterText(
@@ -491,7 +523,7 @@ void main() {
     for (var i = 0; i < 2; i++) {
       await tester.enterText(find.byKey(Key('gate-svc-name-$i')), '');
     }
-    await tester.tap(find.byKey(const Key('gate-services-next')));
+    await tapVisible(tester, const Key('gate-services-next'));
     await settle(tester);
     expect(find.byKey(const Key('gate-error')), findsOneWidget);
     expect(
