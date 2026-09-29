@@ -43,7 +43,9 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../printing/printer_picker.dart'
     show printOnSavedPrinter, showDirectPrintSheet;
 import 'file_code_label.dart';
-import '../../app/providers.dart' show appConfigProvider;
+import '../../app/providers.dart' show localDbProvider;
+import '../printing/thermal_printer_preferences.dart'
+    show readThermalPrinterPreferences;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// يعرض بطاقةَ رقمِ الملفِّ ومسالكَ إخراجِها.
@@ -62,18 +64,15 @@ Future<void> showFileCodeCard(BuildContext context, String code) async {
   }
 
   if (!context.mounted) return;
-  // م426 — الطابعة المحفوظة في الإعدادات تُقرأ هنا وتُمرَّر للبطاقة: فوجودُها
-  // يجعل «طباعة مباشرة» تطبع فوراً عليها بلا منتقي (مطلب المالك)، وغيابُها
-  // يفتح المنتقي كما كان.
-  // 🔴 القراءة متساهلة عمداً: بلا ProviderScope (اختبارٌ أو مسارٌ مجرَّد)
-  // نعيد null فيعمل المنتقي — ولا يسقط الاستدعاء بـ«No ProviderScope found».
+  // م471 — الطابعة خيارٌ محليٌّ صريح لهذا الجهاز والحساب؛ إعدادٌ قديمٌ
+  // متزامن في app.config لا يُختار تلقائياً بعد الآن.
+  // بلا ProviderScope أو بلا موافقة سابقة نعود لمسلك منتقي الطباعة المعتاد.
   Map<String, Object?>? savedPrinter;
   try {
-    final cfg = ProviderScope.containerOf(context, listen: false)
-        .read(appConfigProvider);
-    savedPrinter = cfg['thermalPrinter'] is Map
-        ? Map<String, Object?>.from(cfg['thermalPrinter'] as Map)
-        : null;
+    final db = ProviderScope.containerOf(context, listen: false)
+        .read(localDbProvider);
+    final prefs = readThermalPrinterPreferences(db);
+    savedPrinter = prefs.enabled ? prefs.device : null;
   } catch (_) {
     savedPrinter = null;
   }
