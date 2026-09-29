@@ -10,7 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 
-import '../../features/desktop/desktop_gate.dart' show isDesktopUi;
+import '../desktop_ui.dart' show isDesktopUi;
 
 typedef LogoImagePick = Future<(String, Uint8List)?> Function();
 
