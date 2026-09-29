@@ -254,9 +254,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       // الخطوة ٢: المعالجات مبذورة بالافتراضية — «حفظ ومتابعة».
       expect(find.byKey(const Key('gate-svc-name-0')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('gate-services-next')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('gate-services-next')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      await tester.ensureVisible(find.byKey(const Key('gate-rates-skip')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('gate-rates-skip')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
@@ -275,7 +279,17 @@ void main() {
       for (var i = 0; i < 4; i++) {
         await tester.pump(const Duration(milliseconds: 400));
       }
+      await tester.ensureVisible(find.byKey(const Key('gate-logo-skip')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('gate-logo-skip')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('gate-currency-default')), findsOneWidget);
+      await tester.ensureVisible(
+        find.byKey(const Key('gate-currency-default')),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('gate-currency-default')));
       for (var i = 0; i < 4; i++) {
         await tester.pump(const Duration(milliseconds: 400));
       }
@@ -289,6 +303,7 @@ void main() {
       final cfg = chk.read(reposProvider).settings.get('app.config') as Map;
       expect(cfg['centerName'], 'مركز الأمل');
       expect(cfg['clinics'], ['العيادة أ']);
+      expect(cfg['currency'], 'د.ل');
       expect(cfg[kSetupRateChoicePendingKey], isFalse);
       expect(cfg[kSetupLabsPendingKey], isFalse);
       expect(cfg[kSetupLogoPendingKey], isFalse);
