@@ -53,6 +53,7 @@ import '../appointments/appointments_tab.dart'
         BookingFullScreen,
         apptBookDraftProvider,
         apptGoDayProvider,
+        apptGoFocusProvider,
         apptRevProvider;
 import '../shell/app_shell.dart' show activeTabProvider;
 import '../appointments/appt_lifecycle.dart'
@@ -65,6 +66,7 @@ import '../queue/queue_screen.dart'
     show
         QueueBoardScreen,
         queueAddDraftProvider,
+        queueGoFocusIdProvider,
         queueViewProvider,
         queueRevProvider;
 import '../queue/queue_routes.dart' show kQueueBoardRouteName;
@@ -3643,8 +3645,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                     size: 12,
                     color: GlassColors.of(context).faint,
                   ),
-                  // النقر يأخذ ليوم الحجز في تبويب المواعيد (طلب المالك).
-                  onTap: () => _goToApptDay('${a['date'] ?? ''}'),
+                  // الانتقال إلى وجه الحجز نفسه، مع إبراز صف الموعد.
+                  onTap: () => _goToPatientBooking(a),
                 ),
               ),
             ),
@@ -3652,15 +3654,56 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     );
   }
 
-  /// م171 — الانتقال ليوم حجزٍ محدد في تبويب المواعيد: يُبذر يوم الهبوط
-  /// ثم يُفتح التبويب (الكمبيوتر: الأسبوع يبدأ منه؛ الهاتف: قائمة اليوم).
-  void _goToApptDay(String date) {
+  /// الانتقال من الملف إلى الموعد المحدد نفسه؛ الدور يفتح لوحته وتاريخه،
+  /// والتقليدي يفتح الجدول/الأسبوع مع إبراز بطاقة الموعد.
+  void _goToPatientBooking(JMap booking) {
+    final date = '${booking['date'] ?? ''}'.trim();
     if (date.isEmpty) return;
+    if ('${booking['_bookingSource'] ?? ''}' == 'queue') {
+      final clinics = ref.read(clinicsProvider);
+      var targetClinic = '${booking['clinic'] ?? clinic}'.trim();
+      if (!clinics.contains(targetClinic) && clinics.length == 1) {
+        targetClinic = clinics.first;
+      }
+      if (!clinics.contains(targetClinic)) {
+        _snackMsg('تعذّر تحديد عيادة هذا الحجز');
+        return;
+      }
+      final queue = ref.read(queueViewProvider.notifier);
+      queue.openClinic(targetClinic);
+      queue.setDate(date);
+      final period = '${booking['period'] ?? 'morning'}';
+      queue.setPeriod(period == 'evening' ? 'evening' : 'morning');
+      ref.read(queueGoFocusIdProvider.notifier).state = '${booking['id'] ?? ''}'
+          .replaceFirst('queue:', '');
+      ref.read(apptGoFocusProvider.notifier).state = null;
+      if (isDesktopUi(context)) {
+        ref.read(desktopTabProvider.notifier).state = 'calendar';
+      } else {
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: kQueueBoardRouteName),
+            builder: (_) => const QueueBoardScreen(),
+          ),
+        );
+      }
+      return;
+    }
+
+    ref.read(apptGoFocusProvider.notifier).state = {
+      'id': '${booking['id'] ?? ''}',
+      'date': date,
+      'time': '${booking['time'] ?? ''}',
+      'clinic': '${booking['clinic'] ?? ''}',
+    };
+    // اكتب الهدف أولاً؛ المستمعُ لأيام الهبوط قد يعمل فوراً عند تغيير اليوم
+    // ويستهلك المعرّف في الإطار نفسه.
     ref.read(apptGoDayProvider.notifier).state = date;
     if (isDesktopUi(context)) {
       ref.read(desktopTabProvider.notifier).state = 'calendar';
     } else {
-      Navigator.of(context).popUntil((r) => r.isFirst);
+      final navigator = Navigator.of(context);
+      navigator.popUntil((route) => route.isFirst);
       ref.read(activeTabProvider.notifier).state = 'calendar';
     }
   }
@@ -3818,21 +3861,72 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     await _xrayCtl.addCaptured(shots);
   }
 
-  /// م173 — «حجز موعد» من بطاقة المريض (قرار المالك): نافذة بملء الشاشة
-  /// تستضيف شاشة الحجز بمسودةٍ معبأة {اسم/هاتف/عيادة} — والرجوع يعيد
-  /// للبطاقة نفسها (لا تبديل تبويب الصدفة). الكمبيوتر كما كان.
-  /// م177 — نوع الحجز «بالدور» ⇒ تبديلٌ تلقائي: لوحة دور عيادة المريض
-  /// بورقة إضافةٍ منبثقة معبأةً بالاسم والهاتف.
-  void _bookAppointment() {
+  String _ymd(DateTime day) =>
+      '${day.year.toString().padLeft(4, '0')}-'
+      '${day.month.toString().padLeft(2, '0')}-'
+      '${day.day.toString().padLeft(2, '0')}';
+
+  Future<String?> _choosePatientBookingDate() async {
+    final now = DateTime.tryParse(getCurrentDate()) ?? DateTime.now();
+    var selected = DateTime(now.year, now.month, now.day);
+    final picked = await showDialog<DateTime>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('اختر تاريخ الحجز أولاً'),
+          content: SizedBox(
+            width: 330,
+            height: 365,
+            child: CalendarDatePicker(
+              key: const Key('patient-book-date-picker'),
+              initialDate: selected,
+              firstDate: DateTime(2000),
+              lastDate: DateTime(2100),
+              onDateChanged: (date) => setDialogState(() {
+                selected = DateTime(date.year, date.month, date.day);
+              }),
+            ),
+          ),
+          actions: [
+            TextButton(
+              key: const Key('patient-book-date-cancel'),
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              key: const Key('patient-book-date-confirm'),
+              onPressed: () => Navigator.pop(dialogContext, selected),
+              child: const Text('اختيار هذا اليوم'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return picked == null ? null : _ymd(picked);
+  }
+
+  /// من ملف المريض نختار التاريخ أولاً؛ ثم يفتح النظام المحدد نموذجاً
+  /// معبأً بالاسم والهاتف والعيادة في ذلك اليوم.
+  Future<void> _bookAppointment() async {
+    final date = await _choosePatientBookingDate();
+    if (date == null || !mounted) return;
+
     if (bookingSystemOf(ref.read(appConfigProvider)) == 'queue') {
       final clinics = ref.read(clinicsProvider);
+      final targetClinic = clinics.contains(clinic)
+          ? clinic
+          : (clinics.length == 1 ? clinics.first : '');
+      if (targetClinic.isEmpty) {
+        _snackMsg('اختر عيادةً أولاً لفتح لوحة الدور');
+        return;
+      }
       ref.read(queueAddDraftProvider.notifier).state = {
         'name': name,
         'phone': _medPhone(),
       };
-      if (clinics.contains(clinic)) {
-        ref.read(queueViewProvider.notifier).openClinic(clinic);
-      }
+      final queue = ref.read(queueViewProvider.notifier);
+      queue.openClinic(targetClinic);
+      queue.setDate(date);
       if (isDesktopUi(context)) {
         ref.read(desktopTabProvider.notifier).state = 'calendar';
       } else {
@@ -3846,11 +3940,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       }
       return;
     }
+
     if (isDesktopUi(context)) {
       ref.read(apptBookDraftProvider.notifier).state = {
         'name': name,
         'phone': _medPhone(),
         'clinic': clinic,
+        'date': date,
       };
       ref.read(desktopTabProvider.notifier).state = 'calendar';
       return;
@@ -3859,7 +3955,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       MaterialPageRoute<void>(
         fullscreenDialog: true,
         builder: (_) => BookingFullScreen(
-          preset: {'name': name, 'phone': _medPhone(), 'clinic': clinic},
+          preset: {
+            'name': name,
+            'phone': _medPhone(),
+            'clinic': clinic,
+            'date': date,
+          },
         ),
       ),
     );
@@ -5255,11 +5356,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     //     ١٦٠٠ ديناً عند المالك، فملفٌ بأربعين صفاً = ٦٤ ألف مقارنة.
     //     والفهرسُ يُبنى **مرّةً** فتصير الكلفةُ خطّية.
     //
-    //  ٢) 🔴 **`_teethStructured(e)` كانت تُنادى مرّتين لكلِّ صف** (للمجموعات
-    //     الربعية ثم للشبكة الصليبية)، وكلُّ نداءٍ يدخل `_resolveTeeth`
-    //     فينادي `_linkedDebtOf` — ومسارُه القديم (`recordId`) **مسحٌ كامل
-    //     لجدول الديون**. أي مسحان كاملان لكلِّ صف، ونصفُهما هدرٌ صِرف:
-    //     النداءان متطابقا الدخل والخرج في نفس اللحظة.
+    //  ٢) 🔴 تُحضَّر الأسنانُ مرّةً واحدةً لكلِّ صف عبر `structuredTeeth`
+    //     وتُستعمل نتيجتُها للمجموعات الربعية والشبكة الصليبية معاً؛ فلا نعيد
+    //     حلَّ روابط الهوية والديون لنفس الصف مرتين.
     //
     // 🔴 ولا يُخالف هذا حارسَ م234 («ما يكتب يقرأ طازجاً»): التذكيرُ هنا
     // عمرُه **بناءُ ورقةٍ واحدة** ولا كتابةَ داخله — لا مخبأٌ يعمّر بين
@@ -5293,6 +5392,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       }
     }
     final notation = ref.read(notationSystemProvider);
+    List<({String q, int n, bool primary})> structuredTeeth(JMap row) => [
+      for (final t in _teethStructured(row)) (q: t.q, n: t.n, primary: t.p),
+    ];
     final rows =
         [
               for (final e in entries)
@@ -5318,10 +5420,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         ? (debt != null ? jsNumOr0(debt['paidAmount']) : amount)
                         : jsNumOr0(linkedInstallment.inst['amount']);
                     // نداءٌ واحدٌ لكلِّ صف — والقائمتان أدناه تقرآن نتيجتَه.
-                    final teeth = [
-                      for (final t in _teethStructured(e))
-                        (q: t.q, n: t.n, primary: t.p),
-                    ];
+                    final teeth = structuredTeeth(e);
                     return (
                       date:
                           '${linkedInstallment?.inst['incomeDate'] ?? linkedInstallment?.inst['date'] ?? e['date'] ?? ''}',
@@ -5375,10 +5474,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           );
                       // م448/د — تحديد الأسنان محفوظ على أصل الدين (report). كل دفعة
                       // هي جزء من العلاج نفسه، فتأخذ الملخص/الشبكة نفسيهما بدل خلية —.
-                      final debtTeeth = [
-                        for (final t in _teethStructured(debt))
-                          (q: t.q, n: t.n, primary: t.p),
-                      ];
+                      final debtTeeth = structuredTeeth(debt);
                       return (
                         date:
                             '${inst['incomeDate'] ?? inst['date'] ?? debt['date'] ?? ''}',
