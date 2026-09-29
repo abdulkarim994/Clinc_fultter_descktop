@@ -17,6 +17,7 @@
 /// الكتابة كلها عبر upsertLocal/delete ⇒ مختومة dirty وجاهزة للمزامنة.
 library;
 
+import 'dart:async' show unawaited;
 import 'dart:convert' show jsonDecode, jsonEncode;
 
 import '../../core/theme/phone_glass_theme.dart';
@@ -75,6 +76,13 @@ final followUpDraftProvider = StateProvider<JMap?>((ref) => null);
 /// م171 — يوم الهبوط المطلوب عند فتح تبويب المواعيد (من مربع مواعيد
 /// بطاقة المريض: «النقر يأخذني ليوم الحجز») — يُستهلك مرةً ثم يُصفَّر.
 final apptGoDayProvider = StateProvider<String>((ref) => '');
+
+/// الموعد المطلوب تركيزه عند الهبوط من ملف المريض (الهوية/الوقت/العيادة).
+/// يستهلكه جدول الهاتف أو أسبوع المكتب مرةً واحدةً بعد تبديل الشاشة.
+final apptGoFocusProvider = StateProvider<JMap?>((ref) => null);
+
+/// نسخةٌ مؤقتة من موعد سطح المكتب، تُلصق بنقرة خانة في يوم/وقت جديدين.
+final apptCopiedAppointmentProvider = StateProvider<JMap?>((ref) => null);
 
 /// م171 — مسودة «حجز موعد» من سجل المريض {name, phone, clinic}: يفتح بها
 /// المعالج معبأً (توأم مسودة المتابعة بلا وسمها) — تُستهلك ثم تُصفَّر.
@@ -302,8 +310,12 @@ class ApptNameRows {
 }
 
 class AppointmentsTab extends ConsumerStatefulWidget {
-  const AppointmentsTab(
-      {super.key, this.dayOnly = false, this.initialDay, this.bookPreset});
+  const AppointmentsTab({
+    super.key,
+    this.dayOnly = false,
+    this.initialDay,
+    this.bookPreset,
+  });
 
   /// م166 — وضع «يوم فقط»: جدول اليوم + زرا الإضافة والاستراحة فقط
   /// (بلا رأس ولا شريط أيام ولا أرشيف ولا قادمة) — لشاشة اليوم الكاملة.
@@ -335,8 +347,10 @@ class BookingFullScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: GlassColors.of(context).paper,
       appBar: AppBar(
-        title: const Text('الحجز',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+        title: const Text(
+          'الحجز',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
+        ),
         backgroundColor: GlassColors.of(context).brand,
         foregroundColor: GlassColors.of(context).goldLight,
       ),
@@ -365,9 +379,10 @@ class DayScheduleScreen extends ConsumerWidget {
         : ' — ${clinic == kNoClinic ? 'غير محددة' : clinic}';
     return Scaffold(
       appBar: AppBar(
-        title: Text('$day (${dayLabel(day)})$label',
-            style: const TextStyle(
-                fontSize: 14.5, fontWeight: FontWeight.w800)),
+        title: Text(
+          '$day (${dayLabel(day)})$label',
+          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+        ),
       ),
       body: AppointmentsTab(dayOnly: true, initialDay: day),
     );
@@ -377,6 +392,8 @@ class DayScheduleScreen extends ConsumerWidget {
 class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     with SingleTickerProviderStateMixin {
   String selectedDay = '';
+  String _focusAppointmentId = '';
+  final GlobalKey _focusAppointmentKey = GlobalKey();
 
   /// م173 — متحكم التبويبات الثلاثة (الجدول/أرشيف اليوم/القادمة) بمؤشر
   /// منزلق وسحبٍ أفقي — الفهرس يُحفظ في المزوّد ليبقى خلال الجلسة.
@@ -392,8 +409,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     _tabCtl = TabController(
       length: 3,
       vsync: this,
-      initialIndex:
-          widget.dayOnly ? 0 : ref.read(apptViewTabProvider).clamp(0, 2),
+      initialIndex: widget.dayOnly
+          ? 0
+          : ref.read(apptViewTabProvider).clamp(0, 2),
     );
     _tabCtl.addListener(() {
       if (!widget.dayOnly && !_tabCtl.indexIsChanging) {
@@ -411,11 +429,14 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           ref.read(apptClinicProvider.notifier).state = clinic;
         }
         if (jsTruthy(bp['name'])) {
-          _openWizard(preset: {
+          _openWizard(
+            preset: {
             'name': bp['name'],
             'phone': bp['phone'],
             'clinic': clinic,
-          });
+              'date': bp['date'],
+            },
+          );
         }
       }
       // م166 — شاشة اليوم لا تنظف الأرشيف ولا تخطف مسودة المتابعة.
@@ -434,14 +455,58 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     super.dispose();
   }
 
+  void _selectDay(String day) {
+    setState(() {
+      selectedDay = day;
+      _focusAppointmentId = '';
+    });
+  }
+
+  void _jumpToAppointment(String day, String id) {
+    setState(() {
+      selectedDay = day;
+      _focusAppointmentId = id;
+    });
+    _tabCtl.animateTo(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _focusAppointmentKey.currentContext;
+      if (!mounted || target == null) return;
+      unawaited(
+        Scrollable.ensureVisible(
+          target,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+          alignment: .42,
+        ),
+      );
+    });
+  }
+
   /// م171 — الهبوط على يوم الحجز القادم من مربع مواعيد بطاقة المريض.
   void _consumeGoDay() {
     final go = ref.read(apptGoDayProvider);
     if (go.isEmpty || !mounted) return;
     ref.read(apptGoDayProvider.notifier).state = '';
+    final focus = ref.read(apptGoFocusProvider);
+    ref.read(apptGoFocusProvider.notifier).state = null;
+    _focusAppointmentId = '${focus?['id'] ?? ''}';
     // م173 — يوم الهبوط يخص الجدول: يُفتح تبويبه أياً كان المفتوح.
     _tabCtl.index = 0;
     setState(() => selectedDay = go);
+    if (_focusAppointmentId.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _focusAppointmentKey.currentContext;
+        if (!mounted || target == null) return;
+        unawaited(
+          Scrollable.ensureVisible(
+            target,
+            duration: const Duration(milliseconds: 320),
+            curve: Curves.easeOutCubic,
+            alignment: .42,
+          ),
+        );
+      });
+    }
   }
 
   /// م171 — فتح المعالج معبأً بمسودة حجزٍ من سجل المريض (الثلاث نقاط/
@@ -454,19 +519,24 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     if (clinic.isNotEmpty) {
       ref.read(apptClinicProvider.notifier).state = clinic;
     }
-    _openWizard(preset: {
+    _openWizard(
+      preset: {
       'name': draft['name'],
       'phone': draft['phone'],
       'clinic': clinic,
-    });
+        'date': draft['date'],
+      },
+    );
   }
 
   /// م164 — تنظيف الأرشيف: حذف المؤرشف الأقدم من يومين (شواهد قبور تمر
   /// بالمزامنة — توأم purgeOldDays في نظام الدور).
   void _purgeOldArchive() {
     final repos = ref.read(reposProvider);
-    final ids =
-        archivedIdsToPurge(ref.read(appointmentsTableProvider), getCurrentDate());
+    final ids = archivedIdsToPurge(
+      ref.read(appointmentsTableProvider),
+      getCurrentDate(),
+    );
     for (final id in ids) {
       repos.appointments.delete(id);
     }
@@ -621,37 +691,53 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
         key: const Key('appointments-day-only'),
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 24),
         children: [
-          Row(children: [
+          Row(
+            children: [
             Expanded(
               child: FilledButton.icon(
                 key: const Key('appt-add-toggle'),
                 style: FilledButton.styleFrom(
                     backgroundColor: GlassColors.of(context).gold,
                     foregroundColor: GlassColors.of(context).brand900,
-                    padding: const EdgeInsets.symmetric(vertical: 10)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
                 onPressed: () => _openWizard(),
                 icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text('إضافة موعد',
+                  label: const Text(
+                    'إضافة موعد',
                     style: TextStyle(
-                        fontSize: 12.5, fontWeight: FontWeight.w800)),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
               ),
             ),
             const SizedBox(width: 6),
             OutlinedButton.icon(
               key: const Key('appt-add-break'),
               style: OutlinedButton.styleFrom(
-                foregroundColor: (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB45309)),
-                side: BorderSide(color: (GlassColors.active(context) ? GlassColors.of(context).orange : Color(0xFFD97706))),
+                  foregroundColor: (GlassColors.active(context)
+                      ? GlassColors.of(context).orange
+                      : const Color(0xFFB45309)),
+                  side: BorderSide(
+                    color: (GlassColors.active(context)
+                        ? GlassColors.of(context).orange
+                        : Color(0xFFD97706)),
+                  ),
                 padding: const EdgeInsets.symmetric(
-                    horizontal: 9, vertical: 10),
+                    horizontal: 9,
+                    vertical: 10,
+                  ),
               ),
               onPressed: () => _openWizard(breakMode: true),
               icon: const Icon(Icons.free_breakfast_rounded, size: 15),
-              label: const Text('استراحة',
-                  style: TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w800)),
+                label: const Text(
+                  'استراحة',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
             ),
-          ]),
           const SizedBox(height: 8),
           Card(
             child: Padding(
@@ -664,21 +750,29 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
-                        color: (GlassColors.active(context) ? GlassColors.of(context).brandText : (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
+                      color: (GlassColors.active(context)
+                          ? GlassColors.of(context).brandText
+                          : (GlassColors.active(context)
+                                ? GlassColors.of(context).brandText
+                                : GlassColors.of(context).brand700)),
+                    ),
                   ),
                   const SizedBox(height: 5),
                   if (active.isEmpty)
                     Padding(
                       padding: const EdgeInsets.all(8),
                       child: Center(
-                        child: Text('لا مواعيد في هذا اليوم',
+                        child: Text(
+                          'لا مواعيد في هذا اليوم',
                             style: TextStyle(
-                                fontSize: 11.5, color: GlassColors.of(context).mut2)),
+                            fontSize: 11.5,
+                            color: GlassColors.of(context).mut2,
+                          ),
+                        ),
                       ),
                     )
                   else
-                    ..._timeline(
-                        active, debts, centerName, currency, today),
+                    ..._timeline(active, debts, centerName, currency, today),
                 ],
               ),
             ),
@@ -694,15 +788,29 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     return Column(
       key: const Key('appointments-tab'),
       children: [
-        _headerBar(clinics, clinic, apptMap, today,
-            hasUnassigned: hasUnassignedClinic(appointments)),
+        _headerBar(
+          clinics,
+          clinic,
+          apptMap,
+          today,
+          hasUnassigned: hasUnassignedClinic(appointments),
+        ),
         _tabsBar(archived.length, upcoming.length),
         Expanded(
           child: TabBarView(
             controller: _tabCtl,
             children: [
-              _scheduleTabView(needClinic, clinics, apptMap, filterKey,
-                  active, debts, centerName, currency, today),
+              _scheduleTabView(
+                needClinic,
+                clinics,
+                apptMap,
+                filterKey,
+                active,
+                debts,
+                centerName,
+                currency,
+                today,
+              ),
               _archiveTabView(needClinic, clinics, archived),
               _upcomingTabView(needClinic, clinics, upcoming, clinic),
             ],
@@ -717,9 +825,13 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   /// م220 — `hasUnassigned` يأتي محسوباً من القائمة المقروءة في `build`
   /// بدل مسحٍ ثانٍ كاملٍ لجدول المواعيد داخل `menuChildren` (وهي تُبنى
   /// بلا كسلٍ في كلِّ إعادةِ بناء). نفسُ الصفوف ⇒ نفسُ القرار.
-  Widget _headerBar(List<String> clinics, String clinic,
-      Map<String, List<JMap>> apptMap, String today,
-      {required bool hasUnassigned}) {
+  Widget _headerBar(
+    List<String> clinics,
+    String clinic,
+    Map<String, List<JMap>> apptMap,
+    String today, {
+    required bool hasUnassigned,
+  }) {
     final none = clinic.isEmpty;
     final label = none
         ? 'اختر العيادة'
@@ -728,35 +840,48 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             : clinic;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-      child: Row(children: [
-         Icon(Icons.event_note_rounded,
-            size: 19, color: GlassColors.of(context).goldDark),
+      child: Row(
+        children: [
+          Icon(
+            Icons.event_note_rounded,
+            size: 19,
+            color: GlassColors.of(context).goldDark,
+          ),
         const SizedBox(width: 7),
         Expanded(
-          child: Text('الحجز',
+            child: Text(
+              'الحجز',
               style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w900,
-                  color: GlassColors.of(context).brandText)),
+                color: GlassColors.of(context).brandText,
+              ),
+            ),
         ),
         if (clinics.length == 1)
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 190),
-            child: Text(clinics.first,
+              child: Text(
+                clinics.first,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w900,
-                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).brandText
+                      : GlassColors.of(context).brand700),
+                ),
+              ),
           )
         else
           // م174 — قائمة منسدلة تنبثق تحت السهم مباشرةً (قرار المالك —
           // كانت ورقةً سفلية): نفس العناصر حرفياً بعدّاد مواعيد اليوم.
           MenuAnchor(
             style: MenuStyle(
-              backgroundColor:
-                  WidgetStatePropertyAll(GlassColors.of(context).surface),
+                backgroundColor: WidgetStatePropertyAll(
+                  GlassColors.of(context).surface,
+                ),
               elevation: const WidgetStatePropertyAll(6),
               shape: WidgetStatePropertyAll(
                 RoundedRectangleBorder(
@@ -776,67 +901,111 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
               onTap: () =>
                   controller.isOpen ? controller.close() : controller.open(),
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 170),
-                    child: Text(label,
+                        child: Text(
+                          label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w900,
-                            color: none ? GlassColors.of(context).goldDark : (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
+                            color: none
+                                ? GlassColors.of(context).goldDark
+                                : (GlassColors.active(context)
+                                      ? GlassColors.of(context).brandText
+                                      : GlassColors.of(context).brand700),
                   ),
-                  Icon(Icons.expand_more_rounded,
+                        ),
+                      ),
+                      Icon(
+                        Icons.expand_more_rounded,
                       size: 19,
-                      color: none ? GlassColors.of(context).goldDark : (GlassColors.active(context) ? GlassColors.of(context).brandText : (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
-                ]),
+                        color: none
+                            ? GlassColors.of(context).goldDark
+                            : (GlassColors.active(context)
+                                  ? GlassColors.of(context).brandText
+                                  : (GlassColors.active(context)
+                                        ? GlassColors.of(context).brandText
+                                        : GlassColors.of(context).brand700)),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
+        ],
           ),
-      ]),
     );
   }
 
   /// م174 — عنصر القائمة المنسدلة لعيادة: اختيارٌ بنقرة + عدّاد مواعيد
   /// اليوم (توأم صفوف الورقة السفلية السابقة بنفس المفاتيح حرفياً).
-  Widget _clinicMenuItem(String value, String label,
-      Map<String, List<JMap>> apptMap, String today) {
+  Widget _clinicMenuItem(
+    String value,
+    String label,
+    Map<String, List<JMap>> apptMap,
+    String today,
+  ) {
     final on = ref.read(apptClinicProvider) == value;
-    final n = filterByClinic([...?apptMap[today]], value)
-        .where((a) => !isBreakRow(a) && !isTerminalStatus(a['status']))
-        .length;
+    final n = filterByClinic(
+      [...?apptMap[today]],
+      value,
+    ).where((a) => !isBreakRow(a) && !isTerminalStatus(a['status'])).length;
     return MenuItemButton(
       key: Key('appt-clinic-$value'),
-      onPressed: () =>
-          ref.read(apptClinicProvider.notifier).state = value,
+      onPressed: () => ref.read(apptClinicProvider.notifier).state = value,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 200),
-        child: Row(children: [
+        child: Row(
+          children: [
           Icon(
             on
                 ? Icons.radio_button_checked_rounded
                 : Icons.radio_button_off_rounded,
             size: 17,
-            color: on ? (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand600) : GlassColors.of(context).mut2,
+              color: on
+                  ? (GlassColors.active(context)
+                        ? GlassColors.of(context).brandText
+                        : GlassColors.of(context).brand600)
+                  : GlassColors.of(context).mut2,
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(label,
+              child: Text(
+                label,
                 style: TextStyle(
                     fontSize: 13,
                     fontWeight: on ? FontWeight.w900 : FontWeight.w700,
-                    color:
-                        on ? (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700) : GlassColors.of(context).ink)),
+                  color: on
+                      ? (GlassColors.active(context)
+                            ? GlassColors.of(context).brandText
+                            : GlassColors.of(context).brand700)
+                      : GlassColors.of(context).ink,
+                ),
           ),
-          Text(n > 0 ? '$n اليوم' : '—',
+            ),
+            Text(
+              n > 0 ? '$n اليوم' : '—',
               style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
-                  color: n > 0 ? (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand600) : GlassColors.of(context).mut2)),
-        ]),
+                color: n > 0
+                    ? (GlassColors.active(context)
+                          ? GlassColors.of(context).brandText
+                          : GlassColors.of(context).brand600)
+                    : GlassColors.of(context).mut2,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -847,10 +1016,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   Widget _tabsBar(int archCount, int upCount) {
     Widget tab(Key key, String label, int? count) => Tab(
           key: key,
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
             Flexible(
-              child: Text(label,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
             if (count != null && count > 0) ...[
               const SizedBox(width: 4),
@@ -860,31 +1030,41 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   color: GlassColors.of(context).gold.withValues(alpha: .18),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                      color: GlassColors.of(context).gold.withValues(alpha: .45)),
+                  color: GlassColors.of(context).gold.withValues(alpha: .45),
                 ),
-                child: Text('$count',
+                ),
+              child: Text(
+                '$count',
                     style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w800,
-                        color: GlassColors.of(context).goldDark)),
+                  color: GlassColors.of(context).goldDark,
+                ),
+              ),
               ),
             ],
-          ]),
+        ],
+      ),
         );
     return Container(
       decoration: BoxDecoration(
         color: GlassColors.of(context).surface,
         border: Border(
-            bottom: BorderSide(color: GlassColors.of(context).line, width: .8)),
+          bottom: BorderSide(color: GlassColors.of(context).line, width: .8),
+        ),
       ),
       child: TabBar(
         controller: _tabCtl,
         labelColor: GlassColors.of(context).brand700,
         unselectedLabelColor: GlassColors.of(context).mut,
-        labelStyle:
-            const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900),
-        unselectedLabelStyle:
-            const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+        labelStyle: const TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w900,
+        ),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w700,
+        ),
         indicatorColor: GlassColors.of(context).brand600,
         indicatorWeight: 3,
         indicatorSize: TabBarIndicatorSize.label,
@@ -909,7 +1089,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       List<JMap> debts,
       String centerName,
       String currency,
-      String today) {
+    String today,
+  ) {
     return ListView(
       key: const Key('appt-view-schedule'),
       // م165 — هوامش مشدودة: استغلال أفضل لعرض الهاتف.
@@ -921,14 +1102,20 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(children: [
+                Row(
+                  children: [
                   Expanded(
                     child: Text(
                       '$selectedDay (${dayLabel(selectedDay)})',
                       style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
-                          color: (GlassColors.active(context) ? GlassColors.of(context).brandText : (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
+                          color: (GlassColors.active(context)
+                              ? GlassColors.of(context).brandText
+                              : (GlassColors.active(context)
+                                    ? GlassColors.of(context).brandText
+                                    : GlassColors.of(context).brand700)),
+                        ),
                     ),
                   ),
                   IconButton(
@@ -937,10 +1124,15 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(
-                        minWidth: 32, minHeight: 32),
-                    onPressed: () => setState(() => selectedDay = today),
-                    icon: Icon(Icons.today_rounded,
-                        size: 18, color: GlassColors.of(context).brandIcon),
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      onPressed: () => _selectDay(today),
+                      icon: Icon(
+                        Icons.today_rounded,
+                        size: 18,
+                        color: GlassColors.of(context).brandIcon,
+                      ),
                   ),
                   IconButton(
                     key: const Key('appt-jump-date'),
@@ -948,7 +1140,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(
-                        minWidth: 32, minHeight: 32),
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
                     onPressed: () async {
                       final init =
                           DateTime.tryParse(selectedDay) ?? DateTime.now();
@@ -959,13 +1153,17 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                         lastDate: DateTime(2035),
                       );
                       if (picked != null) {
-                        setState(() => selectedDay = _ymd(picked));
+                          _selectDay(_ymd(picked));
                       }
                     },
-                    icon: Icon(Icons.calendar_month_rounded,
-                        size: 18, color: GlassColors.of(context).brandIcon),
+                      icon: Icon(
+                        Icons.calendar_month_rounded,
+                        size: 18,
+                        color: GlassColors.of(context).brandIcon,
+                      ),
+                    ),
+                  ],
                   ),
-                ]),
                 const SizedBox(height: 5),
                 SizedBox(
                   height: 58,
@@ -974,8 +1172,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     children: [
                       for (var i = 0; i < 14; i++)
                         _stripDay(
-                          _ymd(DateTime.parse('${today}T00:00:00')
-                              .add(Duration(days: i))),
+                          _ymd(
+                            DateTime.parse(
+                              '${today}T00:00:00',
+                            ).add(Duration(days: i)),
+                          ),
                           apptMap,
                           filterKey,
                           today,
@@ -984,40 +1185,56 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   ),
                 ),
                 const SizedBox(height: 7),
-                Row(children: [
+                Row(
+                  children: [
                   Expanded(
                     child: FilledButton.icon(
                       key: const Key('appt-add-toggle'),
                       style: FilledButton.styleFrom(
                           backgroundColor: GlassColors.of(context).gold,
                           foregroundColor: GlassColors.of(context).brand900,
-                          padding:
-                              const EdgeInsets.symmetric(vertical: 10)),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                        ),
                       onPressed: () => _openWizard(),
                       icon: const Icon(Icons.add_rounded, size: 17),
-                      label: const Text('إضافة موعد',
+                        label: const Text(
+                          'إضافة موعد',
                           style: TextStyle(
                               fontSize: 12.5,
-                              fontWeight: FontWeight.w800)),
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                     ),
                   ),
                   const SizedBox(width: 6),
                   OutlinedButton.icon(
                     key: const Key('appt-add-break'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB45309)),
-                      side: BorderSide(color: (GlassColors.active(context) ? GlassColors.of(context).orange : Color(0xFFD97706))),
+                        foregroundColor: (GlassColors.active(context)
+                            ? GlassColors.of(context).orange
+                            : const Color(0xFFB45309)),
+                        side: BorderSide(
+                          color: (GlassColors.active(context)
+                              ? GlassColors.of(context).orange
+                              : Color(0xFFD97706)),
+                        ),
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 9, vertical: 10),
+                          horizontal: 9,
+                          vertical: 10,
+                        ),
                     ),
                     onPressed: () => _openWizard(breakMode: true),
-                    icon:
-                        const Icon(Icons.free_breakfast_rounded, size: 15),
-                    label: const Text('استراحة',
+                      icon: const Icon(Icons.free_breakfast_rounded, size: 15),
+                      label: const Text(
+                        'استراحة',
                         style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w800)),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
                   ),
-                ]),
               ],
             ),
           ),
@@ -1039,13 +1256,13 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                         borderRadius: BorderRadius.circular(8),
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
-                            builder: (_) =>
-                                DayScheduleScreen(day: selectedDay),
+                            builder: (_) => DayScheduleScreen(day: selectedDay),
                           ),
                         ),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 2),
-                          child: Row(children: [
+                          child: Row(
+                            children: [
                             Expanded(
                               child: Text(
                                 'مواعيد ${dayLabel(selectedDay)} — '
@@ -1053,12 +1270,25 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                 style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w800,
-                                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
+                                    color: (GlassColors.active(context)
+                                        ? GlassColors.of(context).brandText
+                                        : (GlassColors.active(context)
+                                              ? GlassColors.of(
+                                                  context,
+                                                ).brandText
+                                              : GlassColors.of(
+                                                  context,
+                                                ).brand700)),
+                                  ),
+                                ),
                               ),
+                              Icon(
+                                Icons.open_in_full_rounded,
+                                size: 14,
+                                color: GlassColors.of(context).brandIcon,
+                              ),
+                            ],
                             ),
-                            Icon(Icons.open_in_full_rounded,
-                                size: 14, color: GlassColors.of(context).brandIcon),
-                          ]),
                         ),
                       ),
                       const SizedBox(height: 5),
@@ -1066,20 +1296,27 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                         Padding(
                           padding: const EdgeInsets.all(8),
                           child: Center(
-                            child: Text('لا مواعيد في هذا اليوم',
+                            child: Text(
+                              'لا مواعيد في هذا اليوم',
                                 style: TextStyle(
                                     fontSize: 11.5,
-                                    color: GlassColors.of(context).mut2)),
+                                color: GlassColors.of(context).mut2,
+                              ),
+                            ),
                           ),
                         )
                       else
-                        ..._timeline(active, debts, centerName, currency,
-                            today),
+                        ..._timeline(
+                          active,
+                          debts,
+                          centerName,
+                          currency,
+                          today,
+                        ),
                     ],
                   ),
           ),
         ),
-
       ],
     );
   }
@@ -1087,7 +1324,10 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   /// م173 — تبويب «أرشيف اليوم»: القسم المنقول من القائمة المتراصة إلى
   /// تبويبه المستقل، مع شرائح تصفيةٍ بالحالة (الكل/مكتمل/ملغى/لم يحضر).
   Widget _archiveTabView(
-      bool needClinic, List<String> clinics, List<JMap> archived) {
+    bool needClinic,
+    List<String> clinics,
+    List<JMap> archived,
+  ) {
     if (needClinic) {
       return ListView(
         key: const Key('appt-view-archive'),
@@ -1109,18 +1349,26 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
-            color: on ? (GlassColors.active(context) ? GlassColors.of(context).brand600 : GlassColors.of(context).goldDark) : GlassColors.of(context).gold.withValues(alpha: .1),
+            color: on
+                ? (GlassColors.active(context)
+                      ? GlassColors.of(context).brand600
+                      : GlassColors.of(context).goldDark)
+                : GlassColors.of(context).gold.withValues(alpha: .1),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
                 color: on
                     ? GlassColors.of(context).goldDark
-                    : GlassColors.of(context).gold.withValues(alpha: .4)),
+                  : GlassColors.of(context).gold.withValues(alpha: .4),
+            ),
           ),
-          child: Text(label,
+          child: Text(
+            label,
               style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w800,
-                  color: on ? Colors.white : GlassColors.of(context).goldDark)),
+              color: on ? Colors.white : GlassColors.of(context).goldDark,
+            ),
+          ),
         ),
       );
     }
@@ -1135,31 +1383,44 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(children: [
-                   Icon(Icons.inventory_2_outlined,
-                      size: 14, color: GlassColors.of(context).goldDark),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.inventory_2_outlined,
+                      size: 14,
+                      color: GlassColors.of(context).goldDark,
+                    ),
                   const SizedBox(width: 6),
                   Expanded(
-                    child: Text('أرشيف اليوم (${archived.length})',
+                      child: Text(
+                        'أرشيف اليوم (${archived.length})',
                         key: const Key('appt-archive-title'),
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w800,
-                            color: GlassColors.of(context).goldDark)),
+                          color: GlassColors.of(context).goldDark,
+                        ),
+                      ),
                   ),
                   Flexible(
-                    child: Text('يُحذف تلقائياً بعد يومين',
+                      child: Text(
+                        'يُحذف تلقائياً بعد يومين',
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            fontSize: 10, color: GlassColors.of(context).mut2)),
+                          fontSize: 10,
+                          color: GlassColors.of(context).mut2,
+                        ),
+                      ),
+                    ),
+                  ],
                   ),
-                ]),
                 if (archived.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    child: Row(children: [
+                    child: Row(
+                      children: [
                       filterChip('all', 'الكل'),
                       const SizedBox(width: 5),
                       filterChip('completed', 'مكتمل'),
@@ -1167,7 +1428,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                       filterChip('cancelled', 'ملغى'),
                       const SizedBox(width: 5),
                       filterChip('no_show', 'لم يحضر'),
-                    ]),
+                      ],
+                    ),
                   ),
                 ],
                 const SizedBox(height: 6),
@@ -1175,18 +1437,26 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   Padding(
                     padding: const EdgeInsets.all(10),
                     child: Center(
-                      child: Text('لا مواعيد مؤرشفة اليوم',
+                      child: Text(
+                        'لا مواعيد مؤرشفة اليوم',
                           style: TextStyle(
-                              fontSize: 11.5, color: GlassColors.of(context).mut2)),
+                          fontSize: 11.5,
+                          color: GlassColors.of(context).mut2,
+                        ),
+                      ),
                     ),
                   )
                 else if (rows.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(10),
                     child: Center(
-                      child: Text('لا صفوف بهذه الحالة',
+                      child: Text(
+                        'لا صفوف بهذه الحالة',
                           style: TextStyle(
-                              fontSize: 11.5, color: GlassColors.of(context).mut2)),
+                          fontSize: 11.5,
+                          color: GlassColors.of(context).mut2,
+                        ),
+                      ),
                     ),
                   )
                 else
@@ -1201,8 +1471,12 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
 
   /// م173 — تبويب «المواعيد القادمة»: القائمة منقولةً لتبويبها مجمعةً
   /// بالأيام برؤوس تواريخ — والنقر يقفز ليوم الحجز في تبويب الجدول.
-  Widget _upcomingTabView(bool needClinic, List<String> clinics,
-      List<JMap> upcoming, String clinic) {
+  Widget _upcomingTabView(
+    bool needClinic,
+    List<String> clinics,
+    List<JMap> upcoming,
+    String clinic,
+  ) {
     if (needClinic) {
       return ListView(
         key: const Key('appt-view-upcoming'),
@@ -1226,29 +1500,45 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (upcoming.isEmpty)
-                  Row(children: [
+                  Row(
+                    children: [
                     const Expanded(
-                      child: Text('المواعيد القادمة',
+                        child: Text(
+                          'المواعيد القادمة',
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                               fontSize: 12.5,
-                              fontWeight: FontWeight.w800)),
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                     ),
                     Flexible(
-                      child: Text('لا توجد مواعيد قادمة',
+                        child: Text(
+                          'لا توجد مواعيد قادمة',
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              fontSize: 11, color: GlassColors.of(context).mut2)),
+                            fontSize: 11,
+                            color: GlassColors.of(context).mut2,
+                          ),
+                        ),
+                      ),
+                    ],
                     ),
-                  ]),
                 for (final e in days.entries) ...[
                   // ── رأس اليوم: التاريخ + اسم اليوم + عدّاد ──
                   Padding(
                     padding: const EdgeInsets.fromLTRB(2, 7, 2, 4),
-                    child: Row(children: [
-                      Icon(Icons.calendar_today_rounded,
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.calendar_today_rounded,
                           size: 12,
-                          color: dayDiff(e.key) == 0 ? const Color(0xFFF59E0B) : (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand600)),
+                          color: dayDiff(e.key) == 0
+                              ? const Color(0xFFF59E0B)
+                              : (GlassColors.active(context)
+                                    ? GlassColors.of(context).brandText
+                                    : GlassColors.of(context).brand600),
+                        ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -1257,75 +1547,112 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                             fontSize: 11.5,
                             fontWeight: FontWeight.w900,
                             color: dayDiff(e.key) == 0
-                                ? (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB45309))
+                                  ? (GlassColors.active(context)
+                                        ? GlassColors.of(context).orange
+                                        : const Color(0xFFB45309))
                                 : GlassColors.of(context).brand700,
                           ),
                         ),
                       ),
-                      Text('${e.value.length}',
+                        Text(
+                          '${e.value.length}',
                           style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
-                              color: GlassColors.of(context).mut)),
-                    ]),
+                            color: GlassColors.of(context).mut,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   for (final a in e.value)
                     InkWell(
                       key: Key('upcoming-${a['id']}'),
                       borderRadius: BorderRadius.circular(10),
-                      // النقر يقفز ليوم الحجز في تبويب الجدول (م173).
-                      onTap: () {
-                        setState(() => selectedDay = '${a['date']}');
-                        _tabCtl.animateTo(0);
-                      },
+                      // النقر يقفز ليوم الحجز ويبرز بطاقته في الجدول.
+                      onTap: () => _jumpToAppointment(
+                        '${a['date'] ?? ''}',
+                        '${a['id'] ?? ''}',
+                      ),
                       child: Container(
                         margin: const EdgeInsets.symmetric(vertical: 2),
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 7),
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
                         decoration: BoxDecoration(
                           color: GlassColors.of(context).surface2,
                           borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: GlassColors.of(context).line),
+                          border: Border.all(
+                            color: GlassColors.of(context).line,
                         ),
-                        child: Row(children: [
+                        ),
+                        child: Row(
+                          children: [
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('${a['name'] ?? ''}',
+                                  Text(
+                                    '${a['name'] ?? ''}',
                                     style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w700,
-                                        color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
+                                      color: (GlassColors.active(context)
+                                          ? GlassColors.of(context).brandText
+                                          : GlassColors.of(context).brand700),
+                                    ),
+                                  ),
                                 // م165ب — أغمق للقراءة والتوقيت أبرز.
                                 Text.rich(
-                                  TextSpan(children: [
+                                    TextSpan(
+                                      children: [
                                     if (jsTruthy(a['time']))
                                       TextSpan(
                                         text: to12h('${a['time']}'),
                                         style: TextStyle(
                                             fontWeight: FontWeight.w800,
-                                            color: (GlassColors.active(context) ? GlassColors.of(context).brandText : (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
+                                              color:
+                                                  (GlassColors.active(context)
+                                                  ? GlassColors.of(
+                                                      context,
+                                                    ).brandText
+                                                  : (GlassColors.active(context)
+                                                        ? GlassColors.of(
+                                                            context,
+                                                          ).brandText
+                                                        : GlassColors.of(
+                                                            context,
+                                                          ).brand700)),
+                                            ),
                                       )
                                     else
                                       const TextSpan(text: 'بلا وقت'),
                                     TextSpan(
                                         text:
                                             ' — ${jsOr(a['service'], '—')}'
-                                            '${clinic.isEmpty && apptClinicOf(a).isNotEmpty ? ' — ${apptClinicOf(a)}' : ''}'),
-                                  ]),
+                                              '${clinic.isEmpty && apptClinicOf(a).isNotEmpty ? ' — ${apptClinicOf(a)}' : ''}',
+                                        ),
+                                      ],
+                                    ),
                                   style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w600,
-                                      color: GlassColors.of(context).ink
-                                          .withValues(alpha: .68)),
+                                      color: GlassColors.of(
+                                        context,
+                                      ).ink.withValues(alpha: .68),
+                                    ),
                                 ),
                               ],
                             ),
                           ),
-                          Icon(Icons.arrow_back_ios_new_rounded,
-                              size: 11, color: GlassColors.of(context).faint),
-                        ]),
+                            Icon(
+                              Icons.arrow_back_ios_new_rounded,
+                              size: 11,
+                              color: GlassColors.of(context).faint,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                 ],
@@ -1342,29 +1669,42 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       '${d.month.toString().padLeft(2, '0')}-'
       '${d.day.toString().padLeft(2, '0')}';
 
-
-
   /// مُطالبة اختيار العيادة — لا جدول قبل تحديدها (التعدد ⇒ إلزامي).
   Widget _clinicPrompt(List<String> clinics) {
     return Padding(
       padding: const EdgeInsets.all(8),
-      child: Column(children: [
+      child: Column(
+        children: [
         // م165 — أيقونة طبية (كانت storefront تشبه الدكان).
-         Icon(Icons.medical_services_rounded,
-            size: 28, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
+          Icon(
+            Icons.medical_services_rounded,
+            size: 28,
+            color: (GlassColors.active(context)
+                ? GlassColors.of(context).brandIcon
+                : GlassColors.of(context).brand600),
+          ),
         const SizedBox(height: 6),
-        const Text('اختر العيادة لعرض جدولها',
-            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
+          const Text(
+            'اختر العيادة لعرض جدولها',
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+          ),
         const SizedBox(height: 3),
-        Text('كل عيادة لها مواعيدها وجدولها واستراحاتها الخاصة',
-            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2)),
-      ]),
+          Text(
+            'كل عيادة لها مواعيدها وجدولها واستراحاتها الخاصة',
+            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
+          ),
+        ],
+      ),
     );
   }
 
   // ── خلية يوم في الشريط ──
-  Widget _stripDay(String ds, Map<String, List<JMap>> apptMap,
-      String clinic, String today) {
+  Widget _stripDay(
+    String ds,
+    Map<String, List<JMap>> apptMap,
+    String clinic,
+    String today,
+  ) {
     final rows = filterByClinic([...?apptMap[ds]], clinic);
     final count = rows
         .where((a) => !isBreakRow(a) && !isTerminalStatus(a['status']))
@@ -1376,7 +1716,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     return InkWell(
       key: Key('cal-day-$ds'),
       borderRadius: BorderRadius.circular(10),
-      onTap: () => setState(() => selectedDay = ds),
+      onTap: () => _selectDay(ds),
       child: Container(
         width: 42,
         margin: const EdgeInsetsDirectional.only(end: 4),
@@ -1404,35 +1744,45 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(wd[d.weekday - 1],
+              Text(
+                wd[d.weekday - 1],
                   style: TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w700,
-                      color: selected ? Colors.white70 : GlassColors.of(context).mut2)),
-              Text('${d.day}',
+                  color: selected
+                      ? Colors.white70
+                      : GlassColors.of(context).mut2,
+                ),
+              ),
+              Text(
+                '${d.day}',
                   style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
-                      color: selected ? Colors.white : GlassColors.of(context).ink)),
+                  color: selected ? Colors.white : GlassColors.of(context).ink,
+                ),
+              ),
               SizedBox(
                 height: 13,
                 child: count > 0
                     ? Container(
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
                         decoration: BoxDecoration(
                           color: selected
                               ? Colors.white
                               : GlassColors.of(context).brand600,
                           borderRadius: BorderRadius.circular(7),
                         ),
-                        child: Text('$count',
+                        child: Text(
+                          '$count',
                             style: TextStyle(
                                 fontSize: 9.5,
                                 fontWeight: FontWeight.w800,
                                 color: selected
                                     ? GlassColors.of(context).brand700
-                                    : Colors.white)),
+                                : Colors.white,
+                          ),
+                        ),
                       )
                     : null,
               ),
@@ -1444,8 +1794,13 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   }
 
   // ── الـ Timeline ──
-  List<Widget> _timeline(List<JMap> active, List<JMap> debts,
-      String centerName, String currency, String today) {
+  List<Widget> _timeline(
+    List<JMap> active,
+    List<JMap> debts,
+    String centerName,
+    String currency,
+    String today,
+  ) {
     final out = <Widget>[];
     final isToday = selectedDay == today;
     final now = TimeOfDay.now();
@@ -1468,59 +1823,105 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     return Padding(
       key: const Key('appt-now-line'),
       padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(children: [
-        Text('الآن ${to12h(minutesToHHMM(nowMin))}',
+      child: Row(
+        children: [
+          Text(
+            'الآن ${to12h(minutesToHHMM(nowMin))}',
             style: TextStyle(
                 fontSize: 10,
                 fontWeight: FontWeight.w800,
-                color: (GlassColors.active(context) ? GlassColors.of(context).red : Color(0xFFDC2626)))),
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).red
+                  : Color(0xFFDC2626)),
+            ),
+          ),
         const SizedBox(width: 6),
          Expanded(
-            child: Divider(color: (GlassColors.active(context) ? GlassColors.of(context).red : Color(0xFFDC2626)), thickness: 1)),
-      ]),
+            child: Divider(
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).red
+                  : Color(0xFFDC2626)),
+              thickness: 1,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _timelineRow(
-      JMap a, List<JMap> debts, String centerName, String currency) {
+    JMap a,
+    List<JMap> debts,
+    String centerName,
+    String currency,
+  ) {
     final id = '${a['id']}';
+    final focused = _focusAppointmentId == id;
     final time = '${a['time'] ?? ''}';
     final isRec = a['_src'] == 'rec';
     final isBreak = isBreakRow(a);
 
     final timeCol = SizedBox(
       width: 44,
-      child: Column(children: [
+      child: Column(
+        children: [
         // م165 — FittedBox: «10:00 ص» بسطرٍ واحد في العمود الأنحف.
         FittedBox(
           fit: BoxFit.scaleDown,
-          child: Text(time.isEmpty ? '—' : to12h(time),
+            child: Text(
+              time.isEmpty ? '—' : to12h(time),
               maxLines: 1,
               style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w800,
                   color: isBreak
-                      ? (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB45309))
-                      : (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
+                    ? (GlassColors.active(context)
+                          ? GlassColors.of(context).orange
+                          : const Color(0xFFB45309))
+                    : (GlassColors.active(context)
+                          ? GlassColors.of(context).brandText
+                          : GlassColors.of(context).brand700),
+              ),
+            ),
+          ),
+          Text(
+            '${apptDurationMin(a)} د',
+            style: TextStyle(
+              fontSize: 9.5,
+              color: GlassColors.of(context).mut2,
+            ),
+          ),
+        ],
         ),
-        Text('${apptDurationMin(a)} د',
-            style: TextStyle(fontSize: 9.5, color: GlassColors.of(context).mut2)),
-      ]),
     );
 
     if (isBreak) {
       // ── الاستراحة ☕ — لون كهرماني مميز، ليست مريضاً ──
       return Padding(
+        key: focused ? _focusAppointmentKey : null,
         padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
           timeCol,
           const SizedBox(width: 6),
           Expanded(
             child: Material(
-              color: (GlassColors.active(context) ? GlassColors.of(context).orange.withValues(alpha: .14) : const Color(0xFFFEF3C7)),
+                color: focused
+                    ? GlassColors.of(context).gold.withValues(alpha: .18)
+                    : (GlassColors.active(context)
+                          ? GlassColors.of(
+                              context,
+                            ).orange.withValues(alpha: .14)
+                          : const Color(0xFFFEF3C7)),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
-                side: const BorderSide(color: Color(0xFFF59E0B), width: .8),
+                  side: focused
+                      ? BorderSide(
+                          color: GlassColors.of(context).gold,
+                          width: 2.2,
+                        )
+                      : const BorderSide(color: Color(0xFFF59E0B), width: .8),
               ),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
@@ -1528,8 +1929,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                 onTap: () => _openBreakSheet(a),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 8),
-                  child: Row(children: [
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
                     const Text('☕', style: TextStyle(fontSize: 14)),
                     const SizedBox(width: 7),
                     Expanded(
@@ -1538,32 +1942,52 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                         style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w800,
-                            color: (GlassColors.active(context) ? GlassColors.of(context).orange : Color(0xFF92400E))),
+                              color: (GlassColors.active(context)
+                                  ? GlassColors.of(context).orange
+                                  : Color(0xFF92400E)),
                       ),
                     ),
-                     Icon(Icons.edit_rounded,
-                        size: 13, color: (GlassColors.active(context) ? GlassColors.of(context).orange : Color(0xFFB45309))),
-                  ]),
+                        ),
+                        Icon(
+                          Icons.edit_rounded,
+                          size: 13,
+                          color: (GlassColors.active(context)
+                              ? GlassColors.of(context).orange
+                              : Color(0xFFB45309)),
+                        ),
+                      ],
                 ),
               ),
             ),
           ),
-        ]),
+            ),
+          ],
+        ),
       );
     }
 
     final status = normApptStatus(a['status']);
     return Padding(
+      key: focused ? _focusAppointmentKey : null,
       padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
         timeCol,
         const SizedBox(width: 6),
         Expanded(
           child: Material(
-            color: GlassColors.of(context).surface2,
+              color: focused
+                  ? GlassColors.of(context).gold.withValues(alpha: .13)
+                  : GlassColors.of(context).surface2,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: GlassColors.of(context).line),
+                side: focused
+                    ? BorderSide(
+                        color: GlassColors.of(context).gold,
+                        width: 2.2,
+                      )
+                    : BorderSide(color: GlassColors.of(context).line),
             ),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
@@ -1572,26 +1996,36 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   ? () => _goPatient('${a['name'] ?? ''}')
                   : () => _openQuickActions(a, debts, centerName, currency),
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                child: Row(children: [
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${a['name'] ?? '—'}',
+                            Text(
+                              '${a['name'] ?? '—'}',
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w800,
-                                color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
+                                color: (GlassColors.active(context)
+                                    ? GlassColors.of(context).brandText
+                                    : GlassColors.of(context).brand700),
+                              ),
+                            ),
                         const SizedBox(height: 1),
                         Text(
                           '${jsOr(a['service'], '—')}'
                           '${isRec ? ' · من السجل' : ''}',
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              fontSize: 11, color: GlassColors.of(context).mut),
+                                fontSize: 11,
+                                color: GlassColors.of(context).mut,
+                              ),
                         ),
                       ],
                     ),
@@ -1606,18 +2040,27 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                       visualDensity: VisualDensity.compact,
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(
-                          minWidth: 30, minHeight: 30),
+                            minWidth: 30,
+                            minHeight: 30,
+                          ),
                       onPressed: () => _finishVisit(id),
-                      icon: Icon(Icons.check_rounded,
-                          size: 17, color: (GlassColors.active(context) ? GlassColors.of(context).green : Color(0xFF22C55E))),
+                          icon: Icon(
+                            Icons.check_rounded,
+                            size: 17,
+                            color: (GlassColors.active(context)
+                                ? GlassColors.of(context).green
+                                : Color(0xFF22C55E)),
+                          ),
                     ),
                   ],
-                ]),
+                    ],
+                  ),
               ),
             ),
           ),
         ),
-      ]),
+        ],
+      ),
     );
   }
 
@@ -1637,9 +2080,14 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
         borderRadius: BorderRadius.circular(9),
         border: Border.all(color: color.withValues(alpha: .3), width: .7),
       ),
-      child: Text('$prefix${apptStatusLabel(status)}',
+      child: Text(
+        '$prefix${apptStatusLabel(status)}',
           style: TextStyle(
-              fontSize: 10.5, fontWeight: FontWeight.w800, color: color)),
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
+          color: color,
+        ),
+      ),
     );
   }
 
@@ -1655,21 +2103,30 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: GlassColors.of(context).line),
       ),
-      child: Row(children: [
+      child: Row(
+        children: [
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-            Text('${jsOr(a['name'], isBreak ? 'استراحة' : '—')}',
+                Text(
+                  '${jsOr(a['name'], isBreak ? 'استراحة' : '—')}',
                 style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
-                    color: GlassColors.of(context).mut)),
+                    color: GlassColors.of(context).mut,
+                  ),
+                ),
             Text(
               '${jsTruthy(a['time']) ? '${to12h('${a['time']}')} · ' : ''}'
               '${jsOr(a['service'], '—')}',
-              style: TextStyle(fontSize: 10.5, color: GlassColors.of(context).mut2),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: GlassColors.of(context).mut2,
+                  ),
+                ),
+              ],
             ),
-          ]),
         ),
         _statusPill(normApptStatus(a['status'])),
         IconButton(
@@ -1680,29 +2137,39 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             _setStatus(id, 'upcoming');
             _snack('أُعيد الموعد للجدول الحالي');
           },
-          icon: const Icon(Icons.replay_rounded,
-              size: 16, color: Color(0xFFF59E0B)),
+            icon: const Icon(
+              Icons.replay_rounded,
+              size: 16,
+              color: Color(0xFFF59E0B),
+            ),
         ),
         IconButton(
           key: Key('appt-arch-del-$id'),
           tooltip: 'حذف',
           visualDensity: VisualDensity.compact,
           onPressed: () => _deleteAppt(a),
-          icon: Icon(Icons.delete_outline_rounded,
-              size: 15, color: GlassColors.of(context).red),
+            icon: Icon(
+              Icons.delete_outline_rounded,
+              size: 15,
+              color: GlassColors.of(context).red,
+            ),
+          ),
+        ],
         ),
-      ]),
     );
   }
 
   // ═════════════════ ورقة الإجراءات السريعة ═════════════════
 
   void _openQuickActions(
-      JMap a, List<JMap> debts, String centerName, String currency) {
+    JMap a,
+    List<JMap> debts,
+    String centerName,
+    String currency,
+  ) {
     final id = '${a['id']}';
     final phone = cleanPhone(a['phone']);
-    final debt =
-        getPatientDebt(debts, '${a['name'] ?? ''}', phone: a['phone']);
+    final debt = getPatientDebt(debts, '${a['name'] ?? ''}', phone: a['phone']);
     final status = normApptStatus(a['status']);
     final next = nextApptStatus(status);
 
@@ -1711,24 +2178,32 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       isScrollControlled: true,
       backgroundColor: GlassColors.of(context).surface,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
       builder: (sheetCtx) {
         return SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
               // ── رأس: المريض + الحالة + العيادة ──
-              Row(children: [
+                Row(
+                  children: [
                 Expanded(
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${a['name'] ?? '—'}',
+                          Text(
+                            '${a['name'] ?? '—'}',
                             style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w900,
-                                color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900))),
+                              color: (GlassColors.active(context)
+                                  ? GlassColors.of(context).brandText
+                                  : GlassColors.of(context).brand900),
+                            ),
+                          ),
                         const SizedBox(height: 2),
                         Text(
                           '${a['date']}'
@@ -1736,39 +2211,72 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                           ' · ${jsOr(a['service'], '—')}'
                           '${apptClinicOf(a).isNotEmpty ? '\n🏥 ${apptClinicOf(a)}' : ''}',
                           style: TextStyle(
-                              fontSize: 11.5, color: GlassColors.of(context).mut),
+                              fontSize: 11.5,
+                              color: GlassColors.of(context).mut,
+                            ),
+                          ),
+                        ],
                         ),
-                      ]),
                 ),
                 _statusPill(status),
-              ]),
+                  ],
+                ),
               const SizedBox(height: 12),
 
               // ── تواصل ──
               if (phone.isNotEmpty)
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  _chip('اتصال', (GlassColors.active(context) ? GlassColors.of(context).brandIcon : const Color(0xFF15604A)),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      _chip(
+                        'اتصال',
+                        (GlassColors.active(context)
+                            ? GlassColors.of(context).brandIcon
+                            : const Color(0xFF15604A)),
                       key: Key('appt-call-$id'),
-                      onTap: () => _launch('tel:$phone')),
-                  _chip('تذكير واتساب', const Color(0xFF25D366),
+                        onTap: () => _launch('tel:$phone'),
+                      ),
+                      _chip(
+                        'تذكير واتساب',
+                        const Color(0xFF25D366),
                       key: Key('appt-wa-$id'),
                       onTap: () => _launch(
-                          'https://wa.me/$phone?text=${Uri.encodeComponent(waReminderText(a, centerName))}')),
-                  _chip('SMS', GlassColors.of(context).goldDark,
+                          'https://wa.me/$phone?text=${Uri.encodeComponent(waReminderText(a, centerName))}',
+                        ),
+                      ),
+                      _chip(
+                        'SMS',
+                        GlassColors.of(context).goldDark,
                       key: Key('appt-sms-$id'),
                       onTap: () => _launch(
-                          'sms:$phone?body=${Uri.encodeComponent(smsReminderText(a, centerName))}')),
+                          'sms:$phone?body=${Uri.encodeComponent(smsReminderText(a, centerName))}',
+                        ),
+                      ),
                   if (debt > 0) ...[
-                    _chip('دين $debt $currency', (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFEF4444)),
+                        _chip(
+                          'دين $debt $currency',
+                          (GlassColors.active(context)
+                              ? GlassColors.of(context).red
+                              : const Color(0xFFEF4444)),
                         key: Key('appt-debtwa-$id'),
                         onTap: () => _launch(
-                            'https://wa.me/$phone?text=${Uri.encodeComponent(debtWaText(a, debt, currency, centerName))}')),
-                    _chip('SMS دين', (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFEF4444)),
+                            'https://wa.me/$phone?text=${Uri.encodeComponent(debtWaText(a, debt, currency, centerName))}',
+                          ),
+                        ),
+                        _chip(
+                          'SMS دين',
+                          (GlassColors.active(context)
+                              ? GlassColors.of(context).red
+                              : const Color(0xFFEF4444)),
                         key: Key('appt-debtsms-$id'),
                         onTap: () => _launch(
-                            'sms:$phone?body=${Uri.encodeComponent(debtSmsText(a, debt, currency, centerName))}')),
+                            'sms:$phone?body=${Uri.encodeComponent(debtSmsText(a, debt, currency, centerName))}',
+                          ),
+                        ),
                   ],
-                ]),
+                    ],
+                  ),
               if (phone.isNotEmpty) const SizedBox(height: 10),
 
               // ── دورة الحياة ──
@@ -1789,19 +2297,24 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
               _sheetAction(
                 key: Key('appt-finish-$id'),
                 icon: Icons.task_alt_rounded,
-                color: (GlassColors.active(context) ? GlassColors.of(context).green : const Color(0xFF15803D)),
+                  color: (GlassColors.active(context)
+                      ? GlassColors.of(context).green
+                      : const Color(0xFF15803D)),
                 label: 'إنهاء الزيارة (أرشيف اليوم)',
                 onTap: () {
                   Navigator.pop(sheetCtx);
                   _finishVisit(id);
                 },
               ),
-              Row(children: [
+                Row(
+                  children: [
                 Expanded(
                   child: _sheetAction(
                     key: Key('appt-cancel-appt-$id'),
                     icon: Icons.cancel_outlined,
-                    color: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFB91C1C)),
+                        color: (GlassColors.active(context)
+                            ? GlassColors.of(context).red
+                            : const Color(0xFFB91C1C)),
                     label: 'إلغاء',
                     onTap: () {
                       Navigator.pop(sheetCtx);
@@ -1815,7 +2328,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   child: _sheetAction(
                     key: Key('appt-noshow-$id'),
                     icon: Icons.person_off_outlined,
-                    color: (GlassColors.active(context) ? const Color(0xFFF9A8D4) : const Color(0xFF9F1239)),
+                        color: (GlassColors.active(context)
+                            ? const Color(0xFFF9A8D4)
+                            : const Color(0xFF9F1239)),
                     label: 'لم يحضر',
                     onTap: () {
                       Navigator.pop(sheetCtx);
@@ -1824,16 +2339,20 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     },
                   ),
                 ),
-              ]),
+                  ],
+                ),
               const Divider(height: 18),
 
               // ── إدارة ──
-              Row(children: [
+                Row(
+                  children: [
                 Expanded(
                   child: _sheetAction(
                     key: Key('appt-edit-$id'),
                     icon: Icons.edit_rounded,
-                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700),
+                        color: (GlassColors.active(context)
+                            ? GlassColors.of(context).brandText
+                            : GlassColors.of(context).brand700),
                     label: 'تعديل',
                     onTap: () {
                       Navigator.pop(sheetCtx);
@@ -1846,22 +2365,27 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   child: _sheetAction(
                     key: Key('appt-copy-$id'),
                     icon: Icons.copy_rounded,
-                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700),
+                        color: (GlassColors.active(context)
+                            ? GlassColors.of(context).brandText
+                            : GlassColors.of(context).brand700),
                     label: 'نسخ الموعد',
                     onTap: () {
                       Navigator.pop(sheetCtx);
-                      _openWizard(preset: {
+                          _openWizard(
+                            preset: {
                         'name': a['name'],
                         'phone': a['phone'],
                         'service': a['service'],
                         'notes': a['notes'],
                         'clinic': apptClinicOf(a),
                         'durationMin': a['durationMin'],
-                      });
                     },
+                          );
+                        },
+                      ),
                   ),
+                  ],
                 ),
-              ]),
               _sheetAction(
                 key: Key('appt-patient-$id'),
                 icon: Icons.folder_shared_rounded,
@@ -1882,7 +2406,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   await _deleteAppt(a);
                 },
               ),
-            ]),
+              ],
+            ),
           ),
         );
       },
@@ -1909,27 +2434,35 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           key: key,
           onTap: onTap,
           child: Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(children: [
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
               Icon(icon, size: 16, color: color),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(label,
+                  child: Text(
+                    label,
                     style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
-                        color: color)),
+                      color: color,
+                    ),
+                  ),
+                ),
+              ],
               ),
-            ]),
           ),
         ),
       ),
     );
   }
 
-  Widget _chip(String label, Color color,
-      {required Key key, required VoidCallback onTap}) {
+  Widget _chip(
+    String label,
+    Color color, {
+    required Key key,
+    required VoidCallback onTap,
+  }) {
     return InkWell(
       key: key,
       borderRadius: BorderRadius.circular(20),
@@ -1941,9 +2474,14 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: color.withValues(alpha: .3)),
         ),
-        child: Text(label,
+        child: Text(
+          label,
             style: TextStyle(
-                fontSize: 11.5, fontWeight: FontWeight.w700, color: color)),
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
       ),
     );
   }
@@ -1978,8 +2516,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     // مسدودٌ بلا مخرج. وهنا يُقال السببُ (الاشتراك) والمخرجُ (التجديد).
     if (blockedByReadOnly(context, ref)) return;
     final roSet = ref.read(readonlyClinicsProvider);
-    if (edit != null &&
-        roSet.contains('${edit['clinic'] ?? ''}'.trim())) {
+    if (edit != null && roSet.contains('${edit['clinic'] ?? ''}'.trim())) {
       // تحريرُ حجزٍ قائمٍ في عيادةٍ محميّة: إخبارٌ واضح بدل نموذجٍ
       // سيُرفض حفظُه — والحجزُ نفسُه يبقى معروضاً كما هو.
       showReadOnlyClinicNotice(context);
@@ -2001,18 +2538,15 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     var wDate = '${src['date'] ?? ''}';
     if (wDate.isEmpty) wDate = selectedDay;
     var wTime = '${src['time'] ?? ''}';
-    final nameCtl =
-        TextEditingController(text: '${src['name'] ?? ''}');
-    final phoneCtl =
-        TextEditingController(text: '${src['phone'] ?? ''}');
-    final serviceCtl =
-        TextEditingController(text: '${src['service'] ?? ''}');
-    final notesCtl =
-        TextEditingController(text: '${src['notes'] ?? ''}');
+    final nameCtl = TextEditingController(text: '${src['name'] ?? ''}');
+    final phoneCtl = TextEditingController(text: '${src['phone'] ?? ''}');
+    final serviceCtl = TextEditingController(text: '${src['service'] ?? ''}');
+    final notesCtl = TextEditingController(text: '${src['notes'] ?? ''}');
     final nameFocus = FocusNode();
     final dur = jsNumOr0(src['durationMin']).toInt();
-    final durationCtl =
-        TextEditingController(text: dur > 0 ? '$dur' : (isBreak ? '30' : ''));
+    final durationCtl = TextEditingController(
+      text: dur > 0 ? '$dur' : (isBreak ? '30' : ''),
+    );
     // م167/ب — اقتراحات صفّية (اسم + هاتف) بنمط «زيارة جديدة».
     var suggestions = <JMap>[];
 
@@ -2039,7 +2573,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       isScrollControlled: true,
       backgroundColor: GlassColors.of(context).surface,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
       builder: (sheetCtx) {
         // م164 — نفس نمط م163 الناعم لحقول الإدخال (اتساق كامل).
         final inputTheme = Theme.of(sheetCtx).copyWith(
@@ -2047,24 +2582,41 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             isDense: true,
             filled: true,
             fillColor: GlassColors.of(context).ink.withValues(alpha: .045),
-            hintStyle: TextStyle(fontSize: 12, color: GlassColors.of(context).mut2),
-            labelStyle: TextStyle(fontSize: 12, color: GlassColors.of(context).mut),
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            hintStyle: TextStyle(
+              fontSize: 12,
+              color: GlassColors.of(context).mut2,
+            ),
+            labelStyle: TextStyle(
+              fontSize: 12,
+              color: GlassColors.of(context).mut,
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 10,
+            ),
             border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide.none),
+              borderSide: BorderSide.none,
+            ),
             enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: GlassColors.of(context).line, width: .7)),
+              borderSide: BorderSide(
+                color: GlassColors.of(context).line,
+                width: .7,
+              ),
+            ),
             focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
                 borderSide: BorderSide(
-                    color: GlassColors.of(context).brand600, width: 1.3)),
+                color: GlassColors.of(context).brand600,
+                width: 1.3,
+              ),
+            ),
           ),
         );
         final recentNamesCache = <String, List<String>>{};
-        return StatefulBuilder(builder: (sheetCtx, setSheet) {
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheet) {
           // م220 — القراءاتُ الأربعُ رُفعت فوق `showModalBottomSheet`.
 
           // م455 — آخر عشرة مرضى من سجل العيادة مرتبةً بالنشاط. تُستخدم
@@ -2077,13 +2629,15 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                 : clinics;
             final cacheKey = scope.join('\u0000');
             return recentNamesCache.putIfAbsent(cacheKey, () {
-              final order = <({String name, Object? date, Object? activityAt})>[];
+                final order =
+                    <({String name, Object? date, Object? activityAt})>[];
               for (final c in scope) {
                 order.addAll(repos.patients.clinicOrderRows(c));
               }
-              return activityPageNames(order, limit: order.length)
-                  .take(10)
-                  .toList();
+                return activityPageNames(
+                  order,
+                  limit: order.length,
+                ).take(10).toList();
             });
           }
 
@@ -2121,13 +2675,10 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
 
           // صفوف يوم/عيادة الهدف — لتعطيل الأوقات المشغولة في الشبكة.
           // بعيادة واحدة لا فلترة (القديم بلا عيادة يحجب وقته أيضاً).
-          final targetDay = filterByClinic(
-            [
+            final targetDay = filterByClinic([
               for (final x in appointments)
                 if ('${x['date']}' == wDate) x,
-            ],
-            clinics.length <= 1 ? '' : wClinic,
-          );
+            ], clinics.length <= 1 ? '' : wClinic);
           final slotMin = () {
             final n = jsNumOr0(durationCtl.text).toInt();
             return n > 0 ? n : 30;
@@ -2162,29 +2713,43 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
               // أولها — موعدٌ متداخلٌ قبلها لا يحجبها عن الفحص).
               if (!isBreak) {
                 final bHit = overlappingRow(
-                    [for (final x in targetDay) if (isBreakRow(x)) x],
+                    [
+                      for (final x in targetDay)
+                        if (isBreakRow(x)) x,
+                    ],
                     wTime,
                     slotMin,
-                    exceptId: exceptId);
+                    exceptId: exceptId,
+                  );
                 if (bHit != null) {
-                  _snack('⛔ لا يمكن الحجز فوق استراحة '
-                      '(${jsOr(bHit['name'], 'استراحة')} ${to12h('${bHit['time']}')})');
+                    _snack(
+                      '⛔ لا يمكن الحجز فوق استراحة '
+                      '(${jsOr(bHit['name'], 'استراحة')} ${to12h('${bHit['time']}')})',
+                    );
                   return false;
                 }
               }
-              final hit = overlappingRow(targetDay, wTime, slotMin,
-                  exceptId: exceptId);
+                final hit = overlappingRow(
+                  targetDay,
+                  wTime,
+                  slotMin,
+                  exceptId: exceptId,
+                );
               if (hit == null) return true;
               if (isBreakRow(hit)) {
-                _snack('⛔ لا يمكن الحجز فوق استراحة '
-                    '(${jsOr(hit['name'], 'استراحة')} ${to12h('${hit['time']}')})');
+                  _snack(
+                    '⛔ لا يمكن الحجز فوق استراحة '
+                    '(${jsOr(hit['name'], 'استراحة')} ${to12h('${hit['time']}')})',
+                  );
                 return false;
               }
               final go = await showDialog<bool>(
                 context: sheetCtx,
                 builder: (dCtx) => AlertDialog(
-                  title: const Text('تعارض بالوقت',
-                      style: TextStyle(fontSize: 14)),
+                    title: const Text(
+                      'تعارض بالوقت',
+                      style: TextStyle(fontSize: 14),
+                    ),
                   content: Text(
                     'يتداخل هذا الوقت مع موعد «${hit['name']}» '
                     '(${to12h('${hit['time']}')} · ${apptDurationMin(hit)} د).\n'
@@ -2244,8 +2809,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                 repos.appointments.upsertLocal({
                   'id': genId(),
                   'uid': auth is SignedIn ? auth.user.uid : '',
-                  'name':
-                      isBreak ? (name.isEmpty ? 'استراحة' : name) : name,
+                    'name': isBreak ? (name.isEmpty ? 'استراحة' : name) : name,
                   'phone': isBreak ? '' : phoneCtl.text,
                   'date': wDate,
                   'time': wTime,
@@ -2266,9 +2830,13 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   '_mod': jsNow(),
                   '_t': 'a',
                 });
-                _snack(isBreak
+                  _snack(
+                    isBreak
                     ? 'تمت إضافة الاستراحة ☕'
-                    : (followUp ? 'تم حفظ موعد المتابعة' : 'تم إضافة الموعد'));
+                        : (followUp
+                              ? 'تم حفظ موعد المتابعة'
+                              : 'تم إضافة الموعد'),
+                  );
               }
               if (sheetCtx.mounted) Navigator.pop(sheetCtx);
               // الهبوط مباشرة على العيادة + التاريخ المحفوظين.
@@ -2295,7 +2863,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
               child: SafeArea(
             child: Padding(
               padding: EdgeInsets.only(
-                  bottom: MediaQuery.of(sheetCtx).viewInsets.bottom),
+                    bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
+                  ),
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                 child: Column(
@@ -2303,14 +2872,19 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   children: [
                     Text(
                       isBreak
-                          ? (edit != null ? 'تعديل الاستراحة ☕' : 'استراحة جديدة ☕')
+                              ? (edit != null
+                                    ? 'تعديل الاستراحة ☕'
+                                    : 'استراحة جديدة ☕')
                           : edit != null
                               ? 'تعديل الموعد'
                               : (followUp ? 'موعد متابعة' : 'موعد جديد'),
                       style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w900,
-                          color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900)),
+                            color: (GlassColors.active(context)
+                                ? GlassColors.of(context).brandText
+                                : GlassColors.of(context).brand900),
+                          ),
                     ),
                     const SizedBox(height: 10),
 
@@ -2322,10 +2896,18 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                         style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w800,
-                            color: (GlassColors.active(context) ? GlassColors.of(context).brandText : (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
+                              color: (GlassColors.active(context)
+                                  ? GlassColors.of(context).brandText
+                                  : (GlassColors.active(context)
+                                        ? GlassColors.of(context).brandText
+                                        : GlassColors.of(context).brand700)),
+                            ),
                       )
                     else
-                      Wrap(spacing: 6, runSpacing: 6, children: [
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
                         for (final c in clinics)
                           InkWell(
                             key: Key('appt-w-clinic-$c'),
@@ -2333,27 +2915,44 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                             onTap: () => setSheet(() => wClinic = c),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 11, vertical: 6),
+                                      horizontal: 11,
+                                      vertical: 6,
+                                    ),
                               decoration: BoxDecoration(
                                 color: wClinic == c
                                     ? GlassColors.of(context).brand600
-                                    : GlassColors.of(context).brand600
-                                        .withValues(alpha: .07),
+                                          : GlassColors.of(
+                                              context,
+                                            ).brand600.withValues(alpha: .07),
                                 borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
                                     color: wClinic == c
                                         ? GlassColors.of(context).brand600
-                                        : GlassColors.of(context).brand600
-                                            .withValues(alpha: .25)),
+                                            : GlassColors.of(
+                                                context,
+                                              ).brand600.withValues(alpha: .25),
                               ),
-                              child: Text(c,
+                                    ),
+                                    child: Text(
+                                      c,
                                   style: TextStyle(
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w800,
-                                      color: wClinic == c ? Colors.white : (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700))),
+                                        color: wClinic == c
+                                            ? Colors.white
+                                            : (GlassColors.active(context)
+                                                  ? GlassColors.of(
+                                                      context,
+                                                    ).brandText
+                                                  : GlassColors.of(
+                                                      context,
+                                                    ).brand700),
+                                      ),
+                                    ),
                             ),
                           ),
-                      ]),
+                            ],
+                          ),
                     const SizedBox(height: 10),
 
                     // ── 2) التاريخ ──
@@ -2361,7 +2960,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     OutlinedButton.icon(
                       key: const Key('appt-date'),
                       style: OutlinedButton.styleFrom(
-                          visualDensity: VisualDensity.compact),
+                            visualDensity: VisualDensity.compact,
+                          ),
                       onPressed: () async {
                         final init = wDate.isNotEmpty
                             ? DateTime.tryParse(wDate) ?? DateTime.now()
@@ -2381,13 +2981,17 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                           wDate.isEmpty
                               ? 'اختر التاريخ'
                               : '$wDate (${dayLabel(wDate)})',
-                          style: const TextStyle(fontSize: 11.5)),
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
                     ),
                     const SizedBox(height: 10),
 
                     // ── 3) الوقت — شبكة أوقات الدوام ──
                     _wizH(isBreak ? 'وقت الاستراحة *' : 'الوقت'),
-                    Wrap(spacing: 5, runSpacing: 5, children: [
+                        Wrap(
+                          spacing: 5,
+                          runSpacing: 5,
+                          children: [
                       if (!isBreak)
                         _slotChip(
                           key: const Key('appt-time-none'),
@@ -2397,25 +3001,36 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                           onTap: () => setSheet(() => wTime = ''),
                         ),
                       for (final s in slots)
-                        Builder(builder: (_) {
+                              Builder(
+                                builder: (_) {
                           final hit = overlappingRow(
-                              targetDay, s, slotMin,
-                              exceptId:
-                                  edit == null ? null : '${edit['id']}');
+                                    targetDay,
+                                    s,
+                                    slotMin,
+                                    exceptId: edit == null
+                                        ? null
+                                        : '${edit['id']}',
+                                  );
                           final blocked =
                               hit != null && isBreakRow(hit);
                           final busy = hit != null && !isBreakRow(hit);
                           return _slotChip(
                             key: Key('appt-slot-$s'),
                             label:
-                                '${to12h(s)}${blocked ? ' ☕' : busy ? ' •' : ''}',
+                                        '${to12h(s)}${blocked
+                                            ? ' ☕'
+                                            : busy
+                                            ? ' •'
+                                            : ''}',
                             selected: wTime == s,
                             disabled: blocked,
                             busy: busy,
                             onTap: () => setSheet(() => wTime = s),
                           );
-                        }),
-                    ]),
+                                },
+                              ),
+                          ],
+                        ),
                     // إدخال وقتٍ دقيق (منتقي الساعة) — نفس مفتاح الأصل.
                     Align(
                       alignment: AlignmentDirectional.centerStart,
@@ -2426,15 +3041,18 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                             context: sheetCtx,
                             initialTime: TimeOfDay.now(),
                             builder: (context, child) => MediaQuery(
-                              data: MediaQuery.of(context).copyWith(
-                                  alwaysUse24HourFormat: k24Hour),
+                                  data: MediaQuery.of(
+                                    context,
+                                  ).copyWith(alwaysUse24HourFormat: k24Hour),
                               child: child!,
                             ),
                           );
                           if (picked != null) {
-                            setSheet(() => wTime =
+                                setSheet(
+                                  () => wTime =
                                 '${picked.hour.toString().padLeft(2, '0')}:'
-                                '${picked.minute.toString().padLeft(2, '0')}');
+                                      '${picked.minute.toString().padLeft(2, '0')}',
+                                );
                           }
                         },
                         icon: const Icon(Icons.schedule_rounded, size: 13),
@@ -2442,7 +3060,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                             wTime.isEmpty
                                 ? 'وقت مخصص…'
                                 : 'الوقت: ${to12h(wTime)}',
-                            style: const TextStyle(fontSize: 11)),
+                              style: const TextStyle(fontSize: 11),
+                            ),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -2456,11 +3075,13 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                         style: const TextStyle(fontSize: 12),
                         decoration: const InputDecoration(
                             isDense: true,
-                            hintText: 'استراحة، غداء، اجتماع، وقت شخصي…'),
+                              hintText: 'استراحة، غداء، اجتماع، وقت شخصي…',
+                            ),
                       ),
                     ] else ...[
                       _wizH('المريض *'),
-                      Row(children: [
+                          Row(
+                            children: [
                         Expanded(
                           child: RecentPatientNameField(
                             fieldId: 'appt-name',
@@ -2470,7 +3091,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                             onSelected: selectPatientName,
                             style: const TextStyle(fontSize: 12),
                             decoration: const InputDecoration(
-                                isDense: true, labelText: 'اسم المريض *'),
+                                    isDense: true,
+                                    labelText: 'اسم المريض *',
+                                  ),
                             onChanged: (v) => setSheet(() {
                               suggestions = clinicSuggest(v);
                             }),
@@ -2484,23 +3107,31 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                             keyboardType: TextInputType.phone,
                             style: const TextStyle(fontSize: 12),
                             decoration: const InputDecoration(
-                                isDense: true, labelText: 'رقم الهاتف'),
+                                    isDense: true,
+                                    labelText: 'رقم الهاتف',
+                                  ),
+                                ),
                           ),
+                            ],
                         ),
-                      ]),
                       if (suggestions.isNotEmpty)
                         Container(
                           margin: const EdgeInsets.only(top: 6),
                           padding: const EdgeInsets.all(6),
                           decoration: BoxDecoration(
-                            color: GlassColors.of(context).gold.withValues(alpha: .06),
+                                color: GlassColors.of(
+                                  context,
+                                ).gold.withValues(alpha: .06),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                                color: GlassColors.of(context).gold
-                                    .withValues(alpha: .25)),
+                                  color: GlassColors.of(
+                                    context,
+                                  ).gold.withValues(alpha: .25),
+                                ),
                           ),
                           child: SizedBox(
-                            height: (suggestions.length.clamp(1, 4) * 44).toDouble(),
+                                height: (suggestions.length.clamp(1, 4) * 44)
+                                    .toDouble(),
                             child: ListView.builder(
                               padding: EdgeInsets.zero,
                               itemCount: suggestions.length,
@@ -2509,25 +3140,40 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                 return InkWell(
                                   key: Key('appt-suggest-${sg['name']}'),
                                   borderRadius: BorderRadius.circular(8),
-                                  onTap: () => selectPatientName('${sg['name']}'),
+                                      onTap: () =>
+                                          selectPatientName('${sg['name']}'),
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 6),
-                                    child: Row(children: [
+                                          horizontal: 8,
+                                          vertical: 6,
+                                        ),
+                                        child: Row(
+                                          children: [
                                       Expanded(
-                                        child: Text('${sg['name']}',
+                                              child: Text(
+                                                '${sg['name']}',
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
                                                 fontSize: 12,
-                                                fontWeight: FontWeight.w700)),
+                                                  fontWeight: FontWeight.w700,
+                                                ),
                                       ),
-                                      if ('${sg['phone'] ?? ''}'.isNotEmpty)
-                                        Text('${sg['phone']}',
-                                            textDirection: TextDirection.ltr,
+                                            ),
+                                            if ('${sg['phone'] ?? ''}'
+                                                .isNotEmpty)
+                                              Text(
+                                                '${sg['phone']}',
+                                                textDirection:
+                                                    TextDirection.ltr,
                                             style: TextStyle(
                                                 fontSize: 11,
-                                                color: GlassColors.of(context).mut2)),
-                                    ]),
+                                                  color: GlassColors.of(
+                                                    context,
+                                                  ).mut2,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
                                   ),
                                 );
                               },
@@ -2542,7 +3188,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                         decoration: const InputDecoration(
                             isDense: true,
                             labelText: 'الخدمة / سبب الزيارة',
-                            hintText: 'مثال: كشف، تنظيف، حشو...'),
+                              hintText: 'مثال: كشف، تنظيف، حشو...',
+                            ),
                       ),
                     ],
                     const SizedBox(height: 8),
@@ -2556,7 +3203,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                       decoration: const InputDecoration(
                           isDense: true,
                           labelText: 'المدة (دقائق)',
-                          hintText: 'افتراضي 30'),
+                            hintText: 'افتراضي 30',
+                          ),
                       onChanged: (_) => setSheet(() {}),
                     ),
                     if (!isBreak) ...[
@@ -2569,17 +3217,22 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                         decoration: const InputDecoration(
                             isDense: true,
                             labelText: 'ملاحظات',
-                            hintText: 'ملاحظات إضافية...'),
+                              hintText: 'ملاحظات إضافية...',
+                            ),
                       ),
                     ],
                     const SizedBox(height: 12),
-                    Row(children: [
+                        Row(
+                          children: [
                       Expanded(
                         child: FilledButton(
                           key: const Key('appt-save'),
                           style: FilledButton.styleFrom(
                               backgroundColor: GlassColors.of(context).gold,
-                              foregroundColor: GlassColors.of(context).brand900),
+                                  foregroundColor: GlassColors.of(
+                                    context,
+                                  ).brand900,
+                                ),
                           onPressed: save,
                           child: Text(
                               edit != null
@@ -2589,7 +3242,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                       : 'حفظ الموعد',
                               style: const TextStyle(
                                   fontSize: 12,
-                                  fontWeight: FontWeight.w800)),
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -2597,28 +3252,36 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                         OutlinedButton(
                           key: Key('appt-break-del-${edit['id']}'),
                           style: OutlinedButton.styleFrom(
-                              foregroundColor: GlassColors.of(context).red),
+                                  foregroundColor: GlassColors.of(context).red,
+                                ),
                           onPressed: () {
                             Navigator.pop(sheetCtx);
                             _deleteAppt(edit);
                           },
-                          child: const Text('حذف',
-                              style: TextStyle(fontSize: 12)),
+                                child: const Text(
+                                  'حذف',
+                                  style: TextStyle(fontSize: 12),
+                                ),
                         ),
                       const SizedBox(width: 8),
                       OutlinedButton(
                         key: const Key('appt-cancel'),
                         onPressed: () => Navigator.pop(sheetCtx),
-                        child: const Text('إلغاء',
-                            style: TextStyle(fontSize: 12)),
+                              child: const Text(
+                                'إلغاء',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ],
                       ),
-                    ]),
                   ],
                 ),
               ),
             ),
-          ));
-        });
+              ),
+            );
+          },
+        );
       },
     ).whenComplete(() {
       // تحرير المتحكمات بعد إغلاق الورقة بإطار (لا استخدام بعد التحرير).
@@ -2635,11 +3298,14 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
 
   Widget _wizH(String t) => Padding(
         padding: const EdgeInsets.only(bottom: 5),
-        child: Text(t,
+    child: Text(
+      t,
             style: TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w800,
-                color: GlassColors.of(context).mut)),
+        color: GlassColors.of(context).mut,
+      ),
+    ),
       );
 
   Widget _slotChip({
@@ -2651,10 +3317,14 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     required VoidCallback onTap,
   }) {
     final color = disabled
-        ? (GlassColors.active(context) ? GlassColors.of(context).orange : const Color(0xFFB45309))
+        ? (GlassColors.active(context)
+              ? GlassColors.of(context).orange
+              : const Color(0xFFB45309))
         : busy
             ? GlassColors.of(context).mut2
-            : (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand700);
+        : (GlassColors.active(context)
+              ? GlassColors.of(context).brandText
+              : GlassColors.of(context).brand700);
     return InkWell(
       key: key,
       borderRadius: BorderRadius.circular(9),
@@ -2665,7 +3335,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           color: selected
               ? GlassColors.of(context).brand600
               : disabled
-                  ? (GlassColors.active(context) ? GlassColors.of(context).orange.withValues(alpha: .14) : const Color(0xFFFEF3C7))
+              ? (GlassColors.active(context)
+                    ? GlassColors.of(context).orange.withValues(alpha: .14)
+                    : const Color(0xFFFEF3C7))
                   : busy
                       ? GlassColors.of(context).line.withValues(alpha: .4)
                       : GlassColors.of(context).surface2,
@@ -2676,16 +3348,18 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   : disabled
                       ? const Color(0xFFF59E0B)
                       : GlassColors.of(context).line,
-              width: .8),
+            width: .8,
+          ),
         ),
-        child: Text(label,
+        child: Text(
+          label,
             style: TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w700,
-                decoration: busy && !selected
-                    ? TextDecoration.lineThrough
-                    : null,
-                color: selected ? Colors.white : color)),
+            decoration: busy && !selected ? TextDecoration.lineThrough : null,
+            color: selected ? Colors.white : color,
+          ),
+        ),
       ),
     );
   }
