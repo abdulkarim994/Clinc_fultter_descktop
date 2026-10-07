@@ -17,6 +17,10 @@ import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:dental_clinic_flutter/features/patients/patients_logic.dart'
+    show activityPageNames, fuzzyScore;
+import 'package:dental_clinic_flutter/features/appointments/appointments_logic.dart'
+    show fuzzyMatch;
 import 'm222_benchmark.dart' show seedRaw;
 import 'm222_data.dart' hide JMap;
 
@@ -163,6 +167,27 @@ UPDATE records SET date = printf('%04d-%02d-%02d',
         ['%${name.substring(2, 5)}%'])));
     report['q_debts_open_count'] = _j(_rep(() => db.query(
         "SELECT COUNT(*) c FROM debts WHERE status != 'paid' AND _deleted = 0")));
+    // مسارُ أسماء العيادة (أساسُ الترقيم والبحثِ المُرقَّم): صفوفُ الترتيب النحيفة
+    final clinic = '${db.query('SELECT clinic c FROM records WHERE clinic IS NOT NULL LIMIT 1').first['c']}';
+    final repos0 = Repositories(db);
+    late List<({String name, Object? date, Object? activityAt})> order;
+    report['clinicOrderRows_ms'] =
+        _j(_rep(() => order = repos0.patients.clinicOrderRows(clinic), 3));
+    report['clinicOrderRows_n'] = order.length;
+    late List<String> names;
+    report['activityPageNames_ms'] = _j(_rep(
+        () => names = activityPageNames(order, limit: order.length), 3));
+    report['distinct_names'] = names.length;
+    final sq = names[names.length ~/ 2].substring(0, 3);
+    late int hits;
+    report['fuzzy_filter_names_ms'] = _j(_rep(() {
+      final sc = <(String, int)>[];
+      for (final n in names) {
+        if (fuzzyMatch(sq, n)) sc.add((n, fuzzyScore(sq, n)));
+      }
+      hits = sc.length;
+    }, 3));
+    report['fuzzy_hits'] = hits;
     report['rss_after_queries_mb'] = _rssMb();
 
     File(outPath).writeAsStringSync(
