@@ -53,6 +53,7 @@ import '../../patients/patients_tab.dart'
         clinicRowsProvider,
         clinicsPageKeyOf,
         clinicsPageRowsProvider,
+        clinicsSearchPageRowsProvider,
         homeJumpProvider,
         kClinicPageSize,
         patientsRevProvider,
@@ -197,6 +198,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
 
   /// سقفُ **الأسماء** المطلوبةُ الآن (لا البطاقات — م298).
   int _pageOffset = 0;
+  String _pageQuery = '';
 
   /// أسماءُ النطاقِ كلِّه — للعرض ولمعرفةِ متى نقف. `null` خارجَ الترقيم.
   int? _totalNames;
@@ -269,13 +271,18 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     // **بعد** البناء فيُنقص مرضى).
     //
     // 🔴 والاختيارُ **هنا في الشاشة** لا في مزوّدٍ وسيطٍ يمرّر — درسُ م303.
+    // س0/1-ب — والبحثُ بالاسم يُرقَّم أيضاً (نفسُ شروط الهاتف حرفياً).
+    final searching = _query.trim().isNotEmpty;
     final canPage =
         ref.watch(patientsPageEnabledProvider) &&
-        _sortBy == 'activity' &&
-        _query.trim().isEmpty &&
+        (searching || _sortBy == 'activity') &&
         !_phoneMode &&
         !_debtOnly &&
         !_showArchived;
+    if (_query.trim() != _pageQuery) {
+      _pageQuery = _query.trim();
+      _pageOffset = 0;
+    }
 
     final List<ClinicPatientRow> rows;
     if (canPage) {
@@ -283,11 +290,19 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       // دمج/تجميع أول 40 في إطار واحد.
       final pages = <({List<ClinicPatientRow> rows, int totalNames})>[
         for (var offset = 0; offset <= _pageOffset; offset += kClinicPageSize)
-          ref.watch(clinicsPageRowsProvider((
-            clinicsJoined: clinicsPageKeyOf(scope),
-            offset: offset,
-            limit: kClinicPageSize,
-          ))),
+          if (searching)
+            ref.watch(clinicsSearchPageRowsProvider((
+              clinicsJoined: clinicsPageKeyOf(scope),
+              query: _query.trim(),
+              offset: offset,
+              limit: kClinicPageSize,
+            )))
+          else
+            ref.watch(clinicsPageRowsProvider((
+              clinicsJoined: clinicsPageKeyOf(scope),
+              offset: offset,
+              limit: kClinicPageSize,
+            ))),
       ];
       rows = [for (final p in pages) ...p.rows];
       _totalNames = pages.isEmpty ? 0 : pages.last.totalNames;

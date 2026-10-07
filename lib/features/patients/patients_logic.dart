@@ -1246,10 +1246,17 @@ List<ClinicPatientRow> filterClinicPatients(
         [
           for (final p in out)
             if (fuzzyMatch(q, p.agg.name)) p,
-        ]..sort(
-          (a, b) =>
-              fuzzyScore(q, a.agg.name).compareTo(fuzzyScore(q, b.agg.name)),
-        );
+        ]..sort((a, b) {
+          final c = fuzzyScore(q, a.agg.name).compareTo(fuzzyScore(q, b.agg.name));
+          if (c != 0) return c;
+          // س0/1-ب — حتميّ عند تساوي الدرجة (يطابق ترتيبَ مزوّد بحثِ الصفحة).
+          return compareByActivity(
+            keyA: a.agg.lastActivity,
+            nameA: a.agg.name,
+            keyB: b.agg.lastActivity,
+            nameB: b.agg.name,
+          );
+        });
     return named;
   }
   // ══ م323 — كلُّ فرزٍ يفكُّ تعادلَه بالاسم ══

@@ -35,6 +35,7 @@ import '../finance/finance_screen.dart' show financeRevProvider;
 import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../../data/repositories/repositories.dart' show Repositories;
 import 'patients_logic.dart';
+import '../appointments/appointments_logic.dart' show fuzzyMatch;
 import '../finance/analyses_registry.dart'
     show AnalysesRegistryEntry, AnalysesRegistryScreen;
 // م168 — مدخل السجل يظهر بالتفعيل أو بوجود تاريخٍ ظاهر (قبل الإيقاف).
@@ -362,6 +363,98 @@ final clinicsPageRowsProvider =
               prosthetics: pros,
               debts: dbts,
               // 🔴 م317/ب — نفسُ وسمِ الأرشفة الذي يمرّره المسارُ الكامل.
+              archivedKeys: archived,
+            ),
+        ],
+        totalNames: totalNames,
+      );
+    });
+
+/// ══ س0/المرحلة 1-ب — **البحثُ بالاسم يُرقَّم أيضاً** (لا يقرأ الجداولَ كلَّها) ══
+///
+/// كان البحثُ يُسقط الصفحةَ ويعود إلى `clinicRowsProvider` ⇒ `moneyTablesProvider`
+/// ⇒ **كلُّ السجلات في الذاكرة عند أوّلِ حرفٍ يُكتب**. والمقيسُ (س0): 250 ألف
+/// سجل ⇒ +605 م.ب و4.5 ث، ومليون ⇒ انهيارُ العملية.
+///
+/// ## لماذا هذا مكافئٌ للمسار الكامل
+///
+/// `filterClinicPatients` يطابق بـ`fuzzyMatch(q, agg.name)` ويرتّب بـ
+/// `fuzzyScore(q, agg.name)` — **كلاهما دالّةُ الاسمِ وحدَه**. فنُرشِّح
+/// **الأسماءَ** (صفوفُ الترتيب النحيفة، م447) ونرتّبها بالدرجة، ثم نجلب صفوفَ
+/// **صفحةِ الأسماء** وحدَها كما تفعل [clinicsPageRowsProvider]. وبرهانُ «لا
+/// بطاقةَ تُفوَّت» هو برهانُ م317 نفسُه (درجةُ الاسمِ تجمع بطاقاتِه كلَّها).
+///
+/// ⚠️ والترتيبُ عند تساوي الدرجة صار **حتميّاً** (الأحدثُ نشاطاً ثم الاسم)
+/// في الطرفين — `List.sort` غيرُ مستقرّ فكان الترتيبُ يتبدّل بحسب ترتيبِ
+/// المدخل (نفسُ درسِ م323).
+///
+/// 🔴 لا يُستعمل مع: بحثِ الهاتف (يحتاج صفوفاً) · فلترِ الدَّين · إظهارِ
+/// المؤرشفين — ثلاثتُها تقع **بعد البناء** فتُنقص مرضى من الصفحة.
+typedef ClinicsSearchKey = ({String clinicsJoined, String query});
+typedef ClinicsSearchPageKey = ({
+  String clinicsJoined,
+  String query,
+  int offset,
+  int limit,
+});
+
+final clinicsSearchNamesProvider =
+    Provider.family<List<String>, ClinicsSearchKey>((ref, key) {
+      final all = ref.watch(clinicsActivityNamesProvider(key.clinicsJoined));
+      final scored = <({String name, int score, int i})>[];
+      for (var i = 0; i < all.length; i++) {
+        if (fuzzyMatch(key.query, all[i])) {
+          scored.add((name: all[i], score: fuzzyScore(key.query, all[i]), i: i));
+        }
+      }
+      // الدرجةُ ثم ترتيبُ النشاطِ الأصليّ (`all` مرتّبٌ به) — حتميٌّ.
+      scored.sort((a, b) {
+        final c = a.score.compareTo(b.score);
+        return c != 0 ? c : a.i.compareTo(b.i);
+      });
+      return [for (final s in scored) s.name];
+    });
+
+final clinicsSearchPageRowsProvider =
+    Provider.family<
+      ({List<ClinicPatientRow> rows, int totalNames}),
+      ClinicsSearchPageKey
+    >((ref, key) {
+      ref.watch(patientsRevProvider);
+      final repos = ref.watch(reposProvider);
+      final clinics = key.clinicsJoined.isEmpty
+          ? const <String>[]
+          : key.clinicsJoined.split(kClinicsKeySep);
+      if (clinics.isEmpty) {
+        return (rows: const <ClinicPatientRow>[], totalNames: 0);
+      }
+      final matched = ref.watch(
+        clinicsSearchNamesProvider((
+          clinicsJoined: key.clinicsJoined,
+          query: key.query,
+        )),
+      );
+      final totalNames = matched.length;
+      final names = key.offset >= matched.length
+          ? const <String>[]
+          : matched.skip(key.offset).take(key.limit).toList();
+      if (names.isEmpty) {
+        return (rows: const <ClinicPatientRow>[], totalNames: totalNames);
+      }
+      final archived = PatientArchiveStore(repos.settings).archivedKeys();
+      final recs = repos.records.getByBlobNames(names).cast<JMap>();
+      final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
+      final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
+      final map = buildPatientMap(recs, pros, dbts, collectEntries: false);
+      return (
+        rows: <ClinicPatientRow>[
+          for (final c in clinics)
+            ...clinicPatients(
+              c,
+              patientMap: map,
+              records: recs,
+              prosthetics: pros,
+              debts: dbts,
               archivedKeys: archived,
             ),
         ],
@@ -1172,6 +1265,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
 
   /// سقفُ **الأسماء** المطلوبةُ الآن (لا البطاقات — م298).
   int _pageOffset = 0;
+  String _pageQuery = '';
 
   /// عددُ أسماءِ العيادة كلِّها — للعرض ولمعرفةِ متى نقف. `null` خارجَ
   /// وضعِ الترقيم.
@@ -1266,12 +1360,18 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     //
     // 🔴 والاختيارُ **هنا في الشاشة** لا في مزوّدٍ وسيطٍ يمرّر — درسُ م303:
     // حدُّ تمريرٍ جديدٌ عند أوّلِ تركيبٍ يُسقط `setState during build`.
+    // س0/1-ب — والبحثُ بالاسم يُرقَّم أيضاً (أسماءٌ مرشَّحةٌ ثم صفحتُها)،
+    // وإلا قرأ أوّلُ حرفٍ الجداولَ كلَّها. بحثُ الهاتف يبقى على المسار الكامل.
+    final searching = _query.trim().isNotEmpty;
     final canPage =
         ref.watch(patientsPageEnabledProvider) &&
-        sortBy == 'activity' &&
-        _query.trim().isEmpty &&
+        (searching ? !phoneMode : sortBy == 'activity') &&
         !debtOnly &&
         !showArchived;
+    if (_query.trim() != _pageQuery) {
+      _pageQuery = _query.trim();
+      _pageOffset = 0; // بحثٌ جديدٌ ⇒ من الصفحة الأولى
+    }
     // م315 — والصفحةُ تنمو بالتمرير: بلا هذا كان الترقيمُ **يُخفي مرضى**.
     var moreToLoad = false;
     List<ClinicPatientRow> rows;
@@ -1280,11 +1380,19 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       // متذكر. عند 20→40 تُحسب صفحة 20 فقط، والصفحة 0 تبقى من الذاكرة.
       final pages = <({List<ClinicPatientRow> rows, int totalNames})>[
         for (var offset = 0; offset <= _pageOffset; offset += kClinicPageSize)
-          ref.watch(clinicPageRowsProvider((
-            clinic: widget.clinicName,
-            offset: offset,
-            limit: kClinicPageSize,
-          ))),
+          if (searching)
+            ref.watch(clinicsSearchPageRowsProvider((
+              clinicsJoined: clinicsPageKeyOf([widget.clinicName]),
+              query: _query.trim(),
+              offset: offset,
+              limit: kClinicPageSize,
+            )))
+          else
+            ref.watch(clinicPageRowsProvider((
+              clinic: widget.clinicName,
+              offset: offset,
+              limit: kClinicPageSize,
+            ))),
       ];
       rows = [for (final p in pages) ...p.rows];
       _totalNames = pages.isEmpty ? 0 : pages.last.totalNames;

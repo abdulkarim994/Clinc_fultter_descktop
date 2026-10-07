@@ -206,13 +206,14 @@ void main() {
       // وصاروا **ثلاثةً**: `clinicRowsProvider` (القائمةُ الكاملة) ·
       // `clinicPageRowsProvider` (صفحةُ عيادةٍ — الهاتف) ·
       // `clinicsPageRowsProvider` (صفحةُ نطاقٍ مدموج — المكتب، م317).
+      // ورابعُها س0/1-ب: `clinicsSearchPageRowsProvider` (صفحةُ بحثٍ بالاسم).
       // وكلُّهم مزوّدٌ مذكَّر، والاختيارُ بينهم في الشاشة بشروطٍ (م303).
       //
       // 🔴 والفحصُ يبقى على **العدد** لا الوجود: أيُّ نداءٍ رابعٍ يعني
       // غالباً عودةَ البناء إلى `build` — وهو جذرُ م263 نفسُه.
       final hits = 'clinicPatients('.allMatches(liveCode(phone)).length;
-      expect(hits, 3,
-          reason: 'المسموحُ ثلاثةُ نداءاتٍ داخل مزوّداتٍ مذكَّرة — وُجد '
+      expect(hits, 4,
+          reason: 'المسموحُ أربعةُ نداءاتٍ داخل مزوّداتٍ مذكَّرة — وُجد '
               '$hits؛ وأيُّ زيادةٍ تعني عودةَ البناء إلى `build`');
       expect(liveCode(desktop).contains('clinicPatients('), isFalse,
           reason: 'توأمُ المكتب يبني الصفوفَ في كلِّ رسمٍ — جذرُ م263');
@@ -225,6 +226,7 @@ void main() {
         'final clinicRowsProvider',
         'final clinicPageRowsProvider',
         'final clinicsPageRowsProvider',
+        'final clinicsSearchPageRowsProvider',
       ]) {
         final iProv = live.indexOf(prov);
         expect(iProv, greaterThanOrEqualTo(0), reason: '$prov غائب');

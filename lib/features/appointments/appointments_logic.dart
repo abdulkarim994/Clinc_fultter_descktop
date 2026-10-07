@@ -289,6 +289,10 @@ bool fuzzyMatch(String? query, String? name) {
   if (n.contains(q)) return true;
   if (q.length <= 2) return n.startsWith(q);
   final maxDist = [2, q.length ~/ 3].reduce((x, y) => x > y ? x : y);
+  // س0/1-ب — حدٌّ أدنى **دقيق**: المسافةُ ≥ فرقِ الطولين، فإن زاد الفرقُ عن
+  // العتبة استحال التطابقُ ولا حاجةَ لمصفوفةٍ كاملة. (مكافئٌ تماماً؛ يُسرّع
+  // مسحَ مئاتِ الآلاف من الأسماء ×عشرات.)
+  if ((n.length - q.length).abs() > maxDist) return false;
   return levenshtein(q, n) <= maxDist;
 }
 
