@@ -484,6 +484,10 @@ void main() {
       tester,
     ) async {
       await seedAndBoot(tester);
+      // م172 — «+» صار في «الرئيسية» فقط، و`seedAndBoot` يبدأ من «السجلات»:
+      // نعود إلى الرئيسية أولاً (كما يفعل اختبارُ الإعدادات أدناه).
+      await tester.tap(find.text('الرئيسية'), warnIfMissed: false);
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('fab-add')), warnIfMissed: false);
       await settle(tester);
 
