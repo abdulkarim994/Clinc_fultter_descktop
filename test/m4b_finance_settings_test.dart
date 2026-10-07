@@ -540,8 +540,28 @@ void main() {
           warnIfMissed: false,
         );
         await settle(tester);
+        // م466 — الحفظ يسأل «متى تسري النسبة؟»: نقبل الافتراضي (من بداية
+        // هذا الشهر) كي يكتمل الحفظ ثم يُغلق الحوار.
+        await tester.tap(
+          find.byKey(const Key('rates-window-confirm')),
+          warnIfMissed: false,
+        );
+        await settle(tester);
+        // م466 — ثم يسأل «تعميم النطاق»: نُبقي كلَّ معالجةٍ بنسبتها كما أُدخلت.
+        await tester.tap(
+          find.byKey(const Key('rates-scope-this-treatment')),
+          warnIfMissed: false,
+        );
+        await settle(tester);
+        // تُغلق الحوارات بحركتَين — نُنهيهما قبل أيِّ نقرة.
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 5)); // تصريف Snackbar
 
         // العودة للصدفة: رجوعان (القسم ثم الشاشة) — الهيدر تغيّر
+        await tester.ensureVisible(
+          find.byKey(const Key('settings-section-back')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('settings-section-back')),
           warnIfMissed: false,
@@ -564,9 +584,28 @@ void main() {
         );
         expect(cfg['centerName'], 'مركز الشفاء');
         expect((cfg['clinics'] as List), contains('عيادة الفتح'));
-        expect(resolveDoctorPct(cfg, clinic: 'عيادة الفتح', isPros: true), 35);
+        // م466 — النسبُ صارت قواعدَ بتاريخ سريان (من بداية هذا الشهر): تُقرأ
+        // بتاريخ اليوم لا بلا تاريخ (بلا تاريخٍ يعود الاحتياطيُّ 50).
+        final now = DateTime.now();
+        final today =
+            '${now.year}-${now.month.toString().padLeft(2, '0')}-'
+            '${now.day.toString().padLeft(2, '0')}';
         expect(
-          resolveDoctorPct(cfg, clinic: 'عيادة الفتح', service: 'حشو'),
+          resolveDoctorPct(
+            cfg,
+            clinic: 'عيادة الفتح',
+            isPros: true,
+            effectiveDate: today,
+          ),
+          35,
+        );
+        expect(
+          resolveDoctorPct(
+            cfg,
+            clinic: 'عيادة الفتح',
+            service: 'حشو',
+            effectiveDate: today,
+          ),
           45,
         );
         // نسب ع1 الأصلية لم تُمس
