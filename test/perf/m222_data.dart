@@ -259,9 +259,14 @@ class M222Generator {
     final used = <String>{};
     var i = 0;
     while (out.length < n) {
-      final name = '${_first[_r.nextInt(_first.length)]} '
+      var name = '${_first[_r.nextInt(_first.length)]} '
           '${_father[_r.nextInt(_father.length)]} '
           '${_family[_r.nextInt(_family.length)]}';
+      // س0 — حوضُ الأسماء الثلاثية 19,200 اسماً فقط (40×20×24): فوق ذلك كانت
+      // الحلقةُ **لا تنتهي أبداً** (300 ألف صفٍّ فما فوق تعلّق التوليدَ بلا
+      // رسالة). فوق 15 ألف مريضٍ نضيف جدّاً رابعاً (×20 ⇒ 384 ألف اسم). وتحتها
+      // لا يتغيّر شيءٌ: نفسُ البذرة ⇒ نفسُ الأسماء.
+      if (n > 15000) name = '$name ${_father[_r.nextInt(_father.length)]}';
       if (!used.add(name)) continue; // المفتاحُ هو الاسم ⇒ الفرادةُ إلزامية
       final phone = '09${_r.nextInt(9) + 1}'
           '${_r.nextInt(10000000).toString().padLeft(7, '0')}';
@@ -361,6 +366,17 @@ class M222Generator {
       }
     }
 
+    // س0 — عند أكثر من 50 ألف سجلٍّ كان `debts.where(...).toList()` داخل
+    // حلقة السجلات (O(سجلات × ديون)) يجعل التوليد تربيعياً: 20 ألفاً = ثانية
+    // و1 مليون = ساعة. فنُبقي قائمةَ فهارسِ الديون المفتوحة ونحدّثها (إزالةٌ
+    // بتبديل الأخير). ≤50 ألف: المسارُ القديمُ حرفياً فلا تتغيّر أيُّ
+    // بيانات مولَّدة سابقاً (البذرةُ نفسُها ⇒ النتيجةُ نفسُها).
+    final fastOpen = nRecords > 50000;
+    final openIdx = <int>[
+      if (fastOpen)
+        for (var k = 0; k < debts.length; k++)
+          if ('${debts[k]['status']}' != 'paid') k,
+    ];
     // (٢) السجلات: زياراتٌ مدفوعة · زياراتُ دين · تحاليل · دفعاتُ ديون.
     final visitIds = <String>[];
     for (var i = 0; i < nRecords; i++) {
@@ -423,8 +439,11 @@ class M222Generator {
         t.analyses = _q(t.analyses + amount);
       } else {
         // دفعةُ قسطٍ على دينٍ قائم.
-        final open = debts.where((d) => '${d['status']}' != 'paid').toList();
-        if (open.isEmpty) {
+        final open = fastOpen
+            ? const <JMap>[]
+            : debts.where((d) => '${d['status']}' != 'paid').toList();
+        final openCount = fastOpen ? openIdx.length : open.length;
+        if (openCount == 0) {
           final amount = _amt(40, 900);
           final payment = _r.nextDouble() < 0.74 ? _cash : _xfer;
           final id = _id('rec');
@@ -440,7 +459,8 @@ class M222Generator {
           }
           continue;
         }
-        final debt = open[_r.nextInt(open.length)];
+        final pickPos = _r.nextInt(openCount);
+        final debt = fastOpen ? debts[openIdx[pickPos]] : open[pickPos];
         final blob = jsonDecode('${debt['data']}') as JMap;
         final rem = (debt['remaining'] as num).toDouble();
         if (rem <= 0.02) continue;
@@ -486,6 +506,10 @@ class M222Generator {
         debt['remaining'] = newRem;
         debt['status'] =
             newRem <= 0.01 ? 'paid' : (paid > 0.01 ? 'partial' : 'unpaid');
+        if (fastOpen && '${debt['status']}' == 'paid') {
+          openIdx[pickPos] = openIdx.last;
+          openIdx.removeLast();
+        }
         debt['data'] = jsonEncode(blob);
         // النيّة: دفعةُ دينٍ **عادية** دخلٌ، ودفعةُ تركيباتٍ لا.
         if (!isPros) {
