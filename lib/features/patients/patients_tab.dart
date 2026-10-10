@@ -19,6 +19,7 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart';
+import '../../core/utils/ar_normalize.dart' show normAr;
 import '../print/treatment_tables.dart' show formatNumber;
 import 'archive_store.dart' show PatientArchiveStore;
 import 'clinic_scope.dart' show medicalScopedKey;
@@ -549,9 +550,49 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     // `landingSearchResults` تعيد قائمةً فارغةً لبحثٍ فارغ قبل أن تلمس
     // الخريطة ⇒ فتحُ البوابة نفسُه لا يقرأ صفاً من التاريخ.
     final searching = query.trim().isNotEmpty;
-    final patientMap = searching
-        ? ref.watch(patientMapProvider)
-        : const <String, PatientAgg>{};
+    // م472/P1 — خريطةٌ مقصورةٌ عند الإمكان (لا مسحَ كاملاً لكلِّ بحث).
+    // إن أعاد فهرسُ الأسماء (FTS) ما يكفي لملء الشاشة (≥15)، نُحضِر صفوفَ تلك
+    // الأسماء وحدَها (ومَن طابق رقمَ ملفٍّ) ونبني عليها — وإلا فالمسارُ الكاملُ
+    // القديم. والتغطيةُ مُتحقَّقٌ منها قبل الاعتماد (أيُّ اسمٍ لا يُحَلُّ ⇒
+    // رجوعٌ للكامل)، فلا نتيجةَ تُفقَد.
+    Map<String, PatientAgg> patientMap = const <String, PatientAgg>{};
+    List<Map<String, Object?>> codeRows = const [];
+    if (searching) {
+      // م472/P1 — بالمعرّفات المستقرّة لا بالأسماء (الأسماءُ تتباين).
+      List<String>? pids;
+      Set<String>? norms;
+      if (dbSearch && !phoneMode) {
+        final pp = ref.read(reposProvider).patients;
+        pids = pp.containsNamePids(query);
+        norms = pp.containsNormNames(query);
+      }
+      if (!phoneMode && looksLikeFileCodePrefix(query)) {
+        codeRows = ref.read(reposProvider).patients.byFileCodePrefix(query);
+      }
+      final codePids = <String>{
+        for (final r in codeRows) '${r['id'] ?? ''}'.trim(),
+      }..remove('');
+      if (pids != null &&
+          norms != null &&
+          pids.length >= kLandingLimit &&
+          norms.length >= kLandingLimit) {
+        final scoped = buildScopedSearchMapByPids(
+          [...pids, ...codePids],
+          repos: ref.read(reposProvider),
+        );
+        final byName = nameIndexOf(scoped);
+        final covered =
+            norms.every((n) => (byName[n] ?? const []).isNotEmpty) &&
+                codeRows.every((r) {
+                  final nm = '${r['name'] ?? ''}'.trim();
+                  if (nm.isEmpty) return true;
+                  return (byName[normAr(nm).trim()] ?? const []).isNotEmpty;
+                });
+        patientMap = covered ? scoped : ref.watch(patientMapProvider);
+      } else {
+        patientMap = ref.watch(patientMapProvider);
+      }
+    }
     final nameResults = landingSearchResults(
       query,
       patientMap: patientMap,
@@ -570,7 +611,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     //  الوحيدَ — وذاك أخطرُ ما في هذه الميزة.
     final codeResults = (!phoneMode && looksLikeFileCodePrefix(query))
         ? fileCodeSearchResults(
-            ref.read(reposProvider).patients.byFileCodePrefix(query),
+            codeRows,
             patientMap: patientMap,
           )
         : const <LandingResult>[];

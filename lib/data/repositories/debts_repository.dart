@@ -58,6 +58,20 @@ class DebtsRepository extends BaseRepository {
     return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
+  /// Phase 4.1 — debts by the stable `patient_id` link key (indexed).
+  /// (نظيرُ `records.getByPatientId` — للمسارات المقصورة م472/P1 التي لا
+  /// تعتمد تطابقَ الاسمِ الحرفيّ، فالأسماءُ تتباين بين الصفوف.)
+  List<Row> getByPatientId(String? patientId) {
+    if (patientId == null || patientId.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM debts WHERE _deleted = 0 AND patient_id = ?${oc.sql} '
+      'ORDER BY updated_at DESC',
+      [patientId, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
   /// Phase 3.2b — indexed monthly debt totals (unpaid debts whose blob `date`
   /// falls in `month`, summing `remaining`). Ported verbatim.
   DebtsMonthlyTotals? getMonthlyTotals(String? month) {

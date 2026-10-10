@@ -63,6 +63,19 @@ class ProstheticsRepository extends BaseRepository {
     return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
+  /// Phase 4.1 — prosthetics by the stable `patient_id` link key (indexed).
+  /// (نظيرُ `records.getByPatientId` — للمسارات المقصورة م472/P1.)
+  List<Row> getByPatientId(String? patientId) {
+    if (patientId == null || patientId.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM prosthetics WHERE _deleted = 0 AND patient_id = ?${oc.sql} '
+      'ORDER BY date DESC',
+      [patientId, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
   List<Row> getByMonth(String month) {
     final oc = db.ownerClause();
     // م216 — نطاقٌ مفهرس بدل `LIKE 'شهر%'` (انظر `monthUpperBound`).
