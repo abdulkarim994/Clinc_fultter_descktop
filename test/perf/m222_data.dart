@@ -259,10 +259,19 @@ class M222Generator {
     final used = <String>{};
     var i = 0;
     while (out.length < n) {
-      final name = '${_first[_r.nextInt(_first.length)]} '
+      var name = '${_first[_r.nextInt(_first.length)]} '
           '${_father[_r.nextInt(_father.length)]} '
           '${_family[_r.nextInt(_family.length)]}';
-      if (!used.add(name)) continue; // المفتاحُ هو الاسم ⇒ الفرادةُ إلزامية
+      // م472 — 🔴 إصلاحُ حلقةٍ لانهائية عند المقاييس الكبيرة (مسبارُ التوسّع).
+      //
+      // مخزونُ الأسماء التركيبي (أول×أب×عائلة ≈ 38 ألفاً) ينفد عند مليون صفّ
+      // (يحتاج ~75 ألف مريض) فيدور `continue` **بلا نهاية** — بذرُ المليون كان
+      // يعلق ساعات. الحلُّ: عند التصادم يُلحَق رقمُ الفهرس (فريدٌ حتماً)، فتبقى
+      // الفرادةُ صحيحةً (المفتاح = الاسم) بلا حلقة.
+      if (!used.add(name)) {
+        name = '$name $i';
+        used.add(name);
+      }
       final phone = '09${_r.nextInt(9) + 1}'
           '${_r.nextInt(10000000).toString().padLeft(7, '0')}';
       final clinic = _clinic();
