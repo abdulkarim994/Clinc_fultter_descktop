@@ -38,7 +38,8 @@ class SupabaseTransport
         LicenseTransport,
         NotificationsTransport,
         AccountProbeTransport,
-        FileCodeSearchTransport {
+        FileCodeSearchTransport,
+        MonthFetchTransport {
   SupabaseTransport({
     required this.baseUrl,
     required this.anonKey,
@@ -191,6 +192,45 @@ class SupabaseTransport
       // قبل المهاجرة 0022) يُبقيه null ⇒ لا كشف فجوة، والسلوك كما كان.
       archiveHorizon: (map['archive_horizon'] as num?)?.toInt(),
     );
+  }
+
+  /// م472/P0/P2 — جلبُ شهرٍ للجلب عند الطلب بعد إخلاءٍ محليّ.
+  /// تُدمَج النتيجةُ محلياً بالمسار نفسه. فارغةٌ عند أيِّ فشل (لا استثناءَ يصعد).
+  @override
+  Future<List<PullRow>> fetchEntityMonth(
+    String entity,
+    String month, {
+    int limit = 5000,
+  }) async {
+    try {
+      final data = await _rpc('fetch_entity_month', {
+        'p_entity': entity,
+        'p_month': month,
+        'p_limit': limit,
+      });
+      final found = (data as List? ?? const []).whereType<Map>();
+      return [
+        for (final r in found)
+          PullRow(
+            entity: '${r['entity']}',
+            id: '${r['id']}',
+            payload: r['payload'] is Map
+                ? Map<String, Object?>.from(r['payload'] as Map)
+                : const {},
+            clinicId: r['clinic_id'],
+            hlc: r['_hlc'] as String?,
+            deleted:
+                r['_deleted'] == true ||
+                r['_deleted'] == 1 ||
+                r['_deleted'] == 't',
+            origin: r['_origin'] as String?,
+            serverSeq: (r['server_seq'] as num?)?.toInt() ?? 0,
+            txid: (r['txid'] as num?)?.toInt() ?? 0,
+          ),
+      ];
+    } catch (_) {
+      return const [];
+    }
   }
 
   /// م73 — تبليغ حالة الجهاز (مرة يومياً): يخبر الخادم بمؤشر هذا الجهاز

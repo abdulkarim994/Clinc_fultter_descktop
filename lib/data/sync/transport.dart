@@ -169,6 +169,20 @@ abstract interface class AccountProbeTransport {
   Future<Map<String, Object?>> accountConfigProbe();
 }
 
+/// م472/P0/P2 — قناةُ جلبِ شهرٍ من الخادم (للجلب عند الطلب بعد إخلاءٍ محليّ).
+/// منفصلةٌ عن SyncTransport كي يبقى المزيّفُ والمحليُّ سليمَين بلا تنفيذٍ لها؛
+/// من يدعمها ينفّذها (SupabaseTransport + FakeSyncServer للاختبارات)، ومن لا
+/// فلا جلبَ عند الطلب — فشلٌ آمنٌ يبقي السلوكَ القديم.
+abstract interface class MonthFetchTransport {
+  /// صفوفُ (`entity`, شهر `YYYY-MM`) من `sync_rows` كاملةً (تُدمَج محلياً
+  /// بالمسار نفسه). فارغةٌ إن لم يوجد أو تعذّر — لا استثناءَ يصعد.
+  Future<List<PullRow>> fetchEntityMonth(
+    String entity,
+    String month, {
+    int limit,
+  });
+}
+
 /// م134 — قناة حصة التخزين (المرحلة ٣). منفصلة عن SyncTransport كي يبقى
 /// النقلُ المزيّف (الوضع المحلي) وخوادمُ أقدمُ سليمةً بلا تنفيذٍ لها؛ من
 /// يدعمها يُنفّذها (SupabaseTransport)، ومن لا فالمقياس يعمل محلياً وحده.
