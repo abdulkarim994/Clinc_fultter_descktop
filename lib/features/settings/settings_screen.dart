@@ -44,6 +44,7 @@ import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../labs/lab_logo.dart';
 import 'app_update_card.dart' show AppUpdateCard;
 import 'data_export_card.dart' show DataExportCard;
+import 'space_maintenance_card.dart' show SpaceMaintenanceCard;
 import '../xrays/xray_pipeline.dart' show pendingDeletes;
 import '../xrays/xray_explorer_screen.dart' show openXrayExplorer;
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
@@ -5248,6 +5249,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
         ),
+        // م472/P2 — توفيرُ المساحة: إخلاءٌ آمنٌ + استرجاعٌ (لا يمسّ المال).
+        _glass(child: const SpaceMaintenanceCard()),
         // م70 — الأرشفة الباردة: تُعرض بالوضع السحابي مع R2 فقط (خارجه
         // يكون coldArchive = null فلا بطاقة — لا مفاتيح ميتة في الواجهة).
         if (ref.watch(coldArchiveProvider) != null) _archiveGlass(),
