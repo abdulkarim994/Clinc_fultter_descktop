@@ -51,6 +51,17 @@ class LocalDb {
   Map<String, Object?>? cfgCache;
   String? cfgStamp;
 
+  /// م472/P4 — مخبأُ **عرض الأشعة القديم** (صفوفُ الإعدادات النائمة
+  /// `cfg:s:xrayMeta…`/`cfg:l:patientXrays…`) بالبصمة نفسِها.
+  ///
+  /// يُقرأ في ردمِ الأشعة عند الدخول، و`applyAutoSync` يُستدعى في **كلِّ
+  /// بناءٍ للصدفة** (تنقّلُ تبويبٍ مثلاً) — فكان تركيبُ العرض القديم يقع من
+  /// الصفر في كلِّ مرّة، فوق صفوفٍ تنمو لكلِّ صورة. والبصمةُ مشتقّةٌ من جدول
+  /// الإعدادات، فتُكلّفه صفراً حتى تتغيّر الإعدادات فعلاً — ويبقى صحيحاً
+  /// لأنها تلتقط أيَّ كتابةٍ مهما كان بابُها (نمطُ م268 نفسُه).
+  Map<String, Object?>? retiredXrayCache;
+  String? retiredXrayStamp;
+
   /// Open (creating + migrating if needed) the clinic database at [path] and
   /// load the device id + HLC snapshot. Mirrors sqlite-core init order.
   factory LocalDb.open(String path,
