@@ -94,6 +94,12 @@ void main() {
         final gen = M222Generator(total: scale).build();
         var seeded = 0;
         final swSeed = Stopwatch()..start();
+        // 🔴 صفُّ إعدادٍ **أوّلَ كلِّ شيء**: يحاكي إنشاءَ الحساب (إعداداتٌ في
+        // أدنى txid) — وبه نعرف متى يمكن لبوابة الدخول أن تفتح (isSetupComplete).
+        a.repos.settings.set('app.config', <String, Object?>{
+          'centerName': 'مركز المسبار',
+          'clinics': ['عيادة أ'],
+        });
         for (final e in gen.rows.entries) {
           seeded += _seedA(a, e.key, e.value);
         }
@@ -117,13 +123,22 @@ void main() {
         final swPull = Stopwatch()..start();
         var pc = 0;
         var merged = 0;
+        int? configCycle; // أوّلُ دورةٍ وصل فيها app.config إلى B
+        var mergedBeforeConfig = 0;
         while (pc < 2000) {
           pc++;
           final r = await b.engine.runCycle('probe');
           merged += r.merged;
+          if (configCycle == null &&
+              b.repos.settings.get('app.config') != null) {
+            configCycle = pc;
+            mergedBeforeConfig = merged;
+          }
           if (r.ok && r.merged == 0) break;
         }
         swPull.stop();
+        out['config_cycle'] = configCycle;
+        out['merged_before_config'] = mergedBeforeConfig;
         out['pull_cycles'] = pc;
         out['pull_merged_total'] = merged;
         out['pull_ms'] = swPull.elapsedMilliseconds;

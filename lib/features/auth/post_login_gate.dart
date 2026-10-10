@@ -612,18 +612,32 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // عنها. نسحب ونُعيد القراءة **طازجةً** بعد كل محاولة.
     _verifyCenter = '${res['center_name'] ?? ''}';
     _verifyClinics = _asInt(res['clinic_count']);
-    for (var attempt = 1; attempt <= 3; attempt++) {
-      if (!mounted) return false;
-      setState(() {
-        _state = _GateState.verifying;
-        _verifyError = '';
-        _verifyAttempt = attempt;
-      });
-      try {
-        await ref.read(syncEngineProvider).syncNow();
-      } catch (_) {
-        /* نُعيد المحاولة */
-      }
+    if (!mounted) return false;
+    setState(() {
+      _state = _GateState.verifying;
+      _verifyError = '';
+      _verifyAttempt = 0;
+    });
+    // 🔴 م472/P0 — **لا تنتظر دورةَ مزامنةٍ كاملة**.
+    //
+    // كان: `await syncNow()` — ودورةُ السحب سقفُها 20 ث، فتُدمج الصفحاتُ كلُّها
+    // (الإعداداتُ أوّلُها) **ثم** تعود البوابةُ لتفحص ⇒ فحسابٌ بمليون سجلٍّ
+    // ينتظر ~20 ث قبل أن يفتح رغم أنّ إعداداته وصلت في الثانية الأولى.
+    //
+    // الآن: تُبدأ المزامنة **بلا حجب**، وتُراقَب القاعدةُ كلَّ 250 مث؛ فتُفتح
+    // البوابةُ بأوّلِ ما تصل الإعدادات (عادةً أوّلُ الصفحات)، والباقي يكمل في
+    // الخلفية بلا أن يراه المستخدم في شاشة انتظار.
+    final engine = ref.read(syncEngineProvider);
+    unawaited(engine.syncNow()); // forced، بلا انتظار الدورة
+    // م472/ب — عدّادُ الثواني **حقيقيٌّ** (وقتٌ منقضٍ على ساعة الجدار) لا
+    // ضربَ نبضات: كلُّ 250 مث نبضةُ فحص، وكان `ticks ~/ 4` يفترض انتظامَها
+    // فينحرف الرقمُ عن الزمن الفعلي إن تجمّد مؤقّتٌ أو تعطّل إطارٌ تحت الحمل.
+    // نأخذ الفرق من نقطة البداية نفسِها التي منها انطلقت المهلة.
+    final startedAt = DateTime.now();
+    final deadline = startedAt.add(const Duration(seconds: 90));
+    var shownSecs = 0;
+    while (mounted && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
       if (!mounted) return false;
       // نبضةٌ للمخبأ كي تُبنى الواجهة على ما وصل فعلاً.
       ref.read(configRevProvider.notifier).state++;
@@ -631,9 +645,16 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         await _runWelcome();
         return false;
       }
+      // رقمٌ متزايدٌ = «التطبيقُ يعمل» لا انتظارُ صمّاء. نُحدِّث الإطار عند
+      // تغيّر الثانية فقط (لا كلَّ نبضة) فلا نُثقله setState عبثاً.
+      final secs = DateTime.now().difference(startedAt).inSeconds;
+      if (secs != shownSecs) {
+        shownSecs = secs;
+        setState(() => _verifyAttempt = secs);
+      }
     }
-    // ثلاثُ محاولات ولم تصل: نصارح المستخدم ونتيح إعادة المحاولة. ولا
-    // معالجَ إعدادٍ بحالٍ — حسابُه موجودٌ ومعروفٌ اسمُه وعددُ عياداته.
+    // انتهت المهلة ولم تصل: نصارح المستخدم ونتيح إعادة المحاولة. ولا معالجَ
+    // إعدادٍ بحالٍ — حسابُه موجودٌ ومعروفٌ اسمُه وعددُ عياداته.
     setState(() {
       _state = _GateState.verifying;
       _verifyError = 'حسابك موجود وإعداداته لم تُكتمل تحميلاً بعد.';
@@ -2944,10 +2965,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                       .withValues(alpha: .75),
             ),
           ),
-          if (_verifyAttempt > 1 && retrying) ...[
+          if (_verifyAttempt > 0 && retrying) ...[
             const SizedBox(height: 6),
             Text(
-              'المحاولة $_verifyAttempt من 3',
+              'جارٍ التحميل… منذ $_verifyAttempt ث',
               style: TextStyle(
                 fontSize: 11,
                 color:
