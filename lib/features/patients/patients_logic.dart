@@ -1021,15 +1021,21 @@ Map<String, PatientAgg> buildScopedSearchMapByPids(
   required Repositories repos,
 }) {
   if (pids.isEmpty) return const <String, PatientAgg>{};
-  final recs = <JMap>[];
-  final pros = <JMap>[];
-  final dbts = <JMap>[];
-  for (final pid in pids) {
-    recs.addAll(repos.records.getByPatientId(pid));
-    pros.addAll(repos.prosthetics.getByPatientId(pid));
-    dbts.addAll(repos.debts.getByPatientId(pid));
+  try {
+    final recs = <JMap>[];
+    final pros = <JMap>[];
+    final dbts = <JMap>[];
+    for (final pid in pids) {
+      recs.addAll(repos.records.getByPatientId(pid));
+      pros.addAll(repos.prosthetics.getByPatientId(pid));
+      dbts.addAll(repos.debts.getByPatientId(pid));
+    }
+    return buildPatientMap(recs, pros, dbts, collectEntries: false);
+  } catch (_) {
+    // 🔴 أيُّ عطلٍ هنا (عمودٌ ناقصٌ في قاعدةٍ قديمةٍ · فهرسٌ غائب) يجب ألّا
+    // يكسر شاشةَ البحث — بل يُرجِع فراغاً فيرجع المنادي إلى الخريطة الكاملة.
+    return const <String, PatientAgg>{};
   }
-  return buildPatientMap(recs, pros, dbts, collectEntries: false);
 }
 
 List<LandingResult> landingSearchResults(
