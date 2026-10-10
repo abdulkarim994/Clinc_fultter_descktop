@@ -384,7 +384,12 @@ final clinicRowsProvider = Provider.family<List<ClinicPatientRow>, String>((
     ref.watch(patientsRevProvider);
     ref.watch(financeRevProvider);
     ref.watch(apptRevProvider);
-    return clinicScopedRows(clinic, ref.watch(reposProvider));
+    return clinicScopedRows(
+      clinic,
+      ref.watch(reposProvider),
+      // م472/البند 11 — القراءةُ النحيفة (مطفأةٌ افتراضاً؛ الغيابُ إطفاء).
+      lean: leanRecordsEnabled(ref.watch(appConfigProvider)),
+    );
   }
   final tb = ref.watch(moneyTablesProvider);
   final map = ref.watch(patientMapProvider);
@@ -428,6 +433,8 @@ final clinicQueryRowsProvider =
         key.clinic,
         key.query,
         ref.watch(reposProvider),
+        // م472/البند 11 — القراءةُ النحيفة (مطفأةٌ افتراضاً).
+        lean: leanRecordsEnabled(ref.watch(appConfigProvider)),
       );
     });
 

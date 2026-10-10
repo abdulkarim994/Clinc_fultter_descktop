@@ -54,6 +54,17 @@ bool useScopedClinicQuery({
 }) =>
     flagEnabled && !phoneMode && query.trim().isNotEmpty;
 
+/// م472/البند 11 — مفتاحُ **القراءة النحيفة** للسجلات (بلا تقرير الأسنان).
+///
+/// يُشحن **مطفأً** (كـP2): الغيابُ إطفاء · `true` تشغيل · `false` إطفاء
+/// (مخرجُ الطوارئ) · نوعٌ غريبٌ إطفاء. المصدر: `app.config.leanRecords`.
+bool leanRecordsEnabled(Map<String, Object?> config) {
+  final v = config['leanRecords'];
+  if (v == null) return false; // الغيابُ إطفاءٌ — ميزةٌ جديدةٌ تُشحن مطفأة
+  if (v is bool) return v; // منطقيٌّ صريحٌ يُحترم
+  return false; // نوعٌ لا نثق به ⇒ السلوكُ القديم
+}
+
 /// الأسماءُ المطابقةُ لاستعلامٍ من كونِ العيادة النحيف (`clinicOrderRows`:
 /// اسمٌ فقط بلا كتل).
 ///
@@ -91,7 +102,15 @@ Set<String> allClinicNames(String clinic, Repositories repos) {
 /// الجلبُ المقصورُ مع إغلاقِ الروابط (انظر أعلى الملف).
 ///
 /// الأسماءُ الفارغةُ تُرجع فراغاً (كالمسار الكامل لعيادةٍ بلا صفوف).
-ScopedListRows scopedRowsForNames(Set<String> names, Repositories repos) {
+/// [lean] — حين يُشتعل مفتاحُ `leanRecords`: تُقرأ السجلاتُ **نحيفةً**
+/// (بلا تقرير الأسنان) — نفسُ الصفوف حقلاً بحقلٍ عدا `report`، مع `_hasReport`
+/// (يشهدُ عليه `m472_lean_read_test`). والتركيباتُ والديونُ كما هي (بلا حقل
+/// تقريرٍ ثقيل).
+ScopedListRows scopedRowsForNames(
+  Set<String> names,
+  Repositories repos, {
+  bool lean = false,
+}) {
   final records = <String, JMap>{};
   final prosthetics = <String, JMap>{};
   final debts = <String, JMap>{};
@@ -114,7 +133,10 @@ ScopedListRows scopedRowsForNames(Set<String> names, Repositories repos) {
 
   var frontier = <(String, JMap)>[];
   if (names.isNotEmpty) {
-    for (final r in repos.records.getByBlobNames(names).cast<JMap>()) {
+    final recRows = lean
+        ? repos.records.getLeanByBlobNames(names)
+        : repos.records.getByBlobNames(names);
+    for (final r in recRows.cast<JMap>()) {
       absorb('records', r, frontier);
     }
     for (final r in repos.prosthetics.getByBlobNames(names).cast<JMap>()) {
@@ -173,8 +195,13 @@ ScopedListRows scopedRowsForNames(Set<String> names, Repositories repos) {
 /// على صفوف الأسماء المقصورة (مع إغلاقِ الروابط) بدلَ ستِّ قراءاتٍ كاملة
 /// (ثلاثٍ للخريطة وثلاثٍ للجداول). يُعاد ترشيحُ الناتج في الشاشة
 /// (`debtOnly`/الأرشفة/الفرز) على بطاقاتٍ كاملةٍ فيبقى دقيقاً.
-List<ClinicPatientRow> clinicScopedRows(String clinic, Repositories repos) {
-  final rows = scopedRowsForNames(allClinicNames(clinic, repos), repos);
+List<ClinicPatientRow> clinicScopedRows(
+  String clinic,
+  Repositories repos, {
+  bool lean = false,
+}) {
+  final rows = scopedRowsForNames(allClinicNames(clinic, repos), repos,
+      lean: lean);
   final archived = PatientArchiveStore(repos.settings).archivedKeys();
   final map = buildPatientMap(
     rows.records,
@@ -201,11 +228,12 @@ List<ClinicPatientRow> clinicScopedRows(String clinic, Repositories repos) {
 List<ClinicPatientRow> clinicQueryRows(
   String clinic,
   String query,
-  Repositories repos,
-) {
+  Repositories repos, {
+  bool lean = false,
+}) {
   final matched = matchedClinicNamesForQuery(clinic, query, repos);
   if (matched.isEmpty) return const [];
-  final rows = scopedRowsForNames(matched, repos);
+  final rows = scopedRowsForNames(matched, repos, lean: lean);
   final archived = PatientArchiveStore(repos.settings).archivedKeys();
   final map = buildPatientMap(
     rows.records,

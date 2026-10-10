@@ -1133,6 +1133,12 @@ class ClinicPatientRow {
 }
 
 bool _entryHasReport(JMap e) {
+  // م472/البند 11 (ي-2) — صفوفُ **القراءة النحيفة** لا تحمل `report` (تُنزع
+  // أثقلَ حقلٍ من الكتلة) بل علماً محسوباً في SQL يُطابق وجودَه حرفياً
+  // (يشهدُ عليه `y2_records_probe` و`m472_lean_read_test`). والمسارُ الكاملُ
+  // يبقى على فحص `report` كما كان — لا تغييرَ سلوكٍ لمن لا يستعمل النحيفة.
+  final lean = e['_hasReport'];
+  if (lean != null) return jsTruthy(lean);
   final rep = e['report'];
   if (rep is List) return rep.isNotEmpty;
   if (rep is Map) {
