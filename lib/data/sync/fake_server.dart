@@ -45,7 +45,7 @@ class SrvRow {
   int txid;
 }
 
-class FakeSyncServer implements SyncTransport {
+class FakeSyncServer implements SyncTransport, MonthFetchTransport {
   int _seq = 0;
   int _txid = 0;
 
@@ -254,5 +254,41 @@ class FakeSyncServer implements SyncTransport {
       page = page.reversed.toList();
     }
     return PullPage(rows: page, safe: safe);
+  }
+
+  /// م472/P0/P2 — جلبُ شهرٍ للجلب عند الطلب (نظيرُ `fetch_entity_month`
+  /// الخادمية: نفسُ الدلالة — كيانٌ وشهرٌ `YYYY-MM` بحدٍّ أقصى).
+  @override
+  Future<List<PullRow>> fetchEntityMonth(
+    String entity,
+    String month, {
+    int limit = 5000,
+  }) async {
+    await _delay();
+    final out = <PullRow>[];
+    rows.forEach((ent, byId) {
+      if (ent != entity) return;
+      byId.forEach((id, r) {
+        if (r.deleted) return;
+        if (!'${r.payload['date'] ?? ''}'.startsWith(month)) return;
+        out.add(PullRow(
+          entity: ent,
+          id: id,
+          payload: r.payload,
+          clinicId: r.clinicId,
+          hlc: r.hlc,
+          deleted: r.deleted,
+          origin: r.origin,
+          serverSeq: r.serverSeq,
+          txid: r.txid,
+        ));
+      });
+    });
+    out.sort((a, b) {
+      final t = a.txid.compareTo(b.txid);
+      return t != 0 ? t : a.serverSeq.compareTo(b.serverSeq);
+    });
+    if (out.length > limit) return out.sublist(0, limit);
+    return out;
   }
 }
