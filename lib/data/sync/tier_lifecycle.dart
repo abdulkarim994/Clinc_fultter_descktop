@@ -38,11 +38,21 @@ import 'db_sync.dart' show getMetaValue;
 import 'pull.dart' show archiveHorizonKey;
 import 'transport.dart' show MonthFetchTransport, PullRow;
 
-/// مفتاحُ الإخلاء المحليّ في `app.config` — **الغيابُ إطفاءٌ** (مرحلةٌ تجريبية).
+/// مفتاحُ الإخلاء المحليّ في `app.config`.
+///
+/// م472-تفعيل (إذنُ المالك) — **مفعّلٌ افتراضياً**: الغيابُ تشغيلٌ · `false`
+/// مخرجُ الطوارئ · نوعٌ غريبٌ إطفاء.
+///
+/// ⚠️ **والتفعيلُ لا يُشغّل الإخلاءَ بعد**: `evictCold` **لا مستدعيَ إنتاجيَّ
+/// له** (لا استدعاءً تلقائياً ولا زرَّ صيانة — كلاهما لم يُبنَ)، ومسارُ الجلب
+/// عند الطلب (`fetchEvictedMonth`) غيرُ موصولٍ بواجهة. فالمحرّكُ مبنيٌّ
+/// ومفاتيحُه جاهزة، والوصلُ خطوةٌ تاليةٌ مقصودةٌ (لا تُشغَّل إزاحةٌ قبل أن
+/// يُبنى مسارُ الإرجاع، وإلا اختفت بياناتٌ قديمةٌ بلا مخرج).
 bool localEvictEnabled(Map<String, Object?>? config) {
-  final v = config?['localEvict'];
+  if (config == null) return false; // لا إعدادَ متاحٌ ⇒ لا إخلاء (الأمانُ أولاً)
+  final v = config['localEvict'];
   if (v is bool) return v;
-  return false;
+  return v == null; // الغيابُ تشغيلٌ · نوعٌ غريبٌ إطفاء
 }
 
 /// يوسم الباردَ (`_tier=1`) من الجداول الثلاثة وحدَها، ويُعيد الساخنَ (`0`).

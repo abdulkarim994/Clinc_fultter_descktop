@@ -199,15 +199,15 @@ void main() {
     });
   });
 
-  group('قفلُ مفتاح القراءة النحيفة', () {
-    test('غائبٌ ⇒ مطفأ (ميزةٌ جديدةٌ تُشحن مطفأة)', () {
-      expect(leanRecordsEnabled(const {}), isFalse);
+  group('قفلُ مفتاح القراءة النحيفة (مفعّلٌ افتراضياً — إذنُ المالك)', () {
+    test('غائبٌ ⇒ مفعّل', () {
+      expect(leanRecordsEnabled(const {}), isTrue);
     });
     test('true صريحٌ يُشترع · false مخرجُ الطوارئ', () {
       expect(leanRecordsEnabled(const {'leanRecords': true}), isTrue);
       expect(leanRecordsEnabled(const {'leanRecords': false}), isFalse);
     });
-    test('نوعٌ غريب ⇒ مطفأ', () {
+    test('نوعٌ غريب ⇒ إطفاء (السلوكُ القديم)', () {
       expect(leanRecordsEnabled(const {'leanRecords': 'yes'}), isFalse);
       expect(leanRecordsEnabled(const {'leanRecords': 1}), isFalse);
     });

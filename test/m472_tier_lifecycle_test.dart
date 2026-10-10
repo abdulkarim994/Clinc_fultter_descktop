@@ -119,12 +119,13 @@ void main() {
       expect(count('patients'), greaterThanOrEqualTo(1));
     });
 
-    test('الإخلاءُ صفرٌ والمفتاحُ مطفأٌ (الغيابُ إطفاء)', () {
+    test('الإخلاءُ صفرٌ والمفتاحُ مطفأٌ صريحاً (مخرجُ الطوارئ)', () {
       _mk(repos, 'records', 'ro', mod: _oldMs(), dirty: 0);
       markTiers(db, windowDays: 180);
-      expect(localEvictEnabled(null), isFalse);
-      expect(localEvictEnabled({}), isFalse);
+      expect(localEvictEnabled(null), isFalse, reason: 'لا إعدادَ ⇒ لا إخلاء');
       expect(localEvictEnabled({'localEvict': false}), isFalse);
+      // م472-تفعيل — الغيابُ صار تشغيلاً (المحرّكُ مبنيٌّ ومفاتيحُه جاهزة).
+      expect(localEvictEnabled({}), isTrue);
       expect(evictCold(db, enabled: false), 0);
       expect(count('records'), 1);
     });
