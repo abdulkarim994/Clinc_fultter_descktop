@@ -36,6 +36,7 @@ import '../finance/finance_screen.dart' show financeRevProvider;
 import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../../data/repositories/repositories.dart' show Repositories;
 import 'patients_logic.dart';
+import 'scoped_list_rows.dart';
 import '../finance/analyses_registry.dart'
     show AnalysesRegistryEntry, AnalysesRegistryScreen;
 // م168 — مدخل السجل يظهر بالتفعيل أو بوجود تاريخٍ ظاهر (قبل الإيقاف).
@@ -374,6 +375,17 @@ final clinicRowsProvider = Provider.family<List<ClinicPatientRow>, String>((
   ref,
   clinic,
 ) {
+  // م472/P1-القائمة — الاحتياطُ المقصورُ خلف المفتاح نفسه: صفوفُ أسماءِ
+  // العيادة (مع إغلاقِ روابط الهوية — انظر scoped_list_rows.dart) بدلَ
+  // ستِّ قراءاتٍ كاملة. والمفتاحُ المطفأ يُبقي الكودَ القديمَ حرفياً.
+  if (ref.watch(patientsPageEnabledProvider)) {
+    // م263/م231 — **تكافؤُ الإبطال** مع `moneyTablesProvider` المستبدَل:
+    // نبضةُ مالٍ أو موعدٍ تُبطل المذكَّر وإلا عُرضت شاراتٌ قديمة.
+    ref.watch(patientsRevProvider);
+    ref.watch(financeRevProvider);
+    ref.watch(apptRevProvider);
+    return clinicScopedRows(clinic, ref.watch(reposProvider));
+  }
   final tb = ref.watch(moneyTablesProvider);
   final map = ref.watch(patientMapProvider);
   // الأرشفةُ وإلغاؤها تنبضان `patientsRev`. و`moneyTablesProvider` يراقبها
@@ -395,6 +407,29 @@ final clinicRowsProvider = Provider.family<List<ClinicPatientRow>, String>((
     archivedKeys: archived,
   );
 });
+
+/// م472/P1-القائمة — **بطاقاتُ البحث المقصور** لشاشة العيادة (هاتف/مكتب).
+///
+/// تُستعمل حين يُكتب استعلامٌ اسميٌّ والمفتاحُ مشتغل (البوّابة
+/// [useScopedClinicQuery]) — بدلَ ستِّ قراءاتٍ كاملةٍ عند كلِّ حرف.
+/// وتُعاد تصفيتُها في الشاشة (`filterClinicPatients` على نفس الاستعلام)
+/// فيجتمع البحثُ مع فلترِ الدَّين والأرشفة والفرز على بطاقاتٍ كاملة.
+/// بحثُ الهاتف والمفتاحُ المطفأ يبقيان على [clinicRowsProvider] كما كانا.
+final clinicQueryRowsProvider =
+    Provider.family<List<ClinicPatientRow>, ({String clinic, String query})>((
+      ref,
+      key,
+    ) {
+      // م263/م231 — تكافؤُ الإبطال (انظر الفرعَ أعلاه).
+      ref.watch(patientsRevProvider);
+      ref.watch(financeRevProvider);
+      ref.watch(apptRevProvider);
+      return clinicQueryRows(
+        key.clinic,
+        key.query,
+        ref.watch(reposProvider),
+      );
+    });
 
 /// م470 — مفتاحُ [clinicCardsProvider]: الشهرُ وقائمةُ البطاقات بترتيبها.
 typedef ClinicCardsKey = ({String month, String clinicsJoined});
@@ -1330,6 +1365,16 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       rows = [for (final p in pages) ...p.rows];
       _totalNames = pages.isEmpty ? 0 : pages.last.totalNames;
       moreToLoad = _pageOffset + kClinicPageSize < (_totalNames ?? 0);
+    } else if (useScopedClinicQuery(
+      query: _query,
+      phoneMode: phoneMode,
+      flagEnabled: ref.watch(patientsPageEnabledProvider),
+    )) {
+      // م472/P1-القائمة — البحثُ المقصور (انظر clinicQueryRowsProvider).
+      rows = ref.watch(
+        clinicQueryRowsProvider((clinic: widget.clinicName, query: _query)),
+      );
+      _totalNames = null;
     } else {
       rows = ref.watch(clinicRowsProvider(widget.clinicName));
       _totalNames = null;

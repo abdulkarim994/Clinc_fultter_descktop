@@ -437,11 +437,20 @@ void main() {
 
     test('🔴 خريطةُ المرضى لا تُبنى عند فتح البوابة بلا بحث', () {
       final phone = _live('lib/features/patients/patients_tab.dart');
-      expect(
-        RegExp(r'searching\s*\?\s*ref\.watch\(patientMapProvider\)')
-            .hasMatch(phone),
-        isTrue,
-      );
+      // 🔴 م472/P1 — استُخرج البحثُ المقصورُ من صيغةٍ ثلاثيةٍ إلى
+      // `if (searching) { … }`، فصار الحارسُ يبحث عن صيغةٍ لم تبقَ. والنيةُ
+      // نفسُها تُؤكَّد بنيوياً: الخريطةُ تُهيَّأ **فارغةً** (const) خارج الفرع،
+      // ولا تُراقَب (`ref.watch(patientMapProvider)`) إلا **بعد** دخول فرع
+      // البحث ⇒ فتحُ البوابة بلا بحثٍ لا يبني الخريطة.
+      final init = phone.indexOf(
+          'Map<String, PatientAgg> patientMap = const <String, PatientAgg>{};');
+      final branch = phone.indexOf('if (searching) {');
+      final watch = phone.indexOf('patientMap = ref.watch(patientMapProvider)');
+      expect(init, greaterThanOrEqualTo(0),
+          reason: 'التهيئةُ الفارغةُ هي ضمانُ عدمِ البناء');
+      expect(branch, greaterThanOrEqualTo(0));
+      expect(watch, greaterThan(branch),
+          reason: 'المشاهدةُ داخل فرع البحث فقط');
     });
 
     test('clinicCardsProvider عائلةٌ بلا autoDispose (قيدُ م299)', () {

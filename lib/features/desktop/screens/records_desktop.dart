@@ -50,6 +50,7 @@ import '../../patients/patients_tab.dart'
         addVisitDraftProvider,
         clinicCardsKeyOf,
         clinicCardsProvider,
+        clinicQueryRowsProvider,
         clinicRowsProvider,
         clinicsPageKeyOf,
         clinicsPageRowsProvider,
@@ -58,6 +59,7 @@ import '../../patients/patients_tab.dart'
         patientsRevProvider,
         patientRenameSource,
         triHistoryCandidates;
+import '../../patients/scoped_list_rows.dart' show useScopedClinicQuery;
 import '../../appointments/appointments_tab.dart' show apptBookDraftProvider;
 import '../../appointments/appt_lifecycle.dart' show kNoClinic;
 import '../../patients/quick_visit_sheet.dart' show showQuickVisitSheet;
@@ -293,8 +295,19 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       _totalNames = pages.isEmpty ? 0 : pages.last.totalNames;
       _hasMore = _pageOffset + kClinicPageSize < (_totalNames ?? 0);
     } else {
+      // م472/P1-القائمة — البحثُ المقصورُ لكلِّ عيادةٍ في النطاق (انظر
+      // clinicQueryRowsProvider)؛ والباقي كما كان حرفياً.
+      final scopedQuery = useScopedClinicQuery(
+        query: _query,
+        phoneMode: _phoneMode,
+        flagEnabled: ref.watch(patientsPageEnabledProvider),
+      );
       rows = <ClinicPatientRow>[
-        for (final c in scope) ...ref.watch(clinicRowsProvider(c)),
+        for (final c in scope)
+          if (scopedQuery)
+            ...ref.watch(clinicQueryRowsProvider((clinic: c, query: _query)))
+          else
+            ...ref.watch(clinicRowsProvider(c)),
       ];
       _totalNames = null;
       _hasMore = false;
