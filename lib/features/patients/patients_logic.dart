@@ -21,6 +21,7 @@ import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 import 'clinic_scope.dart' show clinicScopedKey, medicalScopedKey;
 import '../appointments/appointments_logic.dart' show fuzzyMatch, levenshtein;
+import '../../data/repositories/repositories.dart' show Repositories;
 
 typedef JMap = Map<String, Object?>;
 
@@ -1002,6 +1003,34 @@ List<PatientAgg> _sortedByFuzzy(String q, List<PatientAgg> cand) {
 /// من أول قيد.
 /// حدُّ ما يُعرض من نتائج البحث الشامل (كان رقماً حرفياً في الأصل).
 const kLandingLimit = 15;
+
+/// م472/P1 — خريطةٌ مقصورةٌ بمعرّفات مرضى (مخرَجُ فهرس FTS)، بلا مسحٍ كاملٍ
+/// للتاريخ.
+///
+/// تُحضَر صفوفُ أولئك المرضى وحدَهم **بالرابط المستقرّ `patient_id`**
+/// (لا بالاسم — فالأسماءُ تتباين بين الصفوفِ للمريضِ نفسِه، والربطُ بالاسمِ
+/// هشٌّ بنيوياً) ثم تُبنى عليها `buildPatientMap` نفسُها. فالبطاقاتُ مطابقةٌ
+/// للخريطة الكاملة لتلك المعرفات (صفوفُ كلِّ مريضٍ كاملةٌ ⇒ التقسيمُ
+/// الهوياتيُّ صحيحٌ لها).
+///
+/// 🔴 شرطُ الاستعمال: تُستعمل **فقط** حين تكفي المعرفاتُ لملء الشاشة (≥
+/// `kLandingLimit`)، وإلا فالمسارُ الكامل. والمنادي يتحقّق من التغطية
+/// (كلُّ اسمِ FTS يُحَلُّ) قبل الاعتماد.
+Map<String, PatientAgg> buildScopedSearchMapByPids(
+  List<String> pids, {
+  required Repositories repos,
+}) {
+  if (pids.isEmpty) return const <String, PatientAgg>{};
+  final recs = <JMap>[];
+  final pros = <JMap>[];
+  final dbts = <JMap>[];
+  for (final pid in pids) {
+    recs.addAll(repos.records.getByPatientId(pid));
+    pros.addAll(repos.prosthetics.getByPatientId(pid));
+    dbts.addAll(repos.debts.getByPatientId(pid));
+  }
+  return buildPatientMap(recs, pros, dbts, collectEntries: false);
+}
 
 List<LandingResult> landingSearchResults(
   String query, {
