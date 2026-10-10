@@ -25,6 +25,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
+import '../shell/sync_progress_chip.dart' show SyncProgressChip;
 import '../../core/theme/app_theme.dart';
 import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../../core/utils/js_compat.dart' show getCurrentDate;
@@ -478,6 +479,7 @@ class _DesktopHeader extends ConsumerWidget {
             ),
             const SizedBox(width: 4),
           ],
+          const SyncProgressChip(fontSize: 10.5, endPadding: 4),
           _HdrBtn(
             tooltip: 'مزامنة',
             icon: Icons.sync_rounded,

@@ -57,6 +57,7 @@ class EngineStatus {
     this.pushed,
     this.merged,
     this.cursor,
+    this.syncedTotal,
   });
 
   final bool online;
@@ -68,6 +69,12 @@ class EngineStatus {
   final int? pushed;
   final int? merged;
   final int? cursor;
+
+  /// م472/P0 — مجموعُ ما دُمج منذ بدء المحرّك (تراكميّ عبر الدورات).
+  /// وهو مادةُ مؤشّر التقدّم في الواجهة («تم تحميل N صفاً»): ينمو مع العمل
+  /// الحقيقيّ لا مع الزمن، ويُصفَّر بإعادة تشغيل المحرّك. لا يُستعمل لأيِّ
+  /// قرارِ مزامنة (المؤشّرُ الدائمُ `cursor` وحده).
+  final int? syncedTotal;
 }
 
 class SyncEngine {
@@ -102,6 +109,9 @@ class SyncEngine {
   Timer? _kickT;
   int _backoffUntil = 0;
   int _cycleRetries = 0;
+  // م472/P0 — مجموعُ ما دُمج منذ بدء المحرّك (تراكميّ). مادةُ مؤشّر التقدّم
+  // في الواجهة. لا يُستعمل لأيِّ قرارِ مزامنة.
+  int _syncedTotal = 0;
   late int _pollDelay = _pollBase;
   final _rand = Random();
 
@@ -156,6 +166,7 @@ class SyncEngine {
     int? pushed,
     int? merged,
     int? cursor,
+    int? syncedTotal,
   }) {
     var pending = 0;
     var quarantined = 0;
@@ -180,6 +191,7 @@ class SyncEngine {
       pushed: pushed,
       merged: merged,
       cursor: cursor,
+      syncedTotal: syncedTotal,
     );
   }
 
@@ -243,6 +255,8 @@ class SyncEngine {
       // صفنا المحلي، ثم نَدفع **النتيجة المدموجة** — فلا يُمسح عمل أحد.
       final pl = await _withTimeout(pullOnce(ctx), cycleTimeoutMs, 'pull');
       merged = pl.merged;
+      // م472/P0 — تراكمٌ للعرض فقط (لا قرار). يُحفَظ بعد نجاح السحب.
+      _syncedTotal += pl.merged;
       final pr =
           await _withTimeout(pushOnce(ctx), cycleTimeoutMs, 'push');
       pushed = pr.pushed;
@@ -279,6 +293,7 @@ class SyncEngine {
         reason: reason,
         pushed: pushed,
         merged: merged,
+        syncedTotal: _syncedTotal,
       ));
     }
     // Reactive projection: a pull that merged rows must refresh the UI.
@@ -381,5 +396,6 @@ class SyncEngine {
   EngineStatus getEngineStatus() => _buildCounts(
         phase: _running ? 'running' : 'idle',
         cursor: getCursor(ctx),
+        syncedTotal: _syncedTotal,
       );
 }

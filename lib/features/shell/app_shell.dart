@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
+import 'sync_progress_chip.dart' show SyncProgressChip;
 import '../auth/clinic_pick_dialog.dart' show maybeShowClinicPick;
 import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../../core/locked_services.dart'
@@ -630,6 +631,7 @@ class AppShellScreen extends ConsumerWidget {
                                   ),
                     ),
                   ),
+                const SyncProgressChip(fontSize: 11, endPadding: 6),
                 _HdrCircleBtn(
                   tooltip: 'مزامنة',
                   icon: Icons.sync_rounded,

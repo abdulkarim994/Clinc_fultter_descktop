@@ -690,6 +690,21 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   );
   engine.statusListeners.add(errorPusher.onEngineStatus);
 
+  // م472/P0 — نشاطٌ حيّ للواجهة من نبضات المحرّك نفسِها (بلا استعلامٍ جديد):
+  // active تُشعَل ببدء دورةٍ، ولا تُطفأ إلا باكتمالٍ نظيفٍ بلا دمجٍ (فانقطاعٌ
+  // عابرٌ [error/timeout] لا يُخفي المؤشّر ثم يُظهره ارتعاشاً)، وrows تراكميّة.
+  final syncAct = ref.read(syncActivityProvider.notifier);
+  engine.statusListeners.add((s) {
+    final cur = syncAct.state;
+    var active = cur.active;
+    if (s.phase == 'start') {
+      active = true;
+    } else if (s.phase == 'complete') {
+      active = (s.merged ?? 0) > 0;
+    }
+    syncAct.state = (rows: s.syncedTotal ?? cur.rows, active: active);
+  });
+
   ref.onDispose(engine.stopEngine);
   return engine;
 });
@@ -778,6 +793,16 @@ void kickPresenceSync(dynamic ref) {
   if (!signedIn || !cloud || !wantAuto) return;
   (ref.read(syncEngineProvider) as SyncEngine).kickSync(0);
 }
+
+/// م472/P0 — نشاطُ المزامنة الحيّ للواجهة (تقدّمٌ رقميّ صادق).
+///
+/// `rows` تراكميّةٌ منذ بدء المحرّك (لا تُصفَّر إلا بإعادة تشغيله)، و`active`
+/// تعني دورةً بدأت ولم تُحسم بفراغٍ نظيفٍ بعد. تُغذّى من نبضات المحرّك نفسِها
+/// (لا استعلامَ إضافيّ ولا كلفة).
+typedef SyncActivity = ({int rows, bool active});
+
+final syncActivityProvider =
+    StateProvider<SyncActivity>((ref) => (rows: 0, active: false));
 
 /// حالة مزامنة حية للواجهة (عداد المعلق + جارية الآن).
 class SyncUiState {
