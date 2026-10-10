@@ -1,0 +1,80 @@
+# ============================================================================
+#  م472 — مِسبارُ التوسّع (تشغيلٌ يدويّ · لا artifact)
+# ============================================================================
+#
+#  لماذا
+#  ─────
+#  دراسةُ التوسّع (docs/SCALE_PLAN_1M_10M_AR.md) احتاجت أرقاماً عند مليونٍ
+#  وعشرة ملايين سجل. وبيئةُ التحليل بلا Flutter ⇒ لا قياسَ محلّي. فهذا السيرُ
+#  يشغّل `test/perf/m472_scale_probe.dart` على مُشغّلٍ حقيقيّ.
+#
+#  🔴 ولماذا لا artifact: حصةُ أثريات الحساب ممتلئة (مقيس) — والنتيجةُ تُطبع
+#     في **ملخّص التشغيل** (Job Summary) بلا رفعٍ ولا استهلاكِ مساحة.
+#
+#  ⚠️ الحدود: مُشغّلُ GitHub ≈ 7 غ.ب ذاكرة. **المليونُ ممكن · العشرةُ ملايين
+#     لا** (تحتاج ذاكرةً وقرصاً أكبر). للنطاق الأكبر: جهازُ المالك أو runner أكبر.
+#
+#  التشغيل: تبويب Actions ← «مِسبار التوسّع» ← Run workflow ← اختر العدد.
+
+name: مِسبار التوسّع (يدوي)
+
+on:
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: 'عدد الصفوف (مثال 1000000)'
+        required: true
+        default: '1000000'
+      reps:
+        description: 'محاولات لكل رقم'
+        required: true
+        default: '3'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scale-probe
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: '3.44.8'
+
+jobs:
+  probe:
+    name: قياسٌ عند مقياس مختار
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: تثبيت الاعتماديات
+        run: flutter pub get
+
+      - name: تشغيل المِسبار
+        run: |
+          set -o pipefail
+          SCALE='${{ github.event.inputs.scale }}' \
+          REPS='${{ github.event.inputs.reps }}' \
+            flutter test --no-pub test/perf/m472_scale_probe.dart
+
+      - name: ملخّص النتيجة
+        if: always()
+        run: |
+          if [ -f m472_scale_report.json ]; then
+            {
+              echo '## 📊 تقرير مِسبار التوسّع (م472)'
+              echo ''
+              echo '```json'
+              cat m472_scale_report.json
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '⚠️ لم يُنتج المسبار تقريراً (راجع سجلّ التشغيل).' >> "$GITHUB_STEP_SUMMARY"
+          fi
