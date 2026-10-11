@@ -84,12 +84,19 @@ String? clinicScopedKey({String? clinic, String? name, String? phone}) {
 /// layer is wired (M5). Returns already-mapped rows; local always wins on id.
 typedef ColdPhoneSearch = List<Row> Function(String query);
 
+/// م474 — خطّافُ البحثِ الاسميِّ البارد: الخادمُ عند الغيابِ المحليِّ.
+/// غيرُ متزامنٍ (RPC شبكة) — ولذلك لم يكن بالإمكانِ سلوكُ مسلكِ الهاتفِ
+/// المتزامنِ الميّت؛ يُنادَى من مسارٍ غيرِ متزامنٍ (صندوقُ البحثِ بعد المهلة)
+/// ويُدمَج بالمعرّف (المحليُّ يفوز) — الباردُ **يضيف فقط**.
+typedef ColdNameSearch = Future<List<Row>> Function(String query);
+
 class PatientsRepository extends BaseRepository {
   PatientsRepository(LocalDb db) : super(db, 'patients', _columns);
 
   /// Cold-search + online-state hooks (test/DI seams; both default "offline",
   /// so every gate keeps its byte-identical default behaviour).
   ColdPhoneSearch? coldPhoneSearch;
+  ColdNameSearch? coldNameSearch;
   bool Function() isOnline = () => false;
 
   /// م306/ي-5 — **أسماءُ المرضى التي تحتوي المقطعَ في أيِّ موضع**، بفهرس
@@ -775,6 +782,35 @@ class PatientsRepository extends BaseRepository {
       for (final r in cold)
         if (!seen.contains(r['id'])) r,
     ];
+  }
+
+  /// م474 — البحثُ الاسميُّ البارد (غيرُ متزامن): «محليٌّ أوّلاً ثمّ
+  /// الخادمُ عند الغيابِ التامّ» — توأمُ `lookupFileCodeFull` دلالياً.
+  ///
+  /// ## البواباتُ (تُعيد `local` كما هي عند أيِّ إخفاق)
+  /// علمٌ (`coldNameSearch`) · شبكةٌ · خطّافٌ موصولٌ · استعلامٌ مُطبَّعٌ
+  /// طولُه ≥ 2 · **وغيابٌ محليٌّ تامٌّ** (`local.isEmpty`): ما دام المحليُّ
+  /// يجد شيئاً فلا سؤالَ للخادم (كلُّ حرفٍ إضافيٍّ يُضيّق لا يوسّع، والسؤالُ
+  /// عند كلِّ مسحةٍ ناجحةٍ إسرافٌ بلا فائدة — حكمُ 0097/م384 نفسه).
+  /// والباردُ يُدمَج بالمعرّف (المحليُّ يفوز) — **يضيف فقط**. لا ترمي أبداً.
+  Future<List<Row>> searchColdByName(String query, List<Row> local) async {
+    try {
+      if (local.isNotEmpty) return local;
+      if (!isColdNameSearchEnabled()) return local;
+      if (!isOnline()) return local;
+      final q = query.trim();
+      if (q.length < 2) return local;
+      // أرقامُ الهواتفِ ليست أسماءً: لها مسلكُها (الميّتُ الموروثُ) فلا
+      // يُهدَر نداءُ بحثٍ اسميٍّ على سلسلةِ أرقامٍ لن تطابق اسماً أبداً.
+      if (normPhone(q).isNotEmpty) return local;
+      final search = coldNameSearch;
+      if (search == null) return local;
+      final cold = await search(q);
+      if (cold.isEmpty) return local;
+      return _mergeById(local, cold);
+    } catch (_) {
+      return local;
+    }
   }
 
   /// Patients with recent visits (dashboard).

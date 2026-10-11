@@ -6,13 +6,16 @@
 /// الحديثةُ (ملفاتُ مرضى · مواعيدُ · خزينة) لا تظهر إلا بعد تحميلِ كلِّ
 /// البيانات. وقلبُ الترتيب في البروتوكول يكسر مؤشّرَ الاستئناف ويفقد صفوفاً.
 ///
-/// ## الحلُّ من العميل وحده — بلا مساسٍ بالخادم ولا بالبروتوكول
+/// ## الحلُّ من العميل وحده — بلا مساسٍ بالبروتوكول (م474: ودالّتَي قراءةٍ
+/// فقط على الخادم بنمط 0097 — `pull_tail` للذيل، ولا تمسّ `pull_changes`)
 /// قناةُ `fetch_entity_month` (تعريفُها الحيُّ: `payload->>'date' LIKE
 /// 'YYYY-MM%' لأيِّ كيان) تجلب الأشهرَ الأخيرةَ أوّلاً، وتُدمَج بالمسار
 /// نفسِه (`mergePage` — مُحايدُ التكرار عبر HLC)، والسحبُ العاديُّ يُكمل
 /// القديمَ على دورات. فالمؤشرُ والاستئنافُ والنوافذُ **كما هي حرفياً** —
 /// والشاشاتُ تفرز الأحدثَ أوّلاً أصلاً، فما إن تُدمَج الأشهرُ الأخيرةُ حتى
 /// تظهر.
+/// م474: وقبلَها الذيلُ (`runTailBootstrap` — `pull_tail`: الأحدثُ إدخالاً
+/// أوّلاً لأيِّ تاريخ، فيصل «سجلُّ إدخالِ اليوم» كاملاً فوراً).
 ///
 ///
 /// ## متى يعمل (مرّةٌ واحدةٌ للجهاز)
@@ -40,11 +43,25 @@ library;
 
 import 'context.dart' show SyncContext;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
+import 'feature_flags.dart' show isTailBootEnabled;
 import 'pull.dart' show cursorKey, mergePage;
-import 'transport.dart' show MonthFetchTransport, PullRow;
+import 'transport.dart' show MonthFetchTransport, PullRow, TailFetchTransport;
 
 /// وسمُ التمهيد في `meta` — وُجد ⇒ سكتَ للأبد.
 const recentBootKey = 'sync.recent_boot.v1';
+
+/// م474 — وسمُ تمهيدِ الذيلِ (مستقلٌّ عن الشهريّ: أجهزةٌ مهّدت أشهرَ م473
+/// تنال الذيلَ أيضاً، وذاتُ الوسمِ لا تُعيد الشهريةَ).
+const tailBootKey = 'sync.tail_boot.v1';
+
+/// م474 — مفتاحُ تمهيدِ الذيلِ في `app.config` (الغيابُ تشغيلٌ · `false`
+/// مخرجُ الطوارئ — توأمُ `recentFirstEnabled` حرفياً).
+bool tailBootEnabled(Map<String, Object?>? config) {
+  if (config == null) return true;
+  final v = config['tailBoot'];
+  if (v is bool) return v;
+  return v == null;
+}
 
 /// كياناتُ التاريخ الحديث (ملفاتُ مرضى وخزينة): الحاليُّ وشهران ماضيان.
 const recentHistoryEntities = [
@@ -178,6 +195,69 @@ Future<int> runRecentBootstrap(
   if (merged > 0 && !degraded) {
     try {
       setMetaValue(ctx.db, recentBootKey, '1');
+    } catch (_) {
+      /* وسمٌ ضائعٌ يُعاد التمهيدُ — مُحايدُ التكرار يحمي */
+    }
+  }
+  return merged;
+}
+
+/// م474-ذيل — **أحدثُ الإدخالاتِ أوّلاً** (مرّةٌ واحدةٌ للجهاز).
+///
+/// ## لماذا الذيلُ بعد الأشهر
+/// تمهيدُ م473 يجلب حسب **تاريخِ السجلّ** — فسجلٌّ قديمُ التاريخِ حديثُ
+/// الإدخالِ (مريضٌ قديمٌ عولج اليومَ، دينٌ قديمٌ سُدّد اليومَ) يبقى في دفعةٍ
+/// قديمةٍ ولا يظهر في «سجلِّ إدخالِ اليوم» إلا بعد سحبِ التاريخِ كلِّه.
+/// والذيلُ يجلب حسب **الإدخالِ** (`txid` تنازلياً — رتبةُ الوصولِ إلى
+/// الخادم): أيُّ صفٍّ دخل اليومَ — ولو تاريخُه 2019 — يصل فوراً.
+///
+/// ## والفروقُ عن الشهريِّ مقصودة
+/// • **بلا شرطِ غيابِ المؤشّر**: الذيلُ ينفع أيَّ جهازٍ (حتى هاتفِ المالكِ
+///   القائمِ بذاته) — دمجٌ مُحايدُ التكرارِ لا يمسّ المؤشّرَ أصلاً، فشرطُ
+///   «لم يسحب قطّ» لا معنى له هنا.
+/// • وسمٌ مستقلٌّ (`tailBootKey`) + مفتاحٌ مستقلٌّ (`tailBoot`) + علمٌ
+///   مستقلٌّ (`tailBoot`) — إطفاءُ أيِّ طبقةٍ يُسكت الذيلَ وحده ويُبقي
+///   الشهريةَ والخلفيةَ كما هما.
+/// • **لا يرمي أبداً** كأخيه: أيُّ عطلٍ تخطٍّ (`0`).
+Future<int> runTailBootstrap(
+  SyncContext ctx, {
+  int count = 1500,
+}) async {
+  try {
+    if (getMetaValue(ctx.db, tailBootKey) != null) return 0;
+  } catch (_) {
+    return 0;
+  }
+  try {
+    if (!isTailBootEnabled()) return 0;
+    if (!tailBootEnabled(ctx.repos.settings.assembledConfig())) return 0;
+  } catch (_) {
+    return 0;
+  }
+  final t = ctx.transport;
+  if (t is! TailFetchTransport) return 0;
+  try {
+    if (!ctx.isOnline()) return 0;
+  } catch (_) {
+    return 0;
+  }
+  List<PullRow> rows;
+  try {
+    rows = await (t as TailFetchTransport).pullTail(count: count);
+  } catch (_) {
+    return 0;
+  }
+  if (rows.isEmpty) return 0;
+  var merged = 0;
+  try {
+    merged = mergePage(ctx, rows);
+  } catch (_) {
+    return 0;
+  }
+  // الوسمُ بإثباتِ وصولٍ فقط — كالشهريةِ حرفياً.
+  if (merged > 0) {
+    try {
+      setMetaValue(ctx.db, tailBootKey, '1');
     } catch (_) {
       /* وسمٌ ضائعٌ يُعاد التمهيدُ — مُحايدُ التكرار يحمي */
     }

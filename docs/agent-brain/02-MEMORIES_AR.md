@@ -485,3 +485,14 @@ PITR وP2 وP3 مؤجَّلةٌ/مطفأةٌ حتى الإطلاق. **لا تُ�
   `recent_bootstrap.dart` يجلب الأشهرَ الأخيرةَ (`fetch_entity_month`:
   `payload.date LIKE 'YYYY-MM%'`) ويدمجها، والسحبُ يُكمل — خطافٌ بعد السحب
   وقبل الدفع، مرّةٌ للجهاز، `recentFirst` طوارئ. `m473_recent_bootstrap_test` (6).
+- ✅ **م474-ذيل + بارد (الحداثةُ بالإدخال + القديمُ عند الطلب)**:
+  تمهيدُ م473 (تاريخُ السجلّ) لا يرى صفّاً قديمَ التاريخِ حديثَ الإدخال ⇒
+  ذيلٌ جديد `pull_tail` (أحدثُ txid لأيِّ تاريخ) يُدمَج قبل الأشهر
+  (`runTailBootstrap` — وسمٌ/مفتاحٌ/علمٌ مستقلّة، بلا شرطِ غيابِ المؤشرِ
+  فينفع الأجهزةَ القائمة). وقديمٌ عند الطلب: `search_patients_by_name`
+  عند الغيابِ المحليِّ (بعد المهلةِ هاتف+مكتب) + `fetch_patient_history`
+  نارٌ-وانسيان عند كلِّ فتحِ ملفّ (`openPatientProfileByName`).
+  `m474_tail_and_cold_test` (11). 🔴 الحيُّ كذّب الافتراضَ:
+  `fetch_patient_history` موجودةٌ legacy (`p_patient_id,p_limit` · بلا
+  شواهدَ · مكشوفةٌ لـanon) — نسخةُ 0100 (`p_key,p_name`) تعايشُها overload.
+  `pull_tail` + `search_patients_by_name` غائبتان ⇒ التطبيقُ بإذنٍ صريح.

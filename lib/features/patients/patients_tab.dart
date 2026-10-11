@@ -597,8 +597,24 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         if (!mounted) return;
         _appliedQuery = searchCtl.text;
         ref.read(patientSearchProvider.notifier).state = searchCtl.text;
+        // م474 — بحثٌ اسميٌّ باردٌ عند الغيابِ المحليِّ: نارٌ وانسيان —
+        // الدمجُ يُبلَّغ بالإسقاطِ فتُعاد القراءةُ تلقائياً (فيظهر المريضُ
+        // القديمُ في القائمةِ بلا انتظارِ سحبِ التاريخ). البواباتُ كلُّها
+        // (علم/شبكة/طول/غياب/لا-أرقام) داخلُ `searchColdByName` — وهنا
+        // مجرّدُ الإشعالِ بعد المهلةِ فلا نداءَ مع كلِّ حرف.
+        unawaited(_coldSearchIfMiss(searchCtl.text));
       },
     );
+  }
+
+  /// م474 — الغيابُ المحليُّ يُقاس على جدولِ المرضى، والباردُ يضيف فقط.
+  /// لا ترمي أبداً (كلُّ البواباتِ والالتقاطِ داخلَ المسار).
+  Future<void> _coldSearchIfMiss(String q) async {
+    try {
+      final repos = ref.read(reposProvider);
+      final local = repos.patients.searchByName(q);
+      await repos.patients.searchColdByName(q, local);
+    } catch (_) {/* سكوتٌ آمن — المحليُّ المعروضُ كما هو */}
   }
 
   @override

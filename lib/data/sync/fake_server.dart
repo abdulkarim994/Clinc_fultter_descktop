@@ -45,7 +45,12 @@ class SrvRow {
   int txid;
 }
 
-class FakeSyncServer implements SyncTransport, MonthFetchTransport {
+class FakeSyncServer
+    implements
+        SyncTransport,
+        MonthFetchTransport,
+        TailFetchTransport,
+        ColdPatientReadTransport {
   int _seq = 0;
   int _txid = 0;
 
@@ -289,6 +294,120 @@ class FakeSyncServer implements SyncTransport, MonthFetchTransport {
       return t != 0 ? t : a.serverSeq.compareTo(b.serverSeq);
     });
     if (out.length > limit) return out.sublist(0, limit);
+    return out;
+  }
+
+  /// م474 — نظيرُ `pull_tail`: الأحدثُ إدخالاً أوّلاً، والشواهدُ مشمولةٌ
+  /// (كالخادمِ الحقيقي: الحذفُ الحديثُ يُطبَّق ولا يُحيي ميتاً).
+  @override
+  Future<List<PullRow>> pullTail({int count = 1500}) async {
+    await _delay();
+    final all = <PullRow>[];
+    rows.forEach((ent, byId) {
+      byId.forEach((id, r) {
+        all.add(PullRow(
+          entity: ent,
+          id: id,
+          payload: r.payload,
+          clinicId: r.clinicId,
+          hlc: r.hlc,
+          deleted: r.deleted,
+          origin: r.origin,
+          serverSeq: r.serverSeq,
+          txid: r.txid,
+        ));
+      });
+    });
+    all.sort((a, b) {
+      final t = b.txid.compareTo(a.txid);
+      return t != 0 ? t : b.serverSeq.compareTo(a.serverSeq);
+    });
+    final n = count < 1 ? 1 : (count > 2000 ? 2000 : count);
+    if (all.length > n) return all.sublist(0, n);
+    return all;
+  }
+
+  /// م474 — نظيرُ `search_patients_by_name`: `patients` الحيّةُ التي
+  /// يحوي اسمُها الاستعلامَ (غيرُ حسّاسٍ لحالةِ الأحرفِ اللاتينية).
+  @override
+  Future<List<PullRow>> searchPatientsByName(String query) async {
+    await _delay();
+    final needle = query.trim();
+    if (needle.isEmpty) return const [];
+    final byId = rows['patients'] ?? const {};
+    final out = <PullRow>[];
+    byId.forEach((id, r) {
+      if (r.deleted) return;
+      if (!'${r.payload['name'] ?? ''}'
+          .toLowerCase()
+          .contains(needle.toLowerCase())) {
+        return;
+      }
+      out.add(PullRow(
+        entity: 'patients',
+        id: id,
+        payload: r.payload,
+        clinicId: r.clinicId,
+        hlc: r.hlc,
+        deleted: r.deleted,
+        origin: r.origin,
+        serverSeq: r.serverSeq,
+        txid: r.txid,
+      ));
+    });
+    out.sort((a, b) => b.txid.compareTo(a.txid));
+    if (out.length > 50) return out.sublist(0, 50);
+    return out;
+  }
+
+  static const _historyEntities = {
+    'patients',
+    'records',
+    'prosthetics',
+    'debts',
+    'appointments',
+    'xrays',
+    'queue_patients',
+  };
+
+  /// م474 — نظيرُ `fetch_patient_history`: كلُّ ما يرتبط بالمفتاحِ أو
+  /// الاسمِ المطبَّعِ (والشواهدُ مشمولةٌ كالخادمِ الحقيقي).
+  @override
+  Future<List<PullRow>> fetchPatientHistory(
+      {String? key, String? name}) async {
+    await _delay();
+    final k = (key ?? '').trim();
+    final nm = (name ?? '').trim();
+    if (k.isEmpty && nm.isEmpty) return const [];
+    final out = <PullRow>[];
+    rows.forEach((ent, byId) {
+      if (!_historyEntities.contains(ent)) return;
+      byId.forEach((id, r) {
+        var hit = false;
+        if (ent == 'patients') {
+          hit = (k.isNotEmpty && id == k) ||
+              (nm.isNotEmpty && '${r.payload['name'] ?? ''}'.trim() == nm);
+        } else {
+          hit = (k.isNotEmpty && '${r.payload['patient_id'] ?? ''}'.trim() == k) ||
+              (nm.isNotEmpty &&
+                  '${r.payload['patient_name'] ?? ''}'.trim() == nm);
+        }
+        if (!hit) return;
+        out.add(PullRow(
+          entity: ent,
+          id: id,
+          payload: r.payload,
+          clinicId: r.clinicId,
+          hlc: r.hlc,
+          deleted: r.deleted,
+          origin: r.origin,
+          serverSeq: r.serverSeq,
+          txid: r.txid,
+        ));
+      });
+    });
+    out.sort((a, b) => b.txid.compareTo(a.txid));
+    if (out.length > 2000) return out.sublist(0, 2000);
     return out;
   }
 }

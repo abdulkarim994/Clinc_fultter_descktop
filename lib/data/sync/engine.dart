@@ -16,12 +16,14 @@ library;
 import 'dart:async';
 import 'dart:math';
 
+import '../db/local_db.dart' show Row;
 import 'context.dart';
 import 'db_sync.dart';
 import 'feature_flags.dart';
 import 'pull.dart';
 import 'push.dart';
-import 'recent_bootstrap.dart' show runRecentBootstrap;
+import 'recent_bootstrap.dart' show runRecentBootstrap, runTailBootstrap;
+import 'transport.dart' show ColdPatientReadTransport, PullRow;
 
 const timerMs = 30 * 1000;
 const idlePollMaxMs = 5 * 60 * 1000;
@@ -271,8 +273,15 @@ class SyncEngine {
       // السحب (فالإعداداتُ تصل أوّلاً وتفتح البوابة) وقبل الدفع (المدموجُ
       // نظيفٌ فلا يتأثّر). متسلسلٌ عمداً — لا كتابةَ متوازيةَ مع دمجِ
       // السحب. وفي العادةِ يُسكَت فوراً (وسمٌ أو مؤشّرٌ موجودان).
+      // م474 — وقبلَ الأشهرِ الذيلُ (الأحدثُ إدخالاً أوّلاً لأيِّ تاريخ:
+      // «سجلُّ إدخالِ اليوم» كاملاً فوراً، ومريضٌ قديمٌ عولج اليومَ حديثٌ).
       // 🔴 لا يعطّل الدورةَ أبداً: أفضلُ جهدٍ، والاكتمالُ للسحب العاديّ.
       try {
+        final tb = await runTailBootstrap(ctx);
+        if (tb > 0) {
+          merged += tb;
+          _syncedTotal += tb;
+        }
         final rb = await runRecentBootstrap(ctx);
         if (rb > 0) {
           merged += rb;
@@ -405,6 +414,67 @@ class SyncEngine {
   /// Force a reconcile now (user-initiated by default: bypasses backoff).
   Future<CycleResult> syncNow({bool force = true}) =>
       runCycle('manual', force: force);
+
+  /// م474 — بحثٌ اسميٌّ بارد: مريضٌ قديمٌ لا يجدُه المحليُّ يُسأل عنه
+  /// الخادمُ (`search_patients_by_name`) ويُدمَج بالمسار نفسِه — فيُفتَح
+  /// ملفُّه بلا انتظارِ سحبِ التاريخ. يعيد الصفوفَ للعرضِ الفوريّ (والمدموجُ
+  /// في القاعدة يُلتقط بإعادةِ القراءةِ المعتادة)، ويُبلَّغ الإسقاطُ
+  /// فيُعاد بناءُ الشاشاتِ المفتوحة.
+  ///
+  /// ## البواباتُ (كلُّها أفضلُ جهدٍ تُعيد فراغاً)
+  /// علمٌ (`coldNameSearch`) · استعلامٌ مُطبَّعٌ طولُه ≥ 2 (حرفٌ واحدٌ
+  /// يطابق الآلافَ — حدُّ إساءةٍ لا تقييدَ وظيفة) · شبكةٌ · نقلٌ يدعم
+  /// القناةَ. **ولا ترمي أبداً.**
+  Future<List<Row>> searchColdPatientsNow(String query) async {
+    try {
+      if (!isColdNameSearchEnabled()) return const [];
+      final q = query.trim();
+      if (q.length < 2) return const [];
+      if (!ctx.isOnline()) return const [];
+      final t = ctx.transport;
+      if (t is! ColdPatientReadTransport) return const [];
+      final found =
+          await (t as ColdPatientReadTransport).searchPatientsByName(q);
+      if (found.isEmpty) return const [];
+      var merged = 0;
+      try {
+        merged = mergePage(ctx, found);
+      } catch (_) {/* دُمج ما دُمج */}
+      if (merged > 0) _notifyProjection((merged: merged, reason: 'cold-search'));
+      return [for (final PullRow sr in found) reconstruct(sr)];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م474 — ملفُّ مريضٍ كاملٌ عند الفتح (`fetch_patient_history`): كلُّ ما
+  /// يرتبط بالمفتاحِ أو الاسمِ يُدمَج — فتظهر سجلاتُه وديونُه ومواعيدُه
+  /// القديمةُ في ملفِّه بلا انتظارِ سحبِ التاريخ. يعيد عددَ ما دُمج.
+  /// **لا يرمي أبداً.**
+  Future<int> fetchPatientHistoryNow({String? key, String? name}) async {
+    try {
+      if (!isHistoryOnOpenEnabled()) return 0;
+      if ((key ?? '').trim().isEmpty && (name ?? '').trim().isEmpty) {
+        return 0;
+      }
+      if (!ctx.isOnline()) return 0;
+      final t = ctx.transport;
+      if (t is! ColdPatientReadTransport) return 0;
+      final found = await (t as ColdPatientReadTransport)
+          .fetchPatientHistory(key: key, name: name);
+      if (found.isEmpty) return 0;
+      var merged = 0;
+      try {
+        merged = mergePage(ctx, found);
+      } catch (_) {/* دُمج ما دُمج */}
+      if (merged > 0) {
+        _notifyProjection((merged: merged, reason: 'cold-history'));
+      }
+      return merged;
+    } catch (_) {
+      return 0;
+    }
+  }
 
   /// Re-arm quarantined rows then reconcile.
   ///

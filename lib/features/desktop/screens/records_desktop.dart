@@ -135,8 +135,22 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
           _query = _searchCtl.text;
           _keyboardIndex = null;
         });
+        // م474 — توأمُ الهاتفِ حرفياً: بحثٌ اسميٌّ باردٌ عند الغيابِ
+        // المحليِّ (نارٌ وانسيان — الدمجُ يُبلَّغ بالإسقاطِ فتُعاد القراءةُ
+        // تلقائياً). البواباتُ داخلُ `searchColdByName`.
+        unawaited(_coldSearchIfMiss(_searchCtl.text));
       },
     );
+  }
+
+  /// م474 — الغيابُ المحليُّ على جدولِ المرضى، والباردُ يضيف فقط.
+  /// لا ترمي أبداً.
+  Future<void> _coldSearchIfMiss(String q) async {
+    try {
+      final repos = ref.read(reposProvider);
+      final local = repos.patients.searchByName(q);
+      await repos.patients.searchColdByName(q, local);
+    } catch (_) {/* سكوتٌ آمن — المحليُّ المعروضُ كما هو */}
   }
 
   final _searchFocus = FocusNode();
