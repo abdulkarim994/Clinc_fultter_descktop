@@ -463,3 +463,14 @@ PITR وP2 وP3 مؤجَّلةٌ/مطفأةٌ حتى الإطلاق. **لا تُ�
   المزامنة + إعادةُ بناء قوائم العيادة الكاملة** — لا بنيةُ SQL ولا التشفير.
   `analyze` نظيف · الحزمة **+3774 ~73 · صفرُ فشل**. `finance_screen` نزل خطُّه في
   حارس م472 (1→0).
+- ✅ **م472-إقلاع (دائرةُ الإقلاع الصادقة + إصلاحُ اللاغ — بلا مساسٍ بالخادم)**:
+  اختيارُ المالك: «عددٌ مقيس + خطوات». ملفٌّ جديد
+  `lib/features/auth/boot_spinner.dart` (`BootPhase` + `bootPhaseFraction` الرتيبة
+  + `BootSpinner` بنسبةٍ في الوسط و`RepaintBoundary` ذاتيّ). الوصلُ في
+  `post_login_gate.dart`: `_bootPhase`/`_bootRows` + `_setBoot` الرتيب (لا رجوعَ
+  للخلف) + `_startAccountProbe()` قبل `_checkMinVersion()` (توازٍ بلا أثر) +
+  `_pgSpinner()` صار `BootSpinner` + النقشُ في `RepaintBoundary` + عدّادُ
+  `syncActivityProvider.rows` تحت الدائرة (`gate-verify-rows`/`gate-spinner-rows`).
+  🔴 قيودُ م273 سليمة (الترتيبُ + الفشلُ يفتح + المحليُّ بلا حدّ).
+  الشاهدُ `m472_boot_spinner_test` (10: رتيبةٌ · عرضُ النسبة · شاهدان سالبان ·
+  حرّاسٌ بنيويّون). `analyze` نظيف · الحزمةُ **+3784 ~73 · صفرُ فشل**.
