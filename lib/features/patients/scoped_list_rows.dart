@@ -81,9 +81,8 @@ Set<String> matchedClinicNamesForQuery(
   final q = query.trim();
   if (q.isEmpty) return const {};
   final out = <String>{};
-  for (final r in repos.patients.clinicOrderRows(clinic)) {
-    final n = r.name.trim();
-    if (n.isNotEmpty && fuzzyMatch(q, n)) out.add(n);
+  for (final n in repos.patients.clinicOrderedNames(clinic)) {
+    if (fuzzyMatch(q, n)) out.add(n);
   }
   return out;
 }
@@ -92,10 +91,7 @@ Set<String> matchedClinicNamesForQuery(
 /// `clinicActivityNamesProvider` بلا فرز (المجموعةُ وحدَها تلزم).
 Set<String> allClinicNames(String clinic, Repositories repos) {
   final out = <String>{};
-  for (final r in repos.patients.clinicOrderRows(clinic)) {
-    final n = r.name.trim();
-    if (n.isNotEmpty) out.add(n);
-  }
+  out.addAll(repos.patients.clinicOrderedNames(clinic));
   return out;
 }
 

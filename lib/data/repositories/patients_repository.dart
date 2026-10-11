@@ -658,6 +658,56 @@ class PatientsRepository extends BaseRepository {
     return out;
   }
 
+  /// م472-بطء (إصلاح ٢) — **أسماءُ العيادة مرتَّبةً في SQL** بدل جلب كل صفوف
+  /// العيادة إلى دارت ثم فرزها.
+  ///
+  /// ## لماذا
+  /// `clinicOrderRows`+`activityPageNames` تُنزّل **كل** صفوف العيادة إلى دارت
+  /// (45 ألف سجلّاً في الحساب الكبير) ثم تبني خريطةً وتفرزها — في **كل** نبضة
+  /// بيانات. وهذا هو ثقلُ قائمة المرضى. لكن **المعروضُ صفحةٌ واحدة (20 اسماً)**،
+  /// ولا حاجةَ لتمرير الكل إلى دارت.
+  ///
+  /// ## التكافؤ — **بنفس المفتاح حرفياً**
+  /// `activityKeyOf`: أقصى `_activityAt`، وإلا تاريخُ الصفّ (ميلي ثانية).
+  /// و`compareByActivity`: المفتاحُ تنازلاً ثم الاسمُ تصاعداً. وهذا ما تحسبه
+  /// الجملةُ أدناه (`MAX` لكلِّ اسم · `ORDER BY ma DESC, nm ASC`) — والتفاعلُ
+  /// يثبته اختبارُ تكافؤٍ على بياناتٍ عدائية.
+  ///
+  /// 🔴 **ولا مصدرَ حقيقةٍ ثانٍ**: لا جدولَ مُصان — قراءةٌ محسوبةٌ من الجداول
+  /// نفسِها في كل نداء (فلا تقادم). المكسبُ: صفرُ تخصيصٍ لمصفوفةِ العيادة في
+  /// دارت وصفرُ فرزٍ في دارت (C يفعل الاثنين).
+  ///
+  /// ⚠️ **المقيَّد**: `debts` عمودُ عيادتها في الكتلة (`$.clinic`) ولا عمودَ
+  /// `date` لها ⇒ تاريخُها/نشاطُها صفرٌ (كما في `clinicOrderRows` تماماً).
+  List<String> clinicOrderedNames(String clinic) {
+    final oc = db.ownerClause();
+    const nameX = "json_extract(data, '\$.name')";
+    const clinicX = "json_extract(data, '\$.clinic')";
+    // مفتاحُ النشاط: `_activityAt` إن كان ≠ صفر، وإلا تاريخُ الصفّ بالمللي.
+    const act = "COALESCE(NULLIF(CAST(json_extract(data, '\$._activityAt') "
+        "AS INTEGER), 0), CAST((julianday(date) - 2440587.5) * 86400000 "
+        'AS INTEGER), 0)';
+    final rows = db.query(
+      'SELECT nm, MAX(a) ma FROM ('
+      "SELECT TRIM($nameX) nm, $act a FROM records "
+      'WHERE _deleted = 0 AND clinic = ?${oc.sql} '
+      'UNION ALL '
+      "SELECT TRIM($nameX), $act FROM prosthetics "
+      'WHERE _deleted = 0 AND $clinicX = ?${oc.sql} '
+      'UNION ALL '
+      "SELECT TRIM($nameX), 0 FROM debts "
+      'WHERE _deleted = 0 AND $clinicX = ?${oc.sql}'
+      ") WHERE nm IS NOT NULL AND nm <> '' "
+      'GROUP BY nm ORDER BY ma DESC, nm ASC',
+      [
+        clinic, ...oc.params, //
+        clinic, ...oc.params, //
+        clinic, ...oc.params,
+      ],
+    );
+    return [for (final r in rows) '${r['nm']}'];
+  }
+
   /// Search patients by name — FTS5 fast path with the normalised index,
   /// falling back to the LIKE scan on ANY failure (behaviour can only
   /// improve, never regress).

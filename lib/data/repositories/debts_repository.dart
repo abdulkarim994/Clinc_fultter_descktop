@@ -124,6 +124,24 @@ class DebtsRepository extends BaseRepository {
     );
   }
 
+  /// م472-بطء (إصلاح ٣) — **إجماليُ متبقّي الديون غيرِ المسدَّدة بجمعٍ في SQL**
+  /// بدل `getAll()` ثم جمعٍ في دارت (كان يُنادى على نبضةِ كلِّ تغييرٍ ماليّ).
+  ///
+  /// 🔴 **نفسُ دلالة `openDebtsRemaining` حرفياً** — وفارقٌ دقيقٌ يهمّ:
+  /// دارت يقبل صفّاً **بلا حالة** (`d['status'] != 'paid'` صحيحٌ لـnull)،
+  /// و`status <> 'paid'` في SQL كان **يُسقطه** (`NULL <> 'paid'` ⇒ NULL).
+  /// فـ`IFNULL(status,'') <> 'paid'` تُدخله كما يُدخله دارت — والاختبارُ يثبته.
+  num openRemainingTotal() {
+    final oc = db.ownerClause();
+    final r = db.queryFirst(
+      "SELECT COALESCE(SUM(COALESCE(remaining, "
+      "json_extract(data,'\$.remaining'), 0)), 0) s FROM debts "
+      "WHERE _deleted = 0 AND IFNULL(status,'') <> 'paid'${oc.sql}",
+      oc.params,
+    );
+    return jsNumOr0(r?['s']);
+  }
+
   Row? markAsPaid(String id) {
     final debt = getById(id);
     if (debt == null) return null;

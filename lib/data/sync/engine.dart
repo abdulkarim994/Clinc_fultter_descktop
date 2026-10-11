@@ -30,6 +30,11 @@ const backoffCap = 5 * 60 * 1000;
 const lastSyncKey = 'sync.lastSyncTs';
 const cycleTimeoutMs = 20 * 1000;
 
+/// م472-بطء — سقفُ عمل السحب في الدورة الواحدة: نُسلّم الخيط بسرعة (يُرسم
+/// الإطار) ثم نُكمل من نفس العلامة. كلاهما صغيرٌ عمداً كي لا تُشبَع الواجهة.
+const int pullBudgetMs = 4000; // 4 ثوانٍ كحدٍّ أعلى لعمل السحب في الدورة
+const int pullMaxPagesPerCycle = 8; // 8×500 = 4000 صفّاً كحدٍّ أعلى للدورة
+
 class CycleResult {
   const CycleResult({
     required this.ok,
@@ -253,14 +258,20 @@ class SyncEngine {
       // بالدفعة الأخيرة، فمن يدفع أولاً كان يفقد تعديله إذا دفع الآخر
       // لقطةً أقدم بعده. بالسحب أولاً يُدمج ما على الخادم حقلاً بحقل في
       // صفنا المحلي، ثم نَدفع **النتيجة المدموجة** — فلا يُمسح عمل أحد.
-      final pl = await _withTimeout(pullOnce(ctx), cycleTimeoutMs, 'pull');
+      final pl = await _withTimeout(
+          pullOnce(ctx,
+              budgetMs: pullBudgetMs, maxPages: pullMaxPagesPerCycle),
+          cycleTimeoutMs,
+          'pull');
       merged = pl.merged;
       // م472/P0 — تراكمٌ للعرض فقط (لا قرار). يُحفَظ بعد نجاح السحب.
       _syncedTotal += pl.merged;
       final pr =
           await _withTimeout(pushOnce(ctx), cycleTimeoutMs, 'push');
       pushed = pr.pushed;
-      drainMore = pr.hasMore;
+      // م472-بطء — «بقيت صفوف» من السحب أيضاً ⇒ دورةٌ فورية تُكمل (فيبقى
+      // التطبيق حيّاً: كلُّ دورةٍ مقنَّنةٌ تُسلّم الخيط).
+      drainMore = pr.hasMore || pl.hasMore;
       // م193 — رفض الخادم عملياتِ عيادةٍ قراءة-فقط (تخبئة باردة التقطت
       // أوفلاين قبل وصول التخفيض): الشفاء الذاتي يعيد تحقق الترخيص.
       if (pr.rejectedReadonly > 0) {

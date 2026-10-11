@@ -172,8 +172,10 @@ final clinicActivityNamesProvider =
     Provider.family<List<String>, String>((ref, clinic) {
       ref.watch(patientsRevProvider);
       final repos = ref.watch(reposProvider);
-      final orderRows = repos.patients.clinicOrderRows(clinic);
-      return activityPageNames(orderRows, limit: orderRows.length);
+      // م472-بطء (إصلاح ٢) — الأسماءُ مرتَّبةً **في SQL** بنفس مفتاح
+      // activityPageNames (يُثبته m472_clinic_ordered_names_test): لا جلبَ
+      // 45 ألف صفٍّ إلى دارت ثم فرزاً — C يفعل الاثنين.
+      return repos.patients.clinicOrderedNames(clinic);
     });
 
 /// م310/ي-8 — **صفوفُ صفحة مستقلة** لعيادة، بلا بناءِ خريطةِ المرضى.

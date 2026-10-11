@@ -64,7 +64,8 @@ const Map<String, int> _baseline = <String, int>{
   'features/desktop/screens/debts_desktop.dart': 1,
   'features/finance/debt_actions.dart': 1,
   'features/finance/debts_section.dart': 1,
-  'features/finance/finance_screen.dart': 1,
+  // م472-بطء (إصلاح ٣) — finance_screen: إجمالي متبقي الديون صار جمعاً في SQL
+  // (`openRemainingTotal`) بدل `getAll()` ⇒ نزل من 1 إلى 0 فحُذف السطر.
   'features/finance/installment_dialog.dart': 1,
   'features/patients/file_code_duplicates.dart': 1,
   'features/patients/file_code_field.dart': 1,
