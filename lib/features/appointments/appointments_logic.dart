@@ -289,6 +289,32 @@ bool fuzzyMatch(String? query, String? name) {
   if (n.contains(q)) return true;
   if (q.length <= 2) return n.startsWith(q);
   final maxDist = [2, q.length ~/ 3].reduce((x, y) => x > y ? x : y);
+  // م473-بحث — حدُّ الطول: مسافةُ التحرير ≥ فرقِ الطولين حتماً (كلُّ عمليةٍ
+  // تغيّر الطولَ بواحدٍ على الأكثر)، ففرقٌ يتجاوز الحدَّ رفضٌ مؤكدٌ بلا
+  // جدولِ DP. مكافئٌ رياضياً — لا نتيجةَ تتغيّر (تحرُسه خاصيّةُ التكافؤ في
+  // `m473_search_equiv_test`).
+  if ((n.length - q.length).abs() > maxDist) return false;
+  return levenshtein(q, n) <= maxDist;
+}
+
+/// م473-بحث — نظيرُ [fuzzyMatch] لمدخلاتٍ **مطبَّعةٍ سلفاً**.
+///
+/// كان كلُّ حرفٍ يُعيد تطبيعَ نفسِ الأسماء (22 ألف تطبيعٍ لكلِّ حرفٍ عند
+/// 115 ألف صفٍّ): التطبيعُ يُدفع مرّةً لكلِّ بياناتٍ (`PatientAgg.normName`)
+/// ومرّةً للاستعلام، وهنا المقارنةُ وحدَها.
+/// 🔴 مساوٍ للأصل دائماً متى كان `normQuery == normAr(query)` و
+/// `normName == normAr(name)` — نفسُ الجسم بلا سطرَي التطبيع، ويحرُسه
+/// `m473_search_equiv_test` على بياناتٍ عدائية (تشكيل · همزات · مربوطة · فراغ).
+bool fuzzyMatchN(String? normQuery, String? normName) {
+  if (normQuery == null || normQuery.isEmpty) return true;
+  if (normName == null || normName.isEmpty) return false;
+  final q = normQuery;
+  final n = normName;
+  if (n.contains(q)) return true;
+  if (q.length <= 2) return n.startsWith(q);
+  final maxDist = [2, q.length ~/ 3].reduce((x, y) => x > y ? x : y);
+  // م473-بحث — حدُّ الطول نفسُه كما في [fuzzyMatch] (مكافئٌ رياضياً).
+  if ((n.length - q.length).abs() > maxDist) return false;
   return levenshtein(q, n) <= maxDist;
 }
 

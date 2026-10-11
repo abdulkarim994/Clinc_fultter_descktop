@@ -28,7 +28,8 @@
 ///   يُبقي الكودَ القديمَ حرفياً في الشاشتين.
 library;
 
-import '../appointments/appointments_logic.dart' show JMap, fuzzyMatch;
+import '../appointments/appointments_logic.dart' show JMap, fuzzyMatchN;
+import '../../core/utils/ar_normalize.dart' show normAr;
 import '../../data/repositories/repositories.dart' show Repositories;
 import 'archive_store.dart' show PatientArchiveStore;
 import 'patient_identity_guard.dart' show identityLinkTargets;
@@ -76,20 +77,43 @@ bool leanRecordsEnabled(Map<String, Object?> config) {
 Set<String> matchedClinicNamesForQuery(
   String clinic,
   String query,
-  Repositories repos,
-) {
+  Repositories repos, {
+  /// م473-بحث — كونٌ مذكَّر من المنادي (قائمةُ `clinicActivityNamesProvider`
+  /// المذكَّرة + نظيرُها المطبَّع سلفاً): يُتجاوَز استعلامُ SQL لكلِّ حرف،
+  /// والاستعلامُ يُطبَّع مرّةً واحدة. بلا هما يُستعلَم SQL كما كان حرفياً
+  /// (مساراتُ الاختبار القديمة) — والنتيجةُ مساويةٌ دائماً.
+  List<String>? names,
+  List<String>? normNames,
+}) {
   final q = query.trim();
   if (q.isEmpty) return const {};
+  // م473-بحث — مرّةً واحدةً لا في كلِّ مقارنة (نفسُ السلسلةِ تُقارَن).
+  final nq = normAr(q);
   final out = <String>{};
+  if (names != null) {
+    for (var i = 0; i < names.length; i++) {
+      final nn = (normNames != null && i < normNames.length)
+          ? normNames[i]
+          : normAr(names[i]);
+      if (fuzzyMatchN(nq, nn)) out.add(names[i]);
+    }
+    return out;
+  }
   for (final n in repos.patients.clinicOrderedNames(clinic)) {
-    if (fuzzyMatch(q, n)) out.add(n);
+    if (fuzzyMatchN(nq, normAr(n))) out.add(n);
   }
   return out;
 }
 
 /// أسماءُ العيادة كلُّها (لمسار الاحتياط بلا بحث) — مرآةُ
 /// `clinicActivityNamesProvider` بلا فرز (المجموعةُ وحدَها تلزم).
-Set<String> allClinicNames(String clinic, Repositories repos) {
+Set<String> allClinicNames(
+  String clinic,
+  Repositories repos, {
+  /// م473-بحث — القائمةُ المذكَّرة نفسُها من المنادي: بلا استعلامٍ مكرَّر.
+  List<String>? names,
+}) {
+  if (names != null) return names.toSet();
   final out = <String>{};
   out.addAll(repos.patients.clinicOrderedNames(clinic));
   return out;
@@ -195,8 +219,12 @@ List<ClinicPatientRow> clinicScopedRows(
   String clinic,
   Repositories repos, {
   bool lean = false,
+
+  /// م473-بحث — أسماءٌ مذكَّرة من المنادي (تُتجاوَز قراءةُ SQL).
+  List<String>? names,
 }) {
-  final rows = scopedRowsForNames(allClinicNames(clinic, repos), repos,
+  final rows = scopedRowsForNames(allClinicNames(clinic, repos, names: names),
+      repos,
       lean: lean);
   final archived = PatientArchiveStore(repos.settings).archivedKeys();
   final map = buildPatientMap(
@@ -226,8 +254,14 @@ List<ClinicPatientRow> clinicQueryRows(
   String query,
   Repositories repos, {
   bool lean = false,
+
+  /// م473-بحث — كونٌ مذكَّر + نظيرُه المطبَّع من المنادي (تُتجاوَز قراءةُ
+  /// SQL لكلِّ حرف ويُطبَّع الاستعلامُ مرّةً).
+  List<String>? names,
+  List<String>? normNames,
 }) {
-  final matched = matchedClinicNamesForQuery(clinic, query, repos);
+  final matched = matchedClinicNamesForQuery(clinic, query, repos,
+      names: names, normNames: normNames);
   if (matched.isEmpty) return const [];
   final rows = scopedRowsForNames(matched, repos, lean: lean);
   final archived = PatientArchiveStore(repos.settings).archivedKeys();

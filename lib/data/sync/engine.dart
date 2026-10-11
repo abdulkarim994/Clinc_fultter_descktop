@@ -21,6 +21,7 @@ import 'db_sync.dart';
 import 'feature_flags.dart';
 import 'pull.dart';
 import 'push.dart';
+import 'recent_bootstrap.dart' show runRecentBootstrap;
 
 const timerMs = 30 * 1000;
 const idlePollMaxMs = 5 * 60 * 1000;
@@ -266,6 +267,20 @@ class SyncEngine {
       merged = pl.merged;
       // م472/P0 — تراكمٌ للعرض فقط (لا قرار). يُحفَظ بعد نجاح السحب.
       _syncedTotal += pl.merged;
+      // م473-أحدث — الأشهرُ الأخيرةُ أوّلاً (مرّةٌ واحدةٌ للجهاز): بعد
+      // السحب (فالإعداداتُ تصل أوّلاً وتفتح البوابة) وقبل الدفع (المدموجُ
+      // نظيفٌ فلا يتأثّر). متسلسلٌ عمداً — لا كتابةَ متوازيةَ مع دمجِ
+      // السحب. وفي العادةِ يُسكَت فوراً (وسمٌ أو مؤشّرٌ موجودان).
+      // 🔴 لا يعطّل الدورةَ أبداً: أفضلُ جهدٍ، والاكتمالُ للسحب العاديّ.
+      try {
+        final rb = await runRecentBootstrap(ctx);
+        if (rb > 0) {
+          merged += rb;
+          _syncedTotal += rb;
+        }
+      } catch (_) {
+        /* تمهيدٌ فاشلٌ = سحبٌ عاديٌّ كما كان */
+      }
       final pr =
           await _withTimeout(pushOnce(ctx), cycleTimeoutMs, 'push');
       pushed = pr.pushed;

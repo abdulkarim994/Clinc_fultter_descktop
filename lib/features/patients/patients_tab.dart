@@ -178,6 +178,20 @@ final clinicActivityNamesProvider =
       return repos.patients.clinicOrderedNames(clinic);
     });
 
+/// م473-بحث — نظيرُ [clinicActivityNamesProvider] **مطبَّعاً سلفاً**.
+///
+/// التطبيعُ (`normAr`) مرّةً لكلِّ بياناتٍ لا مرّةً لكلِّ حرف: يُعاد الحسابُ
+/// فقط حين تتبدّل القائمةُ المذكَّرة (نفسُ نبضةِ الإبطال)، فيطابق
+/// `matchedClinicNamesForQuery` على الجاهز (`fuzzyMatchN`) بلا SQL مكرَّرٍ
+/// ولا تطبيعٍ مكرَّر. الترتيبُ والطولُ موازيان للقائمة الأمّ (فهرسٌ لفهرس).
+final clinicActivityNormNamesProvider =
+    Provider.family<List<String>, String>((ref, clinic) {
+      return [
+        for (final n in ref.watch(clinicActivityNamesProvider(clinic)))
+          normAr(n),
+      ];
+    });
+
 /// م310/ي-8 — **صفوفُ صفحة مستقلة** لعيادة، بلا بناءِ خريطةِ المرضى.
 ///
 /// ## المسار
@@ -386,9 +400,12 @@ final clinicRowsProvider = Provider.family<List<ClinicPatientRow>, String>((
     ref.watch(patientsRevProvider);
     ref.watch(financeRevProvider);
     ref.watch(apptRevProvider);
+    // م473-بحث — الكونُ المذكَّر نفسه (لا استعلامَ SQL لكلِّ حرف).
+    final names = ref.watch(clinicActivityNamesProvider(clinic));
     return clinicScopedRows(
       clinic,
       ref.watch(reposProvider),
+      names: names,
       // م472/البند 11 — القراءةُ النحيفة (مطفأةٌ افتراضاً؛ الغيابُ إطفاء).
       lean: leanRecordsEnabled(ref.watch(appConfigProvider)),
     );
@@ -431,10 +448,14 @@ final clinicQueryRowsProvider =
       ref.watch(patientsRevProvider);
       ref.watch(financeRevProvider);
       ref.watch(apptRevProvider);
+      // م473-بحث — الكونُ المذكَّر ونظيرُه المطبَّع: لا SQL ولا تطبيعَ
+      // لكلِّ حرفٍ مميّز — المطابقةُ وحدَها تُعاد (وهي الرخيصةُ الباقية).
       return clinicQueryRows(
         key.clinic,
         key.query,
         ref.watch(reposProvider),
+        names: ref.watch(clinicActivityNamesProvider(key.clinic)),
+        normNames: ref.watch(clinicActivityNormNamesProvider(key.clinic)),
         // م472/البند 11 — القراءةُ النحيفة (مطفأةٌ افتراضاً).
         lean: leanRecordsEnabled(ref.watch(appConfigProvider)),
       );
@@ -553,14 +574,43 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   ///  `build` تُفقد التركيزَ عند كلِّ إعادةِ رسم.
   final FocusNode searchFocus = FocusNode();
 
+  /// م473-بحث — مهلةُ البحث في البوابة (280مث، نفسُ نمط القائمتين).
+  ///
+  /// كانت كلُّ ضغطةِ مفتاحٍ تُسقط المزوّدَ فوراً فيُعاد المسحُ الكاملُ
+  /// (814مث عند 115 ألف صفٍّ) **لكلِّ حرف** — والاستعلاماتُ القصيرةُ
+  /// (حرفٌ أو حرفان) تفشل المسارَ السريعَ دائماً فتمسح الكلَّ حتماً.
+  /// فصار النصُّ المطبَّق بعد المهلة، والمسحُ/البذرُ الخارجيُّ فوريٌّ.
+  Timer? _searchDebounce;
+
+  static const _searchDebounceMs = 280;
+
+  /// آخرُ نصٍّ طُبِّق على المزوّد (مهلةً أو بذراً خارجياً): به نميّز تغيّرَ
+  /// المزوّد من الخارج عن تخلّفِه أثناء الكتابة، فلا تُمحى الحروفُ المكتوبةُ
+  /// بإعادةِ رسمٍ تقع في نافذةِ المهلة.
+  String _appliedQuery = '';
+
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      const Duration(milliseconds: _searchDebounceMs),
+      () {
+        if (!mounted) return;
+        _appliedQuery = searchCtl.text;
+        ref.read(patientSearchProvider.notifier).state = searchCtl.text;
+      },
+    );
+  }
+
   @override
   void initState() {
     super.initState();
-    searchCtl = TextEditingController(text: ref.read(patientSearchProvider));
+    _appliedQuery = ref.read(patientSearchProvider);
+    searchCtl = TextEditingController(text: _appliedQuery);
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     searchFocus.dispose();
     searchCtl.dispose();
     super.dispose();
@@ -574,9 +624,14 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
     final query = ref.watch(patientSearchProvider);
-    // مزامنة الحقل عند بذر البحث خارجياً (goPatient من المواعيد).
-    if (searchCtl.text != query) {
-      searchCtl.text = query;
+    // مزامنة الحقل عند بذر البحث خارجياً (goPatient من المواعيد) — **فقط**
+    // حين تغيَّر المزوّد فعلاً منذ آخرِ تطبيق: أثناء الكتابة (مهلةٌ نشطةٌ
+    // والمزوّدُ متخلّف) تُترَك الحروفُ المكتوبةُ ولا تُمحى بإعادةِ رسم.
+    if (query != _appliedQuery) {
+      _appliedQuery = query;
+      if (searchCtl.text != query) {
+        searchCtl.text = query;
+      }
     }
 
     // م170 — العيادات المؤرشفة (اسمٌ قديم بعد تعديل «للجديد فقط») تبقى
@@ -723,8 +778,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                       ),
                     ),
                   ),
-                  onChanged: (v) =>
-                      ref.read(patientSearchProvider.notifier).state = v,
+                  onChanged: _onSearchChanged,
                   // م384 — الإرسالُ (Enter أو مسحةُ قارئ USB) يجرّب الرقمَ
                   //  أوّلاً. وإن لم يكن رقماً **فلا شيءَ يحدث** ويبقى بحثُ
                   //  الأسماء كما كان حرفياً — الميزةُ تُضاف ولا تحلّ محلَّ شيء.
@@ -737,7 +791,9 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                       // يُفرَّغ الحقلُ بعد استهلاكِ الرقم: فلا يبقى رقمُ
                       // المريض السابق فيه فيُرشِّح القائمةَ إلى فراغ، ولا
                       // تلتصق مسحتان.
+                      _searchDebounce?.cancel();
                       searchCtl.clear();
+                      _appliedQuery = '';
                       ref.read(patientSearchProvider.notifier).state = '';
                     },
                   ),
