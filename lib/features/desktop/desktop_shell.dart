@@ -148,6 +148,9 @@ class DesktopShell extends ConsumerWidget {
       // م432 — يكتب يومَ العرض الموحّد (viewDayProvider) لا الشهرَ وحدَه —
       // فيتبعه الدفترُ والماليةُ والمصروفاتُ والمختبراتُ معاً.
       ref.read(viewDayProvider.notifier).state = ymdOf(picked);
+      // بند 5 — توأمُ الهاتف: دفترُ اليومِ (زياراتُه وزرُّ +) يتبع يومَ
+      // الهيدرِ المختارَ أيضاً.
+      ref.read(ledgerDayProvider.notifier).state = ymdOf(picked);
     }
   }
 

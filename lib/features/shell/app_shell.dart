@@ -306,6 +306,10 @@ class AppShellScreen extends ConsumerWidget {
     );
     if (picked != null) {
       ref.read(viewDayProvider.notifier).state = ymdOf(picked);
+      // بند 5 — يومُ الهيدرِ يقود دفترَ اليومِ أيضاً: زياراتُ ذلك اليومِ
+      // تظهر في «إدخال اليوم»، وزرُّ + يفتح به (كان الدفترُ على يومِه
+      // الخاصِّ فلا يتأثّر بالهيدرِ إطلاقاً).
+      ref.read(ledgerDayProvider.notifier).state = ymdOf(picked);
     }
   }
 

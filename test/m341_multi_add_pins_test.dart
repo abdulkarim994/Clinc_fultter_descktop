@@ -24,8 +24,8 @@
 /// ## ما يحرسه هذا الملف
 ///
 /// §أ «حفظ وإضافة أخرى» يحفظ **ولا يُغلق** ويُفرغ الاسمَ — على الجهازين.
-/// §ب بلا تثبيتٍ يعود التاريخُ إلى اليوم بعد الحفظ (السلوكُ القديم حرفاً).
-/// §ج مع تثبيت التاريخ يبقى التاريخُ المختار بعد الحفظ **وبعد إعادة الفتح**.
+/// §ب-ج (بند 2 — يُلغي مشبكَ التاريخ): التاريخُ المختارُ يبقى دائماً بعد
+/// الحفظ — بلا تثبيتٍ ولا دبوسٍ — وتثبيتُ الجلسةِ عند الفتحِ باقٍ.
 /// §د مع تثبيت العيادة تبقى العيادةُ المختارة بعد إعادة الفتح.
 library;
 
@@ -246,16 +246,44 @@ void main() {
   });
 
   // ══════════════════════════════════════════════════════════════════════
-  group('م341/ب-ج — تثبيتُ التاريخ', () {
-    testWidgets('🔴 بلا تثبيت: التاريخُ يعود إلى اليوم بعد الحفظ (القديمُ حرفاً)',
+  // بند 2 (يُلغي مشبكَ التاريخِ بأمرٍ صريح): التاريخُ المختارُ يبقى دائماً
+  // للنموذجِ التالي — بلا تثبيتٍ ولا دبوس. تثبيتُ الجلسةِ عند الفتحِ (م443)
+  // باقٍ كما هو.
+  group('م341/ب-ج — التاريخُ يبقى دائماً (بلا دبوس)', () {
+    testWidgets('🔴 بلا تثبيت: التاريخُ المختارُ يبقى بعد «حفظ وإضافة أخرى»',
         (t) async {
       await boot(t, desktop: false);
-      // نُثبّت التاريخَ عبر حالة الجلسة **بلا** مشبك — فيُهمَل.
-      appContainer(t).read(recordEntryPinsProvider.notifier).state =
-          const RecordEntryPins(date: '2026-08-01', pinDate: false);
-      await openPhoneSheet(t);
-      expect(shownDate(t), isNot(contains('2026/08/01')),
-          reason: 'تاريخٌ غيرُ مثبَّتٍ لا يُستعاد');
+      // ورقةٌ مفتوحةٌ بيومٍ سابق (كأنّ المستخدمَ اختاره في الحقل).
+      final sheet = ProviderContainer(overrides: ov());
+      addTearDown(sheet.dispose);
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: sheet,
+          child: MaterialApp(
+            home: Scaffold(
+              body: AddRecordScreen(
+                  compact: true, initialDate: '2026-08-01'),
+            ),
+          ),
+        ),
+      );
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      expect(shownDate(t), contains('2026/08/01'));
+      expect(find.byKey(const Key('rec-pin-date')), findsNothing,
+          reason: '🔴 بند 2 — دبوسُ التاريخِ يجب أن يكون غائباً');
+      await fillMinimal(t, 'مريض بتاريخ سابق');
+      await t.ensureVisible(find.byKey(const Key('rec-save-more')));
+      await t.tap(find.byKey(const Key('rec-save-more')));
+      await t.pumpAndSettle();
+      final incomeDoc = find.byKey(const Key('income-day-doc'));
+      if (incomeDoc.evaluate().isNotEmpty) {
+        await t.tap(incomeDoc);
+        await t.pumpAndSettle();
+      }
+      expect(find.byType(AddRecordScreen), findsOneWidget);
+      expect(shownDate(t), contains('2026/08/01'),
+          reason: '🔴 بند 2 — التاريخُ عاد إلى اليوم رغم بقائه المطلوب');
     });
 
     testWidgets('🔴 مع التثبيت: التاريخُ المختارُ يبقى بعد الحفظ وبعد إعادة الفتح',
@@ -266,8 +294,8 @@ void main() {
       await openPhoneSheet(t);
       expect(shownDate(t), contains('2026/08/01'),
           reason: '🔴 التاريخُ المثبَّتُ لم يُستعاد عند الفتح');
-      final pin = find.byKey(const Key('rec-pin-date'));
-      expect(pin, findsOneWidget, reason: '🔴 لا مشبكَ للتاريخ في الشاشة');
+      // بند 2 — الدبوسُ أُزيل من الحقل (والتثبيتُ عند الفتحِ باقٍ).
+      expect(find.byKey(const Key('rec-pin-date')), findsNothing);
 
       await fillMinimal(t, 'مريض بتاريخ قديم');
       await t.ensureVisible(find.byKey(const Key('rec-save-more')));
@@ -291,17 +319,21 @@ void main() {
           reason: 'السجلُّ حُفظ بالتاريخ المثبَّت');
     });
 
-    testWidgets('نقرةُ المشبك تُثبّت وتُطلق، والحالةُ في الجلسة', (t) async {
+    testWidgets('بند 2 — لا مشبكَ للتاريخِ، ومشبكُ العيادةِ يعمل', (t) async {
       await boot(t, desktop: false);
       await openPhoneSheet(t);
-      final pin = find.byKey(const Key('rec-pin-date'));
-      await t.ensureVisible(pin);
-      await t.tap(pin);
+      expect(find.byKey(const Key('rec-pin-date')), findsNothing,
+          reason: '🔴 بند 2 — دبوسُ التاريخِ يجب أن يكون غائباً');
+      // مشبكُ العيادةِ حاضرٌ ويُثبّت ويُطلق.
+      final clinicPin = find.byKey(const Key('rec-pin-clinic'));
+      expect(clinicPin, findsOneWidget);
+      await t.ensureVisible(clinicPin);
+      await t.tap(clinicPin);
       await t.pumpAndSettle();
-      expect(appContainer(t).read(recordEntryPinsProvider).pinDate, isTrue);
-      await t.tap(pin);
+      expect(appContainer(t).read(recordEntryPinsProvider).pinClinic, isTrue);
+      await t.tap(clinicPin);
       await t.pumpAndSettle();
-      expect(appContainer(t).read(recordEntryPinsProvider).pinDate, isFalse);
+      expect(appContainer(t).read(recordEntryPinsProvider).pinClinic, isFalse);
     });
   });
 
@@ -314,9 +346,13 @@ void main() {
       await openPhoneSheet(t);
       expect(find.byKey(const Key('rec-pin-clinic')), findsOneWidget,
           reason: '🔴 لا مشبكَ للعيادة');
-      final dd = t.widget<DropdownButtonFormField<String>>(
-          find.byKey(const Key('rec-clinic')));
-      expect(dd.initialValue, 'ع2',
+      // بند 3 — الحقلُ ورقةٌ سفليةٌ لا قائمةً منبثقة: النصُّ المعروضُ هو
+      // العيادةُ المثبَّتة.
+      expect(
+          find.descendant(
+              of: find.byKey(const Key('rec-clinic')),
+              matching: find.text('ع2')),
+          findsOneWidget,
           reason: '🔴 العيادةُ عادت إلى الأولى رغم التثبيت');
     });
   });

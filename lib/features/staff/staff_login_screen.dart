@@ -9,7 +9,7 @@ library;
 import '../../core/theme/phone_glass_theme.dart';
 // م432 — يوم العرض الموحّد + تاريخ اليوم الفعلي.
 import '../../core/utils/js_compat.dart' show getCurrentDate;
-import '../records/ledger_day.dart' show viewDayProvider;
+import '../records/ledger_day.dart' show ledgerDayProvider, viewDayProvider;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -54,6 +54,8 @@ class _StaffLoginScreenState extends ConsumerState<StaffLoginScreen> {
     if (!staffCan(user, 'months.nav')) {
       // م432 — يكتب يومَ العرض الموحّد (اليوم الفعلي) لا الشهرَ وحدَه.
       ref.read(viewDayProvider.notifier).state = getCurrentDate();
+      // بند 5 — ودفترُ اليومِ معه (لا يرث يوماً سابقاً من جلسةٍ سابقة).
+      ref.read(ledgerDayProvider.notifier).state = getCurrentDate();
     }
     ref.read(currentStaffProvider.notifier).state = user;
   }
