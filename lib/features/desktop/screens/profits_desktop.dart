@@ -140,10 +140,10 @@ class _DesktopProfitsScreenState
                 underline: const SizedBox.shrink(),
                 isDense: true,
                 borderRadius: BorderRadius.circular(12),
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
-                    color: BrandColors.goldDark),
+                    color: BrandColors.goldText),
                 icon: const Icon(Icons.keyboard_arrow_down_rounded,
                     size: 18, color: BrandColors.goldDark),
                 items: [
@@ -165,10 +165,10 @@ class _DesktopProfitsScreenState
                 underline: const SizedBox.shrink(),
                 isDense: true,
                 borderRadius: BorderRadius.circular(12),
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
-                    color: BrandColors.goldDark),
+                    color: BrandColors.goldText),
                 icon: const Icon(Icons.keyboard_arrow_down_rounded,
                     size: 18, color: BrandColors.goldDark),
                 items: [

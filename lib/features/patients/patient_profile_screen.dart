@@ -110,6 +110,7 @@ import 'quick_visit_sheet.dart' show showQuickVisitSheet;
 import '../settings/analyses3.dart' show triAnalysesEnabled;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../../core/theme/app_theme.dart' show BrandColors;
 
 typedef JMap = Map<String, Object?>;
 
@@ -1173,7 +1174,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           paid,
                           (GlassColors.active(context)
                               ? GlassColors.of(context).green
-                              : const Color(0xFF065F46)),
+                              : (BrandColors.darkMode ? const Color(0xFF34D399) : const Color(0xFF065F46))),
                         ),
                       ),
                       Expanded(
@@ -1922,10 +1923,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                             maxLines: 1,
                                             overflow: TextOverflow.clip,
                                             softWrap: false,
-                                            style: const TextStyle(
+                                            // م476 — نصُّ الزر ورث brandIcon (3.99)
+                                            // فنثبّت حبراً متكيفاً صراحةً.
+                                            style: TextStyle(
                                               fontSize: _identityValueFontSize,
                                               fontWeight:
                                                   _identityValueFontWeight,
+                                              color: GlassColors.of(context)
+                                                  .ink,
                                             ),
                                           ),
                                         ],
@@ -2036,7 +2041,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                     ? GlassColors.of(
                                                         context,
                                                       ).green
-                                                    : const Color(0xFF065F46)),
+                                                    : (BrandColors.darkMode ? const Color(0xFF34D399) : const Color(0xFF065F46))),
                                               ),
                                               const SizedBox(width: 14),
                                               _miniStat(
@@ -2054,9 +2059,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                           ? GlassColors.of(
                                                               context,
                                                             ).green
-                                                          : const Color(
-                                                              0xFF16A34A,
-                                                            )),
+                                                          : (BrandColors.darkMode ? const Color(0xFF4ADE80) : const Color(0xFF16A34A))),
                                               ),
                                               if (stages.isNotEmpty) ...[
                                                 const SizedBox(width: 14),
@@ -2072,9 +2075,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                         ? GlassColors.of(
                                                             context,
                                                           ).green
-                                                        : const Color(
-                                                            0xFF16A34A,
-                                                          )),
+                                                        : (BrandColors.darkMode ? const Color(0xFF4ADE80) : const Color(0xFF16A34A))),
                                                   ),
                                                 ),
                                               ],
@@ -2100,9 +2101,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                       ? GlassColors.of(
                                                           context,
                                                         ).green
-                                                      : const Color(
-                                                          0xFF065F46,
-                                                        )),
+                                                      : (BrandColors.darkMode ? const Color(0xFF34D399) : const Color(0xFF065F46))),
                                                 ),
                                                 _miniDot(),
                                                 _miniStat(
@@ -2120,9 +2119,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                             ? GlassColors.of(
                                                                 context,
                                                               ).green
-                                                            : const Color(
-                                                                0xFF16A34A,
-                                                              )),
+                                                            : (BrandColors.darkMode ? const Color(0xFF4ADE80) : const Color(0xFF16A34A))),
                                                 ),
                                                 if (stages.isNotEmpty) ...[
                                                   _miniDot(),
@@ -2139,9 +2136,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                           ? GlassColors.of(
                                                               context,
                                                             ).green
-                                                          : const Color(
-                                                              0xFF16A34A,
-                                                            )),
+                                                          : (BrandColors.darkMode ? const Color(0xFF4ADE80) : const Color(0xFF16A34A))),
                                                     ),
                                                   ),
                                                 ],
@@ -2197,7 +2192,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                     ? GlassColors.of(context).red
                                     : (GlassColors.active(context)
                                           ? GlassColors.of(context).green
-                                          : const Color(0xFF16A34A));
+                                          : (BrandColors.darkMode ? const Color(0xFF4ADE80) : const Color(0xFF16A34A)));
                                 return Padding(
                                   padding: EdgeInsets.fromLTRB(
                                     14,
@@ -2227,9 +2222,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                       ? GlassColors.of(
                                                           context,
                                                         ).green
-                                                      : const Color(
-                                                          0xFF065F46,
-                                                        )),
+                                                      : (BrandColors.darkMode ? const Color(0xFF34D399) : const Color(0xFF065F46))),
                                                   key: const Key('pp-paid'),
                                                 ),
                                                 _ppStatWide(
@@ -2306,9 +2299,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                                 ? GlassColors.of(
                                                                     context,
                                                                   ).green
-                                                                : const Color(
-                                                                    0xFF16A34A,
-                                                                  )),
+                                                                : (BrandColors.darkMode ? const Color(0xFF4ADE80) : const Color(0xFF16A34A))),
                                                           ),
                                                           const SizedBox(
                                                             width: 5,
@@ -2328,9 +2319,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                                   ? GlassColors.of(
                                                                       context,
                                                                     ).green
-                                                                  : const Color(
-                                                                      0xFF16A34A,
-                                                                    )),
+                                                                  : (BrandColors.darkMode ? const Color(0xFF4ADE80) : const Color(0xFF16A34A))),
                                                             ),
                                                           ),
                                                         ],
@@ -2355,9 +2344,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                       ? GlassColors.of(
                                                           context,
                                                         ).green
-                                                      : const Color(
-                                                          0xFF065F46,
-                                                        )),
+                                                      : (BrandColors.darkMode ? const Color(0xFF34D399) : const Color(0xFF065F46))),
                                                   key: const Key('pp-paid'),
                                                 ),
                                                 _ppStat(
@@ -2414,7 +2401,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                     ? GlassColors.of(
                                                         context,
                                                       ).green
-                                                    : const Color(0xFF16A34A)),
+                                                    : (BrandColors.darkMode ? const Color(0xFF4ADE80) : const Color(0xFF16A34A))),
                                               ),
                                               const SizedBox(width: 4),
                                               Text(
@@ -2431,9 +2418,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                       ? GlassColors.of(
                                                           context,
                                                         ).green
-                                                      : const Color(
-                                                          0xFF16A34A,
-                                                        )),
+                                                      : (BrandColors.darkMode ? const Color(0xFF4ADE80) : const Color(0xFF16A34A))),
                                                 ),
                                               ),
                                             ],
@@ -2691,7 +2676,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
                                   fontSize: 13.5,
-                                  color: GlassColors.of(context).brand900,
+                                  color: GlassColors.of(context).brandText,
                                 ),
                               ),
                             ),
@@ -4295,7 +4280,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     padding: const EdgeInsets.symmetric(horizontal: 6),
     child: Text(
       '•',
-      style: TextStyle(fontSize: 11, color: GlassColors.of(context).faint),
+      style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut2),
     ),
   );
 
@@ -4533,7 +4518,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           color: on
               ? (GlassColors.active(context)
                     ? GlassColors.of(context).brand600
-                    : GlassColors.of(context).goldDark)
+                    // م476 — أبيضٌ على الذهب الداكن كان 4.01؛ نغمقه في الداكن.
+                    : (BrandColors.darkMode
+                          ? const Color(0xFF7A5F22)
+                          : GlassColors.of(context).goldDark))
               : GlassColors.of(context).surface,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(24),
@@ -4637,7 +4625,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               color: r.paid >= r.amount
                                   ? (GlassColors.active(context)
                                         ? GlassColors.of(context).green
-                                        : const Color(0xFF16A34A))
+                                        : (BrandColors.darkMode ? const Color(0xFF4ADE80) : const Color(0xFF16A34A)))
                                   : GlassColors.of(context).red,
                             ),
                           ),
@@ -5585,9 +5573,8 @@ class _Section extends StatelessWidget {
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 13.5,
-                      color: GlassColors.active(context)
-                          ? GlassColors.of(context).brandText
-                          : GlassColors.of(context).brand900,
+                      // م476 — brand900 الثابت كان 1.22 على السطح الداكن.
+                      color: GlassColors.of(context).brandText,
                     ),
                   ),
                 ),

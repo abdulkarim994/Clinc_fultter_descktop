@@ -52,6 +52,7 @@ import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/widgets/double_confirm.dart' show confirmDelete;
 import 'profile_actions.dart' show deletePatientData;
+import '../../core/theme/app_theme.dart' show BrandColors;
 
 /// Capture before opening an editor. A display name / aggregated first phone is
 /// not an exact selection when several registry rows share that name. Leave
@@ -976,7 +977,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                   child: Icon(
                     Icons.filter_alt_outlined,
                     size: 22,
-                    color: GlassColors.of(context).goldDark,
+                    color: BrandColors.goldText,
                   ),
                 ),
               ),
@@ -1085,7 +1086,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).goldDark,
+                      color: BrandColors.goldText,
                     ),
                   ),
                   onTap: () {
@@ -1320,7 +1321,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w900,
-                    color: GlassColors.of(context).goldDark,
+                    color: BrandColors.goldText,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -1738,8 +1739,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                           : Icons.filter_alt_outlined,
                       size: 16,
                       color: debtOnly
-                          ? GlassColors.of(context).red
-                          : GlassColors.of(context).goldDark,
+                          ? BrandColors.redText
+                          : BrandColors.goldText,
                     ),
                   ),
                 ),
@@ -1917,7 +1918,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).goldDark,
+                      color: BrandColors.goldText,
                     ),
                   ),
                   Text(
@@ -2200,7 +2201,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
-                          color: GlassColors.of(context).goldDark,
+                          color: BrandColors.goldText,
                         ),
                       ),
                     ),

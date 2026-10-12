@@ -80,6 +80,7 @@ import 'package:url_launcher/url_launcher.dart'
 import '../../core/app_version.dart'
     show appVersion, blockedByMinVersion; // م273/و-3
 import '../../data/sync/transport.dart' show NotificationsTransport;
+import '../../core/theme/app_theme.dart' show BrandColors;
 
 // ثوابت توقيت الترحيب — حرفياً من الأصل (تنسيق الحركة فقط؛ التحميل حقيقي).
 const _fadeInDelay = Duration(milliseconds: 300); // FADE_IN_DELAY_MS
@@ -87,13 +88,22 @@ const _minRead = Duration(milliseconds: 2800); // MIN_READ_MS
 const _fadeOut = Duration(milliseconds: 500); // FADE_OUT_MS
 
 // ── لوحة الهوية (main.css :root) ────────────────────────────────────────────
-const _goldL = Color(0xFFE4CA85); // --gold-l
+// م476 — ثوابت الهوية صارت متكيّفة: الأصل الفاتح محفوظ في *Light،
+// وتُستعمل صيغٌ فاتحة في الوضع الداكن لتفادي السقوط تحت حدّ 4.5:1.
+const _goldLLight = Color(0xFFE4CA85); // --gold-l
 const _gold = Color(0xFFC9A24B); // --gold
-const _goldD = Color(0xFF9C7A2E); // --gold-d
-const _brand700 = Color(0xFF114A38); // --brand-700
-const _brand = Color(0xFF1B5E47); // --brand
-const _ink = Color(0xFF0F2A20); // --ink
-const _softRed = Color(0xFFF87171); // pg-del
+const _goldDLight = Color(0xFF9C7A2E); // --gold-d
+const _brand700Light = Color(0xFF114A38); // --brand-700
+const _brandLight = Color(0xFF1B5E47); // --brand
+const _inkLight = Color(0xFF0F2A20); // --ink
+const _softRedLight = Color(0xFFF87171); // pg-del
+
+Color get _goldL => BrandColors.darkMode ? const Color(0xFFE8C77A) : _goldLLight;
+Color get _goldD => BrandColors.darkMode ? const Color(0xFFE8C77A) : _goldDLight;
+Color get _brand700 => BrandColors.darkMode ? const Color(0xFF7FC8A9) : _brand700Light;
+Color get _brand => BrandColors.darkMode ? const Color(0xFF7FC8A9) : _brandLight;
+Color get _ink => BrandColors.darkMode ? const Color(0xFFEAF3EE) : _inkLight;
+Color get _softRed => BrandColors.darkMode ? const Color(0xFFFF8A80) : _softRedLight;
 
 typedef _SetupRateWindow = ({String from, String through});
 
@@ -2303,10 +2313,15 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         decoration: GlassColors.active(context)
             ? null
             : BoxDecoration(
-                color: Colors.white,
+                // م476 — البطاقة تتبع الثيم (بيضاء فاتحاً، داكنة في الداكن).
+                color: BrandColors.darkMode
+                    ? BrandColors.surfaceDark
+                    : Colors.white,
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(
-                  color: const Color.fromRGBO(20, 80, 59, .12),
+                  color: BrandColors.darkMode
+                      ? const Color.fromRGBO(255, 255, 255, .08)
+                      : const Color.fromRGBO(20, 80, 59, .12),
                 ),
                 boxShadow: const [
                   BoxShadow(
@@ -3328,7 +3343,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         fontSize: 15,
         color:
             (GlassColors.active(context) ? GlassColors.of(context).ink : _ink)
-                .withValues(alpha: .5),
+                .withValues(alpha: BrandColors.darkMode ? .62 : .5),
       ),
       filled: true,
       fillColor: (GlassColors.active(context)
@@ -3442,7 +3457,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           disabledBackgroundColor: GlassColors.of(
             context,
           ).gold.withValues(alpha: .08),
-          foregroundColor: GlassColors.of(context).brand600,
+          foregroundColor: GlassColors.of(context).brandText,
           disabledForegroundColor: GlassColors.of(
             context,
           ).brand600.withValues(alpha: .55),
@@ -3547,7 +3562,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           key: const Key('gate-logout'),
           style: TextButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            foregroundColor: GlassColors.of(context).brand600,
+            foregroundColor: GlassColors.of(context).brandText,
             textStyle: const TextStyle(
               fontFamily: 'Qomra',
               fontFamilyFallback: ['Cairo'],

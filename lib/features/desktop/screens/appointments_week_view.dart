@@ -677,7 +677,7 @@ class _WeekNav extends StatelessWidget {
           key: const Key('appt-week-today'),
           style: OutlinedButton.styleFrom(
               visualDensity: VisualDensity.compact,
-              foregroundColor: BrandColors.brand700,
+              foregroundColor: BrandColors.brandText,
             ),
           onPressed: onToday,
           icon: const Icon(Icons.today_rounded, size: 15),
@@ -700,7 +700,7 @@ class _WeekNav extends StatelessWidget {
             style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w800,
-                color: BrandColors.brand700,
+                color: BrandColors.brandText,
               ),
           ),
         ),
@@ -729,10 +729,10 @@ class _WeekNav extends StatelessWidget {
                 ),
                   child: Text(
                     '$zoomPct% ⟲',
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
-                      color: BrandColors.goldDark,
+                      color: BrandColors.goldText,
                     ),
                   ),
               ),
@@ -813,7 +813,7 @@ class _DayHeaderCell extends StatelessWidget {
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w800,
-              color: isToday ? BrandColors.goldDark : BrandColors.brand700,
+              color: isToday ? BrandColors.goldText : BrandColors.brandText,
             ),
           ),
           const SizedBox(height: 1),
@@ -823,7 +823,7 @@ class _DayHeaderCell extends StatelessWidget {
             style: TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.w700,
-              color: isToday ? BrandColors.goldDark : BrandColors.mut2,
+              color: isToday ? BrandColors.goldText : BrandColors.mut2,
             ),
           ),
         ],
@@ -1543,7 +1543,7 @@ class _ApptCardWidgetState extends State<_ApptCardWidget> {
                             Icons.repeat_rounded,
                             key: Key('appt-week-recur-${a['id']}'),
                             size: 10,
-                            color: BrandColors.goldDark,
+                            color: BrandColors.goldText,
                           ),
                         const SizedBox(width: 2),
                       ],
@@ -1766,7 +1766,7 @@ class _DetailsDialog extends StatelessWidget {
                   child: Icon(
                     isRecurring ? Icons.repeat_rounded : Icons.event_rounded,
                     size: 20,
-                    color: BrandColors.goldDark,
+                    color: BrandColors.goldText,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -1845,7 +1845,7 @@ class _DetailsDialog extends StatelessWidget {
                     _chip(
                       'SMS',
                       Icons.sms_rounded,
-                      BrandColors.goldDark,
+                      BrandColors.goldText,
                       key: Key('appt-week-sms-$id'),
                       onTap: () => actions.launch(
                         'sms:$phone?body=${Uri.encodeComponent(smsReminderText(a, actions.centerName))}',
@@ -1945,7 +1945,7 @@ class _DetailsDialog extends StatelessWidget {
                   child: OutlinedButton.icon(
                     key: Key('appt-week-copy-$id'),
                     style: OutlinedButton.styleFrom(
-                        foregroundColor: BrandColors.brand700,
+                        foregroundColor: BrandColors.brandText,
                         visualDensity: VisualDensity.compact,
                       ),
                     onPressed: () {
@@ -2010,7 +2010,7 @@ class _DetailsDialog extends StatelessWidget {
                   child: TextButton.icon(
                     key: Key('appt-week-series-$id'),
                     style: TextButton.styleFrom(
-                      foregroundColor: BrandColors.goldDark,
+                      foregroundColor: BrandColors.goldText,
                     ),
                     onPressed: () {
                       close();

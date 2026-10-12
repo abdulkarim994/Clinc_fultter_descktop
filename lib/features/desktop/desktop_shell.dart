@@ -862,7 +862,7 @@ class _SidebarItemState extends State<_SidebarItem> {
                   size: 21,
                   color: active
                       ? _DesktopSidebar._gold
-                      : const Color.fromRGBO(15, 42, 32, .55),
+                      : BrandColors.mut,
                 ),
               ),
               if (!widget.collapsed) ...[
@@ -877,7 +877,7 @@ class _SidebarItemState extends State<_SidebarItem> {
                       fontWeight:
                           active ? FontWeight.w800 : FontWeight.w600,
                       color: active
-                          ? const Color(0xFF1B5E47)
+                          ? BrandColors.brandText
                           : BrandColors.mut,
                     ),
                   ),

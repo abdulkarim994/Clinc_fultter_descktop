@@ -1521,7 +1521,7 @@ class _PanelHeader extends StatelessWidget {
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w800,
-                color: BrandColors.brand600,
+                color: BrandColors.brandText,
               ),
             ),
           ),
@@ -1772,7 +1772,7 @@ class _ToolsMenu extends StatelessWidget {
           child: Icon(
             debtOnly ? Icons.filter_alt_rounded : Icons.filter_alt_outlined,
             size: 17,
-            color: debtOnly ? BrandColors.red : BrandColors.goldDark,
+            color: debtOnly ? BrandColors.redText : BrandColors.goldText,
           ),
         ),
       ),
@@ -2301,10 +2301,10 @@ class _ClinicCard extends StatelessWidget {
                 Text(
                   '${n(card.income)} $currency',
                   textDirection: TextDirection.ltr,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w900,
-                    color: BrandColors.goldDark,
+                    color: BrandColors.goldText,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),

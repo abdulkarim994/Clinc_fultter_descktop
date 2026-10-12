@@ -1079,8 +1079,13 @@ class _ShellTabBar extends ConsumerWidget {
   /// وضع «أسفل» يضيف ظل الأصل العلوي (tabbar-bottom).
   final bool bottom;
 
-  static const _ink72 = Color.fromRGBO(15, 42, 32, .72); // .tab-b
-  static const _brand = Color(0xFF1B5E47); // .tab-b.on
+  // م476 — يتكيّفان مع سطح الشريط: الداكن يستقبل حبراً فاتحاً.
+  static Color get _ink72 => BrandColors.darkMode
+      ? const Color(0xC9EAF3EE)
+      : const Color.fromRGBO(15, 42, 32, .72); // .tab-b
+  static Color get _brand => BrandColors.darkMode
+      ? const Color(0xFF7FC8A9)
+      : const Color(0xFF1B5E47); // .tab-b.on
   static const _gold = Color(0xFFC9A24B);
 
   static void _selectTab(WidgetRef ref, ShellTab tab) {
@@ -1146,13 +1151,22 @@ class _ShellTabBar extends ConsumerWidget {
     }
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white, // --surface
+        // م476 — سطحُ الشريط يتبع الثيم (داكنٌ في الوضع الداكن).
+        color: BrandColors.darkMode ? BrandColors.surfaceDark : Colors.white,
         border: bottom
-            ? const Border(
-                top: BorderSide(color: Color.fromRGBO(27, 94, 71, .1)),
+            ? Border(
+                top: BorderSide(
+                  color: BrandColors.darkMode
+                      ? const Color.fromRGBO(255, 255, 255, .08)
+                      : const Color.fromRGBO(27, 94, 71, .1),
+                ),
               )
-            : const Border(
-                bottom: BorderSide(color: Color.fromRGBO(20, 80, 59, .08)),
+            : Border(
+                bottom: BorderSide(
+                  color: BrandColors.darkMode
+                      ? const Color.fromRGBO(255, 255, 255, .08)
+                      : const Color.fromRGBO(20, 80, 59, .08),
+                ),
               ),
         boxShadow: bottom
             ? const [

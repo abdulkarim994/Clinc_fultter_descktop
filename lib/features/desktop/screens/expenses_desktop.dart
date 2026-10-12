@@ -273,7 +273,7 @@ class _DeskExpensesSidebar extends ConsumerWidget {
                   padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
                   child: Row(children: [
                     Icon(Icons.pie_chart_outline_rounded,
-                        size: 14, color: BrandColors.brand600),
+                        size: 14, color: BrandColors.brandText),
                     const SizedBox(width: 6),
                     Text('ملخّص الأقسام',
                         style: TextStyle(
@@ -292,7 +292,7 @@ class _DeskExpensesSidebar extends ConsumerWidget {
                         label: 'الرواتب',
                         value: salariesTotal,
                         cur: cur,
-                        color: BrandColors.brand600),
+                        color: BrandColors.brandText),
                     // باقي الأقسام.
                     for (final entry in catTotals.entries)
                       _CatRow(
@@ -300,7 +300,7 @@ class _DeskExpensesSidebar extends ConsumerWidget {
                           label: entry.key.label,
                           value: entry.value,
                           cur: cur,
-                          color: BrandColors.goldDark),
+                          color: BrandColors.goldText),
                   ]),
                 ),
               ],

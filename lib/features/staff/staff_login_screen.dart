@@ -299,6 +299,9 @@ class _StaffLoginScreenState extends ConsumerState<StaffLoginScreen> {
                     key: const Key('staff-enter'),
                     style: FilledButton.styleFrom(
                       backgroundColor: GlassColors.of(context).brand600,
+                      // م476 — نصٌ أبيضٌ محدَّد صراحةً: onPrimary الداكن كان
+                      // يقع على خلفيةٍ خضراءٍ داكنة (تباين 1.92 في الوضع الداكن).
+                      foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 13),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(26),

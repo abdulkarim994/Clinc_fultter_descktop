@@ -50,6 +50,7 @@ import 'appointments_table.dart' show appointmentsTableProvider;
 import 'appointments_logic.dart';
 import 'appt_lifecycle.dart' hide JMap;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../../core/theme/app_theme.dart' show BrandColors;
 
 // Presentation-only status tones: keep lifecycle values and classic colors intact.
 Color _glassApptStatusColor(BuildContext context, Object? raw) {
@@ -718,7 +719,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
               style: OutlinedButton.styleFrom(
                   foregroundColor: (GlassColors.active(context)
                       ? GlassColors.of(context).orange
-                      : const Color(0xFFB45309)),
+                      : (BrandColors.darkMode ? BrandColors.orangeText : const Color(0xFFB45309))),
                   side: BorderSide(
                     color: (GlassColors.active(context)
                         ? GlassColors.of(context).orange
@@ -754,7 +755,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                           ? GlassColors.of(context).brandText
                           : (GlassColors.active(context)
                                 ? GlassColors.of(context).brandText
-                                : GlassColors.of(context).brand700)),
+                                : GlassColors.of(context).brandText)),
                     ),
                   ),
                   const SizedBox(height: 5),
@@ -870,7 +871,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     fontWeight: FontWeight.w900,
                   color: (GlassColors.active(context)
                       ? GlassColors.of(context).brandText
-                      : GlassColors.of(context).brand700),
+                      : GlassColors.of(context).brandText),
                 ),
               ),
           )
@@ -921,7 +922,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                 ? GlassColors.of(context).goldDark
                                 : (GlassColors.active(context)
                                       ? GlassColors.of(context).brandText
-                                      : GlassColors.of(context).brand700),
+                                      : GlassColors.of(context).brandText),
                   ),
                         ),
                       ),
@@ -934,7 +935,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                   ? GlassColors.of(context).brandText
                                   : (GlassColors.active(context)
                                         ? GlassColors.of(context).brandText
-                                        : GlassColors.of(context).brand700)),
+                                        : GlassColors.of(context).brandText)),
                       ),
                     ],
                   ),
@@ -987,7 +988,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   color: on
                       ? (GlassColors.active(context)
                             ? GlassColors.of(context).brandText
-                            : GlassColors.of(context).brand700)
+                            : GlassColors.of(context).brandText)
                       : GlassColors.of(context).ink,
                 ),
           ),
@@ -1055,7 +1056,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       ),
       child: TabBar(
         controller: _tabCtl,
-        labelColor: GlassColors.of(context).brand700,
+        labelColor: GlassColors.of(context).brandText,
         unselectedLabelColor: GlassColors.of(context).mut,
         labelStyle: const TextStyle(
           fontSize: 12.5,
@@ -1114,7 +1115,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                               ? GlassColors.of(context).brandText
                               : (GlassColors.active(context)
                                     ? GlassColors.of(context).brandText
-                                    : GlassColors.of(context).brand700)),
+                                    : GlassColors.of(context).brandText)),
                         ),
                     ),
                   ),
@@ -1212,7 +1213,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     style: OutlinedButton.styleFrom(
                         foregroundColor: (GlassColors.active(context)
                             ? GlassColors.of(context).orange
-                            : const Color(0xFFB45309)),
+                            : (BrandColors.darkMode ? BrandColors.orangeText : const Color(0xFFB45309))),
                         side: BorderSide(
                           color: (GlassColors.active(context)
                               ? GlassColors.of(context).orange
@@ -1276,9 +1277,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                               ? GlassColors.of(
                                                   context,
                                                 ).brandText
-                                              : GlassColors.of(
-                                                  context,
-                                                ).brand700)),
+                                              : GlassColors.of(context).brandText)),
                                   ),
                                 ),
                               ),
@@ -1549,8 +1548,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                             color: dayDiff(e.key) == 0
                                   ? (GlassColors.active(context)
                                         ? GlassColors.of(context).orange
-                                        : const Color(0xFFB45309))
-                                : GlassColors.of(context).brand700,
+                                        : (BrandColors.darkMode ? BrandColors.orangeText : const Color(0xFFB45309)))
+                                : GlassColors.of(context).brandText,
                           ),
                         ),
                       ),
@@ -1600,7 +1599,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                         fontWeight: FontWeight.w700,
                                       color: (GlassColors.active(context)
                                           ? GlassColors.of(context).brandText
-                                          : GlassColors.of(context).brand700),
+                                          : GlassColors.of(context).brandText),
                                     ),
                                   ),
                                 // م165ب — أغمق للقراءة والتوقيت أبرز.
@@ -1621,9 +1620,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                                         ? GlassColors.of(
                                                             context,
                                                           ).brandText
-                                                        : GlassColors.of(
-                                                            context,
-                                                          ).brand700)),
+                                                        : GlassColors.of(context).brandText)),
                                             ),
                                       )
                                     else
@@ -1779,7 +1776,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                 fontSize: 9.5,
                                 fontWeight: FontWeight.w800,
                                 color: selected
-                                    ? GlassColors.of(context).brand700
+                                    ? GlassColors.of(context).brandText
                                 : Colors.white,
                           ),
                         ),
@@ -1877,10 +1874,10 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   color: isBreak
                     ? (GlassColors.active(context)
                           ? GlassColors.of(context).orange
-                          : const Color(0xFFB45309))
+                          : (BrandColors.darkMode ? BrandColors.orangeText : const Color(0xFFB45309)))
                     : (GlassColors.active(context)
                           ? GlassColors.of(context).brandText
-                          : GlassColors.of(context).brand700),
+                          : GlassColors.of(context).brandText),
               ),
             ),
           ),
@@ -2014,7 +2011,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                 fontWeight: FontWeight.w800,
                                 color: (GlassColors.active(context)
                                     ? GlassColors.of(context).brandText
-                                    : GlassColors.of(context).brand700),
+                                    : GlassColors.of(context).brandText),
                               ),
                             ),
                         const SizedBox(height: 1),
@@ -2352,7 +2349,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     icon: Icons.edit_rounded,
                         color: (GlassColors.active(context)
                             ? GlassColors.of(context).brandText
-                            : GlassColors.of(context).brand700),
+                            : GlassColors.of(context).brandText),
                     label: 'تعديل',
                     onTap: () {
                       Navigator.pop(sheetCtx);
@@ -2367,7 +2364,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     icon: Icons.copy_rounded,
                         color: (GlassColors.active(context)
                             ? GlassColors.of(context).brandText
-                            : GlassColors.of(context).brand700),
+                            : GlassColors.of(context).brandText),
                     label: 'نسخ الموعد',
                     onTap: () {
                       Navigator.pop(sheetCtx);
@@ -2900,7 +2897,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                   ? GlassColors.of(context).brandText
                                   : (GlassColors.active(context)
                                         ? GlassColors.of(context).brandText
-                                        : GlassColors.of(context).brand700)),
+                                        : GlassColors.of(context).brandText)),
                             ),
                       )
                     else
@@ -2944,9 +2941,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                                   ? GlassColors.of(
                                                       context,
                                                     ).brandText
-                                                  : GlassColors.of(
-                                                      context,
-                                                    ).brand700),
+                                                  : GlassColors.of(context).brandText),
                                       ),
                                     ),
                             ),
@@ -3319,12 +3314,12 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     final color = disabled
         ? (GlassColors.active(context)
               ? GlassColors.of(context).orange
-              : const Color(0xFFB45309))
+              : (BrandColors.darkMode ? BrandColors.orangeText : const Color(0xFFB45309)))
         : busy
             ? GlassColors.of(context).mut2
         : (GlassColors.active(context)
               ? GlassColors.of(context).brandText
-              : GlassColors.of(context).brand700);
+              : GlassColors.of(context).brandText);
     return InkWell(
       key: key,
       borderRadius: BorderRadius.circular(9),
