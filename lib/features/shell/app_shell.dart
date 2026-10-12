@@ -12,7 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
-import 'sync_progress_chip.dart' show SyncProgressChip;
+import 'sync_name_swap.dart' show SyncNameSwap;
 import '../auth/clinic_pick_dialog.dart' show maybeShowClinicPick;
 import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../../core/locked_services.dart'
@@ -595,10 +595,10 @@ class AppShellScreen extends ConsumerWidget {
                       // والاسمُ يتقلّص حول نصّه (Flexible لا Expanded) فلا
                       // يدفعها بعيداً مهما قصر الاسم.
                       Flexible(
-                        child: Text(
-                          centerName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        // م-تبديل: التقدّمُ مكانَ الاسمِ (fade) — الأسلوبُ
+                        // نفسُه حرفياً، والعتبةُ تُخفي الفروقاتِ التافهة.
+                        child: SyncNameSwap(
+                          name: centerName,
                           style: const TextStyle(
                             color: BrandColors.goldLight,
                             fontWeight: FontWeight.w700,
@@ -635,7 +635,8 @@ class AppShellScreen extends ConsumerWidget {
                                   ),
                     ),
                   ),
-                const SyncProgressChip(fontSize: 11, endPadding: 6),
+                // م-تبديل: أُزيلت الشريحةُ المستقلّةُ من هنا — التقدّمُ
+                // صار مكانَ الاسمِ (SyncNameSwap أعلاه) فلا وميضَ بجانبَ الزر.
                 _HdrCircleBtn(
                   tooltip: 'مزامنة',
                   icon: Icons.sync_rounded,
@@ -842,10 +843,11 @@ class _GlassShellHeader extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      centerName,
+                    // م-تبديل: توأمُ الكلاسيكي — التقدّمُ مكانَ الاسمِ
+                    // بالأسلوبِ نفسِه حرفياً.
+                    child: SyncNameSwap(
+                      name: centerName,
                       maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: colors.ink,
                         fontSize: 14,
