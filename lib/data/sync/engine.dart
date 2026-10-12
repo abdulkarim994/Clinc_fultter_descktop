@@ -22,6 +22,8 @@ import 'db_sync.dart';
 import 'feature_flags.dart';
 import 'pull.dart';
 import 'push.dart';
+import 'active_bootstrap.dart' show runActiveBootstrap;
+import 'server_search.dart' show ServerSearchPage, fetchServerSearchPage;
 import 'recent_bootstrap.dart' show runRecentBootstrap, runTailBootstrap;
 import 'transport.dart' show ColdPatientReadTransport, PullRow;
 
@@ -84,6 +86,13 @@ class EngineStatus {
   /// قرارِ مزامنة (المؤشّرُ الدائمُ `cursor` وحده).
   final int? syncedTotal;
 }
+
+/// م475/و-3 — مفاتيحُ الملفات القديمة الجارية الآن (للمؤشّر وعدم التكرار).
+final Set<String> coldHistoryInFlight = <String>{};
+
+/// بادئةُ وسم آخر جلبٍ لملف مريض في `meta`، ونافذةُ صلاحيته (ساعة).
+const coldHistMetaPrefix = 'cold_hist.';
+const coldHistTtlMs = 60 * 60 * 1000;
 
 class SyncEngine {
   SyncEngine(this.ctx, {int? pollBaseMs, int Function()? idleCapMs})
@@ -261,6 +270,16 @@ class SyncEngine {
       // بالدفعة الأخيرة، فمن يدفع أولاً كان يفقد تعديله إذا دفع الآخر
       // لقطةً أقدم بعده. بالسحب أولاً يُدمج ما على الخادم حقلاً بحقل في
       // صفنا المحلي، ثم نَدفع **النتيجة المدموجة** — فلا يُمسح عمل أحد.
+      // م475 — المرضى النشطون أولاً (مرّةً للجهاز): قبل السحب الكامل كي
+      // تظهر قائمتهم فوراً. المؤشّرُ لا يُمسّ — السحبُ العاديُّ يكمل بعده.
+      // لا يرمي أبداً (أفضلُ جهد).
+      try {
+        final ab = await runActiveBootstrap(ctx);
+        if (ab > 0) {
+          merged += ab;
+          _syncedTotal += ab;
+        }
+      } catch (_) {/* تخطٍّ — السحبُ العاديُّ يغطّي */}
       final pl = await _withTimeout(
           pullOnce(ctx,
               budgetMs: pullBudgetMs, maxPages: pullMaxPagesPerCycle),
@@ -460,21 +479,82 @@ class SyncEngine {
       if (!ctx.isOnline()) return 0;
       final t = ctx.transport;
       if (t is! ColdPatientReadTransport) return 0;
-      final found = await (t as ColdPatientReadTransport)
-          .fetchPatientHistory(key: key, name: name);
-      if (found.isEmpty) return 0;
-      var merged = 0;
+      final memKey = (key ?? '').trim().isNotEmpty ? key!.trim() : name!.trim();
+      // م475/و-3 — لا جلبَ مزدوجاً لمريضٍ جارٍ، ولا إعادةَ جلبٍ ضمن نافذة
+      // الصلاحية (تُخزَّن محلياً في meta بوسمِ الوقت، فتبقى دون اتصال).
+      if (coldHistoryInFlight.contains(memKey)) return 0;
+      if (_coldHistoryFresh(memKey)) return 0;
+      coldHistoryInFlight.add(memKey);
       try {
-        merged = mergePage(ctx, found);
-      } catch (_) {/* دُمج ما دُمج */}
-      if (merged > 0) {
-        _notifyProjection((merged: merged, reason: 'cold-history'));
+        final found = await (t as ColdPatientReadTransport)
+            .fetchPatientHistory(key: key, name: name);
+        if (found.isEmpty) {
+          _markColdHistory(memKey);
+          return 0;
+        }
+        var merged = 0;
+        try {
+          merged = mergePage(ctx, found);
+        } catch (_) {/* دُمج ما دُمج */}
+        _markColdHistory(memKey);
+        if (merged > 0) {
+          _notifyProjection((merged: merged, reason: 'cold-history'));
+        }
+        return merged;
+      } finally {
+        coldHistoryInFlight.remove(memKey);
       }
-      return merged;
     } catch (_) {
       return 0;
     }
   }
+
+  /// م475/ه-2 — صفحةُ بحثٍ خادميٍّ مقسَّمٍ (اسم/هاتف/رقم ملف)، تُدمَج محلياً.
+  /// لا ترمي أبداً (تعيد صفحةً فارغةً عند أيِّ عطل).
+  Future<ServerSearchPage> searchServerPatients({
+    required String query,
+    String? afterId,
+    int limit = 25,
+  }) async {
+    try {
+      if (!isColdNameSearchEnabled()) {
+        return const ServerSearchPage(
+            rows: [], hasMore: false, lastId: null, merged: 0);
+      }
+      final page = await fetchServerSearchPage(ctx,
+          query: query, afterId: afterId, limit: limit);
+      if (page.merged > 0) {
+        _notifyProjection((merged: page.merged, reason: 'server-search'));
+      }
+      return page;
+    } catch (_) {
+      return const ServerSearchPage(
+          rows: [], hasMore: false, lastId: null, merged: 0);
+    }
+  }
+
+  /// م475/و-3 — وسمُ آخرِ جلبٍ لملفِ مريضٍ في `meta` (`cold_hist.<key>`).
+  void _markColdHistory(String memKey) {
+    try {
+      setMetaValue(ctx.db, '$coldHistMetaPrefix$memKey',
+          '${DateTime.now().millisecondsSinceEpoch}');
+    } catch (_) {/* وسمٌ ضائعٌ = جلبٌ إضافيٌّ آمن */}
+  }
+
+  bool _coldHistoryFresh(String memKey) {
+    try {
+      final v = getMetaValue(ctx.db, '$coldHistMetaPrefix$memKey');
+      final at = int.tryParse('${v ?? ''}');
+      if (at == null) return false;
+      return DateTime.now().millisecondsSinceEpoch - at < coldHistTtlMs;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// م475/و-3 — هل ملفُ المريض قيد الجلب الآن؟ (لمؤشّر التحميل في الواجهة).
+  bool isColdHistoryLoading(String key) =>
+      coldHistoryInFlight.contains(key.trim());
 
   /// Re-arm quarantined rows then reconcile.
   ///

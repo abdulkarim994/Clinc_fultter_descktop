@@ -9,6 +9,7 @@
 ///     مع ترقيم keyset على (txid, server_seq)
 library;
 
+import '../../core/utils/ar_normalize.dart' show normPhone;
 import 'hlc.dart' show isNewer, kMaxClockDriftMs;
 import 'transport.dart';
 
@@ -50,7 +51,9 @@ class FakeSyncServer
         SyncTransport,
         MonthFetchTransport,
         TailFetchTransport,
-        ColdPatientReadTransport {
+        ColdPatientReadTransport,
+        ActivePatientsTransport,
+        PagedPatientSearchTransport {
   int _seq = 0;
   int _txid = 0;
 
@@ -357,6 +360,111 @@ class FakeSyncServer
     });
     out.sort((a, b) => b.txid.compareTo(a.txid));
     if (out.length > 50) return out.sublist(0, 50);
+    return out;
+  }
+
+  /// م475/ه-2 — نظيرُ `search_patients_paged` بدلالته حرفياً: الاسمُ احتواءٌ
+  /// بلا حساسيةِ حالة، والهاتفُ بالتطبيع، ورقمُ الملفِّ بالبادئة، keyset على id.
+  @override
+  Future<List<PullRow>> searchPatientsPaged({
+    required String kind,
+    required String query,
+    String? afterId,
+    int limit = 25,
+  }) async {
+    await _delay();
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final lim = limit < 1 ? 1 : (limit > 50 ? 50 : limit);
+    final byId = rows['patients'] ?? const <String, SrvRow>{};
+    final ids = byId.keys.toList()..sort();
+    final out = <PullRow>[];
+    final qDigits = normPhone(q);
+    for (final id in ids) {
+      if (afterId != null && id.compareTo(afterId) <= 0) continue;
+      final r = byId[id]!;
+      if (r.deleted) continue;
+      bool hit;
+      switch (kind) {
+        case 'phone':
+          hit = qDigits.isNotEmpty &&
+              normPhone('${r.payload['phone'] ?? ''}') == qDigits;
+        case 'file':
+          hit = '${r.payload['file_code'] ?? ''}'
+              .toUpperCase()
+              .startsWith(q.toUpperCase());
+        default:
+          hit = '${r.payload['name'] ?? ''}'
+              .toLowerCase()
+              .contains(q.toLowerCase());
+      }
+      if (!hit) continue;
+      out.add(PullRow(
+        entity: 'patients',
+        id: id,
+        payload: r.payload,
+        clinicId: r.clinicId,
+        hlc: r.hlc,
+        deleted: r.deleted,
+        origin: r.origin,
+        serverSeq: r.serverSeq,
+        txid: r.txid,
+      ));
+      if (out.length >= lim) break;
+    }
+    return out;
+  }
+
+  /// م475 — نظيرُ `list_active_patients` بدلالته حرفياً: المريضُ نشطٌ إن
+  /// وُجد له سجلٌ/تركيبةٌ بتاريخ ≥ الآن − months (مفتاحُ الربط patient_id
+  /// أو الاسم)، مرتّباً بـid مع keyset وسقف.
+  @override
+  Future<List<PullRow>> listActivePatients({
+    int months = 6,
+    String? afterId,
+    int limit = 200,
+  }) async {
+    await _delay();
+    final m = months < 1 ? 1 : (months > 36 ? 36 : months);
+    final lim = limit < 1 ? 1 : (limit > 500 ? 500 : limit);
+    final now = DateTime.now();
+    final cutoff = DateTime(now.year, now.month - m, now.day);
+    final cutStr =
+        '${cutoff.year.toString().padLeft(4, '0')}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
+    final keys = <String>{};
+    final names = <String>{};
+    for (final ent in const ['records', 'prosthetics']) {
+      (rows[ent] ?? const <String, SrvRow>{}).forEach((_, r) {
+        if (r.deleted) return;
+        if ('${r.payload['date'] ?? ''}'.compareTo(cutStr) < 0) return;
+        final k = '${r.payload['patient_id'] ?? ''}'.trim();
+        final nm = '${r.payload['patient_name'] ?? ''}'.trim();
+        if (k.isNotEmpty) keys.add(k);
+        if (nm.isNotEmpty) names.add(nm);
+      });
+    }
+    final byId = rows['patients'] ?? const <String, SrvRow>{};
+    final ids = byId.keys.toList()..sort();
+    final out = <PullRow>[];
+    for (final id in ids) {
+      if (afterId != null && id.compareTo(afterId) <= 0) continue;
+      final r = byId[id]!;
+      if (r.deleted) continue;
+      final nm = '${r.payload['name'] ?? ''}'.trim();
+      if (!keys.contains(id) && !names.contains(nm)) continue;
+      out.add(PullRow(
+        entity: 'patients',
+        id: id,
+        payload: r.payload,
+        clinicId: r.clinicId,
+        hlc: r.hlc,
+        deleted: r.deleted,
+        origin: r.origin,
+        serverSeq: r.serverSeq,
+        txid: r.txid,
+      ));
+      if (out.length >= lim) break;
+    }
     return out;
   }
 

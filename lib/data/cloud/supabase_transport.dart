@@ -41,7 +41,9 @@ class SupabaseTransport
         FileCodeSearchTransport,
         MonthFetchTransport,
         TailFetchTransport,
-        ColdPatientReadTransport {
+        ColdPatientReadTransport,
+        ActivePatientsTransport,
+        PagedPatientSearchTransport {
   SupabaseTransport({
     required this.baseUrl,
     required this.anonKey,
@@ -246,6 +248,46 @@ class SupabaseTransport
   Future<List<PullRow>> pullTail({int count = 1500}) async {
     try {
       final data = await _rpc('pull_tail', {'p_count': count});
+      return _toPullRows(data);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م475/ه-2 — بحثٌ خادميٌّ مقسَّمٌ بالاسم/الهاتف/رقم الملف (هجرة 0102).
+  @override
+  Future<List<PullRow>> searchPatientsPaged({
+    required String kind,
+    required String query,
+    String? afterId,
+    int limit = 25,
+  }) async {
+    try {
+      final data = await _rpc('search_patients_paged', {
+        'p_q': query,
+        'p_kind': kind,
+        'p_after_id': afterId,
+        'p_limit': limit,
+      });
+      return _toPullRows(data);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م475 — المرضى النشطون بصفحة (`list_active_patients`). فارغةٌ عند أيِّ فشل.
+  @override
+  Future<List<PullRow>> listActivePatients({
+    int months = 6,
+    String? afterId,
+    int limit = 200,
+  }) async {
+    try {
+      final data = await _rpc('list_active_patients', {
+        'p_months': months,
+        'p_after_id': afterId,
+        'p_limit': limit,
+      });
       return _toPullRows(data);
     } catch (_) {
       return const [];

@@ -114,6 +114,20 @@ bool isColdFetchEnabled() => syncFlags.coldFetch;
 /// م474 — مفاتيحُ الذيلِ والقراءةِ الباردة (الغيابُ تشغيلٌ في الإنتاج؛
 /// `resetForTest` يطفئها لتبقى الاختباراتُ القديمةُ محكمةَ الإغلاق).
 bool isTailBootEnabled() => syncFlags.tailBoot;
+
+/// م475 — **المدةُ المركزيةُ** لتعريف «المريض النشط» (بالأشهر): المريضُ نشطٌ
+/// إن كانت له زيارةٌ بتاريخ ≥ الآن − المدة. القيمةُ الافتراضية 6 (المعتمد)،
+/// وتُقبل 3 أو 6 فقط — أيُّ قيمةٍ أخرى تُضبط على الافتراضي (فلا خطأَ صامتاً).
+/// المصدرُ الوحيدُ لهذه القيمة؛ الخادمُ يُقيِّد الحدَّ نفسَه بين 1 و36 شهراً.
+const int kActivePatientMonthsDefault = 6;
+const List<int> kActivePatientMonthsAllowed = [3, 6];
+
+int activePatientMonths(Map<String, Object?>? config) {
+  final v = config?['activePatientMonths'];
+  final n = v is num ? v.toInt() : int.tryParse('${v ?? ''}');
+  if (n != null && kActivePatientMonthsAllowed.contains(n)) return n;
+  return kActivePatientMonthsDefault;
+}
 bool isColdNameSearchEnabled() => syncFlags.coldNameSearch;
 bool isHistoryOnOpenEnabled() => syncFlags.historyOnOpen;
 

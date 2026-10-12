@@ -198,6 +198,29 @@ abstract interface class TailFetchTransport {
 /// البحثُ الاسميُّ حين الغيابِ المحليِّ + ملفُّ المريضِ الكاملُ عند الفتح —
 /// فيُعرَض القديمُ بلا انتظارِ سحبِ التاريخِ كلِّه. منفصلةٌ كأخواتِها؛ من
 /// يدعمها ينفّذها، ومن لا فمحليٌّ فقط + الخلفيةُ تكمل كالمعتاد.
+/// م475 — المرضى النشطون بصفحات (`list_active_patients`، هجرة 0101).
+/// النشيطُ = له سجلٌ/تركيبةٌ بتاريخ ≥ الآن − [months]. الصفحاتُ keyset على
+/// `id` ([afterId] = آخرُ معرّفٍ استُلم). فارغةٌ عند الغياب أو التعذّر.
+abstract interface class ActivePatientsTransport {
+  Future<List<PullRow>> listActivePatients({
+    int months = 6,
+    String? afterId,
+    int limit = 200,
+  });
+}
+
+/// م475/ه-2 — بحث المرضى الخادميّ المقسَّم (`search_patients_paged`، هجرة 0102).
+/// [kind]: `name` | `phone` | `file`. الصفحاتُ keyset على id ([afterId]).
+/// فارغةٌ عند الغياب أو التعذّر (لا ترمي).
+abstract interface class PagedPatientSearchTransport {
+  Future<List<PullRow>> searchPatientsPaged({
+    required String kind,
+    required String query,
+    String? afterId,
+    int limit = 25,
+  });
+}
+
 abstract interface class ColdPatientReadTransport {
   /// `search_patients_by_name(p_q)` — صفوفُ `patients` المطابقةُ (يحتوي).
   /// فارغةٌ عند الغيابِ أو التعذُّر — لا استثناءَ يصعد.

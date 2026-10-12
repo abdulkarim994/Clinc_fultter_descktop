@@ -588,6 +588,10 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   /// المزوّد من الخارج عن تخلّفِه أثناء الكتابة، فلا تُمحى الحروفُ المكتوبةُ
   /// بإعادةِ رسمٍ تقع في نافذةِ المهلة.
   String _appliedQuery = '';
+  // م475/ه-2 — حالةُ البحث الخادميّ المقسَّم (صفحةٌ تالية · تحميلٌ · تغيّرٌ).
+  bool _serverLoading = false;
+  bool _serverHasMore = false;
+  String? _serverNext;
 
   void _onSearchChanged(String _) {
     _searchDebounce?.cancel();
@@ -603,6 +607,11 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         // (علم/شبكة/طول/غياب/لا-أرقام) داخلُ `searchColdByName` — وهنا
         // مجرّدُ الإشعالِ بعد المهلةِ فلا نداءَ مع كلِّ حرف.
         unawaited(_coldSearchIfMiss(searchCtl.text));
+        // م475/ه-2 — الصفحةُ الأولى للبحث الخادميّ المقسَّم (يتخطّاه المحرّك
+        // عند وجود نتائجَ محليةٍ أو غيابِ الشبكة/العلم). صفحةٌ جديدةٌ لكلِّ بحث.
+        _serverNext = null;
+        _serverHasMore = false;
+        unawaited(_serverSearchPage());
       },
     );
   }
@@ -615,6 +624,41 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
       final local = repos.patients.searchByName(q);
       await repos.patients.searchColdByName(q, local);
     } catch (_) {/* سكوتٌ آمن — المحليُّ المعروضُ كما هو */}
+  }
+
+  /// م475/ه-2 — بحثٌ خادميٌّ مقسَّمٌ (اسم/هاتف/رقم ملف) عند الغياب المحلي،
+  /// يُدمَج محلياً ثم يُعاد بناءُ النتائج من المحلي (مسارٌ واحدٌ للعرض).
+  /// الصفحةُ التالية بـ[_serverNext]؛ لا ترمي أبداً.
+  Future<void> _serverSearchPage({bool more = false}) async {
+    final q = _appliedQuery.trim();
+    if (q.isEmpty) return;
+    if (_serverLoading) return;
+    // الغيابُ المحليُّ شرطُ البحث الخادميّ: وجودُ نتائجَ محليةٍ يكفي — لا
+    // سؤالَ للخادم مع كلِّ حرف (حكمُ م384/0097). صفحاتُ «عرض المزيد» تُسمح.
+    if (!more) {
+      try {
+        final local = ref.read(reposProvider).patients.searchByName(q);
+        if (local.isNotEmpty) return;
+      } catch (_) {
+        return;
+      }
+    }
+    final ctxSearch = q;
+    setState(() => _serverLoading = true);
+    try {
+      final engine = ref.read(syncEngineProvider);
+      final page = await engine.searchServerPatients(
+        query: q,
+        afterId: more ? _serverNext : null,
+      );
+      if (!mounted || ctxSearch != _appliedQuery.trim()) return;
+      setState(() {
+        _serverHasMore = page.hasMore;
+        _serverNext = page.lastId;
+      });
+    } catch (_) {/* سكوتٌ */} finally {
+      if (mounted) setState(() => _serverLoading = false);
+    }
   }
 
   @override
@@ -939,6 +983,15 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             ),
           ],
         ),
+        // م475/ه-2 — زرّ «عرض المزيد» للنتائج الخادميّة المقسَّمة.
+        if (query.trim().isNotEmpty && _serverHasMore && !_serverLoading)
+          Center(
+            child: TextButton(
+              key: const Key('server-search-more'),
+              onPressed: () => _serverSearchPage(more: true),
+              child: const Text('عرض المزيد من الخادم'),
+            ),
+          ),
         // ── نتائج البحث الشامل — مباشرة تحت الشريط (v56). ──
         if (query.trim().isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -946,13 +999,20 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             Padding(
               padding: const EdgeInsets.all(18),
               child: Center(
-                child: Text(
-                  'لا توجد نتائج',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: GlassColors.of(context).mut2,
-                  ),
-                ),
+                child: _serverLoading
+                    ? const SizedBox(
+                        key: Key('server-search-loading'),
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(
+                        'لا توجد نتائج',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: GlassColors.of(context).mut2,
+                        ),
+                      ),
               ),
             )
           else
