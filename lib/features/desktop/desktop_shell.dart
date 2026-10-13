@@ -445,10 +445,9 @@ class _DesktopHeader extends ConsumerWidget {
     return Container(
       decoration:
           const BoxDecoration(gradient: BrandColors.brandGradient),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
         children: [
-          // اسم المركز + الحالة.
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -459,11 +458,12 @@ class _DesktopHeader extends ConsumerWidget {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: BrandColors.goldLight,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
                 ),
               ),
-              NetChip(phase: phase, fontSize: 9.5),
+              const SizedBox(height: 2),
+              NetChip(phase: phase, fontSize: 10),
             ],
           ),
           const Spacer(),
@@ -499,26 +499,26 @@ class _DesktopHeader extends ConsumerWidget {
               if (!gateStaff(context, 'months.nav')) return;
               onPickMonth();
             },
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(14),
             child: Container(
               padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: .08),
-                borderRadius: BorderRadius.circular(12),
+                color: Colors.white.withValues(alpha: .10),
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                    color: const Color.fromRGBO(201, 162, 75, .2)),
+                    color: const Color.fromRGBO(201, 162, 75, .28)),
               ),
               child: Row(children: [
                 const Icon(Icons.calendar_month_rounded,
-                    size: 14, color: BrandColors.goldLight),
-                const SizedBox(width: 5),
+                    size: 16, color: BrandColors.goldLight),
+                const SizedBox(width: 6),
                 Text(
                   month,
                   style: const TextStyle(
                       color: BrandColors.goldLight,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700),
                 ),
               ]),
             ),
@@ -547,16 +547,16 @@ class _DesktopHeader extends ConsumerWidget {
             },
             child: Container(
               padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: .08),
-                borderRadius: BorderRadius.circular(12),
+                color: Colors.white.withValues(alpha: .10),
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                    color: const Color.fromRGBO(201, 162, 75, .2)),
+                    color: const Color.fromRGBO(201, 162, 75, .28)),
               ),
               child: Row(children: [
                 const Icon(Icons.settings_rounded,
-                    size: 16, color: BrandColors.goldLight),
+                    size: 18, color: BrandColors.goldLight),
                 const SizedBox(width: 6),
                 Text(
                   staffU == null
@@ -566,7 +566,7 @@ class _DesktopHeader extends ConsumerWidget {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                       color: BrandColors.goldLight,
-                      fontSize: 12,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w700),
                 ),
               ]),

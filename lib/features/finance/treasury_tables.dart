@@ -389,7 +389,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
             ? GlassColors.of(context).surface.withValues(alpha: .90)
             : BrandColors.surface),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: GlassColors.of(context).line, width: .8),
+        border: Border.all(color: BrandColors.tableLineBlue, width: .8),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -518,21 +518,25 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
           const SizedBox(height: 8),
           // ── رأس الجدول — م156: فواصل واضحة بين الأعمدة، ومقابض سحبٍ
           // على سطح المكتب تغيّر عرض التاريخ/الدفع/القيمة بحدود آمنة. ──
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          Container(
+            decoration: BoxDecoration(
+              color: BrandColors.tableHead,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
             child: Row(
               children: [
                 SizedBox(
                   width: widget.dense ? 74 : _wDate,
-                  child: Text('التاريخ', style: _head()),
+                  child: Text('التاريخ', style: _headBlue()),
                 ),
                 _colGap(
                   (dx) => _wDate = (_wDate - dx).clamp(70, 170),
                   key: const Key('tr2-grip-date'),
                 ),
-                Expanded(child: Text('الاسم', style: _head())),
+                Expanded(child: Text('الاسم', style: _headBlue())),
                 if (widget.showService)
-                  Expanded(child: Text('نوع العلاج', style: _head())),
+                  Expanded(child: Text('نوع العلاج', style: _headBlue())),
                 _colGap(
                   (dx) => _wPay = (_wPay - dx).clamp(46, 110),
                   key: const Key('tr2-grip-pay'),
@@ -541,7 +545,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                   width: widget.dense ? 58 : _wPay,
                   child: Text(
                     'الدفع',
-                    style: _head(),
+                    style: _headBlue(),
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -553,14 +557,14 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                   width: widget.dense ? 76 : _wVal,
                   child: Text(
                     'القيمة',
-                    style: _head(),
+                    style: _headBlue(),
                     textAlign: TextAlign.center,
                   ),
                 ),
               ],
             ),
           ),
-          Divider(height: 1, color: GlassColors.of(context).line),
+          const SizedBox(height: 6),
           if (visible.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 18),
@@ -647,7 +651,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                   ],
                 ),
               ),
-              Divider(height: 1, color: GlassColors.of(context).line),
+              Divider(height: 1, color: BrandColors.tableLineBlue),
             ],
           const SizedBox(height: 8),
           // ── التذييل: مجموع الظاهر حسب الفلترة ────────────────────────────
@@ -734,6 +738,12 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
     fontSize: 11,
     fontWeight: FontWeight.w800,
     color: GlassColors.of(context).strong,
+  );
+
+  TextStyle _headBlue() => const TextStyle(
+    fontSize: 11,
+    fontWeight: FontWeight.w800,
+    color: BrandColors.tableHeadFg,
   );
 
   Widget _chip(String pay) {
@@ -988,7 +998,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
               ? GlassColors.of(context).surface.withValues(alpha: .90)
               : BrandColors.surface),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: GlassColors.of(context).line, width: .8),
+          border: Border.all(color: BrandColors.tableLineBlue, width: .8),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1113,7 +1123,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                 ],
               ),
             ),
-            Divider(height: 1, color: GlassColors.of(context).line),
+            Divider(height: 1, color: BrandColors.tableLineBlue),
             if (rows.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 18),
@@ -1191,7 +1201,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                     ],
                   ),
                 ),
-                Divider(height: 1, color: GlassColors.of(context).line),
+                Divider(height: 1, color: BrandColors.tableLineBlue),
               ],
             // ── صف الإجمالي المميز: مجموع نهائي تحت كل عمود ─────────────────
             Container(
@@ -1556,7 +1566,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
             ? GlassColors.of(context).surface.withValues(alpha: .90)
             : BrandColors.surface),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: GlassColors.of(context).line, width: .8),
+        border: Border.all(color: BrandColors.tableLineBlue, width: .8),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1640,7 +1650,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
               ],
             ),
           ),
-          Divider(height: 1, color: GlassColors.of(context).line),
+          Divider(height: 1, color: BrandColors.tableLineBlue),
           // ── الصفوف ─────────────────────────────────────────────────────
           for (var i = 0; i < list.length; i++) ...[
             Builder(
@@ -1838,7 +1848,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                 );
               },
             ),
-            Divider(height: 1, color: GlassColors.of(context).line),
+            Divider(height: 1, color: BrandColors.tableLineBlue),
           ],
           // ── صف الإجمالي الشامل (م157) ──────────────────────────────────
           Container(
@@ -2168,7 +2178,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 4),
-            Divider(height: 1, color: GlassColors.of(context).line),
+            Divider(height: 1, color: BrandColors.tableLineBlue),
             // م156 — صف العيادات للحركات وحدها: كاش + تحويل = الإجمالي.
             row(
               'إيراد العيادات',
@@ -2180,7 +2190,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
                   : (GlassColors.active(context) ? GlassColors.of(context).brand700 : BrandColors.brandText)),
               key: const Key('tr2-tot-clinics'),
             ),
-            Divider(height: 1, color: GlassColors.of(context).line),
+            Divider(height: 1, color: BrandColors.tableLineBlue),
             // م156 — التركيبات المدفوعة صفٌّ مستقل موزعاً كاش/تحويل.
             row(
               'التركيبات (المدفوع)',
@@ -2192,7 +2202,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
             ),
             // م168 — الصف وفاصله يختفيان معاً عند إخفاء الميزة للشهر.
             if (showAnal) ...[
-              Divider(height: 1, color: GlassColors.of(context).line),
+              Divider(height: 1, color: BrandColors.tableLineBlue),
               row(
                 'إيراد التحاليل الثلاثية',
                 analCash,
@@ -2202,7 +2212,7 @@ class TreasuryTotalsTable extends ConsumerWidget {
                 key: const Key('tr2-tot-anal'),
               ),
             ],
-            Divider(height: 1, color: GlassColors.of(context).line),
+            Divider(height: 1, color: BrandColors.tableLineBlue),
             row(
               'المصروفات',
               expCash,

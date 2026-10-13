@@ -80,6 +80,22 @@ abstract final class BrandColors {
   static const red = Color(0xFFC0392B); // --red
   static const orange = Color(0xFFB8860B); // --orange
 
+  // ── م477 — جداول أزرق/أبيض بتباينٍ واضح (خلفية رأس أزرق-نص أبيض، صفوف
+  // أبيض/أزرق فاتح جداً، نص داكن 15:1) — للوضعين معاً. ──
+  static const _tableHeadLight = Color(0xFF173D8C);
+  static const _tableHeadDark = Color(0xFF1E3A8A);
+  static Color get tableHead => darkMode ? _tableHeadDark : _tableHeadLight;
+  static const tableHeadFg = Colors.white;
+  static const _tableAltLight = Color(0xFFEFF6FF);
+  static const _tableAltDark = Color(0xFF1A2E5C);
+  static Color get tableAlt => darkMode ? _tableAltDark : _tableAltLight;
+  static const _tableLineLight = Color(0xFFBFDBFE);
+  static const _tableLineDark = Color(0xFF2A4A7A);
+  static Color get tableLineBlue => darkMode ? _tableLineDark : _tableLineLight;
+  static Color get tableText => darkMode ? Colors.white : Color(0xFF0F172A);
+  static Color get tableMutBlue =>
+      darkMode ? Color(0xFF93B4E6) : Color(0xFF334155);
+
   /// --brand-g: linear-gradient(160deg, #15604A, #0A3024)
   static const brandGradient = LinearGradient(
     begin: Alignment.topCenter,
