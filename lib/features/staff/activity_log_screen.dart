@@ -129,7 +129,7 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
     }
 
     return Scaffold(
-      backgroundColor: GlassColors.active(context) ? Colors.transparent : GlassColors.of(context).paper,
+      backgroundColor: GlassColors.of(context).paper,
       appBar: AppBar(
         title: const Text('سجل النشاط'),
         backgroundColor: GlassColors.of(context).brand,

@@ -99,7 +99,7 @@ class FinanceSectionScreen extends ConsumerWidget {
         }
       },
       child: Scaffold(
-        backgroundColor: GlassColors.active(context) ? Colors.transparent : GlassColors.of(context).paper,
+        backgroundColor: GlassColors.of(context).paper,
         appBar: AppBar(
           title: Text(item.title),
           backgroundColor: GlassColors.of(context).brand,

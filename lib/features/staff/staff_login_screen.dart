@@ -153,7 +153,7 @@ class _StaffLoginScreenState extends ConsumerState<StaffLoginScreen> {
       selectedId = '${users.first['id']}';
     }
     return Scaffold(
-      backgroundColor: GlassColors.active(context) ? Colors.transparent : GlassColors.of(context).paper,
+      backgroundColor: GlassColors.of(context).paper,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(

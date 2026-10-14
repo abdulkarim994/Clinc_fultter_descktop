@@ -135,7 +135,7 @@ class StaffAccountScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: GlassColors.active(context) ? Colors.transparent : GlassColors.of(context).paper,
+      backgroundColor: GlassColors.of(context).paper,
       appBar: AppBar(
         title: const Text('حساب الموظف'),
         backgroundColor: GlassColors.of(context).brand,
