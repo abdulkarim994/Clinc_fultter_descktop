@@ -44,6 +44,7 @@ import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../labs/lab_logo.dart';
 import 'app_update_card.dart' show AppUpdateCard;
 import 'data_export_card.dart' show DataExportCard;
+import 'space_maintenance_card.dart' show SpaceMaintenanceCard;
 import '../xrays/xray_pipeline.dart' show pendingDeletes;
 import '../xrays/xray_explorer_screen.dart' show openXrayExplorer;
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
@@ -111,6 +112,7 @@ import '../printing/thermal_printer_preferences.dart'
         saveThermalPrinterPreferences,
         thermalPrinterPermissionRequestProvider;
 import '../patients/file_code_label.dart' show renderFileCodeThermal;
+import '../../data/sync/feature_flags.dart' show activePatientMonths;
 
 typedef JMap = Map<String, Object?>;
 typedef ImagePick = LogoImagePick;
@@ -5218,6 +5220,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              // م475 — مدةُ «المريض النشط» (تمهيدُ أولِ مزامنةٍ يحمّل النشطين
+              // وسجلاتهم الحديثة فقط). القيمُ المسموحة 3 أو 6 — الافتراضي 6.
+              Row(
+                children: [
+                  Text(
+                    'المريض النشط: زيارة خلال ',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: GlassColors.of(context).mut,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  DropdownButton<int>(
+                    key: const Key('active-months-select'),
+                    isDense: true,
+                    value: activePatientMonths(_readConfig()),
+                    items: const [
+                      DropdownMenuItem(value: 3, child: Text('3 أشهر')),
+                      DropdownMenuItem(value: 6, child: Text('6 أشهر')),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      _update((c) => {...c, 'activePatientMonths': v});
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
               const SizedBox(height: 4),
               // م54 — المعنى الصحيح للفاصل: سقف الخمول. النشاط (كتابة
               // محلية/تغيير وارد/فتح التطبيق) يزامن خلال ثوانٍ دائماً.
@@ -5248,6 +5279,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
         ),
+        // م472/P2 — توفيرُ المساحة: إخلاءٌ آمنٌ + استرجاعٌ (لا يمسّ المال).
+        _glass(child: const SpaceMaintenanceCard()),
         // م70 — الأرشفة الباردة: تُعرض بالوضع السحابي مع R2 فقط (خارجه
         // يكون coldArchive = null فلا بطاقة — لا مفاتيح ميتة في الواجهة).
         if (ref.watch(coldArchiveProvider) != null) _archiveGlass(),

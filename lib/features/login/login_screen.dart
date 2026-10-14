@@ -20,13 +20,26 @@ import '../../core/auth/auth_contracts.dart'
 import '../../core/widgets/app_toast.dart' show captureAppToast, showAppToast;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
+import '../../core/theme/app_theme.dart' show BrandColors;
 
 // لوحة الهوية (نفس الشريط/الهيدر).
 const _brand600 = Color(0xFF15604A);
 const _brand900 = Color(0xFF0A3024);
 const _brandDeep = Color(0xFF071E16);
 const _gold = Color(0xFFC9A24B);
-const _goldD = Color(0xFF9C7A2E);
+const _goldDLight = Color(0xFF9C7A2E);
+
+/// م476 — يتكيّف مع الثيم: في الداكن يصير فاتحاً مقروءاً.
+/// م476 — حبرُ الحقول والنصوص الثانوية: داكنٌ فاتحاً، فاتحٌ داكناً.
+Color get _inkAdaptive => BrandColors.darkMode ? const Color(0xFFEAF3EE) : const Color(0xFF0F2A20);
+
+
+
+
+/// م476 — الذهبيُّ الداكنُ يتكيّف مع الثيم: في الوضع الداكن يصير ذهبياً
+/// فاتحاً مقروءاً، لا بنيّاً على خلفية داكنة (كان عيبَ التباين 1.00).
+Color get _goldD =>
+    BrandColors.darkMode ? const Color(0xFFE8C77A) : _goldDLight;
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -73,7 +86,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   decoration: BoxDecoration(
                     color: (GlassColors.active(context)
                         ? GlassColors.of(context).surface
-                        : Colors.white),
+                        : (BrandColors.darkMode
+                              ? const Color(0xFF0E3328)
+                              : Colors.white)),
                     borderRadius: BorderRadius.circular(11),
                     boxShadow: [
                       BoxShadow(
@@ -145,11 +160,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             color: on
                 ? (GlassColors.active(context)
                       ? GlassColors.of(context).brandText
-                      : const Color(0xFF114A38))
+                      : (BrandColors.darkMode
+                            ? const Color(0xFFEAF3EE)
+                            : const Color(0xFF114A38)))
                 : (GlassColors.active(context)
                           ? GlassColors.of(context).ink
-                          : const Color(0xFF0F2A20))
-                      .withValues(alpha: .55),
+                          : (BrandColors.darkMode
+                                ? const Color(0xFFEAF3EE)
+                                : _inkAdaptive))
+                      // م476 — في الداكن نرفع الشفافية لتخطّي حدّ التباين 4.5.
+                      .withValues(alpha: BrandColors.darkMode ? .60 : .55),
           ),
         ),
       ),
@@ -702,13 +722,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     hintStyle: TextStyle(
       color: (GlassColors.active(context)
           ? GlassColors.of(context).mut
-          : const Color.fromRGBO(15, 42, 32, .55)),
+          : (BrandColors.darkMode
+                ? const Color.fromRGBO(234, 243, 238, .6)
+                : const Color.fromRGBO(15, 42, 32, .55))),
       fontSize: 13.5,
     ),
     filled: true,
     fillColor: (GlassColors.active(context)
         ? GlassColors.of(context).surface
-        : Colors.white),
+        : (BrandColors.darkMode ? const Color(0xFF0E3328) : Colors.white)),
     prefixIcon: icon == null
         ? null
         : Icon(
@@ -752,7 +774,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 decoration: BoxDecoration(
                   gradient: GlassColors.active(context)
                       ? null
-                      : const LinearGradient(
+                      : LinearGradient(
                           begin: Alignment(-0.34, -0.94),
                           end: Alignment(0.34, 0.94),
                           stops: [0.0, 0.6, 1.0],
@@ -821,7 +843,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           decoration: GlassColors.active(context)
                               ? null
                               : BoxDecoration(
-                                  color: Colors.white, // عائلة بطاقة البوابة
+                                  // م476 — بطاقةُ البوابة تتبع الثيم (بيضاء فاتحاً، داكنة في الداكن).
+                                  color: BrandColors.darkMode
+                                      ? const Color(0xFF123F30)
+                                      : Colors.white,
                                   borderRadius: BorderRadius.circular(22),
                                   border: Border.all(
                                     color: const Color.fromRGBO(
@@ -926,7 +951,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         style: TextStyle(
           color: (GlassColors.active(context)
               ? GlassColors.of(context).ink
-              : const Color(0xFF0F2A20)),
+              : _inkAdaptive),
           fontSize: 13.5,
         ),
         decoration: _dec(
@@ -945,7 +970,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         style: TextStyle(
           color: (GlassColors.active(context)
               ? GlassColors.of(context).ink
-              : const Color(0xFF0F2A20)),
+              : _inkAdaptive),
           fontSize: 13.5,
         ),
         decoration:
@@ -985,7 +1010,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   style: TextStyle(
                     color: (GlassColors.active(context)
                         ? GlassColors.of(context).ink
-                        : const Color(0xFF0F2A20)),
+                        : _inkAdaptive),
                     fontSize: 13.5,
                   ),
                   decoration: _dec(
@@ -1002,7 +1027,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           color:
                               (GlassColors.active(context)
                                       ? GlassColors.of(context).ink
-                                      : const Color(0xFF0F2A20))
+                                      : _inkAdaptive)
                                   .withValues(alpha: .85),
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -1211,7 +1236,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             : Material(
                 color: (GlassColors.active(context)
                     ? GlassColors.of(context).surface
-                    : Colors.white),
+                    : (BrandColors.darkMode
+                          ? const Color(0xFF0E3328)
+                          : Colors.white)),
                 borderRadius: BorderRadius.circular(50),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
@@ -1257,7 +1284,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             style: TextStyle(
                               color: (GlassColors.active(context)
                                   ? GlassColors.of(context).ink
-                                  : const Color(0xFF0F2A20)),
+                                  : _inkAdaptive),
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
                             ),

@@ -120,8 +120,20 @@ class SettingsRepository {
   /// م355/ج — **عرضُ الأشعة القديم** (`patientXrays` + `xrayMeta`) من صفوفه
   /// النائمة والكتلة القديمة — **للردم وحدَه** ([runXrayBackfillIfNeeded]):
   /// جهازٌ يقفز من نسخةٍ قديمةٍ مباشرةً إلى ما بعد ج يجد صورَه القديمةَ
-  /// هنا فيُكمل صفوفَها. لا يُخبَّأ (نداءٌ نادر) ولا يُكتب إليه أحد.
+  /// هنا فيُكمل صفوفَها. ولا يُكتب إليه أحد.
+  ///
+  /// م472/P4 — **يُخبَّأ ببصمةٍ مشتقّةٍ من جدول الإعدادات** (نمطُ
+  /// [assembledConfig] نفسُه · م268). السببُ مقيس: المنادي (`runXrayBackfillIfNeeded`)
+  /// يعمل في `applyAutoSync` **في كلِّ بناءٍ للصدفة** (تنقّلُ تبويبٍ مثلاً)،
+  /// وكان يبني هذا العرض من الصفر في كلِّ مرّة — تركيبٌ كاملٌ فوق صفوفٍ تنمو
+  /// لكلِّ صورة. والبصمةُ تلتقط أيَّ كتابةٍ (حتى من مسار دمج المزامنة بـSQL
+  /// الخام) فتُعيد البناءَ عند التغيّر الحقيقيِّ فقط، وتبقى صحيحةً دائماً.
   Map<String, Object?> retiredXrayConfigView() {
+    final stamp = _settingsStamp();
+    final hit = db.retiredXrayCache;
+    if (hit != null && db.retiredXrayStamp == stamp) {
+      return Map<String, Object?>.from(hit);
+    }
     final raw = _rawValue('app.config', omitJsonPaths: const [r'$.logo']);
     final blob = <String, Object?>{};
     if (raw is Map) {
@@ -139,10 +151,13 @@ class SettingsRepository {
       }
     }
     final out = assembleConfig(blob: blob, leafRows: leaf, itemRows: items);
-    return {
+    final view = {
       for (final k in kRetiredConfigKeys)
         if (out[k] is Map) k: out[k],
     };
+    db.retiredXrayCache = view;
+    db.retiredXrayStamp = stamp;
+    return Map<String, Object?>.from(view);
   }
 
   /// م264/د-8أ — الشعارُ وحدَه، بقراءةِ صفٍّ واحد. يُفضَّل صفُّ الورقة

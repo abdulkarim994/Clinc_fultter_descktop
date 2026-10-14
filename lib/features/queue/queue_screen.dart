@@ -38,6 +38,7 @@ import '../settings/settings_screen.dart' show kDefaultQueueWaTemplate;
 import '../settings/clinic_write_guard.dart' show kReadOnlyClinicTitle;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../desktop/widgets/context_menu.dart' show CtxItem, ContextMenuRegion;
+import '../../core/theme/app_theme.dart' show BrandColors;
 
 /// تنسيق ساعة الدور حسب إعداد الوقت المركزي (12/24) كما بقية المواعيد.
 /// الاسم القديم باقٍ توافقاً مع المستدعين والرسالة الجاهزة.
@@ -632,7 +633,7 @@ class _ClinicSelect extends ConsumerWidget {
           style: TextStyle(
             fontWeight: FontWeight.w700,
             fontSize: 17,
-            color: GlassColors.of(context).goldDark,
+            color: BrandColors.goldText,
           ),
         ),
         const SizedBox(height: 10),
@@ -1312,7 +1313,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
               child: Icon(
                 icon,
                 size: 18,
-                color: GlassColors.of(context).goldDark,
+                color: BrandColors.goldText,
               ),
             ),
           ),
@@ -1386,9 +1387,8 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
                 style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w900,
-                        color: (GlassColors.active(context)
-                            ? GlassColors.of(context).brandText
-                            : GlassColors.of(context).brand900),
+                        // م476 — brand900 الثابت كان يسقط على 1.00 في الداكن.
+                        color: GlassColors.of(context).brandText,
                       ),
               ),
               if (dayLabel.isNotEmpty)
@@ -1398,8 +1398,8 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
                         fontSize: 10,
                         fontWeight: FontWeight.w700,
                         color: view.date == today
-                            ? GlassColors.of(context).green
-                              : GlassColors.of(context).goldDark,
+                            ? BrandColors.greenText
+                              : BrandColors.goldText,
                         ),
                       ),
                   ],
@@ -1445,7 +1445,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
                     style: TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
-                  color: GlassColors.of(context).goldDark,
+                  color: BrandColors.goldText,
                 ),
               ),
               ),
@@ -1462,7 +1462,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
       ),
       child: TabBar(
         controller: _tabCtl,
-        labelColor: GlassColors.of(context).brand700,
+        labelColor: GlassColors.of(context).brandText,
         unselectedLabelColor: GlassColors.of(context).mut,
         labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900),
         unselectedLabelStyle: const TextStyle(
@@ -1522,17 +1522,20 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
             value: waiting.length,
           color: (GlassColors.active(context)
               ? GlassColors.of(context).brandIcon
-              : const Color(0xFF2563EB)),
+              // م476 — الأزرق الثابت كان يسقط تحت 4.5:1 على السطح الداكن.
+              : (BrandColors.darkMode
+                    ? const Color(0xFF7FB2FF)
+                    : const Color(0xFF2563EB))),
         ),
         _Stat(
             label: 'تم علاجهم اليوم',
             value: done.length,
-          color: GlassColors.of(context).green,
+          color: BrandColors.greenText,
         ),
         _Stat(
             label: 'المتبقّون',
             value: waiting.length,
-          color: GlassColors.of(context).goldDark,
+          color: BrandColors.goldText,
         ),
       ],
     );
@@ -2486,7 +2489,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                                   style: TextStyle(
                                       fontSize: 9,
                                       fontWeight: FontWeight.w800,
-                                    color: GlassColors.of(context).goldDark,
+                                    color: BrandColors.goldText,
                                   ),
                                 ),
                               ),
@@ -2536,7 +2539,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                       fontSize: 10.5,
-                                      color: GlassColors.of(context).goldDark,
+                                      color: BrandColors.goldText,
                                     ),
                                 ),
                               ),
@@ -2560,7 +2563,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                       },
                       icon: Icon(
                         Icons.check_circle_rounded,
-                        color: GlassColors.of(context).green,
+                        color: BrandColors.greenText,
                       ),
                     ),
                     if (widget.dragIndex != null)
@@ -2637,7 +2640,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                             Icon(
                               Icons.sticky_note_2_outlined,
                                   size: 13,
-                              color: GlassColors.of(context).goldDark,
+                              color: BrandColors.goldText,
                             ),
                               const SizedBox(width: 5),
                               Expanded(
@@ -2709,7 +2712,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                           key: Key('msg-${row['id']}'),
                           icon: Icons.send_rounded,
                           label: 'رسالة',
-                          color: GlassColors.of(context).goldDark,
+                          color: BrandColors.goldText,
                           onTap: _openMsg,
                         ),
                       ] else
@@ -2737,7 +2740,7 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                         _MiniBtn(
                           icon: Icons.low_priority_rounded,
                           label: 'تخطّي',
-                          color: GlassColors.of(context).goldDark,
+                          color: BrandColors.goldText,
                           onTap: () {
                             if (!gateStaff(context, 'queue.manage')) {
                               return; // م191/ب-٢

@@ -12,7 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
-import 'sync_progress_chip.dart' show SyncProgressChip;
+import 'sync_name_swap.dart' show SyncNameSwap;
 import '../auth/clinic_pick_dialog.dart' show maybeShowClinicPick;
 import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../../core/locked_services.dart'
@@ -306,6 +306,10 @@ class AppShellScreen extends ConsumerWidget {
     );
     if (picked != null) {
       ref.read(viewDayProvider.notifier).state = ymdOf(picked);
+      // بند 5 — يومُ الهيدرِ يقود دفترَ اليومِ أيضاً: زياراتُ ذلك اليومِ
+      // تظهر في «إدخال اليوم»، وزرُّ + يفتح به (كان الدفترُ على يومِه
+      // الخاصِّ فلا يتأثّر بالهيدرِ إطلاقاً).
+      ref.read(ledgerDayProvider.notifier).state = ymdOf(picked);
     }
   }
 
@@ -551,134 +555,112 @@ class AppShellScreen extends ConsumerWidget {
               painter: const _HeaderPatternPainter(),
               child: Padding(
                 padding: EdgeInsets.only(
-                  top: MediaQuery.of(context).padding.top + 12,
-                  bottom: 12,
+                  top: MediaQuery.of(context).padding.top + 16,
+                  bottom: 14,
                   left: 16,
                   right: 16,
                 ),
                 child: Row(
-              children: [
-                // م124 — ترس واحد للجميع (ترتيب الهيدر — قرار المالك):
-                // الإدارة ⇒ الإعدادات الكاملة (وبأعلاها بطاقة الحساب)،
-                // وغيرها ⇒ شاشة «حساب الموظف» المصغرة فقط — فيبقى
-                // قرار حجب الإعدادات عن الموظف قائماً.
-                _HdrCircleBtn(
-                  tooltip: staffIsAdmin(staffU) || staffU == null
-                      ? 'الإعدادات'
-                      : 'حساب الموظف',
-                  // م431 — ☰ ثلاثة خطوط (هامبرغر، توأم فيسبوك) بدل الترس —
-                  // أيقونة القائمة العصرية (قرار المالك).
-                  icon: Icons.menu_rounded,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                        builder: (_) =>
-                            staffIsAdmin(staffU) || staffU == null
-                                ? const SettingsScreen()
-                                      : const StaffAccountScreen(),
-                                ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-
-                Expanded(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      // م434 — 🔴 الدائرة جنب الاسم مباشرةً (بلاغ المالك بعد
-                      // م433: «الزر الأخضر بعيد كتير — خليه جنب الاسم»):
-                      // كانت على حافة المجموعة الخارجية (دفعها Expanded إلى
-                      // أقصى اليسار) — فصارت تلي الاسمَ من جهته اليسرى،
-                      // والاسمُ يتقلّص حول نصّه (Flexible لا Expanded) فلا
-                      // يدفعها بعيداً مهما قصر الاسم.
-                      Flexible(
-                        child: Text(
-                          centerName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: BrandColors.goldLight,
-                            fontWeight: FontWeight.w700,
-                                        fontSize:
-                                            12.5, // text-sm (14px) ÷ معايرة 1.12
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    _HdrCircleBtn(
+                      tooltip: staffIsAdmin(staffU) || staffU == null
+                          ? 'الإعدادات'
+                          : 'حساب الموظف',
+                      icon: Icons.menu_rounded,
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              staffIsAdmin(staffU) || staffU == null
+                                  ? const SettingsScreen()
+                                  : const StaffAccountScreen(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Flexible(
+                            child: SyncNameSwap(
+                              name: centerName,
+                              style: const TextStyle(
+                                color: BrandColors.goldLight,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          NetChip(phase: phase, dotOnly: true),
+                        ],
+                      ),
+                    ),
+                    if (pendingX > 0)
+                      IconButton(
+                        key: const Key('pending-uploads-icon'),
+                        tooltip: '$pendingX صور بانتظار الرفع',
+                        onPressed: () => showPendingUploadsDialog(context),
+                        icon: Badge(
+                          label: Text(
+                            '$pendingX',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          backgroundColor: const Color(0xFFD97706),
+                          child: const Icon(
+                            Icons.cloud_upload_rounded,
+                            color: Color(0xFFFBBF24),
+                            size: 20,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      // م431/م433 — دائرةٌ ملوّنة فقط بلا نص، ألوانها الثلاثة
-                      // (خضراء/برتقالية/حمراء) من NetPhase الحيّ نفسِه.
-                      NetChip(phase: phase, dotOnly: true),
-                    ],
-                  ),
-                ),
-                // م26 — أيقونة الصور المعلقة بجانب زر المزامنة (توأم زر
-                // AppShell في الأصل: تظهر فقط عند وجود معلقات، بشارة
-                // العدد، وتفتح نافذة «صور بانتظار الرفع»).
-                if (pendingX > 0)
-                  IconButton(
-                    key: const Key('pending-uploads-icon'),
-                    tooltip: '$pendingX صور بانتظار الرفع',
-                                onPressed: () =>
-                                    showPendingUploadsDialog(context),
-                    icon: Badge(
-                                  label: Text(
-                                    '$pendingX',
-                                    style: const TextStyle(fontSize: 11.5),
-                                  ),
-                      backgroundColor: const Color(0xFFD97706),
-                                  child: const Icon(
-                                    Icons.cloud_upload_rounded,
-                                    color: Color(0xFFFBBF24),
-                                  ),
+                    _HdrCircleBtn(
+                      tooltip: 'مزامنة',
+                      icon: Icons.sync_rounded,
+                      spinning: syncUi.syncing,
+                      onTap: syncUi.syncing
+                          ? null
+                          : () => syncNowWithProbe(context, ref),
                     ),
-                  ),
-                const SyncProgressChip(fontSize: 11, endPadding: 6),
-                _HdrCircleBtn(
-                  tooltip: 'مزامنة',
-                  icon: Icons.sync_rounded,
-                  spinning: syncUi.syncing,
-                  onTap: syncUi.syncing
-                      ? null
-                      : () => syncNowWithProbe(context, ref),
-                ),
-                const SizedBox(width: 6),
-                // شريحة الشهر — brand-hdr-inp: خلفية بيضاء 8%، حد ذهبي
-                // 20%، نص ذهبي فاتح، قطر 12.
-                InkWell(
-                  // م121 — التنقل بين الأشهر السابقة صلاحية مستقلة
-                  // (الموظف يعمل بشهره الحالي فقط).
-                  onTap: () {
-                    if (!gateStaff(context, 'months.nav')) return;
-                    _pickMonth(context, ref);
-                  },
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: .08),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                                    color: const Color.fromRGBO(
-                                      201,
-                                      162,
-                                      75,
-                                      .2,
-                                    ),
-                                  ),
+                    const SizedBox(width: 8),
+                    InkWell(
+                      onTap: () {
+                        if (!gateStaff(context, 'months.nav')) return;
+                        _pickMonth(context, ref);
+                      },
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: .10),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: const Color.fromRGBO(201, 162, 75, .28),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.calendar_month_rounded,
+                                size: 16, color: BrandColors.goldLight),
+                            const SizedBox(width: 6),
+                            Text(
+                              month,
+                              style: const TextStyle(
+                                color: BrandColors.goldLight,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                    child: Text(
-                      month,
-                      style: const TextStyle(
-                          color: BrandColors.goldLight,
-                          fontSize: 12.5, // 14px ÷ المعايرة
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                    ),
-                  ),
-                ),
-              ],
+                  ],
                 ),
               ),
             ),
@@ -830,7 +812,7 @@ class _GlassShellHeader extends StatelessWidget {
       child: SafeArea(
         bottom: false,
         child: GlassPanel(
-          padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -838,18 +820,17 @@ class _GlassShellHeader extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      centerName,
+                    child: SyncNameSwap(
+                      name: centerName,
                       maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: colors.ink,
-                        fontSize: 14,
+                        fontSize: 15,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 8),
                   if (pendingUploads > 0)
                     IconButton(
                       key: const Key('pending-uploads-icon'),
@@ -864,6 +845,7 @@ class _GlassShellHeader extends StatelessWidget {
                         child: Icon(
                           Icons.cloud_upload_rounded,
                           color: colors.ink,
+                          size: 20,
                         ),
                       ),
                     ),
@@ -873,15 +855,15 @@ class _GlassShellHeader extends StatelessWidget {
                     spinning: syncing,
                     onTap: onSync,
                   ),
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 6),
                   _HdrCircleBtn(
                     tooltip: settingsTooltip,
-                    // م431 — ☰ ثلاثة خطوط (هامبرغر) بدل الترس — توأم الكلاسيكي.
                     icon: Icons.menu_rounded,
                     onTap: onSettings,
                   ),
                 ],
               ),
+              const SizedBox(height: 6),
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -891,16 +873,18 @@ class _GlassShellHeader extends StatelessWidget {
                   TextButton.icon(
                     onPressed: onMonth,
                     style: TextButton.styleFrom(
-                      minimumSize: const Size(48, 48),
+                      minimumSize: const Size(48, 36),
                       foregroundColor: colors.ink,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     ),
                     icon: Icon(
                       Icons.calendar_month_rounded,
                       color: colors.brandIcon,
-                      size: 19,
+                      size: 18,
                     ),
-                    label: Text(month, textDirection: TextDirection.ltr),
+                    label: Text(month,
+                        textDirection: TextDirection.ltr,
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                   ),
                 ],
               ),
@@ -1073,8 +1057,13 @@ class _ShellTabBar extends ConsumerWidget {
   /// وضع «أسفل» يضيف ظل الأصل العلوي (tabbar-bottom).
   final bool bottom;
 
-  static const _ink72 = Color.fromRGBO(15, 42, 32, .72); // .tab-b
-  static const _brand = Color(0xFF1B5E47); // .tab-b.on
+  // م476 — يتكيّفان مع سطح الشريط: الداكن يستقبل حبراً فاتحاً.
+  static Color get _ink72 => BrandColors.darkMode
+      ? const Color(0xC9EAF3EE)
+      : const Color.fromRGBO(15, 42, 32, .72); // .tab-b
+  static Color get _brand => BrandColors.darkMode
+      ? const Color(0xFF7FC8A9)
+      : const Color(0xFF1B5E47); // .tab-b.on
   static const _gold = Color(0xFFC9A24B);
 
   static void _selectTab(WidgetRef ref, ShellTab tab) {
@@ -1140,13 +1129,22 @@ class _ShellTabBar extends ConsumerWidget {
     }
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white, // --surface
+        // م476 — سطحُ الشريط يتبع الثيم (داكنٌ في الوضع الداكن).
+        color: BrandColors.darkMode ? BrandColors.surfaceDark : Colors.white,
         border: bottom
-            ? const Border(
-                top: BorderSide(color: Color.fromRGBO(27, 94, 71, .1)),
+            ? Border(
+                top: BorderSide(
+                  color: BrandColors.darkMode
+                      ? const Color.fromRGBO(255, 255, 255, .08)
+                      : const Color.fromRGBO(27, 94, 71, .1),
+                ),
               )
-            : const Border(
-                bottom: BorderSide(color: Color.fromRGBO(20, 80, 59, .08)),
+            : Border(
+                bottom: BorderSide(
+                  color: BrandColors.darkMode
+                      ? const Color.fromRGBO(255, 255, 255, .08)
+                      : const Color.fromRGBO(20, 80, 59, .08),
+                ),
               ),
         boxShadow: bottom
             ? const [

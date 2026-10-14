@@ -540,15 +540,29 @@ void main() {
           warnIfMissed: false,
         );
         await settle(tester);
-
-        // العودة للصدفة: رجوعان (القسم ثم الشاشة) — الهيدر تغيّر
+        // 🔴 حفظُ النِّسَب صار يمرّ بحوارَين (لم يكونا حين كُتب الاختبار):
+        //  ١) نطاقُ السريان — نقبل الافتراضي (من بداية هذا الشهر).
+        //  ٢) التعميم — «هذه المعالجة فقط» (النسبتان المدخلتان وحدهما).
         await tester.tap(
-          find.byKey(const Key('settings-section-back')),
+          find.byKey(const Key('rates-window-confirm')),
           warnIfMissed: false,
         );
         await settle(tester);
-        await tester.tap(find.byType(BackButton).first, warnIfMissed: false);
+        await tester.tap(
+          find.byKey(const Key('rates-scope-this-treatment')),
+          warnIfMissed: false,
+        );
         await settle(tester);
+
+        // العودة للصدفة: اطرد مستوياتِ الإعدادات كلَّها حتى لا يبقى زرُّ
+        // رجوع (=صرنا في الصدفة). وعمقُ المستويات يتغيّرُ بمسار الحفظ،
+        // فالعدُّ الصريحُ (رجوعان) كان هشّاً: يتركنا في قائمة الإعدادات.
+        for (var i = 0; i < 6; i++) {
+          final back = find.byType(BackButton);
+          if (back.evaluate().isEmpty) break;
+          await tester.tap(back.first, warnIfMissed: false);
+          await settle(tester);
+        }
         expect(find.text('مركز الشفاء'), findsOneWidget);
 
         // القاعدة والمحلّل
@@ -564,9 +578,19 @@ void main() {
         );
         expect(cfg['centerName'], 'مركز الشفاء');
         expect((cfg['clinics'] as List), contains('عيادة الفتح'));
-        expect(resolveDoctorPct(cfg, clinic: 'عيادة الفتح', isPros: true), 35);
+        // م180 — النسبُ صارت «نطاقات سريان» (`clinicRatePeriods`) تُقرأ
+        // بتاريخٍ صريح؛ فبلا `effectiveDate` يتخطّاها `resolveDoctorPct`
+        // ويسقط للافتراضيّ العام. والنطاقُ المحفوظ من بداية هذا الشهر
+        // ⇒ اليومُ داخله، فيُمرَّر تاريخُ اليوم.
+        final today = getCurrentDate();
         expect(
-          resolveDoctorPct(cfg, clinic: 'عيادة الفتح', service: 'حشو'),
+          resolveDoctorPct(cfg, clinic: 'عيادة الفتح', isPros: true,
+              effectiveDate: today),
+          35,
+        );
+        expect(
+          resolveDoctorPct(cfg, clinic: 'عيادة الفتح', service: 'حشو',
+              effectiveDate: today),
           45,
         );
         // نسب ع1 الأصلية لم تُمس

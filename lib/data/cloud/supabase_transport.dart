@@ -39,7 +39,11 @@ class SupabaseTransport
         NotificationsTransport,
         AccountProbeTransport,
         FileCodeSearchTransport,
-        MonthFetchTransport {
+        MonthFetchTransport,
+        TailFetchTransport,
+        ColdPatientReadTransport,
+        ActivePatientsTransport,
+        PagedPatientSearchTransport {
   SupabaseTransport({
     required this.baseUrl,
     required this.anonKey,
@@ -208,26 +212,112 @@ class SupabaseTransport
         'p_month': month,
         'p_limit': limit,
       });
-      final found = (data as List? ?? const []).whereType<Map>();
-      return [
-        for (final r in found)
-          PullRow(
-            entity: '${r['entity']}',
-            id: '${r['id']}',
-            payload: r['payload'] is Map
-                ? Map<String, Object?>.from(r['payload'] as Map)
-                : const {},
-            clinicId: r['clinic_id'],
-            hlc: r['_hlc'] as String?,
-            deleted:
-                r['_deleted'] == true ||
-                r['_deleted'] == 1 ||
-                r['_deleted'] == 't',
-            origin: r['_origin'] as String?,
-            serverSeq: (r['server_seq'] as num?)?.toInt() ?? 0,
-            txid: (r['txid'] as num?)?.toInt() ?? 0,
-          ),
-      ];
+      return _toPullRows(data);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م474 — محلّلُ صفوفِ `SETOF sync_rows` المشترك (الذيلُ والقراءةُ
+  /// الباردةُ والشهرُ — نفسُ الشكلِ سلكياً). مُستخرَجٌ من `fetchEntityMonth`
+  /// حرفياً بلا تغييرِ سلوك: كلُّ التطبيعِ والقيمِ الافتراضيةِ كما كانت.
+  static List<PullRow> _toPullRows(Object? data) {
+    final found = (data as List? ?? const []).whereType<Map>();
+    return [
+      for (final r in found)
+        PullRow(
+          entity: '${r['entity']}',
+          id: '${r['id']}',
+          payload: r['payload'] is Map
+              ? Map<String, Object?>.from(r['payload'] as Map)
+              : const {},
+          clinicId: r['clinic_id'],
+          hlc: r['_hlc'] as String?,
+          deleted:
+              r['_deleted'] == true || r['_deleted'] == 1 || r['_deleted'] == 't',
+          origin: r['_origin'] as String?,
+          serverSeq: (r['server_seq'] as num?)?.toInt() ?? 0,
+          txid: (r['txid'] as num?)?.toInt() ?? 0,
+        ),
+    ];
+  }
+
+  /// م474 — ذيلُ السحب (`pull_tail`): أحدثُ الصفوفِ حسب الإدخال. فارغٌ
+  /// عند أيِّ فشل (خادمٌ أقدمُ بلا الدالّةِ أو أوفلاين) — لا استثناءَ يصعد.
+  @override
+  Future<List<PullRow>> pullTail({int count = 1500}) async {
+    try {
+      final data = await _rpc('pull_tail', {'p_count': count});
+      return _toPullRows(data);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م475/ه-2 — بحثٌ خادميٌّ مقسَّمٌ بالاسم/الهاتف/رقم الملف (هجرة 0102).
+  @override
+  Future<List<PullRow>> searchPatientsPaged({
+    required String kind,
+    required String query,
+    String? afterId,
+    int limit = 25,
+  }) async {
+    try {
+      final data = await _rpc('search_patients_paged', {
+        'p_q': query,
+        'p_kind': kind,
+        'p_after_id': afterId,
+        'p_limit': limit,
+      });
+      return _toPullRows(data);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م475 — المرضى النشطون بصفحة (`list_active_patients`). فارغةٌ عند أيِّ فشل.
+  @override
+  Future<List<PullRow>> listActivePatients({
+    int months = 6,
+    String? afterId,
+    int limit = 200,
+  }) async {
+    try {
+      final data = await _rpc('list_active_patients', {
+        'p_months': months,
+        'p_after_id': afterId,
+        'p_limit': limit,
+      });
+      return _toPullRows(data);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م474 — بحثٌ اسميٌّ بارد (`search_patients_by_name`). فارغٌ عند
+  /// الغيابِ أو التعذُّر — لا استثناءَ يصعد.
+  @override
+  Future<List<PullRow>> searchPatientsByName(String query) async {
+    try {
+      final data =
+          await _rpc('search_patients_by_name', {'p_q': query});
+      return _toPullRows(data);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م474 — ملفُّ مريضٍ كاملٌ (`fetch_patient_history`). فارغٌ عند
+  /// الغيابِ أو التعذُّر — لا استثناءَ يصعد.
+  @override
+  Future<List<PullRow>> fetchPatientHistory(
+      {String? key, String? name}) async {
+    try {
+      final data = await _rpc('fetch_patient_history', {
+        'p_key': key ?? '',
+        'p_name': name ?? '',
+      });
+      return _toPullRows(data);
     } catch (_) {
       return const [];
     }

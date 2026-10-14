@@ -12,7 +12,7 @@ library;
 
 import '../../core/theme/phone_glass_theme.dart';
 // م432 — يوم العرض الموحّد: زر «اليوم» يكتبه فيتبعه الجميع.
-import 'ledger_day.dart' show viewDayProvider;
+import 'ledger_day.dart' show ledgerDayProvider, viewDayProvider;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
@@ -285,15 +285,6 @@ List<JMap> labTypesFor(JMap config, String lab) {
   return labTypesList(config);
 }
 
-/// م430/ب — 🔴 **أنواع المختبر الافتراضي دائماً** (قرار المالك: «نفس المختبر
-/// دائماً — الذي أختاره في الإعدادات»). يقرأ قائمة المختبر المحفوظ
-/// (`config.defaultLab`) فيظهر نفسُها في الإعدادات وزر + دائماً. وإن لم
-/// يُضبط افتراضيٌّ نرجع لمختبر النموذج [fallbackLab] (توافقٌ كامل).
-List<JMap> labTypesForDefault(JMap config, String fallbackLab) {
-  final def = '${config['defaultLab'] ?? ''}'.trim();
-  return labTypesFor(config, def.isNotEmpty ? def : fallbackLab);
-}
-
 /// عدد الأسنان الفريدة في معالجات التقرير.
 int teethCount(List<JMap> entries) => teethKeysOf(entries).length;
 
@@ -476,7 +467,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         // new-patient candidate for a field the user cannot see.
         _originalFileCode = '${_selectedRow?['file_code'] ?? ''}'.trim();
       } else {
-        setState(() => _refreshFileCode(deep: true));
+        // بند 4 — بلا setState: المتحكّمُ يُحدّث حقلَ الرقمِ ذاتياً،
+        // وغلافُ setState هنا كان يفرض إعادةَ بناءٍ كاملةً ثانيةً لحظةَ
+        // الفتح (سببٌ مباشرٌ من بطءِ زرّ + المحسوس).
+        _refreshFileCode(deep: true);
       }
     });
     // م100 — وضع التعديل: تعبئة النموذج من السجل الأصلي فوراً.
@@ -763,6 +757,35 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     setState(() {});
   }
 
+  /// بند 1 — تغييرُ المختبر يُحدّث الأنواعَ والسعرَ فوراً (توأم
+  /// quick_visit_sheet الذي يعمل في ملفِّ المريض: قائمتُه تُقرأ من labName
+  /// المختار — وهنا كانت تُقرأ من المختبرِ الافتراضيِّ الثابتِ فتبقى أنواعُ
+  /// السابقِ ظاهرةً ومحدَّدة). [labTypes] = قائمةُ المختبرِ الجديدِ.
+  /// النوعُ القديمُ الغريبُ عنها يُمسَح هو وسعرُه، والصالحُ فيها يُملأ
+  /// بسعرِ الجديدِ فوراً. كلُّ مسارٍ يُعيد البناءَ (`_onUnitsChange` ينبض).
+  void _onLabChanged(List<JMap> labTypes) {
+    JMap? sel;
+    for (final t in labTypes) {
+      if ('${t['name']}' == prosType) {
+        sel = t;
+        break;
+      }
+    }
+    if (prosType.isNotEmpty && sel == null) {
+      prosType = '';
+      prosUnitPriceCtl.clear();
+      _onUnitsChange();
+      return;
+    }
+    if (sel != null && jsTruthy(sel['defaultPrice'])) {
+      prosUnitPriceCtl.text =
+          jsNumOr0(sel['defaultPrice']).toStringAsFixed(0);
+      _onUnitsChange();
+      return;
+    }
+    setState(() {});
+  }
+
   void _applyDefaults(
     List<String> clinics,
     List<String> services,
@@ -802,6 +825,15 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       );
     }
     if (payment.isEmpty && payments.isNotEmpty) payment = payments.first;
+    // بند 1 — المختبرُ الافتراضيُّ (الإعدادات) يُملأ في النموذجِ الجديدِ
+    // فيتبعُه النوعُ والسعرُ منذ الفتح (روحُ م430/ب: «نفسُ المختبرِ دائماً»)
+    // — وتغييرُه يدوياً يُحدّث القائمةَ فوراً عبر _onLabChanged. التعديلُ
+    // يحمل مختبرَ سجلِّه الأصليّ فلا يُمَسّ.
+    if (labName.isEmpty && widget.editEntry == null) {
+      final cfg = ref.read(appConfigProvider);
+      final def = '${cfg['defaultLab'] ?? ''}'.trim();
+      if (def.isNotEmpty && labsList(cfg).contains(def)) labName = def;
+    }
   }
 
   // ── الاقتراحات (الهاتف أولاً + الاسم) ──
@@ -1072,13 +1104,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     }
   }
 
-  void _togglePinDate() {
-    final n = ref.read(recordEntryPinsProvider.notifier);
-    final on = !n.state.pinDate;
-    n.state = n.state.copyWith(pinDate: on, date: on ? date : '');
-    setState(() {});
-  }
-
   void _togglePinClinic() {
     final n = ref.read(recordEntryPinsProvider.notifier);
     final on = !n.state.pinClinic;
@@ -1086,21 +1111,18 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     setState(() {});
   }
 
-  /// مشبكُ التثبيت — ذهبيٌّ مملوءٌ حين مثبَّت، رماديٌّ مفرَّغٌ حين لا.
+  /// مشبكُ تثبيتِ العيادة — ذهبيٌّ مملوءٌ حين مثبَّت، رماديٌّ مفرَّغٌ حين لا.
+  /// (بند 2 — مشبكُ التاريخِ أُزيل: التاريخُ يبقى دائماً للنموذجِ التالي.)
   Widget _pinBtn({required bool date}) {
     final pins = ref.watch(recordEntryPinsProvider);
-    final on = date ? pins.pinDate : pins.pinClinic;
+    final on = pins.pinClinic;
     return IconButton(
-      key: Key(date ? 'rec-pin-date' : 'rec-pin-clinic'),
+      key: const Key('rec-pin-clinic'),
       tooltip: on
-          ? (date
-                ? 'التاريخُ مثبَّت — اضغط للإطلاق'
-                : 'العيادةُ مثبَّتة — اضغط للإطلاق')
-          : (date
-                ? 'تثبيتُ هذا التاريخ للإدخالات التالية'
-                : 'تثبيتُ هذه العيادة للإدخالات التالية'),
+          ? 'العيادةُ مثبَّتة — اضغط للإطلاق'
+          : 'تثبيتُ هذه العيادة للإدخالات التالية',
       visualDensity: VisualDensity.compact,
-      onPressed: date ? _togglePinDate : _togglePinClinic,
+      onPressed: _togglePinClinic,
       icon: Icon(
         on ? Icons.push_pin_rounded : Icons.push_pin_outlined,
         size: 17,
@@ -1321,8 +1343,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         selectedPatient = '';
         _clearVisitSelection();
         suggestions = const [];
-        // م341 — التاريخُ المثبَّتُ يبقى؛ وإلا فاليوم (السلوكُ القديم حرفاً).
-        date = ref.read(recordEntryPinsProvider).startDate(getCurrentDate());
+        // بند 2 — التاريخُ المختارُ يبقى كما هو للنموذجِ التالي دائماً
+        // (كان يعود إلى اليوم/المثبَّت فيُضطر العاملُ لإعادةِ اختيارِ يومٍ
+        // سابقٍ مع كلِّ حفظ). فالدبوسُ صار بلا وظيفةٍ وأُزيل من الحقل —
+        // والتثبيتُ عند الفتحِ الجديدِ (جلسةُ التطبيق) كما هو.
         hasReport = false;
         reportEntries = [];
         reportMeta = {};
@@ -1712,6 +1736,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                 // والمختبراتُ) لا الشهرَ وحدَه.
                                 ref.read(viewDayProvider.notifier).state =
                                     getCurrentDate();
+                                // بند 5 — ودفترُ اليومِ معه (يعود لليومِ
+                                // مع الشاشةِ خلفَ الورقة).
+                                ref.read(ledgerDayProvider.notifier).state =
+                                    getCurrentDate();
                               },
                               icon: Icon(
                                 Icons.today_rounded,
@@ -1724,11 +1752,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                             prefixIconConstraints: const BoxConstraints(
                               minWidth: 34,
                               minHeight: 34,
-                            ),
-                            suffixIcon: _pinBtn(date: true),
-                            suffixIconConstraints: const BoxConstraints(
-                              minWidth: 34,
-                              minHeight: 36,
                             ),
                           ),
                           // م358 — كان النصُّ يُقصّ خلف أيقونتَي التثبيت واليوم
@@ -1778,42 +1801,39 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         child: Row(
                           children: [
                             Expanded(
-                              child: DropdownButtonFormField<String>(
-                                isDense: !GlassColors.active(context),
-                                isExpanded: true,
+                              // بند 3 — ورقةٌ سفليةٌ سريعةٌ بدل القائمةِ
+                              // المنبثقة (كانت تخرج عن حدودِ الورقةِ وتتداخل
+                              // مع النموذج — توأمُ م419 للمعالجةِ حرفياً:
+                              // من الأسفل، كسولةُ البناء، بتمريرٍ داخليّ).
+                              child: InkWell(
                                 key: const Key('rec-clinic'),
-                                icon: const SizedBox.shrink(),
-                                initialValue: clinic.isEmpty ? null : clinic,
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () async {
+                                  final v =
+                                      await showFastPickSheet<String>(
+                                    context,
+                                    title: 'العيادة',
+                                    options: clinics,
+                                    label: (c) => c,
+                                    selectedValue:
+                                        clinic.isEmpty ? null : clinic,
+                                  );
+                                  if (v == null || !mounted) return;
+                                  setState(() => clinic = v);
+                                },
                                 // م436 — نصّها متوسّطٌ كباقي الحقول.
-                                decoration: dec('').copyWith(
-                                  border: InputBorder.none,
-                                  enabledBorder: InputBorder.none,
-                                  focusedBorder: InputBorder.none,
-                                  filled: false,
+                                child: Center(
+                                  child: Text(
+                                    clinic.isEmpty ? 'اختر العيادة' : clinic,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      color: clinic.isEmpty
+                                          ? GlassColors.of(context).faint
+                                          : null,
+                                    ),
+                                  ),
                                 ),
-                                items: [
-                                  for (final c in clinics)
-                                    DropdownMenuItem(
-                                      value: c,
-                                      child: Center(
-                                        child: Text(
-                                          c,
-                                          textAlign: TextAlign.center,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                                selectedItemBuilder: (ctx) => [
-                                  for (final c in clinics)
-                                    Center(
-                                      child: Text(
-                                        c,
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
-                                ],
-                                onChanged: (v) =>
-                                    setState(() => clinic = v ?? ''),
                               ),
                             ),
                             // م341 — مشبكُ تثبيت العيادة.
@@ -2280,18 +2300,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                 for (final l in labsList(config))
                                   DropdownMenuItem(value: l, child: Text(l)),
                               ],
-                              onChanged: (v) => setState(() {
+                              onChanged: (v) {
                                 labName = v ?? '';
-                                // م162 — النوع المختار ليس من أنواع
-                                // المختبر الجديد ⇒ يُفرَّغ ليُختار منه.
-                                final ts = labTypesForDefault(config, labName);
-                                if (prosType.isNotEmpty &&
-                                    !ts.any(
-                                      (t) => '${t['name']}' == prosType,
-                                    )) {
-                                  prosType = '';
-                                }
-                              }),
+                                // بند 1 — الأنواعُ والسعرُ يتبعان المختبرَ
+                                // الجديدَ فوراً (توأمُ ملفِّ المريض).
+                                _onLabChanged(labTypesFor(config, labName));
+                              },
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -2303,18 +2317,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               initialValue: prosType.isEmpty ? null : prosType,
                               decoration: vdec('نوع التركيبة'),
                               items: [
-                                // م430/ب — 🔴 **نفس المختبر دائماً** (قرار
-                                // المالك): نقرأ قائمة المختبر **الافتراضي**
-                                // (المحفوظ في الإعدادات) لا مختبر النموذج —
-                                // فالإعداداتُ وزرُ + يُظهران نفسَ الأنواع
-                                // دائماً. وإن لم يُضبط افتراضيٌّ نرجع لمختبر
-                                // النموذج (السلوك القديم — توافق كامل).
-                                for (final t in labTypesFor(
-                                  config,
-                                  '${config['defaultLab'] ?? ''}'.isNotEmpty
-                                      ? '${config['defaultLab']}'
-                                      : labName,
-                                ))
+                                // بند 1 — أنواعُ **مختبرِ النموذجِ المختارِ**
+                                // (كملفِّ المريضِ حرفياً)، لا المختبرِ
+                                // الافتراضيِّ الثابت (م430/ب القديمُ كان
+                                // يُبقي أنواعَ السابقِ ظاهرةً ومحدَّدة).
+                                for (final t in labTypesFor(config, labName))
                                   DropdownMenuItem(
                                     value: '${t['name']}',
                                     child: Text('${t['name']}'),
@@ -2323,7 +2330,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               onChanged: (v) {
                                 prosType = v ?? '';
                                 _onProsTypeChange(
-                                  labTypesForDefault(config, labName),
+                                  labTypesFor(config, labName),
                                 );
                               },
                             ),
@@ -2581,6 +2588,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       setState(() => date = getCurrentDate());
       // م432 — زر «اليوم» يكتب يومَ العرض الموحّد (فيتبعه الجميع).
       ref.read(viewDayProvider.notifier).state = getCurrentDate();
+      // بند 5 — ودفترُ اليومِ معه.
+      ref.read(ledgerDayProvider.notifier).state = getCurrentDate();
     }
 
     // م146/و — نظام قياسٍ واحد موحد؛ (م167: صف الأرباع ألغى rowGap).
@@ -2636,27 +2645,23 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       child: InputDecorator(
         decoration: ddec('التاريخ').copyWith(
           // م167/ب — «اليوم» أيقونة فقط داخل الحقل (يساره).
-          suffixIcon: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _pinBtn(date: true),
-              IconButton(
-                key: const Key('rec-today'),
-                tooltip: 'اليوم',
-                visualDensity: VisualDensity.compact,
-                onPressed: setToday,
-                icon: Icon(
-                  Icons.today_rounded,
-                  size: 17,
-                  color: (GlassColors.active(context)
-                      ? GlassColors.of(context).brandText
-                      : GlassColors.of(context).brand700),
-                ),
-              ),
-            ],
+          // بند 2 — دبوسُ التاريخِ أُزيل (التاريخُ يبقى دائماً للنموذجِ
+          // التالي فلا وظيفةَ له)؛ زرُّ «اليوم» باقٍ كما هو.
+          suffixIcon: IconButton(
+            key: const Key('rec-today'),
+            tooltip: 'اليوم',
+            visualDensity: VisualDensity.compact,
+            onPressed: setToday,
+            icon: Icon(
+              Icons.today_rounded,
+              size: 17,
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).brandText
+                  : GlassColors.of(context).brand700),
+            ),
           ),
           suffixIconConstraints: const BoxConstraints(
-            minWidth: 84,
+            minWidth: 40,
             minHeight: 32,
           ),
         ),
@@ -2672,21 +2677,50 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       ),
     );
 
+    // بند 3 — توأمُ الهاتف: ورقةٌ سفليةٌ سريعةٌ للعيادةِ بدل القائمةِ
+    // المنبثقةِ (تخرج عن حدودِ اللوحِ على المكتبِ أيضاً).
     final clinicField = Row(
       children: [
         Expanded(
-          child: DropdownButtonFormField<String>(
-            isDense: !GlassColors.active(context),
-            isExpanded: true,
+          child: InkWell(
             key: const Key('rec-clinic'),
-            icon: const SizedBox.shrink(),
-            initialValue: clinic.isEmpty ? null : clinic,
-            decoration: ddec('العيادة'),
-            items: [
-              for (final c in clinics)
-                DropdownMenuItem(value: c, child: Text(c)),
-            ],
-            onChanged: (v) => setState(() => clinic = v ?? ''),
+            borderRadius: BorderRadius.circular(10),
+            onTap: () async {
+              final v = await showFastPickSheet<String>(
+                context,
+                title: 'العيادة',
+                options: clinics,
+                label: (c) => c,
+                selectedValue: clinic.isEmpty ? null : clinic,
+              );
+              if (v == null || !mounted) return;
+              setState(() => clinic = v);
+            },
+            child: InputDecorator(
+              decoration: ddec('العيادة'),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      clinic.isEmpty ? 'اختر العيادة' : clinic,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: clinic.isEmpty
+                            ? GlassColors.of(context).faint
+                            : null,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 18,
+                    color: GlassColors.of(context).mut2,
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
         // م341 — مشبكُ تثبيت العيادة (suffixIcon لا يُرسم في القائمة).
@@ -3247,7 +3281,12 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     for (final l in labsList(config))
                       DropdownMenuItem(value: l, child: Text(l)),
                   ],
-                  onChanged: (v) => setState(() => labName = v ?? ''),
+                  onChanged: (v) {
+                    labName = v ?? '';
+                    // بند 1 — توأمُ قسمِ الهاتف: الأنواعُ والسعرُ يتبعان
+                    // المختبرَ الجديدَ فوراً، والغريبُ عنها يُمسَح.
+                    _onLabChanged(labTypesFor(config, labName));
+                  },
                 ),
               ),
               const SizedBox(width: 8),
@@ -3259,8 +3298,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   initialValue: prosType.isEmpty ? null : prosType,
                   decoration: ddec('نوع التركيبة'),
                   items: [
-                    // م162 — أنواع المختبر المختار وحده.
-                    for (final t in labTypesForDefault(config, labName))
+                    // بند 1 — أنواعُ مختبرِ النموذجِ المختارِ (كالهاتفِ
+                    // وملفِّ المريضِ)، لا الافتراضيِّ الثابت.
+                    for (final t in labTypesFor(config, labName))
                       DropdownMenuItem(
                         value: '${t['name']}',
                         child: Text('${t['name']}'),
@@ -3268,7 +3308,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   ],
                   onChanged: (v) {
                     prosType = v ?? '';
-                    _onProsTypeChange(labTypesForDefault(config, labName));
+                    _onProsTypeChange(
+                      labTypesFor(config, labName),
+                    );
                   },
                 ),
               ),

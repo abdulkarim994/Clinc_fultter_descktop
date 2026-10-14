@@ -195,8 +195,11 @@ class _PdfPreviewDialogState extends State<_PdfPreviewDialog> {
                 canChangeOrientation: false,
                 canDebug: false,
                 useActions: false,
-                scrollViewDecoration: const BoxDecoration(
-                  color: Color(0xFFEDEDED),
+                // م476 — خلفيةُ الصفحةِ تتبع الثيم (لا رمادياً فاتحاً ثابتاً في الداكن).
+                scrollViewDecoration: BoxDecoration(
+                  color: BrandColors.darkMode
+                      ? const Color(0xFF0B2A20)
+                      : const Color(0xFFEDEDED),
                 ),
                 loadingWidget: const Center(
                   child: CircularProgressIndicator(strokeWidth: 2.4),
@@ -225,8 +228,8 @@ class _PdfPreviewDialogState extends State<_PdfPreviewDialog> {
             // شريطُ الأفعال — بالعربية وبترتيب RTL الطبيعي.
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: const BoxDecoration(
-                border: Border(top: BorderSide(color: Color(0xFFE6E8E7))),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: BrandColors.line)),
               ),
               child: Row(
                 children: [

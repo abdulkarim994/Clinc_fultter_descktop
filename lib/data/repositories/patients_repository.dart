@@ -84,12 +84,19 @@ String? clinicScopedKey({String? clinic, String? name, String? phone}) {
 /// layer is wired (M5). Returns already-mapped rows; local always wins on id.
 typedef ColdPhoneSearch = List<Row> Function(String query);
 
+/// م474 — خطّافُ البحثِ الاسميِّ البارد: الخادمُ عند الغيابِ المحليِّ.
+/// غيرُ متزامنٍ (RPC شبكة) — ولذلك لم يكن بالإمكانِ سلوكُ مسلكِ الهاتفِ
+/// المتزامنِ الميّت؛ يُنادَى من مسارٍ غيرِ متزامنٍ (صندوقُ البحثِ بعد المهلة)
+/// ويُدمَج بالمعرّف (المحليُّ يفوز) — الباردُ **يضيف فقط**.
+typedef ColdNameSearch = Future<List<Row>> Function(String query);
+
 class PatientsRepository extends BaseRepository {
   PatientsRepository(LocalDb db) : super(db, 'patients', _columns);
 
   /// Cold-search + online-state hooks (test/DI seams; both default "offline",
   /// so every gate keeps its byte-identical default behaviour).
   ColdPhoneSearch? coldPhoneSearch;
+  ColdNameSearch? coldNameSearch;
   bool Function() isOnline = () => false;
 
   /// م306/ي-5 — **أسماءُ المرضى التي تحتوي المقطعَ في أيِّ موضع**، بفهرس
@@ -658,6 +665,56 @@ class PatientsRepository extends BaseRepository {
     return out;
   }
 
+  /// م472-بطء (إصلاح ٢) — **أسماءُ العيادة مرتَّبةً في SQL** بدل جلب كل صفوف
+  /// العيادة إلى دارت ثم فرزها.
+  ///
+  /// ## لماذا
+  /// `clinicOrderRows`+`activityPageNames` تُنزّل **كل** صفوف العيادة إلى دارت
+  /// (45 ألف سجلّاً في الحساب الكبير) ثم تبني خريطةً وتفرزها — في **كل** نبضة
+  /// بيانات. وهذا هو ثقلُ قائمة المرضى. لكن **المعروضُ صفحةٌ واحدة (20 اسماً)**،
+  /// ولا حاجةَ لتمرير الكل إلى دارت.
+  ///
+  /// ## التكافؤ — **بنفس المفتاح حرفياً**
+  /// `activityKeyOf`: أقصى `_activityAt`، وإلا تاريخُ الصفّ (ميلي ثانية).
+  /// و`compareByActivity`: المفتاحُ تنازلاً ثم الاسمُ تصاعداً. وهذا ما تحسبه
+  /// الجملةُ أدناه (`MAX` لكلِّ اسم · `ORDER BY ma DESC, nm ASC`) — والتفاعلُ
+  /// يثبته اختبارُ تكافؤٍ على بياناتٍ عدائية.
+  ///
+  /// 🔴 **ولا مصدرَ حقيقةٍ ثانٍ**: لا جدولَ مُصان — قراءةٌ محسوبةٌ من الجداول
+  /// نفسِها في كل نداء (فلا تقادم). المكسبُ: صفرُ تخصيصٍ لمصفوفةِ العيادة في
+  /// دارت وصفرُ فرزٍ في دارت (C يفعل الاثنين).
+  ///
+  /// ⚠️ **المقيَّد**: `debts` عمودُ عيادتها في الكتلة (`$.clinic`) ولا عمودَ
+  /// `date` لها ⇒ تاريخُها/نشاطُها صفرٌ (كما في `clinicOrderRows` تماماً).
+  List<String> clinicOrderedNames(String clinic) {
+    final oc = db.ownerClause();
+    const nameX = "json_extract(data, '\$.name')";
+    const clinicX = "json_extract(data, '\$.clinic')";
+    // مفتاحُ النشاط: `_activityAt` إن كان ≠ صفر، وإلا تاريخُ الصفّ بالمللي.
+    const act = "COALESCE(NULLIF(CAST(json_extract(data, '\$._activityAt') "
+        "AS INTEGER), 0), CAST((julianday(date) - 2440587.5) * 86400000 "
+        'AS INTEGER), 0)';
+    final rows = db.query(
+      'SELECT nm, MAX(a) ma FROM ('
+      "SELECT TRIM($nameX) nm, $act a FROM records "
+      'WHERE _deleted = 0 AND clinic = ?${oc.sql} '
+      'UNION ALL '
+      "SELECT TRIM($nameX), $act FROM prosthetics "
+      'WHERE _deleted = 0 AND $clinicX = ?${oc.sql} '
+      'UNION ALL '
+      "SELECT TRIM($nameX), 0 FROM debts "
+      'WHERE _deleted = 0 AND $clinicX = ?${oc.sql}'
+      ") WHERE nm IS NOT NULL AND nm <> '' "
+      'GROUP BY nm ORDER BY ma DESC, nm ASC',
+      [
+        clinic, ...oc.params, //
+        clinic, ...oc.params, //
+        clinic, ...oc.params,
+      ],
+    );
+    return [for (final r in rows) '${r['nm']}'];
+  }
+
   /// Search patients by name — FTS5 fast path with the normalised index,
   /// falling back to the LIKE scan on ANY failure (behaviour can only
   /// improve, never regress).
@@ -725,6 +782,35 @@ class PatientsRepository extends BaseRepository {
       for (final r in cold)
         if (!seen.contains(r['id'])) r,
     ];
+  }
+
+  /// م474 — البحثُ الاسميُّ البارد (غيرُ متزامن): «محليٌّ أوّلاً ثمّ
+  /// الخادمُ عند الغيابِ التامّ» — توأمُ `lookupFileCodeFull` دلالياً.
+  ///
+  /// ## البواباتُ (تُعيد `local` كما هي عند أيِّ إخفاق)
+  /// علمٌ (`coldNameSearch`) · شبكةٌ · خطّافٌ موصولٌ · استعلامٌ مُطبَّعٌ
+  /// طولُه ≥ 2 · **وغيابٌ محليٌّ تامٌّ** (`local.isEmpty`): ما دام المحليُّ
+  /// يجد شيئاً فلا سؤالَ للخادم (كلُّ حرفٍ إضافيٍّ يُضيّق لا يوسّع، والسؤالُ
+  /// عند كلِّ مسحةٍ ناجحةٍ إسرافٌ بلا فائدة — حكمُ 0097/م384 نفسه).
+  /// والباردُ يُدمَج بالمعرّف (المحليُّ يفوز) — **يضيف فقط**. لا ترمي أبداً.
+  Future<List<Row>> searchColdByName(String query, List<Row> local) async {
+    try {
+      if (local.isNotEmpty) return local;
+      if (!isColdNameSearchEnabled()) return local;
+      if (!isOnline()) return local;
+      final q = query.trim();
+      if (q.length < 2) return local;
+      // أرقامُ الهواتفِ ليست أسماءً: لها مسلكُها (الميّتُ الموروثُ) فلا
+      // يُهدَر نداءُ بحثٍ اسميٍّ على سلسلةِ أرقامٍ لن تطابق اسماً أبداً.
+      if (normPhone(q).isNotEmpty) return local;
+      final search = coldNameSearch;
+      if (search == null) return local;
+      final cold = await search(q);
+      if (cold.isEmpty) return local;
+      return _mergeById(local, cold);
+    } catch (_) {
+      return local;
+    }
   }
 
   /// Patients with recent visits (dashboard).

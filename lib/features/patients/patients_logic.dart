@@ -20,7 +20,8 @@ import '../../core/utils/ar_normalize.dart';
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 import 'clinic_scope.dart' show clinicScopedKey, medicalScopedKey;
-import '../appointments/appointments_logic.dart' show fuzzyMatch, levenshtein;
+import '../appointments/appointments_logic.dart'
+    show fuzzyMatch, fuzzyMatchN, levenshtein;
 import '../../data/repositories/repositories.dart' show Repositories;
 
 typedef JMap = Map<String, Object?>;
@@ -44,6 +45,16 @@ int fuzzyScore(String query, String name) {
   if (n.startsWith(q)) return 1;
   if (n.contains(q)) return 2;
   return 3 + levenshtein(q, n);
+}
+
+/// م473-بحث — نظيرُ [fuzzyScore] لمدخلاتٍ **مطبَّعةٍ سلفاً**.
+/// مساوٍ له دائماً متى كان `nq == normAr(query)` و`nn == normAr(name)` —
+/// نفسُ المقارنات على نفسِ السلاسل — ويحرُسه `m473_search_equiv_test`.
+int fuzzyScoreN(String nq, String nn) {
+  if (nn == nq) return 0;
+  if (nn.startsWith(nq)) return 1;
+  if (nn.contains(nq)) return 2;
+  return 3 + levenshtein(nq, nn);
 }
 
 // ── م90 — تمييز المتشابهين داخل العيادة الواحدة (بالهاتف) ──────────────────
@@ -363,6 +374,17 @@ class PatientAgg {
   ]) : _idPhone = phone;
 
   final String name;
+
+  /// م473-بحث — الاسمُ المطبَّع محسوماً **مرّةً واحدة** لا مرّةً لكلِّ حرف.
+  ///
+  /// مسحُ 22 ألف مريضٍ لكلِّ حرفٍ كان يُعيد تطبيعَ نفسِ الأسماء (ومع الفرز
+  /// مرّتين). والاسمُ نهائيٌّ (`final`) فلا تقادمَ ممكناً — يُحسم عند أوّل
+  /// استعمالٍ ويُخدَم منه (`fuzzyMatchN`/`fuzzyScoreN`).
+  /// 🔴 بلا `trim` عمداً: مطابقٌ لما يراه `fuzzyMatch`/`fuzzyScore` حرفياً
+  /// (وهما بلا تقليم)، فيبقى البديلُ مساوياً للأصل دائماً — يحرُسه
+  /// `m473_search_equiv_test`.
+  late final String normName = normAr(name);
+
   final String clinic;
 
   /// م90 — الهوية الفرعية: '' = موحّدة (لا تشابه)، `p:<هاتف>` أو `none`
@@ -998,6 +1020,20 @@ List<PatientAgg> _sortedByFuzzy(String q, List<PatientAgg> cand) {
   return [for (final d in dec) d.agg];
 }
 
+/// م473-بحث — نظيرُ [_sortedByFuzzy] على أسماءَ مطبَّعةٍ سلفاً.
+/// الدرجةُ من `fuzzyScoreN` على `normName` المحسوم — مساويةٌ للأصل حرفياً،
+/// وفكُّ التعادلِ نفسُه (الاسمُ الخامُ ثم العيادة) فيبقى الترتيبُ مطابقاً.
+List<PatientAgg> _sortedByFuzzyN(String nq, List<PatientAgg> cand) {
+  final dec = [for (final p in cand) (score: fuzzyScoreN(nq, p.normName), agg: p)]
+    ..sort((a, b) {
+      final s = a.score.compareTo(b.score);
+      if (s != 0) return s;
+      final n = a.agg.name.compareTo(b.agg.name);
+      return n != 0 ? n : a.agg.clinic.compareTo(b.agg.clinic);
+    });
+  return [for (final d in dec) d.agg];
+}
+
 /// searchResults — البحث الشامل حرفياً: وضع هاتف بالأرقام عبر phone
 /// المريض وقيوده، أو اسم ضبابي مرتباً بـ fuzzyScore؛ حد 15؛ العيادة
 /// من أول قيد.
@@ -1097,9 +1133,14 @@ List<LandingResult> landingSearchResults(
           p,
     ];
   } else {
-    pts = _sortedByFuzzy(q, [
+    // م473-بحث — المسحُ على الأسماءِ المطبَّعةِ المحسومة (`normName`) لا على
+    // الخام: التطبيعُ مرّةً لكلِّ بياناتٍ لا مرّةً لكلِّ حرف، والاستعلامُ
+    // يُطبَّع مرّةً واحدةً هنا لا في كلِّ مقارنة. النتائجُ مطابقةٌ حرفياً
+    // (نفسُ السلاسلِ تُقارَن بنفسِ الترتيب) — يحرُسه `m473_search_equiv_test`.
+    final nq = normAr(q);
+    pts = _sortedByFuzzyN(nq, [
       for (final p in patientMap.values)
-        if (fuzzyMatch(q, p.name)) p,
+        if (fuzzyMatchN(nq, p.normName)) p,
     ]);
   }
   return [
@@ -1133,6 +1174,12 @@ class ClinicPatientRow {
 }
 
 bool _entryHasReport(JMap e) {
+  // م472/البند 11 (ي-2) — صفوفُ **القراءة النحيفة** لا تحمل `report` (تُنزع
+  // أثقلَ حقلٍ من الكتلة) بل علماً محسوباً في SQL يُطابق وجودَه حرفياً
+  // (يشهدُ عليه `y2_records_probe` و`m472_lean_read_test`). والمسارُ الكاملُ
+  // يبقى على فحص `report` كما كان — لا تغييرَ سلوكٍ لمن لا يستعمل النحيفة.
+  final lean = e['_hasReport'];
+  if (lean != null) return jsTruthy(lean);
   final rep = e['report'];
   if (rep is List) return rep.isNotEmpty;
   if (rep is Map) {

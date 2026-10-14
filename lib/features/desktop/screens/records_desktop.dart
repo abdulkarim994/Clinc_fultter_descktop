@@ -50,6 +50,7 @@ import '../../patients/patients_tab.dart'
         addVisitDraftProvider,
         clinicCardsKeyOf,
         clinicCardsProvider,
+        clinicQueryRowsProvider,
         clinicRowsProvider,
         clinicsPageKeyOf,
         clinicsPageRowsProvider,
@@ -58,6 +59,7 @@ import '../../patients/patients_tab.dart'
         patientsRevProvider,
         patientRenameSource,
         triHistoryCandidates;
+import '../../patients/scoped_list_rows.dart' show useScopedClinicQuery;
 import '../../appointments/appointments_tab.dart' show apptBookDraftProvider;
 import '../../appointments/appt_lifecycle.dart' show kNoClinic;
 import '../../patients/quick_visit_sheet.dart' show showQuickVisitSheet;
@@ -133,8 +135,22 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
           _query = _searchCtl.text;
           _keyboardIndex = null;
         });
+        // م474 — توأمُ الهاتفِ حرفياً: بحثٌ اسميٌّ باردٌ عند الغيابِ
+        // المحليِّ (نارٌ وانسيان — الدمجُ يُبلَّغ بالإسقاطِ فتُعاد القراءةُ
+        // تلقائياً). البواباتُ داخلُ `searchColdByName`.
+        unawaited(_coldSearchIfMiss(_searchCtl.text));
       },
     );
+  }
+
+  /// م474 — الغيابُ المحليُّ على جدولِ المرضى، والباردُ يضيف فقط.
+  /// لا ترمي أبداً.
+  Future<void> _coldSearchIfMiss(String q) async {
+    try {
+      final repos = ref.read(reposProvider);
+      final local = repos.patients.searchByName(q);
+      await repos.patients.searchColdByName(q, local);
+    } catch (_) {/* سكوتٌ آمن — المحليُّ المعروضُ كما هو */}
   }
 
   final _searchFocus = FocusNode();
@@ -293,8 +309,19 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       _totalNames = pages.isEmpty ? 0 : pages.last.totalNames;
       _hasMore = _pageOffset + kClinicPageSize < (_totalNames ?? 0);
     } else {
+      // م472/P1-القائمة — البحثُ المقصورُ لكلِّ عيادةٍ في النطاق (انظر
+      // clinicQueryRowsProvider)؛ والباقي كما كان حرفياً.
+      final scopedQuery = useScopedClinicQuery(
+        query: _query,
+        phoneMode: _phoneMode,
+        flagEnabled: ref.watch(patientsPageEnabledProvider),
+      );
       rows = <ClinicPatientRow>[
-        for (final c in scope) ...ref.watch(clinicRowsProvider(c)),
+        for (final c in scope)
+          if (scopedQuery)
+            ...ref.watch(clinicQueryRowsProvider((clinic: c, query: _query)))
+          else
+            ...ref.watch(clinicRowsProvider(c)),
       ];
       _totalNames = null;
       _hasMore = false;
@@ -1494,7 +1521,7 @@ class _PanelHeader extends StatelessWidget {
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w800,
-                color: BrandColors.brand600,
+                color: BrandColors.brandText,
               ),
             ),
           ),
@@ -1745,7 +1772,7 @@ class _ToolsMenu extends StatelessWidget {
           child: Icon(
             debtOnly ? Icons.filter_alt_rounded : Icons.filter_alt_outlined,
             size: 17,
-            color: debtOnly ? BrandColors.red : BrandColors.goldDark,
+            color: debtOnly ? BrandColors.redText : BrandColors.goldText,
           ),
         ),
       ),
@@ -2274,10 +2301,10 @@ class _ClinicCard extends StatelessWidget {
                 Text(
                   '${n(card.income)} $currency',
                   textDirection: TextDirection.ltr,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w900,
-                    color: BrandColors.goldDark,
+                    color: BrandColors.goldText,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),

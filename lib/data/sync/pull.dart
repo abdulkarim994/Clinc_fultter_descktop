@@ -166,16 +166,32 @@ void _rememberUnmergeable(SyncContext ctx, List<String> keys) {
 }
 
 class PullResult {
-  const PullResult(
-      {required this.merged, required this.batches, required this.cursor});
+  const PullResult({
+    required this.merged,
+    required this.batches,
+    required this.cursor,
+    this.hasMore = false,
+  });
 
   final int merged;
   final int batches;
   final int cursor;
+
+  /// م472-بطء — هل بقي في النافذة صفوفٌ لم تُسحب (توقّفنا عند سقف الدورة)؟
+  /// يُغذّي المحرّكَ ليُكمل بدورةٍ تالية بدل استنزافٍ متواصل.
+  final bool hasMore;
 }
 
 /// Pull every change up to the server's commit-safe watermark and merge it.
-Future<PullResult> pullOnce(SyncContext ctx) async {
+///
+/// م472-بطء — [budgetMs]/[maxPages] **سقفُ عمل الدورة الواحدة** (0 = بلا سقف):
+/// عند بلوغه يُعاد الاستنزاف **جزئياً** (`hasMore=true`) والعلامة محفوظة،
+/// فيُكمل النداءُ التالي من الموضع نفسه. هذا هو ما يمنع «إغراق الجهاز»:
+/// استنزافٌ متواصل لـ115 ألف صفّ يمنع رسم الإطار؛ ومع السقف نُسلّم الخيط
+/// كلَّ دورة فيبقى التطبيق حيّاً، والمزامنة تتقدّم بنفس المعدّل.
+Future<PullResult> pullOnce(SyncContext ctx,
+    {int budgetMs = 0, int maxPages = 0}) async {
+  final sw = Stopwatch()..start();
   final lower =
       (num.tryParse('${getMetaValue(ctx.db, cursorKey) ?? ''}') ?? 0).toInt();
   var merged = 0;
@@ -292,6 +308,19 @@ Future<PullResult> pullOnce(SyncContext ctx) async {
         runCompaction(ctx);
       } catch (_) {/* best-effort */}
       return PullResult(merged: merged, batches: batches, cursor: upto);
+    }
+
+    // م472-بطء — سقفُ عمل الدورة: نُسلّم الخيطَ ليُرسَم الإطار (والمزامنةُ
+    // تكمل بالدورة التالية من نفس العلامة). لولا هذا: استنزافٌ متواصل
+    // يتجاوز مهلة الدورة (20ث) فتُعلَّق المهلةُ لكن الحلقةَ تُكمل ⇒ سحوبٌ
+    // متداخلة تُشبع الجهاز وتُجمّد كل القوائم.
+    if ((maxPages > 0 && batches >= maxPages) ||
+        (budgetMs > 0 && sw.elapsedMilliseconds >= budgetMs)) {
+      try {
+        runPostPullBackfill(ctx.db, touched);
+      } catch (_) {/* best-effort */}
+      return PullResult(
+          merged: merged, batches: batches, cursor: upto, hasMore: true);
     }
   }
 }

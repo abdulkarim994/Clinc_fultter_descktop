@@ -183,6 +183,55 @@ abstract interface class MonthFetchTransport {
   });
 }
 
+/// م474 — قناةُ ذيلِ السحب: أحدثُ صفوفِ الحسابِ حسب **الإدخال** (`txid`
+/// تنازلياً) لأيِّ كيانٍ وتاريخ — «ما أُدخل حديثاً» حرفياً، ومنه سجلٌّ
+/// قديمُ التاريخِ حديثُ الإدخال. منفصلةٌ عن SyncTransport كي يبقى
+/// المزيَّفُ والمحليُّ وخوادمُ أقدمُ سليمةً بلا تنفيذٍ لها؛ من يدعمها
+/// ينفّذها (`pull_tail`)، ومن لا فالتمهيدُ الشهريُّ وحده — فشلٌ آمن.
+abstract interface class TailFetchTransport {
+  /// صفوفُ الذيلِ كاملةً (تُدمَج محلياً بالمسار نفسه، والمؤشرُ لا يُمَسّ).
+  /// فارغةٌ إن لم يوجد أو تعذّر — لا استثناءَ يصعد.
+  Future<List<PullRow>> pullTail({int count});
+}
+
+/// م474 — قناةُ القراءةِ الباردةِ للمريض: القديمُ **عند الطلب** لا بالسحب.
+/// البحثُ الاسميُّ حين الغيابِ المحليِّ + ملفُّ المريضِ الكاملُ عند الفتح —
+/// فيُعرَض القديمُ بلا انتظارِ سحبِ التاريخِ كلِّه. منفصلةٌ كأخواتِها؛ من
+/// يدعمها ينفّذها، ومن لا فمحليٌّ فقط + الخلفيةُ تكمل كالمعتاد.
+/// م475 — المرضى النشطون بصفحات (`list_active_patients`، هجرة 0101).
+/// النشيطُ = له سجلٌ/تركيبةٌ بتاريخ ≥ الآن − [months]. الصفحاتُ keyset على
+/// `id` ([afterId] = آخرُ معرّفٍ استُلم). فارغةٌ عند الغياب أو التعذّر.
+abstract interface class ActivePatientsTransport {
+  Future<List<PullRow>> listActivePatients({
+    int months = 6,
+    String? afterId,
+    int limit = 200,
+  });
+}
+
+/// م475/ه-2 — بحث المرضى الخادميّ المقسَّم (`search_patients_paged`، هجرة 0102).
+/// [kind]: `name` | `phone` | `file`. الصفحاتُ keyset على id ([afterId]).
+/// فارغةٌ عند الغياب أو التعذّر (لا ترمي).
+abstract interface class PagedPatientSearchTransport {
+  Future<List<PullRow>> searchPatientsPaged({
+    required String kind,
+    required String query,
+    String? afterId,
+    int limit = 25,
+  });
+}
+
+abstract interface class ColdPatientReadTransport {
+  /// `search_patients_by_name(p_q)` — صفوفُ `patients` المطابقةُ (يحتوي).
+  /// فارغةٌ عند الغيابِ أو التعذُّر — لا استثناءَ يصعد.
+  Future<List<PullRow>> searchPatientsByName(String query);
+
+  /// `fetch_patient_history(p_key, p_name)` — ملفُّ المريضِ (كلُّ الكياناتِ
+  /// المرتبطةِ به، والشواهدُ مشمولةٌ فيطبّق الدمجُ الحذفَ). فارغةٌ عند
+  /// الغيابِ أو التعذُّر — لا استثناءَ يصعد.
+  Future<List<PullRow>> fetchPatientHistory({String? key, String? name});
+}
+
 /// م134 — قناة حصة التخزين (المرحلة ٣). منفصلة عن SyncTransport كي يبقى
 /// النقلُ المزيّف (الوضع المحلي) وخوادمُ أقدمُ سليمةً بلا تنفيذٍ لها؛ من
 /// يدعمها يُنفّذها (SupabaseTransport)، ومن لا فالمقياس يعمل محلياً وحده.

@@ -750,7 +750,7 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
           decoration: BoxDecoration(
             color: BrandColors.surface2,
             borderRadius: BorderRadius.circular(9),
-            border: Border.all(color: BrandColors.line),
+            border: Border.all(color: BrandColors.tableLineBlue),
           ),
           child: Icon(Icons.view_week_rounded,
               size: 17, color: BrandColors.brandIcon),
@@ -1026,7 +1026,7 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
       decoration: BoxDecoration(
         color: BrandColors.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: BrandColors.line),
+        border: Border.all(color: BrandColors.tableLineBlue),
       ),
       clipBehavior: Clip.antiAlias,
       child: Row(
@@ -1038,15 +1038,16 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
               width: pinnedW,
               child: Column(
                 children: [
-                  SizedBox(
+                  Container(
                     height: 42,
+                    decoration: BoxDecoration(color: BrandColors.tableHead, borderRadius: const BorderRadius.only(topRight: Radius.circular(14))),
                     child: Row(children: [
                       if (widget.selectable) _selectAllBox(view),
                       for (final c in pinnedCols)
                         _headerCell(c, wOf(c), pinned: true),
                     ]),
                   ),
-                  Divider(height: 1, color: BrandColors.line),
+                  Divider(height: 1, color: BrandColors.tableLineBlue),
                   Expanded(
                     child: ScrollConfiguration(
                       behavior: ScrollConfiguration.of(context)
@@ -1075,7 +1076,7 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
           if (pinnedW > 0)
             Container(
               width: 1.5,
-              color: BrandColors.gold.withValues(alpha: .35),
+              color: BrandColors.tableLineBlue,
             ),
           // ── اللوح المتحرك أفقياً ──
           Expanded(
@@ -1090,14 +1091,15 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
                   width: scrollW,
                   child: Column(
                     children: [
-                      SizedBox(
+                      Container(
                         height: 42,
+                        decoration: BoxDecoration(color: BrandColors.tableHead),
                         child: Row(children: [
                           for (final c in scrollCols)
                             _headerCell(c, wOf(c)),
                         ]),
                       ),
-                      Divider(height: 1, color: BrandColors.line),
+                      Divider(height: 1, color: BrandColors.tableLineBlue),
                       Expanded(
                         child: Scrollbar(
                           controller: _vScroll,
@@ -1137,10 +1139,10 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
     return Container(
       height: 38,
       decoration: BoxDecoration(
-        color: const Color.fromRGBO(201, 162, 75, .10),
+        color: BrandColors.tableAlt,
         border: Border(
             top: BorderSide(
-                color: const Color.fromRGBO(201, 162, 75, .35), width: 1)),
+                color: BrandColors.tableLineBlue, width: 1)),
       ),
       child: Row(children: [
         if (withSelBox) SizedBox(width: _selColWidth),
@@ -1161,7 +1163,7 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
                     style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w900,
-                        color: BrandColors.strong,
+                        color: BrandColors.tableText,
                         fontFeatures: const [
                           FontFeature.tabularFigures()
                         ])),
@@ -1241,9 +1243,7 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w800,
-                          color: sorted
-                              ? BrandColors.brandText
-                              : BrandColors.mut,
+                          color: BrandColors.tableHeadFg,
                         ),
                       ),
                     ),
@@ -1254,7 +1254,7 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
                             ? Icons.arrow_upward_rounded
                             : Icons.arrow_downward_rounded,
                         size: 12,
-                        color: BrandColors.goldDark,
+                        color: BrandColors.tableHeadFg,
                       ),
                     ],
                   ],
@@ -1300,8 +1300,8 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
                         margin: const EdgeInsets.symmetric(vertical: 8),
                         decoration: BoxDecoration(
                           color: (_hoverCol == c.id)
-                              ? BrandColors.goldDark
-                              : BrandColors.line,
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: .35),
                           borderRadius: BorderRadius.circular(1),
                         ),
                       ),
@@ -1399,14 +1399,14 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
             final hovered = hoverIndex == index;
             Color? bg;
             if (selected) {
-              bg = BrandColors.brand.withValues(alpha: .10);
+              bg = BrandColors.tableHead.withValues(alpha: .12);
             } else {
               bg = rowTagTint(tagId);
               bg ??= (widget.zebra && index.isOdd)
-                  ? BrandColors.surface2.withValues(alpha: .55)
+                  ? BrandColors.tableAlt
                   : null;
               if (hovered) {
-                bg = Color.alphaBlend(BrandColors.brand.withValues(alpha: .05),
+                bg = Color.alphaBlend(BrandColors.tableHead.withValues(alpha: .06),
                     bg ?? BrandColors.surface);
               }
             }

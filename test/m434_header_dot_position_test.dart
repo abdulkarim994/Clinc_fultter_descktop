@@ -27,9 +27,11 @@ void main() {
       isFalse,
       reason: '🔴 Expanded حول الاسم يدفع الدائرةَ إلى الحافة — أعِد Flexible',
     );
+    // م-تبديل: الاسمُ صار SyncNameSwap (يبدّل مكانه بنصّ التقدّم) داخل
+    // Flexible — الشكلُ الحرفيُّ للتقلّص محفوظ، والاسمُ نفسُه يُمرَّر.
     expect(
-      block.contains(
-          RegExp(r'Flexible\(\s*\n\s*child:\s*Text\(\s*\n\s*centerName')),
+      block.contains(RegExp(
+          r'Flexible\((?:\s|//[^\n]*)*child:\s*SyncNameSwap\((?:\s|//[^\n]*)*name:\s*centerName')),
       isTrue,
       reason: '🔴 الاسمُ يجب أن يتقلّص بـFlexible كي تليه الدائرةُ مباشرةً',
     );

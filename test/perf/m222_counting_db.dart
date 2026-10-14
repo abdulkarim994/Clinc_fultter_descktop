@@ -43,6 +43,17 @@ class CountingDb implements LocalDb {
   @override
   set cfgStamp(String? v) => _inner.cfgStamp = v;
 
+  // م472/P4 — نفسُ المبدأ لمخبأ «عرض الأشعة القديم»: يُمرَّر إلى الداخل.
+  @override
+  Map<String, Object?>? get retiredXrayCache => _inner.retiredXrayCache;
+  @override
+  set retiredXrayCache(Map<String, Object?>? v) =>
+      _inner.retiredXrayCache = v;
+  @override
+  String? get retiredXrayStamp => _inner.retiredXrayStamp;
+  @override
+  set retiredXrayStamp(String? v) => _inner.retiredXrayStamp = v;
+
   void reset() {
     queries = 0;
     rowsRead = 0;

@@ -76,25 +76,21 @@ void main() {
     // م439 أعاد الشبكة إلى مكوّن موحّد؛ اختبار m439_visit_grid_test
     // يحرس ترتيب البطاقات وموضع Switch بدلاً من افتراض بنية Row القديمة.
 
-    // م437 — التاريخ: «اليوم» يمين النص (prefixIcon) والدبوس أقصى اليسار
-    // (suffixIcon) وحده — ولا يتجاوران في جهةٍ واحدة بعد الآن.
-    // rec-date يظهر في الهاتف والمكتب — وكتلة الهاتف تبدأ بـ labeled(
-    // 'التاريخ' قبل المفتاح. نرسي عليها فنلتقط prefixIcon داخلها.
+    // م437 — التاريخ: «اليوم» يمين النص (prefixIcon).
+    // بند 2 (يُلغي دبوسَ التاريخ): لا suffixIcon للدبوسِ في حقلِ التاريخِ
+    // إطلاقاً — rec-date يظهر في الهاتف والمكتب، وكتلة الهاتف تبدأ بـ
+    // labeled( 'التاريخ' قبل المفتاح. نرسي عليها فنلتقط prefixIcon داخلها.
     final labeledIdx = src.indexOf("labeled(\n                      'التاريخ',");
     expect(labeledIdx, greaterThan(0), reason: 'كتلة التاريخ غير موجودة');
     final dateStart = src.indexOf("key: const Key('rec-date')", labeledIdx);
     expect(dateStart, greaterThan(labeledIdx));
     final dateBlock = src.substring(labeledIdx, dateStart + 3000);
     final todayPos = dateBlock.indexOf("key: const Key('rec-today')");
-    final pinPos = dateBlock.indexOf('_pinBtn(date: true)');
     expect(todayPos, greaterThan(0));
-    expect(pinPos, greaterThan(0));
+    expect(dateBlock.contains('_pinBtn(date: true)'), isFalse,
+        reason: '🔴 بند 2 — دبوسُ التاريخِ يجب أن يكون غائباً من الحقل');
     expect(dateBlock.contains('prefixIcon: IconButton('), isTrue,
         reason: '🔴 م437 — «اليوم» يجب أن يكون prefixIcon (يمين النص)');
-    expect(dateBlock.contains('suffixIcon: _pinBtn(date: true)'), isTrue,
-        reason: '🔴 م437 — الدبوس suffixIcon وحده (أقصى اليسار)');
-    expect(todayPos, lessThan(pinPos),
-        reason: '🔴 م437 — «اليوم» (يمين) قبل الدبوس (يسار) في الكود');
   });
 
   test('م435/ب — حارسُ مصدر: خانة الإجمالي بوزنٍ متوازن في بطاقة اليوم', () {

@@ -11,7 +11,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
-import '../../core/utils/js_compat.dart';
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'debts_section.dart';
 import 'profits_section.dart';
@@ -242,12 +241,8 @@ class _FinCard extends StatelessWidget {
 /// إجمالي متبقي الديون المفتوحة (لبطاقة الشارة في الصدفة إن لزم).
 num openDebtsRemaining(WidgetRef ref) {
   ref.watch(financeRevProvider);
-  return ref
-      .watch(reposProvider)
-      .debts
-      .getAll()
-      .where((d) => d['status'] != 'paid')
-      .fold<num>(0, (s, d) => s + jsNumOr0(d['remaining']));
+  // م472-بطء (إصلاح ٣) — جمعٌ في SQL بدل `getAll()` ثم جمعٍ في دارت.
+  return ref.watch(reposProvider).debts.openRemainingTotal();
 }
 
 /// v52 — شارة عدد الديون: دائرة حمراء الرقم في مركزها تماماً، تحيط بها

@@ -16,11 +16,16 @@ library;
 import 'dart:async';
 import 'dart:math';
 
+import '../db/local_db.dart' show Row;
 import 'context.dart';
 import 'db_sync.dart';
 import 'feature_flags.dart';
 import 'pull.dart';
 import 'push.dart';
+import 'active_bootstrap.dart' show runActiveBootstrap;
+import 'server_search.dart' show ServerSearchPage, fetchServerSearchPage;
+import 'recent_bootstrap.dart' show runRecentBootstrap, runTailBootstrap;
+import 'transport.dart' show ColdPatientReadTransport, PullRow;
 
 const timerMs = 30 * 1000;
 const idlePollMaxMs = 5 * 60 * 1000;
@@ -29,6 +34,11 @@ const backoffBase = 2 * 1000;
 const backoffCap = 5 * 60 * 1000;
 const lastSyncKey = 'sync.lastSyncTs';
 const cycleTimeoutMs = 20 * 1000;
+
+/// م472-بطء — سقفُ عمل السحب في الدورة الواحدة: نُسلّم الخيط بسرعة (يُرسم
+/// الإطار) ثم نُكمل من نفس العلامة. كلاهما صغيرٌ عمداً كي لا تُشبَع الواجهة.
+const int pullBudgetMs = 4000; // 4 ثوانٍ كحدٍّ أعلى لعمل السحب في الدورة
+const int pullMaxPagesPerCycle = 8; // 8×500 = 4000 صفّاً كحدٍّ أعلى للدورة
 
 class CycleResult {
   const CycleResult({
@@ -76,6 +86,13 @@ class EngineStatus {
   /// قرارِ مزامنة (المؤشّرُ الدائمُ `cursor` وحده).
   final int? syncedTotal;
 }
+
+/// م475/و-3 — مفاتيحُ الملفات القديمة الجارية الآن (للمؤشّر وعدم التكرار).
+final Set<String> coldHistoryInFlight = <String>{};
+
+/// بادئةُ وسم آخر جلبٍ لملف مريض في `meta`، ونافذةُ صلاحيته (ساعة).
+const coldHistMetaPrefix = 'cold_hist.';
+const coldHistTtlMs = 60 * 60 * 1000;
 
 class SyncEngine {
   SyncEngine(this.ctx, {int? pollBaseMs, int Function()? idleCapMs})
@@ -253,14 +270,51 @@ class SyncEngine {
       // بالدفعة الأخيرة، فمن يدفع أولاً كان يفقد تعديله إذا دفع الآخر
       // لقطةً أقدم بعده. بالسحب أولاً يُدمج ما على الخادم حقلاً بحقل في
       // صفنا المحلي، ثم نَدفع **النتيجة المدموجة** — فلا يُمسح عمل أحد.
-      final pl = await _withTimeout(pullOnce(ctx), cycleTimeoutMs, 'pull');
+      // م475 — المرضى النشطون أولاً (مرّةً للجهاز): قبل السحب الكامل كي
+      // تظهر قائمتهم فوراً. المؤشّرُ لا يُمسّ — السحبُ العاديُّ يكمل بعده.
+      // لا يرمي أبداً (أفضلُ جهد).
+      try {
+        final ab = await runActiveBootstrap(ctx);
+        if (ab > 0) {
+          merged += ab;
+          _syncedTotal += ab;
+        }
+      } catch (_) {/* تخطٍّ — السحبُ العاديُّ يغطّي */}
+      final pl = await _withTimeout(
+          pullOnce(ctx,
+              budgetMs: pullBudgetMs, maxPages: pullMaxPagesPerCycle),
+          cycleTimeoutMs,
+          'pull');
       merged = pl.merged;
       // م472/P0 — تراكمٌ للعرض فقط (لا قرار). يُحفَظ بعد نجاح السحب.
       _syncedTotal += pl.merged;
+      // م473-أحدث — الأشهرُ الأخيرةُ أوّلاً (مرّةٌ واحدةٌ للجهاز): بعد
+      // السحب (فالإعداداتُ تصل أوّلاً وتفتح البوابة) وقبل الدفع (المدموجُ
+      // نظيفٌ فلا يتأثّر). متسلسلٌ عمداً — لا كتابةَ متوازيةَ مع دمجِ
+      // السحب. وفي العادةِ يُسكَت فوراً (وسمٌ أو مؤشّرٌ موجودان).
+      // م474 — وقبلَ الأشهرِ الذيلُ (الأحدثُ إدخالاً أوّلاً لأيِّ تاريخ:
+      // «سجلُّ إدخالِ اليوم» كاملاً فوراً، ومريضٌ قديمٌ عولج اليومَ حديثٌ).
+      // 🔴 لا يعطّل الدورةَ أبداً: أفضلُ جهدٍ، والاكتمالُ للسحب العاديّ.
+      try {
+        final tb = await runTailBootstrap(ctx);
+        if (tb > 0) {
+          merged += tb;
+          _syncedTotal += tb;
+        }
+        final rb = await runRecentBootstrap(ctx);
+        if (rb > 0) {
+          merged += rb;
+          _syncedTotal += rb;
+        }
+      } catch (_) {
+        /* تمهيدٌ فاشلٌ = سحبٌ عاديٌّ كما كان */
+      }
       final pr =
           await _withTimeout(pushOnce(ctx), cycleTimeoutMs, 'push');
       pushed = pr.pushed;
-      drainMore = pr.hasMore;
+      // م472-بطء — «بقيت صفوف» من السحب أيضاً ⇒ دورةٌ فورية تُكمل (فيبقى
+      // التطبيق حيّاً: كلُّ دورةٍ مقنَّنةٌ تُسلّم الخيط).
+      drainMore = pr.hasMore || pl.hasMore;
       // م193 — رفض الخادم عملياتِ عيادةٍ قراءة-فقط (تخبئة باردة التقطت
       // أوفلاين قبل وصول التخفيض): الشفاء الذاتي يعيد تحقق الترخيص.
       if (pr.rejectedReadonly > 0) {
@@ -379,6 +433,128 @@ class SyncEngine {
   /// Force a reconcile now (user-initiated by default: bypasses backoff).
   Future<CycleResult> syncNow({bool force = true}) =>
       runCycle('manual', force: force);
+
+  /// م474 — بحثٌ اسميٌّ بارد: مريضٌ قديمٌ لا يجدُه المحليُّ يُسأل عنه
+  /// الخادمُ (`search_patients_by_name`) ويُدمَج بالمسار نفسِه — فيُفتَح
+  /// ملفُّه بلا انتظارِ سحبِ التاريخ. يعيد الصفوفَ للعرضِ الفوريّ (والمدموجُ
+  /// في القاعدة يُلتقط بإعادةِ القراءةِ المعتادة)، ويُبلَّغ الإسقاطُ
+  /// فيُعاد بناءُ الشاشاتِ المفتوحة.
+  ///
+  /// ## البواباتُ (كلُّها أفضلُ جهدٍ تُعيد فراغاً)
+  /// علمٌ (`coldNameSearch`) · استعلامٌ مُطبَّعٌ طولُه ≥ 2 (حرفٌ واحدٌ
+  /// يطابق الآلافَ — حدُّ إساءةٍ لا تقييدَ وظيفة) · شبكةٌ · نقلٌ يدعم
+  /// القناةَ. **ولا ترمي أبداً.**
+  Future<List<Row>> searchColdPatientsNow(String query) async {
+    try {
+      if (!isColdNameSearchEnabled()) return const [];
+      final q = query.trim();
+      if (q.length < 2) return const [];
+      if (!ctx.isOnline()) return const [];
+      final t = ctx.transport;
+      if (t is! ColdPatientReadTransport) return const [];
+      final found =
+          await (t as ColdPatientReadTransport).searchPatientsByName(q);
+      if (found.isEmpty) return const [];
+      var merged = 0;
+      try {
+        merged = mergePage(ctx, found);
+      } catch (_) {/* دُمج ما دُمج */}
+      if (merged > 0) _notifyProjection((merged: merged, reason: 'cold-search'));
+      return [for (final PullRow sr in found) reconstruct(sr)];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م474 — ملفُّ مريضٍ كاملٌ عند الفتح (`fetch_patient_history`): كلُّ ما
+  /// يرتبط بالمفتاحِ أو الاسمِ يُدمَج — فتظهر سجلاتُه وديونُه ومواعيدُه
+  /// القديمةُ في ملفِّه بلا انتظارِ سحبِ التاريخ. يعيد عددَ ما دُمج.
+  /// **لا يرمي أبداً.**
+  Future<int> fetchPatientHistoryNow({String? key, String? name}) async {
+    try {
+      if (!isHistoryOnOpenEnabled()) return 0;
+      if ((key ?? '').trim().isEmpty && (name ?? '').trim().isEmpty) {
+        return 0;
+      }
+      if (!ctx.isOnline()) return 0;
+      final t = ctx.transport;
+      if (t is! ColdPatientReadTransport) return 0;
+      final memKey = (key ?? '').trim().isNotEmpty ? key!.trim() : name!.trim();
+      // م475/و-3 — لا جلبَ مزدوجاً لمريضٍ جارٍ، ولا إعادةَ جلبٍ ضمن نافذة
+      // الصلاحية (تُخزَّن محلياً في meta بوسمِ الوقت، فتبقى دون اتصال).
+      if (coldHistoryInFlight.contains(memKey)) return 0;
+      if (_coldHistoryFresh(memKey)) return 0;
+      coldHistoryInFlight.add(memKey);
+      try {
+        final found = await (t as ColdPatientReadTransport)
+            .fetchPatientHistory(key: key, name: name);
+        if (found.isEmpty) {
+          _markColdHistory(memKey);
+          return 0;
+        }
+        var merged = 0;
+        try {
+          merged = mergePage(ctx, found);
+        } catch (_) {/* دُمج ما دُمج */}
+        _markColdHistory(memKey);
+        if (merged > 0) {
+          _notifyProjection((merged: merged, reason: 'cold-history'));
+        }
+        return merged;
+      } finally {
+        coldHistoryInFlight.remove(memKey);
+      }
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// م475/ه-2 — صفحةُ بحثٍ خادميٍّ مقسَّمٍ (اسم/هاتف/رقم ملف)، تُدمَج محلياً.
+  /// لا ترمي أبداً (تعيد صفحةً فارغةً عند أيِّ عطل).
+  Future<ServerSearchPage> searchServerPatients({
+    required String query,
+    String? afterId,
+    int limit = 25,
+  }) async {
+    try {
+      if (!isColdNameSearchEnabled()) {
+        return const ServerSearchPage(
+            rows: [], hasMore: false, lastId: null, merged: 0);
+      }
+      final page = await fetchServerSearchPage(ctx,
+          query: query, afterId: afterId, limit: limit);
+      if (page.merged > 0) {
+        _notifyProjection((merged: page.merged, reason: 'server-search'));
+      }
+      return page;
+    } catch (_) {
+      return const ServerSearchPage(
+          rows: [], hasMore: false, lastId: null, merged: 0);
+    }
+  }
+
+  /// م475/و-3 — وسمُ آخرِ جلبٍ لملفِ مريضٍ في `meta` (`cold_hist.<key>`).
+  void _markColdHistory(String memKey) {
+    try {
+      setMetaValue(ctx.db, '$coldHistMetaPrefix$memKey',
+          '${DateTime.now().millisecondsSinceEpoch}');
+    } catch (_) {/* وسمٌ ضائعٌ = جلبٌ إضافيٌّ آمن */}
+  }
+
+  bool _coldHistoryFresh(String memKey) {
+    try {
+      final v = getMetaValue(ctx.db, '$coldHistMetaPrefix$memKey');
+      final at = int.tryParse('${v ?? ''}');
+      if (at == null) return false;
+      return DateTime.now().millisecondsSinceEpoch - at < coldHistTtlMs;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// م475/و-3 — هل ملفُ المريض قيد الجلب الآن؟ (لمؤشّر التحميل في الواجهة).
+  bool isColdHistoryLoading(String key) =>
+      coldHistoryInFlight.contains(key.trim());
 
   /// Re-arm quarantined rows then reconcile.
   ///

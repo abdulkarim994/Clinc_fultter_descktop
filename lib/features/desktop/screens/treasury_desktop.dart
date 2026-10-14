@@ -282,7 +282,7 @@ class _DesktopTreasuryScreenState
                 icon: Icons.receipt_long_rounded,
                 label: 'المصروفات',
                 value: det ? '${n(ex.total)} $cur' : '—',
-                color: BrandColors.red,
+                color: BrandColors.redText,
                 selected: _sel == 'exp',
                 onTap: () => setState(() => _sel = 'exp'),
               ),
@@ -386,7 +386,7 @@ class _DesktopTreasuryScreenState
                       ? Icons.biotech_rounded
                       : Icons.receipt_long_rounded,
               size: 18,
-              color: sel == 'exp' ? BrandColors.red : BrandColors.goldDark),
+              color: sel == 'exp' ? BrandColors.redText : BrandColors.goldText),
           const SizedBox(width: 8),
           Expanded(
             child: Text(title,

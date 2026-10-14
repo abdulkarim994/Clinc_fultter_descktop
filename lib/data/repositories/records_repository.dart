@@ -93,6 +93,86 @@ class RecordsRepository extends BaseRepository {
     where: includePros ? '' : 'COALESCE(isPros,0) = 0',
   );
 
+  // ════════════════════════════════════════════════════════════════════════
+  //  م472/البند 11 (ي-2) — **القراءةُ النحيفة**: بلا حقل `report`
+  // ════════════════════════════════════════════════════════════════════════
+  //
+  // تقريرُ الأسنان (`data.report`) أثقلُ حقلٍ في كتلة السجل. ومساراتُ
+  // قائمة المرضى **لا تحتاج محتواه بل علماً بوجوده** (`anyReport`). فهذه
+  // القراءةُ تُرجع **نفسَ الكتلة بنفس مفاتيحها** ناقصَ `report`، وتحسب
+  // وجودَه علماً في SQL (`_hasReport`).
+  //
+  // ## 🔴 لماذا `json_remove` لا `json_extract` لكلِّ حقل
+  //
+  // صيغةُ «استخراج كلِّ حقل» (م283) **سقطت**: (أ) تكسر `installments as
+  // List?` فتفقد قائمةً حقيقية، و(ب) تُفسد عقدَ `containsKey`، ومكسبُها
+  // ×1.8 فقط. أمّا `json_remove` فيُبقي كلَّ حقلٍ **بنوعه الحقيقي**، فـ
+  // `parseRowDataInPlace` يعمل كما هو. والدليلُ مُشغَّلٌ في
+  // `test/perf/y2_records_probe.dart`: كلُّ حقلٍ عدا `report` مطابقٌ حرفياً،
+  // والقوائمُ محفوظة، ولا تسرُّبَ لمحتوى التقرير.
+  //
+  // ## 🔴 والأعمدةُ من المخطَّط الحيّ (`knownColumns`) لا تُعدَّد بيدي
+  //
+  // تعديدُها يدوياً يُسقط أعمدةً تضيفها الترحيلاتُ (`clinic_id` · `_hlc` …)
+  // **صامتةً** — خطأٌ ينتظر أن يقع. فالمرآةُ المضبوطةُ للجدول هي المصدر.
+  late final String _leanSelectPrefix = () {
+    final passthrough = knownColumns.where((c) => c != 'data').join(', ');
+    // 🔴 العلَمُ يحاكي `_entryHasReport` **حرفياً** لا «الوجودَ» فقط:
+    //   • `report` قائمةٌ ⇒ غيرُ فارغة.
+    //   • `report` كائنٌ ⇒ `report.entries` قائمةٌ غيرُ فارغة.
+    //   • غيرُ ذلك (غائبٌ · فارغٌ · نوعٌ آخر) ⇒ صفر.
+    // (الوجودُ المجرّد كان **يفترق** عن المسار الكامل عند تقريرٍ فارغٍ صريح.
+    const hasReport =
+        "CASE "
+        "WHEN json_type(data, '\$.report') = 'array' "
+        "  THEN json_array_length(data, '\$.report') > 0 "
+        "WHEN json_type(data, '\$.report') = 'object' "
+        "  THEN json_array_length(data, '\$.report.entries') > 0 "
+        "ELSE 0 END AS _hasReport";
+    return 'SELECT $passthrough, '
+        "json_remove(data, '\$.report') AS data, "
+        '$hasReport ';
+  }();
+
+  List<Row> _leanQuery(String where, List<Object?> params) {
+    final oc = db.ownerClause();
+    final rows = db.query(
+      '$_leanSelectPrefix FROM $tableName '
+      'WHERE _deleted = 0 $where${oc.sql} ORDER BY rowid',
+      [...params, ...oc.params],
+    );
+    for (final r in rows) {
+      parseRowDataInPlace(r);
+    }
+    return rows;
+  }
+
+  /// كلُّ السجلات الحيّة قراءةً نحيفة (بلا تقرير الأسنان) — نظيرُ [getAll].
+  List<Row> getLeanAll() => _leanQuery('', const []);
+
+  /// السجلاتُ الحيّة لأسماءٍ بعينها قراءةً نحيفة — نظيرُ
+  /// [BaseRepository.getByBlobNames] بالشرط والفصل نفسِهما.
+  List<Row> getLeanByBlobNames(Iterable<String> names) {
+    final want = {
+      for (final n in names)
+        if (n.trim().isNotEmpty) n.trim(),
+    }.toList();
+    if (want.isEmpty) return const [];
+    final out = <Row>[];
+    const chunk = 500;
+    for (var i = 0; i < want.length; i += chunk) {
+      final slice = want.sublist(
+        i,
+        i + chunk > want.length ? want.length : i + chunk,
+      );
+      final marks = List.filled(slice.length, '?').join(',');
+      out.addAll(
+        _leanQuery("AND json_extract(data, '\$.name') IN ($marks)", slice),
+      );
+    }
+    return out;
+  }
+
   /// Phase 4.1 — records by the stable `patient_id` link key (indexed).
   List<Row> getByPatientId(String? patientId) {
     if (patientId == null || patientId.isEmpty) return const [];

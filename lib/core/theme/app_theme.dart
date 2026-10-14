@@ -51,7 +51,8 @@ abstract final class BrandColors {
       ? const Color(0xA8EAF3EE)
       : const Color.fromRGBO(15, 42, 32, .62); // وسوم/حواشٍ
   static Color get faint => darkMode
-      ? const Color(0x80EAF3EE)
+      // م476 — رُفع من 50% إلى 60%: تلميحاتُ الجداول/البحث كانت 4.31.
+      ? const Color(0x99EAF3EE)
       : const Color.fromRGBO(15, 42, 32, .50); // placeholder-grade
   static Color get faint2 =>
       darkMode ? const Color(0x4DEAF3EE) : Colors.black26;
@@ -66,9 +67,34 @@ abstract final class BrandColors {
   static Color get brandIcon =>
       darkMode ? const Color(0xFF5FB08D) : brand600;
 
+  // ── م476 — درجاتُ النصوص الحالة: أصلُها نصٌّ فاتحاً يسقط تحت حدّ 4.5:1
+  // على الأسطح الداكنة، فتتكيف هنا (بنمط brandText) وتُستعمل للنصوص دون
+  // تغيير الأصل الثابت المستعمل خلفيات. ──
+  static Color get greenText => darkMode ? const Color(0xFF6EE7B7) : green;
+  static Color get goldText => darkMode ? const Color(0xFFE8C77A) : goldDark;
+  static Color get orangeText =>
+      darkMode ? const Color(0xFFFFCC80) : orange;
+  static Color get redText => darkMode ? const Color(0xFFFF8A80) : red;
+
   static const green = Color(0xFF1E7A52); // --green
   static const red = Color(0xFFC0392B); // --red
   static const orange = Color(0xFFB8860B); // --orange
+
+  // ── م477 — جداول أزرق/أبيض بتباينٍ واضح (خلفية رأس أزرق-نص أبيض، صفوف
+  // أبيض/أزرق فاتح جداً، نص داكن 15:1) — للوضعين معاً. ──
+  static const _tableHeadLight = Color(0xFF173D8C);
+  static const _tableHeadDark = Color(0xFF1E3A8A);
+  static Color get tableHead => darkMode ? _tableHeadDark : _tableHeadLight;
+  static const tableHeadFg = Colors.white;
+  static const _tableAltLight = Color(0xFFEFF6FF);
+  static const _tableAltDark = Color(0xFF1A2E5C);
+  static Color get tableAlt => darkMode ? _tableAltDark : _tableAltLight;
+  static const _tableLineLight = Color(0xFFBFDBFE);
+  static const _tableLineDark = Color(0xFF2A4A7A);
+  static Color get tableLineBlue => darkMode ? _tableLineDark : _tableLineLight;
+  static Color get tableText => darkMode ? Colors.white : Color(0xFF0F172A);
+  static Color get tableMutBlue =>
+      darkMode ? Color(0xFF93B4E6) : Color(0xFF334155);
 
   /// --brand-g: linear-gradient(160deg, #15604A, #0A3024)
   static const brandGradient = LinearGradient(
@@ -136,5 +162,29 @@ ThemeData buildAppTheme({bool dark = false}) {
           .withValues(alpha: .08),
     ),
     dialogTheme: DialogThemeData(backgroundColor: surface),
+    // م476 — حقولُ الإدخال: الثيمُ الداكنُ كان يتركها بألوانٍ داكنةٍ على خلفيةٍ
+    // داكنة (التسميةُ والتلميحُ بنسبة تباين ≈ 1.1). نعطيها ألوانَ الوضع نفسه.
+    inputDecorationTheme: InputDecorationTheme(
+      filled: dark,
+      fillColor: dark ? surface : null,
+      hintStyle: TextStyle(
+        color: dark ? const Color(0xFFAAC9B8) : const Color(0xFF5B7A6E),
+      ),
+      labelStyle: TextStyle(
+        color: dark ? const Color(0xFFD6E8DE) : const Color(0xFF2E4A40),
+      ),
+      floatingLabelStyle: TextStyle(
+        color: dark ? const Color(0xFFEAF3EE) : BrandColors.brand900,
+      ),
+      prefixIconColor: dark ? const Color(0xFFD6E8DE) : null,
+      suffixIconColor: dark ? const Color(0xFFD6E8DE) : null,
+      border: OutlineInputBorder(
+        borderSide: BorderSide(
+          color: dark
+              ? const Color.fromRGBO(255, 255, 255, .25)
+              : const Color.fromRGBO(20, 80, 59, .25),
+        ),
+      ),
+    ),
   );
 }

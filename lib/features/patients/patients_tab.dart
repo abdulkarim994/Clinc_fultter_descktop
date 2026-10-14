@@ -36,6 +36,7 @@ import '../finance/finance_screen.dart' show financeRevProvider;
 import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../../data/repositories/repositories.dart' show Repositories;
 import 'patients_logic.dart';
+import 'scoped_list_rows.dart';
 import '../finance/analyses_registry.dart'
     show AnalysesRegistryEntry, AnalysesRegistryScreen;
 // م168 — مدخل السجل يظهر بالتفعيل أو بوجود تاريخٍ ظاهر (قبل الإيقاف).
@@ -51,6 +52,7 @@ import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/widgets/double_confirm.dart' show confirmDelete;
 import 'profile_actions.dart' show deletePatientData;
+import '../../core/theme/app_theme.dart' show BrandColors;
 
 /// Capture before opening an editor. A display name / aggregated first phone is
 /// not an exact selection when several registry rows share that name. Leave
@@ -171,8 +173,24 @@ final clinicActivityNamesProvider =
     Provider.family<List<String>, String>((ref, clinic) {
       ref.watch(patientsRevProvider);
       final repos = ref.watch(reposProvider);
-      final orderRows = repos.patients.clinicOrderRows(clinic);
-      return activityPageNames(orderRows, limit: orderRows.length);
+      // م472-بطء (إصلاح ٢) — الأسماءُ مرتَّبةً **في SQL** بنفس مفتاح
+      // activityPageNames (يُثبته m472_clinic_ordered_names_test): لا جلبَ
+      // 45 ألف صفٍّ إلى دارت ثم فرزاً — C يفعل الاثنين.
+      return repos.patients.clinicOrderedNames(clinic);
+    });
+
+/// م473-بحث — نظيرُ [clinicActivityNamesProvider] **مطبَّعاً سلفاً**.
+///
+/// التطبيعُ (`normAr`) مرّةً لكلِّ بياناتٍ لا مرّةً لكلِّ حرف: يُعاد الحسابُ
+/// فقط حين تتبدّل القائمةُ المذكَّرة (نفسُ نبضةِ الإبطال)، فيطابق
+/// `matchedClinicNamesForQuery` على الجاهز (`fuzzyMatchN`) بلا SQL مكرَّرٍ
+/// ولا تطبيعٍ مكرَّر. الترتيبُ والطولُ موازيان للقائمة الأمّ (فهرسٌ لفهرس).
+final clinicActivityNormNamesProvider =
+    Provider.family<List<String>, String>((ref, clinic) {
+      return [
+        for (final n in ref.watch(clinicActivityNamesProvider(clinic)))
+          normAr(n),
+      ];
     });
 
 /// م310/ي-8 — **صفوفُ صفحة مستقلة** لعيادة، بلا بناءِ خريطةِ المرضى.
@@ -374,6 +392,25 @@ final clinicRowsProvider = Provider.family<List<ClinicPatientRow>, String>((
   ref,
   clinic,
 ) {
+  // م472/P1-القائمة — الاحتياطُ المقصورُ خلف المفتاح نفسه: صفوفُ أسماءِ
+  // العيادة (مع إغلاقِ روابط الهوية — انظر scoped_list_rows.dart) بدلَ
+  // ستِّ قراءاتٍ كاملة. والمفتاحُ المطفأ يُبقي الكودَ القديمَ حرفياً.
+  if (ref.watch(patientsPageEnabledProvider)) {
+    // م263/م231 — **تكافؤُ الإبطال** مع `moneyTablesProvider` المستبدَل:
+    // نبضةُ مالٍ أو موعدٍ تُبطل المذكَّر وإلا عُرضت شاراتٌ قديمة.
+    ref.watch(patientsRevProvider);
+    ref.watch(financeRevProvider);
+    ref.watch(apptRevProvider);
+    // م473-بحث — الكونُ المذكَّر نفسه (لا استعلامَ SQL لكلِّ حرف).
+    final names = ref.watch(clinicActivityNamesProvider(clinic));
+    return clinicScopedRows(
+      clinic,
+      ref.watch(reposProvider),
+      names: names,
+      // م472/البند 11 — القراءةُ النحيفة (مطفأةٌ افتراضاً؛ الغيابُ إطفاء).
+      lean: leanRecordsEnabled(ref.watch(appConfigProvider)),
+    );
+  }
   final tb = ref.watch(moneyTablesProvider);
   final map = ref.watch(patientMapProvider);
   // الأرشفةُ وإلغاؤها تنبضان `patientsRev`. و`moneyTablesProvider` يراقبها
@@ -395,6 +432,35 @@ final clinicRowsProvider = Provider.family<List<ClinicPatientRow>, String>((
     archivedKeys: archived,
   );
 });
+
+/// م472/P1-القائمة — **بطاقاتُ البحث المقصور** لشاشة العيادة (هاتف/مكتب).
+///
+/// تُستعمل حين يُكتب استعلامٌ اسميٌّ والمفتاحُ مشتغل (البوّابة
+/// [useScopedClinicQuery]) — بدلَ ستِّ قراءاتٍ كاملةٍ عند كلِّ حرف.
+/// وتُعاد تصفيتُها في الشاشة (`filterClinicPatients` على نفس الاستعلام)
+/// فيجتمع البحثُ مع فلترِ الدَّين والأرشفة والفرز على بطاقاتٍ كاملة.
+/// بحثُ الهاتف والمفتاحُ المطفأ يبقيان على [clinicRowsProvider] كما كانا.
+final clinicQueryRowsProvider =
+    Provider.family<List<ClinicPatientRow>, ({String clinic, String query})>((
+      ref,
+      key,
+    ) {
+      // م263/م231 — تكافؤُ الإبطال (انظر الفرعَ أعلاه).
+      ref.watch(patientsRevProvider);
+      ref.watch(financeRevProvider);
+      ref.watch(apptRevProvider);
+      // م473-بحث — الكونُ المذكَّر ونظيرُه المطبَّع: لا SQL ولا تطبيعَ
+      // لكلِّ حرفٍ مميّز — المطابقةُ وحدَها تُعاد (وهي الرخيصةُ الباقية).
+      return clinicQueryRows(
+        key.clinic,
+        key.query,
+        ref.watch(reposProvider),
+        names: ref.watch(clinicActivityNamesProvider(key.clinic)),
+        normNames: ref.watch(clinicActivityNormNamesProvider(key.clinic)),
+        // م472/البند 11 — القراءةُ النحيفة (مطفأةٌ افتراضاً).
+        lean: leanRecordsEnabled(ref.watch(appConfigProvider)),
+      );
+    });
 
 /// م470 — مفتاحُ [clinicCardsProvider]: الشهرُ وقائمةُ البطاقات بترتيبها.
 typedef ClinicCardsKey = ({String month, String clinicsJoined});
@@ -509,14 +575,103 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   ///  `build` تُفقد التركيزَ عند كلِّ إعادةِ رسم.
   final FocusNode searchFocus = FocusNode();
 
+  /// م473-بحث — مهلةُ البحث في البوابة (280مث، نفسُ نمط القائمتين).
+  ///
+  /// كانت كلُّ ضغطةِ مفتاحٍ تُسقط المزوّدَ فوراً فيُعاد المسحُ الكاملُ
+  /// (814مث عند 115 ألف صفٍّ) **لكلِّ حرف** — والاستعلاماتُ القصيرةُ
+  /// (حرفٌ أو حرفان) تفشل المسارَ السريعَ دائماً فتمسح الكلَّ حتماً.
+  /// فصار النصُّ المطبَّق بعد المهلة، والمسحُ/البذرُ الخارجيُّ فوريٌّ.
+  Timer? _searchDebounce;
+
+  static const _searchDebounceMs = 280;
+
+  /// آخرُ نصٍّ طُبِّق على المزوّد (مهلةً أو بذراً خارجياً): به نميّز تغيّرَ
+  /// المزوّد من الخارج عن تخلّفِه أثناء الكتابة، فلا تُمحى الحروفُ المكتوبةُ
+  /// بإعادةِ رسمٍ تقع في نافذةِ المهلة.
+  String _appliedQuery = '';
+  // م475/ه-2 — حالةُ البحث الخادميّ المقسَّم (صفحةٌ تالية · تحميلٌ · تغيّرٌ).
+  bool _serverLoading = false;
+  bool _serverHasMore = false;
+  String? _serverNext;
+
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      const Duration(milliseconds: _searchDebounceMs),
+      () {
+        if (!mounted) return;
+        _appliedQuery = searchCtl.text;
+        ref.read(patientSearchProvider.notifier).state = searchCtl.text;
+        // م474 — بحثٌ اسميٌّ باردٌ عند الغيابِ المحليِّ: نارٌ وانسيان —
+        // الدمجُ يُبلَّغ بالإسقاطِ فتُعاد القراءةُ تلقائياً (فيظهر المريضُ
+        // القديمُ في القائمةِ بلا انتظارِ سحبِ التاريخ). البواباتُ كلُّها
+        // (علم/شبكة/طول/غياب/لا-أرقام) داخلُ `searchColdByName` — وهنا
+        // مجرّدُ الإشعالِ بعد المهلةِ فلا نداءَ مع كلِّ حرف.
+        unawaited(_coldSearchIfMiss(searchCtl.text));
+        // م475/ه-2 — الصفحةُ الأولى للبحث الخادميّ المقسَّم (يتخطّاه المحرّك
+        // عند وجود نتائجَ محليةٍ أو غيابِ الشبكة/العلم). صفحةٌ جديدةٌ لكلِّ بحث.
+        _serverNext = null;
+        _serverHasMore = false;
+        unawaited(_serverSearchPage());
+      },
+    );
+  }
+
+  /// م474 — الغيابُ المحليُّ يُقاس على جدولِ المرضى، والباردُ يضيف فقط.
+  /// لا ترمي أبداً (كلُّ البواباتِ والالتقاطِ داخلَ المسار).
+  Future<void> _coldSearchIfMiss(String q) async {
+    try {
+      final repos = ref.read(reposProvider);
+      final local = repos.patients.searchByName(q);
+      await repos.patients.searchColdByName(q, local);
+    } catch (_) {/* سكوتٌ آمن — المحليُّ المعروضُ كما هو */}
+  }
+
+  /// م475/ه-2 — بحثٌ خادميٌّ مقسَّمٌ (اسم/هاتف/رقم ملف) عند الغياب المحلي،
+  /// يُدمَج محلياً ثم يُعاد بناءُ النتائج من المحلي (مسارٌ واحدٌ للعرض).
+  /// الصفحةُ التالية بـ[_serverNext]؛ لا ترمي أبداً.
+  Future<void> _serverSearchPage({bool more = false}) async {
+    final q = _appliedQuery.trim();
+    if (q.isEmpty) return;
+    if (_serverLoading) return;
+    // الغيابُ المحليُّ شرطُ البحث الخادميّ: وجودُ نتائجَ محليةٍ يكفي — لا
+    // سؤالَ للخادم مع كلِّ حرف (حكمُ م384/0097). صفحاتُ «عرض المزيد» تُسمح.
+    if (!more) {
+      try {
+        final local = ref.read(reposProvider).patients.searchByName(q);
+        if (local.isNotEmpty) return;
+      } catch (_) {
+        return;
+      }
+    }
+    final ctxSearch = q;
+    setState(() => _serverLoading = true);
+    try {
+      final engine = ref.read(syncEngineProvider);
+      final page = await engine.searchServerPatients(
+        query: q,
+        afterId: more ? _serverNext : null,
+      );
+      if (!mounted || ctxSearch != _appliedQuery.trim()) return;
+      setState(() {
+        _serverHasMore = page.hasMore;
+        _serverNext = page.lastId;
+      });
+    } catch (_) {/* سكوتٌ */} finally {
+      if (mounted) setState(() => _serverLoading = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    searchCtl = TextEditingController(text: ref.read(patientSearchProvider));
+    _appliedQuery = ref.read(patientSearchProvider);
+    searchCtl = TextEditingController(text: _appliedQuery);
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     searchFocus.dispose();
     searchCtl.dispose();
     super.dispose();
@@ -530,9 +685,14 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
     final query = ref.watch(patientSearchProvider);
-    // مزامنة الحقل عند بذر البحث خارجياً (goPatient من المواعيد).
-    if (searchCtl.text != query) {
-      searchCtl.text = query;
+    // مزامنة الحقل عند بذر البحث خارجياً (goPatient من المواعيد) — **فقط**
+    // حين تغيَّر المزوّد فعلاً منذ آخرِ تطبيق: أثناء الكتابة (مهلةٌ نشطةٌ
+    // والمزوّدُ متخلّف) تُترَك الحروفُ المكتوبةُ ولا تُمحى بإعادةِ رسم.
+    if (query != _appliedQuery) {
+      _appliedQuery = query;
+      if (searchCtl.text != query) {
+        searchCtl.text = query;
+      }
     }
 
     // م170 — العيادات المؤرشفة (اسمٌ قديم بعد تعديل «للجديد فقط») تبقى
@@ -679,8 +839,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                       ),
                     ),
                   ),
-                  onChanged: (v) =>
-                      ref.read(patientSearchProvider.notifier).state = v,
+                  onChanged: _onSearchChanged,
                   // م384 — الإرسالُ (Enter أو مسحةُ قارئ USB) يجرّب الرقمَ
                   //  أوّلاً. وإن لم يكن رقماً **فلا شيءَ يحدث** ويبقى بحثُ
                   //  الأسماء كما كان حرفياً — الميزةُ تُضاف ولا تحلّ محلَّ شيء.
@@ -693,7 +852,9 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                       // يُفرَّغ الحقلُ بعد استهلاكِ الرقم: فلا يبقى رقمُ
                       // المريض السابق فيه فيُرشِّح القائمةَ إلى فراغ، ولا
                       // تلتصق مسحتان.
+                      _searchDebounce?.cancel();
                       searchCtl.clear();
+                      _appliedQuery = '';
                       ref.read(patientSearchProvider.notifier).state = '';
                     },
                   ),
@@ -816,13 +977,22 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                   child: Icon(
                     Icons.filter_alt_outlined,
                     size: 22,
-                    color: GlassColors.of(context).goldDark,
+                    color: BrandColors.goldText,
                   ),
                 ),
               ),
             ),
           ],
         ),
+        // م475/ه-2 — زرّ «عرض المزيد» للنتائج الخادميّة المقسَّمة.
+        if (query.trim().isNotEmpty && _serverHasMore && !_serverLoading)
+          Center(
+            child: TextButton(
+              key: const Key('server-search-more'),
+              onPressed: () => _serverSearchPage(more: true),
+              child: const Text('عرض المزيد من الخادم'),
+            ),
+          ),
         // ── نتائج البحث الشامل — مباشرة تحت الشريط (v56). ──
         if (query.trim().isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -830,13 +1000,20 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             Padding(
               padding: const EdgeInsets.all(18),
               child: Center(
-                child: Text(
-                  'لا توجد نتائج',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: GlassColors.of(context).mut2,
-                  ),
-                ),
+                child: _serverLoading
+                    ? const SizedBox(
+                        key: Key('server-search-loading'),
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(
+                        'لا توجد نتائج',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: GlassColors.of(context).mut2,
+                        ),
+                      ),
               ),
             )
           else
@@ -909,7 +1086,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).goldDark,
+                      color: BrandColors.goldText,
                     ),
                   ),
                   onTap: () {
@@ -1144,7 +1321,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w900,
-                    color: GlassColors.of(context).goldDark,
+                    color: BrandColors.goldText,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -1330,6 +1507,16 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       rows = [for (final p in pages) ...p.rows];
       _totalNames = pages.isEmpty ? 0 : pages.last.totalNames;
       moreToLoad = _pageOffset + kClinicPageSize < (_totalNames ?? 0);
+    } else if (useScopedClinicQuery(
+      query: _query,
+      phoneMode: phoneMode,
+      flagEnabled: ref.watch(patientsPageEnabledProvider),
+    )) {
+      // م472/P1-القائمة — البحثُ المقصور (انظر clinicQueryRowsProvider).
+      rows = ref.watch(
+        clinicQueryRowsProvider((clinic: widget.clinicName, query: _query)),
+      );
+      _totalNames = null;
     } else {
       rows = ref.watch(clinicRowsProvider(widget.clinicName));
       _totalNames = null;
@@ -1552,8 +1739,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                           : Icons.filter_alt_outlined,
                       size: 16,
                       color: debtOnly
-                          ? GlassColors.of(context).red
-                          : GlassColors.of(context).goldDark,
+                          ? BrandColors.redText
+                          : BrandColors.goldText,
                     ),
                   ),
                 ),
@@ -1731,7 +1918,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
-                      color: GlassColors.of(context).goldDark,
+                      color: BrandColors.goldText,
                     ),
                   ),
                   Text(
@@ -2014,7 +2201,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
-                          color: GlassColors.of(context).goldDark,
+                          color: BrandColors.goldText,
                         ),
                       ),
                     ),

@@ -48,6 +48,7 @@ import '../../core/locked_services.dart'
         kVariablePriceLabel,
         kVariablePriceServices,
         kZeroPriceLabel;
+import 'boot_spinner.dart' show BootPhase, BootSpinner, bootPhaseFraction;
 import 'license_service.dart'
     show
         LicenseGateResult,
@@ -79,6 +80,7 @@ import 'package:url_launcher/url_launcher.dart'
 import '../../core/app_version.dart'
     show appVersion, blockedByMinVersion; // م273/و-3
 import '../../data/sync/transport.dart' show NotificationsTransport;
+import '../../core/theme/app_theme.dart' show BrandColors;
 
 // ثوابت توقيت الترحيب — حرفياً من الأصل (تنسيق الحركة فقط؛ التحميل حقيقي).
 const _fadeInDelay = Duration(milliseconds: 300); // FADE_IN_DELAY_MS
@@ -86,13 +88,22 @@ const _minRead = Duration(milliseconds: 2800); // MIN_READ_MS
 const _fadeOut = Duration(milliseconds: 500); // FADE_OUT_MS
 
 // ── لوحة الهوية (main.css :root) ────────────────────────────────────────────
-const _goldL = Color(0xFFE4CA85); // --gold-l
+// م476 — ثوابت الهوية صارت متكيّفة: الأصل الفاتح محفوظ في *Light،
+// وتُستعمل صيغٌ فاتحة في الوضع الداكن لتفادي السقوط تحت حدّ 4.5:1.
+const _goldLLight = Color(0xFFE4CA85); // --gold-l
 const _gold = Color(0xFFC9A24B); // --gold
-const _goldD = Color(0xFF9C7A2E); // --gold-d
-const _brand700 = Color(0xFF114A38); // --brand-700
-const _brand = Color(0xFF1B5E47); // --brand
-const _ink = Color(0xFF0F2A20); // --ink
-const _softRed = Color(0xFFF87171); // pg-del
+const _goldDLight = Color(0xFF9C7A2E); // --gold-d
+const _brand700Light = Color(0xFF114A38); // --brand-700
+const _brandLight = Color(0xFF1B5E47); // --brand
+const _inkLight = Color(0xFF0F2A20); // --ink
+const _softRedLight = Color(0xFFF87171); // pg-del
+
+Color get _goldL => BrandColors.darkMode ? const Color(0xFFE8C77A) : _goldLLight;
+Color get _goldD => BrandColors.darkMode ? const Color(0xFFE8C77A) : _goldDLight;
+Color get _brand700 => BrandColors.darkMode ? const Color(0xFF7FC8A9) : _brand700Light;
+Color get _brand => BrandColors.darkMode ? const Color(0xFF7FC8A9) : _brandLight;
+Color get _ink => BrandColors.darkMode ? const Color(0xFFEAF3EE) : _inkLight;
+Color get _softRed => BrandColors.darkMode ? const Color(0xFFFF8A80) : _softRedLight;
 
 typedef _SetupRateWindow = ({String from, String through});
 
@@ -128,6 +139,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     with WidgetsBindingObserver {
   _GateState _state = _GateState.loading;
   bool _welcomeOut = false;
+
+  /// م472-إقلاع — آخرُ مرحلةٍ **تحقّقت فعلاً** (تُغذّي النسبةَ في الدائرة)،
+  /// وعددُ السجلات المُدمَجة المقيس (يُعرض تحت الدائرة أثناء التحميل).
+  BootPhase _bootPhase = BootPhase.start;
+  int _bootRows = 0;
 
   /// م318/ب — أثناء تنفيذ «إصلاح واستعادة».
   bool _repairing = false;
@@ -442,6 +458,31 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     return true;
   }
 
+  /// م472-إقلاع — يُسجّل مرحلةَ الإقلاع (للدائرة) مرّةً واحدةً لكلِّ انتقال،
+  /// فلا setState عبثيّ. ولا ينزل للخلف أبداً (رتيب).
+  void _setBoot(BootPhase p) {
+    if (!mounted || p.index <= _bootPhase.index) return;
+    setState(() => _bootPhase = p);
+  }
+
+  /// م472-إقلاع — **نبدأ مسبارَ الحساب توازياً** مع فحصَي النسخة والترخيص
+  /// (نداءُ قراءةٍ بلا أثر). كان يُنتظر تسلسلياً **بعد** الفحصين فيُضاف زمنُه
+  /// إلى زمن الإقلاع؛ والآن يجري أثناءهما فيقصر الانتظارُ الظاهر. يعيد
+  /// `null` في الوضع المحليّ (لا مسبارَ أصلاً)، ولا يرمي أبداً (يُبتلع الفشل
+  /// داخلياً كما في مسار `_resolveNewAccount`).
+  Future<Map<String, Object?>?>? _startAccountProbe() {
+    final t = ref.read(transportProvider);
+    if (t is! AccountProbeTransport) return null;
+    final probe = t as AccountProbeTransport;
+    return Future<Map<String, Object?>?>(() async {
+      try {
+        return await probe.accountConfigProbe();
+      } catch (_) {
+        return null;
+      }
+    });
+  }
+
   /// القرار على الإقلاع — توأم onMounted في الأصل.
   Future<void> _decide() async {
     _refreshAllCaches();
@@ -452,6 +493,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // هذا البذر لظهر حسابٌ ممتلئ على الخادم فارغاً محلياً وسُمح له بالرفع.
     // أفضل جهد ولا يعطّل البوابة (يبتلع الفشل داخلياً).
     unawaited(ref.read(storageMeterProvider).refreshFromServer());
+    // م472-إقلاع — المسبارُ يُبدأ الآن فيجري بالتوازي مع فحصَي النسخة/الترخيص
+    // أدناه (كان يُنتظر تسلسلياً بعدَهما). لا أثرَ له ولا يُعطّل شيئاً.
+    final probeFut = _startAccountProbe();
     // م135 — حارس الترخيص أولاً: قبل أي ترحيبٍ أو إعداد.
     // المنتهي/المحظور/المجمَّد/بلا اشتراك ⇒ شاشةُ التفعيل.
     //
@@ -468,11 +512,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // م273/و-3 — الحدُّ الأدنى للنسخة **قبل** كلِّ شيء: نسخةٌ قديمةٌ قد
     // تكتب بصيغةٍ لم تعد مفهومةً على الخادم، فلا تُترك تعمل ثم تُصلَح.
     if (!await _checkMinVersion()) return;
+    _setBoot(BootPhase.version);
     if (!await _checkLicense()) return;
+    _setBoot(BootPhase.license);
     // م192/ب — بوابة العيادات: خُفِّضت الخطة وعددُ العيادات فوق الحد ولا
     // قائمة نشطة صالحة ⇒ نافذةٌ إلزامية لا تُتجاوز حتى يختار المستخدم
     // عياداته النشطة (الباقي قراءةً فقط — لا حذف ولا فقدان بيانات).
     if (!_checkClinicsWithinPlan()) return;
+    _setBoot(BootPhase.clinics);
     // م384 — الترقيمُ التلقائيّ: كلُّ ملفٍّ بلا رقمٍ يُمنح رقمَه هنا.
     //
     //  **ولماذا في هذا الموضع بعينه** — ثلاثةُ أسبابٍ مقيسةٍ لا تفضيلُ ذوق:
@@ -519,7 +566,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     //    الخادم** قبل أي حكم (م199): الحكمُ المحلي وحده لا يميّز «جديد» من
     //    «لم يصل بعد»، وكِلاهما يظهر فارغاً على جهازٍ نظيف.
     if (!mounted) return;
-    if (!await _resolveNewAccount()) return; // تولّت هي الحكم والعرض
+    if (!await _resolveNewAccount(probe: probeFut)) {
+      return; // تولّت هي الحكم والعرض
+    }
     // ٣) جديد فعلاً ⇒ نموذج الإعداد الإجباري.
     // م191/ز — أو معالجٌ انقطع: نستأنفه من خطوته بحقولٍ معبّأة مما كُتب،
     // فالمنعُ من الدخول بحسابٍ ناقص لا يجوز أن يعني إعادة كل شيءٍ يدوياً.
@@ -556,16 +605,18 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   ///  جزء من الثانية، بينما السحب الكامل لحسابٍ حقيقي قد لا يكتمل في ميزانية
   ///  الدورة. فإن قال الخادم «مهيَّأ» صرنا نعرف أن الانتظار واجب، وإن قال
   ///  «جديد» دخل المعالج فوراً بلا انتظار سحبٍ لا طائل منه.
-  Future<bool> _resolveNewAccount() async {
+  Future<bool> _resolveNewAccount({
+    Future<Map<String, Object?>?>? probe,
+  }) async {
     final r = _r;
     final t = ref.read(transportProvider);
-    final probe = t is AccountProbeTransport
+    final probe0 = t is AccountProbeTransport
         ? t as AccountProbeTransport
         : null;
 
     // وضعٌ محليٌّ بلا سحابة (أو خادمٌ أقدم بلا الدالة): السلوك القديم حرفياً
     // — سحبةٌ واحدة ثم حكم. لا شيء نسأله، والحكم المحلي هو كل ما لدينا.
-    if (probe == null) {
+    if (probe0 == null) {
       setState(() => _state = _GateState.loading);
       try {
         await ref.read(syncEngineProvider).syncNow();
@@ -583,7 +634,16 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     setState(() => _state = _GateState.verifying);
     Map<String, Object?> res;
     try {
-      res = await probe.accountConfigProbe();
+      // م472-إقلاع — المسبارُ قد يكون جرى توازياً مع فحصَي النسخة/الترخيص
+      // (انظر `_startAccountProbe`)؛ وإن غاب نطلبه الآن. ونتيجةُ null تعني
+      // فشلاً ⇒ نُعالجها كما نُعالج الاستثناء أدناه (بلا إعادة نداء).
+      if (probe != null) {
+        final pre = await probe;
+        if (pre == null) throw StateError('account-probe-failed');
+        res = pre;
+      } else {
+        res = await probe0.accountConfigProbe();
+      }
     } catch (_) {
       // تعذّر السؤال (أوفلاين/خادمٌ أقدم/خطأ). قد يكون الحساب مهيَّأً
       // ولا نعلم ⇒ **لا معالج**. إن وُجد دليلٌ محليٌّ كافٍ ندخل، وإلا
@@ -617,6 +677,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       _state = _GateState.verifying;
       _verifyError = '';
       _verifyAttempt = 0;
+      // م472-إقلاع — نعرف الآن أنّ الحسابَ قائمٌ ونحضر إعداداته (المرحلة).
+      _bootPhase = BootPhase.settings;
     });
     // 🔴 م472/P0 — **لا تنتظر دورةَ مزامنةٍ كاملة**.
     //
@@ -636,6 +698,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final startedAt = DateTime.now();
     final deadline = startedAt.add(const Duration(seconds: 90));
     var shownSecs = 0;
+    var shownRows = -1;
     while (mounted && DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       if (!mounted) return false;
@@ -648,9 +711,16 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       // رقمٌ متزايدٌ = «التطبيقُ يعمل» لا انتظارُ صمّاء. نُحدِّث الإطار عند
       // تغيّر الثانية فقط (لا كلَّ نبضة) فلا نُثقله setState عبثاً.
       final secs = DateTime.now().difference(startedAt).inSeconds;
-      if (secs != shownSecs) {
+      // م472-إقلاع — عددُ السجلات المُدمَجة **المقيس** (يُعرض تحت الدائرة):
+      // دليلٌ حيّ أنّ التحميلَ يتقدّم. نُحدِّث عند تغيّر الرقم فقط.
+      final rows = ref.read(syncActivityProvider).rows;
+      if (secs != shownSecs || rows != shownRows) {
         shownSecs = secs;
-        setState(() => _verifyAttempt = secs);
+        shownRows = rows;
+        setState(() {
+          _verifyAttempt = secs;
+          _bootRows = rows;
+        });
       }
     }
     // انتهت المهلة ولم تصل: نصارح المستخدم ونتيح إعادة المحاولة. ولا معالجَ
@@ -1167,7 +1237,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   void _goHome() {
     if (!mounted) return;
-    setState(() => _state = _GateState.done);
+    setState(() {
+      _state = _GateState.done;
+      _bootPhase = BootPhase.ready;
+    });
     // المرحلة هـ — إشعارات فتح التطبيق: بعد أول إطارٍ داخل الصدفة، ومرةً
     // واحدةً فقط في عمر البوابة (حارس `_notifShown`). أفضلُ جهدٍ بالكامل —
     // الوضع المحلي لا يفعل شيئاً، وفشلُ الشبكة لا يُعطّل فتح التطبيق.
@@ -2177,10 +2250,16 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             // ── login-header-pattern: النقش الهندسي الذهبي (شفافية 7%) ──
             Positioned.fill(
               child: IgnorePointer(
-                child: CustomPaint(
-                  painter: GlassColors.active(context)
-                      ? null
-                      : _GoldPatternPainter(),
+                // م472-إقلاع — 🔴 في `RepaintBoundary` خاصٍّ به: نقشُ الذهب
+                // ملءَ الشاشة (حلقتان متداخلتان لكل مربّع 60px) كان يُعاد رسمُه
+                // مع **كلِّ إطار** من دوران الحلقة ⇒ لاغٌ مرئيّ. صار طبقةً
+                // مستقلّةً تُرسم مرّةً واحدةً ولا تُمسّ أثناء الدوران.
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: GlassColors.active(context)
+                        ? null
+                        : _GoldPatternPainter(),
+                  ),
                 ),
               ),
             ),
@@ -2234,10 +2313,15 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         decoration: GlassColors.active(context)
             ? null
             : BoxDecoration(
-                color: Colors.white,
+                // م476 — البطاقة تتبع الثيم (بيضاء فاتحاً، داكنة في الداكن).
+                color: BrandColors.darkMode
+                    ? BrandColors.surfaceDark
+                    : Colors.white,
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(
-                  color: const Color.fromRGBO(20, 80, 59, .12),
+                  color: BrandColors.darkMode
+                      ? const Color.fromRGBO(255, 255, 255, .08)
+                      : const Color.fromRGBO(20, 80, 59, .12),
                 ),
                 boxShadow: const [
                   BoxShadow(
@@ -2253,19 +2337,18 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   );
 
   // ── .pg-spinner: حلقة 44px بسماكة 3 — مسار ذهبي 22% ورأس ذهبي ─────────────
-  Widget _pgSpinner() => SizedBox(
-    width: 44,
-    height: 44,
-    child: CircularProgressIndicator(
-      strokeWidth: 3,
-      color: (GlassColors.active(context)
-          ? GlassColors.of(context).gold
-          : _gold),
-      backgroundColor: (GlassColors.active(context)
-          ? GlassColors.of(context).gold.withValues(alpha: .22)
-          : const Color.fromRGBO(201, 162, 75, .22)),
-    ),
-  );
+  // م472-إقلاع — صارت **محدَّدةً بمرحلة الإقلاع الحقيقية** (ونسبةً في وسطها)،
+  // وفي `RepaintBoundary` فلا يُعاد رسمُ نقش الذهب مع كلّ إطارٍ من دورانها.
+  Widget _pgSpinner() {
+    final gold = GlassColors.active(context)
+        ? GlassColors.of(context).gold
+        : _gold;
+    return BootSpinner(
+      value: bootPhaseFraction(_bootPhase),
+      color: gold,
+      backgroundColor: gold.withValues(alpha: .22),
+    );
+  }
 
   // ── م135 — شاشة تفعيل الاشتراك ──────────────────────────────────────────
   //  رسالةٌ حسب سبب الحجب + حقل كود + زر تفعيل + رابط خروج صغير (كالإعداد).
@@ -2979,6 +3062,24 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
               ),
             ),
           ],
+          // م472-إقلاع — عددُ السجلات المُدمَجة **المقيس** (دليلُ تقدّمٍ حيّ):
+          // يرى المستخدمُ أنّ العملَ يتقدّم فعلاً لا أنّ الشاشةَ تجمّدت.
+          if (_bootRows > 0 && retrying) ...[
+            const SizedBox(height: 2),
+            Text(
+              'تم تحميل $_bootRows سجل',
+              key: const Key('gate-verify-rows'),
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color:
+                    (GlassColors.active(context)
+                            ? GlassColors.of(context).ink
+                            : _ink)
+                        .withValues(alpha: .62),
+              ),
+            ),
+          ],
           if (!retrying) ...[
             const SizedBox(height: 16),
             SizedBox(
@@ -3077,6 +3178,23 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                           ? GlassColors.of(context).ink
                           : _ink)
                       .withValues(alpha: .75),
+            ),
+          ),
+        ],
+        // م472-إقلاع — عددُ السجلات المُدمَجة المقيس (تقدّمٌ حقيقيّ مرئيّ).
+        if (_bootRows > 0) ...[
+          const SizedBox(height: 4),
+          Text(
+            'تم تحميل $_bootRows سجل',
+            key: const Key('gate-spinner-rows'),
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color:
+                  (GlassColors.active(context)
+                          ? GlassColors.of(context).ink
+                          : _ink)
+                      .withValues(alpha: .6),
             ),
           ),
         ],
@@ -3225,7 +3343,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         fontSize: 15,
         color:
             (GlassColors.active(context) ? GlassColors.of(context).ink : _ink)
-                .withValues(alpha: .5),
+                .withValues(alpha: BrandColors.darkMode ? .62 : .5),
       ),
       filled: true,
       fillColor: (GlassColors.active(context)
@@ -3339,7 +3457,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           disabledBackgroundColor: GlassColors.of(
             context,
           ).gold.withValues(alpha: .08),
-          foregroundColor: GlassColors.of(context).brand600,
+          foregroundColor: GlassColors.of(context).brandText,
           disabledForegroundColor: GlassColors.of(
             context,
           ).brand600.withValues(alpha: .55),
@@ -3444,7 +3562,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           key: const Key('gate-logout'),
           style: TextButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            foregroundColor: GlassColors.of(context).brand600,
+            foregroundColor: GlassColors.of(context).brandText,
             textStyle: const TextStyle(
               fontFamily: 'Qomra',
               fontFamilyFallback: ['Cairo'],

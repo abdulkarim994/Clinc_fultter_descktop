@@ -23,10 +23,12 @@
 /// انفصل ملفُّه (بلاغُ إعادة التسمية).
 library;
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../app/providers.dart' show reposProvider;
+import '../../app/providers.dart' show reposProvider, syncEngineProvider;
 import '../../core/utils/js_compat.dart' show jsTruthy;
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'patient_profile_screen.dart' show PatientProfileScreen;
@@ -43,6 +45,17 @@ void openPatientProfileByName(
   String identity = '',
 }) {
   if (name.isEmpty) return;
+  // م474 — ملفٌّ قديمٌ **عند الطلب**: نارٌ وانسيان — سجلاتُه وديونُه
+  // ومواعيدُه وتركيباتُه تُدمَج من الخادمِ وتُبلَّغ بالإسقاطِ فتظهر في
+  // الملفِّ المفتوحِ بلا انتظارِ سحبِ التاريخِ كلِّه. البواباتُ كلُّها
+  // (علم/شبكة/قناة/مفتاحٌ أو اسمٌ) داخلُ المحرّك — وهنا الإشعالُ فقط،
+  // فيشمل كلَّ منافذِ الفتحِ (الماليةِ والديونِ والخزينةِ والمسحِ) لأنّها
+  // كلَّها تمرّ من هنا. لا يعطّل الفتحَ أبداً.
+  try {
+    final engine = ref.read(syncEngineProvider);
+    unawaited(
+        engine.fetchPatientHistoryNow(key: patientId, name: name));
+  } catch (_) {/* سكوتٌ آمن — الملفُّ يُفتَح على المحليِّ كما كان */}
   final repos = ref.read(reposProvider);
   void showChoices() {
     ref.read(patientSearchProvider.notifier).state = name;

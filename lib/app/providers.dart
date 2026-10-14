@@ -546,6 +546,21 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
       return ceilingMs < activeCapMs ? ceilingMs : activeCapMs;
     },
   );
+  // م474 — توصيلُ البحثِ الاسميِّ البارد (كان نظيرُه الهاتفيُّ ميّتاً: خطّافٌ
+  // لا يُسنَد — انظر م384): صندوقُ البحثِ بعد المهلةِ يسأل الخادمَ عند
+  // الغيابِ المحليِّ التامّ، والمدموجُ يُبلَّغ بالإسقاطِ فتُعاد القراءةُ
+  // تلقائياً. بلا شبكةٍ/علمٍ/دالّةٍ يبقى السلوكُ محلياً بحتاً كما كان.
+  final coldRepos = ref.read(reposProvider);
+  coldRepos.patients.coldNameSearch = (q) => engine.searchColdPatientsNow(q);
+  // بوابةُ الشبكةِ نفسُها التي يستعملها المحرّك (`onlineProvider` — توأم
+  // `syncContextProvider` أعلاه)، لا قراءةٌ جديدةٌ تُنشئ عقداً ثانياً.
+  coldRepos.patients.isOnline = () {
+    try {
+      return ref.read(onlineProvider);
+    } catch (_) {
+      return false;
+    }
+  };
   // توصيل الإسقاط التفاعلي — سحبٌ دمج صفوفاً يجب أن يحدّث الواجهة كلها
   // (كان مفقوداً: أول دخول سحابي يسحب إعدادات الحساب وبياناته إلى القاعدة
   // ولا يظهر منها شيء حتى إعادة التشغيل). نبضات النسخ تعيد بناء الإسقاطات:
@@ -697,12 +712,22 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   engine.statusListeners.add((s) {
     final cur = syncAct.state;
     var active = cur.active;
+    // م-تبديل: مدمَجُ الدورةِ الأخيرةِ (لا التراكميَّ — فالتراكميُّ لا
+    // يُصفَّر أبداً، وعتبةٌ عليه تُظهر المؤشّرَ في كلِّ دورةٍ تافهةٍ بعد
+    // أوّلِ مزامنةٍ كبيرة). عند البدءِ يُحفَظ السابقُ (استمرارُ السلسلةِ
+    // يُعرَض فوراً)، وعند الاكتمالِ يُحفَظ مدمَجُها.
+    var merged = cur.merged;
     if (s.phase == 'start') {
       active = true;
     } else if (s.phase == 'complete') {
       active = (s.merged ?? 0) > 0;
+      merged = s.merged ?? 0;
     }
-    syncAct.state = (rows: s.syncedTotal ?? cur.rows, active: active);
+    syncAct.state = (
+      rows: s.syncedTotal ?? cur.rows,
+      active: active,
+      merged: merged
+    );
   });
 
   ref.onDispose(engine.stopEngine);
@@ -799,10 +824,10 @@ void kickPresenceSync(dynamic ref) {
 /// `rows` تراكميّةٌ منذ بدء المحرّك (لا تُصفَّر إلا بإعادة تشغيله)، و`active`
 /// تعني دورةً بدأت ولم تُحسم بفراغٍ نظيفٍ بعد. تُغذّى من نبضات المحرّك نفسِها
 /// (لا استعلامَ إضافيّ ولا كلفة).
-typedef SyncActivity = ({int rows, bool active});
+typedef SyncActivity = ({int rows, bool active, int merged});
 
 final syncActivityProvider =
-    StateProvider<SyncActivity>((ref) => (rows: 0, active: false));
+    StateProvider<SyncActivity>((ref) => (rows: 0, active: false, merged: 0));
 
 /// حالة مزامنة حية للواجهة (عداد المعلق + جارية الآن).
 class SyncUiState {
