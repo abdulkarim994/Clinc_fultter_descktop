@@ -798,7 +798,7 @@ class _ClinicSelect extends ConsumerWidget {
                 key: Key('clinic-$c'),
                 onTap: () => ref.read(queueViewProvider.notifier).openClinic(c),
                 leading: CircleAvatar(
-                  backgroundColor: GlassColors.of(context).paper,
+                  backgroundColor: GlassColors.active(context) ? Colors.transparent : GlassColors.of(context).paper,
                   child: Icon(
                     Icons.medical_services_rounded,
                     color: (GlassColors.active(context)
@@ -1222,7 +1222,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
         if (didPop) ref.read(queueViewProvider.notifier).back();
       },
       child: Scaffold(
-        backgroundColor: GlassColors.of(context).paper,
+        backgroundColor: GlassColors.active(context) ? Colors.transparent : GlassColors.of(context).paper,
         body: SafeArea(
           child: Column(
             children: [

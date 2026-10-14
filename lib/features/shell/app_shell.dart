@@ -555,112 +555,123 @@ class AppShellScreen extends ConsumerWidget {
               painter: const _HeaderPatternPainter(),
               child: Padding(
                 padding: EdgeInsets.only(
-                  top: MediaQuery.of(context).padding.top + 16,
-                  bottom: 14,
-                  left: 16,
-                  right: 16,
+                  top: MediaQuery.of(context).padding.top + 8,
+                  bottom: 8,
+                  left: 12,
+                  right: 12,
                 ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    _HdrCircleBtn(
-                      tooltip: staffIsAdmin(staffU) || staffU == null
-                          ? 'الإعدادات'
-                          : 'حساب الموظف',
-                      icon: Icons.menu_rounded,
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              staffIsAdmin(staffU) || staffU == null
-                                  ? const SettingsScreen()
-                                  : const StaffAccountScreen(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Flexible(
-                            child: SyncNameSwap(
-                              name: centerName,
-                              style: const TextStyle(
-                                color: BrandColors.goldLight,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          NetChip(phase: phase, dotOnly: true),
-                        ],
-                      ),
-                    ),
-                    if (pendingX > 0)
-                      IconButton(
-                        key: const Key('pending-uploads-icon'),
-                        tooltip: '$pendingX صور بانتظار الرفع',
-                        onPressed: () => showPendingUploadsDialog(context),
-                        icon: Badge(
-                          label: Text(
-                            '$pendingX',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          backgroundColor: const Color(0xFFD97706),
-                          child: const Icon(
-                            Icons.cloud_upload_rounded,
-                            color: Color(0xFFFBBF24),
-                            size: 20,
+                child: Directionality(
+                  textDirection: TextDirection.rtl,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    textDirection: TextDirection.rtl,
+                    children: [
+                      _HdrCircleBtn(
+                        tooltip: staffIsAdmin(staffU) || staffU == null
+                            ? 'الإعدادات'
+                            : 'حساب الموظف',
+                        icon: Icons.menu_rounded,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                staffIsAdmin(staffU) || staffU == null
+                                    ? const SettingsScreen()
+                                    : const StaffAccountScreen(),
                           ),
                         ),
                       ),
-                    _HdrCircleBtn(
-                      tooltip: 'مزامنة',
-                      icon: Icons.sync_rounded,
-                      spinning: syncUi.syncing,
-                      onTap: syncUi.syncing
-                          ? null
-                          : () => syncNowWithProbe(context, ref),
-                    ),
-                    const SizedBox(width: 8),
-                    InkWell(
-                      onTap: () {
-                        if (!gateStaff(context, 'months.nav')) return;
-                        _pickMonth(context, ref);
-                      },
-                      borderRadius: BorderRadius.circular(14),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 9,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: .10),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: const Color.fromRGBO(201, 162, 75, .28),
-                          ),
-                        ),
+                      const SizedBox(width: 8),
+                      Expanded(
                         child: Row(
-                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          textDirection: TextDirection.rtl,
                           children: [
-                            const Icon(Icons.calendar_month_rounded,
-                                size: 16, color: BrandColors.goldLight),
-                            const SizedBox(width: 6),
-                            Text(
-                              month,
-                              style: const TextStyle(
-                                color: BrandColors.goldLight,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
+                            Flexible(
+                              child: SyncNameSwap(
+                                name: centerName,
+                                style: const TextStyle(
+                                  color: BrandColors.goldLight,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                  height: 1.1,
+                                ),
                               ),
                             ),
+                            const SizedBox(width: 6),
+                            NetChip(phase: phase, dotOnly: true),
                           ],
                         ),
                       ),
-                    ),
-                  ],
+                      if (pendingX > 0)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 4),
+                          child: IconButton(
+                            key: const Key('pending-uploads-icon'),
+                            tooltip: '$pendingX صور بانتظار الرفع',
+                            onPressed: () => showPendingUploadsDialog(context),
+                            icon: Badge(
+                              label: Text(
+                                '$pendingX',
+                                style: const TextStyle(fontSize: 10),
+                              ),
+                              backgroundColor: const Color(0xFFD97706),
+                              child: const Icon(
+                                Icons.cloud_upload_rounded,
+                                color: Color(0xFFFBBF24),
+                                size: 18,
+                              ),
+                            ),
+                          ),
+                        ),
+                      _HdrCircleBtn(
+                        tooltip: 'مزامنة',
+                        icon: Icons.sync_rounded,
+                        spinning: syncUi.syncing,
+                        onTap: syncUi.syncing
+                            ? null
+                            : () => syncNowWithProbe(context, ref),
+                      ),
+                      const SizedBox(width: 6),
+                      InkWell(
+                        onTap: () {
+                          if (!gateStaff(context, 'months.nav')) return;
+                          _pickMonth(context, ref);
+                        },
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: .10),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: const Color.fromRGBO(201, 162, 75, .28),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            textDirection: TextDirection.rtl,
+                            children: [
+                              const Icon(Icons.calendar_month_rounded,
+                                  size: 14, color: BrandColors.goldLight),
+                              const SizedBox(width: 4),
+                              Text(
+                                month,
+                                textDirection: TextDirection.ltr,
+                                style: const TextStyle(
+                                  color: BrandColors.goldLight,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -676,11 +687,11 @@ class AppShellScreen extends ConsumerWidget {
 
             if (!tabBottom) tabBar,
 
-            // ── محتوى التبويب — خلفية body الحرفية: paper + تدرجان
-            // شعاعيان خافتان (أخضر 4% أعلى اليمين وذهبي 3% أسفل اليسار
-            // في RTL) يعطيان عمق الأصل بدل اللون المسطح. ──
+            // ── محتوى التبويب — خلفية موحّدة عبر كل النوافذ/التبويبات: في
+            // الزجاج تدرّج أزرق ثابت عبر GlassBackdrop، وفي الكلاسيكي paper
+            // + تدرجان خافتان. التثبيت يمنع اختلاف الخلفية بين النوافذ. ──
             Expanded(
-              child: Container(
+              child: ColoredBox(
                 color: glass ? Colors.transparent : BrandColors.paper,
                 child: CustomPaint(
                   painter: glass || BrandColors.darkMode
@@ -689,9 +700,6 @@ class AppShellScreen extends ConsumerWidget {
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 640),
-                      // The Scaffold already reserves the navigation slot.
-                      // FAB clearance belongs to the tab's scrollable content,
-                      // not a second fixed lane that also squeezes its summary.
                       child: body,
                     ),
                   ),
@@ -716,29 +724,27 @@ class AppShellScreen extends ConsumerWidget {
               ),
           ],
         ),
-        // الزر العائم — م107: دائرة ShinyFab الخضراء الموحدة، يساراً دائماً.
-        // م172 (قرار المالك): سياقيٌّ بالتبويب — «+» في الرئيسية (إدخال
-        // اليوم) فقط، «إضافة حجز» دائري في الحجوزات، ولا زر في البقية.
-        // م179 — الزر العائم **ظاهر دائماً** (خيار fabVisible أُلغي): يبقى
-        // حارس الصلاحية وحده (من لا يملك إضافة السجلات لا يراه).
+        // الزر العائم — مثبت بزاوية ثابتة (startFloat في RTL = يسار الشاشة)
+        // مع هامشٍ سفلي يراعي ارتفاع شريط التبويبات + SafeArea + فجوة 16،
+        // ومسافة جانبية 16. يبقى مكانه ثابتاً عبر كل التبويبات ولا يتداخل
+        // مع المحتوى أو شريط التنقل على مختلف مقاسات الهاتف.
         floatingActionButton:
             !(staffU == null || staffCan(staffU, 'records.add'))
             ? null
             : Builder(
                 builder: (fabCtx) {
-                  // م427 — 🔴 الزر كان ملاصقاً للشريط السفلي (bottom: 6).
-                  // نرفعه فوق الشريط بارتفاعه الحقيقي (72) + الهامش السفلي
-                  // للجهاز (SafeArea) + فجوة 12 — فلا يلتصق ولا يُغطّى.
+                  final bottomInset = MediaQuery.of(fabCtx).padding.bottom;
+                  // ارتفاع الشريط السفلي الفعلي (glass capsule ~80، كلاسيكي ~72)
+                  final navH = glass ? 92.0 : 72.0;
                   final bottomGap = tabBottom
-                      ? 72 + MediaQuery.of(fabCtx).padding.bottom + 12
-                      : 12 + MediaQuery.of(fabCtx).padding.bottom;
+                      ? navH + bottomInset + 16
+                      : 16 + bottomInset;
                   final Widget? fab = switch (active) {
                     'home' => Padding(
-                      padding: EdgeInsets.only(bottom: bottomGap),
+                      padding: EdgeInsets.only(bottom: bottomGap, left: 4),
                       child: ShinyFab(
                         key: const Key('fab-add'),
                         tooltip: 'زيارة جديدة',
-                        // م356 — بتاريخ اليوم المفتوح في دفتر اليوم (إن لم يكن اليوم).
                         onTap: () => openAddRecordSheet(
                           context,
                           initialDate: ledgerOpenDayOrNull(
@@ -751,13 +757,11 @@ class AppShellScreen extends ConsumerWidget {
                       bookingSystemOf(cfg) == 'queue'
                           ? null
                           : Padding(
-                      padding: EdgeInsets.only(bottom: bottomGap),
+                      padding: EdgeInsets.only(bottom: bottomGap, left: 4),
                       child: ShinyFab(
                         key: const Key('fab-book-appt'),
                         tooltip: 'إضافة حجز',
                         icon: Icons.event_available_rounded,
-                                // زر الصدفة للحجز التقليدي فقط؛ نظام الدور
-                                // يستخدم زر الإضافة داخل لوحة العيادة.
                         onTap: () {
                                   ref
                                           .read(apptBookDraftProvider.notifier)
@@ -771,7 +775,7 @@ class AppShellScreen extends ConsumerWidget {
                   return fab ?? const SizedBox.shrink();
                 },
               ),
-        floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+        floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
       ),
     );
   }
@@ -812,81 +816,95 @@ class _GlassShellHeader extends StatelessWidget {
       child: SafeArea(
         bottom: false,
         child: GlassPanel(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: SyncNameSwap(
-                      name: centerName,
-                      maxLines: 2,
-                      style: TextStyle(
-                        color: colors.ink,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (pendingUploads > 0)
-                    IconButton(
-                      key: const Key('pending-uploads-icon'),
-                      constraints: const BoxConstraints(
-                        minWidth: 48,
-                        minHeight: 48,
-                      ),
-                      tooltip: '$pendingUploads صور بانتظار الرفع',
-                      onPressed: onPendingUploads,
-                      icon: Badge(
-                        label: Text('$pendingUploads'),
-                        child: Icon(
-                          Icons.cloud_upload_rounded,
+              Directionality(
+                textDirection: TextDirection.rtl,
+                child: Row(
+                  textDirection: TextDirection.rtl,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: SyncNameSwap(
+                        name: centerName,
+                        maxLines: 1,
+                        style: TextStyle(
                           color: colors.ink,
-                          size: 20,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          height: 1.1,
                         ),
                       ),
                     ),
-                  _HdrCircleBtn(
-                    tooltip: 'مزامنة',
-                    icon: Icons.sync_rounded,
-                    spinning: syncing,
-                    onTap: onSync,
-                  ),
-                  const SizedBox(width: 6),
-                  _HdrCircleBtn(
-                    tooltip: settingsTooltip,
-                    icon: Icons.menu_rounded,
-                    onTap: onSettings,
-                  ),
-                ],
+                    const SizedBox(width: 6),
+                    if (pendingUploads > 0)
+                      IconButton(
+                        key: const Key('pending-uploads-icon'),
+                        constraints: const BoxConstraints(
+                          minWidth: 44,
+                          minHeight: 44,
+                        ),
+                        padding: EdgeInsets.zero,
+                        tooltip: '$pendingUploads صور بانتظار الرفع',
+                        onPressed: onPendingUploads,
+                        icon: Badge(
+                          label: Text('$pendingUploads',
+                              style: TextStyle(fontSize: 10)),
+                          child: Icon(
+                            Icons.cloud_upload_rounded,
+                            color: colors.ink,
+                            size: 18,
+                          ),
+                        ),
+                      ),
+                    _HdrCircleBtn(
+                      tooltip: 'مزامنة',
+                      icon: Icons.sync_rounded,
+                      spinning: syncing,
+                      onTap: onSync,
+                    ),
+                    const SizedBox(width: 6),
+                    _HdrCircleBtn(
+                      tooltip: settingsTooltip,
+                      icon: Icons.menu_rounded,
+                      onTap: onSettings,
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 6),
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 12,
-                children: [
-                  connection,
-                  TextButton.icon(
-                    onPressed: onMonth,
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(48, 36),
-                      foregroundColor: colors.ink,
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              const SizedBox(height: 4),
+              Directionality(
+                textDirection: TextDirection.rtl,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 2,
+                  textDirection: TextDirection.rtl,
+                  children: [
+                    connection,
+                    TextButton.icon(
+                      onPressed: onMonth,
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(44, 32),
+                        foregroundColor: colors.ink,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: Icon(
+                        Icons.calendar_month_rounded,
+                        color: colors.brandIcon,
+                        size: 16,
+                      ),
+                      label: Text(month,
+                          textDirection: TextDirection.ltr,
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                     ),
-                    icon: Icon(
-                      Icons.calendar_month_rounded,
-                      color: colors.brandIcon,
-                      size: 18,
-                    ),
-                    label: Text(month,
-                        textDirection: TextDirection.ltr,
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),

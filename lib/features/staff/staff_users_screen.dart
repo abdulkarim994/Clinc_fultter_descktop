@@ -35,7 +35,7 @@ class StaffUsersScreen extends ConsumerWidget {
     final store = StaffStore(ref.watch(reposProvider).settings);
     final users = store.listAll();
     return Scaffold(
-      backgroundColor: GlassColors.of(context).paper,
+      backgroundColor: GlassColors.active(context) ? Colors.transparent : GlassColors.of(context).paper,
       appBar: AppBar(
         title: const Text('المستخدمون والصلاحيات'),
         backgroundColor: GlassColors.of(context).brand,

@@ -60,7 +60,7 @@ class ExpensesScreen extends ConsumerWidget {
     final total = sumMoney(monthRows, 'amount');
 
     return Scaffold(
-      backgroundColor: GlassColors.of(context).paper,
+      backgroundColor: GlassColors.active(context) ? Colors.transparent : GlassColors.of(context).paper,
       appBar: AppBar(
         title: const Text('المصروفات'),
         backgroundColor: GlassColors.of(context).brand,

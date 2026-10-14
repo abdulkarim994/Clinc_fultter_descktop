@@ -183,7 +183,7 @@ class LabScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: GlassColors.of(context).paper,
+      backgroundColor: GlassColors.active(context) ? Colors.transparent : GlassColors.of(context).paper,
       appBar: AppBar(
         title: const Text('المختبرات'),
         backgroundColor: GlassColors.of(context).brand,
