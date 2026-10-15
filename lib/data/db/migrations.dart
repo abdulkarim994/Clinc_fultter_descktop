@@ -618,5 +618,17 @@ bool _isDupCol(Object e) =>
     w('م480 evicted_months table: $e');
   }
 
+  // م483 — عمودا الطبقةِ لجدولِ المرضى (إضافةٌ محضةٌ: الغائبُ يعني 0).
+  try {
+    db.exec('ALTER TABLE patients ADD COLUMN _tier INTEGER DEFAULT 0');
+  } catch (e) {
+    w('م483 patients._tier: $e');
+  }
+  try {
+    db.exec('ALTER TABLE patients ADD COLUMN _tier_at INTEGER');
+  } catch (e) {
+    w('م483 patients._tier_at: $e');
+  }
+
   return (syncColsPromoted: syncColsPromoted);
 }

@@ -35,7 +35,7 @@ library;
 import '../db/local_db.dart';
 import '../db/local_tiers.dart';
 import 'coverage_guard.dart' show logEvictedMonths;
-import 'db_sync.dart' show getMetaValue;
+import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'eviction_lock.dart';
 import 'pull.dart' show archiveHorizonKey;
 import 'transport.dart' show MonthFetchTransport, PullRow;
@@ -178,4 +178,104 @@ Future<int> fetchEvictedMonth({
   } catch (_) {
     return 0;
   }
+}
+
+/// م483 — تنظيفُ الطبقةِ 2 (المجلوبةِ بالبحثِ).
+///
+/// تحذف من الجداولِ الموسومةِ ومن `patients` كلَّ صفٍّ يحقق:
+/// `_tier = 2 AND IFNULL(_dirty,0)=0 AND _tier_at < now - ttl`،
+/// **وتستثني** كلَّ مريضٍ له دينٌ مفتوحٌ أو موعدٌ قادمٌ.
+///
+/// تعيد عددَ الصفوفِ المحذوفةِ. صفرٌ عندَ الإطفاءِ أو تقدُّمِ الأفقِ.
+int evictFetched(LocalDb db,
+    {required bool enabled, int ttlDays = 7, DateTime? now}) {
+  if (!enabled) return 0;
+  // بوابةُ الأفقِ نفسُها في evictCold.
+  final horizon =
+      int.tryParse('${getMetaValue(db, archiveHorizonKey) ?? ''}') ?? 0;
+  if (horizon > 0) return 0;
+
+  final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
+  final ttlMs = ttlDays * 24 * 60 * 60 * 1000;
+  final cutoff = nowMs - ttlMs;
+
+  var n = 0;
+
+  // المرضى المستثنون: دينٌ مفتوحٌ أو موعدٌ قادمٌ.
+  final excludedPatients = <String>{};
+  try {
+    final debts = db.query(
+      "SELECT DISTINCT patient_id FROM debts "
+      "WHERE IFNULL(status, '') != 'paid' AND patient_id IS NOT NULL",
+    );
+    for (final r in debts) {
+      final pid = '${r['patient_id'] ?? ''}';
+      if (pid.isNotEmpty) excludedPatients.add(pid);
+    }
+  } catch (_) {}
+  try {
+    final today = DateTime.now();
+    final todayStr =
+        '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+    final appts = db.query(
+      "SELECT DISTINCT patient_id FROM appointments "
+      "WHERE date >= ? AND patient_id IS NOT NULL",
+      [todayStr],
+    );
+    for (final r in appts) {
+      final pid = '${r['patient_id'] ?? ''}';
+      if (pid.isNotEmpty) excludedPatients.add(pid);
+    }
+  } catch (_) {}
+
+  // الجداولُ الموسومةُ + المرضى.
+  final tables = [...kTieredTables, 'patients'];
+  for (final table in tables) {
+    try {
+      // احذف الصفوفَ المنتهيةَ الصلاحيةِ (ليست مستثناةً).
+      // ملاحظة: جدولُ المرضى بلا patient_id — المعرّفُ في id.
+      final idCol = table == 'patients' ? 'id' : 'patient_id';
+      final rows = db.query(
+        'SELECT id, $idCol AS pid FROM $table '
+        'WHERE _tier = 2 AND IFNULL(_dirty, 0) = 0 '
+        'AND _tier_at IS NOT NULL AND _tier_at < ?',
+        [cutoff],
+      );
+      for (final r in rows) {
+        final pid = '${r['pid'] ?? r['id'] ?? ''}';
+        if (excludedPatients.contains(pid)) continue;
+
+        // للمرضى: لا تحذف إلا إذا لم تبقَ له صفوفٌ في أيِّ جدولٍ آخرَ.
+        if (table == 'patients') {
+          final id = '${r['id'] ?? ''}';
+          var hasRows = false;
+          for (final t in kTieredTables) {
+            try {
+              final c = db.query(
+                'SELECT COUNT(*) c FROM $t WHERE patient_id = ?',
+                [id],
+              );
+              if ((c.first['c'] as int? ?? 0) > 0) {
+                hasRows = true;
+                break;
+              }
+            } catch (_) {}
+          }
+          if (hasRows) continue;
+        }
+
+        db.execute('DELETE FROM $table WHERE id = ?', ['${r['id']}']);
+        n++;
+      }
+    } catch (_) {
+      // جدولٌ بلا أعمدةِ الطبقةِ ⇒ تخطٍّ.
+    }
+  }
+
+  // سجّل آخرَ تنظيفٍ.
+  try {
+    setMetaValue(db, 'sync.evict_fetched.last', '$nowMs');
+  } catch (_) {}
+
+  return n;
 }
