@@ -24,13 +24,13 @@ import '../../finance/profits_tables.dart';
 import '../../finance/statement_section.dart' show StatementSection;
 import '../../print/treatment_tables.dart' show formatNumber;
 import '../../finance/money_tables.dart'
-import '../../finance/coverage_banner.dart' show coverageBannerFor;
     show
         MoneyRange,
         monthMoneyTablesProvider,
         profitYearsProvider,
         rangeMoneyTablesProvider,
         yearsRange;
+import '../../finance/coverage_banner.dart' show coverageBannerFor;
 
 typedef _JMap = Map<String, Object?>;
 

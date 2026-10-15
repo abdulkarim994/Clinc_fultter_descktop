@@ -16,6 +16,8 @@ import 'package:dental_clinic_flutter/core/money.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/data/sync/coverage_guard.dart';
+import 'package:dental_clinic_flutter/data/sync/eviction_lock.dart'
+    show kCoverageGuardShipped;
 import 'package:dental_clinic_flutter/features/finance/scoped_money_reads.dart';
 import 'package:dental_clinic_flutter/features/finance/statement_logic.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -331,6 +333,53 @@ void main() {
 
         final covNew = coverageFor(db, '2025-06', '2025-12');
         expect(covNew.isComplete, isTrue);
+      } finally {
+        db.close();
+      }
+    } finally {
+      tmp.deleteSync(recursive: true);
+    }
+  });
+
+  test('م480-6 — مع الحارس مفعَّل: إخلاءٌ ثم شاشةٌ على شهرٍ مُخلى ← غير مكتمل', () async {
+    // يُثبت أنَّ فكَّ القفلِ لا يعيد «إخلاءً بلا حارسٍ»: بعدَ الإخلاءِ،
+    // التغطيةُ تُظهر missing (لا رقمَ أصغرَ بصمتٍ).
+    final tmp = Directory.systemTemp.createTempSync('cov480f_');
+    try {
+      final db = LocalDb.open(p.join(tmp.path, 'cov.db'),
+          encryptionKey: 'i' * 64);
+      db.setOwnerUid(_owner);
+      final repos = Repositories(db);
+      try {
+        db.execute('''CREATE TABLE IF NOT EXISTS evicted_months (
+          tbl TEXT NOT NULL, ym TEXT NOT NULL, evicted_at INTEGER NOT NULL,
+          PRIMARY KEY (tbl, ym))''');
+        final data = _seed24Months();
+        for (final e in data.entries) {
+          seedRawRows(db, e.key, e.value);
+        }
+        final golden = _goldenTotal(repos);
+
+        // الحارسُ مشحونٌ (kCoverageGuardShipped=true) ⇒ الإخلاءُ يعمل
+        // مع التسجيلِ.
+        expect(kCoverageGuardShipped, isTrue);
+
+        // إخلاءٌ حقيقيٌّ عبر الآليةِ (تسجيلٌ + حذفٌ في معاملةٍ).
+        db.transaction(() {
+          logEvictedMonths(db, [('records', '2024-08')]);
+          db.execute(
+            "DELETE FROM records WHERE date >= '2024-08-01' AND date < '2024-09-01'",
+          );
+        });
+
+        // الشاشةُ الماليةُ على الشهرِ المُخلى: التغطيةُ تقول missing.
+        final cov = coverageFor(db, '2024-08', '2024-08');
+        expect(cov.isComplete, isFalse);
+        expect(cov.missingMonths, contains('2024-08'));
+
+        // والرقمُ المحسوبُ أصغرُ من الذهبيِّ — لكنَّ الحارسَ يمنع عرضَه:
+        // (الشاشةُ تعرض الشريطَ بدلَ الرقمِ.)
+        expect(_goldenTotal(repos), lessThan(golden));
       } finally {
         db.close();
       }

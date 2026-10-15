@@ -106,7 +106,7 @@ EvictResult evictCold(LocalDb db,
     DateTime? now,
     Map<String, Object?>? cfg}) {
   // م478-ب — القفلُ الصلب (1-ج): قبلَ أيِّ شيءٍ وقبلَ أيِّ DELETE.
-  if (!financialCoverageReliable(cfg ?? const {})) {
+  if (!financialCoverageReliable(cfg ?? const {}, db)) {
     return EvictResult.blockedNoCoverage;
   }
   if (!enabled) return const EvictOk(0);

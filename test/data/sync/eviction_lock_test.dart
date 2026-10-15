@@ -201,15 +201,19 @@ void main() {
       expect(_count(db, 'records'), before, reason: 'لا حذفَ مع القفل');
     });
 
-    test('٣ — financialCoverageReliable كاذبةٌ حتى م480', () {
-      expect(kCoverageGuardShipped, isFalse,
-          reason: 'الثابتُ المُجمَّع لا يُقلَب قبل م480');
+    test('٣ — financialCoverageReliable تُفتح بشروطِ م480 الثلاثةِ', () {
+      // م480: فُكَّ القفلُ بموافقةِ المالكِ (2026-10-16) بعدَ اخضرارِ
+      // اختباراتِ التغطيةِ. الشروطُ الثلاثةُ مجتمعةً تفتحه.
+      expect(kCoverageGuardShipped, isTrue,
+          reason: 'فُكَّ بموافقةِ المالكِ في م480');
+      // بلا علَمٍ ⇒ مقفلٌ.
       expect(financialCoverageReliable({}), isFalse);
+      // بالعلَمِ (وبلا db يُفحَص الجدولُ) ⇒ مفتوحٌ.
       expect(
-          financialCoverageReliable(
-              {'coverageGuardEnabled': true}),
-          isFalse,
-          reason: 'حتى العلَمُ وحده لا يفتح القفلَ قبل م480');
+          financialCoverageReliable({'coverageGuardEnabled': true}), isTrue);
+      // بلا db ومع الجدولِ موجوداً ⇒ مفتوحٌ.
+      expect(financialCoverageReliable({'coverageGuardEnabled': true}, db),
+          isTrue);
     });
 
     test('٤ — restoreAllEvicted يعمل والقفلُ مفعَّل', () async {

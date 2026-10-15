@@ -88,7 +88,7 @@ EvictResult evictColdSafe(
   Map<String, Object?>? cfg,
 }) {
   // م478-ب — القفلُ الصلب (1-ج): أوّلُ سطرٍ، قبلَ أيِّ منطقٍ وبلا DELETE.
-  if (!financialCoverageReliable(cfg ?? const {})) {
+  if (!financialCoverageReliable(cfg ?? const {}, db)) {
     return EvictResult.blockedNoCoverage;
   }
   if (!enabled) return const EvictOk(0, report: kEvictNone);

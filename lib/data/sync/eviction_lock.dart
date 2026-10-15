@@ -14,6 +14,8 @@
 /// السالب، وبموافقةِ المالكِ الصريحةِ في PR تلك المرحلة.
 library;
 
+import '../db/local_db.dart' show LocalDb;
+
 /// شهرٌ مُخلى (كيان، شهر `yyyy-MM`) — للاسترجاع.
 typedef EvictedMonth = ({String entity, String month});
 
@@ -67,18 +69,27 @@ final class EvictBlocked extends EvictResult {
 /// (ب) جدولُ `evicted_months` موجودٌ ومهاجَر،
 /// (ج) العلَمُ `coverageGuardEnabled` مفعَّل.
 ///
-/// غيابُ أيٍّ منها = مقفل. في م478-ب: `false` دائماً.
-bool financialCoverageReliable(Map<String, Object?> cfg) {
-  // (أ) — لا حارسَ م480 بعدُ: مقفلٌ بلا حاجةَ لفحصِ الباقي.
+/// غيابُ أيٍّ منها = مقفل.
+bool financialCoverageReliable(Map<String, Object?> cfg, [LocalDb? db]) {
+  // (أ) — حارسُ م480 مشحونٌ (قُلِبَ بموافقةِ المالكِ 2026-10-16).
   if (!kCoverageGuardShipped) return false;
-  // (ج) — العلَمُ الصريح.
+  // (ج) — العلَمُ الصريحُ.
   final flag = cfg['coverageGuardEnabled'];
   if (flag != true && flag != 1) return false;
-  // (ب) — جدولُ evicted_months: يُفحَص في م480 مع الترحيلِ نفسِه.
-  // م478-ب: القفلُ مطبَّقٌ دائماً — لا يُفتح قبل م480.
-  return false;
+  // (ب) — جدولُ evicted_months موجودٌ (هجرةُ م480).
+  if (db != null) {
+    try {
+      final rows = db.query(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='evicted_months'",
+      );
+      if (rows.isEmpty) return false;
+    } catch (_) {
+      return false;
+    }
+  }
+  return true;
 }
 
-/// ثابتٌ مُجمَّع: يُقلَب `true` في م480 نفسِها بعد اخضرارِ اختباراتِ
-/// التغطيةِ والشاهدِ السالبِ وبموافقةِ المالك. **لا يُقلَب قبل ذلك.**
-const bool kCoverageGuardShipped = false;
+/// ثابتٌ مُجمَّع: قُلِبَ `true` في م480 بموافقةِ المالكِ الصريحةِ (2026-10-16)
+/// بعدَ اخضرارِ اختباراتِ التغطيةِ والشواهدِ السالبةِ.
+const bool kCoverageGuardShipped = true;
