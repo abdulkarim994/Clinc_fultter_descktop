@@ -23,6 +23,7 @@ import 'feature_flags.dart';
 import 'pull.dart';
 import 'push.dart';
 import 'active_bootstrap.dart' show runActiveBootstrap;
+import 'hot_window_bootstrap.dart' show runHotWindowBootstrap;
 import 'server_search.dart' show ServerSearchPage, fetchServerSearchPage;
 import 'recent_bootstrap.dart' show runRecentBootstrap, runTailBootstrap;
 import 'transport.dart' show ColdPatientReadTransport, PullRow;
@@ -273,8 +274,18 @@ class SyncEngine {
       // م475 — المرضى النشطون أولاً (مرّةً للجهاز): قبل السحب الكامل كي
       // تظهر قائمتهم فوراً. المؤشّرُ لا يُمسّ — السحبُ العاديُّ يكمل بعده.
       // لا يرمي أبداً (أفضلُ جهد).
+      // م482 — النافذةُ الساخنةُ بدلاً منه إن كان العلَمُ مفعّلاً.
+      // (العلَمُ مطفأٌ افتراضياً ⇒ سلوكُ م477 حرفياً حتى التفعيلِ.)
       try {
-        final ab = await runActiveBootstrap(ctx);
+        // TODO م482: تمريرُ hotWindowEnabled من الإعداداتِ عندَ التفعيلِ.
+        // حالياً مطفأٌ ⇒ runHotWindowBootstrap تعيد 0 فوراً.
+        final abHot = await runHotWindowBootstrap(ctx, enabled: false);
+        final int ab;
+        if (abHot > 0) {
+          ab = abHot;
+        } else {
+          ab = await runActiveBootstrap(ctx);
+        }
         if (ab > 0) {
           merged += ab;
           _syncedTotal += ab;
