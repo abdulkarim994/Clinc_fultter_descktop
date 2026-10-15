@@ -630,5 +630,19 @@ bool _isDupCol(Object e) =>
     w('م483 patients._tier_at: $e');
   }
 
+  // م484 — جدولُ اللقطاتِ الماليةِ الشهريةِ (محليٌّ فقط، ليس للمزامنةِ).
+  // المفتاحُ (scope, month) حيث scope = clinic_id أو 'all'.
+  // لا _dirty ولا txid — ذاكرةٌ مؤقتةٌ قابلةٌ لإعادةِ البناءِ.
+  try {
+    db.exec('''CREATE TABLE IF NOT EXISTS monthly_rollups (
+      scope TEXT NOT NULL,
+      month TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      PRIMARY KEY (scope, month)
+    )''');
+  } catch (e) {
+    w('م484 monthly_rollups table: $e');
+  }
+
   return (syncColsPromoted: syncColsPromoted);
 }

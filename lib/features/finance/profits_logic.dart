@@ -22,6 +22,10 @@ import 'treasury_logic.dart' show prosPayClin, prosPayLab, prosTotalPaid;
 
 typedef JMap = Map<String, Object?>;
 
+/// م484 — نسخةُ منطقِ الأرباحِ. تُزاد عندَ أيِّ تغييرٍ في المعادلاتِ،
+/// فتُعتبر كلُّ لقطةٍ بنسخةٍ أقدمَ باطلةً ويُعاد حسابُها.
+const int kProfitsLogicVersion = 1;
+
 const arMonths = [
   'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
   'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
@@ -87,6 +91,43 @@ class MonthlyReport {
   final num doctorTotal;
   final num clinicTotal;
   final num grandTotal;
+
+  /// م484 — تسلسلٌ بالقروشِ كأعدادٍ صحيحةٍ (لا double).
+  Map<String, Object?> toJson() => {
+        'recCount': recCount,
+        'recCash': (recCash).toInt(),
+        'recXfer': (recXfer).toInt(),
+        'recTotal': (recTotal).toInt(),
+        'recDoctor': (recDoctor).toInt(),
+        'recClinic': (recClinic).toInt(),
+        'prosCount': prosCount,
+        'prosRevenue': (prosRevenue).toInt(),
+        'prosLabCost': (prosLabCost).toInt(),
+        'prosProfit': (prosProfit).toInt(),
+        'prosDoctor': (prosDoctor).toInt(),
+        'prosClinic': (prosClinic).toInt(),
+        'doctorTotal': (doctorTotal).toInt(),
+        'clinicTotal': (clinicTotal).toInt(),
+        'grandTotal': (grandTotal).toInt(),
+      };
+
+  factory MonthlyReport.fromJson(Map<String, Object?> json) => MonthlyReport(
+        recCount: (json['recCount'] as num).toInt(),
+        recCash: (json['recCash'] as num).toInt(),
+        recXfer: (json['recXfer'] as num).toInt(),
+        recTotal: (json['recTotal'] as num).toInt(),
+        recDoctor: (json['recDoctor'] as num).toInt(),
+        recClinic: (json['recClinic'] as num).toInt(),
+        prosCount: (json['prosCount'] as num).toInt(),
+        prosRevenue: (json['prosRevenue'] as num).toInt(),
+        prosLabCost: (json['prosLabCost'] as num).toInt(),
+        prosProfit: (json['prosProfit'] as num).toInt(),
+        prosDoctor: (json['prosDoctor'] as num).toInt(),
+        prosClinic: (json['prosClinic'] as num).toInt(),
+        doctorTotal: (json['doctorTotal'] as num).toInt(),
+        clinicTotal: (json['clinicTotal'] as num).toInt(),
+        grandTotal: (json['grandTotal'] as num).toInt(),
+      );
 }
 
 /// getMonthlyReport حرفياً.
