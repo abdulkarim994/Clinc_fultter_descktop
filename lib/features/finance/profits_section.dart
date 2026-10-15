@@ -27,6 +27,7 @@ import 'profits_tables.dart';
 import 'statement_section.dart';
 // م170 — اللقطات المالية المجمدة للعيادات المحذوفة (تبقى بالسجل المالي).
 import '../settings/clinic_admin.dart' show frozenRowsForMonth;
+import 'coverage_banner.dart' show coverageBannerFor;
 import 'money_tables.dart'
     show
         MoneyRange,
@@ -101,7 +102,23 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       view = pills.first.$1;
     }
 
+    // م480 — حارسُ التغطيةِ للمدى المعروضِ.
+    final coverageBanner = view == 'statement'
+        ? null // الكشفُ له حارسُه الخاصُّ.
+        : coverageBannerFor(
+            ref,
+            view == 'monthly'
+                ? '$selectedYear-${(monthIdx + 1).toString().padLeft(2, '0')}'
+                : '$selectedYear-01',
+            view == 'monthly'
+                ? '$selectedYear-${(monthIdx + 1).toString().padLeft(2, '0')}'
+                : '$selectedYear-12',
+            () {},
+          );
+
     return Column(children: [
+      // م480 — شريطُ التغطيةِ إن وُجد.
+      if (coverageBanner != null) coverageBanner,
       Padding(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
         child: Column(children: [

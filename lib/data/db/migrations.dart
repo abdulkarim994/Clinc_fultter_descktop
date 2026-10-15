@@ -602,5 +602,21 @@ bool _isDupCol(Object e) =>
     w('م306 phase4.3 trigram build: $e');
   }
 
+  // ── م480) سجلُّ الأشهرِ المُخلاةِ — جدولٌ محليٌّ (ليس للمزامنة) ──────────
+  //
+  // يُسجَّل فيه كلُّ (جدول، شهر مالي) أُخليَ قبلَ DELETE وفي المعاملةِ نفسِها.
+  // فيُعرف أيُّ شهرٍ ناقصٌ محلياً (يُجلب من السحابة) وأيُّ شهرٍ مكتملٌ.
+  // PRIMARY KEY يمنع التكرارَ، وINSERT OR IGNORE يجعل الكتابةَ آمنةً.
+  try {
+    db.exec('''CREATE TABLE IF NOT EXISTS evicted_months (
+      tbl TEXT NOT NULL,
+      ym TEXT NOT NULL,
+      evicted_at INTEGER NOT NULL,
+      PRIMARY KEY (tbl, ym)
+    )''');
+  } catch (e) {
+    w('م480 evicted_months table: $e');
+  }
+
   return (syncColsPromoted: syncColsPromoted);
 }

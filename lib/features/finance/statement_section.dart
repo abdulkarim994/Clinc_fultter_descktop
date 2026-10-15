@@ -28,6 +28,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart';
 import '../../data/sync/feature_flags.dart' show statementPagedEnabled;
+import 'coverage_banner.dart' show coverageBannerFor;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
@@ -503,6 +504,16 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
       }
     }
 
+    // م480 — حارسُ التغطيةِ: إن كان جزءٌ من المدى مُخلىً (على السحابةِ)،
+    // يُعرض الشريطُ الصريحُ بدلَ الإجماليِّ — لا رقمَ ناقصَ بصمتٍ.
+    // (يُفحص دائماً، لا خلفَ علَمٍ — الحارسُ أمانٌ لا ميزةٌ.)
+    final coverageBanner = coverageBannerFor(
+      ref,
+      _from.length >= 7 ? _from.substring(0, 7) : _from,
+      _to.length >= 7 ? _to.substring(0, 7) : _to,
+      () => _snack('الجلبُ من السحابةِ سيتوفر في م481'),
+    );
+
     // م230 — من المصدر المذكّر المشترك بدل قراءتين كاملتين في كلِّ إعادةِ
     // بناء. وكشفُ الحساب **يُعاد بناؤه مع كلِّ حرفٍ في حقل الاسم** ومع كلِّ
     // تغييرِ مدّةٍ أو عيادةٍ أو فئة — ولا واحدةٌ منها تُغيّر صفاً.
@@ -559,6 +570,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
 
     return Column(
       children: [
+        // م480 — شريطُ التغطيةِ (إن وُجد) فوقَ كلِّ شيءٍ.
+        if (coverageBanner != null) coverageBanner,
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
           // م109 — رأسٌ بصفٍّ واحد (كان أربعة): بحث + مدى واحد + فلاتر

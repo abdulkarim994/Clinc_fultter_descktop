@@ -34,6 +34,7 @@ library;
 
 import '../db/local_db.dart';
 import '../db/local_tiers.dart';
+import 'coverage_guard.dart' show logEvictedMonths;
 import 'db_sync.dart' show getMetaValue;
 import 'eviction_lock.dart';
 import 'pull.dart' show archiveHorizonKey;
@@ -120,14 +121,30 @@ EvictResult evictCold(LocalDb db,
   var n = 0;
   for (final table in kTieredTables) {
     try {
+      // م480 — الأشهرُ التي ستُخلى (قبلَ الحذفِ) للتسجيلِ في المعاملةِ نفسِها.
+      final monthRows = db.query(
+        'SELECT DISTINCT substr(date, 1, 7) AS ym FROM $table '
+        'WHERE _tier = 1 AND IFNULL(_dirty,0) = 0 '
+        "AND date IS NOT NULL AND length(date) >= 7",
+      );
+      final months = <String>[
+        for (final r in monthRows)
+          if ('${r['ym'] ?? ''}'.length == 7) '${r['ym']}',
+      ];
       final c = db
           .query(
             'SELECT COUNT(*) c FROM $table WHERE _tier = 1 AND IFNULL(_dirty,0) = 0',
           )
           .first['c'];
-      db.execute(
-        'DELETE FROM $table WHERE _tier = 1 AND IFNULL(_dirty,0) = 0',
-      );
+      // م480 — التسجيلُ والحذفُ في المعاملةِ نفسِها.
+      db.transaction(() {
+        if (months.isNotEmpty) {
+          logEvictedMonths(db, [for (final m in months) (table, m)]);
+        }
+        db.execute(
+          'DELETE FROM $table WHERE _tier = 1 AND IFNULL(_dirty,0) = 0',
+        );
+      });
       n += (c as num?)?.toInt() ?? 0;
     } catch (_) {
       /* أفضلُ جهد */

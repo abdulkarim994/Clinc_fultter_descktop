@@ -24,6 +24,7 @@ import '../../finance/profits_tables.dart';
 import '../../finance/statement_section.dart' show StatementSection;
 import '../../print/treatment_tables.dart' show formatNumber;
 import '../../finance/money_tables.dart'
+import '../../finance/coverage_banner.dart' show coverageBannerFor;
     show
         MoneyRange,
         monthMoneyTablesProvider,
@@ -100,7 +101,16 @@ class _DesktopProfitsScreenState
     var view = ref.watch(desktopProfitsViewProvider);
     if (!sections.any((s) => s.id == view)) view = sections.first.id;
 
+    // م480 — حارسُ التغطيةِ للسنةِ المعروضةِ.
+    final coverageBanner = coverageBannerFor(
+      ref,
+      '$selectedYear-01',
+      '$selectedYear-12',
+      () {},
+    );
+
     return Column(children: [
+      if (coverageBanner != null) coverageBanner,
       Padding(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
         child: Row(children: [

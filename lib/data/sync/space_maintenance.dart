@@ -31,6 +31,7 @@ import 'dart:convert';
 
 import '../db/local_db.dart';
 import 'context.dart' show SyncContext;
+import 'coverage_guard.dart' show clearEvictedMonth, logEvictedMonths;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'eviction_lock.dart';
 import 'pull.dart' show archiveHorizonKey, mergePage;
@@ -123,19 +124,29 @@ EvictResult evictColdSafe(
         'FROM $t WHERE ${spec.cold}'
         ') WHERE rn > 1 AND d0 IS NOT NULL AND length(d0) >= 7',
       );
+      final tableMonths = <String>[];
       for (final r in ms) {
         final m = '${r['m'] ?? ''}';
-        if (m.length == 7) months['$t|$m'] = (entity: t, month: m);
+        if (m.length == 7) {
+          months['$t|$m'] = (entity: t, month: m);
+          tableMonths.add(m);
+        }
       }
-      // ② الحذفُ بحرس البقاء: يبقى rn=1 لكلِّ مجموعة (الأحدثُ).
+      // ② م480 — التسجيلُ والحذفُ في **المعاملةِ نفسِها**: لا حذفَ بلا سجلٍّ،
+      // ولا سجلَّ بلا حذفٍ. (الشاهدُ السالبُ (أ) يفصلُهما فيسقط الاختبارُ.)
       final before = _count(db, t);
-      db.execute(
-        'DELETE FROM $t WHERE rowid IN ('
-        'SELECT rowid FROM ('
-        'SELECT rowid, ROW_NUMBER() OVER (PARTITION BY ${spec.part} '
-        'ORDER BY ${spec.order}) rn FROM $t WHERE ${spec.cold}'
-        ') WHERE rn > 1)',
-      );
+      db.transaction(() {
+        if (tableMonths.isNotEmpty) {
+          logEvictedMonths(db, [for (final m in tableMonths) (t, m)]);
+        }
+        db.execute(
+          'DELETE FROM $t WHERE rowid IN ('
+          'SELECT rowid FROM ('
+          'SELECT rowid, ROW_NUMBER() OVER (PARTITION BY ${spec.part} '
+          'ORDER BY ${spec.order}) rn FROM $t WHERE ${spec.cold}'
+          ') WHERE rn > 1)',
+        );
+      });
       final after = _count(db, t);
       final freed = (before - after).clamp(0, 1 << 31);
       perTable[t] = freed;
@@ -257,6 +268,8 @@ Future<int> restoreAllEvicted({
     }
     try {
       restored += mergePage(ctx, rows);
+      // م480 — مسحُ سجلِّ الجدولِ **بعدَ نجاحِ الدمجِ فقط**.
+      clearEvictedMonth(ctx.db, e.entity, e.month);
     } catch (_) {
       remaining.add('${e.entity}|${e.month}');
     }
