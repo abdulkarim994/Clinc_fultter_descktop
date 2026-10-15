@@ -1,0 +1,1398 @@
+{
+  "v": 1,
+  "seed": 478,
+  "doctorPct": 50,
+  "months": {
+    "2024-11": {
+      "report": {
+        "recCount": 30,
+        "recCash": 11253,
+        "recXfer": 4039,
+        "recTotal": 15292,
+        "recDoctor": 6836,
+        "recClinic": 8456,
+        "prosCount": 6,
+        "prosRevenue": 7576,
+        "prosLabCost": 2878,
+        "prosProfit": 4698,
+        "prosDoctor": 2096,
+        "prosClinic": 2602,
+        "doctorTotal": 8932,
+        "clinicTotal": 11058,
+        "grandTotal": 22868
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة الفرع",
+          "revenue": 12222,
+          "doctor": 4361,
+          "clinicShare": 5247,
+          "lab": 2614
+        },
+        {
+          "name": "عيادة المركز",
+          "revenue": 10646,
+          "doctor": 4572,
+          "clinicShare": 5810,
+          "lab": 264
+        }
+      ]
+    },
+    "2024-12": {
+      "report": {
+        "recCount": 30,
+        "recCash": 10241,
+        "recXfer": 4627,
+        "recTotal": 14868,
+        "recDoctor": 6930,
+        "recClinic": 7938,
+        "prosCount": 6,
+        "prosRevenue": 6677,
+        "prosLabCost": 1930,
+        "prosProfit": 4747,
+        "prosDoctor": 2644,
+        "prosClinic": 2103,
+        "doctorTotal": 9574,
+        "clinicTotal": 10041,
+        "grandTotal": 21545
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 10916,
+          "doctor": 5082,
+          "clinicShare": 5254,
+          "lab": 580
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 10629,
+          "doctor": 4493,
+          "clinicShare": 4786,
+          "lab": 1350
+        }
+      ]
+    },
+    "2025-01": {
+      "report": {
+        "recCount": 30,
+        "recCash": 11844,
+        "recXfer": 3183,
+        "recTotal": 15027,
+        "recDoctor": 6861,
+        "recClinic": 8166,
+        "prosCount": 6,
+        "prosRevenue": 3108,
+        "prosLabCost": 1236,
+        "prosProfit": 1872,
+        "prosDoctor": 727,
+        "prosClinic": 1145,
+        "doctorTotal": 7588,
+        "clinicTotal": 9311,
+        "grandTotal": 18135
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة الفرع",
+          "revenue": 10673,
+          "doctor": 4725,
+          "clinicShare": 5412,
+          "lab": 536
+        },
+        {
+          "name": "عيادة المركز",
+          "revenue": 7462,
+          "doctor": 2863,
+          "clinicShare": 3899,
+          "lab": 700
+        }
+      ]
+    },
+    "2025-02": {
+      "report": {
+        "recCount": 30,
+        "recCash": 14046,
+        "recXfer": 3253,
+        "recTotal": 17299,
+        "recDoctor": 7815,
+        "recClinic": 9484,
+        "prosCount": 6,
+        "prosRevenue": 10473,
+        "prosLabCost": 3070,
+        "prosProfit": 7403,
+        "prosDoctor": 3354,
+        "prosClinic": 4049,
+        "doctorTotal": 11169,
+        "clinicTotal": 13533,
+        "grandTotal": 27772
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة الفرع",
+          "revenue": 14634,
+          "doctor": 5354,
+          "clinicShare": 7774,
+          "lab": 1506
+        },
+        {
+          "name": "عيادة المركز",
+          "revenue": 13138,
+          "doctor": 5815,
+          "clinicShare": 5759,
+          "lab": 1564
+        }
+      ]
+    },
+    "2025-03": {
+      "report": {
+        "recCount": 31,
+        "recCash": 12852,
+        "recXfer": 3682,
+        "recTotal": 16534,
+        "recDoctor": 7604,
+        "recClinic": 8930,
+        "prosCount": 6,
+        "prosRevenue": 11521,
+        "prosLabCost": 4325,
+        "prosProfit": 7196,
+        "prosDoctor": 3007,
+        "prosClinic": 4189,
+        "doctorTotal": 10611,
+        "clinicTotal": 13119,
+        "grandTotal": 28055
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 16322,
+          "doctor": 5782,
+          "clinicShare": 7019,
+          "lab": 3521
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 11733,
+          "doctor": 4829,
+          "clinicShare": 6100,
+          "lab": 804
+        }
+      ]
+    },
+    "2025-04": {
+      "report": {
+        "recCount": 30,
+        "recCash": 10811,
+        "recXfer": 4440,
+        "recTotal": 15251,
+        "recDoctor": 7011,
+        "recClinic": 8240,
+        "prosCount": 6,
+        "prosRevenue": 2839,
+        "prosLabCost": 998,
+        "prosProfit": 1841,
+        "prosDoctor": 858,
+        "prosClinic": 983,
+        "doctorTotal": 7869,
+        "clinicTotal": 9223,
+        "grandTotal": 18090
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة الفرع",
+          "revenue": 10713,
+          "doctor": 4462,
+          "clinicShare": 5832,
+          "lab": 419
+        },
+        {
+          "name": "عيادة المركز",
+          "revenue": 7377,
+          "doctor": 3407,
+          "clinicShare": 3391,
+          "lab": 579
+        }
+      ]
+    },
+    "2025-05": {
+      "report": {
+        "recCount": 30,
+        "recCash": 11946,
+        "recXfer": 4048,
+        "recTotal": 15994,
+        "recDoctor": 7160,
+        "recClinic": 8834,
+        "prosCount": 6,
+        "prosRevenue": 6933,
+        "prosLabCost": 1765,
+        "prosProfit": 5168,
+        "prosDoctor": 2044,
+        "prosClinic": 3124,
+        "doctorTotal": 9204,
+        "clinicTotal": 11958,
+        "grandTotal": 22927
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 13727,
+          "doctor": 4972,
+          "clinicShare": 7838,
+          "lab": 917
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 9200,
+          "doctor": 4232,
+          "clinicShare": 4120,
+          "lab": 848
+        }
+      ]
+    },
+    "2025-06": {
+      "report": {
+        "recCount": 30,
+        "recCash": 12509,
+        "recXfer": 2760,
+        "recTotal": 15269,
+        "recDoctor": 6816,
+        "recClinic": 8453,
+        "prosCount": 6,
+        "prosRevenue": 4254,
+        "prosLabCost": 1374,
+        "prosProfit": 2880,
+        "prosDoctor": 1250,
+        "prosClinic": 1630,
+        "doctorTotal": 8066,
+        "clinicTotal": 10083,
+        "grandTotal": 19523
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 11172,
+          "doctor": 4690,
+          "clinicShare": 5689,
+          "lab": 793
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 8351,
+          "doctor": 3375,
+          "clinicShare": 4395,
+          "lab": 581
+        }
+      ]
+    },
+    "2025-07": {
+      "report": {
+        "recCount": 30,
+        "recCash": 14551,
+        "recXfer": 3019,
+        "recTotal": 17570,
+        "recDoctor": 7772,
+        "recClinic": 9798,
+        "prosCount": 6,
+        "prosRevenue": 5666,
+        "prosLabCost": 1975,
+        "prosProfit": 3691,
+        "prosDoctor": 1778,
+        "prosClinic": 1913,
+        "doctorTotal": 9550,
+        "clinicTotal": 11711,
+        "grandTotal": 23236
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة الفرع",
+          "revenue": 11911,
+          "doctor": 4575,
+          "clinicShare": 6247,
+          "lab": 1089
+        },
+        {
+          "name": "عيادة المركز",
+          "revenue": 11325,
+          "doctor": 4975,
+          "clinicShare": 5464,
+          "lab": 886
+        }
+      ]
+    },
+    "2025-08": {
+      "report": {
+        "recCount": 30,
+        "recCash": 11464,
+        "recXfer": 3896,
+        "recTotal": 15360,
+        "recDoctor": 6846,
+        "recClinic": 8514,
+        "prosCount": 6,
+        "prosRevenue": 17194,
+        "prosLabCost": 6310,
+        "prosProfit": 10884,
+        "prosDoctor": 4787,
+        "prosClinic": 6097,
+        "doctorTotal": 11633,
+        "clinicTotal": 14611,
+        "grandTotal": 32554
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 18419,
+          "doctor": 6176,
+          "clinicShare": 7931,
+          "lab": 4312
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 14135,
+          "doctor": 5457,
+          "clinicShare": 6680,
+          "lab": 1998
+        }
+      ]
+    },
+    "2025-09": {
+      "report": {
+        "recCount": 30,
+        "recCash": 11843,
+        "recXfer": 2006,
+        "recTotal": 13849,
+        "recDoctor": 6230,
+        "recClinic": 7619,
+        "prosCount": 6,
+        "prosRevenue": 4708,
+        "prosLabCost": 1787,
+        "prosProfit": 2921,
+        "prosDoctor": 1257,
+        "prosClinic": 1664,
+        "doctorTotal": 7487,
+        "clinicTotal": 9283,
+        "grandTotal": 18557
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 10444,
+          "doctor": 4768,
+          "clinicShare": 5676,
+          "lab": 0
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 8113,
+          "doctor": 2719,
+          "clinicShare": 3607,
+          "lab": 1787
+        }
+      ]
+    },
+    "2025-10": {
+      "report": {
+        "recCount": 30,
+        "recCash": 8040,
+        "recXfer": 6670,
+        "recTotal": 14710,
+        "recDoctor": 6830,
+        "recClinic": 7880,
+        "prosCount": 6,
+        "prosRevenue": 3632,
+        "prosLabCost": 910,
+        "prosProfit": 2722,
+        "prosDoctor": 940,
+        "prosClinic": 1782,
+        "doctorTotal": 7770,
+        "clinicTotal": 9662,
+        "grandTotal": 18342
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 10773,
+          "doctor": 4529,
+          "clinicShare": 5612,
+          "lab": 632
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 7569,
+          "doctor": 3241,
+          "clinicShare": 4050,
+          "lab": 278
+        }
+      ]
+    },
+    "2025-11": {
+      "report": {
+        "recCount": 30,
+        "recCash": 14792,
+        "recXfer": 2377,
+        "recTotal": 17169,
+        "recDoctor": 7968,
+        "recClinic": 9201,
+        "prosCount": 6,
+        "prosRevenue": 7925,
+        "prosLabCost": 2884,
+        "prosProfit": 5041,
+        "prosDoctor": 2263,
+        "prosClinic": 2778,
+        "doctorTotal": 10231,
+        "clinicTotal": 11979,
+        "grandTotal": 25094
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة الفرع",
+          "revenue": 13614,
+          "doctor": 5694,
+          "clinicShare": 5951,
+          "lab": 1969
+        },
+        {
+          "name": "عيادة المركز",
+          "revenue": 11480,
+          "doctor": 4538,
+          "clinicShare": 6027,
+          "lab": 915
+        }
+      ]
+    },
+    "2025-12": {
+      "report": {
+        "recCount": 30,
+        "recCash": 10617,
+        "recXfer": 4298,
+        "recTotal": 14915,
+        "recDoctor": 6719,
+        "recClinic": 8196,
+        "prosCount": 6,
+        "prosRevenue": 4193,
+        "prosLabCost": 1749,
+        "prosProfit": 2444,
+        "prosDoctor": 853,
+        "prosClinic": 1591,
+        "doctorTotal": 7572,
+        "clinicTotal": 9787,
+        "grandTotal": 19108
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 10938,
+          "doctor": 3946,
+          "clinicShare": 5243,
+          "lab": 1749
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 8170,
+          "doctor": 3626,
+          "clinicShare": 4544,
+          "lab": 0
+        }
+      ]
+    },
+    "2026-01": {
+      "report": {
+        "recCount": 30,
+        "recCash": 11052,
+        "recXfer": 4654,
+        "recTotal": 15706,
+        "recDoctor": 7330,
+        "recClinic": 8376,
+        "prosCount": 6,
+        "prosRevenue": 15373,
+        "prosLabCost": 4872,
+        "prosProfit": 10501,
+        "prosDoctor": 4817,
+        "prosClinic": 5684,
+        "doctorTotal": 12147,
+        "clinicTotal": 14060,
+        "grandTotal": 31079
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 17857,
+          "doctor": 7031,
+          "clinicShare": 8011,
+          "lab": 2815
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 13222,
+          "doctor": 5115,
+          "clinicShare": 6050,
+          "lab": 2057
+        }
+      ]
+    },
+    "2026-02": {
+      "report": {
+        "recCount": 30,
+        "recCash": 10818,
+        "recXfer": 3635,
+        "recTotal": 14453,
+        "recDoctor": 6638,
+        "recClinic": 7815,
+        "prosCount": 6,
+        "prosRevenue": 9645,
+        "prosLabCost": 3278,
+        "prosProfit": 6367,
+        "prosDoctor": 2747,
+        "prosClinic": 3620,
+        "doctorTotal": 9385,
+        "clinicTotal": 11435,
+        "grandTotal": 24098
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة الفرع",
+          "revenue": 13173,
+          "doctor": 4739,
+          "clinicShare": 6030,
+          "lab": 2404
+        },
+        {
+          "name": "عيادة المركز",
+          "revenue": 10925,
+          "doctor": 4646,
+          "clinicShare": 5405,
+          "lab": 874
+        }
+      ]
+    },
+    "2026-03": {
+      "report": {
+        "recCount": 30,
+        "recCash": 13372,
+        "recXfer": 5763,
+        "recTotal": 19135,
+        "recDoctor": 8570,
+        "recClinic": 10565,
+        "prosCount": 6,
+        "prosRevenue": 10643,
+        "prosLabCost": 3249,
+        "prosProfit": 7394,
+        "prosDoctor": 3110,
+        "prosClinic": 4284,
+        "doctorTotal": 11680,
+        "clinicTotal": 14849,
+        "grandTotal": 29778
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 20289,
+          "doctor": 7335,
+          "clinicShare": 9705,
+          "lab": 3249
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 9489,
+          "doctor": 4345,
+          "clinicShare": 5144,
+          "lab": 0
+        }
+      ]
+    },
+    "2026-04": {
+      "report": {
+        "recCount": 30,
+        "recCash": 10652,
+        "recXfer": 4066,
+        "recTotal": 14718,
+        "recDoctor": 6569,
+        "recClinic": 8149,
+        "prosCount": 6,
+        "prosRevenue": 8029,
+        "prosLabCost": 1911,
+        "prosProfit": 6118,
+        "prosDoctor": 3203,
+        "prosClinic": 2915,
+        "doctorTotal": 9772,
+        "clinicTotal": 11064,
+        "grandTotal": 22747
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة الفرع",
+          "revenue": 13238,
+          "doctor": 5786,
+          "clinicShare": 6053,
+          "lab": 1399
+        },
+        {
+          "name": "عيادة المركز",
+          "revenue": 9509,
+          "doctor": 3986,
+          "clinicShare": 5011,
+          "lab": 512
+        }
+      ]
+    },
+    "2026-05": {
+      "report": {
+        "recCount": 30,
+        "recCash": 8837,
+        "recXfer": 6785,
+        "recTotal": 15622,
+        "recDoctor": 7123,
+        "recClinic": 8499,
+        "prosCount": 6,
+        "prosRevenue": 7783,
+        "prosLabCost": 3146,
+        "prosProfit": 4637,
+        "prosDoctor": 2181,
+        "prosClinic": 2456,
+        "doctorTotal": 9304,
+        "clinicTotal": 10955,
+        "grandTotal": 23405
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 13715,
+          "doctor": 5184,
+          "clinicShare": 6576,
+          "lab": 1955
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 9690,
+          "doctor": 4120,
+          "clinicShare": 4379,
+          "lab": 1191
+        }
+      ]
+    },
+    "2026-06": {
+      "report": {
+        "recCount": 30,
+        "recCash": 12021,
+        "recXfer": 2704,
+        "recTotal": 14725,
+        "recDoctor": 6464,
+        "recClinic": 8261,
+        "prosCount": 6,
+        "prosRevenue": 11058,
+        "prosLabCost": 2868,
+        "prosProfit": 8190,
+        "prosDoctor": 3091,
+        "prosClinic": 5099,
+        "doctorTotal": 9555,
+        "clinicTotal": 13360,
+        "grandTotal": 25783
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 15655,
+          "doctor": 5363,
+          "clinicShare": 8278,
+          "lab": 2014
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 10128,
+          "doctor": 4191,
+          "clinicShare": 5083,
+          "lab": 854
+        }
+      ]
+    },
+    "2026-07": {
+      "report": {
+        "recCount": 30,
+        "recCash": 12149,
+        "recXfer": 5341,
+        "recTotal": 17490,
+        "recDoctor": 7852,
+        "recClinic": 9638,
+        "prosCount": 6,
+        "prosRevenue": 15768,
+        "prosLabCost": 4462,
+        "prosProfit": 11306,
+        "prosDoctor": 4983,
+        "prosClinic": 6323,
+        "doctorTotal": 12835,
+        "clinicTotal": 15961,
+        "grandTotal": 33258
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة الفرع",
+          "revenue": 19711,
+          "doctor": 7501,
+          "clinicShare": 9408,
+          "lab": 2802
+        },
+        {
+          "name": "عيادة المركز",
+          "revenue": 13547,
+          "doctor": 5334,
+          "clinicShare": 6553,
+          "lab": 1660
+        }
+      ]
+    },
+    "2026-08": {
+      "report": {
+        "recCount": 30,
+        "recCash": 11091,
+        "recXfer": 3579,
+        "recTotal": 14670,
+        "recDoctor": 6910,
+        "recClinic": 7760,
+        "prosCount": 6,
+        "prosRevenue": 5356,
+        "prosLabCost": 1453,
+        "prosProfit": 3903,
+        "prosDoctor": 2127,
+        "prosClinic": 1776,
+        "doctorTotal": 9037,
+        "clinicTotal": 9536,
+        "grandTotal": 20026
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة الفرع",
+          "revenue": 14360,
+          "doctor": 6371,
+          "clinicShare": 6536,
+          "lab": 1453
+        },
+        {
+          "name": "عيادة المركز",
+          "revenue": 5666,
+          "doctor": 2666,
+          "clinicShare": 3000,
+          "lab": 0
+        }
+      ]
+    },
+    "2026-09": {
+      "report": {
+        "recCount": 30,
+        "recCash": 12387,
+        "recXfer": 3754,
+        "recTotal": 16141,
+        "recDoctor": 7397,
+        "recClinic": 8744,
+        "prosCount": 6,
+        "prosRevenue": 13485,
+        "prosLabCost": 4333,
+        "prosProfit": 9152,
+        "prosDoctor": 3872,
+        "prosClinic": 5280,
+        "doctorTotal": 11269,
+        "clinicTotal": 14024,
+        "grandTotal": 29626
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 16577,
+          "doctor": 6182,
+          "clinicShare": 8493,
+          "lab": 1902
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 13049,
+          "doctor": 5087,
+          "clinicShare": 5531,
+          "lab": 2431
+        }
+      ]
+    },
+    "2026-10": {
+      "report": {
+        "recCount": 30,
+        "recCash": 16756,
+        "recXfer": 3112,
+        "recTotal": 19868,
+        "recDoctor": 9135,
+        "recClinic": 10733,
+        "prosCount": 6,
+        "prosRevenue": 10584,
+        "prosLabCost": 2866,
+        "prosProfit": 7718,
+        "prosDoctor": 2831,
+        "prosClinic": 4887,
+        "doctorTotal": 11966,
+        "clinicTotal": 15620,
+        "grandTotal": 30452
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة الفرع",
+          "revenue": 15310,
+          "doctor": 6630,
+          "clinicShare": 7856,
+          "lab": 824
+        },
+        {
+          "name": "عيادة المركز",
+          "revenue": 15142,
+          "doctor": 5336,
+          "clinicShare": 7764,
+          "lab": 2042
+        }
+      ]
+    }
+  },
+  "years": {
+    "2024": {
+      "totals": {
+        "cash": 21494,
+        "xfer": 8666,
+        "prosDoc": 4740,
+        "prosCash": 2987,
+        "prosXfer": 1753,
+        "prosPaid": 14253,
+        "grand": 44413
+      },
+      "report": {
+        "year": "2024",
+        "revenue": 44413,
+        "doctor": 18506,
+        "clinic": 21099,
+        "expenses": 14481,
+        "lab": 4808,
+        "analyses": 1484,
+        "complete": true,
+        "months": [
+          {
+            "month": "2024-01",
+            "idx": 0,
+            "revenue": 0,
+            "doctor": 0,
+            "clinic": 0,
+            "expenses": 0,
+            "lab": 0,
+            "analyses": 0,
+            "net": 0,
+            "netOff": 0
+          },
+          {
+            "month": "2024-02",
+            "idx": 1,
+            "revenue": 0,
+            "doctor": 0,
+            "clinic": 0,
+            "expenses": 0,
+            "lab": 0,
+            "analyses": 0,
+            "net": 0,
+            "netOff": 0
+          },
+          {
+            "month": "2024-03",
+            "idx": 2,
+            "revenue": 0,
+            "doctor": 0,
+            "clinic": 0,
+            "expenses": 0,
+            "lab": 0,
+            "analyses": 0,
+            "net": 0,
+            "netOff": 0
+          },
+          {
+            "month": "2024-04",
+            "idx": 3,
+            "revenue": 0,
+            "doctor": 0,
+            "clinic": 0,
+            "expenses": 0,
+            "lab": 0,
+            "analyses": 0,
+            "net": 0,
+            "netOff": 0
+          },
+          {
+            "month": "2024-05",
+            "idx": 4,
+            "revenue": 0,
+            "doctor": 0,
+            "clinic": 0,
+            "expenses": 0,
+            "lab": 0,
+            "analyses": 0,
+            "net": 0,
+            "netOff": 0
+          },
+          {
+            "month": "2024-06",
+            "idx": 5,
+            "revenue": 0,
+            "doctor": 0,
+            "clinic": 0,
+            "expenses": 0,
+            "lab": 0,
+            "analyses": 0,
+            "net": 0,
+            "netOff": 0
+          },
+          {
+            "month": "2024-07",
+            "idx": 6,
+            "revenue": 0,
+            "doctor": 0,
+            "clinic": 0,
+            "expenses": 0,
+            "lab": 0,
+            "analyses": 0,
+            "net": 0,
+            "netOff": 0
+          },
+          {
+            "month": "2024-08",
+            "idx": 7,
+            "revenue": 0,
+            "doctor": 0,
+            "clinic": 0,
+            "expenses": 0,
+            "lab": 0,
+            "analyses": 0,
+            "net": 0,
+            "netOff": 0
+          },
+          {
+            "month": "2024-09",
+            "idx": 8,
+            "revenue": 0,
+            "doctor": 0,
+            "clinic": 0,
+            "expenses": 0,
+            "lab": 0,
+            "analyses": 0,
+            "net": 0,
+            "netOff": 0
+          },
+          {
+            "month": "2024-10",
+            "idx": 9,
+            "revenue": 0,
+            "doctor": 0,
+            "clinic": 0,
+            "expenses": 0,
+            "lab": 0,
+            "analyses": 0,
+            "net": 0,
+            "netOff": 0
+          },
+          {
+            "month": "2024-11",
+            "idx": 10,
+            "revenue": 22868,
+            "doctor": 8932,
+            "clinic": 11058,
+            "expenses": 8144,
+            "lab": 2878,
+            "analyses": 780,
+            "net": 3694,
+            "netOff": 12626
+          },
+          {
+            "month": "2024-12",
+            "idx": 11,
+            "revenue": 21545,
+            "doctor": 9574,
+            "clinic": 10041,
+            "expenses": 6337,
+            "lab": 1930,
+            "analyses": 704,
+            "net": 4408,
+            "netOff": 13982
+          }
+        ]
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة الفرع",
+          "revenue": 22851,
+          "doctor": 8854,
+          "clinicShare": 10033,
+          "lab": 3964
+        },
+        {
+          "name": "عيادة المركز",
+          "revenue": 21562,
+          "doctor": 9654,
+          "clinicShare": 11064,
+          "lab": 844
+        }
+      ]
+    },
+    "2025": {
+      "totals": {
+        "cash": 145315,
+        "xfer": 43632,
+        "prosDoc": 23118,
+        "prosCash": 14819,
+        "prosXfer": 8299,
+        "prosPaid": 82446,
+        "grand": 271393
+      },
+      "report": {
+        "year": "2025",
+        "revenue": 271393,
+        "doctor": 108750,
+        "clinic": 134260,
+        "expenses": 80885,
+        "lab": 28383,
+        "analyses": 8124,
+        "complete": true,
+        "months": [
+          {
+            "month": "2025-01",
+            "idx": 0,
+            "revenue": 18135,
+            "doctor": 7588,
+            "clinic": 9311,
+            "expenses": 7398,
+            "lab": 1236,
+            "analyses": 814,
+            "net": 2727,
+            "netOff": 10315
+          },
+          {
+            "month": "2025-02",
+            "idx": 1,
+            "revenue": 27772,
+            "doctor": 11169,
+            "clinic": 13533,
+            "expenses": 7788,
+            "lab": 3070,
+            "analyses": 382,
+            "net": 6127,
+            "netOff": 17296
+          },
+          {
+            "month": "2025-03",
+            "idx": 2,
+            "revenue": 28055,
+            "doctor": 10611,
+            "clinic": 13119,
+            "expenses": 6040,
+            "lab": 4325,
+            "analyses": 687,
+            "net": 7766,
+            "netOff": 18377
+          },
+          {
+            "month": "2025-04",
+            "idx": 3,
+            "revenue": 18090,
+            "doctor": 7869,
+            "clinic": 9223,
+            "expenses": 2621,
+            "lab": 998,
+            "analyses": 440,
+            "net": 7042,
+            "netOff": 14911
+          },
+          {
+            "month": "2025-05",
+            "idx": 4,
+            "revenue": 22927,
+            "doctor": 9204,
+            "clinic": 11958,
+            "expenses": 7250,
+            "lab": 1765,
+            "analyses": 737,
+            "net": 5445,
+            "netOff": 14649
+          },
+          {
+            "month": "2025-06",
+            "idx": 5,
+            "revenue": 19523,
+            "doctor": 8066,
+            "clinic": 10083,
+            "expenses": 4289,
+            "lab": 1374,
+            "analyses": 719,
+            "net": 6513,
+            "netOff": 14579
+          },
+          {
+            "month": "2025-07",
+            "idx": 6,
+            "revenue": 23236,
+            "doctor": 9550,
+            "clinic": 11711,
+            "expenses": 8630,
+            "lab": 1975,
+            "analyses": 494,
+            "net": 3575,
+            "netOff": 13125
+          },
+          {
+            "month": "2025-08",
+            "idx": 7,
+            "revenue": 32554,
+            "doctor": 11633,
+            "clinic": 14611,
+            "expenses": 5714,
+            "lab": 6310,
+            "analyses": 838,
+            "net": 9735,
+            "netOff": 21368
+          },
+          {
+            "month": "2025-09",
+            "idx": 8,
+            "revenue": 18557,
+            "doctor": 7487,
+            "clinic": 9283,
+            "expenses": 8024,
+            "lab": 1787,
+            "analyses": 755,
+            "net": 2014,
+            "netOff": 9501
+          },
+          {
+            "month": "2025-10",
+            "idx": 9,
+            "revenue": 18342,
+            "doctor": 7770,
+            "clinic": 9662,
+            "expenses": 8224,
+            "lab": 910,
+            "analyses": 876,
+            "net": 2314,
+            "netOff": 10084
+          },
+          {
+            "month": "2025-11",
+            "idx": 10,
+            "revenue": 25094,
+            "doctor": 10231,
+            "clinic": 11979,
+            "expenses": 6566,
+            "lab": 2884,
+            "analyses": 737,
+            "net": 6150,
+            "netOff": 16381
+          },
+          {
+            "month": "2025-12",
+            "idx": 11,
+            "revenue": 19108,
+            "doctor": 7572,
+            "clinic": 9787,
+            "expenses": 8341,
+            "lab": 1749,
+            "analyses": 645,
+            "net": 2091,
+            "netOff": 9663
+          }
+        ]
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 142577,
+          "doctor": 56461,
+          "clinicShare": 69548,
+          "lab": 16568
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 128816,
+          "doctor": 52289,
+          "clinicShare": 64712,
+          "lab": 11815
+        }
+      ]
+    },
+    "2026": {
+      "totals": {
+        "cash": 119135,
+        "xfer": 43393,
+        "prosDoc": 32962,
+        "prosCash": 23772,
+        "prosXfer": 9190,
+        "prosPaid": 107724,
+        "grand": 270252
+      },
+      "report": {
+        "year": "2026",
+        "revenue": 270252,
+        "doctor": 106950,
+        "clinic": 130864,
+        "expenses": 62088,
+        "lab": 32438,
+        "analyses": 7099,
+        "complete": true,
+        "months": [
+          {
+            "month": "2026-01",
+            "idx": 0,
+            "revenue": 31079,
+            "doctor": 12147,
+            "clinic": 14060,
+            "expenses": 8375,
+            "lab": 4872,
+            "analyses": 481,
+            "net": 6166,
+            "netOff": 18313
+          },
+          {
+            "month": "2026-02",
+            "idx": 1,
+            "revenue": 24098,
+            "doctor": 9385,
+            "clinic": 11435,
+            "expenses": 4583,
+            "lab": 3278,
+            "analyses": 860,
+            "net": 7712,
+            "netOff": 17097
+          },
+          {
+            "month": "2026-03",
+            "idx": 2,
+            "revenue": 29778,
+            "doctor": 11680,
+            "clinic": 14849,
+            "expenses": 5046,
+            "lab": 3249,
+            "analyses": 559,
+            "net": 10362,
+            "netOff": 22042
+          },
+          {
+            "month": "2026-04",
+            "idx": 3,
+            "revenue": 22747,
+            "doctor": 9772,
+            "clinic": 11064,
+            "expenses": 5376,
+            "lab": 1911,
+            "analyses": 908,
+            "net": 6596,
+            "netOff": 16368
+          },
+          {
+            "month": "2026-05",
+            "idx": 4,
+            "revenue": 23405,
+            "doctor": 9304,
+            "clinic": 10955,
+            "expenses": 8455,
+            "lab": 3146,
+            "analyses": 957,
+            "net": 3457,
+            "netOff": 12761
+          },
+          {
+            "month": "2026-06",
+            "idx": 5,
+            "revenue": 25783,
+            "doctor": 9555,
+            "clinic": 13360,
+            "expenses": 7576,
+            "lab": 2868,
+            "analyses": 896,
+            "net": 6680,
+            "netOff": 16235
+          },
+          {
+            "month": "2026-07",
+            "idx": 6,
+            "revenue": 33258,
+            "doctor": 12835,
+            "clinic": 15961,
+            "expenses": 6330,
+            "lab": 4462,
+            "analyses": 577,
+            "net": 10208,
+            "netOff": 23043
+          },
+          {
+            "month": "2026-08",
+            "idx": 7,
+            "revenue": 20026,
+            "doctor": 9037,
+            "clinic": 9536,
+            "expenses": 5608,
+            "lab": 1453,
+            "analyses": 501,
+            "net": 4429,
+            "netOff": 13466
+          },
+          {
+            "month": "2026-09",
+            "idx": 8,
+            "revenue": 29626,
+            "doctor": 11269,
+            "clinic": 14024,
+            "expenses": 5625,
+            "lab": 4333,
+            "analyses": 536,
+            "net": 8935,
+            "netOff": 20204
+          },
+          {
+            "month": "2026-10",
+            "idx": 9,
+            "revenue": 30452,
+            "doctor": 11966,
+            "clinic": 15620,
+            "expenses": 5114,
+            "lab": 2866,
+            "analyses": 824,
+            "net": 11330,
+            "netOff": 23296
+          },
+          {
+            "month": "2026-11",
+            "idx": 10,
+            "revenue": 0,
+            "doctor": 0,
+            "clinic": 0,
+            "expenses": 0,
+            "lab": 0,
+            "analyses": 0,
+            "net": 0,
+            "netOff": 0
+          },
+          {
+            "month": "2026-12",
+            "idx": 11,
+            "revenue": 0,
+            "doctor": 0,
+            "clinic": 0,
+            "expenses": 0,
+            "lab": 0,
+            "analyses": 0,
+            "net": 0,
+            "netOff": 0
+          }
+        ]
+      },
+      "clinicRows": [
+        {
+          "name": "عيادة المركز",
+          "revenue": 138882,
+          "doctor": 53063,
+          "clinicShare": 68796,
+          "lab": 17023
+        },
+        {
+          "name": "عيادة الفرع",
+          "revenue": 131370,
+          "doctor": 53885,
+          "clinicShare": 62070,
+          "lab": 15415
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,253 @@
+/// م478-ب — اختباراتُ القفلِ الصلبِ للإخلاء (القسم 1-ج).
+///
+/// ١. مع القفل: `evictColdSafe` على 24 شهراً مزروعة تعيد
+///    `blockedNoCoverage`، و`COUNT(*)` لكل جدول قبلها == بعدها، ومخرجات
+///    المرجع الذهبي المالي لم تتغيّر بالقرش.
+/// ٢. مع القفل: `evictCold` يعيد `blockedNoCoverage` بلا حذف.
+/// ٣. الواجهة: الزر معطَّل (`onPressed: null`) ونصّ القفل ظاهر، ولا يوجد
+///    أيُّ مسارِ ضغطٍ يصل إلى الدالة.
+/// ٤. `restoreAllEvicted` يعمل والقفل مفعَّل (الاسترجاع لا يُقفل أبداً).
+///
+/// **الشاهدُ السالب:** احذف سطرَ الفحصِ من `evictColdSafe` مؤقتاً، فيجب
+/// أن يسقط الاختبارُ ١ (ينقص العددُ ويتغيّر المرجعُ الذهبي)، ثم أعِده.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/data/db/local_db.dart';
+import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
+import 'package:dental_clinic_flutter/data/sync/context.dart';
+import 'package:dental_clinic_flutter/data/sync/eviction_lock.dart';
+import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
+import 'package:dental_clinic_flutter/data/sync/space_maintenance.dart';
+import 'package:dental_clinic_flutter/data/sync/tier_lifecycle.dart';
+import 'package:dental_clinic_flutter/features/finance/profits_logic.dart';
+import 'package:dental_clinic_flutter/features/settings/space_maintenance_card.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+typedef JMap = Map<String, Object?>;
+
+const _ownerUid = 'evict-lock-test-owner';
+
+/// بذرٌ حتميٌّ: 24 شهراً (2024-11 → 2026-10) بصفوفٍ ماليةٍ صحيحةِ الشكل.
+void _seed24(LocalDb db) {
+  final recs = <JMap>[];
+  final pros = <JMap>[];
+  final appts = <JMap>[];
+  var n = 0;
+  String id(String k) => 'lock-$k-${n++}';
+  for (var mi = 0; mi < 24; mi++) {
+    final y = 2024 + ((10 + mi) ~/ 12);
+    final m = ((10 + mi) % 12) + 1;
+    final ym =
+        '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}';
+    for (var k = 0; k < 20; k++) {
+      final day = (k % 28 + 1).toString().padLeft(2, '0');
+      final date = '$ym-$day';
+      final blob = jsonEncode({
+        'name': 'مريض القفل $k',
+        'clinic': 'عيادة المركز',
+        '_t': 'r',
+        '_rateSnapshot': {'doctorPct': 50},
+      });
+      recs.add({
+        'id': id('rec'),
+        'patient_name': 'مريض القفل $k',
+        'date': date,
+        'service': 'حشو',
+        'amount': 100 + k,
+        'clinic': 'عيادة المركز',
+        'payment': k.isEven ? 'كاش' : 'تحويل',
+        'created_at': '${date}T10:00:00.000Z',
+        'updated_at': '${date}T10:00:00.000Z',
+        'owner_uid': _ownerUid,
+        'data': blob,
+      });
+    }
+    for (var k = 0; k < 5; k++) {
+      final date = '$ym-15';
+      final total = 1000 + k * 100;
+      final lab = (total * 0.3).round();
+      final docShare = ((total - lab) * 0.5).round();
+      final blob = jsonEncode({
+        'name': 'مريض القفل $k',
+        'clinic': 'عيادة المركز',
+        'total': total,
+        'labValue': lab,
+        'doctorShare': docShare,
+        'clinicShare': total - lab - docShare,
+        'payment': 'كاش',
+        'isDebt': 0,
+        '_rateSnapshot': {'doctorPct': 50},
+        '_t': 'p',
+      });
+      pros.add({
+        'id': id('pros'),
+        'patient_name': 'مريض القفل $k',
+        'date': date,
+        'clinic_id': 'عيادة المركز',
+        'amount': 0,
+        'created_at': '${date}T09:00:00.000Z',
+        'updated_at': '${date}T09:00:00.000Z',
+        'owner_uid': _ownerUid,
+        'data': blob,
+      });
+    }
+    for (var k = 0; k < 5; k++) {
+      final date = '$ym-20';
+      appts.add({
+        'id': id('appt'),
+        'patient_name': 'مريض القفل $k',
+        'date': date,
+        'clinic': 'عيادة المركز',
+        'created_at': '${date}T08:00:00.000Z',
+        'updated_at': '${date}T08:00:00.000Z',
+        'owner_uid': _ownerUid,
+        'data': jsonEncode({'_t': 'a'}),
+      });
+    }
+  }
+  for (final e in {'records': recs, 'prosthetics': pros, 'appointments': appts}
+      .entries) {
+    final info = db.query('PRAGMA table_info(${e.key})');
+    final cols = {for (final r in info) '${r['name']}'};
+    final keys = e.value.first.keys.where(cols.contains).toList();
+    final ph = List.filled(keys.length, '?').join(', ');
+    final stmt = db.db.prepare(
+        'INSERT OR REPLACE INTO ${e.key} (${keys.join(', ')}) VALUES ($ph)');
+    db.db.execute('BEGIN');
+    try {
+      for (final r in e.value) {
+        stmt.execute([for (final k in keys) r[k]]);
+      }
+      db.db.execute('COMMIT');
+    } catch (_) {
+      db.db.execute('ROLLBACK');
+      rethrow;
+    } finally {
+      stmt.close();
+    }
+  }
+}
+
+int _count(LocalDb db, String t) =>
+    (db.query('SELECT COUNT(*) c FROM $t').first['c'] as num).toInt();
+
+List<num> _goldenFields(MonthlyReport r) => [
+      r.recCash, r.recXfer, r.recTotal, r.recDoctor, r.recClinic,
+      r.prosRevenue, r.prosLabCost, r.prosProfit, r.prosDoctor, r.prosClinic,
+      r.doctorTotal, r.clinicTotal, r.grandTotal,
+    ];
+
+void main() {
+  group('م478-ب — القفلُ الصلبُ للإخلاء', () {
+    late Directory tmp;
+    late LocalDb db;
+    late Repositories repos;
+
+    setUp(() {
+      tmp = Directory.systemTemp.createTempSync('evict_lock_');
+      db = LocalDb.open(p.join(tmp.path, 'lock.db'), encryptionKey: 'a' * 64);
+      db.setOwnerUid(_ownerUid);
+      repos = Repositories(db);
+      _seed24(db);
+    });
+
+    tearDown(() {
+      db.close();
+      tmp.deleteSync(recursive: true);
+    });
+
+    test('١ — evictColdSafe مقفل: blockedNoCoverage بلا حذف ولا تغيّر مالي',
+        () {
+      final before = {
+        for (final t in ['records', 'prosthetics', 'appointments'])
+          t: _count(db, t),
+      };
+      expect(before['records'], 480, reason: 'بذرُ 24 شهراً × 20 سجلاً');
+
+      final records = repos.records.getAll().cast<JMap>();
+      final prosthetics = repos.prosthetics.getAll().cast<JMap>();
+      final debts = repos.debts.getAll().cast<JMap>();
+      final goldenBefore =
+          _goldenFields(getMonthlyReport(records, prosthetics, debts, '2025-06', 50));
+
+      final result = evictColdSafe(db, enabled: true);
+
+      expect(result, same(EvictResult.blockedNoCoverage),
+          reason: 'القفلُ يعيد النتيجةَ الصريحة');
+      expect(result.blocked, isTrue);
+      expect(result.ok, isFalse);
+
+      for (final t in before.keys) {
+        expect(_count(db, t), before[t],
+            reason: 'لا حذفَ في $t مع القفل');
+      }
+      final goldenAfter =
+          _goldenFields(getMonthlyReport(records, prosthetics, debts, '2025-06', 50));
+      expect(goldenAfter, goldenBefore,
+          reason: 'المرجعُ الذهبيُّ لم يتغيّر بالقرش');
+    });
+
+    test('٢ — evictCold مقفل: blockedNoCoverage بلا حذف', () {
+      final before = _count(db, 'records');
+      final result = evictCold(db, enabled: true);
+      expect(result, same(EvictResult.blockedNoCoverage));
+      expect(_count(db, 'records'), before, reason: 'لا حذفَ مع القفل');
+    });
+
+    test('٣ — financialCoverageReliable كاذبةٌ حتى م480', () {
+      expect(kCoverageGuardShipped, isFalse,
+          reason: 'الثابتُ المُجمَّع لا يُقلَب قبل م480');
+      expect(financialCoverageReliable({}), isFalse);
+      expect(
+          financialCoverageReliable(
+              {'coverageGuardEnabled': true}),
+          isFalse,
+          reason: 'حتى العلَمُ وحده لا يفتح القفلَ قبل م480');
+    });
+
+    test('٤ — restoreAllEvicted يعمل والقفلُ مفعَّل', () async {
+      final ctx = SyncContext(
+          db: db, repos: repos, transport: FakeSyncServer());
+      final n = await restoreAllEvicted(ctx: ctx, transport: FakeSyncServer());
+      expect(n, 0, reason: 'الفهرسُ فارغٌ ⇒ صفرٌ بلا حاجةٍ للنقل');
+    });
+
+    testWidgets('٥ — الزرُّ معطَّلٌ ونصُّ القفلِ ظاهر', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            dbDirProvider.overrideWithValue(tmp.path),
+            localDbProvider.overrideWithValue(db),
+            reposProvider.overrideWithValue(repos),
+            appConfigProvider.overrideWithValue(<String, Object?>{}),
+            cloudConfigProvider.overrideWithValue(null),
+          ],
+          child: const MaterialApp(
+            locale: Locale('ar'),
+            home: Directionality(
+              textDirection: TextDirection.rtl,
+              child: Scaffold(body: SpaceMaintenanceCard()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final btn = tester.widget<FilledButton>(find.byKey(const Key('space-evict')));
+      expect(btn.onPressed, isNull, reason: 'زرُّ الإخلاءِ معطَّلٌ بالقفلِ الصلب');
+
+      expect(
+          find.text('الإخلاء متوقف مؤقتاً لحماية صحة الأرباح والكشوف التاريخية.'),
+          findsOneWidget,
+          reason: 'سطرُ القفلِ الثابتُ ظاهر');
+      expect(find.byKey(const Key('space-evict-locked-note')), findsOneWidget);
+    });
+  });
+}

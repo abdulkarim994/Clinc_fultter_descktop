@@ -146,3 +146,45 @@ bool isFieldMergeEnabled([String? entity]) {
 }
 
 bool isFieldMergeVerifyEnabled() => syncFlags.fieldMergeVerify;
+
+/// م478-ب — أعلامُ النافذةِ الساخنة (كلُّها **مطفأةٌ** افتراضياً حتى م487).
+/// تُقرأ من إعداداتِ التطبيقِ (`sync.hot_window.*`) أو من `--dart-define`.
+/// لا سلوكَ جديدَ يُفعَّل في م478-ب: الأعلامُ بنيةٌ فقط.
+
+/// `sync.hot_window.enabled` أو `--dart-define=HOT_WINDOW=1`. الافتراضي `false`.
+bool hotWindowEnabled(Map<String, Object?>? cfg) {
+  const env = bool.fromEnvironment('HOT_WINDOW', defaultValue: false);
+  if (env) return true;
+  final v = cfg?['sync.hot_window.enabled'] ?? cfg?['hotWindowEnabled'];
+  return v == true || v == 1 || v == '1' || v == 'true';
+}
+
+/// مدةُ النافذةِ الساخنةِ بالأشهر — **يُعاد استخدامُ `activePatientMonths`**:
+/// المعنى واحدٌ (نافذةُ «الحاضر»: 6 أشهر — القسم 2-أ)، فلا إعدادان للشيءِ
+/// نفسِه. القيمُ المسموحةُ `[3، 6]` والافتراضي 6 — حسب المصدرِ الواحد.
+int hotWindowMonths(Map<String, Object?>? cfg) => activePatientMonths(cfg);
+
+/// `sync.hot_window.rollups` — اللقطاتُ الماليةُ المختومة (تُبنى في م483).
+/// الافتراضي `false`.
+bool rollupsEnabled(Map<String, Object?>? cfg) {
+  final v = cfg?['sync.hot_window.rollups'] ?? cfg?['rollupsEnabled'];
+  return v == true || v == 1 || v == '1' || v == 'true';
+}
+
+/// `sync.hot_window.auto_evict` — المُرحِّلُ التلقائيُّ للإخلاء (م486).
+/// الافتراضي `false`.
+/// ملاحظة: حتى عند تفعيلِه مستقبلاً، القفلُ الصلبُ في `eviction_lock.dart`
+/// يمنع أيَّ إخلاءٍ قبل م480 وبموافقةِ المالك.
+bool autoEvictEnabled(Map<String, Object?>? cfg) {
+  final v = cfg?['sync.hot_window.auto_evict'] ?? cfg?['autoEvictEnabled'];
+  return v == true || v == 1 || v == '1' || v == 'true';
+}
+
+/// `sync.hot_window.tier2_ttl_days` — مدةُ بقاءِ الطبقةِ 2 (المجلوبةِ
+/// بالبحثِ مؤقتاً) قبل تنظيفِها، بالأيام. الافتراضي 7، مقيَّدٌ بين 1 و90.
+int tier2TtlDays(Map<String, Object?>? cfg) {
+  final v = cfg?['sync.hot_window.tier2_ttl_days'] ?? cfg?['tier2TtlDays'];
+  final n = v is num ? v.toInt() : int.tryParse('${v ?? ''}');
+  if (n == null) return 7;
+  return n.clamp(1, 90);
+}

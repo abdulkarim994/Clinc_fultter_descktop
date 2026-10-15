@@ -22,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../data/sync/eviction_lock.dart';
 import '../../data/sync/space_maintenance.dart';
 import '../../data/sync/tier_lifecycle.dart' show localEvictEnabled;
 import '../../data/sync/transport.dart' show MonthFetchTransport;
@@ -98,19 +99,25 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
     try {
       final db = ref.read(localDbProvider);
       final cfg = Map<String, Object?>.from(ref.read(appConfigProvider) as Map);
-      final report =
-          evictColdSafe(db, enabled: localEvictEnabled(cfg),
-              windowDays: _windowDays());
+      final result = evictColdSafe(db,
+          enabled: localEvictEnabled(cfg), windowDays: _windowDays(), cfg: cfg);
       _refresh();
       if (!mounted) return;
-      if (report.stopped == 'horizon') {
+      // م478-ب: الزرُّ معطَّلٌ بالقفلِ الصلب، وهذا مسارٌ دفاعيٌّ فقط.
+      if (result.blocked) {
+        showAppToast(context,
+            'الإخلاء متوقف مؤقتاً لحماية صحة الأرباح والكشوف التاريخية.');
+        return;
+      }
+      final report = (result as EvictOk).report;
+      if (report != null && report.stopped == 'horizon') {
         showAppToast(context,
             'توقّفٌ ذاتيّ: الخادمُ بدأ أرشفةً — الإزاحةُ تتوقّف حمايةً للبيانات.');
-      } else if (report.freed == 0) {
+      } else if (result.freed == 0) {
         showAppToast(context, 'لم يُزَح شيء.');
       } else {
         showAppToast(context,
-            'وفّرنا المساحة: ${report.freed} صفّاً. تقدر ترجّعها من هنا.');
+            'وفّرنا المساحة: ${result.freed} صفّاً. تقدر ترجّعها من هنا.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -166,13 +173,22 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
           '${_evictedMonths > 0 ? '  ·  مُزاحٌ سابقاً: $_evictedMonths شهراً' : ''}',
           style: TextStyle(fontSize: 12, color: g.mut),
         ),
+        const SizedBox(height: 6),
+        // م478-ب — القفلُ الصلب (1-ج): سطرٌ ثابتٌ يفسّر التعطيل.
+        Text(
+          'الإخلاء متوقف مؤقتاً لحماية صحة الأرباح والكشوف التاريخية.',
+          key: const Key('space-evict-locked-note'),
+          style: TextStyle(fontSize: 11.5, color: g.mut2),
+        ),
         const SizedBox(height: 10),
         Row(
           children: [
             Expanded(
+              // م478-ب — القفلُ الصلب (1-ج): الزرُّ معطَّلٌ دائماً حتى م480.
+              // لا حوارَ تأكيدٍ ولا طريقَ التفاف.
               child: FilledButton.icon(
                 key: const Key('space-evict'),
-                onPressed: (_busy || !cloud) ? null : _evict,
+                onPressed: null,
                 icon: const Icon(Icons.cleaning_services_rounded, size: 18),
                 label: const Text('وفّر المساحة'),
               ),

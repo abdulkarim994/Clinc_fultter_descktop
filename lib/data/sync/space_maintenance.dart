@@ -32,6 +32,7 @@ import 'dart:convert';
 import '../db/local_db.dart';
 import 'context.dart' show SyncContext;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
+import 'eviction_lock.dart';
 import 'pull.dart' show archiveHorizonKey, mergePage;
 import 'tier_lifecycle.dart' show markTiers;
 import 'transport.dart' show MonthFetchTransport, PullRow;
@@ -43,8 +44,7 @@ const String evictedIndexKey = 'clinical.evicted.v1';
 /// بشرطٍ خاصّ). `prosthetics` خارجُها: غيرُ موسومٍ في `markTiers` فيُدار لاحقاً.
 const List<String> kSpaceTables = ['records', 'xrays', 'appointments'];
 
-/// (كيان، شهر) مُخلى — للاسترجاع.
-typedef EvictedMonth = ({String entity, String month});
+/// (كيان، شهر) مُخلى — للاسترجاع. (يُستورد من `eviction_lock.dart` منذ م478-ب.)
 
 /// معاينةُ الإخلاء: عددُ الصفوف الباردة النظيفة القابلة للإزاحة، لكلِّ جدول.
 /// **غيرُ مُدمِّرة** (قراءةُ عدٍّ فقط) — تُعرض في الواجهة قبل الإخلاء.
@@ -71,34 +71,40 @@ Map<String, int> previewCold(LocalDb db, {int windowDays = 180}) {
 int _cutoffMs(int windowDays) =>
     DateTime.now().subtract(Duration(days: windowDays)).millisecondsSinceEpoch;
 
-/// نتيجةُ إخلاءٍ آمن.
-typedef EvictReport = ({
-  int freed,
-  Map<String, int> perTable,
-  List<EvictedMonth> months,
-  String stopped, // '' إن نُفِّذ · سببُ التوقّف إن لا
-});
-
-const EvictReport kEvictNone =
-    (freed: 0, perTable: {}, months: [], stopped: 'disabled');
-
 /// 🔴 **الإخلاءُ الآمن** — البديلُ الموصولُ لـ`evictCold`.
 ///
-/// الشروطُ مجتمعة: مفتاحٌ صريح · أفقُ الأرشيف صفر (وإلا **توقّفٌ ذاتيّ**) ·
+/// الشروطُ مجتمعة: **القفلُ الصلبُ مفتوحٌ (م478-ب: مقفلٌ دائماً حتى م480)** ·
+/// مفتاحٌ صريح · أفقُ الأرشيف صفر (وإلا **توقّفٌ ذاتيّ**) ·
 /// صفٌّ نظيفٌ باردٌ · **حرسُ البقاء** (لا يُزال آخرُ صفٍّ لكلِّ اسم/عيادة/هاتف).
 /// ويُسجّل (كيان، شهر) المُخلى للاسترجاع.
-EvictReport evictColdSafe(
+///
+/// تعيد `EvictResult.blockedNoCoverage` **دون أيِّ DELETE** متى كان القفلُ
+/// مطبَّقاً — وهذا هو التغييرُ السلوكيُّ الوحيدُ في م478-ب.
+EvictResult evictColdSafe(
   LocalDb db, {
   required bool enabled,
   int windowDays = 180,
+  Map<String, Object?>? cfg,
 }) {
-  if (!enabled) return kEvictNone;
+  // م478-ب — القفلُ الصلب (1-ج): أوّلُ سطرٍ، قبلَ أيِّ منطقٍ وبلا DELETE.
+  if (!financialCoverageReliable(cfg ?? const {})) {
+    return EvictResult.blockedNoCoverage;
+  }
+  if (!enabled) return const EvictOk(0, report: kEvictNone);
   // بوابةُ المتانة: الخادمُ يحتفظ بكلِّ شيءٍ اليومَ (الأفقُ صفر) ⇒ المُزاحُ
   // يُسترجَع عبر الخادم. ومتى أرشفَ الخادمُ (الأفقُ > 0) ⇒ توقّفٌ ذاتيّ.
   final horizon =
       int.tryParse('${getMetaValue(db, archiveHorizonKey) ?? ''}') ?? 0;
   if (horizon > 0) {
-    return (freed: 0, perTable: {}, months: [], stopped: 'horizon');
+    return const EvictOk(
+      0,
+      report: (
+        freed: 0,
+        perTable: <String, int>{},
+        months: <EvictedMonth>[],
+        stopped: 'horizon',
+      ),
+    );
   }
   // تأكيدُ حداثةِ الوسم قبل الحذف (لا يعتمد على وسمٍ قديم).
   markTiers(db, windowDays: windowDays);
@@ -139,11 +145,14 @@ EvictReport evictColdSafe(
     }
   }
   if (months.isNotEmpty) _addMonths(db, months.values);
-  return (
-    freed: total,
-    perTable: perTable,
-    months: months.values.toList(),
-    stopped: '',
+  return EvictOk(
+    total,
+    report: (
+      freed: total,
+      perTable: perTable,
+      months: months.values.toList(),
+      stopped: '',
+    ),
   );
 }
 

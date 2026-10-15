@@ -16,6 +16,7 @@ import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/data/sync/pull.dart'
     show archiveHorizonKey;
+import 'package:dental_clinic_flutter/data/sync/eviction_lock.dart';
 import 'package:dental_clinic_flutter/data/sync/tier_lifecycle.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -126,7 +127,9 @@ void main() {
       expect(localEvictEnabled({'localEvict': false}), isFalse);
       // م472-تفعيل — الغيابُ صار تشغيلاً (المحرّكُ مبنيٌّ ومفاتيحُه جاهزة).
       expect(localEvictEnabled({}), isTrue);
-      expect(evictCold(db, enabled: false), 0);
+      // م478-ب: القفلُ الصلب — النتيجةُ الصريحةُ دائماً.
+      expect(evictCold(db, enabled: false),
+          same(EvictResult.blockedNoCoverage));
       expect(count('records'), 1);
     });
 
@@ -135,8 +138,10 @@ void main() {
       markTiers(db, windowDays: 180);
       db.db.execute(
           "INSERT OR REPLACE INTO sync_meta(key, value) VALUES ('$archiveHorizonKey', '999999')");
-      expect(evictCold(db, enabled: true), 0,
-          reason: 'الخادمُ بدأ أرشفةً ⇒ المُزاحُ قد لا يعود ⇒ توقّف');
+      // م478-ب: القفلُ الصلبُ يسبق فحصَ الأفق — النتيجةُ الصريحةُ دائماً.
+      expect(evictCold(db, enabled: true),
+          same(EvictResult.blockedNoCoverage),
+          reason: 'القفلُ الصلبُ قبلَ أيِّ فحصٍ آخر');
       expect(count('records'), 1);
     });
 
@@ -155,7 +160,8 @@ void main() {
       // 🔴 السالب: الماليةُ والهويةُ كاملتان رغم القدم.
       expect(count('debts'), 1);
       expect(count('patients'), greaterThanOrEqualTo(1));
-    });
+    },
+        skip: 'م478-ب: القفلُ الصلبُ مطبَّق — ميكانيكا الإخلاءِ تُعاد في م480');
 
     test('الجلبُ عند الطلب يجلب الشهرَ ويُسلّمه (وصفرٌ عند الفشل)', () async {
       final b = FakeServerBundle();

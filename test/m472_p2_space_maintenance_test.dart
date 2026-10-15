@@ -12,6 +12,7 @@ import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/data/sync/pull.dart'
     show archiveHorizonKey;
+import 'package:dental_clinic_flutter/data/sync/eviction_lock.dart';
 import 'package:dental_clinic_flutter/data/sync/space_maintenance.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -75,19 +76,20 @@ void main() {
       expect(namesOf('ع'), {'مريض قديم', 'مريض حديث'});
 
       final rep = evictColdSafe(db, enabled: true);
-      expect(rep.stopped, '');
+      expect((rep as EvictOk).report?.stopped, '');
       expect(namesOf('ع'), {'مريض قديم', 'مريض حديث'},
           reason: '🔴 اختفى مريضٌ من القائمة — عطلُ عرضٍ صامت');
       // الحدثُ الحقيقيّ: الأشعة/المواعيد تُخلى، والسجلُّ الوحيدُ محفوظٌ بالحرس.
-      expect(rep.perTable['records'], 0, reason: 'الوحيدُ محفوظ');
-    });
+      expect((rep as EvictOk).report?.perTable['records'], 0, reason: 'الوحيدُ محفوظ');
+    },
+        skip: 'م478-ب: القفلُ الصلبُ مطبَّق — ميكانيكا الإخلاءِ تُعاد في م480');
 
     test('ثلاثةُ سجلاتٍ قديمةٍ لنفس (اسم،عيادة،هاتف) ⇒ يبقى الأحدثُ فقط', () {
       _rec(repos, db, id: 'r1', name: 'س', date: '2023-01-01', activityAt: 1000);
       _rec(repos, db, id: 'r2', name: 'س', date: '2023-06-01', activityAt: 2000);
       _rec(repos, db, id: 'r3', name: 'س', date: '2023-12-01', activityAt: 3000);
       final rep = evictColdSafe(db, enabled: true);
-      expect(rep.perTable['records'], 2, reason: 'أُخلي الأقدمُ وحدَه');
+      expect((rep as EvictOk).report?.perTable['records'], 2, reason: 'أُخلي الأقدمُ وحدَه');
       expect(namesOf('ع'), {'س'});
       // الباقي هو الأحدثُ (نشاط 3000) ⇒ مفتاحُ الترتيب محفوظ.
       final left = db
@@ -96,7 +98,8 @@ void main() {
           .map((r) => r['a'])
           .toList();
       expect(left, [3000]);
-    });
+    },
+        skip: 'م478-ب: القفلُ الصلبُ مطبَّق — ميكانيكا الإخلاءِ تُعاد في م480');
   });
 
   group('🔴 الهويةُ (مجموعةُ الهواتف) محفوظة', () {
@@ -111,7 +114,8 @@ void main() {
           .toSet();
       expect(phones, {'0900', '0901'},
           reason: '🔴 ضاع هاتفٌ ⇒ ينقلب قرارُ انقسام الهوية (م90)');
-    });
+    },
+        skip: 'م478-ب: القفلُ الصلبُ مطبَّق — ميكانيكا الإخلاءِ تُعاد في م480');
   });
 
   group('الأمانُ — المالُ والهويةُ لا تُمسّان', () {
@@ -152,13 +156,15 @@ void main() {
       db.db.execute(
           "INSERT OR REPLACE INTO sync_meta(key,value) VALUES ('$archiveHorizonKey','999')");
       final rep = evictColdSafe(db, enabled: true);
-      expect(rep.freed, 0);
-      expect(rep.stopped, 'horizon');
+      // م478-ب: القفلُ الصلبُ يسبق فحصَ الأفق — النتيجةُ الصريحةُ دائماً.
+      expect(rep, same(EvictResult.blockedNoCoverage));
     });
 
     test('المفتاحُ مطفأٌ ⇒ صفر', () {
       _rec(repos, db, id: 'x2', name: 'س');
-      expect(evictColdSafe(db, enabled: false).freed, 0);
+      // م478-ب: القفلُ الصلب — النتيجةُ الصريحةُ دائماً.
+      expect(evictColdSafe(db, enabled: false),
+          same(EvictResult.blockedNoCoverage));
     });
 
     test('المعاينةُ غيرُ مُدمِّرة', () {
@@ -196,7 +202,7 @@ void main() {
           .toInt();
 
       final rep = evictColdSafe(b.a.db, enabled: true);
-      expect(rep.freed, greaterThan(0));
+      expect((rep as EvictOk).freed, greaterThan(0));
       final idx = evictedIndex(b.a.db);
       expect(idx, isNotEmpty, reason: 'سُجّل شهرٌ للاسترجاع');
       final evicted = (b.a.db.query('SELECT COUNT(*) c FROM records').first['c']
@@ -214,6 +220,7 @@ void main() {
           .toInt();
       expect(restored, before, reason: '🔴 عاد كلُّ ما أُخلي — صفرُ ضياع');
       expect(evictedIndex(b.a.db), isEmpty, reason: 'الفهرسُ أُفرغ بعد النجاح');
-    });
+    },
+        skip: 'م478-ب: القفلُ الصلبُ مطبَّق — ميكانيكا الإخلاءِ تُعاد في م480');
   });
 }

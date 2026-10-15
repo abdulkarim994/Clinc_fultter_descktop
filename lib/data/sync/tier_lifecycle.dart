@@ -35,6 +35,7 @@ library;
 import '../db/local_db.dart';
 import '../db/local_tiers.dart';
 import 'db_sync.dart' show getMetaValue;
+import 'eviction_lock.dart';
 import 'pull.dart' show archiveHorizonKey;
 import 'transport.dart' show MonthFetchTransport, PullRow;
 
@@ -91,18 +92,29 @@ int markTiers(LocalDb db, {int windowDays = 180, DateTime? now}) {
   return n;
 }
 
-/// يحذف الموسومَ الباردَ النظيفَ من الجداول الثلاثة وحدَها، ويعيد العدد.
-/// **صفرٌ** في كلِّ هذه الحالات: المفتاحُ مطفأ · أفقُ الأرشفة تقدّم (الخادمُ
-/// بدأ حذفاً ⇒ التوقّفُ الذاتيّ) · لا شيءَ موسوم.
-int evictCold(LocalDb db,
-    {required bool enabled, int windowDays = 180, DateTime? now}) {
-  if (!enabled) return 0;
+/// يحذف الموسومَ الباردَ النظيفَ من الجداول الثلاثة وحدَها، ويعيد النتيجة.
+///
+/// **م478-ب — القفلُ الصلب (1-ج):** أوّلُ سطرٍ يفحص القفلَ، وإن كان
+/// مطبَّقاً عادت `EvictResult.blockedNoCoverage` **دون أيِّ DELETE**.
+///
+/// **صفرٌ** (داخل `EvictOk`) في كلِّ هذه الحالات: المفتاحُ مطفأ ·
+/// أفقُ الأرشفة تقدّم (الخادمُ بدأ حذفاً ⇒ التوقّفُ الذاتيّ) · لا شيءَ موسوم.
+EvictResult evictCold(LocalDb db,
+    {required bool enabled,
+    int windowDays = 180,
+    DateTime? now,
+    Map<String, Object?>? cfg}) {
+  // م478-ب — القفلُ الصلب (1-ج): قبلَ أيِّ شيءٍ وقبلَ أيِّ DELETE.
+  if (!financialCoverageReliable(cfg ?? const {})) {
+    return EvictResult.blockedNoCoverage;
+  }
+  if (!enabled) return const EvictOk(0);
   // بوابةُ المتانة: الخادمُ يحتفظ بكلِّ شيءٍ اليومَ (الأفقُ صفر) ⇒ أيُّ صفٍّ
   // مُزاحٍ يُسترجَع عبر الخادم. ومتى أرشفَ الخادمُ (الأفقُ > 0) فالمُزاحُ قد
   // لا يعود ⇒ **التوقّفُ الذاتيُّ** حتى يُبنى مسارُ R2.
   final horizon =
       int.tryParse('${getMetaValue(db, archiveHorizonKey) ?? ''}') ?? 0;
-  if (horizon > 0) return 0;
+  if (horizon > 0) return const EvictOk(0);
   // تأكيدُ حداثةِ الوسم قبل الحذف (لا يعتمد على وسمٍ قديم).
   markTiers(db, windowDays: windowDays, now: now);
   var n = 0;
@@ -121,7 +133,7 @@ int evictCold(LocalDb db,
       /* أفضلُ جهد */
     }
   }
-  return n;
+  return EvictOk(n);
 }
 
 /// يجلب شهرَ كيانٍ من الخادم للجلب عند الطلب، ويمرّره صفاً صفاً إلى [onRow]
