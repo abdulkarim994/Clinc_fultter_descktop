@@ -188,3 +188,17 @@ int tier2TtlDays(Map<String, Object?>? cfg) {
   if (n == null) return 7;
   return n.clamp(1, 90);
 }
+
+/// م479 — `sync.statement.paged` — الكشفُ الماليُّ المحصورُ (المجاميعُ بـ SQL
+/// والصفوفُ بصفحاتٍ). الافتراضي `false`.
+///
+/// يُفعَّل **بعد** تطابقٍ ذهبيٍّ بالقرشِ 100% (`statement_paged_test.dart`)،
+///
+/// لأنّه يعالج خطراً قائماً (تجمّدُ الكشفِ على المدى الطويل). وإطفاؤُه يعيد
+/// المسارَ الحاليَّ حرفياً.
+bool statementPagedEnabled(Map<String, Object?>? cfg) {
+  const env = bool.fromEnvironment('STATEMENT_PAGED', defaultValue: false);
+  if (env) return true;
+  final v = cfg?['sync.statement.paged'] ?? cfg?['statementPagedEnabled'];
+  return v == true || v == 1 || v == '1' || v == 'true';
+}

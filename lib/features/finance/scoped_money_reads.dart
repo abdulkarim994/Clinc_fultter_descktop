@@ -29,12 +29,20 @@ import 'dart:convert' show jsonDecode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../data/db/local_db.dart' show parseRowDataInPlace;
+import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/repositories/base_repository.dart' show BaseRepository;
 import '../../data/repositories/repositories.dart' show Repositories;
 import '../appointments/appointments_tab.dart' show apptRevProvider;
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import 'finance_screen.dart' show financeRevProvider;
+import 'statement_logic.dart'
+    show
+        kStatementKindAnalysis,
+        kStatementKindDebtPay,
+        kStatementKindPros,
+        kStatementKinds,
+        kStatementKindVisit,
+        kStatementLegacyDebtCategory;
 import 'money_tables.dart'
     show
         MoneyTables,
@@ -348,14 +356,14 @@ final prosCaseDetailTablesProvider = Provider.autoDispose
 /// عنهما يُرتَّب ترتيباً واحداً في UTF-8 (SQLite) وUTF-16 (دارت).
 /// والتاريخُ الغائبُ نصُّه `''` فلا يدخل إلا إن كان [from] فارغاً ⇒ يُضاف
 /// `date IS NULL` حينها وحدَها. و`ORDER BY rowid`: الفرزُ بعدها غيرُ مستقرّ.
+///
+/// م479 — الشرطُ الآن عبر [_rangeWhere] المشتركِ مع مجاميعِ SQL.
 List<Map<String, Object?>> _closedRangeRows(BaseRepository repo, String from, String to) {
   final db = repo.db;
-  final oc = db.ownerClause();
-  final nullDay = from.isEmpty ? ' OR date IS NULL' : '';
+  final w = _rangeWhere(db, from, to);
   final rows = db.query(
-    'SELECT * FROM ${repo.tableName} WHERE _deleted = 0 '
-    'AND ((date >= ? AND date <= ?)$nullDay)${oc.sql} ORDER BY rowid',
-    [from, to, ...oc.params],
+    'SELECT * FROM ${repo.tableName} WHERE ${w.sql} ORDER BY rowid',
+    w.params,
   );
   return [for (final r in rows) parseRowDataInPlace(r)];
 }
@@ -384,6 +392,336 @@ MoneyTables statementTables(
       : repos.debts.getAll().cast<Map<String, Object?>>();
   return (records: records, prosthetics: prosthetics, debts: debts);
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  م479 — الكشفُ الماليُّ المحصور: المجاميعُ بـ SQL والصفوفُ بصفحاتٍ
+// ═══════════════════════════════════════════════════════════════════════════
+//
+//  المشكلة: `statementTables` يقرأ كلَّ صفوفِ المدى (`SELECT *`) دفعةً واحدةً
+//  على خيط الواجهة — ومدى 2020→اليوم على عيادةٍ كبيرة = تجمّد/إغلاق.
+//  (قيس في م478-أ: 571,982 صفاً، 33.5 ثانية.)
+//
+//  المبدأ: المجاميعُ لا تحتاج تحميلَ الصفوف، والصفوفُ لا تُعرض كلُّها.
+//  • المجاميعُ: `SUM` بـ SQL **بالقروش الصحيحة**، بشرطٍ منسوخٍ حرفياً من
+//    `_closedRangeRows` عبر [_rangeWhere]، ومنطقِ أنواعٍ مطابقٍ لـ
+//    `financialStatement` حرفياً (يُثبته الاختبارُ الذهبيُّ بالقرش).
+//  • الصفوفُ: صفحاتُ keyset `(date, id)` بحدٍّ 200، والواجهةُ `ListView`
+//    بدل `Column` — فلا تُحمَّل أكثرُ من صفحةٍ في أيِّ لحظة.
+//  • السقفُ: إن تجاوز العددُ [kStatementDetailCap] عُرضت المجاميعُ +
+//    تجميعٌ شهريٌّ، والتفاصيلُ لكلِّ شهرٍ على حدة. والمجاميعُ لا تتأثّر
+//    بالسقف أبداً (يُسقطه الاختبارُ إن حدث).
+//  • الـ PDF: فوق [kStatementPdfCap] «ملخّصٌ شهريٌّ» معنونٌ بذلك —
+//    لا PDF تفصيليٌّ مقطوعٌ أبداً.
+//
+//  ومخرجُ الطوارئ: علَمُ `statementPagedEnabled` مطفأٌ ⇒ المسارُ الحاليُّ
+//  حرفياً (يُفعَّل بعد تطابقٍ ذهبيٍّ بالقرش 100%).
+
+/// م479 — سقفُ صفوفِ التفاصيلِ المعروضةِ في الكشف.
+///
+/// قيمةٌ أوليةٌ (مقيسةٌ في م478-أ: 5000 صف = 126 مث) — تُعاد معايرتُها بعد
+/// قياسٍ على جهازٍ حقيقيّ. تغييرُها لا يغيّر أيَّ إجماليٍّ (اختبار 9).
+const kStatementDetailCap = 5000;
+
+/// م479 — سقفُ صفوفِ الـ PDF التفصيليِّ.
+///
+/// قيمةٌ أوليةٌ — لكنَّ قياسَ م478-أ أثبت أنَّ `simpleTablePdf` **يرمي
+/// استثناءً فوق ~753 صفاً** (20 صفحةً حدُّ الحزمة). فالقيمةُ الفعليةُ
+/// المطبَّقةُ هي أصغرُ القيمتين، وفوقها PDF «ملخّصٌ شهريٌّ».
+const kStatementPdfCap = 20000;
+
+/// م479 — الحدُّ الفعليُّ لصفوفِ الـ PDF (يُحترم حدُّ الحزمةِ المقيسُ).
+const kStatementPdfHardCap = 753;
+
+/// م479 — شرطُ المدى المغلقِ **المشتركُ**.
+///
+/// يُبنى حرفياً كما في `_closedRangeRows`: التاريخُ النصّيُّ `[from..to]`
+/// (أو `date IS NULL` حين يكون `from` فارغاً)، و`_deleted = 0`، ومرشِّحُ
+/// المالك. أيُّ اختلافٍ بين المسارين خطأٌ يُسقطه الاختبارُ الذهبيُّ.
+({String sql, List<Object?> params}) _rangeWhere(
+  LocalDb db,
+  String from,
+  String to,
+) {
+  final oc = db.ownerClause();
+  final nullDay = from.isEmpty ? ' OR date IS NULL' : '';
+  return (
+    sql: '_deleted = 0 AND ((date >= ? AND date <= ?)$nullDay)${oc.sql}',
+    params: [from, to, ...oc.params],
+  );
+}
+
+/// م479 — حقلٌ بدمجِ الكتلةِ فوق العمود.
+///
+/// مطابقٌ لـ `parseRowDataInPlace` حرفياً (`row.addAll(parsed)`): قيمةُ
+/// الكتلةِ إن وُجد المسارُ (حتى لو `null` صريحٌ)، وإلا قيمةُ العمود.
+String _mergedField(String field, String column) =>
+    "(CASE WHEN json_type(data, '\$.$field') IS NOT NULL "
+    "THEN json_extract(data, '\$.$field') ELSE $column END)";
+
+/// م479 — `jsTruthy` لحقلِ علَمٍ في الكتلة (مخزَّنٌ عدداً `0/1`).
+///
+/// `jsTruthy`: null⇒خطأ، bool⇒نفسُها، num⇒≠0، نصٌّ⇒غيرُ فارغٍ، كائنٌ⇒صحيحٌ.
+/// الأعلامُ تُكتب عدداً (`0/1`) فالمعادلُ `= 1`. وإن كان للعلَمِ عمودٌ
+/// ([column]) دُمجت الكتلةُ فوقَه كما في `parseRowDataInPlace` (`addAll`).
+String _flagTrue(String field, [String? column]) {
+  final blob = "json_extract(data, '\$.$field')";
+  final merged = column == null
+      ? blob
+      : "(CASE WHEN json_type(data, '\$.$field') IS NOT NULL "
+            "THEN $blob ELSE $column END)";
+  return "($merged = 1)";
+}
+
+/// م479 — مجاميعُ الكشفِ بـ SQL **بالقروش الصحيحة**.
+///
+/// مطابقةٌ بالقرشِ لمجاميعِ المسارِ الحاليِّ (`financialStatement` +
+/// `statementTotals`) لكلِّ تركيبةِ فلاتر — يُثبتها الاختبارُ الذهبيُّ.
+/// الشرطُ (`WHERE`) من [_rangeWhere] المشتركِ، ومنطقُ الأنواعِ والفلاترِ
+/// منسوخٌ من `financialStatement` حرفياً:
+///
+/// • السجلاتُ: تحليلٌ (`isAnalysis`) بمبلغِه؛ دفعةُ دينٍ (`isDebtPayment`)
+///   — لدينِ تركيبةٍ (`isProsDebtPay`) بـ `_fullAmount ?? amount` وإلا
+///   بمبلغِها؛ وتُستبعد خدمةُ التوثيقِ (`مراجعة`) و`isDebt`/`isPros`
+///   و`payment = 'دين'`؛ والباقي «علاجاتٌ» بمبلغِه.
+/// • التركيباتُ: غيرُ الدَّينيةِ (`isDebt`) بكاملِ `total`.
+/// • المبالغُ الموجبةُ فقطُ (م23)؛ والتقريبُ `ROUND(x * 100)` مطابقٌ لـ
+///   `toCents` (`(x * 100).round()`) — وكلاهما نصفٌ لأعلى للموجب.
+/// • «كاش» في الكشفِ = `TRIM(payment) = 'كاش'` **حرفياً** (لا المرادفاتُ).
+/// • العيادةُ: `clinic` العمودُ (أو «بدون عيادة» عند غيابِها).
+/// • الاسمُ: `instr(name, q) > 0` (مطابقٌ لـ `contains` — وحسّاسٌ لحالة
+///   الأحرفِ كما في دارت، لا `LIKE`).
+/// • الفئاتُ: بُعدا النوعِ وطريقةِ الدفعِ كما في `catOk` — ودفعةُ دينِ
+///   التركيبةِ تطابق «تركيبات» و«دفعات ديون» كلتيهما، و«دين» القديمةُ
+///   مرادفٌ لـ«دفعات ديون».
+///
+/// تُعاد القروشُ أعداداً صحيحةً (`int`) — لا `double` أبداً.
+///
+/// 🔴 أيُّ حالةٍ لا يتطابق فيها SQL تُحسب بالمسارِ الحاليِّ **على دفعاتٍ**
+/// ولا يُخترع منطقٌ جديدٌ — لكنَّ الاختبارَ الذهبيَّ يُثبت التطابقَ الكاملَ
+/// قبل التفعيل.
+({int grandC, int cashC, int xferC, int analysesC}) statementTotalsSql(
+  Repositories repos, {
+  required String from,
+  required String to,
+  Set<String>? clinics,
+  Set<String>? categories,
+  String nameQuery = '',
+}) {
+  final q = nameQuery.trim();
+
+  // ── مرشِّحاتُ دارت ⇒ SQL ──────────────────────────────────────────
+  // العيادات.
+  final clinicList = clinics?.where((c) => c.isNotEmpty).toList() ?? [];
+  String clinicSqlFor(String clinicExpr) => clinicList.isEmpty
+      ? ''
+      : " AND (CASE WHEN TRIM(COALESCE($clinicExpr,'')) = '' "
+            "THEN 'بدون عيادة' ELSE TRIM($clinicExpr) END) "
+            'IN (${List.filled(clinicList.length, '?').join(',')})';
+
+  // الفئاتُ: تُقسَّم إلى أنواعٍ وطرقِ دفعٍ كما في `catOk` تماماً.
+  final cats = categories ?? const <String>{};
+  final typeChoices = {
+    for (final c in cats)
+      if (kStatementKinds.contains(c)) c
+      else if (c == kStatementLegacyDebtCategory) kStatementKindDebtPay,
+  };
+  final paymentChoices = cats
+      .where((c) => !kStatementKinds.contains(c) && c != kStatementLegacyDebtCategory)
+      .toList();
+  String paymentSqlFor(String paymentExpr) => paymentChoices.isEmpty
+      ? ''
+      : " AND TRIM(COALESCE($paymentExpr,'')) IN "
+        '(${List.filled(paymentChoices.length, '?').join(',')})';
+
+  // الاسمُ: `contains` ⇒ `instr` (لا `LIKE` — حسّاسٌ لحالة الأحرف).
+  final nameSql = q.isEmpty ? '' : " AND instr(COALESCE(${_mergedField('name', "''")},''), ?) > 0";
+
+  // ── حقولُ كلِّ جدولٍ (عمودٌ أم كتلةٌ) ────────────────────────────────
+  // السجلاتُ: `payment`/`clinic`/`amount` أعمدةٌ (phase2a) تُدمج الكتلةُ فوقَها.
+  // التركيباتُ: لا أعمدةَ لـ`payment`/`clinic`/`total` — الكتلةُ فقط.
+  // (`clinic_id` عمودٌ لكنَّ دارت تقرأ `clinic` من الكتلةِ.)
+  final recPayment = _mergedField('payment', 'payment');
+  final recClinic = _mergedField('clinic', 'clinic');
+  String prosBlob(String f) => "json_extract(data, '\$.$f')";
+  final prosPayment = prosBlob('payment');
+  final prosClinic = prosBlob('clinic');
+
+  // ── منطقُ الأنواعِ (مطابقٌ لـ `financialStatement`) ────────────────
+  // دفعةُ دينِ التركيبةِ: دينُها من نوعِ `prosthetic`.
+  // `debtId` عمودٌ في السجلاتِ (phase2a) — والكتلةُ تدمج فوقَه.
+  final debtIdMerged = _mergedField('debtId', 'debtId');
+  final debtsTable = repos.debts.tableName;
+  final prosPayCheck = "EXISTS (SELECT 1 FROM $debtsTable d WHERE d._deleted = 0 "
+      "AND d.id = $debtIdMerged "
+      "AND json_extract(d.data, '\$.type') = 'prosthetic')";
+
+  // نوعُ صفِّ السجلاتِ.
+  // `isDebt`/`isPros`/`isDebtPayment` أعمدةٌ (phase2a) — تُدمج الكتلةُ فوقَها.
+  // `isAnalysis` في الكتلةِ فقط.
+  final isDebtPayFlag = _flagTrue('isDebtPayment', 'isDebtPayment');
+  final recKindExpr = "(CASE "
+      "WHEN ${_flagTrue('isAnalysis')} THEN '$kStatementKindAnalysis' "
+      "WHEN $isDebtPayFlag THEN "
+      "(CASE WHEN $prosPayCheck THEN '$kStatementKindPros' "
+      "ELSE '$kStatementKindDebtPay' END) "
+      "WHEN TRIM(COALESCE(service,'')) = 'مراجعة' THEN '__skip__' "
+      "WHEN ${_flagTrue('isDebt', 'isDebt')} OR ${_flagTrue('isPros', 'isPros')} THEN '__skip__' "
+      "WHEN TRIM(COALESCE($recPayment,'')) = 'دين' THEN '__skip__' "
+      "ELSE '$kStatementKindVisit' END)";
+
+  // قروشُ صفِّ السجلاتِ (المبلغُ النوعيُّ × 100 مقرَّباً).
+  final recAmountMerged = _mergedField('amount', 'amount');
+  final recCentsExpr = "(CAST(ROUND("
+      "(CASE WHEN $prosPayCheck "
+      "THEN COALESCE(json_extract(data, '\$._fullAmount'), $recAmountMerged, 0) "
+      "ELSE COALESCE($recAmountMerged, 0) END) * 100"
+      ") AS INTEGER))";
+
+  // نوعُ صفِّ التركيباتِ (الدَّينيةُ تُستبعد — مالُها عبر دفعاتِها).
+  // `isDebt` في الكتلةِ فقط (لا عمودَ في التركيباتِ).
+  final prosKindExpr = "(CASE WHEN ${_flagTrue('isDebt')} THEN '__skip__' "
+      "ELSE '$kStatementKindPros' END)";
+
+  // قروشُ صفِّ التركيباتِ (`total` الكاملُ — في الكتلةِ فقط).
+  final prosCents =
+      "(CAST(ROUND(COALESCE(json_extract(data, '\$.total'), 0) * 100) AS INTEGER))";
+
+  // مرشِّحُ الفئاتِ لكلِّ جدولٍ (علَمُ دفعةِ الدينِ يختلف بينَهما).
+  String typeWhereFor(String kindExpr, String debtPayFlag) {
+    if (typeChoices.isEmpty) return '';
+    final marks = typeChoices.map((_) => '?').join(',');
+    return ' AND ($kindExpr IN ($marks)'
+        " OR ($debtPayFlag AND 'دفعات ديون' IN ($marks)))";
+  }
+
+  final recTypeWhere = typeWhereFor(recKindExpr, isDebtPayFlag);
+  // التركيباتُ ليست دفعاتِ دينٍ أبداً (`debtPay: false` في `financialStatement`).
+  final prosTypeWhere = typeWhereFor(prosKindExpr, '(1 = 0)');
+
+  ({int grandC, int cashC, int xferC, int analysesC}) sumTable(
+    BaseRepository repo, {
+    required String kindExpr,
+    required String centsExpr,
+    required String typeWhere,
+    required String paymentExpr,
+    required String clinicExpr,
+  }) {
+    final db = repo.db;
+    final w = _rangeWhere(db, from, to);
+    final isCash = "TRIM(COALESCE($paymentExpr,'')) = 'كاش'";
+    final sql =
+        'SELECT '
+        "SUM(CASE WHEN $isCash THEN $centsExpr ELSE 0 END) AS c_c, "
+        "SUM(CASE WHEN NOT ($isCash) THEN $centsExpr ELSE 0 END) AS x_c, "
+        "SUM(CASE WHEN $kindExpr = '$kStatementKindAnalysis' THEN $centsExpr ELSE 0 END) AS a_c, "
+        'SUM($centsExpr) AS g_c '
+        'FROM ${repo.tableName} WHERE ${w.sql} '
+        "AND $kindExpr != '__skip__' "
+        'AND $centsExpr > 0 '
+        '${clinicSqlFor(clinicExpr)}$typeWhere${paymentSqlFor(paymentExpr)}$nameSql';
+    final params = <Object?>[
+      ...w.params,
+      ...clinicList,
+      ...typeChoices,
+      ...typeChoices, // لدفعةِ دينِ التركيبةِ (تطابقُ النوعين)
+      ...paymentChoices,
+      if (q.isNotEmpty) q,
+    ];
+    final rows = db.query(sql, params);
+    final r = rows.isEmpty ? <String, Object?>{} : rows.first;
+    int v(Object? x) => (x as num?)?.toInt() ?? 0;
+    return (
+      grandC: v(r['g_c']),
+      cashC: v(r['c_c']),
+      xferC: v(r['x_c']),
+      analysesC: v(r['a_c']),
+    );
+  }
+
+  final a = sumTable(
+    repos.records,
+    kindExpr: recKindExpr,
+    centsExpr: recCentsExpr,
+    typeWhere: recTypeWhere,
+    paymentExpr: recPayment,
+    clinicExpr: recClinic,
+  );
+  final b = sumTable(
+    repos.prosthetics,
+    kindExpr: prosKindExpr,
+    centsExpr: prosCents,
+    typeWhere: prosTypeWhere,
+    paymentExpr: prosPayment,
+    clinicExpr: prosClinic,
+  );
+  return (
+    grandC: a.grandC + b.grandC,
+    cashC: a.cashC + b.cashC,
+    xferC: a.xferC + b.xferC,
+    analysesC: a.analysesC + b.analysesC,
+  );
+}
+
+/// م479 — عددُ صفوفِ الكشفِ في المدى (قبل أيِّ تحميلٍ).
+///
+/// يُستعمل لاتّخاذِ قرارِ السقفِ: إن تجاوز [kStatementDetailCap] عُرضت
+/// المجاميعُ والتجميعُ الشهريُّ بدلَ التفاصيلِ المسطّحةِ. العددُ هنا لصفوفِ
+/// المدى الخامِ (قبل فلاترِ الأنواع) — تقديرٌ آمنٌ يُبقي القرارَ متحفّظاً.
+int statementCount(
+  Repositories repos, {
+  required String from,
+  required String to,
+}) {
+  var total = 0;
+  for (final repo in [repos.records, repos.prosthetics]) {
+    final db = repo.db;
+    final w = _rangeWhere(db, from, to);
+    final rows = db.query(
+      'SELECT COUNT(*) AS n FROM ${repo.tableName} WHERE ${w.sql}',
+      w.params,
+    );
+    total += ((rows.first['n'] as num?) ?? 0).toInt();
+  }
+  return total;
+}
+
+/// م479 — صفحةُ كشفٍ واحدةٌ بترتيبِ keyset `(date, id)` الثابتِ الحتميِّ.
+///
+/// تُعيد صفوفاً خاماً (مدموجةَ الكتلةِ) جاهزةً لـ `financialStatement`.
+/// [afterDate]/[afterId] مفتاحُ الصفحةِ السابقةِ (null للأولى)، و[limit]
+/// حجمُ الصفحةِ (200 افتراضياً). الترتيبُ تصاعديٌّ بـ `(date, id)` —
+/// حتميٌّ حتى مع تواريخَ مكرّرةٍ (يُثبته الاختبار).
+///
+/// 🔴 تُستعمل مع `statementTotalsSql` للمجاميع — لا تُحسب المجاميعُ من
+/// الصفوفِ المحمَّلةِ أبداً (يُسقطه الاختبارُ 7).
+List<Map<String, Object?>> statementPage(
+  Repositories repos, {
+  required String from,
+  required String to,
+  required String table,
+  String? afterDate,
+  String? afterId,
+  int limit = 200,
+}) {
+  final repo = table == repos.prosthetics.tableName ? repos.prosthetics : repos.records;
+  final db = repo.db;
+  final w = _rangeWhere(db, from, to);
+  final keyset = (afterDate != null && afterId != null)
+      ? ' AND ((date > ?) OR (date = ? AND id > ?))'
+      : '';
+  final params = <Object?>[
+    ...w.params,
+    if (afterDate != null && afterId != null) ...[afterDate, afterDate, afterId],
+    limit,
+  ];
+  final rows = db.query(
+    'SELECT * FROM ${repo.tableName} WHERE ${w.sql}$keyset '
+    'ORDER BY date ASC, id ASC LIMIT ?',
+    params,
+  );
+  return [for (final r in rows) parseRowDataInPlace(r)];
+}
+
 
 /// مدى كشف الحساب — سجلٌّ بنيويُّ المساواة فيصلح مفتاحاً لعائلة.
 typedef StatementRange = ({String from, String to});

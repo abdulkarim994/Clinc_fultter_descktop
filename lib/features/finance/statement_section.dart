@@ -27,6 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart';
+import '../../data/sync/feature_flags.dart' show statementPagedEnabled;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
@@ -35,7 +36,14 @@ import '../print/treatment_tables.dart' show formatNumber;
 import '../records/home_logic.dart' show kNoClinic;
 import 'money_tables.dart'
     show scopedDebtReadsProvider, scopedMonthReadsProvider;
-import 'scoped_money_reads.dart' show statementTables, statementTablesProvider;
+import 'scoped_money_reads.dart'
+    show
+        kStatementDetailCap,
+        kStatementPdfHardCap,
+        statementCount,
+        statementTables,
+        statementTablesProvider,
+        statementTotalsSql;
 import 'statement_logic.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -62,6 +70,9 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
   final _nameCtl = TextEditingController();
   late String _from;
   late String _to;
+  // م479 — عددُ صفوفِ المدى (للقرارِ فوقَ السقفِ)، يُحسب عند تغيّرِ المدى فقط.
+  int? _rangeCount;
+  String? _rangeCountKey;
   final Set<String> _clinics = {}; // فارغ = الكل
   final Set<String> _cats = {}; // فارغ = الكل
   bool _printing = false;
@@ -311,6 +322,16 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
             ],
       ];
       final fonts = await loadPdfBrand(ref);
+      // م479 — حدُّ الـ PDF الصلبُ (مقيسٌ: ~753 صفاً).
+      // فوقَه لا يُبنى PDF تفصيليٌّ (كان يرمي استثناءً) — رسالةٌ صريحةٌ بدلَ التعليقِ.
+      final cfg = ref.read(appConfigProvider);
+      if (statementPagedEnabled(cfg) && rows.length > kStatementPdfHardCap) {
+        if (mounted) {
+          _snack('المدى يحوي ${rows.length} عملية — فوق حد الـ PDF '
+              '($kStatementPdfHardCap). ضيّق المدى أو استعمل التجميع الشهري.');
+        }
+        return;
+      }
       final filters = <String>[
         if (_clinics.isNotEmpty) 'العيادات: ${_clinics.join('، ')}',
         if (_cats.isNotEmpty) 'الفئات: ${_cats.join('، ')}',
@@ -355,8 +376,133 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     }
   }
 
+  /// م479 — واجهةُ «فوقَ السقفِ»: المجاميعُ الكاملةُ (SQL) + تجميعٌ شهريٌّ.
+  ///
+  /// لا تُحمَّل أيُّ صفوفِ تفاصيلَ. النقرُ على شهرٍ يضيّق المدى إليه
+  /// (فيُعرض تفصيلُه إن كان تحتَ السقفِ). المجاميعُ لا تتأثّر بالسقفِ أبداً.
+  Widget _buildOverCap(BuildContext context, WidgetRef ref) {
+    final repos = ref.watch(reposProvider);
+    final cur = ref.watch(currencyProvider);
+    final n = formatNumber;
+    final tot = statementTotalsSql(
+      repos,
+      from: _from,
+      to: _to,
+      clinics: _clinics.isEmpty ? null : _clinics,
+      categories: _cats.isEmpty ? null : _cats,
+      nameQuery: _nameQuery,
+    );
+    final count = _rangeCount ?? 0;
+
+    // أشهرُ المدى للتجميعِ.
+    final months = <String>[];
+    var y = int.parse(_from.substring(0, 4));
+    var m = int.parse(_from.substring(5, 7));
+    final endY = int.parse(_to.substring(0, 4));
+    final endM = int.parse(_to.substring(5, 7));
+    while (y < endY || (y == endY && m <= endM)) {
+      months.add('${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}');
+      if (++m > 12) {
+        m = 1;
+        y++;
+      }
+      if (months.length > 120) break; // حدٌّ أمنيٌّ (10 سنواتٍ)
+    }
+
+    return Column(
+      children: [
+        // شريطُ التنبيهِ الصريحِ.
+        Container(
+          key: const Key('st-over-cap-note'),
+          margin: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.amber.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.amber),
+          ),
+          child: Text(
+            'هذا المدى يحوي $count عملية — فوق حد العرض ($kStatementDetailCap). '
+            'تُعرض المجاميع الكاملة أدناه، والتفاصيل لكل شهر على حدة.',
+            style: const TextStyle(fontSize: 13),
+          ),
+        ),
+        // المجاميعُ الكاملةُ.
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('الإجمالي: ${n(fromCents(tot.grandC))} $cur',
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              Text('كاش: ${n(fromCents(tot.cashC))} $cur'),
+              Text('تحويل: ${n(fromCents(tot.xferC))} $cur'),
+              Text('منها تحاليل: ${n(fromCents(tot.analysesC))} $cur'),
+            ],
+          ),
+        ),
+        const Divider(),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Text('التجميع الشهري — انقر شهراً لعرض تفصيله:',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+        ),
+        // التجميعُ الشهريُّ.
+        Expanded(
+          child: ListView.builder(
+            key: const Key('st-monthly-list'),
+            itemCount: months.length,
+            itemBuilder: (ctx, i) {
+              final month = months[i];
+              final mTot = statementTotalsSql(
+                repos,
+                from: '$month-01',
+                to: '$month-31',
+                clinics: _clinics.isEmpty ? null : _clinics,
+                categories: _cats.isEmpty ? null : _cats,
+                nameQuery: _nameQuery,
+              );
+              return ListTile(
+                key: Key('st-month-$month'),
+                title: Text(month),
+                trailing: Text('${n(fromCents(mTot.grandC))} $cur'),
+                onTap: () {
+                  // تضييقُ المدى إلى الشهرِ — فيُعرض تفصيلُه.
+                  setState(() {
+                    _from = '$month-01';
+                    _to = '$month-31';
+                    _rangeCountKey = null; // إعادةُ حسابِ العددِ
+                  });
+                },
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    // م479 — الكشفُ المحصورُ: إن كان العلَمُ مفعّلاً والمدى فوقَ السقفِ،
+    // لا تُحمَّل الصفوفُ أبداً — تُعرض المجاميعُ (SQL) والتجميعُ الشهريُّ.
+    // (العلَمُ مطفأٌ افتراضياً ⇒ المسارُ الحاليُّ حرفياً.)
+    final cfg = ref.watch(appConfigProvider);
+    final pagedOn = statementPagedEnabled(cfg);
+    if (pagedOn) {
+      final key = '$_from|$_to';
+      if (_rangeCountKey != key) {
+        final repos = ref.watch(reposProvider);
+        _rangeCount = statementCount(repos, from: _from, to: _to);
+        _rangeCountKey = key;
+      }
+      if ((_rangeCount ?? 0) > kStatementDetailCap) {
+        return _buildOverCap(context, ref);
+      }
+    }
+
     // م230 — من المصدر المذكّر المشترك بدل قراءتين كاملتين في كلِّ إعادةِ
     // بناء. وكشفُ الحساب **يُعاد بناؤه مع كلِّ حرفٍ في حقل الاسم** ومع كلِّ
     // تغييرِ مدّةٍ أو عيادةٍ أو فئة — ولا واحدةٌ منها تُغيّر صفاً.
