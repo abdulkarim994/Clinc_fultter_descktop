@@ -25,6 +25,7 @@ import '../../core/widgets/app_toast.dart';
 import '../../data/sync/eviction_lock.dart';
 import '../../data/sync/space_maintenance.dart';
 import '../../data/sync/tier_lifecycle.dart' show localEvictEnabled;
+import '../../data/sync/feature_flags.dart' show coverageGuardEnabled;
 import '../../data/sync/transport.dart' show MonthFetchTransport;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 
@@ -149,6 +150,9 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
   Widget build(BuildContext context) {
     final g = GlassColors.of(context);
     final cloud = ref.read(cloudConfigProvider) != null;
+    // م480: الزرُّ مفعَّلٌ عندَ تفعيلِ حارسِ التغطيةِ (بقرارِ المالكِ).
+    final guardOn = coverageGuardEnabled(
+        Map<String, Object?>.from(ref.read(appConfigProvider) as Map));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -174,9 +178,11 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
           style: TextStyle(fontSize: 12, color: g.mut),
         ),
         const SizedBox(height: 6),
-        // م478-ب — القفلُ الصلب (1-ج): سطرٌ ثابتٌ يفسّر التعطيل.
+        // م480 — سطرٌ يفسّر الحالةَ: مفعَّلٌ (الحارسُ يحمي) أو معطَّلٌ.
         Text(
-          'الإخلاء متوقف مؤقتاً لحماية صحة الأرباح والكشوف التاريخية.',
+          guardOn
+              ? 'الإخلاء مفعَّل مع حارس التغطية — الأشهر المُخلاة تُسجَّل وتُسترجع.'
+              : 'الإخلاء متوقف مؤقتاً لحماية صحة الأرباح والكشوف التاريخية.',
           key: const Key('space-evict-locked-note'),
           style: TextStyle(fontSize: 11.5, color: g.mut2),
         ),
@@ -184,11 +190,11 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
         Row(
           children: [
             Expanded(
-              // م478-ب — القفلُ الصلب (1-ج): الزرُّ معطَّلٌ دائماً حتى م480.
-              // لا حوارَ تأكيدٍ ولا طريقَ التفاف.
+              // م480 — القفلُ مفتوحٌ (بقرارِ المالكِ): الزرُّ يعمل عندَ تفعيلِ
+              // حارسِ التغطيةِ. الإطفاءُ الصريحُ للعلمِ يعيد التعطيلَ.
               child: FilledButton.icon(
                 key: const Key('space-evict'),
-                onPressed: null,
+                onPressed: guardOn ? _evict : null,
                 icon: const Icon(Icons.cleaning_services_rounded, size: 18),
                 label: const Text('وفّر المساحة'),
               ),

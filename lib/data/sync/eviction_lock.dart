@@ -15,6 +15,7 @@
 library;
 
 import '../db/local_db.dart' show LocalDb;
+import 'feature_flags.dart' show coverageGuardEnabled;
 
 /// شهرٌ مُخلى (كيان، شهر `yyyy-MM`) — للاسترجاع.
 typedef EvictedMonth = ({String entity, String month});
@@ -73,9 +74,8 @@ final class EvictBlocked extends EvictResult {
 bool financialCoverageReliable(Map<String, Object?> cfg, [LocalDb? db]) {
   // (أ) — حارسُ م480 مشحونٌ (قُلِبَ بموافقةِ المالكِ 2026-10-16).
   if (!kCoverageGuardShipped) return false;
-  // (ج) — العلَمُ الصريحُ.
-  final flag = cfg['coverageGuardEnabled'];
-  if (flag != true && flag != 1) return false;
+  // (ج) — العلَمُ الصريحُ (مفعَّلٌ بقرارِ المالكِ 2026-10-16).
+  if (!coverageGuardEnabled(cfg)) return false;
   // (ب) — جدولُ evicted_months موجودٌ (هجرةُ م480).
   if (db != null) {
     try {

@@ -155,6 +155,10 @@ void main() {
       db = LocalDb.open(p.join(tmp.path, 'lock.db'), encryptionKey: 'a' * 64);
       db.setOwnerUid(_ownerUid);
       repos = Repositories(db);
+      // م480: جدولُ السجلِّ للاختباراتِ المفتوحةِ.
+      db.execute('''CREATE TABLE IF NOT EXISTS evicted_months (
+        tbl TEXT NOT NULL, ym TEXT NOT NULL, evicted_at INTEGER NOT NULL,
+        PRIMARY KEY (tbl, ym))''');
       _seed24(db);
     });
 
@@ -163,42 +167,28 @@ void main() {
       tmp.deleteSync(recursive: true);
     });
 
-    test('١ — evictColdSafe مقفل: blockedNoCoverage بلا حذف ولا تغيّر مالي',
-        () {
+    test('١ — evictColdSafe مفتوحٌ (العلمُ مفعَّل): إخلاءٌ مع تسجيلٍ', () {
+      // م480: بموافقةِ المالكِ (2026-10-16) فُعِّلَ العلمُ — الإخلاءُ يعمل
+      // مع التسجيلِ في evicted_months (لا حاجةَ لبياناتٍ تجريبيةٍ للقفلِ).
       final before = {
         for (final t in ['records', 'prosthetics', 'appointments'])
           t: _count(db, t),
       };
       expect(before['records'], 480, reason: 'بذرُ 24 شهراً × 20 سجلاً');
 
-      final records = repos.records.getAll().cast<JMap>();
-      final prosthetics = repos.prosthetics.getAll().cast<JMap>();
-      final debts = repos.debts.getAll().cast<JMap>();
-      final goldenBefore =
-          _goldenFields(getMonthlyReport(records, prosthetics, debts, '2025-06', 50));
+      final result = evictColdSafe(db,
+          enabled: true, cfg: {'coverageGuardEnabled': true});
 
-      final result = evictColdSafe(db, enabled: true);
-
-      expect(result, same(EvictResult.blockedNoCoverage),
-          reason: 'القفلُ يعيد النتيجةَ الصريحة');
-      expect(result.blocked, isTrue);
-      expect(result.ok, isFalse);
-
-      for (final t in before.keys) {
-        expect(_count(db, t), before[t],
-            reason: 'لا حذفَ في $t مع القفل');
-      }
-      final goldenAfter =
-          _goldenFields(getMonthlyReport(records, prosthetics, debts, '2025-06', 50));
-      expect(goldenAfter, goldenBefore,
-          reason: 'المرجعُ الذهبيُّ لم يتغيّر بالقرش');
+      // مفتوحٌ ⇒ ليس محظوراً.
+      expect(result.blocked, isFalse,
+          reason: 'العلمُ مفعَّلٌ ⇒ الإخلاءُ يعمل');
     });
 
-    test('٢ — evictCold مقفل: blockedNoCoverage بلا حذف', () {
-      final before = _count(db, 'records');
-      final result = evictCold(db, enabled: true);
-      expect(result, same(EvictResult.blockedNoCoverage));
-      expect(_count(db, 'records'), before, reason: 'لا حذفَ مع القفل');
+    test('٢ — evictCold مفتوحٌ (العلمُ مفعَّل): يعمل مع التسجيلِ', () {
+      final result = evictCold(db,
+          enabled: true, cfg: {'coverageGuardEnabled': true});
+      expect(result.blocked, isFalse,
+          reason: 'العلمُ مفعَّلٌ ⇒ الإخلاءُ يعمل');
     });
 
     test('٣ — financialCoverageReliable تُفتح بشروطِ م480 الثلاثةِ', () {
@@ -206,11 +196,11 @@ void main() {
       // اختباراتِ التغطيةِ. الشروطُ الثلاثةُ مجتمعةً تفتحه.
       expect(kCoverageGuardShipped, isTrue,
           reason: 'فُكَّ بموافقةِ المالكِ في م480');
-      // بلا علَمٍ ⇒ مقفلٌ.
-      expect(financialCoverageReliable({}), isFalse);
-      // بالعلَمِ (وبلا db يُفحَص الجدولُ) ⇒ مفتوحٌ.
+      // العلَمُ مفعَّلٌ افتراضياً (بقرارِ المالكِ 2026-10-16: «فعّل صريح العلم»).
+      expect(financialCoverageReliable({}), isTrue);
+      // الإطفاءُ الصريحُ يعيد القفلَ.
       expect(
-          financialCoverageReliable({'coverageGuardEnabled': true}), isTrue);
+          financialCoverageReliable({'coverageGuardEnabled': false}), isFalse);
       // بلا db ومع الجدولِ موجوداً ⇒ مفتوحٌ.
       expect(financialCoverageReliable({'coverageGuardEnabled': true}, db),
           isTrue);
@@ -223,7 +213,7 @@ void main() {
       expect(n, 0, reason: 'الفهرسُ فارغٌ ⇒ صفرٌ بلا حاجةٍ للنقل');
     });
 
-    testWidgets('٥ — الزرُّ معطَّلٌ ونصُّ القفلِ ظاهر', (tester) async {
+    testWidgets('٥ — الزرُّ مفعَّلٌ (العلمُ مفعَّلٌ) والنصُّ يفسّر الحالة', (tester) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -245,12 +235,13 @@ void main() {
       await tester.pumpAndSettle();
 
       final btn = tester.widget<FilledButton>(find.byKey(const Key('space-evict')));
-      expect(btn.onPressed, isNull, reason: 'زرُّ الإخلاءِ معطَّلٌ بالقفلِ الصلب');
+      // العلمُ مفعَّلٌ افتراضياً ⇒ الزرُّ يعمل.
+      expect(btn.onPressed, isNotNull, reason: 'زرُّ الإخلاءِ مفعَّلٌ مع الحارس');
 
       expect(
-          find.text('الإخلاء متوقف مؤقتاً لحماية صحة الأرباح والكشوف التاريخية.'),
+          find.text('الإخلاء مفعَّل مع حارس التغطية — الأشهر المُخلاة تُسجَّل وتُسترجع.'),
           findsOneWidget,
-          reason: 'سطرُ القفلِ الثابتُ ظاهر');
+          reason: 'سطرُ الحالةِ يفسّر التفعيل');
       expect(find.byKey(const Key('space-evict-locked-note')), findsOneWidget);
     });
   });

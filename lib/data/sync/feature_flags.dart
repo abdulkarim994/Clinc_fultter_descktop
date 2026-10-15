@@ -202,3 +202,18 @@ bool statementPagedEnabled(Map<String, Object?>? cfg) {
   final v = cfg?['sync.statement.paged'] ?? cfg?['statementPagedEnabled'];
   return v == true || v == 1 || v == '1' || v == 'true';
 }
+
+/// م480 — علَمُ حارسِ التغطيةِ الماليةِ.
+///
+/// يُفعَّل صراحةً بقرارِ المالكِ (2026-10-16): «فعّل صريح العلم — حالياً كل
+/// البيانات تجريبي». الافتراضي `true` — الإطفاءُ الصريحُ فقط يعيد القفلَ.
+/// يُقرأ من `sync.coverage_guard.enabled` أو `coverageGuardEnabled` أو
+/// `--dart-define=COVERAGE_GUARD=0` للإطفاءِ.
+bool coverageGuardEnabled(Map<String, Object?>? cfg) {
+  const env = bool.fromEnvironment('COVERAGE_GUARD', defaultValue: true);
+  if (!env) return false;
+  final v =
+      cfg?['sync.coverage_guard.enabled'] ?? cfg?['coverageGuardEnabled'];
+  if (v == null) return true; // الافتراضي: مفعَّل (بقرار المالك).
+  return v == true || v == 1 || v == '1' || v == 'true';
+}
