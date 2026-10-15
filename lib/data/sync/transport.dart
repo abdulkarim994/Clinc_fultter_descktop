@@ -334,3 +334,20 @@ abstract interface class FileCodeSearchTransport {
   /// السؤال» نتيجتان تُقالان للمستخدم بعبارتين مختلفتين.
   Future<List<Map<String, Object?>>> searchPatientsByFileCode(String code);
 }
+
+/// م481 — قناةُ النافذةِ الساخنةِ (`pull_hot_window`، هجرة 0104).
+/// تعطي الجهازَ «الحاضرَ» كاملاً بصفحات keyset: آخر N شهراً + الديونُ
+/// المفتوحةُ + المواعيدُ + المرجعيةُ. الصفحاتُ على `(entity, id)`
+/// ([afterEntity]/[afterId] = آخرُ موضعٍ استُلم). فارغةٌ عند الغياب أو
+/// التعذّر (لا ترمي).
+abstract interface class HotWindowTransport {
+  Future<List<PullRow>> pullHotWindow({
+    int months = 6,
+    String? afterEntity,
+    String? afterId,
+    int limit = 500,
+  });
+
+  /// آخرُ txid آمنٍ للالتزامِ (تُقرأ قبلَ بدءِ التمهيدِ لتثبيتِ اللقطةِ).
+  Future<int> hotWindowWatermark();
+}

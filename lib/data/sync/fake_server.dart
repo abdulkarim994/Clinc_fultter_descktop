@@ -53,7 +53,8 @@ class FakeSyncServer
         TailFetchTransport,
         ColdPatientReadTransport,
         ActivePatientsTransport,
-        PagedPatientSearchTransport {
+        PagedPatientSearchTransport,
+        HotWindowTransport {
   int _seq = 0;
   int _txid = 0;
 
@@ -466,6 +467,141 @@ class FakeSyncServer
       if (out.length >= lim) break;
     }
     return out;
+  }
+
+  /// م481 — النافذةُ الساخنةُ في الذاكرةِ (مطابقٌ لعقدِ الخادمِ).
+  @override
+  Future<List<PullRow>> pullHotWindow({
+    int months = 6,
+    String? afterEntity,
+    String? afterId,
+    int limit = 500,
+  }) async {
+    await _delay();
+    final m = months < 3 ? 3 : (months > 24 ? 24 : months);
+    final lim = limit < 1 ? 1 : (limit > 1000 ? 1000 : limit);
+    final now = DateTime.now();
+    final cutoff = DateTime(now.year, now.month - m, now.day);
+    final cutStr =
+        '${cutoff.year.toString().padLeft(4, '0')}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
+    final apptCutoff = now.subtract(const Duration(days: 30));
+    final apptStr =
+        '${apptCutoff.year.toString().padLeft(4, '0')}-${apptCutoff.month.toString().padLeft(2, '0')}-${apptCutoff.day.toString().padLeft(2, '0')}';
+
+    final out = <PullRow>[];
+    final seen = <String>{};
+
+    void addRow(String entity, String id, SrvRow r) {
+      final key = '$entity|$id';
+      if (seen.contains(key)) return;
+      seen.add(key);
+      out.add(PullRow(
+        entity: entity,
+        id: id,
+        payload: r.payload,
+        clinicId: r.clinicId,
+        hlc: r.hlc,
+        deleted: r.deleted,
+        origin: r.origin,
+        serverSeq: r.serverSeq,
+        txid: r.txid,
+      ));
+    }
+
+    // 1. المرجعية كاملة
+    for (final ent in const ['settings', 'doctors', 'clinics', 'templates', 'prices']) {
+      (rows[ent] ?? const <String, SrvRow>{}).forEach((id, r) {
+        if (!r.deleted) addRow(ent, id, r);
+      });
+    }
+
+    // 2+3. المرضى النشطون + السجلات المؤرخة داخل النافذة
+    final activeIds = <String>{};
+    final activeNames = <String>{};
+    for (final ent in const ['records', 'prosthetics']) {
+      (rows[ent] ?? const <String, SrvRow>{}).forEach((id, r) {
+        if (r.deleted) return;
+        if ('${r.payload['date'] ?? ''}'.compareTo(cutStr) < 0) return;
+        addRow(ent, id, r);
+        final k = '${r.payload['patient_id'] ?? ''}'.trim();
+        final nm = '${r.payload['patient_name'] ?? ''}'.trim();
+        if (k.isNotEmpty) activeIds.add(k);
+        if (nm.isNotEmpty) activeNames.add(nm);
+      });
+    }
+    (rows['patients'] ?? const <String, SrvRow>{}).forEach((id, r) {
+      if (r.deleted) return;
+      final nm = '${r.payload['name'] ?? ''}'.trim();
+      if (activeIds.contains(id) || activeNames.contains(nm)) {
+        addRow('patients', id, r);
+      }
+    });
+    for (final ent in const ['xrays', 'expenses']) {
+      (rows[ent] ?? const <String, SrvRow>{}).forEach((id, r) {
+        if (r.deleted) return;
+        if ('${r.payload['date'] ?? ''}'.compareTo(cutStr) < 0) return;
+        addRow(ent, id, r);
+      });
+    }
+
+    // 4. المواعيد
+    (rows['appointments'] ?? const <String, SrvRow>{}).forEach((id, r) {
+      if (r.deleted) return;
+      if ('${r.payload['date'] ?? ''}'.compareTo(apptStr) < 0) return;
+      addRow('appointments', id, r);
+    });
+
+    // 5. الديون المفتوحة + آباؤها
+    final debtPatientIds = <String>{};
+    final debtRecordIds = <String>{};
+    (rows['debts'] ?? const <String, SrvRow>{}).forEach((id, r) {
+      if (r.deleted) return;
+      if ('${r.payload['status'] ?? ''}' == 'paid') return;
+      addRow('debts', id, r);
+      final pid = '${r.payload['patient_id'] ?? ''}'.trim();
+      final rid = '${r.payload['record_id'] ?? ''}'.trim();
+      if (pid.isNotEmpty) debtPatientIds.add(pid);
+      if (rid.isNotEmpty) debtRecordIds.add(rid);
+    });
+    for (final pid in debtPatientIds) {
+      final r = (rows['patients'] ?? const <String, SrvRow>{})[pid];
+      if (r != null && !r.deleted) addRow('patients', pid, r);
+    }
+    for (final rid in debtRecordIds) {
+      for (final ent in const ['records', 'prosthetics']) {
+        final r = (rows[ent] ?? const <String, SrvRow>{})[rid];
+        if (r != null && !r.deleted) addRow(ent, rid, r);
+      }
+    }
+
+    // ترتيب + keyset
+    out.sort((a, b) {
+      final c = a.entity.compareTo(b.entity);
+      return c != 0 ? c : a.id.compareTo(b.id);
+    });
+    final filtered = <PullRow>[];
+    for (final r in out) {
+      if (afterEntity != null && afterId != null) {
+        final c = r.entity.compareTo(afterEntity);
+        if (c < 0 || (c == 0 && r.id.compareTo(afterId) <= 0)) continue;
+      }
+      filtered.add(r);
+      if (filtered.length >= lim) break;
+    }
+    return filtered;
+  }
+
+  /// م481 — العلامةُ المائيةُ: أكبرُ txid.
+  @override
+  Future<int> hotWindowWatermark() async {
+    await _delay();
+    var max = 0;
+    for (final ent in rows.values) {
+      for (final r in ent.values) {
+        if (r.txid > max) max = r.txid;
+      }
+    }
+    return max;
   }
 
   static const _historyEntities = {

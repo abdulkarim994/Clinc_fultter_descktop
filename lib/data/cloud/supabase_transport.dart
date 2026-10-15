@@ -43,7 +43,8 @@ class SupabaseTransport
         TailFetchTransport,
         ColdPatientReadTransport,
         ActivePatientsTransport,
-        PagedPatientSearchTransport {
+        PagedPatientSearchTransport,
+        HotWindowTransport {
   SupabaseTransport({
     required this.baseUrl,
     required this.anonKey,
@@ -291,6 +292,43 @@ class SupabaseTransport
       return _toPullRows(data);
     } catch (_) {
       return const [];
+    }
+  }
+
+  /// م481 — النافذةُ الساخنةُ (`pull_hot_window`). فارغةٌ عند الغيابِ أو
+  /// التعذُّر — لا استثناءَ يصعد.
+  @override
+  Future<List<PullRow>> pullHotWindow({
+    int months = 6,
+    String? afterEntity,
+    String? afterId,
+    int limit = 500,
+  }) async {
+    try {
+      final data = await _rpc('pull_hot_window', {
+        'p_months': months,
+        'p_after_entity': afterEntity,
+        'p_after_id': afterId,
+        'p_limit': limit,
+      });
+      return _toPullRows(data);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م481 — العلامةُ المائيةُ (`hot_window_watermark`). صفرٌ عند التعذُّر.
+  @override
+  Future<int> hotWindowWatermark() async {
+    try {
+      final data = await _rpc('hot_window_watermark', {});
+      if (data is int) return data;
+      if (data is List && data.isNotEmpty && data.first is int) {
+        return data.first as int;
+      }
+      return 0;
+    } catch (_) {
+      return 0;
     }
   }
 
