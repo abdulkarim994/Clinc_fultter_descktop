@@ -198,8 +198,15 @@ pw.Widget _sub(String s) => pw.Center(
 /// شعار الطباعة (من config.logo) — يضبطه loadPdfBrand قبل كل بناء.
 Uint8List? pdfLogoBytes;
 
-Future<Uint8List> _doc(PdfFonts fonts, List<pw.Widget> children) {
-  final doc = pw.Document(theme: fonts.theme());
+Future<Uint8List> _doc(
+  PdfFonts fonts,
+  List<pw.Widget> children, {
+  // م479 — عنوانُ المستند (مَعلَمةٌ غيرُ مضغوطةٍ تصلح لفحصِ البايتات) وترويسةٌ
+  // تُرسم على **كلِّ** صفحةٍ (مطلوبةٌ لـ«ملخص» في كل صفحةٍ — 1-د).
+  String? docTitle,
+  pw.Widget Function(pw.Context)? pageHeader,
+}) {
+  final doc = pw.Document(theme: fonts.theme(), title: docTitle);
   final logo = pdfLogoBytes;
   doc.addPage(
     pw.MultiPage(
@@ -207,6 +214,7 @@ Future<Uint8List> _doc(PdfFonts fonts, List<pw.Widget> children) {
       // م107 — هوامش أضيق (32←24): أقل ورق بنفس الوضوح.
       margin: const pw.EdgeInsets.all(24),
       textDirection: pw.TextDirection.rtl,
+      header: pageHeader,
       build: (ctx) => [
         // م107 — خط ترويسة أسود رفيع بدل الشريط الرمادي الداكن.
         pw.Container(
@@ -266,6 +274,61 @@ Future<Uint8List> simpleTablePdf(
     pw.SizedBox(height: 8),
     _table(headers, rows, totRow: totRow),
   ]);
+}
+
+/// م479 — PDF «ملخّصٌ شهريٌّ» لكشفٍ تجاوزَ سقفَ الـ PDF التفصيليّ.
+///
+/// عقدُ 1-د: كلمةُ «ملخص» في الغلاف (العنوانُ و`title` المستند) وفي
+/// **كلِّ صفحةٍ** (عبر [pw.MultiPage.header] الذي يُرسم على كل صفحة)، مع
+/// عددِ العمليات الكاملِ والمجاميعِ الكاملةِ والتجميعِ الشهريِّ.
+///
+/// 🔴 المجاميعُ تُمرَّر جاهزةً من `statementTotalsSql` (لا من صفوفٍ
+/// محمَّلةٍ)، و**لا يُطبع أيُّ صفٍّ تفصيليٍّ أبداً** — لا PDF مقطوع.
+Future<Uint8List> statementSummaryPdf(
+  PdfFonts fonts, {
+  required String title,
+  String subtitle = '',
+  required String operationCountLine,
+  required List<String> totalsHeaders,
+  required List<List<String>> totalsRows,
+  required List<String> monthHeaders,
+  required List<List<String>> monthRows,
+}) {
+  return _doc(
+    fonts,
+    [
+      _h1(title),
+      if (subtitle.isNotEmpty) _sub(subtitle),
+      pw.SizedBox(height: 8),
+      _secTitle(operationCountLine, centered: true),
+      pw.SizedBox(height: 6),
+      _table(totalsHeaders, totalsRows),
+      pw.SizedBox(height: 12),
+      _secTitle('التجميع الشهري'),
+      if (monthRows.isEmpty)
+        _sub('لا أشهر في المدى')
+      else
+        _table(monthHeaders, monthRows),
+    ],
+    // `title` المستند: تُكتب UTF-16BE غيرَ مضغوطةٍ فيُمكن فحصُ صحّةِ
+    // «ملخص» في البايتات (اختبارُ السقف). والترويسةُ المرئية على كل صفحة:
+    docTitle: 'ملخص',
+    pageHeader: (ctx) => pw.Container(
+      width: double.infinity,
+      alignment: pw.Alignment.center,
+      margin: const pw.EdgeInsets.only(bottom: 4),
+      padding: const pw.EdgeInsets.only(bottom: 3),
+      decoration: const pw.BoxDecoration(
+        border: pw.Border(
+          bottom: pw.BorderSide(color: PdfColors.black, width: .7),
+        ),
+      ),
+      child: pw.Text(
+        'ملخص',
+        style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+      ),
+    ),
+  );
 }
 
 /// م106 — تقرير قفل اليوم الاحترافي (طلب المالك: طباعة منظمة للأرشفة

@@ -20,6 +20,8 @@ import 'package:dental_clinic_flutter/data/sync/eviction_lock.dart'
     show kCoverageGuardShipped;
 import 'package:dental_clinic_flutter/features/finance/scoped_money_reads.dart';
 import 'package:dental_clinic_flutter/features/finance/statement_logic.dart';
+import 'package:dental_clinic_flutter/features/settings/clinic_admin.dart'
+    show clinicAdminCoverage;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -297,7 +299,6 @@ void main() {
       final db = LocalDb.open(p.join(tmp.path, 'cov.db'),
           encryptionKey: 'h' * 64);
       db.setOwnerUid(_owner);
-      final repos = Repositories(db);
       try {
         db.execute('''CREATE TABLE IF NOT EXISTS evicted_months (
           tbl TEXT NOT NULL, ym TEXT NOT NULL, evicted_at INTEGER NOT NULL,
@@ -380,6 +381,58 @@ void main() {
         // والرقمُ المحسوبُ أصغرُ من الذهبيِّ — لكنَّ الحارسَ يمنع عرضَه:
         // (الشاشةُ تعرض الشريطَ بدلَ الرقمِ.)
         expect(_goldenTotal(repos), lessThan(golden));
+      } finally {
+        db.close();
+      }
+    } finally {
+      tmp.deleteSync(recursive: true);
+    }
+  });
+
+  test('م480-7 — إدارةُ العيادة: clinicAdminCoverage تحرس المجاميعَ التاريخية', () async {
+    // م480 — التاريخُ الماليُّ المعروضُ من `clinic_admin.dart` يمرّ بالحارس
+    // نفسِه: بعدَ إخلاءِ أشهرٍ، المدى القديمُ `missing` (شريطٌ لا رقم)،
+    // والمدى المكتملُ ما زال مكتملاً. لا رقمَ أصغرَ بصمت.
+    final tmp = Directory.systemTemp.createTempSync('cov480g_');
+    try {
+      final db = LocalDb.open(p.join(tmp.path, 'cov.db'),
+          encryptionKey: 'j' * 64);
+      db.setOwnerUid(_owner);
+      try {
+        db.execute('''CREATE TABLE IF NOT EXISTS evicted_months (
+          tbl TEXT NOT NULL, ym TEXT NOT NULL, evicted_at INTEGER NOT NULL,
+          PRIMARY KEY (tbl, ym))''');
+        final data = _seed24Months();
+        for (final e in data.entries) {
+          seedRawRows(db, e.key, e.value);
+        }
+
+        // قبل الإخلاء: مكتملٌ من خلال واجهة إدارة العيادة.
+        expect(
+          clinicAdminCoverage(db, '2024-01', '2025-12').isComplete,
+          isTrue,
+        );
+
+        // إخلاءٌ: سجّل ثم احذف في المعاملةِ نفسِها (كما evictColdSafe).
+        db.transaction(() {
+          logEvictedMonths(db, [
+            for (var m = 1; m <= 12; m++)
+              ('records', '2024-${m.toString().padLeft(2, '0')}'),
+          ]);
+          db.execute(
+            "DELETE FROM records WHERE date >= '2024-01-01' AND date < '2025-01-01'",
+          );
+        });
+
+        final cov = clinicAdminCoverage(db, '2024-01', '2025-12');
+        expect(cov.isComplete, isFalse);
+        expect(cov.missingMonths.length, 12);
+        expect(cov.missingMonths, contains('2024-06'));
+        // المدى المكتمل (2025) ما زال مكتملاً من الواجهة نفسها.
+        expect(
+          clinicAdminCoverage(db, '2025-01', '2025-12').isComplete,
+          isTrue,
+        );
       } finally {
         db.close();
       }

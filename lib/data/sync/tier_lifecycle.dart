@@ -93,6 +93,134 @@ int markTiers(LocalDb db, {int windowDays = 180, DateTime? now}) {
   return n;
 }
 
+/// م483 — جداولُ بياناتِ المريضِ التي تُوسَم طبقةً 2 عندَ جلبه بالبحث.
+///
+/// `patients` مذكورةٌ هنا رغمَ خروجِها من `kTieredTables`: وسمُها هو ما يجعل
+/// إخلاءَها ممكناً بعد TTL **عندما لا تبقى لها صفوفٌ في أيِّ جدولٍ آخر**.
+/// `prosthetics` مذكورةٌ بنيّةِ وسمِها، لكنها اليومَ **بلا عمودَي**
+/// `_tier`/`_tier_at` في الهجرات، فتُتخطّى بأمانٍ عبر `try/catch` حتى
+/// تُضاف الأعمدةُ هناك.
+const List<String> kFetchedPatientTables = [
+  'patients',
+  'records',
+  'prosthetics',
+  'xrays',
+  'appointments',
+];
+
+String _inPlaceholders(int n) => List.filled(n, '?').join(', ');
+
+Set<String> _cleanKeys(Iterable<String> keys) => <String>{
+      for (final k in keys)
+        if (k.trim().isNotEmpty) k.trim(),
+    };
+
+/// م483 (بند 2 و3) — وسمُ صفوفِ مريضٍ مجلوبٍ بالبحث طبقةً 2 (`kTierFetched`)
+/// و`_tier_at = now`، **بلا تخفيضِ ساخنٍ ولا لمسِ متسخ**:
+///
+///   * الصفُّ المتسخ (`_dirty != 0`) لا يُلمس — ملكُ المستخدمِ حتى يرفع.
+///   * الصفُّ **المصنَّفُ ساخناً** (`_tier = 0` مع طابعٍ سابق) لا يُخفَّض.
+///   * الصفُّ الحديثُ الدمج (`_tier = 0` و`_tier_at IS NULL`، أو `_tier = 1`)
+///     يُوسَم — وهذا هو مسارُ الجلبِ عندَ الطلب.
+///
+/// ويُعيد عددَ ما وُسم. وتُستدعى أيضاً في كلِّ **فتحٍ لاحق** فتُجدِّد الطابعَ
+/// (بند 3: الأقلُّ استخداماً مؤخراً يُخلى أولاً). **لا ترمي أبداً.**
+int markFetchedPatient(
+  LocalDb db, {
+  required Iterable<String> patientKeys,
+  DateTime? now,
+}) {
+  final keys = _cleanKeys(patientKeys);
+  if (keys.isEmpty) return 0;
+  final stamp = (now ?? DateTime.now()).millisecondsSinceEpoch;
+  final ph = _inPlaceholders(keys.length);
+  final params = keys.toList();
+  var n = 0;
+  for (final table in kFetchedPatientTables) {
+    try {
+      final idCol = table == 'patients' ? 'id' : 'patient_id';
+      final where = '$idCol IN ($ph) AND IFNULL(_dirty, 0) = 0 '
+          'AND NOT (IFNULL(_tier, -1) = 0 AND _tier_at IS NOT NULL)';
+      final c = db.query('SELECT COUNT(*) c FROM $table WHERE $where', params)
+          .first['c'];
+      db.execute(
+        'UPDATE $table SET _tier = $kTierFetched, _tier_at = ? WHERE $where',
+        [stamp, ...params],
+      );
+      n += (c as num?)?.toInt() ?? 0;
+    } catch (_) {
+      // جدولٌ بلا عمودَي الطبقة (prosthetics اليوم) ⇒ تخطٍّ آمن.
+    }
+  }
+  return n;
+}
+
+/// م483 (بند 3) — تجديدُ `_tier_at = now` لصفوفِ المريضِ **الموسومة طبقةً 2
+/// وحدَها** (بلا وسمِ جديدٍ ولا تخفيض). تُستدعى في كلِّ فتحٍ لملفِّه حتى لو
+/// لم يجلبِ الخادمُ شيئاً (أوفلاين)، فيبقى عدادُ الإخلاءِ مربوطاً بآخرِ فتح.
+/// تعيد عددَ ما جُدِّد. **لا ترمي أبداً.**
+int renewFetchedTier(
+  LocalDb db, {
+  required Iterable<String> patientKeys,
+  DateTime? now,
+}) {
+  final keys = _cleanKeys(patientKeys);
+  if (keys.isEmpty) return 0;
+  final stamp = (now ?? DateTime.now()).millisecondsSinceEpoch;
+  final ph = _inPlaceholders(keys.length);
+  final params = keys.toList();
+  var n = 0;
+  for (final table in kFetchedPatientTables) {
+    try {
+      final idCol = table == 'patients' ? 'id' : 'patient_id';
+      final where =
+          '$idCol IN ($ph) AND _tier = $kTierFetched';
+      final c =
+          db.query('SELECT COUNT(*) c FROM $table WHERE $where', params)
+              .first['c'];
+      db.execute(
+        'UPDATE $table SET _tier_at = ? WHERE $where',
+        [stamp, ...params],
+      );
+      n += (c as num?)?.toInt() ?? 0;
+    } catch (_) {/* تخطٍّ آمن */}
+  }
+  return n;
+}
+
+/// م483 (بند 4) — ترقيةُ صفوفِ المريضِ عندَ **أيِّ تعديل** إلى ساخنة
+/// (`kTierHot = 0`): صار نشطاً اليومَ فلا يُخلى. تُغادر `_tier_at` كما هي
+/// (طابعُ آخرِ لمسة) فلا يُعاد تخفيضُه بنجاحٍ في وسمٍ لاحق.
+/// تعيد عددَ ما رُقِّي. **لا ترمي أبداً.**
+///
+/// ⚠️ استدعاؤها من مسارِ الحفظِ (المستودعات) **خارجُ ملفاتِ هذه المرحلة** —
+/// يلزم ربطُها في `base_repository.dart` حيث يمرُّ `upsertLocal`. الدالّةُ هنا
+/// جاهزةٌ للربط.
+int promoteFetchedPatient(
+  LocalDb db, {
+  required Iterable<String> patientKeys,
+}) {
+  final keys = _cleanKeys(patientKeys);
+  if (keys.isEmpty) return 0;
+  final ph = _inPlaceholders(keys.length);
+  final params = keys.toList();
+  var n = 0;
+  for (final table in kFetchedPatientTables) {
+    try {
+      final idCol = table == 'patients' ? 'id' : 'patient_id';
+      final where = '$idCol IN ($ph) AND _tier = $kTierFetched';
+      final c = db.query('SELECT COUNT(*) c FROM $table WHERE $where', params)
+          .first['c'];
+      db.execute(
+        'UPDATE $table SET _tier = $kTierHot WHERE $where',
+        params,
+      );
+      n += (c as num?)?.toInt() ?? 0;
+    } catch (_) {/* تخطٍّ آمن */}
+  }
+  return n;
+}
+
 /// يحذف الموسومَ الباردَ النظيفَ من الجداول الثلاثة وحدَها، ويعيد النتيجة.
 ///
 /// **م478-ب — القفلُ الصلب (1-ج):** أوّلُ سطرٍ يفحص القفلَ، وإن كان
@@ -186,9 +314,17 @@ Future<int> fetchEvictedMonth({
 /// `_tier = 2 AND IFNULL(_dirty,0)=0 AND _tier_at < now - ttl`،
 /// **وتستثني** كلَّ مريضٍ له دينٌ مفتوحٌ أو موعدٌ قادمٌ.
 ///
-/// تعيد عددَ الصفوفِ المحذوفةِ. صفرٌ عندَ الإطفاءِ أو تقدُّمِ الأفقِ.
+/// **م478-ب — القفلُ الصلب (1-ج):** أوّلُ سطرٍ يفحص القفلَ نفسَه الذي
+/// يفحصه `evictCold`، وإن كان مطبَّقاً عادت **صفراً دون أيِّ DELETE**.
+///
+/// تعيد عددَ الصفوفِ المحذوفةِ. صفرٌ عندَ القفلِ أو الإطفاءِ أو تقدُّمِ الأفقِ.
 int evictFetched(LocalDb db,
-    {required bool enabled, int ttlDays = 7, DateTime? now}) {
+    {required bool enabled,
+    int ttlDays = 7,
+    DateTime? now,
+    Map<String, Object?>? cfg}) {
+  // م478-ب — القفلُ الصلب (1-ج): قبلَ أيِّ شيءٍ وقبلَ أيِّ DELETE.
+  if (!financialCoverageReliable(cfg ?? const {}, db)) return 0;
   if (!enabled) return 0;
   // بوابةُ الأفقِ نفسُها في evictCold.
   final horizon =
@@ -214,7 +350,8 @@ int evictFetched(LocalDb db,
     }
   } catch (_) {}
   try {
-    final today = DateTime.now();
+    // يُحسب «اليوم» من الزمنِ المحقونِ [now] (اختباراتُ الساعةِ الوهمية).
+    final today = now ?? DateTime.now();
     final todayStr =
         '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
     final appts = db.query(
@@ -286,7 +423,8 @@ int evictFetched(LocalDb db,
 /// إن مرَّت أقلُّ من 24 ساعةً على آخرِ تنظيفٍ تُعيد 0 فوراً دونَ عملٍ.
 /// [enabled] تُمرَّر من علَمِ النافذةِ الساخنةِ (مطفأٌ افتراضياً حتى م487).
 /// لا ترمي أبداً.
-int maybeEvictFetchedAtBoot(LocalDb db, {required bool enabled}) {
+int maybeEvictFetchedAtBoot(LocalDb db,
+    {required bool enabled, Map<String, Object?>? cfg}) {
   if (!enabled) return 0;
   try {
     final lastStr = '${getMetaValue(db, 'sync.evict_fetched.last') ?? ''}';
@@ -296,7 +434,7 @@ int maybeEvictFetchedAtBoot(LocalDb db, {required bool enabled}) {
     if (last > 0 && nowMs - last < dayMs) return 0; // البوابةُ: مرةٌ كلَّ 24 ساعةً.
   } catch (_) {}
   try {
-    return evictFetched(db, enabled: true);
+    return evictFetched(db, enabled: true, cfg: cfg);
   } catch (_) {
     return 0;
   }

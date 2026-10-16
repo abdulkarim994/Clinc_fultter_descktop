@@ -722,6 +722,69 @@ List<Map<String, Object?>> statementPage(
   return [for (final r in rows) parseRowDataInPlace(r)];
 }
 
+/// م479 — هل يُبنى PDF تفصيليٌّ أم «ملخّصٌ شهريٌّ»؟
+///
+/// الحدُّ المطبَّقُ هو [kStatementPdfHardCap] المقيسُ لا [kStatementPdfCap]
+/// النظريُّ: `simpleTablePdf` يرمي استثناءً فوق ~753 صفاً (حدُّ الحزمةِ
+/// عشرون صفحةً)، فالتفصيليُّ فوقَه **مستحيلٌ** لا «ناقصٌ». فوقه ⇒ ملخّصٌ
+/// شهريٌّ دائماً، ولا يُطبع أوَّلُ N صفٍّ أبداً (اختبار 8).
+bool statementPdfShouldSummarize(int count) => count > kStatementPdfHardCap;
+
+/// م479 — أشهرُ المدى المغلق `[from..to]` بصيغة `YYYY-MM` تصاعداً.
+///
+/// حدٌّ أمنيٌّ 120 شهراً (10 سنوات) كما في واجهةِ «فوق السقف»: لا يعلّق
+/// العرضُ على مدىً شاذّ.
+List<String> statementMonthsInRange(String from, String to) {
+  if (from.length < 7 || to.length < 7) return const [];
+  final months = <String>[];
+  var y = int.tryParse(from.substring(0, 4)) ?? 0;
+  var m = int.tryParse(from.substring(5, 7)) ?? 0;
+  final endY = int.tryParse(to.substring(0, 4)) ?? y;
+  final endM = int.tryParse(to.substring(5, 7)) ?? m;
+  if (y == 0 || m < 1) return const [];
+  while (y < endY || (y == endY && m <= endM)) {
+    months.add('${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}');
+    if (++m > 12) {
+      m = 1;
+      y++;
+    }
+    if (months.length > 120) break;
+  }
+  return months;
+}
+
+/// م479 — التجميعُ الشهريُّ للكشفِ بجمعِ [statementTotalsSql] على حدودِ
+/// الشهر — نفسُ ما تعرضه واجهةُ «فوق السقف» حرفياً.
+///
+/// 🔴 لا يُشتقُّ أيُّ رقمٍ من صفوفٍ محمَّلةٍ (يُسقطه الاختبارُ 7)، ومجموعُ
+/// الإجمالياتِ الشهرية = الإجماليِّ الكامل بالقرش (نفسُ استعلامِ المجاميع).
+List<({String ym, int grandC})> statementMonthlyTotals(
+  Repositories repos, {
+  required String from,
+  required String to,
+  Set<String>? clinics,
+  Set<String>? categories,
+  String nameQuery = '',
+}) {
+  // حدودُ الشهر مُقيَّدةٌ بحدَّي المدى حتى لا يُحتسب شهرٌ جزئيٌّ كاملاً
+  // (`-01`/`-31` وحدهما يجمعان صفوفاً خارجَ المدى فيُخالفان الإجمالي).
+  String later(String a, String b) => a.compareTo(b) >= 0 ? a : b;
+  String earlier(String a, String b) => a.compareTo(b) <= 0 ? a : b;
+  return [
+    for (final ym in statementMonthsInRange(from, to))
+      (
+        ym: ym,
+        grandC: statementTotalsSql(
+          repos,
+          from: later('$ym-01', from),
+          to: earlier('$ym-31', to),
+          clinics: clinics,
+          categories: categories,
+          nameQuery: nameQuery,
+        ).grandC,
+      ),
+  ];
+}
 
 /// مدى كشف الحساب — سجلٌّ بنيويُّ المساواة فيصلح مفتاحاً لعائلة.
 typedef StatementRange = ({String from, String to});

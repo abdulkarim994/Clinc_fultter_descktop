@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../data/sync/pull.dart' show mergePage;
 import '../../data/sync/transport.dart'
     show PatientArchiveSearch, PullRow;
@@ -109,10 +110,7 @@ class _ArchiveSearchSectionState
       }
       if (!mounted) return;
       if (rows.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('لم يُجلبْ سجلُّ المريضِ — حاولْ مجدداً.')),
-        );
+        showAppToast(context, 'لم يُجلبْ سجلُّ المريضِ — حاولْ مجدداً.');
         return;
       }
       // الدمجُ المحليُّ كمريضٍ نشطٍ عبر مسارِ المزامنةِ نفسِه.
@@ -120,18 +118,14 @@ class _ArchiveSearchSectionState
       final ctx = ref.read(syncContextProvider);
       final merged = mergePage(ctx, rows);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تمَّ جلبُ سجلِّ $pname ($merged صفاً).')),
-      );
+      showAppToast(context, 'تمَّ جلبُ سجلِّ $pname ($merged صفاً).');
       // إزالةُ المريضِ من نتائجِ الأرشيفِ (صار محلياً).
       setState(() {
         _results = _results.where((r) => r != p).toList();
       });
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('خطأٌ أثناءَ الجلبِ.')),
-      );
+      showAppToast(context, 'خطأٌ أثناءَ الجلبِ.');
     } finally {
       if (mounted) setState(() => _fetchingId = null);
     }

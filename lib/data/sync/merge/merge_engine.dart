@@ -383,6 +383,12 @@ Object? mergeNode(
     case 'scalar':
     default:
       if (deepEqual(local, remote)) return local;
+      // v27 — حسم بساعة الحقل نفسها قبل قاعدة الأصل: جهازٌ لمس الحقل
+      // فعلاً يفوز حتى لو كان أساسه قد تقدّم بكتابةٍ سابقة (push يحرّك
+      // الظل) — وإلا عمَدت مقارنةُ الأصل إلى مسح تعديلٍ أحدث.
+      final byField = ctx.leafDecision();
+      if (byField > 0) return local;
+      if (byField < 0) return remote;
       if (_has(base)) {
         if (deepEqual(local, base)) return remote; // only remote changed
         if (deepEqual(remote, base)) return local; // only local changed

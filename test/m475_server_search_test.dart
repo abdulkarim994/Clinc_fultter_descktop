@@ -91,17 +91,19 @@ void main() {
       expect(p.rows.map((r) => r.id), ['sp-target']);
     });
 
-    test('المدمَج يصل محلياً ويُقرأ بعد الاتصال', () async {
+    test('م483 — البحث لا يُدمِج محلياً (بطاقاتٌ مؤقتة)', () async {
       final b = FakeServerBundle();
       addTearDown(b.dispose);
       await _seed(b);
-      // جهازٌ B فارغٌ من المرضى: البحثُ يدمجهم محلياً.
+      // جهازٌ B فارغٌ من المرضى: البحثُ لا يكتبُ في `patients` بعدَ م483.
       expect(b.b.db.query('SELECT COUNT(*) c FROM patients').first['c'], 0);
       final p = await fetchServerSearchPage(b.b.ctx, query: '0955123456');
-      expect(p.merged, 1);
+      expect(p.rows.map((r) => r.id), ['sp-target']);
+      expect(p.merged, 0,
+          reason: 'م483: لا كتابةَ في جدول patients عند البحث');
       b.b.ctx.isOnline = () => false;
-      expect(b.b.repos.patients.getById('sp-target'), isNotNull,
-          reason: 'المدمَج يبقى قراءةً دون اتصال');
+      expect(b.b.repos.patients.getById('sp-target'), isNull,
+          reason: 'البطاقةُ مؤقتةٌ حتى اختيارها (فيجلبُ open_patient_profile)');
     });
   });
 

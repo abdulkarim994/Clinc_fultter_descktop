@@ -6,15 +6,16 @@
 ///  * **اسم**: ما عدا ذلك (طولُه ≥ 2).
 ///
 /// ## الجلسة
-/// تُحمّل صفحةً بعد صفحة (`afterId` keyset) وتدمجها محلياً بالمسار نفسه
-/// (`mergePage` — مُحايدُ التكرار عبر HLC). تنتهي عند صفحةٍ أقصرَ من الحدّ.
-/// **لا ترمي أبداً**: أيُّ عطلٍ = انتهاءٌ هادئٌ بما دُمج حتى الآن.
+/// تُحمّل صفحةً بعد صفحة (`afterId` keyset) وتُسلَّم كبطاقاتٍ خفيفةٍ من
+/// الأرشيف. **لا تُدمَج في جدولِ `patients` المحليّ**: الدمجُ يحدث فقط
+/// عندَ الضغطِ على البطاقة (`open_patient_profile`). فيبقى البحثُ محلياً
+/// أولاً، ولا يتضخّمُ الجهازُ بمجرّدِ البحث. تنتهي الصفحةُ عند صفحةٍ أقصرَ
+/// من الحدّ. **لا ترمي أبداً**: أيُّ عطلٍ = انتهاءٌ هادئٌ بما سُلّم حتى الآن.
 library;
 
 import '../../core/file_code.dart' show normalizeFileCode;
 import '../../core/utils/ar_normalize.dart' show normPhone;
 import 'context.dart';
-import 'pull.dart' show mergePage;
 import 'transport.dart' show PagedPatientSearchTransport, PullRow;
 
 enum ServerSearchKind { phone, file, name }
@@ -50,12 +51,13 @@ class ServerSearchPage {
     required this.merged,
   });
 
-  /// صفوفُ المرضى كما وصلت (تُعاد بناؤها بالمسار المحلي).
+  /// صفوفُ المرضى كما وصلت (بطاقاتٌ خفيفةٌ «من الأرشيف»).
   final List<PullRow> rows;
   final bool hasMore;
   final String? lastId;
 
-  /// عددُ ما دُمج فعلاً في القاعدة المحلية (للمُعلِن عن التغيير).
+  /// عددُ ما دُمج محلياً — **دائماً صفر** بعدَ م483 (البحثُ لا يُكتب محلياً).
+  /// أُبقي الحقلُ للتوافقِ الخلفيِّ ولمُعلِناتِ التغييرِ القائمة.
   final int merged;
 }
 
@@ -81,15 +83,14 @@ Future<ServerSearchPage> fetchServerSearchPage(
       limit: limit,
     );
     if (rows.isEmpty) return empty;
-    var merged = 0;
-    try {
-      merged = mergePage(ctx, rows);
-    } catch (_) {/* دُمج ما دُمج */}
+    // م483 (بند 1) — 🔴 لا دمجَ ولا كتابةَ في جدولِ `patients` المحليّ.
+    // تُعاد الصفوفُ كبطاقاتٍ فقط، والكتابةُ لا تحدث إلا عندَ اختيارِ بطاقةٍ
+    // (فيجلبُ `open_patient_profile` السجلَّ ويوسمُه طبقةً 2).
     return ServerSearchPage(
       rows: rows,
       hasMore: rows.length >= limit,
       lastId: rows.last.id,
-      merged: merged,
+      merged: 0,
     );
   } catch (_) {
     return empty;

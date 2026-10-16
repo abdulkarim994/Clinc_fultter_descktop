@@ -75,7 +75,8 @@ void main() {
     });
 
     test('🔴 وتُمرَّر فعلاً عند البناء في منطق الخزينة', () {
-      final src = _live('lib/features/finance/treasury_logic.dart');
+      // م82 — انتقل المنطقُ المحضُ إلى `core/finance` (اتجاهُ الاعتماد).
+      final src = _live('lib/core/finance/treasury_logic.dart');
       final n = RegExp(r'clinic: cli').allMatches(src).length;
       expect(
         n,

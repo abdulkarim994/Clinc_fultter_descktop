@@ -19,7 +19,10 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
 import '../../finance/finance_screen.dart' show financeSectionAllowed;
 import '../../finance/profits_logic.dart';
-import '../../finance/profits_section.dart' show frozenClinicProfitRows;
+import '../../finance/profits_section.dart'
+    show frozenClinicProfitRows, ProfitsStatusBadge;
+import '../../finance/profits_source.dart'
+    show monthReportHybrid, yearReportHybrid, profitYearsHybrid, HybridStatus;
 import '../../finance/profits_tables.dart';
 import '../../finance/statement_section.dart' show StatementSection;
 import '../../print/treatment_tables.dart' show formatNumber;
@@ -31,6 +34,7 @@ import '../../finance/money_tables.dart'
         rangeMoneyTablesProvider,
         yearsRange;
 import '../../finance/coverage_banner.dart' show coverageBannerFor;
+import '../../../data/sync/feature_flags.dart' show rollupsEnabled;
 
 typedef _JMap = Map<String, Object?>;
 
@@ -75,7 +79,12 @@ class _DesktopProfitsScreenState
     final ratesOn = ref.watch(ratesEnabledProvider);
     final doctorPct =
         ratesOn ? jsNumOr0(jsOr(cfg['doctorPct'], 50)) : 0;
-    final years = ref.watch(profitYearsProvider);
+    // م485 — السنواتُ الهجينةُ: سنواتُ اللقطاتِ **مع** المحلية، فلا تسقط سنةٌ
+    // أُخليت صفوفُها من المنتقي (والتراجعُ: إطفاءُ rollupsEnabled).
+    final localYears = ref.watch(profitYearsProvider);
+    final years = rollupsEnabled(cfg)
+        ? profitYearsHybrid(ref.read(reposProvider).db, localYears: localYears)
+        : localYears;
     if (!years.contains(selectedYear)) selectedYear = years.first;
 
     final canProfits = financeSectionAllowed('profits');
@@ -240,7 +249,15 @@ class _DesktopProfitsScreenState
       ),
       ...frozen,
     ];
-    final grand =
+    // م485 — المصدرُ الهجينُ: الشهورُ الباردةُ من اللقطاتِ المختومةِ.
+    final hybrid = monthReportHybrid(
+      repos.db,
+      month,
+      liveComputer: () =>
+          getMonthlyReport(records, prosthetics, debts, month, doctorPct),
+      rollupsEnabled: rollupsEnabled(cfg),
+    );
+    final grand = hybrid.report ??
         getMonthlyReport(records, prosthetics, debts, month, doctorPct);
     num fRev = 0, fDoc = 0, fClin = 0;
     for (final f in frozen) {
@@ -254,6 +271,15 @@ class _DesktopProfitsScreenState
       key: const Key('desk-prof-monthly-body'),
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
       children: [
+        // م485 — شارةُ حالةِ البياناتِ (مختومٌ/جارٍ التحديثُ).
+        if (hybrid.status != HybridStatus.live)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ProfitsStatusBadge(status: hybrid.status),
+            ),
+          ),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
             flex: 3,
@@ -308,32 +334,60 @@ class _DesktopProfitsScreenState
     List<ClinicProfitRow> frozenOf(String m) =>
         frozenClinicProfitRows(cfg, m);
 
-    final rep = yearReport(
-      selectedYear,
-      records: records,
-      prosthetics: prosthetics,
-      debts: debts,
-      doctorPct: doctorPct,
-      expensesOf: expensesOf,
-      frozenRowsOf: frozenOf,
-      // م297 — المدى الذي جاءت منه الصفوف فعلاً، فيُرفع علَمُ النقص إن ضاق.
-      sourceFrom: sourceRange.from,
-      sourceToExcl: sourceRange.toExcl,
-    );
-    final prevYear = '${int.parse(selectedYear) - 1}';
-    final prev = years.contains(prevYear)
-        ? yearReport(
-            prevYear,
+    // م485 — التقريرُ السنويُّ الهجينُ: الشهورُ الباردةُ من اللقطاتِ.
+    MonthlyReport liveMonth(String m) =>
+        getMonthlyReport(records, prosthetics, debts, m, doctorPct);
+    num analysesOf(String m) => analysesRevenue(records, period: m);
+    final rollupsOn = rollupsEnabled(cfg);
+
+    YearReport? reportOf(String y) {
+      final hy = yearReportHybrid(
+        repos.db,
+        y,
+        liveComputer: liveMonth,
+        expensesOf: expensesOf,
+        analysesOf: analysesOf,
+        rollupsEnabled: rollupsOn,
+      );
+      return hy.report ??
+          yearReport(
+            y,
             records: records,
             prosthetics: prosthetics,
             debts: debts,
             doctorPct: doctorPct,
             expensesOf: expensesOf,
             frozenRowsOf: frozenOf,
+            // م297 — المدى الذي جاءت منه الصفوف فعلاً، فيُرفع علَمُ النقص إن ضاق.
             sourceFrom: sourceRange.from,
             sourceToExcl: sourceRange.toExcl,
-          )
-        : null;
+          );
+    }
+
+    final hyCur = yearReportHybrid(
+      repos.db,
+      selectedYear,
+      liveComputer: liveMonth,
+      expensesOf: expensesOf,
+      analysesOf: analysesOf,
+      rollupsEnabled: rollupsOn,
+    );
+    final usedSealed = hyCur.status == HybridStatus.sealed;
+    final yearUpdating = hyCur.status == HybridStatus.updating;
+    final rep = hyCur.report ??
+        yearReport(
+          selectedYear,
+          records: records,
+          prosthetics: prosthetics,
+          debts: debts,
+          doctorPct: doctorPct,
+          expensesOf: expensesOf,
+          frozenRowsOf: frozenOf,
+          sourceFrom: sourceRange.from,
+          sourceToExcl: sourceRange.toExcl,
+        );
+    final prevYear = '${int.parse(selectedYear) - 1}';
+    final prev = years.contains(prevYear) ? reportOf(prevYear) : null;
     final clinicRows = yearlyClinicRows(
       selectedYear,
       records: records,
@@ -348,8 +402,20 @@ class _DesktopProfitsScreenState
       key: const Key('desk-prof-yearly-body'),
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
       children: [
+        // م485 — شارةُ حالةِ البياناتِ: «محفوظ» للقطاتِ و«جارٍ التحديثُ» للباطلِ.
+        if (usedSealed || yearUpdating)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ProfitsStatusBadge(
+                status:
+                    yearUpdating ? HybridStatus.updating : HybridStatus.sealed,
+              ),
+            ),
+          ),
         // ── 🔴 م297 — تنبيهُ «السنةُ غيرُ مكتملة» — توأمُ الهاتف (§17-٣) ──
-        if (!rep.complete)
+        if (!rep.complete && !usedSealed)
           Container(
             key: const Key('desk-prof-year-incomplete'),
             margin: const EdgeInsets.only(bottom: 10),

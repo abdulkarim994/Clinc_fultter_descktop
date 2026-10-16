@@ -174,8 +174,9 @@ void main() {
     test('مكاسبُ م225 و م226 و م227 و م228 حاضرةٌ في الملفات المشتركة', () {
       expect(File('lib/data/db/schema_sql.dart').readAsStringSync(),
           contains('idx_debts_data_date'));
-      final ms = File('lib/features/archive/month_stats.dart')
-          .readAsStringSync();
+      // م82 — انتقل المنطقُ المحضُ إلى `core/finance` (اتجاهُ الاعتماد).
+      final ms =
+          File('lib/core/finance/month_stats.dart').readAsStringSync();
       expect(ms, contains('debtsByIdIndex'));
       expect(ms, contains('groupByMonth'));
       expect(File('lib/features/appointments/appointments_logic.dart')

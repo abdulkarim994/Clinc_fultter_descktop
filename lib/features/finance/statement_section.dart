@@ -32,7 +32,7 @@ import 'coverage_banner.dart' show coverageBannerFor;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
-import '../print/reports.dart' show simpleTablePdf;
+import '../print/reports.dart' show simpleTablePdf, statementSummaryPdf;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../records/home_logic.dart' show kNoClinic;
 import 'money_tables.dart'
@@ -40,8 +40,10 @@ import 'money_tables.dart'
 import 'scoped_money_reads.dart'
     show
         kStatementDetailCap,
-        kStatementPdfHardCap,
         statementCount,
+        statementMonthlyTotals,
+        statementMonthsInRange,
+        statementPdfShouldSummarize,
         statementTables,
         statementTablesProvider,
         statementTotalsSql;
@@ -286,6 +288,69 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
       final repos = ref.read(reposProvider);
       final cur = ref.read(currencyProvider);
       final n = formatNumber;
+      final cfg = ref.read(appConfigProvider);
+      final filters = <String>[
+        if (_clinics.isNotEmpty) 'العيادات: ${_clinics.join('، ')}',
+        if (_cats.isNotEmpty) 'الفئات: ${_cats.join('، ')}',
+        if (_nameQuery.trim().isNotEmpty) 'بحث: ${_nameQuery.trim()}',
+      ];
+
+      // م479 — فوقَ سقفِ الـ PDF: «ملخّصٌ شهريٌّ» من SQL — **بلا تحميل
+      // صفوفٍ** ولا PDF تفصيليٍّ مقطوعٍ أبداً (1-د). عددُ العمليات
+      // والمجاميعُ من استعلاماتِ SQL المستقلّةِ، لا من صفوفٍ محمَّلة.
+      if (statementPagedEnabled(cfg)) {
+        final count = statementCount(repos, from: _from, to: _to);
+        if (statementPdfShouldSummarize(count)) {
+          final fonts = await loadPdfBrand(ref);
+          final tot = statementTotalsSql(
+            repos,
+            from: _from,
+            to: _to,
+            clinics: _clinics.isEmpty ? null : _clinics,
+            categories: _cats.isEmpty ? null : _cats,
+            nameQuery: _nameQuery,
+          );
+          final monthly = statementMonthlyTotals(
+            repos,
+            from: _from,
+            to: _to,
+            clinics: _clinics.isEmpty ? null : _clinics,
+            categories: _cats.isEmpty ? null : _cats,
+            nameQuery: _nameQuery,
+          );
+          final bytes = await statementSummaryPdf(
+            fonts,
+            title: 'ملخص كشف مالي من $_from إلى $_to',
+            subtitle: filters.isEmpty
+                ? 'ملخص شهري — كل العيادات والأنواع وطرق الدفع'
+                : 'ملخص شهري  •  ${filters.join('  •  ')}',
+            operationCountLine: 'عدد العمليات: ${n(count)}',
+            totalsHeaders: ['البند', 'المبلغ $cur'],
+            totalsRows: [
+              ['الإجمالي', n(fromCents(tot.grandC))],
+              ['كاش', n(fromCents(tot.cashC))],
+              ['تحويل', n(fromCents(tot.xferC))],
+              ['منها تحاليل', n(fromCents(tot.analysesC))],
+            ],
+            monthHeaders: const ['الشهر', 'الإجمالي'],
+            monthRows: [
+              for (final m in monthly) [m.ym, n(fromCents(m.grandC))],
+            ],
+          );
+          if (!mounted) return;
+          final msg = await printOrSharePdf(
+            ref.read(dbDirProvider),
+            bytes,
+            'statement_summary_${_from}_$_to.pdf',
+            auditDb: ref.read(localDbProvider),
+            auditEntity: 'statement',
+            auditId: '${_from}_$_to',
+            context: context);
+          if (mounted) _snack(msg);
+          return;
+        }
+      }
+
       // م470 — صفوفُ المدى وديونُ مفاتيحِها (برهانُه عند [statementTables])،
       // طازجةً عند الطلب كما كانت. ومخرجُ الطوارئ: المفتاحُ مطفأٌ ⇒ القراءاتُ
       // الكاملةُ الثلاثُ حرفياً.
@@ -323,21 +388,6 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
             ],
       ];
       final fonts = await loadPdfBrand(ref);
-      // م479 — حدُّ الـ PDF الصلبُ (مقيسٌ: ~753 صفاً).
-      // فوقَه لا يُبنى PDF تفصيليٌّ (كان يرمي استثناءً) — رسالةٌ صريحةٌ بدلَ التعليقِ.
-      final cfg = ref.read(appConfigProvider);
-      if (statementPagedEnabled(cfg) && rows.length > kStatementPdfHardCap) {
-        if (mounted) {
-          _snack('المدى يحوي ${rows.length} عملية — فوق حد الـ PDF '
-              '($kStatementPdfHardCap). ضيّق المدى أو استعمل التجميع الشهري.');
-        }
-        return;
-      }
-      final filters = <String>[
-        if (_clinics.isNotEmpty) 'العيادات: ${_clinics.join('، ')}',
-        if (_cats.isNotEmpty) 'الفئات: ${_cats.join('، ')}',
-        if (_nameQuery.trim().isNotEmpty) 'بحث: ${_nameQuery.trim()}',
-      ];
       final breakdown = 'كاش ${n(tot.cash)} • تحويل ${n(tot.xfer)}'
           '${tot.analyses > 0 ? ' • منها تحاليل ${n(tot.analyses)}' : ''}';
       final bytes = await simpleTablePdf(
@@ -395,20 +445,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     );
     final count = _rangeCount ?? 0;
 
-    // أشهرُ المدى للتجميعِ.
-    final months = <String>[];
-    var y = int.parse(_from.substring(0, 4));
-    var m = int.parse(_from.substring(5, 7));
-    final endY = int.parse(_to.substring(0, 4));
-    final endM = int.parse(_to.substring(5, 7));
-    while (y < endY || (y == endY && m <= endM)) {
-      months.add('${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}');
-      if (++m > 12) {
-        m = 1;
-        y++;
-      }
-      if (months.length > 120) break; // حدٌّ أمنيٌّ (10 سنواتٍ)
-    }
+    // أشهرُ المدى للتجميعِ (منفصلةٌ في `scoped_money_reads` لتُعاد في الـ PDF).
+    final months = statementMonthsInRange(_from, _to);
 
     return Column(
       children: [
@@ -687,24 +725,15 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                       key: const Key('st-empty'),
                       style: TextStyle(
                           fontSize: 12, color: GlassColors.of(context).mut2)))
-              : ListView(
-                  key: const Key('st-list'),
-                  // م178/ج — هوامش الشاشة أخفّ (كانت 14): العرض المستعاد
-                  // يذهب كله فواصلَ بين الأعمدة (طلب المالك).
-                  padding: EdgeInsets.fromLTRB(
-                      isDesktopUi(context) ? 14 : 6,
-                      0,
-                      isDesktopUi(context) ? 14 : 6,
-                      90),
-                  children: [
-                    _resultsTable(
-                      rows,
-                      cur,
-                      n,
-                      selectedIds: _selectedRowIds,
-                      onToggle: _toggleSelection,
-                    ),
-                  ],
+              // م479 — الجدولُ نفسه صار المساحةَ القابلةَ للتمرير، وصفوفُه
+              // تُبنى بالتحميلِ الكسول (`SliverList`) بدل `Column` + `for`:
+              // لا يُبنى إلا ما يُرى — نفسُ نمطِ `_buildOverCap`.
+              : _resultsTable(
+                  rows,
+                  cur,
+                  n,
+                  selectedIds: _selectedRowIds,
+                  onToggle: _toggleSelection,
                 ),
         ),
         // م445 — شريط التحديد: يظهر فقط بعد ضغط مطوّل وتحديد صف/صفوف.
@@ -889,52 +918,39 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
               fontSize: size, fontWeight: FontWeight.w700, color: color),
         ).withFullTextOnTap(context, txt);
 
-    final table = Container(
-      padding: EdgeInsets.all(wide ? 10 : 6),
-      decoration: BoxDecoration(
-        color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : Colors.white),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: GlassColors.of(context).line, width: .8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // ── رأس الأعمدة: التاريخ · الاسم · اسم العيادة · نوع العلاج ·
-          //    طريقة الدفع · القيمة — بفاصلٍ بين كل عمودين وتوسيطٍ تام ──
-          Padding(
-            padding: EdgeInsets.symmetric(
-                horizontal: wide ? 8 : 2, vertical: 4),
-            child: Row(children: [
-              head('التاريخ', width: wDate),
-              SizedBox(width: gap),
-              Expanded(flex: 3, child: head('الاسم')),
-              SizedBox(width: gap),
-              Expanded(flex: 3, child: head('اسم العيادة')),
-              SizedBox(width: gap),
-              Expanded(flex: 3, child: head('نوع العلاج')),
-              SizedBox(width: gap),
-              head('طريقة الدفع', width: wPay),
-              SizedBox(width: gap),
-              head('القيمة', width: wVal),
-            ]),
-          ),
-          Divider(height: 1, color: GlassColors.of(context).line),
-          for (final r in rows) ...[
-            // م445 — ضغط مطوّل يسلّح التحديد، والنقرة البسيطة بعده تضيف أو
-            // تزيل صفاً. لا تكتب شيئاً في البيانات — لون عرض محلي فقط.
-            GestureDetector(
-              key: Key('st-row-${r.id}'),
-              behavior: HitTestBehavior.opaque,
-              onLongPress: () => onToggle(r),
-              onTap: selectedIds.isEmpty ? null : () => onToggle(r),
-              child: Container(
-                color: selectedIds.contains(r.id)
-                    ? GlassColors.of(context).brand600.withValues(alpha: .10)
-                    : Colors.transparent,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                      horizontal: wide ? 8 : 2, vertical: 6),
-                  child: Row(children: [
+    // م479 — رأسُ الأعمدة (يبقى فوقَ الصفوفِ، خارجَ التمريرِ الكسول).
+    final headerRow = Padding(
+      padding: EdgeInsets.symmetric(horizontal: wide ? 8 : 2, vertical: 4),
+      child: Row(children: [
+        head('التاريخ', width: wDate),
+        SizedBox(width: gap),
+        Expanded(flex: 3, child: head('الاسم')),
+        SizedBox(width: gap),
+        Expanded(flex: 3, child: head('اسم العيادة')),
+        SizedBox(width: gap),
+        Expanded(flex: 3, child: head('نوع العلاج')),
+        SizedBox(width: gap),
+        head('طريقة الدفع', width: wPay),
+        SizedBox(width: gap),
+        head('القيمة', width: wVal),
+      ]),
+    );
+
+    // م445 — ضغط مطوّل يسلّح التحديد، والنقرة البسيطة بعده تضيف أو
+    // تزيل صفاً. لا تكتب شيئاً في البيانات — لون عرض محلي فقط.
+    Widget rowWidget(_StRow r) => GestureDetector(
+          key: Key('st-row-${r.id}'),
+          behavior: HitTestBehavior.opaque,
+          onLongPress: () => onToggle(r),
+          onTap: selectedIds.isEmpty ? null : () => onToggle(r),
+          child: Container(
+            color: selectedIds.contains(r.id)
+                ? GlassColors.of(context).brand600.withValues(alpha: .10)
+                : Colors.transparent,
+            child: Padding(
+              padding:
+                  EdgeInsets.symmetric(horizontal: wide ? 8 : 2, vertical: 6),
+              child: Row(children: [
                 SizedBox(
                   width: wDate,
                   child: Text(dateOf(r.date),
@@ -950,8 +966,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                           ])),
                 ),
                 SizedBox(width: gap),
-                Expanded(
-                    flex: 3, child: cell(r.name, size: fs)),
+                Expanded(flex: 3, child: cell(r.name, size: fs)),
                 SizedBox(width: gap),
                 Expanded(
                   flex: 3,
@@ -967,8 +982,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                 ),
                 SizedBox(width: gap),
                 SizedBox(
-                    width: wPay,
-                    child: Center(child: _payChip(r.payment))),
+                    width: wPay, child: Center(child: _payChip(r.payment))),
                 SizedBox(width: gap),
                 SizedBox(
                   width: wVal,
@@ -982,69 +996,110 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                             color: GlassColors.of(context).green,
                             fontFeatures: const [
                               FontFeature.tabularFigures()
-                            ]),
-                    ),
+                            ])),
                   ),
                 ),
               ]),
-                ),
-              ),
             ),
-            Divider(height: 1, color: GlassColors.of(context).line),
-          ],
-          const SizedBox(height: 8),
-          // ── تذييل المجموع (نمط الخزينة: صندوق أخضر خفيف) ──
-          Container(
-            padding: EdgeInsets.symmetric(
-                horizontal: wide ? 10 : 4, vertical: 8),
-            decoration: BoxDecoration(
-              color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .08) : const Color.fromRGBO(46, 125, 90, .08)),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                  color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon.withValues(alpha: .25) : const Color.fromRGBO(46, 125, 90, .25))),
-            ),
-            child: Row(children: [
-              SizedBox(
-                width: wide ? 90 : 62,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Text('المجموع',
-                      maxLines: 1,
-                      style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w900,
-                          color: GlassColors.of(context).strong)),
-                ),
-              ),
-              const Expanded(child: SizedBox()),
-              SizedBox(
-                  width: wPay,
-                  child: Center(
-                      child: Text(cur,
-                          style: TextStyle(
-                              fontSize: 9.5,
-                              color: GlassColors.of(context).strong)))),
-              SizedBox(width: gap),
-              SizedBox(
-                width: wVal,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                      n(rows.fold<num>(0, (s, r) => s + r.amount)),
-                      key: const Key('st-table-total'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w900,
-                          color: GlassColors.of(context).green,
-                          fontFeatures: [FontFeature.tabularFigures()])),
-                ),
-              ),
-            ]),
           ),
+        );
+
+    // ── تذييل المجموع (نمط الخزينة: صندوق أخضر خفيف) — آخرُ عنصرٍ في
+    //    التمرير، ويُبنى مرةً واحدةً بلا صفوف. ──
+    final totalBox = Container(
+      padding: EdgeInsets.symmetric(horizontal: wide ? 10 : 4, vertical: 8),
+      decoration: BoxDecoration(
+        color: (GlassColors.active(context)
+            ? GlassColors.of(context).brandIcon.withValues(alpha: .08)
+            : const Color.fromRGBO(46, 125, 90, .08)),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+            color: (GlassColors.active(context)
+                ? GlassColors.of(context).brandIcon.withValues(alpha: .25)
+                : const Color.fromRGBO(46, 125, 90, .25))),
+      ),
+      child: Row(children: [
+        SizedBox(
+          width: wide ? 90 : 62,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text('المجموع',
+                maxLines: 1,
+                style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w900,
+                    color: GlassColors.of(context).strong)),
+          ),
+        ),
+        const Expanded(child: SizedBox()),
+        SizedBox(
+            width: wPay,
+            child: Center(
+                child: Text(cur,
+                    style: TextStyle(
+                        fontSize: 9.5,
+                        color: GlassColors.of(context).strong)))),
+        SizedBox(width: gap),
+        SizedBox(
+          width: wVal,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+                n(rows.fold<num>(0, (s, r) => s + r.amount)),
+                key: const Key('st-table-total'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                    color: GlassColors.of(context).green,
+                    fontFeatures: [FontFeature.tabularFigures()])),
+          ),
+        ),
+      ]),
+    );
+
+    // م479 — التمريرُ الكسولُ: الرأسُ أولاً، ثم الصفوفُ بـ`SliverList.builder`
+    // (لا يُبنى إلا المرئيُّ — نفسُ نمط `_buildOverCap`)، ثم التذييلُ.
+    final table = Container(
+      padding: EdgeInsets.all(wide ? 10 : 6),
+      decoration: BoxDecoration(
+        color: (GlassColors.active(context)
+            ? GlassColors.of(context).surface.withValues(alpha: .90)
+            : Colors.white),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: GlassColors.of(context).line, width: .8),
+      ),
+      child: CustomScrollView(
+        key: const Key('st-list'),
+        slivers: [
+          SliverToBoxAdapter(child: headerRow),
+          SliverToBoxAdapter(
+            child: Divider(height: 1, color: GlassColors.of(context).line),
+          ),
+          SliverList.builder(
+            itemCount: rows.length,
+            itemBuilder: (ctx, i) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                rowWidget(rows[i]),
+                Divider(height: 1, color: GlassColors.of(context).line),
+              ],
+            ),
+          ),
+          const SliverToBoxAdapter(child: SizedBox(height: 8)),
+          SliverToBoxAdapter(child: totalBox),
+          // م178/ج — أثرُ الهامش السفليّ (90) الذي كان على `ListView`.
+          const SliverToBoxAdapter(child: SizedBox(height: 90)),
         ],
       ),
+    );
+
+    // م178/ج — هوامش الشاشة أخفّ (كانت 14): العرض المستعاد يذهب كله
+    // فواصلَ بين الأعمدة (طلب المالك).
+    final padded = Padding(
+      padding: EdgeInsets.fromLTRB(wide ? 14 : 6, 0, wide ? 14 : 6, 0),
+      child: table,
     );
 
     // م154/هـ — الكمبيوتر: الجدول يعانق اليمين بعرضٍ محدود والفراغ
@@ -1054,10 +1109,10 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
             alignment: AlignmentDirectional.topStart,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 900),
-              child: table,
+              child: padded,
             ),
           )
-        : table;
+        : padded;
   }
 
   /// م178/ب — رقاقة طريقة الدفع بلوني الخزينة حرفياً: الكاش أخضر وغيره

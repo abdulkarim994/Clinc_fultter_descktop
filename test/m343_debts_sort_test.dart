@@ -137,7 +137,8 @@ void main() {
   group('م343/ج — 🔴 المفتاحُ يُحسب مرّةً لكلِّ صفٍّ لا مرّتين لكلِّ مقارنة', () {
     test('🔴 sortByDateNewest تُزيّن ثم تفرز (لا DateTime.tryParse في المقارِن)',
         () {
-      final live = _live('lib/features/archive/month_stats.dart');
+      // م82 — انتقل المنطقُ المحضُ إلى `core/finance` (اتجاهُ الاعتماد).
+      final live = _live('lib/core/finance/month_stats.dart');
       final i = live.indexOf('List<JMap> sortByDateNewest(');
       expect(i, greaterThan(0));
       final body = live.substring(i, live.indexOf('\n}', i));

@@ -21,6 +21,7 @@ import 'core/theme/app_theme.dart';
 import 'core/theme/phone_glass_theme.dart';
 import 'data/cloud/cloud_config.dart' show applyBuildTimeFlags;
 import 'data/db/db_boot.dart';
+import 'data/sync/auto_evictor.dart' show runAutoEvictOnAppBackground;
 import 'data/db/secure_key_store.dart';
 import 'features/auth/post_login_gate.dart';
 import 'features/desktop/desktop_gate.dart' show isDesktopPlatform;
@@ -70,6 +71,14 @@ class _SystemUiGuard with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       SystemChrome.setSystemUIOverlayStyle(_activeStyle);
+    }
+    // م486 — عند انتقال التطبيق للخلفية/الإخفاء: المستخدم لم يعد نشطاً،
+    // فشغّل المُخلّي التلقائي فوراً. لا يفعل شيئاً إن كانت الأعلام مطفأةً
+    // أو لم يُسجَّل سياق بعد (كلُّ البوابات داخل runAutoEvict) — بلا رمي.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      unawaited(runAutoEvictOnAppBackground());
     }
   }
 }

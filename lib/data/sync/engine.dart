@@ -280,10 +280,12 @@ class SyncEngine {
         // م487 — مفعَّلٌ افتراضياً؛ الإعدادُ الصريحُ `false` مخرجُ طوارئ.
         final cfg = ctx.repos.settings.get('app.config');
         final hwOn = hotWindowEnabled(cfg is Map ? Map<String, Object?>.from(cfg) : null);
-        final abHot = await runHotWindowBootstrap(ctx, enabled: hwOn);
+        // م482/م475 — النافذةُ الساخنةُ **بديلٌ** لا مقدّمة: متى كان العلمُ
+        // مفعَّلاً فالتمهيدُ النشطُ لا يُشغَّل إطلاقاً (وإلا أُعيد دمجُ صفوفه
+        // في كلِّ دورةٍ بصمت — «وميضُ عدّادات» بلا دمجٍ جديد).
         final int ab;
-        if (abHot > 0) {
-          ab = abHot;
+        if (hwOn) {
+          ab = await runHotWindowBootstrap(ctx, enabled: true);
         } else {
           ab = await runActiveBootstrap(ctx);
         }
@@ -297,7 +299,10 @@ class SyncEngine {
               budgetMs: pullBudgetMs, maxPages: pullMaxPagesPerCycle),
           cycleTimeoutMs,
           'pull');
-      merged = pl.merged;
+      // م478-ب — تراكمٌ لا إحلال: تمهيدُ النافذةِ/النشطين سبق السحبَ وصفوفُه
+      // اندمجت فعلاً، فمحوُها بـ`=` يُسقطها من عدّاد الدورةِ (وكان يخالفُ
+      // العقدَ المجمَّد في حارسِ م478-ب).
+      merged += pl.merged;
       // م472/P0 — تراكمٌ للعرض فقط (لا قرار). يُحفَظ بعد نجاح السحب.
       _syncedTotal += pl.merged;
       // م473-أحدث — الأشهرُ الأخيرةُ أوّلاً (مرّةٌ واحدةٌ للجهاز): بعد

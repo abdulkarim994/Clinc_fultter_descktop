@@ -17,6 +17,7 @@ library;
 
 import 'context.dart';
 import 'db_sync.dart' show getMetaValue, setMetaValue;
+import 'feature_flags.dart' show hotWindowMonths;
 import 'pull.dart' show cursorKey, mergePage, pullResumeKey;
 import 'transport.dart' show HotWindowTransport;
 
@@ -82,8 +83,14 @@ Future<int> _run(SyncContext ctx) async {
     }
   }
 
-  // حدُّ النافذةِ (يُستخدم لأرضيةِ التاريخِ).
-  final months = 6; // TODO: من الإعداداتِ (hotWindowMonths).
+  // حدُّ النافذةِ (يُستخدم لأرضيةِ التاريخِ) — من الإعداداتِ لا ثابتٌ (م478-ب).
+  // كانت 6 مثبّتةً فتُهمل قيمةُ `hotWindowMonths`؛ الآن تُقرأ حيّةً وتُقصّ 3..24.
+  Map<String, Object?> cfg = const {};
+  try {
+    final v = ctx.repos.settings.get('app.config');
+    if (v is Map) cfg = Map<String, Object?>.from(v);
+  } catch (_) {/* أفضل جهد — الثابتُ الافتراضيّ داخل hotWindowMonths */}
+  final months = hotWindowMonths(cfg);
   final cutoff = DateTime.now().subtract(Duration(days: months * 30));
   final cutoffStr =
       '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-01';

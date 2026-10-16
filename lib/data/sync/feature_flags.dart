@@ -63,6 +63,11 @@ class SyncFlags {
   bool syncV2 = true;
 
 
+  /// م487 — تجاوزٌ صريحٌ لعلَمِ النافذةِ الساخنةِ في الاختبارات:
+  /// `null` = الافتراضيّ الإنتاجيُّ (مفعَّلٌ). تُخفض `false` في اختباراتِ
+  /// المسارِ العامِّ القديمة كي تُجرّب السحبَ الكاملَ لا تمهيدَ النافذة.
+  bool? hotWindowOverride;
+
   /// Global field-merge default (row entities + settings/app.config).
   bool fieldMerge = false;
 
@@ -86,6 +91,7 @@ class SyncFlags {
     clinicXrayIsolation = true; // م35 — قرار مالك: العزل الافتراضي
 
     syncV2 = true;
+    hotWindowOverride = null;
     fieldMerge = false;
     fieldMergeVerify = false;
     // «إعادة الضبط» تعيد وضع الشحن الإنتاجي نفسه (لا صفراً مطلقاً) — كما
@@ -153,6 +159,8 @@ bool isFieldMergeVerifyEnabled() => syncFlags.fieldMergeVerify;
 
 /// `sync.hot_window.enabled` أو `--dart-define=HOT_WINDOW=1`. الافتراضي `true` (م487).
 bool hotWindowEnabled(Map<String, Object?>? cfg) {
+  final ov = syncFlags.hotWindowOverride;
+  if (ov != null) return ov;
   const env = bool.fromEnvironment('HOT_WINDOW', defaultValue: false);
   if (env) return true;
   final v = cfg?['sync.hot_window.enabled'] ?? cfg?['hotWindowEnabled'];
@@ -160,10 +168,23 @@ bool hotWindowEnabled(Map<String, Object?>? cfg) {
   return v == true || v == 1 || v == '1' || v == 'true';
 }
 
-/// مدةُ النافذةِ الساخنةِ بالأشهر — **يُعاد استخدامُ `activePatientMonths`**:
-/// المعنى واحدٌ (نافذةُ «الحاضر»: 6 أشهر — القسم 2-أ)، فلا إعدادان للشيءِ
-/// نفسِه. القيمُ المسموحةُ `[3، 6]` والافتراضي 6 — حسب المصدرِ الواحد.
-int hotWindowMonths(Map<String, Object?>? cfg) => activePatientMonths(cfg);
+/// مدةُ النافذةِ الساخنةِ بالأشهر — الافتراضي 6، **مقيَّدٌ بين 3 و24**.
+///
+/// 🔴 خلافاً لـ `activePatientMonths` (التي تقبل `3` أو `6` فقط لأن حدَّ
+/// المريضِ النشطِ يجب أن يبقى محصوراً)، فإنّ نافذةَ التمهيدِ قد تحتاج اتساعاً
+/// حتى 24 شهراً (القسم 2-أ وسم `m478-ب`: clamp 3..24). فأيُّ عددٍ صحيحٍ
+/// داخل المدى يُقبل ويُقيَّد، وغيرُ الصالحِ (أو الغائب) ⇒ الافتراضي 6.
+///
+/// المصادرُ بالترتيب: `sync.hot_window.months` ثم `hotWindowMonths` ثم
+/// `activePatientMonths` (توافقٌ خلفيّ — لا إعدادان للشيءِ نفسِه في الإنتاج).
+int hotWindowMonths(Map<String, Object?>? cfg) {
+  final v = cfg?['sync.hot_window.months'] ??
+      cfg?['hotWindowMonths'] ??
+      cfg?['activePatientMonths'];
+  final n = v is num ? v.toInt() : int.tryParse('${v ?? ''}');
+  if (n == null) return kActivePatientMonthsDefault;
+  return n.clamp(3, 24);
+}
 
 /// `sync.hot_window.rollups` — اللقطاتُ الماليةُ المختومة.
 /// الافتراضي `true` (م487).

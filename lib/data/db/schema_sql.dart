@@ -375,6 +375,37 @@ CREATE TABLE IF NOT EXISTS merge_log (
 
 CREATE INDEX IF NOT EXISTS idx_merge_log_undone ON merge_log(undone);
 
+-- ══════════════════════════════════════════════════════════════════════
+--  م480 — سجلُّ الأشهرِ الماليةِ المُخلاةِ: جدولٌ محليٌّ غيرُ متزامنٍ
+-- ══════════════════════════════════════════════════════════════════════
+--
+--  🔴 **محليٌّ بحتٌ وليس في `syncEntities`**: يُسجَّل فيه كلُّ (جدول، شهر
+--  مالي) أُخليَ محلياً (**قبلَ DELETE وفي المعاملةِ نفسِها**) حتى يعرف
+--  `coverageFor` أيَّ شهرٍ ناقصٌ فيُعرض «غيرُ مكتملٍ» بدلَ رقمٍ أصغرَ بصمت.
+--  `PRIMARY KEY(tbl, ym)` يمنع التكرارَ و`INSERT OR IGNORE` آمنٌ.
+--  (يُنشأ أيضاً في `runMigrations` للأجهزةِ القائمة — الكتابةُ هنا للتفريدِ
+--  على التثبيتِ الجديد، و`IF NOT EXISTS` يجعل التكرارَ بلا أثر.)
+CREATE TABLE IF NOT EXISTS evicted_months (
+  tbl TEXT NOT NULL,
+  ym TEXT NOT NULL,
+  evicted_at INTEGER NOT NULL,
+  PRIMARY KEY (tbl, ym)
+);
+
+-- ══════════════════════════════════════════════════════════════════════
+--  م484 — اللقطاتُ الماليةُ الشهريةُ المختومةُ: جدولٌ محليٌّ غيرُ متزامنٍ
+-- ══════════════════════════════════════════════════════════════════════
+--
+--  🔴 **محليٌّ فقط**: لقطةُ كلِّ شهرٍ (scope + month ⇒ payload مختومٌ ببصمةٍ
+--  ونسخةِ منطق). تُقرأ للأشهرِ الباردةِ بدلَ إعادةِ حسابِها من صفوفٍ قد تكون
+--  أُخليت، فلا يدخل المزامنةَ ولا `buildOp`. (يُنشأ أيضاً في `runMigrations`.)
+CREATE TABLE IF NOT EXISTS monthly_rollups (
+  scope TEXT NOT NULL,
+  month TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  PRIMARY KEY (scope, month)
+);
+
 ''';
 
 /// The 15 relational tables created by [schemaSql] (used by parity tests).

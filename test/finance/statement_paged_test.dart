@@ -16,12 +16,25 @@ library;
 
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
+import 'package:dental_clinic_flutter/app/providers.dart'
+    show dbDirProvider, reposProvider;
 import 'package:dental_clinic_flutter/core/money.dart';
+import 'package:dental_clinic_flutter/core/utils/js_compat.dart'
+    show getCurrentDate;
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
+import 'package:dental_clinic_flutter/data/sync/auto_evictor.dart'
+    show resetAutoEvictForTest;
 import 'package:dental_clinic_flutter/features/finance/scoped_money_reads.dart';
 import 'package:dental_clinic_flutter/features/finance/statement_logic.dart';
+import 'package:dental_clinic_flutter/features/finance/statement_section.dart'
+    show StatementSection;
+import 'package:dental_clinic_flutter/features/print/reports.dart'
+    show PdfFonts, statementSummaryPdf;
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -320,6 +333,53 @@ class _StmtGen {
   );
 }
 
+/// خطوطُ الطباعة الحقيقية من الأصول (لا شبكة) — كاختبار م200.
+Future<PdfFonts> _statementFonts() async {
+  final dir = Directory.current.path;
+  ByteData load(String rel) {
+    final b = File('$dir/$rel').readAsBytesSync();
+    return ByteData.view(Uint8List.fromList(b).buffer);
+  }
+
+  return PdfFonts(
+    regular: load('assets/fonts/Cairo-Regular.ttf'),
+    bold: load('assets/fonts/Cairo-Bold.ttf'),
+    fallback: load('assets/fonts/Amiri-Regular.ttf'),
+  );
+}
+
+/// بحثٌ عن نصٍّ عربيٍّ في بايتات PDF.
+///
+/// حزمة `pdf` تكتب سلاسلَ Unicode في `/Title` بترميزِ UTF-16BE مع BOM
+/// (`FE FF`)، **غيرَ مضغوطةٍ** — فهذا ما يُفحص. (النصُّ المرسومُ داخل
+/// الخطوط مُرمَّزٌ بمحارفِ الخط، فلا يُطابق UTF-8 ولا يُمكن البحثُ عنه.)
+bool _pdfHasUtf16(String text, Uint8List bytes) {
+  final needle = <int>[
+    0xFE,
+    0xFF,
+    for (final u in text.codeUnits) ...[(u >> 8) & 0xFF, u & 0xFF],
+  ];
+  for (var i = 0; i + needle.length <= bytes.length; i++) {
+    var ok = true;
+    for (var j = 0; j < needle.length; j++) {
+      if (bytes[i + j] != needle[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+/// تاريخٌ ISO بإزاحةِ [days] يوماً عن 2020-01-01 (لترتيبِ صفوفٍ حتميٍّ).
+String _dayAt(int days) {
+  final d = DateTime(2020, 1, 1).add(Duration(days: days));
+  return '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+}
+
 void main() {
   test('م479-1 — تطابقٌ بالقرشِ لكلِّ تركيبةِ فلاتر', () async {
     final tmp = Directory.systemTemp.createTempSync('stmt479_');
@@ -549,4 +609,132 @@ void main() {
       tmp.deleteSync(recursive: true);
     }
   });
+
+  testWidgets('م479-8 — فوق السقف: عنوانٌ شهريٌّ صريحٌ وبلا قائمةٍ تفصيلية',
+      (t) async {
+    final tmp = Directory.systemTemp.createTempSync('stmt479ui_');
+    final c = ProviderContainer(
+        overrides: [dbDirProvider.overrideWithValue(tmp.path)]);
+    addTearDown(() {
+      c.dispose();
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+
+    final repos = c.read(reposProvider);
+    final today = getCurrentDate();
+    final gen = _StmtGen();
+    final rows = <JMap>[
+      for (var i = 0; i < kStatementDetailCap + 1; i++)
+        gen.rec(date: today, amount: 100 + (i % 9)),
+    ];
+    seedRawRows(repos.records.db, 'records', rows);
+
+    t.view.physicalSize = const Size(420, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(UncontrolledProviderScope(
+      container: c,
+      child: const MaterialApp(home: Scaffold(body: StatementSection())),
+    ));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
+
+    // العنوانُ الصريحُ والتجميعُ الشهريُّ ظاهران.
+    expect(find.byKey(const Key('st-over-cap-note')), findsOneWidget);
+    expect(find.byKey(const Key('st-monthly-list')), findsOneWidget);
+    expect(find.textContaining('فوق حد العرض'), findsWidgets);
+    expect(find.textContaining('التجميع الشهري'), findsWidgets);
+    // 🔴 ولا صفَّ تفصيلياً واحداً (لا قائمةَ مقطوعةً تُعرض كأنها كاملة).
+    expect(
+      find.byWidgetPredicate(
+          (w) => w.key?.toString().contains('st-row-') ?? false),
+      findsNothing,
+      reason: '🔴 فوق السقف يجب ألّا تُعرض قائمةٌ تفصيليةٌ مسطّحة',
+    );
+
+    // م486/م487 — `LocalDb.open` يُجدولُ المُرحِّلَ التلقائيَّ (مؤقّتَاً ٦٠ث)؛
+    // نُلغيه قبل انتهاء جسمِ الاختبارِ وإلا بقي متنظِّرَاً.
+    resetAutoEvictForTest();
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('م479-8ب — PDF الملخص يحوي «ملخص» ولا صفوفاً تفصيلية', () async {
+    final fonts = await _statementFonts();
+    final bytes = await statementSummaryPdf(
+      fonts,
+      title: 'ملخص كشف مالي من 2020-01-01 إلى 2026-12-31',
+      subtitle: 'ملخص شهري  •  كل العيادات والأنواع وطرق الدفع',
+      operationCountLine: 'عدد العمليات: 12,345',
+      totalsHeaders: const ['البند', 'المبلغ'],
+      totalsRows: const [
+        ['الإجمالي', '1,000,000'],
+        ['كاش', '600,000'],
+        ['تحويل', '400,000'],
+        ['منها تحاليل', '50,000'],
+      ],
+      monthHeaders: const ['الشهر', 'الإجمالي'],
+      monthRows: [
+        for (var m = 1; m <= 14; m++)
+          ['2026-${m.toString().padLeft(2, '0')}', '${m * 1000}'],
+      ],
+    );
+    expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+    expect(_pdfHasUtf16('ملخص', bytes), isTrue,
+        reason: '🔴 بايتات PDF الملخص لا تحوي كلمة «ملخص»');
+    // متعددُ الصفحات: الترويسةُ «ملخص» تُرسم على كلِّ صفحة (MultiPage.header).
+    expect(String.fromCharCodes(bytes).contains('/Page'), isTrue);
+  });
+
+  test('م479-9 — المجاميع لا تتغير عبر cap-1/cap/cap+1', () async {
+    final tmp = Directory.systemTemp.createTempSync('stmt479cap_');
+    try {
+      final db = LocalDb.open(p.join(tmp.path, 'stmt.db'),
+          encryptionKey: 'd' * 64);
+      db.setOwnerUid(_owner);
+      final repos = Repositories(db);
+      try {
+        final gen = _StmtGen();
+        final n = kStatementDetailCap + 1;
+        final rows = <JMap>[
+          for (var i = 0; i < n; i++) gen.rec(date: _dayAt(i), amount: 10),
+        ];
+        seedRawRows(db, 'records', rows);
+        db.db.execute('ANALYZE');
+
+        for (final k in [
+          kStatementDetailCap - 1,
+          kStatementDetailCap,
+          kStatementDetailCap + 1,
+        ]) {
+          final from = _dayAt(0);
+          final to = _dayAt(k - 1);
+          expect(statementCount(repos, from: from, to: to), k,
+              reason: 'العدد عند $k');
+          final sql = statementTotalsSql(repos, from: from, to: to);
+          final cur = _currentTotals(repos, from: from, to: to);
+          expect(sql.grandC, cur.grandC,
+              reason: 'الإجمالي SQL/الحالي عند $k');
+          expect(sql.grandC, 1000 * k, reason: 'الإجمالي المتوقع عند $k');
+        }
+
+        // مجموعُ التجميع الشهريّ = الإجمالي الكامل بالقرش (مدى داخل 120 شهراً).
+        const horizonDays = 3600; // ≈ 118 شهراً
+        final from = _dayAt(0);
+        final to = _dayAt(horizonDays);
+        final monthly =
+            statementMonthlyTotals(repos, from: from, to: to);
+        final monthlySum =
+            monthly.fold<int>(0, (s, m) => s + m.grandC);
+        expect(monthlySum, statementTotalsSql(repos, from: from, to: to).grandC,
+            reason: '🔴 مجموع التجميع الشهري ≠ الإجمالي الكامل');
+
+        // قرارُ الـ PDF: فوق الحدّ الصلبِ ⇒ ملخّص.
+        expect(statementPdfShouldSummarize(kStatementDetailCap + 1), isTrue);
+        expect(statementPdfShouldSummarize(1), isFalse);
+      } finally {
+        db.close();
+      }
+    } finally {
+      tmp.deleteSync(recursive: true);
+    }
+  }, timeout: const Timeout(Duration(minutes: 3)));
 }

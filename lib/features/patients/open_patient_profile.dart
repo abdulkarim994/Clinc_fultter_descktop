@@ -28,8 +28,12 @@ import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../app/providers.dart' show reposProvider, syncEngineProvider;
+import '../../app/providers.dart'
+    show reposProvider, syncEngineProvider, localDbProvider;
 import '../../core/utils/js_compat.dart' show jsTruthy;
+import '../../data/db/local_db.dart' show LocalDb;
+import '../../data/sync/tier_lifecycle.dart'
+    show markFetchedPatient, renewFetchedTier;
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'patient_profile_screen.dart' show PatientProfileScreen;
 import 'patient_profile_identity.dart'
@@ -51,10 +55,13 @@ void openPatientProfileByName(
   // (علم/شبكة/قناة/مفتاحٌ أو اسمٌ) داخلُ المحرّك — وهنا الإشعالُ فقط،
   // فيشمل كلَّ منافذِ الفتحِ (الماليةِ والديونِ والخزينةِ والمسحِ) لأنّها
   // كلَّها تمرّ من هنا. لا يعطّل الفتحَ أبداً.
+  // م483 — ويُحتفظ بمستقبلِ الجلبِ كي يُوسَم ما دُمج طبقةً 2 بعدَ اكتماله
+  // (انظر `_scheduleFetchedTiering` أدناه).
+  Future<int>? historyFetch;
   try {
     final engine = ref.read(syncEngineProvider);
-    unawaited(
-        engine.fetchPatientHistoryNow(key: patientId, name: name));
+    historyFetch = engine.fetchPatientHistoryNow(key: patientId, name: name);
+    unawaited(historyFetch);
   } catch (_) {/* سكوتٌ آمن — الملفُّ يُفتَح على المحليِّ كما كان */}
   final repos = ref.read(reposProvider);
   void showChoices() {
@@ -80,6 +87,18 @@ void openPatientProfileByName(
     showChoices();
     return;
   }
+  // م483 (بند 2 و3) — بعدَ الجلبِ: وسمُ صفوفِ المريضِ طبقةً 2 (أو تجديدُ
+  // طابعِ آخرِ فتحٍ إن لم يجلبِ الخادمُ شيئاً). لا يعطّل الفتح.
+  _scheduleFetchedTiering(
+    ref,
+    historyFetch,
+    {
+      exact,
+      '${exactRow['patient_id'] ?? ''}',
+      name,
+      patientId,
+    },
+  );
 
   var cl = clinic.isNotEmpty
       ? clinic
@@ -117,4 +136,37 @@ void openPatientProfileByName(
       ),
     ),
   );
+}
+
+/// م483 — يُوسِم بعدَ اكتمالِ جلبِ الملفِّ القديم.
+///
+/// إن دُمج شيءٌ (`merged > 0`) تُوسَم كلُّ صفوفِ المريض طبقةً 2 (`_tier_at`
+/// الآن) إلا الساخنَ الصريحَ والمتسخَ؛ وإن لم يُدمج شيء (جلبٌ طازجٌ سابقٌ أو
+/// أوفلاين) تُجدَّد `_tier_at` لصفوفِ الطبقةِ 2 القائمة وحدَها — فيبقى
+/// «الأقلُّ استخداماً مؤخراً» مرتبطاً بآخرِ فتح. **لا يرمي ولا يُسقط الفتح.**
+void _scheduleFetchedTiering(
+  WidgetRef ref,
+  Future<int>? fetch,
+  Set<String> keys,
+) {
+  final clean = <String>{
+    for (final k in keys)
+      if (k.trim().isNotEmpty) k.trim(),
+  };
+  if (clean.isEmpty) return;
+  final LocalDb db;
+  try {
+    db = ref.read(localDbProvider);
+  } catch (_) {
+    return;
+  }
+  unawaited((fetch ?? Future<int>.value(0)).then((merged) {
+    try {
+      if (merged > 0) {
+        markFetchedPatient(db, patientKeys: clean);
+      } else {
+        renewFetchedTier(db, patientKeys: clean);
+      }
+    } catch (_) {/* وسمٌ ضائعٌ = صفٌّ يُخلى لاحقاً — لا يُسقط الفتح */}
+  }));
 }

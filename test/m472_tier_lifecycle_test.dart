@@ -107,9 +107,12 @@ void main() {
           -9;
       expect(tier('records', 'ro'), 1);
       expect(tier('records', 'rn'), 0);
-      // 🔴 السالبُ البنيويّ: الدينُ والمريضُ **بلا عمودِ `_tier` أصلاً**
-      // (فلا يمكن وسمُهما قطّ، لا اليومَ ولا سهواً غداً) — وصفوفُهما كاملةٌ.
-      for (final t in ['debts', 'patients', 'settings', 'expenses']) {
+      // 🔴 السالبُ البنيويّ: **المالُ** بلا عمودِ `_tier` أصلاً (فلا يمكن
+      // وسمُه قطّ، لا اليومَ ولا سهواً غداً) — وصفوفُه كاملةٌ.
+      // ملاحظةُ م483: `patients` صار يحمل `_tier` عمداً (تمهيدُ النافذةِ
+      // الساخنة للمرضى)، فلا يُدرَج في قائمةِ المنعِ هذه. و`markTiers` لا
+      // يوسمه (الجدولُ خارج `kTieredTables`) — وهو الحرسُ الفعليّ.
+      for (final t in ['debts', 'settings', 'expenses']) {
         final cols = db
             .query('PRAGMA table_info($t)')
             .map((r) => '${r['name']}');
@@ -127,9 +130,11 @@ void main() {
       expect(localEvictEnabled({'localEvict': false}), isFalse);
       // م472-تفعيل — الغيابُ صار تشغيلاً (المحرّكُ مبنيٌّ ومفاتيحُه جاهزة).
       expect(localEvictEnabled({}), isTrue);
-      // م478-ب: القفلُ الصلب — النتيجةُ الصريحةُ دائماً.
-      expect(evictCold(db, enabled: false),
-          same(EvictResult.blockedNoCoverage));
+      // م480: القفلُ الصلبُ مُفكٌّ (قرارُ المالك) — المفتاحُ المطفأُ يعطي
+      // `EvictOk(0)` بلا حذفٍ (خرجُ الطوارئ)، لا `blockedNoCoverage`.
+      final off = evictCold(db, enabled: false);
+      expect(off, isA<EvictOk>());
+      expect((off as EvictOk).freed, 0);
       expect(count('records'), 1);
     });
 
@@ -138,10 +143,11 @@ void main() {
       markTiers(db, windowDays: 180);
       db.db.execute(
           "INSERT OR REPLACE INTO sync_meta(key, value) VALUES ('$archiveHorizonKey', '999999')");
-      // م478-ب: القفلُ الصلبُ يسبق فحصَ الأفق — النتيجةُ الصريحةُ دائماً.
-      expect(evictCold(db, enabled: true),
-          same(EvictResult.blockedNoCoverage),
-          reason: 'القفلُ الصلبُ قبلَ أيِّ فحصٍ آخر');
+      // م480: القفلُ مُفكٌّ — الأفقُ المتقدّمُ يعطي توقّفاً ذاتياً `EvictOk(0)`
+      // بلا حذفٍ (لا `blockedNoCoverage`).
+      final stopped = evictCold(db, enabled: true);
+      expect(stopped, isA<EvictOk>());
+      expect((stopped as EvictOk).freed, 0);
       expect(count('records'), 1);
     });
 

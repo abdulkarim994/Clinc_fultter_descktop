@@ -14,10 +14,16 @@
 ///    والمؤرشفة ليست نشطة فلا تُحسب من الحد.
 library;
 
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
+
 import '../../core/utils/js_compat.dart';
 import '../../data/db/local_db.dart';
 import '../../data/repositories/repositories.dart';
+// م480 — حارسُ التغطيةِ الماليةِ: أيُّ مجموعٍ تاريخيٍّ يمرّ به قبلَ العرض.
+import '../../data/sync/coverage_guard.dart' show CoverageResult, coverageFor;
 import '../finance/analyses_filter.dart' show monthAnalysesTotals;
+import '../finance/coverage_banner.dart' show coverageBannerFor;
 import '../finance/profits_logic.dart' show getMonthlyReport;
 import '../finance/treasury_logic.dart'
     show TreasurySlice, clinicCash, clinicXfer, prosPaidByMethod;
@@ -184,6 +190,36 @@ frozenTotalsForMonth(JMap cfg, String month) {
     analXfer: analXfer,
   );
 }
+
+/// م480 — حارسُ التغطيةِ للتاريخِ الماليِّ في شاشةِ إدارةِ العيادة.
+///
+/// 🔴 القاعدةُ 11 في الخطة: **لا نقصَ صامتَ أبداً**. أيُّ مجموعٍ تاريخيٍّ
+/// يُعرض من هنا (لقطةُ عيادةٍ محذوفة، أو جردُ حذفٍ، أو مدى سنويّ) **يجب**
+/// أن يمرّ بهذا الفحصِ أوّلاً: إن كان في المدى شهرٌ مُخلى (على السحابةِ)
+/// تُعاد حالةُ `missing`، فتعرض الشاشةُ شريطَ الجلبِ **بدلَ** الرقمِ، ولا
+/// يُعرض رقمٌ أصغرُ من الحقيقيِّ بصمت.
+///
+/// يستعمل [coverageFor] نفسَها التي تستعملها بقيةُ الشاشاتِ الماليةِ، والنمطُ
+/// المتّبعُ في `statement_section.dart` و`profits_section.dart` (شريطٌ بدلَ
+/// الإجمالي). [fromYm]/[toYm] بصيغةِ `YYYY-MM`.
+CoverageResult clinicAdminCoverage(
+  LocalDb db,
+  String fromYm,
+  String toYm,
+) =>
+    coverageFor(db, fromYm, toYm);
+
+/// م480 — شريطُ التغطيةِ المشتركُ لشاشةِ إدارةِ العيادة (نمطُ
+/// `statement_section`/`profits_section`): يُعيد الشريطَ إن كان المدى غيرَ
+/// مكتملٍ، وإلا `null` فلا يُعرض رقمٌ ناقصٌ بصمت. [onFetch] ينفّذ الجلبَ عند
+/// النقر (تُوصله الشاشةُ بمسارِ `fetchEvictedMonth`).
+Widget? clinicAdminCoverageBanner(
+  WidgetRef ref,
+  String fromYm,
+  String toYm,
+  VoidCallback onFetch,
+) =>
+    coverageBannerFor(ref, fromYm, toYm, onFetch);
 
 /// نسخ جداول سريان النسب مع نسب العيادة عند تغيير الاسم. يُحتفظ بالمفتاح
 /// القديم في «الجديدة فقط»، وتُنسخ قواعده بمعرّفات مستقلة للاسم النشط.

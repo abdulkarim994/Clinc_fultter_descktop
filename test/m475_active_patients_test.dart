@@ -104,6 +104,9 @@ void main() {
     test('الثانيةُ سكوتٌ (الوسم)، ويكمل السحبُ العاديُّ الباقي بلا فقدٍ', () async {
       final b = FakeServerBundle();
       addTearDown(b.dispose);
+      // اختبارُ «التمهيد النشط ثم السحب الكامل» — يوقف النافذة الساخنة
+      // (المفعَّلة افتراضياً في الإنتاج) ليجرّب مسار م475 حرفياً.
+      syncFlags.hotWindowOverride = false;
       await _seed(b);
       await runActiveBootstrap(b.b.ctx);
       expect(await runActiveBootstrap(b.b.ctx), 0);

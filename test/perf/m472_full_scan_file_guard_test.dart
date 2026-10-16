@@ -90,6 +90,26 @@ int countGetAll(File f) {
   return n;
 }
 
+/// م479 — الخطُّ الأساسُ لعباراتِ `SELECT *` في ملفَّي الكشف المالي.
+///
+/// مِسنَنةٌ لا منعٌ مطلق: العبارتان الحاليتان في `scoped_money_reads` هما
+/// `_closedRangeRows` (المسارُ الحاليُّ عند إطفاءِ العلَم) وصفحةُ
+/// `statementPage` (المحدودةُ بـ`LIMIT`) — وكلاهما مبرَّرٌ. أيُّ `SELECT *`
+/// **جديدٍ** يجب أن يُبرَّر (LIMIT/COUNT/SUM أو شرطُ مدى) وأن يُحدَّث الخطُّ.
+const Map<String, int> _selectStarBaseline = <String, int>{
+  'features/finance/scoped_money_reads.dart': 2,
+  'features/finance/statement_section.dart': 0,
+};
+
+/// عدُّ عباراتِ `SELECT *` في الشيفرةِ الحيّةِ (يتجاهل التعليقات).
+int countSelectStar(File f) {
+  var n = 0;
+  for (final l in _liveLines(f)) {
+    if (l.toUpperCase().contains('SELECT *')) n++;
+  }
+  return n;
+}
+
 /// مسحُ `lib/` كاملاً — خريطةُ «المسار النسبيِّ ← العدد».
 Map<String, int> scan() {
   final out = <String, int>{};
@@ -147,6 +167,40 @@ void main() {
       expect(countGetAll(f), 2,
           reason: '🔴 العدُّ لا يرى المسحَ — أو يحسب التعليقَ. '
               'وحارسٌ لا يرى العيبَ **يُطمئنُ ولا يحرس** (§17-٤).');
+      tmp.deleteSync(recursive: true);
+    });
+  });
+
+  group('م479 — الكشفُ الماليُّ لا يعود إلى مسحٍ كاملٍ بـSELECT *', () {
+    test('scoped_money_reads/statement_section: لا SELECT * جديد', () {
+      final problems = <String>[];
+      for (final e in _selectStarBaseline.entries) {
+        final cur = countSelectStar(File('lib/${e.key}'));
+        if (cur > e.value) {
+          problems.add('📈 ${e.key}: ${e.value} → $cur');
+        }
+      }
+      expect(
+        problems,
+        isEmpty,
+        reason: '🔴 م479: عاد `SELECT *` إلى الكشف المالي:\n'
+            '  ${problems.join('\n  ')}\n'
+            'القراءةُ يجب أن تكون بـ`LIMIT` (صفحات `statementPage`) أو '
+            '`COUNT`/`SUM` (المجاميع) أو مقصورةً على المدى.',
+      );
+    });
+
+    test('الأداةُ تعمل: ترى SELECT * وتُهمل التعليق (شاهد)', () {
+      final tmp = Directory.systemTemp.createTempSync('m479_guard_');
+      final f = File('${tmp.path}/x.dart');
+      f.writeAsStringSync(
+        'final a = db.query("SELECT * FROM t WHERE x = ?");\n'
+        '  // SELECT * في تعليق لا يُحسب\n'
+        'final b = db.query("SELECT * FROM t ORDER BY id LIMIT ?");\n',
+      );
+      expect(countSelectStar(f), 2,
+          reason: '🔴 العدُّ لا يرى SELECT * — '
+              'وحارسٌ لا يرى العيبَ يُطمئنُ ولا يحرس.');
       tmp.deleteSync(recursive: true);
     });
   });

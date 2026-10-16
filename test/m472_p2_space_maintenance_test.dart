@@ -156,15 +156,17 @@ void main() {
       db.db.execute(
           "INSERT OR REPLACE INTO sync_meta(key,value) VALUES ('$archiveHorizonKey','999')");
       final rep = evictColdSafe(db, enabled: true);
-      // م478-ب: القفلُ الصلبُ يسبق فحصَ الأفق — النتيجةُ الصريحةُ دائماً.
-      expect(rep, same(EvictResult.blockedNoCoverage));
+      // م480: القفلُ مُفكٌّ — الأفقُ المتقدّمُ توقّفٌ ذاتيٌّ `EvictOk(0)` بلا حذف.
+      expect(rep, isA<EvictOk>());
+      expect((rep as EvictOk).report?.stopped, 'horizon');
     });
 
     test('المفتاحُ مطفأٌ ⇒ صفر', () {
       _rec(repos, db, id: 'x2', name: 'س');
-      // م478-ب: القفلُ الصلب — النتيجةُ الصريحةُ دائماً.
-      expect(evictColdSafe(db, enabled: false),
-          same(EvictResult.blockedNoCoverage));
+      // م480: القفلُ مُفكٌّ — المفتاحُ المطفأُ `EvictOk(0)` (خرجُ الطوارئ).
+      final off = evictColdSafe(db, enabled: false);
+      expect(off, isA<EvictOk>());
+      expect((off as EvictOk).freed, 0);
     });
 
     test('المعاينةُ غيرُ مُدمِّرة', () {

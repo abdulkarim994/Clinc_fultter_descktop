@@ -76,7 +76,10 @@ void main() {
       });
       markRowSynced(
           ctx, 'records', 'r1', 2, '${repos.records.getById('r1')!['_hlc']}');
-      mergeRemoteRow(ctx, 'records', sRow(100, '3000:0:A', 3));
+      // v27 — ساعات الحقول: `upsertLocal` تختم الصف بساعة الجهاز الحقيقية،
+      // فتراجعُ جهازٍ آخر لا يُهمَل إلا إن حمل ساعةً **أحدث** منها. استعارةُ
+      // ساعةٍ أدبية («3000:0:A») أقدمُ من ختم الجهاز الفعلي فتُهمَل بحق.
+      mergeRemoteRow(ctx, 'records', sRow(100, ctx.tick(), 3));
       expect(repos.records.getById('r1')!['amount'], 100,
           reason: 'م84/C1: بلا تثبيت اللقطة يبقى 250 — تباعدٌ دائم');
     });

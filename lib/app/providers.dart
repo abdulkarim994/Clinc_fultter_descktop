@@ -38,6 +38,8 @@ import '../data/db/db_key.dart' show DbKeyStore, MemoryDbKeyStore;
 import '../data/db/local_db.dart';
 import '../data/repositories/repositories.dart';
 import '../data/sync/archive/cold_archive.dart';
+import '../data/sync/auto_evictor.dart'
+    show registerAutoEvictContext, unregisterAutoEvictContext;
 import '../data/sync/audit_push.dart' show AuditPusher, AuditTransport;
 import '../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
 // م331 — أخطاءُ العميل تصل إلى المالك بعد كلِّ مزامنةٍ ناجحة.
@@ -731,6 +733,16 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   });
 
   ref.onDispose(engine.stopEngine);
+  // م486 — يُسجَّل مصنّعُ سياق المزامنة للمُخلّي التلقائي عند بناء المحرّك
+  // (جهوزيّته). كان النداءُ غائباً فلم يجد المُجدوِل سياقاً قطُّ ⇒ لا إخلاءَ
+  // تلقائياً أبداً: يُحلّ الآن. المصنّعُ يقرأ السياقَ الحيّ فيتبع تبدُّل
+  // القاعدة/الحساب تلقائياً. لا يفعل شيئاً إن كانت الأعلام مطفأة (البوابات
+  // داخل runAutoEvict). الربطُ هنا لا داخل syncContextProvider لأنّ القراءةَ
+  // الذاتيةَ هناك تُنشئ دورةَ نوعٍ (top_level_cycle).
+  registerAutoEvictContext(() => ref.read(syncContextProvider));
+  // ووقفُ المؤقّتِ عندَ تفكيكِ المحرّك — وإلا بقي `Timer` معلّقاً بعدَ إغلاقِ
+  // الحاوية فتُسقط اختباراتُ الوِدجة («A Timer is still pending»).
+  ref.onDispose(unregisterAutoEvictContext);
   return engine;
 });
 

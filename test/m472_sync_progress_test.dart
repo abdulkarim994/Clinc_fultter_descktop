@@ -11,6 +11,8 @@
 library;
 
 import 'package:dental_clinic_flutter/data/sync/engine.dart';
+import 'package:dental_clinic_flutter/data/sync/feature_flags.dart'
+    show syncFlags;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'm164_sync_device.dart' show FakeServerBundle;
@@ -18,7 +20,12 @@ import 'm164_sync_device.dart' show FakeServerBundle;
 void main() {
   group('م472/P0 — عدّادُ التقدّم التراكميّ', () {
     late FakeServerBundle bundle;
-    setUp(() => bundle = FakeServerBundle());
+    setUp(() {
+      bundle = FakeServerBundle();
+      // عدّادُ التقدّم يُقاس على السحب الكامل — يوقف النافذة الساخنة
+      // (المفعَّلة افتراضياً في الإنتاج).
+      syncFlags.hotWindowOverride = false;
+    });
     tearDown(() => bundle.dispose());
 
     test('syncedTotal يتراكم مع الدمج ويطابق المدمَج كاملاً', () async {

@@ -25,11 +25,10 @@ import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart' show secureSuffix;
 import '../sync/hlc.dart';
 import '../sync/coverage_guard.dart' show migrateOldEvictionLog;
-import '../sync/tier_lifecycle.dart'
-    show maybeAutoEvictAtBoot, maybeEvictFetchedAtBoot;
+import '../sync/auto_evictor.dart' show scheduleAutoEvictAtBoot;
+import '../sync/tier_lifecycle.dart' show maybeEvictFetchedAtBoot;
 import '../sync/feature_flags.dart' show autoEvictEnabled, hotWindowEnabled;
-import '../../features/finance/rollups_service.dart'
-    show maybeSealColdMonthsAtBoot;
+import '../finance/rollups_service.dart' show maybeSealColdMonthsAtBoot;
 import 'bootstrap.dart';
 
 /// A database row / record travelling through repositories and the sync
@@ -91,10 +90,13 @@ class LocalDb {
       maybeEvictFetchedAtBoot(local,
           enabled: hotWindowEnabled(_readAppConfig(local)));
     } catch (_) {}
-    // م486 — المُرحِّلُ التلقائيُّ الهادئ (بوابةُ 24 ساعةً + كلُّ شروطِ الأمانِ).
+    // م486 — المُرحِّلُ التلقائيُّ الهادئ (٧ بوابات). يُجدوِلُ تشغيلاً عند
+    // الإقلاعِ بعد ٦٠ ثانيةً من الخمول (أو عندَ انتقالِ التطبيقِ للخلفية).
+    // التشغيلُ الفعليُّ يحتاج سياقَ مزامنةٍ مُسجَّلاً من طبقةِ التطبيق
+    // (`registerAutoEvictContext`)؛ وحتى ذلك الحين لا يفعل شيئاً (لا يرمي).
     // م487 — مفعَّلٌ افتراضياً؛ الإعدادُ الصريحُ `false` مخرجُ طوارئ.
     try {
-      maybeAutoEvictAtBoot(local,
+      scheduleAutoEvictAtBoot(
           enabled: autoEvictEnabled(_readAppConfig(local)));
     } catch (_) {}
     // م489 — ختمُ الأشهرِ الباردةِ (بوابةُ 24 ساعةً). يُبقي الأرباحَ القديمةَ

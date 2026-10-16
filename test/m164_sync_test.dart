@@ -6,6 +6,8 @@ library;
 
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart'
     show jsNow, jsNumOr0;
+import 'package:dental_clinic_flutter/data/sync/feature_flags.dart'
+    show syncFlags;
 import 'package:dental_clinic_flutter/features/appointments/appt_lifecycle.dart'
     show archivedIdsToPurge;
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +17,12 @@ import 'm164_sync_device.dart';
 void main() {
   late FakeServerBundle bundle;
 
-  setUp(() => bundle = FakeServerBundle());
+  setUp(() {
+    bundle = FakeServerBundle();
+    // اختبارٌ عامٌّ للمزامنة الكاملة (م164) — يوقف تمهيدَ النافذةِ الساخنة
+    // (مفعَّلٌ افتراضياً في الإنتاج) ليجرّب جلبَ التاريخِ كاملاً كما كان.
+    syncFlags.hotWindowOverride = false;
+  });
   tearDown(() => bundle.dispose());
 
   test('حقول م164 (عيادة/استراحة/ختم الأرشفة) تنجو من جهازٍ لآخر', () async {

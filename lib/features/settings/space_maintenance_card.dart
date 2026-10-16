@@ -22,7 +22,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/sync/eviction_lock.dart';
+import '../../data/sync/auto_evictor.dart' show autoEvictLastKey;
+import '../../data/sync/db_sync.dart' show getMetaValue;
 import '../../data/sync/space_maintenance.dart';
 import '../../data/sync/tier_lifecycle.dart' show localEvictEnabled;
 import '../../data/sync/feature_flags.dart' show coverageGuardEnabled;
@@ -42,6 +45,12 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
   Map<String, int> _preview = const {};
   int _evictedMonths = 0;
 
+  /// م486 — حالةُ التنظيفِ التلقائيِّ: آخرُ تشغيل (ms) · حجمُ القاعدة (م.ب) ·
+  /// عددُ الأشهرِ المحفوظةِ كلقطات.
+  int _autoEvictLast = 0;
+  double _dbMb = 0;
+  int _sealedMonths = 0;
+
   int _windowDays() => isDesktopUi(context) ? 730 : 180;
 
   @override
@@ -55,7 +64,48 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
     setState(() {
       _preview = previewCold(db, windowDays: _windowDays());
       _evictedMonths = evictedIndex(db).length;
+      _autoEvictLast =
+          int.tryParse('${getMetaValue(db, autoEvictLastKey) ?? ''}') ?? 0;
+      _dbMb = _dbSizeMb(db);
+      _sealedMonths = _rollupMonthCount(db);
     });
+  }
+
+  /// حجمُ ملفّ القاعدة بالميغابايت (عبر صفحاتِ SQLite — لا مسارَ ملف).
+  double _dbSizeMb(LocalDb db) {
+    try {
+      final pages = (db.query('PRAGMA page_count').first.values.first as num?)
+              ?.toInt() ??
+          0;
+      final pageSize = (db.query('PRAGMA page_size').first.values.first as num?)
+              ?.toInt() ??
+          0;
+      return (pages * pageSize) / (1024 * 1024);
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// عددُ الأشهرِ المحفوظةِ كلقطاتٍ مختومة.
+  int _rollupMonthCount(LocalDb db) {
+    try {
+      final c = db
+          .query("SELECT COUNT(DISTINCT month) c FROM monthly_rollups "
+              "WHERE scope = 'all'")
+          .first['c'];
+      return (c as num?)?.toInt() ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// صيغةُ آخرِ تشغيلٍ للتنظيفِ التلقائيِّ (محليّة). `لم يُشغّل بعد` عند الغياب.
+  String _fmtAutoEvictLast() {
+    if (_autoEvictLast <= 0) return 'لم يُشغّل بعد';
+    final d = DateTime.fromMillisecondsSinceEpoch(_autoEvictLast);
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${d.year}-${two(d.month)}-${two(d.day)} '
+        '${two(d.hour)}:${two(d.minute)}';
   }
 
   int get _candidateCount =>
@@ -136,7 +186,7 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
     setState(() => _busy = true);
     try {
       final n = await restoreAllEvicted(
-          ctx: ctx, transport: transport as MonthFetchTransport);
+          ctx: ctx, transport: ctx.transport as MonthFetchTransport);
       _refresh();
       if (!mounted) return;
       showAppToast(context,
@@ -176,6 +226,16 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
           'قابلٌ للتوفير الآن: $_candidateCount صفّاً'
           '${_evictedMonths > 0 ? '  ·  مُزاحٌ سابقاً: $_evictedMonths شهراً' : ''}',
           style: TextStyle(fontSize: 12, color: g.mut),
+        ),
+        const SizedBox(height: 6),
+        // م486 — سطرُ حالةِ التنظيفِ التلقائيِّ (آخرُ تشغيل · حجمُ القاعدة ·
+        // الأشهرُ المحفوظةُ كلقطات).
+        Text(
+          'التنظيف التلقائي: آخر تشغيل ${_fmtAutoEvictLast()} · '
+          'حجم القاعدة ${_dbMb.toStringAsFixed(1)} م.ب · '
+          'الأشهر المحفوظة كلقطات: $_sealedMonths',
+          key: const Key('space-auto-evict'),
+          style: TextStyle(fontSize: 11.5, color: g.mut2),
         ),
         const SizedBox(height: 6),
         // م480 — سطرٌ يفسّر الحالةَ: مفعَّلٌ (الحارسُ يحمي) أو معطَّلٌ.

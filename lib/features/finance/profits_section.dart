@@ -28,7 +28,12 @@ import 'statement_section.dart';
 // م170 — اللقطات المالية المجمدة للعيادات المحذوفة (تبقى بالسجل المالي).
 import '../settings/clinic_admin.dart' show frozenRowsForMonth;
 import 'coverage_banner.dart' show coverageBannerFor;
-import 'profits_source.dart' show monthReportHybrid, HybridStatus, yearReportHybrid;
+import 'profits_source.dart'
+    show
+        monthReportHybrid,
+        yearReportHybrid,
+        profitYearsHybrid,
+        HybridStatus;
 import '../../data/sync/feature_flags.dart' show rollupsEnabled;
 import 'money_tables.dart'
     show
@@ -80,8 +85,13 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     //   • كشفُ الحساب ⇒ شاشةٌ مستقلّةٌ بمصدرها.
     // وقائمةُ السنوات صارت `DISTINCT` في القاعدة بدل مسحِ كلِّ الصفوف.
     // والمفتاحُ مطفأٌ ⇒ يُعاد الكائنُ الكاملُ حرفياً فلا يتغيّر شيء.
-    final years = ref.watch(profitYearsProvider);
     final cfg = ref.watch(appConfigProvider);
+    final localYears = ref.watch(profitYearsProvider);
+    // م485 — السنواتُ الهجينةُ: سنواتُ اللقطاتِ **مع** المحلية، فلا تسقط سنةٌ
+    // أُخليت صفوفُها من المنتقي (والتراجعُ: إطفاءُ rollupsEnabled).
+    final years = rollupsEnabled(cfg)
+        ? profitYearsHybrid(ref.read(reposProvider).db, localYears: localYears)
+        : localYears;
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
     // م180 — ميزة النسب: مطفأة ⇒ نسبة الطبيب الحية صفر (السجلات القديمة
@@ -277,45 +287,13 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
             ),
           ),
         ]),
-        // م489 — شارةُ حالةِ البياناتِ (مختومٌ/جارٍ التحديثُ).
-        if (isSealed)
+        // م485 — شارةُ حالةِ البياناتِ (مختومٌ/جارٍ التحديثُ).
+        if (isSealed || isUpdating)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Row(
-              children: [
-                Icon(Icons.lock_rounded, size: 14, color: Colors.green[700]),
-                const SizedBox(width: 4),
-                Text(
-                  'محفوظ — من لقطة مختومة',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.green[700],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        if (isUpdating)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Row(
-              children: [
-                const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  'جارٍ التحديث — تُحسب اللقطة',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.orange[700],
-                  ),
-                ),
-              ],
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ProfitsStatusBadge(status: hybrid.status),
             ),
           ),
         const SizedBox(height: 6),
@@ -363,25 +341,51 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     List<ClinicProfitRow> frozenOf(String m) =>
         frozenClinicProfitRows(cfg, m);
 
-    // م489 — التقريرُ السنويُّ الهجينُ: الشهورُ الباردةُ من اللقطاتِ.
+    // م485 — التقريرُ السنويُّ الهجينُ: الشهورُ الباردةُ من اللقطاتِ.
     // liveComputer يحسب الشهرَ الحيَّ من الصفوفِ المحليةِ.
-    MonthlyReport liveMonth(String m) {
-      final mr = getMonthlyReport(records, prosthetics, debts, m, doctorPct);
-      // دمجُ اللقطاتِ المجمدةِ كما في yearReport
-      return mr;
-    }
+    MonthlyReport liveMonth(String m) =>
+        getMonthlyReport(records, prosthetics, debts, m, doctorPct);
     num analysesOf(String m) => analysesRevenue(records, period: m);
-    final hybridRep = yearReportHybrid(
+    final rollupsOn = rollupsEnabled(cfg);
+
+    // تقريرُ سنةٍ هجينٌ: اللقطةُ حيث أمكن، والحسابُ الحيُّ احتياطاً.
+    YearReport? reportOf(String y) {
+      final hy = yearReportHybrid(
+        repos.db,
+        y,
+        liveComputer: liveMonth,
+        expensesOf: expensesOf,
+        analysesOf: analysesOf,
+        rollupsEnabled: rollupsOn,
+      );
+      return hy.report ??
+          yearReport(
+            y,
+            records: records,
+            prosthetics: prosthetics,
+            debts: debts,
+            doctorPct: doctorPct,
+            expensesOf: expensesOf,
+            frozenRowsOf: frozenOf,
+            // م297 — المدى الذي جاءت منه الصفوف فعلاً، فيُرفع علَمُ النقص إن ضاق.
+            sourceFrom: sourceRange.from,
+            sourceToExcl: sourceRange.toExcl,
+          );
+    }
+
+    final hyCur = yearReportHybrid(
       repos.db,
       selectedYear,
       liveComputer: liveMonth,
       expensesOf: expensesOf,
       analysesOf: analysesOf,
-      rollupsEnabled: rollupsEnabled(cfg),
+      rollupsEnabled: rollupsOn,
     );
     // م489 — هل استُخدمت اللقطاتُ المختومةُ؟ (للشارةِ الخضراءِ بدلَ تحذيرِ م297)
-    final usedSealed = hybridRep != null && !hybridRep.complete;
-    final rep = hybridRep ??
+    final usedSealed = hyCur.status == HybridStatus.sealed;
+    // م485 — شهرٌ باردٌ بلا لقطةٍ صالحةٍ ⇒ «جارٍ التحديثُ» مع الحسابِ الحي.
+    final yearUpdating = hyCur.status == HybridStatus.updating;
+    final rep = hyCur.report ??
         yearReport(
           selectedYear,
           records: records,
@@ -390,7 +394,6 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
           doctorPct: doctorPct,
           expensesOf: expensesOf,
           frozenRowsOf: frozenOf,
-          // م297 — المدى الذي جاءت منه الصفوف فعلاً، فيُرفع علَمُ النقص إن ضاق.
           sourceFrom: sourceRange.from,
           sourceToExcl: sourceRange.toExcl,
         );
@@ -400,20 +403,11 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     // هنا **مقصورةٌ على سنتين**، فحسابُ السنوات منها كان سيُخفي سنواتٍ
     // أقدمَ ⇒ تختفي المقارنةُ خطأً. والمزوّدُ يسأل القاعدةَ عن كلِّ السنوات.
     final prevYear = '${int.parse(selectedYear) - 1}';
-    final years = ref.watch(profitYearsProvider);
-    final prev = years.contains(prevYear)
-        ? yearReport(
-            prevYear,
-            records: records,
-            prosthetics: prosthetics,
-            debts: debts,
-            doctorPct: doctorPct,
-            expensesOf: expensesOf,
-            frozenRowsOf: frozenOf,
-            sourceFrom: sourceRange.from,
-            sourceToExcl: sourceRange.toExcl,
-          )
-        : null;
+    final localYears = ref.watch(profitYearsProvider);
+    final years = rollupsOn
+        ? profitYearsHybrid(repos.db, localYears: localYears)
+        : localYears;
+    final prev = years.contains(prevYear) ? reportOf(prevYear) : null;
 
     final clinicRows = yearlyClinicRows(
       selectedYear,
@@ -454,6 +448,16 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                 ),
               ),
             ]),
+          ),
+        // م485 — «جارٍ التحديثُ»: شهرٌ باردٌ بلا لقطةٍ صالحةٍ بعد (والرقمُ
+        // المعروضُ حيٌّ مؤقتاً) — الشارةُ صغيرةٌ وواضحةٌ بلا رموزٍ تعبيرية.
+        if (yearUpdating)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ProfitsStatusBadge(status: HybridStatus.updating),
+            ),
           ),
         // ── 🔴 م297 — تنبيهُ «السنةُ غيرُ مكتملة» قبل أيِّ رقم ──────────
         //
@@ -679,4 +683,42 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
           child,
         ]),
       );
+}
+
+/// م485 — شارةُ حالةِ بياناتِ الأرباحِ (Material، بلا رموزٍ تعبيرية):
+/// «محفوظ» من لقطةٍ مختومةٍ، و«جارٍ التحديث» للشهرِ الباطلِ أو الغائبِ.
+///
+/// تُستعمل في نسختَي الهاتفِ والمكتبِ معاً (يستوردها `profits_desktop.dart`)
+/// فلا يتباعد نصُّ الحالةِ بين المنصّتين.
+///
+/// 🔴 **تُعرَّف في نهايةِ الملفِ عن قصدٍ**: حارسُ م230 (`m230_both_platforms_test`)
+/// يقرأ **أولَ** `Widget build(BuildContext context)` في الملفِ ليتحقّق أنّ
+/// الشاشةَ تقرأ من مصدرٍ مذكَّرٍ مشتركٍ لا جدولاً في البناء. فلو سبقت هذه
+/// الشارةُ الشاشةَ لالتقط الحارسُ بناءَها (بلا أيِّ مصدرٍ) فسقط زوراً.
+class ProfitsStatusBadge extends StatelessWidget {
+  const ProfitsStatusBadge({super.key, required this.status});
+
+  final HybridStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final sealed = status == HybridStatus.sealed;
+    final color = sealed ? const Color(0xFF2E7D32) : const Color(0xFFEF6C00);
+    return Chip(
+      key: Key('prof-badge-${sealed ? 'sealed' : 'updating'}'),
+      avatar: Icon(sealed ? Icons.lock_rounded : Icons.sync_rounded,
+          size: 14, color: color),
+      label: Text(
+        sealed ? 'محفوظ' : 'جارٍ التحديث',
+        style: TextStyle(
+            fontSize: 11, fontWeight: FontWeight.w700, color: color),
+      ),
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      backgroundColor: color.withValues(alpha: .08),
+      side: BorderSide(color: color.withValues(alpha: .35)),
+      padding: EdgeInsets.zero,
+      labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+    );
+  }
 }

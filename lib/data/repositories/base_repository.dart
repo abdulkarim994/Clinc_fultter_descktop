@@ -15,6 +15,7 @@ import 'intent_row_merge.dart';
 import '../db/local_db.dart';
 import '../license/clinic_access.dart';
 import '../sync/merge/row_fmeta.dart' show stampRowFields;
+import '../sync/tier_lifecycle.dart' show promoteFetchedPatient;
 
 /// Keyset pagination cursor — `{value, id}` of the last row of the previous
 /// page (exclusive).
@@ -904,6 +905,18 @@ class BaseRepository {
       if (link.isNotEmpty) stamped['patient_id'] = link;
     }
     upsert(stamped);
+    // م483 (بند 4) — أيُّ تعديلٍ من المستخدم على مريضٍ أو صفٍّ تابعٍ له يجعل
+    // صفوفَه الموسومة طبقةً 2 ساخنةً فلا يُخليها المُخلّي. تُربَط هنا في منفذ
+    // **نيّةِ المستخدم** وحدَه (`upsertLocal`)؛ الوارِدُ من الخادم يمرّ بـ`upsert`
+    // الخام فلا يرقّي (وإلا صار كلُّ سحبٍ يُلغي الإخلاء).
+    try {
+      final key = tableName == 'patients'
+          ? t(stamped['id'])
+          : t(stamped['patient_id']);
+      if (key.isNotEmpty) {
+        promoteFetchedPatient(db, patientKeys: [key]);
+      }
+    } catch (_) {/* أفضل جهد — لا يُسقط الكتابة */}
     db.kickSync();
   }
 

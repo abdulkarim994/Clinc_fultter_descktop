@@ -622,12 +622,12 @@ bool _isDupCol(Object e) =>
   try {
     db.exec('ALTER TABLE patients ADD COLUMN _tier INTEGER DEFAULT 0');
   } catch (e) {
-    w('م483 patients._tier: $e');
+    if (!_isDupCol(e)) w('م483 patients._tier: $e');
   }
   try {
     db.exec('ALTER TABLE patients ADD COLUMN _tier_at INTEGER');
   } catch (e) {
-    w('م483 patients._tier_at: $e');
+    if (!_isDupCol(e)) w('م483 patients._tier_at: $e');
   }
 
   // م484 — جدولُ اللقطاتِ الماليةِ الشهريةِ (محليٌّ فقط، ليس للمزامنةِ).

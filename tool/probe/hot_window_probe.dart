@@ -14,7 +14,6 @@ library;
 
 import 'dart:io';
 
-import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/data/sync/context.dart';
 import 'package:dental_clinic_flutter/data/sync/engine.dart';
@@ -23,7 +22,6 @@ import 'package:dental_clinic_flutter/features/finance/profits_logic.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import '../../test/perf/m222_data.dart' hide JMap;
 import '../../test/perf/m478a_common.dart';
 
 typedef JMap = Map<String, Object?>;
