@@ -25,7 +25,8 @@ import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart' show secureSuffix;
 import '../sync/hlc.dart';
 import '../sync/coverage_guard.dart' show migrateOldEvictionLog;
-import '../sync/tier_lifecycle.dart' show maybeEvictFetchedAtBoot;
+import '../sync/tier_lifecycle.dart'
+    show maybeAutoEvictAtBoot, maybeEvictFetchedAtBoot;
 import 'bootstrap.dart';
 
 /// A database row / record travelling through repositories and the sync
@@ -86,6 +87,12 @@ class LocalDb {
     // حالياً مطفأٌ ⇒ لا سلوكَ جديدَ حتى التفعيلِ.
     try {
       maybeEvictFetchedAtBoot(local, enabled: false);
+    } catch (_) {}
+    // م486 — المُرحِّلُ التلقائيُّ الهادئ (بوابةُ 24 ساعةً + كلُّ شروطِ الأمانِ).
+    // TODO م487: تمريرُ autoEvictEnabled من الإعداداتِ عندَ التفعيلِ.
+    // حالياً مطفأٌ ⇒ لا سلوكَ جديدَ حتى التفعيلِ.
+    try {
+      maybeAutoEvictAtBoot(local, enabled: false);
     } catch (_) {}
     return local;
   }

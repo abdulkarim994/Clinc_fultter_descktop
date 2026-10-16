@@ -301,3 +301,37 @@ int maybeEvictFetchedAtBoot(LocalDb db, {required bool enabled}) {
     return 0;
   }
 }
+
+/// م486 — المُرحِّلُ التلقائيُّ الهادئ.
+///
+/// يُستدعى من `LocalDb.open` (مرةً لكلِّ إقلاعٍ). الشروطُ المسبقةُ المجتمعةُ:
+///  1. [enabled] — علَمُ `sync.hot_window.auto_evict` (مطفأٌ افتراضياً حتى م487).
+///  2. بوابةُ 24 ساعةً (`sync.auto_evict.last`) — لا إخلاءَ أكثرَ من مرةٍ يومياً.
+///  3. `evictCold` نفسه يفحص: القفلَ الماليَّ (م480) · الأفقَ الصفريَّ ·
+///     الصفوفِ النظيفةِ فقط · الجداولَ الثلاثةَ حصراً.
+///
+/// لا ترمي أبداً. تعيد `EvictResult`.
+EvictResult maybeAutoEvictAtBoot(LocalDb db,
+    {required bool enabled, Map<String, Object?>? cfg}) {
+  if (!enabled) return const EvictOk(0);
+  try {
+    final lastStr = '${getMetaValue(db, 'sync.auto_evict.last') ?? ''}';
+    final last = int.tryParse(lastStr) ?? 0;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    const dayMs = 24 * 60 * 60 * 1000;
+    if (last > 0 && nowMs - last < dayMs) {
+      return const EvictOk(0); // البوابةُ: مرةٌ كلَّ 24 ساعةً.
+    }
+  } catch (_) {}
+  EvictResult result;
+  try {
+    result = evictCold(db, enabled: true, cfg: cfg);
+  } catch (_) {
+    return const EvictOk(0);
+  }
+  // سجّل آخرَ تشغيلٍ (حتى لو صفر — البوابةُ تُحسب من آخرِ محاولةٍ).
+  try {
+    setMetaValue(db, 'sync.auto_evict.last', '${DateTime.now().millisecondsSinceEpoch}');
+  } catch (_) {}
+  return result;
+}
