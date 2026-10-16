@@ -363,13 +363,19 @@ class SupabaseTransport
   }
 
   /// م490 — البحثُ في أرشيفِ المرضى (`search_patients_paged`).
-  /// فارغةٌ عند الغيابِ أو التعذُّر — لا استثناءَ يصعد.
+  /// يدعم: هاتف (`phone`)، رقم ملف (`file`)، اسم (`name`).
+  /// البحثُ يشمل كلَّ العياداتِ. فارغةٌ عند الغيابِ أو التعذُّر.
   @override
-  Future<List<Map<String, Object?>>> searchPatientsArchive(String query) async {
+  Future<List<Map<String, Object?>>> searchPatientsArchive(
+    String query, {
+    String? kind,
+  }) async {
     try {
+      // كشفُ النوعِ تلقائياً إن لم يُمرَّر.
+      final k = kind ?? _detectArchiveKind(query);
       final data = await _rpc('search_patients_paged', {
         'p_q': query,
-        'p_kind': 'name',
+        'p_kind': k,
         'p_limit': 25,
       });
       if (data is List) {
@@ -382,6 +388,21 @@ class SupabaseTransport
     } catch (_) {
       return const [];
     }
+  }
+
+  /// م490 — كشفُ نوعِ البحثِ الأرشيفيِّ من النصِّ.
+  static String _detectArchiveKind(String query) {
+    final q = query.trim();
+    // هاتفٌ: يبدأ بصفرٍ أو + أو أرقامٌ طويلةٌ.
+    if (q.startsWith('0') || q.startsWith('+')) return 'phone';
+    final digits = q.replaceAll(RegExp(r'\D'), '');
+    if (digits.length >= 7 && digits.length == q.replaceAll(RegExp(r'\s'), '').length) {
+      return 'phone';
+    }
+    // رقمُ ملفٍّ: أحرفٌ لاتينيةٌ/أرقامٌ (نمطُ رقمِ الملفِّ).
+    if (RegExp(r'^[A-Za-z0-9\-_]{2,}$').hasMatch(q)) return 'file';
+    // الافتراضيُّ: اسمٌ.
+    return 'name';
   }
 
   /// م73 — تبليغ حالة الجهاز (مرة يومياً): يخبر الخادم بمؤشر هذا الجهاز

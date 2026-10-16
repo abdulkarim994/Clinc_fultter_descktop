@@ -1121,9 +1121,11 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
               ),
         ],
         // m490 - archive search section (below local results)
+        // البحثُ يشمل كلَّ العياداتِ: هاتفٌ + رقمُ ملفٍّ + اسمٌ.
         ArchiveSearchSection(
           localQuery: query,
           localResultCount: results.length,
+          phoneMode: phoneMode,
         ),
         const SizedBox(height: 12),
         // م154 — مدخل «إيراد التحاليل الثلاثية»: السجل الدائم انتقل من

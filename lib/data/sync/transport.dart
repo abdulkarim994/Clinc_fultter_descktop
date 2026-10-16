@@ -361,5 +361,11 @@ abstract interface class PatientArchiveSearch {
   /// بحثٌ عن المرضى في الأرشيفِ (`search_patients_paged`).
   /// تُعيد قائمةً من الخرائطِ (id, name, phone, ...).
   /// فارغةٌ عند الغياب أو التعذّر (لا ترمي).
-  Future<List<Map<String, Object?>>> searchPatientsArchive(String query);
+  ///
+  /// [kind]: 'phone' | 'file' | 'name' — يُكتشف تلقائياً إن لم يُمرَّر.
+  /// البحثُ يشمل **كلَّ العياداتِ** (لا قيدَ عيادةٍ).
+  Future<List<Map<String, Object?>>> searchPatientsArchive(
+    String query, {
+    String? kind,
+  });
 }

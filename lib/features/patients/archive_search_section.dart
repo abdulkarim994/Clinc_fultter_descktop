@@ -30,6 +30,7 @@ class ArchiveSearchSection extends ConsumerStatefulWidget {
     super.key,
     required this.localQuery,
     required this.localResultCount,
+    this.phoneMode = false,
   });
 
   /// نصُّ البحثِ المحليِّ الحاليُّ.
@@ -37,6 +38,9 @@ class ArchiveSearchSection extends ConsumerStatefulWidget {
 
   /// عددُ النتائجِ المحليةِ (لإظهارِ القسمِ عندَ الحاجةِ).
   final int localResultCount;
+
+  /// هل البحثُ المحليُّ بوضعِ الهاتفِ؟ (يُمرَّر للكشفِ الدقيقِ)
+  final bool phoneMode;
 
   @override
   ConsumerState<ArchiveSearchSection> createState() =>
@@ -68,8 +72,11 @@ class _ArchiveSearchSectionState
         });
         return;
       }
-      final results =
-          await (t as PatientArchiveSearch).searchPatientsArchive(q);
+      final results = await (t as PatientArchiveSearch).searchPatientsArchive(
+        q,
+        // تمريرُ النوعِ الصريحِ من وضعِ البحثِ المحليِّ (أدقُّ من الكشفِ).
+        kind: widget.phoneMode ? 'phone' : null,
+      );
       if (!mounted) return;
       setState(() {
         _state = ArchiveSearchState.done;
