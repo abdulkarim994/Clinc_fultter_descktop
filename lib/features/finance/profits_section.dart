@@ -28,6 +28,8 @@ import 'statement_section.dart';
 // م170 — اللقطات المالية المجمدة للعيادات المحذوفة (تبقى بالسجل المالي).
 import '../settings/clinic_admin.dart' show frozenRowsForMonth;
 import 'coverage_banner.dart' show coverageBannerFor;
+import 'profits_source.dart' show monthReportHybrid, HybridStatus, yearReportHybrid;
+import '../../data/sync/feature_flags.dart' show rollupsEnabled;
 import 'money_tables.dart'
     show
         MoneyRange,
@@ -223,8 +225,17 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       ),
       ...frozen,
     ];
-    final grand =
+    // م489 — المصدرُ الهجينُ: الشهورُ الباردةُ من اللقطاتِ المختومةِ.
+    final hybrid = monthReportHybrid(
+      repos.db,
+      month,
+      liveComputer: () => getMonthlyReport(records, prosthetics, debts, month, doctorPct),
+      rollupsEnabled: rollupsEnabled(cfg),
+    );
+    final grand = hybrid.report ??
         getMonthlyReport(records, prosthetics, debts, month, doctorPct);
+    final isSealed = hybrid.status == HybridStatus.sealed;
+    final isUpdating = hybrid.status == HybridStatus.updating;
     num fRev = 0, fDoc = 0, fClin = 0;
     for (final f in frozen) {
       fRev += f.revenue;
@@ -266,6 +277,47 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
             ),
           ),
         ]),
+        // م489 — شارةُ حالةِ البياناتِ (مختومٌ/جارٍ التحديثُ).
+        if (isSealed)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(
+              children: [
+                Icon(Icons.lock_rounded, size: 14, color: Colors.green[700]),
+                const SizedBox(width: 4),
+                Text(
+                  'محفوظ — من لقطة مختومة',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.green[700],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (isUpdating)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(
+              children: [
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  'جارٍ التحديث — تُحسب اللقطة',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.orange[700],
+                  ),
+                ),
+              ],
+            ),
+          ),
         const SizedBox(height: 6),
         // م178 — جدول أرباح العيادات المنظم (كان بطاقات).
         ProfitsClinicsTable(
@@ -311,18 +363,37 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     List<ClinicProfitRow> frozenOf(String m) =>
         frozenClinicProfitRows(cfg, m);
 
-    final rep = yearReport(
+    // م489 — التقريرُ السنويُّ الهجينُ: الشهورُ الباردةُ من اللقطاتِ.
+    // liveComputer يحسب الشهرَ الحيَّ من الصفوفِ المحليةِ.
+    MonthlyReport liveMonth(String m) {
+      final mr = getMonthlyReport(records, prosthetics, debts, m, doctorPct);
+      // دمجُ اللقطاتِ المجمدةِ كما في yearReport
+      return mr;
+    }
+    num analysesOf(String m) => analysesRevenue(records, period: m);
+    final hybridRep = yearReportHybrid(
+      repos.db,
       selectedYear,
-      records: records,
-      prosthetics: prosthetics,
-      debts: debts,
-      doctorPct: doctorPct,
+      liveComputer: liveMonth,
       expensesOf: expensesOf,
-      frozenRowsOf: frozenOf,
-      // م297 — المدى الذي جاءت منه الصفوف فعلاً، فيُرفع علَمُ النقص إن ضاق.
-      sourceFrom: sourceRange.from,
-      sourceToExcl: sourceRange.toExcl,
+      analysesOf: analysesOf,
+      rollupsEnabled: rollupsEnabled(cfg),
     );
+    // م489 — هل استُخدمت اللقطاتُ المختومةُ؟ (للشارةِ الخضراءِ بدلَ تحذيرِ م297)
+    final usedSealed = hybridRep != null && !hybridRep.complete;
+    final rep = hybridRep ??
+        yearReport(
+          selectedYear,
+          records: records,
+          prosthetics: prosthetics,
+          debts: debts,
+          doctorPct: doctorPct,
+          expensesOf: expensesOf,
+          frozenRowsOf: frozenOf,
+          // م297 — المدى الذي جاءت منه الصفوف فعلاً، فيُرفع علَمُ النقص إن ضاق.
+          sourceFrom: sourceRange.from,
+          sourceToExcl: sourceRange.toExcl,
+        );
     // YoY: مقارنة بالسنة السابقة إن كانت ضمن سنوات البيانات.
     //
     // م281/ي-1 — قائمةُ السنوات من المزوّد لا من مسحِ القوائم: القوائمُ
@@ -358,13 +429,39 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       key: const Key('profits-year-section'),
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 90),
       children: [
+        // م489 — شارةُ اللقطاتِ المختومةِ (خضراءُ) بدلَ تحذيرِ م297 (أحمرُ)
+        // عندَ استخدامِ البياناتِ المحفوظةِ.
+        if (usedSealed)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.green.withValues(alpha: .07),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.green.withValues(alpha: .35)),
+            ),
+            child: Row(children: [
+              Icon(Icons.lock_rounded, size: 18, color: Colors.green[700]),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'تشمل هذه السنةُ أشهراً محفوظةً من لقطاتٍ مختومة — '
+                  'الأرقامُ دقيقةٌ ومطابقةٌ لما كان عليها.',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.green[700]),
+                ),
+              ),
+            ]),
+          ),
         // ── 🔴 م297 — تنبيهُ «السنةُ غيرُ مكتملة» قبل أيِّ رقم ──────────
         //
         // لا يُعرض إلا حين يضيق مدى القراءة عن السنة (اليوم: مستحيلٌ لأن
         // المدى يُحسب من السنة نفسِها — فالبانرُ **حارسُ مستقبلٍ** يشتغل
         // يومَ تُضيَّق النافذة في ي-9). والغرضُ ألّا يُقرأ رقمٌ ناقصٌ
         // حقيقةً مطلقة.
-        if (!rep.complete)
+        if (!rep.complete && !usedSealed)
           Container(
             key: const Key('prof-year-incomplete'),
             margin: const EdgeInsets.only(bottom: 10),

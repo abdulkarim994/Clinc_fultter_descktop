@@ -53,6 +53,7 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/widgets/double_confirm.dart' show confirmDelete;
 import 'profile_actions.dart' show deletePatientData;
 import '../../core/theme/app_theme.dart' show BrandColors;
+import 'archive_search_section.dart' show ArchiveSearchSection;
 
 /// Capture before opening an editor. A display name / aggregated first phone is
 /// not an exact selection when several registry rows share that name. Leave
@@ -1119,6 +1120,13 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                 ),
               ),
         ],
+        // m490 - archive search section (below local results)
+        // البحثُ يشمل كلَّ العياداتِ: هاتفٌ + رقمُ ملفٍّ + اسمٌ.
+        ArchiveSearchSection(
+          localQuery: query,
+          localResultCount: results.length,
+          phoneMode: phoneMode,
+        ),
         const SizedBox(height: 12),
         // م154 — مدخل «إيراد التحاليل الثلاثية»: السجل الدائم انتقل من
         // الخزينة إلى السجلات (قرار المالك) — يظهر حين الميزة مفعّلة.

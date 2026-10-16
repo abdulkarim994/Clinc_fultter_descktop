@@ -89,9 +89,12 @@ String mergeRemoteRow(SyncContext ctx, String entity, Row? remote) {
   final local = getRowRaw(ctx.db, entity, id);
 
   // ── Field-level merge (PARALLEL, flag-gated) ─────────────────────────────
+  // م488-سرعة — تخطّي دمج الحقول عند عدم وجود صف محلي: لا تعارض يُحلّ،
+  // إنه إدخالٌ صافٍ من الخادم (حالة الإقلاع الأولي). يوفّر 3 عمليات SQL
+  // وحساب دمج معقّد لكل صف — حاسم مع 47 ألف مريض.
   final fmOn = isFieldMergeEnabled(entity);
   final fmVerify = isFieldMergeVerifyEnabled();
-  if (fmOn || fmVerify) {
+  if ((fmOn || fmVerify) && local != null) {
     try {
       final shadow = getShadow(ctx.db, entity, id);
       final plan = planFieldMerge(
