@@ -76,6 +76,7 @@ as $function$
 $function$;
 
 revoke execute on function public.month_fingerprints(text, text) from anon;
+revoke execute on function public.month_fingerprints(text, text) from public;
 grant execute on function public.month_fingerprints(text, text) to authenticated;
 
 NOTIFY pgrst, 'reload schema';

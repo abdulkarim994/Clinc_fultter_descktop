@@ -31,6 +31,7 @@ import '../../finance/money_tables.dart'
         scopedDebtReadsProvider,
         scopedMonthReadsProvider;
 import '../../finance/scoped_money_reads.dart' show prosCaseLinkTables;
+import '../../finance/coverage_banner.dart' show coverageBannerFor;
 import '../../finance/treasury_logic.dart';
 // م168 — رؤية الشهر المركزية للتحاليل (اختفاء شامل بعد تاريخ الإيقاف).
 import '../../settings/analyses3.dart' show triVisibleInMonth;
@@ -169,10 +170,14 @@ class _DesktopTreasuryScreenState
 
     // ── وضع «الإجمالي»: جدول واحد بعرضٍ مريح ─────────────────────────────
     if (totalsView) {
+      // م480 — حارسُ التغطيةِ للشهرِ المعروضِ.
+      final coverageBanner =
+          coverageBannerFor(ref, s.month, s.month, () {});
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header,
+          if (coverageBanner != null) coverageBanner,
           Expanded(
             child: Center(
               child: ConstrainedBox(
@@ -209,10 +214,14 @@ class _DesktopTreasuryScreenState
     }
 
     // ── وضع «التفصيل»: Master/Detail بنمط جدول المختبرات ─────────────────
+    // م480 — حارسُ التغطيةِ للشهرِ المعروضِ.
+    final coverageBanner =
+        coverageBannerFor(ref, s.month, s.month, () {});
     final master = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         header,
+        if (coverageBanner != null) coverageBanner,
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),

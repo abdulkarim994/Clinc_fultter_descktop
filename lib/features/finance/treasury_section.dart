@@ -37,6 +37,7 @@ import 'money_tables.dart'
         scopedDebtReadsProvider,
         scopedMonthReadsProvider;
 import 'scoped_money_reads.dart' show prosCaseLinkTables;
+import 'coverage_banner.dart' show coverageBannerFor;
 import 'treasury_logic.dart';
 import 'treasury_tables.dart';
 
@@ -101,6 +102,9 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
     final frozenRows = frozenRowsForMonth(cfg170, s.month);
     final frozenTot = frozenTotalsForMonth(cfg170, s.month);
 
+    // م480 — حارسُ التغطيةِ للشهرِ المعروضِ.
+    final coverageBanner = coverageBannerFor(ref, s.month, s.month, () {});
+
     return ListView(
       key: const Key('treasury-main'),
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 90),
@@ -128,6 +132,8 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
             onChanged: (v) => setState(() => _totalsView = v),
           ),
         ]),
+        // م480 — شريطُ التغطيةِ إن وُجد.
+        if (coverageBanner != null) coverageBanner,
         const SizedBox(height: 12),
 
         if (_totalsView)

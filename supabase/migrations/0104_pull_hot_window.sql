@@ -48,7 +48,7 @@ as $function$
   ),
   -- المرضى النشطون: من له سجل/تركيبة بتاريخ >= cutoff
   active_patients as (
-    select distinct s.id, s.payload
+    select distinct s.*
       from public.sync_rows s, cut
      where s.user_id = auth.uid()
        and s.entity = 'patients'
@@ -138,11 +138,11 @@ as $function$
     union
     select * from debt_parents
   )
-  select *
+  select all_rows.*
     from all_rows, cut
    where (p_after_entity is null or p_after_id is null
-          or (entity, id) > (p_after_entity, p_after_id))
-   order by entity, id
+          or (all_rows.entity, all_rows.id) > (p_after_entity, p_after_id))
+   order by all_rows.entity, all_rows.id
    limit (select lim from cut)
 $function$;
 
@@ -160,8 +160,10 @@ $function$;
 
 -- الأمان
 revoke execute on function public.pull_hot_window(integer, text, text, integer) from anon;
+revoke execute on function public.pull_hot_window(integer, text, text, integer) from public;
 grant execute on function public.pull_hot_window(integer, text, text, integer) to authenticated;
 revoke execute on function public.hot_window_watermark() from anon;
+revoke execute on function public.hot_window_watermark() from public;
 grant execute on function public.hot_window_watermark() to authenticated;
 
 -- إعادة تحميل المخطط

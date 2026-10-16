@@ -279,3 +279,25 @@ int evictFetched(LocalDb db,
 
   return n;
 }
+
+/// م485-ب — تنظيفُ الطبقةِ 2 عندَ الإقلاعِ ببوابةِ 24 ساعةً.
+///
+/// تُستدعى من `LocalDb.open` (مرةً لكلِّ إقلاع). تتحقق من `sync.evict_fetched.last`:
+/// إن مرَّت أقلُّ من 24 ساعةً على آخرِ تنظيفٍ تُعيد 0 فوراً دونَ عملٍ.
+/// [enabled] تُمرَّر من علَمِ النافذةِ الساخنةِ (مطفأٌ افتراضياً حتى م487).
+/// لا ترمي أبداً.
+int maybeEvictFetchedAtBoot(LocalDb db, {required bool enabled}) {
+  if (!enabled) return 0;
+  try {
+    final lastStr = '${getMetaValue(db, 'sync.evict_fetched.last') ?? ''}';
+    final last = int.tryParse(lastStr) ?? 0;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    const dayMs = 24 * 60 * 60 * 1000;
+    if (last > 0 && nowMs - last < dayMs) return 0; // البوابةُ: مرةٌ كلَّ 24 ساعةً.
+  } catch (_) {}
+  try {
+    return evictFetched(db, enabled: true);
+  } catch (_) {
+    return 0;
+  }
+}

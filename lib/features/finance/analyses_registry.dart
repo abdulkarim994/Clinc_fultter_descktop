@@ -38,6 +38,7 @@ import '../patients/patients_logic.dart'
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import 'analyses_filter.dart' show currentMonthTotal, filterAnalysesRows;
+import 'coverage_banner.dart' show coverageBannerFor;
 import 'finance_screen.dart' show financeRevProvider;
 import 'money_tables.dart' show moneyTablesProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -528,6 +529,9 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     final total = currentMonthTotal(visible, today: today);
     final det = staffAllowed('treasury.details');
 
+    // م480 — حارسُ التغطيةِ للشهرِ الحاليِّ (الإجماليُّ أدناه).
+    final coverageBanner = coverageBannerFor(ref, month, month, () {});
+
     // م187 — هوية حاوية «جدول الحركات» حرفياً: بيضاء مسطّحة بزوايا 12
     // وحدٍّ رقيق (بدل ارتفاع Card) — فتتطابق البطاقتان بصرياً.
     return Container(
@@ -584,6 +588,8 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
             // ── شريط الفلترة: بحث + طريقة الدفع + العيادة (تتركب معاً) ─────
             _filterBar(clinics),
             const SizedBox(height: 8),
+            // م480 — شريطُ التغطيةِ إن وُجد.
+            if (coverageBanner != null) coverageBanner,
             // ── الجسم: جدول سطح المكتب أو قائمة الهاتف المكثفة ─────────────
             if (visible.isEmpty)
               Padding(
