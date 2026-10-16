@@ -277,9 +277,10 @@ class SyncEngine {
       // م482 — النافذةُ الساخنةُ بدلاً منه إن كان العلَمُ مفعّلاً.
       // (العلَمُ مطفأٌ افتراضياً ⇒ سلوكُ م477 حرفياً حتى التفعيلِ.)
       try {
-        // TODO م482: تمريرُ hotWindowEnabled من الإعداداتِ عندَ التفعيلِ.
-        // حالياً مطفأٌ ⇒ runHotWindowBootstrap تعيد 0 فوراً.
-        final abHot = await runHotWindowBootstrap(ctx, enabled: false);
+        // م487 — مفعَّلٌ افتراضياً؛ الإعدادُ الصريحُ `false` مخرجُ طوارئ.
+        final cfg = ctx.repos.settings.get('app.config');
+        final hwOn = hotWindowEnabled(cfg is Map ? Map<String, Object?>.from(cfg) : null);
+        final abHot = await runHotWindowBootstrap(ctx, enabled: hwOn);
         final int ab;
         if (abHot > 0) {
           ab = abHot;

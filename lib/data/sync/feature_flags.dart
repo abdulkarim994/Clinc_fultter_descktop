@@ -147,15 +147,16 @@ bool isFieldMergeEnabled([String? entity]) {
 
 bool isFieldMergeVerifyEnabled() => syncFlags.fieldMergeVerify;
 
-/// م478-ب — أعلامُ النافذةِ الساخنة (كلُّها **مطفأةٌ** افتراضياً حتى م487).
-/// تُقرأ من إعداداتِ التطبيقِ (`sync.hot_window.*`) أو من `--dart-define`.
-/// لا سلوكَ جديدَ يُفعَّل في م478-ب: الأعلامُ بنيةٌ فقط.
+/// م478-ب — أعلامُ النافذةِ الساخنة.
+/// م487 — **مفعَّلةٌ افتراضياً** (الإصدارُ). تُقرأ من إعداداتِ التطبيقِ
+/// (`sync.hot_window.*`) أو من `--dart-define`. `false` الصريحُ مخرجُ طوارئ.
 
-/// `sync.hot_window.enabled` أو `--dart-define=HOT_WINDOW=1`. الافتراضي `false`.
+/// `sync.hot_window.enabled` أو `--dart-define=HOT_WINDOW=1`. الافتراضي `true` (م487).
 bool hotWindowEnabled(Map<String, Object?>? cfg) {
   const env = bool.fromEnvironment('HOT_WINDOW', defaultValue: false);
   if (env) return true;
   final v = cfg?['sync.hot_window.enabled'] ?? cfg?['hotWindowEnabled'];
+  if (v == null) return true; // م487: الغيابُ ⇒ مفعَّلٌ.
   return v == true || v == 1 || v == '1' || v == 'true';
 }
 
@@ -164,19 +165,21 @@ bool hotWindowEnabled(Map<String, Object?>? cfg) {
 /// نفسِه. القيمُ المسموحةُ `[3، 6]` والافتراضي 6 — حسب المصدرِ الواحد.
 int hotWindowMonths(Map<String, Object?>? cfg) => activePatientMonths(cfg);
 
-/// `sync.hot_window.rollups` — اللقطاتُ الماليةُ المختومة (تُبنى في م483).
-/// الافتراضي `false`.
+/// `sync.hot_window.rollups` — اللقطاتُ الماليةُ المختومة.
+/// الافتراضي `true` (م487).
 bool rollupsEnabled(Map<String, Object?>? cfg) {
   final v = cfg?['sync.hot_window.rollups'] ?? cfg?['rollupsEnabled'];
+  if (v == null) return true; // م487: الغيابُ ⇒ مفعَّلٌ.
   return v == true || v == 1 || v == '1' || v == 'true';
 }
 
 /// `sync.hot_window.auto_evict` — المُرحِّلُ التلقائيُّ للإخلاء (م486).
-/// الافتراضي `false`.
-/// ملاحظة: حتى عند تفعيلِه مستقبلاً، القفلُ الصلبُ في `eviction_lock.dart`
-/// يمنع أيَّ إخلاءٍ قبل م480 وبموافقةِ المالك.
+/// الافتراضي `true` (م487).
+/// ملاحظة: القفلُ الصلبُ في `eviction_lock.dart` يبقى الحارسَ النهائيَّ —
+/// لا إخلاءَ دونَ تغطيةٍ ماليةٍ موثوقةٍ أبداً.
 bool autoEvictEnabled(Map<String, Object?>? cfg) {
   final v = cfg?['sync.hot_window.auto_evict'] ?? cfg?['autoEvictEnabled'];
+  if (v == null) return true; // م487: الغيابُ ⇒ مفعَّلٌ.
   return v == true || v == 1 || v == '1' || v == 'true';
 }
 
@@ -190,16 +193,15 @@ int tier2TtlDays(Map<String, Object?>? cfg) {
 }
 
 /// م479 — `sync.statement.paged` — الكشفُ الماليُّ المحصورُ (المجاميعُ بـ SQL
-/// والصفوفُ بصفحاتٍ). الافتراضي `false`.
-///
-/// يُفعَّل **بعد** تطابقٍ ذهبيٍّ بالقرشِ 100% (`statement_paged_test.dart`)،
-///
-/// لأنّه يعالج خطراً قائماً (تجمّدُ الكشفِ على المدى الطويل). وإطفاؤُه يعيد
+/// والصفوفُ بصفحاتٍ).
+/// م487 — الافتراضي `true` (التطابقُ الذهبيُّ بالقرشِ 100% تحقق في م479).
+/// يعالج خطراً قائماً (تجمّدُ الكشفِ على المدى الطويل). وإطفاؤُه يعيد
 /// المسارَ الحاليَّ حرفياً.
 bool statementPagedEnabled(Map<String, Object?>? cfg) {
   const env = bool.fromEnvironment('STATEMENT_PAGED', defaultValue: false);
   if (env) return true;
   final v = cfg?['sync.statement.paged'] ?? cfg?['statementPagedEnabled'];
+  if (v == null) return true; // م487: الغيابُ ⇒ مفعَّلٌ.
   return v == true || v == 1 || v == '1' || v == 'true';
 }
 

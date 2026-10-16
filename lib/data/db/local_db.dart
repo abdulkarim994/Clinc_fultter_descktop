@@ -27,6 +27,7 @@ import '../sync/hlc.dart';
 import '../sync/coverage_guard.dart' show migrateOldEvictionLog;
 import '../sync/tier_lifecycle.dart'
     show maybeAutoEvictAtBoot, maybeEvictFetchedAtBoot;
+import '../sync/feature_flags.dart' show autoEvictEnabled, hotWindowEnabled;
 import 'bootstrap.dart';
 
 /// A database row / record travelling through repositories and the sync
@@ -83,18 +84,37 @@ class LocalDb {
       migrateOldEvictionLog(local);
     } catch (_) {}
     // م485-ب — تنظيفُ الطبقةِ 2 عندَ الإقلاعِ (بوابةُ 24 ساعةً).
-    // TODO م487: تمريرُ hotWindowEnabled من الإعداداتِ عندَ التفعيلِ.
-    // حالياً مطفأٌ ⇒ لا سلوكَ جديدَ حتى التفعيلِ.
+    // م487 — مفعَّلٌ افتراضياً؛ الإعدادُ الصريحُ `false` مخرجُ طوارئ.
     try {
-      maybeEvictFetchedAtBoot(local, enabled: false);
+      maybeEvictFetchedAtBoot(local,
+          enabled: hotWindowEnabled(_readAppConfig(local)));
     } catch (_) {}
     // م486 — المُرحِّلُ التلقائيُّ الهادئ (بوابةُ 24 ساعةً + كلُّ شروطِ الأمانِ).
-    // TODO م487: تمريرُ autoEvictEnabled من الإعداداتِ عندَ التفعيلِ.
-    // حالياً مطفأٌ ⇒ لا سلوكَ جديدَ حتى التفعيلِ.
+    // م487 — مفعَّلٌ افتراضياً؛ الإعدادُ الصريحُ `false` مخرجُ طوارئ.
     try {
-      maybeAutoEvictAtBoot(local, enabled: false);
+      maybeAutoEvictAtBoot(local,
+          enabled: autoEvictEnabled(_readAppConfig(local)));
     } catch (_) {}
     return local;
+  }
+
+  /// م487 — قراءةُ `app.config` من قاعدةِ البياناتِ مباشرةً (للأعلامِ عندَ الإقلاعِ).
+  /// تُعيد خريطةً فارغةً عندَ أيِّ فشلٍ ⇒ الأعلامُ الافتراضيةُ (مفعَّلةٌ) تسري.
+  static Map<String, Object?> _readAppConfig(LocalDb local) {
+    try {
+      final rows = local.db.select(
+        "SELECT data FROM sync_rows WHERE entity = 'settings' AND id = 'app.config' LIMIT 1",
+      );
+      if (rows.isEmpty) return const {};
+      final raw = rows.first['data'];
+      if (raw is String) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) return Map<String, Object?>.from(decoded);
+      } else if (raw is Map) {
+        return Map<String, Object?>.from(raw);
+      }
+    } catch (_) {}
+    return const {};
   }
 
   /// Wrap an already-open (bootstrapped) handle — used by tests.
