@@ -28,6 +28,8 @@ import '../sync/coverage_guard.dart' show migrateOldEvictionLog;
 import '../sync/tier_lifecycle.dart'
     show maybeAutoEvictAtBoot, maybeEvictFetchedAtBoot;
 import '../sync/feature_flags.dart' show autoEvictEnabled, hotWindowEnabled;
+import '../../features/finance/rollups_service.dart'
+    show maybeSealColdMonthsAtBoot;
 import 'bootstrap.dart';
 
 /// A database row / record travelling through repositories and the sync
@@ -94,6 +96,12 @@ class LocalDb {
     try {
       maybeAutoEvictAtBoot(local,
           enabled: autoEvictEnabled(_readAppConfig(local)));
+    } catch (_) {}
+    // م489 — ختمُ الأشهرِ الباردةِ (بوابةُ 24 ساعةً). يُبقي الأرباحَ القديمةَ
+    // مرئيةً من اللقطاتِ المختومةِ بعدَ إخلاءِ الصفوفِ.
+    try {
+      // لا ننتظر — الختمُ يعمل في الخلفيةِ.
+      maybeSealColdMonthsAtBoot(local);
     } catch (_) {}
     return local;
   }

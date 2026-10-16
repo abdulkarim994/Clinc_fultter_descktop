@@ -12,7 +12,9 @@
 library;
 
 import '../../data/db/local_db.dart';
-import 'profits_logic.dart' show MonthlyReport, YearReport;
+import '../../core/money.dart' show toCents, fromCents;
+import 'profits_logic.dart'
+    show MonthlyReport, YearReport, MonthProfitRow;
 import 'rollups_service.dart' show rollupFor;
 
 /// الأشهرُ الساخنةُ (داخلَ النافذةِ).
@@ -107,14 +109,71 @@ HybridMonthReport monthReportHybrid(
 
 /// م485 — تقريرُ سنةٍ هجينٌ: يجمع 12 شهراً (الساخنَ حياً والباردَ من اللقطاتِ).
 ///
-/// تعيد null إذا كان أيُّ شهرٍ في حالةِ «جارٍ التحديثُ».
+/// م489 — التنفيذُ الكاملُ:
+/// - الشهورُ الساخنةُ: `liveComputer(month)` (الحسابُ الحيُّ الكاملُ).
+/// - الشهورُ الباردةُ: اللقطةُ المختومةُ للإيراد/الطبيب/العيادة/المختبر،
+///   والمصروفاتُ والتحاليلُ من `expensesOf`/`analysesOf` إن توفرت (وإلا صفرٌ).
+/// - إن كان أيُّ شهرٍ باردٍ بلا لقطةٍ صالحةٍ: تُعيد null (جارٍ التحديثُ).
+/// - `complete=false` إذا اعتمد أيُّ شهرٍ على لقطةٍ (تنبيهُ م297).
 YearReport? yearReportHybrid(
   LocalDb db,
   String year, {
   required MonthlyReport Function(String month) liveComputer,
+  num Function(String month)? expensesOf,
+  num Function(String month)? analysesOf,
   bool rollupsEnabled = false,
 }) {
-  // TODO م485: التكاملُ الكاملُ مع YearReport يتطلب جمعَ 12 شهراً.
-  // حالياً: هيكلٌ أساسيٌّ.
-  return null;
+  // التراجعُ: مطفأٌ ⇒ null (المُستدعي يستخدم الحسابَ الحيَّ).
+  if (!rollupsEnabled) return null;
+
+  final months = <MonthProfitRow>[];
+  var revC = 0, docC = 0, clinC = 0, expC = 0, labC = 0, anaC = 0;
+  var usedSealed = false;
+
+  for (var i = 0; i < 12; i++) {
+    final m = '$year-${'${i + 1}'.padLeft(2, '0')}';
+    MonthlyReport rep;
+    if (_isHotMonth(m)) {
+      rep = liveComputer(m);
+    } else {
+      final rollup = rollupFor(db, m);
+      if (rollup == null) return null; // جارٍ التحديثُ
+      rep = rollup.report;
+      usedSealed = true;
+    }
+    final mRevC = toCents(rep.grandTotal);
+    final mDocC = toCents(rep.doctorTotal);
+    final mClinC = toCents(rep.clinicTotal);
+    final mLabC = toCents(rep.prosLabCost);
+    final mExpC = toCents(expensesOf?.call(m) ?? 0);
+    final mAnaC = toCents(analysesOf?.call(m) ?? 0);
+    months.add(MonthProfitRow(
+      month: m,
+      idx: i,
+      revenue: fromCents(mRevC),
+      doctor: fromCents(mDocC),
+      clinic: fromCents(mClinC),
+      expenses: fromCents(mExpC),
+      lab: fromCents(mLabC),
+      analyses: fromCents(mAnaC),
+    ));
+    revC += mRevC;
+    docC += mDocC;
+    clinC += mClinC;
+    expC += mExpC;
+    labC += mLabC;
+    anaC += mAnaC;
+  }
+  return YearReport(
+    year: year,
+    revenue: fromCents(revC),
+    doctor: fromCents(docC),
+    clinic: fromCents(clinC),
+    expenses: fromCents(expC),
+    lab: fromCents(labC),
+    analyses: fromCents(anaC),
+    months: months,
+    // م297 — إن اعتمدنا على لقطاتٍ فالمدى غيرُ مغطىً بالصفوفِ الحيةِ.
+    complete: !usedSealed,
+  );
 }
