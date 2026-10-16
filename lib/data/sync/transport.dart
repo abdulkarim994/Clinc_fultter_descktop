@@ -351,3 +351,15 @@ abstract interface class HotWindowTransport {
   /// آخرُ txid آمنٍ للالتزامِ (تُقرأ قبلَ بدءِ التمهيدِ لتثبيتِ اللقطةِ).
   Future<int> hotWindowWatermark();
 }
+
+/// م490 — قناةُ البحثِ في أرشيفِ المرضى.
+/// تبحث عن المرضى في الخادمِ (خارجَ النافذةِ الساخنةِ).
+/// الجلبُ الكاملُ عبر `fetchPatientHistory` الموجودةِ (تُمرَّر المعرفاتُ).
+/// الدمجُ المحليُّ كمريضٍ نشطٍ (تصحيحُ المالكِ: لا TTL مؤقتٌ —
+/// النافذةُ المتحركةُ (6 أشهر) تنظّف تلقائياً).
+abstract interface class PatientArchiveSearch {
+  /// بحثٌ عن المرضى في الأرشيفِ (`search_patients_paged`).
+  /// تُعيد قائمةً من الخرائطِ (id, name, phone, ...).
+  /// فارغةٌ عند الغياب أو التعذّر (لا ترمي).
+  Future<List<Map<String, Object?>>> searchPatientsArchive(String query);
+}

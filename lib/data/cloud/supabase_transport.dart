@@ -31,6 +31,7 @@ class SupabaseTransport
     implements
         SyncTransport,
         ArchiveTransport,
+        PatientArchiveSearch,
         TombstonePurge,
         AuditTransport,
         ErrorTransport,
@@ -356,6 +357,28 @@ class SupabaseTransport
         'p_name': name ?? '',
       });
       return _toPullRows(data);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م490 — البحثُ في أرشيفِ المرضى (`search_patients_paged`).
+  /// فارغةٌ عند الغيابِ أو التعذُّر — لا استثناءَ يصعد.
+  @override
+  Future<List<Map<String, Object?>>> searchPatientsArchive(String query) async {
+    try {
+      final data = await _rpc('search_patients_paged', {
+        'p_q': query,
+        'p_kind': 'name',
+        'p_limit': 25,
+      });
+      if (data is List) {
+        return data
+            .whereType<Map>()
+            .map((m) => Map<String, Object?>.from(m))
+            .toList();
+      }
+      return const [];
     } catch (_) {
       return const [];
     }
