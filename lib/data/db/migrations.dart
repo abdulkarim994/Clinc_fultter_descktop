@@ -631,8 +631,6 @@ bool _isDupCol(Object e) =>
   }
 
   // م484 — جدولُ اللقطاتِ الماليةِ الشهريةِ (محليٌّ فقط، ليس للمزامنةِ).
-  // المفتاحُ (scope, month) حيث scope = clinic_id أو 'all'.
-  // لا _dirty ولا txid — ذاكرةٌ مؤقتةٌ قابلةٌ لإعادةِ البناءِ.
   try {
     db.exec('''CREATE TABLE IF NOT EXISTS monthly_rollups (
       scope TEXT NOT NULL,
