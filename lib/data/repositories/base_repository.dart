@@ -14,6 +14,7 @@ library;
 import 'intent_row_merge.dart';
 import '../db/local_db.dart';
 import '../license/clinic_access.dart';
+import '../search/patient_index.dart' show patientIndexOnWrite;
 import '../sync/merge/row_fmeta.dart' show stampRowFields;
 import '../sync/tier_lifecycle.dart' show promoteFetchedPatient;
 
@@ -647,6 +648,8 @@ class BaseRepository {
     final stamped = withOwner(applyColumnAliases(record));
     final row = prepareForStorage(stamped, knownColumns);
     db.upsertRecord(tableName, row, knownColumns);
+    // م491 — فهرسُ المرضى يُحدَّث في منفذ الكتابة الوحيد (يقرأ المخزَّن).
+    if (tableName == 'patients') patientIndexOnWrite(db, '$id');
   }
 
   /// Partial update: merges updates into the existing record then upserts.
@@ -690,6 +693,12 @@ class BaseRepository {
           prepareForStorage(withOwner(applyColumnAliases(r)), knownColumns),
     ];
     db.bulkUpsert(tableName, rows, knownColumns);
+    // م491 — الدفعةُ تُفهرَس صفاً صفاً بعد معاملة الكتابة (قراءةُ المخزَّن).
+    if (tableName == 'patients') {
+      for (final r in rows) {
+        patientIndexOnWrite(db, '${r['id']}');
+      }
+    }
   }
 
   /// Soft-delete a record: writes a tombstone (`_deleted = 1`) stamped
@@ -715,6 +724,8 @@ class BaseRepository {
       final neverSynced = seqRow == null || seqRow['server_seq'] == null;
       if (!neverSynced) throw const SubscriptionReadOnlyException();
       db.execute('DELETE FROM $tableName WHERE id = ?', [id]);
+      // م491 — حذفٌ صلبٌ ⇒ يُطوى صفُّ الفهرس معه.
+      if (tableName == 'patients') patientIndexOnWrite(db, id);
       db.kickSync();
       return;
     }
@@ -736,6 +747,8 @@ class BaseRepository {
         final neverSynced = seqRow == null || seqRow['server_seq'] == null;
         if (neverSynced) {
           db.execute('DELETE FROM $tableName WHERE id = ?', [id]);
+          // م491 — حذفٌ صلبٌ ⇒ يُطوى صفُّ الفهرس معه.
+          if (tableName == 'patients') patientIndexOnWrite(db, id);
           db.kickSync();
           return;
         }

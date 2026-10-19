@@ -12,6 +12,7 @@ import '../../core/file_code.dart';
 import '../../core/utils/ar_normalize.dart';
 import '../db/local_db.dart';
 import '../license/clinic_access.dart' show SubscriptionReadOnlyException;
+import '../search/patient_index.dart' show searchPatientsIndexed;
 import '../sync/feature_flags.dart';
 import 'base_repository.dart';
 
@@ -713,6 +714,20 @@ class PatientsRepository extends BaseRepository {
       ],
     );
     return [for (final r in rows) '${r['nm']}'];
+  }
+
+  /// م491 — **البحثُ المحليُّ المفهرس**: بادئةُ الاسم المطبَّع (همزات/
+  /// تشكيل/تطويل)، أو بادئةُ رقم الملفّ، أو أيُّ جزءٍ من الهاتف (≥٣ أرقام).
+  ///
+  /// لا يمسح النافذةَ الساخنة: يقرأ `patient_index` الدائمَ فيجد القديمَ
+  /// والمُخلى معاً، بترتيب أُلفةٍ (اسم ← كود ← هاتف، والأحدثُ زيارةً أوّلاً)
+  /// وبلا تكرار. غيابُ الفهرس (قاعدةٌ قديمةٌ لم تُهاجَر بعد) = نتيجةٌ فارغة
+  /// والباقون على مسارهم.
+  List<Row> searchIndexed(String? query, {int limit = 10}) {
+    final q = query?.trim() ?? '';
+    if (q.isEmpty) return const [];
+    final rows = searchPatientsIndexed(db, q, limit: limit);
+    return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
   /// Search patients by name — FTS5 fast path with the normalised index,

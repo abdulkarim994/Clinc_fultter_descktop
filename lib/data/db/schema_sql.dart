@@ -519,7 +519,45 @@ abstract final class MigrationFlags {
   ///   🔴 وم380 **تمنع الانكسارَ مستقبلاً ولا تُصلح ما انكسر** — فهذا
   ///   الإصلاحُ لِما مضى، مرّةً واحدةً.
   static const phase382 = 'phase382_patient_name_column_repaired';
+
+  /// م491 — فهرسُ المرضى الدائم (اسم/هاتف/كود) بُني دفعةً واحدة.
+  static const patientIndex = 'm491_patient_index_built';
 }
+
+/// م491 — تعبيرُ تطبيعِ الاسم لفهرس المرضى: توأمُ `normalizeSearchName`
+/// (‏`arNorm` + حذفُ التطويل ـ) — يُبنى هنا مرّةً واحدةً للهجرة والاختبارات.
+String patientNameNormSql(String col) =>
+    "REPLACE(${arNormSql(col)},'ـ','')";
+
+/// م491 — **فهرسُ المرضى الدائم** (`patient_index`): جدولٌ محليٌّ مشتقٌّ
+/// دائمُ البقاء، خارج المزامنة وخارج الطبقات (لا يُخلى أبداً).
+///
+/// ## لماذا
+/// البحثُ المحليُّ كان يمسح النافذةَ الساخنة بمطابقةٍ ساذجة، فالسجلاتُ
+/// القديمة (أو المُخلاة) لا تُوجد إلا بالخادم — والكودُ لا يُبحَث أصلاً.
+/// الفهرسُ يخزّن الأعمدةَ الثلاثةَ المطبَّعة + آخرَ زيارة، فالبحثُ الثلاثيُّ
+/// يفهرَسُ كلُّه (بادئةُ اسمٍ، جزءُ هاتفٍ، بادئةُ كود).
+///
+/// ## التحديث
+/// **لا محفّزات SQL** (خلافاً لـ`patients_fts`/`patients_tri`): البناءُ
+/// دفعةً واحدةً في الهجرة، ثم تحديثٌ في منفذ الكتابة الوحيد (طبقة الريبو)
+/// بعد كل upsert/bulk/حذف — فلا مصدرُ حقيقةٍ ثانٍ يتقادم بلا علم.
+List<String> patientIndexStatements() => [
+      '''CREATE TABLE IF NOT EXISTS patient_index (
+           patient_id TEXT PRIMARY KEY,
+           name_norm TEXT NOT NULL DEFAULT '',
+           phone_norm TEXT NOT NULL DEFAULT '',
+           file_code_norm TEXT NOT NULL DEFAULT '',
+           last_visit TEXT,
+           updated_at TEXT DEFAULT (datetime('now'))
+         );''',
+      'CREATE INDEX IF NOT EXISTS idx_patient_index_name '
+          'ON patient_index(name_norm);',
+      'CREATE INDEX IF NOT EXISTS idx_patient_index_phone '
+          'ON patient_index(phone_norm);',
+      'CREATE INDEX IF NOT EXISTS idx_patient_index_code '
+          'ON patient_index(file_code_norm);',
+    ];
 
 /// م306/ي-5 — فهرسُ **الثلاثيات** لأسماء المرضى: بحثُ مقطعٍ في أيِّ موضع.
 ///

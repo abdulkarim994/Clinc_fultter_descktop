@@ -642,5 +642,33 @@ bool _isDupCol(Object e) =>
     w('م484 monthly_rollups table: $e');
   }
 
+  // ── 8) م491 — فهرسُ المرضى الدائم: بناءٌ دفعةً واحدةً ثم تحديثٌ في الريبو ─
+  //
+  // الجدولُ مشتقٌّ من `patients` (اسم/هاتف/كود مطبَّعة) ودائمُ البقاء: خارج
+  // المزامنة وخارج الطبقات (لا يُخلى). البناءُ هنا مرةً واحدةً ببوابة علم؛
+  // والتحديثُ بعده مسؤوليةُ منفذ الكتابة الوحيد في `BaseRepository`
+  // (`patientIndexOnWrite`) — لا محفّزات SQL كي لا يتسرّب التطبيع.
+  try {
+    for (final stmt in patientIndexStatements()) {
+      db.exec(stmt);
+    }
+    if (!db.flagExists(MigrationFlags.patientIndex)) {
+      db.exec('DELETE FROM patient_index;');
+      db.exec('''INSERT INTO patient_index
+        (patient_id, name_norm, phone_norm, file_code_norm, last_visit, updated_at)
+        SELECT id,
+               ${patientNameNormSql('name')},
+               ${arNormPhoneSql('phone')},
+               LOWER(TRIM(COALESCE(file_code, ''))),
+               last_visit,
+               datetime('now')
+          FROM patients
+         WHERE IFNULL(_deleted, 0) = 0;''');
+      db.setFlag(MigrationFlags.patientIndex);
+    }
+  } catch (e) {
+    w('م491 patient_index build: $e');
+  }
+
   return (syncColsPromoted: syncColsPromoted);
 }
