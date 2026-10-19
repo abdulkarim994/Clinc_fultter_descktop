@@ -529,6 +529,70 @@ Future<int> sealColdMonths(
   return sealed;
 }
 
+/// م494 — ختمٌ **فوريّ** لأشهرٍ محدَّدة (بلا بوابةِ ٢٤ ساعةً وبلا انتظارِ
+/// فتحِ شاشة): يُغلق «جاري التحديث» في الجلسةِ نفسِها.
+///
+/// * شهرٌ **فارغٌ مؤكَّدٌ من الخادم** (`fp.isEmpty`) وصفوفُه المحليةُ فارغةٌ =
+///   لقطةٌ صفريةٌ مختومةٌ — فلا تعلق سنةٌ كاملةٌ على شهرٍ بلا بياناتٍ أصلاً.
+///   وإن كان فيه صفوفٌ محليةٌ (تباعدٌ مشروعٌ) فلا يُلمس حتى يدفعه المزامن.
+/// * شهرٌ بصفوفٍ على الخادمِ فقط: يُجلَب مؤقتاً ويُحسب في الذاكرة (م484).
+///
+/// لا يرمي أبداً؛ يعيد عددَ المختومِ. `0` إن غابت القناةُ الخادمية.
+Future<int> sealMonthsNow(
+  SyncContext ctx, {
+  required Iterable<String> months,
+  MonthFingerprintsTransport? fingerprints,
+}) async {
+  final t = fingerprints ??
+      (ctx.transport is MonthFingerprintsTransport
+          ? ctx.transport as MonthFingerprintsTransport
+          : null);
+  if (t == null) return 0;
+
+  final db = ctx.db;
+  final need = <String>{};
+  for (final m in months) {
+    if (m.length == 7) need.add(m);
+  }
+  if (need.isEmpty) return 0;
+  final sorted = need.toList()..sort();
+  final doctorPct = _doctorPct(ctx);
+
+  List<MonthFingerprint> serverFps;
+  try {
+    final raw = await t.monthFingerprints(sorted.first, sorted.last);
+    serverFps = [for (final m in raw) MonthFingerprint.fromMap(m)];
+  } catch (_) {
+    return 0;
+  }
+
+  var sealed = 0;
+  for (final fp in serverFps) {
+    final month = fp.month;
+    if (!need.contains(month)) continue;
+    if (_isCurrent(db, month, fp)) continue; // مطابقةٌ بالفعل
+    if (_hasDirtyMonth(db, month)) continue; // صفٌّ متسخٌ ⇒ لا ختم
+    try {
+      if (fp.isEmpty) {
+        // إجماعُ الفراغ: الخادمُ يقول صفرَ صفٍّ، والجهازُ كذلك (بما فيها
+        // الشواهد) ⇒ لقطةٌ صفريةٌ صالحةٌ تُنهي «جاري التحديث» نهائياً.
+        if (!localFingerprint(db, month).isEmpty) continue;
+        final c = _computeLocal(db, month, doctorPct);
+        if (!internallyConsistent(c.report, c.rows)) continue;
+        _store(db, month, c.report, c.rows, fp);
+        sealed++;
+      } else if (await _sealMonth(ctx, month, fp, doctorPct)) {
+        sealed++;
+      }
+    } catch (_) {
+      /* شهرٌ عاطلٌ ⇒ تخطٍّ */
+    }
+    // م484 — تسليمُ الخيطِ بين الأشهرِ فلا يتجمّدُ إطار.
+    await Future<void>.delayed(Duration.zero);
+  }
+  return sealed;
+}
+
 /// م484 — جلبُ لقطةِ شهرٍ.
 MonthlyRollup? rollupFor(LocalDb db, String month, {String scope = 'all'}) {
   try {

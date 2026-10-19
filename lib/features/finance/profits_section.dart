@@ -14,12 +14,15 @@
 /// هذه نسخة الهاتف؛ الكمبيوتر له تخطيطه المخصص في profits_desktop.dart.
 library;
 
+import 'dart:async' show unawaited;
+
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart';
+import '../../data/finance/rollups_service.dart' show sealMonthsNow;
 import '../print/treatment_tables.dart' show formatNumber;
 import 'finance_screen.dart' show financeSectionAllowed;
 import 'profits_logic.dart';
@@ -68,6 +71,28 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
   late String view = widget.initialView;
   String selectedYear = '${DateTime.now().year}';
   int monthIdx = DateTime.now().month - 1;
+
+  /// م494 — أشهرٌ جُدول ختمُها في هذه الجلسة (فلا تكرارَ لنبضةِ الختم).
+  final Set<String> _sealKicked = {};
+
+  /// م494 — **الختمُ الفوريُّ**: يُغلق «جاري التحديث» في الجلسةِ نفسِها.
+  ///
+  /// شهرٌ على الخادمِ فقط ⇒ يُجلَب مؤقتاً ويُختم (م484)؛ شهرٌ فارغٌ مؤكَّدٌ ⇒
+  /// لقطةٌ صفريةٌ فلا تعلق سنةٌ كاملة. وبعد نجاحِ الختمِ يُعاد البناءُ فتقرأ
+  /// المصادرُ الهجينةُ اللقطاتِ الجديدة.
+  void _kickSealing(Iterable<String> months) {
+    if (!rollupsEnabled(ref.read(appConfigProvider))) return;
+    final fresh = <String>[
+      for (final m in months)
+        if (m.length == 7 && _sealKicked.add(m)) m,
+    ];
+    if (fresh.isEmpty) return;
+    final ctx = ref.read(syncContextProvider);
+    unawaited(() async {
+      final sealed = await sealMonthsNow(ctx, months: fresh);
+      if (sealed > 0 && mounted) setState(() {});
+    }());
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -246,6 +271,8 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
         getMonthlyReport(records, prosthetics, debts, month, doctorPct);
     final isSealed = hybrid.status == HybridStatus.sealed;
     final isUpdating = hybrid.status == HybridStatus.updating;
+    // م494 — باردٌ بلا لقطة ⇒ ختمٌ فوريٌّ (لا «جاري التحديث» أبديّ).
+    if (isUpdating) _kickSealing([month]);
     num fRev = 0, fDoc = 0, fClin = 0;
     for (final f in frozen) {
       fRev += f.revenue;
@@ -385,6 +412,8 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     final usedSealed = hyCur.status == HybridStatus.sealed;
     // م485 — شهرٌ باردٌ بلا لقطةٍ صالحةٍ ⇒ «جارٍ التحديثُ» مع الحسابِ الحي.
     final yearUpdating = hyCur.status == HybridStatus.updating;
+    // م494 — نبضةُ ختمٍ واحدةٌ لكلِّ الأشهرِ الباردةِ الناقصةِ في السنة.
+    if (yearUpdating) _kickSealing(hyCur.missingMonths);
     final rep = hyCur.report ??
         yearReport(
           selectedYear,

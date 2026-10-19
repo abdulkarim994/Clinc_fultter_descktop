@@ -129,6 +129,7 @@ class HybridYearReport {
     required this.report,
     required this.status,
     required this.year,
+    this.missingMonths = const [],
   });
 
   /// التقريرُ الكاملُ، أو null حين `updating` (شهرٌ باردٌ بلا لقطةٍ صالحةٍ)
@@ -136,6 +137,10 @@ class HybridYearReport {
   final YearReport? report;
   final HybridStatus status;
   final String year;
+
+  /// م494 — **كلُّ** الأشهرِ الباردةِ الناقصةِ (لا الواقفَ عندها فقط)،
+  /// فيبصمها المُستدعي دفعةً واحدةً عبر `sealMonthsNow` وتزول «جاري التحديث».
+  final List<String> missingMonths;
 }
 
 /// م485 — تقريرُ سنةٍ هجينٌ: يجمع 12 شهراً (الساخنَ حياً والباردَ من اللقطاتِ).
@@ -168,6 +173,24 @@ HybridYearReport yearReportHybrid(
     );
   }
 
+  // م494 — نجمع **كلَّ** الأشهرِ الباردةِ الناقصةِ دفعةً واحدة (لا الشهرَ
+  // الواقفَ عندها فقط)، فيُختم الجميعُ بنبضةٍ واحدةٍ وزوالُ «جاري التحديث».
+  final missing = <String>[];
+  for (var i = 0; i < 12; i++) {
+    final m = '$year-${'${i + 1}'.padLeft(2, '0')}';
+    if (_isHotMonth(m)) continue;
+    if (rollupFor(db, m) == null) missing.add(m);
+  }
+  if (missing.isNotEmpty) {
+    _scheduleSealing(db);
+    return HybridYearReport(
+      report: null,
+      status: HybridStatus.updating,
+      year: year,
+      missingMonths: missing,
+    );
+  }
+
   final months = <MonthProfitRow>[];
   var revC = 0, docC = 0, clinC = 0, expC = 0, labC = 0, anaC = 0;
   var usedSealed = false;
@@ -180,12 +203,14 @@ HybridYearReport yearReportHybrid(
     } else {
       final rollup = rollupFor(db, m);
       if (rollup == null) {
-        // شهرٌ باردٌ بلا لقطةٍ صالحةٍ: «جارٍ التحديثُ» + جدولةُ الختمِ.
+        // دفاعٌ ثانويٌّ (الفرزُ أعلاه يسبق الحلقة): «جارٍ التحديثُ» + جدولةُ
+        // الختمِ.
         _scheduleSealing(db);
         return HybridYearReport(
           report: null,
           status: HybridStatus.updating,
           year: year,
+          missingMonths: [m],
         );
       }
       rep = rollup.report;

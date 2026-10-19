@@ -30,10 +30,12 @@ library;
 import 'dart:convert';
 
 import '../db/local_db.dart';
+import '../finance/rollups_service.dart' show rollupFor;
 import 'context.dart' show SyncContext;
 import 'coverage_guard.dart' show clearEvictedMonth, logEvictedMonths;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'eviction_lock.dart';
+import 'feature_flags.dart' show rollupsEnabled;
 import 'pull.dart' show archiveHorizonKey, mergePage;
 import 'tier_lifecycle.dart' show markTiers;
 import 'transport.dart' show MonthFetchTransport, PullRow;
@@ -110,6 +112,24 @@ EvictResult evictColdSafe(
   // تأكيدُ حداثةِ الوسم قبل الحذف (لا يعتمد على وسمٍ قديم).
   markTiers(db, windowDays: windowDays);
 
+  // م494 — **البوابةُ الصارمة**: لا يُمحى شهرُ سجلاتٍ (بياناتٌ مالية) بلا
+  // لقطةِ أرباحٍ مختومةٍ صالحة. تعذّرُ الفحصِ ⇒ منعٌ (أمانٌ أوّلاً) — فلا
+  // يُمسّ صفٌّ. الجسرُ نفسُه في `auto_evictor` (بوابة ⑥) يُختم قبل الاستدعاء.
+  if (rollupsEnabled(cfg ?? const {})) {
+    final unsealed = _unsealedEvictMonths(db);
+    if (unsealed == null || unsealed.isNotEmpty) {
+      return const EvictOk(
+        0,
+        report: (
+          freed: 0,
+          perTable: <String, int>{},
+          months: <EvictedMonth>[],
+          stopped: 'noRollup',
+        ),
+      );
+    }
+  }
+
   final perTable = <String, int>{};
   final months = <String, EvictedMonth>{};
   var total = 0;
@@ -173,6 +193,32 @@ int _count(LocalDb db, String t) =>
             as num?)
         ?.toInt() ??
     0;
+
+/// م494 — أشهرُ جدولِ السجلاتِ التي سيُحذف منها صفٌّ فعلاً (نفسُ شرطِ الحذفِ
+/// أعلاه: `rn > 1` مع حرسِ البقاء) وليس لها لقطةُ أرباحٍ صالحة.
+///
+/// `null` = تعذّرَ الفحص ⇒ يُمنع الإخلاءُ احتياطاً ولا يُمسّ صف.
+List<String>? _unsealedEvictMonths(LocalDb db) {
+  try {
+    final spec = _spec('records');
+    final rows = db.query(
+      'SELECT DISTINCT substr(d0, 1, 7) m FROM ('
+      'SELECT ${spec.dateExpr} AS d0, '
+      'ROW_NUMBER() OVER (PARTITION BY ${spec.part} ORDER BY ${spec.order}) rn '
+      'FROM records WHERE ${spec.cold}'
+      ') WHERE rn > 1 AND d0 IS NOT NULL AND length(d0) >= 7',
+    );
+    final out = <String>[];
+    for (final r in rows) {
+      final m = '${r['m'] ?? ''}';
+      if (m.length != 7) continue;
+      if (rollupFor(db, m) == null) out.add(m);
+    }
+    return out;
+  } catch (_) {
+    return null;
+  }
+}
 
 /// مواصفةُ الحرس لكلِّ جدول: `part`=مفتاحُ البقاء · `order`=الأحدث ·
 /// `dateExpr`=استخراجُ الشهر · `cold`=شرطُ المرشّحين.

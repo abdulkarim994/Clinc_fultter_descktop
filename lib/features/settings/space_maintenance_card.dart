@@ -23,6 +23,7 @@ import '../../app/providers.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../data/db/local_db.dart' show LocalDb;
+import '../../data/finance/rollups_service.dart' show sealColdMonths;
 import '../../data/sync/eviction_lock.dart';
 import '../../data/sync/auto_evictor.dart' show autoEvictLastKey;
 import '../../data/sync/db_sync.dart' show getMetaValue;
@@ -148,6 +149,12 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
 
     setState(() => _busy = true);
     try {
+      // م494 — جسرُ الختم داخل بوابة الإخلاء: نبصم الأشهرَ الباردةَ الناقصةَ
+      // أولاً (جهازٌ باردٌ يُجلَب شهرُه مؤقتاً ويُختم)، فإن تعذّر (أوفلاين/
+      // بلا قناة) رفض الحارسُ الصارم ولم يُمحَ صفٌّ واحد.
+      try {
+        await sealColdMonths(ref.read(syncContextProvider));
+      } catch (_) {}
       final db = ref.read(localDbProvider);
       final cfg = Map<String, Object?>.from(ref.read(appConfigProvider) as Map);
       final result = evictColdSafe(db,
@@ -164,6 +171,9 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
       if (report != null && report.stopped == 'horizon') {
         showAppToast(context,
             'توقّفٌ ذاتيّ: الخادمُ بدأ أرشفةً — الإزاحةُ تتوقّف حمايةً للبيانات.');
+      } else if (report != null && report.stopped == 'noRollup') {
+        showAppToast(context,
+            'الإخلاءُ متوقّف: شهرٌ قديمٌ بلا لقطة أرباحٍ مختومة — افتح «الأرباح» ثم أعد المحاولة (لا يُمحى شيءٌ حتى تُختم).');
       } else if (result.freed == 0) {
         showAppToast(context, 'لم يُزَح شيء.');
       } else {
