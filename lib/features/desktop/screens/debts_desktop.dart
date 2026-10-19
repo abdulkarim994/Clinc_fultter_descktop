@@ -38,6 +38,7 @@ import '../../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../widgets/context_menu.dart' show CtxItem, showDesktopContextMenu;
 import '../widgets/split_view.dart' show DesktopSplitView, DetailHost;
 import '../../../core/widgets/app_toast.dart' show showAppToast;
+import '../../../data/sync/patient_search_session.dart';
 
 typedef _JMap = Map<String, Object?>;
 
@@ -54,8 +55,19 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
   _JMap? _selected;
   final _searchCtl = TextEditingController();
 
+  /// م492 — الجلسةُ الموحّدة: بطاقاتُ «من السيرفر» تحت صفِّ البحث (خفيفةٌ
+  /// لا تُكتب إلا بالضغط).
+  late final PatientSearchSession _session;
+
+  @override
+  void initState() {
+    super.initState();
+    _session = PatientSearchSession(ctx: ref.read(syncContextProvider));
+  }
+
   @override
   void dispose() {
+    _session.dispose();
     _searchCtl.dispose();
     super.dispose();
   }
@@ -290,7 +302,11 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
                         ),
                       ),
                     ),
-                    onChanged: (_) => setState(() {}),
+                    onChanged: (v) {
+                      setState(() {});
+                      // م492 — المسارُ الموحّد (مهلةُ الجلسة الداخلية 400مث).
+                      _session.update(v);
+                    },
                   ),
                 ),
               ),
@@ -328,6 +344,90 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
                 ),
               ],
             ],
+          ),
+          // م492 — بطاقاتُ البحثِ الموحّدِ الخفيفة (لا تُكتب إلا بالضغط).
+          ListenableBuilder(
+            listenable: _session,
+            builder: (context, _) {
+              final hits = _session.hits.where((h) => h.isServer).toList();
+              if (hits.isEmpty) return const SizedBox.shrink();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 6),
+                  for (final h in hits)
+                    Material(
+                      key: Key('desk-debt-server-hit-${h.id}'),
+                      color: BrandColors.surface2,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: BorderSide(color: BrandColors.line, width: .8),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () {
+                          _session.removeHit(h.id);
+                          openPatientProfileByName(
+                            context,
+                            ref,
+                            h.name,
+                            patientId: h.id,
+                          );
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          child: Row(
+                            children: [
+                              Icon(Icons.cloud_rounded,
+                                  size: 18, color: BrandColors.mut2),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  h.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              if (h.phone.trim().isNotEmpty)
+                                Text(
+                                  h.phone.trim(),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: BrandColors.mut2,
+                                  ),
+                                ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'من السيرفر',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: BrandColors.mut2,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_session.serverHasMore)
+                    Center(
+                      child: TextButton(
+                        key: const Key('desk-debt-search-more'),
+                        onPressed: () => _session.loadMore(),
+                        child: const Text(
+                          'عرض المزيد',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
           if (clinicFilter.isNotEmpty) ...[
             const SizedBox(height: 6),

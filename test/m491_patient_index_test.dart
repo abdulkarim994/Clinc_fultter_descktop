@@ -62,7 +62,7 @@ void main() {
     });
 
     test('الكود: قصٌّ وحالةٌ صغيرة', () {
-      expect(normalizeFileCode(' AB-12 '), 'ab-12');
+      expect(normalizeForCodePrefix(' AB-12 '), 'ab-12');
     });
   });
 

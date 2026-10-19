@@ -54,6 +54,8 @@ import '../../core/widgets/double_confirm.dart' show confirmDelete;
 import 'profile_actions.dart' show deletePatientData;
 import '../../core/theme/app_theme.dart' show BrandColors;
 import 'archive_search_section.dart' show ArchiveSearchSection;
+import '../../data/sync/patient_search_session.dart';
+import 'open_patient_profile.dart' show openPatientProfileByName;
 
 /// Capture before opening an editor. A display name / aggregated first phone is
 /// not an exact selection when several registry rows share that name. Leave
@@ -590,10 +592,9 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   /// المزوّد من الخارج عن تخلّفِه أثناء الكتابة، فلا تُمحى الحروفُ المكتوبةُ
   /// بإعادةِ رسمٍ تقع في نافذةِ المهلة.
   String _appliedQuery = '';
-  // م475/ه-2 — حالةُ البحث الخادميّ المقسَّم (صفحةٌ تالية · تحميلٌ · تغيّرٌ).
-  bool _serverLoading = false;
-  bool _serverHasMore = false;
-  String? _serverNext;
+  // م492 — الجلسةُ الموحّدة: محليٌّ مفهرسٌ فوراً (م491) ثم بطاقاتٌ خادميّةٌ
+  // خفيفةٌ بعد المهلة — تستبدلُ مساري م474/م475 القائمين (بحثٌ واحدٌ للكلّ).
+  late final PatientSearchSession _session;
 
   void _onSearchChanged(String _) {
     _searchDebounce?.cancel();
@@ -603,64 +604,22 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         if (!mounted) return;
         _appliedQuery = searchCtl.text;
         ref.read(patientSearchProvider.notifier).state = searchCtl.text;
-        // م474 — بحثٌ اسميٌّ باردٌ عند الغيابِ المحليِّ: نارٌ وانسيان —
-        // الدمجُ يُبلَّغ بالإسقاطِ فتُعاد القراءةُ تلقائياً (فيظهر المريضُ
-        // القديمُ في القائمةِ بلا انتظارِ سحبِ التاريخ). البواباتُ كلُّها
-        // (علم/شبكة/طول/غياب/لا-أرقام) داخلُ `searchColdByName` — وهنا
-        // مجرّدُ الإشعالِ بعد المهلةِ فلا نداءَ مع كلِّ حرف.
-        unawaited(_coldSearchIfMiss(searchCtl.text));
-        // م475/ه-2 — الصفحةُ الأولى للبحث الخادميّ المقسَّم (يتخطّاه المحرّك
-        // عند وجود نتائجَ محليةٍ أو غيابِ الشبكة/العلم). صفحةٌ جديدةٌ لكلِّ بحث.
-        _serverNext = null;
-        _serverHasMore = false;
-        unawaited(_serverSearchPage());
+        // م492 — المسارُ الموحّد: الجلسةُ تبحث محلياً فوراً (فهرس م491)،
+        // وتُشعِل الخادمَ بعد ~400مث إن قصر المحليُّ عن 10. البطاقاتُ
+        // الخادميّةُ خفيفةٌ لا تُكتب محلياً إلا بالضغط (م483).
+        _session.update(searchCtl.text);
       },
     );
   }
 
-  /// م474 — الغيابُ المحليُّ يُقاس على جدولِ المرضى، والباردُ يضيف فقط.
-  /// لا ترمي أبداً (كلُّ البواباتِ والالتقاطِ داخلَ المسار).
-  Future<void> _coldSearchIfMiss(String q) async {
-    try {
-      final repos = ref.read(reposProvider);
-      final local = repos.patients.searchByName(q);
-      await repos.patients.searchColdByName(q, local);
-    } catch (_) {/* سكوتٌ آمن — المحليُّ المعروضُ كما هو */}
-  }
-
-  /// م475/ه-2 — بحثٌ خادميٌّ مقسَّمٌ (اسم/هاتف/رقم ملف) عند الغياب المحلي،
-  /// يُدمَج محلياً ثم يُعاد بناءُ النتائج من المحلي (مسارٌ واحدٌ للعرض).
-  /// الصفحةُ التالية بـ[_serverNext]؛ لا ترمي أبداً.
-  Future<void> _serverSearchPage({bool more = false}) async {
-    final q = _appliedQuery.trim();
-    if (q.isEmpty) return;
-    if (_serverLoading) return;
-    // الغيابُ المحليُّ شرطُ البحث الخادميّ: وجودُ نتائجَ محليةٍ يكفي — لا
-    // سؤالَ للخادم مع كلِّ حرف (حكمُ م384/0097). صفحاتُ «عرض المزيد» تُسمح.
-    if (!more) {
-      try {
-        final local = ref.read(reposProvider).patients.searchByName(q);
-        if (local.isNotEmpty) return;
-      } catch (_) {
-        return;
-      }
-    }
-    final ctxSearch = q;
-    setState(() => _serverLoading = true);
-    try {
-      final engine = ref.read(syncEngineProvider);
-      final page = await engine.searchServerPatients(
-        query: q,
-        afterId: more ? _serverNext : null,
-      );
-      if (!mounted || ctxSearch != _appliedQuery.trim()) return;
-      setState(() {
-        _serverHasMore = page.hasMore;
-        _serverNext = page.lastId;
-      });
-    } catch (_) {/* سكوتٌ */} finally {
-      if (mounted) setState(() => _serverLoading = false);
-    }
+  /// م492 — الضغطُ على بطاقة بحثٍ موحّدة (محليّةٍ مفقودةٍ من نتائج البوابة
+  /// أو خادميّةٍ خفيفة): يُفتح الملفُّ بالمسار القائم نفسه
+  /// [openPatientProfileByName] — والجلبُ الكاملُ عنده (نارٌ وانسيان).
+  /// والبطاقةُ الخادميّةُ تُزال فوراً لأنّ الفتحَ سيُدمج الصفَّ محلياً فتظهر
+  /// في القائمة المحليّة بدلَها — فلا بطاقةَ عالقةٌ مزدوجة.
+  void _openHit(PatientSearchHit h) {
+    if (h.isServer) _session.removeHit(h.id);
+    openPatientProfileByName(context, ref, h.name, patientId: h.id);
   }
 
   @override
@@ -668,11 +627,13 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     super.initState();
     _appliedQuery = ref.read(patientSearchProvider);
     searchCtl = TextEditingController(text: _appliedQuery);
+    _session = PatientSearchSession(ctx: ref.read(syncContextProvider));
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _session.dispose();
     searchFocus.dispose();
     searchCtl.dispose();
     super.dispose();
@@ -985,40 +946,44 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             ),
           ],
         ),
-        // م475/ه-2 — زرّ «عرض المزيد» للنتائج الخادميّة المقسَّمة.
-        if (query.trim().isNotEmpty && _serverHasMore && !_serverLoading)
-          Center(
-            child: TextButton(
-              key: const Key('server-search-more'),
-              onPressed: () => _serverSearchPage(more: true),
-              child: const Text('عرض المزيد من الخادم'),
-            ),
-          ),
         // ── نتائج البحث الشامل — مباشرة تحت الشريط (v56). ──
-        if (query.trim().isNotEmpty) ...[
-          const SizedBox(height: 8),
-          if (results.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(18),
-              child: Center(
-                child: _serverLoading
-                    ? const SizedBox(
-                        key: Key('server-search-loading'),
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(
-                        'لا توجد نتائج',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: GlassColors.of(context).mut2,
+        // م492 — تحت مستمع الجلسة الموحّدة: المحليُّ المفقودُ من نتائج
+        // البوابة (فهرس م491: هاتف/كود/اسم) ثم بطاقاتُ الخادم، كلُّها
+        // بمعرّفٍ واحدٍ بلا تكرار. البطاقةُ خفيفةٌ ولا تُكتب إلا بالضغط.
+        if (query.trim().isNotEmpty)
+          ListenableBuilder(
+            listenable: _session,
+            builder: (context, _) {
+              final localIds = <String>{
+                for (final r in results)
+                  if (r.agg.identity.isNotEmpty) r.agg.identity,
+              };
+              final extraHits = _session.hits
+                  .where((h) => !localIds.contains(h.id))
+                  .toList();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 8),
+                  if (results.isEmpty &&
+                      extraHits.isEmpty &&
+                      _session.serverFinished &&
+                      !_session.serverBusy &&
+                      !_session.serverHasMore)
+                    Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Center(
+                        child: Text(
+                          'لا توجد نتائج',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: GlassColors.of(context).mut2,
+                          ),
                         ),
                       ),
-              ),
-            )
-          else
-            for (final r in results)
+                    )
+                  else
+                    for (final r in results)
               Card(
                 margin: const EdgeInsets.symmetric(vertical: 3),
                 child: ListTile(
@@ -1119,7 +1084,37 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                   },
                 ),
               ),
-        ],
+                  for (final h in extraHits)
+                    _ServerHitCard(
+                      key: Key('server-hit-${h.id}'),
+                      hit: h,
+                      onTap: () => _openHit(h),
+                    ),
+                  if ((extraHits.isNotEmpty || results.isEmpty) &&
+                      (_session.serverBusy || !_session.serverFinished))
+                    const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Center(
+                        child: SizedBox(
+                          key: Key('server-search-loading'),
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    ),
+                  if (_session.serverHasMore)
+                    Center(
+                      child: TextButton(
+                        key: const Key('server-search-more'),
+                        onPressed: () => _session.loadMore(),
+                        child: const Text('عرض المزيد من الخادم'),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
         // m490 - archive search section (below local results)
         // البحثُ يشمل كلَّ العياداتِ: هاتفٌ + رقمُ ملفٍّ + اسمٌ.
         ArchiveSearchSection(
@@ -1362,6 +1357,10 @@ class ClinicPatientsScreen extends ConsumerStatefulWidget {
 class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   final searchCtl = TextEditingController();
 
+  /// م492 — الجلسةُ الموحّدة لقائمة العيادة: بطاقاتُ الخادم الخفيفةُ تحت
+  /// صفِّ البحث (لا تُكتب إلا بالضغط — كباقي المربّعات).
+  late final PatientSearchSession _session;
+
   /// م263/ج-3 — مهلةُ بحثٍ في **قائمة مرضى العيادة**.
   ///
   /// بعد تذكير الصفوف (ج-1) لم تعد كلُّ ضغطةِ مفتاحٍ تبني الصفوفَ من جديد،
@@ -1382,6 +1381,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       () {
         if (!mounted) return;
         setState(() => _query = searchCtl.text);
+        // م492 — محليٌّ مفهرسٌ فوراً + بطاقاتُ الخادم بعد ~400مث إن قصر.
+        _session.update(searchCtl.text);
       },
     );
   }
@@ -1432,11 +1433,13 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   void initState() {
     super.initState();
     _listCtl.addListener(_onListScroll);
+    _session = PatientSearchSession(ctx: ref.read(syncContextProvider));
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _session.dispose();
     _listCtl.dispose();
     searchCtl.dispose();
     super.dispose();
@@ -1757,6 +1760,79 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
           ),
         ),
         const SizedBox(height: 6),
+
+        // م492 — «من السيرفر»: بطاقاتُ البحث الموحّد الخفيفة (فوق القائمة).
+        ListenableBuilder(
+          listenable: _session,
+          builder: (context, _) {
+            final hits = _session.hits.where((h) => h.isServer).toList();
+            if (hits.isEmpty) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final h in hits)
+                    Card(
+                      margin: const EdgeInsets.symmetric(vertical: 3),
+                      child: ListTile(
+                        key: Key('cp-server-hit-${h.id}'),
+                        dense: true,
+                        leading: const Icon(Icons.cloud_rounded, size: 20),
+                        title: Text(
+                          h.name,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        subtitle: () {
+                          final sub = <String>[
+                            if (h.phone.trim().isNotEmpty) h.phone.trim(),
+                            if (h.fileCode.trim().isNotEmpty)
+                              h.fileCode.trim(),
+                          ].join(' • ');
+                          return sub.isEmpty
+                              ? null
+                              : Text(
+                                  sub,
+                                  style: const TextStyle(fontSize: 11),
+                                );
+                        }(),
+                        trailing: _session.serverBusy
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text(
+                                'من السيرفر',
+                                style: TextStyle(fontSize: 10.5),
+                              ),
+                        onTap: () {
+                          _session.removeHit(h.id);
+                          _openProfile(h.name, phone: h.phone, identity: h.id);
+                        },
+                      ),
+                    ),
+                  if (_session.serverHasMore)
+                    Center(
+                      child: TextButton(
+                        key: const Key('cp-search-more'),
+                        onPressed: () => _session.loadMore(),
+                        child: const Text(
+                          'عرض المزيد',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
 
         // ── م75 — شريط التحديد المتعدد (يظهر في وضع التحديد فقط) ──
         if (selectMode) _selectionBar(filtered),
@@ -2628,3 +2704,96 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
 
 /// نبضة القفز للرئيسية — تلتقطها الصدفة (كسر الاستيراد الدائري).
 final homeJumpProvider = StateProvider<int>((ref) => 0);
+
+/// م492 — بطاقةُ نتيجةٍ موحّدةٍ خفيفة (من الجلسة: فهرس م491 أو الخادم).
+///
+/// 🔴 خفيفةٌ عمداً: لا تقرأ شيئاً ولا تكتب شيئاً — بلدغتها يُفتح الملفُّ
+/// بالمسار القائم ([openPatientProfileByName]) فيُجلب الباقي عند الطلب.
+class _ServerHitCard extends StatelessWidget {
+  const _ServerHitCard({super.key, required this.hit, required this.onTap});
+
+  final PatientSearchHit hit;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final sub = <String>[
+      if (hit.phone.trim().isNotEmpty) hit.phone.trim(),
+      if (hit.fileCode.trim().isNotEmpty) hit.fileCode.trim(),
+    ].join(' • ');
+    return Material(
+      color: GlassColors.of(context).surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: GlassColors.of(context).line, width: .8),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 15,
+                backgroundColor:
+                    GlassColors.of(context).brand600.withValues(alpha: .12),
+                child: Icon(
+                  Icons.person_search_rounded,
+                  size: 16,
+                  color: GlassColors.active(context)
+                      ? GlassColors.of(context).brandIcon
+                      : GlassColors.of(context).brand600,
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      hit.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (sub.isNotEmpty)
+                      Text(
+                        sub,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: GlassColors.of(context).mut2,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (hit.isServer)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color:
+                        GlassColors.of(context).brand600.withValues(alpha: .1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'من السيرفر',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: GlassColors.of(context).brandText,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -9,7 +9,11 @@
 ///     مع ترقيم keyset على (txid, server_seq)
 library;
 
-import '../../core/utils/ar_normalize.dart' show normPhone;
+import '../../core/search/normalize.dart'
+    show
+        normalizeForCodePrefix,
+        normalizeSearchName,
+        normalizeSearchPhone;
 import 'hlc.dart' show isNewer, kMaxClockDriftMs;
 import 'transport.dart';
 
@@ -421,8 +425,10 @@ class FakeSyncServer
     return out;
   }
 
-  /// م475/ه-2 — نظيرُ `search_patients_paged` بدلالته حرفياً: الاسمُ احتواءٌ
-  /// بلا حساسيةِ حالة، والهاتفُ بالتطبيع، ورقمُ الملفِّ بالبادئة، keyset على id.
+  /// م492 — نظيرُ `search_patients_paged` بدلالة 0107 الموحّدة حرفياً:
+  /// المسارات الثلاثة تُدمَج بغضّ النظر عن `kind` (يبقى للتوافق): بادئةُ
+  /// الاسمِ المطبَّع، **أيُّ جزءٍ** من الهاتف المطبَّع (≥3 أرقام)، بادئةُ
+  /// الكود المطبَّع — بهذا الترتيب الفعلي تظهر البطاقةُ الصحيحة أولاً.
   @override
   Future<List<PullRow>> searchPatientsPaged({
     required String kind,
@@ -437,25 +443,23 @@ class FakeSyncServer
     final byId = rows['patients'] ?? const <String, SrvRow>{};
     final ids = byId.keys.toList()..sort();
     final out = <PullRow>[];
-    final qDigits = normPhone(q);
+    final qName = normalizeSearchName(q);
+    final qDigits = normalizeSearchPhone(q);
+    final qCode = normalizeForCodePrefix(q);
     for (final id in ids) {
       if (afterId != null && id.compareTo(afterId) <= 0) continue;
       final r = byId[id]!;
       if (r.deleted) continue;
-      bool hit;
-      switch (kind) {
-        case 'phone':
-          hit = qDigits.isNotEmpty &&
-              normPhone('${r.payload['phone'] ?? ''}') == qDigits;
-        case 'file':
-          hit = '${r.payload['file_code'] ?? ''}'
-              .toUpperCase()
-              .startsWith(q.toUpperCase());
-        default:
-          hit = '${r.payload['name'] ?? ''}'
-              .toLowerCase()
-              .contains(q.toLowerCase());
-      }
+      final hit = (q.length >= 2 &&
+              qName.isNotEmpty &&
+              normalizeSearchName('${r.payload['name'] ?? ''}')
+                  .startsWith(qName)) ||
+          (qDigits.length >= 3 &&
+              normalizeSearchPhone('${r.payload['phone'] ?? ''}')
+                  .contains(qDigits)) ||
+          (q.length >= 2 &&
+              normalizeForCodePrefix('${r.payload['file_code'] ?? ''}')
+                  .startsWith(qCode));
       if (!hit) continue;
       out.add(PullRow(
         entity: 'patients',

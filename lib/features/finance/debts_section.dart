@@ -24,6 +24,7 @@ import '../../app/data_revision.dart' show bumpDataRevision;
 import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart';
 import '../../core/widgets/double_confirm.dart';
+import '../../data/sync/patient_search_session.dart';
 import '../archive/month_stats.dart' show sortByDateNewest;
 import '../patients/open_patient_profile.dart' show openPatientProfileByName;
 import '../patients/patients_logic.dart' show navIdentityOf;
@@ -51,6 +52,17 @@ class DebtsSection extends ConsumerStatefulWidget {
 
 class _DebtsSectionState extends ConsumerState<DebtsSection> {
   final searchCtl = TextEditingController();
+
+  /// م492 — جلسةُ البحث الموحّدة: بطاقاتُ «من السيرفر» للبحث الجاري (خفيفةٌ
+  /// لا تُكتب إلا بالضغط) — فوق نفس حقل البحث بلا تغييرِ دلالةِ تصفية الديون.
+  late final PatientSearchSession _session;
+
+  @override
+  void initState() {
+    super.initState();
+    _session = PatientSearchSession(ctx: ref.read(syncContextProvider));
+  }
+
   // v55 — حبوب «نشطة/مسددة/الكل» أُزيلت: المسددة تختفي تلقائياً
   // والقائمة نشطة دائماً.
   // v54 — البطاقات مطوية افتراضياً: التفاصيل تُفتح بالنقر على الرأس.
@@ -58,6 +70,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _session.dispose();
     searchCtl.dispose();
     super.dispose();
   }
@@ -86,6 +99,9 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
       () {
         if (!mounted) return;
         setState(() => _query = searchCtl.text);
+        // م492 — الجلسةُ الموحّدة: محليٌّ مفهرسٌ فوراً + بطاقاتُ الخادمِ
+        // بعد ~400مث (لا تُكتب إلا بالضغط — كبقيّة المربّعات).
+        _session.update(searchCtl.text);
       },
     );
   }
@@ -292,6 +308,86 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
         ],
       ),
       const SizedBox(height: 8),
+
+      // م492 — «من السيرفر»: بطاقاتُ بحثٍ موحّدةٌ خفيفةٌ فوق قائمة الديون.
+      // محليٌّ آخرُ يظهر في الجلسة لا يُعرض هنا (قائمتُه المحليّة أعلاه)،
+      // وما يُعرض لا يُكتب في القاعدة أبداً — الفتحُ وحدَه يجلب (م483).
+      ListenableBuilder(
+        listenable: _session,
+        builder: (context, _) {
+          final hits = _session.hits.where((h) => h.isServer).toList();
+          if (hits.isEmpty) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final h in hits)
+                  Card(
+                    margin: const EdgeInsets.symmetric(vertical: 3),
+                    child: ListTile(
+                      key: Key('debt-server-hit-${h.id}'),
+                      dense: true,
+                      leading: const Icon(
+                        Icons.cloud_rounded,
+                        size: 20,
+                      ),
+                      title: Text(
+                        h.name,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: () {
+                        final sub = <String>[
+                          if (h.phone.trim().isNotEmpty) h.phone.trim(),
+                          if (h.fileCode.trim().isNotEmpty) h.fileCode.trim(),
+                        ].join(' • ');
+                        return sub.isEmpty
+                            ? null
+                            : Text(
+                                sub,
+                                style: const TextStyle(fontSize: 11),
+                              );
+                      }(),
+                      trailing: _session.serverBusy
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text(
+                              'من السيرفر',
+                              style: TextStyle(fontSize: 10.5),
+                            ),
+                      onTap: () {
+                        _session.removeHit(h.id);
+                        openPatientProfileByName(
+                          context,
+                          ref,
+                          h.name,
+                          patientId: h.id,
+                        );
+                      },
+                    ),
+                  ),
+                if (_session.serverHasMore)
+                  Center(
+                    child: TextButton(
+                      key: const Key('debt-search-more'),
+                      onPressed: () => _session.loadMore(),
+                      child: const Text(
+                        'عرض المزيد',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
 
       // ── شارة فلتر العيادة ──
       if (clinicFilter.isNotEmpty) ...[

@@ -26,5 +26,9 @@ String normalizeSearchName(String? s) => arNorm(s).replaceAll(kTatweel, '');
 /// والأصفار البادئة — `normPhone` نفسُها (المصدرُ الوحيد الموثَّق للهاتف).
 String normalizeSearchPhone(Object? s) => normPhone(s);
 
-/// تطبيعُ رقم الملفّ: قصُّ فراغات + حالة أحرف صغيرة (بادئةً تُطابَق).
-String normalizeFileCode(String? s) => (s ?? '').trim().toLowerCase();
+/// تطبيعُ بادئةِ رقم الملفّ: قصُّ فراغات + حالة أحرف صغيرة.
+///
+/// 🔴 اسمٌ مختلفٌ عن `core/file_code.dart#normalizeFileCode` عن قصد: ذاك
+/// **يتحقّق** من رقمٍ كاملٍ ويعيد null لغير الصالح، وهذا يُطبّع بادئةً
+/// جزئيةً للبحث — فلا يلتبس الاستعمالان عند اجتماعهما في ملفٍّ واحد.
+String normalizeForCodePrefix(String? s) => (s ?? '').trim().toLowerCase();

@@ -46,7 +46,7 @@ void patientIndexOnWrite(LocalDb db, String patientId) {
         patientId,
         normalizeSearchName('${row['name'] ?? ''}'),
         normalizeSearchPhone(row['phone']),
-        normalizeFileCode('${row['file_code'] ?? ''}'),
+        normalizeForCodePrefix('${row['file_code'] ?? ''}'),
         row['last_visit'],
       ],
     );
@@ -68,7 +68,7 @@ List<Row> searchPatientsIndexed(
   if (q.isEmpty || limit <= 0) return const [];
 
   final nq = normalizeSearchName(q);
-  final cq = normalizeFileCode(q);
+  final cq = normalizeForCodePrefix(q);
   final pq = normalizeSearchPhone(q);
 
   final oc = db.ownerClause();
