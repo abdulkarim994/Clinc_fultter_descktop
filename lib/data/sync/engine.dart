@@ -26,7 +26,12 @@ import 'active_bootstrap.dart' show runActiveBootstrap;
 import 'hot_window_bootstrap.dart' show runHotWindowBootstrap;
 import 'server_search.dart' show ServerSearchPage, fetchServerSearchPage;
 import 'recent_bootstrap.dart' show runRecentBootstrap, runTailBootstrap;
-import 'transport.dart' show ColdPatientReadTransport, PullRow;
+import 'transport.dart'
+    show
+        ColdPatientReadTransport,
+        EntityRangeFetchTransport,
+        MonthFetchTransport,
+        PullRow;
 
 const timerMs = 30 * 1000;
 const idlePollMaxMs = 5 * 60 * 1000;
@@ -521,6 +526,76 @@ class SyncEngine {
       } finally {
         coldHistoryInFlight.remove(memKey);
       }
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// م493 — جلبُ نطاقٍ تاريخيّ عند الطلب (الكشفُ/الخزينةُ/السدادات):
+  /// صفحاتٌ keyset على `(date, id)` من الخادم تُدمَج بالمسار نفسه (محايدةُ
+  /// التكرار — فإعادةُ الجلبِ آمنة)، بسقفِ صفحاتٍ يحمي من نطاقٍ فسيح.
+  /// يعيد عددَ ما دُمج. **لا يرمي أبداً** ويعيد 0 عند أيِّ عطل.
+  Future<int> fetchRangeNow({
+    required String entity,
+    required String from,
+    required String to,
+    int pageLimit = 500,
+    int maxPages = 16,
+  }) async {
+    try {
+      if (from.isEmpty || to.isEmpty) return 0;
+      if (!ctx.isOnline()) return 0;
+      final t = ctx.transport;
+      if (t is! EntityRangeFetchTransport) return 0;
+      final rt = t as EntityRangeFetchTransport;
+      String? afterDate;
+      String? afterId;
+      var merged = 0;
+      for (var page = 0; page < maxPages; page++) {
+        final rows = await rt.fetchEntityRange(
+          entity,
+          from: from,
+          to: to,
+          afterDate: afterDate,
+          afterId: afterId,
+          limit: pageLimit,
+        );
+        if (rows.isEmpty) break;
+        merged += mergePage(ctx, rows);
+        final last = rows.last;
+        afterDate = '${last.payload['date'] ?? ''}';
+        afterId = last.id;
+        if (rows.length < pageLimit) break;
+      }
+      if (merged > 0) {
+        _notifyProjection((merged: merged, reason: 'range-fetch'));
+      }
+      return merged;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// م493 — جلبُ شهرٍ عند الطلب (الخزينةُ: سجلاتٌ/تركيباتٌ/مصروفات) عبر
+  /// قناة الشهر القائمة (`fetch_entity_month`، م472) بنفس الدمجِ المحايد.
+  /// يعيد عددَ ما دُمج. **لا يرمي أبداً** ويعيد 0 عند أيِّ عطل.
+  Future<int> fetchMonthNow({
+    required String entity,
+    required String month,
+  }) async {
+    try {
+      if (month.isEmpty) return 0;
+      if (!ctx.isOnline()) return 0;
+      final t = ctx.transport;
+      if (t is! MonthFetchTransport) return 0;
+      final rows =
+          await (t as MonthFetchTransport).fetchEntityMonth(entity, month);
+      if (rows.isEmpty) return 0;
+      final merged = mergePage(ctx, rows);
+      if (merged > 0) {
+        _notifyProjection((merged: merged, reason: 'month-fetch'));
+      }
+      return merged;
     } catch (_) {
       return 0;
     }

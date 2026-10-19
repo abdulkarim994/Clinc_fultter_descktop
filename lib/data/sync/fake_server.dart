@@ -50,6 +50,7 @@ class FakeSyncServer
     implements
         SyncTransport,
         MonthFetchTransport,
+        EntityRangeFetchTransport,
         TailFetchTransport,
         ColdPatientReadTransport,
         ActivePatientsTransport,
@@ -298,6 +299,62 @@ class FakeSyncServer
       return t != 0 ? t : a.serverSeq.compareTo(b.serverSeq);
     });
     if (out.length > limit) return out.sublist(0, limit);
+    return out;
+  }
+
+  /// م493 — نظيرُ `fetch_entity_range` الخادمية: نطاقٌ `[from..to]` على
+  /// `payload['date']` (نصّيّاً، الطرفان ضمناً)، وترقيمٌ keyset على
+  /// `(date, id)`، والشواهدُ **مشمولةٌ** كالخادمِ حرفياً (الحذفُ يُطبَّقُ ولا
+  /// يُحيي ميتاً)، والسقفُ 1..2000، ومساراتُ الكياناتِ البيضاءُ نفسُها.
+  @override
+  Future<List<PullRow>> fetchEntityRange(
+    String entity, {
+    required String from,
+    required String to,
+    String? afterDate,
+    String? afterId,
+    int limit = 1000,
+  }) async {
+    await _delay();
+    const allowed = {
+      'records',
+      'prosthetics',
+      'expenses',
+      'debts',
+      'appointments',
+    };
+    if (!allowed.contains(entity)) return const [];
+    final byId = rows[entity];
+    if (byId == null) return const [];
+    final out = <PullRow>[];
+    byId.forEach((id, r) {
+      final d = '${r.payload['date'] ?? ''}';
+      if (d.isEmpty || d.compareTo(from) < 0 || d.compareTo(to) > 0) return;
+      if (afterDate != null &&
+          (d.compareTo(afterDate) < 0 ||
+              (d == afterDate && id.compareTo(afterId ?? '') <= 0))) {
+        return;
+      }
+      out.add(PullRow(
+        entity: entity,
+        id: id,
+        payload: r.payload,
+        clinicId: r.clinicId,
+        hlc: r.hlc,
+        deleted: r.deleted,
+        origin: r.origin,
+        serverSeq: r.serverSeq,
+        txid: r.txid,
+      ));
+    });
+    out.sort((a, b) {
+      final da = '${a.payload['date'] ?? ''}';
+      final db = '${b.payload['date'] ?? ''}';
+      final t = da.compareTo(db);
+      return t != 0 ? t : a.id.compareTo(b.id);
+    });
+    final capped = limit < 1 ? 1 : (limit > 2000 ? 2000 : limit);
+    if (out.length > capped) return out.sublist(0, capped);
     return out;
   }
 

@@ -279,6 +279,27 @@ class _TreasuryDetailScreenState
     extends ConsumerState<_TreasuryDetailScreen> {
   bool _prosTab = false;
 
+  // م493 — الجلبُ الفوريُّ لشهرِ الخزينة: شهرٌ فارغٌ محلياً (مُخلىً أو لم
+  // يُسحب) يُجرَّب له الخادمُ مرةً واحدةً — بلا حجبٍ وبلا رمي.
+  bool _cloudBusy = false;
+  String? _cloudTried;
+
+  Future<void> _fetchTreasuryMonth() async {
+    if (_cloudBusy) return;
+    final key = widget.month;
+    if (_cloudTried == key) return;
+    setState(() {
+      _cloudBusy = true;
+      _cloudTried = key;
+    });
+    final engine = ref.read(syncEngineProvider);
+    for (final e in const ['records', 'prosthetics', 'expenses']) {
+      await engine.fetchMonthNow(entity: e, month: widget.month);
+    }
+    if (!mounted) return;
+    setState(() => _cloudBusy = false);
+  }
+
   /// م173 — مقبض رجوع جدول التركيبات (يغلق تفاصيل الحالة المفتوحة).
   final _prosBack = ProsTableBackHandle();
 
@@ -325,6 +346,17 @@ class _TreasuryDetailScreenState
       debts: tb.debts,
     );
     final records = tb.records;
+    // م493 — شهرٌ فارغٌ محلياً في كلِّ جداوله: جرّبِ السحابةَ مرةً واحدةً
+    // لكلِّ شهر (بلا حجب — العرضُ يُبنى فوراً والجلبُ يلحق في الإطار التالي).
+    if (!_cloudBusy &&
+        _cloudTried != widget.month &&
+        tb.records.isEmpty &&
+        tb.prosthetics.isEmpty &&
+        repos.expenses.getByMonth(widget.month).isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fetchTreasuryMonth();
+      });
+    }
     final isClinic = widget.sel.startsWith('c:');
     final clinic = isClinic ? widget.sel.substring(2) : '';
     final title = isClinic

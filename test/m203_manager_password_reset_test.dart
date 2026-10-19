@@ -60,13 +60,17 @@ void main() {
     });
 
     test('البصمةُ المكتوبة مغلَّفٌ صالح لا نصٌّ صريح', () {
-      final id = addAdmin('admin', 'p1');
+      // 🔴 كلمةٌ بحروفٍ عربية: لا تظهر في base64 أصلاً — فالفحصُ حتميٌّ
+      // لا رهانَ نرد. (كانت 'p1' تصادف وجودها في ~2% من الأملاح العشوائية
+      // فتسقط الحزمةُ بلا عطلٍ حقيقي — تشويشُ بوّابةِ الخضار.)
+      const pwd = 'سرّ-١';
+      final id = addAdmin('admin', pwd);
       final row = SettingsRepository(db).get('staff:$id') as Map;
       final hash = '${row['hash']}';
       expect(hash.startsWith('pbkdf2\$sha256\$120000\$'), isTrue);
-      expect(hash.contains('p1'), isFalse, reason: 'لا نصَّ صريحاً أبداً');
+      expect(hash.contains(pwd), isFalse, reason: 'لا نصَّ صريحاً أبداً');
       expect(hash.length, 90, reason: 'نفس طول صفوف الإنتاج المقيسة');
-      expect(verifyPassword('p1', hash), isTrue);
+      expect(verifyPassword(pwd, hash), isTrue);
     });
 
     test('مغلَّفٌ منكسر (هاشٌ فارغ) يُرفض — كان يقبل أي كلمة', () {

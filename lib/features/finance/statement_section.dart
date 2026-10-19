@@ -76,6 +76,12 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
   // م479 — عددُ صفوفِ المدى (للقرارِ فوقَ السقفِ)، يُحسب عند تغيّرِ المدى فقط.
   int? _rangeCount;
   String? _rangeCountKey;
+  // م493 — جلبُ النطاقِ من السحابة: محاولةٌ تلقائيةٌ واحدةٌ لكلِّ مفتاحِ مدى
+  // (بلا حلقةٍ)، و«جلبُ» شريطِ التغطيةِ يعيد المحاولةَ يدوياً.
+  bool _cloudBusy = false;
+  String? _cloudTriedKey;
+  String? _cloudKey;
+  int _cloudRows = 0;
   final Set<String> _clinics = {}; // فارغ = الكل
   final Set<String> _cats = {}; // فارغ = الكل
   bool _printing = false;
@@ -280,6 +286,35 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
 
   void _snack(String m) =>
       showAppToast(context, m);
+
+  /// م493 — جلبُ نطاقِ الكشفِ من السحابةِ عند فراغِه محلياً (أو بزرِّ
+  /// شريطِ التغطيةِ يدوياً): `records` و`prosthetics` (جدولا الكشف) تُدمَجان
+  /// بالمسار نفسه، ثم يُبطَل عدّادُ المدى فتُعاد القراءةُ. **لا يحجبُ
+  /// شيئاً ولا يرمي** — الشاشةُ معروضةٌ فوراً والبياناتُ تلحق.
+  Future<void> _fetchStatementRange({bool manual = false}) async {
+    if (_cloudBusy) return;
+    final key = '$_from|$_to';
+    if (!manual && _cloudTriedKey == key) return;
+    setState(() {
+      _cloudBusy = true;
+      _cloudTriedKey = key;
+    });
+    final engine = ref.read(syncEngineProvider);
+    var n = 0;
+    try {
+      n += await engine.fetchRangeNow(entity: 'records', from: _from, to: _to);
+      n += await engine
+          .fetchRangeNow(entity: 'prosthetics', from: _from, to: _to);
+    } catch (_) {/* أفضلُ جهدٍ — الجلبُ لا يُسقطُ الكشف */}
+    if (!mounted) return;
+    setState(() {
+      _cloudBusy = false;
+      _cloudRows = n;
+      _cloudKey = key;
+      _rangeCount = null;
+      _rangeCountKey = null;
+    });
+  }
 
   Future<void> _print() async {
     if (_printing) return;
@@ -540,6 +575,13 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
       if ((_rangeCount ?? 0) > kStatementDetailCap) {
         return _buildOverCap(context, ref);
       }
+      // م493 — المدى فارغٌ محلياً: جرّبِ السحابةَ مرةً واحدةً لكلِّ مدى
+      // (بلا حجب — الشاشةُ تُبنى فوراً والجلبُ يلحق في الإطار التالي).
+      if ((_rangeCount ?? 0) == 0 && !_cloudBusy && _cloudTriedKey != key) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _fetchStatementRange();
+        });
+      }
     }
 
     // م480 — حارسُ التغطيةِ: إن كان جزءٌ من المدى مُخلىً (على السحابةِ)،
@@ -549,7 +591,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
       ref,
       _from.length >= 7 ? _from.substring(0, 7) : _from,
       _to.length >= 7 ? _to.substring(0, 7) : _to,
-      () => _snack('الجلبُ من السحابةِ سيتوفر في م481'),
+      // م493 — زرُّ «جلب» صار ينفّذ الجلبَ الفعليَّ (كان وعداً في م480).
+      () => _fetchStatementRange(manual: true),
     );
 
     // م230 — من المصدر المذكّر المشترك بدل قراءتين كاملتين في كلِّ إعادةِ
@@ -610,6 +653,36 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
       children: [
         // م480 — شريطُ التغطيةِ (إن وُجد) فوقَ كلِّ شيءٍ.
         if (coverageBanner != null) coverageBanner,
+        // م493 — مؤشرُ الجلبِ وشهادتُه (لا يحجبان العرض — سطرٌ رفيعٌ فقط).
+        if (_cloudBusy)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: LinearProgressIndicator(
+                key: Key('st-cloud-busy'), minHeight: 2),
+          ),
+        if (!_cloudBusy &&
+            _cloudRows > 0 &&
+            _cloudKey == '$_from|$_to')
+          Container(
+            key: const Key('st-cloud-badge'),
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.green.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(children: [
+              const Icon(Icons.cloud_done_outlined,
+                  size: 16, color: Colors.green),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'جُلبت من السحابة لنطاق $_from → $_to: $_cloudRows حركة',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ]),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
           // م109 — رأسٌ بصفٍّ واحد (كان أربعة): بحث + مدى واحد + فلاتر

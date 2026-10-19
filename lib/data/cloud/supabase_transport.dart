@@ -41,6 +41,7 @@ class SupabaseTransport
         AccountProbeTransport,
         FileCodeSearchTransport,
         MonthFetchTransport,
+        EntityRangeFetchTransport,
         TailFetchTransport,
         ColdPatientReadTransport,
         ActivePatientsTransport,
@@ -212,6 +213,33 @@ class SupabaseTransport
       final data = await _rpc('fetch_entity_month', {
         'p_entity': entity,
         'p_month': month,
+        'p_limit': limit,
+      });
+      return _toPullRows(data);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// م493 — جلبُ نطاقٍ تاريخيّ (`fetch_entity_range`): كيانٌ ومدى
+  /// `[from..to]` بترقيم keyset على `(date, id)`. تُدمَج النتيجةُ محلياً
+  /// بالمسار نفسه. فارغةٌ عند أيِّ فشل (لا استثناءَ يصعد).
+  @override
+  Future<List<PullRow>> fetchEntityRange(
+    String entity, {
+    required String from,
+    required String to,
+    String? afterDate,
+    String? afterId,
+    int limit = 1000,
+  }) async {
+    try {
+      final data = await _rpc('fetch_entity_range', {
+        'p_entity': entity,
+        'p_from': from,
+        'p_to': to,
+        'p_after_date': afterDate,
+        'p_after_id': afterId,
         'p_limit': limit,
       });
       return _toPullRows(data);
