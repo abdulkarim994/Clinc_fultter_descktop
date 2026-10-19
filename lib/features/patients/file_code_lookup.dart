@@ -72,16 +72,25 @@ class FileCodeLookupResult {
     this.code,
     this.rows = const [],
     this.serverNames = const [],
+    this.serverRows = const [],
   });
 
   /// م384 — أسماءُ المرضى المطابقين **على الخادم** حين [kind] هو
   /// [FileCodeLookupKind.onServer].
   ///
   /// 🔴 منفصلةٌ عن [rows] عمداً: تلك صفوفٌ محليّةٌ كاملةٌ يُفتح بها الملفّ،
-  /// وهذه **مجرّدُ أسماءٍ لملفٍّ لم يصل الجهازَ بعد** — فلا يُفتح، ولا يجوز
-  /// أن يُمرَّر أحدُهما مكانَ الآخر. ولو كانا حقلاً واحداً لأمكن أن يحاول
-  /// مستدعٍ فتحَ ملفٍّ لا وجودَ له محلياً فيرى شاشةً فارغة.
+  /// وهذه أسماءُ ملفٍّ **لم يصل الجهازَ بعد**. ولو كانا حقلاً واحداً لأمكن
+  /// أن يحاول مستدعٍ فتحَ ملفٍّ لا وجودَ له محلياً فيرى شاشةً فارغة.
+  /// (م495 — المطابقُ الواحدُ يُجلَب ثم يُفتح عبر [serverRows]؛ الأسماءُ
+  /// تبقى لعرضِ التعارض/الرسائل.)
   final List<String> serverNames;
+
+  /// م495 — صفوفُ الخادم بهويّتها (`{id, name}`): كافيةٌ **لجلبِ الملفِّ
+  /// عند الطلب** (`fetchPatientHistoryNow`) ثم فتحِه بالمسار القائم.
+  ///
+  /// 🔴 لا تُخلَط بـ[rows]: ليست صفوفاً محليّة، ولا يُفتح بها شيءٌ قبل
+  /// الجلب. ومتى جُلب الملفُّ صار محليّاً ففتحه [rows] كأيِّ ملفٍّ سواه.
+  final List<Map<String, Object?>> serverRows;
 
   final FileCodeLookupKind kind;
 
@@ -172,10 +181,15 @@ Future<FileCodeLookupResult> lookupFileCodeFull(
 
   // أسماءُ المرضى من حمولةِ صفوف الخادم (`SETOF sync_rows` ⇒ `payload`).
   final names = <String>[];
+  final srv = <Map<String, Object?>>[];
   for (final r in rows) {
     final pl = r['payload'];
     final n = pl is Map ? '${pl['name'] ?? ''}'.trim() : '';
+    final id = '${r['id'] ?? ''}'.trim();
     if (n.isNotEmpty && !names.contains(n)) names.add(n);
+    if (n.isNotEmpty && id.isNotEmpty) {
+      srv.add(<String, Object?>{'id': id, 'name': n});
+    }
   }
   if (names.isEmpty) return local;
 
@@ -183,6 +197,7 @@ Future<FileCodeLookupResult> lookupFileCodeFull(
     FileCodeLookupKind.onServer,
     code: local.code,
     serverNames: names,
+    serverRows: srv,
   );
 }
 

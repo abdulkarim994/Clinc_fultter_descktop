@@ -59,6 +59,7 @@ class FakeSyncServer
         ColdPatientReadTransport,
         ActivePatientsTransport,
         PagedPatientSearchTransport,
+        FileCodeSearchTransport,
         HotWindowTransport {
   int _seq = 0;
   int _txid = 0;
@@ -422,6 +423,38 @@ class FakeSyncServer
     });
     out.sort((a, b) => b.txid.compareTo(a.txid));
     if (out.length > 50) return out.sublist(0, 50);
+    return out;
+  }
+
+  /// م495 — نظيرُ `search_patients_by_file_code` (هجرة 0097) بدلالتها
+  /// حرفياً: مطابقةٌ **تامّة** بعد `upper(trim(...))` مع `nullif(…,'')`
+  /// (فالفراغُ لا يطابق شيئاً)، صفوفُ `patients` غير محذوفة، سقفُ 50.
+  ///
+  /// كان الخادمُ المزيّفُ بلا هذه الدالّة، فرغم وجودها على الإنتاج يبقى
+  /// مسارُ «الكودُ غيرُ المحلي» في الاختبارات عاطلاً — وهذه الحلقةُ أخطرُ
+  /// ما فيه: الميزةُ تركب على قناةٍ لا يختبرها اختبار.
+  @override
+  Future<List<Map<String, Object?>>> searchPatientsByFileCode(
+      String code) async {
+    await _delay();
+    final want = code.trim().toUpperCase();
+    if (want.isEmpty) return const [];
+    final byId = rows['patients'] ?? const <String, SrvRow>{};
+    final ids = byId.keys.toList()..sort();
+    final out = <Map<String, Object?>>[];
+    for (final id in ids) {
+      final r = byId[id]!;
+      if (r.deleted) continue;
+      final have = '${r.payload['file_code'] ?? ''}'.trim().toUpperCase();
+      if (have.isEmpty || have != want) continue;
+      out.add(<String, Object?>{
+        'entity': 'patients',
+        'id': id,
+        'payload': r.payload,
+        '_deleted': false,
+      });
+      if (out.length >= 50) break;
+    }
     return out;
   }
 

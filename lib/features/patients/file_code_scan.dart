@@ -51,6 +51,8 @@ import '../../app/providers.dart';
 import '../../core/file_code.dart' show normalizeFileCode;
 import '../../core/utils/ar_normalize.dart' show normPhone;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../../data/sync/feature_flags.dart' show isHistoryOnOpenEnabled;
+import '../../data/sync/tier_lifecycle.dart' show promoteFetchedPatient;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
 import 'file_code_camera_screen.dart'
     show FileCodeCameraExit, openFileCodeCamera;
@@ -219,11 +221,84 @@ Future<void> _askServerThenTell(
     case FileCodeLookupKind.none:
       await _showNotFound(context, ref, res.code ?? code);
     case FileCodeLookupKind.onServer:
+      // م495 — المطابقُ الواحدُ **يُجلَب ويُفتح** بدل رسالة «أكمل المزامنة».
+      await _fetchAndOpenFromServer(context, ref, res, onOpenRow: onOpenRow);
     case FileCodeLookupKind.unreachable:
       _showFileCodeInfo(context, res);
     case FileCodeLookupKind.notACode:
       break; // لا يقع: الرقمُ طُبّع سلفاً.
   }
+}
+
+/// م495 — **من المسح إلى ملفٍّ معروض** على جهازٍ لم يرَ المريضَ قطّ.
+///
+/// ## الخطواتُ الثلاث بنفس المسالك القائمة
+///  1. الجلبُ الكاملُ عند الطلب: `fetchPatientHistoryNow` — نفسُ مسار
+///     فتحِ الملف من البطاقات (م474/م483)، فلا مسلكَ ثانياً يتباعد.
+///  2. **الترقيةُ** عبر `promoteFetchedPatient` (م489/م490): المستخدمُ مسح
+///     البطاقةَ بيده ⇒ المريضُ نشطٌ اليومَ فلا يُخليه المُخلّي. (الواردُ من
+///     الشبكة وحدَه لا يُرقّى — وهذا استثناءُ فعلٍ مقصود.)
+///  3. الفتحُ بالهوية الدقيقة: القناةُ القائمةُ في [_openFileCodeRow] نفسُها
+///     (لوحةُ المكتب بـ[onOpenRow] والهاتفُ بملفه).
+///
+/// وشروطُ الأمان: مطابقٌ **واحدٌ** فحسب (التعارضُ يبقى حواراً لا فتحاً)،
+/// وعلمُ القراءةِ الباردةِ مشتعلٌ، وبلا شبكةٍ يبقى السلوكُ القديمُ حرفياً.
+Future<void> _fetchAndOpenFromServer(
+  BuildContext context,
+  WidgetRef ref,
+  FileCodeLookupResult res, {
+  void Function(Map<String, Object?> row)? onOpenRow,
+}) async {
+  final srv = res.serverRows;
+  final single = srv.length == 1 ? srv.single : null;
+  final sid = '${single?['id'] ?? ''}'.trim();
+  final sname = '${single?['name'] ?? ''}'.trim();
+  var online = true;
+  try {
+    online = ref.read(syncContextProvider).isOnline();
+  } catch (_) {
+    online = false;
+  }
+  if (single == null ||
+      sid.isEmpty ||
+      sname.isEmpty ||
+      !isHistoryOnOpenEnabled() ||
+      !online) {
+    _showFileCodeInfo(context, res);
+    return;
+  }
+
+  var merged = 0;
+  try {
+    merged = await ref
+        .read(syncEngineProvider)
+        .fetchPatientHistoryNow(key: sid, name: sname);
+  } catch (_) {/* الفتحُ لا يسقط: الصفُّ قد يكون وصل بالمزامنة أواناً */}
+  try {
+    promoteFetchedPatient(
+      ref.read(localDbProvider),
+      patientKeys: [sid],
+    );
+  } catch (_) {/* أفضل جهد — لا يُسقط الفتح */}
+
+  if (!context.mounted) return;
+
+  // الفتحُ بعد الجلب بالمسلك الواحد نفسه: صفٌّ محليٌّ كاملُ الهوية.
+  Map<String, Object?>? row;
+  try {
+    row = ref.read(reposProvider).patients.getById(sid);
+  } catch (_) {
+    row = null;
+  }
+  if (merged <= 0 || row == null) {
+    // لم يصل شيءٌ الآن (جلبٌ سابقٌ طازج أو أوفلاين لحظيٌّ): إن كان الصفُّ
+    // محلياً نفتح؛ وإلا نحتفظ بالرسالة الصادقة القديمة.
+    if (row == null) {
+      _showFileCodeInfo(context, res);
+      return;
+    }
+  }
+  _openFileCodeRow(context, ref, row, onOpenRow: onOpenRow);
 }
 
 /// 🔴 **إخبارٌ بلا زرِّ إنشاء** — وهذا هو الفرقُ الذي يمنع الملفَّ المكرَّر.
