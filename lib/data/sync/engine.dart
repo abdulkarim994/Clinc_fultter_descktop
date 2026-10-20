@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dart:math';
 
 import '../db/local_db.dart' show Row;
+import '../db/local_tiers.dart' show kTieredTables;
 import 'context.dart';
 import 'db_sync.dart';
 import 'feature_flags.dart';
@@ -27,6 +28,8 @@ import 'hot_window_bootstrap.dart'
     show runHotWindowBootstrap, runHotWindowBootstrapPhaseA;
 import 'server_search.dart' show ServerSearchPage, fetchServerSearchPage;
 import 'recent_bootstrap.dart' show runRecentBootstrap, runTailBootstrap;
+import 'tier_lifecycle.dart'
+    show existingTierRowIds, markRangeFetchedTier;
 import 'transport.dart'
     show
         ColdPatientReadTransport,
@@ -46,6 +49,22 @@ const cycleTimeoutMs = 20 * 1000;
 /// الإطار) ثم نُكمل من نفس العلامة. كلاهما صغيرٌ عمداً كي لا تُشبَع الواجهة.
 const int pullBudgetMs = 4000; // 4 ثوانٍ كحدٍّ أعلى لعمل السحب في الدورة
 const int pullMaxPagesPerCycle = 8; // 8×500 = 4000 صفّاً كحدٍّ أعلى للدورة
+
+/// نتيجةُ صفحةِ جلبِ نطاقٍ (م493/م498): عددُ المدمَج، وهل بقيَ ما يُجلب،
+/// وموضعُ الاستئناف `(date,id)` لزرِّ «جلب المزيد».
+class RangeFetchBatch {
+  const RangeFetchBatch({
+    required this.merged,
+    required this.hasMore,
+    this.afterDate,
+    this.afterId,
+  });
+
+  final int merged;
+  final bool hasMore;
+  final String? afterDate;
+  final String? afterId;
+}
 
 class CycleResult {
   const CycleResult({
@@ -555,10 +574,8 @@ class SyncEngine {
     }
   }
 
-  /// م493 — جلبُ نطاقٍ تاريخيّ عند الطلب (الكشفُ/الخزينةُ/السدادات):
-  /// صفحاتٌ keyset على `(date, id)` من الخادم تُدمَج بالمسار نفسه (محايدةُ
-  /// التكرار — فإعادةُ الجلبِ آمنة)، بسقفِ صفحاتٍ يحمي من نطاقٍ فسيح.
-  /// يعيد عددَ ما دُمج. **لا يرمي أبداً** ويعيد 0 عند أيِّ عطل.
+  /// م493 — جلبُ نطاقٍ تاريخيّ عند الطلب (الكشفُ/الخزينةُ/السدادات).
+  /// يعيد عددَ ما دُمج فقط (توافقٌ قائم). **لا يرمي أبداً** ويعيد 0 عند عطل.
   Future<int> fetchRangeNow({
     required String entity,
     required String from,
@@ -566,15 +583,41 @@ class SyncEngine {
     int pageLimit = 500,
     int maxPages = 16,
   }) async {
+    final r = await fetchRangePage(
+      entity: entity,
+      from: from,
+      to: to,
+      pageLimit: pageLimit,
+      maxPages: maxPages,
+    );
+    return r.merged;
+  }
+
+  /// م493/م498 — صفحةُ جلبٍ بنطاقٍ مع **موضعِ استئنافٍ** لزرِّ «جلب المزيد»
+  /// (r4-2): يتوقف بسقفِ الصفحات ويُعيد `hasMore` وآخرَ `(date,id)`، فيكمل
+  /// النداءُ التالي من حيث توقف بلا إعادةِ كسحٍ (محايدُ التكرارِ إن أُعيد).
+  ///
+  /// صفوفُ الجداولِ الموسومةِ تُوسم كطبقةِ كاش 2 (TTL 7 أيام، م498) — إلا
+  /// الديونَ والتركيباتَ والمصروفاتَ فدائمة. **لا يرمي أبداً.**
+  Future<RangeFetchBatch> fetchRangePage({
+    required String entity,
+    required String from,
+    required String to,
+    int pageLimit = 500,
+    int maxPages = 16,
+    String? afterDate,
+    String? afterId,
+  }) async {
+    const none = RangeFetchBatch(merged: 0, hasMore: false);
     try {
-      if (from.isEmpty || to.isEmpty) return 0;
-      if (!ctx.isOnline()) return 0;
+      if (from.isEmpty || to.isEmpty) return none;
+      if (!ctx.isOnline()) return none;
       final t = ctx.transport;
-      if (t is! EntityRangeFetchTransport) return 0;
+      if (t is! EntityRangeFetchTransport) return none;
       final rt = t as EntityRangeFetchTransport;
-      String? afterDate;
-      String? afterId;
+      final now = DateTime.now();
       var merged = 0;
+      var hasMore = false;
       for (var page = 0; page < maxPages; page++) {
         final rows = await rt.fetchEntityRange(
           entity,
@@ -585,18 +628,39 @@ class SyncEngine {
           limit: pageLimit,
         );
         if (rows.isEmpty) break;
-        merged += mergePage(ctx, rows);
+        // م498 — كاشُ النطاق: نعرف الموجودَ **قبل** الدمج كي لا نخفضَ صفاً
+        // ساخناً قائماً؛ الجديدُ فقط يُوسم طبقة 2 ليقصّه TTL (سجلات/أشعة/
+        // مواعيد فقط؛ الماليةُ الدائمةُ خارج kTieredTables).
+        if (kTieredTables.contains(entity)) {
+          final ids = [for (final r in rows) r.id];
+          final existing = existingTierRowIds(ctx.db, entity, ids);
+          merged += mergePage(ctx, rows);
+          markRangeFetchedTier(
+            ctx.db,
+            entity,
+            ids.where((id) => !existing.contains(id)),
+            now: now,
+          );
+        } else {
+          merged += mergePage(ctx, rows);
+        }
         final last = rows.last;
         afterDate = '${last.payload['date'] ?? ''}';
         afterId = last.id;
         if (rows.length < pageLimit) break;
+        if (page == maxPages - 1) hasMore = true;
       }
       if (merged > 0) {
         _notifyProjection((merged: merged, reason: 'range-fetch'));
       }
-      return merged;
+      return RangeFetchBatch(
+        merged: merged,
+        hasMore: hasMore,
+        afterDate: hasMore ? afterDate : null,
+        afterId: hasMore ? afterId : null,
+      );
     } catch (_) {
-      return 0;
+      return none;
     }
   }
 

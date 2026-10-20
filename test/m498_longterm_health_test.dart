@@ -14,11 +14,17 @@ import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/finance/rollups_service.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/data/sync/context.dart';
+import 'package:dental_clinic_flutter/data/sync/db_sync.dart' show getMetaValue;
 import 'package:dental_clinic_flutter/data/sync/fake_server.dart'
     show FakeSyncServer;
 import 'package:dental_clinic_flutter/data/sync/integrity_audit.dart';
+import 'package:dental_clinic_flutter/data/sync/tier_lifecycle.dart'
+    show evictFetched;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+
+import 'helpers/fake_sync_server.dart' show SrvRow;
+import 'm164_sync_device.dart' show FakeServerBundle;
 
 const int kPatients = 47000;
 const int kDebts = 1600;
@@ -285,7 +291,265 @@ void main() {
       expect(rep.available, isFalse);
       expect(rep.issues, isEmpty);
     });
+
+    test('الحراسةُ الدورية: بوابةُ اليومِ ونتيجةٌ في sync_meta وإنذارُ الانحراف',
+        () async {
+      final fps = {
+        '2025-01': localFingerprint(db, '2025-01'),
+        '2025-02': localFingerprint(db, '2025-02'),
+      };
+      await sealMonthsNow(ctx, months: fps.keys, fingerprints: _FpTransport(fps));
+
+      final t = DateTime(2026, 10, 20, 10);
+      final first = await maybeAuditIntegrity(ctx,
+          fingerprints: _FpTransport(fps), now: t);
+      expect(first, isNotNull);
+      expect(first!.ok, isTrue);
+      expect(getMetaValue(db, integrityAuditLastKey), '${t.millisecondsSinceEpoch}');
+      expect(getMetaValue(db, integrityAuditIssuesKey), '');
+
+      final again = await maybeAuditIntegrity(ctx,
+          fingerprints: _FpTransport(fps),
+          now: t.add(const Duration(hours: 23)));
+      expect(again, isNull, reason: 'بوابةُ اليومِ تمنع فحصاً ثانياً');
+
+      final tampered = {
+        for (final e in fps.entries) e.key: e.value,
+      };
+      final bad = fps['2025-01']!;
+      tampered['2025-01'] = MonthFingerprint(
+        month: '2025-01',
+        rowCount: bad.rowCount,
+        maxTxid: bad.maxTxid,
+        amountHash: 'tampered',
+      );
+      final third = await maybeAuditIntegrity(ctx,
+          fingerprints: _FpTransport(tampered),
+          now: t.add(const Duration(days: 1, minutes: 1)));
+      expect(third, isNotNull);
+      expect(third!.issues, isNotEmpty);
+      expect(getMetaValue(db, integrityAuditIssuesKey), contains('fingerprint'));
+    });
+
+    test('الجدولةُ موصولةٌ بدورةِ الإخلاءِ (حارسُ مصدر)', () {
+      final src = File('lib/data/sync/auto_evictor.dart').readAsStringSync();
+      expect(src.contains('maybeAuditIntegrity'), isTrue,
+          reason: 'الحراسةُ بلا جدولةٍ تبقى دالةً نائمة');
+    });
   });
+
+  group('هجرات 0106/0107 — عقدٌ يُجرَّب على المزيّف (لا تطبيقَ حيّاً)', () {
+    test('0106: الجلبُ بنطاقٍ محصورٌ بالمستخدمِ والكياناتِ وسقفٍ صريح', () {
+      final sql =
+          File('supabase/migrations/0106_fetch_entity_range.sql').readAsStringSync();
+      for (final needle in const [
+        'create or replace function public.fetch_entity_range(',
+        'security invoker',
+        'auth.uid()',
+        "p_entity in ('records', 'prosthetics', 'expenses', 'debts', 'appointments')",
+        'p_after_date is null',
+        'least(coalesce(p_limit, 1000), 2000)',
+      ]) {
+        expect(sql.contains(needle), isTrue, reason: '0106 تفقد: $needle');
+      }
+      final fake =
+          File('lib/data/sync/fake_server.dart').readAsStringSync();
+      for (final e in const [
+        "'records'",
+        "'prosthetics'",
+        "'expenses'",
+        "'debts'",
+        "'appointments'",
+      ]) {
+        expect(fake.contains(e), isTrue,
+            reason: 'المزيّفُ لا يطابق قائمة 0106: $e');
+      }
+    });
+
+    test('0107: البحثُ الموحّد يطبّع الاسم/الهاتف ويحترم RLS والسقف', () {
+      final sql = File(
+              'supabase/migrations/0107_unified_patient_search.sql')
+          .readAsStringSync();
+      for (final needle in const [
+        'create or replace function public.norm_name(',
+        'create or replace function public.search_patients_paged(',
+        'auth.uid()',
+        'public.norm_phone(p_q)',
+        'least(coalesce(p_limit, 25), 50)',
+      ]) {
+        expect(sql.contains(needle), isTrue, reason: '0107 تفقد: $needle');
+      }
+      final client =
+          File('lib/data/sync/server_search.dart').readAsStringSync();
+      expect(client.contains('searchPatientsPaged'), isTrue);
+    });
+  });
+
+  group('م498 (r4-2/r4-6) — كاشُ النطاق و«جلب المزيد»', () {
+    test('صفوفُ النطاقِ تُوسم طبقة 2 وتُخلى بعد TTL؛ والديونُ الدائمةُ تبقى',
+        () async {
+      final b = FakeServerBundle();
+      addTearDown(b.dispose);
+      for (var i = 0; i < 3; i++) {
+        _seedSrv(b.server, 'records', 'k$i', '2024-03-0${i + 1}', {
+          'name': 'مريض كاش',
+          'service': 'كشف',
+          'amount': 100,
+        });
+      }
+      _seedSrv(b.server, 'debts', 'kd1', '2024-03-05', {
+        'name': 'مدين كاش',
+        'phone': '0910000011',
+        'clinic': 'الصفوة',
+        'status': 'paid',
+        'total_amount': 300,
+        'paid_amount': 300,
+        'remaining': 0,
+      });
+
+      final r = await b.a.engine.fetchRangePage(
+          entity: 'records', from: '2024-01-01', to: '2024-12-31');
+      expect(r.merged, 3);
+      expect(r.hasMore, isFalse);
+      final tiers = b.a.db.query(
+          "SELECT id, _tier, _tier_at FROM records "
+          "WHERE id IN ('k0','k1','k2') ORDER BY id");
+      expect(tiers.length, 3);
+      for (final row in tiers) {
+        expect(row['_tier'], 2, reason: 'جلبُ النطاقِ كاشٌ لا صفٌّ ساخن');
+        expect(row['_tier_at'], isNotNull);
+      }
+
+      final now = DateTime.now();
+      expect(evictFetched(b.a.db, enabled: true, now: now.add(const Duration(days: 1))), 0);
+      expect(
+          b.a.db.query("SELECT COUNT(*) c FROM records WHERE id LIKE 'k%'").first['c'],
+          3,
+          reason: 'TTL 7 أيامٍ لم ينقضِ بعد');
+      expect(evictFetched(b.a.db, enabled: true, now: now.add(const Duration(days: 8))), 3);
+      expect(
+          b.a.db.query("SELECT COUNT(*) c FROM records WHERE id LIKE 'k%'").first['c'],
+          0);
+
+      final rd = await b.a.engine.fetchRangePage(
+          entity: 'debts', from: '2024-01-01', to: '2024-12-31');
+      expect(rd.merged, 1);
+      expect(b.a.repos.debts.getAll(), isNotEmpty);
+      evictFetched(b.a.db, enabled: true, now: now.add(const Duration(days: 60)));
+      expect(b.a.repos.debts.getAll(), isNotEmpty,
+          reason: 'الديونُ قرارُ مالكٍ: لا تُخلى ولو بعد TTL');
+    });
+
+    test('LRU: سقفُ كاشِ النطاقِ يقصّ الأقدمَ بعد قصِّ TTL', () async {
+      final b = FakeServerBundle();
+      addTearDown(b.dispose);
+      for (var i = 0; i < 3; i++) {
+        _seedSrv(b.server, 'records', 'l$i', '2024-04-0${i + 1}', {
+          'name': 'مريض LRU',
+          'service': 'كشف',
+          'amount': 50,
+        });
+      }
+      final r = await b.a.engine.fetchRangePage(
+          entity: 'records', from: '2024-01-01', to: '2024-12-31');
+      expect(r.merged, 3);
+
+      final removed = evictFetched(
+        b.a.db,
+        enabled: true,
+        cfg: const {'sync.hot_window.range_cache_max': 2},
+      );
+      expect(removed, 1, reason: 'سقفٌ 2 ⇒ يُحذف الأقدمُ واحداً');
+      final left = b.a.db
+          .query("SELECT id FROM records WHERE id LIKE 'l%' ORDER BY id")
+          .map((e) => '${e['id']}')
+          .toList();
+      expect(left, ['l1', 'l2'],
+          reason: 'الأقدم (l0) يُحذف أولاً والحدّ لا يُتجاوز');
+    });
+
+    test('«جلب المزيد»: يكمل من موضعِ الاستئناف بلا تكرارٍ ولا فجوة', () async {
+      final b = FakeServerBundle();
+      addTearDown(b.dispose);
+      for (var i = 0; i < 1200; i++) {
+        final id = 'p${i.toString().padLeft(4, '0')}';
+        _seedSrv(b.server, 'records', id, '2024-05-01', {
+          'name': 'مريض $i',
+          'service': 'كشف',
+          'amount': 10,
+        });
+      }
+      final first = await b.a.engine.fetchRangePage(
+        entity: 'records',
+        from: '2024-01-01',
+        to: '2024-12-31',
+        pageLimit: 500,
+        maxPages: 1,
+      );
+      expect(first.merged, 500);
+      expect(first.hasMore, isTrue);
+      expect(first.afterId, 'p0499');
+
+      final second = await b.a.engine.fetchRangePage(
+        entity: 'records',
+        from: '2024-01-01',
+        to: '2024-12-31',
+        pageLimit: 500,
+        maxPages: 1,
+        afterDate: first.afterDate,
+        afterId: first.afterId,
+      );
+      expect(second.merged, 500);
+      expect(second.hasMore, isTrue);
+      expect(second.afterId, 'p0999');
+
+      final third = await b.a.engine.fetchRangePage(
+        entity: 'records',
+        from: '2024-01-01',
+        to: '2024-12-31',
+        pageLimit: 500,
+        maxPages: 1,
+        afterDate: second.afterDate,
+        afterId: second.afterId,
+      );
+      expect(third.merged, 200);
+      expect(third.hasMore, isFalse);
+      expect(third.afterId, isNull);
+
+      final live = b.a.db
+          .query("SELECT COUNT(DISTINCT id) c FROM records WHERE id LIKE 'p%'")
+          .first['c'];
+      expect(live, 1200, reason: 'الاستئنافُ بلا تكرارٍ ولا فجوة');
+    });
+
+    test('الواجهتان تعرضان «المزيد» (حارسُ مفاتيح)', () {
+      final debts =
+          File('lib/features/finance/debts_filters.dart').readAsStringSync();
+      final st =
+          File('lib/features/finance/statement_section.dart').readAsStringSync();
+      expect(debts.contains('debts-range-fetch-more'), isTrue);
+      expect(st.contains('st-cloud-more'), isTrue);
+    });
+  });
+}
+
+var _srvN = 0;
+
+void _seedSrv(
+  FakeSyncServer s,
+  String entity,
+  String id,
+  String date,
+  Map<String, Object?> extra,
+) {
+  s.rows.putIfAbsent(entity, () => {})[id] = SrvRow(
+    payload: {'id': id, 'date': date, 'clinic_id': 'c1', ...extra},
+    hlc: '100:0:${_srvN++}',
+    deleted: false,
+    clinicId: 'c1',
+    serverSeq: _srvN++,
+    txid: _srvN++,
+  );
 }
 
 void _seedMonth(Repositories repos, String month) {

@@ -45,6 +45,7 @@ import 'entities.dart' show syncEntities;
 import 'eviction_lock.dart';
 import 'feature_flags.dart'
     show autoEvictEnabled, hotWindowEnabled, hotWindowMonths, rollupsEnabled;
+import 'integrity_audit.dart' show maybeAuditIntegrity;
 import 'pull.dart' show archiveHorizonKey, pullResumeKey;
 import 'space_maintenance.dart' show evictColdSafe;
 import 'tier_lifecycle.dart' show evictFetched, markTiers;
@@ -89,6 +90,14 @@ Future<EvictReport> runAutoEvict(SyncContext ctx, {DateTime? now}) async {
       !hotWindowEnabled(cfg) ||
       !rollupsEnabled(cfg)) {
     return _stop('flags');
+  }
+
+  // ①ب — حراسةُ اللقطاتِ اليومية (م498): مستقلةٌ عن بوابةِ الـ٧ أيام،
+  // فحتى إن لم يحنِ الإخلاءُ يُفحص التلفُ/الانحرافُ مرّةً يومياً.
+  try {
+    await maybeAuditIntegrity(ctx, now: t);
+  } catch (_) {
+    /* أفضلُ جهدٍ — الحراسةُ لا تُسقطُ الإخلاء. */
   }
 
   // ② الفاصلُ الزمني (٧ أيام).

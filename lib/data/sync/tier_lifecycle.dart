@@ -310,6 +310,78 @@ Future<int> fetchEvictedMonth({
 
 /// م483 — تنظيفُ الطبقةِ 2 (المجلوبةِ بالبحثِ).
 ///
+/// م498 — معرّفاتُ الصفوفِ **الموجودةِ سلفاً** في [table] من [ids].
+/// يستعملها جالبُ النطاقِ قبل الدمجِ كي لا يخفضَ صفاً ساخناً قائماً إلى كاش.
+Set<String> existingTierRowIds(
+  LocalDb db,
+  String table,
+  Iterable<String> ids,
+) {
+  final out = <String>{};
+  if (!kTieredTables.contains(table)) return out;
+  final list = ids.where((e) => e.isNotEmpty).toSet().toList();
+  if (list.isEmpty) return out;
+  const chunkSize = 200;
+  for (var i = 0; i < list.length; i += chunkSize) {
+    final end = i + chunkSize > list.length ? list.length : i + chunkSize;
+    final chunk = list.sublist(i, end);
+    final ph = List.filled(chunk.length, '?').join(',');
+    try {
+      for (final r in db.query('SELECT id FROM $table WHERE id IN ($ph)', chunk)) {
+        final id = '${r['id'] ?? ''}';
+        if (id.isNotEmpty) out.add(id);
+      }
+    } catch (_) {/* أفضل جهد */}
+  }
+  return out;
+}
+
+/// م498 — **كاشُ النطاق الطبقة 2**: وسمُ صفوفٍ جُلبَت بنطاقٍ تاريخيّ
+/// (م493) كي تُخلى بـ[evictFetched] بعد TTL (r4-6: 7 أيام).
+///
+/// لا يُوسم إلا صفٌّ **جديدٌ** (استُثنِيَ الموجودُ قبل الدمج بـ
+/// [existingTierRowIds]) أو موسومٌ 2 سلفاً وغيرُ متسخٍ: صفٌّ ساخنٌ/باردٌ قائمٌ
+/// لا يُخفَّضُ أبداً، وتعديلٌ محلّيٌّ يحصّنه. ولا يُوسم إلا جدولٌ في
+/// [kTieredTables] (فالديونُ والتركيباتُ والمصروفاتُ دائمةٌ، والديونُ قرارُ
+/// مالكٍ صريح).
+void markRangeFetchedTier(
+  LocalDb db,
+  String table,
+  Iterable<String> ids, {
+  DateTime? now,
+}) {
+  if (!kTieredTables.contains(table)) return;
+  final list = ids.where((e) => e.isNotEmpty).toSet().toList();
+  if (list.isEmpty) return;
+  final at = (now ?? DateTime.now()).millisecondsSinceEpoch;
+  const chunkSize = 200;
+  for (var i = 0; i < list.length; i += chunkSize) {
+    final end = i + chunkSize > list.length ? list.length : i + chunkSize;
+    final chunk = list.sublist(i, end);
+    final ph = List.filled(chunk.length, '?').join(',');
+    try {
+      db.execute(
+        'UPDATE $table SET _tier = 2, _tier_at = ? '
+        'WHERE id IN ($ph) AND IFNULL(_dirty, 0) = 0 '
+        'AND (_tier IS NULL OR _tier IN (0, 2))',
+        [at, ...chunk],
+      );
+    } catch (_) {/* أفضل جهد — الكاشُ لا يُسقط الجلب */}
+  }
+}
+
+/// م498 — سقفُ كاشِ النطاقِ (LRU): أقصى صفوفِ الطبقة 2 النظيفةِ **لكلِّ
+/// جدول**. عند تجاوزه في دورةِ الإخلاءِ يُحذف الأقدمُ `_tier_at` أولاً (بعد
+/// قصِّ TTL، وبنفسِ استثناءاتِ المرضى والقفلِ الصلب).
+const int kRangeCacheMaxRows = 20000;
+
+/// السقفُ الفعّال: `sync.hot_window.range_cache_max` يغلبه (اختبار/ضبط).
+int rangeCacheMaxRows(Map<String, Object?>? cfg) {
+  final v = cfg?['sync.hot_window.range_cache_max'];
+  final n = v is int ? v : int.tryParse('${v ?? ''}');
+  return n == null || n < 1 ? kRangeCacheMaxRows : n;
+}
+
 /// تحذف من الجداولِ الموسومةِ ومن `patients` كلَّ صفٍّ يحقق:
 /// `_tier = 2 AND IFNULL(_dirty,0)=0 AND _tier_at < now - ttl`،
 /// **وتستثني** كلَّ مريضٍ له دينٌ مفتوحٌ أو موعدٌ قادمٌ.
@@ -403,6 +475,37 @@ int evictFetched(LocalDb db,
 
         db.execute('DELETE FROM $table WHERE id = ?', ['${r['id']}']);
         n++;
+      }
+    } catch (_) {
+      // جدولٌ بلا أعمدةِ الطبقةِ ⇒ تخطٍّ.
+    }
+  }
+
+  // م498 — LRU مقيَّد: بعد قصِّ TTL يبقى في كلِّ جدولٍ ما لا يزيد على
+  // [rangeCacheMaxRows]؛ الزائدُ يُحذف الأقدمُ `_tier_at` أولاً (نفسُ
+  // استثناءِ المرضى أعلاه).
+  final cap = rangeCacheMaxRows(cfg);
+  for (final table in kTieredTables) {
+    try {
+      final c = db
+          .query('SELECT COUNT(*) c FROM $table '
+              'WHERE _tier = 2 AND IFNULL(_dirty, 0) = 0')
+          .first['c'];
+      var extra = ((c as num?)?.toInt() ?? 0) - cap;
+      if (extra <= 0) continue;
+      final rows = db.query(
+        'SELECT id, patient_id AS pid FROM $table '
+        'WHERE _tier = 2 AND IFNULL(_dirty, 0) = 0 '
+        'ORDER BY _tier_at ASC, id ASC LIMIT ?',
+        [extra],
+      );
+      for (final r in rows) {
+        if (extra <= 0) break;
+        final pid = '${r['pid'] ?? ''}';
+        if (excludedPatients.contains(pid)) continue;
+        db.execute('DELETE FROM $table WHERE id = ?', ['${r['id']}']);
+        n++;
+        extra--;
       }
     } catch (_) {
       // جدولٌ بلا أعمدةِ الطبقةِ ⇒ تخطٍّ.

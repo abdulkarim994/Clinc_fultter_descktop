@@ -85,17 +85,40 @@ bool debtsLocalRangeEmpty(
 
 /// حالةُ جلبِ نطاقِ الديونِ: يعمل؟ كم دُمج؟ لأيِّ نطاق؟
 class DebtsCloudState {
-  const DebtsCloudState({this.busy = false, this.rows = 0, this.key = ''});
+  const DebtsCloudState({
+    this.busy = false,
+    this.rows = 0,
+    this.key = '',
+    this.hasMore = false,
+    this.afterDate,
+    this.afterId,
+  });
 
   final bool busy;
   final int rows;
   final String key;
 
-  DebtsCloudState copyWith({bool? busy, int? rows, String? key}) =>
+  /// م498 (r4-2) — بقيَ ما يُجلب: نعرض «المزيد» ونستأنف من [afterDate]/[afterId].
+  final bool hasMore;
+  final String? afterDate;
+  final String? afterId;
+
+  DebtsCloudState copyWith({
+    bool? busy,
+    int? rows,
+    String? key,
+    bool? hasMore,
+    String? afterDate,
+    String? afterId,
+    bool clearCursor = false,
+  }) =>
       DebtsCloudState(
         busy: busy ?? this.busy,
         rows: rows ?? this.rows,
         key: key ?? this.key,
+        hasMore: hasMore ?? this.hasMore,
+        afterDate: clearCursor ? null : (afterDate ?? this.afterDate),
+        afterId: clearCursor ? null : (afterId ?? this.afterId),
       );
 }
 
@@ -116,15 +139,58 @@ class DebtsCloudNotifier extends StateNotifier<DebtsCloudState> {
     final key = '$from|$to';
     if (state.busy) return;
     if (!force && state.key == key) return;
-    state = state.copyWith(busy: true, key: key);
+    state = DebtsCloudState(busy: true, key: key);
     var n = state.rows;
+    var more = false;
+    String? afterDate;
+    String? afterId;
     try {
-      n = await ref
+      final r = await ref
           .read(syncEngineProvider)
-          .fetchRangeNow(entity: 'debts', from: from, to: to);
+          .fetchRangePage(entity: 'debts', from: from, to: to);
+      n = r.merged;
+      more = r.hasMore;
+      afterDate = r.afterDate;
+      afterId = r.afterId;
     } catch (_) {/* أفضل جهد — الشاشةُ لا تسقط */}
     if (!mounted) return;
-    state = DebtsCloudState(busy: false, rows: n, key: key);
+    state = DebtsCloudState(
+      busy: false,
+      rows: n,
+      key: key,
+      hasMore: more,
+      afterDate: afterDate,
+      afterId: afterId,
+    );
+  }
+
+  /// م498 (r4-2) — «جلب المزيد»: يكمل من موضعِ الاستئناف ويجمع العدد.
+  Future<void> fetchMore() async {
+    final s = state;
+    if (s.busy || !s.hasMore || s.key.isEmpty) return;
+    final parts = s.key.split('|');
+    if (parts.length != 2) return;
+    state = s.copyWith(busy: true);
+    try {
+      final r = await ref.read(syncEngineProvider).fetchRangePage(
+            entity: 'debts',
+            from: parts[0],
+            to: parts[1],
+            afterDate: s.afterDate,
+            afterId: s.afterId,
+          );
+      if (!mounted) return;
+      state = DebtsCloudState(
+        busy: false,
+        rows: s.rows + r.merged,
+        key: s.key,
+        hasMore: r.hasMore,
+        afterDate: r.afterDate,
+        afterId: r.afterId,
+      );
+    } catch (_) {
+      if (mounted) state = s.copyWith(busy: false);
+    }
   }
 
   /// نطاقٌ جديدٌ ⇒ لا تُعرض شهادةُ جلبٍ قديمة.
@@ -179,6 +245,18 @@ class DebtsRangeBadge extends ConsumerWidget {
               style: const TextStyle(fontSize: 11.5),
             ),
           ),
+          if (!cloud.busy && cloud.key == key && cloud.hasMore)
+            TextButton(
+              key: const Key('debts-range-fetch-more'),
+              onPressed: () =>
+                  ref.read(debtsCloudProvider.notifier).fetchMore(),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 26),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('المزيد', style: TextStyle(fontSize: 11)),
+            ),
           if (!cloud.busy)
             TextButton(
               key: const Key('debts-range-fetch'),

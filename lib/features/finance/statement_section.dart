@@ -82,6 +82,12 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
   String? _cloudTriedKey;
   String? _cloudKey;
   int _cloudRows = 0;
+  // م498 (r4-2) — «جلب المزيد»: موضعُ استئنافٍ لكلِّ جدولٍ من جدولَي الكشف.
+  bool _cloudMore = false;
+  String? _cloudRecDate;
+  String? _cloudRecId;
+  String? _cloudProDate;
+  String? _cloudProId;
   final Set<String> _clinics = {}; // فارغ = الكل
   final Set<String> _cats = {}; // فارغ = الكل
   bool _printing = false;
@@ -291,26 +297,78 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
   /// شريطِ التغطيةِ يدوياً): `records` و`prosthetics` (جدولا الكشف) تُدمَجان
   /// بالمسار نفسه، ثم يُبطَل عدّادُ المدى فتُعاد القراءةُ. **لا يحجبُ
   /// شيئاً ولا يرمي** — الشاشةُ معروضةٌ فوراً والبياناتُ تلحق.
-  Future<void> _fetchStatementRange({bool manual = false}) async {
+  Future<void> _fetchStatementRange({
+    bool manual = false,
+    bool more = false,
+  }) async {
     if (_cloudBusy) return;
     final key = '$_from|$_to';
-    if (!manual && _cloudTriedKey == key) return;
+    if (more && !_cloudMore) return;
+    if (!more && !manual && _cloudTriedKey == key) return;
     setState(() {
       _cloudBusy = true;
-      _cloudTriedKey = key;
+      if (!more) _cloudTriedKey = key;
     });
     final engine = ref.read(syncEngineProvider);
     var n = 0;
+    var recMore = false;
+    var proMore = false;
+    String? recDate;
+    String? recId;
+    String? proDate;
+    String? proId;
     try {
-      n += await engine.fetchRangeNow(entity: 'records', from: _from, to: _to);
-      n += await engine
-          .fetchRangeNow(entity: 'prosthetics', from: _from, to: _to);
+      if (more) {
+        if (_cloudRecId != null) {
+          final r = await engine.fetchRangePage(
+            entity: 'records',
+            from: _from,
+            to: _to,
+            afterDate: _cloudRecDate,
+            afterId: _cloudRecId,
+          );
+          n += r.merged;
+          recMore = r.hasMore;
+          recDate = r.afterDate;
+          recId = r.afterId;
+        }
+        if (_cloudProId != null) {
+          final r = await engine.fetchRangePage(
+            entity: 'prosthetics',
+            from: _from,
+            to: _to,
+            afterDate: _cloudProDate,
+            afterId: _cloudProId,
+          );
+          n += r.merged;
+          proMore = r.hasMore;
+          proDate = r.afterDate;
+          proId = r.afterId;
+        }
+      } else {
+        final r = await engine.fetchRangePage(
+            entity: 'records', from: _from, to: _to);
+        final p = await engine.fetchRangePage(
+            entity: 'prosthetics', from: _from, to: _to);
+        n = r.merged + p.merged;
+        recMore = r.hasMore;
+        proMore = p.hasMore;
+        recDate = r.afterDate;
+        recId = r.afterId;
+        proDate = p.afterDate;
+        proId = p.afterId;
+      }
     } catch (_) {/* أفضلُ جهدٍ — الجلبُ لا يُسقطُ الكشف */}
     if (!mounted) return;
     setState(() {
       _cloudBusy = false;
-      _cloudRows = n;
+      _cloudRows = more ? _cloudRows + n : n;
       _cloudKey = key;
+      _cloudMore = recMore || proMore;
+      _cloudRecDate = recDate;
+      _cloudRecId = recId;
+      _cloudProDate = proDate;
+      _cloudProId = proId;
       _rangeCount = null;
       _rangeCountKey = null;
     });
@@ -681,6 +739,18 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                   style: const TextStyle(fontSize: 12),
                 ),
               ),
+              if (_cloudMore)
+                TextButton(
+                  key: const Key('st-cloud-more'),
+                  onPressed: () =>
+                      _fetchStatementRange(manual: true, more: true),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 26),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('المزيد', style: TextStyle(fontSize: 11)),
+                ),
             ]),
           ),
         Padding(

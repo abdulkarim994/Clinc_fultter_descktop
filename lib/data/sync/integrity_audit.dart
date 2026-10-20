@@ -15,10 +15,12 @@ library;
 
 import 'dart:convert';
 
+import '../../core/error_log.dart' show recordError;
 import '../../core/finance/profits_logic.dart' show kProfitsLogicVersion;
 import '../db/local_db.dart';
 import '../finance/rollups_service.dart';
 import 'context.dart';
+import 'db_sync.dart' show getMetaValue, setMetaValue;
 
 /// نوعُ الانحرافِ المكتشَف.
 enum IntegrityIssueKind {
@@ -64,6 +66,57 @@ class IntegrityReport {
   final List<IntegrityIssue> issues;
 
   bool get ok => available && issues.isEmpty;
+}
+
+/// مفتاحُ آخرِ حراسةٍ ناجحةٍ في `sync_meta` (بوابةُ اليوم).
+const String integrityAuditLastKey = 'sync.integrity.last_audit';
+
+/// مفتاحُ آخرِ ما وُجد من انحرافات (JSON) — يقرؤه التشخيص، ويُفرَّغ عند
+/// فحصٍ سليم.
+const String integrityAuditIssuesKey = 'sync.integrity.last_issues';
+
+/// دوريةُ الحراسة: مرّةٌ يومياً (مع دورةِ الإخلاء/الإقلاع).
+const Duration kIntegrityAuditInterval = Duration(days: 1);
+
+/// م498 — **الحراسةُ الدورية**: تُنادى من دورةِ الإخلاءِ (م486) فتُفحصُ
+/// اللقطاتُ مرّةً يومياً بلا حجب. تُسجّلُ وقتَ الفحصِ الناجحِ ونتيجتَه في
+/// `sync_meta`، وعند وجود انحرافٍ تُضافُ إلى `errors.log` (يرفعها م331 إلى
+/// الخادم) فيعلم المالكُ بتلفٍ/انحرافٍ مبكراً بدل أن يكتشفه عند الحاجة.
+///
+/// فشلُ القناة (`available=false`) **لا يُسجَّل** كي تُعاد المحاولةُ في
+/// التشغيل التالي، ولا يُنتج إنذاراً كاذباً.
+Future<IntegrityReport?> maybeAuditIntegrity(
+  SyncContext ctx, {
+  DateTime? now,
+  Duration every = kIntegrityAuditInterval,
+  MonthFingerprintsTransport? fingerprints,
+  int sample = 3,
+}) async {
+  final db = ctx.db;
+  final t = now ?? DateTime.now();
+  final last = int.tryParse('${getMetaValue(db, integrityAuditLastKey) ?? ''}') ?? 0;
+  if (last > 0 && t.millisecondsSinceEpoch - last < every.inMilliseconds) {
+    return null;
+  }
+  final rep = await auditSealedSnapshots(ctx,
+      fingerprints: fingerprints, sample: sample);
+  if (!rep.available) return rep;
+  setMetaValue(db, integrityAuditLastKey, '${t.millisecondsSinceEpoch}');
+  if (rep.issues.isEmpty) {
+    setMetaValue(db, integrityAuditIssuesKey, '');
+    return rep;
+  }
+  final payload = [
+    for (final i in rep.issues)
+      {'month': i.month, 'kind': i.kind.name, 'detail': i.detail},
+  ];
+  setMetaValue(db, integrityAuditIssuesKey, jsonEncode(payload));
+  recordError(
+    StateError('integrity audit: ${rep.issues.map((i) => i.toString()).join(' · ')}'),
+    null,
+    context: 'م498 حراسة اللقطات',
+  );
+  return rep;
 }
 
 /// يفحصُ أحدثَ [sample] لقطةٍ مختومةٍ (شهراً شهراً).
