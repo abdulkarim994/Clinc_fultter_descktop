@@ -711,10 +711,11 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
   //   (بطاقة v54 المطوية استُبدلت بالجدول بطلب المالك).
 
   static const _dxDate = 14,
-      _dxName = 30,
-      _dxClinic = 16,
-      _dxTot = 15,
-      _dxRem = 15;
+      _dxName = 27,
+      _dxClinic = 15,
+      _dxAge = 9,
+      _dxTot = 14,
+      _dxRem = 14;
 
   Widget _debtHeaderRow() {
     Widget h(String s, int f) => Expanded(
@@ -741,6 +742,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
           h('التاريخ', _dxDate),
           h('الاسم', _dxName),
           h('العيادة', _dxClinic),
+          h('العمر', _dxAge),
           h('الإجمالي', _dxTot),
           h('المتبقي', _dxRem),
           const SizedBox(width: 34),
@@ -871,6 +873,22 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   color: GlassColors.of(context).mut,
                 ),
               ).withFullTextOnTap(context, '${d['clinic'] ?? ''}'),
+            ),
+            Expanded(
+              flex: _dxAge,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  debtAgeLabel(date),
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    height: 1.1,
+                    color: GlassColors.of(context).mut,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
             ),
             Expanded(
               flex: _dxTot,

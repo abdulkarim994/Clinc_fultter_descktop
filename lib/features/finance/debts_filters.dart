@@ -122,6 +122,24 @@ class DebtsCloudState {
       );
 }
 
+/// م498 — عمرُ الدينِ بالأيام (من تاريخِ الدينِ إلى اليوم): عمودُ «العمر»
+/// يساعد على ترتيبِ التحصيل. تاريخٌ غائبٌ أو مستقبليٌّ ⇒ null (يُعرض «—»).
+int? debtAgeDays(String date, {DateTime? now}) {
+  final d = DateTime.tryParse(date.trim());
+  if (d == null) return null;
+  final t = now ?? DateTime.now();
+  final days =
+      DateTime(t.year, t.month, t.day).difference(DateTime(d.year, d.month, d.day)).inDays;
+  return days < 0 ? null : days;
+}
+
+/// نصُّ عمودِ العمر: «اليوم» لصفرٍ، وإلا «N يوم».
+String debtAgeLabel(String date, {DateTime? now}) {
+  final days = debtAgeDays(date, now: now);
+  if (days == null) return '—';
+  return days == 0 ? 'اليوم' : '$days يوم';
+}
+
 /// م497 — جالبُ النطاق: `fetchRangeNow(entity: 'debts')` (م493) مرّةً لكلِّ
 /// نطاقٍ عند فراغِه محلياً، أو يدوياً بالزرِّ. **لا يرمي ولا يحجب**: الديونُ
 /// المعروضةُ تبقى، والصفوفُ تلحق ويُعاد البناءُ بنبضةِ الإسقاط.

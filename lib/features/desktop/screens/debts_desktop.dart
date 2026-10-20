@@ -1065,10 +1065,11 @@ class _DebtHeaderRow extends StatelessWidget {
       child: Row(
         children: [
           h('التاريخ', 14),
-          h('الاسم', 30),
-          h('العيادة', 16),
-          h('الإجمالي', 15),
-          h('المتبقي', 15),
+          h('الاسم', 27),
+          h('العيادة', 15),
+          h('العمر', 9),
+          h('الإجمالي', 14),
+          h('المتبقي', 14),
           const SizedBox(width: 34),
         ],
       ),
@@ -1212,7 +1213,7 @@ class _DebtListTileState extends State<_DebtListTile> {
                 ),
               ),
               Expanded(
-                flex: 16,
+                flex: 15,
                 child: Text(
                   '${d['clinic'] ?? ''}',
                   maxLines: 1,
@@ -1222,7 +1223,23 @@ class _DebtListTileState extends State<_DebtListTile> {
                 ),
               ),
               Expanded(
-                flex: 15,
+                flex: 9,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    debtAgeLabel(date),
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      height: 1.1,
+                      color: BrandColors.mut,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 14,
                 child: Text(
                   n(total),
                   maxLines: 1,
@@ -1236,7 +1253,7 @@ class _DebtListTileState extends State<_DebtListTile> {
                 ),
               ),
               Expanded(
-                flex: 15,
+                flex: 14,
                 child: Text(
                   n(rem),
                   maxLines: 1,

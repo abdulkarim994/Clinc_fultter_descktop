@@ -20,6 +20,8 @@ import 'package:dental_clinic_flutter/data/sync/fake_server.dart'
 import 'package:dental_clinic_flutter/data/sync/integrity_audit.dart';
 import 'package:dental_clinic_flutter/data/sync/tier_lifecycle.dart'
     show evictFetched;
+import 'package:dental_clinic_flutter/features/finance/debts_filters.dart'
+    show debtAgeDays, debtAgeLabel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -522,13 +524,32 @@ void main() {
       expect(live, 1200, reason: 'الاستئنافُ بلا تكرارٍ ولا فجوة');
     });
 
-    test('الواجهتان تعرضان «المزيد» (حارسُ مفاتيح)', () {
+    test('الواجهتان تعرضان «المزيد» وعمودَ العمر (حارسُ مفاتيح)', () {
       final debts =
           File('lib/features/finance/debts_filters.dart').readAsStringSync();
       final st =
           File('lib/features/finance/statement_section.dart').readAsStringSync();
       expect(debts.contains('debts-range-fetch-more'), isTrue);
       expect(st.contains('st-cloud-more'), isTrue);
+      for (final f in const [
+        'lib/features/finance/debts_section.dart',
+        'lib/features/desktop/screens/debts_desktop.dart',
+      ]) {
+        expect(File(f).readAsStringSync().contains("h('العمر'"), isTrue,
+            reason: 'عمود العمر غائبٌ من $f');
+      }
+    });
+
+    test('عمرُ الدين: أيامٌ صحيحةٌ وحدودٌ واضحة', () {
+      final now = DateTime(2026, 10, 20);
+      expect(debtAgeDays('2026-10-20', now: now), 0);
+      expect(debtAgeLabel('2026-10-20', now: now), 'اليوم');
+      expect(debtAgeDays('2026-10-19', now: now), 1);
+      expect(debtAgeLabel('2026-10-19', now: now), '1 يوم');
+      expect(debtAgeDays('2024-10-20', now: now), 730);
+      expect(debtAgeDays('2026-10-21', now: now), isNull,
+          reason: 'تاريخٌ مستقبليٌّ لا عمرَ سالب');
+      expect(debtAgeLabel('غير تاريخ', now: now), '—');
     });
   });
 }
