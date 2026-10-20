@@ -22,7 +22,8 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../app/providers.dart' show syncActivityProvider;
+import '../../app/providers.dart'
+    show bootBackfillProvider, syncActivityProvider;
 
 class SyncProgressChip extends ConsumerStatefulWidget {
   const SyncProgressChip({super.key, this.fontSize = 11, this.endPadding = 6});
@@ -122,6 +123,46 @@ class _SyncProgressChipState extends ConsumerState<SyncProgressChip> {
     return CompositedTransformTarget(
       link: _link,
       child: const SizedBox.shrink(),
+    );
+  }
+}
+
+/// م496 — **«تُحمَّل بقية البيانات…»**: مؤشّرُ المرحلةِ ب الهادئ في الهيدر.
+///
+/// يظهر حين بدأ الحاجزُ القصيرُ (صفحةُ السحبِ الأولى + بادئةُ النافذةِ
+/// بميزانيةٍ زمنيّة) وما زالت بقيةُ النافذةِ تُكسَح في الخلفية. **لا يحجب أيّ
+/// تفاعل**: نصٌّ inline عاديّ بلا Overlay ولا طبقة، ويختفي عند اكتمالِ ب.
+///
+/// 🔴 لا يُملأ بخطِّ `SyncProgressChip` (تراكميّ الأرقام) عمداً: ذاك يقيس
+/// صفوفاً مُدمجةً منذ بدء المحرّك، وهذا وعدٌ بزمنِ اكتمالٍ لا رقمَ له بعد.
+class BootBackfillChip extends ConsumerWidget {
+  const BootBackfillChip({super.key, this.fontSize = 10.5});
+
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pending = ref.watch(bootBackfillProvider);
+    if (!pending) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: 6),
+      child: Text(
+        'تُحمَّل بقية البيانات…',
+        key: const Key('shell-boot-backfill'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontFamily: 'Qomra',
+          fontFamilyFallback: const ['Cairo'],
+          fontSize: fontSize,
+          fontWeight: FontWeight.w600,
+          // أهدأ من شريحة العدّاد: شفافيّةٌ خفيفةٌ تُقرأ ولا تلفت.
+          color: const Color(0xCCF3EAD3),
+          shadows: const [
+            Shadow(blurRadius: 3, color: Color(0x66000000)),
+          ],
+        ),
+      ),
     );
   }
 }

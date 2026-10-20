@@ -42,6 +42,8 @@ import '../data/sync/auto_evictor.dart'
     show registerAutoEvictContext, unregisterAutoEvictContext;
 import '../data/sync/audit_push.dart' show AuditPusher, AuditTransport;
 import '../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
+import '../data/sync/hot_window_bootstrap.dart'
+    show hotBootKey, hotBootStartedKey;
 // م331 — أخطاءُ العميل تصل إلى المالك بعد كلِّ مزامنةٍ ناجحة.
 import '../data/sync/error_push.dart'
     show
@@ -732,6 +734,31 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     );
   });
 
+  // م496 — مؤشّرُ «تُحمَّل بقية البيانات…» الهادئ في الهيدر: بدأ التمهيدُ
+  // (الحاجزُ أ) وب لم تكتمل بعد. يُشعَل بطور «backfill» (قبل كسح ب مباشرةً)، ويُحسَم عند
+  // اكتمال الدورة بقاءَ `hotBootKey` في القاعدة — فوقتُ الانقطاعِ يبقى
+  // المؤشّرُ صادقاً (ب لم تكتمل) بدل أن يومض كذباً.
+  engine.statusListeners.add((s) {
+    final notifier = ref.read(bootBackfillProvider.notifier);
+    if (s.phase == 'backfill') {
+      notifier.state = true;
+      return;
+    }
+    if (s.phase == 'complete' || s.phase == 'error') {
+      var pending = false;
+      try {
+        final db = ref.read(localDbProvider);
+        final started =
+            '${getMetaValue(db, hotBootStartedKey) ?? ''}'.isNotEmpty;
+        final bDone = '${getMetaValue(db, hotBootKey) ?? ''}'.isNotEmpty;
+        pending = started && !bDone;
+      } catch (_) {
+        pending = false;
+      }
+      notifier.state = pending;
+    }
+  });
+
   ref.onDispose(engine.stopEngine);
   // م486 — يُسجَّل مصنّعُ سياق المزامنة للمُخلّي التلقائي عند بناء المحرّك
   // (جهوزيّته). كان النداءُ غائباً فلم يجد المُجدوِل سياقاً قطُّ ⇒ لا إخلاءَ
@@ -840,6 +867,11 @@ typedef SyncActivity = ({int rows, bool active, int merged});
 
 final syncActivityProvider =
     StateProvider<SyncActivity>((ref) => (rows: 0, active: false, merged: 0));
+
+/// م496 — «تُحمَّل بقية البيانات…»: بدأ التمهيدُ (الحاجزُ أ) والمرحلةُ ب
+/// (بقيةُ النافذة) ما زالت في الخلفية. مؤشّرٌ هادئٌ لا يحجب تفاعلاً —
+/// تقرؤه واجهةُ الهيدر.
+final bootBackfillProvider = StateProvider<bool>((ref) => false);
 
 /// حالة مزامنة حية للواجهة (عداد المعلق + جارية الآن).
 class SyncUiState {

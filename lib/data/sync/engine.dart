@@ -23,7 +23,8 @@ import 'feature_flags.dart';
 import 'pull.dart';
 import 'push.dart';
 import 'active_bootstrap.dart' show runActiveBootstrap;
-import 'hot_window_bootstrap.dart' show runHotWindowBootstrap;
+import 'hot_window_bootstrap.dart'
+    show runHotWindowBootstrap, runHotWindowBootstrapPhaseA;
 import 'server_search.dart' show ServerSearchPage, fetchServerSearchPage;
 import 'recent_bootstrap.dart' show runRecentBootstrap, runTailBootstrap;
 import 'transport.dart'
@@ -281,16 +282,26 @@ class SyncEngine {
       // لا يرمي أبداً (أفضلُ جهد).
       // م482 — النافذةُ الساخنةُ بدلاً منه إن كان العلَمُ مفعّلاً.
       // (العلَمُ مطفأٌ افتراضياً ⇒ سلوكُ م477 حرفياً حتى التفعيلِ.)
+      // م487 — مفعَّلٌ افتراضياً؛ الإعدادُ الصريحُ `false` مخرجُ طوارئ.
+      // (محروسٌ هنا كي لا يُسقط فشلُ قراءةِ الإعداداتِ الدورةَ كلَّها.)
+      var hwOn = false;
       try {
-        // م487 — مفعَّلٌ افتراضياً؛ الإعدادُ الصريحُ `false` مخرجُ طوارئ.
         final cfg = ctx.repos.settings.get('app.config');
-        final hwOn = hotWindowEnabled(cfg is Map ? Map<String, Object?>.from(cfg) : null);
+        hwOn =
+            hotWindowEnabled(cfg is Map ? Map<String, Object?>.from(cfg) : null);
+      } catch (_) {
+        hwOn = false;
+      }
+      try {
         // م482/م475 — النافذةُ الساخنةُ **بديلٌ** لا مقدّمة: متى كان العلمُ
         // مفعَّلاً فالتمهيدُ النشطُ لا يُشغَّل إطلاقاً (وإلا أُعيد دمجُ صفوفه
         // في كلِّ دورةٍ بصمت — «وميضُ عدّادات» بلا دمجٍ جديد).
         final int ab;
         if (hwOn) {
-          ab = await runHotWindowBootstrap(ctx, enabled: true);
+          // م496 — الحاجزُ القصيرُ أوّلاً (صفحةُ سحبٍ أولى للمرجعيةِ
+          // والإعدادات + بادئةُ النافذةِ بميزانيةٍ زمنيّة): ثم يمرّ السحبُ
+          // وتُفتح الواجهةُ ≤ 3s، وبقيةُ النافذةِ (ب) تُكسَح في الخلفية.
+          ab = await runHotWindowBootstrapPhaseA(ctx);
         } else {
           ab = await runActiveBootstrap(ctx);
         }
@@ -299,6 +310,19 @@ class SyncEngine {
           _syncedTotal += ab;
         }
       } catch (_) {/* تخطٍّ — السحبُ العاديُّ يغطّي */}
+      // م496/ب — بقيةُ النافذةِ بعد الحاجز: تُشغَّل قبل السحبِ الرئيسيِّ
+      // مباشرةً (الواجهةُ فُتحت سلفاً بإعداداتِ أ) فلا يتأخّر وصولُ الصفحةِ
+      // الأولى خلف كسحِ التاريخِ كلِّه.
+      // طورُ «backfill» يقود مؤشّرَ الهيدر الهادئ؛ وبلا رميٍ أبداً — فانقطاعٌ
+      // هنا يترك موضعَ استئنافٍ وتُكمل الدورةُ التالية.
+      if (hwOn) {
+        _emitStatus(_buildCounts(phase: 'backfill', reason: reason));
+        final bb = await runHotWindowBootstrap(ctx, enabled: true);
+        if (bb > 0) {
+          merged += bb;
+          _syncedTotal += bb;
+        }
+      }
       final pl = await _withTimeout(
           pullOnce(ctx,
               budgetMs: pullBudgetMs, maxPages: pullMaxPagesPerCycle),
