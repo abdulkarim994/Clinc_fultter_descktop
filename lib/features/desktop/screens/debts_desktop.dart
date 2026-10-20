@@ -25,6 +25,7 @@ import '../../../core/widgets/double_confirm.dart' show confirmDelete;
 import '../../archive/month_stats.dart' show sortByDateNewest;
 import '../../finance/debt_actions.dart' hide JMap;
 import '../../finance/debts_section.dart' show debtsClinicFilterProvider;
+import '../../finance/debts_filters.dart';
 import '../../finance/money_tables.dart' show debtsOnlyProvider;
 import '../../finance/installment_dialog.dart'
     show showDebtPaymentsDialog, showInstallmentDialog;
@@ -101,32 +102,15 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
   }
 
   List<_JMap> _filtered(List<_JMap> debts) {
-    var list = _sortedDebts(debts);
-    final q = _searchCtl.text.trim();
-    if (q.isNotEmpty) {
-      final qDigits = q.replaceAll(RegExp(r'[^0-9]'), '');
-      list = [
-        for (final d in list)
-          if ('${d['name'] ?? ''}'.contains(q) ||
-              (qDigits.isNotEmpty &&
-                  '${d['phone'] ?? ''}'
-                      .replaceAll(RegExp(r'[^0-9]'), '')
-                      .contains(qDigits)))
-            d,
-      ];
-    }
-    final clinic = ref.watch(debtsClinicFilterProvider);
-    if (clinic.isNotEmpty) {
-      list = [
-        for (final d in list)
-          if (d['clinic'] == clinic) d,
-      ];
-    }
-    list = [
-      for (final d in list)
-        if (d['status'] != 'paid') d,
-    ];
-    return list; // مفروزةٌ سلفاً — انظر _sortedDebts
+    // م497 — المرشّحُ المشتركُ نفسُه مع الهاتف (حالةٌ ونطاقٌ وعيادةٌ وبحث).
+    return applyDebtsFilters(
+      _sortedDebts(debts),
+      query: _searchCtl.text,
+      clinic: ref.watch(debtsClinicFilterProvider),
+      status: ref.watch(debtsStatusFilterProvider),
+      from: ref.watch(debtsRangeFromProvider),
+      to: ref.watch(debtsRangeToProvider),
+    ); // مفروزةٌ سلفاً — انظر _sortedDebts
   }
 
   @override
@@ -142,8 +126,27 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
     final debts = ref.watch(debtsOnlyProvider);
     final cur = ref.watch(currencyProvider);
     final clinicFilter = ref.watch(debtsClinicFilterProvider);
+    final statusFilter = ref.watch(debtsStatusFilterProvider);
+    final rangeFrom = ref.watch(debtsRangeFromProvider);
+    final rangeTo = ref.watch(debtsRangeToProvider);
+    final filtersActive = clinicFilter.isNotEmpty ||
+        statusFilter != 'unpaid' ||
+        debtsRangeActive(rangeFrom, rangeTo);
     final clinics = ref.watch(clinicsProvider);
     final list = _filtered(debts);
+
+    // م497 — النطاقُ فارغٌ محلياً ⇒ جلبُ م493 مرّةً (بلا حجبٍ ولا رمي).
+    if (debtsLocalRangeEmpty(debts, rangeFrom, rangeTo)) {
+      final cloud = ref.watch(debtsCloudProvider);
+      final key = '$rangeFrom|$rangeTo';
+      if (!cloud.busy && cloud.key != key) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ref.read(debtsCloudProvider.notifier).fetchFor(rangeFrom, rangeTo);
+          }
+        });
+      }
+    }
 
     // تحديث الدين المختار من القاعدة لضمان الحداثة.
     _JMap? debtDetail;
@@ -170,7 +173,8 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // شريط البحث + فلتر
-        _buildSearchBar(clinics, clinicFilter, cur, debtClinics, list.length),
+        _buildSearchBar(clinics, clinicFilter, statusFilter, rangeFrom,
+            rangeTo, filtersActive, cur, debtClinics, list.length),
         // رأس الجدول
         if (list.isNotEmpty) const _DebtHeaderRow(),
         // القائمة
@@ -251,6 +255,10 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
   Widget _buildSearchBar(
     List<String> clinics,
     String clinicFilter,
+    String statusFilter,
+    String rangeFrom,
+    String rangeTo,
+    bool filtersActive,
     String cur,
     List<String> debtClinics,
     int count,
@@ -311,6 +319,29 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
                 ),
               ),
               const SizedBox(width: 8),
+              _DebtStatusRangeFilter(
+                status: statusFilter,
+                from: rangeFrom,
+                to: rangeTo,
+                active: filtersActive,
+                onStatus: (v) {
+                  ref.read(debtsStatusFilterProvider.notifier).state = v;
+                  setState(() {});
+                },
+                onRange: () async {
+                  if (!await pickDebtsRange(context, ref)) return;
+                  final f = ref.read(debtsRangeFromProvider);
+                  final t = ref.read(debtsRangeToProvider);
+                  ref.read(debtsCloudProvider.notifier).fetchFor(f, t);
+                  if (mounted) setState(() {});
+                },
+                onClearRange: () {
+                  ref.read(debtsRangeFromProvider.notifier).state = '';
+                  ref.read(debtsRangeToProvider.notifier).state = '';
+                  setState(() {});
+                },
+              ),
+              const SizedBox(width: 8),
               _DebtClinicFilter(
                 clinics: clinics,
                 selected: clinicFilter,
@@ -345,6 +376,9 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
               ],
             ],
           ),
+          // م497 — شريطُ النطاقِ الفعّالِ وشهادةُ الجلب (هادئٌ لا يحجب).
+          const SizedBox(height: 6),
+          DebtsRangeBadge(from: rangeFrom, to: rangeTo),
           // م492 — بطاقاتُ البحثِ الموحّدِ الخفيفة (لا تُكتب إلا بالضغط).
           ListenableBuilder(
             listenable: _session,
@@ -892,6 +926,110 @@ class _DebtClinicFilter extends StatelessWidget {
               color: BrandColors.goldDark,
             ),
             child: Text(c, style: const TextStyle(fontSize: 12.5)),
+          ),
+      ],
+    );
+  }
+}
+
+// ── فلتر الحالة والنطاق ──────────────────────────────────────────────────────
+
+/// م497 — «غير مسددة» افتراضاً، ومسددة/الكل عند الطلب، ونطاقُ تاريخٍ يُجلب
+/// تلقائياً من السحابةِ إن كان فارغاً محلياً (نظيرُ قائمةِ الهاتف).
+class _DebtStatusRangeFilter extends StatelessWidget {
+  const _DebtStatusRangeFilter({
+    required this.status,
+    required this.from,
+    required this.to,
+    required this.active,
+    required this.onStatus,
+    required this.onRange,
+    required this.onClearRange,
+  });
+
+  final String status;
+  final String from;
+  final String to;
+  final bool active;
+  final void Function(String) onStatus;
+  final VoidCallback onRange;
+  final VoidCallback onClearRange;
+
+  @override
+  Widget build(BuildContext context) {
+    final rangeOn = debtsRangeActive(from, to);
+    return MenuAnchor(
+      builder: (ctx, ctl, _) => Material(
+        color: active
+            ? BrandColors.goldDark
+            : BrandColors.gold.withValues(alpha: .08),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(
+            color: active
+                ? BrandColors.goldDark
+                : BrandColors.gold.withValues(alpha: .3),
+          ),
+        ),
+        child: InkWell(
+          key: const Key('desk-debt-status-filter'),
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => ctl.isOpen ? ctl.close() : ctl.open(),
+          child: SizedBox(
+            width: 38,
+            height: 36,
+            child: Icon(
+              Icons.tune_rounded,
+              size: 16,
+              color: active ? Colors.white : BrandColors.goldDark,
+            ),
+          ),
+        ),
+      ),
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(BrandColors.surface),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+      menuChildren: [
+        const MenuItemButton(
+          onPressed: null,
+          child: Text('الحالة', style: TextStyle(fontSize: 11)),
+        ),
+        for (final (value, label) in const [
+          ('unpaid', 'غير مسددة'),
+          ('paid', 'مسددة'),
+          ('all', 'الكل'),
+        ])
+          MenuItemButton(
+            key: Key('desk-debt-sf-$value'),
+            onPressed: () => onStatus(value),
+            leadingIcon: Icon(
+              status == value
+                  ? Icons.radio_button_checked_rounded
+                  : Icons.radio_button_off_rounded,
+              size: 15,
+              color: BrandColors.goldDark,
+            ),
+            child: Text(label, style: const TextStyle(fontSize: 12.5)),
+          ),
+        const Divider(height: 1),
+        MenuItemButton(
+          key: const Key('desk-debt-range-pick'),
+          onPressed: onRange,
+          leadingIcon: const Icon(Icons.date_range_rounded, size: 15),
+          child: Text(
+            rangeOn ? 'تغيير النطاق ($from → $to)' : 'نطاق تاريخ…',
+            style: const TextStyle(fontSize: 12.5),
+          ),
+        ),
+        if (rangeOn)
+          MenuItemButton(
+            key: const Key('desk-debt-range-clear-menu'),
+            onPressed: onClearRange,
+            leadingIcon: const Icon(Icons.event_busy_outlined, size: 15),
+            child: const Text('مسح النطاق', style: TextStyle(fontSize: 12.5)),
           ),
       ],
     );

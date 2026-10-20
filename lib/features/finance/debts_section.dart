@@ -32,6 +32,7 @@ import '../print/print_service.dart';
 import '../print/reports.dart' show simpleTablePdf;
 import '../print/treatment_tables.dart' show formatNumber;
 import 'debt_actions.dart' hide JMap;
+import 'debts_filters.dart';
 import 'money_tables.dart' show debtsOnlyProvider;
 import 'installment_dialog.dart'
     show showDebtPaymentsDialog, showInstallmentDialog;
@@ -132,36 +133,19 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
   }
 
   List<JMap> _filtered(List<JMap> debts) {
-    var list = _sortedDebts(debts);
+    final list = _sortedDebts(debts);
     // م261 — النصُّ **المُطبَّق** بعد المهلة، لا محتوى الحقل لحظةَ الكتابة.
     final q = _query.trim();
-    if (q.isNotEmpty) {
-      final qDigits = q.replaceAll(RegExp(r'[^0-9]'), '');
-      list = [
-        for (final d in list)
-          if ('${d['name'] ?? ''}'.contains(q) ||
-              (qDigits.isNotEmpty &&
-                  '${d['phone'] ?? ''}'
-                      .replaceAll(RegExp(r'[^0-9]'), '')
-                      .contains(qDigits)))
-            d,
-      ];
-    }
-    final clinic = ref.watch(debtsClinicFilterProvider);
-    if (clinic.isNotEmpty) {
-      list = [
-        for (final d in list)
-          if (d['clinic'] == clinic) d,
-      ];
-    }
-    // v55 — المسددة تختفي تلقائياً ونهائياً من القسم (حبوب الحالة
-    // أُزيلت): القائمة نشطة دائماً، وصفوف المسدد تبقى بالقاعدة تاريخاً.
-    list = [
-      for (final d in list)
-        if (d['status'] != 'paid') d,
-    ];
-    // م113 — بالتاريخ أولاً (الأحدث أعلى).
-    return list; // مفروزةٌ سلفاً — انظر _sortedDebts
+    // م497 — الحالةُ (غير مسددة افتراضاً) والنطاقُ من المرشّحِ المشتركِ
+    // مع المكتب؛ المسددةُ تظهرُ عند اختيارها بدل أن تختفي دائماً (v55).
+    return applyDebtsFilters(
+      list,
+      query: q,
+      clinic: ref.watch(debtsClinicFilterProvider),
+      status: ref.watch(debtsStatusFilterProvider),
+      from: ref.watch(debtsRangeFromProvider),
+      to: ref.watch(debtsRangeToProvider),
+    ); // مفروزةٌ سلفاً — انظر _sortedDebts
   }
 
   @override
@@ -182,6 +166,25 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
     final clinicFilter = ref.watch(debtsClinicFilterProvider);
+    final statusFilter = ref.watch(debtsStatusFilterProvider);
+    final rangeFrom = ref.watch(debtsRangeFromProvider);
+    final rangeTo = ref.watch(debtsRangeToProvider);
+    final filtersActive = clinicFilter.isNotEmpty ||
+        statusFilter != 'unpaid' ||
+        debtsRangeActive(rangeFrom, rangeTo);
+
+    // م497 — النطاقُ فارغٌ محلياً ⇒ جلبُ م493 مرّةً (بلا حجبٍ ولا رمي).
+    if (debtsLocalRangeEmpty(debts, rangeFrom, rangeTo)) {
+      final cloud = ref.watch(debtsCloudProvider);
+      final key = '$rangeFrom|$rangeTo';
+      if (!cloud.busy && cloud.key != key) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ref.read(debtsCloudProvider.notifier).fetchFor(rangeFrom, rangeTo);
+          }
+        });
+      }
+    }
 
     // عيادات الديون النشطة ذات المتبقي — لزر الطباعة (حرفية الأصل).
     final debtClinics = <String>{
@@ -247,7 +250,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
           ),
           const SizedBox(width: 8),
           Material(
-            color: clinicFilter.isNotEmpty
+            color: filtersActive
                 ? (GlassColors.active(context)
                       ? GlassColors.of(context).brand600
                       : GlassColors.of(context).goldDark)
@@ -255,7 +258,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
               side: BorderSide(
-                color: clinicFilter.isNotEmpty
+                color: filtersActive
                     ? GlassColors.of(context).goldDark
                     : GlassColors.of(context).gold.withValues(alpha: .3),
               ),
@@ -270,7 +273,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                 child: Icon(
                   Icons.filter_alt_outlined,
                   size: 16,
-                  color: clinicFilter.isNotEmpty
+                  color: filtersActive
                       ? Colors.white
                       : GlassColors.of(context).goldDark,
                 ),
@@ -308,6 +311,9 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
         ],
       ),
       const SizedBox(height: 8),
+
+      // م497 — شريطُ النطاقِ الفعّالِ وشهادةُ الجلبِ (هادئٌ لا يحجب).
+      DebtsRangeBadge(from: rangeFrom, to: rangeTo),
 
       // م492 — «من السيرفر»: بطاقاتُ بحثٍ موحّدةٌ خفيفةٌ فوق قائمة الديون.
       // محليٌّ آخرُ يظهر في الجلسة لا يُعرض هنا (قائمتُه المحليّة أعلاه)،
@@ -466,7 +472,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'لا توجد ديون',
+                  statusFilter == 'paid' ? 'لا توجد ديون مسددة' : 'لا توجد ديون',
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w800,
@@ -542,6 +548,11 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
         ? [for (final c in cfg['clinics'] as List) '$c']
         : <String>[];
     final current = ref.read(debtsClinicFilterProvider);
+    final status = ref.read(debtsStatusFilterProvider);
+    final rangeOn = debtsRangeActive(
+      ref.read(debtsRangeFromProvider),
+      ref.read(debtsRangeToProvider),
+    );
     final v = await showMenu<String>(
       context: context,
       position: const RelativeRect.fromLTRB(0, 150, 60, 0),
@@ -606,6 +617,65 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
               ],
             ),
           ),
+        // م497 — الحالةُ: «غير مسددة» افتراضاً، والمسددةُ صارت قابلةً للعرض.
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          enabled: false,
+          height: 30,
+          child: Text(
+            'الحالة:',
+            style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
+          ),
+        ),
+        for (final (value, label) in const [
+          ('unpaid', 'غير مسددة'),
+          ('paid', 'مسددة'),
+          ('all', 'الكل'),
+        ])
+          PopupMenuItem(
+            key: Key('debt-sf-$value'),
+            value: 'sf:$value',
+            child: Row(
+              children: [
+                Icon(
+                  status == value
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_off_rounded,
+                  size: 15,
+                  color: status == value
+                      ? GlassColors.of(context).goldDark
+                      : GlassColors.of(context).mut2,
+                ),
+                const SizedBox(width: 8),
+                Text(label, style: const TextStyle(fontSize: 12.5)),
+              ],
+            ),
+          ),
+        // م497 — نطاقُ التاريخ (جلبُ م493 تلقائياً إن كان فارغاً محلياً).
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          key: const Key('debt-range-pick'),
+          value: 'range',
+          child: const Row(
+            children: [
+              Icon(Icons.date_range_rounded, size: 15),
+              SizedBox(width: 8),
+              Text('نطاق تاريخ…', style: TextStyle(fontSize: 12.5)),
+            ],
+          ),
+        ),
+        if (rangeOn)
+          PopupMenuItem(
+            key: const Key('debt-range-clear-menu'),
+            value: 'range-clear',
+            child: const Row(
+              children: [
+                Icon(Icons.event_busy_outlined, size: 15),
+                SizedBox(width: 8),
+                Text('مسح النطاق', style: TextStyle(fontSize: 12.5)),
+              ],
+            ),
+          ),
       ],
     );
     if (!mounted || v == null) return;
@@ -615,6 +685,19 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
       _snack('جارٍ سحب الديون من الخادم...');
     } else if (v.startsWith('cf:')) {
       ref.read(debtsClinicFilterProvider.notifier).state = v.substring(3);
+      setState(() {});
+    } else if (v.startsWith('sf:')) {
+      ref.read(debtsStatusFilterProvider.notifier).state = v.substring(3);
+      setState(() {});
+    } else if (v == 'range') {
+      if (!await pickDebtsRange(context, ref)) return;
+      final from = ref.read(debtsRangeFromProvider);
+      final to = ref.read(debtsRangeToProvider);
+      ref.read(debtsCloudProvider.notifier).fetchFor(from, to);
+      if (mounted) setState(() {});
+    } else if (v == 'range-clear') {
+      ref.read(debtsRangeFromProvider.notifier).state = '';
+      ref.read(debtsRangeToProvider.notifier).state = '';
       setState(() {});
     }
   }
