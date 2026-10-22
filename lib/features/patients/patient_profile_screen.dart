@@ -85,6 +85,8 @@ import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../../data/repositories/base_repository.dart' show BaseRepository;
 import '../../data/repositories/repositories.dart' show Repositories;
 import 'patient_identity_guard.dart' show identityLinkTargets;
+import 'shared_patient_readonly.dart'
+    show SharedPatientBanner, isPatientReadOnlyForMember, kSharedPatientBannerAr;
 import 'patients_logic.dart'
     show
         CascadeResult,
@@ -427,6 +429,22 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   bool summaryOpen = false;
 
   bool _inClinic(JMap r) => clinic.isEmpty || r['clinic'] == clinic;
+
+  /// م-عزل (قرار المالك أ/ب) — مريضٌ مخزَّنةٌ عيادتُه عند عيادةٍ أخرى وجهازُ
+  /// المستخدم حسابُ عيادة ⇒ **صفُّ المريض للعرض فقط** (تعديل/حذف/دمج/رقم ملف).
+  /// إضافةُ زيارات عيادته تبقى (صفوفٌ أخرى بعيادته). المالك: بلا قيد.
+  bool get _sharedReadOnly => isPatientReadOnlyForMember(
+    _patientRow(ref.read(reposProvider)),
+    ref.read(membershipProvider).membership,
+  );
+
+  /// يرفض كتابةً على صفّ المريض المشترك برسالةٍ واضحة (حارسٌ في كل مسار دخول:
+  /// الورقة، النقر المزدوج على الهاتف، رقم الملف).
+  bool _blockSharedWrite() {
+    if (!_sharedReadOnly) return false;
+    _snackMsg(kSharedPatientBannerAr);
+    return true;
+  }
 
   /// م410 — إذا وصلت الشاشة بمعرّف دقيق فهو المرجع الوحيد لصف المريض.
   /// لا نرتدّ إلى الاسم عند اختفاء الصف، كي لا نقرأ أو نكتب ملفَّ سميٍّ.
@@ -1623,6 +1641,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                   // محاذاةً للحواف نفسها — تناسق عام.
                   padding: const EdgeInsets.fromLTRB(9, 8, 9, 24),
                   children: [
+                    // م-عزل — شريطُ «تابع لعيادة أخرى» (يُبنى من العضوية الحيّة).
+                    if (isPatientReadOnlyForMember(
+                      patient,
+                      ref.watch(membershipProvider).membership,
+                    ))
+                      const SharedPatientBanner(),
                     // م405 — العنوانان طرفان متكافئان بين زري التحكم:
                     // الاسم يبدأ من اليمين (اتجاه الملف RTL) والعيادة من اليسار.
                     // لا نسمح للعيادة أن تنافس الاسم بقياسها الطبيعي؛ لكلٍّ منهما
@@ -3475,13 +3499,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               'طباعة PDF بدون المتبقي',
               () => _printPatientSummary(hideRemaining: true),
             ),
-            action(
-              sheetCtx,
-              const Key('pp-act-edit'),
-              Icons.edit_rounded,
-              'تعديل بيانات المريض',
-              _editPatientData,
-            ),
+            // م-عزل — تعديل/حذف صفّ مريضٍ تابعٍ لعيادةٍ أخرى مُعطَّلان (الحارسُ
+            // داخل الدالتين أيضاً).
+            if (!_sharedReadOnly)
+              action(
+                sheetCtx,
+                const Key('pp-act-edit'),
+                Icons.edit_rounded,
+                'تعديل بيانات المريض',
+                _editPatientData,
+              ),
             // م147 — «إضافة التحاليل الثلاثية»: يظهر فقط عند تفعيل الميزة
             // في الإعدادات (triAnalysesEnabled) وللمستخدم صلاحية records.add.
             // يضيف تحليلاً لآخر زيارة قائمة للمريض (لا زيارة جديدة).
@@ -3503,14 +3530,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                 'حجز موعد',
                 _bookAppointment,
               ),
-            action(
-              sheetCtx,
-              const Key('pp-act-del'),
-              Icons.delete_outline_rounded,
-              'حذف المريض',
-              _deletePatient,
-              color: GlassColors.of(context).red,
-            ),
+            if (!_sharedReadOnly)
+              action(
+                sheetCtx,
+                const Key('pp-act-del'),
+                Icons.delete_outline_rounded,
+                'حذف المريض',
+                _deletePatient,
+                color: GlassColors.of(context).red,
+              ),
             const SizedBox(height: 8),
           ],
         ),
@@ -3994,6 +4022,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   /// تعديل بيانات المريض — نفس نافذة قائمة العيادة (اكتساح 4 جداول).
   Future<void> _editPatientData({bool focusPhone = false}) async {
+    if (_blockSharedWrite()) return; // م-عزل: مريضُ عيادةٍ أخرى للعرض فقط
     // م127 — إعادة كتابة اسم/هاتف المريض عبر الجداول صلاحية تعديل.
     if (!gateStaff(context, 'records.edit')) return;
     final repos = ref.read(reposProvider);
@@ -4167,6 +4196,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   /// حذف المريض — deletePatientData حرفياً بعدّاد حماية المرضى.
   Future<void> _deletePatient() async {
+    if (_blockSharedWrite()) return; // م-عزل: مريضُ عيادةٍ أخرى للعرض فقط
     // م142 — البوابة كانت غائبة عن حذف المريض: نضيف صلاحية حذف السجلات.
     if (!gateStaff(context, 'records.delete')) return;
     final repos = ref.read(reposProvider);
@@ -5187,6 +5217,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// هذه الشاشةُ هي نفسُها على الهاتف والمكتب (`PostLoginGate` مدخلٌ وحيد)،
   /// فربطُها هنا يفي تحقّقَ م240 بلا نسخِ منطقٍ لكلِّ منصّة.
   void _editFileCodeManually() {
+    if (_blockSharedWrite()) return; // م-عزل: صفُّ المريض للعرض فقط
     final row = _patientRow(ref.read(reposProvider));
     final exact = '${row?['id'] ?? ''}'.trim();
     if (exact.isEmpty) {
@@ -5210,6 +5241,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// 🔴 كلُّ مسارٍ هنا **يقول شيئاً**: النجاحُ يعرض الرقم، والفشلُ يشرح
   /// السببَ ويعطي مخرجاً. زرٌّ يُضغط فلا يحدث شيءٌ هو العطبُ الذي مُنع.
   void _assignFileCode() {
+    if (_blockSharedWrite()) return; // م-عزل: صفُّ المريض للعرض فقط
     final repos = ref.read(reposProvider);
     // بصمةُ الجهاز نفسِه (لا الحساب): المطلوبُ أن يفترق **جهازان**.
     // وتعذُّرُ قراءتها يعطي سلسلةً فارغةً ⇒ لاحقةٌ ثابتةٌ مشتركة، وذاك

@@ -234,8 +234,8 @@ $fn$;
 -- p_stored_clinic = عيادة الصف المخزَّن (أو NULL إن لا صفّ). السياسة تمرّر NULL
 -- (فحص العيادة الجديدة فقط؛ المخزَّن تحميه USING = can_see_row).
 -- ملاحظة: NULL في p_stored_clinic لا يميّز «لا صف» عن «صف بلا عيادة»؛ لذا يقرأ فرعُ
--- patients الصفَّ المخزَّن بنفسه (قرار المشرف: تعديل مريض مشترك مرئيّ مسموح بلا تغيير
--- العيادة). بقية الكيانات: صفٌّ مخزَّن بلا عيادة غير مرئيّ للعضو أصلاً (stored_row_hidden).
+-- patients الصفَّ المخزَّن بنفسه (قرار المالك: عيادة الصفّ المخزَّن يجب أن تكون ضمن
+-- عيادات العضو لأيّ تعديل/حذف؛ المريض المشترك للقراءة فقط). بقية الكيانات: صفٌّ مخزَّن بلا عيادة غير مرئيّ للعضو أصلاً (stored_row_hidden).
 create or replace function app_private.can_write_row(
   p_entity       text,
   p_id           text,
@@ -250,7 +250,6 @@ as $fn$
 declare
   v_cl      text[] := app_private.my_clinics();
   v_s_cl    text;
-  v_s_pl    jsonb;
   v_s_found boolean;
 begin
   if app_private.my_tenant() is null then
@@ -274,27 +273,24 @@ begin
     return null;
   end if;
 
-  -- P10 قرار المشرف: مريضٌ مشترك مرئيّ للعضو (can_see_row) يجوز له **تعديله** ما دامت
-  -- عيادتُه الجديدة = عيادتَه المخزَّنة (لا نقل/لا إعادة وسم). الإنشاء (لا صفّ مخزَّن)
-  -- يبقى مشروطاً بعيادة ضمن عياداته أدناه. الصفُّ المخزَّن يُقرأ هنا (DEFINER ⇒ يتجاوز RLS)
-  -- فتعمل الدالة نفسُها من السياسة (تمرّر p_stored_clinic = NULL) ومن apply_changes.
+  -- P10 قرار المالك (يلغي قرار المشرف السابق): «بيانات كل مريض وحساباته تتبع عيادته؛
+  -- السجلات منفصلة». المريضُ المشترك المرئيّ (can_see_row عبر سجلّاتٍ مرتبطة) **للقراءة
+  -- فقط** لعضو clinic من غير عيادته: لا تعديل ولا حذف (tombstone) ولا إعادة وسم. الصفُّ
+  -- المخزَّن يُقرأ هنا (DEFINER ⇒ يتجاوز RLS) فتعمل الدالة من السياسة (p_stored_clinic
+  -- = NULL) ومن apply_changes. الإنشاء (لا صفٌّ مخزَّن) مشروطٌ بعيادةٍ ضمن عياداته أدناه،
+  -- وللعضو إضافةُ سجلاته/ديونه/مواعيده (كياناتٌ أخرى بعيادته) المرتبطة بالمريض المشترك.
   if p_entity = 'patients' and p_id is not null then
-    select s.clinic_id, s.payload, true
-      into v_s_cl, v_s_pl, v_s_found
+    select s.clinic_id, true
+      into v_s_cl, v_s_found
       from public.sync_rows s
      where s.user_id = app_private.my_tenant()
        and s.entity = 'patients' and s.id = p_id;
     if coalesce(v_s_found, false) then
-      if not app_private.can_see_row('patients', p_id, v_s_cl, v_s_pl) then
-        return 'clinic_forbidden';                  -- صفٌّ مخزَّن لا يراه
+      -- عيادة الصفّ المخزَّن يجب أن تكون ضمن عياداته (NULL ⇒ ليست ضمنها) لأيّ
+      -- تعديل/حذف؛ والعيادة الجديدة تُفحص أدناه (لا نقل إلى عيادةٍ ليست له).
+      if v_s_cl is null or not (v_s_cl = any (v_cl)) then
+        return 'clinic_forbidden';
       end if;
-      if p_new_clinic is not distinct from v_s_cl then
-        return null;                                -- تعديلٌ بلا تغيير العيادة
-      end if;
-      if v_s_cl is null then
-        return 'clinic_forbidden';                  -- لا إعادة وسم لصفٍّ بلا عيادة
-      end if;
-      -- عيادة مخزَّنة غير NULL وتغيّرت: تُحكَم بالقاعدة العامة (نقلٌ بين عيادتَيه فقط).
     end if;
   end if;
 

@@ -43,6 +43,8 @@ import '../features/auth/oauth_signin.dart';
 import '../features/auth/license_service.dart';
 import '../data/cloud/r2_client.dart';
 import '../data/cloud/membership_transport.dart';
+import '../features/staff/staff_clinics.dart' show filterClinicsForSession;
+import '../features/staff/staff_session.dart' show currentStaffProvider;
 import '../data/cloud/clinic_accounts_client.dart';
 import '../data/cloud/supabase_auth_service.dart';
 import '../data/cloud/supabase_transport.dart';
@@ -1677,8 +1679,12 @@ final clinicsProvider = Provider<List<String>>((ref) {
   final all = c is List ? c.map((e) => '$e').toList() : const <String>[];
   // م-عزل — حسابُ عيادةٍ (role=clinic) يرى عياداتِه وحدها في كل قوائم
   // الاختيار (هاتفاً وسطح مكتب). المالك/المدير/غير المعروف: القائمة كاملة.
-  return filterClinicsForMembership(
-      all, ref.watch(membershipProvider).membership);
+  // م-عزل (ج) — ∩ عيادات الموظف المسجَّل محلياً (إن كان له عيادات).
+  return filterClinicsForSession(
+    all,
+    membership: ref.watch(membershipProvider).membership,
+    staff: ref.watch(currentStaffProvider),
+  );
 });
 
 /// م195 — ختمُ آخر تحقُّق ترخيصٍ دوريّ أثناء التشغيل (مللي).
@@ -1732,8 +1738,12 @@ final writableClinicsProvider = Provider<List<String>>((ref) {
   final raw = cfg is Map ? cfg['clinics'] : null;
   final allRaw = raw is List ? [for (final e in raw) '$e'] : const <String>[];
   // م-عزل — نفس ترشيح العضوية (المصدرُ الثاني المشترك لقوائم الاختيار).
-  final all = filterClinicsForMembership(
-      allRaw, ref.watch(membershipProvider).membership);
+  // م-عزل (ج) — ∩ عيادات الموظف المسجَّل محلياً (StateProvider ⇒ يلتزم قاعدة البناء).
+  final all = filterClinicsForSession(
+    allRaw,
+    membership: ref.watch(membershipProvider).membership,
+    staff: ref.watch(currentStaffProvider),
+  );
   if (ro.isEmpty) return all;
   return [
     for (final c in all)

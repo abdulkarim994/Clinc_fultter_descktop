@@ -104,6 +104,8 @@ from (values
   ('settings',   'staff:B',     null,   '{"clinics":["T_clinicB"],"hash":"x"}', false),
   ('settings',   'staff:AB',    null,   '{"clinics":["T_clinicA","T_clinicB"],"hash":"x"}', false),
   ('settings',   'staff:none',  null,   '{"hash":"x"}', false),
+  -- الشكل الحقيقي المخزَّن (صفوف الإعدادات {id, value:{…}}): العيادات في value.clinics
+  ('settings',   'staff:valA',  null,   '{"id":"staff:valA","value":{"clinics":["T_clinicA"],"hash":"x"}}', false),
   ('settings',   'staff:wrongclinic_tagged', 'T_clinicA', '{"clinics":["T_clinicB"],"hash":"x"}', false),
   ('settings',   'stafflock:A', null,   '{"clinics":["T_clinicA"]}', false),
   ('settings',   'stafflock:B', null,   '{"clinics":["T_clinicB"]}', false),
@@ -114,7 +116,7 @@ values ('aaaaaaaa-0000-4000-8000-000000000009', 'records', 'T_R_STRANGER', 'T_cl
 
 -- ───────────── الاختبارات (تبديل الهوية بـ set_config + set local role authenticated) ─────────────
 
--- ===== 1) OWNER: يرى كل صفوف مستأجره (24) ولا يرى المستأجر الغريب =====
+-- ===== 1) OWNER: يرى كل صفوف مستأجره (25) ولا يرى المستأجر الغريب =====
 select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000001","role":"authenticated"}', true);
 select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000001', true);
 set local role authenticated;
@@ -124,7 +126,7 @@ declare got text;
 begin
   select coalesce(string_agg(entity||':'||id, '|' order by (entity||':'||id) collate "C"),'') into got
     from public.sync_rows where id like 'T\_%' escape '\' or id like 'app.config' or id like 'cfg:%' or id like 'staff%';
-  if got is distinct from 'debts:T_D_A|debts:T_D_B|patients:T_P_A|patients:T_P_B|patients:T_P_DELLINK|patients:T_P_NULL|patients:T_P_SHARED|records:T_R_A|records:T_R_A2|records:T_R_B|records:T_R_B2|records:T_R_DEL|records:T_R_NULL|settings:T_hidden|settings:app.config|settings:cfg:l:clinics:x|settings:cfg:misc|settings:staff:A|settings:staff:AB|settings:staff:B|settings:staff:none|settings:staff:wrongclinic_tagged|settings:stafflock:A|settings:stafflock:B' then
+  if got is distinct from 'debts:T_D_A|debts:T_D_B|patients:T_P_A|patients:T_P_B|patients:T_P_DELLINK|patients:T_P_NULL|patients:T_P_SHARED|records:T_R_A|records:T_R_A2|records:T_R_B|records:T_R_B2|records:T_R_DEL|records:T_R_NULL|settings:T_hidden|settings:app.config|settings:cfg:l:clinics:x|settings:cfg:misc|settings:staff:A|settings:staff:AB|settings:staff:B|settings:staff:none|settings:staff:valA|settings:staff:wrongclinic_tagged|settings:stafflock:A|settings:stafflock:B' then
     raise exception 'OWNER: visible set mismatch. got=%', got;
   end if;
 end $t$;
@@ -148,7 +150,7 @@ declare got text;
 begin
   select coalesce(string_agg(entity||':'||id, '|' order by (entity||':'||id) collate "C"),'') into got
     from public.sync_rows where id like 'T\_%' escape '\' or id like 'app.config' or id like 'cfg:%' or id like 'staff%';
-  if got is distinct from 'debts:T_D_A|patients:T_P_A|patients:T_P_SHARED|records:T_R_A|records:T_R_A2|records:T_R_DEL|settings:app.config|settings:cfg:l:clinics:x|settings:cfg:misc|settings:staff:A|settings:staff:AB|settings:stafflock:A' then
+  if got is distinct from 'debts:T_D_A|patients:T_P_A|patients:T_P_SHARED|records:T_R_A|records:T_R_A2|records:T_R_DEL|settings:app.config|settings:cfg:l:clinics:x|settings:cfg:misc|settings:staff:A|settings:staff:AB|settings:staff:valA|settings:stafflock:A' then
     raise exception 'MEM_A: visible set mismatch. got=%', got;
   end if;
 end $t$;
@@ -183,7 +185,7 @@ begin
 end $t$;
 
 do $t$ begin
-  if exists (select 1 from public.sync_rows where id in ('T_P_A','T_P_NULL','T_R_A','T_R_A2','T_R_DEL','T_R_NULL','T_D_A','T_hidden','staff:A','staff:none','stafflock:A')) then
+  if exists (select 1 from public.sync_rows where id in ('T_P_A','T_P_NULL','T_R_A','T_R_A2','T_R_DEL','T_R_NULL','T_D_A','T_hidden','staff:A','staff:none','staff:valA','stafflock:A')) then
     raise exception 'MEM_B sees forbidden rows'; end if;
 end $t$;
 
@@ -204,8 +206,11 @@ do $t$ begin
   if app_private.can_write_row('settings','staff:q',null,null) is distinct from 'clinic_forbidden' then raise exception 'staff'; end if;
   if app_private.can_write_row('settings','stafflock:q',null,null) is distinct from 'clinic_forbidden' then raise exception 'stafflock'; end if;
   if app_private.can_write_row('settings','cfg:misc2',null,null) is not null then raise exception 'cfg other should pass'; end if;
-  -- مريض مشترك (T_P_SHARED: عيادة B، مرئي لـA عبر سجلّ مرتبط): تعديل بلا نقل مسموح (شاهد إيجابي)
-  if app_private.can_write_row('patients','T_P_SHARED','T_clinicB',null) is not null then raise exception 'A edit shared patient keeping clinic must pass'; end if;
+  -- قرار المالك: مريض مشترك (T_P_SHARED: عيادة B، مرئي لـA عبر سجلّ مرتبط) **للقراءة فقط**
+  -- (الشاهد الإيجابي السابق انعكس): التعديل/الحذف (tombstone) بنفس العيادة المخزَّنة مرفوض.
+  if app_private.can_write_row('patients','T_P_SHARED','T_clinicB',null) is distinct from 'clinic_forbidden' then raise exception 'A edit/tombstone shared patient (clinic B) must be rejected'; end if;
+  -- شاهد إيجابي: تعديل مريض عيادته (T_P_A، مخزَّن T_clinicA) مسموح
+  if app_private.can_write_row('patients','T_P_A','T_clinicA',null) is not null then raise exception 'A edit own-clinic patient must pass'; end if;
   -- شواهد سلبية: نقل المريض المشترك إلى عيادة A / إلى NULL / مريض غير مرئي / مريض جديد بعيادة B
   if app_private.can_write_row('patients','T_P_SHARED','T_clinicA',null) is distinct from 'clinic_forbidden' then raise exception 'A re-stamp shared patient to A'; end if;
   if app_private.can_write_row('patients','T_P_SHARED',null,null) is distinct from 'clinic_forbidden' then raise exception 'A re-stamp shared patient to NULL'; end if;
@@ -308,15 +313,11 @@ do $t$ declare n int; begin
   insert into public.sync_rows (user_id, entity, id, clinic_id, payload, _hlc, _deleted) values ('aaaaaaaa-0000-4000-8000-000000000001', 'settings', 'cfg:misc2', null, '{}'::jsonb, '2:0:test', false);
 end $t$;
 
--- مريض مشترك: تعديل بلا نقل (شاهد إيجابي) + نقل/إنشاء بعيادة أخرى (شواهد سلبية)
+-- قرار المالك: تعديل مريض عيادته مسموح (شاهد إيجابي) + إنشاء بعيادته مسموح
 do $t$ declare n int; begin
-  update public.sync_rows set payload='{"name":"T shared edited"}'::jsonb where id='T_P_SHARED' and entity='patients';
+  update public.sync_rows set payload='{"name":"T pa edited"}'::jsonb where id='T_P_A' and entity='patients';
   get diagnostics n = row_count;
-  if n <> 1 then raise exception 'A edit shared patient (same clinic) must update 1 row, got %', n; end if;
-  -- upsert (مسار apply_changes) على المريض المشترك بعيادته المخزَّنة
-  insert into public.sync_rows (user_id, entity, id, clinic_id, payload, _hlc, _deleted)
-  values ('aaaaaaaa-0000-4000-8000-000000000001', 'patients', 'T_P_SHARED', 'T_clinicB', '{"name":"T shared upsert"}'::jsonb, '3:0:test', false)
-  on conflict (user_id, entity, id) do update set payload = excluded.payload, clinic_id = excluded.clinic_id, _hlc = excluded._hlc;
+  if n <> 1 then raise exception 'A edit own-clinic patient must update 1 row, got %', n; end if;
   -- مريض جديد بعيادته مسموح
   insert into public.sync_rows (user_id, entity, id, clinic_id, payload, _hlc, _deleted)
   values ('aaaaaaaa-0000-4000-8000-000000000001', 'patients', 'T_P_NEW_A', 'T_clinicA', '{"name":"T new"}'::jsonb, '3:0:test', false);
@@ -324,6 +325,36 @@ do $t$ declare n int; begin
   update public.sync_rows set payload='{"x":1}'::jsonb where id in ('T_P_B','T_P_NULL') and entity='patients';
   get diagnostics n = row_count;
   if n <> 0 then raise exception 'A updated invisible patients'; end if;
+end $t$;
+
+-- شواهد سلبية (قرار المالك): المريض المشترك للقراءة فقط — تعديل، upsert، tombstone كلها مرفوضة
+do $t$ begin
+  begin
+    update public.sync_rows set payload='{"name":"T shared edited"}'::jsonb where id='T_P_SHARED' and entity='patients';
+    raise exception 'A edit shared patient: write unexpectedly succeeded';
+  exception when insufficient_privilege then
+    if sqlerrm not like '%row-level security%' then raise exception 'A edit shared patient: wrong error: %', sqlerrm; end if;
+  end;
+end $t$;
+
+do $t$ begin
+  begin
+    insert into public.sync_rows (user_id, entity, id, clinic_id, payload, _hlc, _deleted)
+    values ('aaaaaaaa-0000-4000-8000-000000000001', 'patients', 'T_P_SHARED', 'T_clinicB', '{"name":"T shared upsert"}'::jsonb, '3:0:test', false)
+    on conflict (user_id, entity, id) do update set payload = excluded.payload, clinic_id = excluded.clinic_id, _hlc = excluded._hlc;
+    raise exception 'A upsert shared patient: write unexpectedly succeeded';
+  exception when insufficient_privilege then
+    if sqlerrm not like '%row-level security%' then raise exception 'A upsert shared patient: wrong error: %', sqlerrm; end if;
+  end;
+end $t$;
+
+do $t$ begin
+  begin
+    update public.sync_rows set _deleted = true where id='T_P_SHARED' and entity='patients';
+    raise exception 'A tombstone shared patient: write unexpectedly succeeded';
+  exception when insufficient_privilege then
+    if sqlerrm not like '%row-level security%' then raise exception 'A tombstone shared patient: wrong error: %', sqlerrm; end if;
+  end;
 end $t$;
 
 do $t$ begin
@@ -352,7 +383,9 @@ do $t$ begin
   if exists (select 1 from public.sync_rows where id in ('T_W1','T_W2','T_W3','staff:new','cfg:l:clinics:new')) then raise exception 'forbidden write leaked'; end if;
   if (select clinic_id from public.sync_rows where id='T_R_A2') is distinct from 'T_clinicA' then raise exception 'row moved'; end if;
   if (select clinic_id from public.sync_rows where id='T_P_SHARED') is distinct from 'T_clinicB' then raise exception 'shared patient clinic changed'; end if;
-  if (select payload->>'name' from public.sync_rows where id='T_P_SHARED') is distinct from 'T shared upsert' then raise exception 'shared patient edit missing'; end if;
+  if (select payload->>'name' from public.sync_rows where id='T_P_SHARED') is distinct from 'T shared' then raise exception 'shared patient was modified by member A (must be read-only)'; end if;
+  if (select _deleted from public.sync_rows where id='T_P_SHARED') then raise exception 'shared patient tombstoned by member A'; end if;
+  if (select payload->>'name' from public.sync_rows where id='T_P_A') is distinct from 'T pa edited' then raise exception 'own-clinic patient edit missing'; end if;
   if not exists (select 1 from public.sync_rows where id='T_P_NEW_A' and clinic_id='T_clinicA') then raise exception 'new patient in clinic A missing'; end if;
   if exists (select 1 from public.sync_rows where id='T_P_NEW_B') then raise exception 'patient in clinic B leaked'; end if;
   if exists (select 1 from public.sync_rows where id in ('T_P_B','T_P_NULL') and payload ? 'x') then raise exception 'invisible patient modified'; end if;
@@ -410,7 +443,7 @@ set local role authenticated;
 
 do $t$ begin
   if app_private.my_clinics() is not null then raise exception 'non-enforcing => my_clinics NULL'; end if;
-  if (select count(*) from public.sync_rows where user_id='aaaaaaaa-0000-4000-8000-000000000001') < 24 then raise exception 'non-enforcing member should see whole tenant'; end if;
+  if (select count(*) from public.sync_rows where user_id='aaaaaaaa-0000-4000-8000-000000000001') < 25 then raise exception 'non-enforcing member should see whole tenant'; end if;
 end $t$;
 
 reset role;
