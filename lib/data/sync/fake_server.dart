@@ -9,6 +9,15 @@
 ///     مع ترقيم keyset على (txid, server_seq)
 library;
 
+import '../../core/search/normalize.dart'
+    show
+        isPhoneLikeQuery,
+        kMinServerQueryLength,
+        normalizeSearchFileCode,
+        normalizeSearchName,
+        normalizeSearchPhone,
+        sqlTrim,
+        trigramSimilarity;
 import '../../core/utils/ar_normalize.dart' show normPhone;
 import 'hlc.dart' show isNewer, kMaxClockDriftMs;
 import 'transport.dart';
@@ -53,7 +62,8 @@ class FakeSyncServer
         TailFetchTransport,
         ColdPatientReadTransport,
         ActivePatientsTransport,
-        PagedPatientSearchTransport {
+        PagedPatientSearchTransport,
+        UnifiedPatientSearchTransport {
   int _seq = 0;
   int _txid = 0;
 
@@ -68,6 +78,12 @@ class FakeSyncServer
 
   /// Fault injection: fail the next N pullChanges calls.
   int failPulls = 0;
+
+  /// حقنُ عطل: أفشِل نداءات `searchPatientsV2` التالية (N) بـ«تعذّر الاتصال».
+  int failSearches = 0;
+
+  /// عددُ نداءات `searchPatientsV2` (يقرؤه الاختبار).
+  int searchCalls = 0;
 
   // ── م80 — أمانة المحاكاة: ما كان الخادم الوهمي أودّ من الواقع فيه ──────
   //
@@ -413,6 +429,104 @@ class FakeSyncServer
       if (out.length >= lim) break;
     }
     return out;
+  }
+
+  /// البحث الموحّد — نظيرُ `search_patients_v2` (هجرة 0110) **بدلالته حرفياً**:
+  /// نفسُ التطبيع (`normalizeSearchName`/`normalizeSearchPhone` توأما
+  /// norm_name/norm_phone)، ونفسُ الدلاء 0..3، ونفسُ الترتيب (bucket, sort_key,
+  /// id) بمقارنةٍ ثنائية (= collate "C")، ونفسُ الـkeyset والسقف 1..50، والدلو 3
+  /// مستبعَدٌ منه ما سبق ومسقوفٌ بـ200 (تشابهٌ تنازلياً ثم المعرّف).
+  /// ⚠️ التشابه تقريبٌ لـ pg_trgm (`trigramSimilarity`) — يكفي لاختبار الدلاء
+  /// والترتيب لا لمطابقة الأعداد العشرية حرفياً.
+  @override
+  Future<PatientSearchResult> searchPatientsV2({
+    required String query,
+    PatientSearchCursor? after,
+    int limit = 21,
+  }) async {
+    searchCalls++;
+    await _delay();
+    if (failSearches > 0) {
+      failSearches--;
+      return const PatientSearchResult.failed(
+        PatientSearchFailure.unreachable,
+        detail: 'fake server: injected search failure',
+      );
+    }
+    final lim = limit < 1 ? 1 : (limit > 50 ? 50 : limit);
+    if (sqlTrim(query).runes.length < kMinServerQueryLength) {
+      return const PatientSearchResult.ok([]);
+    }
+    final nq = normalizeSearchName(query);
+    final dq = normalizeSearchPhone(query);
+    final cq = normalizeSearchFileCode(query);
+    final isPhone = isPhoneLikeQuery(query);
+    final byId = rows['patients'] ?? const <String, SrvRow>{};
+    final ranked = <PatientSearchRow>[];
+    final fuzzy = <({double sim, PatientSearchRow row})>[];
+    byId.forEach((id, r) {
+      if (r.deleted) return;
+      final name = '${r.payload['name'] ?? ''}';
+      final fileCode = '${r.payload['file_code'] ?? ''}';
+      final nn = normalizeSearchName(name);
+      final np = normalizeSearchPhone('${r.payload['phone'] ?? ''}');
+      final fc = normalizeSearchFileCode(fileCode);
+      PatientSearchRow mk(int bucket) => PatientSearchRow(
+            id: id,
+            name: name,
+            fileCode: fileCode,
+            clinicId: '${r.clinicId ?? ''}',
+            bucket: bucket,
+            sortKey: nn,
+          );
+      final nameHit = nq.isNotEmpty && nn.contains(nq);
+      final phoneHit = isPhone && np.contains(dq);
+      final fileHit = cq.isNotEmpty && fc.startsWith(cq);
+      if (nameHit || phoneHit || fileHit) {
+        final int bucket;
+        if ((nq.isNotEmpty && nn == nq) ||
+            (isPhone && np == dq) ||
+            (cq.isNotEmpty && fc == cq)) {
+          bucket = 0;
+        } else if ((nq.isNotEmpty &&
+                (nn.startsWith(nq) || ' $nn'.contains(' $nq'))) ||
+            fileHit) {
+          bucket = 1;
+        } else {
+          bucket = 2;
+        }
+        ranked.add(mk(bucket));
+      } else if (nq.runes.length >= 3) {
+        final sim = trigramSimilarity(nn, nq);
+        if (sim >= 0.3) fuzzy.add((sim: sim, row: mk(3)));
+      }
+    });
+    fuzzy.sort((a, b) {
+      final s = b.sim.compareTo(a.sim);
+      return s != 0 ? s : a.row.id.compareTo(b.row.id);
+    });
+    final all = <PatientSearchRow>[
+      ...ranked,
+      for (final f in fuzzy.take(200)) f.row,
+    ];
+    int cmp(PatientSearchRow a, int bBucket, String bKey, String bId) {
+      final c = a.bucket.compareTo(bBucket);
+      if (c != 0) return c;
+      final k = a.sortKey.compareTo(bKey);
+      if (k != 0) return k;
+      return a.id.compareTo(bId);
+    }
+
+    all.sort((a, b) => cmp(a, b.bucket, b.sortKey, b.id));
+    final out = <PatientSearchRow>[];
+    for (final r in all) {
+      if (after != null && cmp(r, after.bucket, after.sortKey, after.id) <= 0) {
+        continue;
+      }
+      out.add(r);
+      if (out.length >= lim) break;
+    }
+    return PatientSearchResult.ok(out);
   }
 
   /// م475 — نظيرُ `list_active_patients` بدلالته حرفياً: المريضُ نشطٌ إن

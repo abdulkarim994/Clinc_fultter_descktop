@@ -3,6 +3,7 @@
 /// ============================================================================
 library;
 
+import 'dart:async' show unawaited;
 import 'dart:convert' show utf8;
 import 'dart:io' show Directory, File, Platform;
 
@@ -26,6 +27,18 @@ import '../data/net/network_status.dart';
 import '../data/rates/rate_snapshot.dart' show ratesFeatureEnabled;
 import '../data/net/reconnect_kick.dart';
 import '../features/auth/onboarding_service.dart';
+// م-خروج آمن — بوابة «لا خروج/تبديل مع تغييرات معلّقة» والمسح الكامل.
+import '../features/auth/account_cleaner.dart'
+    show
+        AccountSwitchBlocked,
+        AccountWipeReport,
+        PendingCounts,
+        clearAccountWipeMarker,
+        countAccountPending,
+        countForeignPending,
+        hasPendingAccountWipe,
+        resumePendingAccountWipe,
+        wipeAccountLocalData;
 import '../features/auth/oauth_signin.dart';
 import '../features/auth/license_service.dart';
 import '../data/cloud/r2_client.dart';
@@ -38,6 +51,8 @@ import '../data/db/db_key.dart' show DbKeyStore, MemoryDbKeyStore;
 import '../data/db/local_db.dart';
 import '../data/repositories/repositories.dart';
 import '../data/sync/archive/cold_archive.dart';
+import '../data/sync/account_epoch.dart'
+    show bumpAccountEpoch, currentAccountEpoch;
 import '../data/sync/audit_push.dart' show AuditPusher, AuditTransport;
 import '../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
 // م331 — أخطاءُ العميل تصل إلى المالك بعد كلِّ مزامنةٍ ناجحة.
@@ -53,7 +68,21 @@ import '../data/sync/retention.dart';
 import '../data/sync/fake_server.dart';
 import '../data/sync/feature_flags.dart' show syncFlags;
 import '../data/sync/transport.dart';
-import '../features/appointments/appointments_tab.dart' show apptRevProvider;
+import '../features/appointments/appointments_tab.dart'
+    show
+        apptRevProvider,
+        apptBookDraftProvider,
+        apptClinicProvider,
+        apptCopiedAppointmentProvider,
+        apptGoDayProvider,
+        apptGoFocusProvider,
+        followUpDraftProvider;
+// مراجعة wave A — مزوّداتُ نطاق المواعيد (المرحلة 6) تُبطَل صراحةً عند المسح.
+import '../features/appointments/appointments_range.dart'
+    show
+        apptPhoneRangeRowsProvider,
+        apptRangeFetcherProvider,
+        apptUpcomingRowsProvider;
 import '../features/auth/auth_service.dart';
 import '../features/auth/idle_lock.dart'
     show storeLockVerifier, clearLockVerifier;
@@ -63,8 +92,16 @@ import '../features/records/tooth_notation.dart'
 import '../features/auth/account_admin.dart';
 import '../features/patients/audit_trail.dart' show AuditAction, recordAudit;
 import '../features/finance/finance_screen.dart' show financeRevProvider;
+// مراجعة wave B — فلترا المختبرات (الفترة/العيادة) حالةٌ تخصّ الحساب.
+import '../features/labs/labs_scoped.dart'
+    show labsClinicFilterProvider, labsPeriodYearProvider;
 import '../core/device/hardware_id.dart' show HardwareId;
-import '../features/patients/patients_tab.dart' show patientsRevProvider;
+import '../features/patients/patients_tab.dart'
+    show
+        patientsRevProvider,
+        addVisitDraftProvider,
+        openClinicProvider,
+        patientSearchProvider;
 import '../features/queue/queue_screen.dart'
     show queueRevProvider, queueViewProvider;
 // م326/م329 — عرضُ المؤرشفةِ ذاتِ التاريخ وحدَها، باستعلامِ وجود.
@@ -400,8 +437,27 @@ final networkStatusProvider = Provider<NetworkStatus>((ref) {
   return svc;
 });
 
-final syncContextProvider = Provider<SyncContext>(
-  (ref) => SyncContext(
+/// م-خروج آمن — حقبةُ الحساب مزوّداً (مرآة `currentAccountEpoch`). مسحُ بيانات
+/// الحساب يرفعها فيُعاد بناءُ سياق المزامنة (ومعه المحرّك والأرشفة
+/// وكلّ ما يراقبهما): السياقُ القديم يصير «منتهياً» فتُسقَط ردودُه المتأخرة
+/// (انظر `account_epoch.dart`)، والجديد يبدأ بالحقبة الحاضرة.
+final accountEpochProvider = StateProvider<int>((ref) => currentAccountEpoch);
+
+/// م-خروج آمن — هل بوابة «لا خروج ولا تبديل حساب مع تغييرات معلّقة» فعّالة؟
+///
+/// فعّالة في الوضع السحابي وحده: هناك فقط ل«المعلّق» معنى (خادمٌ يستطيع
+/// أن يستلمه فتُفتح البوابة). في الوضع المحلي بلا سحابة كلّ صفٍّ «متسخ»
+/// إلى الأبد — بوابةٌ هناك تحبس الخروج والتبديل نهائياً، فيبقى سلوكُه
+/// القائم حرفياً (الهاتف لا يمسح عند الخروج، وسطح المكتب يطلب تأكيداً
+/// مكتوباً «احذف نهائياً»). مزوّدٌ مستقلّ كي تفعّله الاختبارات بلا خادم.
+final accountPendingGateProvider = Provider<bool>(
+  (ref) => ref.watch(cloudConfigProvider) != null,
+);
+
+final syncContextProvider = Provider<SyncContext>((ref) {
+  // م-خروج آمن — سياقٌ جديد لكلّ حقبة حساب (القديم تُسقَط ردودُه المتأخرة).
+  ref.watch(accountEpochProvider);
+  return SyncContext(
     db: ref.watch(localDbProvider),
     repos: ref.watch(reposProvider),
     transport: ref.watch(transportProvider),
@@ -411,8 +467,8 @@ final syncContextProvider = Provider<SyncContext>(
     // م65 — عامل R2 مضبوط ⇒ مصغّرات الأشعة تُستثنى من حمولة المزامنة
     // (العامل يخدمها بـ`?v=thumb`). تُقرأ حيّةً فتعطيلُ R2 يعيدها فوراً.
     hasCloudImages: () => ref.read(cloudConfigProvider)?.hasImages ?? false,
-  ),
-);
+  );
+});
 
 /// م70 — الأرشفة الباردة: لا تُبنى إلا بوضع سحابي كامل (ناقل Supabase
 /// الذي ينفذ ArchiveTransport + عامل R2 للحزم). الوضع المحلي والمزيّفات
@@ -899,7 +955,16 @@ class AuthController extends Notifier<AuthState> {
 
   @override
   AuthState build() {
-    final restored = ref.watch(authServiceProvider).restoreSession();
+    final service = ref.watch(authServiceProvider);
+    // م-خروج آمن — 🔴 مسحٌ انقطع (قتلُ العملية أو انقطاع الكهرباء أثناء
+    // الخروج/التبديل) يُتَمّ **قبل** فتح أيّ بيانات حساب، ثم تُغلق الجلسة:
+    // المستخدم قصد الخروج، والعلامة لا تُكتب إلا بعد بوابةٍ نظيفة.
+    if (_resumeInterruptedWipe()) {
+      _signOutServiceQuietly(service);
+      justLoggedIn = false;
+      return const SignedOut();
+    }
+    final restored = service.restoreSession();
     if (restored != null) {
       // عزل الحسابات: نفس ما يفعله setRepositoryOwner بعد استرجاع الجلسة.
       final db = ref.read(localDbProvider);
@@ -908,6 +973,18 @@ class AuthController extends Notifier<AuthState> {
       // التتبع) ⇒ ختم/تطهير الصفوف بلا مالك وصفوف الحسابات الأخرى
       // وتصفير المؤشر — فلا تظهر عيادات/سجلات حساب قديم بعد الفتح.
       if (lastUid(db) == null) {
+        // م-خروج آمن — صفوفٌ متسخة **لحسابٍ آخر** (مالكٌ مختلف): لا تُحذف
+        // (لا نسخة لها على الخادم) ولا تُدفع تحت هذا الحساب (الدفع
+        // لا يصفّي بالمالك). فلا تُستعاد الجلسة؛ والدخول التالي يصطدم
+        // بالبوابة نفسها في [_handleAccountSwitch] ويرى رسالتها.
+        if (ref.read(accountPendingGateProvider) &&
+            !countForeignPending(db, restored.uid, includeOwnerless: false)
+                .isClean) {
+          db.setOwnerUid(null);
+          _signOutServiceQuietly(service);
+          justLoggedIn = false;
+          return const SignedOut();
+        }
         healOwnershipAtBoot(
           db,
           restored.uid,
@@ -920,14 +997,61 @@ class AuthController extends Notifier<AuthState> {
     return const SignedOut();
   }
 
+  /// م-خروج آمن — إتمامُ مسحٍ انقطع (علامة `account.wipe_pending`). يعيد true
+  /// إن كانت ثمّة علامة وجرى المسح (فتُغلق الجلسة). لا يرفع حقبةً هنا:
+  /// نحن داخل بناء مزوّد (تعديل مزوّدٍ آخر ممنوع)، ولا طلب شبكةٍ معلّق
+  /// عند الإقلاع أصلاً.
+  bool _resumeInterruptedWipe() {
+    try {
+      final db = ref.read(localDbProvider);
+      if (!hasPendingAccountWipe(db)) return false;
+      final report =
+          resumePendingAccountWipe(db, dataDir: ref.read(dbDirProvider));
+      if (report == null || report.blocked) return false;
+      if (!report.clean) {
+        recordError(
+          StateError('account wipe resume incomplete: ${report.errors.length}'),
+          StackTrace.current,
+          context: 'account-wipe:resume',
+        );
+      }
+      return true;
+    } catch (e, st) {
+      recordError(e, st, context: 'account-wipe:resume');
+      return false;
+    }
+  }
+
+  /// إغلاقُ جلسة المزوّد أفضلَ جهد — لا يرمي ولا يُنتظَر.
+  void _signOutServiceQuietly(AuthService service) {
+    try {
+      unawaited(service.logout().catchError((Object _) {}));
+    } catch (_) {
+      /* أفضل جهد */
+    }
+  }
+
   /// كشف التبديل السلطوي + مسح بيانات الحساب السابق (دلالات clearLocalData):
   /// دخول uid يختلف عن آخر uid عرف الجهاز ⇒ مسح كامل قبل تثبيت الملكية،
   /// فلا تتسرب بيانات الحساب القديم إلى الجديد. نفس المستخدم ⇒ لا مسح
   /// (offline-first: بياناته تبقى). آخر حساب غير مسجل ⇒ تعافي الملكية م33.
+  ///
+  /// م-خروج آمن (قرار المالك) — في الوضع السحابي ([accountPendingGateProvider])
+  /// 🔴 **لا مسح فوق تغييراتٍ لم تُرفع**: حسابٌ سابق لديه معلّق ⇒ يُرمى
+  /// [AccountSwitchBlocked] **قبل** أي لمس للقاعدة، ويُطلب من المستخدم العودة
+  /// للحساب السابق ليُكمل المزامنة. ونظيفٌ ⇒ مسحٌ كامل قابل للاستئناف
+  /// ([wipeAccountLocalData]). الوضع المحلي يبقى على سلوكه القائم حرفياً.
   void _handleAccountSwitch(String uid) {
     final db = ref.read(localDbProvider);
     final prev = lastUid(db);
+    final gate = ref.read(accountPendingGateProvider);
     if (prev == null || prev.isEmpty) {
+      // م-خروج آمن — متسخةٌ مجهولة المصدر (بلا مالك أو لحسابٍ آخر) لا
+      // تُحذف ولا تُنسب لهذا الحساب: يُمنع الدخول فوقها.
+      if (gate) {
+        final foreign = countForeignPending(db, uid);
+        if (!foreign.isClean) throw AccountSwitchBlocked(foreign);
+      }
       // دخول جديد بلا استمرارية جلسة ⇒ لا ادعاء للمتسخة (claimDirty=false).
       healOwnershipAtBoot(
         db,
@@ -938,10 +1062,96 @@ class AuthController extends Notifier<AuthState> {
       return; // healOwnershipAtBoot سجّل آخر حساب.
     }
     if (prev != uid) {
+      if (gate) {
+        final report = _wipeAccountForChange();
+        if (report.blocked) throw AccountSwitchBlocked(report.pending);
+        setLastUid(db, uid);
+        // المسح اكتمل وسُجّل الحساب الجديد ⇒ لا معنى للعلامة بعده.
+        if (report.clean) clearAccountWipeMarker(db);
+        return;
+      }
       wipeAllAccountData(db);
       _wipeXrayImages();
     }
     setLastUid(db, uid);
+  }
+
+  /// م-خروج آمن — المسحُ الموحّد للخروج والتبديل (هاتف سحابي):
+  ///   ① البوابة: أيّ معلّق ⇒ تقريرٌ «مرفوض» ولا يُلمس شيء.
+  ///   ② إيقاف المحرّك وطابور رفع الصور (لا دورة جديدة تبدأ).
+  ///   ③ حقبةٌ جديدة: كلّ ردٍّ شبكيٍّ متأخر للسياق القديم يُسقَط.
+  ///   ④ المسح الكامل بالعلامة (تبقى حتى يُتمّ المستدعي ما بعده).
+  ///   ⑤ إبطال حالة الحساب في الذاكرة ونبض الإسقاطات.
+  /// متزامنٌ بلا `await` بين العدّ والمسح — فلا تتسلّل كتابةٌ بينهما.
+  AccountWipeReport _wipeAccountForChange() {
+    final db = ref.read(localDbProvider);
+    final pending = countAccountPending(db);
+    if (!pending.isClean) return AccountWipeReport(pending: pending);
+    try {
+      ref.read(xrayUploadQueueProvider)?.stop();
+    } catch (_) {
+      /* وضع محلي أو طابور غير مبني */
+    }
+    try {
+      ref.read(syncEngineProvider).stopEngine();
+    } catch (_) {
+      /* محرّك غير جاهز */
+    }
+    ref.read(accountEpochProvider.notifier).state = bumpAccountEpoch();
+    final report = wipeAccountLocalData(
+      db,
+      dataDir: ref.read(dbDirProvider),
+      clearMarkerWhenDone: false,
+    );
+    if (report.blocked) return report;
+    if (!report.clean) {
+      recordError(
+        StateError('account wipe incomplete: ${report.errors.length}'),
+        StackTrace.current,
+        context: 'account-wipe',
+      );
+    }
+    _resetAccountScopedState();
+    return report;
+  }
+
+  /// م-خروج آمن — حالةُ الحساب في الذاكرة: مزوّدات بلا اعتمادٍ على القاعدة
+  /// (نصّ البحث، العيادة المفتوحة، المسوّدات، الموعد المنسوخ...) تُبطَل
+  /// صراحةً، والمشتقّة من القاعدة تُنبَض بنبضات الإسقاط نفسها التي يستعملها
+  /// المحرّك. ولا يُبطَل هنا ما يراقب [authProvider] (مثل `xrayStoreProvider`)
+  /// — دورةُ اعتماد؛ تغيّرُ حالة المصادقة يُعيد بناءه وحده.
+  void _resetAccountScopedState() {
+    ref.invalidate(storageMeterProvider);
+    ref.invalidate(licenseServiceProvider);
+    ref.invalidate(patientSearchProvider);
+    ref.invalidate(openClinicProvider);
+    ref.invalidate(addVisitDraftProvider);
+    ref.invalidate(followUpDraftProvider);
+    ref.invalidate(apptGoDayProvider);
+    ref.invalidate(apptGoFocusProvider);
+    ref.invalidate(apptCopiedAppointmentProvider);
+    ref.invalidate(apptBookDraftProvider);
+    ref.invalidate(apptClinicProvider);
+    // مراجعة wave A — المرحلة 6: نطاقُ قراءة الهاتف و«القادمة» وقناةُ جلب
+    // الأسبوع البعيد (سجلُّ الأسابيع المجلوبة في sync_meta يُمسح مع الجداول).
+    ref.invalidate(apptPhoneRangeRowsProvider);
+    ref.invalidate(apptUpcomingRowsProvider);
+    ref.invalidate(apptRangeFetcherProvider);
+    // مراجعة wave B — المرحلة 8: فلترُ عيادةِ المختبرات يحمل اسمَ عيادةٍ من
+    // الحساب السابق، وفلترُ السنة اختيارُ واجهة ⇒ يُصفَّران. (سجلُّ تغطية
+    // المال p5 لا يحمل بيانات حساب — أمديةٌ معروضةٌ فقط — ويُعاد إعلانُها
+    // بنبضات المراجعة أدناه؛ وسجلُّ الأشهر المجلوبة في sync_meta يُمسح.)
+    ref.invalidate(labsPeriodYearProvider);
+    ref.invalidate(labsClinicFilterProvider);
+    ref.invalidate(readonlyRejectedNoticeProvider);
+    ref.invalidate(_lastLicenseProbeProvider);
+    ref.read(configRevProvider.notifier).state++;
+    ref.read(clinicAccessRevProvider.notifier).state++;
+    ref.read(patientsRevProvider.notifier).state++;
+    ref.read(financeRevProvider.notifier).state++;
+    ref.read(apptRevProvider.notifier).state++;
+    ref.read(queueRevProvider.notifier).state++;
+    ref.read(xrayVersionProvider.notifier).state++;
   }
 
   /// م77 — منفذ اختبار لمسار التبديل بلا تزييف خدمة مصادقة كاملة.
@@ -988,7 +1198,22 @@ class AuthController extends Notifier<AuthState> {
     final user = await ref
         .read(authServiceProvider)
         .login(email, password, remember: remember);
-    _afterSignIn(user, password);
+    await _guardSignIn(() => _afterSignIn(user, password));
+  }
+
+  /// م-خروج آمن — بوابةٌ منعت تبديل الحساب فتحت جلسةً للحساب الجديد عند
+  /// المزوّد: تُغلق (بلا لمس أيّ بيانات) ثم تُعاد الرسالة لشاشة الدخول.
+  Future<void> _guardSignIn(void Function() body) async {
+    try {
+      body();
+    } on AccountSwitchBlocked {
+      try {
+        await ref.read(authServiceProvider).logout();
+      } catch (_) {
+        /* أفضل جهد — الحالة تبقى SignedOut */
+      }
+      rethrow;
+    }
   }
 
   /// م242 — ما بعد الدخول: تبديلُ الحساب، ومالكُ القاعدة، ومُتحقِّق
@@ -1035,7 +1260,7 @@ class AuthController extends Notifier<AuthState> {
     final user = await ref
         .read(authServiceProvider)
         .confirmSignup(email: email, code: code, remember: remember);
-    _afterSignIn(user, password);
+    await _guardSignIn(() => _afterSignIn(user, password));
   }
 
   /// م243 — إعادةُ إرسال رمز التأكيد (المهلةُ مسؤوليةُ الواجهة).
@@ -1054,14 +1279,16 @@ class AuthController extends Notifier<AuthState> {
   /// (idle_lock). الرمز محليٌّ بنفس ضمانات المُتحقِّق حرفياً.
   Future<void> signInWithGoogle() async {
     final res = await ref.read(oauthSignInProvider).signInWithGoogle();
-    _handleAccountSwitch(res.uid);
-    final db = ref.read(localDbProvider);
-    db.setOwnerUid(res.uid);
-    recordAudit(db, action: AuditAction.login);
-    justLoggedIn = true;
-    state = SignedIn(
-      AuthUser(uid: res.uid, email: res.email, displayName: res.displayName),
-    );
+    await _guardSignIn(() {
+      _handleAccountSwitch(res.uid);
+      final db = ref.read(localDbProvider);
+      db.setOwnerUid(res.uid);
+      recordAudit(db, action: AuditAction.login);
+      justLoggedIn = true;
+      state = SignedIn(
+        AuthUser(uid: res.uid, email: res.email, displayName: res.displayName),
+      );
+    });
   }
 
   Future<void> logout() async {
@@ -1079,6 +1306,48 @@ class AuthController extends Notifier<AuthState> {
     ref.invalidate(licenseServiceProvider);
     justLoggedIn = false;
     state = const SignedOut();
+  }
+
+  /// م-خروج آمن — الخطوة الأولى للخروج الموحّد (هاتف وسطح مكتب): مزامنةٌ
+  /// قسرية بالمسار القائم (في الوضع السحابي) ثم **عدٌّ صادق** لما بقي. العدّ
+  /// هو الحكم لا نجاحُ الدورة: سحبٌ فاشل بلا معلّق محلي لا يُفقد شيئاً،
+  /// ودورةٌ «ناجحة» تركت صفوفاً محجورة لا تفتح البوابة.
+  Future<PendingCounts> syncThenCountPending({
+    Duration timeout = const Duration(seconds: 50),
+  }) async {
+    if (ref.read(accountPendingGateProvider)) {
+      try {
+        await ref.read(syncEngineProvider).syncNow().timeout(timeout);
+      } catch (_) {
+        /* العدّ أدناه يحسم */
+      }
+    }
+    return countAccountPending(ref.read(localDbProvider));
+  }
+
+  /// م-خروج آمن — خروجٌ **مع مسحٍ كامل** لبيانات الحساب من هذا الجهاز
+  /// (الهاتف في الوضع السحابي). 🔴 معلّقٌ واحد ⇒ يعود بالأعداد ولا يحذف
+  /// شيئاً ولا يُخرج. نظيف ⇒ مسح ⇒ خروج ⇒ إزالة العلامة (بعد إغلاق جلسة
+  /// المزوّد بنجاح فقط — وإلا يُغلقها الإقلاع التالي). لا يُحذف شيءٌ على
+  /// Supabase. يعيد أعداداً نظيفة عند النجاح.
+  Future<PendingCounts> logoutAndWipe() async {
+    final db = ref.read(localDbProvider);
+    final report = _wipeAccountForChange();
+    if (report.blocked) return report.pending;
+    var serviceSignedOut = false;
+    try {
+      await logout();
+      serviceSignedOut = true;
+    } catch (e, st) {
+      // البيانات مُسحت أصلاً: أكمل الخروج محلياً، والعلامة الباقية تُغلق
+      // جلسة المزوّد عند الإقلاع التالي.
+      recordError(e, st, context: 'logout:service');
+      db.setOwnerUid(null);
+      justLoggedIn = false;
+      state = const SignedOut();
+    }
+    if (serviceSignedOut && report.clean) clearAccountWipeMarker(db);
+    return const PendingCounts();
   }
 
   /// م93 — مسحٌ محليّ كامل بعد حذف الحساب من الخادم، ثم خروج. يُعيد

@@ -1,258 +1,517 @@
 /// ============================================================================
-///  م472/P2 — **وصلُ الإخلاء المحليّ فعليّاً**: معاينةٌ · إخلاءٌ آمنٌ · استرجاع.
+///  م472/P2 → P7 — **النافذةُ المحلية الآمنة**: معاينةٌ · إخلاءٌ محكومٌ · استرجاع.
 /// ============================================================================
 ///
-/// ## لماذا ملفٌّ جديدٌ ولا تعديلٌ على `tier_lifecycle.dart`
-/// `tier_lifecycle.dart` فيه المحرّكُ المُختبَر (`markTiers` · `evictCold` ·
-/// `fetchEvictedMonth`) — ويبقى كما هو. وهنا **الوصلُ الآمنُ القبل-إنتاجيّ**:
-/// إخلاءٌ يحفظ قائمةَ المرضى والهوية، وفهرسُ أشهرٍ للإرجاع، واسترجاعٌ فعليّ.
+/// ## ما تغيّر في P7 ولماذا (دروسُ الفرع غير المدموج + تدقيقُ main)
+/// الإصدارُ السابق (`evictColdSafe`) كان يقرّر «البرودة» بـ`_mod` (وقتِ آخر لمسة)
+/// لا بتاريخ العمل؛ ويمسّ الأشعةَ والمواعيدَ (موعدٌ قادمٌ أُنشئ قديماً يُحذف،
+/// والأشعةُ لا تعود بالشهر لأن `fetch_entity_month` يطابق `payload->>'date'`
+/// وحدَه)؛ ولا يحمي سجلاً مرتبطاً بدَين؛ ويكتب الفهرسَ **خارج** معاملة الحذف
+/// (حذفٌ بلا سجلٍّ عند الفشل)؛ والاسترجاعُ يشطب شهراً مقطوعاً بالسقف؛ والمفتاحُ
+/// `localEvict` **مفعّلٌ عند الغياب**. فاستُبدل بما يلي — **والمفتاحُ مطفأٌ افتراضياً**:
 ///
-/// ## 🔴 الخطرُ المقيس (وهو سببُ وجود هذا الملف)
-/// `evictCold` يمحو الصفوفَ الباردة، **وقائمةُ العيادة تُبنى من كلِّ الصفوف**
-/// (`clinicOrderRows`). فمريضٌ كلُّ سجلّه قديمٌ بلا دَين **يختفي من القائمة**
-/// بعد الإخلاء. قِيس فعلاً: مريضٌ بسجلٍّ واحدٍ قديمٍ ⇒ غاب عن `clinicOrderRows`.
-/// وهذا عطلُ عرضٍ صامت — لا يجوز.
+/// ## القواعد (كلُّها شروطٌ مجتمعةٌ — غيابُ أيٍّ منها = لا حذف)
+///  ١) **الجدولُ الوحيد: `records`.** الديونُ والتركيباتُ والمرضى والإعداداتُ
+///     والمصروفاتُ والمواعيدُ والأشعةُ **لا تُمسّ بنيوياً** (ليست في [kSpaceTables]).
+///  ٢) **البرودةُ بتاريخ السجل** (`date` بصيغة `YYYY-MM-DD`) أقدمَ من أوّلِ شهرِ
+///     النافذة (`localWindowMonths` — افتراضي 6، أدنى 3). **لا بـ`_mod`.**
+///     تاريخٌ فارغٌ أو غيرُ صالح ⇒ **يبقى** (لا يُحذف ولا يُسجَّل).
+///  ٣) **يبقى دائماً**: `_dirty=1` (عموداً أو داخلَ الكتلة) · المحجورُ
+///     (`sync.quarantine`) · ما لا `server_seq` له (لا دليلَ أنّ الخادمَ يملكه) ·
+///     أصلُ الدين ودفعاتُه (`isDebt` · `isDebtPayment` · `debtId` · `_debtId`) ·
+///     كلُّ سجلٍّ يشير إليه **أيُّ دينٍ حيّ** (`recordId` أو قسطٌ) · ما `incomeDate`
+///     له داخلَ النافذة · كتلةٌ فاسدة · شهرٌ محليٌّ يبلغ [kMaxEvictableMonthRows].
+///  ٤) **حرسُ البقاء** (من م472): يبقى لكلِّ (اسم، عيادة، هاتف، معرّف) أحدثُ صفّ —
+///     فلا يختفي مريضٌ من قائمة العيادة ولا تنقلب هوية.
+///  ٥) **متى يجري**: مفتاحٌ صريحٌ `localEvict == true` يُقرأ من **مسار الإعدادات
+///     الحقيقي** (`settings.assembledConfig()` — ما يقرؤه `appConfigProvider`) ·
+///     بعد مزامنةٍ ناجحةٍ **مكتملةٍ** في هذه الجلسة (سحبٌ مستنزَف، لا معلّق،
+///     مؤشّرٌ موجب) · متصلٌ · المحرّكُ خامل · أفقُ أرشيف الخادم صفر.
+///     **ولا مستدعيَ له في الإقلاع/الفتح** — زرُّ بطاقة الصيانة وحدَه (ويحرسه
+///     اختبارُ مسحِ المصدر).
+///  ٦) **دفعاتٌ ذرّية**: كلُّ دفعةٍ معاملةٌ واحدة: إعادةُ فحصِ الأهلية ← تسجيلُ
+///     (كيان، شهر) في **الفهرس نفسِه الذي يقرؤه الاسترجاعُ والتغطية**
+///     (`sync_meta` · `clinical.evicted.v1`) ← الحذف ← تطابقُ العدد. أيُّ فشلٍ
+///     يُرجع الدفعةَ كلَّها (فهرساً وحذفاً).
+///  ٧) **الإرجاع** ([restoreAllEvicted]): لكلِّ (كيان، شهر) في الفهرس يُجلب الشهرُ
+///     (`fetch_entity_month`) ويُدمج بالمسار نفسه، ويُشطب من الفهرس **فقط** إن
+///     نجح الجلبُ والدمجُ ولم يبلغ السقف (بلوغُه = ربما مقطوع ⇒ يبقى).
 ///
-/// ## الضمانُ البنيوي (الحرس)
-/// الإخلاءُ هنا **لا يمحو صفَّ (اسم، عيادة، هاتف) الأخير**: يُبقي لكلِّ ثلاثيّةٍ
-/// صفاً واحداً (الأحدثَ). فيبقى الاسمُ في `clinicOrderRows`، ويبقى مفتاحُ
-/// النشاطِ (الأقصى = الأحدث المحفوظ)، وتبقى **مجموعةُ الهواتف المتميّزة**
-/// كاملةً (فلا ينقلب قرارُ انقسام الهوية م90). والأشعةُ والمواعيدُ ليست في
-/// `clinicOrderRows` أصلاً (تُثبِت ذلك قائمتُها) فيُبقي لكلِّ مريضٍ صورةً/موعداً
-/// واحداً **حيطةً** (لا يفرغ المعرضُ تماماً).
-///
-/// ## الإرجاع
-/// يُسجَّل كلُّ (كيان، شهر) أُخلي، فيُسترجَع بنداءٍ واحد خلال `fetch_entity_month`
-/// ثم يُدمَج بالمسار نفسِه (`mergePage`) — فيعود كلُّ ما ذهب. **صفرُ ضياع** ما
-/// دام الخادمُ يملك كلَّ شيء (أفقُ الأرشيف صفر، وإلا يتوقّف الإخلاءُ ذاتياً).
+/// ## التوافقُ مع تغطية المال (P5)
+/// `money_coverage.dart` يعدّ كلَّ (كيان، شهر) في `clinical.evicted.v1`
+/// **غيرَ مغطّى** ويشطبه بعد جلبٍ ناجح. فصيغةُ الفهرس (`entity|YYYY-MM` في قائمة
+/// JSON) و[evictedIndex] و[evictedIndexKey] **بقيت كما هي حرفياً**.
 library;
 
 import 'dart:convert';
 
 import '../db/local_db.dart';
 import 'context.dart' show SyncContext;
-import 'db_sync.dart' show getMetaValue, setMetaValue;
+import 'db_sync.dart' show getMetaJson, getMetaValue;
+import 'engine.dart' show SyncEngine;
 import 'pull.dart' show archiveHorizonKey, mergePage;
-import 'tier_lifecycle.dart' show markTiers;
+import 'push.dart' show quarantineKey;
+import 'tier_lifecycle.dart' show localEvictEnabled;
 import 'transport.dart' show MonthFetchTransport, PullRow;
 
 /// مفتاحُ فهرس الأشهر المُخلاة في `sync_meta` (محليٌّ للجهاز — لا يُزامَن).
+/// يقرؤه الاسترجاعُ وتغطيةُ المال (P5). الصيغة: قائمةُ JSON بعناصر `entity|YYYY-MM`.
 const String evictedIndexKey = 'clinical.evicted.v1';
 
-/// الجداولُ التي **يُخلّيها** هذا الملفُّ (وهي `kTieredTables` عدا ما يُدار
-/// بشرطٍ خاصّ). `prosthetics` خارجُها: غيرُ موسومٍ في `markTiers` فيُدار لاحقاً.
-const List<String> kSpaceTables = ['records', 'xrays', 'appointments'];
+/// الجداولُ التي **يُخلّيها** P7 — السجلاتُ وحدَها.
+const List<String> kSpaceTables = ['records'];
+
+/// مفتاحُ النافذة في `app.config` (بالأشهر) وحدودُه.
+const String kLocalWindowMonthsKey = 'localWindowMonths';
+const int kLocalWindowMonthsDefault = 6;
+const int kLocalWindowMonthsMin = 3;
+const int kLocalWindowMonthsMax = 60;
+
+/// سقفُ جلبِ شهرٍ واحد (توأمُ `limit` الافتراضي لـ`fetch_entity_month`).
+const int kRestoreMonthLimit = 5000;
+
+/// شهرٌ محليٌّ يبلغ هذا العددَ من السجلات **لا يُخلى** (هامشٌ تحت سقف الجلب،
+/// فيعود كاملاً بنداءٍ واحد).
+const int kMaxEvictableMonthRows = 4000;
 
 /// (كيان، شهر) مُخلى — للاسترجاع.
 typedef EvictedMonth = ({String entity, String month});
 
-/// معاينةُ الإخلاء: عددُ الصفوف الباردة النظيفة القابلة للإزاحة، لكلِّ جدول.
-/// **غيرُ مُدمِّرة** (قراءةُ عدٍّ فقط) — تُعرض في الواجهة قبل الإخلاء.
-Map<String, int> previewCold(LocalDb db, {int windowDays = 180}) {
-  final cutoff = _cutoffMs(windowDays);
-  final out = <String, int>{};
-  for (final t in kSpaceTables) {
-    try {
-      final c = db
-          .query(
-            'SELECT COUNT(*) c FROM $t WHERE _deleted = 0 '
-            'AND IFNULL(_dirty,0) = 0 AND _mod <= ?',
-            [cutoff],
-          )
-          .first['c'];
-      out[t] = (c as num?)?.toInt() ?? 0;
-    } catch (_) {
-      out[t] = 0;
-    }
-  }
-  return out;
+/// نافذةُ الجهاز بالأشهر: افتراضي 6 · أدنى 3 · أعلى 60 · غيرُ الصالح ⇒ الافتراضي.
+int localWindowMonths(Map<String, Object?>? config) {
+  final v = config?[kLocalWindowMonthsKey];
+  final n = v is num ? v.toInt() : int.tryParse('${v ?? ''}');
+  if (n == null) return kLocalWindowMonthsDefault;
+  if (n < kLocalWindowMonthsMin) return kLocalWindowMonthsMin;
+  if (n > kLocalWindowMonthsMax) return kLocalWindowMonthsMax;
+  return n;
 }
 
-int _cutoffMs(int windowDays) =>
-    DateTime.now().subtract(Duration(days: windowDays)).millisecondsSinceEpoch;
+/// أوّلُ يومٍ من شهرِ بدءِ النافذة (`YYYY-MM-01`) — ما قبله باردٌ.
+/// أشهرٌ كاملةٌ فقط: لا يُخلى نصفُ شهر.
+String localWindowCutoff(DateTime now, int months) {
+  var y = now.year;
+  var m = now.month - months;
+  while (m < 1) {
+    m += 12;
+    y--;
+  }
+  return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}-01';
+}
 
-/// نتيجةُ إخلاءٍ آمن.
+/// شرطُ الأهلية المشترك (المعاينةُ والاختيارُ وإعادةُ الفحص داخل الدفعة تقرأ
+/// **الشرطَ نفسَه**). يُعيد CTE باسم `elig` (أعمدة: rid · id · date · m · nm ·
+/// cl · ph · pid · act). [onlyIds] يقصره على معرّفاتٍ بعينها (إعادةُ الفحص).
+({String sql, List<Object?> params}) _eligCte(
+  LocalDb db, {
+  required String cutoff,
+  List<String>? onlyIds,
+}) {
+  final oc = db.ownerClause();
+  final quarantine = jsonEncode([
+    for (final k in getMetaJson<List>(db, quarantineKey, const [])) '$k',
+  ]);
+  const ok = 'CASE WHEN data IS NOT NULL AND json_valid(data)';
+  const head = '''
+WITH linked AS (
+  SELECT rid FROM (
+    SELECT CASE WHEN d.data IS NOT NULL AND json_valid(d.data)
+                THEN json_extract(d.data, '\$.recordId') END AS rid
+      FROM debts d
+     WHERE d._deleted = 0
+    UNION
+    SELECT CASE WHEN j.type = 'object'
+                THEN json_extract(j.value, '\$.recordId') END AS rid
+      FROM debts d,
+           json_each(CASE WHEN d.data IS NOT NULL AND json_valid(d.data)
+                           AND json_type(d.data, '\$.installments') = 'array'
+                          THEN d.data ELSE '{}' END, '\$.installments') j
+     WHERE d._deleted = 0
+  ) WHERE rid IS NOT NULL AND rid <> ''
+),
+big AS (
+  SELECT substr(date, 1, 7) AS bm FROM records
+   WHERE date IS NOT NULL
+   GROUP BY substr(date, 1, 7)
+  HAVING COUNT(*) >= ?
+),
+q AS (SELECT value AS k FROM json_each(?)),
+elig AS (
+  SELECT rowid AS rid, id, date, substr(date, 1, 7) AS m,
+         IFNULL($ok THEN json_extract(data, '\$.name') END, '') AS nm,
+         IFNULL(clinic, '') AS cl,
+         IFNULL($ok THEN json_extract(data, '\$.phone') END, '') AS ph,
+         IFNULL(patient_id, '') AS pid,
+         COALESCE($ok THEN json_extract(data, '\$._activityAt') END, 0) AS act
+    FROM records
+   WHERE _deleted = 0
+     AND IFNULL(_dirty, 0) = 0
+     AND server_seq IS NOT NULL AND server_seq > 0
+     AND date IS NOT NULL
+     AND date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+     AND date < ?
+     AND COALESCE(isDebt, 0) = 0
+     AND COALESCE(isDebtPayment, 0) = 0
+     AND IFNULL(debtId, '') = ''
+     AND (CASE
+            WHEN data IS NULL THEN 1
+            WHEN json_valid(data) THEN (
+                  COALESCE(json_extract(data, '\$._dirty'), 0) = 0
+              AND COALESCE(json_extract(data, '\$.isDebt'), 0) = 0
+              AND COALESCE(json_extract(data, '\$.isDebtPayment'), 0) = 0
+              AND IFNULL(json_extract(data, '\$.debtId'), '') = ''
+              AND IFNULL(json_extract(data, '\$._debtId'), '') = ''
+              AND IFNULL(json_extract(data, '\$.incomeDate'), '') < ?)
+            ELSE 0
+          END) = 1
+     AND id NOT IN (SELECT rid FROM linked)
+     AND ('records:' || id) NOT IN (SELECT k FROM q)
+     AND substr(date, 1, 7) NOT IN (SELECT bm FROM big)''';
+  final ids = onlyIds ?? const <String>[];
+  final idSql = onlyIds == null
+      ? ''
+      : '\n     AND id IN (${List.filled(ids.length, '?').join(', ')})';
+  return (
+    sql: '$head$idSql${oc.sql}\n)\n',
+    params: [
+      kMaxEvictableMonthRows,
+      quarantine,
+      cutoff,
+      cutoff,
+      ...ids,
+      ...oc.params,
+    ],
+  );
+}
+
+/// المرشّحون بعد حرس البقاء (`rn > 1`) — أقدمُ أولاً.
+const String _rankedTail = '''
+, ranked AS (
+  SELECT id, date, m, ROW_NUMBER() OVER (
+           PARTITION BY nm, cl, ph, pid
+           ORDER BY act DESC, date DESC, rid DESC) AS rn
+    FROM elig
+)
+''';
+
+/// معاينةُ الإخلاء: عددُ السجلات القابلة للنقل الآن لكلِّ جدول.
+/// **غيرُ مُدمِّرة** (قراءةُ عدٍّ فقط) — تقرأ **الشرطَ نفسَه** الذي يحذف به الإخلاء.
+Map<String, int> previewLocalWindow(LocalDb db, {int? months, DateTime? now}) {
+  final cutoff = localWindowCutoff(
+      now ?? DateTime.now(), months ?? kLocalWindowMonthsDefault);
+  try {
+    final q = _eligCte(db, cutoff: cutoff);
+    final c = db.queryFirst(
+        '${q.sql}${_rankedTail}SELECT COUNT(*) AS c FROM ranked WHERE rn > 1',
+        q.params)?['c'];
+    return {'records': (c as num?)?.toInt() ?? 0};
+  } catch (_) {
+    return const {'records': 0};
+  }
+}
+
+/// نتيجةُ إخلاء.
 typedef EvictReport = ({
   int freed,
   Map<String, int> perTable,
   List<EvictedMonth> months,
-  String stopped, // '' إن نُفِّذ · سببُ التوقّف إن لا
+  /// '' نُفِّذ كاملاً · disabled · not_synced · offline · busy · horizon · error
+  String stopped,
 });
 
 const EvictReport kEvictNone =
     (freed: 0, perTable: {}, months: [], stopped: 'disabled');
 
-/// 🔴 **الإخلاءُ الآمن** — البديلُ الموصولُ لـ`evictCold`.
-///
-/// الشروطُ مجتمعة: مفتاحٌ صريح · أفقُ الأرشيف صفر (وإلا **توقّفٌ ذاتيّ**) ·
-/// صفٌّ نظيفٌ باردٌ · **حرسُ البقاء** (لا يُزال آخرُ صفٍّ لكلِّ اسم/عيادة/هاتف).
-/// ويُسجّل (كيان، شهر) المُخلى للاسترجاع.
-EvictReport evictColdSafe(
-  LocalDb db, {
-  required bool enabled,
-  int windowDays = 180,
-}) {
-  if (!enabled) return kEvictNone;
-  // بوابةُ المتانة: الخادمُ يحتفظ بكلِّ شيءٍ اليومَ (الأفقُ صفر) ⇒ المُزاحُ
-  // يُسترجَع عبر الخادم. ومتى أرشفَ الخادمُ (الأفقُ > 0) ⇒ توقّفٌ ذاتيّ.
-  final horizon =
-      int.tryParse('${getMetaValue(db, archiveHorizonKey) ?? ''}') ?? 0;
-  if (horizon > 0) {
-    return (freed: 0, perTable: {}, months: [], stopped: 'horizon');
-  }
-  // تأكيدُ حداثةِ الوسم قبل الحذف (لا يعتمد على وسمٍ قديم).
-  markTiers(db, windowDays: windowDays);
+EvictReport _stop(String why) =>
+    (freed: 0, perTable: const {}, months: const [], stopped: why);
 
-  final perTable = <String, int>{};
-  final months = <String, EvictedMonth>{};
-  var total = 0;
-  for (final t in kSpaceTables) {
+/// المفتاحُ يُقرأ من **مسار الإعدادات الحقيقي** — ما يقرؤه `appConfigProvider`
+/// (`settings.get('app.config')` ⇒ `assembledConfig()`). عطلٌ ⇒ `{}` ⇒ إطفاء.
+Map<String, Object?> _config(SyncContext ctx) {
+  try {
+    return ctx.repos.settings.assembledConfig();
+  } catch (_) {
+    return const {};
+  }
+}
+
+/// 🔴 **الإخلاءُ المحكوم** — لا يُنادى إلا من زرِّ بطاقة الصيانة
+/// (عبر [syncThenEvictLocalWindow]).
+///
+/// [syncedThisSession]: هل اكتملت مزامنةٌ ناجحةٌ مستنزَفةٌ بلا معلّقٍ في هذه
+/// الجلسة (يحسمها المستدعي من نتيجة المحرّك — لا من وسمٍ محفوظٍ في القاعدة).
+/// [engineIdle]: يُسأل قبل كلِّ دفعة (افتراضياً: خامل).
+Future<EvictReport> evictLocalWindow(
+  SyncContext ctx, {
+  required bool syncedThisSession,
+  bool Function()? engineIdle,
+  DateTime? now,
+  int batchSize = 400,
+}) async {
+  final db = ctx.db;
+  // ١) المفتاحُ من مسار الإعدادات الحقيقي (صفوفُ `settings` ⇒ `app.config`).
+  final cfg = _config(ctx);
+  if (!localEvictEnabled(cfg)) return kEvictNone;
+  // ٢) مزامنةٌ مكتملةٌ في هذه الجلسة.
+  if (!syncedThisSession) return _stop('not_synced');
+
+  bool online() {
     try {
-      final spec = _spec(t);
-      // ① الأشهرُ التي ستُخلى (قبل الحذف) — تُقاد إلى الفهرس للاسترجاع.
-      final ms = db.query(
-        'SELECT DISTINCT substr(d0, 1, 7) m FROM ('
-        'SELECT ${spec.dateExpr} AS d0, '
-        'ROW_NUMBER() OVER (PARTITION BY ${spec.part} ORDER BY ${spec.order}) rn '
-        'FROM $t WHERE ${spec.cold}'
-        ') WHERE rn > 1 AND d0 IS NOT NULL AND length(d0) >= 7',
-      );
-      for (final r in ms) {
-        final m = '${r['m'] ?? ''}';
-        if (m.length == 7) months['$t|$m'] = (entity: t, month: m);
-      }
-      // ② الحذفُ بحرس البقاء: يبقى rn=1 لكلِّ مجموعة (الأحدثُ).
-      final before = _count(db, t);
-      db.execute(
-        'DELETE FROM $t WHERE rowid IN ('
-        'SELECT rowid FROM ('
-        'SELECT rowid, ROW_NUMBER() OVER (PARTITION BY ${spec.part} '
-        'ORDER BY ${spec.order}) rn FROM $t WHERE ${spec.cold}'
-        ') WHERE rn > 1)',
-      );
-      final after = _count(db, t);
-      final freed = (before - after).clamp(0, 1 << 31);
-      perTable[t] = freed;
-      total += freed;
+      return ctx.isOnline();
     } catch (_) {
-      /* أفضلُ جهدٍ لكلِّ جدول — لا يُسقط الإخلاءَ كلَّه */
+      return false;
     }
   }
-  if (months.isNotEmpty) _addMonths(db, months.values);
+
+  bool idle() {
+    try {
+      return engineIdle == null || engineIdle();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ٣) متصل · ٤) المحرّكُ خامل.
+  if (!online()) return _stop('offline');
+  if (!idle()) return _stop('busy');
+  // ٥) بوابةُ المتانة: الخادمُ لم يؤرشف شيئاً (وإلا فالمُزاحُ قد لا يعود).
+  final horizon =
+      int.tryParse('${getMetaValue(db, archiveHorizonKey) ?? ''}') ?? 0;
+  if (horizon > 0) return _stop('horizon');
+
+  final cutoff = localWindowCutoff(now ?? DateTime.now(), localWindowMonths(cfg));
+
+  // ٦) المرشّحون مرّةً واحدة (بحرس البقاء) — ثم دفعاتٌ ذرّيةٌ تُعيد الفحص.
+  List<String> candidates;
+  try {
+    final q = _eligCte(db, cutoff: cutoff);
+    candidates = [
+      for (final r in db.query(
+          '${q.sql}${_rankedTail}SELECT id FROM ranked WHERE rn > 1 '
+          'ORDER BY date ASC, id ASC',
+          q.params))
+        '${r['id']}',
+    ];
+  } catch (_) {
+    return _stop('error');
+  }
+
+  final monthsSet = <String>{};
+  var total = 0;
+  var stopped = '';
+  final size = batchSize < 1 ? 1 : batchSize;
+  for (var i = 0; i < candidates.length; i += size) {
+    if (i > 0) {
+      // نُسلّم الخيطَ بين الدفعات (لا تجميدَ للواجهة) ونُعيد فحصَ البوابات.
+      await Future<void>.delayed(Duration.zero);
+      if (!online()) {
+        stopped = 'offline';
+        break;
+      }
+      if (!idle()) {
+        stopped = 'busy';
+        break;
+      }
+    }
+    final end = i + size > candidates.length ? candidates.length : i + size;
+    final part = candidates.sublist(i, end);
+    try {
+      total += db.transaction(() => _evictBatch(db,
+          cutoff: cutoff, ids: part, monthsOut: monthsSet));
+    } catch (_) {
+      // الدفعةُ رُجعت كاملةً (فهرسٌ وحذفٌ معاً) — نتوقّف بلا ضرر.
+      stopped = 'error';
+      break;
+    }
+  }
   return (
     freed: total,
-    perTable: perTable,
-    months: months.values.toList(),
-    stopped: '',
+    perTable: {'records': total},
+    months: [
+      for (final m in monthsSet.toList()..sort())
+        (entity: 'records', month: m),
+    ],
+    stopped: stopped,
   );
 }
 
-/// عدّاد صفوفٍ حيّة (بلا حذف).
-int _count(LocalDb db, String t) =>
-    ((db.query('SELECT COUNT(*) c FROM $t WHERE _deleted = 0').first['c'])
-            as num?)
-        ?.toInt() ??
-    0;
-
-/// مواصفةُ الحرس لكلِّ جدول: `part`=مفتاحُ البقاء · `order`=الأحدث ·
-/// `dateExpr`=استخراجُ الشهر · `cold`=شرطُ المرشّحين.
-({String part, String order, String dateExpr, String cold}) _spec(String t) {
-  const cold = '_deleted = 0 AND IFNULL(_dirty,0) = 0 AND _tier = 1';
-  const nm = "json_extract(data, '\$.name')";
-  const ph = "json_extract(data, '\$.phone')";
-  const act = "COALESCE(json_extract(data, '\$._activityAt'), 0)";
-  switch (t) {
-    case 'records':
-      // 🔴 قائمةُ العيادة تُبنى من (اسم، عيادة) وتقسم الهويةَ بالهاتف ⇒
-      // الحرسُ يبقي لكلِّ (اسم، عيادة، هاتف) الأحدثَ.
-      return (
-        part: "$nm, IFNULL(clinic, ''), IFNULL($ph, '')",
-        order: '$act DESC, IFNULL(date, \'\') DESC, rowid DESC',
-        dateExpr: "IFNULL(date, json_extract(data, '\$.date'))",
-        cold: cold,
-      );
-    case 'xrays':
-      // خارج `clinicOrderRows` (فلا خطرَ قائمة) — يُبقى صفٌّ واحدٌ لكلِّ مريضٍ
-      // حتى لا يفرغ المعرضُ تماماً.
-      return (
-        part: "IFNULL(patient_name, json_extract(data, '\$.patient_name'))",
-        order: "IFNULL(created_at, '') DESC, rowid DESC",
-        dateExpr: "IFNULL(created_at, json_extract(data, '\$.created_at'))",
-        cold: cold,
-      );
-    case 'appointments':
-      return (
-        part: "IFNULL(patient_name, json_extract(data, '\$.patient_name'))",
-        order: "IFNULL(date, '') DESC, rowid DESC",
-        dateExpr: "IFNULL(date, json_extract(data, '\$.date'))",
-        cold: cold,
-      );
-    default:
-      return (part: 'rowid', order: 'rowid', dateExpr: 'created_at', cold: cold);
+/// دفعةٌ واحدةٌ **داخلَ معاملة**: إعادةُ فحصٍ ← فهرسٌ ← حذفٌ ← تطابقُ العدد.
+/// أيُّ رميٍ هنا يُرجع المعاملةَ كلَّها.
+int _evictBatch(
+  LocalDb db, {
+  required String cutoff,
+  required List<String> ids,
+  required Set<String> monthsOut,
+}) {
+  // إعادةُ الفحص: صفٌّ تغيّر منذ الاختيار (عُدّل، رُبط بدين، حُجر…) يسقط هنا.
+  final q = _eligCte(db, cutoff: cutoff, onlyIds: ids);
+  final rows = db.query('${q.sql}SELECT id, m FROM elig', q.params);
+  if (rows.isEmpty) return 0;
+  final keep = <String>[];
+  final months = <String>{};
+  for (final r in rows) {
+    final m = '${r['m'] ?? ''}';
+    if (m.length != 7) continue; // دفاعٌ في العمق — لا حذفَ بلا شهرٍ صالح
+    keep.add('${r['id']}');
+    months.add(m);
   }
+  if (keep.isEmpty) return 0;
+  // الفهرسُ **قبل** الحذف وفي المعاملة نفسِها — كتابةٌ صارمةٌ ترمي عند الفشل.
+  _addToIndexStrict(db, [for (final m in months) (entity: 'records', month: m)]);
+  db.execute(
+    'DELETE FROM records WHERE id IN (${List.filled(keep.length, '?').join(', ')}) '
+    'AND _deleted = 0 AND IFNULL(_dirty, 0) = 0',
+    keep,
+  );
+  final deleted =
+      ((db.queryFirst('SELECT changes() AS n')?['n']) as num?)?.toInt() ?? -1;
+  if (deleted != keep.length) {
+    throw StateError('local-evict: expected ${keep.length} deleted $deleted');
+  }
+  monthsOut.addAll(months);
+  return deleted;
 }
 
-/// يقرأ فهرس الأشهر المُخلاة.
-List<EvictedMonth> evictedIndex(LocalDb db) {
-  final raw = '${getMetaValue(db, evictedIndexKey) ?? ''}';
-  if (raw.isEmpty || raw == 'null') return const [];
+/// 🔴 **المدخلُ الوحيدُ من الواجهة**: مزامنةٌ حتى الاكتمال، ثم الإخلاءُ إن اكتملت.
+///
+/// المفتاحُ يُفحص **قبل** المزامنة (لا عملَ بلا داعٍ حين يكون مطفأً).
+Future<EvictReport> syncThenEvictLocalWindow(
+  SyncEngine engine, {
+  DateTime? now,
+  int maxCycles = 12,
+}) async {
+  final ctx = engine.ctx;
+  if (!localEvictEnabled(_config(ctx))) return kEvictNone;
   try {
-    final list = (jsonDecode(raw) as List).cast<Object?>();
-    final out = <EvictedMonth>[];
-    for (final e in list) {
-      final s = '$e';
-      final i = s.indexOf('|');
-      if (i > 0 && i < s.length - 1) {
-        out.add((entity: s.substring(0, i), month: s.substring(i + 1)));
+    if (!ctx.isOnline()) return _stop('offline');
+  } catch (_) {
+    return _stop('offline');
+  }
+  final synced = await syncedToCompletion(engine, maxCycles: maxCycles);
+  return evictLocalWindow(
+    ctx,
+    syncedThisSession: synced,
+    engineIdle: () => engine.getEngineStatus().phase != 'running',
+    now: now,
+  );
+}
+
+/// «مزامنةٌ مكتملة» = دوراتٌ يدويةٌ متتالية **كلُّها ناجحة** حتى دورةٍ لا تدمج
+/// شيئاً (السحبُ مستنزَف) ولا يبقى بعدها معلّق، والمؤشّرُ موجبٌ (نافذةُ السحب
+/// الأولى استُنزفت — م292/م301). أيُّ دورةٍ فاشلةٍ ⇒ `false` فوراً (لا إعادةَ
+/// تُخفي الفشل). بلوغُ [maxCycles] بلا استقرار ⇒ `false`.
+Future<bool> syncedToCompletion(SyncEngine engine, {int maxCycles = 12}) async {
+  try {
+    for (var i = 0; i < maxCycles; i++) {
+      final r = await engine.syncNow();
+      if (!r.ok) return false;
+      final st = engine.getEngineStatus();
+      if (r.merged == 0 && st.pending == 0 && (st.cursor ?? 0) > 0) {
+        return true;
       }
     }
-    return out;
-  } catch (_) {
-    return const [];
+  } catch (_) {/* فشلٌ = غيرُ مكتملة */}
+  return false;
+}
+
+// ── الفهرس (`clinical.evicted.v1`) ──────────────────────────────────────────
+
+List<String> _parseIndex(Object? raw, {required bool strict}) {
+  final s = '${raw ?? ''}';
+  if (s.isEmpty || s == 'null') return <String>[];
+  try {
+    return [for (final e in (jsonDecode(s) as List)) '$e'];
+  } catch (e) {
+    if (strict) rethrow; // فهرسٌ فاسد ⇒ لا نكتب فوقه (لا نُضيّع ما فيه)
+    return <String>[];
   }
 }
 
-void _addMonths(LocalDb db, Iterable<EvictedMonth> add) {
-  final cur = <String>{...evictedIndex(db).map((e) => '${e.entity}|${e.month}')};
-  cur.addAll(add.map((e) => '${e.entity}|${e.month}'));
-  setMetaValue(db, evictedIndexKey, jsonEncode(cur.toList()));
+/// يقرأ فهرس الأشهر المُخلاة (بلا تكرار). عطلٌ ⇒ فارغ.
+List<EvictedMonth> evictedIndex(LocalDb db) {
+  final out = <String, EvictedMonth>{};
+  for (final s in _parseIndex(getMetaValue(db, evictedIndexKey), strict: false)) {
+    final i = s.indexOf('|');
+    if (i > 0 && i < s.length - 1) {
+      out[s] = (entity: s.substring(0, i), month: s.substring(i + 1));
+    }
+  }
+  return out.values.toList();
 }
 
-/// 🔴 **الاسترجاع**: يجلب كلَّ (كيان، شهر) مُخلى من الخادم ويُدمجه بالمسار
-/// نفسه، ثم يُفرغ الفهرسَ مما نجح. **صفرُ ضياع**: ما فشل جلبُه يبقى في الفهرس.
-///
-/// [transport] يجب أن ينفّذ القناتين (`SyncTransport` للدمج + `MonthFetchTransport`).
+/// كتابةٌ **صارمة** (ترمي) — تُستعمل داخل معاملة الحذف حصراً.
+void _writeIndexStrict(LocalDb db, List<String> items) {
+  db.execute(
+    'INSERT OR REPLACE INTO sync_meta(key, value, user_id, updated_at) '
+    "VALUES (?, ?, '', datetime('now'))",
+    [evictedIndexKey, jsonEncode(items)],
+  );
+}
+
+void _addToIndexStrict(LocalDb db, Iterable<EvictedMonth> add) {
+  final row =
+      db.queryFirst('SELECT value FROM sync_meta WHERE key = ?', [evictedIndexKey]);
+  final cur = _parseIndex(row?['value'], strict: true);
+  var changed = false;
+  for (final e in add) {
+    final k = '${e.entity}|${e.month}';
+    if (!cur.contains(k)) {
+      cur.add(k);
+      changed = true;
+    }
+  }
+  if (changed) _writeIndexStrict(db, cur);
+}
+
+/// يشطب من الفهرس ما ثبت رجوعُه — بقراءةٍ **حديثة** (لا يكتب فوق شهرٍ أُضيف
+/// أو شُطب أثناء الجلب).
+void _removeFromIndex(LocalDb db, Set<String> drop) {
+  if (drop.isEmpty) return;
+  db.transaction(() {
+    final row = db
+        .queryFirst('SELECT value FROM sync_meta WHERE key = ?', [evictedIndexKey]);
+    final cur = _parseIndex(row?['value'], strict: true);
+    final kept = [for (final k in cur) if (!drop.contains(k)) k];
+    if (kept.length != cur.length) _writeIndexStrict(db, kept);
+  });
+}
+
+/// 🔴 **«استرجاع الكل»**: يجلب كلَّ (كيان، شهر) في الفهرس من الخادم ويُدمجه بالمسار
+/// نفسِه (`mergePage`)، ثم يشطب من الفهرس **ما ثبت رجوعُه فقط**:
+/// جلبٌ بلا رمي · صفوفٌ غيرُ فارغة · دمجٌ بلا رمي · **دون السقف** ([limit]).
+/// **صفرُ ضياع**: ما لم يثبت (شبكة · شهرٌ فارغ · ربما مقطوع) يبقى ويُعاد لاحقاً.
+/// يعيد عددَ الصفوف المدموجة.
 Future<int> restoreAllEvicted({
   required SyncContext ctx,
   required MonthFetchTransport transport,
-  int limit = 5000,
+  int limit = kRestoreMonthLimit,
   void Function(int done, int total)? onProgress,
 }) async {
   final idx = evictedIndex(ctx.db);
   if (idx.isEmpty) return 0;
-  final remaining = <String>[];
+  final done = <String>{};
   var restored = 0;
-  var done = 0;
+  var n = 0;
   for (final e in idx) {
-    done++;
+    n++;
     List<PullRow> rows;
     try {
       rows = await transport.fetchEntityMonth(e.entity, e.month, limit: limit);
     } catch (_) {
-      rows = const [];
+      onProgress?.call(n, idx.length);
+      continue; // تعذّر ⇒ يبقى
     }
-    if (rows.isEmpty) {
-      // فشلٌ أو شهرٌ فارغٌ فعلاً: نُبقيه ليُعاد (لا نحذف فهرساً بلا إثبات).
-      remaining.add('${e.entity}|${e.month}');
-      continue;
+    // فارغٌ: لا إثباتَ للرجوع ⇒ يبقى (كما في م472). بلوغُ السقف ⇒ ربما مقطوع ⇒ يبقى.
+    if (rows.isNotEmpty) {
+      try {
+        restored += mergePage(ctx, rows);
+        if (rows.length < limit) done.add('${e.entity}|${e.month}');
+      } catch (_) {/* دمجٌ فاشل ⇒ يبقى */}
     }
-    try {
-      restored += mergePage(ctx, rows);
-    } catch (_) {
-      remaining.add('${e.entity}|${e.month}');
-    }
-    onProgress?.call(done, idx.length);
+    onProgress?.call(n, idx.length);
   }
-  setMetaValue(ctx.db, evictedIndexKey, jsonEncode(remaining));
+  try {
+    _removeFromIndex(ctx.db, done);
+  } catch (_) {/* فهرسٌ لم يُحدَّث ⇒ يُعاد الجلبُ لاحقاً (آمن) */}
   return restored;
 }

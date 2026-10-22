@@ -9,6 +9,7 @@ library;
 
 import '../db/local_db.dart';
 import '../repositories/repositories.dart';
+import 'account_epoch.dart';
 import 'transport.dart';
 
 class SyncContext {
@@ -34,6 +35,15 @@ class SyncContext {
   /// المصغّرة تسافر لأنها حينها السبيل الوحيد للمعاينة على جهاز آخر.
   /// يُمرَّر عبر السياق لا كعلم عام — فالسياق هو نمط الحقن المعتمد هنا.
   bool Function() hasCloudImages;
+
+  /// م-خروج آمن — حقبةُ الحساب لحظةَ إنشاء هذا السياق (انظر
+  /// `account_epoch.dart`). مسحُ بيانات الحساب يرفع الحقبة العامة، فيصير
+  /// هذا السياقُ «قديماً» وتُسقَط كلُّ ردوده الشبكية المتأخرة بلا كتابة.
+  /// مزوّدُ السياق في التطبيق يُعاد بناؤه بعد الرفع فيلتقط الحقبة الجديدة.
+  final int accountEpoch = currentAccountEpoch;
+
+  /// هل انتهت حقبةُ هذا السياق (خروجٌ أو تبديلُ حسابٍ بعد إنشائه)؟
+  bool get isStaleEpoch => accountEpoch != currentAccountEpoch;
 
   String get deviceId => db.deviceId;
   String tick() => db.hlc.tick(db.deviceId);

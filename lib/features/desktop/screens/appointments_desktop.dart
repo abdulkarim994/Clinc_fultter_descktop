@@ -40,6 +40,9 @@ import '../../../data/repositories/patients_repository.dart'
     show patientKeyFor, clinicKeyFor;
 import '../../appointments/appointments_table.dart'
     show appointmentsTableProvider;
+// م-مرحلة6 — شارة «بانتظار الرفع» + جسرُ إقرار الدفع.
+import '../../appointments/appointments_range.dart'
+    show ApptPendingBadge, apptPendingUpload, apptPushAckBridgeProvider;
 import '../../appointments/appointments_logic.dart';
 import '../../appointments/appt_lifecycle.dart'
     show
@@ -1081,6 +1084,8 @@ class _DesktopAppointmentsScreenState
     ref.watch(apptRevProvider);
     ref.watch(patientsRevProvider);
     ref.watch(desktopPrefsProvider);
+    // م-مرحلة6 — إقرارُ الدفع يُسقط شارة «بانتظار الرفع» من القائمة فوراً.
+    ref.watch(apptPushAckBridgeProvider);
     final cfg = ref.watch(appConfigProvider);
     final centerName = '${jsOr(cfg['centerName'], 'المركز')}';
     final currency = ref.watch(currencyProvider);
@@ -1899,6 +1904,11 @@ class _ApptTileState extends State<_ApptTile> {
                   ],
                 ),
               ),
+              // م-مرحلة6 — كُتب محلياً ولم يُقِرّه الخادم بعد.
+              if (apptPendingUpload(a)) ...[
+                const SizedBox(width: 6),
+                ApptPendingBadge(key: Key('appt-desk-pending-$id')),
+              ],
               const SizedBox(width: 8),
               _StatusPill(status: status),
               ],

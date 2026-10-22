@@ -43,7 +43,8 @@ class SupabaseTransport
         TailFetchTransport,
         ColdPatientReadTransport,
         ActivePatientsTransport,
-        PagedPatientSearchTransport {
+        PagedPatientSearchTransport,
+        UnifiedPatientSearchTransport {
   SupabaseTransport({
     required this.baseUrl,
     required this.anonKey,
@@ -273,6 +274,59 @@ class SupabaseTransport
     } catch (_) {
       return const [];
     }
+  }
+
+  /// البحث الموحّد — `search_patients_v2` (هجرة 0110).
+  ///
+  /// 🔴 **لا `catch` صامت هنا** (على عكس أخواتها الأقدم أعلاه): تعذُّرُ
+  /// الشبكة أو الخادم يعود [PatientSearchResult.failed] فتقول الواجهةُ
+  /// «تعذّر الاتصال بالخادم» لا «لا نتائج». والقائمةُ الفارغةُ تعني جواباً
+  /// حقيقياً من الخادم: لا مطابق.
+  @override
+  Future<PatientSearchResult> searchPatientsV2({
+    required String query,
+    PatientSearchCursor? after,
+    int limit = 21,
+  }) async {
+    Object? data;
+    try {
+      data = await _rpc('search_patients_v2', {
+        'p_q': query,
+        'p_after_bucket': after?.bucket,
+        'p_after_key': after?.sortKey,
+        'p_after_id': after?.id,
+        'p_limit': limit,
+      });
+    } on TransportException catch (e) {
+      return PatientSearchResult.failed(
+        PatientSearchFailure.unreachable,
+        detail: 'http ${e.statusCode}: ${e.message}',
+      );
+    } catch (e) {
+      // مهلة/مقبس/عميل HTTP — كلُّها «لم أستطع السؤال».
+      return PatientSearchResult.failed(
+        PatientSearchFailure.unreachable,
+        detail: '$e',
+      );
+    }
+    if (data is! List) {
+      // ردٌّ بشكلٍ غيرِ متوقّع ليس «لا نتائج» — لا ندّعي جواباً لم يصل.
+      return PatientSearchResult.failed(
+        PatientSearchFailure.unreachable,
+        detail: 'unexpected payload: ${data.runtimeType}',
+      );
+    }
+    return PatientSearchResult.ok([
+      for (final r in data.whereType<Map>())
+        PatientSearchRow(
+          id: '${r['id'] ?? ''}',
+          name: '${r['name'] ?? ''}',
+          fileCode: '${r['file_code'] ?? ''}',
+          clinicId: '${r['clinic_id'] ?? ''}',
+          bucket: (r['bucket'] as num?)?.toInt() ?? 3,
+          sortKey: '${r['sort_key'] ?? ''}',
+        ),
+    ]);
   }
 
   /// م475 — المرضى النشطون بصفحة (`list_active_patients`). فارغةٌ عند أيِّ فشل.

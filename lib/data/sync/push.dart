@@ -197,6 +197,11 @@ class PushResult {
 
 /// Drain dirty rows to the server once.
 Future<PushResult> pushOnce(SyncContext ctx) async {
+  // م-خروج آمن — سياقٌ من حقبةِ حسابٍ انتهت (خروج/تبديل) لا يدفع ولا يختم
+  // ساعاتٍ على صفوف القاعدة الحاضرة.
+  if (ctx.isStaleEpoch) {
+    return const PushResult(pushed: 0, failed: 0, attempted: 0, hasMore: false);
+  }
   final quarantined =
       getMetaJson<List>(ctx.db, quarantineKey, const []).toSet();
 
@@ -252,6 +257,14 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
   var notApplied = 0;
   try {
     final results = await ctx.transport.applyChanges(ops);
+    // م-خروج آمن — 🔴 **إقرارٌ متأخر بعد الخروج/التبديل يُسقَط كاملاً.**
+    // بين إرسال الدفعة ووصول الإقرار قد تُمسح بياناتُ الحساب ويدخل غيرُه؛
+    // فكتابةُ `_dirty=0` أو الظلال أو عدّادِ المحاولات هنا تمسّ قاعدةً لم تعد له.
+    // لا فقد: الخادم طبّق العمليات (أو لا)، وما بقي محلياً يبقى متسخاً كما هو.
+    if (ctx.isStaleEpoch) {
+      return PushResult(
+          pushed: 0, failed: 0, attempted: ops.length, hasMore: false);
+    }
     final byOp = {for (final o in ops) o.opId: o};
     final qSet = getMetaJson<List>(ctx.db, quarantineKey, const [])
         .cast<Object?>()
@@ -318,7 +331,8 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
     final qSet = getMetaJson<List>(ctx.db, quarantineKey, const [])
         .cast<Object?>()
         .toSet();
-    if (!transient) {
+    // م-خروج آمن — فشلٌ متأخر لحقبةٍ انتهت لا يكتب عدّاداً ولا حجراً.
+    if (!transient && !ctx.isStaleEpoch) {
       for (final op in ops) {
         final k = _keyOf(op.entity, op.row['id']);
         final n = (jsNumOr0(attempts[k])).toInt() + 1;

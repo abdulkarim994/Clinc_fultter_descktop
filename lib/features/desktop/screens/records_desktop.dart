@@ -60,6 +60,13 @@ import '../../patients/patients_tab.dart'
         patientRenameSource,
         triHistoryCandidates;
 import '../../patients/scoped_list_rows.dart' show useScopedClinicQuery;
+import '../../../data/search/patient_search_session.dart'
+    show PatientSearchSession;
+import '../../patients/unified_search_section.dart'
+    show
+        UnifiedSearchServerSection,
+        createAppPatientSearchSession,
+        unifiedLocalKey;
 import '../../appointments/appointments_tab.dart' show apptBookDraftProvider;
 import '../../appointments/appt_lifecycle.dart' show kNoClinic;
 import '../../patients/quick_visit_sheet.dart' show showQuickVisitSheet;
@@ -125,7 +132,17 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
 
   static const _searchDebounceMs = 280;
 
+  /// البحث الموحّد — **توأمُ الهاتف حرفياً** (الجلسةُ نفسُها والودجةُ نفسُها):
+  /// نتائجُ الخادم تُلحَق بذيل القائمة الواحدة، مقصورةً على العيادة المفتوحة
+  /// إن وُجدت. حلّت محلَّ البحث الباردِ القديم (م474) الذي لا يُسأل إلا عند
+  /// الغياب المحليّ التامّ ويبتلع الأخطاء.
+  late final PatientSearchSession _session = createAppPatientSearchSession(
+    ref,
+    clinicFilter: () => _clinicFilter,
+  );
+
   void _onSearchChanged() {
+    _session.setQuery(_searchCtl.text);
     _searchDebounce?.cancel();
     _searchDebounce = Timer(
       const Duration(milliseconds: _searchDebounceMs),
@@ -135,22 +152,17 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
           _query = _searchCtl.text;
           _keyboardIndex = null;
         });
-        // م474 — توأمُ الهاتفِ حرفياً: بحثٌ اسميٌّ باردٌ عند الغيابِ
-        // المحليِّ (نارٌ وانسيان — الدمجُ يُبلَّغ بالإسقاطِ فتُعاد القراءةُ
-        // تلقائياً). البواباتُ داخلُ `searchColdByName`.
-        unawaited(_coldSearchIfMiss(_searchCtl.text));
       },
     );
   }
 
-  /// م474 — الغيابُ المحليُّ على جدولِ المرضى، والباردُ يضيف فقط.
-  /// لا ترمي أبداً.
-  Future<void> _coldSearchIfMiss(String q) async {
-    try {
-      final repos = ref.read(reposProvider);
-      final local = repos.patients.searchByName(q);
-      await repos.patients.searchColdByName(q, local);
-    } catch (_) {/* سكوتٌ آمن — المحليُّ المعروضُ كما هو */}
+  /// نتيجةٌ خادميةٌ جُلب ملفُّها: تُختار في اللوح الأيسر بالهوية الدقيقة
+  /// (نفسُ مسار الباركود) — لا صفحةٌ جديدة.
+  void _openServerHit(String id, String name, String clinic) {
+    _selectScannedPatient(
+      <String, Object?>{'id': id, 'name': name, 'clinic': clinic},
+      const <ClinicPatientRow>[],
+    );
   }
 
   final _searchFocus = FocusNode();
@@ -245,6 +257,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _session.dispose();
     _listCtl.dispose();
     _searchCtl.dispose();
     _searchFocus.dispose();
@@ -415,6 +428,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       _searchCtl.clear();
       _query = '';
     });
+    _session.setQuery('');
   }
 
   /// م155 — فتح سجل التحاليل الثلاثية في اللوح التفصيلي.
@@ -821,6 +835,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
         if (!mounted) return;
         _searchCtl.clear();
         setState(() => _query = '');
+        _session.setQuery('');
         _searchFocus.requestFocus(); // قارئ USB يكتب في الحقل وحده.
         // استهلاك الطلب: العودة لتبويب السجلات لاحقاً لا تسرق التركيز.
         ref.read(desktopBarcodeFocusRequestProvider.notifier).state = 0;
@@ -950,6 +965,20 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             debtOnly: _debtOnly,
             showArchived: _showArchived,
             rows: rows,
+            // البحث الموحّد: ذيلُ القائمة أثناء البحث وحدَه.
+            serverSection: _searchCtl.text.trim().isEmpty
+                ? null
+                : UnifiedSearchServerSection(
+                    session: _session,
+                    hasLocalResults: rows.isNotEmpty,
+                    emptyText: 'لا نتائج مطابقة',
+                    localKeys: {
+                      for (final p in rows)
+                        unifiedLocalKey(p.agg.name, p.agg.clinic),
+                    },
+                    onOpenSelected: (h, clinicName) =>
+                        _openServerHit(h.id, h.name, clinicName),
+                  ),
             listController: _listCtl,
             moreToLoad: _hasMore,
             totalNames: _totalNames,
@@ -1050,6 +1079,7 @@ class _MasterPanel extends StatelessWidget {
     required this.onShowAllPatients,
     required this.readonlyClinics,
     required this.archivedClinics,
+    this.serverSection,
     required this.showAnalysesEntry,
     required this.analysesSelected,
     required this.onOpenAnalyses,
@@ -1098,6 +1128,9 @@ class _MasterPanel extends StatelessWidget {
 
   /// م319 — أسماءٌ قديمةٌ مؤرشفة (م170) — عرضٌ تاريخيٌّ لا عيادةٌ نشطة.
   final Set<String> archivedClinics;
+
+  /// البحث الموحّد — ذيلُ نتائج الخادم (null خارج البحث).
+  final Widget? serverSection;
   final bool showAnalysesEntry;
   final bool analysesSelected;
   final VoidCallback onOpenAnalyses;
@@ -1146,6 +1179,45 @@ class _MasterPanel extends StatelessWidget {
         searchCtl.text.trim().isEmpty &&
         !debtOnly &&
         !showArchived;
+    Widget tileAt(BuildContext ctx, int i) {
+      if (i >= rows.length) {
+        return const Center(
+          key: Key('dr-patients-more'),
+          child: SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2.2),
+          ),
+        );
+      }
+      final p = rows[i];
+      final agg = p.agg;
+      final isSelected =
+          selectedAgg?.name == agg.name &&
+          selectedAgg?.clinic == agg.clinic &&
+          selectedAgg?.identity == agg.identity;
+      final isKeyboard = keyboardIndex == i;
+      final isChecked = selectedKeys.contains(pkeyOf(p));
+      return ContextMenuRegion(
+        // في وضع التحديد نُعطّل قائمة السياق (الأفعال جماعية).
+        enabled: !selectMode,
+        itemsBuilder: () => itemMenuBuilder(p),
+        child: _PatientTile(
+          row: p,
+          currency: currency,
+          isSelected: isSelected,
+          isKeyboardFocused: isKeyboard,
+          selectMode: selectMode,
+          isChecked: isChecked,
+          onTap: () =>
+              selectMode ? onToggleSelect(p) : onSelect(p),
+          onLongPress: selectMode
+              ? null
+              : () => onEnterSelect(p),
+        ),
+      );
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: BrandColors.surface,
@@ -1342,7 +1414,12 @@ class _MasterPanel extends StatelessWidget {
             ),
           // ── شريط العيادات القابل للطي (رقائق أفقية مطويّة / بطاقات
           // موسّعة) — في البوابة فقط؛ يختفي كلياً حين عيادةٌ مفتوحة. ──
-          if (!gateway && clinicFilter == null && clinicCards.isNotEmpty)
+          // البحث الموحّد (قرار المالك 2026-10-22): العياداتُ تختفي أثناء
+          // البحث — قائمةٌ واحدةٌ لا تنافسها البطاقات.
+          if (!gateway &&
+              clinicFilter == null &&
+              clinicCards.isNotEmpty &&
+              searchCtl.text.trim().isEmpty)
             _ClinicStrip(
               cards: clinicCards,
               currency: currency,
@@ -1375,6 +1452,28 @@ class _MasterPanel extends StatelessWidget {
                     onOpenClinic: (name) => onClinicChanged(name),
                     onShowAllPatients: onShowAllPatients,
                   )
+                // البحث الموحّد: أثناء البحث قائمةٌ **واحدة** — صفوفُ ثابتة
+                // الارتفاع ثم ذيلُ الخادم («عرض المزيد»/«تعذّر الاتصال»).
+                : serverSection != null
+                ? CustomScrollView(
+                    controller: listController,
+                    slivers: [
+                      if (rows.isNotEmpty)
+                        SliverFixedExtentList(
+                          itemExtent: _kItemHeight,
+                          delegate: SliverChildBuilderDelegate(
+                            tileAt,
+                            childCount: rows.length + (moreToLoad ? 1 : 0),
+                          ),
+                        ),
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: serverSection,
+                        ),
+                      ),
+                    ],
+                  )
                 : rows.isEmpty
                 ? _EmptyList(hasQuery: searchCtl.text.isNotEmpty)
                 : ListView.builder(
@@ -1383,44 +1482,7 @@ class _MasterPanel extends StatelessWidget {
                     itemExtent: _kItemHeight,
                     // م317 — سطرٌ أخيرٌ يدور ما بقيت صفحات.
                     itemCount: rows.length + (moreToLoad ? 1 : 0),
-                    itemBuilder: (ctx, i) {
-                      if (i >= rows.length) {
-                        return const Center(
-                          key: Key('dr-patients-more'),
-                          child: SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2.2),
-                          ),
-                        );
-                      }
-                      final p = rows[i];
-                      final agg = p.agg;
-                      final isSelected =
-                          selectedAgg?.name == agg.name &&
-                          selectedAgg?.clinic == agg.clinic &&
-                          selectedAgg?.identity == agg.identity;
-                      final isKeyboard = keyboardIndex == i;
-                      final isChecked = selectedKeys.contains(pkeyOf(p));
-                      return ContextMenuRegion(
-                        // في وضع التحديد نُعطّل قائمة السياق (الأفعال جماعية).
-                        enabled: !selectMode,
-                        itemsBuilder: () => itemMenuBuilder(p),
-                        child: _PatientTile(
-                          row: p,
-                          currency: currency,
-                          isSelected: isSelected,
-                          isKeyboardFocused: isKeyboard,
-                          selectMode: selectMode,
-                          isChecked: isChecked,
-                          onTap: () =>
-                              selectMode ? onToggleSelect(p) : onSelect(p),
-                          onLongPress: selectMode
-                              ? null
-                              : () => onEnterSelect(p),
-                        ),
-                      );
-                    },
+                    itemBuilder: tileAt,
                   ),
           ),
         ],
