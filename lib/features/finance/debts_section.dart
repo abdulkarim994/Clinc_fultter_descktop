@@ -467,10 +467,8 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
 
   /// قائمة الأدوات (القمع): سحب كل الديون + تصفية حسب العيادة.
   Future<void> _openTools() async {
-    final cfg = ref.read(appConfigProvider);
-    final clinics = cfg['clinics'] is List
-        ? [for (final c in cfg['clinics'] as List) '$c']
-        : <String>[];
+    // م-عزل — قائمةُ العيادات المشتركة (تُرشَّح لحساب عيادةٍ بعياداته فقط).
+    final clinics = ref.read(clinicsProvider);
     final current = ref.read(debtsClinicFilterProvider);
     final v = await showMenu<String>(
       context: context,

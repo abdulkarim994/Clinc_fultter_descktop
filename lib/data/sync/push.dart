@@ -14,6 +14,7 @@ import 'dart:convert';
 
 import '../../core/utils/js_compat.dart';
 import '../db/local_db.dart';
+import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
 import 'db_sync.dart';
 import 'entities.dart';
@@ -321,6 +322,11 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
       rejectedReadonly: rejectedRo,
       notApplied: notApplied,
     );
+  } on MembershipRevokedException {
+    // م-عزل — الخادم أعلن إيقاف العضوية (خطأٌ مطبوع من `_rpc`): لا عدّاد
+    // محاولات ولا حجر — الصفوف تبقى قذرةً كما هي، والمحرّك يلتقط الاستثناء
+    // بنوعه فيوقف نفسه (بدل لفّه بـ`Exception` نصّي يضيع نوعُه).
+    rethrow;
   } catch (e) {
     // م215 — **العطلُ العابر لا يُعاقِب الصفوف.** كان أيُّ استثناءٍ يرفع
     // عدّادَ كلِّ عمليةٍ في الدفعة: انقطاعُ شبكةٍ أو مهلةٌ أو عطلُ خادمٍ

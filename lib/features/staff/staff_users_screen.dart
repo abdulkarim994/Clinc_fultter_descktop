@@ -18,6 +18,8 @@ import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import 'staff_session.dart';
 import 'staff_store.dart';
+// م-عزل (ج) — ربط الموظف بعياداته.
+import 'staff_clinics.dart';
 // م209 — عرضُ موظف الرواتب المرتبط (قراءةً فقط؛ الربطُ يُدار من ورقة
 // الرواتب وحدها فلا يفترق سطحا تحريرٍ على حقلٍ واحد).
 import 'staff_employee_link.dart' show StaffEmployeeLink;
@@ -255,6 +257,19 @@ class StaffUsersScreen extends ConsumerWidget {
     for (final k in legacyKeys) {
       perms[k] = (existing!['perms'] as Map)[k] == true;
     }
+    // م-عزل (ج) — عيادات الموظف (فارغة = الكل). قائمةُ الخيارات = كل عيادات
+    // الإعدادات ∪ ما هو محفوظ للموظف (عيادةٌ حُذفت من الإعدادات تبقى ظاهرةً
+    // ليُطفئها المدير عن قصد بدل أن تُمحى صامتةً).
+    final clinicSel = <String>{...staffClinicsOf(existing)};
+    final clinicOptions = <String>[
+      for (final e in (ref.read(appConfigProvider)['clinics'] is List
+          ? ref.read(appConfigProvider)['clinics'] as List
+          : const []))
+        if ('$e'.trim().isNotEmpty) '$e'.trim(),
+    ];
+    for (final c in clinicSel) {
+      if (!clinicOptions.contains(c)) clinicOptions.add(c);
+    }
     String? err;
 
     // نسخة الكمبيوتر: محرر الموظف حوار مركزي بدل الورقة السفلية —
@@ -369,6 +384,49 @@ class StaffUsersScreen extends ConsumerWidget {
                       onChanged: (v) => setLocal(() => active = v),
                     ),
                   ],
+                ),
+                // م-عزل (ج) — «العيادات»: اختيارٌ متعدد (هاتف وسطح مكتب: الورقة
+                // نفسُها). بلا اختيار = كل العيادات.
+                const SizedBox(height: 4),
+                Text(
+                  'العيادات',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: GlassColors.of(sheetCtx).brandText,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  key: const Key('staff-clinics'),
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final c in clinicOptions)
+                      FilterChip(
+                        key: Key('staff-clinic-$c'),
+                        label: Text(c, style: const TextStyle(fontSize: 12)),
+                        selected: clinicSel.contains(c),
+                        onSelected: (v) => setLocal(() {
+                          if (v) {
+                            clinicSel.add(c);
+                          } else {
+                            clinicSel.remove(c);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    kStaffClinicsHintAr,
+                    key: const Key('staff-clinics-hint'),
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: GlassColors.of(sheetCtx).mut2,
+                    ),
+                  ),
                 ),
                 if (role != 'admin') ...[
                   const Divider(height: 22),
@@ -561,6 +619,9 @@ class StaffUsersScreen extends ConsumerWidget {
       active: active,
     );
     if (passC.text.isNotEmpty) store.setPassword(id, passC.text);
+    // م-عزل (ج) — بعد upsert (الذي يحمل الحقل القديم عبر ...base) فنكتب
+    // التغيير فقط؛ بلا تغيير لا كتابة.
+    store.setClinics(id, clinicSel);
     recordAudit(
       ref.read(reposProvider).db,
       action: editing ? 'staff.edit' : 'staff.add',
@@ -571,6 +632,7 @@ class StaffUsersScreen extends ConsumerWidget {
         'username': normalizeUsername(userC.text),
         'role': role,
         'active': active,
+        'clinics': (clinicSel.toList()..sort()),
         if (passC.text.isNotEmpty) 'passwordChanged': true,
       },
     );

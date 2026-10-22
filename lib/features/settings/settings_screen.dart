@@ -70,6 +70,7 @@ import '../records/record_saver.dart' show isProsthetic;
 import 'settings_actions.dart';
 import '../patients/file_code_duplicates.dart' show FileCodesSection;
 import 'account_section.dart';
+import 'clinic_accounts_section.dart' show ClinicAccountsSection;
 import 'subscription_section.dart';
 import '../auth/idle_lock.dart' show hasLockVerifier;
 import '../auth/lock_prefs.dart';
@@ -1225,6 +1226,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         title: 'إعدادات الحساب',
         sub: 'البريد، كلمة المرور، حذف الحساب',
         body: (_) => const AccountSection(),
+      ),
+    // م-عزل (المرحلة 10) — «حسابات العيادات»: للمالك وحده (يُخفى عن أيّ
+    // عضو وفي الوضع المحلي). واجهةٌ صرفة في clinic_accounts_section.dart —
+    // هاتفاً وسطح مكتب (الشاشةُ نفسُها، `isDesktopUi` يختار التخطيط فقط).
+    if (ref.watch(clinicAccountsVisibleProvider))
+      (
+        id: 'clinic-accounts',
+        icon: Icons.groups_rounded,
+        iconColor: null,
+        title: 'حسابات العيادات',
+        sub: 'إنشاء حسابٍ لكل عيادة، تحديد عياداته، إيقافه أو إعادة كلمة مروره',
+        body: (_) => const ClinicAccountsSection(),
       ),
     // م94 — «حول التطبيق»: بطاقتا «حالة التطبيق والمزامنة» (v28)
     // و«التواصل مع المطور» انتقلتا من أسفل القائمة إلى هنا (طلب

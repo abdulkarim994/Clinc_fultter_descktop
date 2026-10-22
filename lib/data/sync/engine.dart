@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dart:math';
 
 import '../db/local_db.dart' show Row;
+import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
 import 'db_sync.dart';
 import 'feature_flags.dart';
@@ -50,7 +51,8 @@ class CycleResult {
 
   final bool ok;
 
-  /// ok | offline | error | backoff | disabled
+  /// ok | offline | error | backoff | disabled | revoked
+  /// (`revoked` = م-عزل: حساب هذه العيادة أُوقف — المزامنة متوقفة.)
   final String status;
   final int pushed;
   final int merged;
@@ -146,6 +148,21 @@ class SyncEngine {
   /// المضيف تحققَ الترخيص (تلوين الواجهة فوراً) ويُعلم المستخدم. null = صمت.
   Future<void> Function(int count)? onReadonlyRejected;
 
+  /// م-عزل — خطاف «أُوقف حساب العيادة»: يُستدعى مرةً حين يعيد الخادم
+  /// `membership_revoked` من السحب. المضيف يُظهر شاشة القفل. null = صمت.
+  Future<void> Function()? onMembershipRevoked;
+
+  bool _membershipRevoked = false;
+
+  /// م-عزل — هل أوقف المحرّك نفسه لأن العضوية موقوفة؟ (للاختبار والواجهة.)
+  bool get membershipRevoked => _membershipRevoked;
+
+  /// م-عزل — بعد أن يعيد المالكُ تفعيل الحساب: يُرفع الإيقاف ويُعاد التشغيل.
+  void resumeAfterReactivation() {
+    _membershipRevoked = false;
+    startEngine();
+  }
+
   void emitChanged(String entity) {
     for (final cb in changeListeners) {
       try {
@@ -231,6 +248,12 @@ class SyncEngine {
         await _runningFuture;
       } catch (_) {/* fall through to a fresh forced cycle */}
     }
+    // م-عزل — عضويةٌ موقوفة: لا شبكة ولا دورات. التعديلات المحلية تبقى
+    // على الجهاز (لا مسح) ولا تُرفع حتى يعيد المالك تفعيل الحساب.
+    if (_membershipRevoked) {
+      return const CycleResult(
+          ok: false, status: 'revoked', pushed: 0, merged: 0);
+    }
     if (!ctx.isOnline()) {
       return const CycleResult(
           ok: false, status: 'offline', pushed: 0, merged: 0);
@@ -259,6 +282,7 @@ class SyncEngine {
     var merged = 0;
     var ok = true;
     var drainMore = false;
+    var revoked = false;
     try {
       // م18/2 — عزل «أول مزامنة على جهاز فارغ»: جهاز لم يسحب قط (لا مؤشر
       // بعد) يسحب أولاً قبل أول دفع. التوأم الدلالي لملء loadAfterSync عند
@@ -337,13 +361,28 @@ class SyncEngine {
       }
       setMetaValue(
           ctx.db, lastSyncKey, '${DateTime.now().millisecondsSinceEpoch}');
+    } on MembershipRevokedException {
+      // م-عزل — الخادم يقول إن هذا الحساب أُوقف: لا تراجعٌ أُسّي ولا إعادة
+      // محاولة (كلُّها بلا جدوى) — نوقف المحرّك ونُعلم المضيف مرةً واحدة.
+      ok = false;
+      revoked = true;
+      if (!_membershipRevoked) {
+        _membershipRevoked = true;
+        stopEngine();
+        final hook = onMembershipRevoked;
+        if (hook != null) {
+          try {
+            await hook();
+          } catch (_) {/* أفضل جهد */}
+        }
+      }
     } catch (_) {
       ok = false;
       _cycleRetries += 1;
       _backoffUntil = DateTime.now().millisecondsSinceEpoch + _nextBackoff();
     } finally {
       _emitStatus(_buildCounts(
-        phase: ok ? 'complete' : 'error',
+        phase: ok ? 'complete' : (revoked ? 'revoked' : 'error'),
         reason: reason,
         pushed: pushed,
         merged: merged,
@@ -372,7 +411,10 @@ class SyncEngine {
       if (pending > 0) kickSync(kickDebounceMs);
     }
     return CycleResult(
-        ok: ok, status: ok ? 'ok' : 'error', pushed: pushed, merged: merged);
+        ok: ok,
+        status: ok ? 'ok' : (revoked ? 'revoked' : 'error'),
+        pushed: pushed,
+        merged: merged);
   }
 
   /// Debounced trigger (after local writes / `kickSync`).
