@@ -481,7 +481,7 @@ grant execute on function public.fetch_entity_range(text, text, text, text, text
   to authenticated;
 
 -- ── fetch_entity_month (من 0115) (INVOKER) ────────────────────────────────
-create or replace function public.fetch_entity_month(p_entity text, p_month text, p_limit integer default 5000)
+--  create or replace function public.fetch_entity_month(p_entity text, p_month text, p_limit integer default 5000)
 --     returns setof sync_rows language sql stable
 --     set search_path to 'public', 'extensions', 'pg_temp'
 --    as $f$ select * from sync_rows where user_id = (select app_private.my_tenant()) and entity = p_entity
