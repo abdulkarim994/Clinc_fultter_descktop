@@ -54,14 +54,29 @@ void main() {
     expect(lastUid(db), 'acc-NEW');
   });
 
-  test('دخول جديد (claimDirty=false): حتى المتسخة بلا مالك تُمسح', () {
+  // م-خروج آمن (قرار المالك 2026-10-22) — كان هذا الاختبار يُثبت أن
+  // المتسخة بلا مالك **تُمسح** عند دخولٍ جديد، وهو فقدٌ نهائي لتعديلٍ لم
+  // يصل الخادم. الآن: لا تُدَّعى (لا استمرارية جلسة) **ولا تُحذف**، وبوابةُ
+  // الدخول تمنع حساباً آخر فوقها (p2_logout_safety_test). النظيفة تُمسح كما كانت.
+  test('دخول جديد (claimDirty=false): المتسخة بلا مالك لا تُدَّعى ولا تُحذف',
+      () {
     final db = c.read(localDbProvider);
     db.execute(
         "INSERT INTO records(id, data, patient_name, _dirty, owner_uid) "
         "VALUES ('r_dirty', '{}', 'ب', 1, NULL)");
+    db.execute(
+        "INSERT INTO records(id, data, patient_name, _dirty, owner_uid) "
+        "VALUES ('r_clean', '{}', 'أ', 0, NULL)");
+    db.execute(
+        "INSERT INTO records(id, data, patient_name, _dirty, owner_uid) "
+        "VALUES ('r_foreign_dirty', '{}', 'ج', 1, 'acc-OLD')");
     healOwnershipAtBoot(db, 'acc-B', cloud: true, claimDirty: false);
-    expect(db.query('SELECT id FROM records'), isEmpty,
+    final rows = db.query('SELECT id, owner_uid FROM records ORDER BY id');
+    expect([for (final r in rows) r['id']], ['r_dirty', 'r_foreign_dirty'],
+        reason: 'المتسخة لا تُحذف أبداً، والنظيفة بلا مالك تُمسح');
+    expect(rows.first['owner_uid'], isNull,
         reason: 'لا استمرارية جلسة ⇒ لا ادعاء');
+    expect(rows.last['owner_uid'], 'acc-OLD');
   });
 
   test('local (بلا سحابة): تُختم الكل ولا يُمسح شيء', () {

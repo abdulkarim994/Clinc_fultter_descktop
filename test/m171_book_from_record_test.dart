@@ -11,6 +11,8 @@ library;
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/core/utils/week_start.dart'
+    show weekStartOf;
 import 'package:dental_clinic_flutter/features/appointments/appointments_tab.dart'
     show
         BookingFullScreen,
@@ -436,7 +438,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 200));
       }
-      // عمود يوم الهبوط أول الأعمدة، واليوم الحالي خارج النافذة.
+      // م-مرحلة6 — أسبوعُ يوم الهبوط التقويمي (سبت→جمعة) معروض، واليوم
+      // الحالي خارجه (اليوم+10 يقع دائماً في أسبوعٍ لاحق).
       expect(find.byKey(Key('appt-week-empty-$target')), findsOneWidget);
       expect(find.byKey(Key('appt-week-empty-${ymd(day0())}')), findsNothing);
       expect(
@@ -487,7 +490,11 @@ void main() {
 
     testWidgets('م468 — نسخ بطاقة الجدول ثم لصقها في يوم آخر', (tester) async {
       final sourceDay = ymd(day0());
-      final targetDay = ymd(day0().add(const Duration(days: 3)));
+      // م-مرحلة6 — الأسبوع تقويميٌّ يبدأ بالسبت: «اليوم+3» قد يقع في
+      // الأسبوع التالي، فنلصق في ثلاثاء الأسبوع التالي بعد التنقّل إليه
+      // (الحافظة تبقى عبر التنقّل) — مستقبلٌ دائماً أيّاً كان اليوم.
+      final ws = weekStartOf(day0());
+      final targetDay = ymd(DateTime(ws.year, ws.month, ws.day + 10));
       await bootDesk(
         tester,
         beforeCalendar: (container) {
@@ -524,6 +531,8 @@ void main() {
       };
       await tester.pump();
       expect(find.byKey(const Key('appt-week-paste-banner')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('appt-week-next')));
+      await tester.pump(const Duration(milliseconds: 300));
 
       final targetCell = find.byKey(Key('appt-week-empty-$targetDay'));
       await tester.ensureVisible(targetCell);
