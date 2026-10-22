@@ -226,7 +226,14 @@ void main() {
       seed();
       final t = tables();
       final raw = buildPatientMap(t.r, t.q, t.d, collectEntries: false);
-      final f = filtered();
+      // المرشِّحُ على **الخريطة الخام نفسِها** (لا على بناءٍ ثانٍ): الباقي كائنٌ واحد.
+      final f = dropOrphanPatientGroups(
+        raw,
+        records: t.r,
+        prosthetics: t.q,
+        debts: t.d,
+        registeredNames: repos.patients.registeredPatientNames(),
+      );
       expect(f, isNotEmpty);
       for (final e in f.entries) {
         expect(identical(raw[e.key], e.value), isTrue,

@@ -42,37 +42,34 @@ import 'package:flutter_test/flutter_test.dart';
 const Map<String, int> _baseline = <String, int>{
   'features/settings/clinic_admin.dart': 24,
   'features/settings/settings_actions.dart': 19,
-  'features/patients/profile_actions.dart': 14,
-  'features/patients/patients_tab.dart': 9,
+  'features/patients/patients_tab.dart': 3,
   'features/desktop/screens/home_desktop.dart': 6,
-  'features/desktop/screens/records_desktop.dart': 6,
   'features/records/analysis_actions.dart': 6,
   'features/records/home_logic.dart': 6,
-  'features/appointments/appointments_tab.dart': 5,
-  'features/finance/money_tables.dart': 5,
-  'features/patients/patient_identity_guard.dart': 5,
+  'features/appointments/appointments_tab.dart': 4,
+  'features/finance/money_tables.dart': 4,
+  // FX2 — مسارٌ بارد (دمج/إعادة تسمية مريض): القراءةُ الكاملةُ مقصودة كي
+  // تُلتقط تهجئاتُ الهمزة/الياء/التاء المربوطة (المطابقةُ بالاسم المطبَّع).
+  'features/patients/patient_identity_guard.dart': 4,
   'features/archive/archive_screen.dart': 3,
   'features/finance/analyses_registry.dart': 3,
   'features/finance/scoped_money_reads.dart': 3,
   'features/finance/statement_section.dart': 3,
-  'features/patients/open_patient_profile.dart': 3,
   'features/records/add_record_screen.dart': 3,
   'features/shell/app_shell.dart': 3,
-  'features/desktop/screens/appointments_desktop.dart': 2,
   'features/records/record_saver.dart': 2,
-  'features/appointments/appointments_table.dart': 1,
   'features/desktop/screens/debts_desktop.dart': 1,
   'features/finance/debt_actions.dart': 1,
   'features/finance/debts_section.dart': 1,
   // م472-بطء (إصلاح ٣) — finance_screen: إجمالي متبقي الديون صار جمعاً في SQL
   // (`openRemainingTotal`) بدل `getAll()` ⇒ نزل من 1 إلى 0 فحُذف السطر.
   'features/finance/installment_dialog.dart': 1,
-  'features/patients/file_code_duplicates.dart': 1,
-  'features/patients/file_code_field.dart': 1,
   'features/patients/patient_profile_identity.dart': 1,
   'features/patients/patient_profile_screen.dart': 1,
   'features/patients/quick_info_dialog.dart': 1,
   'features/queue/queue_screen.dart': 1,
+  // مسارٌ بارد: حفظُ الزيارة يطابق الهاتفَ القانونيَّ على سجلّ المرضى (م399).
+  'features/patients/file_code_field.dart': 1,
 };
 
 /// الشيفرةُ الحيّةُ بلا أسطر التعليقات (نفسُ عُرف m300).

@@ -175,6 +175,7 @@ void main() {
       final fin0 = c.read(financeRevProvider);
 
       final r = await c.read(syncEngineProvider).syncNow();
+      c.read(syncPulseCoalescerProvider).flush(); // G3 — النبضُ مدموج
       expect(r.ok, isTrue);
       expect(r.merged, greaterThanOrEqualTo(3));
 

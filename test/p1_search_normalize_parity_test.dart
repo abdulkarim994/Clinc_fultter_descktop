@@ -114,7 +114,10 @@ void main() {
     }
 
     test('شكلُ الاستعلام الرقميّ (is_phone)', () {
-      expect(isPhoneLikeQuery('٠٩١'), isTrue);
+      // التطبيعُ ينزع الأصفار البادئة (091 ⇒ 91) فالثلاثةُ أرقامٍ تُحسب بعده —
+      // توأمُ `norm_phone` على الخادم: ٠٩١ لا تكفي، و٠٩١٢ ⇒ 912 تكفي.
+      expect(isPhoneLikeQuery('٠٩١'), isFalse);
+      expect(isPhoneLikeQuery('٠٩١٢'), isTrue);
       expect(isPhoneLikeQuery('091-2'), isTrue);
       expect(isPhoneLikeQuery('09'), isFalse, reason: 'أقلُّ من 3 أرقام');
       expect(isPhoneLikeQuery('0'), isFalse);

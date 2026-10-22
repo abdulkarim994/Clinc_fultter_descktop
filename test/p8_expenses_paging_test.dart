@@ -6,7 +6,6 @@ import 'dart:io';
 
 import 'package:dental_clinic_flutter/core/money.dart' show sumMoney, toCents;
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
-import 'package:dental_clinic_flutter/data/repositories/expenses_repository.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;

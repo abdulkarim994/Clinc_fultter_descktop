@@ -58,9 +58,7 @@ const _buildBaseline = <String, int>{
 const _builderBaseline = <String, int>{
   // حوارُ دفعاتِ الدين: يُعيد قراءةَ السجلات في كلِّ إعادةِ بناءٍ للحوار.
   'features/finance/installment_dialog.dart': 2,
-  // شاشةُ الحجوزات المكتبية: قراءةٌ **طازجةٌ بقصدٍ موثَّق** (قرارُ منعِ
-  // تعارضٍ يكتب أو لا يكتب — §17-٢: ما يكتب أو يمنع يقرأ طازجاً).
-  'features/desktop/screens/appointments_desktop.dart': 1,
+  // A1 — شاشةُ الحجوزات المكتبية صارت بلا getAll (فحصُ التعارض بيومِه).
 };
 
 /// `onChanged`/`onSearch` — بابُ عيبِ م225 (مسحٌ لكلِّ حرف). **صفرٌ اليوم،

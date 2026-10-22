@@ -192,7 +192,7 @@ void main() {
         transport: b.server,
         entity: 'records',
         month: '2026-01',
-        onRow: (r) => got.add('${r.id}'),
+        onRow: (r) => got.add(r.id),
       );
       expect(n, 1);
       expect(got, ['rj']);

@@ -47,7 +47,11 @@ void main() {
       addTearDown(container.dispose);
 
       final only = container.read(debtsOnlyProvider);
-      final full = container.read(moneyTablesProvider).debts;
+      // E2 — الآن الديونُ **المفتوحةُ** فقط (غيرُ المسدَّدة) بنفس ترتيب getAll.
+      final full = [
+        for (final d in container.read(moneyTablesProvider).debts)
+          if (d['status'] != 'paid') d,
+      ];
 
       expect(only.length, full.length,
           reason: '🔴 عددُ الديون اختلف ⇒ الجدولُ لم يُقرأ كاملاً');
@@ -68,10 +72,11 @@ void main() {
       addTearDown(container.dispose);
       final only = container.read(debtsOnlyProvider);
       final inDb = fx.db
-          .query('SELECT COUNT(*) c FROM debts WHERE _deleted = 0')
+          .query("SELECT COUNT(*) c FROM debts WHERE _deleted = 0 "
+              "AND IFNULL(status,'') <> 'paid'")
           .first['c'] as int;
       expect(only.length, inDb,
-          reason: '🔴 نقص دَينٌ ⇒ «الديونُ لا تُبرَّد أبداً» نُقض');
+          reason: '🔴 نقص دَينٌ مفتوح');
     });
 
     test('٣ — 🔴 الحارسُ البنيويّ: لا الشاشتان تقرآن جدولاً آخر', () {

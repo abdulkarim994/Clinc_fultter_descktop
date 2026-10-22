@@ -1,4 +1,6 @@
 /// م476 — فحصُ الشاشات الرئيسية بالوضع الداكن (قياسٌ على الرسم الفعلي).
+library;
+
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';

@@ -360,7 +360,7 @@ void main() {
           'prosCaseLinkTables(',
         ],
         'lib/features/finance/statement_section.dart': [
-          'statementTablesProvider(',
+          'statementTablesFilteredProvider(', // E2
         ],
       };
       expect(sources.keys.toSet(), finance.toSet());

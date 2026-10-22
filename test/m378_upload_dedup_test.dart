@@ -231,7 +231,9 @@ void main() {
 
     test('🔴 العاملُ لا يسكّ المفتاحَ بـ`Date.now()` في مسار الرفع', () {
       final src = live('supabase/worker/dental-xray-worker.js');
-      final i = src.indexOf(r'const key = `${userId}');
+      // م10-هـ: النطاقُ صار tenantId (للمالك = userId). السطرُ الحارسُ هو سطرُ السكّ نفسُه.
+      var i = src.indexOf(r'const key = `${tenantId}');
+      if (i == -1) i = src.indexOf(r'const key = `${userId}');
       expect(i, isNot(-1), reason: 'سطرُ سكِّ المفتاح');
       final line = src.substring(i, src.indexOf('\n', i));
       expect(line.contains('Date.now()'), isFalse,

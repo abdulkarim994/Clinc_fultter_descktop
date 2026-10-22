@@ -571,7 +571,7 @@ void main() {
       const counts = <String, int>{
         'lib/features/records/daily_income_screen.dart': 7,
         'lib/features/finance/analyses_registry.dart': 2,
-        'lib/features/finance/scoped_money_reads.dart': 4,
+        'lib/features/finance/scoped_money_reads.dart': 5, // E2: +مخرجُ طوارئ statementTablesFilteredProvider
       };
       for (final e in allowed.entries) {
         final lines = _live(e.key)

@@ -445,7 +445,12 @@ void main() {
       final init = phone.indexOf(
           'Map<String, PatientAgg> patientMap = const <String, PatientAgg>{};');
       final branch = phone.indexOf('if (searching) {');
-      final watch = phone.indexOf('patientMap = ref.watch(patientMapProvider)');
+      // S2-B: المشاهدةُ صارت ملاذاً بعد المسار المقصور (`scoped ?? ref.watch(…)`).
+      final watch = RegExp(
+              r'patientMap = (?:\w+ \?\? )?ref\.watch\(patientMapProvider\)')
+          .firstMatch(phone)
+          ?.start ??
+          -1;
       expect(init, greaterThanOrEqualTo(0),
           reason: 'التهيئةُ الفارغةُ هي ضمانُ عدمِ البناء');
       expect(branch, greaterThanOrEqualTo(0));

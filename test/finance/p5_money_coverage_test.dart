@@ -44,6 +44,9 @@ Future<void> _pushAll(SyncDevice d) async {
   }
 }
 
+// ملاحظة (اكتُشفت بأول تشغيل حقيقي): المدفوعُ والمتبقي والحالةُ في الدَّين **تُشتقّ
+// من مصفوفة installments وحدَها** (merge/recompute.dart). دَينٌ بمدفوعٍ بلا دفعاتٍ
+// يُصفَّر عند الدمج الثاني — فبياناتُ الاختبار تحمل الدفعاتِ كما يكتبها التطبيق.
 void _seed(SyncDevice a) {
   final r = a.repos;
   for (final row in <JMap>[
@@ -58,8 +61,8 @@ void _seed(SyncDevice a) {
   }
   r.prosthetics.upsertLocal({'id': 'p1', 'date': '$_jan-12', 'name': 'سالم', 'clinic': 'ع1', 'payment': 'دين', 'total': 1000, 'isDebt': 1, 'labValue': 400, 'prosType': 'جسر'});
   r.prosthetics.upsertLocal({'id': 'p2', 'date': '$_feb-20', 'name': 'منى', 'clinic': 'ع1', 'payment': 'كاش', 'total': 500, 'isDebt': 0, 'labValue': 100, 'doctorShare': 200, 'clinicShare': 200, 'prosType': 'تاج'});
-  r.debts.upsertLocal({'id': 'd1', 'type': 'prosthetic', 'prostheticId': 'p1', 'date': '$_jan-12', 'clinic': 'ع1', 'name': 'سالم', 'total': 1000, 'paidAmount': 300, 'remaining': 700, 'status': 'open'});
-  r.debts.upsertLocal({'id': 'd2', 'type': 'treatment', 'date': '$_feb-01', 'clinic': 'ع1', 'name': 'منى', 'total': 200, 'paidAmount': 50, 'remaining': 150, 'status': 'open'});
+  r.debts.upsertLocal({'id': 'd1', 'type': 'prosthetic', 'prostheticId': 'p1', 'date': '$_jan-12', 'clinic': 'ع1', 'name': 'سالم', 'total': 1000, 'paidAmount': 300, 'remaining': 700, 'status': 'partial', 'installments': [{'id': 'i1', 'amount': 300, 'date': '$_feb-10'}]});
+  r.debts.upsertLocal({'id': 'd2', 'type': 'treatment', 'date': '$_feb-01', 'clinic': 'ع1', 'name': 'منى', 'total': 200, 'paidAmount': 50, 'remaining': 150, 'status': 'partial', 'installments': [{'id': 'i2', 'amount': 50, 'date': '$_feb-15'}]});
   r.expenses.upsertLocal({'id': 'e1', 'date': '$_feb-03', 'category': 'other', 'title': 'بند', 'amount': 30, 'payment': 'كاش'});
 }
 

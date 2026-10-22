@@ -20,7 +20,8 @@ library;
 import 'package:dental_clinic_flutter/core/finance/cash_payment.dart';
 import 'package:dental_clinic_flutter/core/money.dart' show toCents;
 import 'package:dental_clinic_flutter/features/expenses/expenses_report.dart';
-import 'package:dental_clinic_flutter/features/finance/statement_logic.dart';
+import 'package:dental_clinic_flutter/features/finance/statement_logic.dart'
+    hide JMap;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../m164_sync_device.dart' show FakeServerBundle;

@@ -102,6 +102,8 @@ void main() {
               // النبضات، ويُعيد الكاملَ حرفياً عند إطفاء مفتاحه (نمطُ
               // `rangeMoneyTablesProvider`) — وتكافؤُه في m470_finance_scoped.
               'statementTablesProvider',
+              // E2 — نفسُه مع دفعِ الاسم والعيادة إلى SQL (مجموعةٌ أعمّ).
+              'statementTablesFilteredProvider',
             ].any(build.contains),
             isTrue,
             reason: 'يجب أن تقرأ من أحد المصادر المذكَّرة المشتركة');

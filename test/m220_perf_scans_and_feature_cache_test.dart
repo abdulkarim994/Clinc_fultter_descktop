@@ -306,7 +306,7 @@ void main() {
       // حرف) قائمٌ، ولا جدولَ مالٍ كاملٌ يُقرأ أصلاً.
       for (final v in [
         'final nameRows = ApptNameRows(repos)',
-        'final appointments =',
+        'final dayCache =',
       ]) {
         expect(before.contains(v), isTrue, reason: 'مربوطٌ فوق الورقة: $v');
       }
@@ -316,7 +316,7 @@ void main() {
         reason: 'م470 — لا جداولَ مالٍ كاملةً في الورقة إطلاقاً',
       );
       expect(
-        before.contains('repos.appointments.getAll()'),
+        before.contains('.getByDate(date)'),
         isTrue,
         reason: 'والمواعيدُ طازجةٌ: فحصُ التعارض لا يُبنى على ذاكرة',
       );

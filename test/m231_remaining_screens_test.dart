@@ -43,6 +43,8 @@ library;
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/core/utils/js_compat.dart'
+    show getCurrentDate;
 import 'package:dental_clinic_flutter/core/utils/uid.dart' show genId;
 import 'package:dental_clinic_flutter/features/appointments/appointments_table.dart'
     show appointmentsTableProvider;
@@ -187,13 +189,15 @@ void main() {
     });
 
     test('المواعيدُ مذكّرة، ونبضةُ الموعد تُبطلها فوراً', () {
-      seedAppt('عبدالكريم', '2026-09-01');
+      // A1 — النافذةُ = آخر 31 يوماً + القادم، فنبذر بتاريخ اليوم.
+      final today = getCurrentDate();
+      seedAppt('عبدالكريم', today);
       final a = c.read(appointmentsTableProvider);
       final b = c.read(appointmentsTableProvider);
       expect(identical(a, b), isTrue, reason: 'قراءةٌ ثانيةٌ = نفسُ الكائن');
       expect(a.length, 1);
 
-      seedAppt('سالم', '2026-09-02');
+      seedAppt('سالم', today);
       c.read(apptRevProvider.notifier).state++;
       final after = c.read(appointmentsTableProvider);
       expect(identical(a, after), isFalse);
@@ -329,13 +333,13 @@ void main() {
       final conflict = d.substring(ci, d.indexOf('\n  }', ci));
       expect(conflict.contains('appointmentsTableProvider'), isFalse,
           reason: 'فحصُ التعارض لا يقرأ من ذاكرة — أسقطت الحزمةُ اختبارَين');
-      expect(conflict.contains('reposProvider).appointments.getAll()'), isTrue,
+      expect(conflict.contains('reposProvider).appointments.getByDate('), isTrue,
           reason: 'بل طازجاً من المستودع');
+      // A1 — نموذجُ المكتب لم يعد يحمل قائمةَ مواعيدَ كاملة أصلاً.
       expect(
-          d.contains('appointments: ref.read(reposProvider).appointments'
-              '.getAll()'),
-          isTrue,
-          reason: 'ونموذجُ المكتب كذلك: مدخلُه طازجٌ لا مذكّر');
+          d.contains('appointments: ref.read(reposProvider).appointments'),
+          isFalse,
+          reason: 'نموذجُ المكتب لا يُمرَّر الجدولَ كلَّه');
       final m = File('lib/features/appointments/appointments_tab.dart')
           .readAsStringSync();
       final wi = m.indexOf('void _openWizard(');
@@ -348,8 +352,8 @@ void main() {
       final wizard = m.substring(wBody, m.indexOf('\n  }', wBody + 4));
       expect(wizard.length, greaterThan(400),
           reason: 'نافذةٌ قصيرةٌ = حارسٌ يفحص لا شيء');
-      expect(wizard.contains('repos.appointments.getAll()'), isTrue,
-          reason: 'ورقةُ الهاتف: المدخلُ نفسُه طازجٌ كذلك');
+      expect(wizard.contains('.getByDate(date)'), isTrue,
+          reason: 'A1 — ورقةُ الهاتف: يومُ الموعد طازجٌ من المستودع');
       // ومع ذلك المالُ فيها غيرُ طازجٍ لكلِّ حرف — فالحدُّ على جدولِ المواعيد
       // وحدَه. م470: وصار المالُ صفوفَ الاسم وحدَه (`ApptNameRows`) لقطةً
       // طوالَ عمرِ الورقة، بدل الجداول الكاملة المذكّرة.

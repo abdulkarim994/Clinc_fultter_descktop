@@ -112,6 +112,7 @@ void main() {
       final r = await engine.syncNow();
       expect(r.ok, isTrue);
       expect(r.merged, greaterThanOrEqualTo(3));
+      c.read(syncPulseCoalescerProvider).flush(); // G3 — النبضُ مدموجٌ 250ms
 
       // بعد: العدّادات قفزت والإسقاطات تعكس إعدادات الحساب بلا إعادة تشغيل.
       expect(c.read(configRevProvider), greaterThan(cfg0));
@@ -130,9 +131,11 @@ void main() {
       addTearDown(c.dispose);
       final engine = c.read(syncEngineProvider);
       await engine.syncNow();
+      c.read(syncPulseCoalescerProvider).flush();
       final cfgAfterFirst = c.read(configRevProvider);
       final r2 = await engine.syncNow();
       expect(r2.merged, 0);
+      c.read(syncPulseCoalescerProvider).flush();
       expect(c.read(configRevProvider), cfgAfterFirst);
     });
   });

@@ -45,7 +45,7 @@ class CountingServer {
       // ── الرد بحسب الدالة ──
       final fn = r.uri.pathSegments.last;
       final Object payload;
-      if (fn == 'pull_changes') {
+      if (fn == 'pull_changes' || fn == 'pull_changes_v2') {
         payload = {
           'rows': _rows,
           'next_lower': 1,
