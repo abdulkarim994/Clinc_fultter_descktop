@@ -21,9 +21,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
-import '../../expenses/expenses_report.dart' show expenseCategoryLabel;
+import '../../expenses/expenses_report.dart'
+    show expenseCategoryLabel, expenseIsCash;
 import '../../finance/analyses_filter.dart'
     show monthAnalysesRows, monthAnalysesTotals;
+// م-مرحلة5 — لافتةُ تغطية البيانات («جارٍ الجلب…»/«غير مكتملة»).
+import '../../finance/money_coverage_banner.dart' show MoneyCoverageBanner;
 import '../../finance/money_tables.dart'
     show
         MoneyTables,
@@ -138,7 +141,7 @@ class _DesktopTreasuryScreenState
     final totalsView = _totalsView ?? (saved is bool ? saved : false);
 
     // ── الرأس: العنوان + مبدّل التفصيل/الإجمالي ──────────────────────────
-    final header = Padding(
+    final headerRow = Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
       child: Row(children: [
         Icon(Icons.account_balance_rounded,
@@ -165,6 +168,13 @@ class _DesktopTreasuryScreenState
           },
         ),
       ]),
+    );
+    // م-مرحلة5 — تحت الرأس في الوضعين: إن لم تكن بياناتُ الشهر مكتملةً
+    // محلياً تُجلب من السحابة، والأرقامُ تُوسَم «غير مكتملة» حتى تكتمل.
+    final header = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [headerRow, const MoneyCoverageBanner()],
     );
 
     // ── وضع «الإجمالي»: جدول واحد بعرضٍ مريح ─────────────────────────────
@@ -364,9 +374,10 @@ class _DesktopTreasuryScreenState
                     'name': ('${e['title'] ?? ''}'.trim().isNotEmpty)
                         ? e['title']
                         : expenseCategoryLabel(e['category']),
-                    '_pay': ('${e['payment'] ?? ''}'.trim() == 'تحويل')
-                        ? 'تحويل'
-                        : 'كاش',
+                    // م-مرحلة5 — المصنِّف الموحّد للمصروفات (نظيرُ
+                    // `monthExpenseTotals`): كان «أيُّ شيءٍ غيرُ تحويل» كاشاً
+                    // هنا بينما المجموعُ أعلاه يعدّه تحويلاً.
+                    '_pay': expenseIsCash(e['payment']) ? 'كاش' : 'تحويل',
                     'amount': e['amount'],
                   },
               ];

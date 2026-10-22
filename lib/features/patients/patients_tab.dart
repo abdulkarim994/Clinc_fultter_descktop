@@ -36,6 +36,7 @@ import '../finance/finance_screen.dart' show financeRevProvider;
 import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../../data/repositories/repositories.dart' show Repositories;
 import 'patients_logic.dart';
+import 'orphan_groups.dart' show dropOrphanPatientGroups;
 import 'scoped_list_rows.dart';
 import '../finance/analyses_registry.dart'
     show AnalysesRegistryEntry, AnalysesRegistryScreen;
@@ -48,6 +49,13 @@ import '../shell/app_shell.dart' show activeTabProvider;
 import 'file_code_scan.dart'
     show handleFileCodeSubmit, kFileCodeSearchHint, scanFileCodeWithCamera;
 import 'quick_visit_sheet.dart' show showQuickVisitSheet;
+import '../../data/search/patient_search_session.dart'
+    show PatientSearchSession;
+import 'unified_search_section.dart'
+    show
+        UnifiedSearchServerSection,
+        createAppPatientSearchSession,
+        unifiedLocalKey;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/widgets/double_confirm.dart' show confirmDelete;
@@ -119,11 +127,17 @@ final patientMapProvider = Provider<Map<String, PatientAgg>>((ref) {
   // وملفُّ المريض والطباعةُ **لا يمرّان من هنا**: `patientForClinic` يبني
   // خريطتَه من صفوف مريضٍ واحدٍ مرشَّحةٍ سلفاً، وبالافتراض `collectEntries:
   // true` — فتبقى زياراتُه معروضةً كما هي.
-  return buildPatientMap(
-    repos.records.getAll(),
-    repos.prosthetics.getAll(),
-    repos.debts.getAll(),
-    collectEntries: false,
+  // ف4/الديون — الدَّينُ اليتيمُ ودفعةُ الدَّين اليتيمة لا يُنشئان بطاقةً
+  // (انظر orphan_groups.dart) — نفسُ قاعدةِ مصدرِ أسماءِ الصفحة.
+  final recs = repos.records.getAll();
+  final pros = repos.prosthetics.getAll();
+  final dbts = repos.debts.getAll();
+  return dropOrphanPatientGroups(
+    buildPatientMap(recs, pros, dbts, collectEntries: false),
+    records: recs,
+    prosthetics: pros,
+    debts: dbts,
+    registeredNames: repos.patients.registeredPatientNames(),
   );
 });
 
@@ -270,7 +284,15 @@ final clinicPageRowsProvider =
       final recs = repos.records.getByBlobNames(names).cast<JMap>();
       final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
       final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
-      final map = buildPatientMap(recs, pros, dbts, collectEntries: false);
+      // ف4/الديون — الأسماءُ تُجلب عبر كلِّ عياداتها، فمجموعةُ دَينٍ يتيمٍ في
+      // عيادةٍ أخرى لاسمٍ نشيطٍ هنا تُحذف أيضاً (orphan_groups.dart).
+      final map = dropOrphanPatientGroups(
+        buildPatientMap(recs, pros, dbts, collectEntries: false),
+        records: recs,
+        prosthetics: pros,
+        debts: dbts,
+        registeredNames: repos.patients.registeredPatientNames(),
+      );
       return (
         rows: clinicPatients(
           key.clinic,
@@ -370,7 +392,15 @@ final clinicsPageRowsProvider =
       final recs = repos.records.getByBlobNames(names).cast<JMap>();
       final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
       final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
-      final map = buildPatientMap(recs, pros, dbts, collectEntries: false);
+      // ف4/الديون — الأسماءُ تُجلب عبر كلِّ عياداتها، فمجموعةُ دَينٍ يتيمٍ في
+      // عيادةٍ أخرى لاسمٍ نشيطٍ هنا تُحذف أيضاً (orphan_groups.dart).
+      final map = dropOrphanPatientGroups(
+        buildPatientMap(recs, pros, dbts, collectEntries: false),
+        records: recs,
+        prosthetics: pros,
+        debts: dbts,
+        registeredNames: repos.patients.registeredPatientNames(),
+      );
       return (
         rows: <ClinicPatientRow>[
           for (final c in clinics)
@@ -589,12 +619,17 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   /// المزوّد من الخارج عن تخلّفِه أثناء الكتابة، فلا تُمحى الحروفُ المكتوبةُ
   /// بإعادةِ رسمٍ تقع في نافذةِ المهلة.
   String _appliedQuery = '';
-  // م475/ه-2 — حالةُ البحث الخادميّ المقسَّم (صفحةٌ تالية · تحميلٌ · تغيّرٌ).
-  bool _serverLoading = false;
-  bool _serverHasMore = false;
-  String? _serverNext;
+
+  /// البحث الموحّد (قرار المالك 2026-10-22) — **جلسةٌ واحدة** لنتائج الخادم:
+  /// مهلةُ 300مث ورمزُ تسلسلٍ يُسقط المتقادم، وصفحاتُ 20 بالـkeyset. حلّت محلَّ
+  /// مسلكَي م474 (الباردُ الذي يدمج عند الغياب) وم475/ه-2 (الصفحاتُ بالمعرّف):
+  /// كانا يُسألان **فقط عند الغياب المحليّ التامّ** فيُخفيان مريضاً سحابياً
+  /// متى وُجد سميٌّ محليٌّ واحد، ويبتلعان الأخطاءَ فيقولان «لا نتائج» أوفلاين.
+  late final PatientSearchSession _session;
 
   void _onSearchChanged(String _) {
+    // الخادمُ: الجلسةُ تُمهل وحدَها (300مث) وتُسقط المتقادم.
+    _session.setQuery(searchCtl.text);
     _searchDebounce?.cancel();
     _searchDebounce = Timer(
       const Duration(milliseconds: _searchDebounceMs),
@@ -602,64 +637,8 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         if (!mounted) return;
         _appliedQuery = searchCtl.text;
         ref.read(patientSearchProvider.notifier).state = searchCtl.text;
-        // م474 — بحثٌ اسميٌّ باردٌ عند الغيابِ المحليِّ: نارٌ وانسيان —
-        // الدمجُ يُبلَّغ بالإسقاطِ فتُعاد القراءةُ تلقائياً (فيظهر المريضُ
-        // القديمُ في القائمةِ بلا انتظارِ سحبِ التاريخ). البواباتُ كلُّها
-        // (علم/شبكة/طول/غياب/لا-أرقام) داخلُ `searchColdByName` — وهنا
-        // مجرّدُ الإشعالِ بعد المهلةِ فلا نداءَ مع كلِّ حرف.
-        unawaited(_coldSearchIfMiss(searchCtl.text));
-        // م475/ه-2 — الصفحةُ الأولى للبحث الخادميّ المقسَّم (يتخطّاه المحرّك
-        // عند وجود نتائجَ محليةٍ أو غيابِ الشبكة/العلم). صفحةٌ جديدةٌ لكلِّ بحث.
-        _serverNext = null;
-        _serverHasMore = false;
-        unawaited(_serverSearchPage());
       },
     );
-  }
-
-  /// م474 — الغيابُ المحليُّ يُقاس على جدولِ المرضى، والباردُ يضيف فقط.
-  /// لا ترمي أبداً (كلُّ البواباتِ والالتقاطِ داخلَ المسار).
-  Future<void> _coldSearchIfMiss(String q) async {
-    try {
-      final repos = ref.read(reposProvider);
-      final local = repos.patients.searchByName(q);
-      await repos.patients.searchColdByName(q, local);
-    } catch (_) {/* سكوتٌ آمن — المحليُّ المعروضُ كما هو */}
-  }
-
-  /// م475/ه-2 — بحثٌ خادميٌّ مقسَّمٌ (اسم/هاتف/رقم ملف) عند الغياب المحلي،
-  /// يُدمَج محلياً ثم يُعاد بناءُ النتائج من المحلي (مسارٌ واحدٌ للعرض).
-  /// الصفحةُ التالية بـ[_serverNext]؛ لا ترمي أبداً.
-  Future<void> _serverSearchPage({bool more = false}) async {
-    final q = _appliedQuery.trim();
-    if (q.isEmpty) return;
-    if (_serverLoading) return;
-    // الغيابُ المحليُّ شرطُ البحث الخادميّ: وجودُ نتائجَ محليةٍ يكفي — لا
-    // سؤالَ للخادم مع كلِّ حرف (حكمُ م384/0097). صفحاتُ «عرض المزيد» تُسمح.
-    if (!more) {
-      try {
-        final local = ref.read(reposProvider).patients.searchByName(q);
-        if (local.isNotEmpty) return;
-      } catch (_) {
-        return;
-      }
-    }
-    final ctxSearch = q;
-    setState(() => _serverLoading = true);
-    try {
-      final engine = ref.read(syncEngineProvider);
-      final page = await engine.searchServerPatients(
-        query: q,
-        afterId: more ? _serverNext : null,
-      );
-      if (!mounted || ctxSearch != _appliedQuery.trim()) return;
-      setState(() {
-        _serverHasMore = page.hasMore;
-        _serverNext = page.lastId;
-      });
-    } catch (_) {/* سكوتٌ */} finally {
-      if (mounted) setState(() => _serverLoading = false);
-    }
   }
 
   @override
@@ -667,11 +646,15 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     super.initState();
     _appliedQuery = ref.read(patientSearchProvider);
     searchCtl = TextEditingController(text: _appliedQuery);
+    _session = createAppPatientSearchSession(ref);
+    // بحثٌ مبذورٌ من الخارج (goPatient) قبل فتح التبويب.
+    if (_appliedQuery.trim().isNotEmpty) _session.setQuery(_appliedQuery);
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _session.dispose();
     searchFocus.dispose();
     searchCtl.dispose();
     super.dispose();
@@ -693,6 +676,10 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
       if (searchCtl.text != query) {
         searchCtl.text = query;
       }
+      // الجلسةُ تُبلَّغ بعد الإطار: إشعارُ مستمعيها داخل البناء ممنوع.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _session.setQuery(query);
+      });
     }
 
     // م170 — العيادات المؤرشفة (اسمٌ قديم بعد تعديل «للجديد فقط») تبقى
@@ -855,6 +842,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                       _searchDebounce?.cancel();
                       searchCtl.clear();
                       _appliedQuery = '';
+                      _session.setQuery('');
                       ref.read(patientSearchProvider.notifier).state = '';
                     },
                   ),
@@ -984,40 +972,13 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             ),
           ],
         ),
-        // م475/ه-2 — زرّ «عرض المزيد» للنتائج الخادميّة المقسَّمة.
-        if (query.trim().isNotEmpty && _serverHasMore && !_serverLoading)
-          Center(
-            child: TextButton(
-              key: const Key('server-search-more'),
-              onPressed: () => _serverSearchPage(more: true),
-              child: const Text('عرض المزيد من الخادم'),
-            ),
-          ),
         // ── نتائج البحث الشامل — مباشرة تحت الشريط (v56). ──
+        // البحث الموحّد: قائمةٌ **واحدة** — البطاقاتُ المحليةُ أوّلاً، ثم ذيلُ
+        // الخادم (ما لا نظيرَ محلياً له) و«عرض المزيد» وحالةُ «لا توجد
+        // نتائج»/«تعذّر الاتصال بالخادم» (UnifiedSearchServerSection).
         if (query.trim().isNotEmpty) ...[
           const SizedBox(height: 8),
-          if (results.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(18),
-              child: Center(
-                child: _serverLoading
-                    ? const SizedBox(
-                        key: Key('server-search-loading'),
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(
-                        'لا توجد نتائج',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: GlassColors.of(context).mut2,
-                        ),
-                      ),
-              ),
-            )
-          else
-            for (final r in results)
+          for (final r in results)
               Card(
                 margin: const EdgeInsets.symmetric(vertical: 3),
                 child: ListTile(
@@ -1118,6 +1079,13 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                   },
                 ),
               ),
+          UnifiedSearchServerSection(
+            session: _session,
+            hasLocalResults: results.isNotEmpty,
+            localKeys: {
+              for (final r in results) unifiedLocalKey(r.agg.name, r.clinic),
+            },
+          ),
         ],
         const SizedBox(height: 12),
         // م154 — مدخل «إيراد التحاليل الثلاثية»: السجل الدائم انتقل من
@@ -1139,8 +1107,11 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
           ),
           const SizedBox(height: 12),
         ],
-        // ── شبكة بطاقات العيادات — تبقى ظاهرة حتى أثناء البحث. ──
-        if (cards.isEmpty)
+        // ── شبكة بطاقات العيادات — **تختفي أثناء البحث** (قرار المالك
+        // 2026-10-22): البحثُ قائمةٌ واحدةٌ لا تنافسها البطاقات. ──
+        if (searching)
+          const SizedBox.shrink()
+        else if (cards.isEmpty)
           Padding(
             padding: const EdgeInsets.all(24),
             child: Center(
@@ -1367,7 +1338,15 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
 
   static const _searchDebounceMs = 280;
 
+  /// البحث الموحّد — جلسةُ الخادم **مقصورةً على هذه العيادة** (تصفيةٌ على
+  /// العميل بـ`clinic_id`)، والواجهةُ تقول ذلك صراحةً تحت النتائج.
+  late final PatientSearchSession _session = createAppPatientSearchSession(
+    ref,
+    clinicFilter: () => widget.clinicName,
+  );
+
   void _onSearchChanged(String _) {
+    _session.setQuery(searchCtl.text);
     _searchDebounce?.cancel();
     _searchDebounce = Timer(
       const Duration(milliseconds: _searchDebounceMs),
@@ -1429,6 +1408,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _session.dispose();
     _listCtl.dispose();
     searchCtl.dispose();
     super.dispose();
@@ -1754,8 +1734,10 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
         if (selectMode) _selectionBar(filtered),
 
         // ── القائمة ──
+        // البحث الموحّد: أثناء البحث قائمةٌ **واحدة** ذيلُها نتائجُ الخادم
+        // لهذه العيادة و«عرض المزيد» وحالةُ «لا توجد نتائج»/«تعذّر الاتصال».
         Expanded(
-          child: filtered.isEmpty
+          child: filtered.isEmpty && searchCtl.text.trim().isEmpty
               ? Center(
                   child: Text(
                     searchCtl.text.trim().isNotEmpty
@@ -1771,10 +1753,13 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                   controller: _listCtl,
                   padding: const EdgeInsets.fromLTRB(14, 4, 14, 90),
                   // م315 — سطرٌ أخيرٌ يقول «جارٍ تحميل المزيد» ما بقيت صفحات.
-                  itemCount: filtered.length + (moreToLoad ? 1 : 0),
+                  itemCount: filtered.length +
+                      (moreToLoad ? 1 : 0) +
+                      (searchCtl.text.trim().isNotEmpty ? 1 : 0),
                   itemBuilder: (context, i) => i < filtered.length
                       ? _patientRow(filtered[i], cur, n)
-                      : const Padding(
+                      : (i == filtered.length && moreToLoad)
+                      ? const Padding(
                           key: Key('patients-more'),
                           padding: EdgeInsets.symmetric(vertical: 18),
                           child: Center(
@@ -1786,6 +1771,14 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                               ),
                             ),
                           ),
+                        )
+                      : UnifiedSearchServerSection(
+                          session: _session,
+                          hasLocalResults: filtered.isNotEmpty,
+                          localKeys: {
+                            for (final p in filtered)
+                              unifiedLocalKey(p.agg.name, widget.clinicName),
+                          },
                         ),
                 ),
         ),

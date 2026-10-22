@@ -10,6 +10,8 @@
 ///     «الهاتف أولاً» واختيار المريض.
 library;
 
+import '../../core/finance/cash_payment.dart'
+    show canonicalPaymentLabel, isCashPayment;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/ar_normalize.dart' show normAr;
 import '../../core/utils/js_compat.dart';
@@ -1011,7 +1013,11 @@ LedgerTotals ledgerTotals(List<LedgerRow> rows) {
   final paidBy = <String, num>{};
   final expenseBy = <String, num>{};
   for (final x in rows) {
-    final m = x.effectiveMethod;
+    // مراجعة wave B (قرار المالك: «كاش» = «نقد» = «نقدي»، والمسافاتُ لا
+    // تهمّ) — مفتاحُ التوزيع هو التسميةُ القانونية: مرادفُ الكاش يُجمع على
+    // «كاش» (فلا يغيب عن بطاقة الكاش ولا يظهر سطراً مستقلاً)، وما سواه كما
+    // هو مقصوصاً. المجاميعُ (القيمة/المدفوع/الصافي) لا تتغيّر.
+    final m = canonicalPaymentLabel(x.effectiveMethod);
     if (x.isExpense) {
       e += x.value;
       expenseBy[m] = (expenseBy[m] ?? 0) + x.value;
@@ -1028,7 +1034,8 @@ LedgerTotals ledgerTotals(List<LedgerRow> rows) {
       // وتحويل على تحويل) بدل نسبة المجموع كله لطريقة آخر دفعة.
       if (x.paid != 0) {
         x.effectiveParts.forEach((pm, amt) {
-          if (amt != 0) paidBy[pm] = (paidBy[pm] ?? 0) + amt;
+          final k = canonicalPaymentLabel(pm);
+          if (amt != 0) paidBy[k] = (paidBy[k] ?? 0) + amt;
         });
       }
     }
@@ -1406,7 +1413,8 @@ class AnalysisLink {
   // معرّف السجل في قاعدة البيانات — يتيح الحذف المباشر من الجداول.
   final String id;
 
-  bool get isCash => payment == 'كاش';
+  // مراجعة wave B — المصنِّفُ الموحّد (كاش/نقد/نقدي مقصوصةً).
+  bool get isCash => isCashPayment(payment);
 }
 
 /// خريطتا ربط التحاليل: [byRecord] بمعرّف الزيارة (analysisOf)، و[byPatDay]
@@ -1547,7 +1555,8 @@ Map<String, List<AnalysisLink>> analysisRowMarks(
     }
     if (by.isNotEmpty && '${r['createdBy'] ?? ''}' != by) continue;
     final amt = jsNumOr0(r['amount']);
-    if (pay == 'كاش') {
+    // مراجعة wave B — المصنِّفُ الموحّد (كان `== 'كاش'` حرفياً).
+    if (isCashPayment(pay)) {
       cash += amt;
     } else {
       transfer += amt;

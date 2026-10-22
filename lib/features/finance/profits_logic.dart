@@ -9,6 +9,7 @@
 ///     مجاميع الأشهر (للتفاصيل الشهرية ومخطط آخر 6 أشهر).
 library;
 
+import '../../core/finance/cash_payment.dart' show isCashPayment;
 import '../../core/money.dart' show sumMoney, toCents, fromCents;
 import '../../core/utils/js_compat.dart';
 import '../archive/month_stats.dart'
@@ -27,7 +28,10 @@ const arMonths = [
   'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
 ];
 
-bool _isCash(Object? p) => p == 'كاش' || p == 'نقد' || p == 'نقدي';
+// م-مرحلة5 — المصنِّفُ الموحّد (core/finance/cash_payment.dart): كاش = نقد =
+// نقدي بعد قصّ المسافات. كان هنا وحدَه يعدّ المرادفات، والسنويُّ والمخططُ
+// أدناه «كاش» وحدها — فاختلف كاشُ الشهر بين بطاقتين. المجاميعُ لا تتغيّر.
+bool _isCash(Object? p) => isCashPayment(p);
 
 // م85 — الجمع بالقروش الصحيحة: كان `fold` على `double` يراكم غبار التقريب
 // عبر صفوف الشهر؛ و`sumMoney` يجمع القروش الصحيحة فلا ينجرف. السلوك مكافئ
@@ -279,10 +283,10 @@ YearTotals yearTotals(
           !isProsDebtPay(r, debts))
         r,
   ];
-  final cash = _sum(yrRecs.where((r) => r['payment'] == 'كاش'), 'amount') +
-      _sum(yrRdp.where((r) => r['payment'] == 'كاش'), 'amount');
-  final xfer = _sum(yrRecs.where((r) => r['payment'] != 'كاش'), 'amount') +
-      _sum(yrRdp.where((r) => r['payment'] != 'كاش'), 'amount');
+  final cash = _sum(yrRecs.where((r) => _isCash(r['payment'])), 'amount') +
+      _sum(yrRdp.where((r) => _isCash(r['payment'])), 'amount');
+  final xfer = _sum(yrRecs.where((r) => !_isCash(r['payment'])), 'amount') +
+      _sum(yrRdp.where((r) => !_isCash(r['payment'])), 'amount');
   final earn = prosDocEarnings(yrPros, yrPd);
   return YearTotals(
     cash: cash,
@@ -307,9 +311,9 @@ num monthGrandFor(
   final rdp = getMonthRegDebtPays(records, debts, month);
   final pros = getMonthPros(prosthetics, month);
   final pd = getMonthPdPays(records, debts, month);
-  final cash = _sum([...recs, ...rdp].where((r) => r['payment'] == 'كاش'),
+  final cash = _sum([...recs, ...rdp].where((r) => _isCash(r['payment'])),
       'amount');
-  final xfer = _sum([...recs, ...rdp].where((r) => r['payment'] != 'كاش'),
+  final xfer = _sum([...recs, ...rdp].where((r) => !_isCash(r['payment'])),
       'amount');
   return cash + xfer + prosTotalPaid(pros, pd);
 }

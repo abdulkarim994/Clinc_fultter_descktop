@@ -13,7 +13,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
-import '../../core/money.dart';
 import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../print/reports.dart' show simpleTablePdf;
@@ -56,8 +55,9 @@ class ExpensesScreen extends ConsumerWidget {
     ref.watch(expensesRefreshProvider);
     final repos = ref.watch(reposProvider);
     // يقرأ الجدول الجديد فعلياً — يثبت أن الكيان أُنشئ وأصبح قابلاً للاستعلام.
-    final monthRows = repos.expenses.getByMonth(month);
-    final total = sumMoney(monthRows, 'amount');
+    // المرحلة 8 — الإجمالي بالقروش الصحيحة من عمود `amount` وحدَه (مطابقٌ
+    // رقماً لـ`sumMoney(getByMonth(month), 'amount')` — اختبارُ تكافؤ).
+    final total = repos.expenses.monthTotal(month);
 
     return Scaffold(
       backgroundColor: GlassColors.of(context).paper,

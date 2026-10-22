@@ -14,6 +14,7 @@ import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart' show getCurrentDate;
 import '../../core/utils/uid.dart' show genId;
 import '../../data/audit/audit_trail.dart' show recordAudit;
+import 'expense_paged_list.dart';
 import 'expenses_screen.dart' show expensesRefreshProvider;
 import '../records/day_close_store.dart' show confirmClosedDayWrite;
 import '../staff/staff_gate.dart'
@@ -38,84 +39,37 @@ class ExpenseListSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(expensesRefreshProvider);
-    final month = ref.watch(selectedMonthProvider);
-    final repos = ref.watch(reposProvider);
-    // م113 — الأحدث أعلى: بالتاريخ تنازلياً ثم الأحدث تسجيلاً.
-    final items =
-        [...repos.expenses.getByMonth(month, category: category)]..sort((a, b) {
-      final c = '${b['date'] ?? ''}'.compareTo('${a['date'] ?? ''}');
-      if (c != 0) return c;
-      num ts(Map<String, Object?> x) =>
-          (x['_mod'] as num?) ?? (x['created_at'] as num?) ?? 0;
-      return ts(b).compareTo(ts(a));
-    });
-    final subtotal = repos.expenses.categoryTotal(month, category);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('$label (${items.length})',
-                        style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
-                            color: GlassColors.of(context).brandText)),
-                    Text('مجموع الشهر: ${_money(subtotal)}',
-                        style:
-                            TextStyle(fontSize: 11.5, color: GlassColors.of(context).mut)),
-                  ],
-                ),
-              ),
-              FilledButton.icon(
-                key: const Key('exp-add'),
-                style: FilledButton.styleFrom(
-                    backgroundColor: GlassColors.of(context).brand,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8)),
-                onPressed: () => _itemDialog(context, ref),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('بند'),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: items.isEmpty
-              ? _empty(context)
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(14, 6, 14, 20),
-                  itemCount: items.length,
-                  itemBuilder: (_, i) {
-                    final e = items[i];
-                    return _ItemRow(
-                      title: '${e['title'] ?? ''}',
-                      amount: _numOf(e['amount']),
-                      // م115 — طريقة الدفع بجانب القيمة (الفارغ = كاش).
-                      pay: expenseIsCash(e['payment'])
-                          ? 'كاش'
-                          : '${e['payment']}',
-                      date: '${e['date'] ?? ''}',
-                      note: '${e['note'] ?? ''}',
-                      onEdit: () => _itemDialog(context, ref, existing: e),
-                      // م121 — الزر يختفي كلياً بلا صلاحية الحذف
-                      // (والحذف نفسه يتطلب توقيع الإدارة).
-                      onDelete: staffAllowed('expenses.delete')
-                          ? () => _delete(context, ref, e)
-                          : null,
-                    );
-                  },
-                ),
-        ),
-      ],
+    // المرحلة 8 — القائمةُ بصفحاتٍ وبحثٍ (ملفٌّ مستقلّ): الملخّصُ منفصلٌ عن
+    // التفاصيل، والأحدثُ أعلى (م113: التاريخُ ثم الأحدثُ تسجيلاً) بمفتاحِ
+    // تصفّحٍ حتميّ. الحوارُ والحذفُ هنا كما كانا حرفياً.
+    return ExpensePagedList(
+      category: category,
+      label: label,
+      addButton: FilledButton.icon(
+        key: const Key('exp-add'),
+        style: FilledButton.styleFrom(
+            backgroundColor: GlassColors.of(context).brand,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
+        onPressed: () => _itemDialog(context, ref),
+        icon: const Icon(Icons.add_rounded, size: 18),
+        label: const Text('بند'),
+      ),
+      emptyBuilder: () => _empty(context),
+      rowBuilder: (e) => _ItemRow(
+        title: '${e['title'] ?? ''}',
+        amount: _numOf(e['amount']),
+        // م115 — طريقة الدفع بجانب القيمة (الفارغ = كاش).
+        pay: expenseIsCash(e['payment']) ? 'كاش' : '${e['payment']}',
+        date: '${e['date'] ?? ''}',
+        note: '${e['note'] ?? ''}',
+        onEdit: () => _itemDialog(context, ref, existing: e),
+        // م121 — الزر يختفي كلياً بلا صلاحية الحذف
+        // (والحذف نفسه يتطلب توقيع الإدارة).
+        onDelete: staffAllowed('expenses.delete')
+            ? () => _delete(context, ref, e)
+            : null,
+      ),
     );
   }
 

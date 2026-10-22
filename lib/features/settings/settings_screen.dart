@@ -23,6 +23,9 @@ import '../../app/providers.dart';
 import '../../core/error_log.dart' show recordError;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/security/factory_reset.dart' show runFactoryReset;
+// م-خروج آمن — البوابة الموحّدة (هاتف + سطح مكتب) ورسائلها.
+import '../auth/account_cleaner.dart'
+    show PendingCounts, countAccountPending, logoutBlockedMessageAr;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
 import '../staff/staff_recovery.dart'
@@ -6071,6 +6074,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     );
     var abort = false;
+    // م-خروج آمن — ما بقي غير مرفوع بعد المزامنة (للرسالة وللبوابة).
+    var pendingAfter = const PendingCounts();
     try {
       final queue = ref.read(xrayUploadQueueProvider);
       if (action == 'delete') {
@@ -6140,17 +6145,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       // القسرية تنتظر دورةً جاريةً قبلها — فكان فشلُ الخروج **حتمياً
       // حسابياً** كلما تصادف مع دورةٍ بطيئة، برسالةٍ لا تفسّر شيئاً.
       // الآن: 50 ثانية تسع دورةً قسريةً كاملة.
+      //
+      // م-خروج آمن (قرار المالك) — الحكمُ للعدّ الصادق بعد المزامنة لا لنجاح
+      // الدورة وحده: أيّ تعديلٍ متسخ أو محجور أو صورةٍ غير مرفوعة ⇒ يُمنع
+      // الخروج (هاتفاً وسطح مكتب، قبل المسح المصنعي) ولا يُحذف شيء. المسار
+      // واحد للمنصّتين: `syncThenCountPending` (مزامنة قسرية بسقف 50ث ثم عدّ).
       if (!abort && cloud) {
-        final r = await ref
-            .read(syncEngineProvider)
-            .syncNow()
-            .timeout(
-              const Duration(seconds: 50),
-              onTimeout: () => throw Exception('timeout'),
-            )
-            .then((v) => v.ok)
-            .catchError((_) => false);
-        if (!r) abort = true;
+        pendingAfter = await ref
+            .read(authProvider.notifier)
+            .syncThenCountPending(timeout: const Duration(seconds: 50));
+        if (!pendingAfter.isClean) abort = true;
       }
     } catch (_) {
       abort = true;
@@ -6159,7 +6163,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       // م211 — الإغلاقُ عبر navigator الملتقط (لا context): يعمل حتى لو
       // فُكّت الشاشة، فلا يبقى حوارُ الحجب معلقاً للأبد.
       navigator.pop();
-      if (mounted) _logoutAbortNotice();
+      if (mounted) _logoutAbortNotice(pendingAfter);
       return;
     }
     // م211 — الخروجُ (تصفيرُ المصادقة وإسقاطُ الجلسة) صار **قبل** المسح
@@ -6171,8 +6175,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     // المسح، ثم **إغلاقُ التطبيق فوراً** فلا إطارَ يُبنى بعد حذف المفتاح.
     // (م95 — على الهاتف يبقى الخروجُ قبل الإغلاق فيهبط على شاشة الدخول
     // مباشرةً بلا وميض، كما كان.)
-    await ref.read(authProvider.notifier).logout();
     if (factoryReset) {
+      // سطح المكتب: البوابة أعلاه عبرت (لا معلّق في الوضع السحابي، أو
+      // تأكيدٌ مكتوب في المحلي) ⇒ الخروج ثم المسح المصنعي كما كان حرفياً.
+      await ref.read(authProvider.notifier).logout();
       try {
         await runFactoryReset(ref);
       } catch (e) {
@@ -6180,9 +6186,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         // مشفَّرة، والمفتاح قد يبقى — يُبلَّغ في السجل عبر منقّي PHI).
         recordError(e, StackTrace.current, context: 'logout:factory-reset');
       }
-      // لا popUntil هنا: أيُّ بناءٍ بعد المسح قد يقرأ localDbProvider
+      // لا popUntil هنا: أيُّ بناءٍ بعد المسح قد يقرأ localDbProvider
       // فيُنشئ قاعدةً بمفتاحٍ محذوف. الإغلاقُ الفوري هو الضمانة.
       exit(0);
+    }
+    if (cloud) {
+      // م-خروج آمن — الهاتف السحابي: لا معلّق ⇒ مسحٌ كامل لبيانات الحساب من
+      // الجهاز ثم خروج (الخادم يحمل كلّ شيء ويعيده عند العودة). البوابة
+      // تُفحص مجدداً لحظة المسح: تعديلٌ وقع بعد المزامنة يمنعه.
+      final left = await ref.read(authProvider.notifier).logoutAndWipe();
+      if (!left.isClean) {
+        navigator.pop();
+        if (mounted) _logoutAbortNotice(left);
+        return;
+      }
+    } else {
+      // الوضع المحلي (بلا سحابة): الجهاز هو النسخة الوحيدة — لا مسح.
+      await ref.read(authProvider.notifier).logout();
     }
     navigator.popUntil((r) => r.isFirst);
   }
@@ -6190,47 +6210,56 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// م211 — رسالةُ فشل الخروج: تقول **السبب والعدد** وتعرض الفعل، بدل
   /// «تعذّر إكمال المزامنة/الرفع» العمياء التي تركت المالك يعيد التنصيب
   /// أربع مرات في ثماني دقائق (مقيسة من سجل الأجهزة) بحثاً عن مخرج.
-  void _logoutAbortNotice() {
-    var pending = 0;
-    var quarantined = 0;
-    try {
-      final s = ref.read(syncEngineProvider).getEngineStatus();
-      pending = s.pending;
-      quarantined = s.quarantined;
-    } catch (_) {
-      /* وضع محلي أو محرك غير جاهز */
+  ///
+  /// م-خروج آمن — الأعداد من العدّ الصادق نفسه الذي يحكم البوابة
+  /// ([countAccountPending]: متسخة · محجورة · صور غير مرفوعة)، والفعلُ
+  /// «إعادة المزامنة» متاحٌ **دائماً** (لا عند الحجر وحده): يعيد المحجور
+  /// ويُصرّف الصور ثم يقول بصدق ما بقي.
+  void _logoutAbortNotice([PendingCounts? counts]) {
+    var p = counts;
+    if (p == null || p.isClean) {
+      try {
+        p = countAccountPending(ref.read(localDbProvider));
+      } catch (_) {
+        p = null; // قاعدةٌ غير جاهزة — رسالةٌ عامة
+      }
     }
-    final parts = <String>[
-      if (pending > 0) '$pending بانتظار الرفع',
-      if (quarantined > 0) '$quarantined متوقفاً بعد محاولات فاشلة',
-    ];
-    final detail = parts.isEmpty
-        ? 'تحقق من الاتصال ثم حاول مجدداً.'
-        : 'لديك ${parts.join(' و')} — بياناتك محفوظة على الجهاز.';
+    final quarantined = p?.quarantined ?? 0;
+    final msg = (p != null && !p.isClean)
+        ? logoutBlockedMessageAr(p)
+        : 'لم يتم تسجيل الخروج: تعذّر إكمال المزامنة. تحقق من الاتصال ثم '
+              'حاول مجدداً — بياناتك محفوظة على الجهاز ولم يُحذف شيء.';
     // م239 — فوقَ حوار تسجيل الخروج لا خلفَه.
     showAppToast(
       context,
-      'لم يتم تسجيل الخروج: تعذّر رفع تغييراتك. $detail',
-      duration: const Duration(seconds: 8),
-      actionLabel: quarantined > 0 ? 'أعد المحاولة' : null,
-      onAction: quarantined == 0
-          ? null
-          : () async {
-              try {
-                final r = await ref
-                    .read(syncEngineProvider)
-                    .retryFailedAndSync();
-                if (mounted) {
-                  _snack(
-                    r.ok
-                        ? 'تم الإرسال — أعد تسجيل الخروج الآن'
-                        : 'ما زال الإرسال متعذراً — تحقق من الاتصال',
-                  );
-                }
-              } catch (_) {
-                if (mounted) _snack('ما زال الإرسال متعذراً');
-              }
-            },
+      msg,
+      duration: const Duration(seconds: 10),
+      actionLabel: 'إعادة المزامنة',
+      onAction: () async {
+        try {
+          final engine = ref.read(syncEngineProvider);
+          final r = quarantined > 0
+              ? await engine.retryFailedAndSync()
+              : await engine.syncNow();
+          try {
+            await ref.read(xrayUploadQueueProvider)?.drainNow();
+          } catch (_) {
+            /* أفضل جهد */
+          }
+          final left = countAccountPending(ref.read(localDbProvider));
+          if (mounted) {
+            _snack(
+              left.isClean
+                  ? 'تم رفع كل التغييرات — أعد تسجيل الخروج الآن'
+                  : r.ok
+                  ? 'ما زال هناك ما لم يُرفع: ${left.describeAr()}'
+                  : 'ما زال الإرسال متعذراً — تحقق من الاتصال',
+            );
+          }
+        } catch (_) {
+          if (mounted) _snack('ما زال الإرسال متعذراً');
+        }
+      },
     );
   }
 }

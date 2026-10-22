@@ -31,6 +31,7 @@ import '../print/print_service.dart';
 import '../print/reports.dart' show simpleTablePdf;
 import '../print/treatment_tables.dart' show formatNumber;
 import 'debt_actions.dart' hide JMap;
+import 'debts_cloud_search_panel.dart' show showDebtsCloudSearch;
 import 'money_tables.dart' show debtsOnlyProvider;
 import 'installment_dialog.dart'
     show showDebtPaymentsDialog, showInstallmentDialog;
@@ -257,6 +258,31 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   color: clinicFilter.isNotEmpty
                       ? Colors.white
                       : GlassColors.of(context).goldDark,
+                ),
+              ),
+            ),
+          ),
+          // ف4/الديون — بحثُ الديون في السحابة (عرضٌ فقط، لا استيراد).
+          const SizedBox(width: 8),
+          Material(
+            color: GlassColors.of(context).gold.withValues(alpha: .08),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: BorderSide(
+                color: GlassColors.of(context).gold.withValues(alpha: .3),
+              ),
+            ),
+            child: InkWell(
+              key: const Key('debt-cloud'),
+              borderRadius: BorderRadius.circular(10),
+              onTap: _openCloudSearch,
+              child: SizedBox(
+                width: 38,
+                height: 36,
+                child: Icon(
+                  Icons.cloud_outlined,
+                  size: 16,
+                  color: GlassColors.of(context).goldDark,
                 ),
               ),
             ),
@@ -981,6 +1007,22 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     clinic: clinic,
     identity: identity,
   );
+
+  /// ف4/الديون — بحثُ الديون في السحابة بالاسم و/أو مدى التاريخ: صفوفٌ
+  /// **للعرض فقط** (لا تُدمَج محلياً)، والنقرُ يجلب ملفَّ المريض كاملاً ثم
+  /// يفتحه بالمسار نفسِه ([_goPatient]). توأمُ المكتب في `debts_desktop`.
+  void _openCloudSearch() {
+    showDebtsCloudSearch(
+      context,
+      desktop: false,
+      clinic: ref.read(debtsClinicFilterProvider),
+      onOpenPatient: (row) => _goPatient(
+        row.patientName,
+        patientId: row.patientId,
+        clinic: row.clinic,
+      ),
+    );
+  }
 
   /// رسالة تذكير الدين للواتساب — حرفية DebtCard.debtWaLink.
   String _debtWaLink(JMap d) {

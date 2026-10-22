@@ -19,8 +19,9 @@ import '../print/treatment_tables.dart' show formatNumber;
 import 'lab_logo.dart';
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import 'labs_logic.dart';
-// م293 — المصدرُ المالُّ المذكَّرُ المقصور (م280/ي-1).
-import '../finance/money_tables.dart' show monthMoneyTablesProvider;
+// المرحلة 8 — تركيباتُ الفترة (شهر/سنة) مقصورةً + فلتر العيادة.
+import 'labs_filter_bar.dart' show LabsFilterBar;
+import 'labs_scoped.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 class LabsTab extends ConsumerWidget {
@@ -102,11 +103,18 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
     //
     // ⚠️ والترشيحُ بالنصِّ يبقى في `build` على **البطاقات الجاهزة** (عددُ
     // المختبرات، لا عددُ الصفوف) — مسحٌ خطّيٌّ رخيصٌ لا يمسّ القاعدة.
-    final prosthetics = ref.watch(monthMoneyTablesProvider(month)).prosthetics;
+    // المرحلة 8 — الفترةُ شهرٌ (الافتراضي) أو سنة، وفلترُ العيادة؛ والمصدرُ
+    // تركيباتُ الفترة وحدَها (`getForRange` بفهرس التاريخ) — نفسُ صفوف
+    // `monthMoneyTablesProvider(month).prosthetics` عند الشهر.
+    final period =
+        labsEffectivePeriod(month, ref.watch(labsPeriodYearProvider));
+    final periodPros = ref.watch(labsPeriodProsProvider(period));
+    final prosthetics =
+        labsFilterByClinic(periodPros, ref.watch(labsClinicFilterProvider));
 
     final q = _searchCtl.text.trim();
     final cards = [
-      for (final k in labCards(labs, prosthetics: prosthetics, month: month))
+      for (final k in labCards(labs, prosthetics: prosthetics, month: period))
         if (q.isEmpty || k.name.contains(q)) k,
     ];
 
@@ -117,7 +125,7 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
            LabLogo(size: 19, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
           const SizedBox(width: 8),
           Expanded(
-            child: Text('المختبرات — $month',
+            child: Text('المختبرات — $period',
                 style: TextStyle(
                     fontWeight: FontWeight.w900,
                     fontSize: 14,
@@ -159,7 +167,7 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
               key: const Key('labs-print-all'),
               borderRadius: BorderRadius.circular(10),
               onTap:
-                  cards.isEmpty ? null : () => _printAllValues(cards, month),
+                  cards.isEmpty ? null : () => _printAllValues(cards, period),
               child: SizedBox(
                 width: 38,
                 height: 36,
@@ -169,6 +177,8 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
             ),
           ),
         ]),
+        const SizedBox(height: 8),
+        LabsFilterBar(clinics: labsClinicsOfRows(periodPros)),
         const SizedBox(height: 12),
         if (cards.isEmpty)
           Padding(
@@ -299,9 +309,14 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
     final n = formatNumber;
     // م293 — نظيرُ الإصلاح أعلاه في شاشةِ مختبرٍ واحد: نفسُ العيب (مسحٌ
     // كاملٌ في `build` مع `onChanged → setState`) ونفسُ التصحيح.
+    // المرحلة 8 — نفسُ الفترة والعيادة المختارتين في قائمة المختبرات.
+    final period =
+        labsEffectivePeriod(month, ref.watch(labsPeriodYearProvider));
     final allRows = labMonthRows(widget.lab,
-        prosthetics: ref.watch(monthMoneyTablesProvider(month)).prosthetics,
-        month: month);
+        prosthetics: labsFilterByClinic(
+            ref.watch(labsPeriodProsProvider(period)),
+            ref.watch(labsClinicFilterProvider)),
+        month: period);
     final q = _searchCtl.text.trim();
     final rows = [
       for (final r in allRows)
@@ -315,7 +330,7 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
       child: Scaffold(
         appBar: AppBar(
           centerTitle: true,
-          title: Text('${widget.lab} — $month',
+          title: Text('${widget.lab} — $period',
               style: const TextStyle(
                   fontSize: 14.5, fontWeight: FontWeight.w800)),
         ),
@@ -359,7 +374,7 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
                   tooltip: 'طباعة',
                   enabled: rows.isNotEmpty,
                   onSelected: (v) =>
-                      _print(rows, month, byClinic: v == 'byClinic'),
+                      _print(rows, period, byClinic: v == 'byClinic'),
                   itemBuilder: (context) => const [
                     PopupMenuItem(
                         value: 'all',
