@@ -86,8 +86,10 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
   void initState() {
     super.initState();
     try {
-      _registry = ref.read(moneyCoverageRegistryProvider)
-        ..addListener(_evaluate);
+      // `a = b..c()` تُقرأ `(a = b)..c()` فتقع الدالةُ على الحقل القابل للـnull.
+      final reg = ref.read(moneyCoverageRegistryProvider);
+      reg.addListener(_evaluate);
+      _registry = reg;
     } catch (_) {/* بيئةٌ بلا حاوية — لا لافتة */}
     // الأمديةُ قد تكون مُعلنةً قبل تركيب اللافتة.
     Future.microtask(_evaluate);

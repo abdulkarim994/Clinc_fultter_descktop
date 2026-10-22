@@ -34,6 +34,7 @@ import '../../data/repositories/base_repository.dart' show BaseRepository;
 import '../../data/repositories/repositories.dart' show Repositories;
 import '../appointments/appointments_tab.dart' show apptRevProvider;
 import '../patients/patients_tab.dart' show patientsRevProvider;
+import '../records/home_logic.dart' show kNoClinic;
 import 'finance_screen.dart' show financeRevProvider;
 import 'money_coverage_registry.dart' show trackMoneyClosedRange;
 import 'money_tables.dart'
@@ -349,14 +350,45 @@ final prosCaseDetailTablesProvider = Provider.autoDispose
 /// عنهما يُرتَّب ترتيباً واحداً في UTF-8 (SQLite) وUTF-16 (دارت).
 /// والتاريخُ الغائبُ نصُّه `''` فلا يدخل إلا إن كان [from] فارغاً ⇒ يُضاف
 /// `date IS NULL` حينها وحدَها. و`ORDER BY rowid`: الفرزُ بعدها غيرُ مستقرّ.
-List<Map<String, Object?>> _closedRangeRows(BaseRepository repo, String from, String to) {
+///
+/// E2 — [nameQuery]/[clinics] مرشّحان **أعمّان مضمونان** (مجموعةٌ فوقيّة):
+/// `financialStatement` يعيد تطبيقَ شرطَيه الدقيقَين بعدهما، فالمخرجُ لا
+/// يتغيّر وإنّما لا تُحمَّل (ولا تُحلَّل كتلتُها) صفوفُ غير المطابقين.
+/// الاسمُ: `r['name']` من الكتلة ⇒ `instr(...)>0` على الكتلة أو على عمود
+/// `patient_name` احتياطاً. العيادةُ: تُطبَّق على جدولٍ بعمود `clinic` فقط.
+List<Map<String, Object?>> _closedRangeRows(
+  BaseRepository repo,
+  String from,
+  String to, {
+  String nameQuery = '',
+  Set<String> clinics = const {},
+  bool hasClinicColumn = false,
+}) {
   final db = repo.db;
   final oc = db.ownerClause();
   final nullDay = from.isEmpty ? ' OR date IS NULL' : '';
+  final extra = StringBuffer();
+  final extraParams = <Object?>[];
+  final q = nameQuery.trim();
+  if (q.isNotEmpty) {
+    extra.write(" AND (instr(IFNULL(json_extract(data, '\$.name'), ''), ?) > 0"
+        ' OR instr(IFNULL(patient_name, \'\'), ?) > 0)');
+    extraParams.addAll([q, q]);
+  }
+  if (clinics.isNotEmpty && hasClinicColumn) {
+    final marks = List.filled(clinics.length, '?').join(',');
+    // «بدون عيادة» ⇒ يُضاف الفارغُ/الغائب في العمود والكتلة (فوقيّ).
+    final noClinic = clinics.contains(kNoClinic);
+    extra.write(' AND (clinic IN ($marks)'
+        " OR json_extract(data, '\$.clinic') IN ($marks)"
+        "${noClinic ? " OR IFNULL(clinic, '') = '' OR IFNULL(json_extract(data, '\$.clinic'), '') IN ('', '0')" : ''}"
+        ')');
+    extraParams.addAll([...clinics, ...clinics]);
+  }
   final rows = db.query(
     'SELECT * FROM ${repo.tableName} WHERE _deleted = 0 '
-    'AND ((date >= ? AND date <= ?)$nullDay)${oc.sql} ORDER BY rowid',
-    [from, to, ...oc.params],
+    'AND ((date >= ? AND date <= ?)$nullDay)$extra${oc.sql} ORDER BY rowid',
+    [from, to, ...extraParams, ...oc.params],
   );
   return [for (final r in rows) parseRowDataInPlace(r)];
 }
@@ -372,9 +404,13 @@ MoneyTables statementTables(
   required String from,
   required String to,
   required bool scopedDebts,
+  String nameQuery = '',
+  Set<String> clinics = const {},
 }) {
-  final records = _closedRangeRows(repos.records, from, to);
-  final prosthetics = _closedRangeRows(repos.prosthetics, from, to);
+  final records = _closedRangeRows(repos.records, from, to,
+      nameQuery: nameQuery, clinics: clinics, hasClinicColumn: true);
+  final prosthetics =
+      _closedRangeRows(repos.prosthetics, from, to, nameQuery: nameQuery);
   final debts = scopedDebts
       ? repos.debts
           .getByIdsInTableOrder({
@@ -406,4 +442,28 @@ final statementTablesProvider =
   ref.watch(apptRevProvider);
   return statementTables(ref.watch(reposProvider),
       from: r.from, to: r.to, scopedDebts: ref.watch(scopedDebtReadsProvider));
+});
+
+/// E2 — كشفُ الحساب مع الاسم والعيادة مدفوعَين إلى SQL. المفتاحُ يحمل
+/// الفلاترَ؛ [clinics] مضمومةٌ بفاصلٍ `\u0001` ليبقى المفتاحُ بنيويَّ المساواة.
+typedef StatementQuery = ({String from, String to, String name, String clinics});
+
+final statementTablesFilteredProvider =
+    Provider.autoDispose.family<MoneyTables, StatementQuery>((ref, k) {
+  trackMoneyClosedRange(ref, k.from, k.to);
+  if (!ref.watch(scopedMonthReadsProvider)) {
+    return ref.watch(moneyTablesProvider);
+  }
+  ref.watch(patientsRevProvider);
+  ref.watch(financeRevProvider);
+  ref.watch(apptRevProvider);
+  return statementTables(ref.watch(reposProvider),
+      from: k.from,
+      to: k.to,
+      scopedDebts: ref.watch(scopedDebtReadsProvider),
+      nameQuery: k.name,
+      clinics: {
+        for (final c in k.clinics.split('\u0001'))
+          if (c.isNotEmpty) c,
+      });
 });

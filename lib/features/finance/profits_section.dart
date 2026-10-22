@@ -27,6 +27,8 @@ import 'profits_tables.dart';
 import 'statement_section.dart';
 // م170 — اللقطات المالية المجمدة للعيادات المحذوفة (تبقى بالسجل المالي).
 import '../settings/clinic_admin.dart' show frozenRowsForMonth;
+import 'money_snapshot_serving.dart'
+    show yearProfitsProvider, YearProfitView;
 import 'money_tables.dart'
     show
         MoneyRange,
@@ -162,6 +164,20 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
               final prev = '${(int.tryParse(selectedYear) ?? 0) - 1}';
               // م297 — المدى يُحسب مرّةً ويُمرَّر مع الصفوف، فيستحيل أن
               // يُقاس تقريرٌ بمدىً غيرِ الذي قرأ صفوفَه.
+              // F2 — لقطاتُ المال: أشهرُ السنة من اللقطات (والأحدثُ حيّةٌ)؛ شهرٌ
+              // ناقصٌ محلياً ⇒ المسارُ القديمُ الكاملُ أدناه (يُعلن المدى فتجلبه
+              // لافتةُ التغطية). المفتاحُ مطفأ ⇒ null ⇒ القديمُ حرفياً.
+              final yv = ref.watch(
+                  yearProfitsProvider((year: selectedYear, pct: doctorPct)));
+              YearProfitView? pv;
+              if (yv != null && years.contains(prev)) {
+                pv = ref.watch(
+                    yearProfitsProvider((year: prev, pct: doctorPct)));
+              }
+              if (yv != null && (pv != null || !years.contains(prev))) {
+                return _yearlyRender(
+                    yv.report, pv?.report, yv.clinicRows, cur, ratesOn);
+              }
               final range = yearsRange([prev, selectedYear]);
               final tb = ref.watch(rangeMoneyTablesProvider(range));
               return _yearlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
@@ -289,7 +305,6 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     MoneyRange sourceRange,
   ) {
     final repos = ref.read(reposProvider);
-    final n = formatNumber;
     num expensesOf(String m) => repos.expenses.monthExpenseTotals(m).total;
     List<ClinicProfitRow> frozenOf(String m) =>
         frozenClinicProfitRows(cfg, m);
@@ -337,6 +352,12 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       frozenRowsOf: frozenOf,
     );
 
+    return _yearlyRender(rep, prev, clinicRows, cur, ratesOn);
+  }
+
+  Widget _yearlyRender(YearReport rep, YearReport? prev,
+      List<ClinicProfitRow> clinicRows, String cur, bool ratesOn) {
+    final n = formatNumber;
     return ListView(
       key: const Key('profits-year-section'),
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 90),

@@ -63,7 +63,11 @@ Future<void> showMergeSheet(
   Map<String, Object?>? a;
   Map<String, Object?>? b;
   try {
-    final selection = PatientIdentitySelection(repos);
+    final selection = PatientIdentitySelection(
+      repos,
+      names: [nameA, nameB],
+      ids: [?patientIdA, ?patientIdB],
+    );
     a = selection.resolve(nameA, exactId: patientIdA, allowLegacy: true);
     b = selection.resolve(nameB, exactId: patientIdB, allowLegacy: true);
   } on IdentityDenied catch (e) {

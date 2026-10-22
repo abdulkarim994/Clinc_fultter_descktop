@@ -46,6 +46,55 @@ class AppointmentsRepository extends BaseRepository {
     return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
+  /// A1 — مواعيد من [fromDate] فصاعداً (شاملةً) — يخدمه idx_appts_date.
+  List<Row> getFromDate(String fromDate) {
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM appointments WHERE _deleted = 0 AND date >= ?${oc.sql} '
+      'ORDER BY date ASC, time ASC',
+      [fromDate, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
+  /// A1 — الصفوف **النهائية** (مكتمل/ملغى/لم يحضر) الأقدم من [beforeDate] —
+  /// لتنظيف الأرشيف وحدَه (لا قراءة الماضي كلِّه إلى الذاكرة).
+  List<Row> getTerminalBefore(String beforeDate) {
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM appointments WHERE _deleted = 0 AND date < ? '
+      "AND status IN ('completed','cancelled','no_show')${oc.sql}",
+      [beforeDate, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
+  /// A1 — صفوف سلسلة موعدٍ دوري (`repeatGroup` في الكتلة) —
+  /// يخدمه idx_appts_repeat_group (نفس التعبير حرفياً).
+  List<Row> getByRepeatGroup(String group) {
+    if (group.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM appointments WHERE _deleted = 0 '
+      "AND (CASE WHEN json_valid(data) THEN json_extract(data, '\$.repeatGroup') END) = ?${oc.sql}",
+      [group, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
+  /// A1 — صفوف اسمٍ (`patient_name`، فهرس idx_appts_patient) بترتيب الإدخال
+  /// (rowid) كـgetAll — لـ`phoneForName`.
+  List<Row> getByPatientNameRowid(String name) {
+    if (name.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT * FROM appointments WHERE _deleted = 0 '
+      'AND patient_name = ?${oc.sql} ORDER BY rowid ASC',
+      [name, ...oc.params],
+    );
+    return [for (final r in rows) parseRowDataInPlace(r)];
+  }
+
   /// Appointments for a specific patient (by display name).
   List<Row> getByPatient(String patientName) {
     final oc = db.ownerClause();

@@ -225,7 +225,8 @@ List<Map<String, Object?>> debtsForRange(
 /// يضعه في العمود ولا يدخل الكتلةَ أبداً ⇒ قيمةُ الصفِّ المدموج هي قيمةُ
 /// العمود حرفياً، و`IS NULL OR <> 'paid'` تطابق `!= 'paid'` في دارت (null
 /// غيرُ مسدَّد). وحارسُه: `test/m470_clinic_cards_scoped_test.dart`.
-List<Map<String, Object?>> openDebtsSuperset(Repositories repos) {
+List<Map<String, Object?>> openDebtsSuperset(Repositories repos,
+    {bool tableOrder = false}) {
   final db = repos.db;
   final oc = db.ownerClause();
   // ثلاثةُ فروعٍ لا `OR` واحد: الـ`OR` مع `IS NULL` يُسقط المخطِّطَ إلى مسحٍ
@@ -237,11 +238,19 @@ List<Map<String, Object?>> openDebtsSuperset(Repositories repos) {
       "status > 'paid'",
       'status IS NULL',
     ])
-      'SELECT * FROM debts INDEXED BY idx_debts_status '
+      'SELECT *${tableOrder ? ', rowid AS _rid' : ''} FROM debts INDEXED BY idx_debts_status '
           'WHERE _deleted = 0 AND $w${oc.sql}',
   ];
   final rows = db.query(branches.join(' UNION ALL '),
       [for (var i = 0; i < branches.length; i++) ...oc.params]);
+  if (tableOrder) {
+    // E2 — ترتيبُ مسحِ الجدول (rowid) كما كان `getAll()` ⇒ تعادلاتُ الفرز
+    // في الشاشتين لا تتبدّل.
+    rows.sort((a, b) => (a['_rid'] as int).compareTo(b['_rid'] as int));
+    for (final r in rows) {
+      r.remove('_rid');
+    }
+  }
   return [for (final r in rows) parseRowDataInPlace(r)];
 }
 
@@ -629,12 +638,48 @@ final debtsOnlyProvider = Provider<List<Map<String, Object?>>>((ref) {
   ref.watch(patientsRevProvider);
   ref.watch(financeRevProvider);
   ref.watch(apptRevProvider);
-  return ref
-      .watch(reposProvider)
-      .debts
-      .getAll()
-      .cast<Map<String, Object?>>();
+  // E2 — **الديونُ المفتوحةُ فقط** عبر فهرس `status` ([openDebtsSuperset])،
+  // لا الجدولُ كاملاً: الشاشتان تُخفيان المسدَّدَ نهائياً (`status != 'paid'`)
+  // فلا يلزمهما تاريخُ المسدَّد. والمسدَّدُ يُجلَب صفحاتٍ عبر [paidDebtsPage].
+  return openDebtsSuperset(ref.watch(reposProvider), tableOrder: true);
 });
+
+/// E2 — صفحةُ الديون **المسدَّدة** (مفتاحٌ تتابعيّ: تاريخُ الكتلة تنازلياً ثم
+/// المعرّف تنازلياً). [after] = `(date, id)` آخرِ صفٍّ من الصفحة السابقة.
+List<Map<String, Object?>> paidDebtsPage(
+  Repositories repos, {
+  ({String date, String id})? after,
+  int limit = 50,
+}) {
+  final db = repos.db;
+  final oc = db.ownerClause();
+  const dateExpr = "IFNULL(json_extract(data, '\$.date'), '')";
+  final cursor = after == null
+      ? ''
+      : ' AND ($dateExpr < ? OR ($dateExpr = ? AND id < ?))';
+  final rows = db.query(
+    "SELECT * FROM debts WHERE _deleted = 0 AND status = 'paid'$cursor"
+    '${oc.sql} ORDER BY $dateExpr DESC, id DESC LIMIT ?',
+    [
+      if (after != null) ...[after.date, after.date, after.id],
+      ...oc.params,
+      limit,
+    ],
+  );
+  return [for (final r in rows) parseRowDataInPlace(r)];
+}
+
+/// E2 — مجموعُ **المسدَّد** بالقروش في SQL (بلا تحميل صفوف): `SUM(paid_amount)`
+/// للمسدَّدة. للتحقّق من التكافؤ مع حسابِ دارت على الصفوف المحمّلة.
+int paidDebtsPaidCents(Repositories repos) {
+  final oc = repos.db.ownerClause();
+  final r = repos.db.query(
+    "SELECT SUM(CAST(ROUND(IFNULL(json_extract(data, '\$.paidAmount'), IFNULL(paid_amount,0)) * 100) AS INTEGER)) s "
+    "FROM debts WHERE _deleted = 0 AND status = 'paid'${oc.sql}",
+    oc.params,
+  );
+  return (r.first['s'] as num?)?.toInt() ?? 0;
+}
 
 final moneyTablesProvider = Provider<MoneyTables>((ref) {
   ref.watch(patientsRevProvider);

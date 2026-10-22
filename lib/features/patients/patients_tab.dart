@@ -37,6 +37,7 @@ import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../../data/repositories/repositories.dart' show Repositories;
 import 'patients_logic.dart';
 import 'orphan_groups.dart' show dropOrphanPatientGroups;
+import 'patient_scope_rows.dart' show patientScopedRows;
 import 'scoped_list_rows.dart';
 import '../finance/analyses_registry.dart'
     show AnalysesRegistryEntry, AnalysesRegistryScreen;
@@ -273,11 +274,15 @@ final clinicPageRowsProvider =
       final repos = ref.watch(reposProvider);
       // م447 — من ذاكرة الأسماء المرتبة: كل صفحة تأخذ 20 اسماً فقط، ولا
       // تعيد قراءة/فرز صفوف الترتيب عند الانتقال 20→40.
-      final allNames = ref.watch(clinicActivityNamesProvider(key.clinic));
-      final totalNames = allNames.length;
-      final names = key.offset >= allNames.length
+      // S2-B — صفحةٌ بالمفتاح من جدول النشاط المُصان (لا قائمةُ كلِّ الأسماء).
+      ref.watch(patientsRevProvider);
+      final totalNames = repos.patients.clinicActivityCount(key.clinic);
+      final names = key.offset >= totalNames
           ? const <String>[]
-          : allNames.skip(key.offset).take(key.limit).toList();
+          : repos.patients
+              .clinicActivityPage(key.clinic, limit: key.offset + key.limit)
+              .skip(key.offset)
+              .toList();
       if (names.isEmpty) {
         return (rows: const <ClinicPatientRow>[], totalNames: totalNames);
       }
@@ -291,7 +296,7 @@ final clinicPageRowsProvider =
         records: recs,
         prosthetics: pros,
         debts: dbts,
-        registeredNames: repos.patients.registeredPatientNames(),
+        registeredNames: repos.patients.registeredAmong(names),
       );
       return (
         rows: clinicPatients(
@@ -354,6 +359,7 @@ final clinicsActivityNamesProvider =
       final clinics = clinicsJoined.isEmpty
           ? const <String>[]
           : clinicsJoined.split(kClinicsKeySep);
+      // S2-B — (مرجعُ الأسماء الكاملة للبحث فقط؛ الصفحاتُ لا تمرّ من هنا.)
       final merged = <({String name, Object? date, Object? activityAt})>[];
       for (final c in clinics) {
         merged.addAll(repos.patients.clinicOrderRows(c));
@@ -378,11 +384,14 @@ final clinicsPageRowsProvider =
 
       final archived = PatientArchiveStore(repos.settings).archivedKeys();
       // م447 — نطاق العيادات يحتفظ بأسماء الترتيب الخفيفة عبر المزود أدناه.
-      final allNames = ref.watch(clinicsActivityNamesProvider(key.clinicsJoined));
-      final totalNames = allNames.length;
-      final names = key.offset >= allNames.length
+      // S2-B — صفحةٌ من جدول النشاط المُصان عبر نطاق العيادات.
+      final totalNames = repos.patients.clinicsActivityCount(clinics);
+      final names = key.offset >= totalNames
           ? const <String>[]
-          : allNames.skip(key.offset).take(key.limit).toList();
+          : repos.patients
+              .clinicsActivityPage(clinics, limit: key.offset + key.limit)
+              .skip(key.offset)
+              .toList();
       if (names.isEmpty) {
         return (rows: const <ClinicPatientRow>[], totalNames: totalNames);
       }
@@ -399,7 +408,7 @@ final clinicsPageRowsProvider =
         records: recs,
         prosthetics: pros,
         debts: dbts,
-        registeredNames: repos.patients.registeredPatientNames(),
+        registeredNames: repos.patients.registeredAmong(names),
       );
       return (
         rows: <ClinicPatientRow>[
@@ -491,6 +500,29 @@ final clinicQueryRowsProvider =
         lean: leanRecordsEnabled(ref.watch(appConfigProvider)),
       );
     });
+
+/// B1 — نظيرُ [clinicQueryRowsProvider] **بأعلى الصلة فقط** (انظر
+/// `clinicQueryRowsTop`): الشاشتان تمرّران فلترَي الدَّين والأرشفة ليُوسَّع
+/// الجلبُ حتى يكفي ما يُعرض بعد الترشيح.
+final clinicQueryTopRowsProvider = Provider.family<List<ClinicPatientRow>,
+    ({String clinic, String query, bool debtOnly, bool showArchived})>((
+  ref,
+  key,
+) {
+  ref.watch(patientsRevProvider);
+  ref.watch(financeRevProvider);
+  ref.watch(apptRevProvider);
+  return clinicQueryRowsTop(
+    key.clinic,
+    key.query,
+    ref.watch(reposProvider),
+    names: ref.watch(clinicActivityNamesProvider(key.clinic)),
+    normNames: ref.watch(clinicActivityNormNamesProvider(key.clinic)),
+    lean: leanRecordsEnabled(ref.watch(appConfigProvider)),
+    debtOnly: key.debtOnly,
+    showArchived: key.showArchived,
+  );
+});
 
 /// م470 — مفتاحُ [clinicCardsProvider]: الشهرُ وقائمةُ البطاقات بترتيبها.
 typedef ClinicCardsKey = ({String month, String clinicsJoined});
@@ -705,48 +737,34 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     Map<String, PatientAgg> patientMap = const <String, PatientAgg>{};
     List<Map<String, Object?>> codeRows = const [];
     if (searching) {
-      // م472/P1 — بالمعرّفات المستقرّة لا بالأسماء (الأسماءُ تتباين).
-      List<String>? pids;
-      Set<String>? norms;
-      if (dbSearch && !phoneMode) {
-        final pp = ref.read(reposProvider).patients;
-        pids = pp.containsNamePids(query);
-        norms = pp.containsNormNames(query);
-      }
       if (!phoneMode && looksLikeFileCodePrefix(query)) {
         codeRows = ref.read(reposProvider).patients.byFileCodePrefix(query);
       }
-      final codePids = <String>{
-        for (final r in codeRows) '${r['id'] ?? ''}'.trim(),
-      }..remove('');
-      if (pids != null &&
-          norms != null &&
-          pids.length >= kLandingLimit &&
-          norms.length >= kLandingLimit) {
-        final scoped = buildScopedSearchMapByPids(
-          [...pids, ...codePids],
+      // S2-B — لا رجوعَ إلى `patientMapProvider` (ثلاثُ getAll) أبداً حين
+      // يخدم فهرسُ الأسماء/الهواتف: أفضلُ المرضى بدرجة الصلة ثم صفوفُهم
+      // بالاسم وبالمعرّف فقط (انظر buildLandingSearchMap). المسارُ القديمُ
+      // يبقى **مخرجَ طوارئ** حين يُطفأ المفتاحُ أو يفشل الفهرسُ.
+      Map<String, PatientAgg>? scoped;
+      if (dbSearch) {
+        scoped = buildLandingSearchMap(
+          query,
           repos: ref.read(reposProvider),
+          phoneMode: phoneMode,
+          extraNames: [
+            for (final r in codeRows) '${r['name'] ?? ''}'.trim(),
+          ],
+          extraPids: [for (final r in codeRows) '${r['id'] ?? ''}'.trim()],
         );
-        final byName = nameIndexOf(scoped);
-        final covered =
-            norms.every((n) => (byName[n] ?? const []).isNotEmpty) &&
-                codeRows.every((r) {
-                  final nm = '${r['name'] ?? ''}'.trim();
-                  if (nm.isEmpty) return true;
-                  return (byName[normAr(nm).trim()] ?? const []).isNotEmpty;
-                });
-        patientMap = covered ? scoped : ref.watch(patientMapProvider);
-      } else {
-        patientMap = ref.watch(patientMapProvider);
       }
+      patientMap = scoped ?? ref.watch(patientMapProvider);
     }
     final nameResults = landingSearchResults(
       query,
       patientMap: patientMap,
       phoneMode: phoneMode,
-      normNamesOf: dbSearch
-          ? (q) => ref.read(reposProvider).patients.containsNormNames(q)
-          : null,
+      // S2-B — الخريطةُ مقصورةٌ سلفاً على الأفضل صلةً: المسحُ عليها هو نفسُه
+      // الترتيبُ والقصّ؛ فلا مسارَ سريعٌ ثانٍ (كان يعيد الاسمَ للمسح الكامل).
+      normNamesOf: null,
     );
     // ══════════════════════════════════════════════════════════════════
     //  م392 — **اقتراحاتٌ برقم الملفّ** (مطلبُ المالك)
@@ -1494,7 +1512,12 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     )) {
       // م472/P1-القائمة — البحثُ المقصور (انظر clinicQueryRowsProvider).
       rows = ref.watch(
-        clinicQueryRowsProvider((clinic: widget.clinicName, query: _query)),
+        clinicQueryTopRowsProvider((
+          clinic: widget.clinicName,
+          query: _query,
+          debtOnly: debtOnly,
+          showArchived: showArchived,
+        )),
       );
       _totalNames = null;
     } else {
@@ -2463,16 +2486,14 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     // م-عزل الهوية — قصر مصادر التعبئة على صفوف هذه الهوية: هاتفُ السميّ
     // لا يُعبَّأ في حوار تعديل سميّه.
     // م181 — بالحلّال الموروث (دفعة/دين بلا هاتف يتبعان أصلهما).
-    final idIdx = IdentityIndex(
-      repos.records.getAll(),
-      repos.prosthetics.getAll(),
-      repos.debts.getAll(),
-    );
+    // S2-B — صفوفُ هذا المريض وروابطُها فقط (لا ستُّ قراءاتٍ كاملة).
+    final scope = patientScopedRows(repos, name: p.agg.name);
+    final idIdx = IdentityIndex(scope.records, scope.prosthetics, scope.debts);
     final all =
         [
-              ...repos.records.getAll(),
-              ...repos.prosthetics.getAll(),
-              ...repos.debts.getAll(),
+              ...scope.records,
+              ...scope.prosthetics,
+              ...scope.debts,
             ]
             .where(
               (r) =>

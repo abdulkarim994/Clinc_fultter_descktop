@@ -14,6 +14,7 @@ import '../../data/sync/merge/config_tombs.dart';
 import '../../core/utils/js_compat.dart';
 import '../../data/db/local_db.dart' show LocalDb;
 import 'clinic_scope.dart' show clinicScopedRemove;
+import 'patient_scope_rows.dart' show patientScopedRows, patientHasAnyRows;
 import 'patients_logic.dart' show IdentityIndex, rowMatchesIdentity;
 import '../xrays/xray_store.dart' show XrayStore, xrayGalleryKey;
 import '../../data/rates/rate_snapshot.dart';
@@ -117,15 +118,18 @@ int deleteEntryCascade(
   if (source == 'p') {
     final p = repos.prosthetics.getById(id);
     if (jsTruthy(p?['isDebt'])) {
+      // S2-B — دَينُ هذه التركيبة بفهرس `prostheticId`، ودفعاتُه بفهرس `debtId`
+      // (لا حلقتان متداخلتان على الجدولين كاملين).
       JMap? debt;
-      for (final d in repos.debts.getAll()) {
+      for (final d in repos.debts.getByJsonFieldIn('prostheticId', [id])) {
         if (d['prostheticId'] == id) {
           debt = d;
           break;
         }
       }
       if (debt != null) {
-        for (final r in repos.records.getAll()) {
+        for (final r in repos.records
+            .getByBlobNames(['${debt['id']}'], column: 'debtId')) {
           if (jsTruthy(r['isDebtPayment']) && r['debtId'] == debt['id']) {
             repos.records.delete('${r['id']}');
             touched++;
@@ -243,14 +247,15 @@ int deleteEntryCascade(
   // حذف أصل دين: دينه المرتبط + كل دفعاته.
   if (jsTruthy(r['isDebt'])) {
     JMap? debt;
-    for (final d in repos.debts.getAll()) {
+    for (final d in repos.debts.getByJsonFieldIn('recordId', [id])) {
       if (d['recordId'] == id) {
         debt = d;
         break;
       }
     }
     if (debt != null) {
-      for (final rec in repos.records.getAll()) {
+      for (final rec in repos.records
+          .getByBlobNames(['${debt['id']}'], column: 'debtId')) {
         if (jsTruthy(rec['isDebtPayment']) && rec['debtId'] == debt['id']) {
           repos.records.delete('${rec['id']}');
           touched++;
@@ -304,11 +309,9 @@ int deletePatientData(
   final idPhone = phone.replaceAll(RegExp(r'[^0-9]'), '');
   // م181 — نطاق الهوية بالحلّال الموروث: دفعةُ ما قبل م181 بلا هاتفٍ
   // تتبع دينَها فتُحذف مع صاحبها (كانت تفلت من الحذف فتبقى شبحاً يتيماً).
-  final idIdx = IdentityIndex(
-    repos.records.getAll(),
-    repos.prosthetics.getAll(),
-    repos.debts.getAll(),
-  );
+  // S2-B — صفوفُ هذا المريض وروابطُها فقط (لا الجداولُ كاملة).
+  final scope = patientScopedRows(repos, name: nm, patientId: exact);
+  final idIdx = IdentityIndex(scope.records, scope.prosthetics, scope.debts);
   // م35 (قرار مالك): [clinic] غير الفارغة تحصر الحذف بصفوف تلك العيادة
   // — مريض العيادة الأخرى بنفسه الاسم لا يُمس. الصف **بلا عيادة** (إرث)
   // يظهر في كل الملفات فيُحذف مع أي منها (سياسة الأشعة نفسها).
@@ -335,10 +338,19 @@ int deletePatientData(
     }
   }
 
-  wipe(repos.records.getAll(), repos.records.delete);
-  wipe(repos.prosthetics.getAll(), repos.prosthetics.delete);
-  wipe(repos.debts.getAll(), repos.debts.delete);
-  wipe(repos.appointments.getAll(), repos.appointments.delete);
+  wipe(scope.records, repos.records.delete);
+  wipe(scope.prosthetics, repos.prosthetics.delete);
+  wipe(scope.debts, repos.debts.delete);
+  // المواعيد: صفوفُ الاسم (كتلةً وعموداً) وصفوفُ المعرّف — ثم يُرشِّح inScope.
+  final apptRows = <String, JMap>{};
+  for (final r in [
+    ...repos.appointments.getByBlobNames({nm}),
+    ...repos.appointments.getByBlobNames({nm}, column: 'patient_name'),
+    if (exact.isNotEmpty) ...repos.appointments.getByExactPatientId(exact),
+  ]) {
+    apptRows['${r['id']}'] = r;
+  }
+  wipe(apptRows.values.toList(), repos.appointments.delete);
   // م423 — 🔴 **الجذر المُقاس نهائياً** (عدّاد «صورة 0» بينما القسم يرى 3):
   // القسم والمعرض يقرآن بـ galleryRows التي تطابق patient_id بثلاث صيغ
   // متساهلة (معرّف الهاتف + معرّف بلا هاتف + الاسم)، بينما الحذف قرأ بمسارٍ
@@ -399,16 +411,7 @@ int deletePatientData(
   // صف المريض (معرفه اسمه — مشترك): يُحذف فقط إن لم يبق له أثر في أي
   // عيادة أخرى بعد اكتساح العيادة الحالية.
   final remains =
-      cl.isNotEmpty &&
-      [
-        ...repos.records.getAll(),
-        ...repos.prosthetics.getAll(),
-        ...repos.debts.getAll(),
-      ].any(
-        (r) => exact.isNotEmpty
-            ? '${r['patient_id'] ?? ''}'.trim() == exact
-            : '${r['name'] ?? ''}'.trim() == nm,
-      );
+      cl.isNotEmpty && patientHasAnyRows(repos, name: nm, exact: exact);
   final registryId = exact.isNotEmpty ? exact : nm;
   final pat = repos.patients.getById(registryId);
   if (pat != null && !remains) {

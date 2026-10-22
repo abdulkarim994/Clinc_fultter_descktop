@@ -21,7 +21,8 @@ import 'package:http/http.dart' as http;
 
 import '../sync/range_fetch.dart' show EntityRangeFetchTransport;
 import '../sync/transport.dart' show PullRow;
-import 'supabase_transport.dart' show SupabaseTransport, TransportException;
+import 'supabase_transport.dart'
+    show SupabaseTransport, TransportException, isMissingRpcFunction;
 
 class SupabaseEntityRangeFetch implements EntityRangeFetchTransport {
   SupabaseEntityRangeFetch(this.transport, {http.Client? httpClient})
@@ -31,6 +32,20 @@ class SupabaseEntityRangeFetch implements EntityRangeFetchTransport {
   final http.Client _http;
 
   void close() => _http.close();
+
+  /// S1 — `fetch_entity_range_v2` غائبةٌ على الخادم في هذه الجلسة ⇒ القديمة.
+  bool _v2Missing = false;
+
+  /// `p_to` في v2 **حصريّ** والقديمةُ شاملة: التاريخُ `YYYY-MM-DD` يُزاد يوماً.
+  /// صيغةٌ أخرى ⇒ null ⇒ تُستعمل القديمة (دلالتُها محفوظة حرفياً).
+  static String? _exclusiveTo(String to) {
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(to);
+    if (m == null) return null;
+    final d = DateTime.utc(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
+    final n = d.add(const Duration(days: 1));
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${n.year.toString().padLeft(4, '0')}-${two(n.month)}-${two(n.day)}';
+  }
 
   Future<Object?> _rpc(String fn, Map<String, Object?> params) async {
     final t = transport;
@@ -73,7 +88,30 @@ class SupabaseEntityRangeFetch implements EntityRangeFetchTransport {
     String? afterId,
     int limit = 1000,
   }) async {
-    final data = await _rpc('fetch_entity_range', {
+    Object? data;
+    final exTo = _exclusiveTo(to);
+    if (!_v2Missing && transport.useV2 && exTo != null) {
+      try {
+        final v2 = await _rpc('fetch_entity_range_v2', {
+          'p_entity': entity,
+          'p_from': from,
+          'p_to': exTo,
+          'p_after_date': afterDate,
+          'p_after_id': afterId,
+          'p_limit': limit,
+          'p_include_deleted': true, // تكافؤ القديمة: الشواهد مشمولة
+        });
+        data = v2 is Map ? v2['rows'] : v2;
+        // عضوٌ مسحوب: الجسمُ {error} بلا rows — نرمي كي لا يُقرأ «فارغاً».
+        if (v2 is Map && v2['error'] != null) {
+          throw TransportException('${v2['error']}', statusCode: 200);
+        }
+      } on TransportException catch (e) {
+        if (!isMissingRpcFunction(e)) rethrow;
+        _v2Missing = true;
+      }
+    }
+    data ??= await _rpc('fetch_entity_range', {
       'p_entity': entity,
       'p_from': from,
       'p_to': to,

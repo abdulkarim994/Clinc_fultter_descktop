@@ -11,6 +11,7 @@ library;
 import '../../core/file_code.dart';
 import '../../core/utils/ar_normalize.dart';
 import '../db/local_db.dart';
+import '../db/patient_activity_sql.dart';
 import '../license/clinic_access.dart' show SubscriptionReadOnlyException;
 import '../sync/feature_flags.dart';
 import 'base_repository.dart';
@@ -163,6 +164,156 @@ class PatientsRepository extends BaseRepository {
         uid != null ? [match, uid] : [match],
       );
       return {for (final r in rows) '${r['norm']}'};
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// S2-B — عمودا (id, file_code) لكلِّ مريضٍ حيّ بلا فكِّ الكتلة (لتقرير
+  /// الأرقام والمكرَّرات).
+  List<Row> fileCodeColumn() {
+    final oc = db.ownerClause();
+    return db.query(
+      'SELECT id, file_code FROM patients WHERE _deleted = 0${oc.sql}',
+      oc.params,
+    );
+  }
+
+  /// S2-B — صفوفُ السجلّ الحيّةُ بمعرّفاتٍ معطاة (بالمفتاح الأوّلي) —
+  /// بنفس شكلِ `getAll` (كتلةٌ مفكوكة) لكن لهذه المعرّفات وحدَها.
+  List<Row> registryByIds(Iterable<String> ids) {
+    final want = {
+      for (final i in ids)
+        if (i.trim().isNotEmpty) i.trim(),
+    }.toList();
+    if (want.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final out = <Row>[];
+    for (var i = 0; i < want.length; i += 400) {
+      final part = want.sublist(i, i + 400 > want.length ? want.length : i + 400);
+      final ph = part.map((_) => '?').join(',');
+      out.addAll([
+        for (final r in db.query(
+            'SELECT * FROM patients WHERE _deleted = 0 AND id IN ($ph)${oc.sql}',
+            [...part, ...oc.params]))
+          parseRowDataInPlace(r),
+      ]);
+    }
+    return out;
+  }
+
+  /// S2-B — صفوفُ السجلّ الحيّةُ التي **اسمُها المطبَّعُ** (`arNorm`) يساوي
+  /// المطبَّعَ لـ[name] (+ التطابقُ الحرفيّ بفهرس `idx_patients_name`).
+  /// تُستعمل لتضييق قراءةِ الهوية بدل `getAll` (المقارنةُ بالتطبيع كانت في دارت).
+  List<Row> registryByNormName(String name) {
+    final n = arNorm(name);
+    if (n.isEmpty) return const [];
+    final oc = db.ownerClause();
+    final byId = <String, Row>{};
+    try {
+      if (n.length >= 3) {
+        final uid = db.getOwnerUid();
+        final ownerSql =
+            uid != null ? ' AND ${LocalDb.ownerPredicate('p.')}' : '';
+        final rows = db.query(
+          'SELECT p.* FROM patients_tri f JOIN patients p ON p.rowid = f.rowid '
+          'WHERE f.norm MATCH ? AND f.norm = ? AND p._deleted = 0$ownerSql',
+          ['"${n.replaceAll('"', '""')}"', n, ?uid],
+        );
+        for (final r in rows) {
+          byId['${r['id']}'] = parseRowDataInPlace(r);
+        }
+      }
+    } catch (_) {/* الحرفيُّ أدناه يكفي احتياطاً */}
+    for (final r in db.query(
+        'SELECT * FROM patients WHERE _deleted = 0 AND name = ?${oc.sql}',
+        [name.trim(), ...oc.params])) {
+      byId['${r['id']}'] = parseRowDataInPlace(r);
+    }
+    return byId.values.toList();
+  }
+
+  /// S2-B — **أفضلُ [limit] مريضاً يحتوي اسمُهم المقطعَ** مرتَّبين بدرجة
+  /// `fuzzyScoreN` (تطابقٌ ثم بادئةٌ ثم احتواء) ثم الاسم — في SQL، فلا
+  /// تُنقل آلافُ النتائج إلى دارت لمقطعٍ شائع.
+  ///
+  /// ≥ 3 أحرف ⇒ فهرسُ الثلاثيات (`patients_tri`)؛ أقلُّ ⇒ `instr` على الفهرس
+  /// نفسِه (مسحُ جدولِ المرضى لا السجلات). `null` عند أيِّ إخفاق (محرّكٌ بلا
+  /// trigram…) ⇒ المنادي يعود للمسار القديم.
+  List<({String id, String name, String norm})>? searchNameHits(
+    String? query, {
+    int limit = 40,
+  }) {
+    final q = arNorm(query ?? '').trim();
+    if (q.isEmpty) return const [];
+    try {
+      final uid = db.getOwnerUid();
+      final ownerSql =
+          uid != null ? ' AND ${LocalDb.ownerPredicate('p.')}' : '';
+      final tri = q.length >= 3;
+      final where = tri ? 'f.norm MATCH ?' : 'instr(f.norm, ?) > 0';
+      final bind = tri ? '"${q.replaceAll('"', '""')}"' : q;
+      final rows = db.query(
+        'SELECT p.id AS id, p.name AS name, f.norm AS norm '
+        'FROM patients_tri f JOIN patients p ON p.rowid = f.rowid '
+        'WHERE $where AND p._deleted = 0$ownerSql '
+        'ORDER BY CASE WHEN f.norm = ? THEN 0 '
+        'WHEN substr(f.norm, 1, ?) = ? THEN 1 ELSE 2 END, p.name '
+        'LIMIT ?',
+        [bind, ?uid, q, q.length, q, limit],
+      );
+      return [
+        for (final r in rows)
+          (id: '${r['id']}', name: '${r['name']}', norm: '${r['norm']}'),
+      ];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// أسماءٌ من `patient_activity` (كلُّ اسمٍ له سجلٌّ فعليٌّ في عيادة، حتى غير
+  /// المسجَّل في جدول المرضى — صفوفُ إرثٍ أو مزامنةٌ من تطبيقٍ آخر) يحتوي
+  /// اسمُها المطبَّعُ [query]. جدولٌ صغير (صفٌّ لكلِّ مريضٍ×عيادة).
+  /// `null` إن لم يُبنَ الجدولُ بعد أو فشل الاستعلام ⇒ المسارُ الكامل.
+  List<String>? searchActivityNames(String? query, {int limit = 40}) {
+    final q = arNorm(query ?? '').trim();
+    if (q.isEmpty) return const [];
+    try {
+      if (!patientActivityBuilt()) return null;
+      final n = arNormSql('name');
+      final rows = db.query(
+        'SELECT name FROM (SELECT DISTINCT name FROM patient_activity '
+        'WHERE creators > 0 OR debts > 0) '
+        'WHERE instr($n, ?) > 0 '
+        'ORDER BY CASE WHEN $n = ? THEN 0 WHEN substr($n, 1, ?) = ? THEN 1 '
+        'ELSE 2 END, name LIMIT ?',
+        [q, q, q.length, q, limit],
+      );
+      return [for (final r in rows) '${r['name']}'];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// S2-B — مرضى يحتوي هاتفُهم الأرقامَ [digits] (مسحُ جدول المرضى لا
+  /// السجلات). `null` عند الإخفاق.
+  List<({String id, String name})>? searchPhoneHits(String digits,
+      {int limit = 60}) {
+    if (digits.isEmpty) return const [];
+    try {
+      final oc = db.ownerClause();
+      String d(String col) => "replace(replace(replace(replace("
+          "COALESCE($col, ''), ' ', ''), '-', ''), '+', ''), '(', '')";
+      final rows = db.query(
+        'SELECT id, name FROM patients WHERE _deleted = 0 '
+        "AND (instr(${d('phone')}, ?) > 0 "
+        "OR instr(${d("json_extract(data, '\$.phone2')")}, ?) > 0)"
+        '${oc.sql} ORDER BY last_visit DESC LIMIT ?',
+        [digits, digits, ...oc.params, limit],
+      );
+      return [
+        for (final r in rows) (id: '${r['id']}', name: '${r['name']}'),
+      ];
     } catch (_) {
       return null;
     }
@@ -734,6 +885,264 @@ class PatientsRepository extends BaseRepository {
   /// العمودُ `c` = 1 لصفٍّ يُنشئ الاسم، و`HAVING MAX(c) = 1` يُسقط اسماً لم
   /// يُنشئه شيء — والنشاطُ (`MAX(a)`) يبقى على **كلِّ** صفوف الاسم كما كان.
   List<String> clinicOrderedNames(String clinic) {
+    // S2-B — من جدول النشاط المُصان (مسحُ فهرسٍ مغطٍّ) لا من مسح الجداول.
+    // أيُّ إخفاقٍ (جدولٌ غيرُ موجود) ⇒ المسحُ القديمُ حرفياً.
+    try {
+      return _activityNames(clinic, limit: null);
+    } catch (_) {
+      return clinicOrderedNamesScan(clinic);
+    }
+  }
+
+  /// S2-B — شرطُ «يوجد مُنشِئ» على صفِّ `patient_activity` (قاعدةُ المالك:
+  /// الدَّينُ وحدَه لا يُنشئ بطاقةً إلا لمريضٍ مسجَّلٍ في جدول المرضى).
+  String _activityEligible(String alias, OwnerClause oc) =>
+      '($alias.creators > 0 OR ($alias.debts > 0 AND EXISTS ('
+      'SELECT 1 FROM patients p WHERE p.name = $alias.name '
+      'AND p._deleted = 0${oc.sql.replaceAll('owner_uid', 'p.owner_uid')})))';
+
+  /// يُعيد حسابَ المجموعات المعلَّمة `stale` (مُقطَّعاً). رخيصٌ حين لا شيء.
+  void refreshPatientActivity() {
+    final pending = db.queryFirst(
+        'SELECT 1 AS x FROM patient_activity WHERE stale = 1 LIMIT 1');
+    if (pending == null) return;
+    for (var guard = 0; guard < 10000; guard++) {
+      for (final stmt in refreshStaleSql(limit: 2000)) {
+        db.execute(stmt);
+      }
+      if (db.queryFirst('SELECT 1 AS x FROM patient_activity '
+              'WHERE stale = 1 LIMIT 1') ==
+          null) {
+        return;
+      }
+    }
+  }
+
+  /// FX2 — البناءُ الأوّلُ المؤجَّل (بعد أول إطار) في معاملةٍ واحدة ثم العلم.
+  /// يُرجع true إن بُني الآن. لا يفعل شيئاً إن كان مبنياً. أيُّ إخفاقٍ ⇒
+  /// ROLLBACK ويبقى الاحتياطُ بالمسح (يُعاد المحاولةُ في الإقلاع التالي).
+  bool ensurePatientActivityBuilt() {
+    if (patientActivityBuilt()) return false;
+    try {
+      db.execute('BEGIN');
+      try {
+        for (final stmt in rebuildSql()) {
+          db.execute(stmt);
+        }
+        db.execute(
+            "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, '1')",
+            [patientActivityFlag]);
+        db.execute('COMMIT');
+      } catch (_) {
+        db.execute('ROLLBACK');
+        rethrow;
+      }
+      _activityBuiltCache = true;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// يعيد بناءَ `patient_activity` من الصفر (إصلاحٌ/اختبار).
+  void rebuildPatientActivity() {
+    for (final stmt in rebuildSql()) {
+      db.execute(stmt);
+    }
+  }
+
+  bool _activityBuiltCache = false;
+
+  /// FX2 — هل بُني `patient_activity` من الصفر (علمُ [patientActivityFlag])؟
+  /// قبل ذلك (أو إن أخفق البناء) تعمل القراءةُ بالمسح القديم — فلا قائمةَ
+  /// ناقصة تُعرض بصمت. يُخزَّن «نعم» فقط (العلمُ لا يُمسح).
+  bool patientActivityBuilt() {
+    if (_activityBuiltCache) return true;
+    try {
+      final r = db.queryFirst(
+          'SELECT 1 AS x FROM metadata WHERE key = ?', [patientActivityFlag]);
+      if (r != null) _activityBuiltCache = true;
+    } catch (_) {}
+    return _activityBuiltCache;
+  }
+
+  /// مسحٌ قديمٌ بمفتاح النشاط (احتياط): (اسم، نشاط) مرتّبة كالجدول.
+  List<({String name, int act})> _scanKeyed(String clinic) {
+    final out = <({String name, int act})>[];
+    for (final r in _clinicScanRows(clinic)) {
+      out.add((name: '${r['nm']}', act: (r['ma'] as num?)?.toInt() ?? 0));
+    }
+    return out;
+  }
+
+  List<String> _activityNames(
+    String clinic, {
+    required int? limit,
+    ({int act, String name})? after,
+  }) {
+    if (!patientActivityBuilt()) {
+      var l = _scanKeyed(clinic);
+      if (after != null) {
+        l = [
+          for (final e in l)
+            if (e.act < after.act ||
+                (e.act == after.act && e.name.compareTo(after.name) > 0))
+              e
+        ];
+      }
+      if (limit != null && l.length > limit) l = l.sublist(0, limit);
+      return [for (final e in l) e.name];
+    }
+    refreshPatientActivity();
+    final oc = db.ownerClause();
+    final cur = after == null
+        ? ''
+        : ' AND (pa.act < ? OR (pa.act = ? AND pa.name > ?))';
+    final rows = db.query(
+      'SELECT pa.name AS nm FROM patient_activity pa '
+      'WHERE pa.clinic = ?$cur AND ${_activityEligible('pa', oc)} '
+      'ORDER BY pa.act DESC, pa.name ASC'
+      '${limit == null ? '' : ' LIMIT $limit'}',
+      [
+        clinic,
+        if (after != null) ...[after.act, after.act, after.name],
+        ...oc.params,
+      ],
+    );
+    return [for (final r in rows) '${r['nm']}'];
+  }
+
+  /// S2-B — **صفحةٌ بالمفتاح (keyset)** من أسماء عيادةٍ مرتَّبةً بالنشاط:
+  /// `ORDER BY act DESC, name ASC` — بنفس مفتاح [clinicOrderedNames].
+  /// [after] = (act, name) لآخر عنصرٍ من الصفحة السابقة.
+  List<String> clinicActivityPage(
+    String clinic, {
+    int limit = 20,
+    ({int act, String name})? after,
+  }) =>
+      _activityNames(clinic, limit: limit, after: after);
+
+  /// مفتاحُ نشاط اسمٍ في عيادة (للّحاق بالصفحة التالية).
+  ({int act, String name})? clinicActivityKeyOf(String clinic, String name) {
+    if (!patientActivityBuilt()) {
+      for (final e in _scanKeyed(clinic)) {
+        if (e.name == name) return (act: e.act, name: name);
+      }
+      return null;
+    }
+    final r = db.queryFirst(
+        'SELECT act FROM patient_activity WHERE clinic = ? AND name = ?',
+        [clinic, name]);
+    if (r == null) return null;
+    return (act: (r['act'] as num).toInt(), name: name);
+  }
+
+  /// عددُ أسماء العيادة المؤهَّلة (فهرسٌ مغطٍّ — بلا رجوعٍ للجداول).
+  int clinicActivityCount(String clinic) {
+    if (!patientActivityBuilt()) return _scanKeyed(clinic).length;
+    refreshPatientActivity();
+    final oc = db.ownerClause();
+    final r = db.queryFirst(
+      'SELECT COUNT(*) AS n FROM patient_activity pa '
+      'WHERE pa.clinic = ? AND ${_activityEligible('pa', oc)}',
+      [clinic, ...oc.params],
+    );
+    return (r?['n'] as num?)?.toInt() ?? 0;
+  }
+
+  /// صفحةُ أسماءِ نطاق عياداتٍ: أوّلُ [limit] اسمٍ مميّزٍ بأقصى نشاطٍ عبر
+  /// العيادات (نفسُ `activityPageNames` على الدمج). يكفي أوّلُ [limit] من كلِّ
+  /// عيادةٍ (ترتيبُ الاسم داخلَ عيادته ≤ ترتيبِه في الدمج).
+  List<String> clinicsActivityPage(List<String> clinics, {required int limit}) {
+    final best = <String, int>{};
+    if (!patientActivityBuilt()) {
+      for (final c in clinics) {
+        for (final e in _scanKeyed(c)) {
+          final cur = best[e.name];
+          if (cur == null || e.act > cur) best[e.name] = e.act;
+        }
+      }
+      final list = best.entries.toList()
+        ..sort((a, b) {
+          final c = b.value.compareTo(a.value);
+          return c != 0 ? c : a.key.compareTo(b.key);
+        });
+      return [for (final e in list.take(limit)) e.key];
+    }
+    for (final c in clinics) {
+      final names = _activityNames(c, limit: limit);
+      if (names.isEmpty) continue;
+      final ph = names.map((_) => '?').join(',');
+      final rows = db.query(
+          'SELECT name, act FROM patient_activity WHERE clinic = ? '
+          'AND name IN ($ph)',
+          [c, ...names]);
+      for (final r in rows) {
+        final n = '${r['name']}';
+        final a = (r['act'] as num).toInt();
+        final cur = best[n];
+        if (cur == null || a > cur) best[n] = a;
+      }
+    }
+    final list = best.entries.toList()
+      ..sort((a, b) {
+        final c = b.value.compareTo(a.value);
+        return c != 0 ? c : a.key.compareTo(b.key);
+      });
+    return [for (final e in list.take(limit)) e.key];
+  }
+
+  /// عددُ الأسماء المميّزة عبر نطاق عيادات.
+  int clinicsActivityCount(List<String> clinics) {
+    if (clinics.isEmpty) return 0;
+    if (!patientActivityBuilt()) {
+      return {
+        for (final c in clinics) ...[for (final e in _scanKeyed(c)) e.name]
+      }.length;
+    }
+    refreshPatientActivity();
+    final oc = db.ownerClause();
+    final ph = clinics.map((_) => '?').join(',');
+    final r = db.queryFirst(
+      'SELECT COUNT(DISTINCT pa.name) AS n FROM patient_activity pa '
+      'WHERE pa.clinic IN ($ph) AND ${_activityEligible('pa', oc)}',
+      [...clinics, ...oc.params],
+    );
+    return (r?['n'] as num?)?.toInt() ?? 0;
+  }
+
+  /// أسماءٌ من [names] مسجَّلةٌ في جدول المرضى (بالفهرس لا بمسح الجدول).
+  Set<String> registeredAmong(Iterable<String> names) {
+    final list = names.toSet().toList();
+    if (list.isEmpty) return <String>{};
+    try {
+      final oc = db.ownerClause();
+      final out = <String>{};
+      for (var i = 0; i < list.length; i += 400) {
+        final part = list.sublist(i, i + 400 > list.length ? list.length : i + 400);
+        final ph = part.map((_) => '?').join(',');
+        final rows = db.query(
+          'SELECT DISTINCT name FROM patients WHERE _deleted = 0 '
+          'AND name IN ($ph)${oc.sql}',
+          [...part, ...oc.params],
+        );
+        for (final r in rows) {
+          final n = '${r['name'] ?? ''}'.trim();
+          if (n.isNotEmpty) out.add(n);
+        }
+      }
+      return out;
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  /// المسحُ القديمُ الكاملُ (مرجعُ التكافؤ في الاختبارات + احتياطُ الإخفاق).
+  List<String> clinicOrderedNamesScan(String clinic) => [
+        for (final r in _clinicScanRows(clinic)) '${r['nm']}'
+      ];
+
+  List<Map<String, Object?>> _clinicScanRows(String clinic) {
     final oc = db.ownerClause();
     const nameX = "json_extract(data, '\$.name')";
     const clinicX = "json_extract(data, '\$.clinic')";
@@ -765,7 +1174,7 @@ class PatientsRepository extends BaseRepository {
         clinic, ...oc.params,
       ],
     );
-    return [for (final r in rows) '${r['nm']}'];
+    return rows;
   }
 
   /// ف4/الديون — **أسماءُ المرضى المسجَّلين** (صفٌّ حيٌّ في جدول المرضى)،

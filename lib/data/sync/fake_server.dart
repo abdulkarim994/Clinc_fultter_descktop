@@ -59,6 +59,7 @@ class SrvRow {
 class FakeSyncServer
     implements
         SyncTransport,
+        BootstrapWindowTransport,
         MonthFetchTransport,
         TailFetchTransport,
         ColdPatientReadTransport,
@@ -124,6 +125,158 @@ class FakeSyncServer
   int authFailures = 0;
 
   int get maxTxid => _txid;
+
+  // ── S6 — نظيرُ `bootstrap_window` (هجرة 0127) ──────────────────────────
+
+  /// يحاكي خادماً بلا الدالة: النداءُ يرمي [BootstrapWindowUnavailable].
+  bool bootstrapMissing = false;
+
+  /// حقنُ عطل: أفشِل نداءات `bootstrapWindow` التالية (N).
+  int failBootstrap = 0;
+
+  /// كلُّ نداءٍ: (since, after, highWater).
+  final List<({String since, BootstrapCursor? after, int? highWater})>
+      bootstrapCalls = [];
+
+  static const _bwPhases = <String>[
+    'patients', 'settings', 'employees', // 0..2: سجلّ كامل (id)
+    'records', 'prosthetics', 'expenses', 'appointments', 'debts',
+    'queue_patients', // 3..8: date >= since
+  ];
+
+  /// نظيرُ `public.debt_is_open`: status ≠ 'paid' أو remaining > 0.01.
+  static bool debtIsOpen(Map<String, Object?> p) {
+    final st = '${p['status'] ?? ''}'.trim();
+    if (st != 'paid') return true;
+    final rem = num.tryParse('${p['remaining'] ?? ''}'.trim()) ?? 0;
+    return rem > 0.01;
+  }
+
+  /// مفاتيحُ المرحلة [phase] مرتّبةً (ka, kb) — الصفوفُ الحيّةُ فقط.
+  List<({String ka, String kb, String entity, String id, SrvRow r})> _bwPhase(
+      int phase, String since, String apptSince) {
+    final out = <({String ka, String kb, String entity, String id, SrvRow r})>[];
+    void add(String ent, String id, SrvRow r, String ka, String kb) =>
+        out.add((ka: ka, kb: kb, entity: ent, id: id, r: r));
+    String dateOf(SrvRow r) => '${r.payload['date'] ?? ''}';
+    bool hasDate(SrvRow r) => r.payload['date'] != null;
+    final live = <String, Map<String, SrvRow>>{
+      for (final e in rows.entries)
+        e.key: {
+          for (final x in e.value.entries)
+            if (!x.value.deleted) x.key: x.value
+        }
+    };
+    if (phase <= 2) {
+      final ent = _bwPhases[phase];
+      (live[ent] ?? const {}).forEach((id, r) => add(ent, id, r, '', id));
+    } else if (phase <= 8) {
+      final ent = _bwPhases[phase];
+      final from = phase == 6 ? apptSince : since;
+      (live[ent] ?? const {}).forEach((id, r) {
+        if (hasDate(r) && dateOf(r).compareTo(from) >= 0) {
+          add(ent, id, r, dateOf(r), id);
+        }
+      });
+    } else {
+      final open = <String, SrvRow>{
+        for (final e in (live['debts'] ?? const <String, SrvRow>{}).entries)
+          if (debtIsOpen(e.value.payload)) e.key: e.value
+      };
+      bool older(SrvRow r) => !hasDate(r) || dateOf(r).compareTo(since) < 0;
+      if (phase == 9) {
+        open.forEach((id, r) {
+          if (older(r)) add('debts', id, r, '', id);
+        });
+      } else if (phase == 10) {
+        (live['records'] ?? const <String, SrvRow>{}).forEach((id, r) {
+          final d = '${r.payload['debtId'] ?? ''}';
+          if (open.containsKey(d) && older(r)) add('records', id, r, d, id);
+        });
+      } else {
+        final pids = {
+          for (final r in open.values)
+            if (r.payload['prostheticId'] != null) '${r.payload['prostheticId']}'
+        };
+        (live['prosthetics'] ?? const <String, SrvRow>{}).forEach((id, r) {
+          if (pids.contains(id) && older(r)) add('prosthetics', id, r, '', id);
+        });
+      }
+    }
+    out.sort((a, b) {
+      final c = a.ka.compareTo(b.ka);
+      return c != 0 ? c : a.kb.compareTo(b.kb);
+    });
+    return out;
+  }
+
+  @override
+  Future<BootstrapWindowPage> bootstrapWindow({
+    required String since,
+    BootstrapCursor? after,
+    int? highWater,
+    int limit = 1000,
+    String? apptSince,
+  }) async {
+    await _delay();
+    bootstrapCalls.add((since: since, after: after, highWater: highWater));
+    if (bootstrapMissing) {
+      throw const BootstrapWindowUnavailable('fake: function missing');
+    }
+    if (membershipRevoked) throw const MembershipRevokedException();
+    if (failBootstrap > 0) {
+      failBootstrap--;
+      _fail('bootstrap');
+    }
+    final lim = limit < 1 ? 1 : (limit > 2000 ? 2000 : limit);
+    final phase = after?.phase ?? 0;
+    final list = _bwPhase(phase, since, apptSince ?? since);
+    final ka = after?.a ?? '';
+    final kb = after?.b ?? '';
+    final rest = [
+      for (final e in list)
+        if (after == null ||
+            (after.a == null && after.b == null) ||
+            e.ka.compareTo(ka) > 0 ||
+            (e.ka == ka && e.kb.compareTo(kb) > 0))
+          e
+    ];
+    final page = rest.take(lim).toList();
+    final more = rest.length > lim;
+    final BootstrapCursor? next = more
+        ? BootstrapCursor(phase: phase, a: page.last.ka, b: page.last.kb)
+        : (phase < 11 ? BootstrapCursor(phase: phase + 1) : null);
+    int? mt;
+    int? ms;
+    for (final byId in rows.values) {
+      for (final r in byId.values) {
+        if (mt == null || r.txid > mt || (r.txid == mt && r.serverSeq > ms!)) {
+          mt = r.txid;
+          ms = r.serverSeq;
+        }
+      }
+    }
+    return BootstrapWindowPage(
+      rows: [
+        for (final e in page)
+          PullRow(
+            entity: e.entity,
+            id: e.id,
+            payload: e.r.payload,
+            clinicId: e.r.clinicId,
+            hlc: e.r.hlc,
+            deleted: e.r.deleted,
+            origin: e.r.origin,
+            serverSeq: e.r.serverSeq,
+            txid: e.r.txid,
+          ),
+      ],
+      next: next,
+      highWater: highWater ?? ((mt != null && mt > _txid ? mt : _txid) + 1),
+      maxTxid: highWater == null ? mt : null,
+      maxServerSeq: highWater == null ? ms : null,
+    );
+  }
 
   Future<void> _delay() async {
     if (latency > Duration.zero) await Future<void>.delayed(latency);

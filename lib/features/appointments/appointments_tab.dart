@@ -46,7 +46,7 @@ import '../patients/patients_logic.dart' show activityPageNames;
 import 'recent_patient_name_field.dart';
 import '../shell/app_shell.dart' show activeTabProvider;
 import '../finance/finance_screen.dart' show financeRevProvider;
-import 'appointments_table.dart' show appointmentsTableProvider;
+import 'appointments_table.dart' show apptArchivePurgeIds;
 // م-مرحلة6 — نطاقٌ تاريخيٌّ + جلبُ الأسبوع البعيد + شارة «بانتظار الرفع».
 import 'appointments_range.dart'
     show
@@ -316,6 +316,14 @@ class ApptNameRows {
         appointments: appointments);
   }
 
+  /// A1 — `phoneForName` بصفوفِ مواعيد الاسم وحدِه (idx_appts_patient)، لا
+  /// الجدولِ كلِّه، وبترتيب الإدخال كـ`getAll()`.
+  String phoneOf(String name) => phoneFor(
+      name,
+      _repos.appointments
+          .getByPatientNameRowid(name)
+          .cast<Map<String, Object?>>());
+
   /// بذورُ `apptNameSuggestions` ([apptNameSeedRows]) — عند أوّلِ حرفين.
   ({List<JMap> records, List<JMap> prosthetics}) get nameSeed =>
       _seed ??= (
@@ -580,10 +588,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   /// بالمزامنة — توأم purgeOldDays في نظام الدور).
   void _purgeOldArchive() {
     final repos = ref.read(reposProvider);
-    final ids = archivedIdsToPurge(
-      ref.read(appointmentsTableProvider),
-      getCurrentDate(),
-    );
+    final ids = apptArchivePurgeIds(repos.appointments, getCurrentDate());
     for (final id in ids) {
       repos.appointments.delete(id);
     }
@@ -2662,7 +2667,14 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     final nameRows = ApptNameRows(repos);
     // م231 — طازجةٌ بقصد: مدخلُ فحصِ التعارض والاستراحة (انظر نظيرَه
     // المكتبيَّ). قراءةٌ واحدةٌ عند فتح الورقة لا وزنَ لها.
-    final appointments = repos.appointments.getAll();
+    // A1 — لا getAll: صفوفُ يومٍ بعينه (لقطةٌ لكلّ تاريخ، idx_appts_date)
+    // وهاتفُ الاسم من صفوف الاسم.
+    final dayCache = <String, List<JMap>>{};
+    List<JMap> dayRows(String date) => dayCache.putIfAbsent(
+        date,
+        () => repos.appointments
+            .getByDate(date)
+            .cast<Map<String, Object?>>());
     // م-مرحلة6 — **معرّفُ الموعد الجديد مرةً لكل فتحة نموذج** (كان يُولَّد
     // داخل الحفظ): نقرةٌ مزدوجةٌ على «حفظ» أو إعادةُ محاولةٍ بعد تحذير
     // التعارض تكتب الصفَّ **نفسَه** لا صفّين. و[saving] يصدّ الحفظَ الثاني
@@ -2753,7 +2765,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
               for (final nm in names)
                 {
                   'name': nm,
-                  'phone': nameRows.phoneFor(nm, appointments),
+                  'phone': nameRows.phoneOf(nm),
                 },
             ];
           }
@@ -2762,7 +2774,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             setSheet(() {
               nameCtl.text = selectedName;
               suggestions = [];
-              final phone = nameRows.phoneFor(selectedName, appointments);
+              final phone = nameRows.phoneOf(selectedName);
               if (phone.isNotEmpty) phoneCtl.text = phone;
               if (serviceCtl.text.trim().isEmpty) {
                 final recs = [
@@ -2778,7 +2790,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           // صفوف يوم/عيادة الهدف — لتعطيل الأوقات المشغولة في الشبكة.
           // بعيادة واحدة لا فلترة (القديم بلا عيادة يحجب وقته أيضاً).
             final targetDay = filterByClinic([
-              for (final x in appointments)
+              for (final x in dayRows(wDate))
                 if ('${x['date']}' == wDate) x,
             ], clinics.length <= 1 ? '' : wClinic);
           final slotMin = () {

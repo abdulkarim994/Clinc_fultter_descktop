@@ -38,6 +38,13 @@ class SqliteMigrationShim implements MigrationDb {
   }
 
   @override
+  int countUpTo(String table, int cap) {
+    final rows = db.select(
+        'SELECT COUNT(*) AS n FROM (SELECT 1 FROM $table LIMIT $cap)');
+    return (rows.first['n'] as int?) ?? 0;
+  }
+
+  @override
   void setFlag(String key) => db.execute(
       "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, '1')", [key]);
 }

@@ -68,6 +68,9 @@ import '../data/sync/error_push.dart'
         kErrorPushMarkerKey;
 import '../data/sync/context.dart';
 import '../data/sync/engine.dart';
+import '../data/sync/local_window.dart' show LocalWindowEvictor;
+import '../features/finance/money_snapshots.dart'
+    show MoneySnapshotPortAdapter, moneyDoctorPctOf;
 import '../data/sync/retention.dart';
 import '../data/sync/fake_server.dart';
 import '../data/sync/feature_flags.dart' show syncFlags;
@@ -114,6 +117,7 @@ import '../features/xrays/storage_meter.dart';
 import '../features/xrays/xray_pipeline.dart';
 import '../features/xrays/xray_rows_backfill.dart' show runXrayBackfillIfNeeded;
 import '../features/xrays/xray_store.dart';
+import 'data_pulses.dart';
 
 /// مسار مجلد البيانات — يُحقن عند الإقلاع (التطبيق: مجلد الدعم؛ الاختبارات: مؤقت).
 final dbDirProvider = Provider<String>(
@@ -808,6 +812,15 @@ final xrayThumbRestorerProvider = Provider<XrayThumbRestorer?>((ref) {
   );
 });
 
+/// G3 — دامجُ نبضات المزامنة (يُفرَّغ فوراً في الاختبارات بـ`flush()`).
+final syncPulseCoalescerProvider = Provider<PulseCoalescer>((ref) {
+  final c = PulseCoalescer((entities) {
+    applySyncPulse(entities, (p) => ref.read(p.notifier).state++);
+  });
+  ref.onDispose(c.dispose);
+  return c;
+});
+
 final syncEngineProvider = Provider<SyncEngine>((ref) {
   // م54 — قاعدة الاستطلاع تعود لأصل المحرك (٣٠ ثانية نشاطاً): كانت
   // تُحقن بـ syncMin (٣٠ دقيقة افتراضاً، أرضية ٥) فصار «الإيقاع السريع»
@@ -862,7 +875,49 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   // اللوحة يصل الجهازَ المفتوح خلال دقائق بدل انتظار إعادة التشغيل. لا
   // كلفة تُذكر (نداءٌ واحد كل نصف ساعة)، ويستفيد منه أيضاً كشفُ إبطال
   // الجلسة (م194) وفترةُ السماح.
+  // H5 — النافذةُ المحلية: بعد دورةٍ ناجحة، وبعد مهلةِ خمولٍ، يُخلي المُخلي
+  // الأشهرَ القديمة (مفتاحُ `localWindow` يُقرأ قبل كل دفعة). لا يُنادى في
+  // الإقلاع أبداً (minUptime) ولا يعمل بلا مزامنةٍ ناجحةٍ ودفعٍ فارغ.
+  var inWindowCallback = false;
+  final windowEvictor = LocalWindowEvictor(
+    ref.read(reposProvider),
+        snapshots: MoneySnapshotPortAdapter.factoryFor(ref.read(reposProvider)),
+    config: () => ref.read(reposProvider).settings.assembledConfig(),
+    lastSyncOk: () => engine.getEngineStatus().phase != 'error',
+    pendingPush: () => engine.getEngineStatus().pending,
+    fullHistory: () => (engine.getEngineStatus().cursor ?? 0) > 0,
+    isIdle: () =>
+        inWindowCallback || engine.getEngineStatus().phase != 'running',
+    // نفسُ قاعدة الشاشات (النِّسب مطفأة ⇒ 0) — مصدرٌ واحد.
+    doctorPct: () => moneyDoctorPctOf(
+        ref.read(reposProvider).settings.assembledConfig(),
+        ref.read(ratesEnabledProvider)),
+    // بلا قناةِ جلبٍ لا استرجاعَ ⇒ لا إخلاء.
+    canRestore: () => ref.read(apptRangeFetcherProvider) != null,
+    // نبضُ كلِّ المراجع لتتحدّث الشاشاتُ المفتوحة بعد كلِّ شهرٍ مُخلى.
+    onMonthEvicted: (_) {
+      for (final p in allRevProviders) {
+        ref.read(p.notifier).state++;
+      }
+    },
+  );
+  // S5 — المُخلي بعد دورةٍ ناجحة، بحدٍّ أقصى مرةً كلَّ 10 دقائق. بلا مؤقّت
+  // (لا مؤقّتَ عالقاً بعد التخلّص): شروطُه كلُّها داخله (مدةُ التشغيل ≥ 120 ث،
+  // لا دفعَ معلّق، المحرّكُ خامل، مفتاحُ الإطفاء، قناةُ الجلب).
+  var lastWindowRunMs = 0;
   engine.onCycleComplete = () async {
+    final nowWin = DateTime.now().millisecondsSinceEpoch;
+    if (nowWin - lastWindowRunMs >= 10 * 60 * 1000) {
+      lastWindowRunMs = nowWin;
+      // المحرّكُ ينتظر هذا الخطّاف ⇒ لا كتابةَ مزامنةٍ متزامنة مع الإخلاء
+      // (معاملاتُه متزامنة)؛ فهو «خاملٌ» فعلياً طوال النداء.
+      inWindowCallback = true;
+      try {
+        await windowEvictor.onIdle();
+      } catch (_) {/* أفضلُ جهد — لا حذفَ عند الشك */} finally {
+        inWindowCallback = false;
+      }
+    }
     // م-عزل — تجديد العضوية بعد كل مزامنةٍ ناجحة (بحدّ 12 ساعة داخله).
     // لا يرمي ولا ينتظره أحد.
     unawaited(ref.read(membershipProvider.notifier).renewIfDue());
@@ -890,22 +945,21 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     ref.read(clinicAccessRevProvider.notifier).state++;
     ref.read(readonlyRejectedNoticeProvider.notifier).state = count;
   };
+  // G3 — نبضاتٌ موجَّهةٌ بالكيان + مدموجةٌ (250ms): عدّةُ صفحاتٍ/دوراتٍ
+  // متقاربةٌ ⇒ إعادةُ حسابٍ واحدة، وجدولٌ لا يخصّ الشاشةَ لا يُعيد رسمها.
+  final pulses = ref.read(syncPulseCoalescerProvider);
   engine.projectionListeners.add((info) {
-    ref.read(configRevProvider.notifier).state++;
-    // م195 — دورةُ مزامنةٍ دمجت صفوفاً قد تكون غيّرت قائمة العيادات
-    // (جهازٌ آخر أضاف/حذف). ننبض وصولَ العيادات فيُعاد حسمُه، ويلتقط
-    // حارسُ الصدفة أيَّ حاجةٍ لاختيارٍ جديد فوراً.
-    ref.read(clinicAccessRevProvider.notifier).state++;
-    ref.read(patientsRevProvider.notifier).state++;
-    ref.read(financeRevProvider.notifier).state++;
-    ref.read(apptRevProvider.notifier).state++;
-    ref.read(queueRevProvider.notifier).state++;
-    ref.read(xrayVersionProvider.notifier).state++;
+    if (isConfigClassPulse(info.entities)) {
+      applyConfigPulse((p) => ref.read(p.notifier).state++);
+    }
+    pulses.add(info.entities);
     // م56 — مصالحة ترقيم الدور بعد دورة دمجت صفوفاً (توأم initQueueSync
     // في الأصل): جهازان أضافا/رتّبا معاً يتقاربان على نفس الأرقام بلا
     // تأرجح. idempotent فلا كتابة بعد التقارب. أفضل جهد — لا يفشل الإسقاط.
     try {
-      (ref.read(queueViewProvider.notifier)).reconcileNumbers();
+      if (info.entities.isEmpty || info.entities.contains('queue_patients')) {
+        (ref.read(queueViewProvider.notifier)).reconcileNumbers();
+      }
     } catch (_) {
       /* لا لوحة مفتوحة أو خطأ عابر */
     }

@@ -35,7 +35,7 @@ import '../print/treatment_tables.dart' show formatNumber;
 import '../records/home_logic.dart' show kNoClinic;
 import 'money_tables.dart'
     show scopedDebtReadsProvider, scopedMonthReadsProvider;
-import 'scoped_money_reads.dart' show statementTables, statementTablesProvider;
+import 'scoped_money_reads.dart' show statementTables, statementTablesFilteredProvider;
 import 'statement_logic.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -281,7 +281,9 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
           ? statementTables(repos,
               from: _from,
               to: _to,
-              scopedDebts: ref.read(scopedDebtReadsProvider))
+              scopedDebts: ref.read(scopedDebtReadsProvider),
+              nameQuery: _nameQuery,
+              clinics: _clinics)
           : (
               records: repos.records.getAll(),
               prosthetics: repos.prosthetics.getAll(),
@@ -364,7 +366,12 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     // م470 — والمذكَّرُ صار **مقصوراً على المدى المعروض** بدل التاريخِ كلِّه:
     // `financialStatement` يرشّح `from <= date <= to` أوّلاً، والديونُ لا
     // تُلمس إلا بمفاتيحِ صفوفِ المدى. والمفتاحُ لا يتغيّر مع البحث والفلاتر.
-    final src = ref.watch(statementTablesProvider((from: _from, to: _to)));
+    final src = ref.watch(statementTablesFilteredProvider((
+      from: _from,
+      to: _to,
+      name: _nameQuery.trim(),
+      clinics: (_clinics.toList()..sort()).join('\u0001'),
+    )));
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
     final groups = financialStatement(

@@ -14,9 +14,7 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../features/expenses/expenses_screen.dart' show expensesRefreshProvider;
-import '../features/finance/finance_screen.dart' show financeRevProvider;
-import '../features/patients/patients_tab.dart' show patientsRevProvider;
+import 'data_pulses.dart' show revsForLocalTable;
 
 /// ينبض كل مزوّدات نسخة البيانات دفعةً واحدة — فتُعاد بناء كل الشاشات
 /// المرتبطة (الرئيسية، الإدخال اليومي، ملف المريض، الديون، الخزينة،
@@ -24,8 +22,11 @@ import '../features/patients/patients_tab.dart' show patientsRevProvider;
 ///
 /// نظير `projectionListeners` في providers.dart (نبض ما-بعد-السحب) لكن
 /// للكتابة المحلية المباشرة.
-void bumpDataRevision(WidgetRef ref) {
-  ref.read(patientsRevProvider.notifier).state++;
-  ref.read(financeRevProvider.notifier).state++;
-  ref.read(expensesRefreshProvider.notifier).state++;
+///
+/// G3 — [table] اختياريّ: يُنبض معتمِدو الجدول فقط (revsForLocalTable)؛
+/// بلا وسيطٍ ⇒ الثلاثةُ التقليدية (آمن). الكتابةُ المحلية فوريةٌ دائماً.
+void bumpDataRevision(WidgetRef ref, [String? table]) {
+  for (final p in revsForLocalTable(table)) {
+    ref.read(p.notifier).state++;
+  }
 }

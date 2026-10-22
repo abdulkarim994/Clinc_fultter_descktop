@@ -50,6 +50,9 @@ class SyncFlags {
   /// منها مخرجُ طوارئٍ فوريٌّ يعيد السلوكَ القديمَ حرفياً (تمهيدُ الأشهرِ
   /// والخلفيةُ كما هما). الغيابُ تشغيلٌ (كسابقةِ `recentFirst` في م473).
   bool tailBoot = true;
+
+  /// S6 — المزامنةُ الأولى السريعة (نافذة 6 أشهر). الغيابُ تشغيلٌ؛ `false` = السحبُ الكامل.
+  bool fastFirstSync = true;
   bool coldNameSearch = true;
   bool historyOnOpen = true;
 
@@ -81,6 +84,7 @@ class SyncFlags {
     phoneIdentity = false;
     coldFetch = false;
     tailBoot = false;
+    fastFirstSync = false; // الاختباراتُ القديمة على السحب الكامل؛ اختبارات S6 تفعّله
     coldNameSearch = false;
     historyOnOpen = false;
     clinicXrayIsolation = true; // م35 — قرار مالك: العزل الافتراضي
@@ -114,6 +118,7 @@ bool isColdFetchEnabled() => syncFlags.coldFetch;
 /// م474 — مفاتيحُ الذيلِ والقراءةِ الباردة (الغيابُ تشغيلٌ في الإنتاج؛
 /// `resetForTest` يطفئها لتبقى الاختباراتُ القديمةُ محكمةَ الإغلاق).
 bool isTailBootEnabled() => syncFlags.tailBoot;
+bool isFastFirstSyncEnabled() => syncFlags.fastFirstSync;
 
 /// م475 — **المدةُ المركزيةُ** لتعريف «المريض النشط» (بالأشهر): المريضُ نشطٌ
 /// إن كانت له زيارةٌ بتاريخ ≥ الآن − المدة. القيمةُ الافتراضية 6 (المعتمد)،

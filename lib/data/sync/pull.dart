@@ -119,6 +119,7 @@ int mergePage(SyncContext ctx, List<PullRow> rows) {
       for (final sr in rows) {
         if (sr.entity.isEmpty || sr.id.isEmpty) continue;
         mergeRemoteRow(ctx, sr.entity, reconstruct(sr));
+        ctx.touchedEntities.add(sr.entity);
         merged++;
       }
       ctx.db.execute('COMMIT');
@@ -143,6 +144,7 @@ int mergePage(SyncContext ctx, List<PullRow> rows) {
     if (sr.entity.isEmpty || sr.id.isEmpty) continue;
     try {
       mergeRemoteRow(ctx, sr.entity, reconstruct(sr));
+      ctx.touchedEntities.add(sr.entity);
       merged++;
     } catch (e) {
       failed.add('${sr.entity}:${sr.id}');

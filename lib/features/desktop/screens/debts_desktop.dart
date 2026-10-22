@@ -65,7 +65,7 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
   void _bump() {
     // م-إصلاح — نبض موحّد: يعيد بناء الرئيسية والإدخال اليومي وبطاقة
     // المريض وكل الشاشات المرتبطة فوراً بعد أي تعديل دين/دفعة.
-    bumpDataRevision(ref);
+    bumpDataRevision(ref, 'debts');
     setState(() {});
   }
 
@@ -145,6 +145,9 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
           break;
         }
       }
+      // E2 — المسدَّدُ لم يعد في القائمة المحمّلة: صفٌّ واحدٌ بالمفتاح الأوّلي
+      // يُبقي اللوحةَ مفتوحةً بعد تسديد آخر قسط (كما كانت).
+      debtDetail ??= ref.read(reposProvider).debts.getById(id);
     }
 
     // عيادات الديون النشطة — لزر الطباعة.

@@ -21,6 +21,7 @@ import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
 import 'db_sync.dart';
 import 'feature_flags.dart';
+import 'window_bootstrap.dart';
 import 'pull.dart';
 import 'push.dart';
 import 'active_bootstrap.dart' show runActiveBootstrap;
@@ -57,6 +58,9 @@ class CycleResult {
   final int pushed;
   final int merged;
 }
+
+/// حدثُ الإسقاط: عددُ المدموج + السبب + كياناتُه (فارغة = مجهولة).
+typedef ProjectionInfo = ({int merged, String reason, Set<String> entities});
 
 class EngineStatus {
   const EngineStatus({
@@ -137,7 +141,7 @@ class SyncEngine {
   // ── Event buses (JS listener-set twins) ───────────────────────────────────
   final List<void Function(String entity)> changeListeners = [];
   final List<void Function(EngineStatus s)> statusListeners = [];
-  final List<void Function(({int merged, String reason}) info)>
+  final List<void Function(ProjectionInfo info)>
       projectionListeners = [];
 
   /// م195 — خطافُ نهاية الدورة: يناديه المضيف لفحصٍ دوريٍّ خفيف (تحقق
@@ -180,7 +184,13 @@ class SyncEngine {
     }
   }
 
-  void _notifyProjection(({int merged, String reason}) info) {
+  void _notifyProjection(({int merged, String reason}) base) {
+    // G3 — الكياناتُ المدموجة؛ فارغةٌ = مجهولٌ ⇒ تُنبَض كلُّ المزوّدات.
+    final info = (
+      merged: base.merged,
+      reason: base.reason,
+      entities: ctx.drainTouchedEntities(),
+    );
     for (final cb in projectionListeners) {
       try {
         cb(info);
@@ -297,8 +307,19 @@ class SyncEngine {
       // م475 — المرضى النشطون أولاً (مرّةً للجهاز): قبل السحب الكامل كي
       // تظهر قائمتهم فوراً. المؤشّرُ لا يُمسّ — السحبُ العاديُّ يكمل بعده.
       // لا يرمي أبداً (أفضلُ جهد).
+      // S6 — جهازٌ جديد: نافذةٌ سريعة ثم مؤشّرٌ عند high_water. أيُّ إخفاقٍ ⇒
+      // null ⇒ المسارُ القديمُ حرفياً (تمهيد النشطين ثم السحب الكامل).
+      var fastDone = false;
       try {
-        final ab = await runActiveBootstrap(ctx);
+        final fb = await runWindowBootstrap(ctx);
+        if (fb != null) {
+          fastDone = true;
+          merged += fb;
+          _syncedTotal += fb;
+        }
+      } catch (_) {/* سحبٌ كاملٌ كما كان */}
+      try {
+        final ab = fastDone ? 0 : await runActiveBootstrap(ctx);
         if (ab > 0) {
           merged += ab;
           _syncedTotal += ab;

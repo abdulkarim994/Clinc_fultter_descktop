@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../data/cloud/clinic_accounts_client.dart';
 
 String clinicRoleLabelAr(String role) =>
@@ -80,7 +81,7 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
 
   void _snack(String m) {
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(m)));
+    showAppToast(context, m);
   }
 
   /// يشغّل فعلاً على الخادم ثم يعيد التحميل؛ الخطأُ يُعرض ولا يُسقط الشاشة.
@@ -396,10 +397,17 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
               DropdownButtonFormField<String>(
                 key: const Key('ca-new-role'),
                 initialValue: _role,
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'الدور'),
                 items: const [
-                  DropdownMenuItem(value: 'clinic', child: Text('حساب عيادة (عيادات محددة)')),
-                  DropdownMenuItem(value: 'admin', child: Text('مدير (كل العيادات)')),
+                  DropdownMenuItem(
+                      value: 'clinic',
+                      child: Text('حساب عيادة (عيادات محددة)',
+                          overflow: TextOverflow.ellipsis)),
+                  DropdownMenuItem(
+                      value: 'admin',
+                      child: Text('مدير (كل العيادات)',
+                          overflow: TextOverflow.ellipsis)),
                 ],
                 onChanged: (v) => setState(() => _role = v ?? 'clinic'),
               ),

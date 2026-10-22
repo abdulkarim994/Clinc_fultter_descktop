@@ -13,6 +13,7 @@ import '../../core/theme/phone_glass_theme.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/js_compat.dart';
 import '../finance/finance_screen.dart' show financeRevProvider;
+import '../finance/money_snapshot_serving.dart';
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../print/print_service.dart';
 import '../print/reports.dart';
@@ -60,6 +61,22 @@ final archiveMonthsProvider = Provider<
   ref.watch(patientsRevProvider);
   ref.watch(financeRevProvider);
   final repos = ref.watch(reposProvider);
+  // F2 — لقطاتُ المال: الأشهرُ من فهرسٍ (DISTINCT) والأرقامُ من اللقطات؛
+  // المفتاحُ `moneySnapshots=false` ⇒ المسارُ القديمُ الكامل أدناه حرفياً.
+  if (ref.watch(moneySnapshotsFlagProvider)) {
+    final svc = ref.watch(moneySnapshotServiceProvider);
+    final queue = ref.watch(snapshotBuildQueueProvider);
+    final pct = moneyDoctorPct(ref);
+    final all = archiveMonthIndex(repos.db, svc);
+    final data = archiveDataFor(all, svc, queue, pct);
+    return (
+      months: [for (final m in all) if (data.containsKey(m)) m],
+      data: data,
+      recsByMonth: const <String, List<Map<String, Object?>>>{},
+      prosByMonth: const <String, List<Map<String, Object?>>>{},
+      debts: const <Map<String, Object?>>[],
+    );
+  }
   final records = repos.records.getAll();
   final prosthetics = repos.prosthetics.getAll();
   final debts = repos.debts.getAll();
@@ -101,7 +118,6 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     // (م227 داخل المزوّد: تجميعٌ واحدٌ بالشهر بدل 16 مروراً على القوائم
     //  الكاملة — والدلوُ يساوي ما كان `_inMonth` يختاره ببرهان.)
     final arch = ref.watch(archiveMonthsProvider);
-    final debts = arch.debts;
     final recsByMonth = arch.recsByMonth;
     final prosByMonth = arch.prosByMonth;
     const empty = <Map<String, Object?>>[];
@@ -113,7 +129,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
         monthData(m,
             records: recsByMonth[m] ?? empty,
             prosthetics: prosByMonth[m] ?? empty,
-            debts: debts);
+            debts: arch.debts);
 
     if (detailMonth == null) {
       final months = arch.months;
@@ -202,8 +218,20 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     final m = detailMonth!;
     final d = dataOf(m);
     // م227 — دلوُ هذا الشهر وحدَه؛ و`detailRecords` يُعيد التصفيةَ به.
-    final mRecs = recsByMonth[m] ?? empty;
-    final mPros = prosByMonth[m] ?? empty;
+    var mRecs = recsByMonth[m] ?? empty;
+    var mPros = prosByMonth[m] ?? empty;
+    var debts = arch.debts;
+    if (!recsByMonth.containsKey(m) &&
+        !prosByMonth.containsKey(m) &&
+        ref.read(moneySnapshotsFlagProvider)) {
+      // F2 — الأرشيفُ من اللقطات: التفصيلُ بالقراءة المقصورةِ على الشهر
+      // (الديونُ كاملةً دائماً — لا تُبرَّد ولا تُقصَّر).
+      final svc = ref.read(moneySnapshotServiceProvider);
+      final rows = svc.readRows(m);
+      mRecs = rows.records;
+      mPros = rows.prosthetics;
+      debts = archiveDetailDebts(svc, m, rows.debts);
+    }
     final recs = detailRecords(m,
         records: mRecs, prosthetics: mPros, debts: debts);
 

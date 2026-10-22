@@ -95,7 +95,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     // م-إصلاح — نبض موحّد (إضافيّ وآمن): يضمن انعكاس تعديل الدفعة على
     // كل الشاشات المرتبطة فوراً. الهاتف كان يعيد البناء عند تبديل التبويب
     // أصلاً، فلا يتغير سلوكه المرئي — الفائدة للشاشات المُبقاة مركّبة.
-    bumpDataRevision(ref);
+    bumpDataRevision(ref, 'debts');
     setState(() {});
   }
 

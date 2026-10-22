@@ -47,7 +47,6 @@ import '../finance/money_tables.dart'
         MoneyTables,
         monthRange,
         moneyTablesProvider,
-        openDebtsSuperset,
         scopedDebtReadsProvider,
         scopedMonthReadsProvider,
         yearsRange;
@@ -187,24 +186,61 @@ MoneyTables labsOpenDueTables(Repositories repos, List<String> labs) {
   if (labSet.isEmpty) return (records: const [], prosthetics: const [], debts: const []);
   final candidate = <String>{};
   // (١) تركيباتُ ديونٍ غيرِ مسدَّدةٍ (فهرس status).
-  for (final d in openDebtsSuperset(repos)) {
-    final id = d['prostheticId'];
-    if (id != null && '$id'.isNotEmpty) candidate.add('$id');
+  // ⚡ عمودُ الوصلة وحدَه (بلا تحليل كتلة 8 آلاف دَين) — فرعُ `openDebtsSuperset`
+  // الثلاثةُ نفسُها حرفياً.
+  {
+    final oc = repos.db.ownerClause();
+    final branches = [
+      for (final w in const [
+        "status < 'paid'",
+        "status > 'paid'",
+        'status IS NULL',
+      ])
+        "SELECT $_prosLinkExpr AS pid FROM debts INDEXED BY idx_debts_status "
+            'WHERE _deleted = 0 AND $w${oc.sql}',
+    ];
+    for (final r in repos.db.query(branches.join(' UNION ALL '),
+        [for (var i = 0; i < branches.length; i++) ...oc.params])) {
+      final id = r['pid'];
+      if (id != null && '$id'.isNotEmpty) candidate.add('$id');
+    }
   }
   // (٢) مُعلَّمةٌ `isDebt` ولا دَينَ لها (حالةُ «دين» بلا صفِّ دَين).
+  //
+  // ⚡ كان `NOT EXISTS (SELECT … FROM debts WHERE json_extract(d.data,…) =
+  // prosthetics.id)` **مترابطاً** فيمسح SQLite جدول الديون كلَّه لكلِّ تركيبة
+  // (51 ث عند 100 ألف صف: EXPLAIN = `SCAN d`). الآن: المُعلَّمات بفهرس
+  // `idx_pros_jlabname` ثم «أيُّها له دَين» ببحثٍ مفهرسٍ دفعياً
+  // (`idx_debts_jpros`) — **المجموعةُ نفسُها** (أعمُّ مضمونة، يحكم Dart).
   if (labSet.length <= 900) {
     final db = repos.db;
     final oc = db.ownerClause();
     final marks = List.filled(labSet.length, '?').join(',');
-    for (final r in db.query(
-      'SELECT id FROM prosthetics WHERE _deleted = 0 '
-      'AND $_labExpr IN ($marks) '
-      "AND json_extract(data, '\$.isDebt') IS NOT NULL${oc.sql} "
-      'AND NOT EXISTS (SELECT 1 FROM debts d WHERE d._deleted = 0 '
-      "AND json_extract(d.data, '\$.prostheticId') = prosthetics.id${oc.sql})",
-      [...labSet, ...oc.params, ...oc.params],
-    )) {
-      candidate.add('${r['id']}');
+    final flagged = <String>[
+      for (final r in db.query(
+        'SELECT id FROM prosthetics WHERE _deleted = 0 '
+        'AND $_labExpr IN ($marks) '
+        "AND json_extract(data, '\$.isDebt') IS NOT NULL${oc.sql}",
+        [...labSet, ...oc.params],
+      ))
+        '${r['id']}',
+    ];
+    final withDebt = <String>{};
+    const chunk = 500;
+    for (var i = 0; i < flagged.length; i += chunk) {
+      final slice = flagged.sublist(
+          i, i + chunk > flagged.length ? flagged.length : i + chunk);
+      final m = List.filled(slice.length, '?').join(',');
+      for (final r in db.query(
+        'SELECT $_prosLinkExpr AS pid FROM debts '
+        'WHERE _deleted = 0 AND $_prosLinkExpr IN ($m)${oc.sql}',
+        [...slice, ...oc.params],
+      )) {
+        withDebt.add('${r['pid']}');
+      }
+    }
+    for (final id in flagged) {
+      if (!withDebt.contains(id)) candidate.add(id);
     }
   }
   // حدُّ المختبرات يبقى صارماً كـ`labCases` (`p['labName'] == lab`).

@@ -56,6 +56,7 @@ import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'pull.dart' show cursorKey;
 import 'range_fetch.dart'
     show EntityRangeFetchTransport, RangeLoadResult, loadEntityRange;
+import 'local_window.dart' show pinMonthsFromEviction;
 import 'space_maintenance.dart' show evictedIndex, evictedIndexKey;
 
 /// كياناتُ المال التي تُبنى منها الأرقام (والمصروفات للصافي).
@@ -283,11 +284,17 @@ MoneyCoverage moneyCoverage(
     final full = hasFullHistory(ctx);
     final fetched = full ? const <String>{} : _fetchedSet(ctx);
     final evicted = _evictedSet(ctx);
+    // S6 — عتبةُ نافذة المزامنة السريعة: ما قبلها ليس «تاريخاً كاملاً» حتى
+    // لو المؤشّرُ موجب (لم يُسحب أصلاً) — يحتاج جلباً ما لم يُجلب.
+    final floor = '${getMetaValue(ctx.db, 'sync.window.floor.v1') ?? ''}';
     final missing = <String>[];
     for (final e in kMoneyEntities) {
       for (final mm in monthsIn(m)) {
         final k = '$e|$mm';
-        if (evicted.contains(k) || (!full && !fetched.contains(k))) {
+        final belowFloor = floor.isNotEmpty && mm.compareTo(floor) < 0;
+        if (evicted.contains(k) ||
+            (!full && !fetched.contains(k)) ||
+            (belowFloor && full && !_fetchedSet(ctx).contains(k))) {
           missing.add(k);
         }
       }
@@ -375,6 +382,10 @@ Future<RangeLoadResult> ensureMoneyMonthsLoaded(
       // كلُّ أشهر الامتداد جُلبت (لا الناقصةُ وحدَها) — تُسجَّل كلُّها.
       final span = monthsIn((first: months.first, last: months.last));
       markMoneyMonthsFetched(ctx, e, span);
+      // H5 — ما جُلب لا يُعاد إخلاؤه 24 ساعة.
+      try {
+        pinMonthsFromEviction(ctx.db, e, span);
+      } catch (_) {/* أفضلُ جهد */}
       _clearEvicted(ctx, e, span);
     }
     // الديونُ المُشار إليها — بعد السجلات والتركيبات (الإشاراتُ منها).

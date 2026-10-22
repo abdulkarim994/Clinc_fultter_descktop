@@ -26,6 +26,16 @@ class SyncContext {
   final Repositories repos;
   final SyncTransport transport;
 
+  /// G3 — كياناتُ الصفوف المدموجة منذ آخر إبلاغِ إسقاط (mergePage يملؤها،
+  /// والمحرّك يفرغها في حدث الإسقاط) فتنبض الواجهةُ ما يخصّها فقط.
+  final Set<String> touchedEntities = <String>{};
+
+  Set<String> drainTouchedEntities() {
+    final r = Set<String>.of(touchedEntities);
+    touchedEntities.clear();
+    return r;
+  }
+
   /// Network gate (network.service.getIsOnline twin) — injectable for tests.
   bool Function() isOnline;
 

@@ -161,17 +161,177 @@ class IdentityDenied implements Exception {
 
 /// Immutable read snapshot used by preview AND the writer (which rebuilds it
 /// inside its transaction). Exact IDs win; ambiguous name-only lookup fails.
+/// FX2 — القراءةُ المقصورة معطّلةٌ افتراضياً: المطابقةُ في `belongs()` بالاسم
+/// **المطبَّع** (همزة/ياء/تاء مربوطة/مسافات) بينما الجلبُ المقصور بالاسم
+/// الحرفي ⇒ يفوته صفٌّ مكتوبٌ بتهجئةٍ مغايرة فيبقى يتيماً بعد الدمج/إعادة
+/// التسمية. الدمجُ وإعادةُ التسمية **مساراتٌ باردةٌ نادرة** فالقراءةُ
+/// الكاملةُ (`getAll`) مقبولةٌ هنا وصحيحةٌ دائماً. (متغيّرٌ لا ثابت: للاختبار.)
+bool scopedIdentityReadEnabled = false;
+
 class PatientIdentitySelection {
-  PatientIdentitySelection(this.repos) {
-    patients = (repos.patients.getAll() as List).cast<IdentityMap>();
-    for (final table in identityLinkedTables) {
-      tables[table] = (identityRepo(repos, table).getAll() as List)
-          .cast<IdentityMap>();
+  /// [names]/[ids] ⇒ **قراءةٌ مقصورةٌ** (S2-B): سجلُّ المرضى والصفوفُ
+  /// المرتبطةُ بهذه الأسماء (وما يطابقها بعد التطبيع) والمعرّفات، مع إغلاقِ
+  /// الروابط صعوداً ونزولاً — بدل `getAll` لسبعةِ جداول. بلا نطاقٍ أو عند أيِّ
+  /// إخفاقٍ ⇒ القراءةُ الكاملةُ القديمةُ حرفياً.
+  PatientIdentitySelection(
+    this.repos, {
+    Iterable<String>? names,
+    Iterable<String>? ids,
+  }) {
+    var scoped = false;
+    if (scopedIdentityReadEnabled && (names != null || ids != null)) {
+      try {
+        _loadScoped(names ?? const [], ids ?? const []);
+        scoped = true;
+      } catch (_) {
+        tables.clear();
+      }
     }
+    if (!scoped) {
+      patients = (repos.patients.getAll() as List).cast<IdentityMap>();
+      for (final table in identityLinkedTables) {
+        tables[table] = (identityRepo(repos, table).getAll() as List)
+            .cast<IdentityMap>();
+      }
+    }
+    _scopedMode = scoped;
   }
   final dynamic repos;
-  late final List<IdentityMap> patients;
+  List<IdentityMap> patients = const [];
   final tables = <String, List<IdentityMap>>{};
+  bool _scopedMode = false;
+  final _pats = <String, IdentityMap>{};
+  final _nameSet = <String>{};
+  final _idSet = <String>{};
+  final _seenNorm = <String>{};
+  late final Map<String, Map<String, IdentityMap>> _rowsBy = {
+    for (final t in identityLinkedTables) t: <String, IdentityMap>{},
+  };
+
+  /// يضمّ إلى القراءةِ المقصورة أسماءً/معرّفاتٍ إضافية (الوجهةُ بعد حسابها).
+  /// لا أثرَ في الوضع الكامل (كلُّ شيءٍ محمَّلٌ أصلاً).
+  void extend({Iterable<String> names = const [], Iterable<String> ids = const []}) {
+    if (!_scopedMode) return;
+    _loadScoped(names, ids);
+  }
+  final _registryProbe = <String, bool>{};
+
+  /// هل في السجلِّ **كاملاً** صفٌّ بهذا المعرّف؟ (في الوضع المقصور: نقطيٌّ
+  /// بالمفتاح الأوّلي لا مسح.)
+  bool _registryHas(String pid) {
+    if (patients.any((p) => _text(p['id']) == pid)) return true;
+    if (!_scopedMode) return false;
+    return _registryProbe.putIfAbsent(
+      pid,
+      () => (repos.patients.registryByIds([pid]) as List).isNotEmpty,
+    );
+  }
+
+  void _loadScoped(Iterable<String> names0, Iterable<String> ids0) {
+    final nameSet = _nameSet
+      ..addAll([
+        for (final n in names0)
+          if (_text(n).isNotEmpty) _text(n),
+      ]);
+    final idSet = _idSet
+      ..addAll([
+        for (final i in ids0)
+          if (_text(i).isNotEmpty) _text(i),
+        for (final n in names0)
+          if (_text(n).isNotEmpty) _text(n), // المرجعُ قد يكون معرّفاً مبهماً
+      ]);
+    final pats = _pats;
+    void addPats(Iterable rows) {
+      for (final r in rows) {
+        final m = (r as Map).cast<String, Object?>();
+        pats['${m['id']}'] = m;
+      }
+    }
+
+    final seenNorm = _seenNorm;
+    for (var round = 0; round < 6; round++) {
+      final before = pats.length + nameSet.length + idSet.length;
+      addPats(repos.patients.registryByIds(idSet) as List);
+      for (final n in nameSet.toList()) {
+        if (seenNorm.add(_name(n))) {
+          addPats(repos.patients.registryByNormName(n) as List);
+        }
+      }
+      for (final p in pats.values) {
+        final nm = _text(p['name']);
+        if (nm.isNotEmpty) nameSet.add(nm);
+        idSet.add(_text(p['id']));
+      }
+      if (pats.length + nameSet.length + idSet.length == before) break;
+    }
+    patients = pats.values.toList();
+
+    // الصفوفُ بالأسماء (كتلة/عمود) وبالمعرّفات، ثم إغلاقُ الروابط.
+    final rowsBy = _rowsBy;
+    var frontier = <(String, IdentityMap)>[];
+    void absorb(String t, Iterable rows) {
+      for (final r in rows) {
+        final m = (r as Map).cast<String, Object?>();
+        final id = _text(m['id']);
+        if (id.isEmpty || rowsBy[t]!.containsKey(id)) continue;
+        rowsBy[t]![id] = m;
+        frontier.add((t, m));
+      }
+    }
+
+    for (final t in identityLinkedTables) {
+      final repo = identityRepo(repos, t);
+      final core = t == 'records' || t == 'prosthetics' || t == 'debts';
+      absorb(
+        t,
+        core
+            ? repo.getByBlobNames(nameSet) as List
+            : repo.getByBlobNames(nameSet, column: 'patient_name') as List,
+      );
+      for (final id in idSet) {
+        absorb(t, repo.getByExactPatientId(id) as List);
+      }
+    }
+    while (frontier.isNotEmpty) {
+      final cur = frontier;
+      frontier = [];
+      // صعوداً: آباءُ الصفوف الجديدة.
+      final wantParents = <String, Set<String>>{};
+      for (final (_, row) in cur) {
+        for (final link in identityLinkTargets.entries) {
+          final id = _text(row[link.key]);
+          if (id.isNotEmpty && !rowsBy[link.value]!.containsKey(id)) {
+            (wantParents[link.value] ??= <String>{}).add(id);
+          }
+        }
+      }
+      for (final e in wantParents.entries) {
+        absorb(e.key, identityRepo(repos, e.key).getByIds(e.value) as List);
+      }
+      // نزولاً: أبناءُ الصفوف الجديدة (حقلُ الرابط يساوي معرّفَ الأب).
+      final parentIds = <String, Set<String>>{
+        for (final t in identityLinkedTables) t: <String>{},
+      };
+      for (final (t, row) in cur) {
+        parentIds[t]!.add(_text(row['id']));
+      }
+      for (final link in identityLinkTargets.entries) {
+        final ids = parentIds[link.value]!;
+        if (ids.isEmpty) continue;
+        for (final t in const ['records', 'prosthetics', 'debts']) {
+          final repo = identityRepo(repos, t);
+          if (link.key == 'debtId' && t == 'records') {
+            absorb(t, repo.getByBlobNames(ids, column: 'debtId') as List);
+          } else {
+            absorb(t, repo.getByJsonFieldIn(link.key, ids) as List);
+          }
+        }
+      }
+    }
+    for (final t in identityLinkedTables) {
+      tables[t] = rowsBy[t]!.values.toList();
+    }
+  }
 
   IdentityMap? resolve(
     String reference, {
@@ -316,7 +476,7 @@ class PatientIdentitySelection {
     if (pid.isNotEmpty) {
       if (sourceId.isNotEmpty && pid == sourceId) return true;
       // A real foreign PID is authoritative, even with the same name/phone.
-      if (patients.any((p) => _text(p['id']) == pid)) return false;
+      if (_registryHas(pid)) return false;
       if (pid != _rowName(row)) {
         final canonical = patientKeyFor(name: sourceName, phone: sourcePhone);
         if (pid != canonical) return false;
@@ -440,7 +600,11 @@ IdentityCascadeResult renamePatientIdentity(
     repos.db.transaction<
           ({IdentityCascadeResult result, IdentityMap snapshot})
         >(() {
-          final selection = PatientIdentitySelection(repos);
+          final selection = PatientIdentitySelection(
+            repos,
+            names: [from, into],
+            ids: [from, into],
+          );
           final a = selection.resolve(from, allowLegacy: true);
           final b = selection.resolve(into, allowLegacy: true);
           if (a == null || b == null) {
@@ -515,7 +679,11 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
   }
   final nm = newName.trim(), cl = clinic.trim();
   if (nm.isEmpty) throw const IdentityDenied('Patient name cannot be empty.');
-  final s = PatientIdentitySelection(repos);
+  final s = PatientIdentitySelection(
+    repos,
+    names: [reference, nm],
+    ids: [?sourcePatientId, ?mergeInto],
+  );
   final source = s.resolve(
     reference,
     exactId: sourcePatientId,
@@ -595,6 +763,7 @@ void _equalCodes(IdentityMap a, IdentityMap b, String kept) {
   if (destId == null || destId.isEmpty) {
     throw const IdentityDenied('Cannot resolve destination patient identity.');
   }
+  s.extend(ids: [destId]); // الوجهةُ تُفحَص ضدَّ سجلّها وصفوفها
   if (target == null) {
     // PK محلي عالمي؛ ownerClause يخفي صف الحساب الآخر لكن ON CONFLICT لا
     // يخفيه. ارفض قبل الكتابة كي لا يعاد ختمه للحساب الحالي.
@@ -891,9 +1060,20 @@ Map<String, int> previewReassignRows(
   }
   final counts = <String, int>{};
   for (final t in identityLinkedTables) {
-    final n = (identityRepo(repos, t).getAll() as List)
-        .where((r) => _text(r['patient_id']) == sourcePatientId)
-        .length;
+    // S2-B — عدٌّ بالفهرس (idx_*_patient_id) لا getAll لكلِّ جدول.
+    var n = 0;
+    try {
+      final repo = identityRepo(repos, t);
+      final oc = repo.db.ownerClause();
+      final row = repo.db.queryFirst(
+        'SELECT COUNT(*) AS n FROM ${repo.tableName} WHERE _deleted = 0 '
+        'AND patient_id = ?${oc.sql}',
+        [sourcePatientId, ...oc.params],
+      );
+      n = (row?['n'] as num?)?.toInt() ?? 0;
+    } catch (_) {
+      n = 0; // جدولٌ بلا عمود patient_id (الطابور) ⇒ لا صفوفَ بهذا المعرّف
+    }
     if (n > 0) counts[t] = n;
   }
   return counts;

@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../data/cloud/r2_client.dart' show kXrayMemberForbiddenAr;
 import 'account_cleaner.dart' show PendingCounts, countAccountPending;
 
@@ -88,9 +89,7 @@ class _MembershipLockGateState extends ConsumerState<MembershipLockGate> {
     ref.listen<bool>(xrayForbiddenProvider, (prev, now) {
       if (now && !_xrayNoticeShown) {
         _xrayNoticeShown = true;
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text(kXrayMemberForbiddenAr)),
-        );
+        showAppToast(context, kXrayMemberForbiddenAr);
       }
     });
 

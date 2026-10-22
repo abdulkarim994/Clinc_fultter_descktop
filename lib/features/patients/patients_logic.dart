@@ -15,6 +15,7 @@
 ///     بأولوية البحث.
 library;
 
+import 'orphan_groups.dart' show dropOrphanPatientGroups;
 import 'patient_identity_guard.dart';
 import '../../core/utils/ar_normalize.dart';
 import '../../core/locked_services.dart' show isDocumentationOnly;
@@ -1071,6 +1072,97 @@ Map<String, PatientAgg> buildScopedSearchMapByPids(
     // 🔴 أيُّ عطلٍ هنا (عمودٌ ناقصٌ في قاعدةٍ قديمةٍ · فهرسٌ غائب) يجب ألّا
     // يكسر شاشةَ البحث — بل يُرجِع فراغاً فيرجع المنادي إلى الخريطة الكاملة.
     return const <String, PatientAgg>{};
+  }
+}
+
+/// S2-B — **خريطةُ بحثِ البوابة المقصورةُ بلا رجوعٍ للخريطة الكاملة**.
+///
+/// كان البحثُ يسقط إلى `patientMapProvider` (ثلاثُ `getAll`) متى أعاد الفهرسُ
+/// أقلَّ من 15 اسماً أو فشل فحصُ التغطية — أي في **الحالة الشائعة** (اسمٌ نادر
+/// · خطأٌ إملائيّ · بحثُ هاتف). هنا: أفضلُ المرضى بدرجة الصلة من الفهرس
+/// ([PatientsRepository.searchNameHits]) ثم صفوفُهم **بالاسم وبـ`patient_id`**
+/// معاً (فصفوفُ المزامنة الخام غيرُ المختومة تُلتقَط بالاسم) ثم
+/// `buildPatientMap`. يوسَّع الحدُّ (×2) إن لم يكفِ عددُ البطاقات للعرض.
+///
+/// الدلالةُ: **احتواءٌ** (قرارُ المالك) مرتَّباً بـ`fuzzyScoreN` ثم الاسم؛ بلا
+/// ذيلِ مسافةِ التحرير. و`null` ⇒ الفهرسُ لا يخدم (محرّكٌ بلا trigram…)
+/// فيعود المنادي للمسار القديم.
+///
+/// [extraNames]/[extraPids] مرضى أرقام الملفات (اقتراحاتُ الملف) تُضمّ إلى
+/// الخريطة ليجدها `fileCodeSearchResults`.
+Map<String, PatientAgg>? buildLandingSearchMap(
+  String query, {
+  required Repositories repos,
+  required bool phoneMode,
+  Iterable<String> extraNames = const [],
+  Iterable<String> extraPids = const [],
+}) {
+  try {
+    var limit = 40;
+    for (;;) {
+      final List<({String id, String name})> hits;
+      var more = false;
+      if (phoneMode) {
+        final digits = query.replaceAll(RegExp(r'[^0-9]'), '');
+        final h = repos.patients.searchPhoneHits(digits, limit: limit);
+        if (h == null) return null;
+        hits = h;
+        more = h.length >= limit;
+      } else {
+        final h = repos.patients.searchNameHits(query, limit: limit);
+        if (h == null) return null;
+        // أسماءُ السجلات غيرُ المسجَّلة في جدول المرضى (إرثٌ/مزامنة) — كانت
+        // تظهر في الخريطة الكاملة، فلا تُفقد هنا (م3).
+        final act = repos.patients.searchActivityNames(query, limit: limit);
+        if (act == null) return null;
+        hits = [
+          for (final x in h) (id: x.id, name: x.name),
+          for (final a in act) (id: '', name: a),
+        ];
+        more = h.length >= limit || act.length >= limit;
+      }
+      final names = <String>{
+        for (final h in hits) h.name.trim(),
+        ...extraNames,
+      }..remove('');
+      final pids = <String>{for (final h in hits) h.id, ...extraPids}
+        ..remove('');
+      final recs = <String, JMap>{};
+      final pros = <String, JMap>{};
+      final dbts = <String, JMap>{};
+      void put(Map<String, JMap> m, Iterable<dynamic> rows) {
+        for (final r in rows.cast<JMap>()) {
+          final id = '${r['id'] ?? ''}';
+          if (id.isNotEmpty) m[id] = r;
+        }
+      }
+
+      if (names.isNotEmpty) {
+        put(recs, repos.records.getByBlobNames(names));
+        put(pros, repos.prosthetics.getByBlobNames(names));
+        put(dbts, repos.debts.getByBlobNames(names));
+      }
+      for (final pid in pids) {
+        put(recs, repos.records.getByPatientId(pid));
+        put(pros, repos.prosthetics.getByPatientId(pid));
+        put(dbts, repos.debts.getByPatientId(pid));
+      }
+      final rl = recs.values.toList();
+      final pl = pros.values.toList();
+      final dl = dbts.values.toList();
+      // ف4/الديون — نفسُ قاعدةِ الخريطة الكاملة: الدَّينُ اليتيمُ لا يُنشئ بطاقةً.
+      final map = dropOrphanPatientGroups(
+        buildPatientMap(rl, pl, dl, collectEntries: false),
+        records: rl,
+        prosthetics: pl,
+        debts: dl,
+        registeredNames: repos.patients.registeredAmong(names),
+      );
+      if (!more || map.length >= kLandingLimit || limit >= 640) return map;
+      limit *= 4;
+    }
+  } catch (_) {
+    return null;
   }
 }
 

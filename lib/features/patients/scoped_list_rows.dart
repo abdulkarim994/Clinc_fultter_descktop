@@ -34,7 +34,12 @@ import '../../data/repositories/repositories.dart' show Repositories;
 import 'archive_store.dart' show PatientArchiveStore;
 import 'patient_identity_guard.dart' show identityLinkTargets;
 import 'patients_logic.dart'
-    show buildPatientMap, clinicPatients, ClinicPatientRow;
+    show
+        buildPatientMap,
+        clinicPatients,
+        ClinicPatientRow,
+        filterClinicPatients,
+        fuzzyScoreN;
 
 /// صفوفُ الجداول الثلاثة المقصورة — مخرَجُ آلية P1-القائمة.
 typedef ScopedListRows = ({
@@ -279,4 +284,69 @@ List<ClinicPatientRow> clinicQueryRows(
     debts: rows.debts,
     archivedKeys: archived,
   );
+}
+
+
+/// B1 — **بحثُ العيادة بأعلى الصلة فقط** (بلا تحميلِ كلِّ المطابقين).
+///
+/// الاستعلامُ القصيرُ (حرفٌ/حرفان) يطابق «احتواءً» آلافَ الأسماء، وكان
+/// [clinicQueryRows] يجلب صفوفَ **كلِّهم** (ثلاثُ قراءاتٍ بالاسم) فيستغرق
+/// ثوانيَ عند المليون. هنا تُرتَّب الأسماءُ المطابقةُ بنفس مفتاح
+/// `filterClinicPatients` (fuzzyScore ثم الاسم) ثم تُحمَّل صفوفُ أعلى
+/// `need*2` فقط، ويُوسَّع ×4 حتى يبلغ الناتجُ **بعد الترشيح الفعليّ**
+/// (دَين/أرشفة) حدَّ [need] أو تنفد الأسماء. فالقائمةُ المعروضةُ (أوّلُ
+/// [need]) مطابقةٌ للمسار الكامل، والبطاقاتُ نفسُها (الجلبُ بالاسم مع إغلاق
+/// الروابط) فالمجاميعُ (سنتات) متطابقة.
+List<ClinicPatientRow> clinicQueryRowsTop(
+  String clinic,
+  String query,
+  Repositories repos, {
+  bool lean = false,
+  List<String>? names,
+  List<String>? normNames,
+  int need = 40,
+  bool debtOnly = false,
+  bool showArchived = false,
+}) {
+  final matched = matchedClinicNamesForQuery(clinic, query, repos,
+      names: names, normNames: normNames);
+  if (matched.isEmpty) return const [];
+  final nq = normAr(query.trim());
+  final ranked = [
+    for (final n in matched) (score: fuzzyScoreN(nq, normAr(n)), name: n),
+  ]..sort((a, b) {
+      final s = a.score.compareTo(b.score);
+      return s != 0 ? s : a.name.compareTo(b.name);
+    });
+  final archived = PatientArchiveStore(repos.settings).archivedKeys();
+  var limit = need * 2;
+  for (;;) {
+    final take = limit >= ranked.length ? ranked.length : limit;
+    final rows = scopedRowsForNames(
+        {for (final r in ranked.take(take)) r.name}, repos,
+        lean: lean);
+    final map = buildPatientMap(
+      rows.records,
+      rows.prosthetics,
+      rows.debts,
+      collectEntries: false,
+    );
+    final cards = clinicPatients(
+      clinic,
+      patientMap: map,
+      records: rows.records,
+      prosthetics: rows.prosthetics,
+      debts: rows.debts,
+      archivedKeys: archived,
+    );
+    if (take >= ranked.length) return cards;
+    final visible = filterClinicPatients(cards,
+        query: query,
+        phoneMode: false,
+        sortBy: 'name',
+        debtOnly: debtOnly,
+        showArchived: showArchived);
+    if (visible.length >= need) return cards;
+    limit *= 4;
+  }
 }

@@ -31,14 +31,25 @@ List<LabCase> labCases(
   String sortOrder = 'oldest',
 }) {
   final cases = <LabCase>[];
-  for (final p in prosthetics.where((p) => p['labName'] == lab)) {
-    JMap? debt;
-    for (final d in debts) {
-      if (d['prostheticId'] == p['id']) {
-        debt = d;
-        break;
-      }
+  // ⚡ فهرسان بدل مسحٍ خطّيٍّ لكلِّ تركيبة (كان O(تركيبات × ديون) = 1.5 ث
+  // عند 7 آلاف حالةٍ مفتوحة): أوّلُ دَينٍ بترتيب الجدول لكلِّ prostheticId
+  // (نفسُ «أوّلُ مطابقٍ يفوز»)، ودفعاتُ كلِّ دَينٍ **بترتيب الجدول** ثم نفسُ
+  // الفرز الأصلي حرفياً ⇒ المخرجُ مطابقٌ بالقرش.
+  final firstDebtByPros = <Object?, JMap>{};
+  for (final d in debts) {
+    firstDebtByPros.putIfAbsent(d['prostheticId'], () => d);
+  }
+  Map<Object?, List<JMap>>? paysByDebt;
+  Map<Object?, List<JMap>> paysIndex() {
+    final m = <Object?, List<JMap>>{};
+    for (final r in records) {
+      if (jsTruthy(r['isDebtPayment'])) (m[r['debtId']] ??= []).add(r);
     }
+    return m;
+  }
+
+  for (final p in prosthetics.where((p) => p['labName'] == lab)) {
+    final JMap? debt = firstDebtByPros[p['id']];
     var financialStatus = 'محصّل';
     var statusDate = '${jsOr(p['date'], '')}';
     if (jsTruthy(p['isDebt']) || debt != null) {
@@ -50,10 +61,8 @@ List<LabCase> labCases(
               jsNumOr0(d['remaining']) <= 0 ||
               labPaid >= labVal)) {
         financialStatus = 'محصّل';
-        final pays = [
-          for (final r in records)
-            if (jsTruthy(r['isDebtPayment']) && r['debtId'] == d['id']) r,
-        ]..sort((a, b) =>
+        final pays = <JMap>[...((paysByDebt ??= paysIndex())[d['id']] ?? const <JMap>[])]
+          ..sort((a, b) =>
             '${jsOr(b['date'], '')}'.compareTo('${jsOr(a['date'], '')}'));
         statusDate = '${jsOr(pays.isNotEmpty ? pays.first['date'] : null, jsOr(d['date'], jsOr(p['date'], '')))}';
       } else {

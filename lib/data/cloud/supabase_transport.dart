@@ -29,8 +29,21 @@ class TransportException implements Exception {
   String toString() => 'TransportException($statusCode): $message';
 }
 
+/// S1 — هل الخطأُ «الدالة غير موجودة على الخادم»؟ (PostgREST: 404/PGRST202
+/// «Could not find the function …»؛ Postgres: 42883 «function … does not exist»).
+/// يُستعمل للرجوع التلقائي من دوال v2 إلى القديمة. أيُّ خطأٍ آخر **لا** يُعدّ غياباً.
+bool isMissingRpcFunction(Object e) {
+  if (e is! TransportException) return false;
+  final m = e.message.toLowerCase();
+  return m.contains('could not find the function') ||
+      m.contains('pgrst202') ||
+      m.contains('42883') ||
+      (m.contains('function') && m.contains('does not exist'));
+}
+
 class SupabaseTransport
     implements
+        BootstrapWindowTransport,
         SyncTransport,
         ArchiveTransport,
         TombstonePurge,
@@ -54,7 +67,37 @@ class SupabaseTransport
     this.onUnauthorized,
     http.Client? httpClient,
     this.timeout = const Duration(seconds: 30),
+    this.useV2 = true,
   }) : _http = httpClient ?? http.Client();
+
+  /// S1 — جرّب دوال v2 (`pull_changes_v2`, `fetch_patient_history_v2`) أولاً.
+  /// false = القديمة فقط (مفتاحُ طوارئ).
+  final bool useV2;
+
+  /// S1 — دوالُّ v2 التي ردّ الخادمُ بأنها غير موجودة: تُحفظ **للجلسة** (عمر هذا
+  /// الكائن) فلا نُعيد المحاولة في كلّ نداء. لا يُحفظ أيُّ فشلٍ عابر.
+  final Set<String> _missingFns = <String>{};
+
+  /// للاختبار/التشخيص: دوالُّ v2 المعلَّمةُ غائبة في هذه الجلسة.
+  Set<String> get missingServerFunctions => Set.unmodifiable(_missingFns);
+
+  /// نداءُ [v2] أولاً ثم [legacy] عند غياب v2 (وتُعلَّم غائبةً للجلسة).
+  Future<Object?> _rpcV2OrLegacy(
+    String v2,
+    String legacy,
+    Map<String, Object?> v2Params,
+    Map<String, Object?> legacyParams,
+  ) async {
+    if (useV2 && !_missingFns.contains(v2)) {
+      try {
+        return await _rpc(v2, v2Params);
+      } on TransportException catch (e) {
+        if (!isMissingRpcFunction(e)) rethrow;
+        _missingFns.add(v2);
+      }
+    }
+    return _rpc(legacy, legacyParams);
+  }
 
   final String baseUrl;
   final String anonKey;
@@ -169,13 +212,17 @@ class SupabaseTransport
     int? upto,
     required int limit,
   }) async {
-    final data = await _rpc('pull_changes', {
+    final pullParams = <String, Object?>{
       'p_lower': lower,
       'p_page_txid': pageTxid,
       'p_page_seq': pageSeq,
       'p_upto': upto,
       'p_limit': limit,
-    });
+    };
+    // S1 — pull_changes_v2 (مقارنة صفٍّ keyset) إن وُجد، وإلا pull_changes
+    // القديمة تلقائياً. العقدُ والمخرجاتُ نفسُها.
+    final data =
+        await _rpcV2OrLegacy('pull_changes_v2', 'pull_changes', pullParams, pullParams);
     // م-عزل — الخادم يعيد 200 بجسم {"error":"membership_revoked"} لعضوٍ
     // أُوقف حسابُه. نرميه استثناءً مطبوعاً: المحرّك يوقف المزامنة ويقفل
     // الشاشة. 🔴 بلا هذا الفحص كان الجسمُ يُقرأ «صفحةً فارغة ناجحة» فيتقدّم
@@ -383,6 +430,14 @@ class SupabaseTransport
   Future<List<PullRow>> fetchPatientHistory(
       {String? key, String? name}) async {
     try {
+      if (useV2 && !_missingFns.contains('fetch_patient_history_v2')) {
+        try {
+          return await _patientHistoryV2(key ?? '', name ?? '');
+        } on TransportException catch (e) {
+          if (!isMissingRpcFunction(e)) rethrow;
+          _missingFns.add('fetch_patient_history_v2');
+        }
+      }
       final data = await _rpc('fetch_patient_history', {
         'p_key': key ?? '',
         'p_name': name ?? '',
@@ -391,6 +446,84 @@ class SupabaseTransport
     } catch (_) {
       return const [];
     }
+  }
+
+  /// أقصى صفحاتٍ لملفّ مريضٍ واحد (200 × 1000). تجاوزُه ⇒ فشلٌ (لا اقتطاعٌ صامت).
+  static const int _historyMaxPages = 200;
+
+  Future<List<PullRow>> _patientHistoryV2(String key, String name) async {
+    final out = <PullRow>[];
+    Map? cursor;
+    for (var i = 0; i < _historyMaxPages; i++) {
+      final data = await _rpc('fetch_patient_history_v2', {
+        'p_key': key,
+        'p_name': name,
+        'p_after_txid': cursor?['txid'],
+        'p_after_entity': cursor?['entity'],
+        'p_after_id': cursor?['id'],
+        'p_limit': 1000,
+      });
+      if (isMembershipRevokedPayload(data)) {
+        throw const MembershipRevokedException();
+      }
+      final map = data is Map ? data : const {};
+      out.addAll(_toPullRows(map['rows']));
+      if (map['has_more'] != true) return out;
+      final next = map['next'];
+      if (next is! Map) throw TransportException('history v2: has_more without next');
+      cursor = next;
+    }
+    throw TransportException('history v2: page cap exceeded');
+  }
+
+  /// S6 — `bootstrap_window` (هجرة 0127). **يرمي**: [BootstrapWindowUnavailable]
+  /// عند غياب الدالة (تُحفظ للجلسة)، وغيرُه عند أيّ تعذّر آخر.
+  @override
+  Future<BootstrapWindowPage> bootstrapWindow({
+    required String since,
+    BootstrapCursor? after,
+    int? highWater,
+    int limit = 1000,
+    String? apptSince,
+  }) async {
+    if (_missingFns.contains('bootstrap_window')) {
+      throw const BootstrapWindowUnavailable('cached: function missing');
+    }
+    final Object? data;
+    try {
+      data = await _rpc('bootstrap_window', {
+        'p_since': since,
+        'p_phase': after?.phase ?? 0,
+        'p_after_a': after?.a,
+        'p_after_b': after?.b,
+        'p_hw': highWater,
+        'p_limit': limit,
+        'p_appt_since': apptSince,
+      });
+    } on TransportException catch (e) {
+      if (isMissingRpcFunction(e)) {
+        _missingFns.add('bootstrap_window');
+        throw BootstrapWindowUnavailable(e.message);
+      }
+      rethrow;
+    }
+    if (isMembershipRevokedPayload(data)) {
+      throw const MembershipRevokedException();
+    }
+    final map = data is Map ? data : const {};
+    final n = map['next'];
+    return BootstrapWindowPage(
+      rows: _toPullRows(map['rows']),
+      next: n is Map
+          ? BootstrapCursor(
+              phase: (n['phase'] as num?)?.toInt() ?? 0,
+              a: n['a'] as String?,
+              b: n['b'] as String?)
+          : null,
+      highWater: (map['high_water'] as num?)?.toInt() ?? 0,
+      maxTxid: (map['max_txid'] as num?)?.toInt(),
+      maxServerSeq: (map['max_server_seq'] as num?)?.toInt(),
+    );
   }
 
   /// م73 — تبليغ حالة الجهاز (مرة يومياً): يخبر الخادم بمؤشر هذا الجهاز

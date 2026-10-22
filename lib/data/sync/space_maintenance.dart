@@ -463,6 +463,10 @@ void _addToIndexStrict(LocalDb db, Iterable<EvictedMonth> add) {
   if (changed) _writeIndexStrict(db, cur);
 }
 
+/// H5 — إضافةٌ صارمةٌ للفهرس **داخل معاملةٍ يملكها المنادي** (المُخلي التلقائي).
+void addEvictedIndexInTx(LocalDb db, Iterable<EvictedMonth> add) =>
+    _addToIndexStrict(db, add);
+
 /// يشطب من الفهرس ما ثبت رجوعُه — بقراءةٍ **حديثة** (لا يكتب فوق شهرٍ أُضيف
 /// أو شُطب أثناء الجلب).
 void _removeFromIndex(LocalDb db, Set<String> drop) {

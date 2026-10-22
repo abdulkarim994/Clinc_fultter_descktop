@@ -20,6 +20,8 @@ import '../../../core/utils/js_compat.dart';
 import '../../finance/finance_screen.dart' show financeSectionAllowed;
 import '../../finance/profits_logic.dart';
 import '../../finance/profits_section.dart' show frozenClinicProfitRows;
+import '../../finance/money_snapshot_serving.dart'
+    show yearProfitsProvider, YearProfitView;
 import '../../finance/profits_tables.dart';
 import '../../finance/statement_section.dart' show StatementSection;
 import '../../print/treatment_tables.dart' show formatNumber;
@@ -187,6 +189,20 @@ class _DesktopProfitsScreenState
           'yearly' => () {
               final prev = '${(int.tryParse(selectedYear) ?? 0) - 1}';
               // م297 — المدى يُحسب مرّةً ويُمرَّر مع الصفوف (توأمُ الهاتف).
+              // F2 — لقطاتُ المال: أشهرُ السنة من اللقطات (والأحدثُ حيّةٌ)؛ شهرٌ
+              // ناقصٌ محلياً ⇒ المسارُ القديمُ الكاملُ أدناه (يُعلن المدى فتجلبه
+              // لافتةُ التغطية). المفتاحُ مطفأ ⇒ null ⇒ القديمُ حرفياً.
+              final yv = ref.watch(
+                  yearProfitsProvider((year: selectedYear, pct: doctorPct)));
+              YearProfitView? pv;
+              if (yv != null && years.contains(prev)) {
+                pv = ref.watch(
+                    yearProfitsProvider((year: prev, pct: doctorPct)));
+              }
+              if (yv != null && (pv != null || !years.contains(prev))) {
+                return _yearlyRender(
+                    yv.report, pv?.report, yv.clinicRows, cur, ratesOn);
+              }
               final range = yearsRange([prev, selectedYear]);
               final tb = ref.watch(rangeMoneyTablesProvider(range));
               return _yearlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
@@ -293,7 +309,6 @@ class _DesktopProfitsScreenState
     MoneyRange sourceRange,
   ) {
     final repos = ref.read(reposProvider);
-    final n = formatNumber;
     num expensesOf(String m) => repos.expenses.monthExpenseTotals(m).total;
     List<ClinicProfitRow> frozenOf(String m) =>
         frozenClinicProfitRows(cfg, m);
@@ -334,6 +349,12 @@ class _DesktopProfitsScreenState
       frozenRowsOf: frozenOf,
     );
 
+    return _yearlyRender(rep, prev, clinicRows, cur, ratesOn);
+  }
+
+  Widget _yearlyRender(YearReport rep, YearReport? prev,
+      List<ClinicProfitRow> clinicRows, String cur, bool ratesOn) {
+    final n = formatNumber;
     return ListView(
       key: const Key('desk-prof-yearly-body'),
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),

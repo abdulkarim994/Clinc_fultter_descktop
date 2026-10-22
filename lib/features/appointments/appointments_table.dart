@@ -23,14 +23,66 @@ library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/utils/js_compat.dart' show getCurrentDate;
+import '../../core/utils/week_start.dart' show addDaysYmd;
+import '../../data/repositories/appointments_repository.dart'
+    show AppointmentsRepository;
+import 'appt_lifecycle.dart' show archivedIdsToPurge;
 import 'appointments_tab.dart' show apptRevProvider;
 
-/// جدولُ المواعيد كاملاً، مذكّراً حتى أوّلِ نبضةِ موعد.
+/// A1 — عددُ أيام الماضي المقروءة في قوائم المواعيد (سياسةُ الاحتفاظ
+/// المحلية: آخر شهر + كلُّ القادم).
+const int kApptListBackDays = 31;
+
+/// A1 — **نافذةُ المواعيد: من (اليوم − 31 يوماً) فصاعداً** بدل الجدول كاملاً.
+/// استعلامٌ بنطاقٍ على idx_appts_date. الأسبوعُ المعروض يُقرأ بنطاقه
+/// (getByDateRange) في الجدولة، والتعارضُ بيومِه، والسلسلةُ بـrepeatGroup،
+/// والصفُّ المفرد بـgetById.
 final appointmentsTableProvider = Provider<List<Map<String, Object?>>>((ref) {
+  ref.watch(apptRevProvider);
+  final today = getCurrentDate();
+  final from = addDaysYmd(today, -kApptListBackDays);
+  return ref
+      .watch(reposProvider)
+      .appointments
+      .getFromDate(from)
+      .cast<Map<String, Object?>>();
+});
+
+/// A1 — معرّفاتُ الأرشيف الواجبُ حذفُه (أقدم من يومين): النافذةُ + الصفوفُ
+/// النهائيةُ الأقدمُ منها فقط — فالتنظيفُ لا يفوّت أرشيفاً قديماً ولا يقرأ
+/// الماضيَ كلَّه.
+List<String> apptArchivePurgeIds(AppointmentsRepository repo, String today) {
+  final from = addDaysYmd(today, -kApptListBackDays);
+  return archivedIdsToPurge([
+    ...repo.getFromDate(from).cast<Map<String, Object?>>(),
+    ...repo.getTerminalBefore(from).cast<Map<String, Object?>>(),
+  ], today);
+}
+
+/// A1 — صفوفُ نطاقٍ [from,to] (شاملٌ) مفتاحُه سجلٌّ — لمن يحتاج نطاقاً مذكّراً.
+final apptRangeProvider = Provider.autoDispose
+    .family<List<Map<String, Object?>>, ({String from, String to})>((ref, k) {
   ref.watch(apptRevProvider);
   return ref
       .watch(reposProvider)
       .appointments
-      .getAll()
+      .getByDateRange(k.from, k.to)
       .cast<Map<String, Object?>>();
 });
+
+/// FX2 — صفوفُ نطاقٍ [from,to] (شاملٌ) **أيّاً كان موقعُه**: داخل النافذةِ
+/// (≥ اليوم−31) أو خارجَها (أسبوعٌ/يومٌ أقدم) — بالاستعلام بالنطاق على
+/// idx_appts_date دائماً، فلا يُعرض يومٌ قديمٌ فارغاً وفي الجهاز صفوفُه.
+/// (النافذةُ [appointmentsTableProvider] للقوائم فقط؛ أيّ عرضٍ بتاريخٍ
+/// يختاره المستخدم يمرّ من هنا.)
+List<Map<String, Object?>> apptRowsForRange(
+  AppointmentsRepository repo,
+  String from,
+  String to,
+) =>
+    repo.getByDateRange(from, to).cast<Map<String, Object?>>();
+
+/// هل النطاقُ يقع (كلُّه أو جزئياً) خارج نافذة القوائم؟
+bool apptRangeOutsideWindow(String from, String today) =>
+    from.compareTo(addDaysYmd(today, -kApptListBackDays)) < 0;

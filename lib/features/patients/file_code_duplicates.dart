@@ -79,7 +79,8 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
     if (!mounted) return;
     try {
       final repos = ref.read(reposProvider);
-      final registry = repos.patients.getAll();
+      // S2-B — عمودان فقط (id, file_code) بلا فكِّ كتلة JSON لكلِّ مريض.
+      final registry = repos.patients.fileCodeColumn();
       final dups = <String, List<Map<String, Object?>>>{};
       for (final entry in repos.patients.duplicateFileCodes().entries) {
         final holders = <String, Map<String, Object?>>{
@@ -90,10 +91,13 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
         // normalized codes. Include legacy formatting variants without changing
         // repository signatures or silently dropping a third holder.
         if (holders.length != entry.value.length) {
-          for (final row in registry) {
-            if (normalizeFileCode('${row['file_code'] ?? ''}') == entry.key) {
-              holders['${row['id']}'] = row;
-            }
+          final ids = <String>[
+            for (final row in registry)
+              if (normalizeFileCode('${row['file_code'] ?? ''}') == entry.key)
+                '${row['id']}',
+          ];
+          for (final row in repos.patients.registryByIds(ids)) {
+            holders['${row['id']}'] = row;
           }
         }
         if (holders.length >= 2) dups[entry.key] = holders.values.toList();

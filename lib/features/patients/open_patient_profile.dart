@@ -88,17 +88,20 @@ void openPatientProfileByName(
   // الطفل؛ البيانات القديمة قد لا تكون رُدمت بعد، ولا نكتب شيئاً هنا.
   if (cl.isEmpty) {
     final aliases = <String>{exact, patientId.trim()}..remove('');
-    for (final rows in [
-      repos.debts.getAll(),
-      repos.records.getAll(),
-      repos.prosthetics.getAll(),
+    // S2-B — بفهرس patient_id لكلِّ اسمٍ مستعار (لا ثلاثُ getAll).
+    for (final fetch in <List<Map<String, Object?>> Function(String)>[
+      (a) => repos.debts.getByPatientId(a).cast<Map<String, Object?>>(),
+      (a) => repos.records.getByPatientId(a).cast<Map<String, Object?>>(),
+      (a) => repos.prosthetics.getByPatientId(a).cast<Map<String, Object?>>(),
     ]) {
-      for (final row in rows) {
-        if (aliases.contains('${row['patient_id'] ?? ''}'.trim()) &&
-            jsTruthy(row['clinic'])) {
-          cl = '${row['clinic']}';
-          break;
+      for (final alias in aliases) {
+        for (final row in fetch(alias)) {
+          if (jsTruthy(row['clinic'])) {
+            cl = '${row['clinic']}';
+            break;
+          }
         }
+        if (cl.isNotEmpty) break;
       }
       if (cl.isNotEmpty) break;
     }

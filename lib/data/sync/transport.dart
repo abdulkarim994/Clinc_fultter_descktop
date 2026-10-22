@@ -419,3 +419,68 @@ abstract interface class UnifiedPatientSearchTransport {
     int limit = 21,
   });
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+//  S6 — نافذةُ أولِ مزامنةٍ سريعة (`bootstrap_window`، هجرة 0127)
+// ════════════════════════════════════════════════════════════════════════════
+
+/// مؤشّرُ صفحةِ `bootstrap_window`: (مرحلة، مفتاح أ، مفتاح ب). يُمرَّر كما عاد من
+/// الخادم ولا يُفسَّر في العميل.
+class BootstrapCursor {
+  const BootstrapCursor({required this.phase, this.a, this.b});
+
+  final int phase;
+  final String? a;
+  final String? b;
+
+  @override
+  String toString() => 'BootstrapCursor($phase, $a, $b)';
+}
+
+/// صفحةٌ من النافذة. [highWater] ثابتٌ طوالَ الجلسة (يُمرَّر في الصفحات التالية)،
+/// ومنه يبدأ السحبُ العاديّ: `pullChanges(lower: highWater, …)`.
+class BootstrapWindowPage {
+  const BootstrapWindowPage({
+    required this.rows,
+    required this.next,
+    required this.highWater,
+    this.maxTxid,
+    this.maxServerSeq,
+  });
+
+  final List<PullRow> rows;
+
+  /// null = انتهت النافذة.
+  final BootstrapCursor? next;
+
+  bool get hasMore => next != null;
+
+  /// أدنى txid لم يُضمَن ظهورُه في النافذة؛ نقطةُ بدءِ السحب العاديّ.
+  final int highWater;
+  final int? maxTxid;
+  final int? maxServerSeq;
+}
+
+/// يُرمى حين لا يملك الخادمُ `bootstrap_window` (هجرة 0127 غير مطبَّقة): المستدعي
+/// يرجع إلى السحب الكامل القديم — فشلٌ آمن، لا صمت.
+class BootstrapWindowUnavailable implements Exception {
+  const BootstrapWindowUnavailable([this.detail]);
+  final String? detail;
+  @override
+  String toString() => 'BootstrapWindowUnavailable(${detail ?? ''})';
+}
+
+/// قناةُ النافذة. منفصلةٌ كأخواتها (لا تكسر مزيّفاً لا يدعمها). **ترمي** عند
+/// التعذّر ([BootstrapWindowUnavailable] عند غياب الدالة) — «لم أستطع السؤال» لا
+/// يُقرأ «نافذةٌ فارغة».
+abstract interface class BootstrapWindowTransport {
+  /// [since] بصيغة `YYYY-MM-DD`. [highWater] null في الصفحة الأولى ثم قيمةُ
+  /// الصفحة الأولى. [apptSince] اختياريٌّ لنافذة المواعيد وحدها.
+  Future<BootstrapWindowPage> bootstrapWindow({
+    required String since,
+    BootstrapCursor? after,
+    int? highWater,
+    int limit = 1000,
+    String? apptSince,
+  });
+}

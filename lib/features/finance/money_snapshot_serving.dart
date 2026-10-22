@@ -1,0 +1,256 @@
+/// F2 — **خدمةُ اللقطات للشاشات**: التقريرُ السنويُّ وقائمةُ الأرشيف.
+///
+/// المنطقُ الماليُّ لا يتغيّر: كلُّ رقمٍ يأتي إمّا من اللقطة (التي بُنيت بنفس
+/// دوالّ الشاشات — انظر money_snapshots.dart) أو من الحساب الحيّ نفسِه.
+///
+/// القاعدة لكلِّ شهرٍ في السنة ([MoneySnapshotService.serveMonth]):
+///   • ضمن آخر 6 أشهر ⇒ حيٌّ كما هو اليوم.
+///   • أقدمُ + لقطةٌ صالحة ⇒ اللقطة (+ مطابقةٌ ظليةٌ عند التطوير/الاختبار).
+///   • أقدمُ + بلا لقطةٍ + الصفوفُ محلية ⇒ حيٌّ **وبناءُ اللقطة لاحقاً**
+///     (طابورٌ: شهرانِ كحدٍّ أقصى لكلِّ دورةِ مؤقِّت — لا حجبَ للواجهة).
+///   • أقدمُ + الصفوفُ غيرُ محلية ⇒ «يلزم جلب»: نرجع إلى المسار القديم كاملاً
+///     فيُعلَن المدى للافتة التغطية فتجلب الناقص.
+///
+/// مفتاحُ الإطفاء: `app.config.moneySnapshots` (الغائبُ = مُشغَّل · `false` =
+/// حسابٌ كاملٌ كما كان).
+library;
+
+import 'dart:async' show Timer;
+import 'dart:collection' show Queue;
+
+import 'package:flutter/foundation.dart' show kReleaseMode;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/providers.dart';
+import '../../core/error_log.dart' show recordError;
+import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
+import '../../data/sync/money_coverage.dart' show moneyCoverage;
+import '../../data/sync/space_maintenance.dart' show evictedIndex;
+import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
+import '../appointments/appointments_tab.dart' show apptRevProvider;
+import '../archive/month_stats.dart' show MonthData;
+import '../patients/patients_tab.dart' show patientsRevProvider;
+import 'finance_screen.dart' show financeRevProvider;
+import 'money_snapshots.dart';
+import 'profits_logic.dart';
+import 'profits_section.dart' show frozenClinicProfitRows;
+
+typedef JM = Map<String, Object?>;
+
+/// المفتاح مُشغَّلٌ؟ (الغائبُ = نعم.)
+final moneySnapshotsFlagProvider = Provider<bool>(
+    (ref) => moneySnapshotsEnabled(ref.watch(appConfigProvider)));
+
+/// نسبةُ المطابقة الظلية. تتجاوزها الاختباراتُ/القياسُ.
+final moneyShadowRateProvider =
+    Provider<double>((ref) => kReleaseMode ? 0.02 : 1.0);
+
+/// نسبةُ الطبيب كما تحسبها شاشةُ الأرباح (مطفأةُ الميزة ⇒ 0).
+num moneyDoctorPct(Ref ref) {
+  return moneyDoctorPctOf(
+      ref.read(appConfigProvider), ref.read(ratesEnabledProvider));
+}
+
+/// طابورُ بناءِ اللقطات: شهرانِ لكلِّ دورةِ مؤقِّتٍ، ويُلغى بتخلُّص الحاوية.
+class SnapshotBuildQueue {
+  SnapshotBuildQueue(this.svc, {this.perTick = 2});
+  final MoneySnapshotService svc;
+  final int perTick;
+  final Queue<(String, num)> _q = Queue();
+  final Set<String> _pending = {};
+  Timer? _t;
+  bool _disposed = false;
+  int built = 0;
+
+  int get pending => _q.length;
+
+  void enqueue(String month, num pct) {
+    if (_disposed || !_pending.add(month)) return;
+    _q.add((month, pct));
+    _kick();
+  }
+
+  void _kick() {
+    if (_t != null || _disposed || _q.isEmpty) return;
+    _t = Timer(Duration.zero, () {
+      _t = null;
+      if (_disposed) return;
+      drain(perTick);
+      _kick();
+    });
+  }
+
+  /// يبني حتى [max] أشهرٍ الآن (متزامناً). يُعيد ما بُني. للاختبارات أيضاً.
+  int drain(int max) {
+    var n = 0;
+    while (n < max && _q.isNotEmpty) {
+      final (m, pct) = _q.removeFirst();
+      _pending.remove(m);
+      try {
+        // يُعاد الحسابُ على البيانات الحالية لحظةَ التخزين (متزامنٌ بلا
+        // تداخل) ⇒ لا لقطةَ بائدة. ويُتحقَّق مجدداً من الشروط.
+        if (svc.enabled &&
+            svc.isOldMonth(m) &&
+            svc.rowsLocal(m) &&
+            svc.readValid(m, pct) == null) {
+          svc.buildMonth(m, pct);
+          built++;
+        }
+      } catch (e, s) {
+        recordError(e, s, context: 'money_snapshots:build');
+      }
+      n++;
+    }
+    return n;
+  }
+
+  void dispose() {
+    _disposed = true;
+    _t?.cancel();
+    _t = null;
+    _q.clear();
+    _pending.clear();
+  }
+}
+
+/// صفوفُ [month] محليةٌ كاملةً؟ **مغلقةُ الفشل**: أيُّ استثناءٍ ⇒ لا. وفهرسُ
+/// الإخلاء يُستشار دائماً (حتى بلا قناةِ جلب): شهرٌ مُخلى ⇒ غيرُ محلي.
+bool _rowsLocal(Ref ref, String month) {
+  try {
+    final repos = ref.read(reposProvider);
+    final evicted = evictedIndex(repos.db).any((e) => e.month == month);
+    final f = ref.read(apptRangeFetcherProvider);
+    if (f == null) return !evicted; // بلا قناةٍ: المحليُّ كلُّ الحقيقة إلا المُخلى
+    final ctx = ref.read(syncContextProvider);
+    return moneyCoverage(ctx, f, (first: month, last: month)).covered;
+  } catch (_) {
+    return false;
+  }
+}
+
+final moneySnapshotServiceProvider = Provider<MoneySnapshotService>((ref) {
+  final repos = ref.watch(reposProvider);
+  final svc = MoneySnapshotService(
+    repos,
+    enabled: () => ref.read(moneySnapshotsFlagProvider),
+    rowsPresent: (m) => _rowsLocal(ref, m),
+    shadowSampleRate: ref.read(moneyShadowRateProvider),
+    buildOnServe: false,
+  );
+  return svc;
+});
+
+final snapshotBuildQueueProvider = Provider<SnapshotBuildQueue>((ref) {
+  final q = SnapshotBuildQueue(ref.watch(moneySnapshotServiceProvider));
+  ref.onDispose(q.dispose);
+  return q;
+});
+
+/// تقريرُ سنةٍ مخدومٌ + صفوفُ عياداتها.
+typedef YearProfitView = ({
+  YearReport report,
+  List<ClinicProfitRow> clinicRows,
+  int snapshotMonths,
+  int liveMonths,
+});
+
+typedef YearKey = ({String year, num pct});
+
+/// null ⇔ شهرٌ ناقصٌ محلياً يلزم جلبُه (أو المفتاح مطفأ) ⇒ المنادي يستعمل
+/// المسارَ القديم الكامل.
+final yearProfitsProvider = Provider.autoDispose
+    .family<YearProfitView?, YearKey>((ref, key) {
+  if (!ref.watch(moneySnapshotsFlagProvider)) return null;
+  // نفسُ النبضات التي يراقبها المصدرُ الكامل — فلا يُفقد إبطال.
+  ref.watch(patientsRevProvider);
+  ref.watch(financeRevProvider);
+  ref.watch(apptRevProvider);
+  final cfg = ref.watch(appConfigProvider);
+  final svc = ref.watch(moneySnapshotServiceProvider);
+  final queue = ref.watch(snapshotBuildQueueProvider);
+  final ys = svc.serveYear(key.year, key.pct,
+      frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m));
+  for (final m in ys.months) {
+    if (m.source == MoneySource.live && svc.isOldMonth(m.month)) {
+      queue.enqueue(m.month, key.pct);
+    }
+  }
+  final rep = ys.report;
+  if (rep == null) return null;
+  return (
+    report: rep,
+    clinicRows: ys.clinicRows,
+    snapshotMonths:
+        ys.months.where((m) => m.source == MoneySource.snapshot).length,
+    liveMonths: ys.months.where((m) => m.source == MoneySource.live).length,
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════
+//  الأرشيف
+// ═══════════════════════════════════════════════════════════════════════
+
+/// أشهرُ الأرشيف: `DISTINCT` من القاعدة (سجلاتٌ + تركيبات) ∪ أشهرُ اللقطات
+/// الصالحة (أشهرٌ أُخليت صفوفُها). تنازلياً — كـ`monthsOf`.
+List<String> archiveMonthIndex(LocalDb db, MoneySnapshotService svc) {
+  final oc = db.ownerClause();
+  final set = <String>{};
+  for (final t in const ['records', 'prosthetics']) {
+    final rows = db.query(
+        'SELECT DISTINCT substr(date, 1, 7) m FROM $t '
+        "WHERE _deleted = 0 AND date IS NOT NULL AND length(date) >= 7${oc.sql}",
+        oc.params);
+    for (final r in rows) {
+      final m = '${r['m'] ?? ''}';
+      if (m.length == 7) set.add(m);
+    }
+  }
+  final owner = db.getOwnerUid() ?? '';
+  final snaps = db.query(
+      'SELECT DISTINCT month FROM money_snapshots WHERE owner_uid = ? '
+      "AND stale = 0 AND clinic_key = '*'",
+      [owner]);
+  for (final r in snaps) {
+    final m = '${r['month'] ?? ''}';
+    if (m.length == 7) set.add(m);
+  }
+  return set.toList()..sort((a, b) => b.compareTo(a));
+}
+
+/// أرقامُ الأرشيف لكلِّ الأشهر من اللقطات/الحيّ. null لشهرٍ يلزم جلبُه ⇒
+/// يُحذف من القائمة (لا رقمَ ناقصٌ).
+Map<String, MonthData> archiveDataFor(
+    List<String> months, MoneySnapshotService svc, SnapshotBuildQueue queue, num pct) {
+  final out = <String, MonthData>{};
+  for (final m in months) {
+    final s = svc.serveMonth(m, pct);
+    if (s.source == MoneySource.live && svc.isOldMonth(m)) {
+      queue.enqueue(m, pct);
+    }
+    final d = svc.archiveMonth(m, pct, served: s);
+    if (d != null) out[m] = d;
+  }
+  return out;
+}
+
+/// ديونُ تفصيلِ شهرٍ في الأرشيف: ما تُشير إليه سجلاتُ الشهر (من القراءة
+/// المقصورة) ∪ **كلُّ الديون غير المسدَّدة** (قائمةُ الطباعة) ∪ ديونُ تاريخ
+/// الشهر. الديونُ لا تُبرَّد ولا تُقصَّر — هذا مسارٌ مقصورٌ بلا مسحٍ كامل.
+List<JM> archiveDetailDebts(
+    MoneySnapshotService svc, String month, List<JM> referenced) {
+  final db = svc.db;
+  final oc = db.ownerClause();
+  final rows = db.query(
+      'SELECT * FROM debts WHERE _deleted = 0 AND '
+      "(COALESCE(json_extract(data, '\$.status'), '') <> 'paid' "
+      "OR substr(json_extract(data, '\$.date'), 1, 7) = ?)${oc.sql}",
+      [month, ...oc.params]);
+  final byId = <String, JM>{
+    for (final d in referenced) '${d['id']}': d,
+  };
+  for (final r in rows) {
+    final d = parseRowDataInPlace(Map<String, Object?>.from(r));
+    byId.putIfAbsent('${d['id']}', () => d);
+  }
+  return byId.values.toList();
+}

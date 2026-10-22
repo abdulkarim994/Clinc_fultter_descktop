@@ -3,7 +3,7 @@
 /// (توأم حارس المسارات في router/index.js).
 library;
 
-import 'dart:async' show runZonedGuarded, unawaited;
+import 'dart:async' show Timer, runZonedGuarded, unawaited;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +24,7 @@ import 'data/db/db_boot.dart';
 import 'data/db/secure_key_store.dart';
 import 'features/auth/post_login_gate.dart';
 import 'features/desktop/desktop_gate.dart' show isDesktopPlatform;
+import 'features/patients/patients_tab.dart' show patientsRevProvider;
 import 'features/queue/queue_routes.dart' show QueueBoardRouteObserver;
 import 'features/desktop/security/temp_cleaner.dart' show sweepEphemeral;
 import 'features/login/login_screen.dart';
@@ -189,10 +190,28 @@ class _DentalAppState extends ConsumerState<DentalApp> {
   bool _wasGlass = false;
   final _queueRouteObserver = QueueBoardRouteObserver();
 
+  /// FX2 — مؤقّتُ البناء المؤجَّل؛ يُلغى في dispose (لا مؤقّتَ عالقاً).
+  Timer? _paBuildTimer;
+
   @override
   void initState() {
     super.initState();
     _queueRouteObserver.queueBoardVisible.addListener(_onQueueRouteVisibility);
+    // FX2 — بناءُ patient_activity المؤجَّل لقاعدةٍ كبيرة: بعد أول إطار
+    // (القراءةُ تعمل بالمسح القديم حتى ذلك). لا مؤقّتَ إن كان مبنياً.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      try {
+        final repos = ref.read(reposProvider);
+        if (repos.patients.patientActivityBuilt()) return;
+        _paBuildTimer = Timer(const Duration(seconds: 2), () {
+          if (!mounted) return;
+          if (repos.patients.ensurePatientActivityBuilt()) {
+            ref.read(patientsRevProvider.notifier).state++;
+          }
+        });
+      } catch (_) {}
+    });
   }
 
   void _onQueueRouteVisibility() {
@@ -203,6 +222,7 @@ class _DentalAppState extends ConsumerState<DentalApp> {
   void dispose() {
     _queueRouteObserver.queueBoardVisible.removeListener(_onQueueRouteVisibility);
     _queueRouteObserver.dispose();
+    _paBuildTimer?.cancel();
     super.dispose();
   }
 

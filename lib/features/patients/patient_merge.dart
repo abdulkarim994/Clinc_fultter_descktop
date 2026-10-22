@@ -46,7 +46,11 @@ MergePreview previewMerge(
   required String into,
 }) {
   try {
-    final selection = PatientIdentitySelection(repos);
+    final selection = PatientIdentitySelection(
+      repos,
+      names: [from, into],
+      ids: [from, into],
+    );
     final a = selection.resolve(from, allowLegacy: true);
     final b = selection.resolve(into, allowLegacy: true);
     final perTable = <String, int>{};
@@ -196,7 +200,11 @@ enum MergeOutcome {
           if (subscriptionReadOnly(repos.db)) {
             throw const SubscriptionReadOnlyException();
           }
-          final selection = PatientIdentitySelection(repos);
+          final selection = PatientIdentitySelection(
+            repos,
+            names: [from, into],
+            ids: [from, into],
+          );
           final a = selection.resolve(from, allowLegacy: true);
           final b = selection.resolve(into, allowLegacy: true);
           if (a == null || b == null) {
@@ -391,7 +399,11 @@ enum UnmergeOutcome {
     }
   }
   final linked = snap['linked'] as Map;
-  final selection = PatientIdentitySelection(repos);
+  final selection = PatientIdentitySelection(
+    repos,
+    names: ['${from['name']}', '${into['name']}'],
+    ids: [fromId, intoId],
+  );
   // Preflight EVERY live child before any registry/config/child mutation.
   for (final table in identityLinkedTables) {
     if (selection.tables[table]!.any(
@@ -566,7 +578,11 @@ String mergePreviewFingerprint(
           cell(r['file_code']),
           cell(r['_mod']),
         ].join('|');
-  final selection = PatientIdentitySelection(repos);
+  final selection = PatientIdentitySelection(
+    repos,
+    names: [from, into],
+    ids: [from, into],
+  );
   JMap? a, b;
   try {
     a = selection.resolve(from, allowLegacy: true)?.cast<String, Object?>();

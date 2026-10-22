@@ -53,6 +53,7 @@ import '../../appointments/appointments_range.dart'
         ApptWeekLoader,
         apptPendingUpload,
         apptPushAckBridgeProvider;
+import '../../appointments/appointments_table.dart' show apptRowsForRange;
 import '../../appointments/appointments_logic.dart'
     show
         JMap,
@@ -407,8 +408,9 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     // م164 — تبويب العيادة يفلتر الجدولة أيضاً (توأم فلترة القائمة).
     final weekRepos = ref.watch(reposProvider);
     final mergedMap = buildApptMap(
-      appointments: weekRepos.appointments
-          .getByDateRange(_ymd(_weekStart), _ymd(weekEnd)),
+      // FX2 — بالنطاق دائماً (أسبوعٌ أقدم من اليوم−31 يُعرض بصفوفه).
+      appointments: apptRowsForRange(
+          weekRepos.appointments, _ymd(_weekStart), _ymd(weekEnd)),
       // م470 — الصفوفُ الحاملةُ موعداً وحدَها (`buildApptMap` لا يأخذ غيرَها).
       records: ref.watch(apptFlaggedTablesProvider).records,
       prosthetics: ref.watch(apptFlaggedTablesProvider).prosthetics,
@@ -1600,9 +1602,15 @@ class _ApptCardWidgetState extends State<_ApptCardWidget> {
                       // م-مرحلة6 — كُتب محلياً ولم يُقِرّه الخادم بعد.
                       if (apptPendingUpload(a)) ...[
                         const SizedBox(width: 2),
-                        ApptPendingBadge(
-                          key: Key('appt-week-pending-${a['id']}'),
-                          compact: true,
+                        // تنكمش في البطاقة الضيقة بدل تجاوز عرضها.
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: ApptPendingBadge(
+                              key: Key('appt-week-pending-${a['id']}'),
+                              compact: true,
+                            ),
+                          ),
                         ),
                       ],
                       ],

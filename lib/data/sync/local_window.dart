@@ -1,0 +1,577 @@
+/// H5 — **المُخلي التلقائي للنافذة المحلية** (آخر 6 أشهر).
+///
+/// يُخلي شهراً شهراً (سجلات · تركيبات · مصروفات) الأشهرَ الأقدمَ من النافذة،
+/// بعد أن تُبنى **لقطةُ مال صالحة** لذلك الشهر داخل المعاملة نفسها. القاعدة
+/// الحاكمة: **عند الشك لا حذف**.
+///
+/// * الشروط (كلها): المفتاح `localWindow` (غياب = تشغيل · `false` = إطفاء ·
+///   أيُّ نوعٍ آخر = إطفاء) يُعاد قراءته قبل **كل شهر وكل دفعة** · آخر مزامنة
+///   ناجحة · لا معلّق للدفع · خمول · مرور [minUptime] على الإقلاع · التاريخ
+///   مسحوبٌ كاملاً.
+/// * لا يُحذف أبداً: `_dirty=1` (عموداً أو كتلة) · ما في `sync_queue` · ما بلا
+///   `server_seq` · سجلٌّ/تركيبةٌ مرتبطةٌ بدينٍ **مفتوح** (متبقٍّ > 0.01 من
+///   `recomputeDebts`) · أصلُ الدين ودفعاتُه حين يفتقد دينُها محلياً · سجلُّ
+///   تحليلٍ `incomeDate` له داخل النافذة · ما ثُبّت (pin) في 24 ساعة.
+/// * الديون نفسُها لا تُخلى إطلاقاً (مفتوحةً أو مسدّدة) — أكثرُ أماناً من
+///   المطلوب؛ حجمُها صغير.
+/// * الفهرس: `clinical.evicted.v1` (تقرؤه التغطيةُ ⇒ الشهرُ «غيرُ مغطّى» ⇒
+///   جلبٌ) + `window.evicted.v1` (قائمة أشهر YYYY-MM لهذا المُخلي).
+/// * المواعيد لا تُمسّ (لا مسارَ استرجاعٍ لها — انظر التقرير).
+library;
+
+import 'dart:convert';
+
+import '../../core/utils/js_compat.dart' show jsNumOr0, jsTruthy;
+import '../db/local_db.dart';
+import '../repositories/repositories.dart' show Repositories;
+import 'db_sync.dart' show getMetaValue, setMetaValue;
+import 'merge/recompute.dart' show recomputeDebts;
+import 'space_maintenance.dart'
+    show EvictedMonth, addEvictedIndexInTx;
+
+const String kWindowEvictedKey = 'window.evicted.v1';
+const String kWindowPinnedKey = 'window.pinned.v1';
+const Duration kWindowPinTtl = Duration(hours: 24);
+const int kWindowChunk = 500;
+const String kWindowFlag = 'localWindow';
+const List<String> kWindowEntities = ['records', 'prosthetics', 'expenses'];
+
+/// قرارُ المالك (2026-10-22): الإخلاءُ **مطفأٌ افتراضياً** في النسخ التجريبية
+/// حتى يُجرَّب على هاتفٍ حقيقي. يعمل فقط بـ`localWindow: true` صريحاً؛
+/// الغيابُ أو أيُّ قيمةٍ أخرى ⇒ مطفأ.
+bool localWindowEnabled(Map<String, Object?>? config) {
+  if (config == null) return false;
+  return config[kWindowFlag] == true;
+}
+
+/// يثبّت أشهراً مجلوبةً من إعادة الإخلاء 24 ساعة.
+void pinMonthsFromEviction(LocalDb db, String entity, Iterable<String> months,
+    {DateTime? now}) {
+  final map = _readPins(db);
+  final exp = (now ?? DateTime.now()).add(kWindowPinTtl).millisecondsSinceEpoch;
+  for (final m in months) {
+    map['$entity|$m'] = exp;
+  }
+  setMetaValue(db, kWindowPinnedKey, jsonEncode(map));
+}
+
+Map<String, int> _readPins(LocalDb db) {
+  try {
+    final raw = '${getMetaValue(db, kWindowPinnedKey) ?? ''}';
+    if (raw.isEmpty || raw == 'null') return <String, int>{};
+    return {
+      for (final e in (jsonDecode(raw) as Map).entries)
+        '${e.key}': (e.value as num).toInt()
+    };
+  } catch (_) {
+    return <String, int>{};
+  }
+}
+
+/// أشهرُ الإخلاء المسجَّلة لهذا المُخلي.
+List<String> windowEvictedMonths(LocalDb db) {
+  try {
+    final raw = '${getMetaValue(db, kWindowEvictedKey) ?? ''}';
+    if (raw.isEmpty || raw == 'null') return <String>[];
+    return [for (final e in (jsonDecode(raw) as List)) '$e'];
+  } catch (_) {
+    return <String>[];
+  }
+}
+
+class LocalWindowReport {
+  LocalWindowReport(this.stopped);
+  /// '' اكتمل · disabled · not_synced · pending · busy · boot · no_history · error
+  String stopped;
+  final Map<String, int> deleted = {};
+  final List<String> months = [];
+  int snapshotsBuilt = 0;
+  int tombstonesPruned = 0, conflictsPruned = 0;
+  int get totalDeleted => deleted.values.fold(0, (a, b) => a + b);
+}
+
+class _Abort implements Exception {
+  _Abort(this.why);
+  final String why;
+}
+
+/// م82 — منفذُ اللقطات: طبقةُ البيانات لا تستورد من features؛ التطبيقُ يحقن
+/// خدمةَ اللقطات المالية (features/finance/money_snapshots.dart) عبر هذا العقد.
+abstract class MonthSnapshotPort {
+  String windowStartMonth();
+
+  /// يُرجع true إن وُجدت لقطةٌ صالحةٌ للشهر بهذه النسبة.
+  bool hasValid(String month, num doctorPct);
+
+  void build(String month, num doctorPct);
+
+  T runWithTriggersSuspended<T>(T Function() body);
+}
+
+/// يصنع منفذاً لنافذةٍ بحجمٍ وساعةٍ معيّنين.
+typedef MonthSnapshotPortFactory = MonthSnapshotPort Function(
+    {required int windowMonths, required DateTime Function() now});
+
+class LocalWindowEvictor {
+  LocalWindowEvictor(
+    this.repos, {
+    required this.snapshots,
+    required this.config,
+    required this.lastSyncOk,
+    required this.pendingPush,
+    required this.fullHistory,
+    this.isIdle,
+    DateTime Function()? now,
+    DateTime? bootAt,
+    this.minUptime = const Duration(seconds: 120),
+    this.windowMonths = 6,
+    this.chunk = kWindowChunk,
+    this.doctorPct,
+    this.beforeChunk,
+    this.canRestore,
+    this.onMonthEvicted,
+  })  : _now = now ?? DateTime.now,
+        _bootAt = bootAt ?? (now ?? DateTime.now)();
+
+  final Repositories repos;
+  LocalDb get db => repos.db;
+
+  /// منفذُ اللقطات المحقون (انظر [MonthSnapshotPort]).
+  final MonthSnapshotPortFactory snapshots;
+  MonthSnapshotPort _port() => snapshots(windowMonths: windowMonths, now: _now);
+
+  /// يُقرأ قبل كل دفعة (مفتاح الإطفاء).
+  final Map<String, Object?> Function() config;
+  final bool Function() lastSyncOk;
+  final int Function() pendingPush;
+  final bool Function() fullHistory;
+  final bool Function()? isIdle;
+  final DateTime Function() _now;
+  final DateTime _bootAt;
+  final Duration minUptime;
+  final int windowMonths;
+  final int chunk;
+  final num Function()? doctorPct;
+
+  /// هل توجد قناةُ جلبٍ (تُسترجع منها الأشهرُ المُخلاة)؟ false ⇒ لا إخلاء.
+  /// null (اختبارات) ⇒ مسموح.
+  final bool Function()? canRestore;
+
+  /// بعد كلِّ شهرٍ أُخلي: نبضُ كلِّ مراجع البيانات لتتحدّث الشاشاتُ المفتوحة.
+  final void Function(String month)? onMonthEvicted;
+
+  /// خطّافُ اختبار: يُنادى قبل كل دفعة حذف (داخل المعاملة).
+  final void Function(String entity, String month)? beforeChunk;
+
+  bool _running = false;
+  int _lastUserMs = 0;
+
+  /// يُنادى من الواجهة عند أي نشاط مستخدم (اختياري).
+  void noteUserActivity() => _lastUserMs = _now().millisecondsSinceEpoch;
+
+  bool _flagOn() {
+    try {
+      return localWindowEnabled(config());
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// نسبةُ الطبيب = نفسُ قاعدة المال (provider يمرّر moneyDoctorPctOf).
+  /// فشلُ القراءة ⇒ إيقافٌ (لا افتراضَ 50 صامت).
+  num _pct() {
+    try {
+      return doctorPct?.call() ?? 50;
+    } catch (_) {
+      throw _Abort('error');
+    }
+  }
+
+  /// أولُ شهر داخل النافذة (`YYYY-MM`).
+  String windowStart() => _port().windowStartMonth();
+
+  /// 🔴 **المدخل الوحيد**: يُنادى عند الخمول (لا في الإقلاع).
+  Future<LocalWindowReport> onIdle() async {
+    if (_running) return LocalWindowReport('busy');
+    _running = true;
+    try {
+      return await _run();
+    } catch (_) {
+      return LocalWindowReport('error');
+    } finally {
+      _running = false;
+    }
+  }
+
+  String? _gate() {
+    if (!_flagOn()) return 'disabled';
+    try {
+      if (canRestore != null && !canRestore!()) return 'no_fetcher';
+    } catch (_) {
+      return 'no_fetcher';
+    }
+    if (_now().difference(_bootAt) < minUptime) return 'boot';
+    if (!lastSyncOk()) return 'not_synced';
+    if (pendingPush() != 0 || _queuePending() != 0) return 'pending';
+    if (!fullHistory()) return 'no_history';
+    if (_lastUserMs != 0 &&
+        _now().millisecondsSinceEpoch - _lastUserMs < 30000) {
+      return 'busy';
+    }
+    try {
+      if (isIdle != null && !isIdle!()) return 'busy';
+    } catch (_) {
+      return 'busy';
+    }
+    return null;
+  }
+
+  int _queuePending() {
+    try {
+      return (db.queryFirst(
+                  "SELECT COUNT(*) c FROM sync_queue WHERE IFNULL(status,'pending') <> 'done'")?['c']
+              as num?)
+          ?.toInt() ??
+          1;
+    } catch (_) {
+      return 1; // شك ⇒ لا حذف
+    }
+  }
+
+  Future<LocalWindowReport> _run() async {
+    final g = _gate();
+    if (g != null) return LocalWindowReport(g);
+    final rep = LocalWindowReport('');
+    _prune(rep);
+    final start = windowStart();
+    final months = _candidateMonths(start);
+    for (final m in months) {
+      await Future<void>.delayed(Duration.zero);
+      final g2 = _gate();
+      if (g2 != null) {
+        rep.stopped = g2;
+        break;
+      }
+      try {
+        final n = _evictMonth(m, start, rep);
+        if (n > 0) {
+          rep.months.add(m);
+          try {
+            onMonthEvicted?.call(m);
+          } catch (_) {}
+        }
+      } on _Abort catch (a) {
+        rep.stopped = a.why;
+        break;
+      } catch (_) {
+        rep.stopped = 'error';
+        break;
+      }
+    }
+    return rep;
+  }
+
+  List<String> _candidateMonths(String start) {
+    final set = <String>{};
+    for (final t in kWindowEntities) {
+      final oc = db.ownerClause();
+      for (final r in db.query(
+          "SELECT DISTINCT substr(date,1,7) m FROM $t WHERE _deleted = 0 "
+          "AND date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]*' "
+          'AND substr(date,1,7) < ?${oc.sql}',
+          [start, ...oc.params])) {
+        set.add('${r['m']}');
+      }
+    }
+    return set.toList()..sort();
+  }
+
+  // ── الديون المفتوحة (نفسُ قاعدة recomputeDebts) ─────────────────────────
+
+  /// (مفتوحة: معرّفاتُ الدين + معرّفاتُ السجلات/التراكيب المرتبطة بها،
+  ///  معرّفاتُ كلِّ الديون المحلية).
+  ({Set<String> openDebtIds, Set<String> linked, Set<String> allDebtIds})
+      _debtSets() {
+    final open = <String>{}, linked = <String>{}, all = <String>{};
+    for (final raw in db.query('SELECT * FROM debts WHERE _deleted = 0')) {
+      final d = parseRowDataInPlace(Map<String, Object?>.from(raw));
+      final id = '${d['id']}';
+      all.add(id);
+      final rc = recomputeDebts(Map<String, Object?>.from(d));
+      final rem = jsNumOr0(rc['remaining']);
+      if (rem > 0.01) {
+        open.add(id);
+        void add(Object? v) {
+          if (v != null && '$v'.isNotEmpty && '$v' != 'null') linked.add('$v');
+        }
+
+        add(d['recordId']);
+        add(d['prostheticId']);
+        add(d['record_id']);
+        final ins = d['installments'];
+        if (ins is List) {
+          for (final i in ins) {
+            if (i is Map) {
+              add(i['recordId']);
+              add(i['prostheticId']);
+            }
+          }
+        }
+      }
+    }
+    return (openDebtIds: open, linked: linked, allDebtIds: all);
+  }
+
+  Set<String> _queued(String table) {
+    final out = <String>{};
+    try {
+      for (final r in db.query(
+          'SELECT record_id FROM sync_queue WHERE table_name = ?', [table])) {
+        out.add('${r['record_id']}');
+      }
+    } catch (_) {
+      // لا نعرف ⇒ نمنع كل شيء
+      throw _Abort('error');
+    }
+    return out;
+  }
+
+  bool _truthy(Object? v) =>
+      v == true || (v is num && v != 0) || v == '1' || v == 'true';
+
+  /// معرّفاتُ صفوفٍ **قابلةٌ للحذف** في (جدول، شهر) — تُحسب داخل المعاملة.
+  List<String> _plan(String table, String month, String windowStart,
+      ({Set<String> openDebtIds, Set<String> linked, Set<String> allDebtIds}) ds,
+      Set<String> queued) {
+    final oc = db.ownerClause();
+    final out = <String>[];
+    final rows = db.query(
+        'SELECT * FROM $table WHERE _deleted = 0 AND IFNULL(_dirty,0) = 0 '
+        'AND server_seq IS NOT NULL AND server_seq > 0 '
+        'AND substr(date,1,7) = ?${oc.sql}',
+        [month, ...oc.params]);
+    for (final raw in rows) {
+      final id = '${raw['id']}';
+      if (queued.contains(id)) continue;
+      if (ds.linked.contains(id)) continue;
+      Map<String, Object?> r;
+      try {
+        r = parseRowDataInPlace(Map<String, Object?>.from(raw));
+      } catch (_) {
+        continue; // كتلة فاسدة ⇒ تبقى
+      }
+      if (_truthy(r['_dirty'])) continue;
+      if (table == 'expenses') {
+        // سحوباتُ الرواتب (salaryWithdrawnThrough تجمع كلَّ التاريخ) وأيُّ
+        // مصروفٍ مرتبطٍ بموظف: لا إخلاء أبداً.
+        final cat = '${r['category'] ?? raw['category'] ?? ''}';
+        final emp = r['employee_id'] ?? r['employeeId'] ?? raw['employee_id'];
+        if (cat == 'salary_withdrawal' ||
+            (emp != null && '$emp'.isNotEmpty && '$emp' != 'null')) {
+          continue;
+        }
+      }
+      if (table == 'records' || table == 'prosthetics') {
+        // سجلٌّ يحمل موعداً (يغذّي التقويم): يبقى ما لم يكن موعدُه أقدمَ من
+        // اليوم-31. موعدٌ غيرُ مقروء ⇒ يبقى.
+        if (jsTruthy(r['appointment']) && !_apptOlderThanCutoff(r['appointment'])) {
+          continue;
+        }
+      }
+      if (table == 'records') {
+        final debtId = r['debtId'] ?? r['_debtId'];
+        final hasDebtRef = debtId != null && '$debtId'.isNotEmpty;
+        if (hasDebtRef) {
+          // مرتبطٌ بمفتوح ⇒ يبقى. بدينٍ غائبٍ محلياً ⇒ يبقى (لا نعرف).
+          if (ds.openDebtIds.contains('$debtId') ||
+              !ds.allDebtIds.contains('$debtId')) {
+            continue;
+          }
+        }
+        if (_truthy(r['isDebt']) && !ds.allDebtIds.contains(id) ) {
+          // أصلُ دَين لا نجد دَينَه مرتبطاً بنا: نحتاط.
+          if (!_hasPaidDebtFor(id, ds)) continue;
+        }
+        final inc = '${r['incomeDate'] ?? ''}';
+        if (inc.compareTo(windowStart) >= 0 && inc.isNotEmpty) continue;
+      } else if (table == 'prosthetics') {
+        if (_truthy(r['isDebt']) && !_hasPaidDebtFor(id, ds)) continue;
+      }
+      out.add(id);
+    }
+    return out;
+  }
+
+  bool _apptOlderThanCutoff(Object? a) {
+    try {
+      var v = a;
+      if (v is Map) v = v['date'] ?? v['appointment'];
+      final s = '$v';
+      if (s.length < 10) return false;
+      final d = DateTime.tryParse(s.substring(0, 10));
+      if (d == null) return false;
+      final n = _now();
+      final cutoff =
+          DateTime(n.year, n.month, n.day).subtract(const Duration(days: 31));
+      return d.isBefore(cutoff);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// هل لهذا السجلّ/التركيبة دينٌ **محلي مسدَّد** يشير إليه؟ (وإلا نحتاط.)
+  bool _hasPaidDebtFor(String id, dynamic ds) {
+    for (final raw in db.query(
+        "SELECT * FROM debts WHERE _deleted = 0 AND (data LIKE ? )",
+        ['%$id%'])) {
+      final d = parseRowDataInPlace(Map<String, Object?>.from(raw));
+      if ('${d['recordId']}' == id || '${d['prostheticId']}' == id) {
+        return !(ds.openDebtIds as Set<String>).contains('${d['id']}');
+      }
+    }
+    return false;
+  }
+
+  /// يُخلي شهراً **في معاملة واحدة**. يعيد عددَ المحذوف.
+  int _evictMonth(String month, String windowStart, LocalWindowReport rep) {
+    final svc = _port();
+    final already = {
+      for (final e in _evictedNow()) '${e.entity}|${e.month}'
+    };
+    final pins = _readPins(db);
+    final nowMs = _now().millisecondsSinceEpoch;
+    var total = 0;
+    db.transaction(() {
+      // (1) لقطةٌ صالحة بصفوفٍ **كاملةِ الحضور**: شهرٌ مفهرسٌ كمُخلى جزئياً لا
+      // يُبنى منه (صفوفه ناقصة) — يُجلب أولاً.
+      final partial = kWindowEntities.any((e) => already.contains('$e|$month'));
+      if (partial) return;
+      final pinned = kWindowEntities.any((e) {
+        final x = pins['$e|$month'];
+        return x != null && x > nowMs;
+      });
+      if (pinned) return;
+      final pct = _pct();
+      if (!svc.hasValid(month, pct)) {
+        svc.build(month, pct);
+        rep.snapshotsBuilt++;
+      }
+      if (!svc.hasValid(month, pct)) throw _Abort('error');
+      final ds = _debtSets();
+      final del = <String, List<String>>{};
+      for (final t in kWindowEntities) {
+        del[t] = _plan(t, month, windowStart, ds, _queued(t));
+      }
+      if (del.values.every((l) => l.isEmpty)) return;
+      // (4) المحفّزات موقوفةٌ داخل المعاملة وحدَها.
+      svc.runWithTriggersSuspended(() {
+        final idx = <EvictedMonth>[];
+        for (final t in kWindowEntities) {
+          final ids = del[t]!;
+          if (ids.isEmpty) continue;
+          for (var i = 0; i < ids.length; i += chunk) {
+            if (!_flagOn()) throw _Abort('disabled');
+            beforeChunk?.call(t, month);
+            final part = ids.sublist(
+                i, i + chunk > ids.length ? ids.length : i + chunk);
+            final ph = List.filled(part.length, '?').join(',');
+            db.execute(
+                'DELETE FROM $t WHERE id IN ($ph) AND _deleted = 0 '
+                'AND IFNULL(_dirty,0) = 0',
+                part);
+            final n = ((db.queryFirst('SELECT changes() n')?['n']) as num?)
+                    ?.toInt() ??
+                -1;
+            if (n != part.length) {
+              throw StateError('local-window: expected ${part.length} got $n');
+            }
+            // (3) shadow:* لما حُذف.
+            db.execute(
+                "DELETE FROM sync_meta WHERE key IN "
+                "(${List.filled(part.length, '?').join(',')})",
+                [for (final id in part) 'shadow:$t:$id']);
+            total += n;
+            rep.deleted[t] = (rep.deleted[t] ?? 0) + n;
+          }
+          idx.add((entity: t, month: month));
+        }
+        // (5) الفهارس — في المعاملة نفسِها.
+        addEvictedIndexInTx(db, idx);
+        final cur = windowEvictedMonths(db);
+        if (!cur.contains(month)) {
+          cur.add(month);
+          cur.sort();
+          setMetaValue(db, kWindowEvictedKey, jsonEncode(cur));
+        }
+      });
+    });
+    return total;
+  }
+
+  List<EvictedMonth> _evictedNow() {
+    try {
+      final raw = '${getMetaValue(db, 'clinical.evicted.v1') ?? ''}';
+      if (raw.isEmpty || raw == 'null') return const [];
+      final out = <EvictedMonth>[];
+      for (final s in (jsonDecode(raw) as List)) {
+        final k = '$s';
+        final i = k.indexOf('|');
+        if (i > 0) out.add((entity: k.substring(0, i), month: k.substring(i + 1)));
+      }
+      return out;
+    } catch (_) {
+      throw _Abort('error'); // فهرسٌ فاسد ⇒ لا نكتب فوقه
+    }
+  }
+
+  // ── تقليم ───────────────────────────────────────────────────────────────
+
+  void _prune(LocalWindowReport rep) {
+    try {
+      db.execute(
+          "DELETE FROM conflict_log WHERE created_at < datetime('now','-90 days')");
+      rep.conflictsPruned =
+          ((db.queryFirst('SELECT changes() n')?['n']) as num?)?.toInt() ?? 0;
+    } catch (_) {}
+    for (final t in const [
+      'records',
+      'prosthetics',
+      'expenses',
+    ]) {
+      try {
+        // شواهدُ الحذف: _deleted=1 غير متسخة، أقدم من 30 يوماً، أُرسلت للخادم.
+        final cutoff = _now()
+            .subtract(const Duration(days: 30))
+            .toUtc()
+            .toIso8601String()
+            .substring(0, 19)
+            .replaceFirst('T', ' ');
+        final ids = [
+          for (final r in db.query(
+              'SELECT id FROM $t WHERE _deleted = 1 AND IFNULL(_dirty,0) = 0 '
+              'AND server_seq IS NOT NULL AND server_seq > 0 '
+              'AND IFNULL(updated_at, created_at) < ? '
+              'AND id NOT IN (SELECT record_id FROM sync_queue WHERE table_name = ? AND record_id IS NOT NULL)',
+              [cutoff, t]))
+            '${r['id']}',
+        ];
+        for (var i = 0; i < ids.length; i += chunk) {
+          final part =
+              ids.sublist(i, i + chunk > ids.length ? ids.length : i + chunk);
+          final svc = _port();
+          db.transaction(() => svc.runWithTriggersSuspended(() {
+            // صفٌّ محذوفٌ منطقياً أصلاً خارج الأرقام ⇒ لا إبطال للقطة.
+            db.execute(
+                'DELETE FROM $t WHERE id IN (${List.filled(part.length, '?').join(',')}) '
+                'AND _deleted = 1 AND IFNULL(_dirty,0) = 0',
+                part);
+            db.execute(
+                'DELETE FROM sync_meta WHERE key IN (${List.filled(part.length, '?').join(',')})',
+                [for (final id in part) 'shadow:$t:$id']);
+          }));
+          rep.tombstonesPruned += part.length;
+        }
+      } catch (_) {/* أفضلُ جهد — لا حذفَ عند الشك */}
+    }
+  }
+}

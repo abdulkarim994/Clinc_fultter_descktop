@@ -50,7 +50,7 @@ import '../../patients/patients_tab.dart'
         addVisitDraftProvider,
         clinicCardsKeyOf,
         clinicCardsProvider,
-        clinicQueryRowsProvider,
+        clinicQueryTopRowsProvider,
         clinicRowsProvider,
         clinicsPageKeyOf,
         clinicsPageRowsProvider,
@@ -59,6 +59,7 @@ import '../../patients/patients_tab.dart'
         patientsRevProvider,
         patientRenameSource,
         triHistoryCandidates;
+import '../../patients/patient_scope_rows.dart' show patientScopedRows;
 import '../../patients/scoped_list_rows.dart' show useScopedClinicQuery;
 import '../../../data/search/patient_search_session.dart'
     show PatientSearchSession;
@@ -332,7 +333,12 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       rows = <ClinicPatientRow>[
         for (final c in scope)
           if (scopedQuery)
-            ...ref.watch(clinicQueryRowsProvider((clinic: c, query: _query)))
+            ...ref.watch(clinicQueryTopRowsProvider((
+              clinic: c,
+              query: _query,
+              debtOnly: _debtOnly,
+              showArchived: _showArchived,
+            )))
           else
             ...ref.watch(clinicRowsProvider(c)),
       ];
@@ -500,16 +506,14 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final repos = ref.read(reposProvider);
     // م-عزل الهوية — التعبئة من صفوف هذه الهوية وحدها (لا هاتف السميّ).
     // م181 — بالحلّال الموروث (دفعة/دين بلا هاتف يتبعان أصلهما).
-    final idIdx = IdentityIndex(
-      repos.records.getAll(),
-      repos.prosthetics.getAll(),
-      repos.debts.getAll(),
-    );
+    // S2-B — صفوفُ هذا المريض وروابطُها فقط (لا ستُّ قراءاتٍ كاملة).
+    final scope = patientScopedRows(repos, name: p.agg.name);
+    final idIdx = IdentityIndex(scope.records, scope.prosthetics, scope.debts);
     final all =
         [
-              ...repos.records.getAll(),
-              ...repos.prosthetics.getAll(),
-              ...repos.debts.getAll(),
+              ...scope.records,
+              ...scope.prosthetics,
+              ...scope.debts,
             ]
             .where(
               (r) =>

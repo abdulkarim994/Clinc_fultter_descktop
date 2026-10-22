@@ -58,6 +58,14 @@ CREATE TABLE IF NOT EXISTS appointments (
 
 CREATE INDEX IF NOT EXISTS idx_appts_date ON appointments(date);
 CREATE INDEX IF NOT EXISTS idx_appts_patient ON appointments(patient_name);
+-- A1 — فهرسُ تعبيرٍ على مجموعة التكرار (المواعيد الدورية) داخل الكتلة، على
+-- نفس التعبير حرفياً الذي يستعمله `getByRepeatGroup` (بنمط idx_debts_data_date).
+-- FX2 — بحارس json_valid (كتلةٌ فاسدةٌ تعطي NULL بدل أن تُفشل CREATE INDEX
+-- أو الإدراجَ، فيتوقّف بقيةُ السكربت). الفهرسُ القديمُ بلا حارسٍ يُسقَط،
+-- والاستعلامُ في `getByRepeatGroup` بالتعبير نفسه حرفياً.
+DROP INDEX IF EXISTS idx_appts_repeat_group;
+CREATE INDEX IF NOT EXISTS idx_appts_repeat_group_v2
+  ON appointments((CASE WHEN json_valid(data) THEN json_extract(data, '\$.repeatGroup') END));
 
 CREATE TABLE IF NOT EXISTS xrays (
   id TEXT PRIMARY KEY,
@@ -551,4 +559,156 @@ List<String> ftsStatements() {
          DELETE FROM patients_fts WHERE rowid = old.rowid;
        END;''',
   ];
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  S4 — لقطاتُ المال الشهرية (محليةٌ فقط · لا تُزامَن أبداً)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// ثابتُ نسخةِ الحساب. يُرفع عند أيِّ تغييرِ صيغةٍ في profits_logic /
+/// treasury_logic / month_stats فتسقط كلُّ اللقطاتِ القديمة (تُعدّ قديمة).
+/// (يُقرأ أيضاً في [MoneySnapshotService] — مصدرٌ واحد.)
+const int kMoneySnapshotCalcVersion = 1;
+
+/// جدولا اللقطات + محفِّزاتُ الإبطال. **تُشغَّل بعد الهجرات** (أعمدةُ
+/// `records.payment/debtId` الساخنة تُضاف بالهجرة، ومحفّزٌ يشير إلى عمودٍ
+/// غائبٍ يُفسد كلَّ كتابة) — لذلك تُستدعى من `runMigrations` لا من [schemaSql]
+/// (الذي يبقى نسخةً حرفيةً من الأصل).
+///
+/// ## قرارات الإبطال (الأمانُ أولاً)
+///
+/// * الإبطالُ **للشهر كلِّه بكلِّ مفاتيحه** (`*` وكلُّ العيادات) — خشنٌ عمداً.
+/// * `records`: تاريخُ الصفّ **القديمُ والجديد** + شهرُ `incomeDate` (إيرادُ
+///   التحاليل يُحتسب بيوم الدخل) القديمُ والجديد.
+/// * `debts`: لا يتغيّر رقمٌ مخزَّنٌ إلا بتغيّر `type` (isProsDebtPay) أو
+///   الحذف/الإدراج/تاريخ الدَّين؛ والمتبقّي `debtRem` **لا يُخزَّن أصلاً**
+///   فدفعةٌ جديدةٌ لا تُبطل شيئاً. ويُبطَل **كلُّ شهرٍ فيه سجلٌّ يشير إلى الدَّين**
+///   (`records.debtId`) ولو بعيداً عن تاريخه.
+/// * تغييرُ النسبةِ الحيّة `doctorPct` لا محفّزَ له: كلُّ لقطةٍ تحمل النسبةَ
+///   التي بُنيت بها و`uses_fallback`، وتُرفض عند القراءة إن اختلفت النسبةُ
+///   الحاليةُ والصفوفُ تعتمد عليها (انظر MoneySnapshotService.readValid).
+/// * `money_snapshot_ctl.suspend`: لا يُرفع إلا داخل معاملةِ إخلاءٍ مستقبلية
+///   عبر `MoneySnapshotService.runWithTriggersSuspended` (يرفض خارج معاملة).
+/// جدولُ التحكّم (علم التوقيف). يُنشأ **قبل** أيِّ محفّزٍ يقرؤه (patient_activity
+/// ومحفّزات اللقطات) — وإلا فشلت كتابةُ الصفوف.
+List<String> moneySnapshotCtlStatements() => const [
+      '''CREATE TABLE IF NOT EXISTS money_snapshot_ctl (
+  k TEXT PRIMARY KEY,
+  v INTEGER
+) WITHOUT ROWID;''',
+      // فكُّ التعليق: لا يبقى توقيفٌ عالقٌ من انهيارٍ سابق.
+      "INSERT OR REPLACE INTO money_snapshot_ctl(k, v) VALUES ('suspend', 0);",
+    ];
+
+/// أسماءُ محفّزات اللقطات المتوقَّعة (يتحقّق منها readValid).
+List<String> moneySnapshotTriggerNames() => [
+      for (final s in moneySnapshotStatements())
+        if (RegExp(r'CREATE TRIGGER IF NOT EXISTS (\w+)').firstMatch(s)
+            case final m?)
+          m.group(1)!,
+    ];
+
+List<String> moneySnapshotStatements() {
+  // محرفٌ مفرَد: شهرُ تاريخِ العمود ( YYYY-MM ).
+  String m(String col) => 'substr($col,1,7)';
+  // شهرُ حقلٍ داخل الكتلة، بحارس json_valid (json_extract يرمي على JSON فاسد
+  // وكان سيُسقط كتابةَ الصفّ نفسِها).
+  String jm(String row, String path) =>
+      "substr(CASE WHEN json_valid($row.data) THEN json_extract($row.data,'\$.$path') END,1,7)";
+  const notSuspended =
+      "(SELECT v FROM money_snapshot_ctl WHERE k='suspend') IS NOT 1";
+  const upd = 'UPDATE money_snapshots SET stale = 1 WHERE stale = 0 AND ';
+
+  // الصفُّ يمسّ المال إن تغيّر أيٌّ من هذه الأعمدة أو الكتلة.
+  String changed(List<String> cols) => [
+        for (final c in cols) 'OLD.$c IS NOT NEW.$c',
+        'OLD.data IS NOT NEW.data',
+      ].join(' OR ');
+
+  // أشهرُ صفٍّ (قديمة/جديدة) لجدولٍ بعمود date.
+  String rowMonths(String row, {bool income = false}) => [
+        m('$row.date'),
+        if (income) jm(row, 'incomeDate'),
+      ].join(', ');
+
+  final out = <String>[
+    ...moneySnapshotCtlStatements(),
+    '''CREATE TABLE IF NOT EXISTS money_snapshots (
+  owner_uid TEXT NOT NULL DEFAULT '',
+  clinic_key TEXT NOT NULL,
+  month TEXT NOT NULL,
+  calc_version INTEGER NOT NULL,
+  fields TEXT NOT NULL,
+  uses_fallback INTEGER NOT NULL DEFAULT 0,
+  doctor_pct REAL,
+  built_at INTEGER NOT NULL,
+  stale INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (owner_uid, clinic_key, month)
+) WITHOUT ROWID;''',
+    'CREATE INDEX IF NOT EXISTS idx_money_snapshots_month '
+        'ON money_snapshots(month);',
+  ];
+
+  void table(String t, String abbr, List<String> cols, {bool income = false}) {
+    out.addAll([
+      '''CREATE TRIGGER IF NOT EXISTS trg_ms_${abbr}_ai AFTER INSERT ON $t
+WHEN $notSuspended
+BEGIN ${upd}month IN (${rowMonths('NEW', income: income)}); END;''',
+      '''CREATE TRIGGER IF NOT EXISTS trg_ms_${abbr}_au AFTER UPDATE ON $t
+WHEN $notSuspended AND (${changed(cols)})
+BEGIN ${upd}month IN (${rowMonths('OLD', income: income)}, ${rowMonths('NEW', income: income)}); END;''',
+      '''CREATE TRIGGER IF NOT EXISTS trg_ms_${abbr}_ad AFTER DELETE ON $t
+WHEN $notSuspended
+BEGIN ${upd}month IN (${rowMonths('OLD', income: income)}); END;''',
+    ]);
+  }
+
+  table(
+      'records',
+      'rec',
+      [
+        'date', 'amount', 'clinic', 'service', 'payment', 'isDebt', 'isPros',
+        'isDebtPayment', 'debtId', '_deleted',
+      ],
+      income: true);
+  table('prosthetics', 'pro', ['date', 'amount', 'type', '_deleted']);
+  table('expenses', 'exp', ['date', 'amount', 'payment', '_deleted']);
+
+  // الديون: لا عمودَ تاريخٍ — التاريخُ والنوعُ في الكتلة.
+  String debtUpd(String row) =>
+      '$upd(month IN (${jm(row, 'date')}) '
+      'OR month IN (SELECT substr(date,1,7) FROM records WHERE debtId = $row.id));';
+  String debtType(String row) =>
+      "CASE WHEN json_valid($row.data) THEN json_extract($row.data,'\$.type') END";
+  out.addAll([
+    '''CREATE TRIGGER IF NOT EXISTS trg_ms_debt_ai AFTER INSERT ON debts
+WHEN $notSuspended
+BEGIN ${debtUpd('NEW')} END;''',
+    '''CREATE TRIGGER IF NOT EXISTS trg_ms_debt_au AFTER UPDATE ON debts
+WHEN $notSuspended AND (OLD._deleted IS NOT NEW._deleted OR OLD.id IS NOT NEW.id
+  OR ${debtType('OLD')} IS NOT ${debtType('NEW')}
+  OR ${jm('OLD', 'date')} IS NOT ${jm('NEW', 'date')})
+BEGIN ${debtUpd('OLD')} ${debtUpd('NEW')}
+UPDATE money_snapshots SET stale = 1 WHERE stale = 0
+  AND (OLD._deleted IS NOT NEW._deleted OR ${debtType('OLD')} IS NOT ${debtType('NEW')})
+  AND month >= MIN(COALESCE(${jm('OLD', 'date')}, ''), COALESCE(${jm('NEW', 'date')}, ''));
+END;''',
+    '''CREATE TRIGGER IF NOT EXISTS trg_ms_debt_ad AFTER DELETE ON debts
+WHEN $notSuspended
+BEGIN ${debtUpd('OLD')}
+UPDATE money_snapshots SET stale = 1 WHERE stale = 0
+  AND month >= COALESCE(${jm('OLD', 'date')}, '');
+END;''',
+  ]);
+  // ترقيةُ أجسام المحفّزات: DROP ثم CREATE (IF NOT EXISTS لا يُحدّث الجسم).
+  final withDrops = <String>[];
+  for (final st in out) {
+    final mm = RegExp(r'CREATE TRIGGER IF NOT EXISTS (\w+)').firstMatch(st);
+    if (mm != null) withDrops.add('DROP TRIGGER IF EXISTS ${mm.group(1)};');
+    withDrops.add(st);
+  }
+  out
+    ..clear()
+    ..addAll(withDrops);
+  return out;
 }

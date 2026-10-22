@@ -39,7 +39,7 @@ import '../../../core/widgets/double_confirm.dart' show confirmDelete;
 import '../../../data/repositories/patients_repository.dart'
     show patientKeyFor, clinicKeyFor;
 import '../../appointments/appointments_table.dart'
-    show appointmentsTableProvider;
+    show appointmentsTableProvider, apptArchivePurgeIds;
 // م-مرحلة6 — شارة «بانتظار الرفع» + جسرُ إقرار الدفع.
 import '../../appointments/appointments_range.dart'
     show ApptPendingBadge, apptPendingUpload, apptPushAckBridgeProvider;
@@ -49,7 +49,6 @@ import '../../appointments/appt_lifecycle.dart'
         apptDurationMin, // م169/ب — نص حوار التعارض
         apptStatusColor,
         apptStatusLabel,
-        archivedIdsToPurge,
         clinicRequired,
         clinicsOf,
         filterByClinic,
@@ -137,10 +136,7 @@ class _DesktopAppointmentsScreenState
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final repos = ref.read(reposProvider);
-      final ids = archivedIdsToPurge(
-        ref.read(appointmentsTableProvider),
-        getCurrentDate(),
-      );
+      final ids = apptArchivePurgeIds(repos.appointments, getCurrentDate());
       for (final id in ids) {
         repos.appointments.delete(id);
       }
@@ -200,12 +196,17 @@ class _DesktopAppointmentsScreenState
 
   // ── الجلب (نفس مسار الهاتف: getAll على المستودعات الثلاثة) ──
 
-  /// كل مواعيد المستودع الحقيقية (المصدر 'appt' فقط — لا صفوف السجلات/
-  /// التركيبات المقروءة). تُستعمل لاستعلام السلسلة والقوائم القابلة للتحرير.
-  List<JMap> _realAppts() {
-    final appts = ref.watch(appointmentsTableProvider);
+  /// A1 — سلسلةُ موعدٍ دوري بالاستعلام على repeatGroup (فهرس تعبير) لا بمسح
+  /// الجدول كلِّه؛ تُبطَل بنبضة apptRev.
+  List<JMap> _repeatGroupRows(String group) {
+    ref.watch(apptRevProvider);
     return [
-      for (final a in appts) {...a},
+      for (final a in ref
+          .read(reposProvider)
+          .appointments
+          .getByRepeatGroup(group)
+          .cast<Map<String, Object?>>())
+        {...a},
     ];
   }
 
@@ -226,7 +227,7 @@ class _DesktopAppointmentsScreenState
   List<JMap> _seriesRows(String group) {
     final list =
         [
-      for (final a in _realAppts())
+      for (final a in _repeatGroupRows(group))
         if ('${a['repeatGroup'] ?? ''}' == group && group.isNotEmpty) a,
     ]..sort((a, b) {
         final ia = jsNumOr0(a['repeatIndex']);
@@ -241,10 +242,13 @@ class _DesktopAppointmentsScreenState
   JMap? _selectedRow() {
     final id = _selectedId;
     if (id == null) return null;
-    for (final a in _realAppts()) {
-      if ('${a['id']}' == id) return a;
+    // A1 — النافذةُ أولاً (نفس الشكل كما قبل)، ثم getById لصفٍّ خارجها.
+    for (final a in ref.watch(appointmentsTableProvider)) {
+      if ('${a['id']}' == id) return {...a};
     }
-    return null;
+    ref.watch(apptRevProvider);
+    final one = ref.read(reposProvider).appointments.getById(id);
+    return one == null ? null : {...one};
   }
 
   // ── تصفية وترتيب القائمة اليمنى ──
@@ -416,7 +420,8 @@ class _DesktopAppointmentsScreenState
         // م231 — **طازجةٌ بقصد**: هذا مدخلُ قرارِ منعٍ قاطعٍ يكتب أو لا
         //   يكتب. قراءةٌ واحدةٌ عند الحفظ لا وزنَ لها، أمّا الذاكرةُ فتجعل
         //   صحّةَ المنع رهينةَ أن يكون كلُّ كاتبٍ قد نبض نبضتَه.
-        for (final x in ref.read(reposProvider).appointments.getAll())
+        // A1 — يومُ الموعد وحدَه (idx_appts_date) لا الجدولُ كلُّه.
+        for (final x in ref.read(reposProvider).appointments.getByDate(r.date))
           if ('${x['date']}' == r.date) x,
     ], clinics.length <= 1 ? '' : r.clinic);
     final slotMin = (r.durationMin != null && r.durationMin! > 0)
@@ -1002,7 +1007,6 @@ class _DesktopAppointmentsScreenState
         //   لها في الأداء (النموذجُ يُفتح بنقرة، لا لكلِّ حرف)، بينما
         //   الاعتمادُ على ذاكرةٍ يجعل صحّةَ المنع رهينةَ أن يكون كلُّ كاتبٍ
         //   قد نبض نبضتَه. وقد أسقطت الحزمةُ اختبارَين هنا فعلاً.
-        appointments: ref.read(reposProvider).appointments.getAll(),
         // م212 — قائمةُ النموذج هي القابلةُ للكتابة المحسوبةُ أعلاه.
         clinics: formClinics,
         defaultDate: defaultDate ?? getCurrentDate(),
@@ -2447,7 +2451,6 @@ class _AppointmentForm extends StatefulWidget {
   const _AppointmentForm({
     required this.editing,
     required this.nameRows,
-    required this.appointments,
     required this.clinics,
     required this.defaultDate,
     this.defaultTime,
@@ -2470,7 +2473,6 @@ class _AppointmentForm extends StatefulWidget {
 
   /// م470 — مصدرُ الاقتراح والهاتف بدل الجداول الثلاثة الكاملة.
   final ApptNameRows nameRows;
-  final List<JMap> appointments;
   final String defaultDate;
 
   /// وقتٌ مسبق التعبئة (نقر خانةٍ فارغة في الجدولة) — اختياري غير كاسر.
@@ -2742,7 +2744,7 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                           _nameCtl.text = s;
                           _suggestions = [];
                           final phone = widget.nameRows
-                              .phoneFor(s, widget.appointments);
+                              .phoneOf(s);
                           if (phone.isNotEmpty) _phoneCtl.text = phone;
                         }),
                       ),

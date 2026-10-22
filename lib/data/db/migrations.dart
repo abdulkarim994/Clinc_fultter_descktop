@@ -15,6 +15,7 @@ library;
 
 import '../../core/utils/ar_normalize.dart';
 import 'local_tiers.dart';
+import 'patient_activity_sql.dart';
 import 'schema_sql.dart';
 
 /// Injected DB shim — mirrors the JS `{exec, flagExists, setFlag}` object.
@@ -27,6 +28,9 @@ abstract interface class MigrationDb {
 
   /// Upsert `metadata[key] = '1'`.
   void setFlag(String key);
+
+  /// FX2 — عدُّ صفوف جدولٍ حتى [cap] (لقرار تأجيل البناء الثقيل).
+  int countUpTo(String table, int cap);
 }
 
 bool _isDupCol(Object e) =>
@@ -622,6 +626,62 @@ bool _isDupCol(Object e) =>
     }
   } catch (e) {
     w('م306 phase4.3 trigram build: $e');
+  }
+
+  // ── 8) S2-B — جدولُ نشاط المرضى (patient_activity) ───────────────────
+  //
+  // الجدولُ والفهارسُ والمشغِّلاتُ تُنشأ في كلِّ إقلاع (IF NOT EXISTS)؛
+  // والبناءُ الأوّلُ من الصفر مرّةً واحدةً خلف علمٍ — وما يلي ذلك تصونه
+  // المشغِّلاتُ تزايدياً. انظر patient_activity_sql.dart.
+  try {
+    // جدولُ التحكّم قبل المشغِّلات (تقرأ علمَ التوقيف في WHEN).
+    for (final stmt in moneySnapshotCtlStatements()) {
+      db.exec(stmt);
+    }
+    for (final stmt in patientActivityDdl) {
+      db.exec(stmt);
+    }
+    for (final stmt in patientActivityTriggers()) {
+      db.exec(stmt);
+    }
+    // FX2 — قاعدةٌ كبيرةٌ ⇒ لا بناءَ متزامناً في الإقلاع (يؤخّر الشاشة):
+    // القراءةُ تعمل بالمسح القديم حتى يبنيَ التطبيقُ الجدولَ بعد أول إطار
+    // (`PatientsRepository.ensurePatientActivityBuilt`). المحفّزاتُ جاريةٌ
+    // لكنّ DELETE+INSERT في بناءٍ واحدٍ يمسح ما تراكم فلا ازدواج.
+    final big = db.countUpTo('records', 5001) +
+            db.countUpTo('prosthetics', 5001) +
+            db.countUpTo('debts', 5001) >
+        5000;
+    if (!db.flagExists(patientActivityFlag) && !big) {
+      db.exec('BEGIN;');
+      try {
+        for (final stmt in rebuildSql()) {
+          db.exec(stmt);
+        }
+        db.exec('COMMIT;');
+      } catch (_) {
+        db.exec('ROLLBACK;');
+        rethrow;
+      }
+      db.setFlag(patientActivityFlag);
+    }
+  } catch (e) {
+    w('S2-B patient_activity: $e');
+  }
+
+  // ── 7.2) S4 — لقطاتُ المال الشهرية (جدولٌ محليٌّ + محفّزاتُ إبطال) ────
+  //
+  // بعد كلِّ الهجرات (المحفّزاتُ تشير إلى أعمدةٍ ساخنةٍ أُضيفت أعلاه).
+  // محليةٌ فقط: لا تدخل `syncTables` ولا الدفع. فشلُها غيرُ مُعطِّل: بلا جدولٍ
+  // لا لقطات ⇒ المسارُ الحيُّ الكاملُ كالسابق.
+  // كلُّ جملةٍ في try خاصٍّ بها: فشلُ واحدةٍ لا يُسقط الباقي؛ وreadValid يرفض
+  // اللقطاتِ ما لم تكن كلُّ المحفّزات موجودة.
+  for (final stmt in moneySnapshotStatements()) {
+    try {
+      db.exec(stmt);
+    } catch (e) {
+      w('S4 money snapshots: $e');
+    }
   }
 
   return (syncColsPromoted: syncColsPromoted);
