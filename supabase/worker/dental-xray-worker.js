@@ -1,53 +1,20 @@
 // dental-xray-worker — عاملُ Cloudflare لصور الأشعة (R2 bucket: XRAY_BUCKET)
 //
+// م10-هـ (2026-10-22) — دعمُ حسابات العيادات (عزل العيادات على الخادم)
+//  • بعد التحقّق من الرمز (كما في م363 حرفياً) نسأل Supabase نفسَه
+//    `rpc/my_membership` بالرمز ذاته: المالك ⇒ النطاقُ معرّفُه هو (السلوكُ القديم
+//    حرفياً)؛ حسابُ عيادةٍ فعّال ⇒ النطاقُ معرّفُ المالك (tenant_id)؛ موقوف ⇒ 403.
+//  • النطاقُ (tenantId) يحلّ محلَّ userId في كلِّ حارس بادئة وفي اشتقاق المفتاح،
+//    فصورُ حساب العيادة تُخزَّن تحت مجلّد المالك، والمالكُ يرى صورَه كلَّها.
+//  • ترويسةُ X-Tenant-Id من العميل **لا يُوثَق بها**: إن أُرسلت وخالفت النطاقَ
+//    المتحقَّق منه ⇒ 403. الهويةُ من الخادم وحده.
+//  • فشلُ سؤال العضوية ⇒ منعٌ 503 (لا سماحَ ضمنياً) — نفسُ مبدأ م363.
+//  • النسخةُ السابقة محفوظةٌ في عمليات النشر (Deployments) ويمكن الرجوعُ إليها.
+//
 // ============================================================================
-//  م363 — 🔴 W-01: المصادقةُ صارت تحقّقاً حقيقياً لا فكَّ base64
+//  م363 — W-01/W-02 (بلا تغيير): تحقّقٌ حقيقيٌّ عبر /auth/v1/user، وبوابةُ حصةٍ
+//  مانعةٌ عند الفشل، وحارسُ الملكية بالبادئة، ومفتاحٌ خادميٌّ حتميّ (م378).
 // ============================================================================
-//
-//  ## ما كان (الجذرُ المقيس على المصدر المنشور)
-//
-//      const payload = JSON.parse(atob(token.split(".")[1]));
-//      userId = payload.sub;
-//
-//  فكُّ الحمولة **ليس مصادقة**: لا توقيعَ ولا مُصدِرَ ولا صلاحيةَ زمن. وكلُّ
-//  مسارات الملفات (رفعٌ وقراءةٌ وسردٌ وحذف) كانت تُشتقّ نطاقَها من `sub`
-//  غيرِ المتحقَّق. فمن يعرف معرّفَ حسابٍ (uuid) يستطيع صناعةَ رمزٍ مزيَّفٍ
-//  بثلاثة أجزاءٍ ثم: سردَ صور ذلك الحساب · تنزيلَها · حذفَها · والكتابةَ في
-//  نطاقه. وأسوأُ من ذلك: **بلا حسابٍ أصلاً** يستطيع أيُّ أحدٍ رفعَ ملفاتٍ
-//  بمعرّفٍ يختاره هو، فيملأ سلّةَ المالك على حسابه.
-//
-//  ## ما صار (نقطةُ تحقّقٍ موحّدةٌ قبل أيِّ عملية ملفّ)
-//
-//  • `verifyToken` تسأل Supabase Auth نفسَه (`GET /auth/v1/user`) — فهو
-//    الطرفُ الذي أصدر الرمزَ ويملك مفتاحَه، فيتحقّق من التوقيع والمُصدِر
-//    والصلاحية والإبطال معاً. ولا نستمدّ الهويةَ إلا من **نتيجة التحقّق**.
-//  • فشلُ التحقّق **يمنع** (401)، وتعذُّرُ خدمة التحقّق **يمنع** (503) —
-//    لا سماحَ ضمنيّاً في أيِّ فرع.
-//  • ذاكرةٌ قصيرةُ العمر (60ث) للرموز الصحيحة كي لا يدفع معرضُ الصور
-//    نداءَ تحقّقٍ لكلِّ صورة؛ ومفتاحُها **بصمةُ** الرمز لا الرمز.
-//  • الرمزُ المنتهي زمنياً يُرفض محلياً قبل أيِّ نداءٍ (توفيرٌ لا بديلٌ عن
-//    التحقّق: التحقّقُ الخادميُّ يبقى إلزامياً لكلِّ رمزٍ غيرِ مخبَّأ).
-//
-//  ## م363 — 🔴 W-02: بوابةُ الحصة صارت مانعةً عند الفشل
-//
-//  كان فحصُ `storage_can_upload` داخل `try/catch` يمنع فقط عند ردٍّ ناجحٍ
-//  يقول `enforced && !allowed`، وكلُّ ما عدا ذلك (ردٌّ غيرُ ناجح · استثناءٌ ·
-//  ربطٌ غائب) **يمضي إلى التخزين**. صار: غيابُ الربط أو فشلُ الفحص أو ردٌّ
-//  غيرُ متوقَّع ⇒ **منعٌ** بـ503 مع سببٍ منقَّح، والرفضُ الصريح ⇒ 413.
-//
-//  ## توافقُ العميل — متحقَّقٌ من المصدر لا مفترَضاً
-//
-//  `lib/data/cloud/r2_client.dart` يرسل الرمزَ في **ترويسة** `Authorization`
-//  في كلِّ مسار (`upload`/`image`/`head`/`delete`) ولا يستعمل `?token=`
-//  إطلاقاً، ولا يُنادي `/list/` أصلاً. فالتحقّقُ التشفيريُّ لا يكسر شيئاً:
-//  الرموزُ التي يرسلها التطبيق حقيقيةٌ وموقَّعةٌ من Supabase.
-//  وأمّا `?token=` فيبقى مقبولاً **متحقَّقاً منه** (توافقٌ خلفيٌّ لأيِّ نسخةٍ
-//  قديمة) ويمكن إطفاؤه بعلَمٍ واحد — انظر [ALLOW_QUERY_TOKEN].
-//
-//  ## ما لم يتغيّر بقصد
-//  • حارسُ الملكية بالبادئة (`key.startsWith(userId + "/")`) باقٍ كما هو.
-//  • اشتقاقُ المفتاح خادميٌّ (لا يُقبل مفتاحٌ من العميل) — كما كان.
-//  • حدُّ 5MB باقٍ، وأُضيف فحصُ `Content-Length` **قبل** قراءة الجسم.
 
 /** يقبل `?token=` أيضاً (متحقَّقاً منه). اجعلها "0" لإلزام الترويسة وحدها. */
 const ALLOW_QUERY_TOKEN_DEFAULT = true;
@@ -58,7 +25,7 @@ const AUTH_CACHE_TTL_MS = 60_000;
 /** أقصى عددِ مدخلاتٍ في الذاكرة (حمايةٌ من التضخّم في عاملٍ طويل العمر). */
 const AUTH_CACHE_MAX = 500;
 
-const authCache = new Map(); // بصمةُ الرمز → { userId, until }
+const authCache = new Map(); // بصمةُ الرمز → { userId, tenantId, until }
 
 const json = (body, status, cors) =>
   new Response(JSON.stringify(body), {
@@ -91,18 +58,74 @@ function localExpSeconds(token) {
   }
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * م10-هـ — نطاقُ التخزين للمستخدم المتحقَّق منه. يعيد:
+ *   { ok: true, tenantId }
+ *   { ok: false, status: 403, reason: "membership_revoked" }
+ *   { ok: false, status: 503, reason }   تعذّرُ السؤال ⇒ **منع**
+ */
+async function resolveTenant(env, token, userId) {
+  let res;
+  try {
+    res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/my_membership`, {
+      method: "POST",
+      headers: {
+        apikey: env.SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    });
+  } catch {
+    return { ok: false, status: 503, reason: "membership_unavailable" };
+  }
+  if (res.status === 401 || res.status === 403) {
+    return { ok: false, status: 401, reason: "invalid_token" };
+  }
+  if (!res.ok) {
+    return { ok: false, status: 503, reason: `membership_status_${res.status}` };
+  }
+  let m;
+  try {
+    m = await res.json();
+  } catch {
+    return { ok: false, status: 503, reason: "membership_bad_response" };
+  }
+  if (!m || typeof m !== "object") {
+    return { ok: false, status: 503, reason: "membership_bad_shape" };
+  }
+  if (m.error === "membership_revoked") {
+    return { ok: false, status: 403, reason: "membership_revoked" };
+  }
+  if (m.error) {
+    return { ok: false, status: 401, reason: String(m.error).slice(0, 40) };
+  }
+  if (m.is_owner === true) {
+    // المالك: النطاقُ هو معرّفُه نفسُه (السلوكُ القديم حرفياً).
+    return { ok: true, tenantId: userId };
+  }
+  if (m.active !== true) {
+    return { ok: false, status: 403, reason: "membership_revoked" };
+  }
+  const t = typeof m.tenant_id === "string" ? m.tenant_id : "";
+  if (!UUID_RE.test(t)) {
+    return { ok: false, status: 503, reason: "membership_bad_tenant" };
+  }
+  return { ok: true, tenantId: t };
+}
+
 /**
  * التحقّقُ الموحَّد. يعيد:
- *   { ok: true,  userId }
- *   { ok: false, status: 401, reason }  رمزٌ غيرُ صالحٍ أو منتهٍ أو مُبطَل
- *   { ok: false, status: 503, reason }  خدمةُ التحقّق متعذّرة ⇒ **منع**
+ *   { ok: true,  userId, tenantId }
+ *   { ok: false, status: 401|403|503, reason }
  */
 async function verifyToken(env, token) {
   if (!token || token.split(".").length !== 3) {
     return { ok: false, status: 401, reason: "malformed_token" };
   }
   if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
-    // لا ربطَ ⇒ لا تحقّقَ ⇒ لا سماح. (غيابُ الإعداد عطلٌ لا إعفاء.)
     return { ok: false, status: 503, reason: "auth_not_configured" };
   }
 
@@ -113,7 +136,9 @@ async function verifyToken(env, token) {
 
   const fp = await tokenFingerprint(token);
   const hit = authCache.get(fp);
-  if (hit && hit.until > Date.now()) return { ok: true, userId: hit.userId };
+  if (hit && hit.until > Date.now()) {
+    return { ok: true, userId: hit.userId, tenantId: hit.tenantId };
+  }
   if (hit) authCache.delete(fp);
 
   let res;
@@ -133,7 +158,6 @@ async function verifyToken(env, token) {
     return { ok: false, status: 401, reason: "invalid_token" };
   }
   if (!res.ok) {
-    // 5xx أو أيُّ ردٍّ غيرِ متوقَّع: لا نُحوّله سماحاً.
     return { ok: false, status: 503, reason: "auth_unavailable" };
   }
 
@@ -148,10 +172,13 @@ async function verifyToken(env, token) {
     return { ok: false, status: 401, reason: "no_subject" };
   }
 
+  const t = await resolveTenant(env, token, userId);
+  if (!t.ok) return t;
+
   const ttlEnd = exp !== null ? Math.min(Date.now() + AUTH_CACHE_TTL_MS, exp * 1000) : Date.now() + AUTH_CACHE_TTL_MS;
   if (authCache.size >= AUTH_CACHE_MAX) authCache.clear();
-  authCache.set(fp, { userId, until: ttlEnd });
-  return { ok: true, userId };
+  authCache.set(fp, { userId, tenantId: t.tenantId, until: ttlEnd });
+  return { ok: true, userId, tenantId: t.tenantId };
 }
 
 /** بوابةُ الحصة — **مانعةٌ عند الفشل** (م363/W-02). */
@@ -192,10 +219,8 @@ async function quotaGate(env, token, addBytes, cors) {
 }
 
 /**
- * يُنقّي مقطعاً يدخل مفتاحَ الكائن: لا شرطاتٍ مائلة ولا محارفَ غريبة **ولا
- * نقاطَ متتالية**. مساحةُ مفاتيح R2 مسطّحةٌ فلا «صعودَ مجلدات» أصلاً، لكن
- * المقطعَ النظيفَ يجعل الثابتَ قابلاً للتأكيد: كلُّ مفتاحٍ ثلاثةُ مقاطعَ
- * أوّلُها معرّفُ المالك.
+ * يُنقّي مقطعاً يدخل مفتاحَ الكائن: لا شرطاتٍ مائلة ولا محارفَ غريبة ولا
+ * نقاطَ متتالية. كلُّ مفتاحٍ ثلاثةُ مقاطعَ أوّلُها معرّفُ المالك (النطاق).
  */
 function safeSegment(s, fallback) {
   const cleaned = String(s || "")
@@ -214,7 +239,7 @@ var index_default = {
     const cors = {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type,Authorization,X-Patient-Name,X-File-Name",
+      "Access-Control-Allow-Headers": "Content-Type,Authorization,X-Patient-Name,X-File-Name,X-Tenant-Id",
       "Access-Control-Expose-Headers": "X-File-Name,X-Patient-Name,X-Upload-Date",
     };
     if (request.method === "OPTIONS") {
@@ -232,13 +257,18 @@ var index_default = {
     // ── نقطةُ التحقّق الموحّدة: قبل **كلِّ** عملية ملفّ بلا استثناء ──
     const v = await verifyToken(env, token);
     if (!v.ok) {
-      return json(
-        { error: v.status === 503 ? "auth_unavailable" : "Invalid token", reason: v.reason },
-        v.status,
-        cors,
-      );
+      const err = v.status === 503 ? "auth_unavailable"
+        : v.status === 403 ? "membership_revoked" : "Invalid token";
+      return json({ error: err, reason: v.reason }, v.status, cors);
     }
-    const userId = v.userId; // من نتيجة التحقّق وحدَها
+    const userId = v.userId;     // هويةُ الرافع — من نتيجة التحقّق وحدَها
+    const tenantId = v.tenantId; // نطاقُ التخزين — من الخادم وحده
+
+    // ترويسةُ العميل تلميحٌ لا مصدرُ حقيقة: المخالفةُ ⇒ منع.
+    const hinted = (request.headers.get("X-Tenant-Id") || "").trim();
+    if (hinted && hinted !== tenantId) {
+      return json({ error: "Forbidden", reason: "tenant_mismatch" }, 403, cors);
+    }
 
     const path = url.pathname;
     try {
@@ -256,28 +286,15 @@ var index_default = {
         const blocked = await quotaGate(env, token, body.byteLength, cors);
         if (blocked) return blocked;
 
-        // م378 — 🔴 **مفتاحٌ حتميٌّ بلا `Date.now()`.**
-        //
-        //   كان: `${userId}/${patientName}/${Date.now()}_${fileName}` ⇒ كلُّ
-        //   طلبٍ يسكّ مفتاحاً جديداً، فرفعتان لنفس البايتات **كائنان**
-        //   قطعاً ولا تصادمَ ممكن. وذلك جذرُ تكرار الصور المُبلَّغ عنه:
-        //   إعادةُ المحاولة (يدويّةً أو من مؤقّت 30 ثانية أو من إعادةِ طلبِ
-        //   العميل الثلاثية) كانت تُنتج نسخةً في كلِّ مرّة.
-        //
-        //   و`fileName` يحمل أصلاً طابعاً زمنياً **من العميل** (بنيةُ معرّف
-        //   الصفّ `<ملي>_<الملف>`) ⇒ التفرّدُ محفوظٌ بلا طابعِ الخادم،
-        //   والحتميّةُ تجعل إعادةَ الرفع **تدهس الكائنَ نفسَه**: إدمپوتنسيّةٌ
-        //   بنيويّةٌ لا مُدارة.
-        //
-        //   ⚠️ والمقطعان مُنقَّحان بـ`safeSegment` سلفاً (‏[A-Za-z0-9._-] وسقفُ
-        //   120): `patientName` بصمةٌ سداسيّةٌ من 16 خانةً (لا اسمٌ خامّ)
-        //   فلا خطرَ اقتطاعٍ ولا تصادمَ أسماء.
-        const key = `${userId}/${patientName}/${fileName}`;
+        // م378 — مفتاحٌ حتميٌّ بلا Date.now(): إعادةُ الرفع تدهس الكائنَ نفسَه.
+        // م10-هـ — البادئةُ نطاقُ المالك (tenantId)؛ للمالك = userId كما كان.
+        const key = `${tenantId}/${patientName}/${fileName}`;
         await env.XRAY_BUCKET.put(key, body, {
           customMetadata: {
             patientName,
             fileName,
             userId,
+            tenantId,
             uploadDate: new Date().toISOString().substring(0, 10),
           },
         });
@@ -286,15 +303,14 @@ var index_default = {
 
       if (request.method === "GET" && path.startsWith("/image/")) {
         const key = decodeURIComponent(path.replace("/image/", ""));
-        if (!key.startsWith(userId + "/")) return json({ error: "Forbidden" }, 403, cors);
+        if (!key.startsWith(tenantId + "/")) return json({ error: "Forbidden" }, 403, cors);
         const obj = await env.XRAY_BUCKET.get(key);
         if (!obj) return json({ error: "Not found" }, 404, cors);
         return new Response(obj.body, {
           headers: {
             ...cors,
             "Content-Type": obj.httpMetadata?.contentType || "image/jpeg",
-            // م363 — صورةُ مريضٍ ملكُ حسابٍ واحد: `private` لا `public`،
-            // فلا تُخزَّن في وسيطٍ مشترك (والرمزُ قد يمرّ في الرابط).
+            // صورةُ مريضٍ ملكُ حسابٍ واحد: private لا public.
             "Cache-Control": "private, max-age=31536000",
           },
         });
@@ -302,7 +318,7 @@ var index_default = {
 
       if (request.method === "HEAD" && path.startsWith("/image/")) {
         const key = decodeURIComponent(path.replace("/image/", ""));
-        if (!key.startsWith(userId + "/")) return new Response(null, { status: 403, headers: cors });
+        if (!key.startsWith(tenantId + "/")) return new Response(null, { status: 403, headers: cors });
         const obj = await env.XRAY_BUCKET.head(key);
         if (!obj) return new Response(null, { status: 404, headers: cors });
         return new Response(null, {
@@ -313,7 +329,7 @@ var index_default = {
 
       if (request.method === "GET" && path.startsWith("/list/")) {
         const patientName = decodeURIComponent(path.replace("/list/", ""));
-        const prefix = `${userId}/${patientName}/`;
+        const prefix = `${tenantId}/${patientName}/`;
         const listed = await env.XRAY_BUCKET.list({ prefix });
         const items = (listed.objects || []).map((o) => ({
           key: o.key,
@@ -327,7 +343,7 @@ var index_default = {
 
       if (request.method === "DELETE" && path.startsWith("/image/")) {
         const key = decodeURIComponent(path.replace("/image/", ""));
-        if (!key.startsWith(userId + "/")) return json({ error: "Forbidden" }, 403, cors);
+        if (!key.startsWith(tenantId + "/")) return json({ error: "Forbidden" }, 403, cors);
         await env.XRAY_BUCKET.delete(key);
         return json({ success: true }, 200, cors);
       }
