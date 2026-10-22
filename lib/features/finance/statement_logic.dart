@@ -32,6 +32,7 @@
 ///  ديون» كلتيهما. «دين» القديمة مرادفٌ لـ«دفعات ديون».
 library;
 
+import '../../core/finance/cash_payment.dart' show isCashPayment;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/money.dart' show fromCents, toCents;
 import '../../core/utils/js_compat.dart';
@@ -77,7 +78,9 @@ class StatementGroup {
   final List<StatementRow> patients;
 }
 
-bool _isCash(String p) => p.trim() == 'كاش';
+// م-مرحلة5 — المصنِّفُ الموحّد: كاش = نقد = نقدي (مقصوصة) — كان «كاش»
+// وحدها فيختلف كاشُ الكشف عن كاشِ الخزينة (شاهد m360) متى كُتب «نقد».
+bool _isCash(String p) => isCashPayment(p);
 
 /// يبني الكشفَ بقواعد الخزينة (انظر رأس الملف). [clinics]/[categories]
 /// فارغتان أو null = الكل؛ [nameQuery] فارغ = الكل.
@@ -126,7 +129,11 @@ List<StatementGroup> financialStatement(
     // ديون»/«دين» أيضاً — كما تدخل مجموع الخزينة.
     final kindOk =
         typeChoices.isEmpty || typeChoices.contains(kind) || debtPayChoice;
-    final paymentOk = paymentChoices.isEmpty || paymentChoices.contains(method);
+    // م-مرحلة5 — رقاقةُ طريقةٍ نقدية («كاش») تلتقط مرادفاتها («نقد»/«نقدي»)
+    // أيضاً، فيطابق مجموعُ الكشف المفلتَر بـ«كاش» سطرَ «كاش» في التفصيل.
+    final paymentOk = paymentChoices.isEmpty ||
+        paymentChoices.contains(method) ||
+        (isCashPayment(method) && paymentChoices.any(isCashPayment));
     return kindOk && paymentOk;
   }
 

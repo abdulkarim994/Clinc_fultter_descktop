@@ -16,6 +16,8 @@ library;
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/core/utils/week_start.dart'
+    show weekStartOf;
 import 'package:dental_clinic_flutter/features/appointments/appointments_tab.dart'
     show apptCopiedAppointmentProvider, apptRevProvider;
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
@@ -36,12 +38,13 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  /// م169 — الأسبوع متدحرجٌ يبدأ من اليوم: نبذر «الغد» (ثاني عمود —
-  /// مرئيٌّ دائماً وغير ماضٍ) بدل اثنين أسبوع السبت الذي قد يكون ماضياً
-  /// فيقفله عقد «الأيام السابقة للعرض فقط» الجديد.
-  DateTime tomorrow() {
-    final n = DateTime.now();
-    return DateTime(n.year, n.month, n.day).add(const Duration(days: 1));
+  /// م-مرحلة6 — الأسبوع صار **تقويمياً يبدأ بالسبت** (كان م169 متدحرجاً من
+  /// اليوم، فكان «الغد» ثاني عمودٍ دائماً). «الغد» قد يقع الآن في الأسبوع
+  /// التالي (اليوم جمعة)، فنبذر في **أحد الأسبوع التالي** ونقلب إليه عند
+  /// الإقلاع (`appt-week-next`): مرئيٌّ دائماً وغير ماضٍ أيّاً كان اليوم.
+  DateTime nextWeekDay([int plus = 0]) {
+    final ws = weekStartOf(DateTime.now());
+    return DateTime(ws.year, ws.month, ws.day + 8 + plus);
   }
 
   String ymd(DateTime d) =>
@@ -111,6 +114,9 @@ void main() {
 
     await tester.tap(find.byKey(const Key('desk-tab-calendar')));
     await tester.pump(const Duration(milliseconds: 300));
+    // م-مرحلة6 — إلى الأسبوع التالي حيث بُذرت المواعيد (انظر nextWeekDay).
+    await tester.tap(find.byKey(const Key('appt-week-next')));
+    await tester.pump(const Duration(milliseconds: 300));
 
     return ProviderScope.containerOf(
       tester.element(find.byType(DentalApp)),
@@ -131,7 +137,7 @@ void main() {
         'phone': '0912345678',
         'patient_id': 'patient-lika',
         'clinic': 'ع1',
-        'date': ymd(tomorrow()),
+        'date': ymd(nextWeekDay()),
         'time': '10:00',
         'service': 'حشو',
         'status': 'pending',
@@ -183,7 +189,7 @@ void main() {
       find.byKey(const Key('appt-week-hour-label-09')),
     );
     final dayGrid = tester.getRect(
-      find.byKey(Key('appt-week-empty-${ymd(tomorrow())}')),
+      find.byKey(Key('appt-week-empty-${ymd(nextWeekDay())}')),
     );
     expect(
       (hourLine.top - dayGrid.top).abs(),
@@ -204,8 +210,8 @@ void main() {
   });
 
   testWidgets('بطاقة الموعد تظهر في يومها ووقتها', (tester) async {
-    // موعدٌ يوم الاثنين من الأسبوع الحالي الساعة 10:00.
-    final date = ymd(tomorrow()); // م169 — الغد: مرئيٌّ وغير ماضٍ.
+    // موعدٌ أحدَ الأسبوع التالي الساعة 10:00.
+    final date = ymd(nextWeekDay()); // م-مرحلة6 — مرئيٌّ وغير ماضٍ.
     final container = await boot(
       tester,
       seed: (c) {
@@ -233,7 +239,7 @@ void main() {
   });
 
   testWidgets('النقل بالسحب الرأسي يحدّث الوقت ويُبقي التاريخ', (tester) async {
-    final date = ymd(tomorrow()); // م169 — الغد: مرئيٌّ وغير ماضٍ.
+    final date = ymd(nextWeekDay()); // م-مرحلة6 — مرئيٌّ وغير ماضٍ.
     final container = await boot(
       tester,
       seed: (c) {
@@ -279,8 +285,8 @@ void main() {
   testWidgets('م468 — نسخ الموعد من التفاصيل ثم لصقه في يوم آخر في الجدول', (
     tester,
   ) async {
-    final sourceDay = ymd(tomorrow());
-    final targetDay = ymd(tomorrow().add(const Duration(days: 2)));
+    final sourceDay = ymd(nextWeekDay());
+    final targetDay = ymd(nextWeekDay(2));
     final container = await boot(
       tester,
       seed: (c) {
@@ -377,7 +383,7 @@ void main() {
   testWidgets('durationMin من نموذج تعديل يُحدّث الصف عبر الجدولة', (
     tester,
   ) async {
-    final date = ymd(tomorrow()); // م169 — الغد: مرئيٌّ وغير ماضٍ.
+    final date = ymd(nextWeekDay()); // م-مرحلة6 — مرئيٌّ وغير ماضٍ.
     final container = await boot(
       tester,
       seed: (c) {

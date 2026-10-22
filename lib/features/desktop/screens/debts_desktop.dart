@@ -24,6 +24,8 @@ import '../../../core/utils/js_compat.dart';
 import '../../../core/widgets/double_confirm.dart' show confirmDelete;
 import '../../archive/month_stats.dart' show sortByDateNewest;
 import '../../finance/debt_actions.dart' hide JMap;
+import '../../finance/debts_cloud_search_panel.dart'
+    show showDebtsCloudSearch;
 import '../../finance/debts_section.dart' show debtsClinicFilterProvider;
 import '../../finance/money_tables.dart' show debtsOnlyProvider;
 import '../../finance/installment_dialog.dart'
@@ -300,6 +302,34 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
                 selected: clinicFilter,
                 onChanged: (v) =>
                     ref.read(debtsClinicFilterProvider.notifier).state = v,
+              ),
+              // ف4/الديون — بحثُ الديون في السحابة (عرضٌ فقط) — توأمُ الهاتف.
+              const SizedBox(width: 8),
+              Tooltip(
+                message: 'بحث الديون في السحابة',
+                child: Material(
+                  color: BrandColors.gold.withValues(alpha: .08),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: BorderSide(
+                      color: BrandColors.gold.withValues(alpha: .3),
+                    ),
+                  ),
+                  child: InkWell(
+                    key: const Key('desk-debt-cloud'),
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: _openCloudSearch,
+                    child: const SizedBox(
+                      width: 38,
+                      height: 36,
+                      child: Icon(
+                        Icons.cloud_outlined,
+                        size: 16,
+                        color: BrandColors.goldDark,
+                      ),
+                    ),
+                  ),
+                ),
               ),
               if (debtClinics.isNotEmpty) ...[
                 const SizedBox(width: 8),
@@ -594,6 +624,20 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
     setState(() => _selected = null);
     _bump();
     _snack('تم حذف الدين والسجل الأصلي وكل الدفعات');
+  }
+
+  /// ف4/الديون — توأم _openCloudSearch في debts_section.dart (نافذةٌ لا ورقة).
+  void _openCloudSearch() {
+    showDebtsCloudSearch(
+      context,
+      desktop: true,
+      clinic: ref.read(debtsClinicFilterProvider),
+      onOpenPatient: (row) => _goPatient(
+        row.patientName,
+        patientId: row.patientId,
+        clinic: row.clinic,
+      ),
+    );
   }
 
   /// توأم _goPatient في debts_section.dart.

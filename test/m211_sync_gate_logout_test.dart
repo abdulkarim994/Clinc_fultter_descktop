@@ -73,9 +73,16 @@ void main() {
 
     test('رسالةُ الفشل تقول السببَ والعدد وتعرض الفعل', () {
       expect(screen.contains('_logoutAbortNotice'), isTrue);
-      expect(screen.contains('بانتظار الرفع'), isTrue);
-      expect(screen.contains('متوقفاً بعد محاولات فاشلة'), isTrue);
-      expect(screen.contains('لم يتم تسجيل الخروج: تعذّر رفع تغييراتك'),
+      // م-خروج آمن (قرار المالك 2026-10-22) — نصُّ الرسالة وأعدادُها صارت من
+      // المصدر الواحد للبوابة (`account_cleaner.dart`) للهاتف والمكتب معاً:
+      // متسخة · محجورة · صور، والفعلُ «إعادة المزامنة» متاحٌ دائماً.
+      final cleaner =
+          File('lib/features/auth/account_cleaner.dart').readAsStringSync();
+      expect(screen.contains('logoutBlockedMessageAr'), isTrue);
+      expect(screen.contains('إعادة المزامنة'), isTrue);
+      expect(cleaner.contains('بانتظار الرفع'), isTrue);
+      expect(cleaner.contains('متوقفة بعد محاولات فاشلة'), isTrue);
+      expect(cleaner.contains('لم يتم تسجيل الخروج: لديك تغييرات لم تُرفع'),
           isTrue);
       // الرسالةُ العمياء القديمة ذهبت.
       expect(

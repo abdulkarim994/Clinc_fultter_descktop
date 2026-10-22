@@ -636,33 +636,76 @@ class PatientsRepository extends BaseRepository {
   /// `buildPatientMap`، ومجموعتُه بلا نشاطٍ (حلقةُ الديون لا تمسّ
   /// `lastActivity`) ⇒ مفتاحُها صفرٌ فتأتي في الآخر. فلو أُسقطت أسماؤها
   /// **نقص مريضٌ من القائمة** — لا تأخّر ترتيبه فقط.
+  ///
+  /// ══ ف4/الديون — 🔴 **الدَّينُ وحدَه لا يُنشئ بطاقة** (إصلاحُ الجذر) ══
+  ///
+  /// بلاغُ «بطاقةُ مريضٍ بصفر»: دَينٌ يتيمٌ غيرُ مسدَّدٍ (أصلُه غيرُ محليّ)
+  /// كان يُدخل اسمَه هنا ⇒ بطاقةٌ إجماليُّها `paidAmount = 0`. فصار الاسمُ
+  /// **يُنشئه** صفٌّ من ثلاثة فقط:
+  ///   • سجلٌّ في العيادة **ليس دفعةَ دَين** (`isDebtPayment = 0`)،
+  ///   • أو تركيبةٌ في العيادة،
+  ///   • أو دَينٌ في العيادة **لمريضٍ له صفٌّ حيٌّ في جدول المرضى** —
+  ///     وهذا يحفظ ديونَ ما قبل م308 المستقلّة (دَينٌ مُدخَلٌ يدوياً بلا سجل)
+  ///     لمن له ملفٌّ مسجَّل.
+  /// ودفعاتُ الديون والديونُ اليتيمةُ **تبقى في حسابِ مفتاحِ النشاط** لاسمٍ
+  /// أنشأه غيرُها (فلا يتغيّر ترتيبُ أحدٍ قائم) لكنها **لا تُنشئ اسماً**.
+  ///
+  /// ⚠️ **وتسجيلُ المريض بالاسمِ لا بالعيادة — عمداً**: م308 نفسُه وثّق أنّ
+  /// جدولَ المرضى «صفٌّ لكلِّ اسمٍ لا لكلِّ عيادة» و`clinic_id` فيه أوّلُ
+  /// عيادةٍ رآها فقط. فاشتراطُ تطابقِ العيادة كان سيُخفي ديناً قديماً مستقلّاً
+  /// لمريضٍ مسجَّلٍ في عيادةٍ أخرى — وهو بعينه ما طُلب حفظُه.
   List<({String name, Object? date, Object? activityAt})> clinicOrderRows(
     String clinic,
   ) {
     final oc = db.ownerClause();
     final out = <({String name, Object? date, Object? activityAt})>[];
+    // ف4 — الأسماءُ التي أنشأها صفٌّ «مُنشِئ» (انظر أعلاه).
+    final creators = <String>{};
     const nameX = "json_extract(data, '\$.name')";
     const clinicX = "json_extract(data, '\$.clinic')";
     const actX = "json_extract(data, '\$._activityAt')";
+    // ف4 — الدَّينُ مُنشِئٌ فقط لاسمٍ مسجَّلٍ في جدول المرضى (حيّ).
+    final regX = 'CASE WHEN TRIM($nameX) IN '
+        '(SELECT TRIM(name) FROM patients WHERE _deleted = 0${oc.sql}) '
+        'THEN 1 ELSE 0 END';
     for (final (table, clinicExpr, withActivity) in const [
       ('records', 'clinic', true),
       ('prosthetics', clinicX, true),
       // الدَّينُ يُنشئ مجموعةً ولا يمسّ `lastActivity` ⇒ مفتاحُه صفر.
       ('debts', clinicX, false),
     ]) {
-      final cols = withActivity ? 'date d, $actX a' : 'NULL d, NULL a';
+      final creatorX = switch (table) {
+        'records' => 'CASE WHEN COALESCE(isDebtPayment, 0) = 0 '
+            'THEN 1 ELSE 0 END',
+        'prosthetics' => '1',
+        _ => regX,
+      };
+      final cols = withActivity
+          ? 'date d, $actX a, $creatorX c'
+          : 'NULL d, NULL a, $creatorX c';
       final rows = db.query(
         'SELECT $nameX nm, $cols '
         'FROM $table WHERE _deleted = 0 AND $clinicExpr = ?${oc.sql}',
-        [clinic, ...oc.params],
+        [
+          // معاملاتُ استعلامِ التسجيل الفرعيّ تسبق `WHERE` نصّياً.
+          if (table == 'debts') ...oc.params,
+          clinic,
+          ...oc.params,
+        ],
       );
       for (final r in rows) {
         final nm = '${r['nm'] ?? ''}'.trim();
         if (nm.isEmpty) continue;
+        if ('${r['c'] ?? 0}' == '1') creators.add(nm);
         out.add((name: nm, date: r['d'], activityAt: r['a']));
       }
     }
-    return out;
+    // ف4 — يبقى كلُّ صفٍّ لاسمٍ مُنشَأ (فيدخل نشاطُ دفعاته في مفتاحه كما
+    // كان)، ويسقط اسمٌ لا مُنشِئَ له أصلاً.
+    return [
+      for (final r in out)
+        if (creators.contains(r.name)) r,
+    ];
   }
 
   /// م472-بطء (إصلاح ٢) — **أسماءُ العيادة مرتَّبةً في SQL** بدل جلب كل صفوف
@@ -686,6 +729,10 @@ class PatientsRepository extends BaseRepository {
   ///
   /// ⚠️ **المقيَّد**: `debts` عمودُ عيادتها في الكتلة (`$.clinic`) ولا عمودَ
   /// `date` لها ⇒ تاريخُها/نشاطُها صفرٌ (كما في `clinicOrderRows` تماماً).
+  ///
+  /// ف4/الديون — **وقاعدةُ «المُنشِئ» نفسُها** (انظر [clinicOrderRows]):
+  /// العمودُ `c` = 1 لصفٍّ يُنشئ الاسم، و`HAVING MAX(c) = 1` يُسقط اسماً لم
+  /// يُنشئه شيء — والنشاطُ (`MAX(a)`) يبقى على **كلِّ** صفوف الاسم كما كان.
   List<String> clinicOrderedNames(String clinic) {
     final oc = db.ownerClause();
     const nameX = "json_extract(data, '\$.name')";
@@ -696,23 +743,54 @@ class PatientsRepository extends BaseRepository {
         'AS INTEGER), 0)';
     final rows = db.query(
       'SELECT nm, MAX(a) ma FROM ('
-      "SELECT TRIM($nameX) nm, $act a FROM records "
+      "SELECT TRIM($nameX) nm, $act a, "
+      'CASE WHEN COALESCE(isDebtPayment, 0) = 0 THEN 1 ELSE 0 END c '
+      'FROM records '
       'WHERE _deleted = 0 AND clinic = ?${oc.sql} '
       'UNION ALL '
-      "SELECT TRIM($nameX), $act FROM prosthetics "
+      "SELECT TRIM($nameX), $act, 1 FROM prosthetics "
       'WHERE _deleted = 0 AND $clinicX = ?${oc.sql} '
       'UNION ALL '
-      "SELECT TRIM($nameX), 0 FROM debts "
+      "SELECT TRIM($nameX), 0, "
+      'CASE WHEN TRIM($nameX) IN '
+      '(SELECT TRIM(name) FROM patients WHERE _deleted = 0${oc.sql}) '
+      'THEN 1 ELSE 0 END FROM debts '
       'WHERE _deleted = 0 AND $clinicX = ?${oc.sql}'
       ") WHERE nm IS NOT NULL AND nm <> '' "
-      'GROUP BY nm ORDER BY ma DESC, nm ASC',
+      'GROUP BY nm HAVING MAX(c) = 1 ORDER BY ma DESC, nm ASC',
       [
         clinic, ...oc.params, //
         clinic, ...oc.params, //
+        ...oc.params, // استعلامُ التسجيل الفرعيّ (يسبق WHERE الديون نصّياً)
         clinic, ...oc.params,
       ],
     );
     return [for (final r in rows) '${r['nm']}'];
+  }
+
+  /// ف4/الديون — **أسماءُ المرضى المسجَّلين** (صفٌّ حيٌّ في جدول المرضى)،
+  /// مشذَّبةً كما يشذّبها `TRIM` في [clinicOrderedNames].
+  ///
+  /// يمرّرها مُنادو `buildPatientMap` لقوائم البطاقات إلى
+  /// `dropOrphanPatientGroups` فيبقى الدَّينُ المستقلُّ القديمُ لمريضٍ مسجَّلٍ
+  /// ظاهراً، ويسقط الدَّينُ اليتيمُ — **نفسُ القاعدة** على مسار الخريطة
+  /// الكاملة ومسار الصفحة. فشلُ القراءة ⇒ مجموعةٌ فارغة (لا رمي): الأسوأُ أن
+  /// تسقط بطاقةُ دَينٍ مجرّدٍ لحظةً، لا أن تنكسر الشاشة.
+  Set<String> registeredPatientNames() {
+    try {
+      final oc = db.ownerClause();
+      final rows = db.query(
+        'SELECT DISTINCT TRIM(name) nm FROM patients '
+        'WHERE _deleted = 0${oc.sql}',
+        oc.params,
+      );
+      return {
+        for (final r in rows)
+          if ('${r['nm'] ?? ''}'.isNotEmpty) '${r['nm']}',
+      };
+    } catch (_) {
+      return <String>{};
+    }
   }
 
   /// Search patients by name — FTS5 fast path with the normalised index,

@@ -46,6 +46,7 @@ import '../../app/providers.dart';
 import '../appointments/appointments_tab.dart' show apptRevProvider;
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import 'finance_screen.dart' show financeRevProvider;
+import 'money_coverage_registry.dart' show trackMoneyRange;
 import 'profits_logic.dart' show profitYears;
 
 typedef MoneyTables = ({
@@ -354,6 +355,10 @@ String _nextMonthOf(String month) {
 /// الشهور التي زارها المستخدم. وهذا شرطُ «لا ينمو مع الزمن» نفسُه.
 final rangeMoneyTablesProvider =
     Provider.autoDispose.family<MoneyTables, MoneyRange>((ref, range) {
+  // م-مرحلة5 — يُعلَن المدى «معروضاً» ما دام مراقَباً (قبل فرع الإطفاء: النقصُ
+  // المحليُّ لا يتعلّق بطريقة القراءة). لا مراقبةَ مزوّدٍ جديدة ولا كتابةَ
+  // حالة — سجلٌّ عاديٌّ تقرؤه لافتةُ التغطية فتجلب الناقصَ من السحابة.
+  trackMoneyRange(ref, range.from, range.toExcl);
   if (!ref.watch(scopedMonthReadsProvider)) {
     return ref.watch(moneyTablesProvider);
   }

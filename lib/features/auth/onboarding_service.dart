@@ -216,7 +216,14 @@ void setLastUid(LocalDb db, String? uid) {
 /// ثم يسجَّل آخر حساب فلا يعود المسار «مجهول المصدر» أبداً.
 /// [claimDirty]: عند **استعادة الجلسة** (نفس الجلسة التي كتبت الصفوف)
 /// تُختم المتسخة بلا مالك حمايةً؛ عند **دخول جديد** لا استمرارية جلسة —
-/// قد تعود لحساب سابق — فتُمسح مع النظيفة (الخادم يعوّض بيانات الحساب).
+/// قد تعود لحساب سابق — فلا تُختم.
+///
+/// م-خروج آمن (قرار المالك: لا خروج ولا تبديل مع تغييراتٍ غير مُزامَنة) —
+/// 🔴 **لا يُحذف صفٌّ متسخٌ أبداً** هنا: الصفُّ المتسخ تعديلٌ لم يصل الخادم،
+/// وحذفُه فقدٌ نهائي لا يعوّضه سحب. فالحذفُ مقصورٌ على النظيفة
+/// (`_dirty = 0`) التي يحملها الخادم أصلاً. وأيُّ متسخٍ بلا مالك أو لحسابٍ
+/// آخر يُترك كما هو، وبوابةُ الدخول (`countForeignPending` في
+/// `account_cleaner.dart`) تمنع دخولَ حسابٍ آخر فوقه قبل هذه الدالة.
 void healOwnershipAtBoot(
   LocalDb db,
   String uid, {
@@ -235,8 +242,9 @@ void healOwnershipAtBoot(
           );
         }
         db.execute(
-          'DELETE FROM $t WHERE owner_uid IS NULL '
-          'OR (owner_uid IS NOT NULL AND owner_uid <> ?)',
+          'DELETE FROM $t WHERE (owner_uid IS NULL '
+          'OR (owner_uid IS NOT NULL AND owner_uid <> ?)) '
+          'AND IFNULL(_dirty, 0) = 0',
           [uid],
         );
       } else {

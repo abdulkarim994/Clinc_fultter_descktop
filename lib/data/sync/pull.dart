@@ -108,6 +108,10 @@ Row reconstruct(PullRow sr) {
 /// Merge one pulled page. On native the whole page commits in ONE transaction;
 /// on failure it rolls back and re-applies row-by-row (never loses/skips).
 int mergePage(SyncContext ctx, List<PullRow> rows) {
+  // م-خروج آمن — 🔴 نقطةُ الدمج الوحيدة لكلّ صفٍّ واصل (السحب، التمهيدات،
+  // البحث البارد، ملفّ المريض): ردٌّ وصل بعد انتهاء حقبة الحساب (خروج أو
+  // تبديل) لا يُدمج — وإلا عادت صفوفُ حسابٍ سابق إلى قاعدةٍ مُسحت للتو.
+  if (ctx.isStaleEpoch) return 0;
   try {
     ctx.db.execute('BEGIN');
     try {
@@ -202,6 +206,10 @@ Future<PullResult> pullOnce(SyncContext ctx,
   int? pageTxid; // keyset position within the pinned window
   var pageSeq = 0;
   int? upto; // pinned safe watermark for this drain
+  // م-خروج آمن — سياقٌ من حقبةٍ منتهية لا يبدأ استنزافاً ولا يكتب علامة.
+  if (ctx.isStaleEpoch) {
+    return PullResult(merged: 0, batches: 0, cursor: lower);
+  }
 
   // ── م301 — استئنافٌ من موضعِ التوقّف بدل البدءِ من أوّل النافذة ────────
   //
@@ -228,6 +236,12 @@ Future<PullResult> pullOnce(SyncContext ctx,
       upto: upto,
       limit: pageSize,
     );
+    // م-خروج آمن — 🔴 صفحةٌ وصلت بعد الخروج/التبديل: لا دمج ولا مؤشّر
+    // ولا آفاق ولا علامة استئناف (كلّها تخصّ حساباً مُسح لتوّه). الصفوفُ
+    // باقيةٌ على الخادم فتُسحب من جديد عند العودة للحساب.
+    if (ctx.isStaleEpoch) {
+      return PullResult(merged: merged, batches: batches, cursor: lower);
+    }
     final rows = page.rows;
     upto ??= page.safe;
 

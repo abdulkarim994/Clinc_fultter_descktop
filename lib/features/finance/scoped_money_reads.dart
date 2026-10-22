@@ -35,6 +35,7 @@ import '../../data/repositories/repositories.dart' show Repositories;
 import '../appointments/appointments_tab.dart' show apptRevProvider;
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import 'finance_screen.dart' show financeRevProvider;
+import 'money_coverage_registry.dart' show trackMoneyClosedRange;
 import 'money_tables.dart'
     show
         MoneyTables,
@@ -395,6 +396,8 @@ typedef StatementRange = ({String from, String to});
 /// حرفياً** (نمطُ `rangeMoneyTablesProvider`).
 final statementTablesProvider =
     Provider.autoDispose.family<MoneyTables, StatementRange>((ref, r) {
+  // م-مرحلة5 — مدى الكشف «معروضٌ» ما دام مراقَباً (انظر `trackMoneyRange`).
+  trackMoneyClosedRange(ref, r.from, r.to);
   if (!ref.watch(scopedMonthReadsProvider)) {
     return ref.watch(moneyTablesProvider);
   }

@@ -2,6 +2,10 @@
 /// الواجهة، كي يُختبر بسهولة. الواجهة تمرّر صفوفه إلى `simpleTablePdf`.
 library;
 
+import '../../core/finance/cash_payment.dart' show isCashExpensePayment;
+import '../../core/money.dart' show fromCents, toCents;
+import '../../core/utils/js_compat.dart' show jsNumOr0;
+
 /// تسميات الفئات العربية المعروضة/المطبوعة.
 const Map<String, String> kExpenseCategoryLabels = {
   'salary_withdrawal': 'رواتب',
@@ -13,30 +17,37 @@ const Map<String, String> kExpenseCategoryLabels = {
 String expenseCategoryLabel(Object? c) =>
     kExpenseCategoryLabels['${c ?? ''}'] ?? 'أخرى';
 
-double expenseAmount(Object? v) =>
-    v is num ? v.toDouble() : (double.tryParse('${v ?? ''}') ?? 0);
+/// م-مرحلة5 — 🔴 **كان `double.tryParse` يُسقط الأرقام العربية‑الهندية
+/// صامتاً**: مبلغٌ نصّيٌّ `'١٥٠٠'` (لوحةُ مفاتيح عربية) يصير **صفراً** في
+/// تقرير استهلاك اليوم المطبوع وفي `expensesTotals`. الآن عبر [jsNumOr0] —
+/// نقطةُ التحويل الرقمية الوحيدة في المشروع (تطوي `٠–٩`/`۰–۹` والفاصلةَ
+/// العشرية العربية، م84). وللقيم ASCII النتيجةُ هي هي.
+double expenseAmount(Object? v) => jsNumOr0(v);
 
-/// هل نوع الدفع نقديّ؟ (الغياب يُعامَل كاش — الافتراض المثبَّت.)
-bool expenseIsCash(Object? payment) {
-  final p = '${payment ?? 'كاش'}';
-  return p.isEmpty || p == 'كاش' || p == 'نقد' || p == 'نقدي';
-}
+/// هل نوع الدفع نقديّ؟ (الغياب **والفراغ** يُعامَلان كاش — الافتراض المثبَّت.)
+/// م-مرحلة5 — عبر المصنِّف الموحّد: كاش = نقد = نقدي بعد قصّ المسافات.
+bool expenseIsCash(Object? payment) => isCashExpensePayment(payment);
 
 /// إجماليات مصروفات من صفوف: كلي/كاش/تحويل (نسخة نقيّة قابلة للاختبار،
 /// توأم repo.monthExpenseTotals). أساس صافي الخزينة والأرباح.
 ({double total, double cash, double xfer}) expensesTotals(
     List<Map<String, Object?>> rows) {
-  var total = 0.0, cash = 0.0, xfer = 0.0;
+  // م-مرحلة5 — جمعٌ بالقروش الصحيحة (م85) بدل `double` فلا غبارَ تقريب.
+  var total = 0, cash = 0, xfer = 0;
   for (final e in rows) {
-    final a = expenseAmount(e['amount']);
-    total += a;
+    final c = toCents(expenseAmount(e['amount']));
+    total += c;
     if (expenseIsCash(e['payment'])) {
-      cash += a;
+      cash += c;
     } else {
-      xfer += a;
+      xfer += c;
     }
   }
-  return (total: total, cash: cash, xfer: xfer);
+  return (
+    total: fromCents(total).toDouble(),
+    cash: fromCents(cash).toDouble(),
+    xfer: fromCents(xfer).toDouble(),
+  );
 }
 
 /// جدول استهلاك اليوم الجاهز للطباعة.
@@ -69,11 +80,13 @@ DailyConsumption buildDailyConsumption(
       return expenseAmount(b['amount']).compareTo(expenseAmount(a['amount']));
     });
   final cur = currency.trim().isEmpty ? '' : ' ${currency.trim()}';
-  var total = 0.0;
+  // م-مرحلة5 — المجموعُ بالقروش الصحيحة (م85)؛ والمبلغُ عبر [expenseAmount]
+  // الذي يفهم الأرقام العربية — كان مسارُ الطباعة يطبع صفراً لها.
+  var totalC = 0;
   final rows = <List<String>>[];
   for (final e in sorted) {
     final amt = expenseAmount(e['amount']);
-    total += amt;
+    totalC += toCents(amt);
     final title = '${e['title'] ?? ''}'.trim();
     final isDraw = '${e['category'] ?? ''}' == 'salary_withdrawal';
     rows.add([
@@ -84,6 +97,7 @@ DailyConsumption buildDailyConsumption(
       '${amt.toStringAsFixed(2)}$cur',
     ]);
   }
+  final total = fromCents(totalC).toDouble();
   return DailyConsumption(
     headers: const ['التاريخ', 'البند', 'الفئة', 'النوع', 'المبلغ'],
     rows: rows,

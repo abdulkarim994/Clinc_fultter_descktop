@@ -35,8 +35,9 @@ import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
 import '../../labs/labs_logic.dart';
-// م293 — المصدرُ المالُّ المذكَّرُ المشترك (م260/ب-1).
-import '../../finance/scoped_money_reads.dart' show labsDeskTablesProvider;
+// المرحلة 8 — بياناتُ الفترة المقصورة + فلاتر الفترة/العيادة.
+import '../../labs/labs_filter_bar.dart' show LabsFilterBar;
+import '../../labs/labs_scoped.dart';
 import '../../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../../print/reports.dart'
     show labMonthReportPdf, labsValuesPdf;
@@ -103,19 +104,6 @@ class _DesktopLabsScreenState extends ConsumerState<DesktopLabsScreen> {
 
   void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1500));
 
-  /// حالات مختبرٍ عبر المنطق الموجود بلا تعديل.
-  List<LabCase> _casesOf(
-    String lab, {
-    required List<JMap> prosthetics,
-    required List<JMap> debts,
-    required List<JMap> records,
-  }) =>
-      labCases(lab,
-          prosthetics: prosthetics,
-          debts: debts,
-          records: records,
-          sortOrder: _sortOrder);
-
   @override
   Widget build(BuildContext context) {
     final cfg = ref.watch(appConfigProvider);
@@ -148,23 +136,37 @@ class _DesktopLabsScreenState extends ConsumerState<DesktopLabsScreen> {
     // تاريخُ **هذه المختبرات** كلُّه ودَينُ كلِّ تركيبةٍ ودفعاتُه، بلا شهر
     // (برهانُه عند [labsDeskTables]). والمفتاحُ نصُّ JSON لأن القائمةَ لا
     // تتساوى بنيوياً.
-    final tb = ref.watch(labsDeskTablesProvider(jsonEncode(labs)));
-    final prosthetics = tb.prosthetics;
-    final debts = tb.debts;
-    final records = tb.records;
+    //
+    // ── المرحلة 8 — **الفترةُ لا التاريخُ كلُّه** ──────────────────────────
+    // الفترةُ: الشهرُ المختار (الافتراضي) أو سنةٌ، وفلترُ العيادة. تُقرأ
+    // تركيباتُ الفترة وديونُها ودفعاتُها فقط (فهارس م8)، أمّا «المستحقُّ
+    // المفتوح» (عدّادُ «غير مدفوعة» والمستحقُّ) فباستعلامٍ محدودٍ منفصلٍ
+    // يعبر الفترات — فلا حالةُ دينٍ تختفي بتغيّر الفترة. وحكمُ التحصيل
+    // يبقى في `labCases` بلا أيِّ تعديل.
+    final period =
+        labsEffectivePeriod(month, ref.watch(labsPeriodYearProvider));
+    final clinicFilter = ref.watch(labsClinicFilterProvider);
+    final data = ref.watch(
+        labsDeskDataProvider((labsJson: jsonEncode(labs), period: period)));
+    final views = labsDeskViews(labs, data,
+        period: period, clinic: clinicFilter, sortOrder: _sortOrder);
+    // تركيباتُ الفترة (بعد فلتر العيادة) — للطباعة.
+    final prosthetics =
+        labsFilterByClinic(data.period.prosthetics, clinicFilter);
+    final clinics = labsClinicsOfRows(
+        [...data.period.prosthetics, ...data.open.prosthetics]);
 
     // ── خلاصات المختبرات (عدّادات) — من labs_logic بلا تعديل ──
     final summaries = <_LabSummary>[];
     for (final lab in labs) {
-      final cases = _casesOf(lab,
-          prosthetics: prosthetics, debts: debts, records: records);
+      final v = views[lab]!;
       summaries.add(_LabSummary(
         lab: lab,
-        total: labCasesCount(prosthetics, lab),
-        active: cases.where((c) => c.financialStatus == 'دين').length,
-        due: labTotalDebt(cases),
-        monthValue:
-            labMonthValue(lab, prosthetics: prosthetics, month: month),
+        total: v.cases.length,
+        // المفتوحُ في أيِّ فترة (م8) — كما كان على التاريخ الكامل.
+        active: v.openCases.length,
+        due: labTotalDebt(v.openCases),
+        monthValue: v.monthValue,
       ));
     }
 
@@ -184,7 +186,8 @@ class _DesktopLabsScreenState extends ConsumerState<DesktopLabsScreen> {
         _MasterHeader(
           count: filtered.length,
           total: summaries.length,
-          month: month,
+          month: period,
+          clinics: clinics,
           searchCtl: _searchCtl,
           labSort: _labSort,
           onSearch: (v) => setState(() => _query = v),
@@ -192,7 +195,7 @@ class _DesktopLabsScreenState extends ConsumerState<DesktopLabsScreen> {
           // م161 — طباعة قيم كل المعامل للشهر المختار.
           onPrintAll: labs.isEmpty
               ? null
-              : () => _printAllLabs(labs, prosthetics, month),
+              : () => _printAllLabs(labs, prosthetics, period),
         ),
         const Divider(height: 1),
         Expanded(
@@ -224,23 +227,22 @@ class _DesktopLabsScreenState extends ConsumerState<DesktopLabsScreen> {
     final sel = _selectedLab;
     // نتحقق أن المختبر المحدَّد ما زال ضمن الإعدادات (قد يُحذف).
     if (sel != null && labs.contains(sel)) {
-      // م161 — حالات الشهر المختار وحدها (كجدول الهاتف الجديد).
-      final cases = [
-        for (final c in _casesOf(sel,
-            prosthetics: prosthetics, debts: debts, records: records))
-          if ('${c.row['date'] ?? ''}'.startsWith(month)) c,
-      ];
+      // م161/م8 — حالات الفترة المختارة وحدها؛ والمستحقُّ المفتوحُ خارجَها
+      // يُعرض تحت الجدول دائماً.
+      final selView = views[sel]!;
+      final cases = selView.cases;
       detailWidget = DetailHost(
-        hostKey: 'labs-$sel-$month',
+        hostKey: 'labs-$sel-$period',
         child: _LabDetail(
           key: ValueKey('labs-detail-$sel'),
           lab: sel,
-          month: month,
+          month: period,
           cases: cases,
+          openOutside: selView.openOutsidePeriod(period),
           cur: cur,
           onClose: () => setState(() => _selectedLab = null),
           onPrint: (byClinic) =>
-              _printLab(sel, prosthetics, month, byClinic: byClinic),
+              _printLab(sel, prosthetics, period, byClinic: byClinic),
           onOpenCase: (c) => _openCase(c, cur),
           onCopyName: (name) {
             Clipboard.setData(ClipboardData(text: name));
@@ -328,6 +330,7 @@ class _MasterHeader extends StatelessWidget {
     required this.count,
     required this.total,
     required this.month,
+    required this.clinics,
     required this.searchCtl,
     required this.labSort,
     required this.onSearch,
@@ -340,6 +343,9 @@ class _MasterHeader extends StatelessWidget {
 
   /// م161 — الشهر المختار (يظهر بالعنوان وتُطبع قيمه).
   final String month;
+
+  /// عياداتٌ ظاهرةٌ في بيانات الفترة (لفلتر العيادة).
+  final List<String> clinics;
   final TextEditingController searchCtl;
   final String labSort;
   final void Function(String) onSearch;
@@ -447,6 +453,9 @@ class _MasterHeader extends StatelessWidget {
               ),
             ),
           ]),
+          const SizedBox(height: 6),
+          // المرحلة 8 — الفترة (شهر/سنة) + العيادة.
+          LabsFilterBar(clinics: clinics),
           const SizedBox(height: 6),
           // فرز القائمة: بالاسم / بالأعلى مستحقاً.
           SingleChildScrollView(
@@ -650,6 +659,7 @@ class _LabDetail extends StatelessWidget {
     required this.lab,
     required this.month,
     required this.cases,
+    required this.openOutside,
     required this.cur,
     required this.onClose,
     required this.onPrint,
@@ -662,6 +672,9 @@ class _LabDetail extends StatelessWidget {
   /// م161 — الشهر المختار (نطاق الجدول والطباعة).
   final String month;
   final List<LabCase> cases;
+
+  /// م8 — مستحقٌّ مفتوحٌ **خارجَ** الفترة المعروضة (يظهر دائماً).
+  final List<LabCase> openOutside;
   final String cur;
   final VoidCallback onClose;
 
@@ -804,6 +817,8 @@ class _LabDetail extends StatelessWidget {
             footer: _LabTotalsFooter(cases: cases, cur: cur),
           ),
         ),
+        if (openOutside.isNotEmpty)
+          _OpenOutsidePeriod(cases: openOutside, cur: cur, onOpen: onOpenCase),
       ],
     );
   }
@@ -1383,6 +1398,64 @@ class _NotesField extends StatelessWidget {
 }
 
 // ── حالات فارغة ──────────────────────────────────────────────────────────────
+
+/// م8 — «مستحقاتٌ مفتوحةٌ من فتراتٍ أخرى»: لا تختفي بتغيير الفترة.
+class _OpenOutsidePeriod extends StatelessWidget {
+  const _OpenOutsidePeriod(
+      {required this.cases, required this.cur, required this.onOpen});
+
+  final List<LabCase> cases;
+  final String cur;
+  final void Function(LabCase) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final sum = labTotalDebt(cases);
+    return Container(
+      key: const Key('labs-desk-open-outside'),
+      decoration: BoxDecoration(
+        color: BrandColors.surface,
+        border: Border(top: BorderSide(color: BrandColors.line, width: .8)),
+      ),
+      child: ExpansionTile(
+        dense: true,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+        title: Text(
+            'مستحقات مفتوحة من فترات أخرى (${cases.length}) — '
+            '${sum.toStringAsFixed(2)} $cur',
+            style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: BrandColors.red)),
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 180),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final c in cases)
+                  ListTile(
+                    dense: true,
+                    onTap: () => onOpen(c),
+                    title: Text('${c.row['name'] ?? ''}',
+                        style: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    subtitle: Text('${c.row['date'] ?? ''}',
+                        style: const TextStyle(fontSize: 11)),
+                    trailing: Text(
+                        '${jsNumOr0(c.row['labValue']).toStringAsFixed(0)} $cur',
+                        textDirection: TextDirection.ltr,
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w800)),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class _LabsEmptyConfig extends StatelessWidget {
   const _LabsEmptyConfig();

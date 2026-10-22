@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/legacy.dart';
 import '../../app/providers.dart';
 import '../shell/app_shell.dart' show activeTabProvider;
 import 'debts_section.dart';
+import 'money_coverage_banner.dart' show MoneyCoverageBanner;
 import 'profits_section.dart';
 import 'treasury_section.dart';
 import '../staff/staff_session.dart'
@@ -105,14 +106,28 @@ class FinanceSectionScreen extends ConsumerWidget {
           backgroundColor: GlassColors.of(context).brand,
           foregroundColor: GlassColors.of(context).goldLight,
         ),
-        body: switch (id) {
-          'debts' => const DebtsSection(),
-          'profits' => const ProfitsSection(),
-          // م178 — الكشف صار القسم الثالث في الأرباح؛ بطاقته وروابط
-          // م108 القديمة تفتحه على حبته مباشرة.
-          'statement' => const ProfitsSection(initialView: 'statement'),
-          _ => const TreasurySection(),
-        },
+        // م-مرحلة5 — الخزينة والأرباح والكشف فوقها لافتةُ تغطية البيانات:
+        // مدىً لم يكتمل محلياً يُجلب من السحابة («جارٍ جلب البيانات…»)،
+        // وبلا اتصال تُوسَم الأرقامُ «غير مكتملة — يحتاج اتصال». الديونُ
+        // خارجها (جدولُها كاملٌ دائماً — لا يُبرَّد).
+        body: id == 'debts'
+            ? const DebtsSection()
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const MoneyCoverageBanner(),
+                  Expanded(
+                    child: switch (id) {
+                      'profits' => const ProfitsSection(),
+                      // م178 — الكشف صار القسم الثالث في الأرباح؛ بطاقته
+                      // وروابط م108 القديمة تفتحه على حبته مباشرة.
+                      'statement' =>
+                        const ProfitsSection(initialView: 'statement'),
+                      _ => const TreasurySection(),
+                    },
+                  ),
+                ],
+              ),
       ),
     );
   }

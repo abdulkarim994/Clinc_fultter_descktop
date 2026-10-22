@@ -1,8 +1,9 @@
 /// منطق تقويم المواعيد التقليدي — نقل حرفي من CalendarTab.vue وsearch.js:
 ///   • apptMap: دمج ثلاثة مصادر — جدول المواعيد + حقل appointment في
 ///     السجلات والتركيبات (مصدر 'rec' للقراءة فقط، كما الأصل).
-///   • calendarCells: شبكة الشهر بأحدية البداية (getDay) مع خلايا الشهرين
-///     المجاورين معطّلة، عدّاد مواعيد كل يوم + أول اسمين.
+///   • calendarCells: شبكة الشهر — م-مرحلة6: **تبدأ بالسبت** (قرار المالك؛
+///     كانت أحدية كـgetDay) مع خلايا الشهرين المجاورين معطّلة، عدّاد
+///     مواعيد كل يوم + أول اسمين.
 ///   • dayDiff/dayLabel (اليوم/غداً/بعد N أيام/منذ N أيام)، to12h (ص/م)،
 ///     cleanPhone، upcoming (12 قادمة غير مكتملة/ملغاة)،
 ///     getPatientDebt، ونصوص تذكير واتساب/SMS والدين حرفياً.
@@ -12,6 +13,7 @@ library;
 import '../../core/utils/ar_normalize.dart';
 import '../../core/utils/js_compat.dart';
 import '../../core/display_prefs.dart' show formatClockHm;
+import '../../core/utils/week_start.dart' show weekOffsetOf;
 
 typedef JMap = Map<String, Object?>;
 
@@ -19,7 +21,8 @@ const monthNames = [
   'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
   'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
 ];
-const dayNames = ['أح', 'إث', 'ثل', 'أر', 'خم', 'جم', 'سب'];
+/// م-مرحلة6 — رؤوس شبكة الشهر بترتيب بداية الأسبوع: السبت أولاً.
+const dayNames = ['سب', 'أح', 'إث', 'ثل', 'أر', 'خم', 'جم'];
 
 /// دمج مصادر المواعيد الثلاثة — apptMap حرفياً.
 Map<String, List<JMap>> buildApptMap({
@@ -85,10 +88,15 @@ class CalCell {
   final String dateStr;
 }
 
-/// خلايا شبكة الشهر — calendarCells حرفياً (بداية الأسبوع أحد كما getDay).
+/// خلايا شبكة الشهر — calendarCells.
+/// م-مرحلة6 — بداية الأسبوع **السبت** افتراضياً (كانت الأحد كـgetDay)؛
+/// [startWeekday] يتبع إعداد `weekStart` (`weekStartWeekdayOf`). عدد الخلايا
+/// السابقة = بُعد غرّة الشهر عن بداية أسبوعها.
 List<CalCell> calendarCells(
-    int year, int month0, Map<String, List<JMap>> apptMap) {
-  final firstDay = DateTime(year, month0 + 1, 1).weekday % 7; // أحد=0
+    int year, int month0, Map<String, List<JMap>> apptMap,
+    {int startWeekday = DateTime.saturday}) {
+  final firstDay = weekOffsetOf(DateTime(year, month0 + 1, 1),
+      startWeekday: startWeekday); // السبت=0
   final lastDate = DateTime(year, month0 + 2, 0).day;
   final prevLast = DateTime(year, month0 + 1, 0).day;
   final today = getCurrentDate();

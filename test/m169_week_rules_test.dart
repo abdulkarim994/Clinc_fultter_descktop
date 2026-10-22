@@ -1,5 +1,6 @@
 /// م169 — قواعد جدول الأسبوع الجديدة + ترتيب نموذج الهاتف:
-///   • الأسبوع متدحرجٌ يبدأ من اليوم (اليوم أول عمود، لا أمس فيه).
+///   • م-مرحلة6 — الأسبوع **تقويميٌّ يبدأ بالسبت** ويحوي اليوم (كان م169
+///     متدحرجاً من اليوم): أعمدته سبت→جمعة، ولا عمودَ قبل سبته.
 ///   • الأيام السابقة للعرض فقط: النقر على خانةٍ فارغة فيها يُظهر رسالةً
 ///     ولا يفتح النموذج.
 ///   • تبويب «الكل» متاحٌ مع عيادتين بالضبط، ويُزال مع ثلاثٍ فصاعداً
@@ -13,6 +14,8 @@ library;
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/core/utils/week_start.dart'
+    show weekStartOf;
 import 'package:dental_clinic_flutter/features/appointments/appointments_tab.dart'
     show apptRevProvider;
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
@@ -40,6 +43,12 @@ void main() {
   DateTime day0() {
     final n = DateTime.now();
     return DateTime(n.year, n.month, n.day);
+  }
+
+  /// م-مرحلة6 — سبتُ الأسبوع الحاوي لليوم، و[d] يوماً بعده (بالتقويم المحلي).
+  DateTime weekDay(int d) {
+    final ws = weekStartOf(day0());
+    return DateTime(ws.year, ws.month, ws.day + d);
   }
 
   /// إقلاعٌ مكتبي على تبويب الحجوزات بقائمة عيادات معطاة (نمط
@@ -94,23 +103,30 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  group('م169 — الأسبوع المتدحرج وقفل الماضي', () {
-    testWidgets('اليوم أول أعمدة الأسبوع ولا وجود للأمس', (tester) async {
+  group('م169 — الأسبوع التقويمي (السبت) وقفل الماضي', () {
+    testWidgets('الأسبوع سبت→جمعة يحوي اليوم، ولا عمودَ قبل السبت', (
+      tester,
+    ) async {
       await bootDesk(tester, clinics: ['ع1']);
       final today = day0();
       expect(find.byKey(Key('appt-week-empty-${ymd(today)}')), findsOneWidget);
+      // أول عمود سبت، وآخره الجمعة.
+      expect(weekDay(0).weekday, DateTime.saturday);
       expect(
-        find.byKey(
-          Key('appt-week-empty-${ymd(today.add(const Duration(days: 6)))}'),
-        ),
+        find.byKey(Key('appt-week-empty-${ymd(weekDay(0))}')),
         findsOneWidget,
       );
       expect(
-        find.byKey(
-          Key(
-            'appt-week-empty-${ymd(today.subtract(const Duration(days: 1)))}',
-          ),
-        ),
+        find.byKey(Key('appt-week-empty-${ymd(weekDay(6))}')),
+        findsOneWidget,
+      );
+      // شاهدٌ سلبي: جمعةُ الأسبوع السابق وسبتُ التالي خارج الأعمدة.
+      expect(
+        find.byKey(Key('appt-week-empty-${ymd(weekDay(-1))}')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(Key('appt-week-empty-${ymd(weekDay(7))}')),
         findsNothing,
       );
       expect(tester.takeException(), isNull);
@@ -120,10 +136,10 @@ void main() {
       tester,
     ) async {
       await bootDesk(tester, clinics: ['ع1']);
-      // أسبوعٌ للخلف — الأمس صار ضمن الأعمدة المعروضة.
+      // أسبوعٌ للخلف — جمعةُ الأسبوع السابق (ماضٍ دائماً) صارت معروضة.
       await tester.tap(find.byKey(const Key('appt-week-prev')));
       await tester.pump(const Duration(milliseconds: 200));
-      final yesterday = ymd(day0().subtract(const Duration(days: 1)));
+      final yesterday = ymd(weekDay(-1));
       expect(find.byKey(Key('appt-week-empty-$yesterday')), findsOneWidget);
       await tester.tap(
         find.byKey(Key('appt-week-empty-$yesterday')),
@@ -346,12 +362,13 @@ void main() {
         tester.element(find.byType(DentalApp)),
         listen: false,
       );
-      // سجل زيارةٍ يحمل حقل appointment لغدٍ — كما تعرضه القائمة تماماً.
+      // سجل زيارةٍ يحمل حقل appointment لليوم — كما تعرضه القائمة تماماً.
+      // (م-مرحلة6: «الغد» قد يقع في الأسبوع التالي حين يكون اليوم جمعة.)
       c.read(reposProvider).records.upsertLocal({
         'id': 'r-appt-1',
         'name': 'موعد من السجل',
         'date': ymd(day0()),
-        'appointment': ymd(day0().add(const Duration(days: 1))),
+        'appointment': ymd(day0()),
         'clinic': 'ع1',
         'amount': 100,
         'paid': 100,
@@ -374,11 +391,12 @@ void main() {
         tester.element(find.byType(DentalApp)),
         listen: false,
       );
-      // إضافة موعدٍ حقيقي غداً 10:00 (كما تكتبه القائمة الهاتفية تماماً).
+      // إضافة موعدٍ حقيقي اليوم 10:00 (كما تكتبه القائمة الهاتفية تماماً).
+      // (م-مرحلة6: اليومُ ضمن الأسبوع المعروض دائماً، والغد قد لا يكون.)
       c.read(reposProvider).appointments.upsertLocal({
         'id': 'sync-1',
         'name': 'مزامنة العرضين',
-        'date': ymd(day0().add(const Duration(days: 1))),
+        'date': ymd(day0()),
         'time': '10:00',
         'clinic': 'ع1',
         'status': 'pending',

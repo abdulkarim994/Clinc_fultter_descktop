@@ -6,6 +6,7 @@
 ///  للهمزات والتاء المربوطة (نفس اصطلاح البحث العام في المشروع).
 library;
 
+import '../../core/finance/cash_payment.dart' show isCashPayment;
 import '../../core/utils/ar_normalize.dart' show arNorm;
 
 /// فلتر بنود التحاليل بالوضع والاستعلام النصي.
@@ -15,8 +16,8 @@ import '../../core/utils/ar_normalize.dart' show arNorm;
 /// - [query] : نص البحث الجزئي — يُطابق اسم المريض أو اسم التحليل؛
 ///             فارغ = لا تصفية.
 /// - [mode]  : وضع الفلتر — أحد: 'all' | 'cash' | 'transfer'.
-///             'cash'     → r['payment'] == 'كاش'
-///             'transfer' → r['payment'] != 'كاش' (أي تحويل وما شابهه)
+///             'cash'     → isCashPayment(r['payment']) (كاش/نقد/نقدي)
+///             'transfer' → غيرُ ذلك (أي تحويل وما شابهه)
 ///             'all'      → بلا تصفية على طريقة الدفع
 /// - [clinic]: م149 — اسم عيادةٍ للتقييد بها (يطابق clinic ثم clinic_id)؛
 ///             فارغ = كل العيادات.
@@ -124,7 +125,7 @@ List<Map<String, Object?>> monthAnalysesRows(
   for (final r in monthAnalysesRows(records, month: month)) {
     final v = r['amount'];
     final amt = v is num ? v : (num.tryParse('$v') ?? 0);
-    if (r['payment'] == 'كاش') {
+    if (isCashPayment(r['payment'])) {
       cash += amt;
     } else {
       transfer += amt;
@@ -136,8 +137,9 @@ List<Map<String, Object?>> monthAnalysesRows(
 /// يتحقق من تطابق الصف مع وضع الدفع المطلوب.
 bool _modeMatch(Map<String, Object?> r, String mode) {
   if (mode == 'all') return true;
-  // اصطلاح treasury_logic: 'كاش' مقابل أي شيء آخر (تحويل)
-  final isCash = r['payment'] == 'كاش';
+  // اصطلاح treasury_logic: الكاش (كاش/نقد/نقدي — م-مرحلة5) مقابل أي شيء
+  // آخر (تحويل)
+  final isCash = isCashPayment(r['payment']);
   if (mode == 'cash') return isCash;
   // mode == 'transfer'
   return !isCash;

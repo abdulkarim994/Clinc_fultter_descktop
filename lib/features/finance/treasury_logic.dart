@@ -7,6 +7,7 @@
 /// الدفعات العابرة للشهور، والفلاتر (اسم/نطاق تاريخ) وأنماط الفرز الأربعة.
 library;
 
+import '../../core/finance/cash_payment.dart' show isCashPayment;
 import '../../core/money.dart' show sumMoney, toCents, fromCents;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
@@ -99,23 +100,28 @@ num _sumBy(Iterable<JMap> arr, num Function(JMap) f) {
   return fromCents(c);
 }
 
+// م-مرحلة5 — المصنِّفُ الموحّد: كاش = نقد = نقدي (مقصوصةً)، وكلُّ ما
+// عداها تحويل. كان هنا `== 'كاش'` حرفياً فتذهب «نقد» إلى التحويل بينما
+// الأرباحُ الشهرية تعدّها كاشاً. المجاميعُ (cash + xfer) لا تتغيّر.
+bool _cash(JMap r) => isCashPayment(r['payment']);
+
 num clinicCash(TreasurySlice s, String cli) =>
     _sum(
-      s.recs.where((r) => r['clinic'] == cli && r['payment'] == 'كاش'),
+      s.recs.where((r) => r['clinic'] == cli && _cash(r)),
       'amount',
     ) +
     _sum(
-      s.regDebtPays.where((r) => r['clinic'] == cli && r['payment'] == 'كاش'),
+      s.regDebtPays.where((r) => r['clinic'] == cli && _cash(r)),
       'amount',
     );
 
 num clinicXfer(TreasurySlice s, String cli) =>
     _sum(
-      s.recs.where((r) => r['clinic'] == cli && r['payment'] != 'كاش'),
+      s.recs.where((r) => r['clinic'] == cli && !_cash(r)),
       'amount',
     ) +
     _sum(
-      s.regDebtPays.where((r) => r['clinic'] == cli && r['payment'] != 'كاش'),
+      s.regDebtPays.where((r) => r['clinic'] == cli && !_cash(r)),
       'amount',
     );
 
@@ -401,7 +407,7 @@ List<JMap> prosCaseDetailRows(
 /// بمبلغها الكامل) — فيبقى cash + xfer == prosTotalPaid دائماً.
 /// حقل الطريقة موجود على الصفين (اصطلاح المستودع: كاش وإلا فتحويل).
 ({num cash, num xfer}) prosPaidByMethod(List<JMap> cp, List<JMap> pdPays) {
-  bool isCash(JMap r) => '${r['payment'] ?? ''}'.trim() == 'كاش';
+  bool isCash(JMap r) => _cash(r);
   num pdAmt(JMap r) => jsNumOr0(jsOr(r['_fullAmount'], r['amount']));
   final nonDebt = [...cp.where((p) => !jsTruthy(p['isDebt']))];
   final cash =
@@ -429,17 +435,17 @@ num clinicDebtRemaining(TreasurySlice s, String cli) =>
   String cli,
 ) {
   final rows = s.analyses.where((r) => r['clinic'] == cli);
-  final cash = _sum(rows.where((r) => r['payment'] == 'كاش'), 'amount');
-  final transfer = _sum(rows.where((r) => r['payment'] != 'كاش'), 'amount');
+  final cash = _sum(rows.where(_cash), 'amount');
+  final transfer = _sum(rows.where((r) => !_cash(r)), 'amount');
   return (total: cash + transfer, cash: cash, transfer: transfer);
 }
 
 /// إجمالي تحاليل الشهر كله (كل العيادات): الإجمالي وكاش/تحويل — منفصلٌ
 /// عن grand بالبناء (يُعرض في سطرٍ مستقل بشريط الإجماليات).
 ({num total, num cash, num transfer}) analysesTotals(TreasurySlice s) {
-  final cash = _sum(s.analyses.where((r) => r['payment'] == 'كاش'), 'amount');
+  final cash = _sum(s.analyses.where(_cash), 'amount');
   final transfer = _sum(
-    s.analyses.where((r) => r['payment'] != 'كاش'),
+    s.analyses.where((r) => !_cash(r)),
     'amount',
   );
   return (total: cash + transfer, cash: cash, transfer: transfer);
@@ -449,11 +455,11 @@ num clinicDebtRemaining(TreasurySlice s, String cli) =>
 ({num cash, num xfer, num prosDoc, num prosPaid, num grand, num debtRem})
 treasuryTotals(TreasurySlice s) {
   final cash =
-      _sum(s.recs.where((r) => r['payment'] == 'كاش'), 'amount') +
-      _sum(s.regDebtPays.where((r) => r['payment'] == 'كاش'), 'amount');
+      _sum(s.recs.where(_cash), 'amount') +
+      _sum(s.regDebtPays.where(_cash), 'amount');
   final xfer =
-      _sum(s.recs.where((r) => r['payment'] != 'كاش'), 'amount') +
-      _sum(s.regDebtPays.where((r) => r['payment'] != 'كاش'), 'amount');
+      _sum(s.recs.where((r) => !_cash(r)), 'amount') +
+      _sum(s.regDebtPays.where((r) => !_cash(r)), 'amount');
   final prosDoc = _prosDocEarnings(s.pros, s.pdPays);
   final prosPaid = prosTotalPaid(s.pros, s.pdPays);
   final debtRem = _sum(s.openDebts, 'remaining');
@@ -519,14 +525,14 @@ List<JMap> detailItems(TreasurySlice s, String category, String cli) {
   }
   if (category == 'cash') {
     return sortByDateNewest([
-      ...recs.where((r) => r['payment'] == 'كاش'),
-      ...rdp.where((r) => r['payment'] == 'كاش'),
+      ...recs.where(_cash),
+      ...rdp.where(_cash),
     ]);
   }
   if (category == 'xfer') {
     return sortByDateNewest([
-      ...recs.where((r) => r['payment'] != 'كاش'),
-      ...rdp.where((r) => r['payment'] != 'كاش'),
+      ...recs.where((r) => !_cash(r)),
+      ...rdp.where((r) => !_cash(r)),
     ]);
   }
   return sortByDateNewest([

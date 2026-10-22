@@ -16,7 +16,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
-import '../../../core/money.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart' show getCurrentDate;
 import '../../expenses/expense_list_section.dart';
@@ -58,8 +57,8 @@ class DesktopExpensesScreen extends ConsumerWidget {
     final cur = ref.watch(currencyProvider);
 
     // إجمالي الشهر من الجدول الحقيقي.
-    final monthRows = repos.expenses.getByMonth(month);
-    final totalMonth = sumMoney(monthRows, 'amount');
+    // المرحلة 8 — بالقروش الصحيحة من عمود `amount` وحدَه (مطابقٌ رقماً).
+    final totalMonth = repos.expenses.monthTotal(month);
 
     // مجاميع فرعية بالفئات.
     final catTotals = {

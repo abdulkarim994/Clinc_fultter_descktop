@@ -4,11 +4,11 @@
 /// ## ما يُثبَت هنا (ولا يُدَّعى في وثيقة)
 /// ١) `markTiers` يوسم الباردَ من السجلات/الأشعة/المواعيد وحدَها، ولا يلمس
 ///    ديناً ولا مريضاً ولا إعداداً — ولو كانت قديمة.
-/// ٢) `evictCold` **صفرٌ** والمفتاحُ مطفأٌ (الغيابُ إطفاءٌ — مرحلةٌ تجريبية).
+/// ٢) `evictCold` **صفرٌ** والمفتاحُ مطفأٌ — وP7: الغيابُ إطفاءٌ (لا تشغيل).
 /// ٣) `evictCold` **صفرٌ** وأفقُ الأرشفة تقدّم (توقّفٌ ذاتيّ — فالمُزاحُ قد
 ///    لا يعود عبر الخادم).
-/// ٤) `evictCold` مفعّلاً يحذف **الباردَ النظيفَ السريريَّ وحدَه** — ويُبقي
-///    المتّسخَ والحديثَ والماليَّ والهويةَ (شواهدُ سالبةٌ بأربعٍ).
+/// ٤) P7 — `evictCold` **متقاعد**: صفرٌ حتى مفعّلاً، ولا يحذف شيئاً (كان يقرّر
+///    البرودةَ بـ`_mod`). المسارُ الوحيدُ صار `evictLocalWindow`.
 /// ٥) `fetchEvictedMonth` يجلب شهراً من الخادم ويُسلّمه صفاً صفاً، وصفرٌ عند الفشل.
 library;
 
@@ -124,8 +124,13 @@ void main() {
       markTiers(db, windowDays: 180);
       expect(localEvictEnabled(null), isFalse, reason: 'لا إعدادَ ⇒ لا إخلاء');
       expect(localEvictEnabled({'localEvict': false}), isFalse);
-      // م472-تفعيل — الغيابُ صار تشغيلاً (المحرّكُ مبنيٌّ ومفاتيحُه جاهزة).
-      expect(localEvictEnabled({}), isTrue);
+      // P7 — 🔴 الغيابُ **إطفاء** (كان تشغيلاً في م472-تفعيل)، ونوعٌ غريبٌ إطفاء،
+      // و`true` الصريحةُ وحدَها تشغيل.
+      expect(localEvictEnabled({}), isFalse,
+          reason: 'المفتاحُ مطفأٌ افتراضياً — يفعّله المالكُ بعد المراجعة');
+      expect(localEvictEnabled({'localEvict': 'true'}), isFalse);
+      expect(localEvictEnabled({'localEvict': 1}), isFalse);
+      expect(localEvictEnabled({'localEvict': true}), isTrue);
       expect(evictCold(db, enabled: false), 0);
       expect(count('records'), 1);
     });
@@ -140,18 +145,19 @@ void main() {
       expect(count('records'), 1);
     });
 
-    test('الإخلاءُ يحذف الباردَ النظيفَ السريريَّ ويُبقي الباقيَ (سالبٌ بأربع)', () {
-      _mk(repos, 'records', 'ro', mod: _oldMs(), dirty: 0); // تُحذف
+    test('P7 — evictCold متقاعد: صفرٌ حتى مفعّلاً، ولا يحذف شيئاً (سالب)', () {
+      _mk(repos, 'records', 'ro', mod: _oldMs(), dirty: 0); // كان يُحذف بـ_mod
       _mk(repos, 'records', 'rn', mod: _newMs(), dirty: 0); // حديثة
       _mk(repos, 'records', 'rd', mod: _oldMs(), dirty: 1); // متسخة
-      _mk(repos, 'xrays', 'xo', mod: _oldMs(), dirty: 0); // تُحذف
+      _mk(repos, 'xrays', 'xo', mod: _oldMs(), dirty: 0); // كان يُحذف بـ_mod
       _mk(repos, 'debts', 'do', mod: _oldMs(), dirty: 0); // 🔴 مالية
       _mk(repos, 'patients', 'po', mod: _oldMs(), dirty: 0); // 🔴 هوية
       markTiers(db, windowDays: 180);
 
-      expect(evictCold(db, enabled: true), 2);
-      expect(count('records'), 2); // rn + rd باقيتان
-      expect(count('xrays'), 0);
+      // 🔴 لو عاد الحذفُ بـ`_mod` لسقط هذا الشاهد (كان 2).
+      expect(evictCold(db, enabled: true), 0);
+      expect(count('records'), 3, reason: 'لا حذفَ بـ_mod بعد P7');
+      expect(count('xrays'), 1);
       // 🔴 السالب: الماليةُ والهويةُ كاملتان رغم القدم.
       expect(count('debts'), 1);
       expect(count('patients'), greaterThanOrEqualTo(1));

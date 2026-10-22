@@ -334,3 +334,88 @@ abstract interface class FileCodeSearchTransport {
   /// السؤال» نتيجتان تُقالان للمستخدم بعبارتين مختلفتين.
   Future<List<Map<String, Object?>>> searchPatientsByFileCode(String code);
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+//  البحث الموحّد — `search_patients_v2` (هجرة 0110)
+// ════════════════════════════════════════════════════════════════════════════
+
+/// صفُّ نتيجةٍ **نحيف**: ما يلزم بطاقةَ النتيجة فقط (لا حمولةَ ولا ملفَّ كاملاً).
+class PatientSearchRow {
+  const PatientSearchRow({
+    required this.id,
+    required this.name,
+    this.fileCode = '',
+    this.clinicId = '',
+    required this.bucket,
+    required this.sortKey,
+  });
+
+  final String id;
+  final String name;
+  final String fileCode;
+
+  /// `sync_rows.clinic_id` (= TRIM(اسم العيادة) — `clinicKeyFor`).
+  final String clinicId;
+
+  /// 0 تامّ · 1 بادئة · 2 احتواء · 3 مشابه.
+  final int bucket;
+
+  /// مفتاحُ الترتيب داخل الدلو (الاسمُ المطبَّع) — يُعاد للخادم في الـkeyset.
+  final String sortKey;
+}
+
+/// مؤشّرُ الصفحة التالية: آخرُ (bucket, sort_key, id) استُلم.
+class PatientSearchCursor {
+  const PatientSearchCursor({
+    required this.bucket,
+    required this.sortKey,
+    required this.id,
+  });
+
+  final int bucket;
+  final String sortKey;
+  final String id;
+}
+
+/// سببُ تعذّر السؤال — **ليس** «لا نتائج». (درسُ م384: «لا مطابق» و«لم أستطع
+/// السؤال» جوابان مختلفان يُقالان للمستخدم بعبارتين مختلفتين.)
+enum PatientSearchFailure {
+  /// لا شبكة (البوابة المحلية قالت أوفلاين) — لم يُرسَل شيء.
+  offline,
+
+  /// أُرسل الطلبُ وفشل (مهلة/شبكة/5xx/401 بعد التجديد/دالةٌ غائبة...).
+  unreachable,
+}
+
+/// نتيجةُ نداء البحث — **لا تُبتلع الأخطاء**: إمّا صفوفٌ (قد تكون فارغةً =
+/// «لا نتائج» حقيقية) وإمّا [failure] غيرُ null.
+class PatientSearchResult {
+  const PatientSearchResult.ok(this.rows)
+      : failure = null,
+        detail = null;
+
+  const PatientSearchResult.failed(PatientSearchFailure this.failure,
+      {this.detail})
+      : rows = const [];
+
+  final List<PatientSearchRow> rows;
+  final PatientSearchFailure? failure;
+
+  /// نصُّ الخطأ الخام للتشخيص (لا يُعرض للمستخدم).
+  final String? detail;
+
+  bool get ok => failure == null;
+}
+
+/// قناةُ البحث الموحّد. منفصلةٌ كأخواتها: من لا يدعمها (خوادمُ أقدم/مزيّفاتٌ
+/// قديمة) يبقى سليماً، والمستدعي يتحقّق `t is UnifiedPatientSearchTransport`.
+abstract interface class UnifiedPatientSearchTransport {
+  /// `search_patients_v2(p_q, p_after_bucket, p_after_key, p_after_id, p_limit)`.
+  /// [limit] = حجمُ الصفحة + 1 عادةً (21) ليُعرف «بقي المزيد».
+  /// 🔴 **لا ترمي ولا تبتلع**: الفشلُ يعود [PatientSearchResult.failed].
+  Future<PatientSearchResult> searchPatientsV2({
+    required String query,
+    PatientSearchCursor? after,
+    int limit = 21,
+  });
+}

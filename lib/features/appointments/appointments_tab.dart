@@ -47,6 +47,20 @@ import 'recent_patient_name_field.dart';
 import '../shell/app_shell.dart' show activeTabProvider;
 import '../finance/finance_screen.dart' show financeRevProvider;
 import 'appointments_table.dart' show appointmentsTableProvider;
+// م-مرحلة6 — نطاقٌ تاريخيٌّ + جلبُ الأسبوع البعيد + شارة «بانتظار الرفع».
+import 'appointments_range.dart'
+    show
+        ApptPendingBadge,
+        ApptWeekBanner,
+        ApptWeekLoader,
+        ApptWeekStatus,
+        apptPendingUpload,
+        apptPhoneRangeRowsProvider,
+        apptPushAckBridgeProvider,
+        apptUpcomingRowsProvider,
+        kApptStripDays;
+import '../../core/utils/week_start.dart'
+    show addDaysYmd, weekStartWeekdayOf, weekStartYmd;
 import 'appointments_logic.dart';
 import 'appt_lifecycle.dart' hide JMap;
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -403,6 +417,20 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   /// م173 — فلتر أرشيف اليوم (all/completed/cancelled/no_show).
   String _archFilter = 'all';
 
+  /// م-مرحلة6 — مرساةُ شريط الأيام: الشريطُ أسبوعان تقويميان (سبت→جمعة)
+  /// يبدآن بأسبوع المرساة. النقرُ داخل الشريط لا يزحزحه.
+  String _stripAnchor = '';
+
+  /// م-مرحلة6 — بداية الشريط المحسوبة في آخر بناء (يقرؤها الشريط).
+  String _curStripStart = '';
+
+  /// م-مرحلة6 — أسبوعُ اليوم المختار وحالةُ تحميله (لافتة «غير محمّل»).
+  String _curFocusWeek = '';
+  ApptWeekStatus _curWeekStatus = ApptWeekStatus.idle;
+
+  /// م-مرحلة6 — منسّقُ جلب الأسبوع البعيد (أسبوعٌ واحدٌ عند الطلب).
+  final ApptWeekLoader _weekLoader = ApptWeekLoader();
+
   @override
   void initState() {
     super.initState();
@@ -461,6 +489,24 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       selectedDay = day;
       _focusAppointmentId = '';
     });
+  }
+
+  /// م-مرحلة6 — بداية شريط الأيام: أسبوعان تقويميان يبدآن بالسبت (إعداد
+  /// `weekStart`) ويحويان اليومَ المختار. يومٌ داخل الشريط لا يزحزحه؛ والقفزُ
+  /// خارجه (منتقي التاريخ/«اليوم»/هبوطٌ من ملف مريض) يرسيه على أسبوعه.
+  String _stripStartFor(int startWeekday) {
+    var start = weekStartYmd(
+      _stripAnchor.isEmpty ? selectedDay : _stripAnchor,
+      startWeekday: startWeekday,
+    );
+    final end = addDaysYmd(start, kApptStripDays - 1);
+    if (_stripAnchor.isEmpty ||
+        selectedDay.compareTo(start) < 0 ||
+        selectedDay.compareTo(end) > 0) {
+      _stripAnchor = selectedDay;
+      start = weekStartYmd(selectedDay, startWeekday: startWeekday);
+    }
+    return start;
   }
 
   void _jumpToAppointment(String day, String id) {
@@ -642,8 +688,6 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   Widget build(BuildContext context) {
     ref.watch(apptRevProvider);
     ref.watch(apptClinicProvider);
-    // م231 — مصدرانِ مذكّران: نقرةُ اليوم لا تقرأ صفاً واحداً.
-    final appointments = ref.watch(appointmentsTableProvider);
     // م470 — الصفوفُ الحاملةُ موعداً وحدَها، لا التاريخُ كلُّه.
     final flagged = ref.watch(apptFlaggedTablesProvider);
     final cfg = ref.watch(appConfigProvider);
@@ -653,6 +697,29 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     final clinics = clinicsOf(cfg);
     final clinic = _clinic;
     final today = getCurrentDate();
+    // م-مرحلة6 — **نطاقٌ تاريخيٌّ لا الجدولُ كلُّه** (كان `getAll()` عبر
+    // `appointmentsTableProvider`): الأسبوع الحالي + أسبوعان + نافذةُ الشريط
+    // التي انتقل إليها المستخدم، كلُّها بـ`getByDateRange`. مذكّرٌ بنبضة
+    // `apptRev` كسابقه (م231) — نقرةُ يومٍ داخل الشريط لا تقرأ صفاً.
+    final weekStartWd = weekStartWeekdayOf(cfg);
+    final stripStart = _stripStartFor(weekStartWd);
+    _curStripStart = stripStart;
+    final appointments = ref.watch(apptPhoneRangeRowsProvider(stripStart));
+    // عودةُ الاتصال تعيد محاولة أسبوعٍ «غير محمّل»؛ وإقرارُ الدفع يُسقط
+    // شارة «بانتظار الرفع» فوراً.
+    ref.watch(onlineProvider);
+    ref.watch(apptPushAckBridgeProvider);
+    // م-مرحلة6 — أسبوعُ اليوم المختار خارج التغطية المحلية ⇒ يُجلب **هو
+    // وحده** من الخادم (لا الأسابيع بينه وبين اليوم).
+    _curFocusWeek = weekStartYmd(selectedDay, startWeekday: weekStartWd);
+    _curWeekStatus = _weekLoader.ensure(
+      ref,
+      _curFocusWeek,
+      startWeekday: weekStartWd,
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    );
 
     // م172 — وصول مسودة حجزٍ/يوم هبوطٍ والتبويب مفتوحٌ أصلاً (الزر
     // العائم في الصدفة أو بطاقة مريضٍ فوق نفس التبويب): استهلاكٌ فوري.
@@ -683,7 +750,14 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     // السريعة ← `getPatientDebt`) ⇒ ديونُ هذه الأسماء أوسعُ مضمون.
     final debts = ref.watch(apptDebtsForNamesProvider(
         apptNamesKey([for (final a in active) '${a['name'] ?? ''}'])));
-    final upcoming = upcomingForClinic(apptMap, filterKey, today: today);
+    // م-مرحلة6 — «القادمة» من `getUpcoming` (اليوم فصاعداً) لا من نطاق
+    // الشريط — فلا تتقلّص القائمةُ بتقلّص القراءة.
+    final upMap = buildApptMap(
+      appointments: ref.watch(apptUpcomingRowsProvider),
+      records: flagged.records,
+      prosthetics: flagged.prosthetics,
+    );
+    final upcoming = upcomingForClinic(upMap, filterKey, today: today);
     final needClinic = clinicRequired(cfg) && clinic.isEmpty;
 
     // ── م166: وضع «يوم فقط» — الجدول وزرا الإضافة فقط (شاشة اليوم) ──
@@ -740,6 +814,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             ],
             ),
           const SizedBox(height: 8),
+          // م-مرحلة6 — حالة الأسبوع غير المغطّى محلياً.
+          _weekBanner(),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(10),
@@ -1097,6 +1173,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       // م165 — هوامش مشدودة: استغلال أفضل لعرض الهاتف.
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 84),
       children: [
+        // م-مرحلة6 — حالة الأسبوع غير المغطّى محلياً (تحميل/غير محمّل).
+        _weekBanner(),
         Card(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
@@ -1171,13 +1249,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                   child: ListView(
                     scrollDirection: Axis.horizontal,
                     children: [
-                      for (var i = 0; i < 14; i++)
+                      // م-مرحلة6 — أسبوعان تقويميان يبدآن بالسبت (كان
+                      // 14 يوماً متدحرجة من اليوم)؛ اليومُ يبقى مبرزاً.
+                      for (var i = 0; i < kApptStripDays; i++)
                         _stripDay(
-                          _ymd(
-                            DateTime.parse(
-                              '${today}T00:00:00',
-                            ).add(Duration(days: i)),
-                          ),
+                          addDaysYmd(_curStripStart, i),
                           apptMap,
                           filterKey,
                           today,
@@ -1695,6 +1771,16 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     );
   }
 
+  /// م-مرحلة6 — لافتة الأسبوع: «جارٍ التحميل» / «غير محمّل — يحتاج اتصال» /
+  /// «تعذّر» بزر إعادة. فارغةٌ حين يكون الأسبوع مغطّى محلياً.
+  Widget _weekBanner() => ApptWeekBanner(
+        status: _curWeekStatus,
+        onRetry: () {
+          _weekLoader.retry(_curFocusWeek);
+          setState(() {});
+        },
+      );
+
   // ── خلية يوم في الشريط ──
   Widget _stripDay(
     String ds,
@@ -1945,6 +2031,14 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                       ),
                     ),
                         ),
+                        // م-مرحلة6 — استراحةٌ لم تُرفع بعد.
+                        if (apptPendingUpload(a)) ...[
+                          ApptPendingBadge(
+                            key: Key('appt-pending-$id'),
+                            compact: true,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
                         Icon(
                           Icons.edit_rounded,
                           size: 13,
@@ -2024,6 +2118,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                                 color: GlassColors.of(context).mut,
                               ),
                         ),
+                        // م-مرحلة6 — كُتب محلياً ولم يُقِرّه الخادم بعد.
+                        if (apptPendingUpload(a)) ...[
+                          const SizedBox(height: 3),
+                          ApptPendingBadge(key: Key('appt-pending-$id')),
+                        ],
                       ],
                     ),
                   ),
@@ -2564,6 +2663,12 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     // م231 — طازجةٌ بقصد: مدخلُ فحصِ التعارض والاستراحة (انظر نظيرَه
     // المكتبيَّ). قراءةٌ واحدةٌ عند فتح الورقة لا وزنَ لها.
     final appointments = repos.appointments.getAll();
+    // م-مرحلة6 — **معرّفُ الموعد الجديد مرةً لكل فتحة نموذج** (كان يُولَّد
+    // داخل الحفظ): نقرةٌ مزدوجةٌ على «حفظ» أو إعادةُ محاولةٍ بعد تحذير
+    // التعارض تكتب الصفَّ **نفسَه** لا صفّين. و[saving] يصدّ الحفظَ الثاني
+    // ما دام الأول جارياً (ويُفتح ثانيةً إن رجع المستخدم لتغيير الوقت).
+    final newApptId = genId();
+    var saving = false;
 
     showModalBottomSheet<void>(
       context: context,
@@ -2682,6 +2787,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           }();
 
           void save() {
+            if (saving) return;
             final name = nameCtl.text.trim();
             // م212 — الشرطُ على القابلة للكتابة لا القائمة الكاملة: حسابٌ
             // كاملُه 5 وقابلُه 1 كان يُطالَب باختيارٍ من قائمةٍ مخفية.
@@ -2770,8 +2876,12 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
               return go == true;
             }
 
+            saving = true;
             conflictOk().then((ok) {
-              if (!ok) return;
+              if (!ok) {
+                saving = false;
+                return;
+              }
               final durTxt = durationCtl.text.trim();
               final durMin = durTxt.isEmpty ? 0 : jsNumOr0(durTxt).toInt();
               if (edit != null) {
@@ -2804,7 +2914,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
               } else {
                 final auth = ref.read(authProvider);
                 repos.appointments.upsertLocal({
-                  'id': genId(),
+                  'id': newApptId,
                   'uid': auth is SignedIn ? auth.user.uid : '',
                     'name': isBreak ? (name.isEmpty ? 'استراحة' : name) : name,
                   'phone': isBreak ? '' : phoneCtl.text,

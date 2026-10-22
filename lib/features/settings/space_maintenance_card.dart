@@ -1,19 +1,21 @@
 /// ============================================================================
-///  م472/P2 — بطاقةُ **توفير المساحة** (وصلُ الإخلاء المحليّ فعليّاً)
+///  م472/P2 → P7 — بطاقةُ **توفير المساحة** (النافذةُ المحلية الآمنة)
 /// ============================================================================
 ///
 /// ## ما تفعله
-///  ١) **معاينة** عددِ الصفوف القديمة القابلة للإزاحة (غيرُ مُدمِّرة).
-///  ٢) **إخلاءٌ آمن** بزرٍّ صريحٍ وتأكيد — عبر `evictColdSafe` (حرسُ البقاء:
-///     لا يختفي مريضٌ من القائمة، ولا تنقلب هوية).
-///  ٣) **استرجاع** ما أُخلي من الخادم أيّ وقتٍ (`restoreAllEvicted`).
+///  ١) **تعرض النافذة** (آخر N أشهر — `localWindowMonths`، افتراضي 6) وشرحاً
+///     صريحاً لما يُنقل وما لا يُمسّ أبداً.
+///  ٢) **معاينة** عددِ السجلات القابلة للنقل (غيرُ مُدمِّرة — بالشرط نفسِه).
+///  ٣) **نقلٌ بزرٍّ صريحٍ وتأكيد** — عبر `syncThenEvictLocalWindow`: مزامنةٌ
+///     أولاً، ولا نقلَ إلا إن اكتملت بلا معلّق.
+///  ٤) **«استرجاع الكل»** من الخادم أيَّ وقت (`restoreAllEvicted`).
 ///
-/// ## 🔴 ضوابطُ الأمان (لماذا لا إخلاءَ تلقائيّ)
-/// * **لا إخلاءَ في الوضع المحليّ**: بلا خادمٍ لا إرجاع ⇒ الزرُّ يُعطَّل.
-///   (الخادمُ يحتفظ بكلِّ شيءٍ اليومَ — أفقُ الأرشيف صفر — فيُسترجَع المُزاح.)
-/// * **توقّفٌ ذاتيّ** متى أرشف الخادمُ (`evictColdSafe` يتحقّق من الأفق).
-/// * **المالُ والهويةُ خارج الجداول** بنيوياً (`kSpaceTables`).
-/// * كلُّ إزاحةٍ تُسجّل شهرَها في فهرسٍ للاسترجاع — فلا بياناتَ في مهبّ الريح.
+/// ## 🔴 ضوابطُ الأمان
+/// * **لا شيءَ تلقائيّ**: لا نقلَ عند الإقلاع ولا الفتح ولا بعد المزامنة —
+///   الزرُّ وحدَه، وبعد تأكيد.
+/// * **المفتاحُ مطفأٌ افتراضياً** (`localEvict`): الزرُّ معطَّلٌ ويقول ذلك صراحةً.
+/// * **لا نقلَ في الوضع المحليّ**: بلا خادمٍ لا إرجاع.
+/// * **الهاتفُ والكمبيوترُ بالمنطق نفسِه** (لم تعد هناك نافذةٌ مختلفةٌ للكمبيوتر).
 library;
 
 import 'package:flutter/material.dart';
@@ -25,7 +27,8 @@ import '../../core/widgets/app_toast.dart';
 import '../../data/sync/space_maintenance.dart';
 import '../../data/sync/tier_lifecycle.dart' show localEvictEnabled;
 import '../../data/sync/transport.dart' show MonthFetchTransport;
-import '../desktop/desktop_gate.dart' show isDesktopUi;
+import '../finance/finance_screen.dart' show financeRevProvider;
+import '../patients/patients_tab.dart' show patientsRevProvider;
 
 class SpaceMaintenanceCard extends ConsumerStatefulWidget {
   const SpaceMaintenanceCard({super.key});
@@ -37,10 +40,10 @@ class SpaceMaintenanceCard extends ConsumerStatefulWidget {
 
 class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
   bool _busy = false;
-  Map<String, int> _preview = const {};
+  int _candidateCount = 0;
   int _evictedMonths = 0;
-
-  int _windowDays() => isDesktopUi(context) ? 730 : 180;
+  int _months = kLocalWindowMonthsDefault;
+  bool _enabled = false;
 
   @override
   void initState() {
@@ -50,20 +53,34 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
 
   void _refresh() {
     final db = ref.read(localDbProvider);
+    final cfg = Map<String, Object?>.from(ref.read(appConfigProvider));
+    final months = localWindowMonths(cfg);
     setState(() {
-      _preview = previewCold(db, windowDays: _windowDays());
+      _months = months;
+      _enabled = localEvictEnabled(cfg);
+      _candidateCount =
+          previewLocalWindow(db, months: months)['records'] ?? 0;
       _evictedMonths = evictedIndex(db).length;
     });
   }
 
-  int get _candidateCount =>
-      _preview.values.fold<int>(0, (a, b) => a + b);
+  /// بعد نقلٍ/استرجاع: الشاشاتُ المفتوحةُ تُعاد قراءتُها.
+  void _pulse() {
+    try {
+      ref.read(patientsRevProvider.notifier).state++;
+      ref.read(financeRevProvider.notifier).state++;
+    } catch (_) {/* أفضلُ جهد */}
+  }
 
   Future<void> _evict() async {
     if (_busy) return;
     final cloud = ref.read(cloudConfigProvider) != null;
     if (!cloud) {
-      showAppToast(context, 'التوفيرُ يحتاج اتصالاً بالخادم (لاسترجاع ما يُزاح).');
+      showAppToast(context, 'التوفيرُ يحتاج اتصالاً بالخادم (لاسترجاع ما يُنقل).');
+      return;
+    }
+    if (!_enabled) {
+      showAppToast(context, 'الميزة مطفأة حالياً — تُفعَّل بعد مراجعة المالك.');
       return;
     }
     if (_candidateCount <= 0) {
@@ -75,9 +92,11 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
       builder: (c) => AlertDialog(
         title: const Text('توفير المساحة'),
         content: Text(
-          'سيُنقل $_candidateCount صفّاً قديماً من الجهاز (سجلات/أشعة/مواعيد '
-          'أقدم من النافذة). تبقى على الخادم، وتقدر ترجّعها أي وقت.\n\n'
-          'لا تُلمس الديونُ ولا المرضى ولا أيُّ رقمٍ ماليّ.',
+          'سيُنقل حتى $_candidateCount سجلاً أقدمَ من آخر $_months أشهر من '
+          'هذا الجهاز. تبقى كاملةً على الخادم، وترجّعها أي وقت بزر «استرجاع».\n\n'
+          'قبل النقل تتم مزامنة؛ وإن لم تكتمل لا يُنقل شيء.\n\n'
+          'لا يُمسّ أبداً: الديون وكل سجل مرتبط بدين، المرضى، الإعدادات، '
+          'المواعيد، الأشعة، التركيبات، وأي تعديل لم يُرفع بعد.',
         ),
         actions: [
           TextButton(
@@ -93,25 +112,31 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
       ),
     );
     if (ok != true) return;
+    if (!mounted) return;
 
     setState(() => _busy = true);
     try {
-      final db = ref.read(localDbProvider);
-      final cfg = Map<String, Object?>.from(ref.read(appConfigProvider) as Map);
-      final report =
-          evictColdSafe(db, enabled: localEvictEnabled(cfg),
-              windowDays: _windowDays());
-      _refresh();
+      final engine = ref.read(syncEngineProvider);
+      final report = await syncThenEvictLocalWindow(engine);
       if (!mounted) return;
-      if (report.stopped == 'horizon') {
-        showAppToast(context,
-            'توقّفٌ ذاتيّ: الخادمُ بدأ أرشفةً — الإزاحةُ تتوقّف حمايةً للبيانات.');
-      } else if (report.freed == 0) {
-        showAppToast(context, 'لم يُزَح شيء.');
-      } else {
-        showAppToast(context,
-            'وفّرنا المساحة: ${report.freed} صفّاً. تقدر ترجّعها من هنا.');
-      }
+      _refresh();
+      if (report.freed > 0) _pulse();
+      final msg = switch (report.stopped) {
+        'disabled' => 'الميزة مطفأة — لم يُنقل شيء.',
+        'not_synced' =>
+          'لم تكتمل المزامنة (أو توجد تعديلات لم تُرفع) — لم يُنقل شيء.',
+        'offline' => 'لا اتصال — لم يُنقل شيء.',
+        'busy' => 'المزامنة جارية — أعد المحاولة بعد قليل.',
+        'horizon' =>
+          'توقّفٌ ذاتيّ: الخادمُ بدأ أرشفةً — النقلُ يتوقّف حمايةً للبيانات.',
+        'error' => report.freed > 0
+            ? 'نُقل ${report.freed} سجلاً ثم توقّف النقل بأمان.'
+            : 'تعذّر النقل — لم يُحذف شيء.',
+        _ => report.freed == 0
+            ? 'لم يُنقل شيء.'
+            : 'وفّرنا المساحة: ${report.freed} سجلاً. تقدر ترجّعها من هنا.',
+      };
+      showAppToast(context, msg);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -129,10 +154,18 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
     try {
       final n = await restoreAllEvicted(
           ctx: ctx, transport: transport as MonthFetchTransport);
-      _refresh();
       if (!mounted) return;
-      showAppToast(context,
-          n > 0 ? 'أُرجع $n صفّاً إلى الجهاز.' : 'تعذّر الجلب — تحقّق من الاتصال.');
+      _refresh();
+      if (n > 0) _pulse();
+      final left = _evictedMonths;
+      showAppToast(
+        context,
+        left == 0
+            ? 'أُرجع كل شيء ($n سجلاً).'
+            : (n > 0
+                ? 'أُرجع $n سجلاً، وبقي $left شهراً — أعد المحاولة.'
+                : 'تعذّر الجلب — تحقّق من الاتصال وأعد المحاولة.'),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -152,18 +185,35 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
         ),
         const SizedBox(height: 4),
         Text(
+          'النافذة المحلية: آخر $_months أشهر من السجلات تبقى على الجهاز.',
+          key: const Key('space-window'),
+          style: TextStyle(fontSize: 12, color: g.mut),
+        ),
+        const SizedBox(height: 4),
+        Text(
           cloud
-              ? 'ينقل الصفوفَ القديمةَ (سجلات/أشعة/مواعيد) من الجهاز ويُبقيها '
-                  'على الخادم — تقدر ترجّعها أي وقت. لا يمسّ المالَ ولا الهوية.'
-              : 'متاحٌ في الوضع السحابيّ فقط: الإزاحةُ بلا خادمٍ تعني بياناتٍ '
+              ? 'عند الضغط على «وفّر المساحة» فقط: تُنقل السجلات الأقدم من '
+                  'النافذة من هذا الجهاز وتبقى كاملةً على الخادم، وترجّعها '
+                  'أي وقت بزر «استرجاع». لا شيء يُنقل تلقائياً. لا تُمسّ '
+                  'الديون وما يرتبط بها، ولا المرضى، ولا الإعدادات، ولا '
+                  'المواعيد، ولا الأشعة، ولا أي تعديل لم يُرفع بعد.'
+              : 'متاحٌ في الوضع السحابيّ فقط: النقلُ بلا خادمٍ يعني بياناتٍ '
                   'لا تُسترجَع.',
           key: const Key('space-preview'),
           style: TextStyle(fontSize: 11.5, color: g.mut2),
         ),
+        if (!_enabled) ...[
+          const SizedBox(height: 6),
+          Text(
+            'الميزة مطفأة حالياً (افتراضياً) — تُفعَّل بعد مراجعة المالك.',
+            key: const Key('space-disabled'),
+            style: TextStyle(fontSize: 11.5, color: g.mut2),
+          ),
+        ],
         const SizedBox(height: 10),
         Text(
-          'قابلٌ للتوفير الآن: $_candidateCount صفّاً'
-          '${_evictedMonths > 0 ? '  ·  مُزاحٌ سابقاً: $_evictedMonths شهراً' : ''}',
+          'قابلٌ للتوفير الآن: $_candidateCount سجلاً'
+          '${_evictedMonths > 0 ? '  ·  منقولٌ سابقاً: $_evictedMonths شهراً' : ''}',
           style: TextStyle(fontSize: 12, color: g.mut),
         ),
         const SizedBox(height: 10),
@@ -172,7 +222,7 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
             Expanded(
               child: FilledButton.icon(
                 key: const Key('space-evict'),
-                onPressed: (_busy || !cloud) ? null : _evict,
+                onPressed: (_busy || !cloud || !_enabled) ? null : _evict,
                 icon: const Icon(Icons.cleaning_services_rounded, size: 18),
                 label: const Text('وفّر المساحة'),
               ),
@@ -183,7 +233,7 @@ class _SpaceMaintenanceCardState extends ConsumerState<SpaceMaintenanceCard> {
                 key: const Key('space-restore'),
                 onPressed: (_busy || _evictedMonths == 0) ? null : _restore,
                 icon: const Icon(Icons.restore_rounded, size: 18),
-                label: const Text('استرجاع'),
+                label: const Text('استرجاع الكل'),
               ),
             ),
           ],

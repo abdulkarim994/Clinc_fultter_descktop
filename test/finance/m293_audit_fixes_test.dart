@@ -69,6 +69,7 @@ const _treasuryMobile = 'lib/features/finance/treasury_section.dart';
 const _treasuryDesktop = 'lib/features/desktop/screens/treasury_desktop.dart';
 const _labsMobile = 'lib/features/labs/labs_tab.dart';
 const _labsDesktop = 'lib/features/desktop/screens/labs_desktop.dart';
+const _labsScoped = 'lib/features/labs/labs_scoped.dart';
 const _analyses = 'lib/features/finance/analyses_registry.dart';
 const _migrations = 'lib/data/db/migrations.dart';
 
@@ -160,7 +161,7 @@ void main() {
 
     // ── ٢) المختبرات ───────────────────────────────────────────────────
     test('٤ — 🔴 المختبراتُ لا تمسح جدولاً في `build` (التوأمان)', () {
-      for (final f in [_labsMobile, _labsDesktop]) {
+      for (final f in [_labsMobile, _labsDesktop, _labsScoped]) {
         final code = liveCode(f);
         for (final t in ['prosthetics', 'debts', 'records']) {
           expect(code.contains('repos.$t.getAll()'), isFalse,
@@ -171,22 +172,29 @@ void main() {
       }
     });
 
-    test('٥ — 🔴 والمكتبُ **لا يُقصَر**: `labCases` بلا ترشيحِ شهرٍ إطلاقاً',
+    test('٥ — 🔴 المكتبُ: الفترةُ مقصورة **والمستحقُّ المفتوحُ عابرٌ للفترات**',
         () {
-      // فرقٌ دلاليٌّ لا تحسينيّ: شاشةُ المكتب تعرض تاريخَ المختبر كلَّه،
-      // وتصل كلَّ تركيبةٍ بدَينها ودفعاتِه — عابرةً للشهور. فتقصيرُها يقلب
-      // حالةَ التحصيل من «محصّل» إلى «دَين» صامتاً.
+      // تحديثُ صياغةٍ لا إضعافُ حارس (المرحلة 8 — قرارُ «الفترة المختارة
+      // فقط»): شاشةُ المكتب صارت تقرأ تركيباتِ الفترة (شهر/سنة) وديونَها
+      // ودفعاتِها، أمّا عدّادُ «غير مدفوعة» والمستحقُّ فمن استعلامٍ منفصلٍ
+      // عابرٍ للفترات (`labsOpenDueTables`) — فلا تنقلب حالةُ تحصيلٍ ولا
+      // يختفي دَينٌ بتغيّر الفترة. ومخرجُ الطوارئ ما زال التاريخَ الكامل
+      // المذكَّر (`labsDeskTablesProvider`). التكافؤُ بالقرش في
+      // p8_labs_scoped_test.
       final code = liveCode(_labsDesktop);
-      // تحديثُ صياغةٍ لا إضعافُ حارس (م470).
-      // م470 — «الكاملُ» صار تاريخَ **مختبرات الإعدادات** كلَّه (لا الجداولَ
-      // كلَّها) — بلا شهر، وتكافؤُه في m470_finance_scoped.
-      expect(code.contains('labsDeskTablesProvider'), isTrue,
-          reason: 'المكتبُ يجب أن يقرأ تاريخَ المختبرات **كاملاً** مذكَّراً');
+      expect(code.contains('labsDeskDataProvider('), isTrue,
+          reason: 'المكتبُ يقرأ بياناتِ الفترة + المفتوحَ من المزوّد المذكَّر');
       expect(code.contains('monthMoneyTablesProvider'), isFalse,
-          reason: '🔴 تقصيرُ المكتب يُخفي حالاتٍ ويقلب حالةَ التحصيل');
-      // والهاتفُ عكسُه: يُرشّح بالشهر أصلاً في `labMonthRows`.
-      expect(liveCode(_labsMobile).contains('monthMoneyTablesProvider'), isTrue,
-          reason: 'الهاتفُ يعرض شهراً فيقرأ شهراً');
+          reason: '🔴 جداولُ الشهر وحدَها تُخفي المستحقَّ المفتوحَ القديم');
+      final scoped = liveCode(_labsScoped);
+      expect(scoped.contains('labsOpenDueTables(repos, labs)'), isTrue,
+          reason: '🔴 المستحقُّ المفتوحُ يجب أن يُقرأ عابراً للفترات');
+      expect(scoped.contains('labsDeskTablesProvider(k.labsJson)'), isTrue,
+          reason: 'مخرجُ الطوارئ: التاريخُ الكاملُ المذكَّر');
+      // والهاتفُ يعرض فترةً فيقرأ فترةً (شهرٌ افتراضياً = صفوفُ الشهر نفسُها).
+      expect(liveCode(_labsMobile).contains('labsPeriodProsProvider(period)'),
+          isTrue,
+          reason: 'الهاتفُ يعرض فترةً فيقرأ فترة');
     });
 
     // ── ٣) سجلُّ التحاليل ───────────────────────────────────────────────

@@ -6,6 +6,7 @@
 /// الترتيب byNewestFirst: مفتاح النشاط (_activityAt وإلا التاريخ) ثم المعرف.
 library;
 
+import '../../core/finance/cash_payment.dart' show isCashPayment;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 
@@ -131,19 +132,23 @@ num pdDocAmt(JMap r) => r.containsKey('_docAmount')
 num _sum(Iterable<JMap> arr, String key) =>
     arr.fold<num>(0, (s, item) => s + jsNumOr0(item[key]));
 
+/// م-مرحلة5 — المصنِّفُ الموحّد (كاش = نقد = نقدي، مقصوصة). كان `== 'كاش'`
+/// فيختلف كاشُ الأرشيف عن كاشِ الأرباح الشهرية لنفس الشهر.
+bool _cash(JMap r) => isCashPayment(r['payment']);
+
 /// prosDocEarnings — كاش/تحويل حصة طبيب التركيبات (غير الدين) + دفعات ديونها.
 ({num pCash, num pXfer, num pDoc}) prosDocEarnings(
     List<JMap> cp, List<JMap> pdPays) {
   final nonDebt = [...cp.where((p) => !jsTruthy(p['isDebt']))];
-  final pCash = _sum(nonDebt.where((p) => p['payment'] == 'كاش'),
+  final pCash = _sum(nonDebt.where(_cash),
           'doctorShare') +
       pdPays
-          .where((r) => r['payment'] == 'كاش')
+          .where(_cash)
           .fold<num>(0, (s, r) => s + pdDocAmt(r));
-  final pXfer = _sum(nonDebt.where((p) => p['payment'] != 'كاش'),
+  final pXfer = _sum(nonDebt.where((p) => !_cash(p)),
           'doctorShare') +
       pdPays
-          .where((r) => r['payment'] != 'كاش')
+          .where((r) => !_cash(r))
           .fold<num>(0, (s, r) => s + pdDocAmt(r));
   return (pCash: pCash, pXfer: pXfer, pDoc: pCash + pXfer);
 }
@@ -220,10 +225,10 @@ MonthData monthData(
   final pd = getMonthPdPays(records, debts, m);
   final inMem =
       mr.isNotEmpty || mp.isNotEmpty || pd.isNotEmpty || rdp.isNotEmpty;
-  final cash = _sum(mr.where((r) => r['payment'] == 'كاش'), 'amount') +
-      _sum(rdp.where((r) => r['payment'] == 'كاش'), 'amount');
-  final xfer = _sum(mr.where((r) => r['payment'] != 'كاش'), 'amount') +
-      _sum(rdp.where((r) => r['payment'] != 'كاش'), 'amount');
+  final cash = _sum(mr.where(_cash), 'amount') +
+      _sum(rdp.where(_cash), 'amount');
+  final xfer = _sum(mr.where((r) => !_cash(r)), 'amount') +
+      _sum(rdp.where((r) => !_cash(r)), 'amount');
   final prosDoc = prosDocEarnings(mp, pd).pDoc;
   final prosTotal =
       _sum(mp.where((p) => !jsTruthy(p['isDebt'])), 'total') +

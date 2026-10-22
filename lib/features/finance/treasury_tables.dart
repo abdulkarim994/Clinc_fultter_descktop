@@ -21,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../patients/open_patient_profile.dart' show openPatientProfileByName;
 import '../../app/providers.dart';
+import '../../core/finance/cash_payment.dart' show isCashPayment;
 import '../../core/utils/js_compat.dart';
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../staff/staff_gate.dart' show staffAllowed;
@@ -275,8 +276,9 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
     super.dispose();
   }
 
+  // م-مرحلة5 — المصنِّف الموحّد: «نقد»/«نقدي» تُعرض وتُفلتر كاشاً.
   String _payOf(_JMap r) =>
-      '${r['_pay'] ?? r['payment'] ?? ''}'.trim() == 'كاش' ? 'كاش' : 'تحويل';
+      isCashPayment(r['_pay'] ?? r['payment']) ? 'كاش' : 'تحويل';
 
   List<_JMap> get _visible {
     final q = _searchCtl.text.trim();
@@ -962,7 +964,9 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
       final rows = [
         for (final r in all)
           if (_pay == 'all' ||
-              (_pay == 'cash' ? r['payment'] == 'كاش' : r['payment'] != 'كاش'))
+              (_pay == 'cash'
+                  ? isCashPayment(r['payment'])
+                  : !isCashPayment(r['payment'])))
             r,
       ];
       num tAmt = 0, tLab = 0, tDoc = 0, tClin = 0;
@@ -1170,7 +1174,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
-                              color: r['payment'] == 'كاش'
+                              color: isCashPayment(r['payment'])
                                   ? (GlassColors.active(context) ? GlassColors.of(context).green : BrandColors.greenText)
                                   : (GlassColors.active(context)
                                         ? GlassColors.of(context).orange

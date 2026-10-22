@@ -527,6 +527,28 @@ bool _isDupCol(Object e) =>
     }
   }
 
+  // ── 6.95) المرحلة 8 — فهارسُ المختبرات ───────────────────────────────
+  //
+  // شاشةُ المختبرات كانت تحمّل تاريخَ كلِّ مختبرٍ بمسحٍ كاملٍ لجدول التركيبات
+  // (`labName` داخل الكتلة بلا فهرس) ولجدول السجلات (`debtId` بلا فهرس).
+  //   • `idx_pros_jlabname`: فهرسُ **تعبيرٍ** على التعبير نفسِه حرفياً الذي
+  //     تستعمله `labs_scoped.dart` — لا مصدرَ حقيقةٍ ثانياً (SQLite يبنيه من
+  //     `data` ويُحدّثه آلياً ⇒ يستحيل أن يتقادم).
+  //   • `idx_records_debtid`: عمودٌ حقيقيٌّ قائم (م66/phase2a) — دفعاتُ دَينٍ.
+  // إضافةُ فهرسٍ لا تمسّ بياناً ولا رقماً ⇒ بلا مفتاح. وفشلُها (SQLite قديم)
+  // غيرُ مُعطِّل: الاستعلاماتُ تعمل بمسحٍ أبطأ.
+  for (final ix in const [
+    'CREATE INDEX IF NOT EXISTS idx_pros_jlabname '
+        "ON prosthetics(json_extract(data, '\$.labName'));",
+    'CREATE INDEX IF NOT EXISTS idx_records_debtid ON records(debtId);',
+  ]) {
+    try {
+      db.exec(ix);
+    } catch (e) {
+      w('م8 فهرس المختبرات: $e');
+    }
+  }
+
   // ── 7) Phase 4.2: FTS5 patient-name index + triggers + one-time populate ─
   try {
     for (final stmt in ftsStatements()) {

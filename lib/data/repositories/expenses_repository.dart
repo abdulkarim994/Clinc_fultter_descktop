@@ -13,6 +13,8 @@
 ///  يومياً واحداً يشمل كل شيء.
 library;
 
+import '../../core/finance/cash_payment.dart' show cashPaymentSqlCondition;
+import '../../core/money.dart' show fromCents, toCents;
 import '../db/local_db.dart';
 import 'base_repository.dart';
 
@@ -140,6 +142,11 @@ class ExpensesRepository extends BaseRepository {
 
   /// إجماليات مصروفات شهرٍ مقسّمةً حسب نوع الدفع (لدمجها في الخزينة/الأرباح):
   /// total = كل الفئات؛ cash = كاش/نقد/نقدي؛ xfer = ما عداها. الغياب = كاش.
+  ///
+  /// م-مرحلة5 — الشرطُ من المصنِّف الموحّد (`cashPaymentSqlCondition` بفراغٍ
+  /// = كاش) نظيرَ `expenseIsCash` حرفياً: كان `COALESCE(payment,'كاش')` يعدّ
+  /// **النصَّ الفارغ** `''` تحويلاً بينما تعدّه دارت كاشاً، ولا يقصّ
+  /// المسافات. الإجماليُّ `t` لا يتغيّر؛ يتغيّر توزيعُ الكاش/التحويل وحده.
   ({double total, double cash, double xfer}) monthExpenseTotals(String month) {
     final oc = db.ownerClause();
     // م216 — نطاقٌ مفهرس بدل LIKE (انظر monthUpperBound).
@@ -147,11 +154,12 @@ class ExpensesRepository extends BaseRepository {
     final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
     final dateParams =
         upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
+    final cashSql = cashPaymentSqlCondition('payment', emptyIsCash: true);
     final r = db.queryFirst(
       "SELECT COALESCE(SUM(amount),0) AS t, "
-      "COALESCE(SUM(CASE WHEN COALESCE(payment,'كاش') IN ('كاش','نقد','نقدي') "
+      "COALESCE(SUM(CASE WHEN $cashSql "
       "THEN amount ELSE 0 END),0) AS c, "
-      "COALESCE(SUM(CASE WHEN COALESCE(payment,'كاش') NOT IN ('كاش','نقد','نقدي') "
+      "COALESCE(SUM(CASE WHEN NOT ($cashSql) "
       "THEN amount ELSE 0 END),0) AS x "
       "FROM expenses WHERE _deleted = 0 AND $dateSql${oc.sql}",
       [...dateParams, ...oc.params],
@@ -179,4 +187,119 @@ class ExpensesRepository extends BaseRepository {
     );
     return ((r?['s'] as num?) ?? 0).toDouble();
   }
+
+  // ══════════════════════════════════════════════════════════════════════
+  //  المرحلة 8 — صفحاتٌ وبحثٌ وملخّصٌ منفصلٌ عن التفاصيل (بلا تغيير أرقام)
+  // ══════════════════════════════════════════════════════════════════════
+
+  /// شرطُ «بنودُ فترةٍ (+ قسمٌ اختياري + بحثٌ اختياري)» — نفسُ شرطِ
+  /// [getByMonth] حرفياً (نطاقٌ مفهرسٌ + مرشّحُ المالك) مع مرشّحَي القسم
+  /// والبحث. البحثُ `LIKE` على `title`/`note` بهروبِ `% _ \` فتبحث الرموزُ
+  /// نفسُها لا كمحارف بدل.
+  ({String sql, List<Object?> params}) _periodWhere(String month,
+      {String? category, String query = ''}) {
+    final oc = db.ownerClause();
+    final upper = monthUpperBound(month);
+    final dateSql = upper == null ? 'date LIKE ?' : 'date >= ? AND date < ?';
+    final dateParams =
+        upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
+    final catSql = category == null ? '' : ' AND category = ?';
+    final q = query.trim();
+    final esc = q
+        .replaceAll('\\', '\\\\')
+        .replaceAll('%', '\\%')
+        .replaceAll('_', '\\_');
+    final like = '%$esc%';
+    final searchSql = q.isEmpty
+        ? ''
+        : " AND (title LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\')";
+    return (
+      sql: '_deleted = 0 AND $dateSql$catSql$searchSql${oc.sql}',
+      params: [
+        ...dateParams,
+        ?category,
+        if (q.isNotEmpty) ...[like, like],
+        ...oc.params,
+      ],
+    );
+  }
+
+  /// ملخّصُ فترةٍ **بلا تفاصيل**: عددُ البنود ومجموعُها **بالقروش الصحيحة**
+  /// (يقرأ عمودَ `amount` وحدَه، ويجمع بـ[toCents] كما يفعل `sumMoney`).
+  ({int count, int cents}) periodSummary(String month,
+      {String? category, String query = ''}) {
+    final w = _periodWhere(month, category: category, query: query);
+    final rows = db.query('SELECT amount FROM expenses WHERE ${w.sql}', w.params);
+    var cents = 0;
+    for (final r in rows) {
+      cents += toCents(r['amount']);
+    }
+    return (count: rows.length, cents: cents);
+  }
+
+  /// إجمالي الشهر (كلُّ الأقسام) — **مطابقٌ** لـ
+  /// `sumMoney(getByMonth(month), 'amount')` رقماً، بلا فكِّ كتلة صفٍّ واحد.
+  num monthTotal(String month) => fromCents(periodSummary(month).cents);
+
+  /// صفحةٌ من بنود فترةٍ مرتّبةً **أحدثُ أولاً**: `date ↓` ثم `_mod ↓` ثم
+  /// `id ↓` (الترتيبُ نفسُه الذي تفرزه القائمةُ، مع `id` فاصلاً حتميّاً).
+  ///
+  /// مفتاحُ التصفّح ([after]) لا `OFFSET`: لا تكرارَ ولا فقدَ عند التعادل
+  /// ولا عند إضافةِ بندٍ أثناء التصفّح.
+  ExpensePage pageByMonth(String month,
+      {String? category,
+      String query = '',
+      int limit = 50,
+      ExpenseCursor? after}) {
+    final lim = limit < 1 ? 50 : limit;
+    final w = _periodWhere(month, category: category, query: query);
+    final cur = after == null
+        ? ''
+        : ' AND (date < ? OR (date = ? AND (COALESCE(_mod,0) < ? '
+            'OR (COALESCE(_mod,0) = ? AND id < ?))))';
+    final rows = db.query(
+      'SELECT * FROM expenses WHERE ${w.sql}$cur '
+      'ORDER BY date DESC, COALESCE(_mod,0) DESC, id DESC LIMIT ?',
+      [
+        ...w.params,
+        if (after != null) ...[
+          after.date,
+          after.date,
+          after.mod,
+          after.mod,
+          after.id,
+        ],
+        lim + 1,
+      ],
+    );
+    final hasMore = rows.length > lim;
+    final items = [
+      for (final r in (hasMore ? rows.sublist(0, lim) : rows))
+        parseRowDataInPlace(r),
+    ];
+    final last = items.isEmpty ? null : items.last;
+    return ExpensePage(
+      items: items,
+      hasMore: hasMore,
+      next: last == null
+          ? null
+          : (
+              date: '${last['date']}',
+              mod: (last['_mod'] as num?) ?? 0,
+              id: '${last['id']}',
+            ),
+    );
+  }
+}
+
+/// مؤشّرُ صفحةٍ في [ExpensesRepository.pageByMonth].
+typedef ExpenseCursor = ({String date, num mod, String id});
+
+/// صفحةُ بنود.
+class ExpensePage {
+  const ExpensePage(
+      {required this.items, required this.hasMore, required this.next});
+  final List<Row> items;
+  final bool hasMore;
+  final ExpenseCursor? next;
 }

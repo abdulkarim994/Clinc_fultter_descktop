@@ -10,6 +10,10 @@
 ///
 ///  البنية (بلا حزم — Stack+Positioned داخل SingleChildScrollView رأسي واحد):
 ///   • رأس أيامٍ أعلى: السبت→الجمعة (عربي) + التاريخ، اليوم مبرزٌ ذهبياً.
+///     م-مرحلة6 — الأسبوعُ **تقويميٌّ يبدأ بالسبت** (`weekStartOf`، إعداد
+///     `weekStart`) بدل المتدحرج من اليوم (م169)، واسمُ كل عمودٍ من تاريخه
+///     الفعلي. الأسبوعُ خارج التغطية المحلية يُجلب وحده من الخادم، وبطاقةُ
+///     الموعد غير المرفوع تحمل شارة «بانتظار الرفع».
 ///   • عمود ساعاتٍ يمين (RTL) من إعداد ساعات الدوام (workdayStart/workdayEnd)
 ///     بارتفاع ساعةٍ 64px وخطوط نصف ساعةٍ باهتة عبر CustomPaint.
 ///   • شريطٌ علويٌّ «بلا وقت» للمواعيد بلا time أو خارج مدى الدوام (لا موعد
@@ -36,9 +40,19 @@ import 'package:flutter/services.dart'
     show HardwareKeyboard, KeyEvent, LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../app/providers.dart' show appConfigProvider, reposProvider;
+import '../../../app/providers.dart'
+    show appConfigProvider, onlineProvider, reposProvider;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
+import '../../../core/utils/week_start.dart'
+    show arWeekdayName, weekStartOf, weekStartWeekdayOf;
+import '../../appointments/appointments_range.dart'
+    show
+        ApptPendingBadge,
+        ApptWeekBanner,
+        ApptWeekLoader,
+        apptPendingUpload,
+        apptPushAckBridgeProvider;
 import '../../appointments/appointments_logic.dart'
     show
         JMap,
@@ -89,16 +103,9 @@ const int _kDefaultDuration = 30;
 /// تقطيع السحب/تغيير الحجم (snap) بالدقائق.
 const int _kSnapMin = 15;
 
-/// أسماء الأيام العربية مرتّبةً من السبت (بداية الأسبوع في العقد).
-const _weekdayNamesSat = [
-  'السبت',
-  'الأحد',
-  'الاثنين',
-  'الثلاثاء',
-  'الأربعاء',
-  'الخميس',
-  'الجمعة',
-];
+// م-مرحلة6 — أُزيلت قائمة `_weekdayNamesSat` الثابتة: كانت تُسمّي الأعمدة
+// «السبت…الجمعة» بالترتيب أيّاً كان يومُ أول عمود (والأسبوع المتدحرج يبدأ
+// باليوم ⇒ أسماءٌ خاطئة). الاسم الآن من تاريخ العمود نفسه (`arWeekdayName`).
 
 /// عقد الإجراءات المشتركة — تُمرَّرها الشاشة الأم فتستدعي الجدولة نفس
 /// مسارات الكتابة الحرفية (لا تكرار منطقٍ ولا كتابة مباشرة من هنا للمستودع
@@ -193,6 +200,9 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
   /// م166 — Ctrl مضغوطاً؟ (يوقف سكرول الشبكة ليصير العجلةُ تكبيراً).
   bool _ctrlDown = false;
 
+  /// م-مرحلة6 — منسّقُ جلب الأسبوع البعيد من الخادم (أسبوعٌ واحدٌ عند الطلب).
+  final ApptWeekLoader _weekLoader = ApptWeekLoader();
+
   bool _onKey(KeyEvent e) {
     final ctrl = HardwareKeyboard.instance.isControlPressed;
     if (ctrl != _ctrlDown && mounted) setState(() => _ctrlDown = ctrl);
@@ -202,9 +212,9 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
   @override
   void initState() {
     super.initState();
-    // م169 — أسبوعٌ متدحرج يبدأ من اليوم: اليومُ أولُ عمودٍ على اليمين
-    // دائماً (كان يبدأ من سبت الأسبوع)، والتنقل للخلف يبقى للعرض فقط.
-    _weekStart = _todayMidnight();
+    // م-مرحلة6 — أسبوعٌ تقويميٌّ يبدأ بالسبت ويحوي اليوم (قرار المالك؛
+    // كان م169 متدحرجاً من اليوم). اليومُ يبقى مبرزاً، والماضي للعرض فقط.
+    _weekStart = _calendarWeekOf(DateTime.now());
     // م171 — يوم هبوطٍ من مربع مواعيد بطاقة المريض: الأسبوع يبدأ منه
     // («النقر يأخذني ليوم الحجز»). القراءة هنا وتصفيرُ المزود بعد الإطار
     // (تعديله أثناء initState يرمي «modify provider while building»).
@@ -213,7 +223,8 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     _focusAppointmentId = '${focus?['id'] ?? ''}';
     if (go.isNotEmpty) {
       final d = DateTime.tryParse(go);
-      if (d != null) _weekStart = DateTime(d.year, d.month, d.day);
+      // م-مرحلة6 — أسبوعُ يوم الهبوط التقويمي (السبت→الجمعة) لا يومُه أولاً.
+      if (d != null) _weekStart = _calendarWeekOf(d);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         ref.read(apptGoDayProvider.notifier).state = '';
@@ -249,7 +260,7 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     if (parsed == null) return;
     final focus = ref.read(apptGoFocusProvider);
     setState(() {
-      _weekStart = DateTime(parsed.year, parsed.month, parsed.day);
+      _weekStart = _calendarWeekOf(parsed);
       _focusAppointmentId = '${focus?['id'] ?? ''}';
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -285,11 +296,17 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     saveDesktopPref(ref, _kHourHKey, '$_kHourH', immediate: true);
   }
 
-  /// م169 — منتصف ليل اليوم: بداية الأسبوع المتدحرج (بدل سبت الأسبوع).
-  static DateTime _todayMidnight() {
-    final n = DateTime.now();
-    return DateTime(n.year, n.month, n.day);
-  }
+  /// م-مرحلة6 — بداية الأسبوع التقويمي الحاوي لـ[d] (السبت افتراضياً،
+  /// إعداد `weekStart`). بدل `_todayMidnight` المتدحرج (م169).
+  DateTime _calendarWeekOf(DateTime d) => weekStartOf(
+    d,
+    startWeekday: weekStartWeekdayOf(ref.read(appConfigProvider)),
+  );
+
+  /// م-مرحلة6 — إزاحة أسبوعٍ بالتقويم المحلي (لا بـ`Duration` — فلا ينزلق
+  /// يومٌ عند تغيّر التوقيت الصيفي).
+  DateTime _shiftWeek(int weeks) =>
+      DateTime(_weekStart.year, _weekStart.month, _weekStart.day + 7 * weeks);
 
   String _ymd(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-'
@@ -361,12 +378,27 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     final hours = endHour - startHour;
     final gridHeight = hours * _kHourH;
 
+    // م-مرحلة6 — أيامٌ بالتقويم المحلي (لا `Duration`) — سبت→جمعة.
     final days = [
-      for (var i = 0; i < 7; i++) _weekStart.add(Duration(days: i)),
+      for (var i = 0; i < 7; i++)
+        DateTime(_weekStart.year, _weekStart.month, _weekStart.day + i),
     ];
     final weekEnd = days.last;
     final todayStr = getCurrentDate();
     final copiedAppointment = ref.watch(apptCopiedAppointmentProvider);
+    // م-مرحلة6 — عودةُ الاتصال تعيد محاولة أسبوعٍ «غير محمّل»، وإقرارُ الدفع
+    // يُسقط شارة «بانتظار الرفع» فوراً.
+    ref.watch(onlineProvider);
+    ref.watch(apptPushAckBridgeProvider);
+    // م-مرحلة6 — الأسبوع المعروض خارج التغطية المحلية ⇒ يُجلب **هو وحده**.
+    final weekStatus = _weekLoader.ensure(
+      ref,
+      _ymd(_weekStart),
+      startWeekday: weekStartWeekdayOf(ref.read(appConfigProvider)),
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    );
 
     // م169/ج — الجدول والقائمة أساسٌ واحد بطريقتَي عرض (قرار المالك):
     // المصدر الموحد buildApptMap نفسه — صفوف المستودع الحقيقية القابلة
@@ -412,14 +444,11 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
         _WeekNav(
           weekStart: _weekStart,
           weekEnd: weekEnd,
-          onPrev: () => setState(
-            () => _weekStart = _weekStart.subtract(const Duration(days: 7)),
-          ),
-          onNext: () => setState(
-            () => _weekStart = _weekStart.add(const Duration(days: 7)),
-          ),
-          // م169 — «اليوم» يعيد الأسبوع المتدحرج (اليوم أول الأعمدة).
-          onToday: () => setState(() => _weekStart = _todayMidnight()),
+          onPrev: () => setState(() => _weekStart = _shiftWeek(-1)),
+          onNext: () => setState(() => _weekStart = _shiftWeek(1)),
+          // م-مرحلة6 — «اليوم» يعيد الأسبوع التقويمي الحاوي لليوم.
+          onToday: () =>
+              setState(() => _weekStart = _calendarWeekOf(DateTime.now())),
           // م166 — مؤشر المقياس وزر العودة لـ 100% (Ctrl+عجلة للتغيير).
           zoomPct: (_kHourH / _kHourHDefault * 100).round(),
           onResetZoom: () {
@@ -433,6 +462,14 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
           },
         ),
         _DayHeaderRow(days: days, todayStr: todayStr),
+        // م-مرحلة6 — «جارٍ التحميل» / «غير محمّل — يحتاج اتصال» / «تعذّر».
+        ApptWeekBanner(
+          status: weekStatus,
+          onRetry: () {
+            _weekLoader.retry(_ymd(_weekStart));
+            setState(() {});
+          },
+        ),
         if (copiedAppointment != null)
           Container(
             key: const Key('appt-week-paste-banner'),
@@ -774,7 +811,8 @@ class _DayHeaderRow extends StatelessWidget {
         for (var i = 0; i < days.length; i++)
           Expanded(
             child: _DayHeaderCell(
-              name: _weekdayNamesSat[i],
+              // م-مرحلة6 — الاسم من تاريخ العمود نفسه.
+              name: arWeekdayName(days[i]),
               day: days[i],
               isToday: _ymd(days[i]) == todayStr,
             ),
@@ -1559,6 +1597,14 @@ class _ApptCardWidgetState extends State<_ApptCardWidget> {
                             ),
                           ),
                         ),
+                      // م-مرحلة6 — كُتب محلياً ولم يُقِرّه الخادم بعد.
+                      if (apptPendingUpload(a)) ...[
+                        const SizedBox(width: 2),
+                        ApptPendingBadge(
+                          key: Key('appt-week-pending-${a['id']}'),
+                          compact: true,
+                        ),
+                      ],
                       ],
                       ),
                     if (showService)
