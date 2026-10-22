@@ -282,9 +282,10 @@ void main() {
     expect(rig.has('records', 'tomb-new'), isTrue);
   });
 
-  test('الإخلاءُ مطفأٌ افتراضياً (قرار المالك): الغيابُ لا يُشغّله', () {
-    expect(localWindowEnabled(<String, Object?>{}), isFalse);
+  test('الإخلاءُ مشغَّلٌ افتراضياً (قرار المالك) وfalse يطفئه', () {
+    expect(localWindowEnabled(<String, Object?>{}), isTrue);
     expect(localWindowEnabled(null), isFalse);
+    expect(localWindowEnabled({'localWindow': false}), isFalse);
     expect(localWindowEnabled({'localWindow': 'true'}), isFalse);
     expect(localWindowEnabled({'localWindow': true}), isTrue);
   });
