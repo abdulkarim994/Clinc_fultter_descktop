@@ -56,6 +56,35 @@ String patientRef(String patientName) {
   return sha256.convert(utf8.encode(norm)).toString().substring(0, 16);
 }
 
+/// م-عزل — الرسالةُ التي يعرضها التطبيق لحساب عيادة (عضو) حين يرفض عاملُ
+/// R2 رمزَه (403). العاملُ خارج المستودع ويلزم تحديثُه ليقبل رموزَ الأعضاء
+/// ويفحص عضويتَهم على بادئة المالك — إلى أن يُحدَّث تبقى الأشعة غير متاحة
+/// للعضو، **ولا يتعطّل شيءٌ آخر**.
+const String kXrayMemberForbiddenAr =
+    'صور الأشعة غير متاحة لحساب العيادة بعد — يلزم تحديث خادم الصور';
+
+/// م-عزل — بادئةُ مفاتيح الأشعة في R2: معرّفُ **المستأجر** (المالك) لا معرّفُ
+/// المستخدم الحاليّ. المالكُ: uid نفسُه (السلوك القائم حرفياً). العضوُ:
+/// `tenant_id` — فتبقى صورُ العيادة كلُّها تحت بادئةٍ واحدة ولا تُنشأ بادئةٌ
+/// باسم العضو. (العاملُ هو من يبني المفتاح الفعلي؛ يتلقّى هذه البادئة في
+/// ترويسة `X-Tenant-Id` ويجب أن يتحقق منها بالعضوية — خارج المستودع.)
+String r2KeyPrefix({required String authUid, String? memberTenantId}) {
+  final t = (memberTenantId ?? '').trim();
+  return t.isEmpty ? authUid : t;
+}
+
+/// م-عزل — رفضُ العامل لرمز العضو (403). يحمل الرسالةَ العربية الجاهزة.
+class R2ForbiddenException implements Exception {
+  const R2ForbiddenException([this.operation = '']);
+
+  final String operation;
+
+  String get message => kXrayMemberForbiddenAr;
+
+  @override
+  String toString() => 'R2ForbiddenException($operation): $message';
+}
+
 class R2HeadResult {
   const R2HeadResult({required this.ok, this.size, this.notFound = false});
 
@@ -104,11 +133,20 @@ class R2Client implements XrayRemote {
     http.Client? httpClient,
     Future<void> Function(Duration)? delay,
     this.fetchTimeout = const Duration(seconds: 20),
+    this.memberTenantId,
+    this.onForbidden,
   })  : _http = httpClient ?? http.Client(),
         _delay = delay ?? Future<void>.delayed;
 
   final String workerUrl;
   final Future<String?> Function() accessToken;
+
+  /// م-عزل — معرّف المستأجر لجهازِ **عضو** (يُقرأ عند كل طلب لأن العضوية قد
+  /// تصل بعد بناء العميل). null/فارغ = مالك ⇒ لا ترويسة، والسلوك كما كان.
+  final String? Function()? memberTenantId;
+
+  /// م-عزل — يُنادى عند 403 (بعد تسجيله) فتُظهر الواجهة [kXrayMemberForbiddenAr].
+  final void Function(String operation)? onForbidden;
   final http.Client _http;
   final Future<void> Function(Duration) _delay;
 
@@ -118,9 +156,21 @@ class R2Client implements XrayRemote {
   /// نظيف تعرضه الواجهة بلاطةً حمراء ويعاد المحاولة بعد تهدئة.
   final Duration fetchTimeout;
 
-  Future<Map<String, String>> _auth() async => {
-        'Authorization': 'Bearer ${await accessToken() ?? ''}',
-      };
+  Future<Map<String, String>> _auth() async {
+    final tenant = (memberTenantId?.call() ?? '').trim();
+    return {
+      'Authorization': 'Bearer ${await accessToken() ?? ''}',
+      // م-عزل — للعضو فقط: بادئةُ المستأجر (انظر [r2KeyPrefix]).
+      if (tenant.isNotEmpty) 'X-Tenant-Id': tenant,
+    };
+  }
+
+  R2ForbiddenException _forbidden(String op) {
+    try {
+      onForbidden?.call(op);
+    } catch (_) {/* إشعارُ الواجهة أفضلُ جهد */}
+    return R2ForbiddenException(op);
+  }
 
   String imageUrl(String key) =>
       '$workerUrl/image/${Uri.encodeComponent(key)}';
@@ -151,6 +201,9 @@ class R2Client implements XrayRemote {
               body: bytes,
             )
             .timeout(r2UploadTimeout);
+        // م-عزل — 403 ليست عطلاً عابراً: لا إعادةَ محاولة (ثلاثُ محاولاتٍ
+        // بلا جدوى) — تُرمى فوراً وتُعلَم الواجهة.
+        if (res.statusCode == 403) throw _forbidden('upload');
         if (res.statusCode >= 400) {
           throw Exception('Upload failed: ${res.statusCode}');
         }
@@ -161,6 +214,8 @@ class R2Client implements XrayRemote {
           }
         } catch (_) {}
         return key;
+      } on R2ForbiddenException {
+        rethrow;
       } catch (e) {
         lastError = e;
         if (attempt < r2UploadMaxRetries) {
@@ -181,6 +236,10 @@ class R2Client implements XrayRemote {
           Uri.parse('${imageUrl(key)}${thumb ? '?v=thumb' : ''}'),
           headers: await _auth(),
         );
+        if (res.statusCode == 403) {
+          _forbidden('fetch'); // م-عزل — تُسجَّل وتُعلَم الواجهة؛ null كباقي الفشل
+          return null;
+        }
         if (res.statusCode >= 400) return null;
         return res.bodyBytes;
       }).timeout(fetchTimeout);
@@ -233,6 +292,10 @@ class R2Client implements XrayRemote {
       if (res.statusCode == 404 || res.statusCode == 410) {
         return const R2HeadResult(ok: false, notFound: true);
       }
+      if (res.statusCode == 403) {
+        _forbidden('head'); // ليس غياباً مؤكَّداً — ok:false بلا notFound
+        return const R2HeadResult(ok: false);
+      }
       if (res.statusCode >= 400) return const R2HeadResult(ok: false);
       final len = res.headers['content-length'];
       return R2HeadResult(ok: true, size: len == null ? null : int.tryParse(len));
@@ -247,6 +310,7 @@ class R2Client implements XrayRemote {
   Future<void> delete(String key) async {
     final res = await _http.delete(Uri.parse(imageUrl(key)),
         headers: await _auth());
+    if (res.statusCode == 403) throw _forbidden('delete');
     if (res.statusCode >= 400 &&
         res.statusCode != 404 &&
         res.statusCode != 410) {

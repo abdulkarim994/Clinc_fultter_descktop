@@ -19,6 +19,7 @@ import '../../core/search/normalize.dart'
         sqlTrim,
         trigramSimilarity;
 import '../../core/utils/ar_normalize.dart' show normPhone;
+import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'hlc.dart' show isNewer, kMaxClockDriftMs;
 import 'transport.dart';
 
@@ -78,6 +79,15 @@ class FakeSyncServer
 
   /// Fault injection: fail the next N pullChanges calls.
   int failPulls = 0;
+
+  /// م-عزل — يحاكي عضواً أُوقف حسابُه: `pullChanges` يرمي
+  /// [MembershipRevokedException] (نظيرُ `{"error":"membership_revoked"}`).
+  bool membershipRevoked = false;
+
+  /// م-عزل — رفضٌ لكل عملية (نظيرُ `rejected` في `apply_changes`): معرّفُ الصف ⇒
+  /// السبب ('clinic_forbidden' | 'membership_revoked' | 'clinic_readonly').
+  /// العمليةُ المرفوضة لا تُكتب ولا تُسجَّل في [appliedOps]. فارغٌ افتراضياً.
+  final Map<String, String> rejectOps = {};
 
   /// حقنُ عطل: أفشِل نداءات `searchPatientsV2` التالية (N) بـ«تعذّر الاتصال».
   int failSearches = 0;
@@ -153,6 +163,12 @@ class FakeSyncServer
     }
     final acks = <ApplyAck>[];
     for (final op in ops) {
+      final rejId = '${op.row['id']}';
+      final rej = rejectOps[rejId];
+      if (rej != null) {
+        acks.add(ApplyAck(opId: op.opId, id: rejId, rejected: rej));
+        continue;
+      }
       final byId = rows.putIfAbsent(op.entity, () => {});
       final id = '${op.row['id']}';
       final existing = byId[id];
@@ -228,6 +244,7 @@ class FakeSyncServer
     required int limit,
   }) async {
     await _delay();
+    if (membershipRevoked) throw const MembershipRevokedException();
     if (failPulls > 0) {
       failPulls--;
       _fail('pull');

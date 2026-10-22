@@ -16,6 +16,8 @@ import '../sync/audit_push.dart' show AuditTransport;
 import '../sync/error_push.dart' show ErrorTransport;
 import '../sync/retention.dart' show TombstonePurge;
 import '../sync/transport.dart';
+import 'membership_transport.dart'
+    show MembershipRevokedException, isMembershipRevokedPayload;
 
 class TransportException implements Exception {
   TransportException(this.message, {this.statusCode});
@@ -91,7 +93,14 @@ class SupabaseTransport
       String msg = body;
       try {
         final b = jsonDecode(body);
+        // م-عزل — خطأٌ خادميٌّ يحمل رمز «العضوية موقوفة» (استثناءُ
+        // apply_changes مثلاً) يُرمى استثناءً مطبوعاً لا «فشل شبكة» عامّاً.
+        if (isMembershipRevokedPayload(b)) {
+          throw const MembershipRevokedException();
+        }
         if (b is Map) msg = '${b['message'] ?? b['error'] ?? body}';
+      } on MembershipRevokedException {
+        rethrow;
       } catch (_) {}
       throw TransportException(msg, statusCode: res.statusCode);
     }
@@ -167,6 +176,13 @@ class SupabaseTransport
       'p_upto': upto,
       'p_limit': limit,
     });
+    // م-عزل — الخادم يعيد 200 بجسم {"error":"membership_revoked"} لعضوٍ
+    // أُوقف حسابُه. نرميه استثناءً مطبوعاً: المحرّك يوقف المزامنة ويقفل
+    // الشاشة. 🔴 بلا هذا الفحص كان الجسمُ يُقرأ «صفحةً فارغة ناجحة» فيتقدّم
+    // المؤشر ويبدو الجهازُ متزامناً وهو معزولٌ عن الخادم.
+    if (isMembershipRevokedPayload(data)) {
+      throw const MembershipRevokedException();
+    }
     final map = data is Map ? data : const {};
     final rows = (map['rows'] as List? ?? const []).whereType<Map>();
     return PullPage(

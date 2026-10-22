@@ -4,7 +4,7 @@
 library;
 
 import 'dart:async' show unawaited;
-import 'dart:convert' show utf8;
+import 'dart:convert' show jsonDecode, jsonEncode, utf8;
 import 'dart:io' show Directory, File, Platform;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -42,6 +42,8 @@ import '../features/auth/account_cleaner.dart'
 import '../features/auth/oauth_signin.dart';
 import '../features/auth/license_service.dart';
 import '../data/cloud/r2_client.dart';
+import '../data/cloud/membership_transport.dart';
+import '../data/cloud/clinic_accounts_client.dart';
 import '../data/cloud/supabase_auth_service.dart';
 import '../data/cloud/supabase_transport.dart';
 import '../data/license/clinic_access.dart';
@@ -292,6 +294,27 @@ final r2ClientProvider = Provider<XrayRemote?>((ref) {
   return R2Client(
     workerUrl: cfg.r2WorkerUrl,
     accessToken: auth.validAccessToken,
+    // م-عزل — جهازُ **عضو**: بادئةُ المستأجر (tenant_id) لا uid العضو.
+    // يُقرأ عند كل طلب (العضوية قد تصل بعد بناء العميل). المالك: null.
+    memberTenantId: () {
+      try {
+        final m = ref.read(membershipProvider).membership;
+        return (m != null && m.isMember && m.tenantId.isNotEmpty)
+            ? r2KeyPrefix(authUid: '', memberTenantId: m.tenantId)
+            : null;
+      } catch (_) {
+        return null;
+      }
+    },
+    // م-عزل — 403 من العامل لعضو: تُرفَع علامةٌ تعرض الصدفةُ رسالتَها مرةً
+    // («صور الأشعة غير متاحة لحساب العيادة بعد…») — بلا انهيار.
+    onForbidden: (_) {
+      try {
+        if (ref.read(membershipProvider).isMember) {
+          ref.read(xrayForbiddenProvider.notifier).state = true;
+        }
+      } catch (_) {/* أفضل جهد */}
+    },
   );
 });
 
@@ -360,6 +383,213 @@ final transportProvider = Provider<SyncTransport>((ref) {
   }
   return FakeSyncServer();
 });
+
+// ── م-عزل (المرحلة 10) — عضوية «حساب العيادة» ─────────────────────────────
+
+/// ساعة العضوية (حقنية: اختبارُ انتهاء العقد بلا ساعة حائط).
+final membershipClockProvider =
+    Provider<DateTime Function()>((ref) => DateTime.now);
+
+/// نقل العضوية — null في الوضع المحلي (لا عضوية ⇒ سلوكٌ قديم حرفياً).
+final membershipTransportProvider = Provider<MembershipTransport?>((ref) {
+  final cfg = ref.watch(cloudConfigProvider);
+  final auth = ref.watch(supabaseAuthProvider);
+  if (cfg == null || auth == null) return null;
+  return SupabaseMembershipTransport(
+    baseUrl: cfg.supabaseUrl,
+    anonKey: cfg.anonKey,
+    accessToken: auth.validAccessToken,
+    onUnauthorized: auth.forceRefresh,
+  );
+});
+
+/// مفاتيحُ sync_meta للعضوية (تُمسح مع بيانات الحساب عند التبديل/الخروج).
+const String kMembershipCacheKey = 'membership.cache';
+const String kMembershipRenewedKey = 'membership.last_renewed_ms';
+const String kMembershipRevokedKey = 'membership.revoked';
+
+/// أدنى فاصلٍ بين تجديدين ناجحين (12 ساعة).
+const Duration kMembershipRenewEvery = Duration(hours: 12);
+
+/// أدنى فاصلٍ بين **محاولاتٍ** متتالية (ناجحةً أو فاشلة) بلا إجبار — كي لا
+/// يُغرق خادمٌ بلا الدالة (هجرة 0120 غير مطبّقة) كلَّ دورة مزامنةٍ بنداءٍ فاشل.
+const Duration kMembershipRetryEvery = Duration(minutes: 15);
+
+class MembershipState {
+  const MembershipState({
+    this.membership,
+    this.lastRenewedAt,
+    this.revoked = false,
+    this.leaseExpired = false,
+  });
+
+  /// null = غير معروفة (وضع محلي، أو لم يصل تجديدٌ بعد، أو خادمٌ بلا الدالة).
+  final Membership? membership;
+
+  /// آخر تجديدٍ **ناجح** على هذا الجهاز (ساعة الجهاز).
+  final DateTime? lastRenewedAt;
+
+  /// الخادم أعلن إيقاف الحساب.
+  final bool revoked;
+
+  /// عقد الإيجار انتهى (عضوٌ فقط).
+  final bool leaseExpired;
+
+  bool get isMember => membership?.isMember ?? false;
+  bool get isOwner => membership?.isOwner ?? false;
+
+  /// أيُّ قفلٍ يحجب استعمال التطبيق (لا يمسح شيئاً أبداً).
+  bool get locked => revoked || leaseExpired;
+}
+
+class MembershipController extends Notifier<MembershipState> {
+  DateTime? _lastAttemptAt;
+
+  DateTime _now() => ref.read(membershipClockProvider)();
+
+  @override
+  MembershipState build() {
+    Membership? m;
+    DateTime? last;
+    var revoked = false;
+    try {
+      final db = ref.read(localDbProvider);
+      final raw = getMetaValue(db, kMembershipCacheKey);
+      if (raw is String && raw.isNotEmpty) {
+        m = Membership.parse(jsonDecode(raw));
+      }
+      final ms = int.tryParse('${getMetaValue(db, kMembershipRenewedKey) ?? ''}');
+      if (ms != null) last = DateTime.fromMillisecondsSinceEpoch(ms);
+      revoked = '${getMetaValue(db, kMembershipRevokedKey) ?? ''}' == '1';
+    } catch (_) {
+      /* تخبئةٌ تالفة = عضويةٌ غير معروفة (لا نقفل على فسادٍ) */
+    }
+    return _compose(m, last, revoked);
+  }
+
+  MembershipState _compose(Membership? m, DateTime? last, bool revoked) =>
+      MembershipState(
+        membership: m,
+        lastRenewedAt: last,
+        revoked: revoked,
+        leaseExpired: m != null &&
+            membershipLeaseExpired(membership: m, lastRenewed: last, now: _now()),
+      );
+
+  /// يعيد حساب انتهاء العقد بالساعة الحالية (مؤقّتٌ دوري في الصدفة).
+  void recompute() {
+    state = _compose(state.membership, state.lastRenewedAt, state.revoked);
+  }
+
+  /// الخادم قال: أُوقف. يُحفظ ليبقى القفل بعد إعادة التشغيل دون اتصال.
+  void markRevoked() {
+    try {
+      setMetaValue(ref.read(localDbProvider), kMembershipRevokedKey, '1');
+    } catch (_) {/* أفضل جهد */}
+    state = _compose(state.membership, state.lastRenewedAt, true);
+  }
+
+  /// تجديد العضوية: عند الدخول ([force]) وبعد كل مزامنةٍ ناجحة (بحدّ 12 ساعة).
+  /// يعيد true عند تجديدٍ ناجح. **لا يرمي أبداً.**
+  Future<bool> renewIfDue({bool force = false}) async {
+    final t = ref.read(membershipTransportProvider);
+    if (t == null) return false;
+    if (!force && state.revoked) return false;
+    final now = _now();
+    if (!force) {
+      final last = state.lastRenewedAt;
+      if (state.membership != null &&
+          last != null &&
+          now.difference(last) < kMembershipRenewEvery) {
+        return false;
+      }
+      final at = _lastAttemptAt;
+      if (at != null && now.difference(at) < kMembershipRetryEvery) {
+        return false;
+      }
+    }
+    _lastAttemptAt = now;
+    final epoch = currentAccountEpoch;
+    final db = ref.read(localDbProvider);
+    Membership m;
+    try {
+      m = await t.renewMembership();
+    } on MembershipRevokedException {
+      if (epoch != currentAccountEpoch) return false;
+      markRevoked();
+      return false;
+    } catch (_) {
+      // أوفلاين أو خادمٌ بلا الدالة: التخبئةُ تحكم، والعقدُ يُعاد حسابُه.
+      if (epoch != currentAccountEpoch) return false;
+      recompute();
+      return false;
+    }
+    // خروجٌ/تبديلُ حسابٍ أثناء الانتظار: لا نكتب فوق حسابٍ جديد.
+    if (epoch != currentAccountEpoch) return false;
+    if (!m.active) {
+      markRevoked();
+      return false;
+    }
+    final nowMs = now.millisecondsSinceEpoch;
+    try {
+      setMetaValue(db, kMembershipCacheKey, jsonEncode(m.toJson()));
+      setMetaValue(db, kMembershipRenewedKey, '$nowMs');
+      setMetaValue(db, kMembershipRevokedKey, '');
+    } catch (_) {/* أفضل جهد */}
+    state = _compose(m, now, false);
+    return true;
+  }
+
+  /// «إعادة المحاولة» من شاشة الإيقاف/العقد: تجديدٌ قسريّ؛ إن نجح بعد إيقافٍ
+  /// سابق (المالك أعاد التفعيل) يُستأنف المحرّك. يعيد true إن انفتح القفل.
+  Future<bool> retry() async {
+    final wasRevoked = state.revoked;
+    final ok = await renewIfDue(force: true);
+    if (ok && wasRevoked) {
+      try {
+        // لا نُنشئ محرّكاً لم يُبنَ بعد (الصدفةُ تبنيه): الاستئنافُ لمن يعمل.
+        if (ref.exists(syncEngineProvider)) {
+          ref.read(syncEngineProvider).resumeAfterReactivation();
+        }
+      } catch (_) {/* محرّك غير جاهز */}
+    }
+    return ok && !state.locked;
+  }
+
+  /// خروجٌ من شاشة الإيقاف عبر بوابة المرحلة 2 نفسها: **ممنوعٌ ما دام ثمّة
+  /// تعديلٌ لم يُرفع** (لا يُحذف شيء). لا نزامن هنا — الحسابُ موقوف، والعدّ
+  /// المحلّي هو الحكم. يعيد أعداداً نظيفةً عند النجاح.
+  Future<PendingCounts> logoutAfterRevocation() =>
+      ref.read(authProvider.notifier).logoutAndWipe();
+}
+
+/// عضوية حساب العيادة — حسابيةُ الحساب (تُبطَل مع بيانات الحساب).
+final membershipProvider =
+    NotifierProvider<MembershipController, MembershipState>(
+  MembershipController.new,
+);
+
+/// م-عزل — هل يظهر قسم «حسابات العيادات»؟ للمالك المؤكَّد وحده (يُخفى عن كل
+/// عضو، وعن الوضع المحلي، وعن من لم تُعرف عضويتُه بعد — فشلٌ آمن).
+final clinicAccountsVisibleProvider = Provider<bool>((ref) {
+  if (ref.watch(cloudConfigProvider) == null) return false;
+  return ref.watch(membershipProvider).isOwner;
+});
+
+/// م-عزل — عميلُ دالة الحافة (null في الوضع المحلي). تُبدَّل في الاختبارات.
+final clinicAccountsApiProvider = Provider<ClinicAccountsApi?>((ref) {
+  final cfg = ref.watch(cloudConfigProvider);
+  final auth = ref.watch(supabaseAuthProvider);
+  if (cfg == null || auth == null) return null;
+  return ClinicAccountsClient(
+    baseUrl: cfg.supabaseUrl,
+    anonKey: cfg.anonKey,
+    accessToken: auth.validAccessToken,
+  );
+});
+
+/// م-عزل — رفض عامل R2 لرمز العضو (403): تعرض الصدفةُ رسالةً مرةً واحدة.
+final xrayForbiddenProvider = StateProvider<bool>((ref) => false);
 
 /// م134 — مقياس حصة التخزين (المرحلة ٣). يمرّر قناة الخادم إن كان النقل
 /// يدعمها (SupabaseTransport)؛ وإلا فالمقياس يعمل محلياً بحصةٍ افتراضية.
@@ -631,6 +861,9 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   // كلفة تُذكر (نداءٌ واحد كل نصف ساعة)، ويستفيد منه أيضاً كشفُ إبطال
   // الجلسة (م194) وفترةُ السماح.
   engine.onCycleComplete = () async {
+    // م-عزل — تجديد العضوية بعد كل مزامنةٍ ناجحة (بحدّ 12 ساعة داخله).
+    // لا يرمي ولا ينتظره أحد.
+    unawaited(ref.read(membershipProvider.notifier).renewIfDue());
     final last = ref.read(_lastLicenseProbeProvider);
     final now = DateTime.now().millisecondsSinceEpoch;
     if (now - last < 30 * 60 * 1000) return;
@@ -641,6 +874,10 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     } catch (_) {
       /* أوفلاين — التخبئة تحكم */
     }
+  };
+  // م-عزل — الخادم أوقف هذا الحساب: يُحفظ القفل (والمحرّك أوقف نفسه).
+  engine.onMembershipRevoked = () async {
+    ref.read(membershipProvider.notifier).markRevoked();
   };
   engine.onReadonlyRejected = (count) async {
     try {
@@ -1145,6 +1382,9 @@ class AuthController extends Notifier<AuthState> {
     ref.invalidate(labsClinicFilterProvider);
     ref.invalidate(readonlyRejectedNoticeProvider);
     ref.invalidate(_lastLicenseProbeProvider);
+    // م-عزل — عضوية الحساب السابق (دورٌ/عياداتٌ/قفلٌ) لا تعيش في حسابٍ جديد.
+    ref.invalidate(membershipProvider);
+    ref.invalidate(xrayForbiddenProvider);
     ref.read(configRevProvider.notifier).state++;
     ref.read(clinicAccessRevProvider.notifier).state++;
     ref.read(patientsRevProvider.notifier).state++;
@@ -1239,6 +1479,9 @@ class AuthController extends Notifier<AuthState> {
     recordAudit(db, action: AuditAction.login);
     justLoggedIn = true;
     state = SignedIn(user);
+    // م-عزل — عند الدخول: تجديدُ العضوية فوراً (قسرياً). لا ينتظره أحد ولا
+    // يرمي؛ بلا سحابة/بلا الدالة على الخادم لا شيء يحدث.
+    unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
   }
 
   Future<RegisterOutcome> register(String email, String password) =>
@@ -1288,6 +1531,7 @@ class AuthController extends Notifier<AuthState> {
       state = SignedIn(
         AuthUser(uid: res.uid, email: res.email, displayName: res.displayName),
       );
+      unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
     });
   }
 
@@ -1430,7 +1674,11 @@ final archivedClinicsShownProvider = Provider<List<String>>((ref) {
 final clinicsProvider = Provider<List<String>>((ref) {
   final cfg = ref.watch(appConfigProvider);
   final c = cfg['clinics'];
-  return c is List ? c.map((e) => '$e').toList() : const <String>[];
+  final all = c is List ? c.map((e) => '$e').toList() : const <String>[];
+  // م-عزل — حسابُ عيادةٍ (role=clinic) يرى عياداتِه وحدها في كل قوائم
+  // الاختيار (هاتفاً وسطح مكتب). المالك/المدير/غير المعروف: القائمة كاملة.
+  return filterClinicsForMembership(
+      all, ref.watch(membershipProvider).membership);
 });
 
 /// م195 — ختمُ آخر تحقُّق ترخيصٍ دوريّ أثناء التشغيل (مللي).
@@ -1482,7 +1730,10 @@ final writableClinicsProvider = Provider<List<String>>((ref) {
   final ro = ref.watch(clinicAccessProvider).readonlyClinics;
   final cfg = ref.read(reposProvider).settings.get('app.config');
   final raw = cfg is Map ? cfg['clinics'] : null;
-  final all = raw is List ? [for (final e in raw) '$e'] : const <String>[];
+  final allRaw = raw is List ? [for (final e in raw) '$e'] : const <String>[];
+  // م-عزل — نفس ترشيح العضوية (المصدرُ الثاني المشترك لقوائم الاختيار).
+  final all = filterClinicsForMembership(
+      allRaw, ref.watch(membershipProvider).membership);
   if (ro.isEmpty) return all;
   return [
     for (final c in all)

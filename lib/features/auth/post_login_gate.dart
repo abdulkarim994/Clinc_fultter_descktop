@@ -56,6 +56,7 @@ import 'license_service.dart'
         LicenseException,
         StorageOverLimitException;
 import 'idle_lock.dart' show IdleLockScope, lockedProvider, hasLockVerifier;
+import 'membership_lock.dart' show MembershipLockGate;
 import 'lock_prefs.dart' show biometricEnabled, lockOnStartEnabled;
 import '../../core/device/hardware_id.dart' show HardwareId;
 import '../../data/db/local_db.dart' show LocalDb;
@@ -2219,7 +2220,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // م79 — قفل الخمول يلفّ الصدفة: الشجرة تحت الغطاء تبقى حيّة
     // فلا يُفقد عمل غير محفوظ عند القفل.
     if (_state == _GateState.done) {
-      return const IdleLockScope(child: AppShellScreen());
+      // م-عزل — قفلُ حساب العيادة (انتهاء العقد/الإيقاف) داخل قفل الخمول:
+      // يحجب الصدفة ويُبقي حالتها حيّة، هاتفاً وسطح مكتب.
+      return const IdleLockScope(
+        child: MembershipLockGate(child: AppShellScreen()),
+      );
     }
     return Directionality(
       textDirection: TextDirection.rtl,
