@@ -446,6 +446,7 @@ class BootstrapWindowPage {
     required this.highWater,
     this.maxTxid,
     this.maxServerSeq,
+    this.maxFileSeq,
   });
 
   final List<PullRow> rows;
@@ -459,6 +460,10 @@ class BootstrapWindowPage {
   final int highWater;
   final int? maxTxid;
   final int? maxServerSeq;
+
+  /// T2 — أعلى تسلسل رقم ملفٍّ على الخادم (يشمل المحذوفين)، في أولِ صفحةٍ
+  /// من مرحلة المرضى فقط (0130). سجلُّ المرضى المحلّيُّ جزئيٌّ فهو أرضيّةُ الترقيم.
+  final int? maxFileSeq;
 }
 
 /// يُرمى حين لا يملك الخادمُ `bootstrap_window` (هجرة 0127 غير مطبَّقة): المستدعي
@@ -541,4 +546,12 @@ abstract interface class MoneySnapshotTransport {
     required String month,
     required List<ServerSnapshotRow> rows,
   });
+}
+
+/// T4 — حسابُ أرقامِ شهرٍ على الخادم (`compute_money_month`، هجرة 0132). **null = الدالةُ غيرُ موجودة**
+/// (تُحفظ للجلسة). لا يُعتمد ناتجُها إلا بعد إثبات التكافؤ للقرش على الجهاز نفسه
+/// (money_snapshot_sync.dart ← verifyServerCalcParity).
+abstract interface class MoneyComputeTransport {
+  Future<List<ServerSnapshotRow>?> computeMoneyMonth(
+      String month, num doctorPct);
 }

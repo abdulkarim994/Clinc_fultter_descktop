@@ -33,6 +33,11 @@ import 'transport.dart'
 /// عتبةُ النافذة `YYYY-MM`: أولُ شهرٍ محلّيٌّ كاملٌ. ما قبلها «بعيدٌ».
 const windowFloorKey = 'sync.window.floor.v1';
 
+/// T2 — أرضيّةُ ترقيم الملفّات: أعلى تسلسل رقم ملفٍّ على الخادم وقت التمهيد.
+/// سجلُّ المرضى المحلّيُّ جزئيٌّ (0130) فلا يكفي «أعلى المحلّيّ» لمنح رقمٍ حرّ؛
+/// المرضى الجدد/المعدَّلون بعدها يصلون بالسحب العاديّ فتبقى الأرضيةُ كافية.
+const fileCodeFloorKey = 'filecode.server_floor.v1';
+
 /// عدّادُ فشل التمهيد المتتالي (يُمسح عند النجاح).
 const fastBootFailKey = 'sync.fast_boot.fails';
 
@@ -74,7 +79,6 @@ int bootstrapMonthsTotal([int months = kFastBootMonths]) => months + 1;
 
 /// المرحلةُ 2 تبدأ من المرحلة 3 (records) وتتخطّى 6 (المواعيد: غطّتها المرحلة 1
 /// كاملةً) وتقف قبل 9 (الديون المفتوحة القديمة: مجموعةٌ جزئيّةٌ مما جلبته المرحلة 1).
-int _stage2NextPhase(int p) => p == 6 ? 7 : p;
 
 /// يشغّل التمهيد السريع على مرحلتين. يعيد عددَ الصفوف المدموجة، أو `null` إن لم
 /// يُنفَّذ/فشل (والمنادي يكمل بالسحب الكامل العاديّ). لا يرمي أبداً.
@@ -105,11 +109,9 @@ Future<int?> runWindowBootstrap(
     if (ctx.isStaleEpoch) return null;
 
     final n = now ?? DateTime.now();
-    final since = windowSince(n);
     final apptSince = _ymd(n.subtract(const Duration(days: 31)));
-    final sinceStr = _ymd(since);
     final coreSinceStr = _ymd(DateTime(n.year, n.month, 1));
-    final total = bootstrapMonthsTotal();
+    const total = 1; // T1: الشهرُ الحاليّ فقط
 
     var merged = 0;
     var pages = 0;
@@ -131,6 +133,7 @@ Future<int?> runWindowBootstrap(
 
     BootstrapCursor? after;
     int? highWater;
+    int? fileFloor;
     final bt = t as BootstrapWindowTransport;
 
     // ── المرحلة 1 ──
@@ -144,6 +147,8 @@ Future<int?> runWindowBootstrap(
         limit: kBootstrapPageSize,
       );
       highWater ??= pg.highWater;
+      final pf = pg.maxFileSeq;
+      if (pf != null && (fileFloor == null || pf > fileFloor)) fileFloor = pf;
       if (pg.rows.isNotEmpty) merged += mergePage(ctx, pg.rows);
       pages++;
       report(1);
@@ -160,45 +165,12 @@ Future<int?> runWindowBootstrap(
     monthsDone = 1;
     report(1, core: true);
 
-    // ── المرحلة 2 (الأشهر المتبقّية) ──
-    after = const BootstrapCursor(phase: 3);
-    for (var i = 0; i < 100000; i++) {
-      final pg = await bt.bootstrapWindow(
-        since: sinceStr,
-        apptSince: apptSince,
-        after: after,
-        highWater: hw,
-        limit: kBootstrapPageSize,
-      );
-      if (pg.rows.isNotEmpty) merged += mergePage(ctx, pg.rows);
-      pages++;
-      final nx = pg.next;
-      // الأشهرُ المنجزة: مؤشّرُ records (المرحلة 3) مرتّبٌ بالتاريخ تصاعدياً.
-      if (nx != null && nx.phase == 3 && nx.a != null && nx.a!.length >= 7) {
-        final y = int.tryParse(nx.a!.substring(0, 4));
-        final m = int.tryParse(nx.a!.substring(5, 7));
-        if (y != null && m != null) {
-          final fromWin = (y - since.year) * 12 + (m - since.month);
-          // تقريبٌ صادق: الأشهرُ المقطوعة من الأقدم = fromWin، + الحاليّ.
-          monthsDone = (fromWin + 1).clamp(1, total - 1);
-        }
-      } else if (nx != null && nx.phase > 3) {
-        monthsDone = total - 1; // الأشهرُ مدموجة؛ بقيت كياناتٌ أخرى
-      }
-      report(2, core: true);
-      await Future<void>.delayed(Duration.zero);
-      if (nx == null) break;
-      final np = _stage2NextPhase(nx.phase);
-      if (np >= 9) break;
-      after = np == nx.phase ? nx : BootstrapCursor(phase: np);
-      if (i == 99999) throw StateError('bootstrap_window: page cap');
-    }
-
+    // T1 — لا مرحلة 2: الأشهرُ الأقدم تُجلب عند الطلب شهراً شهراً.
     // الأشهرُ البعيدة + العتبة + المؤشّر — معاً في معاملةٍ واحدة.
-    final floor = _ym(since);
+    final floor = _ym(DateTime(n.year, n.month, 1));
     final months = <String>[];
     for (var k = 1; k <= kWindowIndexMonths; k++) {
-      months.add(_ym(DateTime(since.year, since.month - k, 1)));
+      months.add(_ym(DateTime(n.year, n.month - k, 1)));
     }
     ctx.db.transaction(() {
       addEvictedIndexInTx(ctx.db, [
@@ -206,11 +178,16 @@ Future<int?> runWindowBootstrap(
           for (final m in months) (entity: e, month: m),
       ]);
       setMetaValue(ctx.db, windowFloorKey, floor);
+      final ff = fileFloor;
+      if (ff != null) {
+        final old = int.tryParse('${getMetaValue(ctx.db, fileCodeFloorKey) ?? ''}') ?? 0;
+        if (ff > old) setMetaValue(ctx.db, fileCodeFloorKey, '$ff');
+      }
       setMetaValue(ctx.db, fastBootFailKey, '0');
       setMetaValue(ctx.db, cursorKey, '$hw'); // الأخير: «كلُّ ما دونه مطبَّق»
     });
     monthsDone = total;
-    report(2, core: true, done: true);
+    report(1, core: true, done: true);
     return merged;
   } on BootstrapWindowUnavailable {
     try {

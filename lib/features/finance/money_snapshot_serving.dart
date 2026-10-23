@@ -23,11 +23,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/data_pulses.dart' show revsForLocalTable;
 import '../../app/providers.dart';
+import '../../data/cloud/membership_transport.dart' show Membership;
 import 'money_snapshot_sync.dart';
 import '../../core/error_log.dart' show recordError;
 import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/sync/context.dart' show SyncContext;
-import '../../data/sync/money_coverage.dart' show moneyCoverage;
+import '../../data/sync/money_coverage.dart'
+    show moneyCoverage, moneyMonthsFetchedHook;
 import '../../data/sync/space_maintenance.dart' show evictedIndex;
 import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
 import '../appointments/appointments_tab.dart' show apptRevProvider;
@@ -157,7 +159,10 @@ final snapshotBuildQueueProvider = Provider<SnapshotBuildQueue>((ref) {
 /// ينزّل لقطاتِ أشهرٍ ناقصةٍ من الخادم مرةً لكلِّ شهرٍ في الجلسة (فلا حلقةَ
 /// إن لم يملكها الخادم)، ثم ينبّه الواجهة لتعيد القراءة.
 class SnapshotPrefetcher {
-  SnapshotPrefetcher(this.read, this.onChanged);
+  SnapshotPrefetcher(this.read, this.onChanged, {this.serverCalc});
+
+  /// T4 — إعداداتُ حسابِ الخادم (null ⇒ مُطفأ).
+  final ServerCalcOptions? Function()? serverCalc;
   final ({SyncContextLike ctx, MoneySnapshotService svc}) Function() read;
   final void Function() onChanged;
   final Set<String> attempted = {};
@@ -173,7 +178,8 @@ class SnapshotPrefetcher {
     f = () async {
       try {
         final r = read();
-        final got = await downloadMoneySnapshots(r.ctx, r.svc, fresh, pct);
+        final got = await downloadMoneySnapshots(r.ctx, r.svc, fresh, pct,
+            serverCalc: serverCalc?.call());
         if (got.isNotEmpty) onChanged();
       } catch (_) {/* أفضلُ جهد */} finally {
         _inflight.remove(f);
@@ -205,6 +211,22 @@ final snapshotPrefetcherProvider = Provider<SnapshotPrefetcher>((ref) {
         }
       } catch (_) {/* حاويةٌ مُخلّصة */}
     },
+    serverCalc: () => ServerCalcOptions(
+      // كالرفع (T1): العضويةُ المجهولةُ مسموحة؛ الخادمُ يقصر العضوَ على عياداته.
+      isOwner: () => !ref.read(membershipProvider).isMember,
+      enabled: () => serverMoneyCalcEnabled(ref.read(appConfigProvider)),
+      verifyMonths: () {
+        final svc = ref.read(moneySnapshotServiceProvider);
+        final n = DateTime.now();
+        String ym(DateTime d) =>
+            '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}';
+        return {
+          ...localOldMoneyMonths(ref.read(reposProvider).db, svc),
+          ym(n),
+          ym(DateTime(n.year, n.month - 1, 1)),
+        };
+      },
+    ),
   );
 });
 
@@ -235,16 +257,27 @@ List<String> localOldMoneyMonths(LocalDb db, MoneySnapshotService svc) {
   return set.toList()..sort();
 }
 
+/// T1 — مجهولةُ العضوية ⇒ مسموح؛ يُتخطّى العضوُ المعروفُ فقط.
+bool snapshotUploadAllowed(Membership? m) => m == null || !m.isMember;
+
 /// الرافعُ: للمالك المؤكَّد وحده؛ ≤ 6 أشهر كلَّ ≥ 5 دقائق.
 final moneySnapshotUploaderProvider = Provider<MoneySnapshotUploader>((ref) {
   final svc = ref.watch(moneySnapshotServiceProvider);
-  return MoneySnapshotUploader(
+  final up = MoneySnapshotUploader(
     ctx: ref.watch(syncContextProvider),
     service: svc,
     pct: () => moneyDoctorPct(ref),
-    isOwner: () => ref.read(membershipProvider).isOwner,
+    // T1 — «العضويةُ مجهولة» مسموحٌ؛ يُتخطّى فقط العضوُ المعروف (الخادمُ
+    // يرفض غيرَ المالك على أيّ حال).
+    isOwner: () => snapshotUploadAllowed(ref.read(membershipProvider).membership),
     monthsProvider: () => localOldMoneyMonths(ref.read(reposProvider).db, svc),
   );
+  // T1 — بعد جلبِ شهرٍ قديمٍ عند الطلب: ارفعه قريباً.
+  moneyMonthsFetchedHook = (_) => up.runSoon();
+  ref.onDispose(() {
+    if (moneyMonthsFetchedHook != null) moneyMonthsFetchedHook = null;
+  });
+  return up;
 });
 
 /// تقريرُ سنةٍ مخدومٌ + صفوفُ عياداتها.

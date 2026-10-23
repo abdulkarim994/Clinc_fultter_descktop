@@ -1,0 +1,20 @@
+-- Rollback لـ 0132_money_month_compute.sql — كائناتٌ جديدةٌ فقط. العميل يرجع للجلب الخام/اللقطات.
+begin;
+drop function if exists public.compute_money_month(text, numeric);
+drop function if exists app_private.money_month_core(uuid, text, float8);
+drop function if exists app_private.m_exp_amt(jsonb);
+drop function if exists app_private.m_pd_doc(jsonb);
+drop function if exists app_private.m_pay_clin(jsonb, float8);
+drop function if exists app_private.m_pay_doc(jsonb, float8);
+drop function if exists app_private.m_pay_lab(jsonb, float8);
+drop function if exists app_private.m_full(jsonb);
+drop function if exists app_private.m_pct(jsonb, float8);
+drop function if exists app_private.m_cash(jsonb);
+drop function if exists app_private.m_c(float8);
+drop function if exists app_private.m_round(float8);
+drop function if exists app_private.m_n0(jsonb);
+drop function if exists app_private.m_js(jsonb);
+drop function if exists app_private.m_truthy(jsonb);
+drop function if exists app_private.m_next_month(text);
+drop function if exists app_private.m_ws(text);
+commit;

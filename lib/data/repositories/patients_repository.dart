@@ -13,7 +13,9 @@ import '../../core/utils/ar_normalize.dart';
 import '../db/local_db.dart';
 import '../db/patient_activity_sql.dart';
 import '../license/clinic_access.dart' show SubscriptionReadOnlyException;
+import '../sync/db_sync.dart' show getMetaValue;
 import '../sync/feature_flags.dart';
+import '../sync/window_bootstrap.dart' show fileCodeFloorKey;
 import 'base_repository.dart';
 
 const _columns = [
@@ -400,6 +402,12 @@ class PatientsRepository extends BaseRepository {
         if (parts == null) continue;
         if (best == null || parts.seq > best) best = parts.seq;
       }
+      // T2: السجلُّ المحلّيُّ قد يكون جزئياً ⇒ لا يقلّ عن أعلى رقمٍ على الخادم.
+      int? floor;
+      try {
+        floor = int.tryParse('${getMetaValue(db, fileCodeFloorKey) ?? ''}');
+      } catch (_) {}
+      if (floor != null && (best == null || floor > best)) best = floor;
       return best;
     } catch (_) {
       return null;

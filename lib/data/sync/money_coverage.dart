@@ -56,7 +56,7 @@ import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'pull.dart' show cursorKey;
 import 'range_fetch.dart'
     show EntityRangeFetchTransport, RangeLoadResult, loadEntityRange;
-import 'local_window.dart' show pinMonthsFromEviction;
+import 'local_window.dart' show pinMonthsFromEviction, markWindowMonthsFetched, windowFetchedKeys;
 import 'space_maintenance.dart' show evictedIndex, evictedIndexKey;
 
 /// كياناتُ المال التي تُبنى منها الأرقام (والمصروفات للصافي).
@@ -206,6 +206,9 @@ void markMoneyMonthsFetched(
   setMetaValue(ctx.db, kFetchedMoneyMonthsKey, jsonEncode(trimmed));
 }
 
+/// T1 — يُنادى بعد جلبٍ ناجحٍ لأشهرٍ كانت ناقصة (يرفع لقطاتها قريباً).
+void Function(List<String> months)? moneyMonthsFetchedHook;
+
 /// أشهرُ الكيان المُخلاة التي استُرجعت الآن تُشطب من فهرس الإخلاء — فلا
 /// يُعاد جلبُها في «استرجاع الكل» ولا تبقى «غير مغطّاة» بعد الاسترجاع.
 void _clearEvicted(SyncContext ctx, String entity, Iterable<String> months) {
@@ -287,6 +290,7 @@ MoneyCoverage moneyCoverage(
     // S6 — عتبةُ نافذة المزامنة السريعة: ما قبلها ليس «تاريخاً كاملاً» حتى
     // لو المؤشّرُ موجب (لم يُسحب أصلاً) — يحتاج جلباً ما لم يُجلب.
     final floor = '${getMetaValue(ctx.db, 'sync.window.floor.v1') ?? ''}';
+    final wf = windowFetchedKeys(ctx.db).toSet();
     final missing = <String>[];
     for (final e in kMoneyEntities) {
       for (final mm in monthsIn(m)) {
@@ -294,7 +298,10 @@ MoneyCoverage moneyCoverage(
         final belowFloor = floor.isNotEmpty && mm.compareTo(floor) < 0;
         if (evicted.contains(k) ||
             (!full && !fetched.contains(k)) ||
-            (belowFloor && full && !_fetchedSet(ctx).contains(k))) {
+            (belowFloor &&
+                full &&
+                !_fetchedSet(ctx).contains(k) &&
+                !wf.contains(k))) {
           missing.add(k);
         }
       }
@@ -387,7 +394,15 @@ Future<RangeLoadResult> ensureMoneyMonthsLoaded(
         pinMonthsFromEviction(ctx.db, e, span);
       } catch (_) {/* أفضلُ جهد */}
       _clearEvicted(ctx, e, span);
+      markWindowMonthsFetched(ctx.db, e, span); // T1: كلا الفهرسين + المجلوبة
     }
+    try {
+      moneyMonthsFetchedHook?.call(cov.missing
+          .map((k) => k.substring(k.indexOf('|') + 1))
+          .toSet()
+          .toList()
+        ..sort());
+    } catch (_) {}
     // الديونُ المُشار إليها — بعد السجلات والتركيبات (الإشاراتُ منها).
     if (!hasFullHistory(ctx)) {
       final upTo = '${getMetaValue(ctx.db, kDebtsHistoryUpToKey) ?? ''}';

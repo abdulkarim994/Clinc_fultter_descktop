@@ -25,6 +25,7 @@ import '../../core/search/normalize.dart'
 import '../../core/utils/ar_normalize.dart' show normPhone;
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'hlc.dart' show isNewer, kMaxClockDriftMs;
+import 'fake_money_compute.dart';
 import 'transport.dart';
 
 /// م80 — انتهاء صلاحية الرمز (401) بوصفه صنفاً مستقلاً.
@@ -49,7 +50,12 @@ class SrvRow {
     this.clinicId,
     required this.serverSeq,
     required this.txid,
-  });
+    DateTime? updatedAt,
+  }) : updatedAt = updatedAt ?? DateTime.now();
+
+  /// نظيرُ `sync_rows.updated_at` (يقرؤه نطاقُ المرضى «المسجَّلين حديثاً»).
+  /// يُضبط عند الكتابة؛ الاختبار يقدّمه للتاريخ لمحاكاة سجلٍّ قديم.
+  DateTime updatedAt;
 
   Map<String, Object?> payload;
   String? hlc;
@@ -65,6 +71,7 @@ class FakeSyncServer
         SyncTransport,
         BootstrapWindowTransport,
         MoneySnapshotTransport,
+        MoneyComputeTransport,
         MonthFetchTransport,
         TailFetchTransport,
         ColdPatientReadTransport,
@@ -172,7 +179,40 @@ class FakeSyncServer
             if (!x.value.deleted) x.key: x.value
         }
     };
-    if (phase <= 2) {
+    if (phase == 0) {
+      // T2 — نظيرُ 0130: المرضى المُشار إليهم من صفوفٍ يسلّمها التمهيد + المسجَّلون حديثاً.
+      final ids = <String>{};
+      final names = <String>{};
+      void ref(SrvRow r) {
+        for (final k in const ['patient_id']) {
+          final v = '${r.payload[k] ?? ''}'.trim();
+          if (v.isNotEmpty) ids.add(v);
+        }
+        for (final k in const ['patient_name', 'name']) {
+          final v = '${r.payload[k] ?? ''}'.trim();
+          if (v.isNotEmpty) names.add(v);
+        }
+      }
+      for (final ent in const ['records', 'prosthetics', 'appointments', 'debts']) {
+        (live[ent] ?? const <String, SrvRow>{}).forEach((id, r) {
+          final d = dateOf(r);
+          final from = ent == 'appointments' ? apptSince : since;
+          final inWin = ent == 'debts'
+              ? (debtIsOpen(r.payload) || d.compareTo(since) >= 0)
+              : d.compareTo(from) >= 0;
+          if (inWin || d.isEmpty) ref(r);
+        });
+      }
+      final cutoff = DateTime.now().subtract(const Duration(days: 30));
+      (live['patients'] ?? const <String, SrvRow>{}).forEach((id, r) {
+        final nm = '${r.payload['name'] ?? ''}'.trim();
+        if (r.updatedAt.isAfter(cutoff) ||
+            ids.contains(id) ||
+            (nm.isNotEmpty && names.contains(nm))) {
+          add('patients', id, r, '', id);
+        }
+      });
+    } else if (phase <= 2) {
       final ent = _bwPhases[phase];
       (live[ent] ?? const {}).forEach((id, r) => add(ent, id, r, '', id));
     } else if (phase <= 8) {
@@ -328,6 +368,34 @@ class FakeSyncServer
     ];
   }
 
+  // ── T4 — compute_money_month (نظيرٌ مستقلٌّ: fake_money_compute.dart) ──
+
+  /// يحاكي خادماً بلا الدالة (0132 غيرُ مطبَّقة): النداءُ يعيد null.
+  bool computeMissing = false;
+
+  /// شاهدٌ سلبي: قواعدُ تُكسر عمداً في حساب الخادم (انظر fake_money_compute).
+  Set<String> computeDeviations = {};
+
+  /// عدّادُ نداءات compute_money_month.
+  int computeCalls = 0;
+
+  /// عضوٌ: أسماءُ العيادات المسموحة (null = مالك).
+  List<String>? computeMemberClinics;
+
+  @override
+  Future<List<ServerSnapshotRow>?> computeMoneyMonth(
+      String month, num doctorPct) async {
+    await _delay();
+    computeCalls++;
+    if (computeMissing) return null;
+    return fakeComputeMoneyMonth(
+        rows: rows,
+        month: month,
+        doctorPct: doctorPct,
+        deviations: computeDeviations,
+        memberClinics: computeMemberClinics);
+  }
+
   @override
   Future<bool?> upsertMoneySnapshots({
     required String expectedFp,
@@ -419,7 +487,20 @@ class FakeSyncServer
       highWater: highWater ?? ((mt != null && mt > _txid ? mt : _txid) + 1),
       maxTxid: highWater == null ? mt : null,
       maxServerSeq: highWater == null ? ms : null,
+      maxFileSeq:
+          phase == 0 && after?.a == null && after?.b == null ? _maxFileSeq() : null,
     );
+  }
+
+  /// نظيرُ `max_file_seq` في 0130: أولُ مجموعةِ أرقام في file_code لأيِّ مريضٍ (حتى المحذوف).
+  int? _maxFileSeq() {
+    int? best;
+    for (final r in (rows['patients'] ?? const <String, SrvRow>{}).values) {
+      final m = RegExp(r'[0-9]{1,9}').firstMatch('${r.payload['file_code'] ?? ''}');
+      final v = m == null ? null : int.tryParse(m.group(0)!);
+      if (v != null && (best == null || v > best)) best = v;
+    }
+    return best;
   }
 
   Future<void> _delay() async {

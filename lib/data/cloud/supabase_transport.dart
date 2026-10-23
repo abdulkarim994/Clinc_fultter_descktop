@@ -45,6 +45,7 @@ class SupabaseTransport
     implements
         BootstrapWindowTransport,
         MoneySnapshotTransport,
+        MoneyComputeTransport,
         SyncTransport,
         ArchiveTransport,
         TombstonePurge,
@@ -524,6 +525,7 @@ class SupabaseTransport
       highWater: (map['high_water'] as num?)?.toInt() ?? 0,
       maxTxid: (map['max_txid'] as num?)?.toInt(),
       maxServerSeq: (map['max_server_seq'] as num?)?.toInt(),
+      maxFileSeq: (map['max_file_seq'] as num?)?.toInt(),
     );
   }
 
@@ -568,6 +570,34 @@ class SupabaseTransport
     if (_missingFns.contains('get_money_snapshots')) return null;
     final d = await _optionalRpc('get_money_snapshots', {'p_months': months});
     if (d == null && _missingFns.contains('get_money_snapshots')) return null;
+    final out = <ServerSnapshotRow>[];
+    for (final r in (d is List ? d : const [])) {
+      if (r is! Map) continue;
+      final f = r['fields'];
+      final fm = f is String ? jsonDecode(f) : f;
+      if (fm is! Map) continue;
+      out.add(ServerSnapshotRow(
+        clinicKey: '${r['clinic_key']}',
+        month: '${r['month']}',
+        calcVersion: (r['calc_version'] as num?)?.toInt() ?? -1,
+        fields: fm.cast<String, Object?>(),
+        usesFallback: r['uses_fallback'] == true,
+        doctorPct: r['doctor_pct'] is num
+            ? r['doctor_pct'] as num
+            : num.tryParse('${r['doctor_pct'] ?? ''}'),
+      ));
+    }
+    return out;
+  }
+
+  /// T4 — `compute_money_month`: الغائبةُ ⇒ null للجلسة.
+  @override
+  Future<List<ServerSnapshotRow>?> computeMoneyMonth(
+      String month, num doctorPct) async {
+    if (_missingFns.contains('compute_money_month')) return null;
+    final d = await _optionalRpc(
+        'compute_money_month', {'p_month': month, 'p_doctor_pct': doctorPct});
+    if (d == null && _missingFns.contains('compute_money_month')) return null;
     final out = <ServerSnapshotRow>[];
     for (final r in (d is List ? d : const [])) {
       if (r is! Map) continue;

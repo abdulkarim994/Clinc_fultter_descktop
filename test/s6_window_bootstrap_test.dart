@@ -19,7 +19,7 @@ String _ymd(DateTime d) =>
 String _ym(DateTime d) => _ymd(d).substring(0, 7);
 
 final _now = DateTime.now();
-final _recent = _ymd(DateTime(_now.year, _now.month - 2, 10));
+final _recent = _ymd(DateTime(_now.year, _now.month, 1));
 final _old = _ymd(DateTime(_now.year - 2, _now.month, 10));
 final _oldMonth = _old.substring(0, 7);
 final _future = _ymd(_now.add(const Duration(days: 20)));

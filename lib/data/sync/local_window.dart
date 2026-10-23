@@ -27,7 +27,7 @@ import '../repositories/repositories.dart' show Repositories;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'merge/recompute.dart' show recomputeDebts;
 import 'space_maintenance.dart'
-    show EvictedMonth, addEvictedIndexInTx;
+    show EvictedMonth, addEvictedIndexInTx, evictedIndex;
 
 const String kWindowEvictedKey = 'window.evicted.v1';
 const String kWindowPinnedKey = 'window.pinned.v1';
@@ -67,6 +67,72 @@ Map<String, int> _readPins(LocalDb db) {
   } catch (_) {
     return <String, int>{};
   }
+}
+
+/// T1 — أشهرٌ (`entity|YYYY-MM`) جُلبت كاملةً عند الطلب: تُحتسب «مغطّاة» حتى لو
+/// كانت أقدمَ من عتبة النافذة. تُشطب عند إخلائها بقاعدة الأشهر الستة.
+const String kWindowFetchedKey = 'window.fetched.v1';
+
+List<String> windowFetchedKeys(LocalDb db) {
+  try {
+    final raw = '${getMetaValue(db, kWindowFetchedKey) ?? ''}';
+    if (raw.isEmpty || raw == 'null') return <String>[];
+    return [for (final e in (jsonDecode(raw) as List)) '$e'];
+  } catch (_) {
+    return <String>[];
+  }
+}
+
+/// هل جُلب (كيان، شهر) كاملاً بعد التمهيد؟
+bool windowMonthFetched(LocalDb db, String entity, String month) =>
+    windowFetchedKeys(db).contains('$entity|$month');
+
+/// يسجّل أنّ [months] جُلبت كاملةً لـ[entity] **ويشطبها من فهرسَي الإخلاء**
+/// (`clinical.evicted.v1` و`window.evicted.v1`). أفضلُ جهد؛ لا يرمي.
+void markWindowMonthsFetched(
+    LocalDb db, String entity, Iterable<String> months) {
+  try {
+    final ms = months.toList();
+    final cur = windowFetchedKeys(db);
+    for (final m in ms) {
+      final k = '$entity|$m';
+      cur
+        ..remove(k)
+        ..add(k);
+    }
+    final trimmed = cur.length > 600 ? cur.sublist(cur.length - 600) : cur;
+    setMetaValue(db, kWindowFetchedKey, jsonEncode(trimmed));
+    clearWindowEvicted(db, entity, ms);
+  } catch (_) {}
+}
+
+/// يشطب (entity, month) من `clinical.evicted.v1`، ويشطب الشهرَ من
+/// `window.evicted.v1` متى لم يبقَ له كيانٌ مُخلى في الفهرس الأول.
+void clearWindowEvicted(LocalDb db, String entity, Iterable<String> months) {
+  try {
+    final ms = months.toSet();
+    final idx = evictedIndex(db);
+    final kept = [
+      for (final e in idx)
+        if (!(e.entity == entity && ms.contains(e.month)))
+          '${e.entity}|${e.month}'
+    ];
+    if (kept.length != idx.length) {
+      setMetaValue(db, 'clinical.evicted.v1', jsonEncode(kept));
+    }
+    final still = {
+      for (final e in idx)
+        if (!(e.entity == entity && ms.contains(e.month))) e.month
+    };
+    final win = windowEvictedMonths(db);
+    final out = [
+      for (final m in win)
+        if (!(ms.contains(m) && !still.contains(m))) m
+    ];
+    if (out.length != win.length) {
+      setMetaValue(db, kWindowEvictedKey, jsonEncode(out));
+    }
+  } catch (_) {}
 }
 
 /// أشهرُ الإخلاء المسجَّلة لهذا المُخلي.
@@ -498,6 +564,18 @@ class LocalWindowEvictor {
         }
         // (5) الفهارس — في المعاملة نفسِها.
         addEvictedIndexInTx(db, idx);
+        try {
+          final f = windowFetchedKeys(db);
+          final nf = [
+            for (final k in f)
+              if (!(k.endsWith('|$month') &&
+                  idx.any((e) => k == '${e.entity}|${e.month}')))
+                k
+          ];
+          if (nf.length != f.length) {
+            setMetaValue(db, kWindowFetchedKey, jsonEncode(nf));
+          }
+        } catch (_) {}
         final cur = windowEvictedMonths(db);
         if (!cur.contains(month)) {
           cur.add(month);

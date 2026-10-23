@@ -8,6 +8,7 @@ library;
 import 'dart:async' show unawaited;
 import 'dart:convert' show jsonDecode, jsonEncode;
 
+import '../../core/error_log.dart' show recordError;
 import '../../data/sync/context.dart' show SyncContext;
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
 import '../../data/sync/pull.dart' show cursorKey;
@@ -32,12 +33,14 @@ Future<Set<String>> downloadMoneySnapshots(
   SyncContext ctx,
   MoneySnapshotService svc,
   Iterable<String> months,
-  num pct,
-) async {
+  num pct, {
+  ServerCalcOptions? serverCalc,
+}) async {
   final t = ctx.transport;
   if (t is! MoneySnapshotTransport) return {};
   final need = snapshotDownloadCandidates(svc, months, pct);
   if (need.isEmpty) return {};
+  final ok = <String>{};
   try {
     if (!ctx.isOnline()) return {};
     final rows = <ServerSnapshotRow>[];
@@ -46,12 +49,10 @@ Future<Set<String>> downloadMoneySnapshots(
       if (part == null) break;
       rows.addAll(part);
     }
-    if (rows.isEmpty) return {};
     final by = <String, List<ServerSnapshotRow>>{};
     for (final r in rows) {
       (by[r.month] ??= []).add(r);
     }
-    final ok = <String>{};
     for (final m in need) {
       final mr = by[m];
       if (mr == null) continue;
@@ -59,10 +60,29 @@ Future<Set<String>> downloadMoneySnapshots(
       if (svc.rowsLocal(m)) continue;
       if (svc.acceptServerRows(m, mr, pct)) ok.add(m);
     }
-    return ok;
   } catch (_) {
-    return {};
+    return ok;
   }
+  // T4 — لا لقطةَ على الخادم لهذه الأشهر: حسابُ الخادم إن ثبت تكافؤُه على هذا الجهاز.
+  if (serverCalc != null) {
+    final rest = [for (final m in need) if (!ok.contains(m)) m];
+    if (rest.isNotEmpty) {
+      try {
+        ok.addAll(await fetchServerCalcMonths(ctx, svc, rest, pct, serverCalc));
+      } catch (_) {/* أفضلُ جهد */}
+    }
+  }
+  return ok;
+}
+
+/// T1 — عدّادُ أسباب تخطّي الأشهر (تراكميٌّ للجلسة) + آخرُ دورة؛ يُسجَّل في
+/// سجلّ الأخطاء كي تظهر مشكلاتُ الميدان.
+final Map<String, int> moneyUploadSkipReasons = <String, int>{};
+Map<String, int> moneyUploadLastRunReasons = <String, int>{};
+
+void _noteSkip(Map<String, int> run, String reason) {
+  run[reason] = (run[reason] ?? 0) + 1;
+  moneyUploadSkipReasons[reason] = (moneyUploadSkipReasons[reason] ?? 0) + 1;
 }
 
 /// نتيجةُ دورة رفع (للاختبار).
@@ -239,6 +259,7 @@ Future<SnapshotUploadResult> uploadMoneySnapshots(
   }
   final up = <String>[];
   var skipped = 0;
+  final reasons = <String, int>{};
   try {
     if (!ctx.isOnline()) return const SnapshotUploadResult();
     final tr = t as MoneySnapshotTransport;
@@ -276,13 +297,22 @@ Future<SnapshotUploadResult> uploadMoneySnapshots(
         await _yield(); // لا نحجب خيطَ الواجهة بين الأشهر
         final m = f.month;
         if (onServer.contains(m)) continue; // لقطتُه الصالحةُ على الخادم
-        final ok = cursor >= f.maxTxid &&
-            !svc.monthIsEvicted(m) &&
-            svc.rowsLocal(m) &&
-            !dirty.contains(m) &&
-            _localLiveCount(ctx, m) == f.liveCount &&
-            _dependenciesComplete(ctx, svc, m);
-        if (!ok) {
+        String? why;
+        if (cursor < f.maxTxid) {
+          why = 'cursor_behind';
+        } else if (svc.monthIsEvicted(m)) {
+          why = 'evicted';
+        } else if (!svc.rowsLocal(m)) {
+          why = 'rows_not_local';
+        } else if (dirty.contains(m)) {
+          why = 'dirty_or_queued';
+        } else if (_localLiveCount(ctx, m) != f.liveCount) {
+          why = 'count_mismatch';
+        } else if (!_dependenciesComplete(ctx, svc, m)) {
+          why = 'dependencies_incomplete';
+        }
+        if (why != null) {
+          _noteSkip(reasons, '$m:$why');
           skipped++;
           continue;
         }
@@ -293,6 +323,7 @@ Future<SnapshotUploadResult> uploadMoneySnapshots(
         }
         final rows = svc.localRowsForUpload(m, pct);
         if (rows == null) {
+          _noteSkip(reasons, '$m:no_local_rows');
           skipped++;
           continue;
         }
@@ -306,7 +337,17 @@ Future<SnapshotUploadResult> uploadMoneySnapshots(
         }
       }
     }
-  } catch (_) {/* أفضلُ جهد */}
+  } catch (e, st) {
+    recordError(e, st, context: 'money_snapshot_upload');
+  }
+  moneyUploadLastRunReasons = reasons;
+  if (reasons.isNotEmpty) {
+    try {
+      recordError(StateError('skipped ${reasons.length} month(s): $reasons'),
+          null,
+          context: 'money_snapshot_upload:skipped');
+    } catch (_) {}
+  }
   return SnapshotUploadResult(uploaded: up, skipped: skipped);
 }
 
@@ -339,6 +380,22 @@ class MoneySnapshotUploader {
   /// بلا انتظار؛ لا يرمي.
   void maybeRun() => unawaited(run());
 
+  bool _again = false;
+
+  /// T1 — شهرٌ قديمٌ جُلب للتوّ: ارفعه قريباً دون انتظار الفاصل (5 د).
+  void runSoon() {
+    if (_running) {
+      _again = true;
+      return;
+    }
+    unawaited(run(force: true).then((_) {
+      if (_again) {
+        _again = false;
+        unawaited(run(force: true));
+      }
+    }));
+  }
+
   Future<SnapshotUploadResult> run({bool force = false}) async {
     if (_running) return const SnapshotUploadResult();
     final n = _now();
@@ -347,7 +404,10 @@ class MoneySnapshotUploader {
     }
     _running = true;
     try {
-      if (!isOwner()) return const SnapshotUploadResult();
+      if (!isOwner()) {
+        _noteSkip(<String, int>{}, 'known_member');
+        return const SnapshotUploadResult();
+      }
       _last = n;
       final months = [
         for (final m in monthsProvider())
@@ -356,10 +416,333 @@ class MoneySnapshotUploader {
       final r = await uploadMoneySnapshots(ctx, service, months, pct());
       done.addAll(r.uploaded);
       return r;
-    } catch (_) {
+    } catch (e, st) {
+      recordError(e, st, context: 'money_snapshot_uploader');
       return const SnapshotUploadResult();
     } finally {
       _running = false;
     }
   }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  T4 — حسابُ الخادم لأشهرٍ ناقصة (compute_money_month) — **مشروطٌ بتكافؤٍ مُثبَت على هذا الجهاز**
+// ═══════════════════════════════════════════════════════════════════════════
+//
+//  القاعدة: الخادمُ لا يُصدَّق. قبل أوّل استعمالٍ (ولكلِّ calc_version) يُقارَن ناتجُ
+//  `compute_money_month` لحتى ٣ أشهرٍ **محليةٍ كاملةٍ ونظيفة** بحسابِ التطبيق نفسِه
+//  (`computeLive`) مفتاحاً مفتاحاً للقرش. تساوٍ تامٌّ ⇒ «موثوق» في sync_meta؛ أيُّ فرقٍ ⇒
+//  «غيرُ موثوق» + recordError بالفرق، ولا يُستعمل أبداً. لا شهرَ مؤهَّل ⇒ لا حكم (لا استعمال).
+
+/// الغائبُ ⇒ مُشغَّل · `false` ⇒ مُطفأ · أيُّ نوعٍ آخر ⇒ مُطفأ (نفسُ ميثاق moneySnapshots).
+bool serverMoneyCalcEnabled(Map<String, Object?> config) {
+  final v = config['serverMoneyCalc'];
+  if (v == null) return true;
+  if (v is bool) return v;
+  return false;
+}
+
+/// مفتاحُ sync_meta: `{calcVersion, trusted, at, months, diff?}`.
+const String kServerCalcMetaKey = 'money.servercalc.v1';
+
+/// إعداداتُ استعمال حسابِ الخادم (تُمرَّر من طبقة الواجهة).
+class ServerCalcOptions {
+  const ServerCalcOptions({
+    required this.isOwner,
+    required this.enabled,
+    this.verifyMonths,
+    this.maxUploads = 6,
+  });
+  final bool Function() isOwner;
+  final bool Function() enabled;
+
+  /// أشهرٌ محليةٌ مرشّحةٌ لفحص التكافؤ (قديمةٌ أو حديثة).
+  final Iterable<String> Function()? verifyMonths;
+  final int maxUploads;
+}
+
+enum ServerCalcVerdict { trusted, untrusted, unavailable, noEligibleMonths, off }
+
+class ServerCalcState {
+  const ServerCalcState(this.calcVersion, this.trusted, this.diff);
+  final int calcVersion;
+  final bool trusted;
+  final Map<String, String> diff;
+}
+
+ServerCalcState? readServerCalcState(SyncContext ctx) {
+  try {
+    final raw = getMetaValue(ctx.db, kServerCalcMetaKey);
+    if (raw == null || '$raw'.isEmpty) return null;
+    final j = jsonDecode('$raw');
+    if (j is! Map) return null;
+    return ServerCalcState(
+        (j['calcVersion'] as num?)?.toInt() ?? -1,
+        j['trusted'] == true,
+        {
+          for (final e in ((j['diff'] as Map?) ?? const {}).entries)
+            '${e.key}': '${e.value}'
+        });
+  } catch (_) {
+    return null;
+  }
+}
+
+void _writeServerCalcState(SyncContext ctx, bool trusted, List<String> months,
+    Map<String, String> diff) {
+  try {
+    setMetaValue(
+        ctx.db,
+        kServerCalcMetaKey,
+        jsonEncode({
+          'calcVersion': kMoneySnapshotCalcVersion,
+          'trusted': trusted,
+          'at': DateTime.now().toUtc().toIso8601String(),
+          'months': months,
+          if (diff.isNotEmpty) 'diff': diff,
+        }));
+  } catch (_) {}
+}
+
+/// موثوقٌ **لهذه النسخة** من الحساب فقط (رفعُ calc_version يُسقط الثقة).
+bool serverCalcTrusted(SyncContext ctx) {
+  final s = readServerCalcState(ctx);
+  return s != null && s.trusted && s.calcVersion == kMoneySnapshotCalcVersion;
+}
+
+/// ناتجُ الخادم كأرقام شهر (null ⇒ شكلٌ غيرُ صالح).
+MonthMoney? serverRowsToMoney(List<ServerSnapshotRow> rows, String month) {
+  Map<String, int>? main;
+  final cl = <(int, ClinicCents)>[];
+  for (final r in rows) {
+    if (r.month != month || r.calcVersion != kMoneySnapshotCalcVersion) {
+      return null;
+    }
+    final f = <String, int>{};
+    for (final e in r.fields.entries) {
+      final v = e.value;
+      if (v is! num || v != v.toInt()) return null;
+      f[e.key] = v.toInt();
+    }
+    if (r.clinicKey == kAllClinicsKey) {
+      main = f;
+    } else if (r.clinicKey.startsWith('c:')) {
+      for (final k in const ['revenue', 'doctor', 'clinicShare', 'lab', 'ord']) {
+        if (!f.containsKey(k)) return null;
+      }
+      cl.add((
+        f['ord']!,
+        ClinicCents(r.clinicKey.substring(2), f['revenue']!, f['doctor']!,
+            f['clinicShare']!, f['lab']!)
+      ));
+    } else {
+      return null;
+    }
+  }
+  if (main == null) return null;
+  cl.sort((a, b) => a.$1.compareTo(b.$1));
+  return MonthMoney(main, [for (final c in cl) c.$2]);
+}
+
+/// فرقُ (محلي ⇒ خادم) حقلاً بحقل. ترتيبُ العيادات متساويةِ الإيراد غيرُ ملزِم (الفرزُ غيرُ
+/// مستقرٍّ في Dart) — لكنّ تسلسلَ الإيرادات وقيمَ كلِّ عيادةٍ بالاسم ملزِمان.
+Map<String, String> serverCalcDiff(MonthMoney local, MonthMoney server) {
+  final out = <String, String>{};
+  for (final k in {...local.main.keys, ...server.main.keys}) {
+    if (local.main[k] != server.main[k]) {
+      out[k] = '${local.main[k]} ⇒ ${server.main[k]}';
+    }
+  }
+  if (local.clinics.length != server.clinics.length) {
+    out['clinics.length'] = '${local.clinics.length} ⇒ ${server.clinics.length}';
+  } else {
+    final byName = {for (final c in server.clinics) c.name: c};
+    for (final c in local.clinics) {
+      final o = byName[c.name];
+      if (o == null || o != c) out['clinic:${c.name}'] = '$c ⇒ ${o ?? 'غائب'}';
+    }
+    for (var i = 0; i < local.clinics.length; i++) {
+      if (local.clinics[i].revenue != server.clinics[i].revenue) {
+        out['clinics.order[$i]'] =
+            '${local.clinics[i].revenue} ⇒ ${server.clinics[i].revenue}';
+      }
+    }
+  }
+  return out;
+}
+
+/// أهليةُ شهرٍ لفحص التكافؤ: محليٌّ كاملٌ، نظيفٌ (لا متسخَ ولا طابور)، والخادمُ على
+/// المؤشّر نفسِه وعددُ صفوفه الحيّة = المحلي، ولديه مال (شهرٌ فارغٌ لا يُثبت شيئاً).
+Future<List<String>> _eligibleParityMonths(
+    SyncContext ctx,
+    MoneySnapshotService svc,
+    MoneySnapshotTransport tr,
+    Iterable<String> candidates,
+    int maxMonths) async {
+  final months = ({...candidates}.toList()..sort()).reversed.toList();
+  if (months.isEmpty) return const [];
+  final cursor =
+      (num.tryParse('${getMetaValue(ctx.db, cursorKey) ?? ''}') ?? 0).toInt();
+  final dirty = _dirtyOrQueuedMonths(ctx);
+  final fps = <ServerMonthFp>[];
+  for (final c in _chunks(months, kSnapshotRpcMaxMonths)) {
+    final part = await tr.moneyMonthFingerprints(c);
+    if (part == null) return const [];
+    fps.addAll(part);
+  }
+  final out = <String>[];
+  for (final f in fps) {
+    if (out.length >= maxMonths) break;
+    final m = f.month;
+    final ok = f.liveCount > 0 &&
+        cursor >= f.maxTxid &&
+        !svc.monthIsEvicted(m) &&
+        svc.rowsLocal(m) &&
+        !dirty.contains(m) &&
+        _localLiveCount(ctx, m) == f.liveCount &&
+        _dependenciesComplete(ctx, svc, m);
+    if (ok) out.add(m);
+  }
+  out.sort();
+  return out;
+}
+
+/// يفحص التكافؤَ ويسجّل الحكم. **لا يرمي.** يُعيد الحكمَ المخزَّن إن وُجد (ما لم [force]).
+Future<ServerCalcVerdict> verifyServerCalcParity(
+  SyncContext ctx,
+  MoneySnapshotService svc,
+  Iterable<String> candidateMonths,
+  num pct, {
+  required bool isOwner,
+  int maxMonths = 3,
+  bool force = false,
+}) async {
+  try {
+    final t = ctx.transport;
+    if (t is! MoneyComputeTransport || t is! MoneySnapshotTransport) {
+      return ServerCalcVerdict.unavailable;
+    }
+    if (!isOwner) return ServerCalcVerdict.unavailable; // العضو لا يرى '*'
+    final st = readServerCalcState(ctx);
+    if (!force && st != null && st.calcVersion == kMoneySnapshotCalcVersion) {
+      return st.trusted ? ServerCalcVerdict.trusted : ServerCalcVerdict.untrusted;
+    }
+    if (!ctx.isOnline()) return ServerCalcVerdict.unavailable;
+    final tr = t as MoneySnapshotTransport;
+    final ct = t as MoneyComputeTransport;
+    final elig =
+        await _eligibleParityMonths(ctx, svc, tr, candidateMonths, maxMonths);
+    if (elig.isEmpty) return ServerCalcVerdict.noEligibleMonths;
+
+    final served = <String, List<ServerSnapshotRow>>{};
+    for (final m in elig) {
+      await _yield();
+      final rows = await ct.computeMoneyMonth(m, pct);
+      if (rows == null) return ServerCalcVerdict.unavailable; // الدالةُ غائبة
+      served[m] = rows;
+    }
+    // الخادمُ لم يتغيّر أثناء الحساب (وإلا فالشهرُ لا يُحكم به).
+    final fps2 = await tr.moneyMonthFingerprints(elig);
+    if (fps2 == null) return ServerCalcVerdict.unavailable;
+    final again = {for (final f in fps2) f.month: f};
+    final diffAll = <String, String>{};
+    var compared = 0;
+    final checked = <String>[];
+    for (final m in elig) {
+      final f = again[m];
+      if (f == null || _localLiveCount(ctx, m) != f.liveCount) continue;
+      if (_dirtyOrQueuedMonths(ctx).contains(m)) continue;
+      await _yield();
+      final local = svc.computeLive(m, pct);
+      final srv = serverRowsToMoney(served[m]!, m);
+      compared++;
+      checked.add(m);
+      if (srv == null) {
+        diffAll['$m/shape'] = 'ناتجُ الخادم بشكلٍ غيرِ صالح';
+        continue;
+      }
+      for (final e in serverCalcDiff(local.money, srv).entries) {
+        diffAll['$m/${e.key}'] = e.value;
+      }
+      final sf = served[m]!.any((r) => r.usesFallback);
+      if (sf != local.usesFallback) {
+        diffAll['$m/usesFallback'] = '${local.usesFallback} ⇒ $sf';
+      }
+      for (final r in served[m]!) {
+        if (r.doctorPct == null || r.doctorPct!.toDouble() != pct.toDouble()) {
+          diffAll['$m/doctorPct'] = '$pct ⇒ ${r.doctorPct}';
+          break;
+        }
+      }
+    }
+    if (compared == 0) return ServerCalcVerdict.noEligibleMonths;
+    if (diffAll.isEmpty) {
+      _writeServerCalcState(ctx, true, checked, const {});
+      return ServerCalcVerdict.trusted;
+    }
+    _writeServerCalcState(ctx, false, checked, {
+      for (final e in diffAll.entries.take(40)) e.key: e.value,
+    });
+    recordError(
+        StateError('server money calc parity FAILED — untrusted: '
+            '${diffAll.entries.take(12).map((e) => '${e.key}: ${e.value}').join(' | ')}'),
+        StackTrace.current,
+        context: 'money_servercalc:parity');
+    return ServerCalcVerdict.untrusted;
+  } catch (e, st) {
+    recordError(e, st, context: 'money_servercalc:verify');
+    return ServerCalcVerdict.unavailable;
+  }
+}
+
+/// أشهرٌ قديمةٌ ناقصةٌ محلياً ⇒ من `compute_money_month` (إن وُثِّق) تُخزَّن لقطةً محلية، ويرفعها
+/// المالكُ بالبصمة الحالية لتعيد أجهزةٌ أخرى استعمالَها. يعيد الأشهرَ التي صارت صالحةً محلياً.
+/// **لا يرمي.** غيرُ موثوق/مُطفأ/عضو ⇒ لا شيء.
+Future<Set<String>> fetchServerCalcMonths(
+  SyncContext ctx,
+  MoneySnapshotService svc,
+  Iterable<String> months,
+  num pct,
+  ServerCalcOptions opt,
+) async {
+  final ok = <String>{};
+  try {
+    if (!opt.enabled() || !svc.enabled) return ok;
+    final t = ctx.transport;
+    if (t is! MoneyComputeTransport || t is! MoneySnapshotTransport) return ok;
+    final owner = opt.isOwner();
+    if (!owner) return ok;
+    if (!ctx.isOnline()) return ok;
+    var verdict = readServerCalcState(ctx);
+    if (verdict == null || verdict.calcVersion != kMoneySnapshotCalcVersion) {
+      final v = await verifyServerCalcParity(
+          ctx, svc, opt.verifyMonths?.call() ?? const <String>[], pct,
+          isOwner: owner);
+      if (v != ServerCalcVerdict.trusted) return ok;
+    } else if (!serverCalcTrusted(ctx)) {
+      return ok; // مُجرَّبٌ وفاشل: لا يُستعمل أبداً
+    }
+    final tr = t as MoneySnapshotTransport;
+    final ct = t as MoneyComputeTransport;
+    final need = snapshotDownloadCandidates(svc, months, pct);
+    var uploads = 0;
+    for (final m in need) {
+      await _yield();
+      final fp0 = (await tr.moneyMonthFingerprints([m]))?.firstOrNull;
+      final rows = await ct.computeMoneyMonth(m, pct);
+      if (rows == null) break;
+      if (svc.rowsLocal(m)) continue; // صار محلياً أثناء الانتظار ⇒ المحليُّ أصدق
+      if (!svc.acceptServerRows(m, rows, pct)) continue;
+      ok.add(m);
+      if (uploads >= opt.maxUploads || fp0 == null) continue;
+      final fp1 = (await tr.moneyMonthFingerprints([m]))?.firstOrNull;
+      if (fp1 == null || fp1.fp != fp0.fp) continue; // تغيّر الشهرُ أثناء الحساب
+      final r = await tr.upsertMoneySnapshots(
+          expectedFp: fp0.fp, month: m, rows: rows);
+      if (r == true) uploads++;
+    }
+  } catch (e, st) {
+    recordError(e, st, context: 'money_servercalc:fetch');
+  }
+  return ok;
 }

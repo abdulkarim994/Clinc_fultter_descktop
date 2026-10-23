@@ -6,8 +6,7 @@ library;
 import 'package:dental_clinic_flutter/data/sync/db_sync.dart'
     show getMetaValue;
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
-import 'package:dental_clinic_flutter/data/sync/pull.dart'
-    show cursorKey, mergePage;
+import 'package:dental_clinic_flutter/data/sync/pull.dart' show cursorKey;
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:dental_clinic_flutter/data/sync/window_bootstrap.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -66,25 +65,6 @@ Future<FakeServerBundle> _bundle() async {
   return b;
 }
 
-/// المرجعُ: التمهيدُ القديمُ بمرحلةٍ واحدة (since = بداية النافذة).
-Future<void> _legacySingleStage(SyncDevice d, FakeServerBundle b) async {
-  final since = windowSince(_now);
-  BootstrapCursor? after;
-  int? hw;
-  for (var i = 0; i < 1000; i++) {
-    final pg = await b.server.bootstrapWindow(
-      since: _ymd(since),
-      apptSince: _ymd(_now.subtract(const Duration(days: 31))),
-      after: after,
-      highWater: hw,
-    );
-    hw ??= pg.highWater;
-    if (pg.rows.isNotEmpty) mergePage(d.ctx, pg.rows);
-    if (pg.next == null) break;
-    after = pg.next;
-  }
-}
-
 void main() {
   test('النواةُ جاهزةٌ بعد المرحلة 1: الشهرُ الحاليُّ فقط، بلا مؤشّر', () async {
     final b = await _bundle();
@@ -111,9 +91,10 @@ void main() {
     expect(atCore, isNot(contains('records:r_m6')));
     expect(atCore, isNot(contains('records:r_old')));
     expect(curAtCore, isNull); // لا مؤشّر بعد المرحلة 1
-    // بعد المرحلة 2
+    // T1 — لا مرحلة 2: الأشهرُ الأقدم عند الطلب.
     final fin = _ids(c);
-    expect(fin, containsAll(['records:r_m3', 'records:r_m6']));
+    expect(fin, isNot(contains('records:r_m3')));
+    expect(fin, isNot(contains('records:r_m6')));
     expect(fin, isNot(contains('records:r_old')));
     expect(int.parse('${getMetaValue(c.db, cursorKey)}'), greaterThan(0));
     // التقدّم
@@ -121,27 +102,11 @@ void main() {
     expect(prog.last.done, isTrue);
     expect(prog.last.monthsDone, prog.last.monthsTotal);
     expect(prog.where((p) => p.coreReady).first.monthsDone, 1);
-    expect(prog.any((p) => p.stage == 2), isTrue);
-    // ثلاثُ مراحلَ بالتاريخ: since المرحلة 1 = أولُ الشهر الحاليّ.
-    expect(b.server.bootstrapCalls.first.since, _cur);
-    expect(b.server.bootstrapCalls.last.since, _ymd(windowSince(_now)));
-    // المرحلة 2 تبدأ من records وتثبّت high_water النداء الأول.
-    final firstHw = b.server.bootstrapCalls[1].highWater;
-    expect(b.server.bootstrapCalls.last.highWater, firstHw);
-  });
-
-  test('الحالةُ النهائيةُ مطابقةٌ للتمهيد القديم (صفوفٌ/مؤشّر/فهرس/عتبة)', () async {
-    final b1 = await _bundle();
-    addTearDown(b1.dispose);
-    await runWindowBootstrap(b1.b.ctx);
-    final b2 = await _bundle();
-    addTearDown(b2.dispose);
-    await _legacySingleStage(b2.b, b2);
-    expect(_ids(b1.b), _ids(b2.b));
-    expect(getMetaValue(b1.b.db, cursorKey),
-        '${(await b2.server.bootstrapWindow(since: _cur)).highWater}');
-    expect(getMetaValue(b1.b.db, windowFloorKey), '${windowSince(_now).year.toString().padLeft(4, '0')}-${windowSince(_now).month.toString().padLeft(2, '0')}');
-    expect(getMetaValue(b1.b.db, 'clinical.evicted.v1'), isNotNull);
+    expect(prog.any((p) => p.stage == 2), isFalse);
+    // كلُّ النداءات since = أولُ الشهر الحاليّ.
+    expect(b.server.bootstrapCalls.every((x) => x.since == _cur), isTrue);
+    expect(getMetaValue(c.db, windowFloorKey),
+        '${_now.year.toString().padLeft(4, '0')}-${_now.month.toString().padLeft(2, '0')}');
   });
 
   test('صفٌّ كُتب على الخادم أثناء المرحلة 2 يصل بالسحب العادي (بلا فجوة)', () async {
@@ -170,6 +135,7 @@ void main() {
         ]);
       }
     });
+    await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(wrote, isTrue);
     expect(b.server.rows['records']!.containsKey('r_mid'), isTrue);
     await c.sync();
@@ -180,16 +146,14 @@ void main() {
     final b = await _bundle();
     addTearDown(b.dispose);
     final c = b.b;
-    final n = await runWindowBootstrap(c.ctx, onProgress: (p) {
-      if (p.coreReady && b.server.failBootstrap == 0) b.server.failBootstrap = 1;
-    });
+    b.server.failBootstrap = 1;
+    final n = await runWindowBootstrap(c.ctx);
     expect(n, isNull);
     expect(getMetaValue(c.db, cursorKey), isNull);
     expect(getMetaValue(c.db, windowFloorKey), isNull);
-    expect(_ids(c), contains('records:r_cur')); // صفوفُ المرحلة 1 باقية
     final n2 = await runWindowBootstrap(c.ctx);
     expect(n2, isNotNull);
     expect(int.parse('${getMetaValue(c.db, cursorKey)}'), greaterThan(0));
-    expect(_ids(c), containsAll(['records:r_m3', 'records:r_m6']));
+    expect(_ids(c), contains('records:r_cur'));
   });
 }

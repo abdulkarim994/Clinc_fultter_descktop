@@ -52,7 +52,8 @@ import '../../core/utils/js_compat.dart';
 import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/db/schema_sql.dart'
     show kMoneySnapshotCalcVersion, moneySnapshotTriggerNames;
-import '../../data/sync/local_window.dart' show MonthSnapshotPort;
+import '../../data/sync/local_window.dart'
+    show MonthSnapshotPort, kWindowEntities, windowFetchedKeys;
 import '../../data/sync/transport.dart'
     show ServerSnapshotRow;
 import '../../data/sync/space_maintenance.dart' show evictedIndex;
@@ -321,10 +322,23 @@ class MoneySnapshotService {
   bool monthIsEvicted(String month) {
     try {
       return evictedIndex(db).any((e) => e.month == month) ||
-          _windowEvicted(month);
+          _windowEvicted(month) ||
+          _belowFloorUnfetched(month);
     } catch (_) {
       return true;
     }
+  }
+
+  /// T1 — أقدمُ من عتبة النافذة ولم يُجلب كاملاً بعد ⇒ غيرُ محلي.
+  bool _belowFloorUnfetched(String month) {
+    final r = db.queryFirst(
+        "SELECT value FROM sync_meta WHERE key = 'sync.window.floor.v1'");
+    final floor = '${r?['value'] ?? ''}';
+    if (floor.isEmpty || floor == 'null' || month.compareTo(floor) >= 0) {
+      return false;
+    }
+    final f = windowFetchedKeys(db);
+    return !kWindowEntities.every((e) => f.contains('$e|$month'));
   }
 
   bool _windowEvicted(String month) {
