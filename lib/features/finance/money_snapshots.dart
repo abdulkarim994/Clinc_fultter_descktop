@@ -53,6 +53,8 @@ import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/db/schema_sql.dart'
     show kMoneySnapshotCalcVersion, moneySnapshotTriggerNames;
 import '../../data/sync/local_window.dart' show MonthSnapshotPort;
+import '../../data/sync/transport.dart'
+    show ServerSnapshotRow;
 import '../../data/sync/space_maintenance.dart' show evictedIndex;
 import '../../data/repositories/repositories.dart' show Repositories;
 import '../archive/month_stats.dart' show MonthData, monthData;
@@ -474,6 +476,89 @@ class MoneySnapshotService {
         });
       }
     });
+  }
+
+  /// R2 — يقبل لقطةَ الخادم لشهرٍ **قديمٍ** ويخزّنها صالحةً (stale=0) إن كانت
+  /// صالحةً بنفس قاعدة [readValid]: نسخةُ حساب، نسبةُ الطبيب عند الاعتماد
+  /// عليها، حقولٌ صحيحةٌ بالقروش، وصفُّ '*' موجود. يعيد true إن خُزِّنت.
+  /// لا يمسّ شهراً له لقطةٌ صالحةٌ محلياً.
+  bool acceptServerRows(
+      String month, List<ServerSnapshotRow> rows, num doctorPct) {
+    if (rows.isEmpty || !enabled || !isOldMonth(month)) return false;
+    if (!triggersComplete()) return false;
+    final parsed = <(String, Map<String, int>, bool, num?)>[];
+    var hasMain = false;
+    for (final r in rows) {
+      if (r.month != month) return false;
+      if (r.calcVersion != kMoneySnapshotCalcVersion) return false;
+      if (r.usesFallback) {
+        final p = r.doctorPct;
+        if (p == null || p.toDouble() != doctorPct.toDouble()) return false;
+      }
+      final f = <String, int>{};
+      for (final e in r.fields.entries) {
+        final v = e.value;
+        if (v is! num || v != v.toInt()) return false; // قروشٌ صحيحة فقط
+        f[e.key] = v.toInt();
+      }
+      if (r.clinicKey == kAllClinicsKey) {
+        hasMain = true;
+      } else if (r.clinicKey.startsWith('c:')) {
+        for (final k in const ['revenue', 'doctor', 'clinicShare', 'lab', 'ord']) {
+          if (!f.containsKey(k)) return false;
+        }
+      } else {
+        return false;
+      }
+      parsed.add((r.clinicKey, f, r.usesFallback, r.doctorPct));
+    }
+    if (!hasMain) return false;
+    final owner = _owner;
+    final now = _now().millisecondsSinceEpoch;
+    db.transaction(() {
+      db.execute(
+          'DELETE FROM money_snapshots WHERE owner_uid = ? AND month = ?',
+          [owner, month]);
+      for (final p in parsed) {
+        db.execute(
+          'INSERT INTO money_snapshots(owner_uid, clinic_key, month, '
+          'calc_version, fields, uses_fallback, doctor_pct, built_at, stale) '
+          'VALUES (?,?,?,?,?,?,?,?,0)',
+          [
+            owner,
+            p.$1,
+            month,
+            kMoneySnapshotCalcVersion,
+            jsonEncode(p.$2),
+            p.$3 ? 1 : 0,
+            (p.$4 ?? doctorPct).toDouble(),
+            now,
+          ],
+        );
+      }
+    });
+    return readValid(month, doctorPct) != null;
+  }
+
+  /// R2 — لقطاتُ الشهر المحليةُ الصالحةُ كصفوف رفع (أو null).
+  List<ServerSnapshotRow>? localRowsForUpload(String month, num doctorPct) {
+    if (readValid(month, doctorPct) == null) return null;
+    final rows = db.query(
+      'SELECT clinic_key, calc_version, fields, uses_fallback, doctor_pct '
+      'FROM money_snapshots WHERE owner_uid = ? AND month = ? AND stale = 0',
+      [_owner, month],
+    );
+    return [
+      for (final r in rows)
+        ServerSnapshotRow(
+          clinicKey: '${r['clinic_key']}',
+          month: month,
+          calcVersion: (r['calc_version'] as num).toInt(),
+          fields: (jsonDecode('${r['fields']}') as Map).cast<String, Object?>(),
+          usesFallback: (r['uses_fallback'] as num?) == 1,
+          doctorPct: r['doctor_pct'] as num?,
+        ),
+    ];
   }
 
   /// اللقطةُ الصالحةُ للشهر أو null (غائبة · قديمة · نسخةُ حسابٍ أخرى ·

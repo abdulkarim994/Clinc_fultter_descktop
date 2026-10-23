@@ -75,6 +75,7 @@ import '../data/sync/retention.dart';
 import '../data/sync/fake_server.dart';
 import '../data/sync/feature_flags.dart' show syncFlags;
 import '../data/sync/transport.dart';
+import '../data/sync/window_bootstrap.dart' show BootstrapProgress;
 import '../features/appointments/appointments_tab.dart'
     show
         apptRevProvider,
@@ -99,6 +100,8 @@ import '../features/records/tooth_notation.dart'
 import '../features/auth/account_admin.dart';
 import '../features/patients/audit_trail.dart' show AuditAction, recordAudit;
 import '../features/finance/finance_screen.dart' show financeRevProvider;
+import '../features/finance/money_snapshot_serving.dart'
+    show moneySnapshotUploaderProvider;
 // مراجعة wave B — فلترا المختبرات (الفترة/العيادة) حالةٌ تخصّ الحساب.
 import '../features/labs/labs_scoped.dart'
     show labsClinicFilterProvider, labsPeriodYearProvider;
@@ -918,6 +921,11 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
         inWindowCallback = false;
       }
     }
+    // R2 — رفعُ لقطات المال القديمة (مالكٌ فقط، ≤ 6 أشهر كلَّ ≥ 5 دقائق،
+    // لا ينتظره أحد ولا يرمي).
+    try {
+      ref.read(moneySnapshotUploaderProvider).maybeRun();
+    } catch (_) {/* أفضلُ جهد */}
     // م-عزل — تجديد العضوية بعد كل مزامنةٍ ناجحة (بحدّ 12 ساعة داخله).
     // لا يرمي ولا ينتظره أحد.
     unawaited(ref.read(membershipProvider.notifier).renewIfDue());
@@ -1066,6 +1074,13 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     // أوّلِ مزامنةٍ كبيرة). عند البدءِ يُحفَظ السابقُ (استمرارُ السلسلةِ
     // يُعرَض فوراً)، وعند الاكتمالِ يُحفَظ مدمَجُها.
     var merged = cur.merged;
+    // R4 — الشريطُ يظهر **فقط** أثناء طور التمهيد؛ أيُّ طورٍ آخر (اكتمال،
+    // خطأ، خمول، إيقاف) يُخفيه — فلا يعلق شريطٌ دوّارٌ على الشاشة.
+    final b = s.phase == 'bootstrap' ? s.boot : null;
+    final next = (b == null || b.done) ? null : b;
+    if (ref.read(bootstrapProgressProvider) != next) {
+      ref.read(bootstrapProgressProvider.notifier).state = next;
+    }
     if (s.phase == 'start') {
       active = true;
     } else if (s.phase == 'complete') {
@@ -1174,6 +1189,10 @@ void kickPresenceSync(dynamic ref) {
 /// تعني دورةً بدأت ولم تُحسم بفراغٍ نظيفٍ بعد. تُغذّى من نبضات المحرّك نفسِها
 /// (لا استعلامَ إضافيّ ولا كلفة).
 typedef SyncActivity = ({int rows, bool active, int merged});
+
+/// R4 — تقدّمُ التمهيد الأول (null خارجه). يغذّي شريط «جارٍ تجهيز بياناتك».
+final bootstrapProgressProvider =
+    StateProvider<BootstrapProgress?>((ref) => null);
 
 final syncActivityProvider =
     StateProvider<SyncActivity>((ref) => (rows: 0, active: false, merged: 0));

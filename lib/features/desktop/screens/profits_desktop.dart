@@ -21,7 +21,11 @@ import '../../finance/finance_screen.dart' show financeSectionAllowed;
 import '../../finance/profits_logic.dart';
 import '../../finance/profits_section.dart' show frozenClinicProfitRows;
 import '../../finance/money_snapshot_serving.dart'
-    show yearProfitsProvider, YearProfitView;
+    show
+        moneySnapshotsFlagProvider,
+        yearPendingMonthsProvider,
+        yearProfitsProvider,
+        YearProfitView;
 import '../../finance/profits_tables.dart';
 import '../../finance/statement_section.dart' show StatementSection;
 import '../../print/treatment_tables.dart' show formatNumber;
@@ -192,21 +196,31 @@ class _DesktopProfitsScreenState
               // F2 — لقطاتُ المال: أشهرُ السنة من اللقطات (والأحدثُ حيّةٌ)؛ شهرٌ
               // ناقصٌ محلياً ⇒ المسارُ القديمُ الكاملُ أدناه (يُعلن المدى فتجلبه
               // لافتةُ التغطية). المفتاحُ مطفأ ⇒ null ⇒ القديمُ حرفياً.
-              final yv = ref.watch(
-                  yearProfitsProvider((year: selectedYear, pct: doctorPct)));
+              final prevKey = (year: prev, pct: doctorPct);
+              final curKey = (year: selectedYear, pct: doctorPct);
+              final yv = ref.watch(yearProfitsProvider(curKey));
+              // R3 — السنةُ السابقةُ للمقارنة: من اللقطات/المحلي فقط، لا جلبَ
+              // ولا تسجيلَ مدىً أبداً. ناقصةٌ ⇒ pv == null ⇒ النسبةُ مخفيّة.
               YearProfitView? pv;
-              if (yv != null && years.contains(prev)) {
-                pv = ref.watch(
-                    yearProfitsProvider((year: prev, pct: doctorPct)));
+              if (years.contains(prev)) {
+                pv = ref.watch(yearProfitsProvider(prevKey));
               }
-              if (yv != null && (pv != null || !years.contains(prev))) {
+              final pending = ref.watch(yearPendingMonthsProvider(curKey));
+              if (yv != null) {
                 return _yearlyRender(
                     yv.report, pv?.report, yv.clinicRows, cur, ratesOn);
               }
-              final range = yearsRange([prev, selectedYear]);
+              final flagOn = ref.watch(moneySnapshotsFlagProvider);
+              // المفتاحُ مطفأ ⇒ المسارُ القديمُ حرفياً. مشغَّلٌ ⇒ السنةُ
+              // المختارةُ وحدَها تُسجَّل للجلب، والمقارنةُ من pv أو مخفية.
+              final range =
+                  yearsRange(flagOn ? [selectedYear] : [prev, selectedYear]);
               final tb = ref.watch(rangeMoneyTablesProvider(range));
               return _yearlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
-                  cur, clinics, doctorPct, ratesOn, years, range);
+                  cur, clinics, doctorPct, ratesOn, years, range,
+                  flagOn: flagOn,
+                  prevServed: pv?.report,
+                  pending: pending);
             }(),
           _ => () {
               final month =
@@ -306,8 +320,11 @@ class _DesktopProfitsScreenState
     // السنوي، وكلُّ نداءٍ مرورٌ كاملٌ على الجدولين. نفسُ القائمة.
     List<String> years,
     // م297 — المدى الذي قرأ صفوفَ هذا التقرير، فيُرفع علَمُ النقص إن ضاق.
-    MoneyRange sourceRange,
-  ) {
+    MoneyRange sourceRange, {
+    bool flagOn = false,
+    YearReport? prevServed,
+    Set<String> pending = const <String>{},
+  }) {
     final repos = ref.read(reposProvider);
     num expensesOf(String m) => repos.expenses.monthExpenseTotals(m).total;
     List<ClinicProfitRow> frozenOf(String m) =>
@@ -326,7 +343,8 @@ class _DesktopProfitsScreenState
       sourceToExcl: sourceRange.toExcl,
     );
     final prevYear = '${int.parse(selectedYear) - 1}';
-    final prev = years.contains(prevYear)
+    final prev = !flagOn
+        ? (years.contains(prevYear)
         ? yearReport(
             prevYear,
             records: records,
@@ -338,7 +356,8 @@ class _DesktopProfitsScreenState
             sourceFrom: sourceRange.from,
             sourceToExcl: sourceRange.toExcl,
           )
-        : null;
+        : null)
+        : (pending.isEmpty ? prevServed : null);
     final clinicRows = yearlyClinicRows(
       selectedYear,
       records: records,
@@ -349,11 +368,13 @@ class _DesktopProfitsScreenState
       frozenRowsOf: frozenOf,
     );
 
-    return _yearlyRender(rep, prev, clinicRows, cur, ratesOn);
+    return _yearlyRender(rep, prev, clinicRows, cur, ratesOn,
+        pending: pending);
   }
 
   Widget _yearlyRender(YearReport rep, YearReport? prev,
-      List<ClinicProfitRow> clinicRows, String cur, bool ratesOn) {
+      List<ClinicProfitRow> clinicRows, String cur, bool ratesOn,
+      {Set<String> pending = const <String>{}}) {
     final n = formatNumber;
     return ListView(
       key: const Key('desk-prof-yearly-body'),
@@ -439,7 +460,8 @@ class _DesktopProfitsScreenState
           // تسعة: أعمدةٌ مريحة **بلا تمريرٍ أفقي** (اختيار المالك).
           Expanded(
               flex: 6,
-              child: YearPnlTable(report: rep, showDoctor: ratesOn)),
+              child: YearPnlTable(
+                  report: rep, showDoctor: ratesOn, pendingMonths: pending)),
           const SizedBox(width: 10),
           // العمود الجانبي: العيادات سنوياً + مخطط الأشهر.
           Expanded(

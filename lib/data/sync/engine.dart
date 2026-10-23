@@ -74,7 +74,11 @@ class EngineStatus {
     this.merged,
     this.cursor,
     this.syncedTotal,
+    this.boot,
   });
+
+  /// R4 — تقدّمُ التمهيد الأول (null خارج التمهيد).
+  final BootstrapProgress? boot;
 
   final bool online;
   final int pending;
@@ -124,6 +128,11 @@ class SyncEngine {
   /// المحرك (٣٠ث) وأن سقف الخمول يُقرأ حياً من الإعدادات.
   int get debugPollBaseMs => _pollBase;
   int get debugIdleCapMs => _idleCapMs();
+
+  /// R4 — يكتمل عند جاهزيّة البيانات الأساسية (بعد المرحلة 1 من التمهيد).
+  /// لا يُعاد ضبطه؛ من ينتظره يجمعه مع اكتمال الدورة (`Future.any`).
+  final Completer<void> _coreReady = Completer<void>();
+  Future<void> get coreReady => _coreReady.future;
 
   bool _started = false;
   bool _running = false;
@@ -211,6 +220,7 @@ class SyncEngine {
     int? merged,
     int? cursor,
     int? syncedTotal,
+    BootstrapProgress? boot,
   }) {
     var pending = 0;
     var quarantined = 0;
@@ -236,6 +246,7 @@ class SyncEngine {
       merged: merged,
       cursor: cursor,
       syncedTotal: syncedTotal,
+      boot: boot,
     );
   }
 
@@ -311,7 +322,14 @@ class SyncEngine {
       // null ⇒ المسارُ القديمُ حرفياً (تمهيد النشطين ثم السحب الكامل).
       var fastDone = false;
       try {
-        final fb = await runWindowBootstrap(ctx);
+        final fb = await runWindowBootstrap(ctx, onProgress: (p) {
+          if (p.coreReady && !_coreReady.isCompleted) _coreReady.complete();
+          _emitStatus(_buildCounts(
+              phase: 'bootstrap',
+              reason: reason,
+              syncedTotal: _syncedTotal + p.rows,
+              boot: p));
+        });
         if (fb != null) {
           fastDone = true;
           merged += fb;
@@ -533,42 +551,56 @@ class SyncEngine {
   /// يرتبط بالمفتاحِ أو الاسمِ يُدمَج — فتظهر سجلاتُه وديونُه ومواعيدُه
   /// القديمةُ في ملفِّه بلا انتظارِ سحبِ التاريخ. يعيد عددَ ما دُمج.
   /// **لا يرمي أبداً.**
-  Future<int> fetchPatientHistoryNow({String? key, String? name}) async {
+  Future<int> fetchPatientHistoryNow({String? key, String? name}) async =>
+      (await fetchPatientHistoryOutcome(key: key, name: name)).merged;
+
+  /// S1 — كـ[fetchPatientHistoryNow] لكن يُفرّق بين «نجح» و«لم يُجلب»
+  /// (بلا اتصال/مُطفأ/جارٍ/خطأ) و«بلغ سقف الصفوف» فلا يُعرض كشفٌ ناقصٌ كأنه
+  /// كاملٌ. **لا يرمي أبداً.**
+  Future<PatientHistoryOutcome> fetchPatientHistoryOutcome(
+      {String? key, String? name}) async {
+    const fail = PatientHistoryOutcome(merged: 0, ok: false, capped: false);
     try {
-      if (!isHistoryOnOpenEnabled()) return 0;
+      if (!isHistoryOnOpenEnabled()) return fail;
       if ((key ?? '').trim().isEmpty && (name ?? '').trim().isEmpty) {
-        return 0;
+        return fail;
       }
-      if (!ctx.isOnline()) return 0;
+      if (!ctx.isOnline()) return fail;
       final t = ctx.transport;
-      if (t is! ColdPatientReadTransport) return 0;
+      if (t is! ColdPatientReadTransport) return fail;
       final memKey = (key ?? '').trim().isNotEmpty ? key!.trim() : name!.trim();
       // م475/و-3 — لا جلبَ مزدوجاً لمريضٍ جارٍ، ولا إعادةَ جلبٍ ضمن نافذة
       // الصلاحية (تُخزَّن محلياً في meta بوسمِ الوقت، فتبقى دون اتصال).
-      if (coldHistoryInFlight.contains(memKey)) return 0;
-      if (_coldHistoryFresh(memKey)) return 0;
+      if (coldHistoryInFlight.contains(memKey)) return fail;
+      if (_coldHistoryFresh(memKey)) {
+        return const PatientHistoryOutcome(merged: 0, ok: true, capped: false);
+      }
       coldHistoryInFlight.add(memKey);
       try {
         final found = await (t as ColdPatientReadTransport)
             .fetchPatientHistory(key: key, name: name);
+        final capped = found.length >= kPatientHistoryRowCap;
         if (found.isEmpty) {
           _markColdHistory(memKey);
-          return 0;
+          return const PatientHistoryOutcome(
+              merged: 0, ok: true, capped: false);
         }
         var merged = 0;
         try {
           merged = mergePage(ctx, found);
-        } catch (_) {/* دُمج ما دُمج */}
-        _markColdHistory(memKey);
+        } catch (_) {
+          return PatientHistoryOutcome(merged: merged, ok: false, capped: capped);
+        }
+        if (!capped) _markColdHistory(memKey);
         if (merged > 0) {
           _notifyProjection((merged: merged, reason: 'cold-history'));
         }
-        return merged;
+        return PatientHistoryOutcome(merged: merged, ok: true, capped: capped);
       } finally {
         coldHistoryInFlight.remove(memKey);
       }
     } catch (_) {
-      return 0;
+      return fail;
     }
   }
 
@@ -637,4 +669,16 @@ class SyncEngine {
         cursor: getCursor(ctx),
         syncedTotal: _syncedTotal,
       );
+}
+
+/// سقفُ صفوف `fetch_patient_history` على الخادم.
+const int kPatientHistoryRowCap = 2000;
+
+/// نتيجةُ جلب تاريخ مريض: [ok] = اكتمل الاستدعاءُ فعلاً، [capped] = بلغ السقف.
+class PatientHistoryOutcome {
+  const PatientHistoryOutcome(
+      {required this.merged, required this.ok, required this.capped});
+  final int merged;
+  final bool ok;
+  final bool capped;
 }

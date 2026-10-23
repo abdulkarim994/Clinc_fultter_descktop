@@ -44,6 +44,7 @@ bool isMissingRpcFunction(Object e) {
 class SupabaseTransport
     implements
         BootstrapWindowTransport,
+        MoneySnapshotTransport,
         SyncTransport,
         ArchiveTransport,
         TombstonePurge,
@@ -524,6 +525,85 @@ class SupabaseTransport
       maxTxid: (map['max_txid'] as num?)?.toInt(),
       maxServerSeq: (map['max_server_seq'] as num?)?.toInt(),
     );
+  }
+
+  // ── R2 — لقطاتُ المال: الدالةُ الغائبةُ ⇒ null للجلسة ──────────────────
+
+  Future<Object?> _optionalRpc(String fn, Map<String, Object?> params) async {
+    if (_missingFns.contains(fn)) return null;
+    try {
+      return await _rpc(fn, params);
+    } on TransportException catch (e) {
+      if (isMissingRpcFunction(e)) {
+        _missingFns.add(fn);
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<List<ServerMonthFp>?> moneyMonthFingerprints(
+      List<String> months) async {
+    if (_missingFns.contains('money_month_fingerprints')) return null;
+    final d = await _optionalRpc(
+        'money_month_fingerprints', {'p_months': months});
+    if (d == null && _missingFns.contains('money_month_fingerprints')) {
+      return null;
+    }
+    return [
+      for (final r in (d is List ? d : const []))
+        if (r is Map)
+          ServerMonthFp(
+              month: '${r['month']}',
+              fp: '${r['fp']}',
+              liveCount: (r['live_count'] as num?)?.toInt() ?? 0,
+              maxTxid: (r['max_txid'] as num?)?.toInt() ?? 0),
+    ];
+  }
+
+  @override
+  Future<List<ServerSnapshotRow>?> getMoneySnapshots(
+      List<String> months) async {
+    if (_missingFns.contains('get_money_snapshots')) return null;
+    final d = await _optionalRpc('get_money_snapshots', {'p_months': months});
+    if (d == null && _missingFns.contains('get_money_snapshots')) return null;
+    final out = <ServerSnapshotRow>[];
+    for (final r in (d is List ? d : const [])) {
+      if (r is! Map) continue;
+      final f = r['fields'];
+      final fm = f is String ? jsonDecode(f) : f;
+      if (fm is! Map) continue;
+      out.add(ServerSnapshotRow(
+        clinicKey: '${r['clinic_key']}',
+        month: '${r['month']}',
+        calcVersion: (r['calc_version'] as num?)?.toInt() ?? -1,
+        fields: fm.cast<String, Object?>(),
+        usesFallback: r['uses_fallback'] == true,
+        doctorPct: r['doctor_pct'] is num
+            ? r['doctor_pct'] as num
+            : num.tryParse('${r['doctor_pct'] ?? ''}'),
+      ));
+    }
+    return out;
+  }
+
+  @override
+  Future<bool?> upsertMoneySnapshots({
+    required String expectedFp,
+    required String month,
+    required List<ServerSnapshotRow> rows,
+  }) async {
+    if (_missingFns.contains('upsert_money_snapshots')) return null;
+    final d = await _optionalRpc('upsert_money_snapshots', {
+      'p_expected_fp': expectedFp,
+      'p_month': month,
+      'p_rows': [for (final r in rows) r.toJson()],
+    });
+    if (d == null && _missingFns.contains('upsert_money_snapshots')) {
+      return null;
+    }
+    return d == true;
   }
 
   /// م73 — تبليغ حالة الجهاز (مرة يومياً): يخبر الخادم بمؤشر هذا الجهاز

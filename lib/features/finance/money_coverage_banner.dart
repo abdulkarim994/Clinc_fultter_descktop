@@ -36,16 +36,21 @@ import '../../app/data_revision.dart' show bumpDataRevision;
 import '../../app/providers.dart' show onlineProvider, syncContextProvider;
 import '../../data/sync/context.dart' show SyncContext;
 import '../../data/sync/money_coverage.dart'
-    show MoneyMonths, ensureMoneyMonthsLoaded, moneyCoverage;
+    show MoneyMonths, ensureMoneyMonthsLoaded, moneyCoverage, monthsIn;
 import '../../data/sync/range_fetch.dart'
     show EntityRangeFetchTransport, RangeLoadResult;
 import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
+import 'money_snapshot_serving.dart' show snapshotPrefetcherProvider;
 import 'money_coverage_registry.dart'
     show MoneyCoverageRegistry, moneyCoverageRegistryProvider;
 
 /// نصوصُ الحالات (ثابتةٌ للاختبارات).
 const String kMoneyFetchingText = 'جارٍ جلب البيانات من السحابة…';
 const String kMoneyFetchingHint = 'الأرقام المعروضة مؤقتة حتى يكتمل الجلب';
+/// R3 — تقدّمُ الجلب بالأشهر.
+String moneyFetchProgressText(int done, int total) =>
+    'جارٍ جلب الأشهر: $done من $total';
+
 const String kMoneyIncompleteText = 'الأرقام غير مكتملة — يحتاج اتصال';
 const String kMoneyFailedText =
     'تعذّر جلب البيانات من السحابة — الأرقام غير مكتملة';
@@ -81,6 +86,9 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
   MoneyCoverageRegistry? _registry;
   final Map<MoneyMonths, _RangeState> _status = {};
   MoneyCoverageView _view = MoneyCoverageView.complete;
+  // R3 — أشهرٌ يجري جلبُها في هذه الجولة (الكلُّ / المنجَز).
+  final Set<String> _allMonths = {};
+  final Set<String> _doneMonths = {};
 
   @override
   void initState() {
@@ -137,6 +145,7 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
           }
           _status[m] = _RangeState.loading;
           anyLoading = true;
+          _allMonths.addAll(monthsIn(m));
           unawaited(_load(ctx, fetcher, m));
         }
         // أمديةٌ لم تعد معروضة: لا حالةَ لها (إلا جلبٌ جارٍ يُكمل وحده).
@@ -151,6 +160,10 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
     } catch (_) {
       next = MoneyCoverageView.complete; // لا لافتةَ كاذبة من عطلٍ داخلي
     }
+    if (next == MoneyCoverageView.complete) {
+      _allMonths.clear();
+      _doneMonths.clear();
+    }
     if (next != _view && mounted) setState(() => _view = next);
   }
 
@@ -159,7 +172,49 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
     EntityRangeFetchTransport fetcher,
     MoneyMonths m,
   ) async {
-    final r = await ensureMoneyMonthsLoaded(ctx, fetcher, m);
+    // R2 — لقطاتُ الخادم أولاً: إن أغنت العرضَ السنويَّ زال المدى من السجلّ
+    // (لا يعلنه المزوّدُ بعد الآن) فنتخطّى الجلبَ الخام.
+    try {
+      final pf = ref.read(snapshotPrefetcherProvider);
+      if (pf.attempted.isNotEmpty || pf.busy) {
+        await pf.settle();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await Future<void>.delayed(Duration.zero);
+        if (!mounted) return;
+        final reg = _registry;
+        if (reg != null && !reg.live.contains(m)) {
+          _status.remove(m);
+          _evaluate();
+          return;
+        }
+      }
+    } catch (_) {/* الجلبُ الخامُ كما كان */}
+    // R3 — مدىً متعدّد الأشهر يُجلب شهراً شهراً (الأحدثُ أولاً) فيظهر كلُّ
+    // شهرٍ مكتملٍ فور وصوله بنبضةِ بياناتٍ، ويتقدّم العدّاد.
+    final ms = monthsIn(m).reversed.toList();
+    var r = RangeLoadResult.loaded;
+    if (ms.length <= 1) {
+      r = await ensureMoneyMonthsLoaded(ctx, fetcher, m);
+    } else {
+      for (final mo in ms) {
+        if (!mounted) return;
+        final one = (first: mo, last: mo);
+        if (!moneyCoverage(ctx, fetcher, one).covered) {
+          r = await ensureMoneyMonthsLoaded(ctx, fetcher, one);
+          if (r != RangeLoadResult.loaded &&
+              r != RangeLoadResult.unsupported) {
+            break;
+          }
+          if (r == RangeLoadResult.loaded && mounted) {
+            try {
+              bumpDataRevision(ref);
+            } catch (_) {/* حاويةٌ مُغلقة */}
+          }
+        }
+        _doneMonths.add(mo);
+        if (mounted) setState(() {});
+      }
+    }
     switch (r) {
       case RangeLoadResult.loaded:
         // حارسُ الحلقة: «جُلب» ولم يكتمل (حالةٌ لا يُفترض وقوعها) ⇒ فشلٌ
@@ -201,13 +256,25 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
         Future.microtask(_evaluate);
       }
     });
-    return MoneyCoverageBannerView(view: _view, onRetry: _retry);
+    return MoneyCoverageBannerView(
+        view: _view,
+        onRetry: _retry,
+        done: _doneMonths.length,
+        total: _allMonths.length);
   }
 }
 
 /// الجزءُ المرئيُّ وحدَه (نقيٌّ — للاختبار بلا مزامنة).
 class MoneyCoverageBannerView extends StatelessWidget {
-  const MoneyCoverageBannerView({super.key, required this.view, this.onRetry});
+  const MoneyCoverageBannerView(
+      {super.key,
+      required this.view,
+      this.onRetry,
+      this.done = 0,
+      this.total = 0});
+
+  final int done;
+  final int total;
 
   final MoneyCoverageView view;
   final VoidCallback? onRetry;
@@ -226,7 +293,7 @@ class MoneyCoverageBannerView extends StatelessWidget {
             height: 13,
             child: CircularProgressIndicator(strokeWidth: 1.8),
           ),
-          kMoneyFetchingText,
+          total >= 2 ? moneyFetchProgressText(done, total) : kMoneyFetchingText,
           kMoneyFetchingHint,
           amber,
         ),

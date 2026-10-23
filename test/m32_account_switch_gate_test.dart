@@ -26,6 +26,7 @@ import 'package:dental_clinic_flutter/features/shell/app_shell.dart';
 import 'package:dental_clinic_flutter/main.dart';
 import 'package:flutter/material.dart' hide Row;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:dental_clinic_flutter/data/sync/feature_flags.dart' show syncFlags;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'staff_test_session.dart' show staffAdminSession;
@@ -55,6 +56,9 @@ void main() {
   late FakeSyncServer server;
 
   setUp(() {
+    // كبقية الاختبارات القديمة (resetForTest): السحبُ الكامل؛ التمهيدُ السريع
+    // مغطّى في s6/r4. تحت fake_async ينتظر تبديلُ الحساب دورةَ التمهيد.
+    syncFlags.fastFirstSync = false;
     tmp = Directory.systemTemp.createTempSync('m32_dev_');
     server = FakeSyncServer();
   });

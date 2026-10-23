@@ -199,6 +199,7 @@ CREATE TABLE IF NOT EXISTS prosthetics (
 );
 CREATE INDEX IF NOT EXISTS idx_pros_clinic_date ON prosthetics(clinic_id, date);
 CREATE INDEX IF NOT EXISTS idx_pros_patient ON prosthetics(patient_name);
+CREATE INDEX IF NOT EXISTS idx_pros_date ON prosthetics(date);
 CREATE INDEX IF NOT EXISTS idx_pros_dirty ON prosthetics(_dirty);
 
 -- Phase 2: settings as one row per key (field-level, never a single blob).
@@ -355,6 +356,7 @@ CREATE TABLE IF NOT EXISTS expenses (
 CREATE INDEX IF NOT EXISTS idx_expenses_clinic_date ON expenses(clinic_id, date);
 CREATE INDEX IF NOT EXISTS idx_expenses_cat_date ON expenses(category, date);
 CREATE INDEX IF NOT EXISTS idx_expenses_employee ON expenses(employee_id);
+CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);
 CREATE INDEX IF NOT EXISTS idx_expenses_dirty ON expenses(_dirty);
 CREATE INDEX IF NOT EXISTS idx_expenses_owner ON expenses(owner_uid);
 
@@ -413,6 +415,8 @@ const List<String> migrationTables = [
 
 /// Indexes for the dirty/owner/clinic columns (idempotent).
 const List<String> migrationIndexes = [
+  // S1 — قراءةُ تحاليل `incomeDate` لشهرٍ (نفسُ التعبير حرفياً في الاستعلامات).
+  "CREATE INDEX IF NOT EXISTS idx_records_income_date ON records(json_extract(data, '\$.incomeDate'))",
   'CREATE INDEX IF NOT EXISTS idx_patients_dirty ON patients(_dirty)',
   'CREATE INDEX IF NOT EXISTS idx_records_dirty ON records(_dirty)',
   'CREATE INDEX IF NOT EXISTS idx_appts_dirty ON appointments(_dirty)',

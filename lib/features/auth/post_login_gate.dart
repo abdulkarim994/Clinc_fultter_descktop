@@ -1224,7 +1224,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // الشرطان معاً: حد القراءة الأدنى + التحميل الفعلي (مزامنة أفضل-جهد).
     final load = () async {
       try {
-        await ref.read(syncEngineProvider).syncNow();
+        // R4 — تكفي جاهزيّةُ البيانات الأساسية (المرحلة 1)؛ الأشهرُ الأقدم
+        // تكمل في الخلفية. أيُّهما أسبق: اكتمالُ الدورة أو جاهزيّةُ النواة.
+        final eng = ref.read(syncEngineProvider);
+        await Future.any<void>([eng.syncNow(), eng.coreReady]);
       } catch (_) {
         /* فشل الشبكة لا يعلّق الشاشة */
       }

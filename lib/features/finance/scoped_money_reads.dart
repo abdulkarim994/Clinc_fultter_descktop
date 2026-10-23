@@ -36,6 +36,9 @@ import '../appointments/appointments_tab.dart' show apptRevProvider;
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../records/home_logic.dart' show kNoClinic;
 import 'finance_screen.dart' show financeRevProvider;
+import '../../data/sync/money_coverage.dart'
+    show moneyCoverage, moneyMonthsOfClosed, monthsIn;
+import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
 import 'money_coverage_registry.dart' show trackMoneyClosedRange;
 import 'money_tables.dart'
     show
@@ -450,7 +453,23 @@ typedef StatementQuery = ({String from, String to, String name, String clinics})
 
 final statementTablesFilteredProvider =
     Provider.autoDispose.family<MoneyTables, StatementQuery>((ref, k) {
-  trackMoneyClosedRange(ref, k.from, k.to);
+  // R3 — كشفُ مريضٍ: لا يُسجَّل مدى أشهرٍ للجلب (يُجلب تاريخُ المريض وحدَه
+  // عبر [statementPatientHistoryProvider]). كشفُ العيادة كلِّها: الجلبُ
+  // مسقوفٌ بـ12 شهراً (الأحدث) — انظر [statementFetchRange].
+  // S1 — مسارُ «تاريخ المريض» فقط لاسمٍ يطابق مريضاً مسجَّلاً واحداً تماماً
+  // ونجح جلبُه كاملاً؛ وإلا (جزئي/متعدد/مجهول/فشل/سقف) ⇒ مدى الأشهر المسقوف.
+  var patientMode = false;
+  if (statementPatientScoped(k.name) &&
+      statementPatientExact(ref.read(reposProvider), k.name)) {
+    final h = ref.watch(statementPatientHistoryProvider(
+        (from: k.from, to: k.to, name: k.name.trim())));
+    // أثناء التحميل/التأخير لا يُسجَّل مدى (الجلبُ جارٍ)؛ الفشلُ ⇒ المدى.
+    patientMode = h.isLoading || h.value == true;
+  }
+  if (!patientMode) {
+    final fr = statementFetchRange(k.from, k.to);
+    trackMoneyClosedRange(ref, fr.from, fr.to);
+  }
   if (!ref.watch(scopedMonthReadsProvider)) {
     return ref.watch(moneyTablesProvider);
   }
@@ -466,4 +485,86 @@ final statementTablesFilteredProvider =
         for (final c in k.clinics.split('\u0001'))
           if (c.isNotEmpty) c,
       });
+});
+
+
+/// R3 — سقفُ أشهر الجلب لكشف العيادة كلِّها.
+const int kStatementFetchCapMonths = 12;
+
+/// R3 — الكشفُ «لمريض» متى كتب المستخدمُ اسماً (حرفان فأكثر).
+bool statementPatientScoped(String name) => name.trim().length >= 2;
+
+/// R3 — مدى الجلب لكشف العيادة: آخرُ [kStatementFetchCapMonths] شهراً من
+/// المدى المطلوب. [capped] ⇒ المدى المعروضُ أوسعُ مما يُجلب (يُنبَّه المستخدم).
+({String from, String to, bool capped}) statementFetchRange(
+    String from, String to) {
+  final mm = moneyMonthsOfClosed(from, to);
+  if (mm == null) return (from: from, to: to, capped: false);
+  final ms = monthsIn(mm);
+  if (ms.length <= kStatementFetchCapMonths) {
+    return (from: from, to: to, capped: false);
+  }
+  final first = ms[ms.length - kStatementFetchCapMonths];
+  return (from: '$first-01', to: to, capped: true);
+}
+
+typedef StatementPatientKey = ({String from, String to, String name});
+
+/// S1 — مهلةُ التأخير بعد توقف الكتابة قبل جلب تاريخ المريض.
+final statementPatientDebounceProvider =
+    Provider<Duration>((ref) => const Duration(milliseconds: 600));
+
+/// S1 — هل [name] (بعد القصّ) يطابق **تماماً** اسمَ مريضٍ مسجَّلٍ واحدٍ، ولا
+/// يحوي اسمَ أيِّ مريضٍ آخر (فالمرشّحُ في الكشف substring)؟ وإلا فالجلبُ
+/// بالاسم لا يغطي ما سيُعرض.
+bool statementPatientExact(Repositories repos, String name) {
+  final q = name.trim();
+  if (q.isEmpty) return false;
+  try {
+    final db = repos.patients.db;
+    final oc = db.ownerClause();
+    final rows = db.query(
+        'SELECT name FROM patients WHERE _deleted = 0 AND instr(name, ?) > 0'
+        '${oc.sql} LIMIT 3',
+        [q, ...oc.params]);
+    if (rows.length != 1) return false;
+    return '${rows.first['name'] ?? ''}'.trim() == q;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// R3/S1 — جلبُ **تاريخِ المريض** لاسمٍ يطابق مريضاً مسجَّلاً تماماً، بعد
+/// تأخيرٍ ~600ms من توقف الكتابة. القيمة true فقط إن كان الجلبُ ناجحاً
+/// وكاملاً (لا سقف 2000، لا بلا اتصال/مُطفأ/جارٍ)؛ false ⇒ تعود الشاشةُ إلى
+/// مدى الأشهر (الشريطُ ينبّه) وتُظهر رسالةَ الفشل. لا يرمي.
+final statementPatientHistoryProvider = FutureProvider.autoDispose
+    .family<bool, StatementPatientKey>((ref, k) async {
+  final name = k.name.trim();
+  if (!statementPatientScoped(name)) return false;
+  try {
+    if (!statementPatientExact(ref.read(reposProvider), name)) return false;
+    final f = ref.read(apptRangeFetcherProvider);
+    final mm = moneyMonthsOfClosed(k.from, k.to);
+    if (f != null && mm != null) {
+      final ctx = ref.read(syncContextProvider);
+      if (moneyCoverage(ctx, f, mm).covered) return true;
+    }
+    var disposed = false;
+    ref.onDispose(() => disposed = true);
+    final d = ref.read(statementPatientDebounceProvider);
+    if (d > Duration.zero) await Future<void>.delayed(d);
+    if (disposed) return false;
+    final o = await ref
+        .read(syncEngineProvider)
+        .fetchPatientHistoryOutcome(name: name);
+    if (disposed) return false;
+    if (o.merged > 0) {
+      ref.read(financeRevProvider.notifier).state++;
+      ref.read(patientsRevProvider.notifier).state++;
+    }
+    return o.ok && !o.capped;
+  } catch (_) {
+    return false;
+  }
 });

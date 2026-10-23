@@ -9,6 +9,10 @@
 ///     مع ترقيم keyset على (txid, server_seq)
 library;
 
+import 'dart:convert' show jsonDecode, jsonEncode, utf8;
+
+import 'package:crypto/crypto.dart' show md5;
+
 import '../../core/search/normalize.dart'
     show
         isPhoneLikeQuery,
@@ -60,6 +64,7 @@ class FakeSyncServer
     implements
         SyncTransport,
         BootstrapWindowTransport,
+        MoneySnapshotTransport,
         MonthFetchTransport,
         TailFetchTransport,
         ColdPatientReadTransport,
@@ -208,6 +213,145 @@ class FakeSyncServer
       return c != 0 ? c : a.kb.compareTo(b.kb);
     });
     return out;
+  }
+
+  // ── R2 — نظيرُ لقطات المال على الخادم (عقد BRIEF_R حرفياً) ───────────
+
+  /// يحاكي خادماً بلا الدوال الثلاث: النداءاتُ تعيد null.
+  bool snapshotsMissing = false;
+
+  /// عدّاداتُ النداءات (شاهدُ «لا جلبَ خاماً»).
+  int fpCalls = 0, getSnapshotCalls = 0, upsertCalls = 0;
+
+  /// (clinic_key, month) → لقطةٌ مخزَّنةٌ + بصمتُها.
+  final Map<String, ({ServerSnapshotRow row, String fp})> snapshotStore = {};
+
+  /// يحاكي عضواً غيرَ مالك: upsert يعيد false، وget لا يعيد '*'.
+  bool snapshotsCallerIsMember = false;
+
+  static String _md5(String s) => md5.convert(utf8.encode(s)).toString();
+
+  ({String fp, int liveCount, int maxTxid}) monthFingerprint(String month) {
+    final r = <SrvRow>[];
+    for (final e in const ['records', 'prosthetics', 'expenses']) {
+      (rows[e] ?? const <String, SrvRow>{}).forEach((id, row) {
+        final d = '${row.payload['date'] ?? ''}';
+        final inc = '${row.payload['incomeDate'] ?? ''}';
+        final dm = d.length >= 7 ? d.substring(0, 7) : d;
+        final im = inc.length >= 7 ? inc.substring(0, 7) : inc;
+        if (dm == month || (e == 'records' && im == month)) r.add(row);
+      });
+    }
+    final debtIds = <String>{
+      for (final x in r)
+        if (x.payload['debtId'] != null) '${x.payload['debtId']}',
+    };
+    final ds = <MapEntry<String, SrvRow>>[];
+    final dm = rows['debts'] ?? const <String, SrvRow>{};
+    for (final id in debtIds) {
+      final row = dm[id];
+      if (row != null) ds.add(MapEntry(id, row));
+    }
+    ds.sort((a, b) => a.key.compareTo(b.key));
+    var maxR = 0;
+    for (final x in r) {
+      if (x.txid > maxR) maxR = x.txid;
+    }
+    var maxAll = maxR;
+    for (final d in ds) {
+      if (d.value.txid > maxAll) maxAll = d.value.txid;
+    }
+    final dpart = _md5(ds
+        .map((d) =>
+            '${d.key}:${d.value.payload['type'] ?? ''}:${d.value.deleted}')
+        .join(','));
+    final rSorted = [
+      for (final e in const ['records', 'prosthetics', 'expenses'])
+        for (final en in (rows[e] ?? const <String, SrvRow>{}).entries)
+          if (r.contains(en.value)) (e, en.key, en.value),
+    ]..sort((a, b) {
+        final c = a.$1.compareTo(b.$1);
+        return c != 0 ? c : a.$2.compareTo(b.$2);
+      });
+    final rHash = _md5(rSorted
+        .map((x) => '${x.$1}:${x.$2}:${x.$3.txid}:${x.$3.deleted}')
+        .join(','));
+    final fp = '$rHash:$dpart';
+    var live = 0;
+    for (final e in const ['records', 'prosthetics', 'expenses']) {
+      (rows[e] ?? const <String, SrvRow>{}).forEach((id, row) {
+        final d = '${row.payload['date'] ?? ''}';
+        if (!row.deleted && d.length >= 7 && d.substring(0, 7) == month) {
+          live++;
+        }
+      });
+    }
+    return (fp: fp, liveCount: live, maxTxid: maxAll);
+  }
+
+  /// S1 — أكبرُ قائمةِ أشهرٍ رآها استدعاءُ بصمات (الخادمُ الحقيقيُّ يرفض >36).
+  int maxSnapshotMonthsPerCall = 0;
+
+  @override
+  Future<List<ServerMonthFp>?> moneyMonthFingerprints(
+      List<String> months) async {
+    await _delay();
+    fpCalls++;
+    if (months.length > 36) throw StateError('22023: too many months');
+    if (months.length > maxSnapshotMonthsPerCall) {
+      maxSnapshotMonthsPerCall = months.length;
+    }
+    if (snapshotsMissing) return null;
+    return [
+      for (final m in months)
+        () {
+          final f = monthFingerprint(m);
+          return ServerMonthFp(
+              month: m, fp: f.fp, liveCount: f.liveCount, maxTxid: f.maxTxid);
+        }(),
+    ];
+  }
+
+  @override
+  Future<List<ServerSnapshotRow>?> getMoneySnapshots(
+      List<String> months) async {
+    await _delay();
+    getSnapshotCalls++;
+    if (months.length > 36) throw StateError('22023: too many months');
+    if (snapshotsMissing) return null;
+    final cur = {for (final m in months) m: monthFingerprint(m).fp};
+    return [
+      for (final e in snapshotStore.values)
+        if (cur[e.row.month] == e.fp &&
+            !(snapshotsCallerIsMember && e.row.clinicKey == '*'))
+          e.row,
+    ];
+  }
+
+  @override
+  Future<bool?> upsertMoneySnapshots({
+    required String expectedFp,
+    required String month,
+    required List<ServerSnapshotRow> rows,
+  }) async {
+    await _delay();
+    upsertCalls++;
+    if (snapshotsMissing) return null;
+    if (snapshotsCallerIsMember) return false;
+    if (monthFingerprint(month).fp != expectedFp) return false;
+    for (final r in rows) {
+      // نسخةٌ مُعمّاة عبر JSON كما يفعل jsonb.
+      final copy = ServerSnapshotRow(
+        clinicKey: r.clinicKey,
+        month: month,
+        calcVersion: r.calcVersion,
+        fields: (jsonDecode(jsonEncode(r.fields)) as Map).cast<String, Object?>(),
+        usesFallback: r.usesFallback,
+        doctorPct: r.doctorPct,
+      );
+      snapshotStore['${r.clinicKey}|$month'] = (row: copy, fp: expectedFp);
+    }
+    return true;
   }
 
   @override

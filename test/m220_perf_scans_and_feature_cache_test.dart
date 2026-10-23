@@ -34,7 +34,11 @@ import 'package:path/path.dart' as p;
 String _memberBody(String src, String signature) {
   final start = src.indexOf(signature);
   expect(start, greaterThan(0), reason: 'لم يُعثر على التوقيع: $signature');
-  final end = src.indexOf('\n  }', start);
+  // يتخطّى إغلاقَ كتلةِ المعاملات المسمّاة `  }) {` (ليس نهايةَ الجسم).
+  var end = src.indexOf('\n  }', start);
+  while (end > 0 && src.startsWith('\n  }) {', end)) {
+    end = src.indexOf('\n  }', end + 1);
+  }
   expect(end, greaterThan(start), reason: 'لم يُعثر على إغلاق: $signature');
   return src.substring(start, end);
 }

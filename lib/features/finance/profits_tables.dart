@@ -472,7 +472,11 @@ class YearPnlTable extends StatelessWidget {
     this.showDoctor = true,
     this.full = true,
     this.showTitle = true,
+    this.pendingMonths = const <String>{},
   });
+
+  /// R3 — أشهرٌ لم تصل بياناتها بعد: تُعرض «…» (لا «—» التي تُقرأ صفراً).
+  final Set<String> pendingMonths;
 
   final YearReport report;
   final bool dense;
@@ -586,7 +590,9 @@ class YearPnlTable extends StatelessWidget {
     }
 
     Widget row(MonthProfitRow m) {
-      final muted = m.isEmpty;
+      final pend = pendingMonths.contains(m.month);
+      final muted = m.isEmpty || pend;
+      final dash = pend ? '…' : '—';
       final cur = m.month == nowM;
       Color? c(Color base) => muted ? GlassColors.of(context).mut2 : base;
       final net = showDoctor ? m.net : m.netOff;
@@ -614,29 +620,29 @@ class YearPnlTable extends StatelessWidget {
           ),
           // م190 — المختصر يعرض الإيراد **بعد المختبرات** تحت نفس الاسم
           // (طلب المالك): فالرقم الذي يراه الطبيب هو ما تقسّمه النِّسَب.
-          _numCell(muted ? '—' : n(full ? m.revenue : m.afterLab),
+          _numCell(muted ? dash : n(full ? m.revenue : m.afterLab),
               color: c((GlassColors.active(context) ? GlassColors.of(context).goldDark : BrandColors.goldText)), fs: fs),
           if (showLab)
-            _numCell(muted || m.lab == 0 ? '—' : n(m.lab),
+            _numCell(muted || m.lab == 0 ? dash : n(m.lab),
                 color: c((GlassColors.active(context) ? GlassColors.of(context).red : BrandColors.redText)), fs: fs),
           if (showLab)
-            _numCell(muted ? '—' : n(m.afterLab),
+            _numCell(muted ? dash : n(m.afterLab),
                 color: c((GlassColors.active(context) ? GlassColors.of(context).brandText : (GlassColors.active(context) ? GlassColors.of(context).brand900 : BrandColors.brandText))), fs: fs),
           if (showDoctor)
-            _numCell(muted ? '—' : n(m.doctor),
+            _numCell(muted ? dash : n(m.doctor),
                 color: c((GlassColors.active(context) ? GlassColors.of(context).green : BrandColors.greenText)), fs: fs),
           if (showDoctor)
-            _numCell(muted ? '—' : n(m.clinic),
+            _numCell(muted ? dash : n(m.clinic),
                 color: c((GlassColors.active(context) ? GlassColors.of(context).brandText : (GlassColors.active(context) ? GlassColors.of(context).brand600 : BrandColors.brandText))), fs: fs),
           // المصروفات: عمودٌ في الكامل، ومطويٌّ في المختصر داخل الصافي.
           if (full)
-            _numCell(muted ? '—' : n(m.expenses),
+            _numCell(muted ? dash : n(m.expenses),
                 color: c((GlassColors.active(context) ? GlassColors.of(context).red : BrandColors.redText)), fs: fs),
           if (showAnal)
-            _numCell(muted || m.analyses == 0 ? '—' : n(m.analyses),
+            _numCell(muted || m.analyses == 0 ? dash : n(m.analyses),
                 color: c((GlassColors.active(context) ? GlassColors.of(context).green : BrandColors.greenText)), fs: fs),
           // الصافي: مظلَّلٌ دائماً، وبالضغط تُشرح معادلته بأرقام الشهر.
-          netCell(muted ? '—' : n(net),
+          netCell(muted ? dash : n(net),
               key: Key('prof-pnl-net-${m.month}'),
               color: muted ? GlassColors.of(context).mut2 : null,
               onTap: muted

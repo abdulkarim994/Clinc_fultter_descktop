@@ -42,6 +42,7 @@ import 'widgets/add_record_dock.dart'
         addRecordPanelWidth;
 import '../settings/settings_screen.dart';
 import '../shell/app_shell.dart' show LocalModeBanner;
+import '../shell/bootstrap_banner.dart' show BootstrapBanner;
 import '../shell/subscription_banner.dart' show SubscriptionBanner;
 import '../staff/staff_account_screen.dart' show StaffAccountScreen;
 import '../staff/staff_gate.dart' show gateStaff;
@@ -244,6 +245,7 @@ class DesktopShell extends ConsumerWidget {
               const LocalModeBanner(),
               // م371 — نفسُ شريط الاشتراك بعينه (ودجةٌ واحدةٌ للمنصّتين).
               const SubscriptionBanner(),
+              const BootstrapBanner(),
               Expanded(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,

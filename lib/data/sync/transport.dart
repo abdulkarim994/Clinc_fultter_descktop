@@ -484,3 +484,61 @@ abstract interface class BootstrapWindowTransport {
     String? apptSince,
   });
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+//  R2 — لقطاتُ المال على الخادم (`money_month_snapshots`)
+// ════════════════════════════════════════════════════════════════════════════
+
+/// ناتجُ `money_month_fingerprints`: بصمةُ شهرٍ على الخادم.
+class ServerMonthFp {
+  const ServerMonthFp({
+    required this.month,
+    required this.fp,
+    required this.liveCount,
+    required this.maxTxid,
+  });
+  final String month;
+  final String fp;
+  final int liveCount;
+  final int maxTxid;
+}
+
+/// صفُّ لقطةٍ كما يخزّنه الخادم/يعيده `get_money_snapshots`.
+class ServerSnapshotRow {
+  const ServerSnapshotRow({
+    required this.clinicKey,
+    required this.month,
+    required this.calcVersion,
+    required this.fields,
+    required this.usesFallback,
+    this.doctorPct,
+  });
+  final String clinicKey;
+  final String month;
+  final int calcVersion;
+  final Map<String, Object?> fields;
+  final bool usesFallback;
+  final num? doctorPct;
+
+  Map<String, Object?> toJson() => {
+        'clinic_key': clinicKey,
+        'calc_version': calcVersion,
+        'fields': fields,
+        'uses_fallback': usesFallback,
+        'doctor_pct': doctorPct,
+      };
+}
+
+/// قناةُ لقطاتِ المال (اختيارية كأخواتها). **null = الدالةُ غير موجودة على
+/// الخادم** (تُحفظ للجلسة) ⇒ المستدعي يتصرّف كما قبل R2. أيُّ تعذّرٍ آخر يرمي.
+abstract interface class MoneySnapshotTransport {
+  Future<List<ServerMonthFp>?> moneyMonthFingerprints(List<String> months);
+  Future<List<ServerSnapshotRow>?> getMoneySnapshots(List<String> months);
+
+  /// true = كُتبت · false = رُفضت (بصمةٌ تغيّرت/عضو) · null = غير مدعومة.
+  Future<bool?> upsertMoneySnapshots({
+    required String expectedFp,
+    required String month,
+    required List<ServerSnapshotRow> rows,
+  });
+}

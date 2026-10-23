@@ -28,7 +28,11 @@ import 'statement_section.dart';
 // م170 — اللقطات المالية المجمدة للعيادات المحذوفة (تبقى بالسجل المالي).
 import '../settings/clinic_admin.dart' show frozenRowsForMonth;
 import 'money_snapshot_serving.dart'
-    show yearProfitsProvider, YearProfitView;
+    show
+        moneySnapshotsFlagProvider,
+        yearPendingMonthsProvider,
+        yearProfitsProvider,
+        YearProfitView;
 import 'money_tables.dart'
     show
         MoneyRange,
@@ -167,21 +171,31 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
               // F2 — لقطاتُ المال: أشهرُ السنة من اللقطات (والأحدثُ حيّةٌ)؛ شهرٌ
               // ناقصٌ محلياً ⇒ المسارُ القديمُ الكاملُ أدناه (يُعلن المدى فتجلبه
               // لافتةُ التغطية). المفتاحُ مطفأ ⇒ null ⇒ القديمُ حرفياً.
-              final yv = ref.watch(
-                  yearProfitsProvider((year: selectedYear, pct: doctorPct)));
+              final prevKey = (year: prev, pct: doctorPct);
+              final curKey = (year: selectedYear, pct: doctorPct);
+              final yv = ref.watch(yearProfitsProvider(curKey));
+              // R3 — السنةُ السابقةُ للمقارنة: من اللقطات/المحلي فقط، لا جلبَ
+              // ولا تسجيلَ مدىً أبداً. ناقصةٌ ⇒ pv == null ⇒ النسبةُ مخفيّة.
               YearProfitView? pv;
-              if (yv != null && years.contains(prev)) {
-                pv = ref.watch(
-                    yearProfitsProvider((year: prev, pct: doctorPct)));
+              if (years.contains(prev)) {
+                pv = ref.watch(yearProfitsProvider(prevKey));
               }
-              if (yv != null && (pv != null || !years.contains(prev))) {
+              final pending = ref.watch(yearPendingMonthsProvider(curKey));
+              if (yv != null) {
                 return _yearlyRender(
                     yv.report, pv?.report, yv.clinicRows, cur, ratesOn);
               }
-              final range = yearsRange([prev, selectedYear]);
+              final flagOn = ref.watch(moneySnapshotsFlagProvider);
+              // المفتاحُ مطفأ ⇒ المسارُ القديمُ حرفياً. مشغَّلٌ ⇒ السنةُ
+              // المختارةُ وحدَها تُسجَّل للجلب، والمقارنةُ من pv أو مخفية.
+              final range =
+                  yearsRange(flagOn ? [selectedYear] : [prev, selectedYear]);
               final tb = ref.watch(rangeMoneyTablesProvider(range));
               return _yearlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
-                  cur, clinics, doctorPct, ratesOn, range);
+                  cur, clinics, doctorPct, ratesOn, range,
+                  flagOn: flagOn,
+                  prevServed: pv?.report,
+                  pending: pending);
             }(),
           _ => () {
               final month =
@@ -302,8 +316,11 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     List<String> clinics,
     num doctorPct,
     bool ratesOn,
-    MoneyRange sourceRange,
-  ) {
+    MoneyRange sourceRange, {
+    bool flagOn = false,
+    YearReport? prevServed,
+    Set<String> pending = const <String>{},
+  }) {
     final repos = ref.read(reposProvider);
     num expensesOf(String m) => repos.expenses.monthExpenseTotals(m).total;
     List<ClinicProfitRow> frozenOf(String m) =>
@@ -328,7 +345,8 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     // أقدمَ ⇒ تختفي المقارنةُ خطأً. والمزوّدُ يسأل القاعدةَ عن كلِّ السنوات.
     final prevYear = '${int.parse(selectedYear) - 1}';
     final years = ref.watch(profitYearsProvider);
-    final prev = years.contains(prevYear)
+    final prev = !flagOn
+        ? (years.contains(prevYear)
         ? yearReport(
             prevYear,
             records: records,
@@ -340,7 +358,8 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
             sourceFrom: sourceRange.from,
             sourceToExcl: sourceRange.toExcl,
           )
-        : null;
+        : null)
+        : (pending.isEmpty ? prevServed : null);
 
     final clinicRows = yearlyClinicRows(
       selectedYear,
@@ -352,11 +371,13 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
       frozenRowsOf: frozenOf,
     );
 
-    return _yearlyRender(rep, prev, clinicRows, cur, ratesOn);
+    return _yearlyRender(rep, prev, clinicRows, cur, ratesOn,
+        pending: pending);
   }
 
   Widget _yearlyRender(YearReport rep, YearReport? prev,
-      List<ClinicProfitRow> clinicRows, String cur, bool ratesOn) {
+      List<ClinicProfitRow> clinicRows, String cur, bool ratesOn,
+      {Set<String> pending = const <String>{}}) {
     final n = formatNumber;
     return ListView(
       key: const Key('profits-year-section'),
@@ -458,6 +479,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
           ),
         ),
         YearPnlTable(
+            pendingMonths: pending,
             report: rep, dense: true, showDoctor: ratesOn, full: false),
         const SizedBox(height: 4),
         // ── جدول العيادات سنوياً ──

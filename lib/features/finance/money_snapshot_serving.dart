@@ -21,9 +21,12 @@ import 'dart:collection' show Queue;
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/data_pulses.dart' show revsForLocalTable;
 import '../../app/providers.dart';
+import 'money_snapshot_sync.dart';
 import '../../core/error_log.dart' show recordError;
 import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
+import '../../data/sync/context.dart' show SyncContext;
 import '../../data/sync/money_coverage.dart' show moneyCoverage;
 import '../../data/sync/space_maintenance.dart' show evictedIndex;
 import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
@@ -146,6 +149,104 @@ final snapshotBuildQueueProvider = Provider<SnapshotBuildQueue>((ref) {
   return q;
 });
 
+
+// ═══════════════════════════════════════════════════════════════════════
+//  R2 — لقطاتُ الخادم: تنزيلٌ قبل الجلب الخام + رفعٌ بعد المزامنة
+// ═══════════════════════════════════════════════════════════════════════
+
+/// ينزّل لقطاتِ أشهرٍ ناقصةٍ من الخادم مرةً لكلِّ شهرٍ في الجلسة (فلا حلقةَ
+/// إن لم يملكها الخادم)، ثم ينبّه الواجهة لتعيد القراءة.
+class SnapshotPrefetcher {
+  SnapshotPrefetcher(this.read, this.onChanged);
+  final ({SyncContextLike ctx, MoneySnapshotService svc}) Function() read;
+  final void Function() onChanged;
+  final Set<String> attempted = {};
+  final List<Future<void>> _inflight = [];
+
+  bool get busy => _inflight.isNotEmpty;
+
+  void request(Iterable<String> months, num pct) {
+    final fresh = [for (final m in months) if (!attempted.contains(m)) m];
+    if (fresh.isEmpty) return;
+    attempted.addAll(fresh);
+    late Future<void> f;
+    f = () async {
+      try {
+        final r = read();
+        final got = await downloadMoneySnapshots(r.ctx, r.svc, fresh, pct);
+        if (got.isNotEmpty) onChanged();
+      } catch (_) {/* أفضلُ جهد */} finally {
+        _inflight.remove(f);
+      }
+    }();
+    _inflight.add(f);
+  }
+
+  /// ينتظر التنزيلات الجارية (للافتة التغطية: لا جلبَ خاماً قبلها).
+  Future<void> settle() async {
+    while (_inflight.isNotEmpty) {
+      await Future.wait(List.of(_inflight));
+    }
+  }
+}
+
+typedef SyncContextLike = SyncContext;
+
+final snapshotPrefetcherProvider = Provider<SnapshotPrefetcher>((ref) {
+  return SnapshotPrefetcher(
+    () => (
+      ctx: ref.read(syncContextProvider),
+      svc: ref.read(moneySnapshotServiceProvider)
+    ),
+    () {
+      try {
+        for (final p in revsForLocalTable(null)) {
+          ref.read(p.notifier).state++;
+        }
+      } catch (_) {/* حاويةٌ مُخلّصة */}
+    },
+  );
+});
+
+/// أشهرٌ قديمةٌ محليةٌ (مرشّحاتُ الرفع).
+List<String> localOldMoneyMonths(LocalDb db, MoneySnapshotService svc) {
+  // مسحٌ فهرسيٌّ «قافزٌ»: MIN(date) ≥ بدايةِ الشهر التالي — بحثةٌ لكل شهرٍ
+  // موجودٍ بدل DISTINCT على الجدول كلِّه (يعتمد فهارسَ date).
+  final oc = db.ownerClause();
+  final cutoff = svc.windowStartMonth();
+  final set = <String>{};
+  for (final t in const ['records', 'prosthetics', 'expenses']) {
+    var cur = '0000-01';
+    for (var guard = 0; guard < 2400; guard++) {
+      final r = db.queryFirst(
+          'SELECT MIN(date) d FROM $t WHERE date >= ? AND date < ?${oc.sql}',
+          [cur, cutoff, ...oc.params]);
+      final d = '${r?['d'] ?? ''}';
+      if (d.length < 7) break;
+      final m = d.substring(0, 7);
+      if (RegExp(r'^\d{4}-\d{2}$').hasMatch(m)) set.add(m);
+      final y = int.tryParse(m.substring(0, 4)) ?? 0;
+      final mo = int.tryParse(m.substring(5, 7)) ?? 12;
+      cur = mo >= 12
+          ? '${(y + 1).toString().padLeft(4, '0')}-01'
+          : '${y.toString().padLeft(4, '0')}-${(mo + 1).toString().padLeft(2, '0')}';
+    }
+  }
+  return set.toList()..sort();
+}
+
+/// الرافعُ: للمالك المؤكَّد وحده؛ ≤ 6 أشهر كلَّ ≥ 5 دقائق.
+final moneySnapshotUploaderProvider = Provider<MoneySnapshotUploader>((ref) {
+  final svc = ref.watch(moneySnapshotServiceProvider);
+  return MoneySnapshotUploader(
+    ctx: ref.watch(syncContextProvider),
+    service: svc,
+    pct: () => moneyDoctorPct(ref),
+    isOwner: () => ref.read(membershipProvider).isOwner,
+    monthsProvider: () => localOldMoneyMonths(ref.read(reposProvider).db, svc),
+  );
+});
+
 /// تقريرُ سنةٍ مخدومٌ + صفوفُ عياداتها.
 typedef YearProfitView = ({
   YearReport report,
@@ -156,10 +257,10 @@ typedef YearProfitView = ({
 
 typedef YearKey = ({String year, num pct});
 
-/// null ⇔ شهرٌ ناقصٌ محلياً يلزم جلبُه (أو المفتاح مطفأ) ⇒ المنادي يستعمل
-/// المسارَ القديم الكامل.
-final yearProfitsProvider = Provider.autoDispose
-    .family<YearProfitView?, YearKey>((ref, key) {
+/// R3 — خدمةُ السنة الخام (تُشارك بين العرض والأشهر المعلّقة). null ⇔ المفتاح
+/// مطفأ. لا تُسجّل مدىً ولا تجلب شيئاً (الجلبُ للافتة التغطية وحدها).
+final yearServeProvider = Provider.autoDispose
+    .family<YearServe?, YearKey>((ref, key) {
   if (!ref.watch(moneySnapshotsFlagProvider)) return null;
   // نفسُ النبضات التي يراقبها المصدرُ الكامل — فلا يُفقد إبطال.
   ref.watch(patientsRevProvider);
@@ -175,6 +276,31 @@ final yearProfitsProvider = Provider.autoDispose
       queue.enqueue(m.month, key.pct);
     }
   }
+  // R2 — شهرٌ قديمٌ ناقصٌ محلياً: اطلب لقطتَه من الخادم قبل الجلب الخام.
+  final missing = [
+    for (final m in ys.months)
+      if (m.source == MoneySource.needsFetch) m.month
+  ];
+  if (missing.isNotEmpty) {
+    ref.read(snapshotPrefetcherProvider).request(missing, key.pct);
+  }
+  return ys;
+});
+
+/// R3 — الأشهرُ التي ما زالت ناقصةً محلياً (تُعرض «…» لا «—»).
+/// فارغةٌ ⇒ السنةُ مكتملة (أو المفتاحُ مطفأ).
+final yearPendingMonthsProvider = Provider.autoDispose
+    .family<Set<String>, YearKey>((ref, key) {
+  final ys = ref.watch(yearServeProvider(key));
+  return ys == null ? const <String>{} : ys.needsFetchMonths.toSet();
+});
+
+/// null ⇔ شهرٌ ناقصٌ محلياً يلزم جلبُه (أو المفتاح مطفأ).
+/// R3: لا يُسجَّل به أيُّ جلب — فالسنةُ السابقةُ للمقارنة تُقرأ منه فقط.
+final yearProfitsProvider = Provider.autoDispose
+    .family<YearProfitView?, YearKey>((ref, key) {
+  final ys = ref.watch(yearServeProvider(key));
+  if (ys == null) return null;
   final rep = ys.report;
   if (rep == null) return null;
   return (

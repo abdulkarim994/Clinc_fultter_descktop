@@ -35,7 +35,14 @@ import '../print/treatment_tables.dart' show formatNumber;
 import '../records/home_logic.dart' show kNoClinic;
 import 'money_tables.dart'
     show scopedDebtReadsProvider, scopedMonthReadsProvider;
-import 'scoped_money_reads.dart' show statementTables, statementTablesFilteredProvider;
+import 'scoped_money_reads.dart'
+    show
+        statementFetchRange,
+        statementPatientExact,
+        statementPatientHistoryProvider,
+        statementPatientScoped,
+        statementTables,
+        statementTablesFilteredProvider;
 import 'statement_logic.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -522,6 +529,50 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
             ),
           ]),
         ),
+        // R3 — حالةُ الجلب: تاريخُ المريض (كشفُ مريض) أو سقفُ 12 شهراً.
+        if (statementPatientScoped(_nameQuery) &&
+            ref
+                .watch(statementPatientHistoryProvider(
+                    (from: _from, to: _to, name: _nameQuery.trim())))
+                .isLoading)
+          Padding(
+            key: const Key('st-patient-loading'),
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+            child: Row(children: const [
+              SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(strokeWidth: 1.8)),
+              SizedBox(width: 8),
+              Text('جارٍ جلب سجلّ المريض من السحابة…',
+                  style: TextStyle(fontSize: 11.5)),
+            ]),
+          ),
+        if (statementPatientScoped(_nameQuery) &&
+            statementPatientExact(ref.read(reposProvider), _nameQuery) &&
+            ref
+                    .watch(statementPatientHistoryProvider(
+                        (from: _from, to: _to, name: _nameQuery.trim())))
+                    .value ==
+                false)
+          Padding(
+            key: const Key('st-patient-failed'),
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+            child: Text('تعذّر جلب سجل المريض — الأرقام قد تكون ناقصة',
+                style: TextStyle(
+                    fontSize: 11.5, color: GlassColors.of(context).red)),
+          ),
+        if (!statementPatientScoped(_nameQuery) &&
+            statementFetchRange(_from, _to).capped)
+          Padding(
+            key: const Key('st-capped-note'),
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+            child: Text(
+                'المدى أوسع من 12 شهراً: يُجلب من السحابة آخر 12 شهراً فقط — '
+                'اختر مريضاً أو ضيّق المدى لكشفٍ أقدم.',
+                style: TextStyle(
+                    fontSize: 11, color: GlassColors.of(context).red)),
+          ),
         const Divider(height: 14),
         // م178/ب — النتائج **جدول أبيض واحد مسطّح بهوية جدول الخزينة
         // حرفياً** (قرار المالك): لا تجميع بالعيادة ولا مجاميع فرعية —

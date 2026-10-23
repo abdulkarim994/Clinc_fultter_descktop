@@ -58,6 +58,7 @@ import '../xrays/pending_uploads_dialog.dart';
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../../core/utils/js_compat.dart';
 import 'net_chip.dart' show NetChip, syncNowWithProbe;
+import 'bootstrap_banner.dart' show BootstrapBanner;
 import 'subscription_banner.dart' show SubscriptionBanner;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -673,6 +674,7 @@ class AppShellScreen extends ConsumerWidget {
             // وبعد الانتهاء، ويغيب فيما عدا ذلك وفي الوضع المحليّ. جارُ الشريط
             // أعلاه ومثلُه: ودجةٌ واحدةٌ تخدم الهاتفَ والمكتبَ معاً (م240).
             const SubscriptionBanner(),
+            const BootstrapBanner(),
 
             if (!tabBottom) tabBar,
 
