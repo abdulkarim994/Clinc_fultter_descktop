@@ -11,6 +11,8 @@ import 'dart:convert' show jsonDecode, jsonEncode;
 import '../../core/error_log.dart' show recordError;
 import '../../data/sync/context.dart' show SyncContext;
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
+import '../../data/sync/local_window.dart' show markWindowMonthsFetched;
+import '../../data/sync/money_coverage.dart' show markMoneyMonthsFetched;
 import '../../data/sync/pull.dart' show cursorKey;
 import '../../data/sync/transport.dart';
 import 'money_snapshots.dart';
@@ -95,6 +97,33 @@ class SnapshotUploadResult {
 /// أقصى أشهرٍ في استدعاء `money_month_fingerprints`/`get_money_snapshots`
 /// (الخادمُ يرفض >36 بـ22023).
 const int kSnapshotRpcMaxMonths = 36;
+
+/// حجمُ دفعة سؤال البصمات: حسابُ البصمة على الخادم ~0.1–0.5 ث للشهر، وحدُّ
+/// الجملة 8 ث ⇒ 6 أشهر لكل نداء (بلاغ 2026-10-23: تجاوزُ الحدّ بدفعاتٍ كبيرة).
+const int kFingerprintChunk = 6;
+
+/// يُشفي شهراً «مُعلَّماً ناقصاً» بعلامةٍ قديمة (ترقيةٌ من 2439) **بالعدّ الفعلي**:
+/// المؤشّرُ ≥ آخر تغييرٍ للشهر على الخادم، ولا تعديلاتٌ معلّقة، وعددُ الصفوف
+/// الحيّة محلياً = عددَها على الخادم (> 0)، والديونُ المُشار إليها موجودة ⇒
+/// الشهرُ كاملٌ فعلاً ⇒ تُشطب العلامةُ ويُسجَّل مجلوباً. عند أيِّ شكٍّ: لا.
+bool _healIfCountComplete(SyncContext ctx, MoneySnapshotService svc,
+    ServerMonthFp f, int cursor, Set<String> dirty) {
+  try {
+    final m = f.month;
+    if (f.liveCount <= 0 || cursor < f.maxTxid || dirty.contains(m)) {
+      return false;
+    }
+    if (_localLiveCount(ctx, m) != f.liveCount) return false;
+    if (!_dependenciesComplete(ctx, svc, m)) return false;
+    for (final e in const ['records', 'prosthetics', 'expenses']) {
+      markWindowMonthsFetched(ctx.db, e, [m]);
+      markMoneyMonthsFetched(ctx, e, [m]);
+    }
+    return !svc.monthIsEvicted(m) && svc.rowsLocal(m);
+  } catch (_) {
+    return false;
+  }
+}
 
 /// مفتاحُ meta: آخرُ بصمةٍ رُفع بها كلُّ شهر `{ "YYYY-MM": fp }`.
 const String kSnapshotUploadedKey = 'money.snapshot.uploaded.v1';
@@ -274,7 +303,7 @@ Future<SnapshotUploadResult> uploadMoneySnapshots(
     await _yield();
     final dirty = _dirtyOrQueuedMonths(ctx);
     // الأحدثُ أولاً، ≤36 شهراً لكل استدعاء.
-    final chunks = _chunks(months, kSnapshotRpcMaxMonths).reversed;
+    final chunks = _chunks(months, kFingerprintChunk).reversed;
     outer:
     for (final chunk in chunks) {
       final fps = await tr.moneyMonthFingerprints(chunk);
@@ -300,10 +329,9 @@ Future<SnapshotUploadResult> uploadMoneySnapshots(
         String? why;
         if (cursor < f.maxTxid) {
           why = 'cursor_behind';
-        } else if (svc.monthIsEvicted(m)) {
-          why = 'evicted';
-        } else if (!svc.rowsLocal(m)) {
-          why = 'rows_not_local';
+        } else if ((svc.monthIsEvicted(m) || !svc.rowsLocal(m)) &&
+            !_healIfCountComplete(ctx, svc, f, cursor, dirty)) {
+          why = svc.monthIsEvicted(m) ? 'evicted' : 'rows_not_local';
         } else if (dirty.contains(m)) {
           why = 'dirty_or_queued';
         } else if (_localLiveCount(ctx, m) != f.liveCount) {
@@ -437,7 +465,9 @@ class MoneySnapshotUploader {
 /// الغائبُ ⇒ مُشغَّل · `false` ⇒ مُطفأ · أيُّ نوعٍ آخر ⇒ مُطفأ (نفسُ ميثاق moneySnapshots).
 bool serverMoneyCalcEnabled(Map<String, Object?> config) {
   final v = config['serverMoneyCalc'];
-  if (v == null) return true;
+  // بلاغ 2026-10-23: compute_money_month ~21 ث للشهر > حدّ 8 ث ⇒ مطفأٌ افتراضياً
+  // حتى تُسرَّع الدالة (يُشغَّل صراحةً بـ true).
+  if (v == null) return false;
   if (v is bool) return v;
   return false;
 }
@@ -585,7 +615,7 @@ Future<List<String>> _eligibleParityMonths(
       (num.tryParse('${getMetaValue(ctx.db, cursorKey) ?? ''}') ?? 0).toInt();
   final dirty = _dirtyOrQueuedMonths(ctx);
   final fps = <ServerMonthFp>[];
-  for (final c in _chunks(months, kSnapshotRpcMaxMonths)) {
+  for (final c in _chunks(months, kFingerprintChunk)) {
     final part = await tr.moneyMonthFingerprints(c);
     if (part == null) return const [];
     fps.addAll(part);
@@ -596,8 +626,8 @@ Future<List<String>> _eligibleParityMonths(
     final m = f.month;
     final ok = f.liveCount > 0 &&
         cursor >= f.maxTxid &&
-        !svc.monthIsEvicted(m) &&
-        svc.rowsLocal(m) &&
+        ((!svc.monthIsEvicted(m) && svc.rowsLocal(m)) ||
+            _healIfCountComplete(ctx, svc, f, cursor, dirty)) &&
         !dirty.contains(m) &&
         _localLiveCount(ctx, m) == f.liveCount &&
         _dependenciesComplete(ctx, svc, m);

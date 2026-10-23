@@ -114,18 +114,31 @@ void main() {
     expect(windowMonthFetched(b.b.db, 'records', _oldM), isTrue);
     expect(svc.monthIsEvicted(_oldM), isFalse);
 
-    // 🔴 شاهدٌ سلبي: إعادةُ وسم الفهرس (كأنّ التنظيف لم يحدث) ⇒ لا رفع.
+    // 🔴 شاهدٌ سلبي: علامةٌ قديمةٌ + شهرٌ ناقصٌ فعلاً (صفٌّ مفقودٌ محلياً)
+    // ⇒ العدُّ لا يطابق ⇒ لا شفاءَ ولا رفع.
     final saved = getMetaValue(b.b.db, 'window.evicted.v1');
     setMetaValue(b.b.db, 'window.evicted.v1', '["$_oldM"]');
+    final gone = b.b.db.query('SELECT * FROM records WHERE id = ?', ['r2']).first;
+    b.b.db.execute('DELETE FROM records WHERE id = ?', ['r2']);
     final skip = await uploadMoneySnapshots(b.b.ctx, svc, [_oldM], _pct);
     expect(skip.uploaded, isEmpty);
     expect(moneyUploadLastRunReasons.keys, contains('$_oldM:evicted'));
     expect(b.server.snapshotStore, isEmpty);
-    setMetaValue(b.b.db, 'window.evicted.v1', '$saved' == 'null' ? '[]' : '$saved');
+    // يُعاد الصفُّ كما كان (الشهرُ كاملٌ مجدداً).
+    final cols = gone.keys.toList();
+    b.b.db.execute(
+        'INSERT INTO records(${cols.join(',')}) VALUES (${List.filled(cols.length, '?').join(',')})',
+        [for (final k in cols) gone[k]]);
 
+    // بلاغ 2026-10-23 (ترقية من 2439): العلامةُ القديمةُ باقيةٌ لكنّ الشهرَ كاملٌ
+    // بالعدّ ⇒ يُشفى (تُشطب العلامة) ⇒ يُرفع.
+    setMetaValue(b.b.db, 'window.evicted.v1', '["$_oldM"]');
+    expect(svc.monthIsEvicted(_oldM), isTrue);
     // الرفعُ الفعليّ.
     final up = await uploadMoneySnapshots(b.b.ctx, svc, [_oldM], _pct);
     expect(up.uploaded, [_oldM]);
+    expect(windowEvictedMonths(b.b.db), isNot(contains(_oldM)));
+    expect('$saved'.isNotEmpty, isTrue);
     expect(b.server.snapshotStore.keys.any((k) => k.startsWith('*|')), isTrue);
 
     // جهازٌ ثانٍ جديد: من الخادم بلا جلبٍ خام.

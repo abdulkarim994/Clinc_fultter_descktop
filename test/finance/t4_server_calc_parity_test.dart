@@ -407,7 +407,8 @@ void main() {
       expect(b.server.computeCalls, 0);
       expect(readServerCalcState(b.b.ctx), isNull);
 
-      expect(serverMoneyCalcEnabled({}), isTrue);
+      // مطفأٌ افتراضياً حتى تُسرَّع compute_money_month (بلاغ 2026-10-23).
+      expect(serverMoneyCalcEnabled({}), isFalse);
       expect(serverMoneyCalcEnabled({'serverMoneyCalc': true}), isTrue);
       expect(serverMoneyCalcEnabled({'serverMoneyCalc': false}), isFalse);
       expect(serverMoneyCalcEnabled({'serverMoneyCalc': 'false'}), isFalse);
