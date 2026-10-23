@@ -33,7 +33,9 @@ class BootstrapBanner extends ConsumerWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                bootstrapBannerText(p.monthsDone, p.monthsTotal),
+                p.coreReady
+                    ? 'جارٍ تنزيل المواعيد والديون المفتوحة في الخلفية… (${p.rows} سجل)'
+                    : bootstrapBannerText(p.monthsDone, p.monthsTotal),
                 style: const TextStyle(fontSize: 12, color: Color(0xFF5A4300)),
               ),
             ),

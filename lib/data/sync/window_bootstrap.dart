@@ -116,6 +116,7 @@ Future<int?> runWindowBootstrap(
     var merged = 0;
     var pages = 0;
     var monthsDone = 0;
+    var coreDone = false;
     void report(int stage, {bool core = false, bool done = false}) {
       if (onProgress == null) return;
       try {
@@ -131,40 +132,59 @@ Future<int?> runWindowBootstrap(
       } catch (_) {}
     }
 
-    BootstrapCursor? after;
     int? highWater;
     int? fileFloor;
     final bt = t as BootstrapWindowTransport;
 
-    // ── المرحلة 1 ──
-    report(1);
-    for (var i = 0; i < 100000; i++) {
-      final pg = await bt.bootstrapWindow(
-        since: coreSinceStr,
-        apptSince: apptSince,
-        after: after,
-        highWater: highWater,
-        limit: kBootstrapPageSize,
-      );
-      highWater ??= pg.highWater;
-      final pf = pg.maxFileSeq;
-      if (pf != null && (fileFloor == null || pf > fileFloor)) fileFloor = pf;
-      if (pg.rows.isNotEmpty) merged += mergePage(ctx, pg.rows);
-      pages++;
-      report(1);
-      await Future<void>.delayed(Duration.zero); // أسلِم الخيطَ للواجهة
-      if (pg.next == null) {
-        after = null;
-        break;
+    // ── بلاغ 2026-10-23 23:20 — مرحلتان على **الأطوار** نفسها:
+    // (أ) النواة: المرضى/الإعدادات/الموظفون + سجلاتُ الشهر الحالي وتركيباته
+    //     ومصروفاته وديونُه المؤرَّخةُ فيه + الطابور ⇒ تُعلَن الجاهزيّة فتظهر
+    //     الشاشات.
+    // (ب) في الخلفية (الدورةُ نفسُها، والواجهةُ تعمل): المواعيد، ثم الديونُ
+    //     المفتوحةُ القديمةُ ومرتبطاتُها وما بلا تاريخ (سلسلةُ الخادم من 9).
+    // المؤشّرُ = high_water من **أولِ** نداء، ولا يُكتب إلا بعد اكتمال (ب).
+    Future<void> runPhase(int phase, {bool chain = false}) async {
+      var cur = BootstrapCursor(phase: phase);
+      for (var i = 0; i < 100000; i++) {
+        final pg = await bt.bootstrapWindow(
+          since: coreSinceStr,
+          apptSince: apptSince,
+          after: cur,
+          highWater: highWater,
+          limit: kBootstrapPageSize,
+        );
+        highWater ??= pg.highWater;
+        final pf = pg.maxFileSeq;
+        final ff0 = fileFloor;
+        if (pf != null && (ff0 == null || pf > ff0)) fileFloor = pf;
+        if (pg.rows.isNotEmpty) merged += mergePage(ctx, pg.rows);
+        pages++;
+        report(coreDone ? 2 : 1, core: coreDone);
+        await Future<void>.delayed(Duration.zero); // أسلِم الخيطَ للواجهة
+        final nx = pg.next;
+        if (nx == null) return;
+        if (!chain && nx.phase != phase) return;
+        cur = nx;
+        if (i == 99999) throw StateError('bootstrap_window: page cap');
       }
-      after = pg.next;
-      if (i == 99999) throw StateError('bootstrap_window: page cap');
     }
+
+    report(1);
+    for (final ph in const [0, 1, 2, 3, 4, 5, 7, 8]) {
+      await runPhase(ph);
+    }
+    final hw0 = highWater;
+    if (hw0 == null || hw0 <= 0) {
+      throw StateError('bootstrap_window: no high_water');
+    }
+    coreDone = true;
+    monthsDone = 1;
+    report(1, core: true); // ⇐ الشاشاتُ تظهر هنا
+
+    await runPhase(6); // المواعيد
+    await runPhase(9, chain: true); // ديونٌ مفتوحةٌ قديمة ⇒ مرتبطاتُها ⇒ بلا تاريخ
     final hw = highWater;
     if (hw == null || hw <= 0) throw StateError('bootstrap_window: no high_water');
-    monthsDone = 1;
-    report(1, core: true);
-
     // T1 — لا مرحلة 2: الأشهرُ الأقدم تُجلب عند الطلب شهراً شهراً.
     // الأشهرُ البعيدة + العتبة + المؤشّر — معاً في معاملةٍ واحدة.
     final floor = _ym(DateTime(n.year, n.month, 1));

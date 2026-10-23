@@ -83,16 +83,20 @@ void main() {
     expect(n, isNotNull);
     expect(atCore, isNotNull);
     expect(atCore, contains('records:r_cur'));
-    expect(atCore, contains('appointments:a_future'));
     expect(atCore, contains('patients:pt1'));
-    expect(atCore, contains('debts:d_open')); // ديونٌ مفتوحةٌ تبقى (الصحّة أولاً)
-    expect(atCore, contains('records:r_old_dp'));
+    // بلاغ 2026-10-23: المواعيدُ والديونُ المفتوحةُ القديمةُ بعد النواة (في الخلفية).
+    expect(atCore, isNot(contains('appointments:a_future')));
+    expect(atCore, isNot(contains('debts:d_open')));
     expect(atCore, isNot(contains('records:r_m3')));
     expect(atCore, isNot(contains('records:r_m6')));
     expect(atCore, isNot(contains('records:r_old')));
     expect(curAtCore, isNull); // لا مؤشّر بعد المرحلة 1
     // T1 — لا مرحلة 2: الأشهرُ الأقدم عند الطلب.
     final fin = _ids(c);
+    // …وتصل كلُّها قبل كتابة المؤشّر (الصحّةُ أولاً).
+    expect(fin, contains('appointments:a_future'));
+    expect(fin, contains('debts:d_open'));
+    expect(fin, contains('records:r_old_dp'));
     expect(fin, isNot(contains('records:r_m3')));
     expect(fin, isNot(contains('records:r_m6')));
     expect(fin, isNot(contains('records:r_old')));
@@ -102,7 +106,8 @@ void main() {
     expect(prog.last.done, isTrue);
     expect(prog.last.monthsDone, prog.last.monthsTotal);
     expect(prog.where((p) => p.coreReady).first.monthsDone, 1);
-    expect(prog.any((p) => p.stage == 2), isFalse);
+    // المرحلةُ 2 = الخلفيةُ بعد النواة (مواعيد + ديون).
+    expect(prog.where((p) => p.stage == 2).every((p) => p.coreReady), isTrue);
     // كلُّ النداءات since = أولُ الشهر الحاليّ.
     expect(b.server.bootstrapCalls.every((x) => x.since == _cur), isTrue);
     expect(getMetaValue(c.db, windowFloorKey),
