@@ -18,6 +18,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 
 import '../../core/utils/js_compat.dart';
+import '../../data/sync/feature_flags.dart' show rollupsEnabled;
+import '../finance/total_guard.dart';
 import '../../data/db/local_db.dart';
 import '../../data/repositories/repositories.dart';
 // م480 — حارسُ التغطيةِ الماليةِ: أيُّ مجموعٍ تاريخيٍّ يمرّ به قبلَ العرض.
@@ -523,6 +525,16 @@ Map<String, JMap> freezeClinicFinance(
   final out = <String, JMap>{};
   final doctorPct = jsNumOr0(jsOr(cfg['doctorPct'], 50));
   for (final month in months) {
+    // لا تُجمَّد لقطةٌ من مدىً غيرِ مكتمل — الرقمُ الأصغرُ سيُعامَل لاحقاً
+    // كسجلٍّ نهائيٍّ للعيادةِ المحذوفة.
+    if (!assessMoneyRange(
+      repos.db,
+      month,
+      month,
+      sealedRollupCoversGaps: rollupsEnabled(cfg),
+    ).isFinal) {
+      continue;
+    }
     final s = TreasurySlice(
       month,
       records: records,

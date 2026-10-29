@@ -21,6 +21,7 @@ import 'expense_list_section.dart';
 import 'expenses_report.dart' show buildDailyConsumption;
 import 'salaries_section.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../finance/total_guard.dart';
 
 /// القسم النشط داخل شاشة المصروفات.
 final expensesSectionProvider = StateProvider<String>((ref) => 'salaries');
@@ -58,6 +59,10 @@ class ExpensesScreen extends ConsumerWidget {
     // يقرأ الجدول الجديد فعلياً — يثبت أن الكيان أُنشئ وأصبح قابلاً للاستعلام.
     final monthRows = repos.expenses.getByMonth(month);
     final total = sumMoney(monthRows, 'amount');
+    final totalLabel = moneyTotalText(
+      assessExpenseMonth(repos.db, month),
+      total.toStringAsFixed(2),
+    );
 
     return Scaffold(
       backgroundColor: GlassColors.of(context).paper,
@@ -85,7 +90,7 @@ class ExpensesScreen extends ConsumerWidget {
           constraints: const BoxConstraints(maxWidth: 640),
           child: Column(
             children: [
-              _TotalHeader(month: month, total: total),
+              _TotalHeader(month: month, totalLabel: totalLabel),
               _SectionBar(active: section),
               Expanded(
                 child: Builder(
@@ -107,9 +112,9 @@ class ExpensesScreen extends ConsumerWidget {
 
 /// رأس الإجمالي — إجمالي مصروفات الشهر المختار (كل الأقسام، شاملاً السحوبات).
 class _TotalHeader extends StatelessWidget {
-  const _TotalHeader({required this.month, required this.total});
+  const _TotalHeader({required this.month, required this.totalLabel});
   final String month;
-  final num total;
+  final String totalLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -135,7 +140,7 @@ class _TotalHeader extends StatelessWidget {
                         fontSize: 12,
                         fontWeight: FontWeight.w700)),
                 const SizedBox(height: 2),
-                Text(total.toStringAsFixed(2),
+                Text(totalLabel,
                     key: const Key('expenses-total'),
                     style: const TextStyle(
                         color: Colors.white,
@@ -224,6 +229,7 @@ class _SectionChip extends StatelessWidget {
 Future<void> _printMonth(BuildContext context, WidgetRef ref) async {
   final repos = ref.read(reposProvider);
   final month = ref.read(selectedMonthProvider);
+  final expenseGuard = assessExpenseMonth(repos.db, month);
   final items = repos.expenses.getByMonth(month);
   final data =
       buildDailyConsumption(items, currency: ref.read(currencyProvider));
@@ -236,7 +242,9 @@ Future<void> _printMonth(BuildContext context, WidgetRef ref) async {
       subtitle: centerName,
       headers: data.headers,
       rows: data.rows,
-      totRow: data.totRow,
+      totRow: expenseGuard.isFinal
+          ? data.totRow
+          : ['', 'المجموع', '', '', withheldTotalLabel(expenseGuard.kind)],
     );
     if (!context.mounted) return;
     final msg = await printOrSharePdf(
@@ -264,6 +272,10 @@ Future<void> _printMonth(BuildContext context, WidgetRef ref) async {
 Future<void> _printToday(BuildContext context, WidgetRef ref) async {
   final repos = ref.read(reposProvider);
   final today = getCurrentDate();
+  final todayGuard = assessExpenseMonth(
+    repos.db,
+    today.length >= 7 ? today.substring(0, 7) : today,
+  );
   final items = repos.expenses.getByDay(today);
   final data =
       buildDailyConsumption(items, currency: ref.read(currencyProvider));
@@ -276,7 +288,9 @@ Future<void> _printToday(BuildContext context, WidgetRef ref) async {
       subtitle: '$centerName • $today',
       headers: data.headers,
       rows: data.rows,
-      totRow: data.totRow,
+      totRow: todayGuard.isFinal
+          ? data.totRow
+          : ['', 'المجموع', '', '', withheldTotalLabel(todayGuard.kind)],
     );
     if (!context.mounted) return;
     final msg = await printOrSharePdf(

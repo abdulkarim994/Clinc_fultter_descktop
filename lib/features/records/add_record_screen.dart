@@ -29,6 +29,7 @@ import '../desktop/widgets/add_record_dock.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../finance/total_guard.dart';
 import '../../core/error_log.dart' show recordError;
 import '../../core/widgets/locked_field.dart' show kReviewLockedMsg;
 import '../../core/widgets/fast_pick_sheet.dart' show showFastPickSheet;
@@ -1416,6 +1417,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     final tPatients = todayPatients(records, prosthetics);
     final tIncome = todayIncome(records, prosthetics, debts);
     final tDebt = todayDebt(debts);
+    final todayYmd = getCurrentDate();
+    final todayYm =
+        todayYmd.length >= 7 ? todayYmd.substring(0, 7) : todayYmd;
+    final dayGuard =
+        assessMoneyRange(ref.watch(reposProvider).db, todayYm, todayYm);
 
     final pros = isProsthetic(service);
     // إشعارٌ بصري بحت للوح المرسى: أقسامٌ مفتوحة (دين/تركيبات) ⇒ توسّع
@@ -1638,13 +1644,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 ),
                 _todayCell(
                   key: const Key('today-income'),
-                  value: tIncome > 0 ? n(tIncome) : '—',
+                  value: dayGuard.isFinal
+                      ? (tIncome > 0 ? n(tIncome) : '—')
+                      : withheldTotalLabel(dayGuard.kind),
                   label: 'دخل اليوم',
                   onTap: () => _openSheet('income'),
                 ),
                 _todayCell(
                   key: const Key('today-debt'),
-                  value: tDebt > 0 ? n(tDebt) : '—',
+                  value: dayGuard.isFinal
+                      ? (tDebt > 0 ? n(tDebt) : '—')
+                      : withheldTotalLabel(dayGuard.kind),
                   label: 'دين اليوم',
                   color: tDebt > 0
                       ? GlassColors.of(context).red

@@ -40,7 +40,7 @@ typedef CoverageResult = ({
 });
 
 /// م480 — أشهرُ `[fromYm..toYm]` (`YYYY-MM` كلاهما).
-List<String> _monthsInRange(String fromYm, String toYm) {
+List<String> coverageMonths(String fromYm, String toYm) {
   final out = <String>[];
   var y = int.parse(fromYm.substring(0, 4));
   var m = int.parse(fromYm.substring(5, 7));
@@ -65,7 +65,7 @@ List<String> _monthsInRange(String fromYm, String toYm) {
 ///
 /// الزمنُ المستهدفُ: ≤ 5 ملي ثانيةٍ لعشرِ سنواتٍ (استعلامٌ واحدٌ).
 CoverageResult coverageFor(LocalDb db, String fromYm, String toYm) {
-  final months = _monthsInRange(fromYm, toYm);
+  final months = coverageMonths(fromYm, toYm);
   if (months.isEmpty) return (missingMonths: const {}, isComplete: true);
 
   // الأشهرُ المُخلاةُ المسجَّلةُ.

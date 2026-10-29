@@ -28,7 +28,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart';
 import '../../data/sync/feature_flags.dart' show statementPagedEnabled;
-import 'coverage_banner.dart' show coverageBannerFor;
+import 'coverage_banner.dart' show IncompleteTotal, coverageBannerFor;
+import 'total_guard.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
@@ -376,6 +377,15 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
 
   Future<void> _print() async {
     if (_printing) return;
+    final guard = assessMoneyRange(
+      ref.read(reposProvider).db,
+      _from.length >= 7 ? _from.substring(0, 7) : _from,
+      _to.length >= 7 ? _to.substring(0, 7) : _to,
+    );
+    if (!guard.isFinal) {
+      _snack('لا يُطبع إجمالي غير مكتمل — اجلب الفترة أولاً');
+      return;
+    }
     setState(() => _printing = true);
     try {
       final repos = ref.read(reposProvider);
@@ -528,6 +538,11 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     final repos = ref.watch(reposProvider);
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
+    final guard = assessMoneyRange(
+      repos.db,
+      _from.length >= 7 ? _from.substring(0, 7) : _from,
+      _to.length >= 7 ? _to.substring(0, 7) : _to,
+    );
     final tot = statementTotalsSql(
       repos,
       from: _from,
@@ -554,26 +569,34 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
             border: Border.all(color: Colors.amber),
           ),
           child: Text(
-            'هذا المدى يحوي $count عملية — فوق حد العرض ($kStatementDetailCap). '
-            'تُعرض المجاميع الكاملة أدناه، والتفاصيل لكل شهر على حدة.',
+            guard.isFinal
+                ? 'هذا المدى يحوي $count عملية — فوق حد العرض ($kStatementDetailCap). '
+                    'تُعرض المجاميع الكاملة أدناه، والتفاصيل لكل شهر على حدة.'
+                : 'هذا المدى يحوي $count عملية — فوق حد العرض ($kStatementDetailCap). '
+                    'تغطية الفترة غير مكتملة، فالإجمالي ليس نهائياً.',
             style: const TextStyle(fontSize: 13),
           ),
         ),
-        // المجاميعُ الكاملةُ.
+        // المجاميعُ — تُحجب حين التغطيةُ ليست نهائية.
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('الإجمالي: ${n(fromCents(tot.grandC))} $cur',
-                  style: const TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 4),
-              Text('كاش: ${n(fromCents(tot.cashC))} $cur'),
-              Text('تحويل: ${n(fromCents(tot.xferC))} $cur'),
-              Text('منها تحاليل: ${n(fromCents(tot.analysesC))} $cur'),
-            ],
-          ),
+          child: guard.isFinal
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('الإجمالي: ${n(fromCents(tot.grandC))} $cur',
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 4),
+                    Text('كاش: ${n(fromCents(tot.cashC))} $cur'),
+                    Text('تحويل: ${n(fromCents(tot.xferC))} $cur'),
+                    Text('منها تحاليل: ${n(fromCents(tot.analysesC))} $cur'),
+                  ],
+                )
+              : IncompleteTotal(
+                  assessment: guard,
+                  onFetch: () => _fetchStatementRange(manual: true),
+                ),
         ),
         const Divider(),
         const Padding(
@@ -599,7 +622,12 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
               return ListTile(
                 key: Key('st-month-$month'),
                 title: Text(month),
-                trailing: Text('${n(fromCents(mTot.grandC))} $cur'),
+                trailing: Text(
+                  moneyTotalText(
+                    assessMoneyRange(repos.db, month, month),
+                    '${n(fromCents(mTot.grandC))} $cur',
+                  ),
+                ),
                 onTap: () {
                   // تضييقُ المدى إلى الشهرِ — فيُعرض تفصيلُه.
                   setState(() {
@@ -645,10 +673,14 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     // م480 — حارسُ التغطيةِ: إن كان جزءٌ من المدى مُخلىً (على السحابةِ)،
     // يُعرض الشريطُ الصريحُ بدلَ الإجماليِّ — لا رقمَ ناقصَ بصمتٍ.
     // (يُفحص دائماً، لا خلفَ علَمٍ — الحارسُ أمانٌ لا ميزةٌ.)
+    final rangeFromYm = _from.length >= 7 ? _from.substring(0, 7) : _from;
+    final rangeToYm = _to.length >= 7 ? _to.substring(0, 7) : _to;
+    final guard =
+        assessMoneyRange(ref.watch(reposProvider).db, rangeFromYm, rangeToYm);
     final coverageBanner = coverageBannerFor(
       ref,
-      _from.length >= 7 ? _from.substring(0, 7) : _from,
-      _to.length >= 7 ? _to.substring(0, 7) : _to,
+      rangeFromYm,
+      rangeToYm,
       // م493 — زرُّ «جلب» صار ينفّذ الجلبَ الفعليَّ (كان وعداً في م480).
       () => _fetchStatementRange(manual: true),
     );
@@ -877,6 +909,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                   n,
                   selectedIds: _selectedRowIds,
                   onToggle: _toggleSelection,
+                  guard: guard,
                 ),
         ),
         // م445 — شريط التحديد: يظهر فقط بعد ضغط مطوّل وتحديد صف/صفوف.
@@ -909,7 +942,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                       style: TextStyle(
                           fontSize: 13, fontWeight: FontWeight.w900)),
                   // م360 — تفصيلُ ما يدخل الخزينة (يتبع الفلاتر نفسها).
-                  if (groups.isNotEmpty)
+                  if (groups.isNotEmpty && guard.isFinal)
                     Text(
                       'كاش ${n(tot.cash)} • تحويل ${n(tot.xfer)}'
                       '${tot.analyses > 0 ? ' • منها تحاليل ${n(tot.analyses)}' : ''}',
@@ -924,12 +957,19 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                 ],
               ),
             ),
-            Text('${n(grand)} $cur',
-                key: const Key('st-total'),
-                style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w900,
-                    color: GlassColors.of(context).goldDark)),
+            if (guard.isFinal)
+              Text('${n(grand)} $cur',
+                  key: const Key('st-total'),
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      color: GlassColors.of(context).goldDark))
+            else
+              IncompleteTotal(
+                assessment: guard,
+                compact: true,
+                onFetch: () => _fetchStatementRange(manual: true),
+              ),
           ]),
         ),
       ],
@@ -1019,6 +1059,7 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     String Function(num) n, {
     required Set<String> selectedIds,
     required void Function(_StRow) onToggle,
+    required MoneyRangeAssessment guard,
   }) {
     final wide = isDesktopUi(context);
     // م178/ج — تنفّس الأعمدة (طلب المالك: «حس لاصقات ببعض»):
@@ -1189,7 +1230,9 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-                n(rows.fold<num>(0, (s, r) => s + r.amount)),
+                guard.isFinal
+                    ? n(rows.fold<num>(0, (s, r) => s + r.amount))
+                    : withheldTotalLabel(guard.kind),
                 key: const Key('st-table-total'),
                 textAlign: TextAlign.center,
                 style: TextStyle(

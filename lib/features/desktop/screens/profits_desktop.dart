@@ -33,7 +33,9 @@ import '../../finance/money_tables.dart'
         profitYearsProvider,
         rangeMoneyTablesProvider,
         yearsRange;
-import '../../finance/coverage_banner.dart' show coverageBannerFor;
+import '../../finance/coverage_banner.dart'
+    show IncompleteTotal, coverageBannerFor, kickFinancialFetch;
+import '../../finance/total_guard.dart';
 import '../../../data/sync/feature_flags.dart' show rollupsEnabled;
 
 typedef _JMap = Map<String, Object?>;
@@ -110,13 +112,21 @@ class _DesktopProfitsScreenState
     var view = ref.watch(desktopProfitsViewProvider);
     if (!sections.any((s) => s.id == view)) view = sections.first.id;
 
-    // م480 — حارسُ التغطيةِ للسنةِ المعروضةِ.
-    final coverageBanner = coverageBannerFor(
-      ref,
-      '$selectedYear-01',
-      '$selectedYear-12',
-      () {},
-    );
+    // م480 — حارسُ التغطيةِ للمدى المعروض (شهرٌ أو سنة). الكشفُ له حارسُه.
+    final monthYm =
+        '$selectedYear-${'${monthIdx + 1}'.padLeft(2, '0')}';
+    final coverageBanner = view == 'statement'
+        ? null
+        : coverageBannerFor(
+            ref,
+            view == 'monthly' ? monthYm : '$selectedYear-01',
+            view == 'monthly' ? monthYm : '$selectedYear-12',
+            () => kickFinancialFetch(
+              ref,
+              view == 'monthly' ? monthYm : '$selectedYear-01',
+              view == 'monthly' ? monthYm : '$selectedYear-12',
+            ),
+          );
 
     return Column(children: [
       if (coverageBanner != null) coverageBanner,
@@ -238,25 +248,33 @@ class _DesktopProfitsScreenState
     final repos = ref.read(reposProvider);
     final month = '$selectedYear-${'${monthIdx + 1}'.padLeft(2, '0')}';
     final frozen = frozenClinicProfitRows(cfg, month);
-    final rows = [
-      ...monthlyClinicRows(
-        month,
-        records: records,
-        prosthetics: prosthetics,
-        debts: debts,
-        clinics: clinics,
-        doctorPct: doctorPct,
-      ),
-      ...frozen,
-    ];
+    final rollupsOn = rollupsEnabled(cfg);
+    final guard = assessMoneyRange(
+      repos.db,
+      month,
+      month,
+      sealedRollupCoversGaps: rollupsOn,
+    );
     // م485 — المصدرُ الهجينُ: الشهورُ الباردةُ من اللقطاتِ المختومةِ.
     final hybrid = monthReportHybrid(
       repos.db,
       month,
       liveComputer: () =>
           getMonthlyReport(records, prosthetics, debts, month, doctorPct),
-      rollupsEnabled: rollupsEnabled(cfg),
+      rollupsEnabled: rollupsOn,
     );
+    final rows = [
+      ...(hybrid.clinicRows ??
+          monthlyClinicRows(
+            month,
+            records: records,
+            prosthetics: prosthetics,
+            debts: debts,
+            clinics: clinics,
+            doctorPct: doctorPct,
+          )),
+      ...frozen,
+    ];
     final grand = hybrid.report ??
         getMonthlyReport(records, prosthetics, debts, month, doctorPct);
     num fRev = 0, fDoc = 0, fClin = 0;
@@ -280,7 +298,13 @@ class _DesktopProfitsScreenState
               child: ProfitsStatusBadge(status: hybrid.status),
             ),
           ),
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (!guard.isFinal)
+          IncompleteTotal(
+            assessment: guard,
+            onFetch: () => kickFinancialFetch(ref, month, month),
+          )
+        else
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
             flex: 3,
             child: ProfitsClinicsTable(
@@ -387,7 +411,36 @@ class _DesktopProfitsScreenState
           sourceToExcl: sourceRange.toExcl,
         );
     final prevYear = '${int.parse(selectedYear) - 1}';
-    final prev = years.contains(prevYear) ? reportOf(prevYear) : null;
+    final yearGuard = assessMoneyRange(
+      repos.db,
+      '$selectedYear-01',
+      '$selectedYear-12',
+      sealedRollupCoversGaps: rollupsOn,
+    );
+    if (!yearGuard.isFinal) {
+      return ListView(
+        key: const Key('desk-prof-yearly-body'),
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+        children: [
+          IncompleteTotal(
+            assessment: yearGuard,
+            onFetch: () => kickFinancialFetch(
+              ref,
+              '$selectedYear-01',
+              '$selectedYear-12',
+            ),
+          ),
+        ],
+      );
+    }
+    final prevGuard = assessMoneyRange(
+      repos.db,
+      '$prevYear-01',
+      '$prevYear-12',
+      sealedRollupCoversGaps: rollupsOn,
+    );
+    final prev =
+        years.contains(prevYear) && prevGuard.isFinal ? reportOf(prevYear) : null;
     final clinicRows = yearlyClinicRows(
       selectedYear,
       records: records,

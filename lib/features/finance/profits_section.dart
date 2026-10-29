@@ -30,7 +30,8 @@ import 'profits_tables.dart';
 import 'statement_section.dart';
 // م170 — اللقطات المالية المجمدة للعيادات المحذوفة (تبقى بالسجل المالي).
 import '../settings/clinic_admin.dart' show frozenRowsForMonth;
-import 'coverage_banner.dart' show coverageBannerFor;
+import 'coverage_banner.dart' show coverageBannerFor, kickFinancialFetch, IncompleteTotal;
+import 'total_guard.dart';
 import 'profits_source.dart'
     show
         monthReportHybrid,
@@ -150,7 +151,15 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
             view == 'monthly'
                 ? '$selectedYear-${(monthIdx + 1).toString().padLeft(2, '0')}'
                 : '$selectedYear-12',
-            () {},
+            () => kickFinancialFetch(
+              ref,
+              view == 'monthly'
+                  ? '$selectedYear-${(monthIdx + 1).toString().padLeft(2, '0')}'
+                  : '$selectedYear-01',
+              view == 'monthly'
+                  ? '$selectedYear-${(monthIdx + 1).toString().padLeft(2, '0')}'
+                  : '$selectedYear-12',
+            ),
           );
 
     return Column(children: [
@@ -249,24 +258,32 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     final month = '$selectedYear-${'${monthIdx + 1}'.padLeft(2, '0')}';
     // م170 — صفوف العيادات المحذوفة من لقطاتها المجمدة.
     final frozen = frozenClinicProfitRows(cfg, month);
-    final rows = [
-      ...monthlyClinicRows(
-        month,
-        records: records,
-        prosthetics: prosthetics,
-        debts: debts,
-        clinics: clinics,
-        doctorPct: doctorPct,
-      ),
-      ...frozen,
-    ];
+    final rollupsOn = rollupsEnabled(cfg);
+    final guard = assessMoneyRange(
+      repos.db,
+      month,
+      month,
+      sealedRollupCoversGaps: rollupsOn,
+    );
     // م489 — المصدرُ الهجينُ: الشهورُ الباردةُ من اللقطاتِ المختومةِ.
     final hybrid = monthReportHybrid(
       repos.db,
       month,
       liveComputer: () => getMonthlyReport(records, prosthetics, debts, month, doctorPct),
-      rollupsEnabled: rollupsEnabled(cfg),
+      rollupsEnabled: rollupsOn,
     );
+    final rows = [
+      ...(hybrid.clinicRows ??
+          monthlyClinicRows(
+            month,
+            records: records,
+            prosthetics: prosthetics,
+            debts: debts,
+            clinics: clinics,
+            doctorPct: doctorPct,
+          )),
+      ...frozen,
+    ];
     final grand = hybrid.report ??
         getMonthlyReport(records, prosthetics, debts, month, doctorPct);
     final isSealed = hybrid.status == HybridStatus.sealed;
@@ -324,27 +341,34 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
             ),
           ),
         const SizedBox(height: 6),
-        // م178 — جدول أرباح العيادات المنظم (كان بطاقات).
-        ProfitsClinicsTable(
-          title: 'أرباح العيادات — ${arMonths[monthIdx]} $selectedYear',
-          rows: rows,
-          showDoctor: ratesOn,
-        ),
-        const SizedBox(height: 4),
-        // م178 — جدول الإجمالي العام: المصروفات تحت عمود ربح العيادة.
-        ProfitsGrandTable(
-          revenue: grand.grandTotal + fRev,
-          doctor: grand.doctorTotal + fDoc,
-          clinic: grand.clinicTotal + fClin,
-          expenses: ex.total,
-          // م187 — قيمة المختبرات: صفّها + صفّ «صافي بعد المختبرات» يفسّران
-          // فرقَ (الإيراد − الحصتين) الذي كان بلا تفسير (بلاغ المالك).
-          lab: grand.prosLabCost,
-          // م188 — إيراد التحاليل الثلاثية: صفٌّ تحت المصروفات يُضاف
-          // لصافي العيادة وحدها (إيرادٌ خاصٌّ بها — قرار المالك).
-          analyses: analysesRevenue(records, period: month),
-          showDoctor: ratesOn,
-        ),
+        if (!guard.isFinal)
+          IncompleteTotal(
+            assessment: guard,
+            onFetch: () => kickFinancialFetch(ref, month, month),
+          )
+        else ...[
+          // م178 — جدول أرباح العيادات المنظم (كان بطاقات).
+          ProfitsClinicsTable(
+            title: 'أرباح العيادات — ${arMonths[monthIdx]} $selectedYear',
+            rows: rows,
+            showDoctor: ratesOn,
+          ),
+          const SizedBox(height: 4),
+          // م178 — جدول الإجمالي العام: المصروفات تحت عمود ربح العيادة.
+          ProfitsGrandTable(
+            revenue: grand.grandTotal + fRev,
+            doctor: grand.doctorTotal + fDoc,
+            clinic: grand.clinicTotal + fClin,
+            expenses: ex.total,
+            // م187 — قيمة المختبرات: صفّها + صفّ «صافي بعد المختبرات» يفسّران
+            // فرقَ (الإيراد − الحصتين) الذي كان بلا تفسير (بلاغ المالك).
+            lab: grand.prosLabCost,
+            // م188 — إيراد التحاليل الثلاثية: صفٌّ تحت المصروفات يُضاف
+            // لصافي العيادة وحدها (إيرادٌ خاصٌّ بها — قرار المالك).
+            analyses: analysesRevenue(records, period: month),
+            showDoctor: ratesOn,
+          ),
+        ],
       ],
     );
   }
@@ -436,7 +460,37 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     final years = rollupsOn
         ? profitYearsHybrid(repos.db, localYears: localYears)
         : localYears;
-    final prev = years.contains(prevYear) ? reportOf(prevYear) : null;
+    final yearGuard = assessMoneyRange(
+      repos.db,
+      '$selectedYear-01',
+      '$selectedYear-12',
+      sealedRollupCoversGaps: rollupsOn,
+    );
+    if (!yearGuard.isFinal) {
+      return ListView(
+        key: const Key('profits-year-section'),
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 90),
+        children: [
+          IncompleteTotal(
+            assessment: yearGuard,
+            onFetch: () => kickFinancialFetch(
+              ref,
+              '$selectedYear-01',
+              '$selectedYear-12',
+            ),
+          ),
+        ],
+      );
+    }
+    final prevGuard = assessMoneyRange(
+      repos.db,
+      '$prevYear-01',
+      '$prevYear-12',
+      sealedRollupCoversGaps: rollupsOn,
+    );
+    final prev = years.contains(prevYear) && prevGuard.isFinal
+        ? reportOf(prevYear)
+        : null;
 
     final clinicRows = yearlyClinicRows(
       selectedYear,

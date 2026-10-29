@@ -23,6 +23,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
+import '../../finance/total_guard.dart';
 import '../../../core/display_prefs.dart'
     show appDigits, formatClock, kPeriodCutoffHour;
 import '../../../core/theme/app_theme.dart';
@@ -1374,6 +1375,9 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       ), // م220 — القراءةُ المشتركة
     );
     final n = formatNumber;
+    final shiftYm = today.length >= 7 ? today.substring(0, 7) : today;
+    final shiftGuard = assessMoneyRange(repos.db, shiftYm, shiftYm);
+    String sumText(num v) => shiftGuard.isFinal ? n(v) : 'غير مكتمل';
     final cfg = ref.read(appConfigProvider);
     final now = DateTime.now();
     try {
@@ -1403,10 +1407,10 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
                 n(r.remaining),
               ],
         ],
-        totalPaid: n(tot.paid),
-        cashPaid: n(tot.paidBy['كاش'] ?? 0),
-        transferPaid: n(tot.paidBy['تحويل'] ?? 0),
-        debtRemaining: n(tot.remaining),
+        totalPaid: sumText(tot.paid),
+        cashPaid: sumText(tot.paidBy['كاش'] ?? 0),
+        transferPaid: sumText(tot.paidBy['تحويل'] ?? 0),
+        debtRemaining: sumText(tot.remaining),
         expenseRows: [
           for (final r in rows)
             if (r.isExpense)
@@ -1419,11 +1423,11 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
                 n(r.value),
               ],
         ],
-        expenseTotal: n(tot.expense),
-        expenseCash: n(tot.expenseBy['كاش'] ?? 0),
-        expenseTransfer: n(tot.expenseBy['تحويل'] ?? 0),
-        drawerCash: n(tot.netOf('كاش')),
-        drawerTransfer: n(tot.netOf('تحويل')),
+        expenseTotal: sumText(tot.expense),
+        expenseCash: sumText(tot.expenseBy['كاش'] ?? 0),
+        expenseTransfer: sumText(tot.expenseBy['تحويل'] ?? 0),
+        drawerCash: sumText(tot.netOf('كاش')),
+        drawerTransfer: sumText(tot.netOf('تحويل')),
         unattributedNote: orphan == 0
             ? ''
             : 'ملاحظة: باليوم ${formatNumber(orphan)} صف بلا هوية مُدخِل '
@@ -1555,6 +1559,11 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       dayAnalysesTotals(recs, day: _day),
     );
     final n = formatNumber;
+    final closeYm = today.length >= 7 ? today.substring(0, 7) : today;
+    if (!assessMoneyRange(repos.db, closeYm, closeYm).isFinal) {
+      _snack('لا يُقفل اليوم — إجمالي الفترة غير مكتمل ويحتاج جلب');
+      return;
+    }
     final cfg = ref.read(appConfigProvider);
     final cur = '${cfg['currency'] ?? 'د.ل'}';
 
@@ -1803,6 +1812,9 @@ class _DeskDashboard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final n = formatNumber;
+    final ym = date.length >= 7 ? date.substring(0, 7) : date;
+    final dayGuard = assessMoneyRange(ref.watch(reposProvider).db, ym, ym);
+    String money(num v) => moneyTotalText(dayGuard, n(v));
     const cashColor = Color(0xFF15604A);
     const xferColor = Color(0xFF2563EB);
     const totColor = Color(0xFF1E7A52);
@@ -1844,7 +1856,7 @@ class _DeskDashboard extends ConsumerWidget {
                 date: date,
                 count: tot.count,
                 closed: closed,
-                debt: '${n(tot.remaining)} $cur',
+                debt: '${money(tot.remaining)} $cur',
                 // م359 — الهالةُ على حافة البطاقة نفسِها.
                 armed: ref.watch(ledgerDayArmedProvider),
               ),
@@ -1859,7 +1871,7 @@ class _DeskDashboard extends ConsumerWidget {
                       key: const ValueKey('dash-cash'),
                       icon: Icons.money_rounded,
                       label: 'كاش',
-                      value: n(tot.paidBy['كاش'] ?? 0),
+                      value: money(tot.paidBy['كاش'] ?? 0),
                       cur: cur,
                       color: cashColor,
                     ),
@@ -1867,7 +1879,7 @@ class _DeskDashboard extends ConsumerWidget {
                       key: const ValueKey('dash-transfer'),
                       icon: Icons.swap_horiz_rounded,
                       label: 'تحويل',
-                      value: n(tot.paidBy['تحويل'] ?? 0),
+                      value: money(tot.paidBy['تحويل'] ?? 0),
                       cur: cur,
                       color: xferColor,
                     ),
@@ -1875,7 +1887,7 @@ class _DeskDashboard extends ConsumerWidget {
                       key: const ValueKey('dash-paid'),
                       icon: Icons.payments_rounded,
                       label: 'إجمالي الإيراد',
-                      value: n(tot.paid),
+                      value: money(tot.paid),
                       cur: cur,
                       color: totColor,
                     ),
@@ -1888,7 +1900,7 @@ class _DeskDashboard extends ConsumerWidget {
                         key: const ValueKey('dash-exp-cash'),
                         icon: Icons.money_off_rounded,
                         label: 'مصروف كاش',
-                        value: n(tot.expenseBy['كاش'] ?? 0),
+                        value: money(tot.expenseBy['كاش'] ?? 0),
                         cur: cur,
                         color: expColor,
                         negative: true,
@@ -1897,7 +1909,7 @@ class _DeskDashboard extends ConsumerWidget {
                         key: const ValueKey('dash-exp-transfer'),
                         icon: Icons.mobile_off_rounded,
                         label: 'مصروف تحويل',
-                        value: n(tot.expenseBy['تحويل'] ?? 0),
+                        value: money(tot.expenseBy['تحويل'] ?? 0),
                         cur: cur,
                         color: expColor,
                         negative: true,
@@ -1906,7 +1918,7 @@ class _DeskDashboard extends ConsumerWidget {
                         key: const ValueKey('dash-exp-total'),
                         icon: Icons.receipt_long_rounded,
                         label: 'إجمالي المصروفات',
-                        value: n(tot.expense),
+                        value: money(tot.expense),
                         cur: cur,
                         color: expColor,
                         negative: true,
@@ -1918,7 +1930,7 @@ class _DeskDashboard extends ConsumerWidget {
                         key: const ValueKey('dash-net-cash'),
                         icon: Icons.savings_rounded,
                         label: 'صافي الكاش',
-                        value: n(tot.netOf('كاش')),
+                        value: money(tot.netOf('كاش')),
                         cur: cur,
                         color: cashColor,
                       ),
@@ -1926,7 +1938,7 @@ class _DeskDashboard extends ConsumerWidget {
                         key: const ValueKey('dash-net-transfer'),
                         icon: Icons.savings_rounded,
                         label: 'صافي التحويل',
-                        value: n(tot.netOf('تحويل')),
+                        value: money(tot.netOf('تحويل')),
                         cur: cur,
                         color: xferColor,
                       ),
@@ -1934,7 +1946,7 @@ class _DeskDashboard extends ConsumerWidget {
                         key: const ValueKey('dash-net-final'),
                         icon: Icons.account_balance_wallet_rounded,
                         label: 'الصافي النهائي',
-                        value: n(tot.net),
+                        value: money(tot.net),
                         cur: cur,
                         color: BrandColors.goldDark,
                         emphasized: true,

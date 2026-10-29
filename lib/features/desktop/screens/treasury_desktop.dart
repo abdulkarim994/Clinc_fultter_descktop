@@ -31,7 +31,9 @@ import '../../finance/money_tables.dart'
         scopedDebtReadsProvider,
         scopedMonthReadsProvider;
 import '../../finance/scoped_money_reads.dart' show prosCaseLinkTables;
-import '../../finance/coverage_banner.dart' show coverageBannerFor;
+import '../../finance/coverage_banner.dart'
+    show IncompleteTotal, coverageBannerFor, kickFinancialFetch;
+import '../../finance/total_guard.dart';
 import '../../finance/treasury_logic.dart';
 // م168 — رؤية الشهر المركزية للتحاليل (اختفاء شامل بعد تاريخ الإيقاف).
 import '../../settings/analyses3.dart' show triVisibleInMonth;
@@ -133,6 +135,7 @@ class _DesktopTreasuryScreenState
     ];
     final frozenRows = frozenRowsForMonth(cfg170, s.month);
     final frozenTot = frozenTotalsForMonth(cfg170, s.month);
+    final guard = assessMoneyRange(repos.db, s.month, s.month);
     final effSel = (_sel == 'anal' && !triSee) ? null : _sel;
 
     final saved = ref.watch(desktopPrefsProvider)[_kViewKey];
@@ -171,8 +174,12 @@ class _DesktopTreasuryScreenState
     // ── وضع «الإجمالي»: جدول واحد بعرضٍ مريح ─────────────────────────────
     if (totalsView) {
       // م480 — حارسُ التغطيةِ للشهرِ المعروضِ.
-      final coverageBanner =
-          coverageBannerFor(ref, s.month, s.month, () {});
+      final coverageBanner = coverageBannerFor(
+        ref,
+        s.month,
+        s.month,
+        () => kickFinancialFetch(ref, s.month, s.month),
+      );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -185,7 +192,14 @@ class _DesktopTreasuryScreenState
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                   children: [
-                    TreasuryTotalsTable(
+                    if (!guard.isFinal)
+                      IncompleteTotal(
+                        assessment: guard,
+                        onFetch: () =>
+                            kickFinancialFetch(ref, s.month, s.month),
+                      )
+                    else
+                      TreasuryTotalsTable(
                       month: s.month,
                       // م170 — مجاميع الشهر تشمل لقطات المحذوفة المجمدة.
                       clinicsCash: t.cash + frozenTot.cash,
@@ -215,8 +229,12 @@ class _DesktopTreasuryScreenState
 
     // ── وضع «التفصيل»: Master/Detail بنمط جدول المختبرات ─────────────────
     // م480 — حارسُ التغطيةِ للشهرِ المعروضِ.
-    final coverageBanner =
-        coverageBannerFor(ref, s.month, s.month, () {});
+    final coverageBanner = coverageBannerFor(
+      ref,
+      s.month,
+      s.month,
+      () => kickFinancialFetch(ref, s.month, s.month),
+    );
     final master = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -226,6 +244,12 @@ class _DesktopTreasuryScreenState
           child: ListView(
             padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
             children: [
+              if (!guard.isFinal)
+                IncompleteTotal(
+                  assessment: guard,
+                  onFetch: () => kickFinancialFetch(ref, s.month, s.month),
+                )
+              else ...[
               for (final cli in clinics) ...[
                 TreasuryMasterRow(
                   key: Key('tr2-row-$cli'),
@@ -295,6 +319,7 @@ class _DesktopTreasuryScreenState
                 selected: _sel == 'exp',
                 onTap: () => setState(() => _sel = 'exp'),
               ),
+              ],
             ],
           ),
         ),
@@ -311,7 +336,7 @@ class _DesktopTreasuryScreenState
       maxMasterWidth: 520,
       master: master,
       // م168 — عبر effSel: تحديد «التحاليل» في شهرٍ مخفي = لا تفصيل.
-      detail: effSel == null
+      detail: !guard.isFinal || effSel == null
           ? null
           : KeyedSubtree(
               key: ValueKey('tr2-detail-$effSel-$_prosTab'),
