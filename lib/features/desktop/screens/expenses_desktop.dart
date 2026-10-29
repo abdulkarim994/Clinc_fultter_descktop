@@ -23,6 +23,7 @@ import '../../expenses/expense_list_section.dart';
 import '../../expenses/expenses_report.dart' show buildDailyConsumption;
 import '../../expenses/expenses_screen.dart'
     show expensesRefreshProvider, expensesSectionProvider;
+import '../../finance/total_guard.dart';
 import '../../expenses/salaries_section.dart';
 import '../../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../../print/reports.dart' show simpleTablePdf;
@@ -209,6 +210,9 @@ class _DeskExpensesSidebar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final guard = assessExpenseMonth(ref.watch(reposProvider).db, month);
+    final headline = moneyTotalText(guard, total.toStringAsFixed(2));
+    final catLabel = guard.isFinal ? null : withheldTotalLabel(guard.kind);
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -241,7 +245,7 @@ class _DeskExpensesSidebar extends ConsumerWidget {
                 ]),
                 const SizedBox(height: 6),
                 Text(
-                  total.toStringAsFixed(2),
+                  headline,
                   key: const Key('expenses-total'),
                   textDirection: TextDirection.ltr,
                   style: const TextStyle(
@@ -292,6 +296,7 @@ class _DeskExpensesSidebar extends ConsumerWidget {
                         label: 'الرواتب',
                         value: salariesTotal,
                         cur: cur,
+                        shown: catLabel,
                         color: BrandColors.brandText),
                     // باقي الأقسام.
                     for (final entry in catTotals.entries)
@@ -300,6 +305,7 @@ class _DeskExpensesSidebar extends ConsumerWidget {
                           label: entry.key.label,
                           value: entry.value,
                           cur: cur,
+                          shown: catLabel,
                           color: BrandColors.goldText),
                   ]),
                 ),
@@ -337,6 +343,7 @@ class _DeskExpensesSidebar extends ConsumerWidget {
 
   Future<void> _printMonth(BuildContext context, WidgetRef ref) async {
     final repos = ref.read(reposProvider);
+    final expenseGuard = assessExpenseMonth(repos.db, month);
     final items = repos.expenses.getByMonth(month);
     final data =
         buildDailyConsumption(items, currency: ref.read(currencyProvider));
@@ -349,7 +356,9 @@ class _DeskExpensesSidebar extends ConsumerWidget {
         subtitle: centerName,
         headers: data.headers,
         rows: data.rows,
-        totRow: data.totRow,
+        totRow: expenseGuard.isFinal
+            ? data.totRow
+            : ['', 'المجموع', '', '', withheldTotalLabel(expenseGuard.kind)],
       );
       if (!context.mounted) return;
       final msg = await printOrSharePdf(
@@ -376,6 +385,10 @@ class _DeskExpensesSidebar extends ConsumerWidget {
   Future<void> _printToday(BuildContext context, WidgetRef ref) async {
     final repos = ref.read(reposProvider);
     final today = getCurrentDate();
+    final todayGuard = assessExpenseMonth(
+      repos.db,
+      today.length >= 7 ? today.substring(0, 7) : today,
+    );
     final items = repos.expenses.getByDay(today);
     final data =
         buildDailyConsumption(items, currency: ref.read(currencyProvider));
@@ -388,7 +401,9 @@ class _DeskExpensesSidebar extends ConsumerWidget {
         subtitle: '$centerName • $today',
         headers: data.headers,
         rows: data.rows,
-        totRow: data.totRow,
+        totRow: todayGuard.isFinal
+            ? data.totRow
+            : ['', 'المجموع', '', '', withheldTotalLabel(todayGuard.kind)],
       );
       if (!context.mounted) return;
       final msg = await printOrSharePdf(
@@ -420,6 +435,7 @@ class _CatRow extends StatelessWidget {
     required this.value,
     required this.cur,
     required this.color,
+    this.shown,
   });
 
   final IconData icon;
@@ -427,6 +443,9 @@ class _CatRow extends StatelessWidget {
   final num value;
   final String cur;
   final Color color;
+
+  /// حين لا يكون إجماليُّ الشهر نهائياً: عبارةٌ بدلَ الرقم.
+  final String? shown;
 
   @override
   Widget build(BuildContext context) {
@@ -448,7 +467,7 @@ class _CatRow extends StatelessWidget {
                 style: TextStyle(
                     fontSize: 12, color: BrandColors.brandText))),
         Text(
-          '${value.toStringAsFixed(2)} $cur',
+          shown ?? '${value.toStringAsFixed(2)} $cur',
           textDirection: TextDirection.ltr,
           style: TextStyle(
             fontSize: 12.5,

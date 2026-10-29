@@ -14,9 +14,10 @@ library;
 import 'dart:async' show unawaited;
 
 import '../../data/db/local_db.dart';
+import '../../data/sync/coverage_guard.dart' show isMonthComplete;
 import '../../core/money.dart' show toCents, fromCents;
 import 'profits_logic.dart'
-    show MonthlyReport, YearReport, MonthProfitRow;
+    show MonthlyReport, YearReport, MonthProfitRow, ClinicProfitRow;
 import 'rollups_service.dart' show rollupFor, maybeSealColdMonthsAtBoot;
 
 /// الأشهرُ الساخنةُ (داخلَ النافذةِ).
@@ -70,11 +71,16 @@ class HybridMonthReport {
     required this.report,
     required this.status,
     required this.month,
+    this.clinicRows,
   });
 
   final MonthlyReport? report;
   final HybridStatus status;
   final String month;
+
+  /// صفوفُ العياداتِ من اللقطةِ المختومةِ حين تكون هي البرهانَ الوحيدَ
+  /// (الشهرُ مُخلىً واللقطةُ صالحة). وإلا null ويحسب المُستدعي الصفوفَ حياً.
+  final List<ClinicProfitRow>? clinicRows;
 }
 
 /// م485 — تقريرُ شهرٍ: حيٌّ داخلَ النافذةِ، ومختومٌ خارجَها.
@@ -93,6 +99,20 @@ HybridMonthReport monthReportHybrid(
       status: HybridStatus.live,
       month: month,
     );
+  }
+
+  // شهرٌ تغطيتُه ناقصةٌ ولقطتُه مختومة: اللقطةُ هي البرهانُ، لا المسحُ
+  // الحيُّ للصفوفِ المتبقية (قد يكون شهراً ساخناً أُخليَ أو لم يُجلب).
+  if (!isMonthComplete(db, month)) {
+    final sealed = rollupFor(db, month);
+    if (sealed != null) {
+      return HybridMonthReport(
+        report: sealed.report,
+        status: HybridStatus.sealed,
+        month: month,
+        clinicRows: sealed.clinicRows,
+      );
+    }
   }
 
   // داخلَ النافذةِ: حيٌّ.
@@ -198,7 +218,21 @@ HybridYearReport yearReportHybrid(
   for (var i = 0; i < 12; i++) {
     final m = '$year-${'${i + 1}'.padLeft(2, '0')}';
     MonthlyReport rep;
-    if (_isHotMonth(m)) {
+    if (rollupsEnabled && !isMonthComplete(db, m)) {
+      final sealed = rollupFor(db, m);
+      if (sealed == null) {
+        // تغطيةٌ ناقصةٌ بلا لقطة: لا نجمع شهراً حياً ناقصاً في إجماليِّ السنة.
+        _scheduleSealing(db);
+        return HybridYearReport(
+          report: null,
+          status: HybridStatus.updating,
+          year: year,
+          missingMonths: [m],
+        );
+      }
+      rep = sealed.report;
+      usedSealed = true;
+    } else if (_isHotMonth(m)) {
       rep = liveComputer(m);
     } else {
       final rollup = rollupFor(db, m);

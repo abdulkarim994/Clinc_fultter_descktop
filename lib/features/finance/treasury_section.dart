@@ -37,7 +37,9 @@ import 'money_tables.dart'
         scopedDebtReadsProvider,
         scopedMonthReadsProvider;
 import 'scoped_money_reads.dart' show prosCaseLinkTables;
-import 'coverage_banner.dart' show coverageBannerFor;
+import 'coverage_banner.dart'
+    show IncompleteTotal, coverageBannerFor, kickFinancialFetch;
+import 'total_guard.dart';
 import 'treasury_logic.dart';
 import 'treasury_tables.dart';
 
@@ -103,7 +105,14 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
     final frozenTot = frozenTotalsForMonth(cfg170, s.month);
 
     // م480 — حارسُ التغطيةِ للشهرِ المعروضِ.
-    final coverageBanner = coverageBannerFor(ref, s.month, s.month, () {});
+    final guard = assessMoneyRange(repos.db, s.month, s.month);
+    final coverageBanner = coverageBannerFor(
+      ref,
+      s.month,
+      s.month,
+      () => kickFinancialFetch(ref, s.month, s.month),
+    );
+    String shown(num v) => moneyTotalText(guard, '${n(v)} $cur');
 
     return ListView(
       key: const Key('treasury-main'),
@@ -136,7 +145,12 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
         if (coverageBanner != null) coverageBanner,
         const SizedBox(height: 12),
 
-        if (_totalsView)
+        if (!guard.isFinal)
+          IncompleteTotal(
+            assessment: guard,
+            onFetch: () => kickFinancialFetch(ref, s.month, s.month),
+          )
+        else if (_totalsView)
           // ── وضع «الإجمالي»: الجدول الواحد ────────────────────────────
           TreasuryTotalsTable(
             month: s.month,
@@ -165,7 +179,9 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
               icon: Icons.apartment_rounded,
               label: cli,
               value: det
-                  ? '${n(clinicCash(s, cli) + clinicXfer(s, cli) + clinicProsTotalPaid(s, cli))} $cur'
+                  ? shown(clinicCash(s, cli) +
+                      clinicXfer(s, cli) +
+                      clinicProsTotalPaid(s, cli))
                   : '—',
               onTap: () => _openDetail(context, s, 'c:$cli'),
             ),
@@ -179,7 +195,9 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
               icon: Icons.history_rounded,
               label: '$cli (مؤرشفة)',
               value: det
-                  ? '${n(clinicCash(s, cli) + clinicXfer(s, cli) + clinicProsTotalPaid(s, cli))} $cur'
+                  ? shown(clinicCash(s, cli) +
+                      clinicXfer(s, cli) +
+                      clinicProsTotalPaid(s, cli))
                   : '—',
               onTap: () => _openDetail(context, s, 'c:$cli'),
             ),
@@ -193,7 +211,10 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
               icon: Icons.lock_outline_rounded,
               label: '${f.clinic} 🔒 (محذوفة)',
               value: det
-                  ? '${n(jsNumOr0(f.fields['cash']) + jsNumOr0(f.fields['xfer']) + jsNumOr0(f.fields['prosCash']) + jsNumOr0(f.fields['prosXfer']))} $cur'
+                  ? shown(jsNumOr0(f.fields['cash']) +
+                      jsNumOr0(f.fields['xfer']) +
+                      jsNumOr0(f.fields['prosCash']) +
+                      jsNumOr0(f.fields['prosXfer']))
                   : '—',
               onTap: () => _showFrozenDetail(context, f, cur),
             ),
@@ -206,7 +227,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
               key: const Key('tr2-row-anal'),
               icon: Icons.biotech_rounded,
               label: 'إيراد التحاليل الثلاثية',
-              value: det ? '${n(anal.cash + anal.transfer)} $cur' : '—',
+              value: det ? shown(anal.cash + anal.transfer) : '—',
               color: GlassColors.of(context).green,
               onTap: () => _openDetail(context, s, 'anal'),
             ),
@@ -216,7 +237,10 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
             key: const Key('tr2-row-exp'),
             icon: Icons.receipt_long_rounded,
             label: 'المصروفات',
-            value: det ? '${n(ex.total)} $cur' : '—',
+            value: det
+                ? moneyTotalText(
+                    assessExpenseMonth(repos.db, s.month), '${n(ex.total)} $cur')
+                : '—',
             color: GlassColors.of(context).red,
             onTap: () => _openDetail(context, s, 'exp'),
           ),

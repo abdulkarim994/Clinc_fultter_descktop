@@ -10,7 +10,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
-import '../../app/providers.dart' show syncEngineProvider;
+import '../../app/providers.dart' show reposProvider, syncEngineProvider;
+import 'coverage_banner.dart' show IncompleteTotal;
+import 'total_guard.dart';
 
 /// حالةُ العرض: `unpaid` (الافتراضيُّ)، `paid`، `all`.
 final debtsStatusFilterProvider =
@@ -232,9 +234,20 @@ class DebtsRangeBadge extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!debtsRangeActive(from, to)) return const SizedBox.shrink();
+    final db = ref.watch(reposProvider).db;
+    if (!debtsRangeActive(from, to)) {
+      final life = assessDebtsLifetime(db);
+      if (life.isFinal) return const SizedBox.shrink();
+      return IncompleteTotal(
+        assessment: life,
+        compact: true,
+      );
+    }
     final cloud = ref.watch(debtsCloudProvider);
     final key = '$from|$to';
+    final range = assessDebtsRange(db, from, to);
+    final partial =
+        !range.isFinal || (cloud.key == key && (cloud.hasMore || cloud.busy));
     return Container(
       key: const Key('debts-range-badge'),
       margin: const EdgeInsets.only(bottom: 8),
@@ -254,10 +267,12 @@ class DebtsRangeBadge extends ConsumerWidget {
           Expanded(
             child: Text(
               cloud.busy
-                  ? 'النطاق $from → $to — جارٍ الجلبُ من السحابة…'
-                  : (cloud.key == key && cloud.rows > 0)
-                      ? 'النطاق $from → $to — جُلبت ${cloud.rows} من السحابة'
-                      : 'النطاق $from → $to',
+                  ? 'النطاق $from → $to — جارٍ الجلب، القائمة ليست إجمالي الفترة'
+                  : partial
+                      ? 'النطاق $from → $to — جزئي ويحتاج جلب، ليس إجمالي الفترة'
+                      : (cloud.key == key && cloud.rows > 0)
+                          ? 'النطاق $from → $to — جُلبت ${cloud.rows} من السحابة'
+                          : 'النطاق $from → $to',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 11.5),

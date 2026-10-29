@@ -12,6 +12,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../finance/total_guard.dart';
 import '../../core/display_prefs.dart'
     show appDigits, formatClock, kPeriodCutoffHour;
 import '../../core/utils/js_compat.dart' show getCurrentDate;
@@ -184,6 +185,11 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
               date: day,
               tot: tot,
               cur: cur,
+              moneyFinal: assessMoneyRange(
+                ref.watch(reposProvider).db,
+                day.length >= 7 ? day.substring(0, 7) : day,
+                day.length >= 7 ? day.substring(0, 7) : day,
+              ).isFinal,
               showExpenses: _showExpenses,
               closed: _isDayClosed(day),
               // م359 — الهالةُ على حافة البطاقة نفسِها.
@@ -1215,6 +1221,10 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       ),
     );
     final n = formatNumber;
+    final shiftYm = today.length >= 7 ? today.substring(0, 7) : today;
+    final shiftGuard =
+        assessMoneyRange(ref.read(reposProvider).db, shiftYm, shiftYm);
+    String sumText(num v) => shiftGuard.isFinal ? n(v) : 'غير مكتمل';
     final cfg = ref.read(appConfigProvider);
     final now = DateTime.now();
     try {
@@ -1244,10 +1254,10 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                 n(r.remaining),
               ],
         ],
-        totalPaid: n(tot.paid),
-        cashPaid: n(tot.paidBy['كاش'] ?? 0),
-        transferPaid: n(tot.paidBy['تحويل'] ?? 0),
-        debtRemaining: n(tot.remaining),
+        totalPaid: sumText(tot.paid),
+        cashPaid: sumText(tot.paidBy['كاش'] ?? 0),
+        transferPaid: sumText(tot.paidBy['تحويل'] ?? 0),
+        debtRemaining: sumText(tot.remaining),
         expenseRows: [
           for (final r in rows)
             if (r.isExpense)
@@ -1260,11 +1270,11 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
                 n(r.value),
               ],
         ],
-        expenseTotal: n(tot.expense),
-        expenseCash: n(tot.expenseBy['كاش'] ?? 0),
-        expenseTransfer: n(tot.expenseBy['تحويل'] ?? 0),
-        drawerCash: n(tot.netOf('كاش')),
-        drawerTransfer: n(tot.netOf('تحويل')),
+        expenseTotal: sumText(tot.expense),
+        expenseCash: sumText(tot.expenseBy['كاش'] ?? 0),
+        expenseTransfer: sumText(tot.expenseBy['تحويل'] ?? 0),
+        drawerCash: sumText(tot.netOf('كاش')),
+        drawerTransfer: sumText(tot.netOf('تحويل')),
         unattributedNote: orphan == 0
             ? ''
             : 'ملاحظة: باليوم ${formatNumber(orphan)} صف بلا هوية مُدخِل '
@@ -1392,6 +1402,11 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
   /// توليد تقرير اليوم (كل اليوم بلا فلاتر) وقفله وفتح الطباعة/المشاركة.
   Future<void> _closeDayAndPrint(String today) async {
     final repos = ref.read(reposProvider);
+    final closeYm = today.length >= 7 ? today.substring(0, 7) : today;
+    if (!assessMoneyRange(repos.db, closeYm, closeYm).isFinal) {
+      _snack('لا يُقفل اليوم — إجمالي الفترة غير مكتمل ويحتاج جلب');
+      return;
+    }
     // م114 — التقرير بأحدث ساعة أولاً (كالشاشة).
     // م262/ب-5 — المصدرُ المذكَّر بدل ثلاثِ قراءاتٍ كاملةٍ لكلِّ تقرير.
     // م470 — ومن **جداولِ اليوم نفسِها** التي يعرضها الدفتر (تكافؤُ م303
@@ -1865,11 +1880,15 @@ class _Header extends StatelessWidget {
     this.showExpenses = false,
     this.closed = false,
     this.armed = false,
+    this.moneyFinal = true,
   });
   final String date;
   final LedgerTotals tot;
   final String cur;
   final bool showExpenses;
+
+  /// حين تكون تغطيةُ شهرِ اليوم ناقصةً لا تُعرض مبالغُ الملخص كرقمٍ نهائي.
+  final bool moneyFinal;
 
   /// م104 — اليوم مُقفل (شارة في سطر العنوان).
   final bool closed;
@@ -1880,6 +1899,7 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final n = formatNumber;
+    String money(num v) => moneyFinal ? n(v) : 'غير مكتمل';
     // م356 — «الجمعة 4 سبتمبر» (والسنةُ فقط حين تختلف عن سنة اليوم).
     final today = getCurrentDate();
     final dayLabel = appDigits(ledgerDayLabel(date, today: today));
@@ -2020,21 +2040,21 @@ class _Header extends StatelessWidget {
             children: [
               stat(
                 'الإجمالي (المدفوع)',
-                '${n(tot.paid)} $cur',
+                '${money(tot.paid)} $cur',
                 (GlassColors.active(context)
                     ? GlassColors.of(context).green
                     : const Color(0xFF7BE3AE)),
                 grand: true,
               ),
               const SizedBox(width: 8),
-              stat('كاش', n(tot.paidBy['كاش'] ?? 0), Colors.white),
+              stat('كاش', money(tot.paidBy['كاش'] ?? 0), Colors.white),
               const SizedBox(width: 8),
-              stat('تحويل', n(tot.paidBy['تحويل'] ?? 0), Colors.white),
+              stat('تحويل', money(tot.paidBy['تحويل'] ?? 0), Colors.white),
               if (!showExpenses) ...[
                 const SizedBox(width: 8),
                 stat(
                   'الدين',
-                  n(tot.remaining),
+                  money(tot.remaining),
                   tot.remaining > 0
                       ? (GlassColors.active(context)
                             ? GlassColors.of(context).red
@@ -2057,21 +2077,21 @@ class _Header extends StatelessWidget {
               children: [
                 stat(
                   'المصروف',
-                  n(tot.expense),
+                  money(tot.expense),
                   (GlassColors.active(context)
                       ? GlassColors.of(context).red
                       : const Color(0xFFF6B4B4)),
                 ),
                 stat(
                   'مصروف كاش',
-                  n(tot.expenseBy['كاش'] ?? 0),
+                  money(tot.expenseBy['كاش'] ?? 0),
                   (GlassColors.active(context)
                       ? GlassColors.of(context).red
                       : const Color(0xFFF6B4B4)),
                 ),
                 stat(
                   'مصروف تحويل',
-                  n(tot.expenseBy['تحويل'] ?? 0),
+                  money(tot.expenseBy['تحويل'] ?? 0),
                   (GlassColors.active(context)
                       ? GlassColors.of(context).red
                       : const Color(0xFFF6B4B4)),
@@ -2082,9 +2102,9 @@ class _Header extends StatelessWidget {
             // ── صف الصافي بعد خصم المصروف: الإجمالي | كاش | تحويل ──
             Row(
               children: [
-                stat('الصافي (بعد الخصم)', '${n(tot.net)} $cur', Colors.white),
-                stat('صافي كاش', n(tot.netOf('كاش')), Colors.white),
-                stat('صافي تحويل', n(tot.netOf('تحويل')), Colors.white),
+                stat('الصافي (بعد الخصم)', '${money(tot.net)} $cur', Colors.white),
+                stat('صافي كاش', money(tot.netOf('كاش')), Colors.white),
+                stat('صافي تحويل', money(tot.netOf('تحويل')), Colors.white),
               ],
             ),
           ],
