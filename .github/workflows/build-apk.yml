@@ -9,6 +9,11 @@
 name: بناء APK
 
 on:
+  # فرع build/** يشغّل البناء تلقائياً — يُغني عن workflow_dispatch قبل
+  # دمج الملف في الفرع الافتراضي (GitHub لا يعرض تشغيلاً يدوياً لسير عمل
+  # غير موجود على main).
+  push:
+    branches: ['build/**']
   workflow_dispatch:
     inputs:
       mode:
@@ -57,6 +62,7 @@ jobs:
           DENTAL_DEV_KEY_PASSWORD: ci-not-a-real-password
         run: |
           set -euo pipefail
+          MODE="${{ inputs.mode || 'debug' }}"
           COMMON=(
             --dart-define=SUPABASE_URL="${{ secrets.SUPABASE_URL }}"
             --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}"
@@ -65,7 +71,7 @@ jobs:
             --dart-define=COLD_FETCH="${{ secrets.COLD_FETCH }}"
             --dart-define=GOOGLE_WEB_CLIENT_ID="${{ secrets.GOOGLE_WEB_CLIENT_ID }}"
           )
-          if [ "${{ inputs.mode }}" = "release-trial" ]; then
+          if [ "$MODE" = "release-trial" ]; then
             flutter build apk --release -PtrialSuffix=true "${COMMON[@]}"
           else
             flutter build apk --debug "${COMMON[@]}"
@@ -76,7 +82,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: apk-${{ inputs.mode }}
+          name: apk-${{ inputs.mode || 'debug' }}
           path: build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
           retention-days: 7
