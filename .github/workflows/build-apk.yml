@@ -1,0 +1,82 @@
+# بناء APK مباشر — بلا بوابة تحليل/اختبار.
+#
+# الغرض: إنتاج حزمة قابلة للتنصيب عند الحاجة، دون انتظار سلسلة CI الكاملة.
+# (سلسلة ci.yml تبقى الحاجز الحقيقي للجودة قبل الدمج إلى main.)
+#
+# لماذا debug: المستودع لا يحوي android/key.properties بالتصميم (م68)،
+# وبناء release يفشل صراحةً بلا مفتاح. نسخة debug تُوقَّع بمفتاح debug
+# الافتراضي وبمعرّف com.dental.clinic.debug — تُنصَّب جانب التطبيق الأصلي.
+name: بناء APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'وضع البناء (debug أو release-trial)'
+        required: true
+        default: debug
+        type: choice
+        options: [debug, release-trial]
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.44.8'
+
+jobs:
+  apk:
+    name: بناء حزمة أندرويد
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: تثبيت الاعتماديات
+        run: flutter pub get
+
+      # م77: signingConfigs.create("dentalDev") يُنفَّذ وقت الضبط لا وقت
+      # الاستخدام، فيرمي إن غاب المتغيّران — حتى لبناء debug. القيم وهمية
+      # عمداً: المخزن dental_dev.jks خارج المستودع، فالسقوط إلى توقيع
+      # debug الافتراضي هو المسار الفعلي هنا.
+      - name: بناء الحزمة
+        env:
+          DENTAL_DEV_STORE_PASSWORD: ci-not-a-real-password
+          DENTAL_DEV_KEY_PASSWORD: ci-not-a-real-password
+        run: |
+          set -euo pipefail
+          COMMON=(
+            --dart-define=SUPABASE_URL="${{ secrets.SUPABASE_URL }}"
+            --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}"
+            --dart-define=R2_WORKER="${{ secrets.R2_WORKER }}"
+            --dart-define=PHONE_IDENTITY="${{ secrets.PHONE_IDENTITY }}"
+            --dart-define=COLD_FETCH="${{ secrets.COLD_FETCH }}"
+            --dart-define=GOOGLE_WEB_CLIENT_ID="${{ secrets.GOOGLE_WEB_CLIENT_ID }}"
+          )
+          if [ "${{ inputs.mode }}" = "release-trial" ]; then
+            flutter build apk --release -PtrialSuffix=true "${COMMON[@]}"
+          else
+            flutter build apk --debug "${COMMON[@]}"
+          fi
+
+      - name: عرض الناتج
+        run: ls -lh build/app/outputs/flutter-apk/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ inputs.mode }}
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+          retention-days: 7
