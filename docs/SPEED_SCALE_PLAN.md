@@ -8,6 +8,38 @@
 
 ---
 
+## تعليمات مباشرة للوكيل الذي سينفّذ الخطة
+
+هذه الفقرة هي عقد التنفيذ وليست اقتراحاً:
+
+1. **التطبيق Flutter/Dart حصراً.** لا تنشئ Vue component ولا CSS shimmer ولا تعدّل أي مشروع Vue؛ ذكر Vue في الطلب الأول كان خطأً صححه المالك.
+2. ابدأ من `implementation/speed-scale-v2` (أساسه `feat/speed-scale@a5645bc` ومعه هذه الوثيقة فقط).
+3. **لا تدمج فروع `agent/ss-*`.** هذه فروع WIP تركتها جلسات أُلغيت قبل المراجعة/التحليل، وقد تحتوي شيفرة غير مكتملة. يجوز قراءتها كأفكار فقط، ثم كتابة تنفيذ مُراجع على فرع جديد.
+4. نفّذ المراحل 1–8 في §7 **بالتسلسل**؛ لا تجمع المال والمزامنة والواجهة في commit واحد.
+5. لكل مرحلة: commit مستقل، migration additive، feature flag/rollback، واختبارات صغيرة مستهدفة.
+6. **ممنوع توليد أو تشغيل 100k/مليون/10 ملايين سجل.** الاختبارات الوظيفية 100–2,000 صف، قياس سريع 10k افتراضياً و25k سقفاً يدوياً.
+7. لا تنشر migration إلى Supabase ولا Worker إلى Cloudflare ولا تدفع إلى `main` تلقائياً. اكتب ملفات migration/rollback وقدّم أوامر التحقق، واترك النشر لقرار المالك.
+8. لا تغيّر معادلة مالية أو rounding أو سياسة إخلاء أو عملة قبل حسم الأسئلة المفتوحة في §11. عند الحاجة، أضف compatibility path/feature flag بدلاً من التخمين.
+9. لا تعتبر المرحلة مكتملة إذا كان الفرق المالي غير صفر، أو cursor قد يتخطى صفاً، أو لا يوجد rollback عملي.
+10. لا تستخدم Skeleton لإخفاء synchronous UI stall؛ انقل العمل الثقيل أولاً ثم اربط Skeleton بحالة async حقيقية.
+
+### تسليم الوكيل المطلوب بعد كل مرحلة
+
+- ملخص ما تغير ولماذا.
+- قائمة الملفات والمهاجرات.
+- الاختبارات الصغيرة التي شُغلت ونتائجها.
+- ما لم يُختبر ولماذا.
+- مخاطر التوافق والتراجع.
+- commit hash منفصل للمرحلة.
+
+### الحالة الحالية قبل التنفيذ
+
+- لا توجد أي مرحلة من 1–8 مدمجة في `implementation/speed-scale-v2`.
+- الموجود الموثوق على هذا الفرع هو ملف الخطة فقط.
+- فروع WIP المعزولة ليست ناتجاً مقبولاً ولا مرجعاً تنفيذياً نهائياً.
+
+---
+
 ## 0. نطاق الفحص والحقائق التي يجب تثبيتها قبل أي تنفيذ
 
 ### 0.1 الفرع ونقطة المقارنة
@@ -16,9 +48,9 @@
 - التغييرات التراكمية واسعة وليست «تحسين سرعة» فقط: تشمل العزل متعدد العيادات، المزامنة، البحث، نافذة التخزين المحلي، تقارير المال، R2، اختبارات ومهاجرات خادم.
 - لم يُنفذ في هذا الفحص أي بناء أو اختبار Runtime؛ بيئة الفحص الحالية لا تحتوي Flutter/Dart SDK. لذلك كل حكم أدناه هو **حكم كود ومخطط**، وأي رقم أداء غير موثق بنتيجة محفوظة يعامل كهدف أو تعليق في الكود، لا كقياس أعيد إثباته الآن.
 
-### 0.2 تعارض التقنية في وصف المهمة
+### 0.2 التقنية الفعلية — قرار محسوم
 
-الفرع المحدد ليس مشروع Vue/Capacitor. هو مشروع **Flutter/Dart** صريح:
+أكد المالك أن ذكر Vue/Capacitor في الطلب الأول كان خطأً. الفرع مشروع **Flutter/Dart** صريح:
 
 - اسم المشروع `dental_clinic_flutter` واعتماد Flutter/Riverpod/SQLite موجود في `pubspec.yaml:1-2,30-43`.
 - بيانات Flutter تسجل منصتي Android وWindows في `.metadata:1-23`.
@@ -26,7 +58,7 @@
 - Windows ينشئ `flutter::DartProject` في `windows/runner/main.cpp:1-25`.
 - لا توجد في الشجرة `package.json` أو `capacitor.config.*` أو ملفات `*.vue`.
 
-بعض التعليقات تقول إن الشيفرة نُقلت من Vue وإن قاعدة البيانات متوافقة مع النسخة القديمة (`lib/data/db/schema_sql.dart:1-10`)، كما أن معرّف Android بقي معرّف تطبيق Capacitor القديم لأغراض الترقية (`android/app/build.gradle.kts:25-30`). لكن **الكود الذي سيُعدّل في هذا الفرع Flutter**؛ لذلك لا يمكن تطبيق «مكوّن Vue بـCSS فقط» داخل هذا الفرع. يعرض §5 مواصفة Flutter القابلة للتنفيذ، ثم مواصفة Vue/CSS **مشروطة** إذا كان مصدر Vue موجوداً في فرع أو مستودع آخر.
+بعض التعليقات تقول إن الشيفرة نُقلت من نسخة Vue قديمة وإن قاعدة البيانات متوافقة معها (`lib/data/db/schema_sql.dart:1-10`)، كما أن معرّف Android بقي معرّف تطبيق Capacitor القديم لأغراض الترقية (`android/app/build.gradle.kts:25-30`). هذا **توافق legacy فقط**؛ كل تنفيذ جديد في هذه الخطة Flutter/Dart، ومواصفة Skeleton في §5 Flutter فقط.
 
 ### 0.3 تعارض حالة مهاجرات الخادم
 
@@ -875,73 +907,6 @@ DentshineSkeleton(
 - ألوان من `ColorScheme` ودعم `AlignmentDirectional`/RTL.
 - تأخير 180ms يبدأ عند I/O الحقيقي؛ ليس عند debounce.
 
-## 5.3 مواصفة Vue/CSS المشروطة
-
-هذه ليست قابلة للإضافة إلى الفرع الحالي، لكنها تلبي العقد إذا زُوّد مصدر Vue الصحيح.
-
-**Props:** `variant`, `count`, `width`, `height`, `radius`, `animated`, `delayMs=180`, `ariaLabel`; ويقص `count` المتحرك CSS إلى 8 عبر `:nth-child(-n+8)`.
-
-```css
-.sk {
-  --sk-base: #e8ebef;
-  --sk-hi: rgba(255,255,255,.48);
-  position: relative;
-  overflow: hidden;
-  inline-size: var(--sk-w);
-  block-size: var(--sk-h);
-  border-radius: var(--sk-r, 10px);
-  background: var(--sk-base);
-  opacity: 0;
-  animation: sk-reveal 1ms linear 180ms both;
-}
-
-.sk::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent, var(--sk-hi), transparent);
-  transform: translate3d(-110%, 0, 0);
-  opacity: .55;
-}
-
-.sk-list > .sk:nth-child(-n + 8)::after {
-  animation: sk-sweep 1.35s ease-in-out 180ms infinite;
-}
-
-.sk-list > .sk:nth-child(n + 9)::after { content: none; }
-
-[dir="rtl"] .sk::after { transform: translate3d(110%, 0, 0); }
-[dir="rtl"] .sk-list > .sk:nth-child(-n + 8)::after {
-  animation-name: sk-sweep-rtl;
-}
-
-@keyframes sk-reveal { to { opacity: 1; } }
-@keyframes sk-sweep {
-  0%   { transform: translate3d(-110%,0,0); opacity: .30; }
-  55%  { opacity: .60; }
-  100% { transform: translate3d(110%,0,0); opacity: .30; }
-}
-@keyframes sk-sweep-rtl {
-  0%   { transform: translate3d(110%,0,0); opacity: .30; }
-  55%  { opacity: .60; }
-  100% { transform: translate3d(-110%,0,0); opacity: .30; }
-}
-
-@media (prefers-color-scheme: dark) {
-  .sk { --sk-base: #252a31; --sk-hi: rgba(255,255,255,.10); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sk, .sk::after { animation: none !important; opacity: 1; }
-  .sk::after { content: none; }
-}
-.app-hidden .sk::after { animation-play-state: paused !important; }
-```
-
-ملاحظتان إلزاميتان:
-
-1. `animation-delay:180ms` يضمن أن إزالة العنصر قبل المهلة تمنع الوميض بلا Timer JavaScript.
-2. CSS وحده لا يستطيع اختيار `document.hidden`. الضمان الصريح للإيقاف يحتاج class `.app-hidden` من lifecycle event واحد (ليس timer)، أو قبول throttling الخاص بالـWebView. هذا سؤال قرار لا يجوز إخفاؤه.
-
 **معيار Skeleton:** CPU إضافي ≤5% من نواة واحدة على الجهاز الضعيف، ≤8 عناصر متحركة، صفر frame >50ms بسبب الحركة، وفرق layout قبل/بعد =0 logical px.
 
 ---
@@ -1225,24 +1190,30 @@ WHERE entity='patients' AND NOT _deleted;
 
 ## 11. أسئلة مفتوحة تحتاج قرار المالك قبل التنفيذ
 
-1. **أين مصدر Vue/Capacitor المطلوب؟** هل الوصف قديم والهدف الآن Flutter، أم يوجد فرع/مستودع آخر يجب فحصه؟ لا يمكن تنفيذ Vue/CSS على هذا الفرع.
-2. هل `Dentaldk` يحمل فعلياً migrations `0110–0132`؟ نحتاج إذناً لجرد read-only وحفظ hashes قبل أي خطة نشر.
-3. ما العملة/العملات؟ هل المنزلتان ثابتتان دائماً، أم نحتاج minor exponent حسب العملة؟
-4. هل تقريب حصة الطبيب الشهرية إلى **دينار كامل** في `getMonthlyReport` قرار أعمال مقصود (`lib/features/finance/profits_logic.dart:144-152`) أم إرث يجب تحويله إلى قرش؟
-5. هل يُسمح بفرض حد أدنى لنسخة العميل، أم يجب دعم Vue/نسخ APK قديمة تكتب decimal بلا minor مدة طويلة؟ وما مدة dual-write؟
-6. هل نافذة 6 أشهر المحلية قرار نهائي لكل الأجهزة، أم تريد الاحتفاظ بملايين السجلات محلياً أيضاً؟ الهدفان مختلفان جذرياً في disk/startup.
-7. عند فتح تاريخ أقدم offline: هل المطلوب summary فقط، أم كل السجلات الخام والصور؟
-8. البحث داخل عيادة: هل الـ20 نتيجة لكل العيادة المختارة أم عبر الحساب كله ثم filter؟ أوصي بالأول.
-9. للاستعلام من حرف/حرفين: هل تقبل prefix فقط، أم contains كامل رغم كلفته وضجيجه؟
-10. ما threshold التشابه المطلوب (`pg_trgm` حالياً 0.3 في `supabase/migrations/0110_search_patients_v2.sql:166-185`)، وهل fuzzy يدخل دائماً أم فقط إذا قل exact/prefix/contains عن 20؟
-11. هل يمكن إنشاء thumb object إضافي في R2 (تكلفة تخزين طفيفة)، أم يجب توليده عبر Cloudflare Image Resizing عند الطلب؟
-12. هل تقبل summary stale لحظات مع علامة «جارٍ التحديث»، أم يجب أن يحجب فتح الشاشة حتى rebuild؟
-13. هل server-side money compute مسموح بعد تسريعه واختبار SQL الحقيقي، أم تريد أن يبقى العميل وحده مصدر الملخص؟
-14. هل أجهزة Android 32-bit ضمن الدعم؟ وصفة arm64-only الحالية تستبعدها (`docs/handover/03-BUILD_APK_AND_WINDOWS_AR.md:37-49`).
-15. ما الأجهزة الضعيفة الفعلية لدى العيادات (موديل/Android/RAM) وما أبطأ جهاز Windows؟ الأهداف أعلاه تحتاج اعتماداً أو استبدالاً بهذه الأجهزة.
-16. CSS-only يَعجز عن ضمان pause عند `document.hidden` بلا lifecycle class. هل تقبل class event بلا timers، أم نعتمد throttling المتصفح فقط؟
-17. هل الإلغاء/المسامحة يجب أن يكونا immutable reversal events لأغراض المحاسبة والتدقيق، أم يسمح بتعديل الصف الأصلي مع audit؟ أوصي بالأحداث العكسية.
-18. ما مدة الاحتفاظ بـdead letters وraw financial events وreconciliation reports؟
+### قرارات حُسمت
+
+- التطبيق Flutter/Dart؛ لا Vue/CSS.
+- اختبارات 100k/مليون/10 ملايين ملغاة؛ الاختبارات صغيرة ومحدودة كما في §8–§9.
+- فروع WIP الملغاة لا تُدمج تلقائياً.
+
+### ما بقي مفتوحاً
+
+1. هل `Dentaldk` يحمل فعلياً migrations `0110–0132`؟ نحتاج جرداً read-only وحفظ hashes قبل أي نشر.
+2. ما العملة/العملات؟ هل المنزلتان ثابتتان دائماً، أم نحتاج minor exponent حسب العملة؟
+3. هل تقريب حصة الطبيب الشهرية إلى **دينار كامل** في `getMonthlyReport` قرار أعمال مقصود (`lib/features/finance/profits_logic.dart:144-152`) أم إرث يجب تحويله إلى قرش؟
+4. هل يُسمح بفرض حد أدنى لنسخة العميل، أم يجب دعم نسخ APK القديمة التي تكتب decimal بلا minor؟ وما مدة dual-write؟
+5. هل نافذة 6 أشهر المحلية قرار نهائي لكل الأجهزة، أم تريد الاحتفاظ بتاريخ محلي كامل؟ الهدفان مختلفان جذرياً في disk/startup.
+6. عند فتح تاريخ أقدم offline: هل المطلوب summary فقط، أم كل السجلات الخام والصور؟
+7. البحث داخل عيادة: هل الـ20 نتيجة لكل العيادة المختارة أم عبر الحساب كله ثم filter؟ أوصي بالأول.
+8. للاستعلام من حرف/حرفين: هل تقبل prefix فقط، أم contains كامل رغم كلفته وضجيجه؟
+9. ما threshold التشابه المطلوب (`pg_trgm` حالياً 0.3 في `supabase/migrations/0110_search_patients_v2.sql:166-185`)، وهل fuzzy يدخل دائماً أم فقط إذا قل exact/prefix/contains عن 20؟
+10. هل يمكن إنشاء thumb object إضافي في R2 (تكلفة تخزين طفيفة)، أم يجب توليده عبر Cloudflare Image Resizing عند الطلب؟
+11. هل تقبل summary stale لحظات مع علامة «جارٍ التحديث»، أم يجب أن يحجب فتح الشاشة حتى rebuild؟
+12. هل server-side money compute مسموح بعد تسريعه واختبار SQL الحقيقي، أم تريد أن يبقى العميل وحده مصدر الملخص؟
+13. هل أجهزة Android 32-bit ضمن الدعم؟ وصفة arm64-only الحالية تستبعدها (`docs/handover/03-BUILD_APK_AND_WINDOWS_AR.md:37-49`).
+14. ما الأجهزة الضعيفة الفعلية لدى العيادات (موديل/Android/RAM) وما أبطأ جهاز Windows؟ الأهداف أعلاه تحتاج اعتماداً أو استبدالاً بهذه الأجهزة.
+15. هل الإلغاء/المسامحة يجب أن يكونا immutable reversal events لأغراض المحاسبة والتدقيق، أم يسمح بتعديل الصف الأصلي مع audit؟ أوصي بالأحداث العكسية.
+16. ما مدة الاحتفاظ بـdead letters وraw financial events وreconciliation reports؟
 
 ---
 
