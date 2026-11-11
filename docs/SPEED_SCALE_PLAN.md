@@ -195,10 +195,17 @@
 ### مقترحات SQL (صياغة أولية — للتنفيذ لاحقاً)
 
 ```sql
--- 0133_search_phone_norm_index.sql (اختياري محلي+خادم)
--- خادم: عمود/تعبير norm_phone مفهرس إن لم يكن كافياً في 0110
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_patients_norm_phone
-  ON patients (user_id, (public.norm_phone(phone)));
+-- 0133_search_phone_norm_index.sql (خادم — فوق sync_rows فقط)
+-- ملاحظة: لا يوجد public.patients على Supabase؛ المرضى في sync_rows
+-- حيث entity = 'patients' (انظر 0110: idx_sync_rows_pat_phone_trgm).
+-- هذا المقترح btree/تعبير إضافي فقط إن أثبت EXPLAIN أن GIN trgm الحالي
+-- غير كافٍ لاستعلامات التساوي/البادئة على الهاتف بعد التطبيع.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_sync_rows_pat_phone_norm_btree
+  ON public.sync_rows (user_id, (public.norm_phone(payload->>'phone')))
+  WHERE entity = 'patients';
+
+-- محلي SQLite منفصل (ليس هجرة Supabase): فهرس على جدول patients المحلي
+-- CREATE INDEX IF NOT EXISTS idx_patients_phone_norm ON patients(...);
 
 -- 0134_money_month_compute_fast.sql
 -- إعادة كتابة/تقسيم compute_money_month لتبقى < statement_timeout
@@ -206,11 +213,12 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_patients_norm_phone
 
 -- 0135_money_reconcile_rpc.sql
 -- RPC يُرجع Σ قروش لشهر مغلق + بصمة للمقارنة مع الجهاز
+-- التجميع من sync_rows (records/debts/expenses/prosthetics) لا من جداول منفصلة
 CREATE OR REPLACE FUNCTION public.money_month_cents_sum(p_month text)
 RETURNS TABLE(clinic_key text, cents bigint, fp text)
 LANGUAGE sql
 STABLE
-AS $$ /* تجميع بالقروش فقط — لا صفوف خام للعميل */ $$;
+AS $$ /* تجميع بالقروش فقط من sync_rows — لا صفوف خام للعميل */ $$;
 
 -- 0136_payment_idempotency.sql
 -- دفتر client_op_id على مستوى المستأجر لمنع تكرار الدفعة
@@ -228,7 +236,7 @@ CREATE TABLE IF NOT EXISTS public.applied_client_ops (
 
 | تغيير | توافق |
 |---|---|
-| فهرس هاتف مطبَّع / عمود مُولَّد | خلفي؛ يُبنى عند الترقية |
+| فهرس هاتف مطبَّع على جدول `patients` المحلي (منفصل عن `sync_rows` الخادم) | خلفي؛ يُبنى عند الترقية |
 | تقييد LIMIT على استعلامات البحث | سلوك فقط |
 | أعمدة `*_cents INTEGER` لاحقاً | تحتاج نسخة بروتوكول — **بعد** قرار المالك |
 | تنظيف فهارس تعبير مكررة (`idx_records_income_date` vs `idx_records_jincome`) | آمن إن كانا متطابقين |
