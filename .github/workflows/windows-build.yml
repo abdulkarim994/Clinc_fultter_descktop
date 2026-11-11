@@ -8,7 +8,7 @@ name: بناء نسخة ويندوز (مباشر)
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/speed-scale]
   workflow_dispatch:
 
 jobs:
@@ -215,21 +215,39 @@ jobs:
           echo "signed=true" >> $GITHUB_OUTPUT
           echo "path=$out"  >> $GITHUB_OUTPUT
 
-      - name: بناء حزمة MSIX
+      - name: بناء حزمة MSIX (توقيع مع تراجع آمن)
+        id: msix
         shell: bash
         env:
           CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
+          set -e
           dart pub global activate msix
+
+          out="build/windows/x64/runner/Release"
+          mkdir -p "$out"
+
           if [ "${{ steps.cert.outputs.signed }}" = "true" ]; then
-            dart pub global run msix:create \
+            if dart pub global run msix:create \
               --certificate-path "${{ steps.cert.outputs.path }}" \
               --certificate-password "$CERT_PASS" \
-              --version "1.0.${BUILD_NUM}.0"
+              --version "1.0.${BUILD_NUM}.0"; then
+              echo "signed=true" >> "$GITHUB_OUTPUT"
+              echo "✓ حزمة MSIX موقّعة"
+            else
+              echo "::warning::فشل توقيع MSIX؛ سيُعاد إنشاء الحزمة من الصفر دون توقيع. لن تُسمّى النسخة الموقعة."
+              # لا نعيد استخدام أي حزمة جزئية قد تكون أُنشئت قبل فشل SignTool.
+              rm -f "$out"/*.msix
+              dart pub global run msix:create --version "1.0.${BUILD_NUM}.0"
+              echo "signed=false" >> "$GITHUB_OUTPUT"
+              echo "⚠ أُنشئت حزمة MSIX غير موقعة؛ يلزم الوثوق بشهادة مناسبة قبل التثبيت."
+            fi
           else
             dart pub global run msix:create --version "1.0.${BUILD_NUM}.0"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
-          ls -la build/windows/x64/runner/Release/*.msix
+
+          ls -la "$out"/*.msix
 
       - name: محو الشهادة من العامل
         if: always()
@@ -241,7 +259,7 @@ jobs:
         with:
           name: >-
             dental-windows-msix-${{ env.BUILD_NUM }}${{
-            steps.cert.outputs.signed == 'true' && '-signed' || '-UNSIGNED' }}
+            steps.msix.outputs.signed == 'true' && '-signed' || '-UNSIGNED' }}
           path: build/windows/x64/runner/Release/*.msix
           if-no-files-found: error
           retention-days: 14
