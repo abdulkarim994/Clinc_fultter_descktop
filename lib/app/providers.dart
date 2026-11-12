@@ -56,7 +56,7 @@ import '../data/sync/transport.dart';
 import '../features/appointments/appointments_tab.dart' show apptRevProvider;
 import '../features/auth/auth_service.dart';
 import '../features/auth/idle_lock.dart'
-    show storeLockVerifier, clearLockVerifier;
+    show storeLockVerifierOffUi, clearLockVerifier;
 import '../features/auth/pin_setup.dart' show hasPinVerifier;
 import '../features/records/tooth_notation.dart'
     show NotationSystem, notationSystemFromConfig;
@@ -988,7 +988,7 @@ class AuthController extends Notifier<AuthState> {
     final user = await ref
         .read(authServiceProvider)
         .login(email, password, remember: remember);
-    _afterSignIn(user, password);
+    await _afterSignIn(user, password);
   }
 
   /// م242 — ما بعد الدخول: تبديلُ الحساب، ومالكُ القاعدة، ومُتحقِّق
@@ -998,7 +998,7 @@ class AuthController extends Notifier<AuthState> {
   /// نسخُ هذه الكتلة هو بالضبط كيف يفترق التوأمان (§17-٣): لو سها أحدُ
   /// المسارين عن `_handleAccountSwitch` لبقيت بياناتُ حسابٍ سابقٍ ظاهرةً
   /// للحساب الجديد — وهي العلّةُ التي وُضعت هذه الكتلة أصلاً لمنعها.
-  void _afterSignIn(AuthUser user, String password) {
+  Future<void> _afterSignIn(AuthUser user, String password) async {
     _handleAccountSwitch(user.uid);
     final db = ref.read(localDbProvider);
     db.setOwnerUid(user.uid);
@@ -1010,7 +1010,7 @@ class AuthController extends Notifier<AuthState> {
     // للجميع (يُعيَّن إجبارياً عند تفعيل القفل/البصمة)، ولو كتب كلُّ
     // دخولٍ فوقه لانهار النموذج عند أول إعادة دخول. بلا رمزٍ يبقى
     // السلوك التاريخي حرفياً (توافق التنصيبات القائمة).
-    if (!hasPinVerifier(db)) storeLockVerifier(db, password);
+    if (!hasPinVerifier(db)) await storeLockVerifierOffUi(db, password);
     recordAudit(db, action: AuditAction.login);
     justLoggedIn = true;
     state = SignedIn(user);
@@ -1035,7 +1035,7 @@ class AuthController extends Notifier<AuthState> {
     final user = await ref
         .read(authServiceProvider)
         .confirmSignup(email: email, code: code, remember: remember);
-    _afterSignIn(user, password);
+    await _afterSignIn(user, password);
   }
 
   /// م243 — إعادةُ إرسال رمز التأكيد (المهلةُ مسؤوليةُ الواجهة).

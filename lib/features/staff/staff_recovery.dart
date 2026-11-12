@@ -175,15 +175,15 @@ Future<bool> showForgotPasswordDialog(
               });
               return;
             }
-            store.adminResetPassword(accountId, np1);
+            await store.adminResetPasswordAsync(accountId, np1);
             recordAudit(db,
                 action: 'staff.password.reset',
                 entity: 'staff',
                 entityId: accountId,
                 detail: {'via': 'cloud', 'username': username});
           } else {
-            final done =
-                store.resetPasswordWithRecovery(accountId, codeCtl.text, np1);
+            final done = await store.resetPasswordWithRecoveryAsync(
+                accountId, codeCtl.text, np1);
             if (!done) {
               setSt(() {
                 busy = false;
@@ -357,8 +357,8 @@ Future<bool> showForgotPasswordDialog(
 
   if (ok == true) {
     // رمز استردادٍ جديد بعد الاستهلاك — يُعرَض مرةً واحدة.
+    final fresh = await store.setRecoveryCodeAsync(accountId);
     if (context.mounted) {
-      final fresh = store.setRecoveryCode(accountId);
       await showRecoveryCodeDialog(context, fresh);
     }
     return true;
@@ -407,8 +407,8 @@ Future<bool> showEnableStaffSystemDialog(
           final store = StaffStore(ref.read(reposProvider).settings);
           final id = store.upsert(
               username: username, name: name, role: 'admin', active: true);
-          store.setPassword(id, p1.text);
-          final code = store.setRecoveryCode(id);
+          await store.setPasswordAsync(id, p1.text);
+          final code = await store.setRecoveryCodeAsync(id);
           recordAudit(ref.read(reposProvider).db,
               action: 'staff.setup',
               entity: 'staff',

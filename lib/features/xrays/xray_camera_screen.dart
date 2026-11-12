@@ -18,6 +18,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/widgets/bounded_memory_image.dart';
 import 'xray_review_screen.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -480,12 +481,15 @@ class _XrayCameraScreenState extends State<XrayCameraScreen> {
                                             child: ClipRRect(
                                               borderRadius:
                                                   BorderRadius.circular(8),
-                                              child: Image.memory(
-                                                shot.$2,
+                                              child: SizedBox(
                                                 width: 56,
                                                 height: 56,
-                                                fit: BoxFit.cover,
-                                                gaplessPlayback: true,
+                                                child: BoundedMemoryImage(
+                                                  shot.$2,
+                                                  logicalWidth: 56,
+                                                  fit: BoxFit.cover,
+                                                  gaplessPlayback: true,
+                                                ),
                                               ),
                                             ),
                                           ),
@@ -608,7 +612,9 @@ class _XrayCameraScreenState extends State<XrayCameraScreen> {
         onTap: () => Navigator.pop(ctx),
         child: InteractiveViewer(
           maxScale: 6,
-          child: Center(child: Image.memory(bytes)),
+          child: Center(
+            child: BoundedMemoryImage(bytes, maxDecodePx: 2048),
+          ),
         ),
       ),
     );

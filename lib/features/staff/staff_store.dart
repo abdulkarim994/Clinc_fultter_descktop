@@ -240,6 +240,18 @@ class StaffStore {
     });
   }
 
+  /// نفس [setPassword] والتجزئة خارج خيط الواجهة.
+  Future<void> setPasswordAsync(String id, String password) async {
+    final existing = settings.get(rowKey(id));
+    if (existing is! Map) return;
+    final hash = await hashPasswordOffUi(password);
+    settings.set(rowKey(id), {
+      ...Map<String, Object?>.from(existing),
+      'hash': hash,
+      'pwdAt': jsNow(),
+    });
+  }
+
   // ══ رمز الاسترداد (استعادة كلمة المرور المنسية) ══
   //
   //  كلمة المرور تحمي واجهة التطبيق فقط، لا تشفّر البيانات (مفتاح
@@ -280,6 +292,19 @@ class StaffStore {
     return raw;
   }
 
+  /// نفس [setRecoveryCode] والتجزئة خارج خيط الواجهة.
+  Future<String> setRecoveryCodeAsync(String id, [String? code]) async {
+    final raw = code ?? generateRecoveryCode();
+    final existing = settings.get(rowKey(id));
+    if (existing is! Map) return raw;
+    final hash = await hashPasswordOffUi(_normCode(raw));
+    settings.set(rowKey(id), {
+      ...Map<String, Object?>.from(existing),
+      'recovery': hash,
+    });
+    return raw;
+  }
+
   bool hasRecoveryCode(String id) {
     final v = settings.get(rowKey(id));
     return v is Map && '${v['recovery'] ?? ''}'.isNotEmpty;
@@ -292,6 +317,14 @@ class StaffStore {
     final stored = '${v['recovery'] ?? ''}';
     if (stored.isEmpty) return false;
     return verifyPassword(_normCode(code), stored);
+  }
+
+  Future<bool> verifyRecoveryCodeAsync(String id, String code) async {
+    final v = settings.get(rowKey(id));
+    if (v is! Map) return false;
+    final stored = '${v['recovery'] ?? ''}';
+    if (stored.isEmpty) return false;
+    return verifyPasswordOffUi(_normCode(code), stored);
   }
 
   /// إعادة تعيين كلمة المرور برمز الاسترداد. عند النجاح: تُضبط الجديدة،
@@ -311,6 +344,21 @@ class StaffStore {
     return true;
   }
 
+  Future<bool> resetPasswordWithRecoveryAsync(
+      String id, String code, String newPassword) async {
+    if (!await verifyRecoveryCodeAsync(id, code)) return false;
+    final un = normalizeUsername(
+        '${(settings.get(rowKey(id)) as Map?)?['username'] ?? ''}');
+    await setPasswordAsync(id, newPassword);
+    final existing = settings.get(rowKey(id));
+    if (existing is Map) {
+      final m = Map<String, Object?>.from(existing)..remove('recovery');
+      settings.set(rowKey(id), m);
+    }
+    if (un.isNotEmpty) _clearFails(un);
+    return true;
+  }
+
   /// إعادة تعيين كلمة مرور حسابٍ مباشرةً (بعد إثباتٍ خارجي: حسابٌ سحابي
   /// أو إدارةٌ أخرى وقّعت). يُبطل قفل المحاولات. المسؤولية على المستدعي
   /// في التحقق من الإذن قبل النداء.
@@ -318,6 +366,13 @@ class StaffStore {
     final un = normalizeUsername(
         '${(settings.get(rowKey(id)) as Map?)?['username'] ?? ''}');
     setPassword(id, newPassword);
+    if (un.isNotEmpty) _clearFails(un);
+  }
+
+  Future<void> adminResetPasswordAsync(String id, String newPassword) async {
+    final un = normalizeUsername(
+        '${(settings.get(rowKey(id)) as Map?)?['username'] ?? ''}');
+    await setPasswordAsync(id, newPassword);
     if (un.isNotEmpty) _clearFails(un);
   }
 
@@ -385,6 +440,35 @@ class StaffStore {
     _clearFails(username);
     // ترحيل شفاف للمغلفات القديمة عند أول دخول ناجح (نمط م68).
     if (needsRehash(hash)) setPassword('${u['id']}', password);
+    return StaffLoginResult(StaffLoginStatus.ok, user: u);
+  }
+
+  /// نفس [login] والتحقق خارج خيط الواجهة. الاختبارات تبقى على [login].
+  Future<StaffLoginResult> loginAsync(String username, String password) async {
+    final u = byUsername(username);
+    if (u == null) return const StaffLoginResult(StaffLoginStatus.notFound);
+    if (u['active'] == false) {
+      return const StaffLoginResult(StaffLoginStatus.inactive);
+    }
+    final s = _lockState(username);
+    final now = jsNow();
+    if (s.until > now) {
+      return StaffLoginResult(StaffLoginStatus.locked,
+          lockedForSeconds: ((s.until - now) / 1000).ceil());
+    }
+    final hash = '${u['hash'] ?? ''}';
+    final match =
+        hash.isNotEmpty && await verifyPasswordOffUi(password, hash);
+    if (!match) {
+      _registerFail(username);
+      final after = _lockState(username);
+      return StaffLoginResult(StaffLoginStatus.wrongPassword,
+          lockedForSeconds: after.until > now
+              ? ((after.until - now) / 1000).ceil()
+              : 0);
+    }
+    _clearFails(username);
+    if (needsRehash(hash)) await setPasswordAsync('${u['id']}', password);
     return StaffLoginResult(StaffLoginStatus.ok, user: u);
   }
 }

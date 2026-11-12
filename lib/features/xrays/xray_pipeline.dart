@@ -437,22 +437,29 @@ class XrayThumbRestorer {
   }
 
   Future<void> _restore(String key) async {
+    var wroteFull = false;
     try {
       // المصغرة أولاً؛ تراجعاً النسخة الكاملة (restoreThumbnailFromR2).
-      var thumb = await remote.fetchBytes(key, thumb: true);
-      if (thumb == null || thumb.isEmpty) {
-        final full = await remote.fetchBytes(key, thumb: false);
-        if (full == null || full.isEmpty) {
+      var payload = await remote.fetchBytes(key, thumb: true);
+      var missingThumb = payload == null || payload.isEmpty;
+      if (missingThumb) {
+        payload = await remote.fetchBytes(key, thumb: false);
+        if (payload == null || payload.isEmpty) {
           throw Exception('empty');
         }
-        // النسخة الكاملة تُحفظ للملف المحلي وتُولَّد منها مصغرة
-        // (_generateThumbIfMissing).
-        store.writeFileBytes(key, full);
-        thumb = full;
       }
-      store.writeThumbBytes(key, thumb);
+      // القرار قبل أي كتابة: صورة كبيرة (ولو صغر ملفها) تُصغَّر،
+      // وحمولة كبيرة ليست صورة لا تُحفظ في الخزنة.
+      final plan = await runXrayThumbPlan(payload);
+      if (plan == null) throw Exception('not an image');
+      if (missingThumb || plan.$2) {
+        store.writeFileBytes(key, payload);
+        wroteFull = true;
+      }
+      store.writeThumbBytes(key, plan.$1);
       _failedAt.remove(key);
     } catch (_) {
+      if (wroteFull) store.deleteFile(key);
       _failedAt[key] = _now();
     } finally {
       _inFlight.remove(key);

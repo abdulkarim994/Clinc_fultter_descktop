@@ -734,12 +734,6 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
           );
   }
 
-  TextStyle _head() => TextStyle(
-    fontSize: 11,
-    fontWeight: FontWeight.w800,
-    color: GlassColors.of(context).strong,
-  );
-
   TextStyle _headBlue() => const TextStyle(
     fontSize: 11,
     fontWeight: FontWeight.w800,

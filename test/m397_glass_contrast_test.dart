@@ -7,6 +7,7 @@ import 'dart:math' as math;
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/theme/app_theme.dart';
+import 'package:dental_clinic_flutter/core/widgets/bounded_memory_image.dart';
 import 'package:dental_clinic_flutter/core/theme/phone_glass_theme.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
@@ -253,10 +254,11 @@ void main() {
       _allTextContrast(tester, find.byKey(const Key('xe-items-grid')));
       final item = find.byKey(const Key('xe-item-$_imageKey'));
       expect(_fill(_tile(tester, item)), colors.surface);
-      final thumbnail = tester.widget<Image>(
-        find.byKey(const Key('xe-thumb-$_imageKey')),
-      );
-      final originalBytes = (thumbnail.image as MemoryImage).bytes;
+      final originalBytes = tester
+          .widget<BoundedMemoryImage>(
+            find.byKey(const Key('xe-thumb-$_imageKey')),
+          )
+          .bytes;
       await tester.longPress(item);
       await _frames(tester);
       _allTextContrast(tester, find.byKey(const Key('xe-items-grid')));
@@ -288,12 +290,10 @@ void main() {
         }
         _allTextContrast(tester, find.byKey(const Key('xe-items-list')));
         expect(
-          (tester
-                      .widget<Image>(
-                        find.byKey(const Key('xe-thumb-$_imageKey')),
-                      )
-                      .image
-                  as MemoryImage)
+          tester
+              .widget<BoundedMemoryImage>(
+                find.byKey(const Key('xe-thumb-$_imageKey')),
+              )
               .bytes,
           orderedEquals(originalBytes),
         );

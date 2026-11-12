@@ -1,4 +1,6 @@
 /// م475/ه-2 — البحث الخادميّ المقسَّم: التصنيف + الصفحات + الأوفلاين + عزل الحسابات.
+library;
+
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart' show syncFlags;
 import 'package:dental_clinic_flutter/data/sync/server_search.dart';
 import 'package:flutter_test/flutter_test.dart';

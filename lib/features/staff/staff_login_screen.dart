@@ -85,8 +85,8 @@ class _StaffLoginScreenState extends ConsumerState<StaffLoginScreen> {
     final store = _store;
     final id = store.upsert(
         username: username, name: name, role: 'admin', active: true);
-    store.setPassword(id, p1);
-    store.setRecoveryCode(id); // يُبذَر رمز استرداد دائماً (مسارٌ إرثي).
+    await store.setPasswordAsync(id, p1);
+    await store.setRecoveryCodeAsync(id); // يُبذَر رمز استرداد دائماً (مسارٌ إرثي).
     recordAudit(ref.read(reposProvider).db,
         action: 'staff.setup',
         entity: 'staff',
@@ -113,7 +113,7 @@ class _StaffLoginScreenState extends ConsumerState<StaffLoginScreen> {
     });
     // مهلة قصيرة تسمح برسم مؤشر الانشغال قبل حساب الهاش (PBKDF2 ثقيل عمداً).
     await Future<void>.delayed(const Duration(milliseconds: 30));
-    final res = _store.login(username, passCtl.text);
+    final res = await _store.loginAsync(username, passCtl.text);
     final db = ref.read(reposProvider).db;
     if (!mounted) return;
     setState(() => busy = false);

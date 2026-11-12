@@ -28,8 +28,6 @@ import '../../core/theme/app_theme.dart' show BrandColors;
 /// رؤوس زرقاء — m477
 TextStyle _headStyleBlue(BuildContext context) => const TextStyle(
     fontSize: 11, fontWeight: FontWeight.w800, color: BrandColors.tableHeadFg);
-TextStyle _headStyle(BuildContext context) => TextStyle(
-    fontSize: 11, fontWeight: FontWeight.w800, color: GlassColors.of(context).mut2);
 
 /// خلية رقمية: أرقام جدولية داخل FittedBox انكماشي (أمان Ahem).
 Widget _numCell(String txt,
@@ -48,8 +46,6 @@ Widget _numCell(String txt,
       ),
     );
 
-Widget _headCell(BuildContext context, String txt) => Expanded(
-    child: Text(txt, textAlign: TextAlign.center, style: _headStyle(context)));
 Widget _headCellBlue(BuildContext context, String txt) => Expanded(
     child: Text(txt, textAlign: TextAlign.center, style: _headStyleBlue(context)));
 
@@ -651,12 +647,6 @@ class YearPnlTable extends StatelessWidget {
       );
     }
 
-    Widget headCell(String t) => Expanded(
-        child: Text(t,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: _headStyle(context)));
     Widget headCellBlue(String t) => Expanded(
         child: Text(t,
             textAlign: TextAlign.center,

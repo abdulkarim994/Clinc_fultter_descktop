@@ -26,6 +26,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/bounded_memory_image.dart';
 import '../../core/utils/js_compat.dart' show jsOr;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../../core/theme/phone_glass_theme.dart';
@@ -676,7 +677,12 @@ class _XraySectionState extends ConsumerState<XraySection> {
           border: Border.all(color: GlassColors.of(context).line),
         ),
         clipBehavior: Clip.antiAlias,
-        child: Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true),
+        child: BoundedMemoryImage(
+          bytes,
+          logicalWidth: size,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        ),
       );
     }
     final restorer = ref.read(xrayThumbRestorerProvider);

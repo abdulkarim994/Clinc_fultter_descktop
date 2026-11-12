@@ -29,10 +29,12 @@
 library;
 
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show compute;
 
 /// عدد تكرارات PBKDF2. رفعه لاحقاً آمن: المغلّف يحمل قيمته لكل حساب،
 /// فالحسابات القديمة تُتحقَّق بقيمتها ثم تُرحَّل عند أول دخول.
@@ -93,6 +95,35 @@ String hashPassword(String password, {int iterations = kPbkdf2Iterations}) {
   );
   return '$_algoTag\$$_prfTag\$$iterations\$'
       '${base64.encode(salt)}\$${base64.encode(key)}';
+}
+
+/// مدخل `compute`: 120 ألف تكرار كانت تجمّد خيط الواجهة عند الدخول والقفل.
+String hashPasswordOffUiJob((String, int) args) =>
+    hashPassword(args.$1, iterations: args.$2);
+
+bool verifyPasswordOffUiJob((String, String) args) =>
+    verifyPassword(args.$1, args.$2);
+
+bool get _hashOnCaller =>
+    Platform.environment.containsKey('FLUTTER_TEST');
+
+/// نفس [hashPassword] خارج خيط الواجهة في الإنتاج. الاختبارات تبقى متزامنة
+/// لأن `compute` لا يُنتظَر داخل `flutter_test`.
+Future<String> hashPasswordOffUi(String password,
+    {int iterations = kPbkdf2Iterations}) {
+  if (_hashOnCaller) {
+    return Future<String>.value(
+        hashPassword(password, iterations: iterations));
+  }
+  return compute(hashPasswordOffUiJob, (password, iterations));
+}
+
+/// نفس [verifyPassword] خارج خيط الواجهة في الإنتاج.
+Future<bool> verifyPasswordOffUi(String password, String stored) {
+  if (_hashOnCaller) {
+    return Future<bool>.value(verifyPassword(password, stored));
+  }
+  return compute(verifyPasswordOffUiJob, (password, stored));
 }
 
 /// مقارنة بزمن ثابت — لا تُفشي طول التطابق عبر توقيت الردّ.
