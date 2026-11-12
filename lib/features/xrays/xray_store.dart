@@ -295,6 +295,48 @@ XrayCompressed compressXray(Uint8List bytes) {
   );
 }
 
+/// أطول ضلعٍ للمصغّرة المعروضة في الشبكة. فوقه تُصغَّر الصورة قبل الحفظ.
+const int kXrayThumbMaxEdge = 300;
+
+/// سقف بايتات «هذه مصغّرة فعلاً». أكبر من ذلك يعني أن العامل أعاد النسخة
+/// الكاملة على `?v=thumb` (العامل الحالي يتجاهل المعامل) — لا تُحفظ كما هي
+/// في خانة المصغّرة، وإلا فكّت الواجهة ملفاً بعدّة ميغابكسل في بلاطة 52px.
+const int kXrayThumbByteCeiling = 96 * 1024;
+
+/// مصغّرة JPEG من بايتات صورة. ترمي إن لم تُقرأ الصورة.
+///
+/// تُحدّ الضلع الأطول لا العرض وحده: صورةٌ طولية بعرض 300 وارتفاع آلاف
+/// البكسلات تبقى قنبلة ذاكرة إن قُصّ العرض فقط.
+Uint8List xrayThumbFromBytes(Uint8List bytes) {
+  img.Image? decoded;
+  try {
+    decoded = img.decodeImage(bytes);
+  } catch (_) {
+    decoded = null;
+  }
+  if (decoded == null) {
+    throw Exception('تعذّر قراءة الصورة');
+  }
+  final longEdge = decoded.width > decoded.height ? decoded.width : decoded.height;
+  final img.Image thumb;
+  if (longEdge <= kXrayThumbMaxEdge) {
+    thumb = decoded;
+  } else if (decoded.width >= decoded.height) {
+    thumb = img.copyResize(decoded, width: kXrayThumbMaxEdge);
+  } else {
+    thumb = img.copyResize(decoded, height: kXrayThumbMaxEdge);
+  }
+  return Uint8List.fromList(img.encodeJpg(thumb, quality: 70));
+}
+
+/// نفس [xrayThumbFromBytes] خارج خيط الواجهة في الإنتاج.
+Future<Uint8List> runXrayThumb(Uint8List bytes) {
+  if (Platform.environment.containsKey('FLUTTER_TEST')) {
+    return Future.value(xrayThumbFromBytes(bytes));
+  }
+  return compute(xrayThumbFromBytes, bytes);
+}
+
 /// م217 — مُشغّلُ الضغط: عزلةٌ في الإنتاج، ونداءٌ مباشرٌ في الاختبارات.
 ///
 ///  `compute` تُنشئ عزلةً حقيقية، و`pumpAndSettle` في `flutter_test` **لا

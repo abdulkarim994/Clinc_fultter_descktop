@@ -101,7 +101,7 @@ class LocalAuthService implements AuthService {
     if (stored == null) {
       throw Exception('لا يوجد حساب بهذا البريد — أنشئ حساباً أولاً');
     }
-    if (!verifyPassword(password, '$stored')) {
+    if (!await verifyPasswordOffUi(password, '$stored')) {
       final fails = (t?.fails ?? 0) + 1;
       _throttle[em] = (
         fails: fails,
@@ -114,7 +114,7 @@ class LocalAuthService implements AuthService {
     // ترحيل شفاف: الحساب المخزَّن بالصيغة القديمة (أو بتكرارات أقل) يُعاد
     // تجزئته بالمعاملات الحالية عند أول دخول ناجح — بلا مطالبة المستخدم.
     if (needsRehash('$stored')) {
-      accounts[em] = hashPassword(password);
+      accounts[em] = await hashPasswordOffUi(password);
       _saveMeta(_accountsKey, jsonEncode(accounts));
     }
 
@@ -140,7 +140,7 @@ class LocalAuthService implements AuthService {
     if (accounts.containsKey(em)) {
       throw Exception('يوجد حساب بهذا البريد مسبقاً');
     }
-    accounts[em] = hashPassword(password);
+    accounts[em] = await hashPasswordOffUi(password);
     _saveMeta(_accountsKey, jsonEncode(accounts));
     return RegisterOutcome.done;
   }

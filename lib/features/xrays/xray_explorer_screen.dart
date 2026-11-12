@@ -49,6 +49,7 @@ import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../../core/widgets/bounded_memory_image.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../staff/staff_gate.dart' show gateStaff;
 import 'storage_meter.dart' show StorageLevel, humanBytesAr;
@@ -1084,7 +1085,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
     if (bytes != null) {
       return ClipRRect(
         borderRadius: radius ?? BorderRadius.zero,
-        child: Image.memory(
+        child: BoundedMemoryImage(
           bytes,
           key: Key('xe-thumb-$key'),
           fit: BoxFit.cover,
@@ -1284,12 +1285,15 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
               bottom: size * .17,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(4),
-                child: Image.memory(
-                  thumb,
+                child: SizedBox(
                   width: size * .52,
                   height: size * .36,
-                  fit: BoxFit.cover,
-                  gaplessPlayback: true,
+                  child: BoundedMemoryImage(
+                    thumb,
+                    logicalWidth: size * .52,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                  ),
                 ),
               ),
             ),

@@ -21,6 +21,7 @@ import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:gal/gal.dart';
 
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/widgets/bounded_memory_image.dart';
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import 'xray_compare_studio.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
@@ -293,7 +294,15 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child:
-          Image.memory(b, width: 44, height: 44, fit: BoxFit.cover),
+          SizedBox(
+            width: 44,
+            height: 44,
+            child: BoundedMemoryImage(
+              b,
+              logicalWidth: 44,
+              fit: BoxFit.cover,
+            ),
+          ),
     );
   }
 
@@ -465,7 +474,11 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
                           child: RotatedBox(
                             quarterTurns: quarterTurns,
                             child:
-                                Image.memory(bytes, gaplessPlayback: true),
+                                BoundedMemoryImage(
+                                  bytes,
+                                  gaplessPlayback: true,
+                                  maxDecodePx: 2048,
+                                ),
                           ),
                         ),
                       ),

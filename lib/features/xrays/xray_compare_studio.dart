@@ -37,6 +37,7 @@ import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../print/print_service.dart' show printOrSharePdf;
 import 'compare_templates.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../../core/widgets/bounded_memory_image.dart';
 
 /// عنصر مقارنة: بايتات الصورة + اسمها + تاريخها المنسق + طابعها الخام.
 class CompareItem {
@@ -734,8 +735,15 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: _tpl.frame.withValues(alpha: .5)),
       ),
-      child: Image.memory(_logoBytes!,
-          width: 34, height: 34, fit: BoxFit.contain),
+      child: SizedBox(
+        width: 34,
+        height: 34,
+        child: BoundedMemoryImage(
+          _logoBytes!,
+          logicalWidth: 34,
+          fit: BoxFit.contain,
+        ),
+      ),
     );
     return PositionedDirectional(
       top: corner == 'tr' || corner == 'tl' ? 8 : null,
@@ -858,8 +866,12 @@ class _CompareStudioScreenState extends ConsumerState<CompareStudioScreen> {
                       transform: _tcs[i].value,
                       child: SizedBox.expand(
                         // الأصل كاملاً، والفراغ داخل الإطار أسود من الحاوية.
-                        child: Image.memory(it.bytes,
-                            fit: BoxFit.contain, gaplessPlayback: true),
+                        child: BoundedMemoryImage(
+                          it.bytes,
+                          fit: BoxFit.contain,
+                          gaplessPlayback: true,
+                          maxDecodePx: 2048,
+                        ),
                       ),
                     ),
                 ),

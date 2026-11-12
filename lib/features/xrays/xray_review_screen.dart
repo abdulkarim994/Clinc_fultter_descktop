@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/phone_glass_theme.dart';
+import '../../core/widgets/bounded_memory_image.dart';
 
 class XrayReviewScreen extends StatefulWidget {
   const XrayReviewScreen(
@@ -49,8 +50,11 @@ class _XrayReviewScreenState extends State<XrayReviewScreen> {
         child: InteractiveViewer(
           maxScale: 6,
           child: Center(
-              child: Image.memory(widget.shots[i].$2,
-                  key: Key('xray-rev-zoomed-$i'))),
+              child: BoundedMemoryImage(
+                widget.shots[i].$2,
+                key: Key('xray-rev-zoomed-$i'),
+                maxDecodePx: 2048,
+              )),
         ),
       ),
     );
@@ -114,8 +118,11 @@ class _XrayReviewScreenState extends State<XrayReviewScreen> {
             child: Stack(fit: StackFit.expand, children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(10),
-                child: Image.memory(widget.shots[i].$2,
-                    fit: BoxFit.cover, gaplessPlayback: true),
+                child: BoundedMemoryImage(
+                  widget.shots[i].$2,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                ),
               ),
               // إطار التحديد + تعتيم غير المحدد (سيُحذف).
               Container(

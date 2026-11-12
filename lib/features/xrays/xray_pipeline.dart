@@ -445,10 +445,13 @@ class XrayThumbRestorer {
         if (full == null || full.isEmpty) {
           throw Exception('empty');
         }
-        // النسخة الكاملة تُحفظ للملف المحلي وتُولَّد منها مصغرة
-        // (_generateThumbIfMissing).
         store.writeFileBytes(key, full);
-        thumb = full;
+        thumb = await _thumbBytesForStore(full);
+      } else if (thumb.length > kXrayThumbByteCeiling) {
+        // العامل يخدم الملف الكامل على ?v=thumb. نحفظه كنسخة كاملة
+        // ونولّد مصغّرة حقيقية — لا نكتب الميغابايتات في خانة البلاطة.
+        store.writeFileBytes(key, thumb);
+        thumb = await runXrayThumb(thumb);
       }
       store.writeThumbBytes(key, thumb);
       _failedAt.remove(key);
@@ -459,6 +462,15 @@ class XrayThumbRestorer {
       onChange?.call();
     }
   }
+}
+
+/// مصغّرة جاهزة للبلاطة: الملف الصغير يُحفظ كما هو (مصغّرة العامل أو
+/// اختبارٌ ببايتاتٍ قصيرة)، والكبير يُصغَّر خارج خيط الواجهة.
+Future<Uint8List> _thumbBytesForStore(Uint8List full) {
+  if (full.length <= kXrayThumbByteCeiling) {
+    return Future<Uint8List>.value(full);
+  }
+  return runXrayThumb(full);
 }
 
 /// ============================================================================

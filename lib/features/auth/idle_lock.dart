@@ -67,6 +67,16 @@ void storeLockVerifier(LocalDb db, String password) {
   } catch (_) {/* أفضل جهد — غيابه يعني قفلاً بخيار الخروج فقط */}
 }
 
+/// نفس [storeLockVerifier] والتجزئة خارج خيط الواجهة.
+Future<void> storeLockVerifierOffUi(LocalDb db, String password) async {
+  try {
+    final owner = db.getOwnerUid() ?? '';
+    final hash = await hashPasswordOffUi(password);
+    setMetaValue(db, _kLockVerifierKey, hash, owner);
+    setMetaValue(db, _kLockKindKey, 'password', owner);
+  } catch (_) {/* أفضل جهد — غيابه يعني قفلاً بخيار الخروج فقط */}
+}
+
 /// م91 — «رمز قفل التطبيق»: مُتحقِّقُ فتحٍ لمن دخل **بلا كلمة مرور**
 /// (Google/OAuth — كلمته لا تمرّ بالتطبيق أبداً بالتصميم، فلا شيء يُخزَّن
 /// عند الدخول ويقع في فخّ «الخروج فقط» عند القفل).
@@ -81,6 +91,16 @@ void storeLockPin(LocalDb db, String pin) {
     final owner = db.getOwnerUid() ?? '';
     setMetaValue(db, _kLockVerifierKey, hashPassword(normalizePinDigits(pin)),
         owner);
+    setMetaValue(db, _kLockKindKey, 'pin', owner);
+  } catch (_) {/* أفضل جهد */}
+}
+
+/// نفس [storeLockPin] والتجزئة خارج خيط الواجهة.
+Future<void> storeLockPinOffUi(LocalDb db, String pin) async {
+  try {
+    final owner = db.getOwnerUid() ?? '';
+    final hash = await hashPasswordOffUi(normalizePinDigits(pin));
+    setMetaValue(db, _kLockVerifierKey, hash, owner);
     setMetaValue(db, _kLockKindKey, 'pin', owner);
   } catch (_) {/* أفضل جهد */}
 }
@@ -110,6 +130,15 @@ bool verifyLock(LocalDb db, String password) {
   final input =
       lockVerifierKind(db) == 'pin' ? normalizePinDigits(password) : password;
   return verifyPassword(input, v);
+}
+
+/// نفس [verifyLock] والتجزئة خارج خيط الواجهة.
+Future<bool> verifyLockOffUi(LocalDb db, String password) async {
+  final v = '${getMetaValue(db, _kLockVerifierKey) ?? ''}';
+  if (v.isEmpty) return false;
+  final input =
+      lockVerifierKind(db) == 'pin' ? normalizePinDigits(password) : password;
+  return verifyPasswordOffUi(input, v);
 }
 
 /// م91 — طيّ الأرقام العربية-الهندية (٠-٩) والفارسية (۰-۹) إلى ASCII —
@@ -314,7 +343,7 @@ class _LockOverlayState extends ConsumerState<_LockOverlay> {
     });
   }
 
-  void _unlock() {
+  Future<void> _unlock() async {
     if (_busy) return;
     // م91 — نافذة الخنق: تتابعُ إخفاقٍ بلغ السقف ⇒ رفضٌ فوري حتى تنقضي،
     // حتى لو كان الإدخال الحالي صحيحاً (وإلا واصل المخمِّن قصفه بلا كلفة).
@@ -329,7 +358,8 @@ class _LockOverlayState extends ConsumerState<_LockOverlay> {
     }
     setState(() => _busy = true);
     final db = ref.read(localDbProvider);
-    final ok = verifyLock(db, _ctl.text);
+    final ok = await verifyLockOffUi(db, _ctl.text);
+    if (!mounted) return;
     if (ok) {
       _fails = 0;
       _coolUntil = null;

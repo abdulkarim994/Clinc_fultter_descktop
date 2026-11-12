@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/bounded_memory_image.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../staff/staff_gate.dart' show gateStaff;
 import 'xray_store.dart' show dataUrlBytes;
@@ -285,11 +286,16 @@ class _PendingUploadsDialogState
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(8),
                                 child: thumb != null
-                                    ? Image.memory(thumb,
+                                    ? SizedBox(
                                         width: 44,
                                         height: 44,
-                                        fit: BoxFit.cover,
-                                        gaplessPlayback: true)
+                                        child: BoundedMemoryImage(
+                                          thumb,
+                                          logicalWidth: 44,
+                                          fit: BoxFit.cover,
+                                          gaplessPlayback: true,
+                                        ),
+                                      )
                                     : Container(
                                         width: 44,
                                         height: 44,

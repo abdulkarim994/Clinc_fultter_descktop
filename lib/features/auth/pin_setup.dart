@@ -30,7 +30,7 @@ import 'package:flutter/services.dart';
 
 import '../../data/db/local_db.dart';
 import 'idle_lock.dart'
-    show hasLockVerifier, lockVerifierKind, storeLockPin, validateLockPin;
+    show hasLockVerifier, lockVerifierKind, storeLockPinOffUi, validateLockPin;
 import 'lock_prefs.dart' show biometricEnabled, lockOnStartEnabled;
 
 /// سبب فتح الحوار — يُغيّر العنوان والشرح وزرَّ الصرف.
@@ -122,13 +122,14 @@ class _PinSetupDialogState extends State<_PinSetupDialog> {
       : 'رمزٌ رقمي (4 أرقام فأكثر — يُنصح بستة) يفتح قفل الشاشة على هذا '
           'الجهاز. محليٌّ لا يُزامَن، ويُمسح عند تسجيل الخروج.';
 
-  void _save() {
+  Future<void> _save() async {
     final err = validateLockPin(_pinCtl.text, _confirmCtl.text);
     if (err != null) {
       setState(() => _error = err);
       return;
     }
-    storeLockPin(widget.db, _pinCtl.text);
+    await storeLockPinOffUi(widget.db, _pinCtl.text);
+    if (!mounted) return;
     Navigator.of(context).pop(true);
   }
 
