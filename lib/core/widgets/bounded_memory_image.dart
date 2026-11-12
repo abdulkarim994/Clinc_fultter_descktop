@@ -1,8 +1,8 @@
-/// فكّ صورةٍ من الذاكرة بعرض العرض لا بعرض الملف.
+/// فكّ صورةٍ من الذاكرة داخل صندوق العرض، بالضلع الأطول لا بالعرض وحده.
 ///
-/// `Image.memory` بلا `cacheWidth` يفكّ JPEG بحجمه الأصلي. مصغّرةٌ خاطئة
-/// (نسخة أشعة كاملة بعدّة آلاف بكسل) في بلاطة 52px كانت تُحجز عشرات
-/// الميغابايت على هاتف ضعيف. `cacheWidth` يفكّها بعرض الشاشة.
+/// `cacheWidth` وحده يترك صورةً طولية (عرضها تحت السقف وارتفاعها آلاف
+/// البكسلات) تُفكّ بكامل ارتفاعها. [ResizeImagePolicy.fit] يُبقي النسبة
+/// ويحصر الضلعين داخل السقف، و`allowUpscaling: false` لا يكبّر مصغّرةً صغيرة.
 library;
 
 import 'dart:typed_data';
@@ -14,6 +14,7 @@ class BoundedMemoryImage extends StatelessWidget {
     this.bytes, {
     super.key,
     this.logicalWidth,
+    this.logicalHeight,
     this.fit = BoxFit.contain,
     this.gaplessPlayback = false,
     this.filterQuality = FilterQuality.low,
@@ -25,6 +26,9 @@ class BoundedMemoryImage extends StatelessWidget {
 
   /// عرضٌ منطقي معروف (بلاطة 52). غيابه ⇒ عرض القيود الفعلي.
   final double? logicalWidth;
+
+  /// ارتفاعٌ منطقي معروف. غيابه ⇒ ارتفاع القيود، أو [maxDecodePx] إن كان مفتوحاً.
+  final double? logicalHeight;
   final BoxFit fit;
   final bool gaplessPlayback;
   final FilterQuality filterQuality;
@@ -37,18 +41,25 @@ class BoundedMemoryImage extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
       final dpr = MediaQuery.devicePixelRatioOf(context);
-      final logical = logicalWidth ??
-          (constraints.maxWidth.isFinite && constraints.maxWidth > 0
-              ? constraints.maxWidth
-              : null);
-      final raw = logical == null ? maxDecodePx : (logical * dpr).round();
-      final cacheWidth = raw.clamp(1, maxDecodePx);
-      return Image.memory(
-        bytes,
+      int bound(double? logical, double constraint) {
+        final source = logical ??
+            (constraint.isFinite && constraint > 0 ? constraint : null);
+        final raw = source == null ? maxDecodePx : (source * dpr).round();
+        return raw.clamp(1, maxDecodePx);
+      }
+
+      final cacheWidth = bound(logicalWidth, constraints.maxWidth);
+      final cacheHeight = bound(logicalHeight, constraints.maxHeight);
+      return Image(
+        image: ResizeImage(
+          MemoryImage(bytes),
+          width: cacheWidth,
+          height: cacheHeight,
+          policy: ResizeImagePolicy.fit,
+        ),
         fit: fit,
         gaplessPlayback: gaplessPlayback,
         filterQuality: filterQuality,
-        cacheWidth: cacheWidth,
         errorBuilder: errorBuilder,
       );
     });

@@ -298,9 +298,9 @@ XrayCompressed compressXray(Uint8List bytes) {
 /// أطول ضلعٍ للمصغّرة المعروضة في الشبكة. فوقه تُصغَّر الصورة قبل الحفظ.
 const int kXrayThumbMaxEdge = 300;
 
-/// سقف بايتات «هذه مصغّرة فعلاً». أكبر من ذلك يعني أن العامل أعاد النسخة
-/// الكاملة على `?v=thumb` (العامل الحالي يتجاهل المعامل) — لا تُحفظ كما هي
-/// في خانة المصغّرة، وإلا فكّت الواجهة ملفاً بعدّة ميغابكسل في بلاطة 52px.
+/// سقف بايتات لحمولة لا تُقرأ كصورة. صورةٌ مقروءة تُصغَّر حسب أبعادها ولو
+/// صغر حجم الملف (أشعة مسطّحة شديدة الضغط قد تكون تحت هذا السقف وبعرض آلاف
+/// البكسلات). فوقه، بايتاتٌ ليست صورة تُرفض ولا تُحفظ.
 const int kXrayThumbByteCeiling = 96 * 1024;
 
 /// مصغّرة JPEG من بايتات صورة. ترمي إن لم تُقرأ الصورة.
@@ -329,12 +329,39 @@ Uint8List xrayThumbFromBytes(Uint8List bytes) {
   return Uint8List.fromList(img.encodeJpg(thumb, quality: 70));
 }
 
-/// نفس [xrayThumbFromBytes] خارج خيط الواجهة في الإنتاج.
-Future<Uint8List> runXrayThumb(Uint8List bytes) {
-  if (Platform.environment.containsKey('FLUTTER_TEST')) {
-    return Future.value(xrayThumbFromBytes(bytes));
+/// قرار التخزين من الأبعاد لا من حجم الملف.
+///
+/// يعيد `(مصغّرة، احفظ الأصل كملف كامل)` أو `null` إن كانت الحمولة كبيرة
+/// وليست صورة — عندها لا يُكتب شيء.
+/// صورةٌ ضلعها الأطول فوق [kXrayThumbMaxEdge] تُصغَّر ويُحفظ أصلها.
+/// صورةٌ ضمن الحدّ تُحفظ بايتاتها كما هي.
+/// بايتاتٌ قصيرة لا تُفكّ (اختباراتُ المصغّرة الوهمية) تمرّ كما هي.
+(Uint8List, bool)? planXrayThumbStore(Uint8List bytes) {
+  img.Image? decoded;
+  try {
+    decoded = img.decodeImage(bytes);
+  } catch (_) {
+    decoded = null;
   }
-  return compute(xrayThumbFromBytes, bytes);
+  if (decoded == null) {
+    if (bytes.length <= kXrayThumbByteCeiling) return (bytes, false);
+    return null;
+  }
+  final longEdge =
+      decoded.width > decoded.height ? decoded.width : decoded.height;
+  if (longEdge <= kXrayThumbMaxEdge) return (bytes, false);
+  final thumb = decoded.width >= decoded.height
+      ? img.copyResize(decoded, width: kXrayThumbMaxEdge)
+      : img.copyResize(decoded, height: kXrayThumbMaxEdge);
+  return (Uint8List.fromList(img.encodeJpg(thumb, quality: 70)), true);
+}
+
+/// نفس [planXrayThumbStore] خارج خيط الواجهة في الإنتاج.
+Future<(Uint8List, bool)?> runXrayThumbPlan(Uint8List bytes) {
+  if (Platform.environment.containsKey('FLUTTER_TEST')) {
+    return Future.value(planXrayThumbStore(bytes));
+  }
+  return compute(planXrayThumbStore, bytes);
 }
 
 /// م217 — مُشغّلُ الضغط: عزلةٌ في الإنتاج، ونداءٌ مباشرٌ في الاختبارات.

@@ -115,6 +115,36 @@ void main() {
     await pumpEventQueue();
     expect(r.isFailed('bad'), isTrue);
     expect(store.thumbnailBytes('bad'), isNull);
+    expect(store.fileBytes('bad'), isNull,
+        reason: 'الشاهد السالب: الكتابة قبل التحقق تُبقي ملفاً فاسداً يفضّله العارض');
+  });
+
+  test('صورة كبيرة الأبعاد وملفها صغير تُصغَّر حسب الضلع لا حسب البايتات',
+      () async {
+    final tmp = Directory.systemTemp.createTempSync('wd_flat_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final c = ProviderContainer(
+        overrides: [dbDirProvider.overrideWithValue(tmp.path)]);
+    addTearDown(c.dispose);
+    final store = XrayStore(
+        repos: c.read(reposProvider), baseDir: tmp.path, uid: 'anon');
+    final im = img.Image(width: 2000, height: 1600);
+    img.fill(im, color: img.ColorRgb8(12, 40, 90));
+    final src = Uint8List.fromList(img.encodePng(im));
+    expect(src.length, lessThan(kXrayThumbByteCeiling),
+        reason: 'سقف البايتات وحده كان سيُبقي هذه الصورة بلا تصغير');
+    final remote = _Remote()..thumbs['flat'] = src;
+    final r = XrayThumbRestorer(store: store, remote: remote);
+    r.request('flat', online: true);
+    await pumpEventQueue();
+    final stored = store.thumbnailBytes('flat');
+    expect(stored, isNotNull);
+    final decoded = img.decodeJpg(stored!)!;
+    final longEdge =
+        decoded.width > decoded.height ? decoded.width : decoded.height;
+    expect(longEdge, lessThanOrEqualTo(kXrayThumbMaxEdge));
+    expect(store.fileBytes('flat'), src);
+    expect(r.isFailed('flat'), isFalse);
   });
 
   test('مصغّرة صغيرة تُحفظ كما وصلت', () async {
@@ -149,8 +179,33 @@ void main() {
     expect(image.image, isA<ResizeImage>());
     final resized = image.image as ResizeImage;
     final dpr = tester.view.devicePixelRatio;
+    expect(resized.policy, ResizeImagePolicy.fit);
     expect(resized.width, (52 * dpr).round());
-    expect(resized.width!, lessThan(400));
+    expect(resized.height, (52 * dpr).round());
+  });
+
+  testWidgets('صندوق طولي يحصر الارتفاع أيضاً', (tester) async {
+    final bytes = Uint8List.fromList(
+        img.encodePng(img.Image(width: 8, height: 8)));
+    await tester.pumpWidget(MaterialApp(
+      home: SizedBox(
+        width: 100,
+        height: 800,
+        child: BoundedMemoryImage(
+          bytes,
+          logicalWidth: 100,
+          logicalHeight: 800,
+          maxDecodePx: 2048,
+        ),
+      ),
+    ));
+    final image = tester.widget<Image>(find.byType(Image));
+    final resized = image.image as ResizeImage;
+    final dpr = tester.view.devicePixelRatio;
+    expect(resized.policy, ResizeImagePolicy.fit);
+    expect(resized.width, (100 * dpr).round().clamp(1, 2048));
+    expect(resized.height, (800 * dpr).round().clamp(1, 2048));
+    expect(resized.height!, greaterThan(resized.width!));
   });
 
   test('دخول الحساب يتحقق خارج خيط الواجهة', () {
