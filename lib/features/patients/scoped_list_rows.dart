@@ -29,6 +29,7 @@
 library;
 
 import '../appointments/appointments_logic.dart' show JMap, fuzzyMatchN;
+import '../../core/search/suggest_limit.dart';
 import '../../core/utils/ar_normalize.dart' show normAr;
 import '../../data/repositories/repositories.dart' show Repositories;
 import 'archive_store.dart' show PatientArchiveStore;
@@ -304,7 +305,7 @@ List<ClinicPatientRow> clinicQueryRowsTop(
   bool lean = false,
   List<String>? names,
   List<String>? normNames,
-  int need = 40,
+  int need = kSearchSuggestLimit,
   bool debtOnly = false,
   bool showArchived = false,
 }) {

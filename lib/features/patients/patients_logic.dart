@@ -9,7 +9,7 @@
 ///     الدخل (استبعاد ما ارتبط بدين + إضافة دفعات ديون الشهر)، الديون
 ///     المعلقة.
 ///   • **landingSearchResults**: البحث الشامل (اسم ضبابي مرتب fuzzyScore
-///     أو وضع هاتف بالأرقام) حد 15 مع عيادة أول قيد.
+///     أو وضع هاتف بالأرقام) حد 20 مع عيادة أول قيد.
 ///   • **clinicPatients/filterClinicPatients**: مرضى عيادة بشاراتهم
 ///     (دين نشط/تركيبات/تقرير) وفهرس هواتفهم، وأنماط الفرز الخمسة
 ///     بأولوية البحث.
@@ -17,6 +17,7 @@ library;
 
 import 'orphan_groups.dart' show dropOrphanPatientGroups;
 import 'patient_identity_guard.dart';
+import '../../core/search/suggest_limit.dart';
 import '../../core/utils/ar_normalize.dart';
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
@@ -1036,10 +1037,10 @@ List<PatientAgg> _sortedByFuzzyN(String nq, List<PatientAgg> cand) {
 }
 
 /// searchResults — البحث الشامل حرفياً: وضع هاتف بالأرقام عبر phone
-/// المريض وقيوده، أو اسم ضبابي مرتباً بـ fuzzyScore؛ حد 15؛ العيادة
+/// المريض وقيوده، أو اسم ضبابي مرتباً بـ fuzzyScore؛ حد 20؛ العيادة
 /// من أول قيد.
 /// حدُّ ما يُعرض من نتائج البحث الشامل (كان رقماً حرفياً في الأصل).
-const kLandingLimit = 15;
+const kLandingLimit = kSearchSuggestLimit;
 
 /// م472/P1 — خريطةٌ مقصورةٌ بمعرّفات مرضى (مخرَجُ فهرس FTS)، بلا مسحٍ كاملٍ
 /// للتاريخ.
@@ -1098,7 +1099,7 @@ Map<String, PatientAgg>? buildLandingSearchMap(
   Iterable<String> extraPids = const [],
 }) {
   try {
-    var limit = 40;
+    var limit = kLandingLimit;
     for (;;) {
       final List<({String id, String name})> hits;
       var more = false;
@@ -1237,7 +1238,7 @@ List<LandingResult> landingSearchResults(
   }
   return [
     // م35 — عيادة التجميعة نفسها (الهوية المركبة)، لا أول قيد.
-    for (final p in pts.take(15))
+    for (final p in pts.take(kLandingLimit))
       LandingResult(p, p.clinic.isNotEmpty ? p.clinic : (p.firstClinic ?? '')),
   ];
 }
@@ -1420,10 +1421,13 @@ List<ClinicPatientRow> filterClinicPatients(
         [
           for (final p in out)
             if (fuzzyMatch(q, p.agg.name)) p,
-        ]..sort(
-          (a, b) =>
-              fuzzyScore(q, a.agg.name).compareTo(fuzzyScore(q, b.agg.name)),
-        );
+        ]..sort((a, b) {
+          final s = fuzzyScore(q, a.agg.name)
+              .compareTo(fuzzyScore(q, b.agg.name));
+          if (s != 0) return s;
+          final n = a.agg.name.compareTo(b.agg.name);
+          return n != 0 ? n : a.agg.clinic.compareTo(b.agg.clinic);
+        });
     return named;
   }
   // ══ م323 — كلُّ فرزٍ يفكُّ تعادلَه بالاسم ══
