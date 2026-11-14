@@ -3,6 +3,7 @@ library;
 
 import 'dart:io';
 
+import 'package:dental_clinic_flutter/core/search/suggest_limit.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/features/patients/patients_logic.dart';
@@ -94,7 +95,7 @@ void main() {
     expect(dataRowsTop, lessThan(10), reason: cdb.bySql.keys.join('\n'));
   });
 
-  test('استعلامٌ شائع: أوّلُ 40 مطابقٌ (مع فلتر الدَّين) وقراءةٌ أقلّ', () {
+  test('استعلامٌ شائع: أوّلُ 20 مطابقٌ (مع فلتر الدَّين) وقراءةٌ أقلّ', () {
     for (final debt in [false, true]) {
       cdb.reset();
       final top = clinicQueryRowsTop('A', 'مريض', repos, debtOnly: debt);
@@ -104,8 +105,11 @@ void main() {
       final fullReads = cdb.rowsRead;
       final a = _view(top, 'مريض', debtOnly: debt);
       final b = _view(full, 'مريض', debtOnly: debt);
-      final n = debt ? b.length : 40;
-      expect(a.length, greaterThanOrEqualTo(n < 40 ? n : 40));
+      final n = debt ? b.length : kSearchSuggestLimit;
+      expect(
+        a.length,
+        greaterThanOrEqualTo(n < kSearchSuggestLimit ? n : kSearchSuggestLimit),
+      );
       expect({for (final r in a.take(n)) _fp(r)},
           {for (final r in b.take(n)) _fp(r)},
           reason: 'debtOnly=$debt');

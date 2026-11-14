@@ -10,6 +10,7 @@
 ///   • fuzzyMatch/levenshtein لاقتراحات الأسماء (search.js حرفياً).
 library;
 
+import '../../core/search/suggest_limit.dart';
 import '../../core/utils/ar_normalize.dart';
 import '../../core/utils/js_compat.dart';
 import '../../core/display_prefs.dart' show formatClockHm;
@@ -326,7 +327,7 @@ bool fuzzyMatchN(String? normQuery, String? normName) {
   return levenshtein(q, n) <= maxDist;
 }
 
-/// اقتراحات الأسماء — onApptNameInput حرفياً (سجلات + تركيبات، حد 5).
+/// اقتراحات الأسماء — onApptNameInput (سجلات + تركيبات، حد 20).
 List<String> apptNameSuggestions(
     String query, List<JMap> records, List<JMap> prosthetics) {
   final q = query.trim();
@@ -337,7 +338,9 @@ List<String> apptNameSuggestions(
     for (final p in prosthetics)
       if (jsTruthy(p['name'])) '${p['name']}',
   };
-  return [for (final n in names) if (fuzzyMatch(q, n)) n].take(5).toList();
+  return [for (final n in names) if (fuzzyMatch(q, n)) n]
+      .take(kSearchSuggestLimit)
+      .toList();
 }
 
 /// تعبئة الهاتف من تاريخ المريض — selectApptName حرفياً (الأحدث أولاً).

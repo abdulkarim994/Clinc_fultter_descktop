@@ -47,6 +47,39 @@ void main() {
       expect(jsNumOr0(out['remaining']), 1500, reason: '2000 - 500');
     });
 
+    test('ثلاث دفعات 0.1 تساوي 0.3 بلا غبار', () {
+      final out = recomputeDebts(<String, Object?>{
+        'id': 'dust',
+        'type': 'regular',
+        'total': 1,
+        'installments': [
+          {'id': 'a', 'amount': 0.1},
+          {'id': 'b', 'amount': 0.1},
+          {'id': 'c', 'amount': 0.1},
+        ],
+      });
+      expect(out['paidAmount'], 0.3);
+      expect(out['remaining'], 0.7);
+      expect(out['status'], 'partial');
+      expect(recomputeDebts(out), same(out),
+          reason: 'الإعادة لا تغيّر صفاً مضبوطاً');
+    });
+
+    test('قسط محذوف لا يُجمع', () {
+      final out = recomputeDebts(<String, Object?>{
+        'id': 'gone',
+        'type': 'regular',
+        'total': 10,
+        'installments': [
+          {'id': 'a', 'amount': 4},
+          {'id': 'b', 'amount': 6, '_deleted': 1},
+        ],
+      });
+      expect(out['paidAmount'], 4);
+      expect(out['remaining'], 6);
+      expect(out['status'], 'partial');
+    });
+
     test('التركيبة: الإجمالي في العمود وحده يحسب الحصص صحيحاً', () {
       final out = recomputeProsthetics(<String, Object?>{
         'id': 'p1', 'total_amount': 1000, 'labValue': 200,

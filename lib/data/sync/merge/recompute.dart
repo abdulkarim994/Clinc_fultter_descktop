@@ -15,6 +15,7 @@
 ///      UNCHANGED (never read live settings here).
 library;
 
+import '../../../core/money.dart';
 import '../../../core/utils/js_compat.dart';
 
 typedef DomainRow = Map<String, Object?>;
@@ -59,28 +60,44 @@ List<Map> _activeInstallments(Object? arr) {
 /// (remaining clamped to 0), else paidAmount>0.01 → partial, else unpaid.
 DomainRow recomputeDebts(DomainRow row) {
   final items = _activeInstallments(row['installments']);
-  final paid = items.fold<double>(0, (s, el) => s + jsNumOr0(el['amount']));
+  // الجمع بالقروش. الطي على double كان يراكم غباراً (0.1 ثلاث مرات ≠ 0.3)
+  // فيظهر فرق قرش بعد المزامنة. التخزين يبقى ديناراً عبر fromCents.
+  var paidCents = 0;
+  for (final el in items) {
+    paidCents += toCents(el['amount']);
+  }
+  final paid = fromCents(paidCents);
   // دفعة أول/ب (م67) — أضيف `total_amount` (العمود الحقيقي) إلى سلسلة قراءة
   // الإجمالي. كانت تقرأ total ?? totalAmount فقط، فدينٌ كتبه تطبيق Vue القديم
   // بالإجمالي في العمود snake_case وحده كان يُعاد حسابه إلى إجمالي صفر ⇒
   // متبقٍ صفر ⇒ حالة «مسدَّد» — دين يُشطب بصمت. الترتيب يقدّم القيم الطازجة
   // (camelCase التي يعدّلها منطق الأعمال) ثم العمود كملاذ للصفوف القديمة.
-  final total = jsNumOr0(row['total'] ?? row['totalAmount'] ?? row['total_amount']);
-  var remaining = (total - paid) > 0 ? (total - paid) : 0.0;
-  String status;
-  if (remaining <= 0.01) {
+  final totalCents = toCents(
+    row['total'] ?? row['totalAmount'] ?? row['total_amount'],
+  );
+  var remainingCents = totalCents - paidCents;
+  if (remainingCents < 0) remainingCents = 0;
+  final String status;
+  final num remaining;
+  // عتبة Vue: المتبقي ≤ 0.01 يُصفَّر ويُعدّ مسدَّداً. 0.01 = قرش واحد.
+  if (remainingCents <= 1) {
     remaining = 0;
     status = 'paid';
-  } else if (paid > 0.01) {
+  } else if (paidCents > 1) {
+    remaining = fromCents(remainingCents);
     status = 'partial';
   } else {
+    remaining = fromCents(remainingCents);
     status = 'unpaid';
   }
   final isPros = row['type'] == 'prosthetic';
-  final labValue = jsNumOr0(row['labValue']);
-  final labPaid = isPros ? (labValue < paid ? labValue : paid) : row['labPaid'];
+  final labCents = toCents(row['labValue']);
+  final labPaid = isPros
+      ? fromCents(labCents < paidCents ? labCents : paidCents)
+      : row['labPaid'];
   // Idempotent: already consistent → same reference.
-  final same = _numEq(row['paidAmount'], paid) &&
+  final same =
+      _numEq(row['paidAmount'], paid) &&
       _numEq(row['remaining'], remaining) &&
       row['status'] == status &&
       (!isPros || _numEq(row['labPaid'], labPaid as num));

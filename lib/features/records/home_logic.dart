@@ -6,7 +6,7 @@
 ///   • **todayDebt**: مجموع متبقي الديون المسجلة اليوم.
 ///   • تفصيلات العدادات حسب العيادة (بدون عيادة للفارغ) بصفوف الأصل.
 ///   • **localNameSearch**: فهرس أسماء موحّد من السجلات + التركيبات +
-///     الديون بعزل عيادة صارم وبحث ضبابي وحد 8 — أساس اقتراحات
+///     الديون بعزل عيادة صارم وبحث ضبابي وحد 20 — أساس اقتراحات
 ///     «الهاتف أولاً» واختيار المريض.
 library;
 
@@ -18,6 +18,7 @@ import '../../core/utils/js_compat.dart';
 import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/repositories/patients_repository.dart' show resolvePid;
 import '../../data/repositories/repositories.dart' show Repositories;
+import '../../core/search/suggest_limit.dart';
 import '../appointments/appointments_logic.dart' show fuzzyMatch;
 
 
@@ -344,7 +345,7 @@ class PatientSuggestion {
 }
 
 /// فهرس موحّد: سجلات + تركيبات ثم ديون — العزل الصارم للعيادة المختارة
-/// (اسم بعيادة مختلفة أو مفقودة لا يُقترح عند اختيار عيادة)، ضبابي، حد 8.
+/// (اسم بعيادة مختلفة أو مفقودة لا يُقترح عند اختيار عيادة)، ضبابي، حد 20.
 List<PatientSuggestion> localNameSearch(
   String q, {
   required String selectedClinic,
@@ -402,11 +403,11 @@ List<PatientSuggestion> localNameSearch(
           phone2: e.value.phone2,
           clinic: e.value.clinic,
         ),
-  ].take(8).toList();
+  ].take(kSearchSuggestLimit).toList();
 }
 
 /// بحث «الهاتف أولاً» — onPhoneInput المحلي: نفس الرقم المطبّع داخل
-/// العيادة المختارة فقط (حد 8).
+/// العيادة المختارة فقط (حد 20).
 List<PatientSuggestion> phoneFirstSearch(
   String phone, {
   required String selectedClinic,
@@ -431,7 +432,7 @@ List<PatientSuggestion> phoneFirstSearch(
       phone2: '${r['phone2'] ?? ''}',
       clinic: '${r['clinic'] ?? ''}',
     ));
-    if (out.length >= 8) break;
+    if (out.length >= kSearchSuggestLimit) break;
   }
   return out;
 }
@@ -780,15 +781,17 @@ class EntrySuggestIndex {
 
     // ٢) العتبة: موضعُ الاسم الفعليّ = أولُ صفٍّ مؤهَّلٍ له (حيٌّ، للحساب،
     //    اسمٌ غيرُ فارغ، العيادة، ويقبله fuzzyMatch) بترتيب الأصل. نعالج
-    //    بالحدِّ الأدنى تصاعدياً، ونقف حين يتجاوز حدُّ التالي موضعَ الثامن.
+    //    بالحدِّ الأدنى تصاعدياً، ونقف حين يتجاوز حدُّ التالي موضعَ العشرين.
     final best = <String, (int, int)>{};
     var i = 0;
     var batch = 16;
     lastExamined = 0;
     while (i < cands.length) {
-      if (best.length >= 8) {
+      if (best.length >= kSearchSuggestLimit) {
         final pos = best.values.toList()..sort(_cmpPos);
-        if (_cmpPos(cands[i].lowerBound, pos[7]) > 0) break;
+        if (_cmpPos(cands[i].lowerBound, pos[kSearchSuggestLimit - 1]) > 0) {
+          break;
+        }
       }
       final end = i + batch > cands.length ? cands.length : i + batch;
       final slice = cands.sublist(i, end);
@@ -815,13 +818,13 @@ class EntrySuggestIndex {
       }
     }
 
-    // ٣) الثمانيةُ الأوائل ⇒ صفوفُهم **كلُّها** (ومعها كلُّ «مرشَّحٍ دائم»)
+    // ٣) العشرون الأوائل ⇒ صفوفُهم **كلُّها** (ومعها كلُّ «مرشَّحٍ دائم»)
     //    إلى [localNameSearch] نفسِها: هواتفُهم وعياداتُهم من صفوفهم كاملةً
     //    وبترتيبها، وترتيبُهم النسبيُّ محفوظٌ لأن الجلبَ بترتيب rowid.
     final top = best.entries.toList()
       ..sort((a, b) => _cmpPos(a.value, b.value));
     final chosen = <_NameEntry>{
-      for (final e in top.take(8)) ...?dir.byStr[e.key],
+      for (final e in top.take(kSearchSuggestLimit)) ...?dir.byStr[e.key],
       for (final e in dir.entries)
         if (e.wild) e,
     };
