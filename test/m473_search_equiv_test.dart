@@ -25,7 +25,12 @@ import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/features/appointments/appointments_logic.dart'
     show fuzzyMatch, fuzzyMatchN, levenshtein;
 import 'package:dental_clinic_flutter/features/patients/patients_logic.dart'
-    show buildPatientMap, fuzzyScore, fuzzyScoreN, landingSearchResults;
+    show
+        buildPatientMap,
+        fuzzyScore,
+        fuzzyScoreN,
+        kLandingLimit,
+        landingSearchResults;
 import 'package:dental_clinic_flutter/features/patients/scoped_list_rows.dart'
     show matchedClinicNamesForQuery;
 import 'package:flutter_test/flutter_test.dart';
@@ -196,7 +201,7 @@ void main() {
             final n = a.name.compareTo(b.name);
             return n != 0 ? n : a.clinic.compareTo(b.clinic);
           });
-        final want = [for (final a in cands.take(15)) a.name];
+        final want = [for (final a in cands.take(kLandingLimit)) a.name];
         expect([for (final r in got) r.agg.name], want,
             reason: 'استعلام $rawQ');
       }

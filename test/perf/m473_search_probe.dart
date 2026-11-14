@@ -187,7 +187,9 @@ void main() {
     // مسارُ البوابة المقصور (pids من FTS).
     final scopedMs = _ms(() {
       final pids = repos.patients.containsNamePids(hitQ) ?? const [];
-      buildScopedSearchMapByPids(pids.take(15).toList(), repos: repos);
+      buildScopedSearchMapByPids(
+          pids.take(kLandingLimit).toList(),
+          repos: repos);
     });
     stdout.writeln('scoped_by_pids_ms=$scopedMs');
   });

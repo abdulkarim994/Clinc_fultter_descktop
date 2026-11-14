@@ -20,6 +20,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:dental_clinic_flutter/core/search/suggest_limit.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/features/patients/patients_logic.dart'
@@ -292,7 +293,7 @@ void main() {
         final tb = full();
         final ix = EntrySuggestIndex(repos);
         final qs = _queries(rnd, distinctNames());
-        var compared = 0, nonEmpty = 0, full8 = 0;
+        var compared = 0, nonEmpty = 0, fullCap = 0;
         for (final q in qs) {
           for (final c in ['', ..._clinics]) {
             final want = localNameSearch(q,
@@ -304,15 +305,15 @@ void main() {
             expect(_fmt(got), _fmt(want), reason: 'q=«$q» clinic=«$c»');
             compared++;
             if (want.isNotEmpty) nonEmpty++;
-            if (want.length == 8) full8++;
+            if (want.length == kSearchSuggestLimit) fullCap++;
           }
         }
         expect(ix.fallbacks, 0,
             reason: '🔴 السقوطُ إلى getAll يجعل التطابقَ تافهاً');
-        // الاختبارُ يمارس الحالاتِ فعلاً: نتائجُ غيرُ فارغة وقصٌّ بثمانية.
+        // الاختبارُ يمارس الحالاتِ فعلاً: نتائجُ غيرُ فارغة وقصٌّ بعشرين.
         expect(compared, greaterThan(800));
         expect(nonEmpty, greaterThan(compared ~/ 4));
-        expect(full8, greaterThan(20));
+        expect(fullCap, greaterThan(20));
       });
     }
 
@@ -422,7 +423,7 @@ void main() {
     });
 
     test('هواتفُ متفرّقة (نتائجُ غيرُ مشبعة) بكلِّ الصيغ والأنواع', () {
-      // المجموعةُ الأولى تتشبّع بثمانيةٍ بسرعة فتُخفي صفّاً مفقوداً؛ هنا لكلِّ
+      // المجموعةُ الأولى تتشبّع بعشرين بسرعة فتُخفي صفّاً مفقوداً؛ هنا لكلِّ
       // رقمٍ قلّةٌ من الصفوف، بصيغٍ نصّيةٍ وعددٍ صحيحٍ وعشريٍّ وكائن.
       final rnd = Random(4702);
       final bases = [for (var i = 0; i < 40; i++) '9${1 + i % 4}${1000000 + i * 7919}'];
