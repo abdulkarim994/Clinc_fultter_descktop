@@ -330,15 +330,41 @@ num monthGrandFor(
   return fromCents(cashC + xferC + toCents(prosTotalPaid(pros, pd)));
 }
 
+final _profitYearRe = RegExp(r'^\d{4}$');
+
+void _takeYear(Set<String> out, Object? raw) {
+  final s = '${raw ?? ''}'.trim();
+  if (s.length >= 4) {
+    final y = s.substring(0, 4);
+    if (_profitYearRe.hasMatch(y)) out.add(y);
+  }
+}
+
 /// سنوات البيانات — كما في ProfitsTab (تشمل السنة الحالية دوماً).
-List<String> profitYears(List<JMap> records, List<JMap> prosthetics) {
-  final ys = <String>{
-    for (final r in records)
-      if ('${r['date'] ?? ''}'.length >= 4) '${r['date']}'.substring(0, 4),
-    for (final p in prosthetics)
-      if ('${p['date'] ?? ''}'.length >= 4) '${p['date']}'.substring(0, 4),
-    '${DateTime.now().year}',
-  };
+List<String> profitYears(
+  List<JMap> records,
+  List<JMap> prosthetics, {
+  List<JMap> debts = const [],
+  List<JMap> expenses = const [],
+  Iterable<String> extraYears = const [],
+}) {
+  final ys = <String>{'${DateTime.now().year}'};
+  for (final r in records) {
+    _takeYear(ys, r['date']);
+    _takeYear(ys, r['incomeDate']);
+  }
+  for (final p in prosthetics) {
+    _takeYear(ys, p['date']);
+  }
+  for (final d in debts) {
+    _takeYear(ys, d['date']);
+  }
+  for (final e in expenses) {
+    _takeYear(ys, e['date']);
+  }
+  for (final y in extraYears) {
+    _takeYear(ys, y);
+  }
   return ys.toList()..sort((a, b) => b.compareTo(a));
 }
 

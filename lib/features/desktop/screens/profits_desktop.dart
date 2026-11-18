@@ -638,11 +638,18 @@ class _DesktopProfitsScreenState
                           if (m.revenue >= maxBar && m.revenue > 0)
                             Padding(
                               padding: const EdgeInsets.only(bottom: 2),
-                              child: Text(kFmt(m.revenue),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  kFmt(m.revenue),
+                                  maxLines: 1,
+                                  softWrap: false,
                                   style: const TextStyle(
                                       fontSize: 8.5,
                                       fontWeight: FontWeight.w800,
-                                      color: BrandColors.goldDark)),
+                                      color: BrandColors.goldDark),
+                                ),
+                              ),
                             ),
                           Container(
                             height: m.revenue <= 0
@@ -660,10 +667,17 @@ class _DesktopProfitsScreenState
                             ),
                           ),
                           const SizedBox(height: 3),
-                          Text(arMonths[m.idx].substring(0, 3),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              arMonths[m.idx].substring(0, 3),
+                              maxLines: 1,
+                              softWrap: false,
                               style: TextStyle(
                                   fontSize: 8.5,
-                                  color: BrandColors.mut)),
+                                  color: BrandColors.mut),
+                            ),
+                          ),
                         ],
                       ),
                     ),

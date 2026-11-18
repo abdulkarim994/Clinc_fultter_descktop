@@ -108,8 +108,9 @@ class _ShinyFabState extends State<ShinyFab>
                       : BrandColors.brandGradient),
               border: Border.all(
                 color: glass
-                    ? colors.line
-                    : const Color.fromRGBO(201, 162, 75, .35),
+                    ? colors.line.withValues(alpha: .85)
+                    : const Color.fromRGBO(201, 162, 75, .48),
+                width: 1.2,
               ),
               boxShadow: [
                 BoxShadow(
@@ -120,9 +121,9 @@ class _ShinyFabState extends State<ShinyFab>
                 BoxShadow(
                   color: glass
                       ? const Color(0x66030B24)
-                      : const Color.fromRGBO(10, 48, 36, .3),
-                  blurRadius: 8,
-                  offset: const Offset(0, 3),
+                      : const Color.fromRGBO(10, 48, 36, .34),
+                  blurRadius: 12,
+                  offset: const Offset(0, 6),
                 ),
               ],
             ),
@@ -132,6 +133,8 @@ class _ShinyFabState extends State<ShinyFab>
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
                       onTap: widget.onTap,
+                      splashColor: Colors.white.withValues(alpha: .18),
+                      highlightColor: Colors.white.withValues(alpha: .10),
                       child: SizedBox(
                         width: side,
                         height: side,

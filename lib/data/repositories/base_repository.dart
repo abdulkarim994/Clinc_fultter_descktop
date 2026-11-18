@@ -521,6 +521,8 @@ class BaseRepository {
     return [for (final r in rows) parseRowDataInPlace(r)];
   }
 
+  static final _yearRe = RegExp(r'^\d{4}$');
+
   /// السنواتُ التي فيها بياناتٌ فعلاً — `DISTINCT` في القاعدة بدل مسحِ
   /// كلِّ الصفوف في Dart لبناء مجموعةِ سنوات.
   List<String> distinctYears() {
@@ -534,6 +536,26 @@ class BaseRepository {
     return [
       for (final r in rows)
         if ('${r['y'] ?? ''}'.length == 4) '${r['y']}',
+    ];
+  }
+
+  /// Distinct valid 4-digit years extracted from `data.$field` (e.g. `debts`
+  /// whose table has no top-level `date` column, or `records.incomeDate`).
+  List<String> distinctJsonYears([String field = 'date']) {
+    if (!_identRe.hasMatch(field)) {
+      throw ArgumentError.value(field, 'field', 'Invalid JSON field');
+    }
+    final oc = db.ownerClause();
+    final rows = db.query(
+      'SELECT DISTINCT substr(json_extract(data, ?), 1, 4) y '
+      'FROM $tableName WHERE _deleted = 0 AND json_valid(data) '
+      "AND length(json_extract(data, ?)) >= 4${oc.sql} "
+      'ORDER BY y',
+      ['\$.$field', '\$.$field', ...oc.params],
+    );
+    return [
+      for (final r in rows)
+        if (_yearRe.hasMatch('${r['y'] ?? ''}')) '${r['y']}',
     ];
   }
 

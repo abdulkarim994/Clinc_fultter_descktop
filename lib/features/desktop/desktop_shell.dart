@@ -662,6 +662,7 @@ class _DesktopSidebar extends ConsumerWidget {
           context,
           ref,
           collapsed: box.maxWidth < 120,
+          maxWidth: box.maxWidth,
         ),
       ),
     );
@@ -671,56 +672,122 @@ class _DesktopSidebar extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref, {
     required bool collapsed,
+    required double maxWidth,
   }) {
     return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // زر «زيارة جديدة» الأول — CTA الذهبي الدائم.
+          // زر «زيارة جديدة» الأول — CTA زمردي فاخر بحد ذهبي وشارة «+».
           if (onNewVisit != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 12, 10, 6),
               child: Tooltip(
                 message: 'زيارة جديدة (Ctrl+N)',
-                child: Material(
-                  borderRadius: BorderRadius.circular(12),
-                  clipBehavior: Clip.antiAlias,
-                  child: Ink(
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFFD9B45C), Color(0xFF9C7A2E)],
-                        begin: Alignment.topRight,
-                        end: Alignment.bottomLeft,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color.fromRGBO(14, 77, 56, .24),
+                        blurRadius: 12,
+                        offset: Offset(0, 4),
                       ),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: InkWell(
-                      key: const Key('desk-new-visit'),
-                      onTap: onNewVisit,
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                            horizontal: collapsed ? 0 : 12, vertical: 10),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.add_rounded,
-                                size: 20, color: Colors.white),
-                            if (!collapsed) ...[
-                              const SizedBox(width: 6),
-                              const Flexible(
-                                child: Text(
-                                  'زيارة جديدة',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w800,
+                    ],
+                  ),
+                  child: Material(
+                    borderRadius: BorderRadius.circular(14),
+                    clipBehavior: Clip.antiAlias,
+                    color: Colors.transparent,
+                    child: Ink(
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF15694E), Color(0xFF0E4D38)],
+                          begin: Alignment.topRight,
+                          end: Alignment.bottomLeft,
+                        ),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: const Color.fromRGBO(201, 162, 75, .55),
+                          width: 1.1,
+                        ),
+                      ),
+                      child: InkWell(
+                        key: const Key('desk-new-visit'),
+                        onTap: onNewVisit,
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                              horizontal: collapsed ? 0 : 10, vertical: 10),
+                          child: Row(
+                            mainAxisSize:
+                                collapsed ? MainAxisSize.min : MainAxisSize.max,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 24,
+                                height: 24,
+                                decoration: BoxDecoration(
+                                  color: const Color.fromRGBO(217, 180, 92, .22),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color:
+                                        const Color.fromRGBO(217, 180, 92, .45),
+                                    width: .8,
                                   ),
                                 ),
+                                child: const Icon(
+                                  Icons.add_rounded,
+                                  size: 17,
+                                  color: BrandColors.goldLight,
+                                ),
                               ),
+                              if (!collapsed) ...[
+                                const SizedBox(width: 7),
+                                Expanded(
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: const Text(
+                                        'زيارة جديدة',
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (maxWidth >= 185) ...[
+                                  const SizedBox(width: 4),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 5, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: .12),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: const Color.fromRGBO(
+                                            217, 180, 92, .30),
+                                        width: .7,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'Ctrl+N',
+                                      style: TextStyle(
+                                        color:
+                                            Colors.white.withValues(alpha: .78),
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ),

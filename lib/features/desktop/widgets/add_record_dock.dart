@@ -147,13 +147,18 @@ class _AddRecordSidePanelState extends ConsumerState<AddRecordSidePanel> {
           child: Container(
             width: width,
             decoration: const BoxDecoration(
-              // ظلٌّ نحو مساحة العمل — بطاقةٌ مرفوعة فوق المحتوى بلا حاجز.
+              // ظلٌّ مزدوج الطبقات يمنح البطاقة عمقاً ورقياً مريحاً فوق مساحة العمل.
               boxShadow: [
                 BoxShadow(
                   color: Color.fromRGBO(10, 48, 36, .22),
-                  blurRadius: 24,
-                  spreadRadius: 2,
-                  offset: Offset(-8, 4),
+                  blurRadius: 32,
+                  spreadRadius: 1,
+                  offset: Offset(0, 12),
+                ),
+                BoxShadow(
+                  color: Color.fromRGBO(10, 48, 36, .10),
+                  blurRadius: 10,
+                  offset: Offset(0, 2),
                 ),
               ],
             ),
@@ -161,9 +166,10 @@ class _AddRecordSidePanelState extends ConsumerState<AddRecordSidePanel> {
               color: BrandColors.surface,
               clipBehavior: Clip.antiAlias,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(20),
                 side: BorderSide(
-                  color: BrandColors.gold.withValues(alpha: .30),
+                  color: BrandColors.gold.withValues(alpha: .38),
+                  width: 1.1,
                 ),
               ),
               child: Column(
@@ -173,6 +179,7 @@ class _AddRecordSidePanelState extends ConsumerState<AddRecordSidePanel> {
                   _PanelHeader(
                     onDrag: widget.onDrag,
                     onDragEnd: widget.onDragEnd,
+                    isEdit: req.isEdit,
                     title: req.isEdit ? 'تعديل السجل' : 'زيارة جديدة',
                     subtitle: req.isEdit
                         ? 'عدّل ما تشاء ثم احفظ — يستبدل السجل الأصلي'
@@ -183,7 +190,7 @@ class _AddRecordSidePanelState extends ConsumerState<AddRecordSidePanel> {
                   // فقط حين يبلغ المحتوى سقف ConstrainedBox أعلاه.
                   Flexible(
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
+                      padding: const EdgeInsets.fromLTRB(22, 16, 22, 18),
                       child: AddRecordScreen(
                         // مفتاحٌ مقترن بهوية الطلب: تبديل «جديد↔تعديل» أو
                         // سجلٍ لآخر يعيد إنشاء حالة النموذج بلا تسرّب حقول.
@@ -217,6 +224,7 @@ class _PanelHeader extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onClose,
+    this.isEdit = false,
     this.onDrag,
     this.onDragEnd,
   });
@@ -224,6 +232,7 @@ class _PanelHeader extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback onClose;
+  final bool isEdit;
 
   /// م167/ج — سحب اللوح بالإمساك بالرأس.
   final void Function(Offset delta)? onDrag;
@@ -240,97 +249,119 @@ class _PanelHeader extends StatelessWidget {
         onPanUpdate: onDrag == null ? null : (d) => onDrag!(d.delta),
         onPanEnd: onDragEnd == null ? null : (_) => onDragEnd!(),
         child: Container(
-      padding: const EdgeInsetsDirectional.fromSTEB(14, 9, 8, 9),
-      decoration: const BoxDecoration(gradient: BrandColors.brandGradient),
-      child: Row(
-        children: [
-          // م167/ج — مقبض السحب: أيقونة تدل على قابلية النقل.
-          Icon(
-            Icons.drag_indicator_rounded,
-            size: 16,
-            color: Colors.white.withValues(alpha: .55),
-          ),
-          const SizedBox(width: 4),
-          const Icon(
-            Icons.add_circle_rounded,
-            size: 17,
-            color: BrandColors.goldLight,
-          ),
-          const SizedBox(width: 7),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  key: const Key('dock-title'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: BrandColors.goldLight,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: .72),
-                    fontSize: 10.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          // تلميح الاختصار — Esc يغلق (معالجته في DesktopShell).
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: .10),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: const Color.fromRGBO(201, 162, 75, .25),
-              ),
-            ),
-            child: Text(
-              'Esc',
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: .75),
-                fontSize: 10,
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 11, 12, 11),
+          decoration: const BoxDecoration(
+            gradient: BrandColors.brandGradient,
+            border: Border(
+              bottom: BorderSide(
+                color: Color.fromRGBO(201, 162, 75, .32),
+                width: 1,
               ),
             ),
           ),
-          // زر الإغلاق (Esc).
-          Tooltip(
-            message: 'إغلاق (Esc)',
-            child: InkWell(
-              key: const Key('dock-close'),
-              customBorder: const CircleBorder(),
-              onTap: onClose,
-              child: Container(
-                width: 32,
-                height: 32,
-                margin: const EdgeInsetsDirectional.only(start: 6),
+          child: Row(
+            children: [
+              // م167/ج — مقبض السحب: أيقونة تدل على قابلية النقل.
+              Icon(
+                Icons.drag_indicator_rounded,
+                size: 16,
+                color: Colors.white.withValues(alpha: .55),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                width: 34,
+                height: 34,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: .08),
-                  shape: BoxShape.circle,
+                  color: const Color.fromRGBO(217, 180, 92, .18),
+                  borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: const Color.fromRGBO(201, 162, 75, .2),
+                    color: const Color.fromRGBO(217, 180, 92, .40),
+                    width: .9,
                   ),
                 ),
-                child: const Icon(
-                  Icons.close_rounded,
-                  size: 18,
+                child: Icon(
+                  isEdit ? Icons.edit_note_rounded : Icons.add_rounded,
+                  size: 19,
                   color: BrandColors.goldLight,
                 ),
               ),
-            ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      key: const Key('dock-title'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: BrandColors.goldLight.withValues(alpha: .88),
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // تلميح الاختصار — Esc يغلق (معالجته في DesktopShell).
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: .10),
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(
+                    color: const Color.fromRGBO(201, 162, 75, .28),
+                  ),
+                ),
+                child: Text(
+                  'Esc',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: .80),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              // زر الإغلاق (Esc).
+              Tooltip(
+                message: 'إغلاق (Esc)',
+                child: InkWell(
+                  key: const Key('dock-close'),
+                  customBorder: const CircleBorder(),
+                  onTap: onClose,
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    margin: const EdgeInsetsDirectional.only(start: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: .09),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: const Color.fromRGBO(201, 162, 75, .26),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: BrandColors.goldLight,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
         ),
       ),
     );

@@ -9,6 +9,7 @@ import 'dart:async' show unawaited;
 import 'dart:convert' show jsonDecode, jsonEncode;
 
 import '../../core/error_log.dart' show recordError;
+import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/sync/context.dart' show SyncContext;
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
 import '../../data/sync/hlc.dart' show HlcState;
@@ -47,7 +48,7 @@ Future<Set<String>> downloadMoneySnapshots(
   try {
     if (!ctx.isOnline()) return {};
     final rows = <ServerSnapshotRow>[];
-    for (final c in _chunks(need, kSnapshotRpcMaxMonths)) {
+    for (final c in _chunks(need, kSnapshotDownloadChunk)) {
       final part = await (t as MoneySnapshotTransport).getMoneySnapshots(c);
       if (part == null) break;
       rows.addAll(part);
@@ -99,9 +100,96 @@ class SnapshotUploadResult {
 /// (الخادمُ يرفض >36 بـ22023).
 const int kSnapshotRpcMaxMonths = 36;
 
+/// حجمُ دفعة تنزيل اللقطات عبر `get_money_snapshots`: شهران في كل نداء لأن
+/// حسابَ البصمة `money_month_fp` للشهر الواحد يستغرق حتى ~2.9 ث على البارد
+/// (حدُّ الجملة 8 ث).
+const int kSnapshotDownloadChunk = 2;
+
 /// حجمُ دفعة سؤال البصمات: حسابُ البصمة على الخادم ~0.1–0.5 ث للشهر، وحدُّ
 /// الجملة 8 ث ⇒ 6 أشهر لكل نداء (بلاغ 2026-10-23: تجاوزُ الحدّ بدفعاتٍ كبيرة).
 const int kFingerprintChunk = 6;
+
+/// مفتاحُ `sync_meta` للسنوات المكتشفة على الخادم حين لا توجد لها صفوفٌ بعد التمهيد السريع.
+const String kRemoteMoneyYearsKey = 'money.remote_years.v1';
+
+final Expando<Set<String>> _remoteYearProbedByDb =
+    Expando<Set<String>>('remoteYearProbed');
+final RegExp _remoteYearRe = RegExp(r'^\d{4}$');
+
+/// السنواتُ المخزَّنة محلياً التي ثبت وجودُ بياناتٍ لها على الخادم.
+List<String> readRemoteMoneyYears(LocalDb db) {
+  try {
+    final raw = getMetaValue(db, kRemoteMoneyYearsKey);
+    if (raw == null || '$raw'.isEmpty || '$raw' == 'null') return const [];
+    final j = jsonDecode('$raw');
+    if (j is! List) return const [];
+    return [
+      for (final e in j)
+        if (_remoteYearRe.hasMatch('$e')) '$e',
+    ];
+  } catch (_) {
+    return const [];
+  }
+}
+
+/// فحصٌ خفيفٌ مرّةً واحدةً بالجلسة لاكتشاف السنواتِ السابقةِ على الخادمِ عند
+/// تفعيل النافذة السريعة وعدم وجود ديون/سجلاتٍ محليّةٍ لتلك السنوات.
+Future<bool> discoverRemoteMoneyYears(
+  SyncContext ctx, {
+  Set<String> skipYears = const {},
+  DateTime Function()? now,
+}) async {
+  try {
+    final t = ctx.transport;
+    if (t is! MoneySnapshotTransport || !ctx.isOnline()) return false;
+    final floor = '${getMetaValue(ctx.db, 'sync.window.floor.v1') ?? ''}';
+    if (floor.isEmpty || floor == 'null') return false;
+
+    final owner = ctx.db.getOwnerUid() ?? '';
+    final curYear = (now ?? DateTime.now)().year;
+    final probeKey = '$owner|$curYear';
+    final seen = (_remoteYearProbedByDb[ctx.db] ??= <String>{});
+    if (!seen.add(probeKey)) return false;
+
+    await Future<void>.delayed(Duration.zero);
+    if (!ctx.isOnline()) {
+      seen.remove(probeKey);
+      return false;
+    }
+
+    final cached = readRemoteMoneyYears(ctx.db).toSet();
+    final newlyFound = <String>{};
+    var aborted = false;
+    for (var offset = 1; offset <= 3; offset++) {
+      final y = '${curYear - offset}';
+      if (cached.contains(y) || skipYears.contains(y)) continue;
+      final monthsDesc = [
+        for (var m = 12; m >= 1; m--) '$y-${m.toString().padLeft(2, '0')}',
+      ];
+      for (final chunk in _chunks(monthsDesc, kSnapshotDownloadChunk)) {
+        final fps = await (t as MoneySnapshotTransport)
+            .moneyMonthFingerprints(chunk);
+        if (fps == null) {
+          aborted = true;
+          break;
+        }
+        if (fps.any((f) => f.liveCount > 0)) {
+          newlyFound.add(y);
+          break;
+        }
+      }
+      if (aborted) break;
+    }
+    if (aborted) seen.remove(probeKey);
+    if (newlyFound.isEmpty) return false;
+    final merged = ({...cached, ...newlyFound}.toList())
+      ..sort((a, b) => b.compareTo(a));
+    setMetaValue(ctx.db, kRemoteMoneyYearsKey, jsonEncode(merged));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 
 /// يُشفي شهراً «مُعلَّماً ناقصاً» بعلامةٍ قديمة (ترقيةٌ من 2439) **بالعدّ الفعلي**:
 /// المؤشّرُ ≥ آخر تغييرٍ للشهر على الخادم، ولا تعديلاتٌ معلّقة، وعددُ الصفوف

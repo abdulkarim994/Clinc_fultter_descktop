@@ -37,16 +37,22 @@
 ///  قرارُ صحّةٍ قبل أن تكون قرارَ أداء.
 library;
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/utils/js_compat.dart' show getCurrentDate;
-import '../../data/db/local_db.dart' show parseRowDataInPlace;
+import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/repositories/repositories.dart' show Repositories;
+import '../../data/sync/db_sync.dart' show getMetaValue;
+import '../../data/sync/transport.dart' show MoneySnapshotTransport;
 import '../../app/providers.dart';
 import '../appointments/appointments_tab.dart' show apptRevProvider;
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import 'finance_screen.dart' show financeRevProvider;
 import 'money_coverage_registry.dart' show trackMoneyRange;
+import 'money_snapshot_sync.dart'
+    show discoverRemoteMoneyYears, readRemoteMoneyYears;
 import 'profits_logic.dart' show profitYears;
 
 typedef MoneyTables = ({
@@ -398,25 +404,111 @@ final rangeMoneyTablesProvider =
   );
 });
 
+final _profitYearRe = RegExp(r'^\d{4}$');
+
+Set<String> _snapshotYears(LocalDb db) {
+  final out = <String>{};
+  try {
+    final owner = db.getOwnerUid() ?? '';
+    final rows = db.query(
+      'SELECT DISTINCT substr(month, 1, 4) y FROM money_snapshots '
+      'WHERE owner_uid = ? AND stale = 0',
+      [owner],
+    );
+    for (final r in rows) {
+      final y = '${r['y'] ?? ''}';
+      if (_profitYearRe.hasMatch(y)) out.add(y);
+    }
+  } catch (_) {}
+  return out;
+}
+
+void _takeFrozenYears(Object? raw, Set<String> out) {
+  if (raw is Map) {
+    for (final e in raw.entries) {
+      final k = '${e.key}'.trim();
+      if (k.length >= 4 && _profitYearRe.hasMatch(k.substring(0, 4))) {
+        out.add(k.substring(0, 4));
+      }
+      _takeFrozenYears(e.value, out);
+    }
+  } else if (raw is List) {
+    for (final item in raw) {
+      if (item is Map) {
+        for (final key in const ['month', 'year', 'date']) {
+          final v = '${item[key] ?? ''}'.trim();
+          if (v.length >= 4 && _profitYearRe.hasMatch(v.substring(0, 4))) {
+            out.add(v.substring(0, 4));
+          }
+        }
+      }
+    }
+  }
+}
+
+Set<String> _extraKnownYears(Repositories repos, Map<String, Object?> cfg) {
+  final out = <String>{
+    ..._snapshotYears(repos.db),
+    ...readRemoteMoneyYears(repos.db),
+  };
+  _takeFrozenYears(cfg['deletedClinicsFinance'], out);
+  _takeFrozenYears(cfg['frozenClinicProfits'], out);
+  return out;
+}
+
 /// م281/ي-1 — سنواتُ الأرباح من القاعدة بـ`DISTINCT` بدل مسحِ كلِّ الصفوف.
 ///
 /// 🔴 **مطابقٌ لـ`profitYears` حرفياً**: اتحادُ سنواتِ السجلات والتركيبات
-/// **مع السنةِ الحالية دائماً** (وإلا اختفت سنةٌ جديدةٌ بلا بيانات من
-/// المنتقي فلم يستطع المالكُ اختيارَها)، ومرتَّبٌ **تنازلياً**.
+/// والديون والمصروفات ولقطات المال **مع السنةِ الحالية دائماً**، ومرتَّبٌ **تنازلياً**.
 final profitYearsProvider = Provider<List<String>>((ref) {
+  final cfg = ref.watch(appConfigProvider);
+  final repos = ref.watch(reposProvider);
+  final extra = _extraKnownYears(repos, cfg);
   if (!ref.watch(scopedMonthReadsProvider)) {
     final src = ref.watch(moneyTablesProvider);
-    return profitYears(src.records, src.prosthetics);
+    return profitYears(
+      src.records,
+      src.prosthetics,
+      debts: src.debts,
+      extraYears: extra,
+    );
   }
   ref.watch(patientsRevProvider);
   ref.watch(financeRevProvider);
   ref.watch(apptRevProvider);
-  final repos = ref.watch(reposProvider);
+
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
+
   final ys = <String>{
     ...repos.records.distinctYears(),
+    ...repos.records.distinctJsonYears('incomeDate'),
     ...repos.prosthetics.distinctYears(),
+    ...repos.expenses.distinctYears(),
+    ...repos.debts.distinctJsonYears(),
+    ...extra,
     '${DateTime.now().year}',
   };
+
+  final floor = '${getMetaValue(repos.db, 'sync.window.floor.v1') ?? ''}';
+  if (floor.isNotEmpty && floor != 'null') {
+    try {
+      final ctx = ref.read(syncContextProvider);
+      if (ctx.transport is MoneySnapshotTransport && ctx.isOnline()) {
+        unawaited(
+          Future.microtask(() async {
+            if (disposed) return;
+            final added =
+                await discoverRemoteMoneyYears(ctx, skipYears: ys);
+            if (added && !disposed) {
+              ref.read(financeRevProvider.notifier).state++;
+            }
+          }),
+        );
+      }
+    } catch (_) {/* حاويةُ اختبارٍ بلا سياق مزامنة */}
+  }
+
   return ys.toList()..sort((a, b) => b.compareTo(a));
 });
 

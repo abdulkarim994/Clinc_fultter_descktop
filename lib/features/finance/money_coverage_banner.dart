@@ -33,14 +33,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/data_revision.dart' show bumpDataRevision;
-import '../../app/providers.dart' show onlineProvider, syncContextProvider;
+import '../../app/providers.dart'
+    show
+        appConfigProvider,
+        onlineProvider,
+        ratesEnabledProvider,
+        syncContextProvider;
 import '../../data/sync/context.dart' show SyncContext;
 import '../../data/sync/money_coverage.dart'
     show MoneyMonths, ensureMoneyMonthsLoaded, moneyCoverage, monthsIn;
 import '../../data/sync/range_fetch.dart'
     show EntityRangeFetchTransport, RangeLoadResult;
+import '../../data/sync/transport.dart' show MoneySnapshotTransport;
 import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
-import 'money_snapshot_serving.dart' show snapshotPrefetcherProvider;
+import 'money_snapshots.dart' show moneyDoctorPctOf;
+import 'money_snapshot_serving.dart'
+    show
+        moneySnapshotServiceProvider,
+        moneySnapshotsFlagProvider,
+        snapshotPrefetcherProvider;
 import 'money_coverage_registry.dart'
     show MoneyCoverageRegistry, moneyCoverageRegistryProvider;
 
@@ -109,6 +120,39 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
     super.dispose();
   }
 
+  bool _monthSatisfiedBySnapshot(String mo) {
+    try {
+      if (!ref.read(moneySnapshotsFlagProvider)) return false;
+      final svc = ref.read(moneySnapshotServiceProvider);
+      if (!svc.isOldMonth(mo)) return false;
+      final pct = moneyDoctorPctOf(
+          ref.read(appConfigProvider), ref.read(ratesEnabledProvider));
+      return svc.readValid(mo, pct) != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _rangeCoveredOrSnapshotted(
+    SyncContext ctx,
+    EntityRangeFetchTransport fetcher,
+    MoneyMonths m,
+  ) {
+    if (moneyCoverage(ctx, fetcher, m).covered) return true;
+    try {
+      if (!ref.read(moneySnapshotsFlagProvider)) return false;
+      for (final mo in monthsIn(m)) {
+        if (!_monthSatisfiedBySnapshot(mo) &&
+            !moneyCoverage(ctx, fetcher, (first: mo, last: mo)).covered) {
+          return false;
+        }
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   void _evaluate() {
     if (!mounted) return;
     final reg = _registry;
@@ -126,7 +170,7 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
             anyLoading = true;
             continue;
           }
-          if (moneyCoverage(ctx, fetcher, m).covered) {
+          if (_rangeCoveredOrSnapshotted(ctx, fetcher, m)) {
             _status.remove(m);
             continue;
           }
@@ -175,17 +219,34 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
     // R2 — لقطاتُ الخادم أولاً: إن أغنت العرضَ السنويَّ زال المدى من السجلّ
     // (لا يعلنه المزوّدُ بعد الآن) فنتخطّى الجلبَ الخام.
     try {
-      final pf = ref.read(snapshotPrefetcherProvider);
-      if (pf.attempted.isNotEmpty || pf.busy) {
-        await pf.settle();
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await Future<void>.delayed(Duration.zero);
-        if (!mounted) return;
-        final reg = _registry;
-        if (reg != null && !reg.live.contains(m)) {
-          _status.remove(m);
-          _evaluate();
-          return;
+      if (ref.read(moneySnapshotsFlagProvider) &&
+          ctx.transport is MoneySnapshotTransport) {
+        final pf = ref.read(snapshotPrefetcherProvider);
+        final svc = ref.read(moneySnapshotServiceProvider);
+        final pct = moneyDoctorPctOf(
+            ref.read(appConfigProvider), ref.read(ratesEnabledProvider));
+        final oldMonths = [
+          for (final mo in monthsIn(m))
+            if (svc.isOldMonth(mo) &&
+                !moneyCoverage(ctx, fetcher, (first: mo, last: mo)).covered &&
+                svc.readValid(mo, pct) == null)
+              mo,
+        ];
+        if (oldMonths.isNotEmpty) {
+          pf.request(oldMonths, pct);
+        }
+        if (pf.attempted.isNotEmpty || pf.busy) {
+          await pf.settle();
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await Future<void>.delayed(Duration.zero);
+          if (!mounted) return;
+          final reg = _registry;
+          if (_rangeCoveredOrSnapshotted(ctx, fetcher, m) ||
+              (reg != null && !reg.live.contains(m))) {
+            _status.remove(m);
+            _evaluate();
+            return;
+          }
         }
       }
     } catch (_) {/* الجلبُ الخامُ كما كان */}
@@ -194,12 +255,15 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
     final ms = monthsIn(m).reversed.toList();
     var r = RangeLoadResult.loaded;
     if (ms.length <= 1) {
-      r = await ensureMoneyMonthsLoaded(ctx, fetcher, m);
+      if (!_rangeCoveredOrSnapshotted(ctx, fetcher, m)) {
+        r = await ensureMoneyMonthsLoaded(ctx, fetcher, m);
+      }
     } else {
       for (final mo in ms) {
         if (!mounted) return;
         final one = (first: mo, last: mo);
-        if (!moneyCoverage(ctx, fetcher, one).covered) {
+        if (!_monthSatisfiedBySnapshot(mo) &&
+            !moneyCoverage(ctx, fetcher, one).covered) {
           r = await ensureMoneyMonthsLoaded(ctx, fetcher, one);
           if (r != RangeLoadResult.loaded &&
               r != RangeLoadResult.unsupported) {
@@ -219,7 +283,7 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
       case RangeLoadResult.loaded:
         // حارسُ الحلقة: «جُلب» ولم يكتمل (حالةٌ لا يُفترض وقوعها) ⇒ فشلٌ
         // ظاهرٌ بزرّ إعادة، لا جلبٌ يتكرّر بلا نهاية.
-        if (moneyCoverage(ctx, fetcher, m).covered) {
+        if (_rangeCoveredOrSnapshotted(ctx, fetcher, m)) {
           _status.remove(m);
         } else {
           _status[m] = _RangeState.failed;

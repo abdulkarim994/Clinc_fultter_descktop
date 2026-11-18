@@ -357,45 +357,56 @@ Future<void> openAddRecordSheet(
             clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
               borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(22),
+                top: Radius.circular(26),
               ),
               side: BorderSide(
                 color: (GlassColors.active(context)
-                    ? GlassColors.of(context).gold.withValues(alpha: .25)
-                    : const Color.fromRGBO(201, 162, 75, .25)),
+                    ? GlassColors.of(context).gold.withValues(alpha: .32)
+                    : const Color.fromRGBO(201, 162, 75, .32)),
+                width: 1,
               ),
             ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // مقبض الورقة.
-                    Center(
-                      child: Container(
-                        width: 38,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: 10),
-                        decoration: BoxDecoration(
-                          color: GlassColors.of(context).line,
-                          borderRadius: BorderRadius.circular(4),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: const Alignment(0, .18),
+                  colors: [
+                    GlassColors.of(context).brand600.withValues(alpha: .045),
+                    GlassColors.of(context).surface.withValues(alpha: 0),
+                  ],
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // مقبض الورقة.
+                      Center(
+                        child: Container(
+                          width: 42,
+                          height: 4.5,
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: GlassColors.of(context).line,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
                         ),
                       ),
-                    ),
-                    // النموذج الكامل — ترويسته (العنوان + الحاسبة) داخله
-                    // (م96): الحاسبة تُدار بحالة النموذج نفسها فتُدرج
-                    // ناتجها في حقل القيمة مباشرة (توأم الزيارة السريعة).
-                    AddRecordScreen(
-                      compact: true,
-                      editEntry: editEntry,
-                      editKind: editKind,
-                      editDebt: editDebt,
-                      initialDate: initialDate,
-                      onSaved: () => Navigator.of(sheetCtx).pop(),
-                    ),
-                  ],
+                      // النموذج الكامل — ترويسته داخلية.
+                      AddRecordScreen(
+                        compact: true,
+                        editEntry: editEntry,
+                        editKind: editKind,
+                        editDebt: editDebt,
+                        initialDate: initialDate,
+                        onSaved: () => Navigator.of(sheetCtx).pop(),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1145,9 +1156,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       foregroundColor: (GlassColors.active(context)
           ? GlassColors.of(context).brandText
           : GlassColors.of(context).brand700),
+      backgroundColor: GlassColors.of(context).brand600.withValues(alpha: .05),
+      side: BorderSide(
+        color: GlassColors.of(context).brand600.withValues(alpha: .35),
+      ),
       // 🔴 Size.fromHeight = عرضٌ لا نهائيّ: داخل Row (التخطيطُ الأفقيّ)
       //    يرمي performLayout — وقع فعلاً في أوّل تشغيلٍ لشاهد المكتب.
-      minimumSize: fullWidth ? const Size.fromHeight(44) : const Size(0, 44),
+      minimumSize: fullWidth ? const Size.fromHeight(46) : const Size(0, 46),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ),
     icon: const Icon(Icons.playlist_add_rounded, size: 18),
@@ -1505,14 +1520,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       isDense: true,
       constraints: const BoxConstraints(minHeight: 46),
       filled: true,
-      fillColor: GlassColors.of(context).ink.withValues(alpha: .045),
+      fillColor: GlassColors.active(context)
+          ? GlassColors.of(context).surface2
+          : GlassColors.of(context).ink.withValues(alpha: .038),
       contentPadding: EdgeInsets.symmetric(
         horizontal: 12,
         vertical: GlassColors.active(context) ? 8 : 13,
       ),
-      enabledBorder: fieldBorder(GlassColors.of(context).line, .7),
-      focusedBorder: fieldBorder(GlassColors.of(context).brand600, 1.3),
-      border: fieldBorder(GlassColors.of(context).line, .7),
+      enabledBorder: fieldBorder(GlassColors.of(context).line, .8),
+      focusedBorder: fieldBorder(GlassColors.of(context).brand600, 1.4),
+      border: fieldBorder(GlassColors.of(context).line, .8),
     );
     // م167/ب — ملصق عائم داخل الحقل (للأقسام المتمددة: تركيبات/دين).
     InputDecoration vdec(String label, {String hint = ''}) =>
@@ -1626,18 +1643,30 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Icon(
-                Icons.event_note_rounded,
-                size: 16,
-                color: GlassColors.of(context).brand700,
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: GlassColors.of(context).brand600.withValues(alpha: .10),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: GlassColors.of(context).brand600.withValues(alpha: .22),
+                    width: .8,
+                  ),
+                ),
+                child: Icon(
+                  Icons.event_note_rounded,
+                  size: 17,
+                  color: GlassColors.of(context).brand700,
+                ),
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: 8),
               Text(
                 widget.editEntry != null ? 'تعديل زيارة' : 'زيارة جديدة',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 15,
+                  fontSize: 15.5,
                   fontWeight: FontWeight.w900,
                   color: GlassColors.of(context).brandText,
                 ),
@@ -1829,13 +1858,15 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                       Container(
                         constraints: const BoxConstraints(minHeight: 46),
                         decoration: BoxDecoration(
-                          color: GlassColors.of(
-                            context,
-                          ).ink.withValues(alpha: .045),
+                          color: GlassColors.active(context)
+                              ? GlassColors.of(context).surface2
+                              : GlassColors.of(
+                                  context,
+                                ).ink.withValues(alpha: .038),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
                             color: GlassColors.of(context).line,
-                            width: .7,
+                            width: .8,
                           ),
                         ),
                         child: Row(
@@ -1862,16 +1893,33 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                   setState(() => clinic = v);
                                 },
                                 // م436 — نصّها متوسّطٌ كباقي الحقول.
-                                child: Center(
-                                  child: Text(
-                                    clinic.isEmpty ? 'اختر العيادة' : clinic,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      color: clinic.isEmpty
-                                          ? GlassColors.of(context).faint
-                                          : null,
-                                    ),
+                                child: Padding(
+                                  padding: const EdgeInsetsDirectional.only(
+                                    start: 10,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          clinic.isEmpty
+                                              ? 'اختر العيادة'
+                                              : clinic,
+                                          textAlign: TextAlign.center,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            color: clinic.isEmpty
+                                                ? GlassColors.of(context).faint
+                                                : null,
+                                          ),
+                                        ),
+                                      ),
+                                      Icon(
+                                        Icons.keyboard_arrow_down_rounded,
+                                        size: 16,
+                                        color: GlassColors.of(context).mut2,
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -2126,19 +2174,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                             horizontal: 12,
                             vertical: 13,
                           ),
-                          // م435 — توحيد الحدود مع باقي الحقول (dec):
-                          // كان الحدُّ line.withValues(alpha:.7) — **أغمقَ**
-                          // من حدود dec (line .7 صريحة) فبدت المعالجةُ
-                          // محدَّدةً/نشطةً وحدَها. وسماكةُ الإطار الآن .7
-                          // ونصفُ القطر 12 مثل dec تماماً.
+                          // م435 — توحيد الحدود مع باقي الحقول (dec).
                           decoration: BoxDecoration(
-                            color: GlassColors.of(
-                              context,
-                            ).ink.withValues(alpha: .045),
+                            color: GlassColors.active(context)
+                                ? GlassColors.of(context).surface2
+                                : GlassColors.of(
+                                    context,
+                                  ).ink.withValues(alpha: .038),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
                               color: GlassColors.of(context).line,
-                              width: .7,
+                              width: .8,
                             ),
                           ),
                           child: Row(
@@ -2294,13 +2340,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               if (isDebt) ...[
                 const SizedBox(height: 10),
                 Container(
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.all(11),
                   decoration: BoxDecoration(
                     color: GlassColors.of(context).surface2,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: GlassColors.of(context).line,
-                      width: .7,
+                      color: GlassColors.of(context).gold.withValues(alpha: .35),
+                      width: .9,
                     ),
                   ),
                   child: TextField(
@@ -2316,13 +2362,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               if (pros) ...[
                 const SizedBox(height: 10),
                 Container(
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.all(11),
                   decoration: BoxDecoration(
                     color: GlassColors.of(context).surface2,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(14),
                     border: Border.all(
                       color: GlassColors.of(context).line,
-                      width: .7,
+                      width: .8,
                     ),
                   ),
                   child: Column(
@@ -2560,7 +2606,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 style: FilledButton.styleFrom(
                   backgroundColor: GlassColors.of(context).brand600,
                   foregroundColor: Colors.white,
-                  minimumSize: const Size.fromHeight(48),
+                  elevation: 2,
+                  minimumSize: const Size.fromHeight(50),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
                   ),
@@ -2574,7 +2621,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                       ? 'حفظ التعديل'
                       : (widget.compact ? 'حفظ الزيارة' : 'حفظ البيانات'),
                   style: TextStyle(
-                    fontSize: widget.compact ? 13 : 14,
+                    fontSize: widget.compact ? 13.5 : 14,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -2640,7 +2687,25 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // م342 — حشوٌ أرحبُ للمكتب وحدَه (الهاتفُ على dec الأصليّ): 13 ← 16
     //    عمودياً، والتلميحُ 12.5 ← 13.5. «أحسها مضغوطة شوية» — قرارُ المالك.
     InputDecoration hdec(String hint) => dec(hint).copyWith(
+      fillColor: GlassColors.active(context)
+          ? GlassColors.of(context).surface2
+          : Colors.white,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: GlassColors.of(context).line, width: .85),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(
+          color: GlassColors.of(context).brand600,
+          width: 1.5,
+        ),
+      ),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: GlassColors.of(context).line, width: .85),
+      ),
       hintStyle: TextStyle(
         fontSize: 13.5,
         color: GlassColors.of(context).faint,
@@ -2652,7 +2717,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           labelText: label,
           floatingLabelBehavior: FloatingLabelBehavior.always,
           floatingLabelStyle: TextStyle(
-            fontSize: 14,
+            fontSize: 13.5,
             fontWeight: FontWeight.w800,
             color: GlassColors.of(context).brandText,
           ),
@@ -2920,7 +2985,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // تعبئة السعر (م55/م181/م253) حرفياً.
     final serviceField = InkWell(
       key: const Key('rec-service'),
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       onTap: () async {
         final v = await showFastPickSheet<String>(
           context,
@@ -2950,20 +3015,14 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           }
         });
       },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-        decoration: BoxDecoration(
-          color: GlassColors.of(context).ink.withValues(alpha: .045),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: GlassColors.of(context).line.withValues(alpha: .7),
-          ),
-        ),
+      child: InputDecorator(
+        decoration: ddec('المعالجة'),
         child: Row(
           children: [
             Expanded(
               child: Text(
-                service.isEmpty ? 'المعالجة' : service,
+                service.isEmpty ? 'اختر المعالجة' : service,
+                textAlign: TextAlign.center,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 14,
@@ -3096,13 +3155,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       child: Material(
         color: teethActive
             ? GlassColors.of(context).brand600.withValues(alpha: .10)
-            : GlassColors.of(context).surface2,
+            : (GlassColors.active(context)
+                ? GlassColors.of(context).surface2
+                : Colors.white),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           side: BorderSide(
             color: teethActive
-                ? GlassColors.of(context).brand600.withValues(alpha: .45)
+                ? GlassColors.of(context).brand600.withValues(alpha: .50)
                 : GlassColors.of(context).line,
+            width: teethActive ? 1.1 : .85,
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -3120,8 +3182,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 })
               : null,
           child: SizedBox(
-            width: 46,
-            height: 42,
+            width: 48,
+            height: 48,
             child: Stack(
               alignment: Alignment.center,
               children: [
@@ -3299,12 +3361,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     );
 
     // قسم التركيبات — صفّا إدخالٍ كثيفان + سطرُ معاينةٍ واحد.
-    // م146/و — بلا إطار: تظليلٌ خفيف يجمّع الحقول بصرياً (تقليل الصناديق).
+    // م146/و — تظليلٌ خفيف بحدٍّ ناعم يجمّع الحقول بصرياً.
     final prosSection = Container(
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: GlassColors.of(context).surface2,
-        borderRadius: BorderRadius.circular(10),
+        color: GlassColors.of(context).surface2.withValues(alpha: .75),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: GlassColors.of(context).line.withValues(alpha: .75),
+          width: .8,
+        ),
       ),
       child: Column(
         children: [
@@ -3449,6 +3515,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       style: FilledButton.styleFrom(
         backgroundColor: GlassColors.of(context).brand600,
         foregroundColor: Colors.white,
+        elevation: 1.5,
         minimumSize: const Size.fromHeight(46),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
@@ -3459,37 +3526,50 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       ),
     );
 
-    // ── عنوان قسمٍ صغير موحد ──
+    // ── عنوان قسمٍ صغير موحد مع شارة أيقونة وخطّ فاصل ──
     Widget colTitle(IconData icon, String text, {bool pad = true}) => Padding(
       padding: EdgeInsets.only(bottom: pad ? 8 : 0),
       child: Row(
         children: [
-          Icon(icon, size: 15, color: GlassColors.of(context).brandIcon),
-          const SizedBox(width: 6),
-          Expanded(
+          Container(
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              color: GlassColors.of(context).brand600.withValues(alpha: .10),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Icon(
+              icon,
+              size: 14,
+              color: GlassColors.of(context).brandIcon,
+            ),
+          ),
+          const SizedBox(width: 7),
+          Flexible(
             child: Text(
               text,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontWeight: FontWeight.w800,
-                fontSize: 13.5,
+                fontSize: 13,
                 color: GlassColors.of(context).brandText,
               ),
+            ),
+          ),
+          Expanded(
+            child: Container(
+              height: 1,
+              margin: const EdgeInsetsDirectional.only(start: 10),
+              color: GlassColors.of(context).line.withValues(alpha: .35),
             ),
           ),
         ],
       ),
     );
 
-    // فاصل قسمٍ رقيق — إيقاعٌ بصري موحد بين الأقسام.
-    Widget sectionGap() => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      child: Container(
-        height: 1,
-        color: GlassColors.of(context).line.withValues(alpha: .45),
-      ),
-    );
+    // فاصل قسمٍ رشيق — القاعدة الأفقية في colTitle تحمل الفصل البصري.
+    Widget sectionGap() => const SizedBox(height: 12);
 
     // توسعةٌ ناعمة: تنمو وتنكمش بلا قفزات (طلب المالك — لا تشويه عند
     // التوسيع). AnimatedSize يتكفل بالانتقال، والمحتوى يظهر أو يختفي.
@@ -3592,7 +3672,18 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             // مراجعة» — بنفس مقاييس حقول ddec (قرار المالك بلقطة 19-09).
             const _ReviewGhostField(key: Key('rec-pay-seg-locked'), tall: true)
           else
-            paySegmented,
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: GlassColors.of(context).surface2.withValues(alpha: .65),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: GlassColors.of(context).line.withValues(alpha: .65),
+                  width: .8,
+                ),
+              ),
+              child: paySegmented,
+            ),
           smooth(isDebt, debtRow),
           // م167/ج — الصحُّ انتقل لشريط الدفع؛ يبقى هنا شريطُ دفعِ
           // التحليل وحده حين تكون الميزة مفعّلة ومؤشَّرة.
@@ -3797,14 +3888,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       constraints: const BoxConstraints(minHeight: 46),
       decoration: BoxDecoration(
         color: active
-            ? GlassColors.of(context).brand600.withValues(alpha: .06)
-            : GlassColors.of(context).ink.withValues(alpha: .045),
+            ? GlassColors.of(context).brand600.withValues(alpha: .08)
+            : (GlassColors.active(context)
+                ? GlassColors.of(context).surface2
+                : GlassColors.of(context).ink.withValues(alpha: .038)),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: active
-              ? GlassColors.of(context).brand600.withValues(alpha: .45)
+              ? GlassColors.of(context).brand600.withValues(alpha: .50)
               : GlassColors.of(context).line,
-          width: active ? 1 : .7,
+          width: active ? 1.1 : .8,
         ),
       ),
       padding: const EdgeInsetsDirectional.only(start: 7, end: 10),
