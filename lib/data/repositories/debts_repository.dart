@@ -97,7 +97,7 @@ class DebtsRepository extends BaseRepository {
            COUNT(*) AS cnt,
            ROUND(SUM(COALESCE(remaining, json_extract(data,'\$.remaining'), 0)), 2) AS rem
          FROM debts
-         WHERE _deleted = 0 AND status != 'paid'
+         WHERE _deleted = 0 AND IFNULL(status, '') <> 'paid'
            AND IFNULL(json_extract(data,'\$.date'), '') LIKE ?${oc.sql}''',
         ['$month%', ...oc.params],
       );
@@ -112,7 +112,8 @@ class DebtsRepository extends BaseRepository {
          COUNT(*) AS cnt,
          ROUND(SUM(COALESCE(remaining, json_extract(data,'\$.remaining'), 0)), 2) AS rem
        FROM debts
-       WHERE _deleted = 0 AND status != 'paid'
+       WHERE _deleted = 0 AND IFNULL(status, '') <> 'paid'
+         AND json_valid(data)
          AND json_extract(data,'\$.date') >= ?
          AND json_extract(data,'\$.date') < ?${oc.sql}''',
       ['$month-01', upper, ...oc.params],

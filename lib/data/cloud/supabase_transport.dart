@@ -258,6 +258,7 @@ class SupabaseTransport
       // م65 — أفق الضغط: يحسبه الخادم كأدنى مؤشر مطبَّق بين أجهزة الحساب.
       // غيابه (خادم أقدم) يُبقيه null ⇒ يظل الضغط معطّلاً — فشل آمن مقصود.
       horizon: (map['horizon'] as num?)?.toInt(),
+      seqHorizon: (map['seq_horizon'] as num?)?.toInt(),
       // م73 — أفق الأرشيف: أعلى txid حُذف بالأرشفة الباردة. غيابه (خادم
       // قبل المهاجرة 0022) يُبقيه null ⇒ لا كشف فجوة، والسلوك كما كان.
       archiveHorizon: (map['archive_horizon'] as num?)?.toInt(),

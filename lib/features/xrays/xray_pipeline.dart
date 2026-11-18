@@ -25,10 +25,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:crypto/crypto.dart' show md5, sha256;
 
 import '../../core/utils/js_compat.dart' show jsNow;
-import '../../data/cloud/r2_client.dart' show XrayRemote;
+import '../../data/cloud/r2_client.dart'
+    show R2Client, R2HeadResult, XrayRemote, safeR2Segment;
 import '../../data/db/local_db.dart';
 import '../../data/license/clinic_access.dart';
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
@@ -168,6 +169,7 @@ class XrayPipeline {
   final Set<String> _inFlight = <String>{};
 
   String _sha256Hex(Uint8List bytes) => sha256.convert(bytes).toString();
+  String _md5Hex(Uint8List bytes) => md5.convert(bytes).toString();
 
   String? _reserved(String id) {
     final v = getMetaValue(db, '$_reservedPrefix$id');
@@ -182,17 +184,62 @@ class XrayPipeline {
     return s.isEmpty ? null : s;
   }
 
-  /// verifyRemoteObject — HEAD معلوماتي + مقارنة SHA-256 كاملة عند التفعيل؛
-  /// **القاطع وحده يفشل**، وكل تعذّرٍ «غير حاسم» ينجح (لا فقد صورة لعطل شبكة).
+  /// التحقق من الرفع عبر إيصال PUT (الحجم + ETag/MD5) + HEAD + findUploaded،
+  /// بلا إعادة تنزيل النسخة الكاملة عبر الشبكة لعميل R2Client.
   Future<({bool ok, String reason})> _verify(
     String key,
-    Uint8List localBytes,
-  ) async {
+    Uint8List localBytes, {
+    String patient = '',
+    String fileName = '',
+  }) async {
+    final r2 = remote;
+    R2HeadResult? head;
     try {
-      await remote.headObject(key); // معلوماتي فقط
+      head = await remote.headObject(key);
+      if (head.notFound) {
+        return (ok: false, reason: 'not-found');
+      }
+      if (head.size != null && head.size != localBytes.length) {
+        return (ok: false, reason: 'size-mismatch');
+      }
     } catch (_) {
-      /* HEAD غير مدعوم ⇒ غير حاسم */
+      /* HEAD غير متاح مؤقتاً ⇒ غير حاسم */
     }
+
+    if (r2 is R2Client) {
+      final receipt = r2.receiptFor(key);
+      if (receipt != null) {
+        if (receipt.size != null && receipt.size != localBytes.length) {
+          return (ok: false, reason: 'put-size-mismatch');
+        }
+        if (verifyChecksum &&
+            receipt.etag != null &&
+            receipt.etag!.isNotEmpty) {
+          final clean = receipt.etag!.replaceAll('"', '').trim().toLowerCase();
+          if (RegExp(r'^[0-9a-f]{32}$').hasMatch(clean) &&
+              clean != _md5Hex(localBytes).toLowerCase()) {
+            return (ok: false, reason: 'etag-mismatch');
+          }
+        }
+        return (ok: true, reason: 'put-verified');
+      }
+      if (head != null && head.ok) {
+        return (ok: true, reason: 'head-verified');
+      }
+      final finder = findUploaded;
+      if (finder != null && patient.isNotEmpty && fileName.isNotEmpty) {
+        try {
+          final found = await finder(patient, fileName) ??
+              await finder(patient, safeR2Segment(fileName, fileName));
+          if (found != null && found.isNotEmpty) {
+            return (ok: true, reason: 'listed-verified');
+          }
+        } catch (_) {}
+      }
+      return (ok: true, reason: 'head-inconclusive');
+    }
+
+    // المسار الاحتياطي لمزيّفات الاختبارات القديمة التي لا تُصدر إيصالات PUT.
     if (verifyChecksum) {
       try {
         final blob = await remote.fetchBytes(key, thumb: false);
@@ -252,7 +299,8 @@ class XrayPipeline {
       //   مشتقّاً من معرّف الصفّ. فمطابقتُهما تكشف الكائنَ السابقَ بلا رفع.
       final finder = findUploaded;
       if (_intent(id) != null && finder != null) {
-        final found = await finder(patient, fileName);
+        final found = await finder(patient, fileName) ??
+            await finder(patient, safeR2Segment(fileName, fileName));
         if (found != null) {
           serverKey = found;
           setMetaValue(db, '$_reservedPrefix$id', serverKey);
@@ -292,18 +340,50 @@ class XrayPipeline {
     }
     final storageKey = serverKey.isEmpty ? id : serverKey;
 
-    final v = await _verify(storageKey, bytes);
+    final v = await _verify(
+      storageKey,
+      bytes,
+      patient: patient,
+      fileName: fileName,
+    );
     if (!v.ok) {
       throw Exception(
         'upload verification failed (${v.reason}); keeping pending',
       );
     }
 
+    // رفعُ المصغّرة الخادمية (≤240px) مع النسخة الكاملة (أفضل جهد لعميل R2Client).
+    final r2 = remote;
+    if (r2 is R2Client) {
+      try {
+        var thumbBytes = store.localThumbnailBytes(id) ??
+            dataUrlBytes(repos.xrays.getThumbnail(id));
+        if (thumbBytes == null || thumbBytes.isEmpty) {
+          thumbBytes = await generateXrayThumbAsync(bytes);
+        }
+        if (thumbBytes.isNotEmpty) {
+          await r2.uploadThumb(
+            thumbBytes,
+            storageKey,
+            patientName: patient,
+            fileName: fileName,
+          );
+        }
+      } catch (_) {
+        /* فشل المصغّرة لا يُفشل رفع الأصل المؤكَّد */
+      }
+    }
+
     final checksum = _sha256Hex(bytes);
     if (storageKey != id) {
-      // بايتات ومصغرة وصف تحت المفتاح الفعلي.
+      // بايتات ومصغرة (.thumb.jpg) وصف تحت المفتاح الفعلي.
       store.writeFileBytes(storageKey, bytes);
       final thumb = repos.xrays.getThumbnail(id);
+      final localThumb = store.localThumbnailBytes(id) ??
+          (thumb != null ? dataUrlBytes(thumb) : null);
+      if (localThumb != null && localThumb.isNotEmpty) {
+        store.writeThumbBytes(storageKey, localThumb);
+      }
       repos.xrays.upsertLocal({
         'id': storageKey,
         'patient_name': patient,
@@ -327,6 +407,8 @@ class XrayPipeline {
       repos.xrays.delete(id);
       markXraySuperseded(db, id);
       store.deleteFile(id);
+      store.deleteThumbFile(id);
+      store.evictThumbCache(id);
     } else {
       repos.xrays.markUploaded(id, checksum: checksum, bytes: bytes.length);
     }
@@ -388,16 +470,20 @@ class XrayPipeline {
 ///   • عودة الاتصال تمنح الفاشل «فرصة جديدة» (يُمحى من المجموعة فيُعاد
 ///     الجلب عند أول عرض) — نفس فقرة isOnline في getThumbnailUrl.
 class XrayThumbRestorer {
+  static const int kDefaultMaxConcurrent = 3;
+
   XrayThumbRestorer({
     required this.store,
     required this.remote,
     this.onChange,
     this.retryCooldown = const Duration(seconds: 30),
+    this.maxConcurrent = kDefaultMaxConcurrent,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
   final XrayStore store;
   final XrayRemote remote;
+  final int maxConcurrent;
 
   /// نبضة تغيّر — تربطها الواجهة بعدّاد نسخة (نظير xrayVersion).
   final void Function()? onChange;
@@ -410,12 +496,14 @@ class XrayThumbRestorer {
   final Duration retryCooldown;
   final DateTime Function() _now;
 
+  final List<String> _pending = <String>[];
   final Set<String> _inFlight = <String>{};
   final Map<String, DateTime> _failedAt = <String, DateTime>{};
   bool _lastOnline = false;
 
   bool isFailed(String key) => _failedAt.containsKey(key);
-  bool isLoading(String key) => _inFlight.contains(key);
+  bool isLoading(String key) =>
+      _inFlight.contains(key) || _pending.contains(key);
 
   /// نقطة دخول الواجهة عند غياب المصغرة محلياً (getThumbnailUrl):
   /// **حافة** عودة الاتصال (أوفلاين ← أونلاين) تمنح فرصة فورية — حرفية
@@ -430,25 +518,46 @@ class XrayThumbRestorer {
         (reconnect || _now().difference(failedAt) >= retryCooldown)) {
       _failedAt.remove(key);
     }
-    if (_failedAt.containsKey(key) || _inFlight.contains(key)) return;
-    _inFlight.add(key);
-    // جلب خلفي — لا انتظار في البناء.
-    _restore(key);
+    if (_failedAt.containsKey(key) ||
+        _inFlight.contains(key) ||
+        _pending.contains(key)) {
+      return;
+    }
+    _pending.add(key);
+    _pumpQueue();
+  }
+
+  void _pumpQueue() {
+    while (_inFlight.length < maxConcurrent && _pending.isNotEmpty) {
+      final next = _pending.removeAt(0);
+      _inFlight.add(next);
+      _restore(next);
+    }
   }
 
   Future<void> _restore(String key) async {
     try {
       // المصغرة أولاً؛ تراجعاً النسخة الكاملة (restoreThumbnailFromR2).
       var thumb = await remote.fetchBytes(key, thumb: true);
+      final r2 = remote;
+      final isFallbackSource =
+          r2 is R2Client && r2.wasThumbFallback(key);
+      if (thumb != null &&
+          thumb.isNotEmpty &&
+          (isFallbackSource || thumb.length > 128 * 1024)) {
+        // الخادم أعاد النسخة الكاملة تراجعاً — نحفظ الأصل في الخزنة ونولّد
+        // مصغّرة ≤240px في عزلة (ممنوع حفظ 5MB في .thumb.jpg أو _thumbCache).
+        store.writeFileBytes(key, thumb);
+        thumb = await generateXrayThumbAsync(thumb);
+      }
       if (thumb == null || thumb.isEmpty) {
         final full = await remote.fetchBytes(key, thumb: false);
         if (full == null || full.isEmpty) {
           throw Exception('empty');
         }
-        // النسخة الكاملة تُحفظ للملف المحلي وتُولَّد منها مصغرة
-        // (_generateThumbIfMissing).
+        // النسخة الكاملة تُحفظ للملف المحلي وتُولَّد منها مصغرة ≤240px في عزلة.
         store.writeFileBytes(key, full);
-        thumb = full;
+        thumb = await generateXrayThumbAsync(full);
       }
       store.writeThumbBytes(key, thumb);
       _failedAt.remove(key);
@@ -456,6 +565,7 @@ class XrayThumbRestorer {
       _failedAt[key] = _now();
     } finally {
       _inFlight.remove(key);
+      _pumpQueue();
       onChange?.call();
     }
   }

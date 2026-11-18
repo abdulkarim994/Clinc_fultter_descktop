@@ -17,6 +17,8 @@ library;
 
 import 'dart:async';
 
+import '../../core/lifecycle/app_lifecycle_hub.dart';
+
 /// PING_INTERVAL / PING_TIMEOUT — حرفياً من الأصل.
 const networkPingInterval = Duration(seconds: 15);
 const networkPingTimeout = Duration(seconds: 5);
@@ -32,7 +34,9 @@ class NetworkStatus {
     this.pingInterval = networkPingInterval,
     this.offlinePingInterval = networkOfflinePingInterval,
     bool initialLink = true,
-  }) : _link = initialLink;
+    AppLifecycleHub? lifecycle,
+  })  : _link = initialLink,
+        _lifecycle = lifecycle ?? AppLifecycleHub.instance;
 
   final Stream<bool> linkStream;
 
@@ -44,6 +48,10 @@ class NetworkStatus {
 
   /// م208 — فاصلُ المعاودة أثناء الانقطاع (أقصرُ من [pingInterval]).
   final Duration offlinePingInterval;
+
+  final AppLifecycleHub _lifecycle;
+  bool _lifecycleListening = false;
+  bool _lastForeground = true;
 
   bool _link;
   bool _online = false;
@@ -87,7 +95,28 @@ class NetworkStatus {
   void start() {
     if (_started) return;
     _started = true;
+    _lastForeground = _lifecycle.isForeground.value;
+    if (!_lifecycleListening) {
+      _lifecycle.isForeground.addListener(_onLifecycleChanged);
+      _lifecycleListening = true;
+    }
     _sub = linkStream.listen(_onLink);
+    if (_lifecycle.isForeground.value) {
+      _schedulePing();
+      _recheck();
+    }
+  }
+
+  void _onLifecycleChanged() {
+    if (!_started) return;
+    final fg = _lifecycle.isForeground.value;
+    if (fg == _lastForeground) return;
+    _lastForeground = fg;
+    if (!fg) {
+      _generation++;
+      _cancelPing();
+      return;
+    }
     _schedulePing();
     _recheck();
   }
@@ -102,6 +131,7 @@ class NetworkStatus {
       _emit(false);
       return;
     }
+    if (!_lifecycle.isForeground.value) return;
     _schedulePing();
     _recheck();
   }
@@ -110,6 +140,7 @@ class NetworkStatus {
   /// الأصلي. ويُعاد الجدولُ عند كل حسمٍ يقلب الحالة.
   void _schedulePing() {
     _cancelPing();
+    if (!_started || !_lifecycle.isForeground.value) return;
     final every = (_settled && !_online) ? offlinePingInterval : pingInterval;
     _ping = Timer.periodic(every, (_) => _recheck());
   }
@@ -146,12 +177,18 @@ class NetworkStatus {
     final wasSettled = _settled;
     _emit(_link && ok);
     // انقلبت الحالةُ (أو حُسمت أولَ مرة) ⇒ الفاصلُ يتبعها.
-    if (!wasSettled || was != _online) _schedulePing();
+    if (_lifecycle.isForeground.value && (!wasSettled || was != _online)) {
+      _schedulePing();
+    }
   }
 
   void dispose() {
     _started = false;
     _generation++;
+    if (_lifecycleListening) {
+      _lifecycle.isForeground.removeListener(_onLifecycleChanged);
+      _lifecycleListening = false;
+    }
     _sub?.cancel();
     _sub = null;
     _cancelPing();

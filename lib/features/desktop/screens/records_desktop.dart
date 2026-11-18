@@ -84,6 +84,8 @@ import '../widgets/split_view.dart' show DesktopSplitView, DetailHost;
 import '../widgets/scanner_diagnostic_dialog.dart'
     show showDesktopScannerDiagnostic;
 import '../../../core/widgets/app_toast.dart' show showAppToast;
+import '../../../widgets/app_skeleton.dart'
+    show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
 
 // ── ثوابت الحجم ─────────────────────────────────────────────────────────────
 
@@ -1185,12 +1187,23 @@ class _MasterPanel extends StatelessWidget {
         !showArchived;
     Widget tileAt(BuildContext ctx, int i) {
       if (i >= rows.length) {
-        return const Center(
-          key: Key('dr-patients-more'),
-          child: SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2.2),
+        return SizedBox(
+          key: const Key('dr-patients-more'),
+          height: _kItemHeight,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: AppSkeletonGate(
+              isLoading: true,
+              hasData: false,
+              delay: const Duration(milliseconds: 180),
+              placeholderHeight: _kItemHeight - 12,
+              skeletonBuilder: (_) => const AppSkeleton(
+                variant: AppSkeletonVariant.patientCard,
+                height: _kItemHeight - 12,
+                itemCount: 1,
+              ),
+              builder: (_) => const SizedBox(height: _kItemHeight - 12),
+            ),
           ),
         );
       }

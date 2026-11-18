@@ -18,7 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('م435/أ — حرّاسُ المصدر: الترويسة والحاسبة ومربّعا مراجعة', () {
     final src =
-        File('lib/features/records/add_record_screen.dart').readAsStringSync();
+        File('lib/features/records/add_record_screen.dart').readAsStringSync().replaceAll('\r\n', '\n');
 
     // ١) رقم الملف في الترويسة بمحاذاة يمين، ولا زرَّ حاسبةً فيها.
     // م436 — صوّب المالك م435: «داخل المربع بالوسط ويملأه بالكامل» — فلا
@@ -27,7 +27,7 @@ void main() {
     expect(src.contains('textAlign: TextAlign.right'), isFalse,
         reason: '🔴 م436 — الرقم يتوسّط مربّعه ويملؤه (لا يمينَه)');
     final fc = File('lib/features/patients/file_code_field.dart')
-        .readAsStringSync();
+        .readAsStringSync().replaceAll('\r\n', '\n');
     expect(fc.contains('fontSize: 16, fontWeight: FontWeight.w800'), isTrue,
         reason: '🔴 م436 — الرقم يملأ مربّعه بخطٍّ أوضح (16/w800)');
     expect(src.contains("'تسجيل كدين'"), isTrue,
@@ -95,7 +95,7 @@ void main() {
 
   test('م435/ب — حارسُ مصدر: خانة الإجمالي بوزنٍ متوازن في بطاقة اليوم', () {
     final src =
-        File('lib/features/records/daily_income_screen.dart').readAsStringSync();
+        File('lib/features/records/daily_income_screen.dart').readAsStringSync().replaceAll('\r\n', '\n');
     // م435 — الإجمالي grand ⇒ w700 والباقي w900 (قرار المالك: توازن بصري —
     // كانت الخانةُ الفاتحةُ تبدو «ضخمة» قبالة أخواتها).
     expect(src.contains('grand: true'), isTrue,

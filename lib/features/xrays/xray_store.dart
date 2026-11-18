@@ -246,9 +246,41 @@ class XrayCompressed {
   final String thumbDataUrl;
 }
 
+const int kXrayThumbMaxDim = 240;
+
+/// دالةٌ خالصة لتوليد مصغّرة JPEG بأبعاد ≤ 240px من أيِّ صورة (تعمل عبر `compute`).
+Uint8List encodeXrayThumbSync(Uint8List bytes) {
+  img.Image? decoded;
+  try {
+    decoded = img.decodeImage(bytes);
+  } catch (_) {
+    decoded = null;
+  }
+  if (decoded == null) {
+    throw Exception('تعذّر قراءة الصورة');
+  }
+  final img.Image thumb;
+  if (decoded.width <= kXrayThumbMaxDim && decoded.height <= kXrayThumbMaxDim) {
+    thumb = decoded;
+  } else if (decoded.width >= decoded.height) {
+    thumb = img.copyResize(decoded, width: kXrayThumbMaxDim);
+  } else {
+    thumb = img.copyResize(decoded, height: kXrayThumbMaxDim);
+  }
+  return Uint8List.fromList(img.encodeJpg(thumb, quality: 70));
+}
+
+/// توليدُ مصغّرة JPEG ≤ 240px في عزلة (`compute` بالإنتاج، ومباشرةً في الاختبارات).
+Future<Uint8List> generateXrayThumbAsync(Uint8List bytes) {
+  if (Platform.environment.containsKey('FLUTTER_TEST')) {
+    return Future.value(encodeXrayThumbSync(bytes));
+  }
+  return compute(encodeXrayThumbSync, bytes);
+}
+
 /// م217 — **دالةٌ خالصة** (بلا قاعدةٍ ولا خزنةٍ ولا مزوّدات) تضغط صورةَ
 /// الأشعة: نفسُ درجاتِ العرض والجودة، ونفسُ ارتدادِ الأصل إن لم يُفِد
-/// الضغط، ونفسُ المصغّرة ≈300px q70 ورابطِها base64.
+/// الضغط، ومصغّرة ≤240px q70 ورابطِها base64.
 ///
 /// وُجدت لتُنفَّذ في **عزلةٍ** عبر `compute` ([XrayStore.ingestAsync]):
 /// فكُّ الترميز وتغييرُ الحجم وإعادةُ الترميز عملٌ حسابيٌّ ثقيل كان يجري
@@ -284,9 +316,15 @@ XrayCompressed compressXray(Uint8List bytes) {
   var fullBytes = Uint8List.fromList(img.encodeJpg(full, quality: quality));
   if (fullBytes.length >= bytes.length) fullBytes = bytes; // كما في الأصل
 
-  // مصغرة ≈300px q0.7 (compressThumbnailToSize).
-  final thumb =
-      decoded.width > 300 ? img.copyResize(decoded, width: 300) : decoded;
+  // مصغرة ≤240px q0.7 (للذاكرة المنخفضة).
+  final img.Image thumb;
+  if (decoded.width <= kXrayThumbMaxDim && decoded.height <= kXrayThumbMaxDim) {
+    thumb = decoded;
+  } else if (decoded.width >= decoded.height) {
+    thumb = img.copyResize(decoded, width: kXrayThumbMaxDim);
+  } else {
+    thumb = img.copyResize(decoded, height: kXrayThumbMaxDim);
+  }
   final thumbBytes = Uint8List.fromList(img.encodeJpg(thumb, quality: 70));
   return XrayCompressed(
     full: fullBytes,
@@ -385,12 +423,13 @@ class XrayStore {
   ///  [writeThumbBytes] أو [deleteXray] (كلاهما يُبطل المخبأ هنا). أما
   ///  المسارُ الاحتياطي (مصغّرةٌ داخل صفِّ قاعدةٍ وصلت بالمزامنة) فلا
   ///  يُخبَّأ إطلاقاً — فقد يتحدث الصفُّ بدمجٍ خلفيٍّ فتُعرض قيمةٌ بائتة.
-  static const _thumbCacheCap = 120; // ≈300px q70 ⇒ بضعة ميغابايت سقفاً
+  static const _thumbCacheCap = 48; // ≤240px q70 بسقف 48 صورة للأجهزة منخفضة الذاكرة
   final Map<String, Uint8List> _thumbCache = {};
 
   void _cacheThumb(String key, Uint8List bytes) {
-    if (_thumbCache.length >= _thumbCacheCap) {
-      // إخلاءٌ بسيط: أقدمُ مفتاحٍ أُدخل (ترتيبُ الإدخال مضمونٌ في Dart).
+    _thumbCache.remove(key);
+    while (_thumbCache.length >= _thumbCacheCap) {
+      // إخلاءُ الأقدم استخداماً (ترتيبُ الإدخال مضمونٌ في Dart).
       _thumbCache.remove(_thumbCache.keys.first);
     }
     _thumbCache[key] = bytes;
@@ -399,7 +438,7 @@ class XrayStore {
   /// حفظ مصغرة مسترجَعة من السحابة في الذاكرة المحلية.
   void writeThumbBytes(String key, Uint8List bytes) {
     _vault.write(_thumbNameOf(key), bytes);
-    _thumbCache[key] = bytes; // الكتابةُ تُحدّث المخبأ فلا يبيت
+    _cacheThumb(key, bytes); // الكتابةُ تُحدّث المخبأ وتحترم السقف 48
   }
 
   /// إدخال صورة أشعة: ضغط بنفس درجات uploadXrayImage + مصغرة + صف xrays.
@@ -536,7 +575,10 @@ class XrayStore {
   /// كاملاً. المسارُ الاحتياطي (صفُّ القاعدة) لا يُخبَّأ — قد يتحدث بدمج.
   Uint8List? thumbnailBytes(String key) {
     final hit = _thumbCache[key];
-    if (hit != null) return hit;
+    if (hit != null) {
+      _cacheThumb(key, hit); // LRU touch
+      return hit;
+    }
     final fromVault = _vault.read(_thumbNameOf(key));
     if (fromVault != null) {
       _cacheThumb(key, fromVault);
@@ -552,7 +594,10 @@ class XrayStore {
   Uint8List? localThumbnailBytes(String key) {
     if (key.isEmpty) return null;
     final hit = _thumbCache[key];
-    if (hit != null) return hit;
+    if (hit != null) {
+      _cacheThumb(key, hit);
+      return hit;
+    }
     final fromVault = _vault.read(_thumbNameOf(key));
     if (fromVault != null) _cacheThumb(key, fromVault);
     return fromVault;
@@ -570,6 +615,9 @@ class XrayStore {
   /// م217 — إبطالُ المخبأ يدوياً (تبديلُ حسابٍ أو مسحٌ مصنعي أو أي مسارٍ
   /// يُبدّل الخزنةَ من تحتنا). أفضلُ جهدٍ ورخيصٌ: الإعادةُ من الخزنة.
   void clearThumbCache() => _thumbCache.clear();
+
+  /// م133 — إزالة مصغّرة واحدة من المخبأ عند استبدال المفتاح المؤقت بمفتاح الخادم.
+  void evictThumbCache(String key) => _thumbCache.remove(key);
 
   /// م217 — حذفُ **ملفِ** المصغّرة من الخزنة وحده (لا الصفّ ولا النسخة
   /// الكاملة). يُستعمل في تحرير المساحة وفي إثبات أن المخبأ يعمل.

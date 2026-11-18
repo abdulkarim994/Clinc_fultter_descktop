@@ -207,11 +207,12 @@ void main() {
     for (final f in Directory('lib').listSync(recursive: true)) {
       if (f is! File || !f.path.endsWith('.dart')) continue;
       // الطبقةُ نفسُها تشرح العلّةَ في تعليقاتها — وهي المستثناةُ الوحيدة.
-      if (f.path.endsWith('core/widgets/app_toast.dart')) continue;
+      final rel = f.path.replaceAll('\\', '/');
+      if (rel.endsWith('core/widgets/app_toast.dart')) continue;
       final lines = f.readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
         if (rx.hasMatch(lines[i])) {
-          offenders.add('${f.path}:${i + 1}');
+          offenders.add('$rel:${i + 1}');
         }
       }
     }

@@ -930,7 +930,8 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                      n(rows.fold<num>(0, (s, r) => s + r.amount)),
+                      n(fromCents(
+                          rows.fold<int>(0, (s, r) => s + toCents(r.amount)))),
                       key: const Key('st-table-total'),
                       textAlign: TextAlign.center,
                       style: TextStyle(

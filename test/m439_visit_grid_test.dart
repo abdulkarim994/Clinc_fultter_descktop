@@ -12,7 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('م439 — مفاتيح الورقة شبكة موحدة ولا نص مقصوص', () {
     final src =
-        File('lib/features/records/add_record_screen.dart').readAsStringSync();
+        File('lib/features/records/add_record_screen.dart').readAsStringSync().replaceAll('\r\n', '\n');
     final helperAt = src.indexOf('Widget _formToggleCard(');
     expect(helperAt, greaterThan(0));
     final helper = src.substring(helperAt, helperAt + 2800);

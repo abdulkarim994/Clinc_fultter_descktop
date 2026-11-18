@@ -67,7 +67,7 @@ void main() {
       expect(out.thumb, isNotEmpty);
       expect(out.thumbDataUrl.startsWith('data:image/jpeg;base64,'), isTrue);
       final th = img.decodeImage(out.thumb)!;
-      expect(th.width, 300, reason: 'نفسُ درجةِ المصغّرة القديمة حرفياً');
+      expect(th.width, kXrayThumbMaxDim, reason: 'سقفُ المصغّرة للأجهزة منخفضة الذاكرة');
       // والنسخةُ الكاملة لا تتجاوز سقفَ العرض لحجمها.
       expect(img.decodeImage(out.full)!.width, lessThanOrEqualTo(2000));
     });

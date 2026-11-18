@@ -1532,10 +1532,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 currencyCtl,
                 'د.ل',
                 saveKey: const Key('currency-save'),
-                () {
-                  _update((c) => {...c, 'currency': currencyCtl.text.trim()});
-                  _snack('تم الحفظ');
-                },
+                () => unawaited(_saveCurrencyWithGuard()),
               ),
             ],
           ),
@@ -2896,11 +2893,146 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  String _nextMonthPrefix(String ym) {
+    final parts = ym.split('-');
+    final y = int.parse(parts[0]);
+    final m = int.parse(parts[1]);
+    final ny = m == 12 ? y + 1 : y;
+    final nm = m == 12 ? 1 : m + 1;
+    return '${ny.toString().padLeft(4, '0')}-${nm.toString().padLeft(2, '0')}';
+  }
+
+  bool _hasActiveMonthEntries(Repositories repos, String monthPrefix) {
+    final oc = repos.db.ownerClause();
+    final upper = _nextMonthPrefix(monthPrefix);
+    for (final table in const ['records', 'prosthetics', 'expenses']) {
+      final hit = repos.db.queryFirst(
+        'SELECT 1 FROM $table WHERE _deleted = 0 AND date >= ? AND date < ?${oc.sql} LIMIT 1',
+        [monthPrefix, upper, ...oc.params],
+      );
+      if (hit != null) return true;
+    }
+    final debtHit = repos.db.queryFirst(
+      "SELECT 1 FROM debts WHERE _deleted = 0 AND json_extract(data, '\$.date') >= ? "
+      "AND json_extract(data, '\$.date') < ?${oc.sql} LIMIT 1",
+      [monthPrefix, upper, ...oc.params],
+    );
+    return debtHit != null;
+  }
+
+  Future<void> _saveCurrencyWithGuard() async {
+    final nextCur = currencyCtl.text.trim();
+    final cfg = ref.read(appConfigProvider);
+    final oldCur = '${cfg['currency'] ?? ''}'.trim();
+    final repos = ref.read(reposProvider);
+    final now = DateTime.now();
+    final todayYmd =
+        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final curMonth = todayYmd.substring(0, 7);
+
+    if (nextCur.isEmpty ||
+        nextCur == oldCur ||
+        !_hasActiveMonthEntries(repos, curMonth)) {
+      _update((c) => {...c, 'currency': nextCur});
+      _snack('تم الحفظ');
+      return;
+    }
+
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        title: const Text('تحذير تغيير العملة في منتصف الشهر'),
+        content: Text(
+          'توجد قيود مالية مسجلة بالفعل في الشهر الحالي ($curMonth).\n'
+          'لا يُنصح بتغيير العملة بأثر رجعي على أيامٍ سابقة في الشهر نفسه.\n'
+          'اختر متى يبدأ سريان العملة الجديدة «$nextCur»:',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('currency-cancel'),
+            onPressed: () => Navigator.pop(dctx, 'cancel'),
+            child: const Text('إلغاء'),
+          ),
+          OutlinedButton(
+            key: const Key('currency-apply-next-month'),
+            onPressed: () => Navigator.pop(dctx, 'nextMonth'),
+            child: const Text('بداية من الشهر القادم'),
+          ),
+          FilledButton(
+            key: const Key('currency-apply-today'),
+            onPressed: () => Navigator.pop(dctx, 'today'),
+            child: const Text('بداية من اليوم'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'today') {
+      final stampCur = oldCur.isEmpty ? 'د.ل' : oldCur;
+      final upper = _nextMonthPrefix(curMonth);
+      final oc = repos.db.ownerClause();
+      repos.db.transaction(() {
+        for (final repo in [
+          repos.records,
+          repos.prosthetics,
+          repos.expenses,
+        ]) {
+          for (final row in repo.getForMonth(curMonth)) {
+            if ('${row['currency'] ?? ''}'.trim().isEmpty) {
+              repo.upsertLocal({...row, 'currency': stampCur}, base: row);
+            }
+          }
+        }
+        final debtIds = <String>{
+          for (final d in repos.db.query(
+            "SELECT id FROM debts WHERE _deleted = 0 AND json_extract(data, '\$.date') >= ? "
+            "AND json_extract(data, '\$.date') < ?${oc.sql}",
+            [curMonth, upper, ...oc.params],
+          ))
+            '${d['id']}',
+        };
+        if (debtIds.isNotEmpty) {
+          for (final row in repos.debts.getByIds(debtIds)) {
+            if ('${row['currency'] ?? ''}'.trim().isEmpty) {
+              repos.debts.upsertLocal({...row, 'currency': stampCur}, base: row);
+            }
+          }
+        }
+      });
+      _update(
+        (c) => {
+          ...c,
+          'currency': nextCur,
+          'currencyEffectiveFrom': todayYmd,
+        },
+      );
+      _snack('تم حفظ العملة بداية من اليوم');
+    } else if (choice == 'nextMonth') {
+      final firstOfNext = '${_nextMonthPrefix(curMonth)}-01';
+      _update(
+        (c) => {
+          ...c,
+          'pendingCurrency': {
+            'currency': nextCur,
+            'effectiveFrom': firstOfNext,
+          },
+        },
+      );
+      _snack('سيبدأ سريان العملة الجديدة من الشهر القادم');
+    }
+  }
+
   // ═══ 3) نسب الطبيب لكل عيادة ═══
 
   Future<_RateWindow?> _chooseRatesWindow() async {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
+    final curMonth =
+        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
+    final hasMonthEntries = _hasActiveMonthEntries(
+      ref.read(reposProvider),
+      curMonth,
+    );
     var mode = 'month';
     var customFrom = today;
     var customThrough = today;
@@ -2936,6 +3068,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ],
                     ),
                   ),
+                  if (hasMonthEntries && mode == 'month')
+                    Container(
+                      key: const Key('rates-midmonth-warning'),
+                      margin: const EdgeInsets.only(top: 6, bottom: 4),
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: GlassColors.of(
+                          dialogContext,
+                        ).orange.withValues(alpha: .10),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: GlassColors.of(
+                            dialogContext,
+                          ).orange.withValues(alpha: .4),
+                        ),
+                      ),
+                      child: Text(
+                        'تنبيه: الشهر الحالي يحتوي قيوداً مسجلة؛ التطبيق من بداية الشهر يغيّر الأيام السابقة بأثر رجعي. يُنصح باختيار «بداية من اليوم» أو «بداية من الشهر القادم».',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: GlassColors.of(dialogContext).orange,
+                        ),
+                      ),
+                    ),
                   if (mode == 'custom')
                     Row(
                       children: [

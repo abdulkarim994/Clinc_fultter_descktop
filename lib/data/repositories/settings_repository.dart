@@ -77,15 +77,15 @@ class SettingsRepository {
   /// وهو ثمنٌ مقبولٌ ومقصود — التركيبُ يقع عند قراءةِ إعدادٍ لا عند كلِّ
   /// كتابة، **والزيادةُ في الإبطال تُكلّف وقتاً، والنقصانُ فيه يُكلّف
   /// صحّةً.**
-  String _settingsStamp() {
-    final oc = db.ownerClause();
-    final r = db.queryFirst(
-      'SELECT total_changes() t, COUNT(*) n FROM settings '
-      'WHERE 1 = 1${oc.sql}',
-      oc.params,
-    );
-    return '${r?['t']}|${r?['n']}';
+  static int _localStamp = 0;
+
+  static void _bumpSettingsStamp(LocalDb db) {
+    _localStamp++;
+    LocalDb.onTableMutated(db, 'settings');
   }
+
+  String _settingsStamp() =>
+      '${db.getOwnerUid() ?? ''}|${LocalDb.tableMutationStamp(db, 'settings')}|$_localStamp';
 
   Map<String, Object?> assembledConfig() {
     final stamp = _settingsStamp();
@@ -317,6 +317,7 @@ class SettingsRepository {
         }
       }
       // الكتلة القديمة لا تُكتب مطلقاً بعد v30 (أرشيف قراءة فقط).
+      _bumpSettingsStamp(db);
       return true;
     }
     final encoded = jsonEncode(value);
@@ -334,6 +335,7 @@ class SettingsRepository {
         encoded, clinicId, jsNow(), hlc, origin, owner,
       ],
     );
+    _bumpSettingsStamp(db);
     return true;
   }
 
@@ -412,6 +414,7 @@ class SettingsRepository {
         "updated_at = datetime('now'), _mod = ?, _hlc = ?, _origin = ?",
         [key, jsNow(), hlc, origin, owner, jsNow(), hlc, origin],
       );
+      _bumpSettingsStamp(db);
       return true;
     }
     db.execute(
@@ -420,6 +423,7 @@ class SettingsRepository {
       'WHERE id = ?',
       [jsNow(), hlc, origin, key],
     );
+    _bumpSettingsStamp(db);
     return true;
   }
 
@@ -435,6 +439,7 @@ class SettingsRepository {
       'ON CONFLICT(id) DO NOTHING',
       [key, clinicId, encoded, jsNow(), seedHlc, 'seed', owner],
     );
+    _bumpSettingsStamp(db);
     return true;
   }
 

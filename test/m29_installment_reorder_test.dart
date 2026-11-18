@@ -10,7 +10,7 @@ import 'package:dental_clinic_flutter/features/archive/month_stats.dart'
     show byNewestFirst;
 import 'package:dental_clinic_flutter/features/finance/debt_actions.dart';
 import 'package:dental_clinic_flutter/features/finance/treasury_logic.dart'
-    show installmentSeqForRecord;
+    show activeInstallments, installmentSeqForRecord;
 import 'package:dental_clinic_flutter/features/patients/profile_actions.dart'
     show deleteEntryCascade;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -74,7 +74,13 @@ void main() {
       expect(
           installmentSeqForRecord(debt, repos.records.getAll(), rec3), 2,
           reason: 'بعد حذف الثانية تصبح الثالثة دفعة 2');
-      expect([...?(debt['installments'] as List?)], hasLength(2));
+      expect(activeInstallments(debt), hasLength(2));
+      final rawInsts = [...?(debt['installments'] as List?)];
+      expect(
+        rawInsts.where((e) => e is Map && e['_deleted'] == 1),
+        hasLength(1),
+        reason: 'يحفظ شاهد القبر للدفعة الملغاة لتوحيد الدمج بين الأجهزة',
+      );
     });
   });
 }

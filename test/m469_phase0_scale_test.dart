@@ -84,7 +84,10 @@ void main() {
       final sql = 'SELECT * FROM records '
           'WHERE date >= ? AND date < ? AND _deleted = 0${oc.sql}';
       final got = plan(sql, ['2031-05', '2031-06', ...oc.params]);
-      expect(got, contains('idx_records_date'));
+      expect(
+        got,
+        anyOf(contains('idx_records_date'), contains('idx_records_live_date_cover')),
+      );
       expect(got, isNot(contains('idx_records_owner')),
           reason: '🔴 فهرسُ الحساب لا يصفّي شيئاً ⇒ مسحُ الجدول كلِّه');
     });
@@ -100,7 +103,7 @@ void main() {
 
     test('بحثُ المرضى FTS (نصُّ patients_repository) يقوده فهرسُ البحث', () {
       final sql = 'SELECT p.* FROM patients_fts f '
-          'JOIN patients p ON p.rowid = f.rowid '
+          'JOIN patients p ON p.id = f.pid '
           'WHERE f.norm MATCH ? AND p._deleted = 0 '
           'AND ${LocalDb.ownerPredicate('p.')}';
       final got = plan(sql, ['"احمد"*', 'm469-owner']);

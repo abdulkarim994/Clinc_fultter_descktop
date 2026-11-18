@@ -94,7 +94,7 @@ class DebtsCloudSearchSession {
     try {
       if (t == null) throw StateError('لا قناةَ سحابية');
       final c = _criteria;
-      final page = await t.searchDebts(DebtsCloudQuery(
+      final fetched = await t.searchDebts(DebtsCloudQuery(
         q: c.q,
         from: c.from,
         to: c.to,
@@ -102,13 +102,14 @@ class DebtsCloudSearchSession {
         clinic: c.clinic,
         afterDate: afterDate,
         afterId: afterId,
-        limit: pageSize,
+        limit: pageSize + 1,
       ));
       if (gen != _gen) return; // ردٌّ قديمٌ ⇒ يُسقط
+      hasMore = fetched.length > pageSize;
+      final page = hasMore ? fetched.sublist(0, pageSize) : fetched;
       for (final r in page) {
         if (_seen.add(r.id)) rows.add(r);
       }
-      hasMore = page.length >= pageSize;
       error = false;
     } catch (_) {
       if (gen != _gen) return;

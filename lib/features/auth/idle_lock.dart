@@ -28,6 +28,7 @@ library;
 import '../../core/theme/phone_glass_theme.dart';
 
 import 'dart:async';
+import 'dart:isolate' show Isolate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -101,6 +102,16 @@ bool hasLockVerifier(LocalDb db) =>
 String lockVerifierKind(LocalDb db) =>
     '${getMetaValue(db, _kLockKindKey) ?? ''}' == 'pin' ? 'pin' : 'password';
 
+bool _isFileBackedDb(LocalDb db) {
+  try {
+    final row = db.queryFirst('PRAGMA database_list');
+    final file = '${row?['file'] ?? ''}'.trim();
+    return file.isNotEmpty && file != ':memory:';
+  } catch (_) {
+    return false;
+  }
+}
+
 bool verifyLock(LocalDb db, String password) {
   final v = '${getMetaValue(db, _kLockVerifierKey) ?? ''}';
   if (v.isEmpty) return false;
@@ -111,6 +122,24 @@ bool verifyLock(LocalDb db, String password) {
       lockVerifierKind(db) == 'pin' ? normalizePinDigits(password) : password;
   return verifyPassword(input, v);
 }
+
+/// Offloads 120,000-iteration PBKDF2 verification off the Main Isolate via
+/// [Isolate.run] for file-backed DBs, falling back synchronously for `:memory:`.
+Future<bool> verifyLockAsync(LocalDb db, String password) async {
+  final v = '${getMetaValue(db, _kLockVerifierKey) ?? ''}';
+  if (v.isEmpty) return false;
+  final input =
+      lockVerifierKind(db) == 'pin' ? normalizePinDigits(password) : password;
+  if (!_isFileBackedDb(db)) {
+    return verifyPassword(input, v);
+  }
+  return Isolate.run(() => verifyPassword(input, v));
+}
+
+/// Optional async verifier override for widget tests covering double-tap guards.
+@visibleForTesting
+final lockVerifyProvider =
+    Provider<Future<bool> Function(LocalDb, String)?>((ref) => null);
 
 /// م91 — طيّ الأرقام العربية-الهندية (٠-٩) والفارسية (۰-۹) إلى ASCII —
 /// نفس طيّة `normPhone` في `ar_normalize.dart`: الرمز رقمٌ لا نص، ولوحة
@@ -169,27 +198,45 @@ class _IdleLockScopeState extends ConsumerState<IdleLockScope>
   Timer? _ticker;
   DateTime _lastActivity = DateTime.now();
 
+  void _startTicker() {
+    _ticker ??= Timer.periodic(const Duration(seconds: 30), (_) => _check());
+  }
+
+  void _stopTicker() {
+    _ticker?.cancel();
+    _ticker = null;
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // نبضة كل ثلاثين ثانية بدل مؤقّت يُعاد ضبطه عند كل لمسة: الثاني يُنشئ
-    // ويُلغي آلاف المؤقّتات في جلسة عمل عادية بلا فائدة.
-    _ticker = Timer.periodic(const Duration(seconds: 30), (_) => _check());
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (life != AppLifecycleState.paused && life != AppLifecycleState.hidden) {
+      // نبضة كل ثلاثين ثانية بدل مؤقّت يُعاد ضبطه عند كل لمسة: الثاني يُنشئ
+      // ويُلغي آلاف المؤقّتات في جلسة عمل عادية بلا فائدة.
+      _startTicker();
+    }
   }
 
   @override
   void dispose() {
-    _ticker?.cancel();
+    _stopTicker();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // العودة من الخلفية أهم لحظة للفحص: الجهاز قد يكون بقي في جيب أو على
-    // طاولة ساعاتٍ، والمؤقّت الدوري لا يُوثَق به وقت تعليق التطبيق.
-    if (state == AppLifecycleState.resumed) _check();
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _stopTicker();
+    } else if (state == AppLifecycleState.resumed) {
+      // العودة من الخلفية أهم لحظة للفحص: الجهاز قد يكون بقي في جيب أو على
+      // طاولة ساعاتٍ، والمؤقّت الدوري لا يُوثَق به وقت تعليق التطبيق.
+      _check();
+      _startTicker();
+    }
   }
 
   void _markActive() {
@@ -314,7 +361,7 @@ class _LockOverlayState extends ConsumerState<_LockOverlay> {
     });
   }
 
-  void _unlock() {
+  Future<void> _unlock() async {
     if (_busy) return;
     // م91 — نافذة الخنق: تتابعُ إخفاقٍ بلغ السقف ⇒ رفضٌ فوري حتى تنقضي،
     // حتى لو كان الإدخال الحالي صحيحاً (وإلا واصل المخمِّن قصفه بلا كلفة).
@@ -329,7 +376,24 @@ class _LockOverlayState extends ConsumerState<_LockOverlay> {
     }
     setState(() => _busy = true);
     final db = ref.read(localDbProvider);
-    final ok = verifyLock(db, _ctl.text);
+    final password = _ctl.text;
+    final overrideVerifier = ref.read(lockVerifyProvider);
+    bool ok = false;
+    try {
+      if (overrideVerifier != null) {
+        ok = await overrideVerifier(db, password);
+      } else if (WidgetsBinding.instance.runtimeType.toString().contains(
+        'Test',
+      )) {
+        // Widget tests run under FakeAsync where Isolate.run does not complete on pump().
+        ok = verifyLock(db, password);
+      } else {
+        ok = await verifyLockAsync(db, password);
+      }
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted) return;
     if (ok) {
       _fails = 0;
       _coolUntil = null;

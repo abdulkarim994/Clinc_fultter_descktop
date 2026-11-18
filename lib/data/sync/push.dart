@@ -352,19 +352,18 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
   }
 }
 
-/// م215 — حجمٌ تقريبي لصفٍّ بالبايتات (للميزانية لا للدقة): طولُ ترميز
-/// JSON. يُحسب مرةً لكل مرشَّحٍ في الدفعة.
+/// م215 — حجمٌ تقريبي لصفٍّ بالبايتات (UTF-8 لتمثيل الحجم الحقيقي على السلك).
 int _approxSize(Row row) {
   try {
-    return jsonEncode(row).length;
+    return utf8.encode(jsonEncode(row)).length;
   } catch (_) {
     return 1024; // صفٌّ لا يُرمَّز: قدّره وسطاً ولا تُسقط الدفعة
   }
 }
 
 /// م215 — أعطالٌ عابرة **لا تُعاقَب عليها الصفوف**: انقطاعُ شبكة، مهلة،
-/// عطلُ بوابةٍ أو خادمٍ مؤقت. تُميَّز عن الرفض الدلالي (قيدُ قاعدة،
-/// استثناءُ حارسٍ) الذي يستحق العدَّ ثم الحجر.
+/// عطلُ بوابةٍ أو خادمٍ مؤقت، أو حدُّ معدل الطلبات (429). تُميَّز عن الرفض
+/// الدلالي (قيدُ قاعدة، استثناءُ حارسٍ) الذي يستحق العدَّ ثم الحجر.
 /// (يُفحص بالنصّ لا بالنوع: هذا الملفُّ محايدُ المنصّة — لا `dart:io` —
 /// فيعمل على الويب والاختبارات كما على الجهاز.)
 bool _isTransient(Object e) {
@@ -377,6 +376,9 @@ bool _isTransient(Object e) {
       s.contains('failed host lookup') ||
       s.contains('unreachable') ||
       s.contains('handshake') ||
+      s.contains('429') ||
+      s.contains('too many requests') ||
+      s.contains('rate limit') ||
       // بوابةُ Supabase/PostgREST تحت الحمل أو صيانةٌ قصيرة.
       s.contains('502') ||
       s.contains('503') ||

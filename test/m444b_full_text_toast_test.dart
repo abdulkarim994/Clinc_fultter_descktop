@@ -16,7 +16,7 @@ void main() {
   test('م444/ب — المساعد المشترك موجود ويطبَّق على شاشات المالية وإضافي', () {
     // المساعد المشترك موجود.
     final helper =
-        File('lib/core/widgets/full_text_toast.dart').readAsStringSync();
+        File('lib/core/widgets/full_text_toast.dart').readAsStringSync().replaceAll('\r\n', '\n');
     // م444/ج — الإشعار يلاصق النص عبر CompositedTransformTarget/Follower
     // (وليس localToGlobal من سياق جدول خارجي — كان يترسّى بعيداً كما في
     // لقطة المالك). LayerLink يجعله يتبع النص نفسه أثناء التمرير.
@@ -55,21 +55,21 @@ void main() {
       'lib/features/finance/analyses_registry.dart', // سجل التحاليل
       'lib/features/labs/labs_tab.dart', // جدول المختبر: مريض/عيادة/تركيب
     ]) {
-      final src = File(f).readAsStringSync();
+      final src = File(f).readAsStringSync().replaceAll('\r\n', '\n');
       expect(src.contains('full_text_toast.dart'), isTrue,
           reason: '🔴 $f لا يستورد المساعد');
       expect(src.contains('.withFullTextOnTap('), isTrue,
           reason: '🔴 $f بلا كشف نص مقصوص بالضغط');
     }
     final additional =
-        File('lib/features/additional/additional_tab.dart').readAsStringSync();
+        File('lib/features/additional/additional_tab.dart').readAsStringSync().replaceAll('\r\n', '\n');
     expect(additional.contains('full_text_toast.dart'), isFalse,
         reason: '🔴 م444/هـ — تبويب إضافي لا يجب أن يعرض إشعاراً');
     expect(additional.contains('.withFullTextOnTap('), isFalse,
         reason: '🔴 م444/هـ — عنوان/وصف إضافي لا يكشفان بإشعار');
     // جدول المختبر تحديداً: الاسم والعيادة ونوع التركيب (الحقول داخل الصف)
     // وحدها تكشف النص الكامل؛ اسم المختبر في بطاقة التنقل لا يُلفّ.
-    final labs = File('lib/features/labs/labs_tab.dart').readAsStringSync();
+    final labs = File('lib/features/labs/labs_tab.dart').readAsStringSync().replaceAll('\r\n', '\n');
     final labRow = labs.substring(labs.indexOf('for (final r in rows)'));
     expect(labRow.contains('.withFullTextOnTap(context, r.name)'), isTrue);
     expect(labRow.contains('.withFullTextOnTap(context, r.clinic)'), isTrue);
@@ -79,7 +79,7 @@ void main() {
     // نقرأ خلية الاسم بالجدول الرئيسي (التي تحمل maxLines+ellipsis) لا
     // أي ذكرٍ للاسم في الملف.
     final treasury =
-        File('lib/features/finance/treasury_tables.dart').readAsStringSync();
+        File('lib/features/finance/treasury_tables.dart').readAsStringSync().replaceAll('\r\n', '\n');
     // نمط خلية الاسم في الجدول الرئيسي: ellipsis ثم .withFullTextOnTap بعده.
     final mainNameIdx = treasury.indexOf(
         "r['title'] ?? ''}',\n                        maxLines: 1,");

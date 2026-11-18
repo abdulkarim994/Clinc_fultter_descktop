@@ -12,12 +12,15 @@ library;
 
 import '../../core/theme/phone_glass_theme.dart';
 import 'dart:async';
+import 'dart:collection' show LinkedHashMap;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
+import '../../widgets/app_skeleton.dart'
+    show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/ar_normalize.dart' show normAr;
 import '../print/treatment_tables.dart' show formatNumber;
@@ -266,12 +269,154 @@ typedef ClinicPageKey = ({String clinic, int offset, int limit});
 /// حجمُ الصفحةِ الواحدة — تكبر الشاشةُ حدَّها بمضاعفاته.
 const kClinicPageSize = 20;
 
+typedef _PageCursorKey = ({int offset, int limit});
+typedef _ActivityCursor = ({int act, String name});
+
+const int _kMaxPageCursorCacheEntries = 64;
+
+/// مخبأُ مؤشّراتِ الـkeyset المحدودُ السعة (≤ 64 مدخلاً لكلِّ نطاق)، يُفرَغ
+/// تلقائياً عند نبضةِ `patientsRevProvider` أو تغيّرِ المستودعات.
+class _PageCursorCache {
+  final Map<String, LinkedHashMap<_PageCursorKey, _ActivityCursor>> _scopes = {};
+
+  _ActivityCursor? get(String scope, _PageCursorKey key) {
+    final map = _scopes[scope];
+    if (map == null) return null;
+    final val = map.remove(key);
+    if (val == null) return null;
+    map[key] = val;
+    return val;
+  }
+
+  void put(String scope, _PageCursorKey key, _ActivityCursor cursor) {
+    final map = _scopes.putIfAbsent(
+      scope,
+      () => LinkedHashMap<_PageCursorKey, _ActivityCursor>(),
+    );
+    map.remove(key);
+    map[key] = cursor;
+    while (map.length > _kMaxPageCursorCacheEntries) {
+      map.remove(map.keys.first);
+    }
+    while (_scopes.length > _kMaxPageCursorCacheEntries) {
+      _scopes.remove(_scopes.keys.first);
+    }
+  }
+
+  ({int offset, _ActivityCursor cursor})? nearestBefore(
+    String scope, {
+    required int targetOffset,
+    required int limit,
+  }) {
+    final map = _scopes[scope];
+    if (map == null || map.isEmpty) return null;
+    ({int offset, _ActivityCursor cursor})? best;
+    for (final e in map.entries) {
+      if (e.key.limit != limit || e.key.offset >= targetOffset) continue;
+      if (best == null || e.key.offset > best.offset) {
+        best = (offset: e.key.offset, cursor: e.value);
+      }
+    }
+    return best;
+  }
+}
+
+final _pageCursorCacheProvider = Provider<_PageCursorCache>((ref) {
+  ref.watch(patientsRevProvider);
+  ref.watch(reposProvider);
+  return _PageCursorCache();
+});
+
+List<String> _pagedNamesKeyset({
+  required _PageCursorCache cache,
+  required String scope,
+  required int offset,
+  required int limit,
+  required List<({String name, int act})> Function({
+    required int limit,
+    _ActivityCursor? after,
+  }) fetchKeyed,
+}) {
+  if (limit <= 0) return const <String>[];
+  if (offset <= 0) {
+    final page = fetchKeyed(limit: limit, after: null);
+    if (page.isNotEmpty) {
+      cache.put(
+        scope,
+        (offset: 0, limit: limit),
+        (act: page.last.act, name: page.last.name),
+      );
+    }
+    return [for (final e in page) e.name];
+  }
+
+  final prevCursor = cache.get(scope, (offset: offset - limit, limit: limit));
+  if (prevCursor != null) {
+    final page = fetchKeyed(limit: limit, after: prevCursor);
+    if (page.isNotEmpty) {
+      cache.put(
+        scope,
+        (offset: offset, limit: limit),
+        (act: page.last.act, name: page.last.name),
+      );
+    }
+    return [for (final e in page) e.name];
+  }
+
+  final nearest = cache.nearestBefore(
+    scope,
+    targetOffset: offset,
+    limit: limit,
+  );
+  var curOffset = nearest == null ? 0 : nearest.offset + limit;
+  _ActivityCursor? cursor = nearest?.cursor;
+  while (curOffset < offset) {
+    final step = offset - curOffset < limit ? offset - curOffset : limit;
+    final skipped = fetchKeyed(limit: step, after: cursor);
+    if (skipped.isEmpty) return const <String>[];
+    cursor = (act: skipped.last.act, name: skipped.last.name);
+    if (step == limit) {
+      cache.put(scope, (offset: curOffset, limit: limit), cursor);
+    }
+    curOffset += step;
+  }
+  final page = fetchKeyed(limit: limit, after: cursor);
+  if (page.isNotEmpty) {
+    cache.put(
+      scope,
+      (offset: offset, limit: limit),
+      (act: page.last.act, name: page.last.name),
+    );
+  }
+  return [for (final e in page) e.name];
+}
+
+({
+  List<JMap> recs,
+  List<JMap> pros,
+  List<JMap> dbts,
+  Map<String, PatientAgg> map,
+}) _buildPagePatientMap(Repositories repos, List<String> names) {
+  final recs = repos.records.getByBlobNames(names).cast<JMap>();
+  final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
+  final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
+  final map = dropOrphanPatientGroups(
+    buildPatientMap(recs, pros, dbts, collectEntries: false),
+    records: recs,
+    prosthetics: pros,
+    debts: dbts,
+    registeredNames: repos.patients.registeredAmong(names),
+  );
+  return (recs: recs, pros: pros, dbts: dbts, map: map);
+}
+
 final clinicPageRowsProvider =
     Provider.family<
       ({List<ClinicPatientRow> rows, int totalNames}),
       ClinicPageKey
     >((ref, key) {
       final repos = ref.watch(reposProvider);
+      final cache = ref.watch(_pageCursorCacheProvider);
       // م447 — من ذاكرة الأسماء المرتبة: كل صفحة تأخذ 20 اسماً فقط، ولا
       // تعيد قراءة/فرز صفوف الترتيب عند الانتقال 20→40.
       // S2-B — صفحةٌ بالمفتاح من جدول النشاط المُصان (لا قائمةُ كلِّ الأسماء).
@@ -279,32 +424,29 @@ final clinicPageRowsProvider =
       final totalNames = repos.patients.clinicActivityCount(key.clinic);
       final names = key.offset >= totalNames
           ? const <String>[]
-          : repos.patients
-              .clinicActivityPage(key.clinic, limit: key.offset + key.limit)
-              .skip(key.offset)
-              .toList();
+          : _pagedNamesKeyset(
+              cache: cache,
+              scope: 'c:${key.clinic}',
+              offset: key.offset,
+              limit: key.limit,
+              fetchKeyed: ({required int limit, _ActivityCursor? after}) =>
+                  repos.patients.clinicActivityPageKeyed(
+                    key.clinic,
+                    limit: limit,
+                    after: after,
+                  ),
+            );
       if (names.isEmpty) {
         return (rows: const <ClinicPatientRow>[], totalNames: totalNames);
       }
-      final recs = repos.records.getByBlobNames(names).cast<JMap>();
-      final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
-      final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
-      // ف4/الديون — الأسماءُ تُجلب عبر كلِّ عياداتها، فمجموعةُ دَينٍ يتيمٍ في
-      // عيادةٍ أخرى لاسمٍ نشيطٍ هنا تُحذف أيضاً (orphan_groups.dart).
-      final map = dropOrphanPatientGroups(
-        buildPatientMap(recs, pros, dbts, collectEntries: false),
-        records: recs,
-        prosthetics: pros,
-        debts: dbts,
-        registeredNames: repos.patients.registeredAmong(names),
-      );
+      final g = _buildPagePatientMap(repos, names);
       return (
         rows: clinicPatients(
           key.clinic,
-          patientMap: map,
-          records: recs,
-          prosthetics: pros,
-          debts: dbts,
+          patientMap: g.map,
+          records: g.recs,
+          prosthetics: g.pros,
+          debts: g.dbts,
           // 🔴 م317/ب — بلا هذا يظهر المؤرشفون والمفتاحُ مطفأ (انظر أعلاه).
           archivedKeys: PatientArchiveStore(repos.settings).archivedKeys(),
         ),
@@ -374,6 +516,7 @@ final clinicsPageRowsProvider =
     >((ref, key) {
       ref.watch(patientsRevProvider);
       final repos = ref.watch(reposProvider);
+      final cache = ref.watch(_pageCursorCacheProvider);
 
       final clinics = key.clinicsJoined.isEmpty
           ? const <String>[]
@@ -384,41 +527,36 @@ final clinicsPageRowsProvider =
 
       final archived = PatientArchiveStore(repos.settings).archivedKeys();
       // م447 — نطاق العيادات يحتفظ بأسماء الترتيب الخفيفة عبر المزود أدناه.
-      // S2-B — صفحةٌ من جدول النشاط المُصان عبر نطاق العيادات.
+      // S2-B — صفحةٌ من جدول النشاط المُصان عبر نطاق العيادات بالمفتاح.
       final totalNames = repos.patients.clinicsActivityCount(clinics);
       final names = key.offset >= totalNames
           ? const <String>[]
-          : repos.patients
-              .clinicsActivityPage(clinics, limit: key.offset + key.limit)
-              .skip(key.offset)
-              .toList();
+          : _pagedNamesKeyset(
+              cache: cache,
+              scope: 'm:${key.clinicsJoined}',
+              offset: key.offset,
+              limit: key.limit,
+              fetchKeyed: ({required int limit, _ActivityCursor? after}) =>
+                  repos.patients.clinicsActivityPageKeyed(
+                    clinics,
+                    limit: limit,
+                    after: after,
+                  ),
+            );
       if (names.isEmpty) {
         return (rows: const <ClinicPatientRow>[], totalNames: totalNames);
       }
 
-      // جلبةٌ واحدةٌ لكلِّ الأسماء، ثم ترشيحُ العيادةِ داخلَ `clinicPatients`
-      // كما في الهاتف — فلا صفٌّ يُقرأ مرّتين ولا حلّالُ هويةٍ يُقطع.
-      final recs = repos.records.getByBlobNames(names).cast<JMap>();
-      final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
-      final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
-      // ف4/الديون — الأسماءُ تُجلب عبر كلِّ عياداتها، فمجموعةُ دَينٍ يتيمٍ في
-      // عيادةٍ أخرى لاسمٍ نشيطٍ هنا تُحذف أيضاً (orphan_groups.dart).
-      final map = dropOrphanPatientGroups(
-        buildPatientMap(recs, pros, dbts, collectEntries: false),
-        records: recs,
-        prosthetics: pros,
-        debts: dbts,
-        registeredNames: repos.patients.registeredAmong(names),
-      );
+      final g = _buildPagePatientMap(repos, names);
       return (
         rows: <ClinicPatientRow>[
           for (final c in clinics)
             ...clinicPatients(
               c,
-              patientMap: map,
-              records: recs,
-              prosthetics: pros,
-              debts: dbts,
+              patientMap: g.map,
+              records: g.recs,
+              prosthetics: g.pros,
+              debts: g.dbts,
               // 🔴 م317/ب — نفسُ وسمِ الأرشفة الذي يمرّره المسارُ الكامل.
               archivedKeys: archived,
             ),
@@ -740,23 +878,30 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
       if (!phoneMode && looksLikeFileCodePrefix(query)) {
         codeRows = ref.read(reposProvider).patients.byFileCodePrefix(query);
       }
-      // S2-B — لا رجوعَ إلى `patientMapProvider` (ثلاثُ getAll) أبداً حين
-      // يخدم فهرسُ الأسماء/الهواتف: أفضلُ المرضى بدرجة الصلة ثم صفوفُهم
-      // بالاسم وبالمعرّف فقط (انظر buildLandingSearchMap). المسارُ القديمُ
-      // يبقى **مخرجَ طوارئ** حين يُطفأ المفتاحُ أو يفشل الفهرسُ.
+      // إزالة مخرج `patientMapProvider` (3x getAll) تماماً لصالح استعلامٍ مقصورٍ مفهرس.
+      final repos = ref.read(reposProvider);
+      final extraNames = [
+        for (final r in codeRows) '${r['name'] ?? ''}'.trim(),
+      ];
+      final extraPids = [for (final r in codeRows) '${r['id'] ?? ''}'.trim()];
       Map<String, PatientAgg>? scoped;
       if (dbSearch) {
         scoped = buildLandingSearchMap(
           query,
-          repos: ref.read(reposProvider),
+          repos: repos,
           phoneMode: phoneMode,
-          extraNames: [
-            for (final r in codeRows) '${r['name'] ?? ''}'.trim(),
-          ],
-          extraPids: [for (final r in codeRows) '${r['id'] ?? ''}'.trim()],
+          extraNames: extraNames,
+          extraPids: extraPids,
         );
       }
-      patientMap = scoped ?? ref.watch(patientMapProvider);
+      patientMap = scoped ??
+          buildLandingSearchFallbackMap(
+            query,
+            repos: repos,
+            phoneMode: phoneMode,
+            extraNames: extraNames,
+            extraPids: extraPids,
+          );
     }
     final nameResults = landingSearchResults(
       query,
@@ -1782,17 +1927,19 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                   itemBuilder: (context, i) => i < filtered.length
                       ? _patientRow(filtered[i], cur, n)
                       : (i == filtered.length && moreToLoad)
-                      ? const Padding(
-                          key: Key('patients-more'),
-                          padding: EdgeInsets.symmetric(vertical: 18),
-                          child: Center(
-                            child: SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.2,
-                              ),
+                      ? Padding(
+                          key: const Key('patients-more'),
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: AppSkeletonGate(
+                            isLoading: true,
+                            hasData: false,
+                            delay: const Duration(milliseconds: 180),
+                            placeholderHeight: 72,
+                            skeletonBuilder: (_) => const AppSkeleton(
+                              variant: AppSkeletonVariant.patientCard,
+                              itemCount: 1,
                             ),
+                            builder: (_) => const SizedBox(height: 72),
                           ),
                         )
                       : UnifiedSearchServerSection(

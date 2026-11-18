@@ -23,7 +23,7 @@ library;
 import 'context.dart';
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'feature_flags.dart' show activePatientMonths;
-import 'pull.dart' show mergePage;
+import 'pull.dart' show cursorKey, mergePage;
 import 'transport.dart'
     show ActivePatientsTransport, ColdPatientReadTransport, PullRow;
 
@@ -34,6 +34,8 @@ const activeBootKey = 'sync.active_boot.v1';
 Future<int> runActiveBootstrap(SyncContext ctx) async {
   try {
     if (getMetaValue(ctx.db, activeBootKey) != null) return 0;
+    final cur = getMetaValue(ctx.db, cursorKey);
+    if (cur != null && '$cur'.isNotEmpty && '$cur' != '0') return 0;
   } catch (_) {
     return 0;
   }

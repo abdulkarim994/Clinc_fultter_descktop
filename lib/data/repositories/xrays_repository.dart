@@ -81,12 +81,13 @@ class XraysRepository extends BaseRepository {
   /// file_key to other devices.
   void markUploaded(String id,
       {String? fileKey, String? checksum, int? bytes}) {
+    final hlc = db.hlc.tick(db.deviceId);
     db.execute(
       "UPDATE xrays SET upload_status = 'uploaded', "
       'file_key = COALESCE(?, file_key), '
       'checksum = COALESCE(?, checksum), '
-      '_dirty = 1, _mod = ? WHERE id = ?',
-      [fileKey, checksum, jsNow(), id],
+      '_dirty = 1, _hlc = ?, _origin = ?, _mod = ? WHERE id = ?',
+      [fileKey, checksum, hlc, db.deviceId, jsNow(), id],
     );
     if (bytes != null && bytes > 0) setBytes(id, bytes);
   }
@@ -129,9 +130,11 @@ class XraysRepository extends BaseRepository {
     }
     if (blob[key] == value) return false; // لا كتابةَ عبثية ولا نبضةَ مزامنة
     blob[key] = value;
+    final hlc = db.hlc.tick(db.deviceId);
     db.execute(
-      'UPDATE xrays SET data = ?, _dirty = 1, _mod = ? WHERE id = ?',
-      [jsonEncode(blob), jsNow(), id],
+      'UPDATE xrays SET data = ?, _dirty = 1, _hlc = ?, _origin = ?, _mod = ? '
+      'WHERE id = ?',
+      [jsonEncode(blob), hlc, db.deviceId, jsNow(), id],
     );
     return true;
   }
@@ -206,7 +209,7 @@ class XraysRepository extends BaseRepository {
       if (bytes != null && bytes > 0) 'bytes': bytes,
       if (name.trim().isNotEmpty) 'name': name.trim(),
     };
-    upsert(xray);
+    upsertLocal(xray);
     return xray;
   }
 

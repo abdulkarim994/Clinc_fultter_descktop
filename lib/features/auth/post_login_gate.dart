@@ -700,12 +700,20 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final deadline = startedAt.add(const Duration(seconds: 90));
     var shownSecs = 0;
     var shownRows = -1;
+    var prevCfg = _configFresh();
+    var prevStamp = r.db.cfgStamp;
     while (mounted && DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       if (!mounted) return false;
-      // نبضةٌ للمخبأ كي تُبنى الواجهة على ما وصل فعلاً.
-      ref.read(configRevProvider.notifier).state++;
-      if (isSetupComplete(r.db, r.uid, _configFresh())) {
+      final freshCfg = _configFresh();
+      final freshStamp = r.db.cfgStamp;
+      if (freshStamp != prevStamp || !_configDeepEqual(prevCfg, freshCfg)) {
+        prevCfg = freshCfg;
+        prevStamp = freshStamp;
+        // نبضةٌ للمخبأ فقط عند تغيّر الإعدادات فعلاً.
+        ref.read(configRevProvider.notifier).state++;
+      }
+      if (isSetupComplete(r.db, r.uid, freshCfg)) {
         await _runWelcome();
         return false;
       }
@@ -735,6 +743,27 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   static int _asInt(Object? v) =>
       v is int ? v : (v is num ? v.toInt() : int.tryParse('$v') ?? 0);
+
+  static bool _configDeepEqual(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final e in a.entries) {
+        if (!b.containsKey(e.key) || !_configDeepEqual(e.value, b[e.key])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_configDeepEqual(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    return a == b;
+  }
 
   /// م191/ز — استئناف معالجٍ منقطع: الخطوة من `setupStep`، والحقول مما
   /// كُتب في `app.config`. حسابٌ جديد (بلا المفتاح) لا يتأثر إطلاقاً.

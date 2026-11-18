@@ -121,8 +121,12 @@ double resolveDoctorPct(
       }
     }
   }
-  // توأم `app.config.doctorPct || 50` (سقوط بالحقيقية الجافاسكربتية).
-  return _clampPct(jsOr(config['doctorPct'], 50), 50);
+  // القيمة الصريحة 0 أو '0' صالحة؛ لا تسقط للاحتياطي 50 إلا عند الغياب أو الفراغ.
+  final dp = config['doctorPct'];
+  if (dp != null && '$dp'.trim().isNotEmpty) {
+    return _clampPct(dp, 50);
+  }
+  return 50;
 }
 
 /// بناء لقطة مجمّدة لعملية جديدة من الإعدادات الحالية (نقل buildRateSnapshot).

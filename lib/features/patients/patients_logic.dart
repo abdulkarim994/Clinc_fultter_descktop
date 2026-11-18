@@ -1059,15 +1059,13 @@ Map<String, PatientAgg> buildScopedSearchMapByPids(
 }) {
   if (pids.isEmpty) return const <String, PatientAgg>{};
   try {
-    final recs = <JMap>[];
-    final pros = <JMap>[];
-    final dbts = <JMap>[];
-    for (final pid in pids) {
-      recs.addAll(repos.records.getByPatientId(pid));
-      pros.addAll(repos.prosthetics.getByPatientId(pid));
-      dbts.addAll(repos.debts.getByPatientId(pid));
-    }
-    return buildPatientMap(recs, pros, dbts, collectEntries: false);
+    final linked = repos.patients.linkedRowsByPatientIds(pids);
+    return buildPatientMap(
+      linked.records.cast<JMap>(),
+      linked.prosthetics.cast<JMap>(),
+      linked.debts.cast<JMap>(),
+      collectEntries: false,
+    );
   } catch (_) {
     // 🔴 أيُّ عطلٍ هنا (عمودٌ ناقصٌ في قاعدةٍ قديمةٍ · فهرسٌ غائب) يجب ألّا
     // يكسر شاشةَ البحث — بل يُرجِع فراغاً فيرجع المنادي إلى الخريطة الكاملة.
@@ -1142,10 +1140,11 @@ Map<String, PatientAgg>? buildLandingSearchMap(
         put(pros, repos.prosthetics.getByBlobNames(names));
         put(dbts, repos.debts.getByBlobNames(names));
       }
-      for (final pid in pids) {
-        put(recs, repos.records.getByPatientId(pid));
-        put(pros, repos.prosthetics.getByPatientId(pid));
-        put(dbts, repos.debts.getByPatientId(pid));
+      if (pids.isNotEmpty) {
+        final byPid = repos.patients.linkedRowsByPatientIds(pids);
+        put(recs, byPid.records);
+        put(pros, byPid.prosthetics);
+        put(dbts, byPid.debts);
       }
       final rl = recs.values.toList();
       final pl = pros.values.toList();
@@ -1163,6 +1162,65 @@ Map<String, PatientAgg>? buildLandingSearchMap(
     }
   } catch (_) {
     return null;
+  }
+}
+
+/// Scoped indexed fallback map when [buildLandingSearchMap] returns null or
+/// DB trigram search is disabled — never falls back to `3x getAll()`.
+Map<String, PatientAgg> buildLandingSearchFallbackMap(
+  String query, {
+  required Repositories repos,
+  required bool phoneMode,
+  Iterable<String> extraNames = const [],
+  Iterable<String> extraPids = const [],
+}) {
+  try {
+    final hits = repos.patients.searchLandingFallbackHits(
+      query,
+      phoneMode: phoneMode,
+      limit: 60,
+    );
+    final names = <String>{
+      for (final h in hits) h.name.trim(),
+      ...extraNames,
+    }..remove('');
+    final pids = <String>{for (final h in hits) h.id, ...extraPids}
+      ..remove('');
+    if (names.isEmpty && pids.isEmpty) return const <String, PatientAgg>{};
+
+    final recs = <String, JMap>{};
+    final pros = <String, JMap>{};
+    final dbts = <String, JMap>{};
+    void put(Map<String, JMap> m, Iterable<dynamic> rows) {
+      for (final r in rows.cast<JMap>()) {
+        final id = '${r['id'] ?? ''}';
+        if (id.isNotEmpty) m[id] = r;
+      }
+    }
+
+    if (names.isNotEmpty) {
+      put(recs, repos.records.getByBlobNames(names));
+      put(pros, repos.prosthetics.getByBlobNames(names));
+      put(dbts, repos.debts.getByBlobNames(names));
+    }
+    if (pids.isNotEmpty) {
+      final byPid = repos.patients.linkedRowsByPatientIds(pids);
+      put(recs, byPid.records);
+      put(pros, byPid.prosthetics);
+      put(dbts, byPid.debts);
+    }
+    final rl = recs.values.toList();
+    final pl = pros.values.toList();
+    final dl = dbts.values.toList();
+    return dropOrphanPatientGroups(
+      buildPatientMap(rl, pl, dl, collectEntries: false),
+      records: rl,
+      prosthetics: pl,
+      debts: dl,
+      registeredNames: repos.patients.registeredAmong(names),
+    );
+  } catch (_) {
+    return const <String, PatientAgg>{};
   }
 }
 

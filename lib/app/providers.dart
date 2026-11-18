@@ -10,6 +10,8 @@ import 'dart:io' show Directory, File, Platform;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:http/http.dart' as http;
@@ -739,6 +741,37 @@ final xrayStoreProvider = Provider<XrayStore>((ref) {
   return store;
 });
 
+/// Normalizes an X-ray filename identically to the R2 worker's `safeSegment`
+/// sanitization so Arabic / special-character filenames match on adoption.
+String normalizeR2FileSegment(String fileName) {
+  final cleaned = fileName.trim().replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+  return cleaned.isEmpty ? 'xray.jpg' : cleaned;
+}
+
+class _ProviderLifecycleObserver with WidgetsBindingObserver {
+  _ProviderLifecycleObserver(this.onChanged);
+  final void Function(AppLifecycleState state) onChanged;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => onChanged(state);
+}
+
+void _attachLifecycleObserver(WidgetsBindingObserver observer) {
+  try {
+    WidgetsBinding.instance.addObserver(observer);
+  } catch (_) {
+    // Pure-Dart unit tests without an initialized WidgetsBinding.
+  }
+}
+
+void _detachLifecycleObserver(WidgetsBindingObserver observer) {
+  try {
+    WidgetsBinding.instance.removeObserver(observer);
+  } catch (_) {
+    // Pure-Dart unit tests without an initialized WidgetsBinding.
+  }
+}
+
 /// خط أنابيب الأشعة السحابي — null بلا عامل R2 (الوضع المحلي).
 final xrayPipelineProvider = Provider<XrayPipeline?>((ref) {
   final remote = ref.watch(r2ClientProvider);
@@ -763,9 +796,13 @@ final xrayPipelineProvider = Provider<XrayPipeline?>((ref) {
     findUploaded: remote is! R2Client
         ? null
         : (patient, fileName) async {
-            if (fileName.isEmpty) return null;
+            if (fileName.trim().isEmpty) return null;
+            final target = normalizeR2FileSegment(fileName);
             for (final it in await remote.list(patient)) {
-              if (it.name == fileName && it.key.isNotEmpty) return it.key;
+              if ((it.name == target || it.name == fileName) &&
+                  it.key.isNotEmpty) {
+                return it.key;
+              }
             }
             return null;
           },
@@ -799,7 +836,32 @@ final xrayUploadQueueProvider = Provider<XrayUploadQueue?>((ref) {
       ref.read(xrayVersionProvider.notifier).state++;
     },
   );
-  ref.onDispose(q.stop);
+  var disposed = false;
+  var pausedInBg = false;
+  final lifecycleObs = _ProviderLifecycleObserver((state) {
+    if (disposed) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      if (q.running) {
+        pausedInBg = true;
+        q.stop();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (!pausedInBg) return;
+      pausedInBg = false;
+      try {
+        final signedIn = ref.read(authProvider) is SignedIn;
+        final cloud = ref.read(cloudConfigProvider) != null;
+        if (signedIn && cloud) q.start();
+      } catch (_) {}
+    }
+  });
+  _attachLifecycleObserver(lifecycleObs);
+  ref.onDispose(() {
+    disposed = true;
+    _detachLifecycleObserver(lifecycleObs);
+    q.stop();
+  });
   return q;
 });
 
@@ -838,16 +900,7 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
       final syncMin = cfgV is Map
           ? (num.tryParse('${cfgV['syncMin'] ?? ''}') ?? 30)
           : 30;
-      final ceilingMs = (syncMin < 5 ? 5 : syncMin).toInt() * 60 * 1000;
-      // م-إصلاح (فورية المزامنة — بلاغ المالك: تعديل جهازٍ لا يظهر على
-      // الآخر إلا بإعادة تشغيل). التراجع الأُسّي كان يمدّ سقف سحب الخمول
-      // إلى ٥–٣٠ دقيقة، فينتظر الجهاز المستقبِل طويلاً. نُثبّت السقف عند
-      // ٦٠ ثانية كحدٍّ أقصى أثناء تشغيل التطبيق: انتظارٌ لا يتجاوز دقيقة
-      // بدل نصف ساعة، بكلفة طلبٍ خفيفٍ واحدٍ في الدقيقة عند الخمول التام
-      // فقط (النشاط والركل يعيدان الإيقاع السريع فوراً كما هو). قابلٌ
-      // للضبط لاحقاً؛ والوضع المحلي بلا سحابة لا يتأثر (المحرك متوقف).
-      const activeCapMs = 60 * 1000;
-      return ceilingMs < activeCapMs ? ceilingMs : activeCapMs;
+      return (syncMin < 5 ? 5 : syncMin).toInt() * 60 * 1000;
     },
   );
   // م474 — توصيلُ البحثِ الاسميِّ البارد (كان نظيرُه الهاتفيُّ ميّتاً: خطّافٌ
@@ -1094,7 +1147,41 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     );
   });
 
-  ref.onDispose(engine.stopEngine);
+  var disposed = false;
+  var pausedInBg = false;
+  final lifecycleObs = _ProviderLifecycleObserver((state) {
+    if (disposed) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      try {
+        final signedIn = ref.read(authProvider) is SignedIn;
+        final cloud = ref.read(cloudConfigProvider) != null;
+        final wantAuto = ref.read(appConfigProvider)['autoSync'] != false;
+        if (signedIn && cloud && wantAuto && !engine.membershipRevoked) {
+          pausedInBg = true;
+          engine.stopEngine();
+        }
+      } catch (_) {}
+    } else if (state == AppLifecycleState.resumed) {
+      if (!pausedInBg) return;
+      pausedInBg = false;
+      try {
+        final signedIn = ref.read(authProvider) is SignedIn;
+        final cloud = ref.read(cloudConfigProvider) != null;
+        final wantAuto = ref.read(appConfigProvider)['autoSync'] != false;
+        if (signedIn && cloud && wantAuto && !engine.membershipRevoked) {
+          engine.startEngine();
+        }
+      } catch (_) {}
+    }
+  });
+  _attachLifecycleObserver(lifecycleObs);
+
+  ref.onDispose(() {
+    disposed = true;
+    _detachLifecycleObserver(lifecycleObs);
+    engine.stopEngine();
+  });
   return engine;
 });
 

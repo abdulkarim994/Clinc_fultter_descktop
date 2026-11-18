@@ -171,7 +171,10 @@ void main() {
           "AND date LIKE ? ORDER BY date DESC",
           ['2026-08%']);
 
-      expect(rangePlan.toUpperCase(), contains('IDX_RECORDS_DATE'),
+      expect(
+          rangePlan.toUpperCase(),
+          anyOf(contains('IDX_RECORDS_DATE'),
+              contains('IDX_RECORDS_LIVE_DATE_COVER')),
           reason: 'النطاقُ يستعمل الفهرس — هذا هو مكسبُ م216');
       expect(likePlan.toUpperCase(), contains('SCAN'),
           reason: 'ونظيرٌ يُثبت أن LIKE كان يمسح الجدول');

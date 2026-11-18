@@ -69,12 +69,12 @@ class ExpensesRepository extends BaseRepository {
     final dateParams =
         upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final r = db.queryFirst(
-      "SELECT COALESCE(SUM(amount),0) AS s FROM expenses "
+      "SELECT COALESCE(SUM(CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER)),0) AS s FROM expenses "
       "WHERE _deleted = 0 AND category = 'salary_withdrawal' "
       "AND employee_id = ? AND $dateSql${oc.sql}",
       [employeeId, ...dateParams, ...oc.params],
     );
-    return ((r?['s'] as num?) ?? 0).toDouble();
+    return fromCents(((r?['s'] as num?) ?? 0).toInt()).toDouble();
   }
 
   /// سحوبات موظفٍ في شهر، أحدث أولاً (لتفصيل الموظف).
@@ -102,14 +102,14 @@ class ExpensesRepository extends BaseRepository {
   ({int count, double total}) salaryWithdrawalsAll(String employeeId) {
     final oc = db.ownerClause();
     final r = db.queryFirst(
-      'SELECT COUNT(*) AS c, COALESCE(SUM(amount),0) AS s FROM expenses '
+      'SELECT COUNT(*) AS c, COALESCE(SUM(CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER)),0) AS s FROM expenses '
       "WHERE _deleted = 0 AND category = 'salary_withdrawal' "
       'AND employee_id = ?${oc.sql}',
       [employeeId, ...oc.params],
     );
     return (
       count: ((r?['c'] as num?) ?? 0).toInt(),
-      total: ((r?['s'] as num?) ?? 0).toDouble(),
+      total: fromCents(((r?['s'] as num?) ?? 0).toInt()).toDouble(),
     );
   }
 
@@ -133,11 +133,11 @@ class ExpensesRepository extends BaseRepository {
     final dateParams =
         upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final r = db.queryFirst(
-      "SELECT COALESCE(SUM(amount),0) AS s FROM expenses "
+      "SELECT COALESCE(SUM(CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER)),0) AS s FROM expenses "
       "WHERE _deleted = 0 AND category = ? AND $dateSql${oc.sql}",
       [category, ...dateParams, ...oc.params],
     );
-    return ((r?['s'] as num?) ?? 0).toDouble();
+    return fromCents(((r?['s'] as num?) ?? 0).toInt()).toDouble();
   }
 
   /// إجماليات مصروفات شهرٍ مقسّمةً حسب نوع الدفع (لدمجها في الخزينة/الأرباح):
@@ -156,15 +156,15 @@ class ExpensesRepository extends BaseRepository {
         upper == null ? <Object?>['$month%'] : <Object?>['$month-01', upper];
     final cashSql = cashPaymentSqlCondition('payment', emptyIsCash: true);
     final r = db.queryFirst(
-      "SELECT COALESCE(SUM(amount),0) AS t, "
+      "SELECT COALESCE(SUM(CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER)),0) AS t, "
       "COALESCE(SUM(CASE WHEN $cashSql "
-      "THEN amount ELSE 0 END),0) AS c, "
+      "THEN CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER) ELSE 0 END),0) AS c, "
       "COALESCE(SUM(CASE WHEN NOT ($cashSql) "
-      "THEN amount ELSE 0 END),0) AS x "
+      "THEN CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER) ELSE 0 END),0) AS x "
       "FROM expenses WHERE _deleted = 0 AND $dateSql${oc.sql}",
       [...dateParams, ...oc.params],
     );
-    double d(Object? v) => ((v as num?) ?? 0).toDouble();
+    double d(Object? v) => fromCents(((v as num?) ?? 0).toInt()).toDouble();
     return (total: d(r?['t']), cash: d(r?['c']), xfer: d(r?['x']));
   }
 
@@ -180,12 +180,12 @@ class ExpensesRepository extends BaseRepository {
         '${ny.toString().padLeft(4, '0')}-${nm.toString().padLeft(2, '0')}-01';
     final oc = db.ownerClause();
     final r = db.queryFirst(
-      "SELECT COALESCE(SUM(amount),0) AS s FROM expenses "
+      "SELECT COALESCE(SUM(CAST(ROUND(COALESCE(amount, 0) * 100) AS INTEGER)),0) AS s FROM expenses "
       "WHERE _deleted = 0 AND category = 'salary_withdrawal' "
       "AND employee_id = ? AND date < ?${oc.sql}",
       [employeeId, boundary, ...oc.params],
     );
-    return ((r?['s'] as num?) ?? 0).toDouble();
+    return fromCents(((r?['s'] as num?) ?? 0).toInt()).toDouble();
   }
 
   // ══════════════════════════════════════════════════════════════════════

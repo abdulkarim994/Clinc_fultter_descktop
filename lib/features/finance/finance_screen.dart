@@ -265,78 +265,136 @@ num openDebtsRemaining(WidgetRef ref) {
 /// ذهاباً وإياباً). النبض يُعطَّل في بيئة الاختبارات (نمط الدائرة
 /// العائمة م59) كي لا تعلق pumpAndSettle.
 class PulseCountBadge extends StatefulWidget {
-  const PulseCountBadge({super.key, required this.count});
+  const PulseCountBadge({
+    super.key,
+    required this.count,
+    @visibleForTesting this.enablePulseInTest = false,
+  });
 
   final int count;
+
+  @visibleForTesting
+  final bool enablePulseInTest;
 
   @override
   State<PulseCountBadge> createState() => PulseCountBadgeState();
 }
 
 class PulseCountBadgeState extends State<PulseCountBadge>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _c;
+  bool _resumed = true;
+
+  @visibleForTesting
+  bool get debugAnimating => _c.isAnimating;
 
   @override
   void initState() {
     super.initState();
     _c = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 1800));
+    final life = WidgetsBinding.instance.lifecycleState;
+    _resumed = life == null || life == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant PulseCountBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.enablePulseInTest != widget.enablePulseInTest) {
+      _syncAnimation();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final nextResumed = state == AppLifecycleState.resumed;
+    if (nextResumed == _resumed) return;
+    _resumed = nextResumed;
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    if (!mounted) return;
     final isTest =
         WidgetsBinding.instance.runtimeType.toString().contains('Test');
-    if (!isTest) _c.repeat(reverse: true);
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final shouldAnimate = (!isTest || widget.enablePulseInTest) &&
+        _resumed &&
+        tickerEnabled &&
+        !disableAnimations;
+    if (shouldAnimate) {
+      if (!_c.isAnimating) _c.repeat(reverse: true);
+    } else {
+      if (_c.isAnimating) _c.stop();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _c.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (context, child) {
-        final t = Curves.easeInOut.transform(_c.value);
-        return Container(
-          // م109 — 22 بدل 20: تنفس للرقمين مع توسيط هندسي تام.
-          width: 22,
-          height: 22,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFEF4444)),
-            shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(
-                color: (GlassColors.active(context) ? GlassColors.of(context).red : const Color(0xFFEF4444))
-                    .withValues(alpha: .22 + .18 * t),
-                blurRadius: 4 + 3 * t,
-                spreadRadius: .5 + 1.3 * t,
-              ),
-            ],
-          ),
-          child: child,
-        );
-      },
-      // v53 — تمركز الرقم في قلب الدائرة: خط القاهرة يميل برفع الأرقام
-      // عن مركز السطر، فيوزَّع ارتفاع السطر بالتساوي (even) حول الحرف.
-      // م109 — توسيط الرقم في قلب الدائرة تماماً: إلغاء تطبيق ارتفاع
-      // السطر على أول صاعد وآخر نازل يزيل انحياز خط القاهرة نهائياً،
-      // فيتطابق مركز صندوق الحرف مع مركز الدائرة (مُقاس باختبار هندسي).
-      child: Text('${widget.count}',
-          textAlign: TextAlign.center,
-          textHeightBehavior: const TextHeightBehavior(
-            applyHeightToFirstAscent: false,
-            applyHeightToLastDescent: false,
-          ),
-          style: const TextStyle(
-              fontSize: 10.5,
-              height: 1.0,
-              leadingDistribution: TextLeadingDistribution.even,
-              fontFeatures: [FontFeature.tabularFigures()],
-              fontWeight: FontWeight.w800,
-              color: Colors.white)),
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, child) {
+          final t = Curves.easeInOut.transform(_c.value);
+          return Container(
+            // م109 — 22 بدل 20: تنفس للرقمين مع توسيط هندسي تام.
+            width: 22,
+            height: 22,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: (GlassColors.active(context)
+                  ? GlassColors.of(context).red
+                  : const Color(0xFFEF4444)),
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: (GlassColors.active(context)
+                          ? GlassColors.of(context).red
+                          : const Color(0xFFEF4444))
+                      .withValues(alpha: .22 + .18 * t),
+                  blurRadius: 4 + 3 * t,
+                  spreadRadius: .5 + 1.3 * t,
+                ),
+              ],
+            ),
+            child: child,
+          );
+        },
+        // v53 — تمركز الرقم في قلب الدائرة: خط القاهرة يميل برفع الأرقام
+        // عن مركز السطر، فيوزَّع ارتفاع السطر بالتساوي (even) حول الحرف.
+        // م109 — توسيط الرقم في قلب الدائرة تماماً: إلغاء تطبيق ارتفاع
+        // السطر على أول صاعد وآخر نازل يزيل انحياز خط القاهرة نهائياً،
+        // فيتطابق مركز صندوق الحرف مع مركز الدائرة (مُقاس باختبار هندسي).
+        child: Text('${widget.count}',
+            textAlign: TextAlign.center,
+            textHeightBehavior: const TextHeightBehavior(
+              applyHeightToFirstAscent: false,
+              applyHeightToLastDescent: false,
+            ),
+            style: const TextStyle(
+                fontSize: 10.5,
+                height: 1.0,
+                leadingDistribution: TextLeadingDistribution.even,
+                fontFeatures: [FontFeature.tabularFigures()],
+                fontWeight: FontWeight.w800,
+                color: Colors.white)),
+      ),
     );
   }
 }

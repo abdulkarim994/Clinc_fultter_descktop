@@ -69,7 +69,11 @@ void main() {
     );
 
     test('والسكربتُ سليمُ الصياغة (bash -n)', () {
-      final r = Process.runSync('bash', ['-n', 'tool/build_cloud.sh']);
+      final bash = Platform.isWindows &&
+              File(r'C:\Program Files\Git\bin\bash.exe').existsSync()
+          ? r'C:\Program Files\Git\bin\bash.exe'
+          : 'bash';
+      final r = Process.runSync(bash, ['-n', 'tool/build_cloud.sh']);
       expect(r.exitCode, 0, reason: 'stderr: ${r.stderr}');
     });
   });

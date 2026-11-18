@@ -123,6 +123,9 @@ class DeskTableController<T> extends ChangeNotifier {
 
   void clearSelection() => _clearSelectionImpl?.call();
 
+  @visibleForTesting
+  int debugFilterComputeCount = 0;
+
   @override
   void dispose() {
     searchFocus.dispose();
@@ -442,7 +445,26 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
 
   // ── الصفوف: بحث ← فرز ← صفحة ──
 
+  List<T>? _cachedSrcRows;
+  int _cachedSrcLen = -1;
+  String _cachedQuery = '';
+  String? _cachedSortId;
+  bool _cachedSortAsc = true;
+  bool _cachedHasSearch = false;
+  List<T>? _cachedFiltered;
+
   List<T> get _filtered {
+    final hasSearch = widget.searchText != null;
+    if (_cachedFiltered != null &&
+        identical(widget.rows, _cachedSrcRows) &&
+        widget.rows.length == _cachedSrcLen &&
+        _query == _cachedQuery &&
+        _sortId == _cachedSortId &&
+        _sortAsc == _cachedSortAsc &&
+        hasSearch == _cachedHasSearch) {
+      return _cachedFiltered!;
+    }
+    _ctl.debugFilterComputeCount++;
     var rows = widget.rows;
     if (_query.isNotEmpty && widget.searchText != null) {
       final q = _query;
@@ -473,6 +495,13 @@ class _DesktopDataTableState<T> extends ConsumerState<DesktopDataTable<T>> {
           return _sortAsc ? c : -c;
         });
     }
+    _cachedSrcRows = widget.rows;
+    _cachedSrcLen = widget.rows.length;
+    _cachedQuery = _query;
+    _cachedSortId = _sortId;
+    _cachedSortAsc = _sortAsc;
+    _cachedHasSearch = hasSearch;
+    _cachedFiltered = rows;
     return rows;
   }
 

@@ -27,6 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart' show jsOr;
+import '../../data/cloud/r2_client.dart' show R2Client;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/theme/app_theme.dart';
@@ -42,6 +43,8 @@ import '../staff/staff_gate.dart' show gateStaff;
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import 'xray_delete.dart' show applyXrayDeletes;
 import '../../core/widgets/app_toast.dart' show captureAppToast, showAppToast;
+import '../../widgets/app_skeleton.dart'
+    show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
 
 typedef XrayPick = Future<List<(String, Uint8List)>> Function();
 
@@ -588,6 +591,8 @@ class _XraySectionState extends ConsumerState<XraySection> {
 
   void _openViewer(List<String> keys, int index) {
     final store = ref.read(xrayStoreProvider);
+    final remote = ref.read(r2ClientProvider);
+    final isOnline = ref.read(syncContextProvider).isOnline;
     final cfg = ref.read(appConfigProvider);
     // م79 — تسجيل الاطّلاع على صورة أشعة.
     //
@@ -609,6 +614,18 @@ class _XraySectionState extends ConsumerState<XraySection> {
           keys_: keys,
           startIndex: index,
           bytesOf: store.fullImageBytes,
+          fullBytesOf: store.fileBytes,
+          fetchFull: remote == null
+              ? null
+              : (k) async {
+                  if (!isOnline()) throw Exception('offline');
+                  final full = remote is R2Client
+                      ? await remote.downloadFull(k)
+                      : await remote.fetchBytes(k, thumb: false);
+                  if (full == null || full.isEmpty) return null;
+                  store.writeFileBytes(k, full);
+                  return full;
+                },
           nameOf: (k) {
             final n = '${xrayMetaOf(xr, cfg, k)['name'] ?? ''}';
             return n.isEmpty ? 'أشعة' : n;
@@ -668,6 +685,9 @@ class _XraySectionState extends ConsumerState<XraySection> {
   Widget _thumb(String key, {double size = 52, double radius = 8}) {
     final bytes = ref.read(xrayStoreProvider).thumbnailBytes(key);
     if (bytes != null) {
+      final cacheW = (size * MediaQuery.devicePixelRatioOf(context))
+          .round()
+          .clamp(96, 512);
       return Container(
         width: size,
         height: size,
@@ -676,7 +696,12 @@ class _XraySectionState extends ConsumerState<XraySection> {
           border: Border.all(color: GlassColors.of(context).line),
         ),
         clipBehavior: Clip.antiAlias,
-        child: Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true),
+        child: Image.memory(
+          bytes,
+          fit: BoxFit.cover,
+          cacheWidth: cacheW,
+          gaplessPlayback: true,
+        ),
       );
     }
     final restorer = ref.read(xrayThumbRestorerProvider);
@@ -703,24 +728,27 @@ class _XraySectionState extends ConsumerState<XraySection> {
         ),
       );
     }
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: const Color.fromRGBO(27, 94, 71, .08),
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: GlassColors.of(context).line),
-      ),
-      child: const Center(
-        child: SizedBox(
-          width: 16,
-          height: 16,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: Color.fromRGBO(27, 94, 71, .5),
-          ),
+    return AppSkeletonGate(
+      isLoading: true,
+      hasData: false,
+      placeholderWidth: size,
+      placeholderHeight: size,
+      silentPlaceholder: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: const Color.fromRGBO(27, 94, 71, .06),
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: GlassColors.of(context).line),
         ),
       ),
+      skeletonBuilder: (_) => AppSkeleton(
+        variant: AppSkeletonVariant.mediaTile,
+        width: size,
+        height: size,
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      builder: (_) => const SizedBox.shrink(),
     );
   }
 
@@ -875,12 +903,22 @@ class _XraySectionState extends ConsumerState<XraySection> {
           else if (!details)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (var i = 0; i < keys.length; i++)
-                    GestureDetector(
+              child: GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: EdgeInsets.zero,
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 58,
+                  mainAxisExtent: 52,
+                  crossAxisSpacing: 6,
+                  mainAxisSpacing: 6,
+                ),
+                itemCount: keys.length,
+                itemBuilder: (context, i) => Center(
+                  child: SizedBox(
+                    width: 52,
+                    height: 52,
+                    child: GestureDetector(
                       key: Key('xray-thumb-$i'),
                       onTap: () => msMode
                           ? _toggleSelect(keys[i])
@@ -927,7 +965,8 @@ class _XraySectionState extends ConsumerState<XraySection> {
                         ],
                       ),
                     ),
-                ],
+                  ),
+                ),
               ),
             )
           else

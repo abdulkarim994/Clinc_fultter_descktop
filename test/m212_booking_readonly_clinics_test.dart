@@ -121,7 +121,7 @@ void main() {
           .where((f) => f
               .readAsStringSync()
               .contains("Key('clinic-readonly-notice')"))
-          .map((f) => f.path)
+          .map((f) => f.path.replaceAll('\\', '/'))
           .toList();
       expect(holders, ['lib/features/settings/readonly_notice.dart']);
     });

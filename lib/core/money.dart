@@ -70,3 +70,67 @@ int shareCents(int baseCents, num pct) {
   final scaled = baseCents * pct; // pct قد تكون عشرية (40.5%)
   return (scaled / 100).round();
 }
+
+const Set<String> _threeDecimalCurrencies = {
+  'د.ل',
+  'LYD',
+  'TND',
+  'BHD',
+  'KWD',
+  'OMR',
+  'JOD',
+  'IQD',
+};
+
+/// عدد الوحدات الصغرى (1000 للعملات ذات الثلاث خانات العشرية، و100 لغيرها).
+int minorScaleForCurrency(String? currency) {
+  final cur = (currency ?? '').trim();
+  if (cur.isEmpty) return kMinorPerUnit;
+  if (_threeDecimalCurrencies.contains(cur) ||
+      _threeDecimalCurrencies.contains(cur.toUpperCase())) {
+    return 1000;
+  }
+  return kMinorPerUnit;
+}
+
+/// تحويل مبلغ إلى وحدات صغرى صحيحة وفق معامل [scale] (افتراضياً 100).
+int toMinor(num amount, {int scale = kMinorPerUnit}) {
+  final s = scale <= 0 ? kMinorPerUnit : scale;
+  return (amount * s).round();
+}
+
+/// إعادة الوحدات الصغرى الصحيحة إلى مبلغٍ عشريّ وفق [scale].
+num fromMinor(int minor, {int scale = kMinorPerUnit}) {
+  final s = scale <= 0 ? kMinorPerUnit : scale;
+  return minor % s == 0 ? minor ~/ s : minor / s;
+}
+
+/// جمع حقلٍ مالي عبر الصفوف بوحداتٍ صغرى صحيحة وفق [scale].
+num sumMinor(
+  Iterable<Map<String, Object?>> rows,
+  String key, {
+  int scale = kMinorPerUnit,
+}) {
+  final s = scale <= 0 ? kMinorPerUnit : scale;
+  var total = 0;
+  for (final r in rows) {
+    total += toMinor(jsNumOr0(r[key]), scale: s);
+  }
+  return fromMinor(total, scale: s);
+}
+
+/// تنسيق مبلغٍ لحقول التحرير: عدد صحيح إن خلا من الكسر، وإلا كسر مقلَّم حتى 3 خانات.
+String formatEditableAmount(num v) {
+  if (!v.isFinite) return '0';
+  final m = (v * 1000).round();
+  if (m == 0) return '0';
+  final neg = m < 0;
+  final absM = m.abs();
+  final whole = absM ~/ 1000;
+  final frac = absM % 1000;
+  final prefix = neg ? '-' : '';
+  if (frac == 0) return '$prefix$whole';
+  final fracStr = frac.toString().padLeft(3, '0').replaceFirst(RegExp(r'0+$'), '');
+  return '$prefix$whole.$fracStr';
+}
+

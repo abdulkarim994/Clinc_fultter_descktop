@@ -300,6 +300,14 @@ class MoneySnapshotService {
   int snapshotHits = 0, liveComputes = 0, builds = 0, shadowChecks = 0;
   int mismatches = 0, needsFetchCount = 0;
 
+  int _mutationSeq = 0;
+
+  /// عدّادٌ رتيبٌ لكلّ كتابةٍ أو إبطالٍ للقطات (حمايةُ سباقِ الرفعِ السحابي).
+  int get mutationSeq => _mutationSeq;
+
+  /// يرفع عدّادَ التحوّل عند أيّ تغييرٍ ذي صلة.
+  void noteMutation() => _mutationSeq++;
+
   bool get enabled => _enabled();
 
   String get _owner => db.getOwnerUid() ?? '';
@@ -423,6 +431,7 @@ class MoneySnapshotService {
     // موضعٌ يقرأ doctorPct ويتجاهل اللقطة).
     var uses = false;
     for (final r in [...rows.records, ...rows.prosthetics]) {
+      if (jsTruthy(r['isAnalysis'])) continue;
       if (!_hasFrozenPct(r)) {
         uses = true;
         break;
@@ -490,6 +499,7 @@ class MoneySnapshotService {
         });
       }
     });
+    _mutationSeq++;
   }
 
   /// R2 — يقبل لقطةَ الخادم لشهرٍ **قديمٍ** ويخزّنها صالحةً (stale=0) إن كانت
@@ -551,6 +561,7 @@ class MoneySnapshotService {
         );
       }
     });
+    _mutationSeq++;
     return readValid(month, doctorPct) != null;
   }
 
@@ -627,6 +638,7 @@ class MoneySnapshotService {
       db.execute('UPDATE money_snapshots SET stale = 1 WHERE month = ?',
           [month]);
     }
+    _mutationSeq++;
   }
 
   /// رفعُ `calc_version` عملياً: كلُّ اللقطات قديمة (تُعدّ كذلك عند القراءة

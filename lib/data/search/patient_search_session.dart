@@ -27,7 +27,7 @@ library;
 
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:flutter/foundation.dart' show ChangeNotifier, VoidCallback;
 
 import '../../core/search/normalize.dart' show kMinServerQueryLength;
 import '../sync/transport.dart'
@@ -95,6 +95,7 @@ class PatientSearchSession extends ChangeNotifier {
     String? Function()? clinicFilter,
     this.debounce = const Duration(milliseconds: 300),
     this.pageSize = 20,
+    this.onCancelInFlight,
   })  : _transport = transport,
         _isOnline = isOnline,
         _serverEnabled = serverEnabled ?? (() => true),
@@ -107,6 +108,10 @@ class PatientSearchSession extends ChangeNotifier {
   final LocalPatientSearch? localSearch;
   final Duration debounce;
   final int pageSize;
+
+  /// Optional cancellation hook invoked whenever an in-flight server search
+  /// is superseded by a newer query or when the session is disposed.
+  final VoidCallback? onCancelInFlight;
 
   String _query = '';
   int _token = 0;
@@ -221,6 +226,9 @@ class PatientSearchSession extends ChangeNotifier {
   void _begin(String q) {
     _timer?.cancel();
     _timer = null;
+    if (_inFlight) {
+      _cancelInFlight();
+    }
     _token++;
     _query = q;
     _server.clear();
@@ -350,11 +358,23 @@ class PatientSearchSession extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  void _cancelInFlight() {
+    final cb = onCancelInFlight;
+    if (cb == null) return;
+    try {
+      cb();
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
     _disposed = true;
     _timer?.cancel();
     _timer = null;
+    if (_inFlight) {
+      _inFlight = false;
+      _cancelInFlight();
+    }
     _token++; // أيُّ ردٍّ عالقٍ يُسقَط.
     super.dispose();
   }

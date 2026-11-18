@@ -56,6 +56,43 @@ String patientRef(String patientName) {
   return sha256.convert(utf8.encode(norm)).toString().substring(0, 16);
 }
 
+/// تنقيةُ مقطع مسار R2 مطابقةً حرفياً لدالة `safeSegment` في العامل (`dental-xray-worker.js`).
+String safeR2Segment(String? s, String fallback) {
+  var cleaned = (s ?? '')
+      .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
+      .replaceAll(RegExp(r'\.{2,}'), '_');
+  if (cleaned.startsWith('.')) {
+    cleaned = '_${cleaned.substring(1)}';
+  }
+  if (cleaned.length > 120) cleaned = cleaned.substring(0, 120);
+  return cleaned.isNotEmpty ? cleaned : fallback;
+}
+
+/// يطابق اسمَ الملف المعروض في `/list/` مع الاسم المحلي بعد التطهير (safeSegment).
+bool matchesR2FileName(String listedName, String localFileName) {
+  if (listedName.isEmpty || localFileName.isEmpty) return false;
+  if (listedName == localFileName) return true;
+  final clean = safeR2Segment(localFileName, '');
+  if (clean.isNotEmpty && listedName == clean) return true;
+  final encodedClean = safeR2Segment(Uri.encodeComponent(localFileName), '');
+  return encodedClean.isNotEmpty && listedName == encodedClean;
+}
+
+/// نتيجةُ رفعٍ مؤكَّدةٌ من استجابة العامل (للتحقق من الحجم و ETag بلا إعادة تنزيل).
+class R2UploadReceipt {
+  const R2UploadReceipt({
+    required this.key,
+    this.size,
+    this.etag,
+    this.variant,
+  });
+
+  final String key;
+  final int? size;
+  final String? etag;
+  final String? variant;
+}
+
 /// م-عزل — الرسالةُ التي يعرضها التطبيق لحساب عيادة (عضو) حين يرفض عاملُ
 /// R2 رمزَه (403). العاملُ خارج المستودع ويلزم تحديثُه ليقبل رموزَ الأعضاء
 /// ويفحص عضويتَهم على بادئة المالك — إلى أن يُحدَّث تبقى الأشعة غير متاحة
@@ -156,6 +193,21 @@ class R2Client implements XrayRemote {
   /// نظيف تعرضه الواجهة بلاطةً حمراء ويعاد المحاولة بعد تهدئة.
   final Duration fetchTimeout;
 
+  static const int _maxTracked = 64;
+  final Map<String, R2UploadReceipt> _receipts = <String, R2UploadReceipt>{};
+  final Set<String> _thumbFallbacks = <String>{};
+
+  R2UploadReceipt? receiptFor(String key) => _receipts[key];
+
+  bool wasThumbFallback(String key) => _thumbFallbacks.contains(key);
+
+  void _rememberReceipt(R2UploadReceipt receipt) {
+    if (_receipts.length >= _maxTracked) {
+      _receipts.remove(_receipts.keys.first);
+    }
+    _receipts[receipt.key] = receipt;
+  }
+
   Future<Map<String, String>> _auth() async {
     final tenant = (memberTenantId?.call() ?? '').trim();
     return {
@@ -175,28 +227,64 @@ class R2Client implements XrayRemote {
   String imageUrl(String key) =>
       '$workerUrl/image/${Uri.encodeComponent(key)}';
 
-  /// uploadImage — يعيد المفتاح الفعلي من استجابة العامل (key|Key|path)،
-  /// وإلا المفتاح المرسل.
-  @override
-  Future<String> upload(
+  R2UploadReceipt _parseUploadReceipt(http.Response res, String fallbackKey) {
+    int? size;
+    String? etag;
+    String? variant;
+    var outKey = fallbackKey;
+    final hdrLen = res.headers['x-bytes-length'] ?? res.headers['content-length'];
+    if (hdrLen != null) size = int.tryParse(hdrLen.trim());
+    final hdrEtag = res.headers['etag']?.replaceAll('"', '').trim();
+    if (hdrEtag != null && hdrEtag.isNotEmpty) etag = hdrEtag;
+
+    try {
+      final j = jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true));
+      if (j is Map) {
+        final k = j['key'] ?? j['Key'] ?? j['path'];
+        if (k != null && '$k'.isNotEmpty) outKey = '$k';
+        final rawSize = j['size'] ?? j['X-Bytes-Length'];
+        if (rawSize is num) size = rawSize.toInt();
+        final rawEtag = j['etag'] ?? j['ETag'];
+        if (rawEtag != null && '$rawEtag'.trim().isNotEmpty) {
+          etag = '$rawEtag'.replaceAll('"', '').trim();
+        }
+        final rawVar = j['variant'];
+        if (rawVar != null && '$rawVar'.trim().isNotEmpty) {
+          variant = '$rawVar'.trim();
+        }
+      }
+    } catch (_) {}
+
+    return R2UploadReceipt(
+      key: outKey,
+      size: size,
+      etag: etag,
+      variant: variant,
+    );
+  }
+
+  /// رفعُ النسخة الكاملة عبر PUT إلى `/upload` مع حفظ إيصال الحجم و ETag.
+  Future<R2UploadReceipt> uploadFull(
     Uint8List bytes,
     String key, {
     String patientName = '',
     String fileName = '',
     String contentType = 'image/jpeg',
   }) async {
+    final cleanFileName =
+        fileName.isEmpty ? '' : safeR2Segment(fileName, 'img.jpg');
     Object? lastError;
     for (var attempt = 0; attempt <= r2UploadMaxRetries; attempt++) {
       try {
         final res = await _http
-            .post(
+            .put(
               Uri.parse('$workerUrl/upload?key=${Uri.encodeQueryComponent(key)}'),
               headers: {
                 ...await _auth(),
                 'Content-Type': contentType,
                 // م259 — بصمةٌ لا الاسم (انظر [patientRef]).
                 'X-Patient-Name': patientRef(patientName),
-                'X-File-Name': Uri.encodeComponent(fileName),
+                'X-File-Name': cleanFileName,
               },
               body: bytes,
             )
@@ -207,13 +295,9 @@ class R2Client implements XrayRemote {
         if (res.statusCode >= 400) {
           throw Exception('Upload failed: ${res.statusCode}');
         }
-        try {
-          final j = jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true));
-          if (j is Map) {
-            return '${j['key'] ?? j['Key'] ?? j['path'] ?? key}';
-          }
-        } catch (_) {}
-        return key;
+        final receipt = _parseUploadReceipt(res, key);
+        _rememberReceipt(receipt);
+        return receipt;
       } on R2ForbiddenException {
         rethrow;
       } catch (e) {
@@ -225,6 +309,65 @@ class R2Client implements XrayRemote {
     }
     throw Exception('$lastError');
   }
+
+  /// رفعُ المصغّرة الخادمية عبر `PUT ...?v=thumb` (أفضل جهد؛ يُعيد null عند التعذّر).
+  Future<R2UploadReceipt?> uploadThumb(
+    Uint8List thumbBytes,
+    String key, {
+    String patientName = '',
+    String fileName = '',
+    String contentType = 'image/jpeg',
+  }) async {
+    final cleanFileName =
+        fileName.isEmpty ? '' : safeR2Segment(fileName, 'img.jpg');
+    try {
+      final res = await _http
+          .put(
+            Uri.parse(
+              '$workerUrl/upload?key=${Uri.encodeQueryComponent(key)}&v=thumb',
+            ),
+            headers: {
+              ...await _auth(),
+              'Content-Type': contentType,
+              'X-Patient-Name': patientRef(patientName),
+              'X-File-Name': cleanFileName,
+              'X-Xray-Variant': 'thumb',
+            },
+            body: thumbBytes,
+          )
+          .timeout(r2UploadTimeout);
+      if (res.statusCode == 403) throw _forbidden('upload_thumb');
+      if (res.statusCode >= 400) return null;
+      return _parseUploadReceipt(res, key);
+    } on R2ForbiddenException {
+      rethrow;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// uploadImage — يعيد المفتاح الفعلي من استجابة العامل (key|Key|path)،
+  /// وإلا المفتاح المرسل.
+  @override
+  Future<String> upload(
+    Uint8List bytes,
+    String key, {
+    String patientName = '',
+    String fileName = '',
+    String contentType = 'image/jpeg',
+  }) async {
+    final receipt = await uploadFull(
+      bytes,
+      key,
+      patientName: patientName,
+      fileName: fileName,
+      contentType: contentType,
+    );
+    return receipt.key;
+  }
+
+  /// تنزيلُ النسخة الكاملة صراحةً للعارض عند غيابها من الخزنة المحلية.
+  Future<Uint8List?> downloadFull(String key) => fetchBytes(key, thumb: false);
 
   /// جلب البايتات (النسخة الكاملة أو المصغرة الخادمية) — null عند الفشل
   /// أو تجاوز المهلة (م22: المهلة تشمل جلب الرمز والنداء معاً).
@@ -241,6 +384,17 @@ class R2Client implements XrayRemote {
           return null;
         }
         if (res.statusCode >= 400) return null;
+        if (thumb) {
+          final src = (res.headers['x-thumb-source'] ?? '').toLowerCase();
+          if (src == 'fallback') {
+            if (_thumbFallbacks.length >= _maxTracked * 2) {
+              _thumbFallbacks.clear();
+            }
+            _thumbFallbacks.add(key);
+          } else {
+            _thumbFallbacks.remove(key);
+          }
+        }
         return res.bodyBytes;
       }).timeout(fetchTimeout);
     } catch (_) {

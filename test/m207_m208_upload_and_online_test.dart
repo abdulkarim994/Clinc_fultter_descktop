@@ -39,7 +39,8 @@ void main() {
   group('م207/١ — مدخلُ الرفع واحد: الزرُّ المتقطع حُذف', () {
     test('لا أثرَ للزر ولا لرسّام حدّه المتقطع', () {
       final src = File('lib/features/xrays/xray_section.dart')
-          .readAsStringSync();
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n');
       expect(src.contains("Key('xray-upload')"), isFalse,
           reason: 'مدخلان لعملٍ واحد في شاشةٍ واحدة');
       expect(src.contains('إرفاق صور أشعة'), isFalse);
@@ -49,7 +50,8 @@ void main() {
 
     test('شارةُ «جاري التحميل» باقية — إشارةُ تقدّمٍ لا مدخلُ أمر', () {
       final src = File('lib/features/xrays/xray_section.dart')
-          .readAsStringSync();
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n');
       expect(src.contains('جاري التحميل...'), isTrue);
     });
 
@@ -66,7 +68,8 @@ void main() {
   group('م207/٢ — الكمبيوتر يفتح المستعرضَ فوراً، والهاتفُ يُخيَّر', () {
     test('لا حوارَ مصدرٍ على الكمبيوتر: منتقي الملفات مباشرةً', () {
       final src = File('lib/features/xrays/xray_section.dart')
-          .readAsStringSync();
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n');
       expect(
         src.contains(
             'if (isDesktopUi(context)) {\n      return Future.value(ref.read(xrayFilePickProvider));'),
@@ -79,7 +82,8 @@ void main() {
 
     test('الهاتف يحفظ الخيارين: المعرضُ والملفات', () {
       final src = File('lib/features/xrays/xray_section.dart')
-          .readAsStringSync();
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n');
       expect(src.contains("Key('xr-src-gallery')"), isTrue);
       expect(src.contains("Key('xr-src-files')"), isTrue);
       expect(src.contains('showModalBottomSheet<XrayPick>'), isTrue);
@@ -89,7 +93,8 @@ void main() {
   group('م207/٣ — «من الملفات» يفتح مديرَ الملفات لا منتقيَ صورٍ ثانياً', () {
     test('أندرويد بلا قيد نوعٍ (فالمستعرضُ يظهر)، والكمبيوتر بقيده', () {
       final src = File('lib/features/xrays/xray_section.dart')
-          .readAsStringSync();
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n');
       expect(
         src.contains(
             'acceptedTypeGroups: onAndroid ? const <XTypeGroup>[] : const [group]'),

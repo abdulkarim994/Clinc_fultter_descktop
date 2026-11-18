@@ -175,7 +175,7 @@ void main() {
       final uni = <String>{
         for (final r in fx.db.query(
             'SELECT f.pid FROM patients_fts f '
-            'JOIN patients p ON p.rowid = f.rowid '
+            'JOIN patients p ON p.id = f.pid '
             'WHERE f.norm MATCH ? AND p._deleted = 0',
             ['"$mid"*']))
           '${r['pid']}',

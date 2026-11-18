@@ -22,6 +22,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/data_revision.dart' show bumpDataRevision;
 import '../../app/providers.dart';
+import '../../core/money.dart' show formatEditableAmount;
 import '../../core/utils/js_compat.dart';
 import '../../core/widgets/double_confirm.dart';
 import '../archive/month_stats.dart' show sortByDateNewest;
@@ -35,6 +36,7 @@ import 'debts_cloud_search_panel.dart' show showDebtsCloudSearch;
 import 'money_tables.dart' show debtsOnlyProvider;
 import 'installment_dialog.dart'
     show showDebtPaymentsDialog, showInstallmentDialog;
+import '../staff/activity_log_screen.dart' show ActivityLogScreen;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -283,6 +285,40 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
                   Icons.cloud_outlined,
                   size: 16,
                   color: GlassColors.of(context).goldDark,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Tooltip(
+            message: 'سجل النشاط والتدقيق',
+            child: Material(
+              color: GlassColors.of(context).gold.withValues(alpha: .08),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(
+                  color: GlassColors.of(context).gold.withValues(alpha: .3),
+                ),
+              ),
+              child: InkWell(
+                key: const Key('debt-audit'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: () {
+                  if (!gateStaff(context, 'staff.manage')) return;
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const ActivityLogScreen(),
+                    ),
+                  );
+                },
+                child: SizedBox(
+                  width: 38,
+                  height: 36,
+                  child: Icon(
+                    Icons.history_rounded,
+                    size: 16,
+                    color: GlassColors.of(context).goldDark,
+                  ),
                 ),
               ),
             ),
@@ -1080,7 +1116,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     final notesCtl = TextEditingController(text: '${d['notes'] ?? ''}');
     final originalTotal = jsNumOr0(jsOr(d['totalAmount'], d['total']));
     final totalCtl = TextEditingController(
-      text: originalTotal.toStringAsFixed(0),
+      text: formatEditableAmount(originalTotal),
     );
     final ok = await showDialog<bool>(
       context: context,
@@ -1161,15 +1197,20 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
       ),
     );
     if (ok != true) return;
-    editDebt(
-      ref.read(reposProvider),
-      ref.read(appConfigProvider),
-      '${d['id']}',
-      name: nameCtl.text,
-      phone: phoneCtl.text,
-      notes: notesCtl.text,
-      total: jsNumOr0(totalCtl.text) > 0 ? jsNumOr0(totalCtl.text) : null,
-    );
+    try {
+      editDebt(
+        ref.read(reposProvider),
+        ref.read(appConfigProvider),
+        '${d['id']}',
+        name: nameCtl.text,
+        phone: phoneCtl.text,
+        notes: notesCtl.text,
+        total: jsNumOr0(totalCtl.text) > 0 ? jsNumOr0(totalCtl.text) : null,
+      );
+    } on ArgumentError catch (e) {
+      _snack('${e.message ?? 'قيمة غير صالحة'}');
+      return;
+    }
     _bump();
     _snack('تم التحديث');
   }

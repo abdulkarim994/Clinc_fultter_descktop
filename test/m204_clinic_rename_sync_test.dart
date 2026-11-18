@@ -249,7 +249,7 @@ void main() {
         'lib/features/settings/settings_actions.dart',
       ];
       for (final f in src) {
-        final t = File(f).readAsStringSync();
+        final t = File(f).readAsStringSync().replaceAll('\r\n', '\n');
         final fn = t.contains('renameClinicNewOnly')
             ? t.substring(t.indexOf('bool renameClinicNewOnly'))
             : t.substring(t.indexOf('int renameClinicCascade'));

@@ -283,8 +283,35 @@ void _maybeMigrateMedicalKeys(WidgetRef ref) {
   }
 }
 
-class AppShellScreen extends ConsumerWidget {
+class AppShellScreen extends ConsumerStatefulWidget {
   const AppShellScreen({super.key});
+
+  @override
+  ConsumerState<AppShellScreen> createState() => _AppShellScreenState();
+}
+
+class _AppShellScreenState extends ConsumerState<AppShellScreen> {
+  int? _bootScheduledEpoch;
+
+  void _scheduleBootTasksOnce(int epoch) {
+    if (_bootScheduledEpoch == epoch) return;
+    _bootScheduledEpoch = epoch;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // تفعيل/إيقاف المزامنة التلقائية بعد الإطار (خارج البناء — آمن).
+      applyAutoSync(ref);
+      // م96 — هجرة مفاتيح المعلومات الطبية (مرة لكل إقلاع، خارج البناء).
+      _maybeMigrateMedicalKeys(ref);
+      // م180 — ترحيل مفتاح النسب (خارج البناء — كتابة إعدادات آمنة).
+      _maybeMigrateRatesFlag(ref);
+      // م181 — تطهير سعر «تركيبات» المخزّن (سعر متغيّر — لا رقم ثابتاً).
+      _maybePurgeLockedServicePrices(ref);
+      // م253 — إلحاقُ المعالجات المثبَّتة الغائبة («مراجعة») للحسابات القائمة.
+      _maybeEnsurePinnedServices(ref);
+      // تذكير مواعيد اليوم والغد عند فتح التطبيق — showApptNotification.
+      _maybeShowApptNotif(context, ref);
+    });
+  }
 
   Future<void> _pickMonth(BuildContext context, WidgetRef ref) async {
     // م432 — 🔴 **يومٌ كاملٌ لا شهرٌ** (قرار المالك): المنتقي يختار يوماً
@@ -315,7 +342,7 @@ class AppShellScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     // م195 — حارسُ التغيّر البعيد: أيُّ تحديثٍ لوصول العيادات (تفعيلُ كود،
     // تحقُّق ترخيصٍ دوري، أو تغييرٌ أجرته اللوحة وسحبته المزامنة) يُعاد
     // فحصُه هنا فوراً — فإن أوجب الحدُّ الجديد اختياراً ظهرت الشاشة
@@ -413,31 +440,8 @@ class AppShellScreen extends ConsumerWidget {
     // م179 (قرار المالك): شريط التبويبات **أسفل افتراضياً** — الغياب
     // يعني أسفل، ولا يصعد إلا باختيارٍ صريح 'top' من الإعدادات.
     final classicTabBottom = cfg['tabBarPosition'] != 'top';
-    // تفعيل/إيقاف المزامنة التلقائية بعد الإطار (خارج البناء — آمن).
-    WidgetsBinding.instance.addPostFrameCallback((_) => applyAutoSync(ref));
-    // م96 — هجرة مفاتيح المعلومات الطبية (مرة لكل إقلاع، خارج البناء).
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _maybeMigrateMedicalKeys(ref),
-    );
-    // م180 — ترحيل مفتاح النسب (خارج البناء — كتابة إعدادات آمنة).
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _maybeMigrateRatesFlag(ref),
-    );
-    // م181 — تطهير سعر «تركيبات» المخزّن (سعر متغيّر — لا رقم ثابتاً).
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _maybePurgeLockedServicePrices(ref),
-    );
-    // م253 — إلحاقُ المعالجات المثبَّتة الغائبة («مراجعة») للحسابات القائمة.
-    // 🔴 في رَدِّ إطارٍ **منفصل** بعد التطهير لا في نفسِه: كلٌّ منهما يبني
-    // خريطتَه على `cfg` قرأه هو، فتشغيلُهما على لقطةٍ واحدةٍ يجعل الثانيَ
-    // يكتب فوق الأول. والفصلُ يضمن قراءةً طازجةً بعد كتابةِ الأول.
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _maybeEnsurePinnedServices(ref),
-    );
-    // تذكير مواعيد اليوم والغد عند فتح التطبيق — showApptNotification.
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _maybeShowApptNotif(context, ref),
-    );
+    final epoch = ref.watch(accountEpochProvider);
+    _scheduleBootTasksOnce(epoch);
 
     // ═══ بوابة نسخة الكمبيوتر (Desktop UI) ═══
     // بعد بوابة الدخول وكل مستمعي الإقلاع أعلاه (فهي مشتركة للنسختين
@@ -451,16 +455,6 @@ class AppShellScreen extends ConsumerWidget {
     final tabBottom = glass || classicTabBottom;
     final centerName = ref.watch(centerNameProvider);
     final month = ref.watch(selectedMonthProvider);
-    final syncUi = ref.watch(syncUiProvider);
-    // م25 — الحالة الحية من خدمة الشبكة الموحدة (وصلة + وصول مؤكد):
-    // «متصل الآن/غير متصل» يتبدل فعلاً مع الشبكة (كان مثبتاً متصلاً).
-    // م208 — الطورُ الثلاثي: قبل أول حسمٍ لا نُدّعي اتصالاً.
-    final phase = ref.watch(netPhaseProvider);
-    // م26 — عدد الصور بانتظار الرفع (أيقونة بجانب زر المزامنة).
-    // م352 — تختفي الشارةُ كلياً حين تُوقَف الأشعةُ للحساب.
-    final pendingX = ref.watch(xrayAllowedProvider)
-        ? ref.watch(pendingXrayUploadsProvider)
-        : 0;
 
     final body = switch (active) {
       'home' => const DailyIncomeScreen(),
@@ -524,7 +518,6 @@ class AppShellScreen extends ConsumerWidget {
             if (glass)
               _GlassShellHeader(
                 centerName: centerName,
-                connection: NetChip(phase: phase, fontSize: 10),
                 month: month,
                 settingsTooltip: staffIsAdmin(staffU) || staffU == null
                     ? 'الإعدادات'
@@ -536,12 +529,6 @@ class AppShellScreen extends ConsumerWidget {
                         : const StaffAccountScreen(),
                   ),
                 ),
-                syncing: syncUi.syncing,
-                onSync: syncUi.syncing
-                    ? null
-                    : () => syncNowWithProbe(context, ref),
-                pendingUploads: pendingX,
-                onPendingUploads: () => showPendingUploadsDialog(context),
                 onMonth: () {
                   if (!gateStaff(context, 'months.nav')) return;
                   _pickMonth(context, ref);
@@ -594,36 +581,12 @@ class AppShellScreen extends ConsumerWidget {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          NetChip(phase: phase, dotOnly: true),
+                          const _LiveNetChip(dotOnly: true),
                         ],
                       ),
                     ),
-                    if (pendingX > 0)
-                      IconButton(
-                        key: const Key('pending-uploads-icon'),
-                        tooltip: '$pendingX صور بانتظار الرفع',
-                        onPressed: () => showPendingUploadsDialog(context),
-                        icon: Badge(
-                          label: Text(
-                            '$pendingX',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          backgroundColor: const Color(0xFFD97706),
-                          child: const Icon(
-                            Icons.cloud_upload_rounded,
-                            color: Color(0xFFFBBF24),
-                            size: 20,
-                          ),
-                        ),
-                      ),
-                    _HdrCircleBtn(
-                      tooltip: 'مزامنة',
-                      icon: Icons.sync_rounded,
-                      spinning: syncUi.syncing,
-                      onTap: syncUi.syncing
-                          ? null
-                          : () => syncNowWithProbe(context, ref),
-                    ),
+                    const _PendingXrayBadgeButton(glass: false),
+                    const _SyncHeaderButton(),
                     const SizedBox(width: 8),
                     InkWell(
                       onTap: () {
@@ -779,31 +742,101 @@ class AppShellScreen extends ConsumerWidget {
   }
 }
 
+/// Compact leaf Consumer widgets so sync/upload/network ticks never rebuild
+/// the entire AppShellScreen tree.
+class _LiveNetChip extends ConsumerWidget {
+  const _LiveNetChip({this.dotOnly = false, this.fontSize});
+
+  final bool dotOnly;
+  final double? fontSize;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final phase = ref.watch(netPhaseProvider);
+    return dotOnly
+        ? NetChip(phase: phase, dotOnly: true)
+        : NetChip(phase: phase, fontSize: fontSize ?? 10);
+  }
+}
+
+class _PendingXrayBadgeButton extends ConsumerWidget {
+  const _PendingXrayBadgeButton({required this.glass});
+
+  final bool glass;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pendingX = ref.watch(xrayAllowedProvider)
+        ? ref.watch(pendingXrayUploadsProvider)
+        : 0;
+    if (pendingX <= 0) return const SizedBox.shrink();
+    if (glass) {
+      final colors = GlassColors.of(context);
+      return IconButton(
+        key: const Key('pending-uploads-icon'),
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        tooltip: '$pendingX صور بانتظار الرفع',
+        onPressed: () => showPendingUploadsDialog(context),
+        icon: Badge(
+          label: Text('$pendingX'),
+          child: Icon(
+            Icons.cloud_upload_rounded,
+            color: colors.ink,
+            size: 20,
+          ),
+        ),
+      );
+    }
+    return IconButton(
+      key: const Key('pending-uploads-icon'),
+      tooltip: '$pendingX صور بانتظار الرفع',
+      onPressed: () => showPendingUploadsDialog(context),
+      icon: Badge(
+        label: Text(
+          '$pendingX',
+          style: const TextStyle(fontSize: 11),
+        ),
+        backgroundColor: const Color(0xFFD97706),
+        child: const Icon(
+          Icons.cloud_upload_rounded,
+          color: Color(0xFFFBBF24),
+          size: 20,
+        ),
+      ),
+    );
+  }
+}
+
+class _SyncHeaderButton extends ConsumerWidget {
+  const _SyncHeaderButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final syncing = ref.watch(syncUiProvider.select((s) => s.syncing));
+    return _HdrCircleBtn(
+      tooltip: 'مزامنة',
+      icon: Icons.sync_rounded,
+      spinning: syncing,
+      onTap: syncing ? null : () => syncNowWithProbe(context, ref),
+    );
+  }
+}
+
 /// Phone glass chrome only. The center name/status and every existing header
 /// action remain real, with a second wrapping line for the month at large text.
 class _GlassShellHeader extends StatelessWidget {
   const _GlassShellHeader({
     required this.centerName,
-    required this.connection,
     required this.month,
     required this.settingsTooltip,
     required this.onSettings,
-    required this.syncing,
-    required this.onSync,
-    required this.pendingUploads,
-    required this.onPendingUploads,
     required this.onMonth,
   });
 
   final String centerName;
-  final Widget connection;
   final String month;
   final String settingsTooltip;
   final VoidCallback onSettings;
-  final bool syncing;
-  final VoidCallback? onSync;
-  final int pendingUploads;
-  final VoidCallback onPendingUploads;
   final VoidCallback onMonth;
 
   @override
@@ -833,30 +866,8 @@ class _GlassShellHeader extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  if (pendingUploads > 0)
-                    IconButton(
-                      key: const Key('pending-uploads-icon'),
-                      constraints: const BoxConstraints(
-                        minWidth: 48,
-                        minHeight: 48,
-                      ),
-                      tooltip: '$pendingUploads صور بانتظار الرفع',
-                      onPressed: onPendingUploads,
-                      icon: Badge(
-                        label: Text('$pendingUploads'),
-                        child: Icon(
-                          Icons.cloud_upload_rounded,
-                          color: colors.ink,
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                  _HdrCircleBtn(
-                    tooltip: 'مزامنة',
-                    icon: Icons.sync_rounded,
-                    spinning: syncing,
-                    onTap: onSync,
-                  ),
+                  const _PendingXrayBadgeButton(glass: true),
+                  const _SyncHeaderButton(),
                   const SizedBox(width: 6),
                   _HdrCircleBtn(
                     tooltip: settingsTooltip,
@@ -871,7 +882,7 @@ class _GlassShellHeader extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 12,
                 children: [
-                  connection,
+                  const _LiveNetChip(fontSize: 10),
                   TextButton.icon(
                     onPressed: onMonth,
                     style: TextButton.styleFrom(
@@ -901,7 +912,7 @@ class _GlassShellHeader extends StatelessWidget {
 /// One horizontal capsule in its own Scaffold slot. Labels wrap inside their
 /// equal-width touch tiles, never move destinations onto a second row or scale
 /// down the user's text. The tested phone/text sizes need only 80–92px.
-class _GlassTabBar extends StatelessWidget {
+class _GlassTabBar extends StatefulWidget {
   const _GlassTabBar({
     required this.tabs,
     required this.active,
@@ -913,7 +924,52 @@ class _GlassTabBar extends StatelessWidget {
   final ValueChanged<ShellTab> onSelect;
 
   @override
+  State<_GlassTabBar> createState() => _GlassTabBarState();
+}
+
+class _GlassTabBarState extends State<_GlassTabBar> {
+  double? _cachedTileWidth;
+  TextScaler? _cachedScaler;
+  TextStyle? _cachedStyle;
+  String? _cachedTabKey;
+  double? _cachedLabelHeight;
+
+  double _measureLabelHeight(
+    double tileWidth,
+    TextScaler scaler,
+    TextStyle labelStyle,
+  ) {
+    final tabKey = widget.tabs.map((t) => '${t.id}:${t.label}').join('|');
+    if (_cachedLabelHeight != null &&
+        _cachedTileWidth == tileWidth &&
+        _cachedScaler == scaler &&
+        _cachedStyle == labelStyle &&
+        _cachedTabKey == tabKey) {
+      return _cachedLabelHeight!;
+    }
+    var labelHeight = 0.0;
+    for (final tab in widget.tabs) {
+      final painter = TextPainter(
+        text: TextSpan(text: tab.label, style: labelStyle),
+        textDirection: TextDirection.rtl,
+        textScaler: scaler,
+      )..layout(maxWidth: tileWidth - 4);
+      if (painter.height > labelHeight) labelHeight = painter.height;
+      painter.dispose();
+    }
+    _cachedTileWidth = tileWidth;
+    _cachedScaler = scaler;
+    _cachedStyle = labelStyle;
+    _cachedTabKey = tabKey;
+    _cachedLabelHeight = labelHeight;
+    return labelHeight;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final tabs = widget.tabs;
+    final active = widget.active;
+    final onSelect = widget.onSelect;
     final colors = GlassColors.of(context);
     final labelStyle =
         (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
@@ -929,6 +985,7 @@ class _GlassTabBar extends StatelessWidget {
         MediaQuery.highContrastOf(context) ||
         MediaQuery.disableAnimationsOf(context);
     final radius = BorderRadius.circular(28);
+    final scaler = MediaQuery.textScalerOf(context);
     final panel = DecoratedBox(
       decoration: BoxDecoration(
         // Only the root nav is more translucent; other GlassPanels stay intact.
@@ -941,16 +998,7 @@ class _GlassTabBar extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final tileWidth = constraints.maxWidth / tabs.length;
-            var labelHeight = 0.0;
-            for (final tab in tabs) {
-              final painter = TextPainter(
-                text: TextSpan(text: tab.label, style: labelStyle),
-                textDirection: TextDirection.rtl,
-                textScaler: MediaQuery.textScalerOf(context),
-              )..layout(maxWidth: tileWidth - 4);
-              if (painter.height > labelHeight) labelHeight = painter.height;
-              painter.dispose();
-            }
+            final labelHeight = _measureLabelHeight(tileWidth, scaler, labelStyle);
             // 40px circle + 3px gap + natural scaled label + 4px inner padding.
             // 68px tiles + the panel's 12px padding give an 80px capsule.
             // Let exceptionally large accessibility text grow, never clip it.
@@ -1292,14 +1340,16 @@ class _ClassicSpringTabBar extends StatelessWidget {
       key: _navKey,
       margin: const EdgeInsets.fromLTRB(12, 8, 12, 10),
       constraints: const BoxConstraints(minHeight: 72),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: opaqueFallback
-            ? panel
-            : BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                child: panel,
-              ),
+      child: RepaintBoundary(
+        child: ClipRRect(
+          borderRadius: radius,
+          child: opaqueFallback
+              ? panel
+              : BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                  child: panel,
+                ),
+        ),
       ),
     );
   }

@@ -767,99 +767,113 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
 
     // ── م166: وضع «يوم فقط» — الجدول وزرا الإضافة فقط (شاشة اليوم) ──
     if (widget.dayOnly) {
-      return ListView(
+      final entries = active.isEmpty
+          ? const <_TimelineEntry>[]
+          : _timelineEntries(active, today);
+      final dayCount = active.where((a) => !isBreakRow(a)).length;
+      return ListView.builder(
         key: const Key('appointments-day-only'),
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 24),
-        children: [
-          Row(
-            children: [
-            Expanded(
-              child: FilledButton.icon(
-                key: const Key('appt-add-toggle'),
-                style: FilledButton.styleFrom(
-                    backgroundColor: GlassColors.of(context).gold,
-                    foregroundColor: GlassColors.of(context).brand900,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                  ),
-                onPressed: () => _openWizard(),
-                icon: const Icon(Icons.add_rounded, size: 17),
-                  label: const Text(
-                    'إضافة موعد',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            OutlinedButton.icon(
-              key: const Key('appt-add-break'),
-              style: OutlinedButton.styleFrom(
-                  foregroundColor: (GlassColors.active(context)
-                      ? GlassColors.of(context).orange
-                      : (BrandColors.darkMode ? BrandColors.orangeText : const Color(0xFFB45309))),
-                  side: BorderSide(
-                    color: (GlassColors.active(context)
-                        ? GlassColors.of(context).orange
-                        : Color(0xFFD97706)),
-                  ),
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 10,
-                  ),
-              ),
-              onPressed: () => _openWizard(breakMode: true),
-              icon: const Icon(Icons.free_breakfast_rounded, size: 15),
-                label: const Text(
-                  'استراحة',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
-                ),
-              ),
-            ],
-            ),
-          const SizedBox(height: 8),
-          // م-مرحلة6 — حالة الأسبوع غير المغطّى محلياً.
-          _weekBanner(),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${active.where((a) => !isBreakRow(a)).length} موعد',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                      color: (GlassColors.active(context)
-                          ? GlassColors.of(context).brandText
-                          : (GlassColors.active(context)
-                                ? GlassColors.of(context).brandText
-                                : GlassColors.of(context).brandText)),
-                    ),
-                  ),
-                  const SizedBox(height: 5),
-                  if (active.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Center(
-                        child: Text(
-                          'لا مواعيد في هذا اليوم',
-                            style: TextStyle(
-                            fontSize: 11.5,
-                            color: GlassColors.of(context).mut2,
+        itemCount: 2 + (active.isEmpty ? 1 : entries.length),
+        itemBuilder: (context, i) {
+          if (i == 0) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: const Key('appt-add-toggle'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: GlassColors.of(context).gold,
+                          foregroundColor: GlassColors.of(context).brand900,
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                        ),
+                        onPressed: () => _openWizard(),
+                        icon: const Icon(Icons.add_rounded, size: 17),
+                        label: const Text(
+                          'إضافة موعد',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ),
-                    )
-                  else
-                    ..._timeline(active, debts, centerName, currency, today),
-                ],
+                    ),
+                    const SizedBox(width: 6),
+                    OutlinedButton.icon(
+                      key: const Key('appt-add-break'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: (GlassColors.active(context)
+                            ? GlassColors.of(context).orange
+                            : (BrandColors.darkMode
+                                  ? BrandColors.orangeText
+                                  : const Color(0xFFB45309))),
+                        side: BorderSide(
+                          color: (GlassColors.active(context)
+                              ? GlassColors.of(context).orange
+                              : const Color(0xFFD97706)),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 10,
+                        ),
+                      ),
+                      onPressed: () => _openWizard(breakMode: true),
+                      icon: const Icon(Icons.free_breakfast_rounded, size: 15),
+                      label: const Text(
+                        'استراحة',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                // م-مرحلة6 — حالة الأسبوع غير المغطّى محلياً.
+                _weekBanner(),
+              ],
+            );
+          }
+          if (i == 1) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+              child: Text(
+                '$dayCount موعد',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: GlassColors.of(context).brandText,
+                ),
               ),
-            ),
-          ),
-        ],
+            );
+          }
+          if (active.isEmpty) {
+            return Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Center(
+                  child: Text(
+                    'لا مواعيد في هذا اليوم',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: GlassColors.of(context).mut2,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+          return _timelineEntryCard(
+            entries[i - 2],
+            debts,
+            centerName,
+            currency,
+          );
+        },
       );
     }
 
@@ -1163,241 +1177,252 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   /// م173 — تبويب «جدول المواعيد»: شريط الأيام وأزرار الإضافة وجدول
   /// اليوم فقط (الأرشيف والقادمة انتقلا لتبويبيهما).
   Widget _scheduleTabView(
-      bool needClinic,
-      List<String> clinics,
-      Map<String, List<JMap>> apptMap,
-      String filterKey,
-      List<JMap> active,
-      List<JMap> debts,
-      String centerName,
-      String currency,
+    bool needClinic,
+    List<String> clinics,
+    Map<String, List<JMap>> apptMap,
+    String filterKey,
+    List<JMap> active,
+    List<JMap> debts,
+    String centerName,
+    String currency,
     String today,
   ) {
-    return ListView(
+    final entries = (needClinic || active.isEmpty)
+        ? const <_TimelineEntry>[]
+        : _timelineEntries(active, today);
+    final dayCount = active.where((a) => !isBreakRow(a)).length;
+    final itemCount = needClinic ? 2 : (2 + (active.isEmpty ? 1 : entries.length));
+
+    return ListView.builder(
       key: const Key('appt-view-schedule'),
       // م165 — هوامش مشدودة: استغلال أفضل لعرض الهاتف.
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 84),
-      children: [
-        // م-مرحلة6 — حالة الأسبوع غير المغطّى محلياً (تحميل/غير محمّل).
-        _weekBanner(),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                  Expanded(
-                    child: Text(
-                      '$selectedDay (${dayLabel(selectedDay)})',
-                      style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: (GlassColors.active(context)
-                              ? GlassColors.of(context).brandText
-                              : (GlassColors.active(context)
-                                    ? GlassColors.of(context).brandText
-                                    : GlassColors.of(context).brandText)),
-                        ),
-                    ),
-                  ),
-                  IconButton(
-                    key: const Key('appt-today'),
-                    tooltip: 'اليوم',
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                        minWidth: 32,
-                        minHeight: 32,
-                      ),
-                      onPressed: () => _selectDay(today),
-                      icon: Icon(
-                        Icons.today_rounded,
-                        size: 18,
-                        color: GlassColors.of(context).brandIcon,
-                      ),
-                  ),
-                  IconButton(
-                    key: const Key('appt-jump-date'),
-                    tooltip: 'الانتقال لتاريخ',
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                        minWidth: 32,
-                        minHeight: 32,
-                      ),
-                    onPressed: () async {
-                      final init =
-                          DateTime.tryParse(selectedDay) ?? DateTime.now();
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: init,
-                        firstDate: DateTime(2020),
-                        lastDate: DateTime(2035),
-                      );
-                      if (picked != null) {
-                          _selectDay(_ymd(picked));
-                      }
-                    },
-                      icon: Icon(
-                        Icons.calendar_month_rounded,
-                        size: 18,
-                        color: GlassColors.of(context).brandIcon,
-                      ),
-                    ),
-                  ],
-                  ),
-                const SizedBox(height: 5),
-                SizedBox(
-                  height: 58,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
+      itemCount: itemCount,
+      itemBuilder: (context, i) {
+        if (i == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // م-مرحلة6 — حالة الأسبوع غير المغطّى محلياً (تحميل/غير محمّل).
+              _weekBanner(),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // م-مرحلة6 — أسبوعان تقويميان يبدآن بالسبت (كان
-                      // 14 يوماً متدحرجة من اليوم)؛ اليومُ يبقى مبرزاً.
-                      for (var i = 0; i < kApptStripDays; i++)
-                        _stripDay(
-                          addDaysYmd(_curStripStart, i),
-                          apptMap,
-                          filterKey,
-                          today,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '$selectedDay (${dayLabel(selectedDay)})',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: GlassColors.of(context).brandText,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            key: const Key('appt-today'),
+                            tooltip: 'اليوم',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
+                            onPressed: () => _selectDay(today),
+                            icon: Icon(
+                              Icons.today_rounded,
+                              size: 18,
+                              color: GlassColors.of(context).brandIcon,
+                            ),
+                          ),
+                          IconButton(
+                            key: const Key('appt-jump-date'),
+                            tooltip: 'الانتقال لتاريخ',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
+                            onPressed: () async {
+                              final init =
+                                  DateTime.tryParse(selectedDay) ??
+                                  DateTime.now();
+                              final picked = await showDatePicker(
+                                context: context,
+                                initialDate: init,
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(2035),
+                              );
+                              if (picked != null) {
+                                _selectDay(_ymd(picked));
+                              }
+                            },
+                            icon: Icon(
+                              Icons.calendar_month_rounded,
+                              size: 18,
+                              color: GlassColors.of(context).brandIcon,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      SizedBox(
+                        height: 58,
+                        child: ListView.builder(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: kApptStripDays,
+                          itemBuilder: (_, idx) => _stripDay(
+                            addDaysYmd(_curStripStart, idx),
+                            apptMap,
+                            filterKey,
+                            today,
+                          ),
                         ),
+                      ),
+                      const SizedBox(height: 7),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              key: const Key('appt-add-toggle'),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: GlassColors.of(context).gold,
+                                foregroundColor: GlassColors.of(context).brand900,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                ),
+                              ),
+                              onPressed: () => _openWizard(),
+                              icon: const Icon(Icons.add_rounded, size: 17),
+                              label: const Text(
+                                'إضافة موعد',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          OutlinedButton.icon(
+                            key: const Key('appt-add-break'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: (GlassColors.active(context)
+                                  ? GlassColors.of(context).orange
+                                  : (BrandColors.darkMode
+                                        ? BrandColors.orangeText
+                                        : const Color(0xFFB45309))),
+                              side: BorderSide(
+                                color: (GlassColors.active(context)
+                                    ? GlassColors.of(context).orange
+                                    : const Color(0xFFD97706)),
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 10,
+                              ),
+                            ),
+                            onPressed: () => _openWizard(breakMode: true),
+                            icon: const Icon(
+                              Icons.free_breakfast_rounded,
+                              size: 15,
+                            ),
+                            label: const Text(
+                              'استراحة',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 7),
-                Row(
+              ),
+            ],
+          );
+        }
+
+        if (i == 1) {
+          if (needClinic) {
+            return Card(
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: _clinicPrompt(clinics),
+              ),
+            );
+          }
+          // ── جدول اليوم (Timeline) — م165: بلا تكرار التاريخ (في الرأس) ──
+          return Card(
+            margin: const EdgeInsets.only(top: 4, bottom: 2),
+            child: InkWell(
+              key: const Key('appt-day-open'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => DayScheduleScreen(day: selectedDay),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                child: Row(
                   children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      key: const Key('appt-add-toggle'),
-                      style: FilledButton.styleFrom(
-                          backgroundColor: GlassColors.of(context).gold,
-                          foregroundColor: GlassColors.of(context).brand900,
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                        ),
-                      onPressed: () => _openWizard(),
-                      icon: const Icon(Icons.add_rounded, size: 17),
-                        label: const Text(
-                          'إضافة موعد',
-                          style: TextStyle(
-                              fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  OutlinedButton.icon(
-                    key: const Key('appt-add-break'),
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: (GlassColors.active(context)
-                            ? GlassColors.of(context).orange
-                            : (BrandColors.darkMode ? BrandColors.orangeText : const Color(0xFFB45309))),
-                        side: BorderSide(
-                          color: (GlassColors.active(context)
-                              ? GlassColors.of(context).orange
-                              : Color(0xFFD97706)),
-                        ),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 10,
-                        ),
-                    ),
-                    onPressed: () => _openWizard(breakMode: true),
-                      icon: const Icon(Icons.free_breakfast_rounded, size: 15),
-                      label: const Text(
-                        'استراحة',
+                    Expanded(
+                      child: Text(
+                        'مواعيد ${dayLabel(selectedDay)} — $dayCount موعد',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
+                          color: GlassColors.of(context).brandText,
                         ),
                       ),
                     ),
+                    Icon(
+                      Icons.open_in_full_rounded,
+                      size: 14,
+                      color: GlassColors.of(context).brandIcon,
+                    ),
                   ],
-                  ),
-              ],
+                ),
+              ),
             ),
-          ),
-        ),
+          );
+        }
 
-        // ── جدول اليوم (Timeline) — م165: بلا تكرار التاريخ (في الرأس) ──
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: needClinic
-                ? _clinicPrompt(clinics)
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // م166 — الرأس ينقر: شاشة اليوم الكاملة (عرض/تعديل/
-                      // حذف/إضافة لكل مواعيد هذا اليوم لهذه العيادة).
-                      InkWell(
-                        key: const Key('appt-day-open'),
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => DayScheduleScreen(day: selectedDay),
-                          ),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 2),
-                          child: Row(
-                            children: [
-                            Expanded(
-                              child: Text(
-                                'مواعيد ${dayLabel(selectedDay)} — '
-                                '${active.where((a) => !isBreakRow(a)).length} موعد',
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    color: (GlassColors.active(context)
-                                        ? GlassColors.of(context).brandText
-                                        : (GlassColors.active(context)
-                                              ? GlassColors.of(
-                                                  context,
-                                                ).brandText
-                                              : GlassColors.of(context).brandText)),
-                                  ),
-                                ),
-                              ),
-                              Icon(
-                                Icons.open_in_full_rounded,
-                                size: 14,
-                                color: GlassColors.of(context).brandIcon,
-                              ),
-                            ],
-                            ),
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      if (active.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: Center(
-                            child: Text(
-                              'لا مواعيد في هذا اليوم',
-                                style: TextStyle(
-                                    fontSize: 11.5,
-                                color: GlassColors.of(context).mut2,
-                              ),
-                            ),
-                          ),
-                        )
-                      else
-                        ..._timeline(
-                          active,
-                          debts,
-                          centerName,
-                          currency,
-                          today,
-                        ),
-                    ],
+        if (active.isEmpty) {
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Center(
+                child: Text(
+                  'لا مواعيد في هذا اليوم',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: GlassColors.of(context).mut2,
                   ),
-          ),
-        ),
-      ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return _timelineEntryCard(
+          entries[i - 2],
+          debts,
+          centerName,
+          currency,
+        );
+      },
     );
   }
 
@@ -1409,10 +1434,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     List<JMap> archived,
   ) {
     if (needClinic) {
-      return ListView(
+      return ListView.builder(
         key: const Key('appt-view-archive'),
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 84),
-        children: [Card(child: _clinicPrompt(clinics))],
+        itemCount: 1,
+        itemBuilder: (_, _) => Card(child: _clinicPrompt(clinics)),
       );
     }
     final rows = [
@@ -1436,16 +1462,16 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                 : GlassColors.of(context).gold.withValues(alpha: .1),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-                color: on
-                    ? GlassColors.of(context).goldDark
+              color: on
+                  ? GlassColors.of(context).goldDark
                   : GlassColors.of(context).gold.withValues(alpha: .4),
             ),
           ),
           child: Text(
             label,
-              style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
               color: on ? Colors.white : GlassColors.of(context).goldDark,
             ),
           ),
@@ -1453,99 +1479,98 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       );
     }
 
-    return ListView(
+    return ListView.builder(
       key: const Key('appt-view-archive'),
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 84),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.inventory_2_outlined,
-                      size: 14,
-                      color: GlassColors.of(context).goldDark,
-                    ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                      child: Text(
-                        'أرشيف اليوم (${archived.length})',
-                        key: const Key('appt-archive-title'),
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+      itemCount: 1 + (rows.isEmpty ? 1 : rows.length),
+      itemBuilder: (context, i) {
+        if (i == 0) {
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.inventory_2_outlined,
+                        size: 14,
+                        color: GlassColors.of(context).goldDark,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'أرشيف اليوم (${archived.length})',
+                          key: const Key('appt-archive-title'),
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w800,
-                          color: GlassColors.of(context).goldDark,
+                            color: GlassColors.of(context).goldDark,
+                          ),
                         ),
                       ),
-                  ),
-                  Flexible(
-                      child: Text(
-                        'يُحذف تلقائياً بعد يومين',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: GlassColors.of(context).mut2,
+                      Flexible(
+                        child: Text(
+                          'يُحذف تلقائياً بعد يومين',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: GlassColors.of(context).mut2,
+                          ),
                         ),
+                      ),
+                    ],
+                  ),
+                  if (archived.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          filterChip('all', 'الكل'),
+                          const SizedBox(width: 5),
+                          filterChip('completed', 'مكتمل'),
+                          const SizedBox(width: 5),
+                          filterChip('cancelled', 'ملغى'),
+                          const SizedBox(width: 5),
+                          filterChip('no_show', 'لم يحضر'),
+                        ],
                       ),
                     ),
                   ],
-                  ),
-                if (archived.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                      filterChip('all', 'الكل'),
-                      const SizedBox(width: 5),
-                      filterChip('completed', 'مكتمل'),
-                      const SizedBox(width: 5),
-                      filterChip('cancelled', 'ملغى'),
-                      const SizedBox(width: 5),
-                      filterChip('no_show', 'لم يحضر'),
-                      ],
-                    ),
-                  ),
                 ],
-                const SizedBox(height: 6),
-                if (archived.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Center(
-                      child: Text(
-                        'لا مواعيد مؤرشفة اليوم',
-                          style: TextStyle(
-                          fontSize: 11.5,
-                          color: GlassColors.of(context).mut2,
-                        ),
-                      ),
-                    ),
-                  )
-                else if (rows.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Center(
-                      child: Text(
-                        'لا صفوف بهذه الحالة',
-                          style: TextStyle(
-                          fontSize: 11.5,
-                          color: GlassColors.of(context).mut2,
-                        ),
-                      ),
-                    ),
-                  )
-                else
-                  for (final a in rows) _archivedRow(a),
-              ],
+              ),
             ),
+          );
+        }
+        if (rows.isEmpty) {
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Center(
+                child: Text(
+                  archived.isEmpty
+                      ? 'لا مواعيد مؤرشفة اليوم'
+                      : 'لا صفوف بهذه الحالة',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: GlassColors.of(context).mut2,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+        return Card(
+          margin: const EdgeInsets.symmetric(vertical: 2),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: _archivedRow(rows[i - 1]),
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 
@@ -1558,10 +1583,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     String clinic,
   ) {
     if (needClinic) {
-      return ListView(
+      return ListView.builder(
         key: const Key('appt-view-upcoming'),
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 84),
-        children: [Card(child: _clinicPrompt(clinics))],
+        itemCount: 1,
+        itemBuilder: (_, _) => Card(child: _clinicPrompt(clinics)),
       );
     }
     // تجميعٌ بالتاريخ (القائمة أصلاً مرتبة تصاعدياً بالتاريخ فالوقت).
@@ -1569,176 +1595,171 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     for (final a in upcoming) {
       days.putIfAbsent('${a['date']}', () => []).add(a);
     }
-    return ListView(
+    final flat = <({String? day, int dayCount, JMap? row})>[
+      for (final e in days.entries) ...[
+        (day: e.key, dayCount: e.value.length, row: null),
+        for (final a in e.value) (day: null, dayCount: 0, row: a),
+      ],
+    ];
+
+    return ListView.builder(
       key: const Key('appt-view-upcoming'),
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 84),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (upcoming.isEmpty)
-                  Row(
-                    children: [
-                    const Expanded(
-                        child: Text(
-                          'المواعيد القادمة',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                    ),
-                    Flexible(
-                        child: Text(
-                          'لا توجد مواعيد قادمة',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: GlassColors.of(context).mut2,
-                          ),
-                        ),
+      itemCount: upcoming.isEmpty ? 1 : flat.length,
+      itemBuilder: (context, i) {
+        if (upcoming.isEmpty) {
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'المواعيد القادمة',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
                       ),
-                    ],
-                    ),
-                for (final e in days.entries) ...[
-                  // ── رأس اليوم: التاريخ + اسم اليوم + عدّاد ──
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(2, 7, 2, 4),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.calendar_today_rounded,
-                          size: 12,
-                          color: dayDiff(e.key) == 0
-                              ? const Color(0xFFF59E0B)
-                              : (GlassColors.active(context)
-                                    ? GlassColors.of(context).brandText
-                                    : GlassColors.of(context).brand600),
-                        ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          '${e.key} (${dayLabel(e.key)})',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w900,
-                            color: dayDiff(e.key) == 0
-                                  ? (GlassColors.active(context)
-                                        ? GlassColors.of(context).orange
-                                        : (BrandColors.darkMode ? BrandColors.orangeText : const Color(0xFFB45309)))
-                                : GlassColors.of(context).brandText,
-                          ),
-                        ),
-                      ),
-                        Text(
-                          '${e.value.length}',
-                          style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                            color: GlassColors.of(context).mut,
-                          ),
-                        ),
-                      ],
                     ),
                   ),
-                  for (final a in e.value)
-                    InkWell(
-                      key: Key('upcoming-${a['id']}'),
-                      borderRadius: BorderRadius.circular(10),
-                      // النقر يقفز ليوم الحجز ويبرز بطاقته في الجدول.
-                      onTap: () => _jumpToAppointment(
-                        '${a['date'] ?? ''}',
-                        '${a['id'] ?? ''}',
+                  Flexible(
+                    child: Text(
+                      'لا توجد مواعيد قادمة',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: GlassColors.of(context).mut2,
                       ),
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(vertical: 2),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        final item = flat[i];
+        if (item.day != null) {
+          final day = item.day!;
+          // ── رأس اليوم: التاريخ + اسم اليوم + عدّاد ──
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(6, 9, 6, 4),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.calendar_today_rounded,
+                  size: 12,
+                  color: dayDiff(day) == 0
+                      ? const Color(0xFFF59E0B)
+                      : (GlassColors.active(context)
+                            ? GlassColors.of(context).brandText
+                            : GlassColors.of(context).brand600),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '$day (${dayLabel(day)})',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                      color: dayDiff(day) == 0
+                          ? (GlassColors.active(context)
+                                ? GlassColors.of(context).orange
+                                : (BrandColors.darkMode
+                                      ? BrandColors.orangeText
+                                      : const Color(0xFFB45309)))
+                          : GlassColors.of(context).brandText,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${item.dayCount}',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: GlassColors.of(context).mut,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        final a = item.row!;
+        return InkWell(
+          key: Key('upcoming-${a['id']}'),
+          borderRadius: BorderRadius.circular(10),
+          // النقر يقفز ليوم الحجز ويبرز بطاقته في الجدول.
+          onTap: () => _jumpToAppointment(
+            '${a['date'] ?? ''}',
+            '${a['id'] ?? ''}',
+          ),
+          child: Container(
+            margin: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: 7,
+            ),
+            decoration: BoxDecoration(
+              color: GlassColors.of(context).surface2,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: GlassColors.of(context).line,
+              ),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${a['name'] ?? ''}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: GlassColors.of(context).brandText,
                         ),
-                        decoration: BoxDecoration(
-                          color: GlassColors.of(context).surface2,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: GlassColors.of(context).line,
-                        ),
-                        ),
-                        child: Row(
+                      ),
+                      // م165ب — أغمق للقراءة والتوقيت أبرز.
+                      Text.rich(
+                        TextSpan(
                           children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                  Text(
-                                    '${a['name'] ?? ''}',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                      color: (GlassColors.active(context)
-                                          ? GlassColors.of(context).brandText
-                                          : GlassColors.of(context).brandText),
-                                    ),
-                                  ),
-                                // م165ب — أغمق للقراءة والتوقيت أبرز.
-                                Text.rich(
-                                    TextSpan(
-                                      children: [
-                                    if (jsTruthy(a['time']))
-                                      TextSpan(
-                                        text: to12h('${a['time']}'),
-                                        style: TextStyle(
-                                            fontWeight: FontWeight.w800,
-                                              color:
-                                                  (GlassColors.active(context)
-                                                  ? GlassColors.of(
-                                                      context,
-                                                    ).brandText
-                                                  : (GlassColors.active(context)
-                                                        ? GlassColors.of(
-                                                            context,
-                                                          ).brandText
-                                                        : GlassColors.of(context).brandText)),
-                                            ),
-                                      )
-                                    else
-                                      const TextSpan(text: 'بلا وقت'),
-                                    TextSpan(
-                                        text:
-                                            ' — ${jsOr(a['service'], '—')}'
-                                              '${clinic.isEmpty && apptClinicOf(a).isNotEmpty ? ' — ${apptClinicOf(a)}' : ''}',
-                                        ),
-                                      ],
-                                    ),
-                                  style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: GlassColors.of(
-                                        context,
-                                      ).ink.withValues(alpha: .68),
-                                    ),
+                            if (jsTruthy(a['time']))
+                              TextSpan(
+                                text: to12h('${a['time']}'),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: GlassColors.of(context).brandText,
                                 ),
-                              ],
-                            ),
-                          ),
-                            Icon(
-                              Icons.arrow_back_ios_new_rounded,
-                              size: 11,
-                              color: GlassColors.of(context).faint,
+                              )
+                            else
+                              const TextSpan(text: 'بلا وقت'),
+                            TextSpan(
+                              text:
+                                  ' — ${jsOr(a['service'], '—')}'
+                                  '${clinic.isEmpty && apptClinicOf(a).isNotEmpty ? ' — ${apptClinicOf(a)}' : ''}',
                             ),
                           ],
                         ),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: GlassColors.of(context).ink.withValues(alpha: .68),
+                        ),
                       ),
-                    ),
-                ],
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.arrow_back_ios_new_rounded,
+                  size: 11,
+                  color: GlassColors.of(context).faint,
+                ),
               ],
             ),
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 
@@ -1882,14 +1903,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
   }
 
   // ── الـ Timeline ──
-  List<Widget> _timeline(
-    List<JMap> active,
-    List<JMap> debts,
-    String centerName,
-    String currency,
-    String today,
-  ) {
-    final out = <Widget>[];
+  List<_TimelineEntry> _timelineEntries(List<JMap> active, String today) {
+    final out = <_TimelineEntry>[];
     final isToday = selectedDay == today;
     final now = TimeOfDay.now();
     final nowMin = now.hour * 60 + now.minute;
@@ -1898,13 +1913,31 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     for (final a in active) {
       final t = hhmmToMinutes(a['time']);
       if (!nowInserted && t != null && t > nowMin) {
-        out.add(_nowLine(nowMin));
+        out.add(_TimelineEntry.now(nowMin));
         nowInserted = true;
       }
-      out.add(_timelineRow(a, debts, centerName, currency));
+      out.add(_TimelineEntry.row(a));
     }
-    if (!nowInserted && isToday) out.add(_nowLine(nowMin));
+    if (!nowInserted && isToday) out.add(_TimelineEntry.now(nowMin));
     return out;
+  }
+
+  Widget _timelineEntryCard(
+    _TimelineEntry entry,
+    List<JMap> debts,
+    String centerName,
+    String currency,
+  ) {
+    final child = entry.nowMin != null
+        ? _nowLine(entry.nowMin!)
+        : _timelineRow(entry.row!, debts, centerName, currency);
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 2),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        child: child,
+      ),
+    );
   }
 
   Widget _nowLine(int nowMin) {
@@ -3480,4 +3513,12 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       ),
     );
   }
+}
+
+class _TimelineEntry {
+  const _TimelineEntry.now(this.nowMin) : row = null;
+  const _TimelineEntry.row(this.row) : nowMin = null;
+
+  final int? nowMin;
+  final JMap? row;
 }

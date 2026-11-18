@@ -38,7 +38,10 @@ void main() {
       repos = Repositories(db);
       ctx = SyncContext(db: db, repos: repos, transport: _Noop());
     });
-    tearDown(() => tmp.deleteSync(recursive: true));
+    tearDown(() {
+      db.close();
+      tmp.deleteSync(recursive: true);
+    });
 
     Map<String, Object?> sRow(num a, String h, int seq) => {
           'id': 'r1',

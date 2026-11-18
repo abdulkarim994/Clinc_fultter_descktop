@@ -14,9 +14,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/display_prefs.dart'
     show appDigits, formatClock, kPeriodCutoffHour;
-import '../../core/utils/js_compat.dart' show getCurrentDate;
+import '../../core/money.dart' show fromCents, toCents;
+import '../../core/utils/js_compat.dart' show getCurrentDate, jsNow;
 import '../../core/widgets/double_confirm.dart' show confirmDelete;
 import '../../data/audit/audit_trail.dart' show recordAudit;
+import '../../data/license/clinic_access.dart'
+    show ClinicReadonlyException, SubscriptionReadOnlyException;
+import '../patients/audit_log.dart' show appendAudit;
+import '../staff/staff_session.dart' show staffCreatedBy;
 import '../expenses/expenses_report.dart'
     show expenseCategoryLabel, expenseIsCash;
 import '../expenses/expenses_screen.dart' show expensesRefreshProvider;
@@ -773,7 +778,9 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     if (links.isEmpty) return;
     // م191/ب-١ — حذف إيرادٍ: حراسةٌ في الفعل.
     if (!gateStaff(context, 'records.delete')) return;
-    final totalAmt = links.fold<num>(0, (s, a) => s + a.amount);
+    final totalAmt = fromCents(
+      links.fold<int>(0, (s, a) => s + toCents(a.amount)),
+    );
     final countStr = links.length.toString();
     final amtStr = formatNumber(totalAmt);
     final ok = await showDialog<bool>(
@@ -804,9 +811,43 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     );
     if (ok != true || !mounted) return;
     final repos = ref.read(reposProvider);
-    for (final a in links) {
-      if (a.id.isNotEmpty) repos.records.delete(a.id);
-    }
+    repos.db.transaction(() {
+      final nowTs = jsNow();
+      final voidedBy = staffCreatedBy() ?? '';
+      for (final a in links) {
+        if (a.id.isEmpty) continue;
+        final cur = repos.records.getById(a.id);
+        if (cur != null) {
+          final audit = appendAudit(
+            cur,
+            const {'_voidedAt': 'إلغاء القيد'},
+            at: nowTs,
+            valueOverrides: {'_voidedAt': (old: 'نشط', new_: 'إلغاء القيد')},
+          );
+          if (audit.isNotEmpty) audit.last['label'] = 'إلغاء القيد';
+          try {
+            repos.records.upsertLocal({
+              ...cur,
+              '_voidedAt': nowTs,
+              if (voidedBy.isNotEmpty) '_voidedBy': voidedBy,
+              '_audit': audit,
+            }, base: cur);
+          } on SubscriptionReadOnlyException {
+            // let delete() enforce its neverSynced carve-out
+          } on ClinicReadonlyException {
+            // let delete() enforce its neverSynced guard
+          }
+        }
+        repos.records.delete(a.id);
+        recordAudit(
+          repos.db,
+          action: 'record.void',
+          entity: 'records',
+          entityId: a.id,
+          detail: {'voided': 1, 'analysis': 1, 'amount': a.amount},
+        );
+      }
+    });
     setState(() {});
     _snack('تم حذف التحاليل');
   }

@@ -606,6 +606,12 @@ void main() {
         warnIfMissed: false,
       );
       await settle(tester);
+      // قرار #1 — حارس منتصف الشهر يطلب اختيار بداية السريان عند وجود قيود.
+      final applyToday = find.byKey(const Key('currency-apply-today'));
+      if (applyToday.evaluate().isNotEmpty) {
+        await tester.tap(applyToday, warnIfMissed: false);
+        await settle(tester);
+      }
       // م92 — رجوعان: صفحة القسم ثم شاشة الإعدادات.
       await tester.tap(
         find.byKey(const Key('settings-section-back')),
@@ -630,6 +636,8 @@ void main() {
       await tester.pumpAndSettle();
       // الدخل الفعلي بالعملة الجديدة.
       expect(find.textContaining('د.ت'), findsWidgets);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
     });
 
     testWidgets('قالب واتساب يُحفظ في config ويُملأ في حوار الملف', (
@@ -719,6 +727,8 @@ void main() {
       await tester.tap(find.byKey(const Key('pp-act-wa')), warnIfMissed: false);
       await settle(tester);
       expect(find.text('مرحباً هدى من مركز الاختبار'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
     });
 
     // م179 — اختبار «تصدير النسخة الاحتياطية» حُذف: بطاقة النسخ

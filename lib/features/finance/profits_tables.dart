@@ -19,6 +19,13 @@ library;
 
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/full_text_toast.dart';
+import '../../widgets/app_skeleton.dart'
+    show
+        AppSkeleton,
+        AppSkeletonGate,
+        AppSkeletonScope,
+        AppSkeletonVariant,
+        kDefaultSkeletonDelay;
 import 'package:flutter/material.dart';
 
 import '../print/treatment_tables.dart' show formatNumber;
@@ -592,10 +599,103 @@ class YearPnlTable extends StatelessWidget {
     Widget row(MonthProfitRow m) {
       final pend = pendingMonths.contains(m.month);
       final muted = m.isEmpty || pend;
-      final dash = pend ? '…' : '—';
       final cur = m.month == nowM;
       Color? c(Color base) => muted ? GlassColors.of(context).mut2 : base;
       final net = showDoctor ? m.net : m.netOff;
+      if (pend) {
+        final metricCols = 1 +
+            (showLab ? 2 : 0) +
+            (showDoctor ? 2 : 0) +
+            (full ? 1 : 0) +
+            (showAnal ? 1 : 0);
+        return Container(
+          key: Key('prof-pnl-${m.month}'),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: cur
+              ? BoxDecoration(
+                  color: GlassColors.of(context).gold.withValues(alpha: .10),
+                  borderRadius: BorderRadius.circular(8),
+                )
+              : null,
+          child: Row(children: [
+            SizedBox(
+              width: wMonth,
+              child: Text(
+                  dense ? arMonths[m.idx].substring(0, 4) : arMonths[m.idx],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: fs - .5,
+                      fontWeight: cur ? FontWeight.w900 : FontWeight.w800,
+                      color: GlassColors.of(context).mut2)),
+            ),
+            Expanded(
+              flex: metricCols,
+              child: Semantics(
+                label: '…',
+                child: AppSkeletonGate(
+                  isLoading: true,
+                  hasData: false,
+                  delay: kDefaultSkeletonDelay,
+                  placeholderHeight: 28,
+                  silentPlaceholder: Row(
+                    children: [
+                      for (var k = 0; k < metricCols; k++)
+                        _numCell('…', color: GlassColors.of(context).mut2, fs: fs),
+                    ],
+                  ),
+                  skeletonBuilder: (_) => const AppSkeleton(
+                    variant: AppSkeletonVariant.tableRow,
+                    height: 28,
+                  ),
+                  builder: (_) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
+            Expanded(
+              child: GestureDetector(
+                key: Key('prof-pnl-net-${m.month}'),
+                onTap: null,
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  color: netTint,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Semantics(
+                    label: '…',
+                    child: AppSkeletonGate(
+                      isLoading: true,
+                      hasData: false,
+                      delay: kDefaultSkeletonDelay,
+                      placeholderHeight: 16,
+                      silentPlaceholder: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '…',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: fs,
+                            fontWeight: FontWeight.w900,
+                            color: GlassColors.of(context).mut2,
+                          ),
+                        ),
+                      ),
+                      skeletonBuilder: (_) => const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        child: AppSkeleton(
+                          variant: AppSkeletonVariant.textLine,
+                          height: 11,
+                        ),
+                      ),
+                      builder: (_) => const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ]),
+        );
+      }
+      const dash = '—';
       return Container(
         key: Key('prof-pnl-${m.month}'),
         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -660,7 +760,7 @@ class YearPnlTable extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: _headStyleBlue(context)));
 
-    return Card(
+    final tableCard = Card(
       key: const Key('prof-pnl-table'),
       color: (GlassColors.active(context) ? GlassColors.of(context).surface.withValues(alpha: .90) : BrandColors.surface),
       surfaceTintColor: Colors.transparent,
@@ -800,6 +900,9 @@ class YearPnlTable extends StatelessWidget {
         ),
       ),
     );
+    return pendingMonths.isEmpty
+        ? tableCard
+        : AppSkeletonScope(child: tableCard);
   }
 }
 

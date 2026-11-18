@@ -1,10 +1,16 @@
 /// حقل اسم حجز مع قائمة قصيرة بآخر المرضى: سهم على يسار الحقل، قائمة
-/// منبثقة لا تعرض أكثر من أربعة أسماء دفعة واحدة ويمكن تمريرها حتى عشرة.
+/// منبثقة لا تعرض أكثر من أربعة أسماء دفعة واحدة ويمكن تمريرها حتى عشرين.
 library;
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/search/normalize.dart' show normalizeSearchName;
 import '../../core/theme/phone_glass_theme.dart';
+
+/// أقصى عددٍ لاقتراحات آخر المرضى في القائمة المنبثقة.
+const int kMaxRecentPatientOptions = 20;
 
 class RecentPatientNameField extends StatefulWidget {
   const RecentPatientNameField({
@@ -44,22 +50,42 @@ class _RecentPatientNameFieldState extends State<RecentPatientNameField> {
   final LayerLink _link = LayerLink();
   OverlayEntry? _entry;
   double _width = 280;
+  Timer? _debounce;
+  String _debouncedQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _debouncedQuery = normalizeSearchName(widget.controller.text);
+  }
 
   List<String> get _options {
-    final query = widget.controller.text.trim();
+    final query = _debouncedQuery;
     final seen = <String>{};
     return [
       for (final raw in widget.recentNames)
         if (raw.trim().isNotEmpty &&
-            (query.isEmpty || raw.contains(query)) &&
+            (query.isEmpty || normalizeSearchName(raw).contains(query)) &&
             seen.add(raw.trim()))
           raw.trim(),
-    ].take(10).toList();
+    ].take(kMaxRecentPatientOptions).toList();
   }
 
   void _refresh() => _entry?.markNeedsBuild();
 
+  void _onInputChanged(String value) {
+    widget.onChanged?.call(value);
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 250), () {
+      if (!mounted) return;
+      _debouncedQuery = normalizeSearchName(widget.controller.text);
+      _refresh();
+    });
+  }
+
   void _show() {
+    _debounce?.cancel();
+    _debouncedQuery = normalizeSearchName(widget.controller.text);
     if (_options.isEmpty) return;
     widget.focusNode.requestFocus();
     if (_entry != null) {
@@ -137,11 +163,15 @@ class _RecentPatientNameFieldState extends State<RecentPatientNameField> {
   @override
   void didUpdateWidget(covariant RecentPatientNameField oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _debouncedQuery = normalizeSearchName(widget.controller.text);
+    }
     if (oldWidget.recentNames != widget.recentNames) _refresh();
   }
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _hide();
     super.dispose();
   }
@@ -163,10 +193,7 @@ class _RecentPatientNameFieldState extends State<RecentPatientNameField> {
                   keyboardType: widget.keyboardType,
                   textInputAction: widget.textInputAction,
                   onSubmitted: widget.onSubmitted,
-                  onChanged: (value) {
-                    widget.onChanged?.call(value);
-                    _refresh();
-                  },
+                  onChanged: _onInputChanged,
                   decoration: widget.decoration,
                 ),
               ),

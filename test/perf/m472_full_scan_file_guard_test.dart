@@ -93,7 +93,10 @@ Map<String, int> scan() {
   for (final e in Directory('lib').listSync(recursive: true)) {
     if (e is! File || !e.path.endsWith('.dart')) continue;
     final n = countGetAll(e);
-    if (n > 0) out[e.path.replaceFirst('lib/', '')] = n;
+    if (n > 0) {
+      final normPath = e.path.replaceAll('\\', '/').replaceFirst('lib/', '');
+      out[normPath] = n;
+    }
   }
   return out;
 }

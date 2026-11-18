@@ -54,10 +54,16 @@ import '../patients/patients_tab.dart'
     show addVisitDraftProvider, patientsRevProvider;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../../data/audit/audit_trail.dart' show recordAudit;
+import '../../data/sync/feature_flags.dart'
+    show isColdNameSearchEnabled, syncFlags;
+import '../../data/sync/pull.dart' show mergePage, reconstruct;
+import '../../data/sync/transport.dart' show ColdPatientReadTransport;
 import '../finance/finance_screen.dart' show financeRevProvider;
 import '../patients/clinic_scope.dart'
     show medicalScopedRead, medicalScopedWrite;
 import '../patients/profile_actions.dart' show deleteEntryCascade;
+import '../patients/server_patient_precheck.dart'
+    show consultServerForNewPatient, localPatientNameExists;
 import 'day_close_store.dart' show confirmClosedDayWrite;
 import 'default_treatment.dart';
 import 'home_logic.dart' hide JMap;
@@ -1188,6 +1194,38 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       }
     }
     if (!mounted) return;
+    final repos = ref.read(reposProvider);
+    if (widget.editEntry == null &&
+        selectedPatientId.isEmpty &&
+        syncFlags.fastFirstSync &&
+        !localPatientNameExists(repos, nameCtl.text)) {
+      try {
+        if (ref.read(onlineProvider)) {
+          final tp = ref.read(transportProvider);
+          if (tp case final ColdPatientReadTransport coldTp) {
+            await consultServerForNewPatient(
+              repos,
+              name: nameCtl.text,
+              searchServer: (q) async {
+                if (isColdNameSearchEnabled()) {
+                  return ref
+                      .read(syncEngineProvider)
+                      .searchColdPatientsNow(q);
+                }
+                final raw = await coldTp.searchPatientsByName(q);
+                if (raw.isNotEmpty) {
+                  mergePage(ref.read(syncContextProvider), raw);
+                }
+                return [for (final pr in raw) reconstruct(pr)];
+              },
+            );
+            if (!mounted) return;
+          }
+        }
+      } catch (_) {
+        // أفضل جهد: تعذّر الاستعلام السحابي لا يوقف الحفظ المحلي.
+      }
+    }
     // م90 — حارس السميّين قبل أي كتابة.
     if (!await _confirmTwinIdentity()) return;
     if (!mounted) return;
@@ -1205,7 +1243,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       if (asked == null || !mounted) return;
       incomeDay = asked;
     }
-    final repos = ref.read(reposProvider);
     // م104/م117 — اليوم الفعلي للاحتساب مقفول؟ تنبيه ومتابعة بالتأكيد.
     // «none» خارج كل جداول اليوم فلا يُحرَس؛ الفارغ يعني تاريخ السجل.
     final guardDay = (incomeDay.isNotEmpty && incomeDay != kNoIncomeDay)
@@ -1285,21 +1322,24 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           _snack(err);
           return;
         }
+        preflightSaveRecord(repos, input);
         final oldId = '${widget.editEntry!['id']}';
-        final result = saveNewRecord(repos, config, input);
-        deleteEntryCascade(
-          repos,
-          config,
-          id: oldId,
-          source: widget.editKind == 'p' ? 'p' : 'r',
-        );
-        recordAudit(
-          repos.db,
-          action: 'record.editReplace',
-          entity: widget.editKind == 'p' ? 'prosthetics' : 'records',
-          entityId: result.entryId,
-          detail: {'note': 'تعديل من الرئيسية', 'replaced': oldId},
-        );
+        repos.db.transaction(() {
+          final res = saveNewRecord(repos, config, input);
+          deleteEntryCascade(
+            repos,
+            config,
+            id: oldId,
+            source: widget.editKind == 'p' ? 'p' : 'r',
+          );
+          recordAudit(
+            repos.db,
+            action: 'record.replace',
+            entity: widget.editKind == 'p' ? 'prosthetics' : 'records',
+            entityId: res.entryId,
+            detail: {'note': 'تعديل من الرئيسية', 'replaced': oldId},
+          );
+        });
         _snack('تم تعديل السجل');
         ref.read(patientsRevProvider.notifier).state++;
         ref.read(financeRevProvider.notifier).state++;

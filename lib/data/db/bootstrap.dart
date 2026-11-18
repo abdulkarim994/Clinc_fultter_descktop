@@ -15,6 +15,8 @@
 ///    • the Vue and Flutter apps running side-by-side during rollout.
 library;
 
+import 'dart:io' show Platform;
+
 import 'package:sqlite3/sqlite3.dart';
 
 import 'migrations.dart';
@@ -47,6 +49,19 @@ class SqliteMigrationShim implements MigrationDb {
   @override
   void setFlag(String key) => db.execute(
       "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, '1')", [key]);
+
+  @override
+  int getUserVersion() {
+    final rows = db.select('PRAGMA user_version');
+    if (rows.isEmpty) return 0;
+    return (rows.first.values.first as num?)?.toInt() ?? 0;
+  }
+
+  @override
+  bool triggerExists(String name) => db
+      .select("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name = ?",
+          [name])
+      .isNotEmpty;
 }
 
 /// Apply base schema + all shared migrations to an open handle. Idempotent —
@@ -57,13 +72,11 @@ class SqliteMigrationShim implements MigrationDb {
   void Function(String message)? warn,
 }) {
   db.execute(schemaSql);
-  final result = runMigrations(
+  return runMigrations(
     SqliteMigrationShim(db),
     phoneIdentityEnabled: phoneIdentityEnabled,
     warn: warn,
   );
-  db.execute('PRAGMA user_version = $dbVersion');
-  return result;
 }
 
 /// م469 — إعداداتُ أداءٍ لقاعدةٍ تكبر عشر سنين (تُطبَّق عند كلِّ فتح).
@@ -83,8 +96,13 @@ class SqliteMigrationShim implements MigrationDb {
 /// أفضلُ جهد: فشلُ أيِّ براغما لا يمنع الإقلاع (مكتبةٌ أقدم لا تعرف
 /// `analysis_limit` مثلاً).
 void tunePerformancePragmas(Database db) {
-  for (final sql in const [
-    'PRAGMA cache_size = -16384;',
+  final cacheSize = Platform.isAndroid ? -8192 : -16384;
+  for (final sql in [
+    'PRAGMA busy_timeout = 5000;',
+    'PRAGMA temp_store = MEMORY;',
+    'PRAGMA synchronous = FULL;',
+    'PRAGMA wal_autocheckpoint = 1000;',
+    'PRAGMA cache_size = $cacheSize;',
     'PRAGMA journal_size_limit = 67108864;',
     'PRAGMA analysis_limit = 400;',
     'PRAGMA optimize = 0x10002;',
@@ -146,6 +164,9 @@ Database openBootstrappedDb(
   // وبلا هذا يبقى مقبضٌ أصيل مفتوحاً عند كل محاولة — وعلى ويندوز يُبقي
   // ملف القاعدة مقفولاً فتفشل حتى محاولة الإصلاح التالية.
   try {
+    try {
+      db.execute('PRAGMA busy_timeout = 5000;');
+    } catch (_) {}
     db.execute('PRAGMA journal_mode = WAL;');
     db.execute('PRAGMA foreign_keys = ON;');
     bootstrapSchema(

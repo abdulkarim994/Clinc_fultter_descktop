@@ -126,7 +126,7 @@ class BaseRepository {
   List<Row> getAll() {
     final oc = db.ownerClause();
     final rows = db.query(
-      'SELECT * FROM $tableName WHERE _deleted = 0${oc.sql}',
+      'SELECT * FROM $tableName WHERE _deleted = 0${oc.sql} ORDER BY rowid',
       oc.params,
     );
     // م266/د — الخرائطُ طازجةٌ من `query` ولم يرَها أحد، فالنسخةُ الثانية
@@ -790,17 +790,28 @@ class BaseRepository {
     // الوحيد (لا إخفاء أزرار فحسب). تُفحص وجهة الكتابة الجديدة **وأيضاً**
     // الصف المخزَّن — فلا يُنقَل صفٌّ خارج عيادةٍ مقروءة ولا إليها.
     _guardClinicWritable(record);
-    _guardClinicWritable(getById('$id'));
+    // قراءةُ الصفِّ المخزَّن مرّةً واحدةً (تشمل المحذوف) بدل 4 استعلاماتٍ متكررة.
+    final raw = db.queryFirst(
+      'SELECT * FROM $tableName WHERE id = ? LIMIT 1',
+      ['$id'],
+    );
+    final rawDeleted = '${raw?['_deleted'] ?? 0}' == '1';
+    final owner = db.getOwnerUid();
+    final rawOwner = raw?['owner_uid'];
+    final ownedOrLegacy =
+        owner == null || rawOwner == null || rawOwner == owner;
+    final storedLive = (raw != null && !rawDeleted && ownedOrLegacy)
+        ? parseRowDataInPlace(Map<String, Object?>.from(raw))
+        : null;
+    _guardClinicWritable(storedLive);
     var record0 = record;
-    if (base != null) {
-      final stored = getById('$id');
-      if (stored != null) {
-        record0 = mergeIntentRow(
-          stored: Map<String, Object?>.from(stored),
-          base: Map<String, Object?>.from(base),
-          incoming: Map<String, Object?>.from(record),
-        );
-      }
+    if (base != null && storedLive != null) {
+      record0 = mergeIntentRow(
+        stored: Map<String, Object?>.from(storedLive),
+        base: Map<String, Object?>.from(base),
+        incoming: Map<String, Object?>.from(record),
+        entity: tableName,
+      );
     }
     final hlc = db.hlc.tick(db.deviceId);
     var stamped = <String, Object?>{
@@ -820,56 +831,16 @@ class BaseRepository {
     // يُقرأ المخزَّن للمقارنة: الحقل الذي لم تتغيّر قيمته لا يُختَم، وإلا
     // فاز جهازٌ بحقلٍ لم يمسّه.
     try {
-      stamped = stampRowFields(getById('$id'), stamped, hlc);
+      stamped = stampRowFields(storedLive, stamped, hlc);
     } catch (_) {
       /* أفضل جهد — الختم تحسين لا شرط صحة */
     }
     // ══════════════════════════════════════════════════════════════════
     //  م389 — 🔴 **إحياءُ صفٍّ محذوفٍ حين يُعاد إدخالُه محلياً**
     // ══════════════════════════════════════════════════════════════════
-    //
-    //  ## العطبُ المقيسُ (بمِسبارٍ حقيقيٍّ لا بقراءةِ كود)
-    //
-    //  هذا المنفذُ **لم يكن يُعيد `_deleted` إلى صفرٍ إطلاقاً**. فمريضٌ حُذف
-    //  ملفُّه ثمّ أُعيد بالاسمِ نفسِه (أو حُفظت له زيارةٌ جديدةٌ عبر
-    //  `record_saver`) كانت النتيجةُ المقيسة:
-    //      getById → null · getAll → 0 صفّ · searchByName → 0
-    //  أي أنّ صفَّه — **هاتفُه ورقمُ ملفِّه وآخرُ زيارته** — شبحٌ لا يُقرأ،
-    //  والملفُّ يظهر في القوائم (تُبنى من الأبناء) بلا أيٍّ من ذلك.
-    //
-    //  ## ولماذا هذا هو الموضعُ الصحيح لا مسارٌ خاصّ
-    //
-    //  التمييزُ حادٌّ في هذه الطبقة: [upsertLocal] منفذُ **نيّةِ المستخدم**
-    //  وحدَه، أمّا الوارِدُ من الخادم فيمرّ بـ[upsert]. ⇒ كتابةٌ محليّةٌ على
-    //  صفٍّ مقبورٍ **هي طلبُ إحياءٍ صريحٌ من صاحب البيانات** لا حادثةَ دمج.
-    //  ووضعُه هنا يشمل كلَّ الجداول بسلوكٍ واحدٍ بدل سبعةِ إصلاحاتٍ متفرّقة.
-    //
-    //  ## والبعثُ مقصودٌ لا عرضيّ
-    //
-    //  الطابعُ الجديد (`_hlc`) أحدثُ من طابعِ شاهدِ القبر ⇒ يفوز بحسمِ
-    //  «الأحدثُ يكسب» على كلِّ جهاز، فيُحيا الصفُّ في السحابة وعلى الأجهزة
-    //  الأخرى أيضاً. وهذا **البعثُ المتعمَّد** المسموحُ في دلالةِ شواهد
-    //  القبور — يفترق عن البعثِ العَرَضيِّ (تطهيرُ شاهدٍ قبل أن تراه كلُّ
-    //  الأجهزة) الممنوعِ، لأنّ مصدرَه فعلُ المستخدم لا فقدانُ معلومة.
-    //
-    //  ⚠️ ولا يُقرأ بـ[getById]: هي تُرشّح `_deleted = 0` فتعيد `null` على
-    //   الصفِّ المقبورِ بعينه ⇒ استعلامٌ خامٌّ هو الطريقُ الوحيد.
-    //
-    //  🔴 **وشرطان لا شرطٌ واحد — كشفه شاهدٌ سالبٌ لم يسقط.**
-    //
-    //  كتبتُ الشرطَ أوّلاً على شاهدِ القبرِ وحدَه، فأسقطتُه في الشاهدِ
-    //  السالبِ (`if (true)`) ولم يسقط شيء: لأنّ وضعَ `_deleted = 0` على صفٍّ
-    //  حيٍّ **لا أثرَ له**. والقياسُ أظهر الحالةَ التي فيها الأثرُ فعلاً:
-    //  كتابةٌ محليّةٌ **تطلب الحذفَ صريحاً** في الحمولة (`_deleted: 1`) —
-    //  كاستعادةِ نسخةٍ احتياطيّةٍ تحمل شاهدَ قبر. فبلا الشرطِ الثاني
-    //  يُدهس طلبُ الحذفِ الصريحُ فلا يثبت حذفٌ أبداً.
     try {
       final asksDelete = '${record0['_deleted'] ?? 0}' == '1';
-      final tomb = db.queryFirst(
-        'SELECT _deleted FROM $tableName WHERE id = ?',
-        ['$id'],
-      );
-      if (!asksDelete && tomb != null && '${tomb['_deleted'] ?? 0}' == '1') {
+      if (!asksDelete && raw != null && rawDeleted) {
         stamped['_deleted'] = 0;
       }
     } catch (_) {

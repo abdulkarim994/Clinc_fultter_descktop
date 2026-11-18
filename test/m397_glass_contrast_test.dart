@@ -256,7 +256,11 @@ void main() {
       final thumbnail = tester.widget<Image>(
         find.byKey(const Key('xe-thumb-$_imageKey')),
       );
-      final originalBytes = (thumbnail.image as MemoryImage).bytes;
+      final rawThumb = thumbnail.image;
+      final originalBytes = ((rawThumb is ResizeImage
+              ? rawThumb.imageProvider
+              : rawThumb) as MemoryImage)
+          .bytes;
       await tester.longPress(item);
       await _frames(tester);
       _allTextContrast(tester, find.byKey(const Key('xe-items-grid')));
@@ -287,12 +291,13 @@ void main() {
           );
         }
         _allTextContrast(tester, find.byKey(const Key('xe-items-list')));
+        final curThumb = tester
+            .widget<Image>(
+              find.byKey(const Key('xe-thumb-$_imageKey')),
+            )
+            .image;
         expect(
-          (tester
-                      .widget<Image>(
-                        find.byKey(const Key('xe-thumb-$_imageKey')),
-                      )
-                      .image
+          ((curThumb is ResizeImage ? curThumb.imageProvider : curThumb)
                   as MemoryImage)
               .bytes,
           orderedEquals(originalBytes),

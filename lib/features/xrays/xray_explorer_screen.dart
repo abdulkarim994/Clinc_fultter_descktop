@@ -49,6 +49,9 @@ import '../../app/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../../widgets/app_skeleton.dart'
+    show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
+import '../../data/cloud/r2_client.dart' show R2Client;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../staff/staff_gate.dart' show gateStaff;
 import 'storage_meter.dart' show StorageLevel, humanBytesAr;
@@ -503,6 +506,8 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
 
   void _openViewer(XrayPatientNode f, List<XrayItem> items, int index) {
     final store = ref.read(xrayStoreProvider);
+    final remote = ref.read(r2ClientProvider);
+    final isOnline = ref.read(syncContextProvider).isOnline;
     final cfg = ref.read(appConfigProvider);
     final keys = [for (final i in items) i.key];
     XrayItem? itemOf(String k) {
@@ -517,6 +522,18 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
           keys_: keys,
           startIndex: index,
           bytesOf: store.fullImageBytes,
+          fullBytesOf: store.fileBytes,
+          fetchFull: remote == null
+              ? null
+              : (k) async {
+                  if (!isOnline()) throw Exception('offline');
+                  final full = remote is R2Client
+                      ? await remote.downloadFull(k)
+                      : await remote.fetchBytes(k, thumb: false);
+                  if (full == null || full.isEmpty) return null;
+                  store.writeFileBytes(k, full);
+                  return full;
+                },
           nameOf: (k) => itemOf(k)?.displayName ?? 'أشعة',
           dateOf: (k) => xrayDateLabel(itemOf(k)?.createdAt ?? 0),
           tsOf: (k) => itemOf(k)?.createdAt ?? 0,
@@ -1079,38 +1096,67 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
   }
 
   /// بلاطةُ مصغّرةٍ تملأ مساحتَها: صورةٌ، أو سبينرُ استرجاع، أو فشلٌ.
-  Widget _thumbTile(String key, {BorderRadius? radius}) {
+  Widget _thumbTile(
+    String key, {
+    BorderRadius? radius,
+    double tileLogicalSize = 140,
+  }) {
     final bytes = _thumbOrRequest(key);
     if (bytes != null) {
+      final cacheW = (tileLogicalSize * MediaQuery.devicePixelRatioOf(context))
+          .round()
+          .clamp(96, 512);
       return ClipRRect(
         borderRadius: radius ?? BorderRadius.zero,
         child: Image.memory(
           bytes,
           key: Key('xe-thumb-$key'),
           fit: BoxFit.cover,
+          cacheWidth: cacheW,
           gaplessPlayback: true,
         ),
       );
     }
     final restorer = ref.read(xrayThumbRestorerProvider);
     final failed = restorer == null || restorer.isFailed(key);
+    if (failed) {
+      return Container(
+        key: Key('xe-thumb-failed-$key'),
+        decoration: BoxDecoration(
+          color: const Color.fromRGBO(239, 68, 68, .08),
+          borderRadius: radius,
+        ),
+        alignment: Alignment.center,
+        child: const Icon(Icons.broken_image_outlined,
+            size: 22, color: Color.fromRGBO(239, 68, 68, .55)),
+      );
+    }
     return Container(
-      key: Key(failed ? 'xe-thumb-failed-$key' : 'xe-thumb-loading-$key'),
+      key: Key('xe-thumb-loading-$key'),
       decoration: BoxDecoration(
-        color: failed
-            ? const Color.fromRGBO(239, 68, 68, .08)
-            : const Color.fromRGBO(27, 94, 71, .06),
+        color: const Color.fromRGBO(27, 94, 71, .06),
         borderRadius: radius,
       ),
-      alignment: Alignment.center,
-      child: failed
-          ? const Icon(Icons.broken_image_outlined,
-              size: 22, color: Color.fromRGBO(239, 68, 68, .55))
-          : const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
+      clipBehavior: Clip.antiAlias,
+      child: LayoutBuilder(
+        builder: (_, constraints) {
+          final w = constraints.maxWidth.isFinite ? constraints.maxWidth : tileLogicalSize;
+          final h = constraints.maxHeight.isFinite ? constraints.maxHeight : tileLogicalSize;
+          return AppSkeletonGate(
+            isLoading: true,
+            hasData: false,
+            placeholderWidth: w,
+            placeholderHeight: h,
+            skeletonBuilder: (_) => AppSkeleton(
+              variant: AppSkeletonVariant.mediaTile,
+              width: w,
+              height: h,
+              borderRadius: radius ?? BorderRadius.zero,
             ),
+            builder: (_) => const SizedBox.shrink(),
+          );
+        },
+      ),
     );
   }
 
@@ -1272,6 +1318,8 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
   /// لا طلبَ من السحابة لأيقونات المجلدات (م354).
   Widget _folderIcon(XrayPatientNode f, double size) {
     final thumb = ref.read(xrayStoreProvider).localThumbnailBytes(f.latestKey);
+    final cacheW =
+        ((size * .52) * MediaQuery.devicePixelRatioOf(context)).round().clamp(96, 512);
     return SizedBox(
       width: size,
       height: size,
@@ -1289,6 +1337,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                   width: size * .52,
                   height: size * .36,
                   fit: BoxFit.cover,
+                  cacheWidth: cacheW,
                   gaplessPlayback: true,
                 ),
               ),
@@ -1515,6 +1564,7 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                       _thumbTile(
                         it.key,
                         radius: const BorderRadius.vertical(top: Radius.circular(11)),
+                        tileLogicalSize: desktop ? 180 : 130,
                       ),
                       if (_selected.isNotEmpty)
                         Positioned(
@@ -1605,7 +1655,11 @@ class _XrayExplorerScreenState extends ConsumerState<XrayExplorerScreen> {
                                 value: sel,
                                 onChanged: (_) => _onItemTap(f, items, i),
                               )
-                            : _thumbTile(it.key, radius: BorderRadius.circular(4)),
+                            : _thumbTile(
+                                it.key,
+                                radius: BorderRadius.circular(4),
+                                tileLogicalSize: 30,
+                              ),
                       ),
                       const SizedBox(width: 6),
                       Expanded(

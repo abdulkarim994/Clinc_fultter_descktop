@@ -23,6 +23,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/money.dart' show formatEditableAmount, fromCents, toCents;
 import '../../core/utils/js_compat.dart';
 import '../print/print_service.dart' show loadPdfBrand, printOrSharePdf;
 import '../print/reports.dart' show simpleTablePdf;
@@ -1193,7 +1194,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     if (!gateStaff(context, 'records.edit')) return;
     final id = '${r['id']}';
     final priceCtl = TextEditingController(
-      text: jsNumOr0(r['amount']).toStringAsFixed(0),
+      text: formatEditableAmount(jsNumOr0(r['amount'])),
     );
     var pay = '${r['payment'] ?? 'كاش'}';
     if (pay != 'كاش' && pay != 'تحويل') pay = 'كاش';
@@ -1267,7 +1268,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         title: const Text('حذف التحليل', style: TextStyle(fontSize: 14)),
         content: Text(
           'حذف تحليل «${r['analysisName'] ?? r['name'] ?? ''}» بقيمة '
-          '${jsNumOr0(r['amount']).toStringAsFixed(0)}؟',
+          '${formatEditableAmount(jsNumOr0(r['amount']))}؟',
         ),
         actions: [
           TextButton(
@@ -1301,11 +1302,11 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
     // م293 — من المزوّد المذكَّر نفسِه الذي يستعمله الجدول، فلا تفترق
     // أرقامُ الطباعة عن أرقام الشاشة ولا يُبنى الفهرسُ مرّتين.
     final ph = ref.read(analysesPhoneIndexProvider);
-    num sum = 0;
+    var sumC = 0;
     final tableRows = <List<String>>[];
     for (final r in rows) {
       final amt = jsNumOr0(r['amount']);
-      sum += amt;
+      sumC += toCents(amt);
       tableRows.add([
         '${r['date'] ?? ''}',
         '${r['name'] ?? r['patient_name'] ?? ''}',
@@ -1316,6 +1317,7 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
         '${n(amt)} $cur',
       ]);
     }
+    final sum = fromCents(sumC);
     final today = getCurrentDate();
     final bytes = await simpleTablePdf(
       fonts,

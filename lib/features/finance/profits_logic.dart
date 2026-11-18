@@ -10,7 +10,7 @@
 library;
 
 import '../../core/finance/cash_payment.dart' show isCashPayment;
-import '../../core/money.dart' show sumMoney, toCents, fromCents;
+import '../../core/money.dart' show fromCents, shareCents, sumMoney, toCents;
 import '../../core/utils/js_compat.dart';
 import '../archive/month_stats.dart'
     show getMonthPdPays, getMonthPros, getMonthRecs, getMonthRegDebtPays,
@@ -54,8 +54,9 @@ num analysesRevenue(List<JMap> records, {required String period}) =>
     _sum(monthAnalysesRows(records, month: period), 'amount');
 
 /// recordDoctorShare — لقطة أولاً ثم النسبة الحية للقديم.
-num recordDoctorShare(JMap r, num fallbackPct) =>
-    jsNumOr0(r['amount']) * (effectiveDoctorPct(r, fallbackPct) / 100);
+num recordDoctorShare(JMap r, num fallbackPct) => fromCents(
+  shareCents(toCents(r['amount']), effectiveDoctorPct(r, fallbackPct)),
+);
 
 class MonthlyReport {
   const MonthlyReport({
@@ -107,11 +108,15 @@ MonthlyReport getMonthlyReport(
   final monthPdPays = getMonthPdPays(records, debts, month);
 
   final allRecs = [...monthRecs, ...monthDebtPays];
-  final cash = _sum(allRecs.where((r) => _isCash(r['payment'])), 'amount');
-  final xfer = _sum(allRecs.where((r) => !_isCash(r['payment'])), 'amount');
-  final totalRecords = cash + xfer;
+  final cashC = toCents(_sum(allRecs.where((r) => _isCash(r['payment'])), 'amount'));
+  final xferC = toCents(_sum(allRecs.where((r) => !_isCash(r['payment'])), 'amount'));
+  final totalRecordsC = cashC + xferC;
+  final cash = fromCents(cashC);
+  final xfer = fromCents(xferC);
+  final totalRecords = fromCents(totalRecordsC);
 
   final totalDocPros = prosDocEarnings(monthPros, monthPdPays).pDoc;
+  final totalDocProsC = toCents(totalDocPros);
 
   // م112 — قرار المالك (2026-08-04): **الإيراد بأساس القبض حصراً** —
   // «الدين غير المدفوع قيمة وهمية لا تدخل الأرباح حتى تُدفع، ودفعة
@@ -146,10 +151,15 @@ MonthlyReport getMonthlyReport(
   // العيادة بالطرح فيستحيل ألّا يطابق المجموعُ الإجماليَّ.
   var docRecordsRawC = 0;
   for (final r in allRecs) {
-    docRecordsRawC += toCents(recordDoctorShare(r, doctorPct));
+    docRecordsRawC += shareCents(
+      toCents(r['amount']),
+      effectiveDoctorPct(r, doctorPct),
+    );
   }
   final docRecords = (docRecordsRawC / 100).round();
-  final clinicRecords = totalRecords - docRecords;
+  final docRecordsC = docRecords * 100;
+  final clinicRecordsC = totalRecordsC - docRecordsC;
+  final clinicRecords = fromCents(clinicRecordsC);
 
   return MonthlyReport(
     recCount: monthRecs.length,
@@ -161,12 +171,12 @@ MonthlyReport getMonthlyReport(
     prosCount: monthPros.length,
     prosRevenue: prosRevenue,
     prosLabCost: labCost,
-    prosProfit: prosRevenue - labCost,
+    prosProfit: fromCents(prosRevenueC - labCostC),
     prosDoctor: totalDocPros,
     prosClinic: clinicPros,
-    doctorTotal: docRecords + totalDocPros,
-    clinicTotal: clinicRecords + clinicPros,
-    grandTotal: totalRecords + prosRevenue,
+    doctorTotal: fromCents(docRecordsC + totalDocProsC),
+    clinicTotal: fromCents(clinicRecordsC + clinicProsC),
+    grandTotal: fromCents(totalRecordsC + prosRevenueC),
   );
 }
 
@@ -246,7 +256,7 @@ class YearTotals {
   /// م112 — مقبوض التركيبات كاملاً (لا حصة الطبيب) لإجمالي القبض.
   final num prosPaid;
 
-  num get grand => cash + xfer + prosPaid;
+  num get grand => fromCents(toCents(cash) + toCents(xfer) + toCents(prosPaid));
 }
 
 /// إجماليات السنة — yearCash/yearXfer/prosDocEarnings.
@@ -283,14 +293,14 @@ YearTotals yearTotals(
           !isProsDebtPay(r, debts))
         r,
   ];
-  final cash = _sum(yrRecs.where((r) => _isCash(r['payment'])), 'amount') +
-      _sum(yrRdp.where((r) => _isCash(r['payment'])), 'amount');
-  final xfer = _sum(yrRecs.where((r) => !_isCash(r['payment'])), 'amount') +
-      _sum(yrRdp.where((r) => !_isCash(r['payment'])), 'amount');
+  final cashC = toCents(_sum(yrRecs.where((r) => _isCash(r['payment'])), 'amount')) +
+      toCents(_sum(yrRdp.where((r) => _isCash(r['payment'])), 'amount'));
+  final xferC = toCents(_sum(yrRecs.where((r) => !_isCash(r['payment'])), 'amount')) +
+      toCents(_sum(yrRdp.where((r) => !_isCash(r['payment'])), 'amount'));
   final earn = prosDocEarnings(yrPros, yrPd);
   return YearTotals(
-    cash: cash,
-    xfer: xfer,
+    cash: fromCents(cashC),
+    xfer: fromCents(xferC),
     prosDoc: earn.pDoc,
     prosCash: earn.pCash,
     prosXfer: earn.pXfer,
@@ -311,11 +321,13 @@ num monthGrandFor(
   final rdp = getMonthRegDebtPays(records, debts, month);
   final pros = getMonthPros(prosthetics, month);
   final pd = getMonthPdPays(records, debts, month);
-  final cash = _sum([...recs, ...rdp].where((r) => _isCash(r['payment'])),
-      'amount');
-  final xfer = _sum([...recs, ...rdp].where((r) => !_isCash(r['payment'])),
-      'amount');
-  return cash + xfer + prosTotalPaid(pros, pd);
+  final cashC = toCents(
+    _sum([...recs, ...rdp].where((r) => _isCash(r['payment'])), 'amount'),
+  );
+  final xferC = toCents(
+    _sum([...recs, ...rdp].where((r) => !_isCash(r['payment'])), 'amount'),
+  );
+  return fromCents(cashC + xferC + toCents(prosTotalPaid(pros, pd)));
 }
 
 /// سنوات البيانات — كما في ProfitsTab (تشمل السنة الحالية دوماً).
@@ -371,19 +383,22 @@ class MonthProfitRow {
   /// م187 — الإيراد بعد خصم المختبرات: **يساوي حتماً** حصة الطبيب +
   /// حصة العيادة (لأن الحصص تُقسم على الصافي بعد المعمل) — فبه يصير
   /// الجدول متحقِّقاً من نفسه بنظرة.
-  num get afterLab => revenue - lab;
+  num get afterLab => fromCents(toCents(revenue) - toCents(lab));
 
   /// م188 — إيراد التحاليل الثلاثية للشهر: **يضاف** لصافي العيادة ولا
   /// يمسّ [revenue] ولا [doctor] (خاصٌّ بالعيادة — قرار المالك).
   final num analyses;
 
   /// صافي ربح العيادة للشهر = حصة العيادة − مصروفاته **+ تحاليله** (م188).
-  num get net => clinic - expenses + analyses;
+  num get net =>
+      fromCents(toCents(clinic) - toCents(expenses) + toCents(analyses));
 
   /// م188 — صافي الشهر حين النِّسَب **مطفأة**: لا حصص، فالكل للعيادة —
   /// الإيراد ناقص المعمل والمصروفات زائد التحاليل. تعبيرٌ واحدٌ ينادونه
   /// كلهم (جدول + مؤشرات) فيستحيل أن يعرض رقمان متخالفان.
-  num get netOff => revenue - lab - expenses + analyses;
+  num get netOff => fromCents(
+    toCents(revenue) - toCents(lab) - toCents(expenses) + toCents(analyses),
+  );
 
   bool get isEmpty =>
       revenue == 0 &&
@@ -459,7 +474,7 @@ class YearReport {
   final num lab;
 
   /// م187 — إيراد السنة بعد خصم المختبرات (= الطبيب + العيادة).
-  num get afterLab => revenue - lab;
+  num get afterLab => fromCents(toCents(revenue) - toCents(lab));
 
   /// م188 — إيراد تحاليل السنة (مجموع أشهرها) — خاصٌّ بالعيادة.
   final num analyses;
@@ -468,10 +483,13 @@ class YearReport {
   final List<MonthProfitRow> months;
 
   /// صافي ربح العيادة السنوي = حصة العيادة − المصروفات **+ التحاليل** (م188).
-  num get net => clinic - expenses + analyses;
+  num get net =>
+      fromCents(toCents(clinic) - toCents(expenses) + toCents(analyses));
 
   /// م188 — صافي السنة حين النِّسَب مطفأة (نظير [MonthProfitRow.netOff]).
-  num get netOff => revenue - lab - expenses + analyses;
+  num get netOff => fromCents(
+    toCents(revenue) - toCents(lab) - toCents(expenses) + toCents(analyses),
+  );
 
   /// هامش الصافي % من الإيراد (0 عند غياب الإيراد).
   num get marginPct => revenue == 0 ? 0 : net / revenue * 100;

@@ -13,6 +13,7 @@ library;
 import '../../core/finance/cash_payment.dart'
     show canonicalPaymentLabel, isCashPayment;
 import '../../core/locked_services.dart' show isDocumentationOnly;
+import '../../core/money.dart' show fromCents, sumMoney, toCents;
 import '../../core/utils/ar_normalize.dart' show normAr;
 import '../../core/utils/js_compat.dart';
 import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
@@ -29,8 +30,7 @@ const kNoClinic = 'بدون عيادة';
 /// لا يظهر السجل/الدفعة في **أي** جدول دخل يومي (لا تطابق أي تاريخ).
 const kNoIncomeDay = 'none';
 
-num _sum(Iterable<JMap> arr, String key) =>
-    arr.fold<num>(0, (s, r) => s + jsNumOr0(r[key]));
+num _sum(Iterable<JMap> arr, String key) => sumMoney(arr, key);
 
 /// pdDocAmt — حصة الطبيب من دفعة دين تركيبات: _docAmount إن وُجد وإلا
 /// كامل المبلغ (سلوك الصف القديم حرفياً).
@@ -41,8 +41,11 @@ num pdDocAmt(JMap r) => r.containsKey('_docAmount')
 /// prosDocEarnings.pDoc — حصة الطبيب من التركيبات + دفعات ديونها.
 num prosDocEarnings(List<JMap> cp, List<JMap> pdPays) {
   final nonDebt = cp.where((p) => !jsTruthy(p['isDebt']));
-  return _sum(nonDebt, 'doctorShare') +
-      pdPays.fold<num>(0, (s, r) => s + pdDocAmt(r));
+  var totalC = toCents(_sum(nonDebt, 'doctorShare'));
+  for (final r in pdPays) {
+    totalC += toCents(pdDocAmt(r));
+  }
+  return fromCents(totalC);
 }
 
 /// مرضى اليوم — أسماء فريدة (سجلات + تركيبات).
@@ -71,23 +74,23 @@ int todayPatients(List<JMap> records, List<JMap> prosthetics) {
 /// لثبات الواجهة (الكشف لا يحتاجه).
 num todayIncome(
     List<JMap> records, List<JMap> prosthetics, List<JMap> debts) {
-  num s = 0;
+  var totalC = 0;
   for (final g in todayIncomeByClinic(records, prosthetics)) {
-    s += g.total;
+    totalC += toCents(g.total);
   }
-  return s;
+  return fromCents(totalC);
 }
 
 /// دين اليوم — مجموع متبقي الديون المسجّلة اليوم.
 num todayDebt(List<JMap> debts) {
   final today = getCurrentDate();
-  num s = 0;
+  var totalC = 0;
   for (final d in debts) {
     if (d['date'] == today && jsNumOr0(d['remaining']) > 0) {
-      s += jsNumOr0(d['remaining']);
+      totalC += toCents(d['remaining']);
     }
   }
-  return s;
+  return fromCents(totalC);
 }
 
 // ── تفصيلات العدادات حسب العيادة ────────────────────────────────────────────
@@ -238,11 +241,11 @@ List<ClinicIncomeRangeGroup> incomeByClinicRange(
         String service,
         String date,
       })>>{};
-  final totals = <String, num>{};
+  final totalsC = <String, int>{};
   for (final r in recs) {
     final c = jsTruthy(r['clinic']) ? '${r['clinic']}' : kNoClinic;
     final amt = jsNumOr0(r['amount']);
-    totals[c] = (totals[c] ?? 0) + amt;
+    totalsC[c] = (totalsC[c] ?? 0) + toCents(amt);
     (groups[c] ??= []).add((
       name: jsTruthy(r['name']) ? '${r['name']}' : '—',
       amount: amt,
@@ -253,7 +256,7 @@ List<ClinicIncomeRangeGroup> incomeByClinicRange(
   }
   return [
     for (final e in groups.entries)
-      ClinicIncomeRangeGroup(e.key, totals[e.key] ?? 0, e.value),
+      ClinicIncomeRangeGroup(e.key, fromCents(totalsC[e.key] ?? 0), e.value),
   ];
 }
 
@@ -307,13 +310,13 @@ List<ClinicDebtGroup> todayDebtByClinic(List<JMap> debts) {
         num paid,
         String service,
       })>>{};
-  final totals = <String, num>{};
+  final totalsC = <String, int>{};
   for (final d in debts) {
     if (d['date'] != today) continue;
     final rem = jsNumOr0(d['remaining']);
     if (rem <= 0) continue;
     final c = jsTruthy(d['clinic']) ? '${d['clinic']}' : kNoClinic;
-    totals[c] = (totals[c] ?? 0) + rem;
+    totalsC[c] = (totalsC[c] ?? 0) + toCents(rem);
     (groups[c] ??= []).add((
       name: jsTruthy(d['name']) ? '${d['name']}' : '—',
       remaining: rem,
@@ -324,7 +327,7 @@ List<ClinicDebtGroup> todayDebtByClinic(List<JMap> debts) {
   }
   return [
     for (final e in groups.entries)
-      ClinicDebtGroup(e.key, totals[e.key] ?? 0, e.value),
+      ClinicDebtGroup(e.key, fromCents(totalsC[e.key] ?? 0), e.value),
   ];
 }
 
@@ -1008,10 +1011,10 @@ class LedgerTotals {
 /// إجماليات — صفوف المصروف تُجمَع في [LedgerTotals.expense] فقط، وصفوف
 /// الدخل في value/paid/remaining، والصافي = المدفوع − المصروفات.
 LedgerTotals ledgerTotals(List<LedgerRow> rows) {
-  num v = 0, p = 0, r = 0, e = 0;
+  var vC = 0, pC = 0, rC = 0, eC = 0;
   var c = 0;
-  final paidBy = <String, num>{};
-  final expenseBy = <String, num>{};
+  final paidByC = <String, int>{};
+  final expenseByC = <String, int>{};
   for (final x in rows) {
     // مراجعة wave B (قرار المالك: «كاش» = «نقد» = «نقدي»، والمسافاتُ لا
     // تهمّ) — مفتاحُ التوزيع هو التسميةُ القانونية: مرادفُ الكاش يُجمع على
@@ -1019,15 +1022,16 @@ LedgerTotals ledgerTotals(List<LedgerRow> rows) {
     // هو مقصوصاً. المجاميعُ (القيمة/المدفوع/الصافي) لا تتغيّر.
     final m = canonicalPaymentLabel(x.effectiveMethod);
     if (x.isExpense) {
-      e += x.value;
-      expenseBy[m] = (expenseBy[m] ?? 0) + x.value;
+      final evC = toCents(x.value);
+      eC += evC;
+      expenseByC[m] = (expenseByC[m] ?? 0) + evC;
     } else {
       // م253 — سجلُّ التوثيق يظهر صفاً ولا يُحسب **حالةَ دخل**: القيمةُ
       // صفرٌ فلا تُغيّر جمعاً، لكنَّ العدّادَ لا ينظر إلى القيمة فيتضخّم.
       if (isDocumentationOnly(x.service)) continue;
-      v += x.value;
-      p += x.paid;
-      r += x.remaining;
+      vC += toCents(x.value);
+      pC += toCents(x.paid);
+      rC += toCents(x.remaining);
       c++;
       // المدفوع فقط يدخل التوزيع — صفر المدفوع لا يضيف شيئاً.
       // م-تكافؤ — الصف المختلط يوزَّع بأجزائه الحقيقية (كاش على كاش
@@ -1035,20 +1039,21 @@ LedgerTotals ledgerTotals(List<LedgerRow> rows) {
       if (x.paid != 0) {
         x.effectiveParts.forEach((pm, amt) {
           final k = canonicalPaymentLabel(pm);
-          if (amt != 0) paidBy[k] = (paidBy[k] ?? 0) + amt;
+          final aC = toCents(amt);
+          if (aC != 0) paidByC[k] = (paidByC[k] ?? 0) + aC;
         });
       }
     }
   }
   return LedgerTotals(
       count: c,
-      value: v,
-      paid: p,
-      remaining: r,
-      expense: e,
-      net: p - e,
-      paidBy: paidBy,
-      expenseBy: expenseBy);
+      value: fromCents(vC),
+      paid: fromCents(pC),
+      remaining: fromCents(rC),
+      expense: fromCents(eC),
+      net: fromCents(pC - eC),
+      paidBy: {for (final e in paidByC.entries) e.key: fromCents(e.value)},
+      expenseBy: {for (final e in expenseByC.entries) e.key: fromCents(e.value)});
 }
 
 /// صفوف دخل اليوم مرتّبةً بزمن التسجيل تصاعدياً (الأقدم أولاً).
@@ -1080,13 +1085,15 @@ List<LedgerRow> todayLedgerRows(
     if (inst is! List) {
       return jsNumOr0(jsOr(d['paidAmount'], d['paid_amount']));
     }
-    num s = 0;
+    var sC = 0;
     for (final x in inst) {
-      if (x is Map && effDay(Map<String, Object?>.from(x)) == today) {
-        s += jsNumOr0(x['amount']);
+      if (x is Map &&
+          !jsTruthy(x['_deleted']) &&
+          effDay(Map<String, Object?>.from(x)) == today) {
+        sC += toCents(x['amount']);
       }
     }
-    return s;
+    return fromCents(sC);
   }
   String nm(JMap r) => jsTruthy(r['name'])
       ? '${r['name']}'
@@ -1102,26 +1109,27 @@ List<LedgerRow> todayLedgerRows(
   // تكشف الدفع المختلط في الصف المدموج فتُعرض وتُوزَّع أجزاؤه بدقة بدل
   // نسبة المجموع كله لطريقةٍ واحدة. كل دفعة (بما فيها الأولى) لها سجل
   // isDebtPayment يحمل طريقته — وهذا مصدر الأجزاء.
-  final dpPartsByDebt = <String, Map<String, num>>{};
+  final dpPartsByDebtC = <String, Map<String, int>>{};
   for (final r in records) {
     if (effDay(r) != today || !jsTruthy(r['isDebtPayment'])) continue;
-    final amt = jsNumOr0(r['amount']);
-    if (amt <= 0) continue;
+    final amtC = toCents(r['amount']);
+    if (amtC <= 0) continue;
     final did = '${r['debtId'] ?? ''}';
     if (did.isEmpty || did == 'null') continue;
     final m = '${r['payment'] ?? ''}'.trim();
     if (m.isEmpty) continue;
-    final p = dpPartsByDebt.putIfAbsent(did, () => <String, num>{});
-    p[m] = (p[m] ?? 0) + amt;
+    final p = dpPartsByDebtC.putIfAbsent(did, () => <String, int>{});
+    p[m] = (p[m] ?? 0) + amtC;
   }
   // أجزاء مختلطة فقط، وبشرط مطابقة مجموعها للمدفوع المعروض — أي انحراف
   // (بيانات قديمة بلا سجلات دفعات) يُسقط الأجزاء فيبقى السلوك القديم.
   Map<String, num> mixedPartsOf(String debtId, num paid) {
-    final parts = dpPartsByDebt[debtId];
+    final parts = dpPartsByDebtC[debtId];
     if (parts == null || parts.length < 2) return const {};
-    num s = 0;
-    parts.forEach((_, v) => s += v);
-    return (s - paid).abs() < 0.001 ? parts : const {};
+    var sC = 0;
+    parts.forEach((_, v) => sC += v);
+    if (sC != toCents(paid)) return const {};
+    return {for (final e in parts.entries) e.key: fromCents(e.value)};
   }
   final debtByPros = {
     for (final d in debts)
@@ -1164,22 +1172,22 @@ List<LedgerRow> todayLedgerRows(
         }
       }
       if (myIdx >= 0) {
-        num before = 0;
+        var beforeC = 0;
         for (var i = 0; i < inst.length; i++) {
           if (i == myIdx) continue;
           final x = inst[i];
-          if (x is! Map) continue;
+          if (x is! Map || jsTruthy(x['_deleted'])) continue;
           final at = jsNumOr0(x['createdAt']);
           if (at < myAt! || (at == myAt && i < myIdx)) {
-            before += jsNumOr0(x['amount']);
+            beforeC += toCents(x['amount']);
           }
         }
-        final due = totOf(d) - before;
-        if (due > 0) return due;
+        final dueC = toCents(totOf(d)) - beforeC;
+        if (dueC > 0) return fromCents(dueC);
       }
     }
-    final fallback = remOf(d) + amt;
-    return fallback > 0 ? fallback : amt;
+    final fallbackC = toCents(remOf(d)) + toCents(amt);
+    return fallbackC > 0 ? fromCents(fallbackC) : amt;
   }
 
   final rows = <LedgerRow>[];
@@ -1352,18 +1360,21 @@ List<LedgerRow> todayLedgerRows(
     }
     byDebt.forEach((_, group) {
       group.sort((a, b) => timeOf(a).compareTo(timeOf(b)));
-      num sum = 0;
+      var sumC = 0;
       // م-تكافؤ — أجزاء المجموعة حسب الطريقة: دفعة كاش + دفعة تحويل على
       // نفس الدين تبقى صفاً واحداً لكن بأجزائها الحقيقية (عرضاً وتوزيعاً).
-      final parts = <String, num>{};
+      final partsC = <String, int>{};
       for (final r in group) {
-        final amt = jsNumOr0(r['amount']);
-        sum += amt;
+        final amtC = toCents(r['amount']);
+        sumC += amtC;
         final m = '${r['payment'] ?? ''}'.trim();
-        if (m.isNotEmpty && amt > 0) parts[m] = (parts[m] ?? 0) + amt;
+        if (m.isNotEmpty && amtC > 0) partsC[m] = (partsC[m] ?? 0) + amtC;
       }
+      final parts = {
+        for (final e in partsC.entries) e.key: fromCents(e.value),
+      };
       final first = group.first;
-      final merged = dpRow(first, paidSum: sum, count: group.length);
+      final merged = dpRow(first, paidSum: fromCents(sumC), count: group.length);
       // وقت السطر من آخر دفعة (كصفٍّ حي يقفز لأعلى الجدول مع كل دفعة).
       rows.add(LedgerRow(
         name: merged.name,
@@ -1527,7 +1538,7 @@ Map<String, List<AnalysisLink>> analysisRowMarks(
 }) {
   final today = day ?? getCurrentDate();
   final q = nameQuery.trim();
-  num cash = 0, transfer = 0;
+  var cashC = 0, transferC = 0;
   final seen = <String>{};
   for (final r in records) {
     if (!jsTruthy(r['isAnalysis'])) continue;
@@ -1554,15 +1565,15 @@ Map<String, List<AnalysisLink>> analysisRowMarks(
       if (ledgerPeriodOf(ms, cutoffHour: cutoffHour) != period) continue;
     }
     if (by.isNotEmpty && '${r['createdBy'] ?? ''}' != by) continue;
-    final amt = jsNumOr0(r['amount']);
+    final amtC = toCents(r['amount']);
     // مراجعة wave B — المصنِّفُ الموحّد (كان `== 'كاش'` حرفياً).
     if (isCashPayment(pay)) {
-      cash += amt;
+      cashC += amtC;
     } else {
-      transfer += amt;
+      transferC += amtC;
     }
   }
-  return (cash: cash, transfer: transfer);
+  return (cash: fromCents(cashC), transfer: fromCents(transferC));
 }
 
 /// وضع «الكل»: يضيف قيم التحاليل **مرةً واحدة** فوق إجماليات اليوم —
@@ -1573,21 +1584,25 @@ LedgerTotals totalsWithAnalyses(
   LedgerTotals t,
   ({num cash, num transfer}) a,
 ) {
-  final sum = a.cash + a.transfer;
-  if (sum == 0) return t;
-  final paidBy = Map<String, num>.from(t.paidBy);
-  if (a.cash != 0) paidBy['كاش'] = (paidBy['كاش'] ?? 0) + a.cash;
-  if (a.transfer != 0) {
-    paidBy['تحويل'] = (paidBy['تحويل'] ?? 0) + a.transfer;
+  final cashC = toCents(a.cash);
+  final transferC = toCents(a.transfer);
+  final sumC = cashC + transferC;
+  if (sumC == 0) return t;
+  final paidByC = <String, int>{
+    for (final e in t.paidBy.entries) e.key: toCents(e.value),
+  };
+  if (cashC != 0) paidByC['كاش'] = (paidByC['كاش'] ?? 0) + cashC;
+  if (transferC != 0) {
+    paidByC['تحويل'] = (paidByC['تحويل'] ?? 0) + transferC;
   }
   return LedgerTotals(
     count: t.count,
-    value: t.value + sum,
-    paid: t.paid + sum,
+    value: fromCents(toCents(t.value) + sumC),
+    paid: fromCents(toCents(t.paid) + sumC),
     remaining: t.remaining,
     expense: t.expense,
-    net: t.net + sum,
-    paidBy: paidBy,
+    net: fromCents(toCents(t.net) + sumC),
+    paidBy: {for (final e in paidByC.entries) e.key: fromCents(e.value)},
     expenseBy: t.expenseBy,
   );
 }
@@ -1600,17 +1615,20 @@ LedgerTotals analysesOnlyTotals(
   LedgerTotals t,
   ({num cash, num transfer}) a,
 ) {
-  final sum = a.cash + a.transfer;
+  final cashC = toCents(a.cash);
+  final transferC = toCents(a.transfer);
+  final sumC = cashC + transferC;
+  final sum = fromCents(sumC);
   return LedgerTotals(
     count: t.count,
     value: sum,
     paid: sum,
     remaining: t.remaining,
     expense: t.expense,
-    net: sum - t.expense,
+    net: fromCents(sumC - toCents(t.expense)),
     paidBy: {
-      if (a.cash != 0) 'كاش': a.cash,
-      if (a.transfer != 0) 'تحويل': a.transfer,
+      if (cashC != 0) 'كاش': fromCents(cashC),
+      if (transferC != 0) 'تحويل': fromCents(transferC),
     },
     expenseBy: t.expenseBy,
   );
@@ -1655,8 +1673,9 @@ List<LedgerRow> filterLedgerRows(
         if (payments.contains(e.key)) e.key: e.value,
     };
     if (sub.isEmpty || sub.length == r.payParts.length) return r;
-    num s = 0;
-    sub.forEach((_, v) => s += v);
+    var sC = 0;
+    sub.forEach((_, v) => sC += toCents(v));
+    final s = fromCents(sC);
     return LedgerRow(
       name: r.name,
       clinic: r.clinic,

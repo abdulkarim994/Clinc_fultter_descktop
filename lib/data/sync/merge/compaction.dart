@@ -19,10 +19,19 @@ import 'descriptors.dart';
 import 'merge_engine.dart' show deepEqual;
 import 'tombstones.dart';
 
+/// Server_seq compaction horizon metadata key (same sequence space as
+/// per-item tombstone `_birthSeq`, distinct from `sync.compaction.horizon`
+/// which historically carried `cursor_txid`).
+const String compactionSeqHorizonKey = 'sync.compaction.seq_horizon';
+
 /// Read the all-devices-safe compaction horizon (0 ⇒ never prune).
+///
+/// Only reads [compactionSeqHorizonKey] (backed by `server_seq`, the same unit
+/// as `_birthSeq`). Does not compare `server_seq` tombstones against
+/// `cursor_txid` stored in [compactionHorizonKey].
 int getCompactionHorizon(SyncContext ctx) {
   final v =
-      num.tryParse('${getMetaValue(ctx.db, compactionHorizonKey) ?? ''}');
+      num.tryParse('${getMetaValue(ctx.db, compactionSeqHorizonKey) ?? ''}');
   return (v != null && v.isFinite && v > 0) ? v.toInt() : 0;
 }
 

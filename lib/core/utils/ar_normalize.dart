@@ -14,10 +14,12 @@
 ///  parallel-run rollout.
 library;
 
-/// Tashkeel / harakat range stripped by normalisation: U+064B..U+065F + U+0670.
+/// Tashkeel / harakat range + Arabic tatweel stripped by normalisation:
+/// U+064B..U+065F + U+0670 + U+0640.
 final List<String> _arStrip = [
   for (int c = 0x064B; c <= 0x065F; c++) String.fromCharCode(c),
   'ٰ',
+  '\u0640',
 ];
 
 /// Character folds: hamza forms → bare alef/yaa/waw, taa marbuta → haa,
@@ -35,7 +37,7 @@ const List<(String, String)> _arFold = [
 
 /// SQL expression that normalises column/expr [col] like Dart [arNorm].
 /// Literal port of `arNormSql()` — produces the exact same nested REPLACE
-/// chain so FTS triggers built by either codebase are identical.
+/// chain + tatweel strip + repeated-space collapse so FTS triggers match Dart.
 String arNormSql(String col) {
   var expr = col;
   for (final ch in _arStrip) {
@@ -44,10 +46,14 @@ String arNormSql(String col) {
   for (final (a, b) in _arFold) {
     expr = "REPLACE($expr,'$a','$b')";
   }
+  for (var i = 0; i < 5; i++) {
+    expr = "REPLACE($expr,'  ',' ')";
+  }
   return 'LOWER(TRIM($expr))';
 }
 
-/// Dart twin of [arNormSql] — literal port of `arNormJs()` in schema.js.
+/// Dart twin of [arNormSql] — strips tashkeel + tatweel, folds Arabic forms,
+/// collapses repeated spaces, trims, and lowercases.
 String arNorm(String? s) {
   if (s == null || s.isEmpty) return '';
   const fold = {
@@ -62,19 +68,24 @@ String arNorm(String? s) {
   };
   final out = StringBuffer();
   for (final rune in s.runes) {
+    if ((rune >= 0x064B && rune <= 0x065F) ||
+        rune == 0x0670 ||
+        rune == 0x0640) {
+      continue;
+    }
     final ch = String.fromCharCode(rune);
     out.write(fold[ch] ?? ch);
   }
   return out
       .toString()
-      .replaceAll(RegExp(r'[\u064B-\u065F\u0670]'), '')
+      .replaceAll(RegExp(r' +'), ' ')
       .trim()
       .toLowerCase();
 }
 
 /// Search-layer normaliser — literal port of `normAr()` in utils/search.js.
-/// Same folds + strip as [arNorm] but WITHOUT the trim (the two JS originals
-/// genuinely differ on that point; both are preserved faithfully).
+/// Same folds + tashkeel/tatweel strip + space collapse as [arNorm]
+/// but WITHOUT the outer trim (preserved faithfully).
 String normAr(String? s) {
   if (s == null || s.isEmpty) return '';
   const fold = {
@@ -89,12 +100,17 @@ String normAr(String? s) {
   };
   final out = StringBuffer();
   for (final rune in s.runes) {
+    if ((rune >= 0x064B && rune <= 0x065F) ||
+        rune == 0x0670 ||
+        rune == 0x0640) {
+      continue;
+    }
     final ch = String.fromCharCode(rune);
     out.write(fold[ch] ?? ch);
   }
   return out
       .toString()
-      .replaceAll(RegExp(r'[ً-ٰٟ]'), '')
+      .replaceAll(RegExp(r' +'), ' ')
       .toLowerCase();
 }
 

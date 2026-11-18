@@ -387,6 +387,9 @@ Object? mergeNode(
         if (deepEqual(local, base)) return remote; // only remote changed
         if (deepEqual(remote, base)) return local; // only local changed
       }
+      final byField = ctx.leafDecision();
+      if (byField > 0) return local;
+      if (byField < 0) return remote;
       return _lwwPick(local, remote, ctx);
   }
 }

@@ -128,7 +128,7 @@ class LocalDb {
     final outer = _txDepth == 0;
     final sp = 'sp_${_txDepth}_${DateTime.now().microsecondsSinceEpoch}';
     if (outer) {
-      db.execute('BEGIN');
+      db.execute('BEGIN IMMEDIATE');
     } else {
       db.execute('SAVEPOINT $sp');
     }
@@ -162,10 +162,45 @@ class LocalDb {
   }
 
   // ── Account-isolation owner scope (mirror of setOwnerUid/ownerClause) ─────
+  static final Expando<Map<String, int>> _tableStamps =
+      Expando<Map<String, int>>('localDbTableStamps');
+
+  static Object _stampTarget(LocalDb db) {
+    try {
+      return db.db;
+    } catch (_) {
+      return db;
+    }
+  }
+
+  /// Record a mutation to [table] so per-table read caches (like settings)
+  /// invalidate only when that table changes rather than on global DB writes.
+  static void onTableMutated(LocalDb db, String table) {
+    final target = _stampTarget(db);
+    final map = _tableStamps[target] ??= <String, int>{};
+    map[table] = (map[table] ?? 0) + 1;
+  }
+
+  /// Monotonic mutation counter for [table] on [db]'s underlying connection.
+  static int tableMutationStamp(LocalDb db, String table) {
+    final map = _tableStamps[_stampTarget(db)];
+    return map?[table] ?? 0;
+  }
+
+  static final RegExp _writeVerbRe =
+      RegExp(r'^\s*(INSERT|UPDATE|DELETE|REPLACE)\b', caseSensitive: false);
+  static final RegExp _settingsTableRe =
+      RegExp(r'\bsettings\b', caseSensitive: false);
+
   String? _ownerUid;
 
-  void setOwnerUid(String? uid) =>
-      _ownerUid = (uid == null || uid.isEmpty) ? null : uid;
+  void setOwnerUid(String? uid) {
+    final next = (uid == null || uid.isEmpty) ? null : uid;
+    if (_ownerUid != next) {
+      _ownerUid = next;
+      onTableMutated(this, 'settings');
+    }
+  }
 
   String? getOwnerUid() => _ownerUid;
 
@@ -213,6 +248,25 @@ class LocalDb {
     } else {
       db.execute(sql, params.map(_bindable).toList());
     }
+    if (_writeVerbRe.hasMatch(sql) && _settingsTableRe.hasMatch(sql)) {
+      onTableMutated(this, 'settings');
+    }
+  }
+
+  static ({String sql, List<String> updCols}) _buildUpsertSql(
+      String table, List<String> cols) {
+    final placeholders = List.filled(cols.length, '?').join(', ');
+    final updCols = <String>[
+      for (final c in cols)
+        if (c != 'id') c,
+    ];
+    final updates = updCols.isEmpty
+        ? 'DO NOTHING'
+        : 'DO UPDATE SET ${updCols.map((c) => '$c = ?').join(', ')}';
+    final sql = 'INSERT INTO $table (${cols.join(', ')}) '
+        'VALUES ($placeholders) '
+        'ON CONFLICT(id) $updates';
+    return (sql: sql, updCols: updCols);
   }
 
   /// Insert-or-update one record — literal port of native.upsertRecord():
@@ -221,18 +275,13 @@ class LocalDb {
   void upsertRecord(String table, Row record, List<String> columns) {
     final cols = columns.where(record.containsKey).toList();
     if (cols.isEmpty) return;
-    final placeholders = List.filled(cols.length, '?').join(', ');
-    final updates =
-        cols.where((c) => c != 'id').map((c) => '$c = ?').join(', ');
-    final values = [for (final c in cols) record[c]];
-    final updateValues = [
-      for (final c in cols)
-        if (c != 'id') record[c],
+    final built = _buildUpsertSql(table, cols);
+    final params = <Object?>[
+      for (final c in cols) record[c],
+      for (final c in built.updCols) record[c],
     ];
-    final sql = 'INSERT INTO $table (${cols.join(', ')}) '
-        'VALUES ($placeholders) '
-        'ON CONFLICT(id) DO UPDATE SET $updates';
-    execute(sql, [...values, ...updateValues]);
+    execute(built.sql, params);
+    onTableMutated(this, table);
   }
 
   /// Bulk insert-or-update inside one transaction (native.bulkUpsert twin).
@@ -240,8 +289,36 @@ class LocalDb {
   void bulkUpsert(String table, List<Row> records, List<String> columns) {
     if (records.isEmpty) return;
     transaction(() {
-      for (final r in records) {
-        upsertRecord(table, r, columns);
+      final stmts = <String,
+          ({
+            sq.PreparedStatement stmt,
+            List<String> cols,
+            List<String> updCols,
+          })>{};
+      try {
+        for (final r in records) {
+          final cols = columns.where(r.containsKey).toList();
+          if (cols.isEmpty) continue;
+          final key = cols.join('\x00');
+          final cached = stmts.putIfAbsent(key, () {
+            final built = _buildUpsertSql(table, cols);
+            return (
+              stmt: db.prepare(built.sql),
+              cols: cols,
+              updCols: built.updCols,
+            );
+          });
+          final params = <Object?>[
+            for (final c in cached.cols) _bindable(r[c]),
+            for (final c in cached.updCols) _bindable(r[c]),
+          ];
+          cached.stmt.execute(params);
+        }
+        onTableMutated(this, table);
+      } finally {
+        for (final entry in stmts.values) {
+          entry.stmt.close();
+        }
       }
     });
   }
@@ -255,6 +332,7 @@ class LocalDb {
       'WHERE id = ?${oc.sql}',
       [id, ...oc.params],
     );
+    onTableMutated(this, table);
   }
 
   /// Account-scoped read of one live row by id.

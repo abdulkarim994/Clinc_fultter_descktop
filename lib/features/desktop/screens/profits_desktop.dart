@@ -15,17 +15,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/money.dart' show fromCents, toCents;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
-import '../../finance/finance_screen.dart' show financeSectionAllowed;
+import '../../appointments/appointments_tab.dart' show apptRevProvider;
+import '../../finance/finance_screen.dart'
+    show financeRevProvider, financeSectionAllowed;
 import '../../finance/profits_logic.dart';
-import '../../finance/profits_section.dart' show frozenClinicProfitRows;
+import '../../finance/profits_section.dart'
+    show buildHybridYearView, frozenClinicProfitRows;
+import '../../finance/money_snapshots.dart'
+    show MonthMoney, MoneySource, YearServe;
 import '../../finance/money_snapshot_serving.dart'
     show
+        moneySnapshotServiceProvider,
         moneySnapshotsFlagProvider,
         yearPendingMonthsProvider,
         yearProfitsProvider,
+        yearServeProvider,
         YearProfitView;
+import '../../patients/patients_tab.dart' show patientsRevProvider;
 import '../../finance/profits_tables.dart';
 import '../../finance/statement_section.dart' show StatementSection;
 import '../../print/treatment_tables.dart' show formatNumber;
@@ -198,6 +207,7 @@ class _DesktopProfitsScreenState
               // لافتةُ التغطية). المفتاحُ مطفأ ⇒ null ⇒ القديمُ حرفياً.
               final prevKey = (year: prev, pct: doctorPct);
               final curKey = (year: selectedYear, pct: doctorPct);
+              final ys = ref.watch(yearServeProvider(curKey));
               final yv = ref.watch(yearProfitsProvider(curKey));
               // R3 — السنةُ السابقةُ للمقارنة: من اللقطات/المحلي فقط، لا جلبَ
               // ولا تسجيلَ مدىً أبداً. ناقصةٌ ⇒ pv == null ⇒ النسبةُ مخفيّة.
@@ -219,12 +229,33 @@ class _DesktopProfitsScreenState
               return _yearlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
                   cur, clinics, doctorPct, ratesOn, years, range,
                   flagOn: flagOn,
+                  yearServe: ys,
                   prevServed: pv?.report,
                   pending: pending);
             }(),
           _ => () {
               final month =
                   '$selectedYear-${'${monthIdx + 1}'.padLeft(2, '0')}';
+              if (ref.watch(moneySnapshotsFlagProvider)) {
+                ref.watch(patientsRevProvider);
+                ref.watch(financeRevProvider);
+                ref.watch(apptRevProvider);
+                final svc = ref.watch(moneySnapshotServiceProvider);
+                if (svc.isOldMonth(month) &&
+                    svc.readValid(month, doctorPct) != null) {
+                  final served = svc.serveMonth(month, doctorPct);
+                  if (served.source == MoneySource.snapshot &&
+                      served.money != null) {
+                    return _monthlyBodyFromSnapshot(
+                      month,
+                      served.money!,
+                      cfg,
+                      cur,
+                      ratesOn,
+                    );
+                  }
+                }
+              }
               final tb = ref.watch(monthMoneyTablesProvider(month));
               return _monthlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
                   cur, clinics, doctorPct, ratesOn);
@@ -235,6 +266,47 @@ class _DesktopProfitsScreenState
   }
 
   // ───────────── الشهرية: جدولان جنباً إلى جنب ─────────────
+
+  Widget _monthlyBodyFromSnapshot(
+    String month,
+    MonthMoney snap,
+    _JMap cfg,
+    String cur,
+    bool ratesOn,
+  ) {
+    final frozen = frozenClinicProfitRows(cfg, month);
+    final rows = [
+      for (final c in snap.clinics)
+        ClinicProfitRow(
+          c.name,
+          fromCents(c.revenue),
+          fromCents(c.doctor),
+          fromCents(c.clinicShare),
+          fromCents(c.lab),
+        ),
+      ...frozen,
+    ];
+    var fRevC = 0, fDocC = 0, fClinC = 0;
+    for (final f in frozen) {
+      fRevC += toCents(f.revenue);
+      fDocC += toCents(f.doctor);
+      fClinC += toCents(f.clinicShare);
+    }
+    final m = snap.main;
+    final expTotal = m.containsKey('exp/total')
+        ? fromCents(m['exp/total']!)
+        : ref.read(reposProvider).expenses.monthExpenseTotals(month).total;
+    return _monthlyLayout(
+      rows: rows,
+      revenue: fromCents((m['report/grandTotal'] ?? 0) + fRevC),
+      doctor: fromCents((m['report/doctorTotal'] ?? 0) + fDocC),
+      clinic: fromCents((m['report/clinicTotal'] ?? 0) + fClinC),
+      expenses: expTotal,
+      lab: fromCents(m['report/prosLabCost'] ?? 0),
+      analyses: fromCents(m['yr/analyses'] ?? 0),
+      ratesOn: ratesOn,
+    );
+  }
 
   Widget _monthlyBody(
     List<_JMap> records,
@@ -262,14 +334,36 @@ class _DesktopProfitsScreenState
     ];
     final grand =
         getMonthlyReport(records, prosthetics, debts, month, doctorPct);
-    num fRev = 0, fDoc = 0, fClin = 0;
+    var fRevC = 0, fDocC = 0, fClinC = 0;
     for (final f in frozen) {
-      fRev += f.revenue;
-      fDoc += f.doctor;
-      fClin += f.clinicShare;
+      fRevC += toCents(f.revenue);
+      fDocC += toCents(f.doctor);
+      fClinC += toCents(f.clinicShare);
     }
     final ex = repos.expenses.monthExpenseTotals(month);
 
+    return _monthlyLayout(
+      rows: rows,
+      revenue: fromCents(toCents(grand.grandTotal) + fRevC),
+      doctor: fromCents(toCents(grand.doctorTotal) + fDocC),
+      clinic: fromCents(toCents(grand.clinicTotal) + fClinC),
+      expenses: ex.total,
+      lab: grand.prosLabCost,
+      analyses: analysesRevenue(records, period: month),
+      ratesOn: ratesOn,
+    );
+  }
+
+  Widget _monthlyLayout({
+    required List<ClinicProfitRow> rows,
+    required num revenue,
+    required num doctor,
+    required num clinic,
+    required num expenses,
+    required num lab,
+    required num analyses,
+    required bool ratesOn,
+  }) {
     return ListView(
       key: const Key('desk-prof-monthly-body'),
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
@@ -288,14 +382,14 @@ class _DesktopProfitsScreenState
           Expanded(
             flex: 2,
             child: ProfitsGrandTable(
-              revenue: grand.grandTotal + fRev,
-              doctor: grand.doctorTotal + fDoc,
-              clinic: grand.clinicTotal + fClin,
-              expenses: ex.total,
+              revenue: revenue,
+              doctor: doctor,
+              clinic: clinic,
+              expenses: expenses,
               // م187 — صفّا المختبرات (توأم نسخة الهاتف حرفياً).
-              lab: grand.prosLabCost,
+              lab: lab,
               // م188 — صفّ إيراد التحاليل (توأم نسخة الهاتف حرفياً).
-              analyses: analysesRevenue(records, period: month),
+              analyses: analyses,
               showDoctor: ratesOn,
             ),
           ),
@@ -322,6 +416,7 @@ class _DesktopProfitsScreenState
     // م297 — المدى الذي قرأ صفوفَ هذا التقرير، فيُرفع علَمُ النقص إن ضاق.
     MoneyRange sourceRange, {
     bool flagOn = false,
+    YearServe? yearServe,
     YearReport? prevServed,
     Set<String> pending = const <String>{},
   }) {
@@ -330,18 +425,53 @@ class _DesktopProfitsScreenState
     List<ClinicProfitRow> frozenOf(String m) =>
         frozenClinicProfitRows(cfg, m);
 
-    final rep = yearReport(
-      selectedYear,
-      records: records,
-      prosthetics: prosthetics,
-      debts: debts,
-      doctorPct: doctorPct,
-      expensesOf: expensesOf,
-      frozenRowsOf: frozenOf,
-      // م297 — المدى الذي جاءت منه الصفوف فعلاً، فيُرفع علَمُ النقص إن ضاق.
-      sourceFrom: sourceRange.from,
-      sourceToExcl: sourceRange.toExcl,
-    );
+    final hasSnap =
+        flagOn &&
+        yearServe != null &&
+        yearServe.months.any(
+          (m) => m.source == MoneySource.snapshot && m.money != null,
+        );
+    final YearReport rep;
+    final List<ClinicProfitRow> clinicRows;
+    if (hasSnap) {
+      final hybrid = buildHybridYearView(
+        selectedYear,
+        yearServe: yearServe,
+        records: records,
+        prosthetics: prosthetics,
+        debts: debts,
+        clinics: clinics,
+        doctorPct: doctorPct,
+        expensesOf: expensesOf,
+        frozenRowsOf: frozenOf,
+        sourceFrom: sourceRange.from,
+        sourceToExcl: sourceRange.toExcl,
+      );
+      rep = hybrid.report;
+      clinicRows = hybrid.clinicRows;
+    } else {
+      rep = yearReport(
+        selectedYear,
+        records: records,
+        prosthetics: prosthetics,
+        debts: debts,
+        doctorPct: doctorPct,
+        expensesOf: expensesOf,
+        frozenRowsOf: frozenOf,
+        // م297 — المدى الذي جاءت منه الصفوف فعلاً، فيُرفع علَمُ النقص إن ضاق.
+        sourceFrom: sourceRange.from,
+        sourceToExcl: sourceRange.toExcl,
+      );
+      clinicRows = yearlyClinicRows(
+        selectedYear,
+        records: records,
+        prosthetics: prosthetics,
+        debts: debts,
+        clinics: clinics,
+        doctorPct: doctorPct,
+        frozenRowsOf: frozenOf,
+      );
+    }
     final prevYear = '${int.parse(selectedYear) - 1}';
     final prev = !flagOn
         ? (years.contains(prevYear)
@@ -358,15 +488,6 @@ class _DesktopProfitsScreenState
           )
         : null)
         : (pending.isEmpty ? prevServed : null);
-    final clinicRows = yearlyClinicRows(
-      selectedYear,
-      records: records,
-      prosthetics: prosthetics,
-      debts: debts,
-      clinics: clinics,
-      doctorPct: doctorPct,
-      frozenRowsOf: frozenOf,
-    );
 
     return _yearlyRender(rep, prev, clinicRows, cur, ratesOn,
         pending: pending);

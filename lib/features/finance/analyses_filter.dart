@@ -7,7 +7,9 @@
 library;
 
 import '../../core/finance/cash_payment.dart' show isCashPayment;
+import '../../core/money.dart' show fromCents, toCents;
 import '../../core/utils/ar_normalize.dart' show arNorm;
+import '../../core/utils/js_compat.dart' show jsNumOr0;
 
 /// فلتر بنود التحاليل بالوضع والاستعلام النصي.
 ///
@@ -80,12 +82,11 @@ num currentMonthTotal(
   List<Map<String, Object?>> rows, {
   required String today,
 }) {
-  num sum = 0;
+  var sumC = 0;
   for (final r in currentMonthRows(rows, today: today)) {
-    final v = r['amount'];
-    sum += v is num ? v : (num.tryParse('$v') ?? 0);
+    sumC += toCents(jsNumOr0(r['amount']));
   }
-  return sum;
+  return fromCents(sumC);
 }
 
 /// م154 — صفوف تحاليل شهرٍ مختار (YYYY-MM) من صفوف السجلات الخام، بمنع
@@ -121,17 +122,16 @@ List<Map<String, Object?>> monthAnalysesRows(
   List<Map<String, Object?>> records, {
   required String month,
 }) {
-  num cash = 0, transfer = 0;
+  var cashC = 0, transferC = 0;
   for (final r in monthAnalysesRows(records, month: month)) {
-    final v = r['amount'];
-    final amt = v is num ? v : (num.tryParse('$v') ?? 0);
+    final amtC = toCents(jsNumOr0(r['amount']));
     if (isCashPayment(r['payment'])) {
-      cash += amt;
+      cashC += amtC;
     } else {
-      transfer += amt;
+      transferC += amtC;
     }
   }
-  return (cash: cash, transfer: transfer);
+  return (cash: fromCents(cashC), transfer: fromCents(transferC));
 }
 
 /// يتحقق من تطابق الصف مع وضع الدفع المطلوب.

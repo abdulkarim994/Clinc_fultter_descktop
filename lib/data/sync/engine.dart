@@ -134,11 +134,19 @@ class SyncEngine {
   final Completer<void> _coreReady = Completer<void>();
   Future<void> get coreReady => _coreReady.future;
 
+  static final Object _inCycleZoneKey = Object();
+
   bool _started = false;
   bool _running = false;
+  bool _pausedByLifecycle = false;
+  int _engineGeneration = 0;
   Future<CycleResult>? _runningFuture;
   Timer? _timer;
+  Timer? _startTimer;
   Timer? _kickT;
+
+  /// Whether timer polling / background sync is currently paused due to lifecycle.
+  bool get isPausedByLifecycle => _pausedByLifecycle;
   int _backoffUntil = 0;
   int _cycleRetries = 0;
   // م472/P0 — مجموعُ ما دُمج منذ بدء المحرّك (تراكميّ). مادةُ مؤشّر التقدّم
@@ -261,6 +269,7 @@ class SyncEngine {
       return const CycleResult(
           ok: false, status: 'disabled', pushed: 0, merged: 0);
     }
+    final genAtEntry = _engineGeneration;
     // Coalesce with the in-flight cycle. EXCEPTION: a forced sync awaits it
     // then runs a fresh cycle so the newest edits push and newest rows pull.
     if (_running && _runningFuture != null) {
@@ -268,6 +277,14 @@ class SyncEngine {
       try {
         await _runningFuture;
       } catch (_) {/* fall through to a fresh forced cycle */}
+      if (genAtEntry != _engineGeneration) {
+        return const CycleResult(
+            ok: false, status: 'stopped', pushed: 0, merged: 0);
+      }
+    }
+    if (_pausedByLifecycle && !force && reason != 'manual') {
+      return const CycleResult(
+          ok: false, status: 'paused', pushed: 0, merged: 0);
     }
     // م-عزل — عضويةٌ موقوفة: لا شبكة ولا دورات. التعديلات المحلية تبقى
     // على الجهاز (لا مسح) ولا تُرفع حتى يعيد المالك تفعيل الحساب.
@@ -286,17 +303,22 @@ class SyncEngine {
     }
 
     _running = true;
-    _runningFuture = _runCycleInner(reason);
+    final cycleFuture = Zone.current
+        .fork(zoneValues: {_inCycleZoneKey: true})
+        .run(() => _runCycleInner(reason, genAtEntry));
+    _runningFuture = cycleFuture;
     try {
-      return await _runningFuture!;
+      return await cycleFuture;
     } finally {
       _running = false;
-      _runningFuture = null;
+      if (identical(_runningFuture, cycleFuture)) {
+        _runningFuture = null;
+      }
     }
   }
 
   /// Never rejects: errors are caught and reported as status 'error'.
-  Future<CycleResult> _runCycleInner(String reason) async {
+  Future<CycleResult> _runCycleInner(String reason, int genAtStart) async {
     _emitStatus(_buildCounts(phase: 'start', reason: reason));
 
     var pushed = 0;
@@ -348,7 +370,7 @@ class SyncEngine {
               budgetMs: pullBudgetMs, maxPages: pullMaxPagesPerCycle),
           cycleTimeoutMs,
           'pull');
-      merged = pl.merged;
+      merged += pl.merged;
       // م472/P0 — تراكمٌ للعرض فقط (لا قرار). يُحفَظ بعد نجاح السحب.
       _syncedTotal += pl.merged;
       // م473-أحدث — الأشهرُ الأخيرةُ أوّلاً (مرّةٌ واحدةٌ للجهاز): بعد
@@ -437,12 +459,19 @@ class SyncEngine {
     // تحت أنفها (بلاغ المالك). الدمجُ حقيقةٌ حصلت: يُبلَّغ عنها كيفما
     // انتهت بقيةُ الدورة.
     if (merged > 0) _notifyProjection((merged: merged, reason: reason));
+    final stillActiveGeneration = genAtStart == _engineGeneration;
     // Backlog drain: the push batch was capped — kick another cycle now.
-    if (ok && drainMore) kickSync(kickDebounceMs);
+    if (stillActiveGeneration && !_pausedByLifecycle && ok && drainMore) {
+      kickSync(kickDebounceMs);
+    }
     // v28 — دورة أنتجت دمجاً وتركت صفوفاً غير مدفوعة (نتيجة الدمج نفسها
     // تُكتب محلياً بساعة جديدة): ادفعها **فوراً** بدل انتظار المؤقّت —
     // فيكفي ضغط «مزامنة» على الجهازين ليتطابقا بدل نصف دقيقة انتظار.
-    if (ok && merged > 0 && !drainMore) {
+    if (stillActiveGeneration &&
+        !_pausedByLifecycle &&
+        ok &&
+        merged > 0 &&
+        !drainMore) {
       var pending = 0;
       try {
         pending = getPendingCount(ctx);
@@ -458,22 +487,27 @@ class SyncEngine {
 
   /// Debounced trigger (after local writes / `kickSync`).
   void kickSync([int delay = kickDebounceMs]) {
-    if (!isSyncV2Enabled()) return;
+    if (!isSyncV2Enabled() || _pausedByLifecycle) return;
     _pollDelay = _pollBase; // local activity → fast cadence
     _kickT?.cancel();
-    _kickT = Timer(Duration(milliseconds: delay), () => runCycle('kick'));
+    final gen = _engineGeneration;
+    _kickT = Timer(Duration(milliseconds: delay), () {
+      _kickT = null;
+      if (gen != _engineGeneration || _pausedByLifecycle) return;
+      unawaited(runCycle('kick'));
+    });
   }
 
   void _schedulePoll(int delay) {
     _timer?.cancel();
     _timer = null;
-    if (!_started) return;
+    if (!_started || _pausedByLifecycle) return;
     _timer = Timer(Duration(milliseconds: delay), _runPoll);
   }
 
   Future<void> _runPoll() async {
     _timer = null;
-    if (!_started) return;
+    if (!_started || _pausedByLifecycle) return;
     if (ctx.isOnline()) {
       final r = await runCycle('timer');
       if (r.pushed > 0 || r.merged > 0) {
@@ -492,23 +526,68 @@ class SyncEngine {
   void startEngine() {
     if (!isSyncV2Enabled() || _started) return;
     _started = true;
+    _pausedByLifecycle = false;
+    final gen = ++_engineGeneration;
     ctx.db.setSyncKicker(kickSync);
     _pollDelay = _pollBase;
     _schedulePoll(_pollDelay);
-    Timer(const Duration(milliseconds: 300), () => runCycle('start'));
+    _startTimer?.cancel();
+    _startTimer = Timer(const Duration(milliseconds: 300), () {
+      _startTimer = null;
+      if (!_started || _pausedByLifecycle || gen != _engineGeneration) return;
+      unawaited(runCycle('start'));
+    });
+  }
+
+  /// Pause periodic polling and debounced kicks while the app is backgrounded.
+  void pauseByLifecycle() {
+    if (_pausedByLifecycle) return;
+    _pausedByLifecycle = true;
+    _timer?.cancel();
+    _timer = null;
+    _startTimer?.cancel();
+    _startTimer = null;
+    _kickT?.cancel();
+    _kickT = null;
+  }
+
+  /// Resume periodic polling when returning to foreground (and optionally run one
+  /// catch-up sync cycle immediately if started and online).
+  void resumeByLifecycle({bool triggerCycle = true}) {
+    if (!_pausedByLifecycle) return;
+    _pausedByLifecycle = false;
+    if (!_started || _membershipRevoked) return;
+    _pollDelay = _pollBase;
+    _schedulePoll(_pollDelay);
+    if (triggerCycle && ctx.isOnline()) {
+      unawaited(runCycle('resume'));
+    }
   }
 
   /// Stop the engine and release timers (call on logout).
-  void stopEngine() {
+  /// Awaits any in-flight sync cycle (unless invoked re-entrantly from within
+  /// that cycle) so shutdown/DB close cannot race with background push/pull.
+  Future<void> stopEngine() async {
+    _engineGeneration++;
     _started = false;
-    _running = false;
+    _pausedByLifecycle = false;
     _timer?.cancel();
     _timer = null;
+    _startTimer?.cancel();
+    _startTimer = null;
     _kickT?.cancel();
+    _kickT = null;
     _backoffUntil = 0;
     _cycleRetries = 0;
     _pollDelay = _pollBase;
     ctx.db.setSyncKicker(null);
+    final inflight = _runningFuture;
+    if (inflight != null && Zone.current[_inCycleZoneKey] != true) {
+      try {
+        await inflight;
+      } catch (_) {}
+    }
+    _running = false;
   }
 
   /// Force a reconcile now (user-initiated by default: bypasses backoff).

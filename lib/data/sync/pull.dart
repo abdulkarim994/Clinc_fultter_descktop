@@ -262,6 +262,15 @@ Future<PullResult> pullOnce(SyncContext ctx,
       if (h > prev) setMetaValue(ctx.db, compactionHorizonKey, '$h');
     }
 
+    // PROV — أفق الضغط بوحدة server_seq المتطابقة مع _birthSeq.
+    final sh = page.seqHorizon;
+    if (sh != null && sh > 0) {
+      final prevS = num.tryParse(
+              '${getMetaValue(ctx.db, compactionSeqHorizonKey) ?? ''}') ??
+          0;
+      if (sh > prevS) setMetaValue(ctx.db, compactionSeqHorizonKey, '$sh');
+    }
+
     // م73 — أفق الأرشيف (غير أفق الضغط أعلاه): أعلى txid حُذف بالأرشفة
     // الباردة. يُخزَّن هنا فقط؛ من يقرؤه هو مشغّل الأرشفة الذي يقارنه
     // بمؤشرنا فيكتشف الفجوة ويسترجع تلقائياً — لا نداء شبكة من داخل

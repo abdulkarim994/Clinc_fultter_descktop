@@ -41,10 +41,10 @@ const _nameCases = <(String, String)>[
   ('مُحَمَّد', 'محمد'), // تشكيل
   ('عبدُالله ٰ', 'عبدالله'), // ضمّة + ألفٌ خنجرية (بعد القصّ: «ٰ» تُنزع)
   ('  أحمد  ', 'احمد'), // فراغان طرفيان
-  ('أحمد  علي', 'احمد  علي'), // 🔴 الداخليان **لا يُطويان** في الطبقتين
+  ('أحمد  علي', 'احمد علي'), // طيّ الفراغات الداخلية (0133 + normalizeSearchName)
   ('Ahmed ALI', 'ahmed ali'),
   ('ـأحمد', 'احمد'), // تطويلٌ بادئ
-  ('ـ أحمد', ' احمد'), // 🔴 القصُّ قبل حذف التطويل ⇒ الفراغُ يبقى (كـSQL)
+  ('ـ أحمد', 'احمد'), // trim بعد إزالة التطويل في 0133
   ('ليلى 0912', 'ليلي 0912'), // الأرقامُ كما كُتبت
   ('سارة ٣', 'ساره ٣'), // الأرقامُ العربيةُ في الاسم لا تُطوى (تُطابَق كما كُتبت)
   ('', ''),
@@ -61,22 +61,22 @@ const _phoneCases = <(String, String)>[
   ('', ''),
 ];
 
-/// يستخرج سلسلةَ REPLACE من نصِّ `norm_name` في ملف الهجرة.
+/// يستخرج سلسلةَ REPLACE من نصِّ `norm_name` في ملف الهجرة 0133.
 List<(String, String)> _sqlPairs(String sql) {
-  final start = sql.indexOf('create function public.norm_name');
-  expect(start, greaterThan(-1), reason: 'norm_name غائبةٌ عن 0110');
-  final bodyStart = sql.indexOf('select REPLACE(', start);
+  final start = sql.indexOf('create or replace function public.norm_name');
+  expect(start, greaterThan(-1), reason: 'norm_name غائبةٌ عن 0133');
+  final bodyStart = sql.indexOf('REPLACE(', start);
   final bodyEnd = sql.indexOf(r'$body$', bodyStart);
   final body = sql.substring(bodyStart, bodyEnd);
   expect(body, contains('LOWER(TRIM('),
-      reason: 'البنية: REPLACE(LOWER(TRIM(<السلسلة>)),التطويل)');
+      reason: 'البنية: btrim(regexp_replace(REPLACE(LOWER(TRIM(<السلسلة>)),التطويل), \' +\', \' \', \'g\'))');
   return [
     for (final m in RegExp(r",'([^']*)','([^']*)'\)").allMatches(body))
       (m.group(1)!, m.group(2)!),
   ];
 }
 
-/// مفسِّرُ SQL: السلسلةُ الداخلية بترتيبها ⇒ TRIM(فراغات) ⇒ LOWER ⇒ آخرُ زوج.
+/// مفسِّرُ SQL (0133): السلسلةُ الداخلية ⇒ TRIM ⇒ LOWER ⇒ التطويل ⇒ طيُّ الفراغات ⇒ btrim.
 String _interpret(List<(String, String)> pairs, String input,
     {bool dropLast = false}) {
   var x = input;
@@ -87,6 +87,7 @@ String _interpret(List<(String, String)> pairs, String input,
   if (!dropLast) {
     final (a, b) = pairs.last;
     x = x.replaceAll(a, b);
+    x = sqlTrim(x.replaceAll(RegExp(' +'), ' '));
   }
   return x;
 }
@@ -96,7 +97,7 @@ void main() {
 
   setUpAll(() {
     pairs = _sqlPairs(
-      File('supabase/migrations/0110_search_patients_v2.sql')
+      File('supabase/migrations/0133_speed_scale_audit_fixes.sql')
           .readAsStringSync(),
     );
   });

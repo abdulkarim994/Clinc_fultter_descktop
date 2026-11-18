@@ -33,6 +33,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 late Directory tmp;
+final Expando<bool> _disposedContainers = Expando<bool>();
+void _disposeOnce(ProviderContainer c) {
+  if (_disposedContainers[c] == true) return;
+  _disposedContainers[c] = true;
+  c.dispose();
+}
 
 void main() {
   setUp(() {
@@ -103,7 +109,7 @@ void main() {
     final c = ProviderContainer(
       overrides: [dbDirProvider.overrideWithValue(tmp.path)],
     );
-    addTearDown(c.dispose);
+    addTearDown(() => _disposeOnce(c));
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: c,
@@ -162,12 +168,13 @@ void main() {
 
     testWidgets('الديونُ تُبرَز حين توجد، ولا تُبرَز حين تنعدم',
         (tester) async {
-      await mount(tester, desktop: true, size: const Size(1600, 1000));
+      final c1 = await mount(tester, desktop: true, size: const Size(1600, 1000));
       await openSummary(tester);
       expect(find.byKey(const Key('pp-emph')), findsOneWidget,
           reason: 'الديونُ هي الرقم الذي يُتّخذ عليه قرار — تُبرَز');
 
       await tester.pumpWidget(const SizedBox.shrink());
+      _disposeOnce(c1);
       tmp.deleteSync(recursive: true);
       tmp = Directory.systemTemp.createTempSync('m202b_');
       await mount(tester, desktop: true, size: const Size(1600, 1000), debt: 0);
@@ -255,7 +262,7 @@ void main() {
       final c = ProviderContainer(
         overrides: [dbDirProvider.overrideWithValue(tmp.path)],
       );
-      addTearDown(c.dispose);
+      addTearDown(() => _disposeOnce(c));
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: c,

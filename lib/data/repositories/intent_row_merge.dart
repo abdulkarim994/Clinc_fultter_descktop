@@ -12,6 +12,8 @@
 ///  وما لم يلمسه يبقى كما وصل من الجهاز الآخر.
 library;
 
+import '../sync/merge/recompute.dart' show recomputeDebts, recomputeProsthetics;
+
 bool _eq(Object? a, Object? b) {
   if (identical(a, b)) return true;
   if (a is List && b is List) {
@@ -75,11 +77,29 @@ List<Object?> _mergeIdList(
   return ordered;
 }
 
+String? _inferIntentEntity(Map<String, Object?> row) {
+  final tag = '${row['_t'] ?? row['entity'] ?? ''}';
+  if (tag == 'debts' || tag == 'prosthetics') return tag;
+  if (row.containsKey('installments') ||
+      (row.containsKey('paidAmount') && row.containsKey('remaining'))) {
+    return 'debts';
+  }
+  if (row.containsKey('labValue') &&
+      row.containsKey('_rateSnapshot') &&
+      !row.containsKey('installments') &&
+      !row.containsKey('paidAmount') &&
+      !row.containsKey('remaining')) {
+    return 'prosthetics';
+  }
+  return null;
+}
+
 /// يبني الصف الذي سيُكتب: الصف المخزّن + ما غيّره المستخدم فعلاً.
 Map<String, Object?> mergeIntentRow({
   required Map<String, Object?> stored,
   required Map<String, Object?> base,
   required Map<String, Object?> incoming,
+  String? entity,
 }) {
   final out = Map<String, Object?>.from(stored);
   for (final e in incoming.entries) {
@@ -95,5 +115,8 @@ Map<String, Object?> mergeIntentRow({
     out[k] = inc;
   }
   // حقول أزالها المستخدم من الكائن (نادر) تبقى كما هي في المخزّن.
+  final resolved = entity ?? _inferIntentEntity(out);
+  if (resolved == 'debts') return recomputeDebts(out);
+  if (resolved == 'prosthetics') return recomputeProsthetics(out);
   return out;
 }

@@ -8,7 +8,7 @@
 library;
 
 import '../../core/finance/cash_payment.dart' show isCashPayment;
-import '../../core/money.dart' show sumMoney, toCents, fromCents;
+import '../../core/money.dart' show fromCents, quantize, shareCents, sumMoney, toCents;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 import '../archive/month_stats.dart' show isProsDebtPay, sortByDateNewest;
@@ -482,33 +482,33 @@ treasuryTotals(TreasurySlice s) {
 // ── حصص دفعة التركيبة (prosPayLab/Doc/Clin حرفياً) ─────────────────────────
 
 num prosPayLab(JMap r, num doctorPct) {
-  if (r.containsKey('_labAmount')) return jsNumOr0(r['_labAmount']);
+  if (r.containsKey('_labAmount')) return quantize(r['_labAmount']);
   final dp = doctorPct;
   final full = jsNumOr0(jsOr(r['_fullAmount'], r['amount']));
   final doc = jsNumOr0(r['_docAmount']);
   if (dp <= 0 || full <= 0 || doc <= 0) {
-    return (full - doc * 100 / (dp == 0 ? 1 : dp)).clamp(0, double.infinity);
+    final c = toCents(full - doc * 100 / (dp == 0 ? 1 : dp));
+    return c > 0 ? fromCents(c) : 0;
   }
-  return (((full - (doc * 100 / dp)) * 100).round() / 100).clamp(
-    0,
-    double.infinity,
-  );
+  final c = toCents(full - (doc * 100 / dp));
+  return c > 0 ? fromCents(c) : 0;
 }
 
 num prosPayDoc(JMap r, num doctorPct) {
-  if (r.containsKey('_docAmount')) return jsNumOr0(r['_docAmount']);
-  final full = jsNumOr0(jsOr(r['_fullAmount'], r['amount']));
-  final lab = prosPayLab(r, doctorPct);
-  return ((full - lab) * doctorPct / 100 * 100).round() / 100;
+  if (r.containsKey('_docAmount')) return quantize(r['_docAmount']);
+  final fullC = toCents(jsOr(r['_fullAmount'], r['amount']));
+  final labC = toCents(prosPayLab(r, doctorPct));
+  return fromCents(shareCents(fullC - labC, doctorPct));
 }
 
 /// حصة العيادة = ما تبقى من الدفعة بعد المخبر والطبيب — مستقلة عن النسبة
 /// الحية بالبناء (توافق الأرشيف الموثق في الأصل).
 num prosPayClin(JMap r, num doctorPct) {
-  final full = jsNumOr0(jsOr(r['_fullAmount'], r['amount']));
-  final lab = prosPayLab(r, doctorPct);
-  final doc = prosPayDoc(r, doctorPct);
-  return (((full - lab - doc) * 100).round() / 100).clamp(0, double.infinity);
+  final fullC = toCents(jsOr(r['_fullAmount'], r['amount']));
+  final labC = toCents(prosPayLab(r, doctorPct));
+  final docC = toCents(prosPayDoc(r, doctorPct));
+  final clinC = fullC - labC - docC;
+  return clinC > 0 ? fromCents(clinC) : 0;
 }
 
 // ── عناصر التفصيل والتجميع ──────────────────────────────────────────────────
@@ -559,24 +559,35 @@ List<ProsGroup> prosGrouped(TreasurySlice s, String cli, num doctorPct) {
   final cp = [...s.pros.where((p) => p['clinic'] == cli)];
   final pd = [...s.pdPays.where((r) => r['clinic'] == cli)];
   final map = <String, ProsGroup>{};
+  final centsMap = <String, List<int>>{};
   for (final p in cp) {
     final k = '${jsOr(p['name'], 'بدون اسم')}';
     final g = map.putIfAbsent(k, () => ProsGroup(k));
+    final acc = centsMap.putIfAbsent(k, () => [0, 0, 0, 0]);
     g.items.add({...p, '_t': 'p'});
-    g.total += jsNumOr0(p['total']);
+    acc[0] += toCents(p['total']);
     if (!jsTruthy(p['isDebt'])) {
-      g.labTotal += jsNumOr0(p['labValue']);
-      g.docTotal += jsNumOr0(p['doctorShare']);
-      g.clinTotal += jsNumOr0(p['clinicShare']);
+      acc[1] += toCents(p['labValue']);
+      acc[2] += toCents(p['doctorShare']);
+      acc[3] += toCents(p['clinicShare']);
     }
   }
   for (final r in pd) {
     final k = '${jsOr(r['name'], 'بدون اسم')}';
     final g = map.putIfAbsent(k, () => ProsGroup(k));
+    final acc = centsMap.putIfAbsent(k, () => [0, 0, 0, 0]);
     g.items.add(r);
-    g.labTotal += prosPayLab(r, doctorPct);
-    g.docTotal += prosPayDoc(r, doctorPct);
-    g.clinTotal += prosPayClin(r, doctorPct);
+    acc[1] += toCents(prosPayLab(r, doctorPct));
+    acc[2] += toCents(prosPayDoc(r, doctorPct));
+    acc[3] += toCents(prosPayClin(r, doctorPct));
+  }
+  for (final e in map.entries) {
+    final acc = centsMap[e.key]!;
+    e.value
+      ..total = fromCents(acc[0])
+      ..labTotal = fromCents(acc[1])
+      ..docTotal = fromCents(acc[2])
+      ..clinTotal = fromCents(acc[3]);
   }
   String earliest(ProsGroup g) => g.items.fold<String>('', (d, r) {
     final rd = '${r['date'] ?? ''}';
@@ -664,17 +675,20 @@ List<JMap> filteredDetailItems(
 ], sort);
 
 /// مجموع التفصيل — filteredDetailTotal (تركيبات: مجموع حصص الطبيب للمجموعات).
-num filteredDetailTotal(List<JMap> items) => items.fold<num>(
-  0,
-  (s, r) => s + jsNumOr0(jsOr(r['amount'], r['doctorShare'])),
-);
+num filteredDetailTotal(List<JMap> items) {
+  var totalC = 0;
+  for (final r in items) {
+    totalC += toCents(jsOr(r['amount'], r['doctorShare']));
+  }
+  return fromCents(totalC);
+}
 
 // ── م13: ترقيم الدفعات وبنية الحالات (installments.js + TreasuryTab) ────────
 
 /// أقساط الدين الحية (بلا شواهد الحذف) — activeInstallments.
 List<JMap> activeInstallments(JMap? debt) => [
   for (final x in [...?(debt?['installments'] as List?)])
-    if (x is Map && jsNumOr0(x['_deleted']) != 1) Map<String, Object?>.from(x),
+    if (x is Map && !jsTruthy(x['_deleted'])) Map<String, Object?>.from(x),
 ];
 
 num _toMs(Object? v) {

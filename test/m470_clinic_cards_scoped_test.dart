@@ -454,8 +454,9 @@ void main() {
       expect(init, greaterThanOrEqualTo(0),
           reason: 'التهيئةُ الفارغةُ هي ضمانُ عدمِ البناء');
       expect(branch, greaterThanOrEqualTo(0));
-      expect(watch, greaterThan(branch),
-          reason: 'المشاهدةُ داخل فرع البحث فقط');
+      final anyWatch = phone.indexOf('patientMapProvider', init);
+      expect(anyWatch == -1 || watch > branch, isTrue,
+          reason: 'إمّا استبعاد patientMapProvider كلياً أو داخل فرع البحث فقط');
     });
 
     test('clinicCardsProvider عائلةٌ بلا autoDispose (قيدُ م299)', () {

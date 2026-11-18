@@ -30,6 +30,11 @@ const List<({String id, String label, List<String> prefixes})>
     prefixes: ['record.', 'edit.record', 'delete.record']
   ),
   (
+    id: 'debts',
+    label: 'الديون والأقساط',
+    prefixes: ['debt.']
+  ),
+  (
     id: 'money',
     label: 'المصروفات والسحوبات',
     prefixes: ['expense.', 'salary.', 'employee.']
@@ -64,6 +69,13 @@ String auditActionLabel(String a) => switch (a) {
       'record.add' => 'إضافة سجل',
       'record.edit' => 'تعديل سجل',
       'record.replace' => 'تعديل سجل (استبدال)',
+      'record.editReplace' => 'تعديل سجل (استبدال)',
+      'record.void' => 'إلغاء سجل',
+      'debt.pay' => 'سداد قسط دين',
+      'debt.edit' => 'تعديل دين',
+      'debt.forgive' => 'مسامحة دين',
+      'debt.void' => 'إلغاء/حذف دين أو قسط',
+      'debt.cancelInstallment' => 'إلغاء دفعة دين',
       'edit.record' => 'تعديل سجل',
       'delete.record' => 'حذف سجل',
       'export.pdf' => 'طباعة/تصدير PDF',
@@ -277,6 +289,8 @@ class _ActivityLogScreenState extends ConsumerState<ActivityLogScreen> {
         '${dt.year}-${'${dt.month}'.padLeft(2, '0')}-${'${dt.day}'.padLeft(2, '0')}';
     final destructive =
         action.contains('delete') ||
+        action.contains('void') ||
+        action.contains('cancel') ||
         action.contains('fail') ||
         action == 'day.reopen';
     // ملخص الحقول الناجية من حاجب PHI (المبالغ، أسماء الدخول، الأنواع).

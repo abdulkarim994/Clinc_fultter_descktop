@@ -105,6 +105,17 @@ class RetentionSweepResult {
   final bool vacuumed;
 }
 
+/// سياسة المالك #3 («يمنع الحذف نهائيا»): الجداول السريرية والمالية
+/// التي لا يجوز للكنسة المحلية حذفها أو تطهيرها محلياً أبداً.
+const Set<String> kRetentionProtectedTables = <String>{
+  'patients',
+  'records',
+  'debts',
+  'prosthetics',
+  'expenses',
+  'xrays',
+};
+
 String _dayKey(String uid) => 'retention_day_$uid';
 String _purgeKey(String uid) => 'retention_purge_ms_$uid';
 String _vacuumKey(String uid) => 'retention_vacuum_ms_$uid';
@@ -244,13 +255,13 @@ class RetentionSweeper {
     // الجدوى: صفحاتٌ حرّةٌ تستحقّ إعادةَ الكتابة. وبدونها الكنسُ تجميدٌ
     // بلا مقابلٍ عند كلِّ دورةِ مزامنةٍ مكتملة.
     final free = ctx.db.queryFirst('PRAGMA freelist_count');
-    final pages = (free?.values.first as int?) ?? 0;
+    final pages = (free?.values.first as num?)?.toInt() ?? 0;
     if (pages < policy.vacuumMinFreePages) return false;
     // م469 — والجدوى **نسبيةٌ** أيضاً: قاعدةٌ بعدّة غيغابايتات لا تُعاد
     // كتابتُها كاملةً لتحرير 8 م.ب. يلزم أن تبلغ الصفحاتُ الحرّةُ عُشرَ
     // الملف على الأقل ([RetentionPolicy.vacuumMinFreeFraction]).
     final total = ctx.db.queryFirst('PRAGMA page_count');
-    final totalPages = (total?.values.first as int?) ?? 0;
+    final totalPages = (total?.values.first as num?)?.toInt() ?? 0;
     if (totalPages > 0 &&
         pages < totalPages * policy.vacuumMinFreeFraction) {
       return false;

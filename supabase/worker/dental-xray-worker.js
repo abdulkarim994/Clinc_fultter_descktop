@@ -22,16 +22,32 @@ const ALLOW_QUERY_TOKEN_DEFAULT = true;
 /** عمرُ ذاكرة الرموز الصحيحة (ثانية) — قصيرٌ كي يسري الإبطالُ سريعاً. */
 const AUTH_CACHE_TTL_MS = 60_000;
 
+/** مهلةُ سماحٍ عابرةٌ للقراءة فقط (GET/HEAD) عند تعثّر Supabase مؤقتاً (5 دقائق). */
+const AUTH_STALE_GRACE_MS = 5 * 60_000;
+
+/** مهلةُ نداءات Supabase لتجنّب التعليق الطويل عند انقطاعٍ عابر. */
+const SUPABASE_TIMEOUT_MS = 6_000;
+
 /** أقصى عددِ مدخلاتٍ في الذاكرة (حمايةٌ من التضخّم في عاملٍ طويل العمر). */
 const AUTH_CACHE_MAX = 500;
 
-const authCache = new Map(); // بصمةُ الرمز → { userId, tenantId, until }
+const authCache = new Map(); // بصمةُ الرمز → { userId, tenantId, until, staleUntil }
 
-const json = (body, status, cors) =>
+const json = (body, status, cors, extraHeaders = {}) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { ...cors, "Content-Type": "application/json" },
+    headers: { ...cors, "Content-Type": "application/json", ...extraHeaders },
   });
+
+async function fetchWithTimeout(url, options, timeoutMs = SUPABASE_TIMEOUT_MS) {
+  const ctl = new AbortController();
+  const id = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ctl.signal });
+  } finally {
+    clearTimeout(id);
+  }
+}
 
 /** بصمةٌ ثابتةٌ للرمز — مفتاحُ ذاكرةٍ لا يُخزّن الرمزَ نفسَه. */
 async function tokenFingerprint(token) {
@@ -63,13 +79,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /**
  * م10-هـ — نطاقُ التخزين للمستخدم المتحقَّق منه. يعيد:
  *   { ok: true, tenantId }
- *   { ok: false, status: 403, reason: "membership_revoked" }
- *   { ok: false, status: 503, reason }   تعذّرُ السؤال ⇒ **منع**
+ *   { ok: false, status: 403, reason: "membership_revoked", fatal: true }
+ *   { ok: false, status: 503, reason, transient: true }   تعذّرُ السؤال ⇒ **منع** (أو سماحٌ بائتٌ للـGET فقط)
  */
 async function resolveTenant(env, token, userId) {
   let res;
   try {
-    res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/my_membership`, {
+    res = await fetchWithTimeout(`${env.SUPABASE_URL}/rest/v1/rpc/my_membership`, {
       method: "POST",
       headers: {
         apikey: env.SUPABASE_ANON_KEY,
@@ -79,49 +95,49 @@ async function resolveTenant(env, token, userId) {
       body: "{}",
     });
   } catch {
-    return { ok: false, status: 503, reason: "membership_unavailable" };
+    return { ok: false, status: 503, reason: "membership_unavailable", transient: true };
   }
   if (res.status === 401 || res.status === 403) {
-    return { ok: false, status: 401, reason: "invalid_token" };
+    return { ok: false, status: 401, reason: "invalid_token", fatal: true };
   }
   if (!res.ok) {
-    return { ok: false, status: 503, reason: `membership_status_${res.status}` };
+    return { ok: false, status: 503, reason: `membership_status_${res.status}`, transient: true };
   }
   let m;
   try {
     m = await res.json();
   } catch {
-    return { ok: false, status: 503, reason: "membership_bad_response" };
+    return { ok: false, status: 503, reason: "membership_bad_response", transient: true };
   }
   if (!m || typeof m !== "object") {
-    return { ok: false, status: 503, reason: "membership_bad_shape" };
+    return { ok: false, status: 503, reason: "membership_bad_shape", transient: true };
   }
   if (m.error === "membership_revoked") {
-    return { ok: false, status: 403, reason: "membership_revoked" };
+    return { ok: false, status: 403, reason: "membership_revoked", fatal: true };
   }
   if (m.error) {
-    return { ok: false, status: 401, reason: String(m.error).slice(0, 40) };
+    return { ok: false, status: 401, reason: String(m.error).slice(0, 40), fatal: true };
   }
   if (m.is_owner === true) {
     // المالك: النطاقُ هو معرّفُه نفسُه (السلوكُ القديم حرفياً).
     return { ok: true, tenantId: userId };
   }
   if (m.active !== true) {
-    return { ok: false, status: 403, reason: "membership_revoked" };
+    return { ok: false, status: 403, reason: "membership_revoked", fatal: true };
   }
   const t = typeof m.tenant_id === "string" ? m.tenant_id : "";
   if (!UUID_RE.test(t)) {
-    return { ok: false, status: 503, reason: "membership_bad_tenant" };
+    return { ok: false, status: 503, reason: "membership_bad_tenant", transient: true };
   }
   return { ok: true, tenantId: t };
 }
 
 /**
  * التحقّقُ الموحَّد. يعيد:
- *   { ok: true,  userId, tenantId }
+ *   { ok: true,  userId, tenantId, authCache: "hit" | "fresh" | "stale" }
  *   { ok: false, status: 401|403|503, reason }
  */
-async function verifyToken(env, token) {
+async function verifyToken(env, token, { allowStaleReadOnly = false } = {}) {
   if (!token || token.split(".").length !== 3) {
     return { ok: false, status: 401, reason: "malformed_token" };
   }
@@ -129,21 +145,23 @@ async function verifyToken(env, token) {
     return { ok: false, status: 503, reason: "auth_not_configured" };
   }
 
+  const now = Date.now();
   const exp = localExpSeconds(token);
-  if (exp !== null && exp * 1000 <= Date.now()) {
+  if (exp !== null && exp * 1000 <= now) {
     return { ok: false, status: 401, reason: "expired_token" };
   }
 
   const fp = await tokenFingerprint(token);
   const hit = authCache.get(fp);
-  if (hit && hit.until > Date.now()) {
-    return { ok: true, userId: hit.userId, tenantId: hit.tenantId };
+  if (hit && hit.until > now) {
+    return { ok: true, userId: hit.userId, tenantId: hit.tenantId, authCache: "hit" };
   }
-  if (hit) authCache.delete(fp);
+  const staleHit = (hit && hit.staleUntil > now) ? hit : null;
+  if (hit && !staleHit) authCache.delete(fp);
 
   let res;
   try {
-    res = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+    res = await fetchWithTimeout(`${env.SUPABASE_URL}/auth/v1/user`, {
       method: "GET",
       headers: {
         apikey: env.SUPABASE_ANON_KEY,
@@ -151,13 +169,20 @@ async function verifyToken(env, token) {
       },
     });
   } catch {
+    if (allowStaleReadOnly && staleHit) {
+      return { ok: true, userId: staleHit.userId, tenantId: staleHit.tenantId, authCache: "stale" };
+    }
     return { ok: false, status: 503, reason: "auth_unavailable" };
   }
 
   if (res.status === 401 || res.status === 403) {
+    authCache.delete(fp);
     return { ok: false, status: 401, reason: "invalid_token" };
   }
   if (!res.ok) {
+    if (allowStaleReadOnly && staleHit) {
+      return { ok: true, userId: staleHit.userId, tenantId: staleHit.tenantId, authCache: "stale" };
+    }
     return { ok: false, status: 503, reason: "auth_unavailable" };
   }
 
@@ -166,19 +191,38 @@ async function verifyToken(env, token) {
     const user = await res.json();
     userId = user && (user.id || (user.user && user.user.id));
   } catch {
+    if (allowStaleReadOnly && staleHit) {
+      return { ok: true, userId: staleHit.userId, tenantId: staleHit.tenantId, authCache: "stale" };
+    }
     return { ok: false, status: 503, reason: "auth_bad_response" };
   }
   if (!userId || typeof userId !== "string") {
+    authCache.delete(fp);
     return { ok: false, status: 401, reason: "no_subject" };
   }
 
   const t = await resolveTenant(env, token, userId);
-  if (!t.ok) return t;
+  if (!t.ok) {
+    if (t.fatal) {
+      // عضويةٌ مسحوبةٌ أو موقوفةٌ أو رمزٌ غير صالح ⇒ إبطالٌ فوريٌّ للمخبأ بلا سماح بائت.
+      authCache.delete(fp);
+      return t;
+    }
+    if (allowStaleReadOnly && staleHit && staleHit.userId === userId) {
+      return { ok: true, userId: staleHit.userId, tenantId: staleHit.tenantId, authCache: "stale" };
+    }
+    return t;
+  }
 
-  const ttlEnd = exp !== null ? Math.min(Date.now() + AUTH_CACHE_TTL_MS, exp * 1000) : Date.now() + AUTH_CACHE_TTL_MS;
-  if (authCache.size >= AUTH_CACHE_MAX) authCache.clear();
-  authCache.set(fp, { userId, tenantId: t.tenantId, until: ttlEnd });
-  return { ok: true, userId, tenantId: t.tenantId };
+  const expMs = exp !== null ? exp * 1000 : now + AUTH_CACHE_TTL_MS + AUTH_STALE_GRACE_MS;
+  const ttlEnd = Math.min(now + AUTH_CACHE_TTL_MS, expMs);
+  const staleEnd = Math.min(ttlEnd + AUTH_STALE_GRACE_MS, expMs);
+  if (authCache.size >= AUTH_CACHE_MAX) {
+    const firstKey = authCache.keys().next().value;
+    if (firstKey !== undefined) authCache.delete(firstKey);
+  }
+  authCache.set(fp, { userId, tenantId: t.tenantId, until: ttlEnd, staleUntil: staleEnd });
+  return { ok: true, userId, tenantId: t.tenantId, authCache: "fresh" };
 }
 
 /** بوابةُ الحصة — **مانعةٌ عند الفشل** (م363/W-02). */
@@ -231,6 +275,33 @@ function safeSegment(s, fallback) {
   return cleaned.length ? cleaned : fallback;
 }
 
+/**
+ * يستخرج المسار النسبي (patient/file) بعد بادئة tenantId و full/|thumb/ الاختيارية.
+ * يرفض أي مقطعٍ فارغٍ أو `..` لمنع اختراق المسار.
+ */
+function extractRelKey(rawKey, tenantId) {
+  if (!rawKey || !rawKey.startsWith(tenantId + "/")) return null;
+  let rest = rawKey.slice(tenantId.length + 1);
+  if (rest.startsWith("full/")) {
+    rest = rest.slice(5);
+  } else if (rest.startsWith("thumb/")) {
+    rest = rest.slice(6);
+  }
+  const parts = rest.split("/");
+  if (parts.length === 0 || parts.some((seg) => !seg || seg === "." || seg === "..")) {
+    return null;
+  }
+  return parts.map((seg) => safeSegment(seg, "_")).join("/");
+}
+
+function safeDecode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
+}
+
 const MAX_BYTES = 5 * 1024 * 1024;
 
 var index_default = {
@@ -238,9 +309,9 @@ var index_default = {
     const url = new URL(request.url);
     const cors = {
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type,Authorization,X-Patient-Name,X-File-Name,X-Tenant-Id",
-      "Access-Control-Expose-Headers": "X-File-Name,X-Patient-Name,X-Upload-Date",
+      "Access-Control-Allow-Methods": "GET,POST,PUT,HEAD,DELETE,OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type,Authorization,X-Patient-Name,X-File-Name,X-Tenant-Id,X-Xray-Variant",
+      "Access-Control-Expose-Headers": "X-File-Name,X-Patient-Name,X-Upload-Date,X-Thumb-Source,X-Auth-Cache,ETag,X-Bytes-Length",
     };
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: cors });
@@ -255,7 +326,8 @@ var index_default = {
     if (!token) return json({ error: "Unauthorized" }, 401, cors);
 
     // ── نقطةُ التحقّق الموحّدة: قبل **كلِّ** عملية ملفّ بلا استثناء ──
-    const v = await verifyToken(env, token);
+    const isReadOnly = request.method === "GET" || request.method === "HEAD";
+    const v = await verifyToken(env, token, { allowStaleReadOnly: isReadOnly });
     if (!v.ok) {
       const err = v.status === 503 ? "auth_unavailable"
         : v.status === 403 ? "membership_revoked" : "Invalid token";
@@ -263,6 +335,7 @@ var index_default = {
     }
     const userId = v.userId;     // هويةُ الرافع — من نتيجة التحقّق وحدَها
     const tenantId = v.tenantId; // نطاقُ التخزين — من الخادم وحده
+    const staleHeaders = v.authCache === "stale" ? { "X-Auth-Cache": "stale" } : {};
 
     // ترويسةُ العميل تلميحٌ لا مصدرُ حقيقة: المخالفةُ ⇒ منع.
     const hinted = (request.headers.get("X-Tenant-Id") || "").trim();
@@ -271,14 +344,39 @@ var index_default = {
     }
 
     const path = url.pathname;
+    const isThumbVariant =
+      url.searchParams.get("v") === "thumb" ||
+      (request.headers.get("X-Xray-Variant") || "").toLowerCase() === "thumb";
+
     try {
-      if (request.method === "POST" && path === "/upload") {
+      const isUploadRoute =
+        (request.method === "POST" || request.method === "PUT") && path === "/upload";
+      const isPutImageRoute =
+        request.method === "PUT" && path.startsWith("/image/");
+
+      if (isUploadRoute || isPutImageRoute) {
         const declared = Number(request.headers.get("Content-Length") || "0");
         if (Number.isFinite(declared) && declared > MAX_BYTES) {
           return json({ error: "File too large (max 5MB)" }, 413, cors);
         }
-        const patientName = safeSegment(request.headers.get("X-Patient-Name"), "unknown");
-        const fileName = safeSegment(request.headers.get("X-File-Name"), `img_${Date.now()}.jpg`);
+
+        let patientName;
+        let fileName;
+        let relKey;
+        if (isPutImageRoute) {
+          const rawKey = safeDecode(path.slice("/image/".length));
+          if (!rawKey) return json({ error: "Bad key" }, 400, cors);
+          relKey = extractRelKey(rawKey, tenantId);
+          if (!relKey) return json({ error: "Forbidden" }, 403, cors);
+          const segs = relKey.split("/");
+          fileName = segs[segs.length - 1];
+          patientName = segs.length > 1 ? segs.slice(0, -1).join("/") : "unknown";
+        } else {
+          patientName = safeSegment(request.headers.get("X-Patient-Name"), "unknown");
+          fileName = safeSegment(request.headers.get("X-File-Name"), `img_${Date.now()}.jpg`);
+          relKey = `${patientName}/${fileName}`;
+        }
+
         const body = await request.arrayBuffer();
         if (body.byteLength > MAX_BYTES) {
           return json({ error: "File too large (max 5MB)" }, 413, cors);
@@ -286,29 +384,82 @@ var index_default = {
         const blocked = await quotaGate(env, token, body.byteLength, cors);
         if (blocked) return blocked;
 
-        // م378 — مفتاحٌ حتميٌّ بلا Date.now(): إعادةُ الرفع تدهس الكائنَ نفسَه.
-        // م10-هـ — البادئةُ نطاقُ المالك (tenantId)؛ للمالك = userId كما كان.
-        const key = `${tenantId}/${patientName}/${fileName}`;
-        await env.XRAY_BUCKET.put(key, body, {
+        const variant = isThumbVariant ? "thumb" : "full";
+        // التخزين المفرَّق: `${tenantId}/thumb/${relKey}` للمصغّرة، و`${tenantId}/full/${relKey}` للأصل.
+        const key = isThumbVariant
+          ? `${tenantId}/thumb/${relKey}`
+          : `${tenantId}/full/${relKey}`;
+        const contentType = request.headers.get("Content-Type") || "image/jpeg";
+        const putRes = await env.XRAY_BUCKET.put(key, body, {
+          httpMetadata: { contentType },
           customMetadata: {
             patientName,
             fileName,
             userId,
             tenantId,
+            variant,
             uploadDate: new Date().toISOString().substring(0, 10),
           },
         });
-        return json({ success: true, key, url: `/image/${encodeURIComponent(key)}` }, 200, cors);
+        const etag = String(putRes?.etag || putRes?.httpEtag || "").replace(/^"|"$/g, "");
+        const size = typeof putRes?.size === "number" ? putRes.size : body.byteLength;
+        return json(
+          {
+            ok: true,
+            success: true,
+            variant,
+            key,
+            size,
+            etag,
+            ETag: etag,
+            "X-Bytes-Length": size,
+            url: `/image/${encodeURIComponent(key)}`,
+          },
+          200,
+          cors,
+          {
+            ...(etag ? { ETag: etag } : {}),
+            "X-Bytes-Length": String(size),
+          },
+        );
       }
 
       if (request.method === "GET" && path.startsWith("/image/")) {
-        const key = decodeURIComponent(path.replace("/image/", ""));
-        if (!key.startsWith(tenantId + "/")) return json({ error: "Forbidden" }, 403, cors);
-        const obj = await env.XRAY_BUCKET.get(key);
-        if (!obj) return json({ error: "Not found" }, 404, cors);
+        const rawKey = safeDecode(path.slice("/image/".length));
+        if (!rawKey) return json({ error: "Bad key" }, 400, cors, staleHeaders);
+        if (!rawKey.startsWith(tenantId + "/")) return json({ error: "Forbidden" }, 403, cors, staleHeaders);
+        const relKey = extractRelKey(rawKey, tenantId);
+        if (!relKey) return json({ error: "Forbidden" }, 403, cors, staleHeaders);
+
+        let obj = null;
+        let thumbSource = null;
+        if (isThumbVariant) {
+          obj = await env.XRAY_BUCKET.get(`${tenantId}/thumb/${relKey}`);
+          if (obj) {
+            thumbSource = "thumb";
+          } else {
+            obj = await env.XRAY_BUCKET.get(`${tenantId}/full/${relKey}`);
+            if (!obj) {
+              obj = await env.XRAY_BUCKET.get(`${tenantId}/${relKey}`);
+            }
+            if (obj) thumbSource = "fallback";
+          }
+        } else {
+          obj = await env.XRAY_BUCKET.get(`${tenantId}/full/${relKey}`);
+          if (!obj) {
+            obj = await env.XRAY_BUCKET.get(`${tenantId}/${relKey}`);
+          }
+        }
+
+        if (!obj) return json({ error: "Not found" }, 404, cors, staleHeaders);
+        const etag = String(obj.etag || obj.httpEtag || "").replace(/^"|"$/g, "");
         return new Response(obj.body, {
           headers: {
             ...cors,
+            ...staleHeaders,
+            ...(thumbSource ? { "X-Thumb-Source": thumbSource } : {}),
+            ...(etag ? { ETag: etag } : {}),
+            ...(typeof obj.size === "number" ? { "X-Bytes-Length": String(obj.size) } : {}),
             "Content-Type": obj.httpMetadata?.contentType || "image/jpeg",
             // صورةُ مريضٍ ملكُ حسابٍ واحد: private لا public.
             "Cache-Control": "private, max-age=31536000",
@@ -317,38 +468,77 @@ var index_default = {
       }
 
       if (request.method === "HEAD" && path.startsWith("/image/")) {
-        const key = decodeURIComponent(path.replace("/image/", ""));
-        if (!key.startsWith(tenantId + "/")) return new Response(null, { status: 403, headers: cors });
-        const obj = await env.XRAY_BUCKET.head(key);
-        if (!obj) return new Response(null, { status: 404, headers: cors });
+        const rawKey = safeDecode(path.slice("/image/".length));
+        if (!rawKey) return new Response(null, { status: 400, headers: { ...cors, ...staleHeaders } });
+        if (!rawKey.startsWith(tenantId + "/")) {
+          return new Response(null, { status: 403, headers: { ...cors, ...staleHeaders } });
+        }
+        const relKey = extractRelKey(rawKey, tenantId);
+        if (!relKey) {
+          return new Response(null, { status: 403, headers: { ...cors, ...staleHeaders } });
+        }
+        let obj = null;
+        if (isThumbVariant) {
+          obj = await env.XRAY_BUCKET.head(`${tenantId}/thumb/${relKey}`);
+        } else {
+          obj = await env.XRAY_BUCKET.head(`${tenantId}/full/${relKey}`);
+          if (!obj) {
+            obj = await env.XRAY_BUCKET.head(`${tenantId}/${relKey}`);
+          }
+        }
+        if (!obj) return new Response(null, { status: 404, headers: { ...cors, ...staleHeaders } });
+        const etag = String(obj.etag || obj.httpEtag || "").replace(/^"|"$/g, "");
         return new Response(null, {
           status: 200,
-          headers: { ...cors, "Content-Length": String(obj.size ?? 0) },
+          headers: {
+            ...cors,
+            ...staleHeaders,
+            ...(etag ? { ETag: etag } : {}),
+            "Content-Length": String(obj.size ?? 0),
+            "X-Bytes-Length": String(obj.size ?? 0),
+          },
         });
       }
 
       if (request.method === "GET" && path.startsWith("/list/")) {
-        const patientName = decodeURIComponent(path.replace("/list/", ""));
-        const prefix = `${tenantId}/${patientName}/`;
-        const listed = await env.XRAY_BUCKET.list({ prefix });
-        const items = (listed.objects || []).map((o) => ({
-          key: o.key,
-          name: o.customMetadata?.fileName || o.key.split("/").pop(),
-          date: o.customMetadata?.uploadDate || o.uploaded?.toISOString?.()?.substring(0, 10) || "",
-          size: o.size,
-          url: `/image/${encodeURIComponent(o.key)}`,
-        }));
-        return json({ items }, 200, cors);
+        const rawPatient = safeDecode(path.slice("/list/".length));
+        if (!rawPatient) return json({ error: "Bad patient" }, 400, cors, staleHeaders);
+        const patientName = safeSegment(rawPatient, "unknown");
+        const fullPrefix = `${tenantId}/full/${patientName}/`;
+        const legacyPrefix = `${tenantId}/${patientName}/`;
+        const [fullList, legacyList] = await Promise.all([
+          env.XRAY_BUCKET.list({ prefix: fullPrefix }),
+          env.XRAY_BUCKET.list({ prefix: legacyPrefix }),
+        ]);
+        const byKey = new Map();
+        for (const o of [...(fullList.objects || []), ...(legacyList.objects || [])]) {
+          if (!o.key || o.key.startsWith(`${tenantId}/thumb/`)) continue;
+          byKey.set(o.key, {
+            key: o.key,
+            name: o.customMetadata?.fileName || o.key.split("/").pop(),
+            date: o.customMetadata?.uploadDate || o.uploaded?.toISOString?.()?.substring(0, 10) || "",
+            size: o.size,
+            url: `/image/${encodeURIComponent(o.key)}`,
+          });
+        }
+        return json({ items: [...byKey.values()] }, 200, cors, staleHeaders);
       }
 
       if (request.method === "DELETE" && path.startsWith("/image/")) {
-        const key = decodeURIComponent(path.replace("/image/", ""));
-        if (!key.startsWith(tenantId + "/")) return json({ error: "Forbidden" }, 403, cors);
-        await env.XRAY_BUCKET.delete(key);
+        const rawKey = safeDecode(path.slice("/image/".length));
+        if (!rawKey) return json({ error: "Bad key" }, 400, cors);
+        if (!rawKey.startsWith(tenantId + "/")) return json({ error: "Forbidden" }, 403, cors);
+        const relKey = extractRelKey(rawKey, tenantId);
+        if (!relKey) return json({ error: "Forbidden" }, 403, cors);
+        await Promise.all([
+          env.XRAY_BUCKET.delete(`${tenantId}/full/${relKey}`),
+          env.XRAY_BUCKET.delete(`${tenantId}/thumb/${relKey}`),
+          env.XRAY_BUCKET.delete(`${tenantId}/${relKey}`),
+        ]);
         return json({ success: true }, 200, cors);
       }
 
-      return json({ error: "Not found" }, 404, cors);
+      return json({ error: "Not found" }, 404, cors, staleHeaders);
     } catch (e) {
       // لا نكشف تفاصيلَ داخلية ولا نطبع رمزاً ولا اسمَ مريض.
       return json({ error: "internal_error" }, 500, cors);

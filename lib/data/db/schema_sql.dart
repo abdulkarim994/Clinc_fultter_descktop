@@ -13,7 +13,7 @@ library;
 import '../../core/utils/ar_normalize.dart';
 
 const String dbName = 'dental_clinic_offline';
-const int dbVersion = 4;
+const int dbVersion = 101;
 
 /// Relational schema (CREATE TABLE / INDEX) — verbatim from schema.js.
 const String schemaSql = '''
@@ -33,12 +33,7 @@ CREATE TABLE IF NOT EXISTS patients (
 
 CREATE INDEX IF NOT EXISTS idx_patients_name ON patients(name);
 CREATE INDEX IF NOT EXISTS idx_patients_last_visit ON patients(last_visit);
--- م383 — رقمُ الملفّ: فهرسٌ **غيرُ فريد** عمداً.
---   القيدُ الفريدُ كان سيرمي استثناءً حين تصل من المزامنة صفٌّ يحمل رقماً
---   استُعمل هنا (تصادمُ لاحقتَي جهازين) ⇒ **تعطُّلُ المزامنة كلِّها** بسبب
---   رقمِ بحثٍ لا يمسّ مالاً. والقرارُ: يُقبل التصادمُ في التخزين، **وتكشفه
---   طبقةُ البحث** فتعرض المرشَّحين بدل أن تفتح ملفاً بعينه.
-CREATE INDEX IF NOT EXISTS idx_patients_file_code ON patients(file_code);
+-- م383 — رقمُ الملفّ: يُنشأ فهرسه في migrations.dart بعد التأكد من إضافة عمود file_code.
 
 CREATE TABLE IF NOT EXISTS appointments (
   id TEXT PRIMARY KEY,
@@ -127,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_debts_status ON debts(status);
 -- إضافةُ فهرسٍ فقط، ويصل الأجهزةَ القائمةَ عند أول فتحٍ لأن المخطَّط
 -- يُشغَّل في كل إقلاع (`bootstrapSchema`).
 CREATE INDEX IF NOT EXISTS idx_debts_data_date
-  ON debts(json_extract(data, '\$.date'));
+  ON debts(json_extract(data, '\$.date')) WHERE json_valid(data);
 
 CREATE TABLE IF NOT EXISTS sync_queue (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -415,8 +410,6 @@ const List<String> migrationTables = [
 
 /// Indexes for the dirty/owner/clinic columns (idempotent).
 const List<String> migrationIndexes = [
-  // S1 — قراءةُ تحاليل `incomeDate` لشهرٍ (نفسُ التعبير حرفياً في الاستعلامات).
-  "CREATE INDEX IF NOT EXISTS idx_records_income_date ON records(json_extract(data, '\$.incomeDate'))",
   'CREATE INDEX IF NOT EXISTS idx_patients_dirty ON patients(_dirty)',
   'CREATE INDEX IF NOT EXISTS idx_records_dirty ON records(_dirty)',
   'CREATE INDEX IF NOT EXISTS idx_appts_dirty ON appointments(_dirty)',
@@ -532,14 +525,15 @@ List<String> patientsTrigramStatements() {
          pid UNINDEXED, norm, tokenize = 'trigram'
        );''',
     '''CREATE TRIGGER IF NOT EXISTS patients_tri_ai AFTER INSERT ON patients BEGIN
-         INSERT INTO patients_tri(rowid, pid, norm) VALUES (new.rowid, new.id, $norm);
+         INSERT INTO patients_tri(pid, norm) VALUES (new.id, $norm);
        END;''',
-    '''CREATE TRIGGER IF NOT EXISTS patients_tri_au AFTER UPDATE OF name, id ON patients BEGIN
-         DELETE FROM patients_tri WHERE rowid = old.rowid;
-         INSERT INTO patients_tri(rowid, pid, norm) VALUES (new.rowid, new.id, $norm);
+    '''CREATE TRIGGER IF NOT EXISTS patients_tri_au AFTER UPDATE OF name, id ON patients
+       WHEN NEW.name IS NOT OLD.name OR NEW.id IS NOT OLD.id BEGIN
+         DELETE FROM patients_tri WHERE pid = old.id;
+         INSERT INTO patients_tri(pid, norm) VALUES (new.id, $norm);
        END;''',
     '''CREATE TRIGGER IF NOT EXISTS patients_tri_ad AFTER DELETE ON patients BEGIN
-         DELETE FROM patients_tri WHERE rowid = old.rowid;
+         DELETE FROM patients_tri WHERE pid = old.id;
        END;''',
   ];
 }
@@ -553,14 +547,15 @@ List<String> ftsStatements() {
          pid UNINDEXED, norm, tokenize = 'unicode61 remove_diacritics 2'
        );''',
     '''CREATE TRIGGER IF NOT EXISTS patients_fts_ai AFTER INSERT ON patients BEGIN
-         INSERT INTO patients_fts(rowid, pid, norm) VALUES (new.rowid, new.id, $norm);
+         INSERT INTO patients_fts(pid, norm) VALUES (new.id, $norm);
        END;''',
-    '''CREATE TRIGGER IF NOT EXISTS patients_fts_au AFTER UPDATE OF name, id ON patients BEGIN
-         DELETE FROM patients_fts WHERE rowid = old.rowid;
-         INSERT INTO patients_fts(rowid, pid, norm) VALUES (new.rowid, new.id, $norm);
+    '''CREATE TRIGGER IF NOT EXISTS patients_fts_au AFTER UPDATE OF name, id ON patients
+       WHEN NEW.name IS NOT OLD.name OR NEW.id IS NOT OLD.id BEGIN
+         DELETE FROM patients_fts WHERE pid = old.id;
+         INSERT INTO patients_fts(pid, norm) VALUES (new.id, $norm);
        END;''',
     '''CREATE TRIGGER IF NOT EXISTS patients_fts_ad AFTER DELETE ON patients BEGIN
-         DELETE FROM patients_fts WHERE rowid = old.rowid;
+         DELETE FROM patients_fts WHERE pid = old.id;
        END;''',
   ];
 }

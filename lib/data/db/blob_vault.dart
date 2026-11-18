@@ -137,6 +137,10 @@ class EncryptedBlobVault implements BlobVault {
         );
       }
       db.execute('PRAGMA key = ${pragmaKeyLiteral(hexKey)};');
+      db.execute('PRAGMA cipher_compatibility = 4;');
+      db.execute('PRAGMA busy_timeout = 5000;');
+      db.execute('PRAGMA temp_store = MEMORY;');
+      db.execute('PRAGMA synchronous = NORMAL;');
       db.execute('PRAGMA journal_mode = WAL;');
       db.execute(
         'CREATE TABLE IF NOT EXISTS blobs('

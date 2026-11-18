@@ -360,7 +360,9 @@ class LocalWindowEvictor {
   ({Set<String> openDebtIds, Set<String> linked, Set<String> allDebtIds})
       _debtSets() {
     final open = <String>{}, linked = <String>{}, all = <String>{};
-    for (final raw in db.query('SELECT * FROM debts WHERE _deleted = 0')) {
+    final oc = db.ownerClause();
+    for (final raw
+        in db.query('SELECT * FROM debts WHERE _deleted = 0${oc.sql}', oc.params)) {
       final d = parseRowDataInPlace(Map<String, Object?>.from(raw));
       final id = '${d['id']}';
       all.add(id);
@@ -488,11 +490,18 @@ class LocalWindowEvictor {
 
   /// هل لهذا السجلّ/التركيبة دينٌ **محلي مسدَّد** يشير إليه؟ (وإلا نحتاط.)
   bool _hasPaidDebtFor(String id, dynamic ds) {
+    final oc = db.ownerClause();
     for (final raw in db.query(
-        "SELECT * FROM debts WHERE _deleted = 0 AND (data LIKE ? )",
-        ['%$id%'])) {
+      'SELECT * FROM debts WHERE _deleted = 0 AND json_valid(data) '
+      "AND (json_extract(data, '\$.recordId') = ? "
+      "OR json_extract(data, '\$.prostheticId') = ? "
+      "OR json_extract(data, '\$.debtId') = ?)${oc.sql}",
+      [id, id, id, ...oc.params],
+    )) {
       final d = parseRowDataInPlace(Map<String, Object?>.from(raw));
-      if ('${d['recordId']}' == id || '${d['prostheticId']}' == id) {
+      if ('${d['recordId']}' == id ||
+          '${d['prostheticId']}' == id ||
+          '${d['debtId']}' == id) {
         return !(ds.openDebtIds as Set<String>).contains('${d['id']}');
       }
     }

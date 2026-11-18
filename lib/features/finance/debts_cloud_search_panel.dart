@@ -20,6 +20,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart' show syncEngineProvider;
 import '../../data/cloud/debts_cloud_transport.dart';
+import '../../widgets/app_skeleton.dart'
+    show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../staff/staff_gate.dart' show gateStaff;
 import 'debts_cloud_search.dart';
@@ -307,34 +309,48 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
             ],
           ),
           const SizedBox(height: 8),
-          if (s.loading && s.rows.isEmpty) const LinearProgressIndicator(),
           ...children,
           Expanded(
-            child: ListView.builder(
-              key: const Key('debts-cloud-list'),
-              itemCount: s.rows.length + 1,
-              itemBuilder: (ctx, i) {
-                if (i < s.rows.length) {
-                  return _row(ctx, s.rows[i], n);
-                }
-                if (s.loading && s.rows.isNotEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                }
-                if (s.hasMore) {
-                  return Center(
-                    child: TextButton.icon(
-                      key: const Key('debts-cloud-more'),
-                      onPressed: _more,
-                      icon: const Icon(Icons.expand_more_rounded),
-                      label: const Text('المزيد'),
-                    ),
-                  );
-                }
-                return const SizedBox(height: 8);
-              },
+            child: AppSkeletonGate(
+              isLoading: s.loading && s.rows.isEmpty,
+              hasData: s.rows.isNotEmpty,
+              hasError: s.error,
+              delay: const Duration(milliseconds: 180),
+              skeletonBuilder: (_) => const SingleChildScrollView(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 4),
+                  child: AppSkeleton(
+                    variant: AppSkeletonVariant.searchRow,
+                    itemCount: 5,
+                  ),
+                ),
+              ),
+              builder: (_) => ListView.builder(
+                key: const Key('debts-cloud-list'),
+                itemCount: s.rows.length + 1,
+                itemBuilder: (ctx, i) {
+                  if (i < s.rows.length) {
+                    return _row(ctx, s.rows[i], n);
+                  }
+                  if (s.loading && s.rows.isNotEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Center(child: CircularProgressIndicator()),
+                    );
+                  }
+                  if (s.hasMore) {
+                    return Center(
+                      child: TextButton.icon(
+                        key: const Key('debts-cloud-more'),
+                        onPressed: _more,
+                        icon: const Icon(Icons.expand_more_rounded),
+                        label: const Text('المزيد'),
+                      ),
+                    );
+                  }
+                  return const SizedBox(height: 8);
+                },
+              ),
             ),
           ),
         ],

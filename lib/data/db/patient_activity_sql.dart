@@ -151,14 +151,17 @@ List<String> patientActivityTriggers() {
 List<String> refreshStaleSql({int? limit}) {
   String rowsOf(String table) => switch (table) {
         'records' => 'FROM records x WHERE x._deleted = 0 '
-            "AND json_extract(x.data, '\$.name') = pa.name "
+            'AND json_valid(x.data) '
+            'AND ${_name('x')} = pa.name '
             'AND x.clinic = pa.clinic',
         'prosthetics' => 'FROM prosthetics x WHERE x._deleted = 0 '
-            "AND json_extract(x.data, '\$.name') = pa.name "
-            "AND json_extract(x.data, '\$.clinic') = pa.clinic",
+            'AND json_valid(x.data) '
+            'AND ${_name('x')} = pa.name '
+            'AND ${_jx('x', 'clinic')} = pa.clinic',
         _ => 'FROM debts x WHERE x._deleted = 0 '
-            "AND json_extract(x.data, '\$.name') = pa.name "
-            "AND json_extract(x.data, '\$.clinic') = pa.clinic",
+            'AND json_valid(x.data) '
+            'AND ${_name('x')} = pa.name '
+            'AND ${_jx('x', 'clinic')} = pa.clinic',
       };
   final scope = limit == null
       ? 'pa.stale = 1'

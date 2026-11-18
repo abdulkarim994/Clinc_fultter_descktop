@@ -57,19 +57,25 @@ String _trimSpaces(String s) {
   return s.substring(start, end);
 }
 
-/// توأمُ `public.norm_name(p)` الخادميّ حرفياً (انظر رأس الملف).
+/// توأمُ `public.norm_name(p)` الخادميّ (مع نزع التطويل وطيّ الفراغات المتكررة).
 String normalizeSearchName(String? s) {
   if (s == null || s.isEmpty) return '';
   final out = StringBuffer();
   for (final rune in s.runes) {
-    // ١) التشكيل يُنزع.
-    if ((rune >= 0x064B && rune <= 0x065F) || rune == 0x0670) continue;
+    // ١) التشكيل والتطويل (U+0640) يُنزعان.
+    if ((rune >= 0x064B && rune <= 0x065F) ||
+        rune == 0x0670 ||
+        rune == 0x0640) {
+      continue;
+    }
     final ch = String.fromCharCode(rune);
     // ٢) الطيّ.
     out.write(_nameFold[ch] ?? ch);
   }
-  // ٣+٤) TRIM ثم LOWER، ٥) ثم التطويل.
-  return _trimSpaces(out.toString()).toLowerCase().replaceAll(kTatweel, '');
+  // ٣+٤) طيّ الفراغات المتكررة، TRIM (فراغات فقط)، ثم LOWER.
+  return _trimSpaces(
+    out.toString().replaceAll(RegExp(r' +'), ' '),
+  ).toLowerCase();
 }
 
 /// توأمُ `public.norm_phone(p)` — `normPhone` نفسُها (لا نسخةَ ثانية).

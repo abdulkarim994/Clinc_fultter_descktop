@@ -18,7 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
-import '../../core/utils/js_compat.dart' show getCurrentDate;
+import '../../core/utils/js_compat.dart' show getCurrentDate, jsNumOr0;
 import '../../core/utils/uid.dart' show genId;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopSideSheet;
@@ -44,7 +44,7 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
 
 String _money(num v) => v.toStringAsFixed(2);
-double _numOf(Object? v) => (v is num) ? v.toDouble() : (double.tryParse('${v ?? ''}') ?? 0);
+double _numOf(Object? v) => jsNumOr0(v);
 
 /// لقطةُ راتبٍ محسوبة وفق السياسة النشطة (تصفير شهري / ترحيل).
 class _SalaryView {
@@ -472,7 +472,7 @@ class SalariesSection extends ConsumerWidget {
     if (ok != true) return;
     final name = nameC.text.trim();
     if (name.isEmpty) return;
-    final salary = double.tryParse(salaryC.text.trim()) ?? 0;
+    final salary = jsNumOr0(salaryC.text.trim());
     final repos = ref.read(reposProvider);
     final id = editing ? '${existing['id']}' : genId();
     repos.employees.upsertLocal({
@@ -919,23 +919,25 @@ class SalariesSection extends ConsumerWidget {
     );
     if (signer == null) return;
 
-    var purged = 0;
-    if (choice == 'purge') {
-      for (final wid in repos.expenses.salaryWithdrawalIds(id)) {
-        repos.expenses.delete(wid);
-        purged++;
+    repos.db.transaction(() {
+      var count = 0;
+      if (choice == 'purge') {
+        for (final wid in repos.expenses.salaryWithdrawalIds(id)) {
+          repos.expenses.delete(wid);
+          count++;
+        }
       }
-    }
-    repos.employees.delete(id);
-    recordAudit(repos.db,
-        action: 'employee.delete',
-        entity: 'employees',
-        entityId: id,
-        detail: {
-          'withdrawals': w.count,
-          'withdrawals_deleted': purged,
-          'signer': signer,
-        });
+      repos.employees.delete(id);
+      recordAudit(repos.db,
+          action: 'employee.delete',
+          entity: 'employees',
+          entityId: id,
+          detail: {
+            'withdrawals': w.count,
+            'withdrawals_deleted': count,
+            'signer': signer,
+          });
+    });
     ref.read(expensesRefreshProvider.notifier).state++;
     if (sheetCtx.mounted) Navigator.pop(sheetCtx); // أغلق التفصيل
   }
@@ -1048,7 +1050,7 @@ class SalariesSection extends ConsumerWidget {
             FilledButton(
               key: const Key('wd-save'),
               onPressed: () {
-                final amt = double.tryParse(amountC.text.trim()) ?? 0;
+                final amt = jsNumOr0(amountC.text.trim());
                 final check =
                     validateWithdrawal(amount: amt, remaining: remaining);
                 if (!check.ok) {
@@ -1064,7 +1066,7 @@ class SalariesSection extends ConsumerWidget {
       ),
     );
     if (ok != true) return;
-    final amt = double.tryParse(amountC.text.trim()) ?? 0;
+    final amt = jsNumOr0(amountC.text.trim());
     final repos = ref.read(reposProvider);
     // م117 — سحبٌ بتاريخ يومٍ مقفول؟ تنبيه ومتابعة بالتأكيد فقط.
     if (context.mounted &&

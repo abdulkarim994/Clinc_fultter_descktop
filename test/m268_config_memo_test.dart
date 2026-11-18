@@ -188,10 +188,13 @@ void main() {
   group('م268/ج — حارسٌ بنيويّ', () {
     const f = 'lib/data/repositories/settings_repository.dart';
 
-    test('🔴 البصمةُ عدّادُ تغييرٍ لا `MAX`', () {
+    test('🔴 البصمةُ عدّادُ تغييرٍ مستهدفٌ لا `MAX`', () {
       final live = liveCode(f);
-      expect(live.contains('total_changes() t, COUNT(*) n'), isTrue,
-          reason: 'عدّادُ SQLite يتقدّم مع أيِّ كتابةٍ بكلفة O(1)');
+      expect(
+          live.contains("tableMutationStamp(db, 'settings')") ||
+              live.contains('total_changes() t, COUNT(*) n'),
+          isTrue,
+          reason: 'بصمةٌ مستهدفة على جدول الإعدادات لا تنكسر بكتابة صفوف مرضى');
       expect(live.contains('MAX(_mod)'), isFalse,
           reason: 'أيُّ بصمةٍ تعتمد `MAX` تتجمّد بعد وصولِ صفٍّ بقيمةٍ '
               'مستقبلية — عطلٌ صامتٌ يُعرض إعداداتٍ قديمةً بلا نهاية');

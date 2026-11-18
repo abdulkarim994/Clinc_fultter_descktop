@@ -4,8 +4,11 @@
 library;
 
 import 'dart:async' show Timer, runZonedGuarded, unawaited;
+import 'dart:io' show Platform;
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show Priority, SchedulerBinding;
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +17,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app/cloud_boot.dart';
 import 'app/providers.dart';
 import 'core/error_log.dart' show initErrorLog, recordError;
+import 'core/lifecycle/app_lifecycle_hub.dart' show AppLifecycleHub;
 import 'core/theme/font_calibration.dart';
 import 'core/app_version.dart' show initAppVersion;
 import 'core/device/hardware_id.dart' show HardwareId;
@@ -63,6 +67,7 @@ class _SystemUiGuard with WidgetsBindingObserver {
   }
 
   void attach() {
+    // Stage 2: wire into AppLifecycleHub when coordinated across modules.
     WidgetsBinding.instance.addObserver(this);
     SystemChrome.setSystemUIOverlayStyle(_activeStyle);
   }
@@ -77,6 +82,15 @@ class _SystemUiGuard with WidgetsBindingObserver {
 
 final _systemUiGuard = _SystemUiGuard();
 
+/// Caps decoded image cache on low-RAM Android devices (<= 4 GB RAM target).
+@visibleForTesting
+void configureImageCacheLimits() {
+  PaintingBinding.instance.imageCache.maximumSize =
+      Platform.isAndroid ? 80 : 160;
+  PaintingBinding.instance.imageCache.maximumSizeBytes =
+      Platform.isAndroid ? (32 << 20) : (64 << 20);
+}
+
 Future<void> main() async {
   // م77 — حدّ الأخطاء العام. كان غائباً تماماً: لا `FlutterError.onError`
   // ولا `runZonedGuarded`، فأي استثناء غير ملتقَط في مسار كتابة يختفي بلا
@@ -88,18 +102,24 @@ Future<void> main() async {
   // يبلّغ إلى المنطقة الجذر فلا يمرّ بالمعالج إطلاقاً.
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
-  // م196 — النسخة الحقيقية المثبَّتة (تُعرض في «حول التطبيق» ويقارن بها
-  // نظامُ إشعار التحديث). أفضل جهد: فشلُها يُبقي السقوط إلى kAppStage.
-  await initAppVersion();
-  // م346 — بصمةُ الجهاز الفيزيائيّ لمقاعد الاشتراك (أندرويد ANDROID_ID ·
-  // ويندوز MachineGuid). أفضل جهد بسقف ثانيتين: غيابُها لا يمنع الإقلاع.
-  await HardwareId.resolve();
+    AppLifecycleHub.instance.ensureAttached();
+    configureImageCacheLimits();
+    // م196 — النسخة الحقيقية المثبَّتة (تُعرض في «حول التطبيق» ويقارن بها
+    // نظامُ إشعار التحديث). أفضل جهد: فشلُها يُبقي السقوط إلى kAppStage.
+    await initAppVersion();
+    // م346 — بصمةُ الجهاز الفيزيائيّ لمقاعد الاشتراك (أندرويد ANDROID_ID ·
+    // ويندوز MachineGuid). أفضل جهد بسقف ثانيتين: غيابُها لا يمنع الإقلاع.
+    await HardwareId.resolve();
 
     final prev = FlutterError.onError;
     FlutterError.onError = (details) {
       recordError(details.exception, details.stack,
           context: 'flutter:${details.library ?? '-'}');
       prev?.call(details); // يبقى سلوك وضع التطوير (الشاشة الحمراء) كما هو
+    };
+    PlatformDispatcher.instance.onError = (err, st) {
+      recordError(err, st, context: 'platform_dispatcher');
+      return true;
     };
 
     // أعلام بيئة البناء (توأم VITE_* في .env.production) — قبل بناء أي شيء.
@@ -192,6 +212,7 @@ class _DentalAppState extends ConsumerState<DentalApp> {
 
   /// FX2 — مؤقّتُ البناء المؤجَّل؛ يُلغى في dispose (لا مؤقّتَ عالقاً).
   Timer? _paBuildTimer;
+  bool _paBuildDisposed = false;
 
   @override
   void initState() {
@@ -200,18 +221,37 @@ class _DentalAppState extends ConsumerState<DentalApp> {
     // FX2 — بناءُ patient_activity المؤجَّل لقاعدةٍ كبيرة: بعد أول إطار
     // (القراءةُ تعمل بالمسح القديم حتى ذلك). لا مؤقّتَ إن كان مبنياً.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      try {
-        final repos = ref.read(reposProvider);
-        if (repos.patients.patientActivityBuilt()) return;
-        _paBuildTimer = Timer(const Duration(seconds: 2), () {
-          if (!mounted) return;
-          if (repos.patients.ensurePatientActivityBuilt()) {
-            ref.read(patientsRevProvider.notifier).state++;
-          }
-        });
-      } catch (_) {}
+      if (!mounted || _paBuildDisposed) return;
+      _scheduleDeferredPatientActivityBuild();
     });
+  }
+
+  void _scheduleDeferredPatientActivityBuild() {
+    try {
+      final repos = ref.read(reposProvider);
+      if (repos.patients.patientActivityBuilt()) return;
+      final rowCount =
+          (repos.db.queryFirst('SELECT COUNT(*) AS n FROM records')?['n']
+                  as num?)
+              ?.toInt() ??
+          0;
+      final delay = rowCount >= 1000
+          ? const Duration(seconds: 5)
+          : const Duration(seconds: 2);
+      _paBuildTimer = Timer(delay, () {
+        if (!mounted || _paBuildDisposed) return;
+        unawaited(
+          SchedulerBinding.instance.scheduleTask(() {
+            if (!mounted || _paBuildDisposed) return;
+            try {
+              if (repos.patients.ensurePatientActivityBuilt() && mounted) {
+                ref.read(patientsRevProvider.notifier).state++;
+              }
+            } catch (_) {}
+          }, Priority.idle).catchError((_) {}),
+        );
+      });
+    } catch (_) {}
   }
 
   void _onQueueRouteVisibility() {
@@ -220,6 +260,7 @@ class _DentalAppState extends ConsumerState<DentalApp> {
 
   @override
   void dispose() {
+    _paBuildDisposed = true;
     _queueRouteObserver.queueBoardVisible.removeListener(_onQueueRouteVisibility);
     _queueRouteObserver.dispose();
     _paBuildTimer?.cancel();

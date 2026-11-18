@@ -115,6 +115,7 @@ class PullPage {
     required this.rows,
     required this.safe,
     this.horizon,
+    this.seqHorizon,
     this.archiveHorizon,
   });
 
@@ -123,13 +124,11 @@ class PullPage {
   /// Commit-safe txid watermark for this drain window.
   final int safe;
 
-  /// م65 — أفق الضغط الآمن لكل الأجهزة: أدنى `server_seq` طبّقته **كل**
-  /// أجهزة الحساب. الشواهد الأقدم منه بلغت الجميع فيجوز تقليمها.
-  ///
-  /// اختياري عمداً: الخوادم التي لا ترجعه (أو النسخ الأقدم) تتركه `null`
-  /// فيبقى الأفق صفراً ويظل الضغط معطّلاً — وهو الفشل الآمن الصحيح، إذ
-  /// تقليم شاهدة لم تبلغ جهازاً بعدُ يعني بعث صف محذوف.
+  /// م65 — أفق الضغط الآمن لكل الأجهزة: أدنى `cursor_txid`.
   final int? horizon;
+
+  /// أفق الضغط بوحدة `server_seq` المطابقة لـ `_birthSeq` (من `pull_changes_v2`).
+  final int? seqHorizon;
 
   /// م73 — **أفق الأرشيف**: أعلى `txid` حُذف فعلاً من الخادم بالأرشفة
   /// الباردة. لا يُخلط بـ[horizon] أعلاه: ذاك أدنى مؤشر مطبَّق (لضغط

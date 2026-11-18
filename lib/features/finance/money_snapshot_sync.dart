@@ -11,6 +11,7 @@ import 'dart:convert' show jsonDecode, jsonEncode;
 import '../../core/error_log.dart' show recordError;
 import '../../data/sync/context.dart' show SyncContext;
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
+import '../../data/sync/hlc.dart' show HlcState;
 import '../../data/sync/local_window.dart' show markWindowMonthsFetched;
 import '../../data/sync/money_coverage.dart' show markMoneyMonthsFetched;
 import '../../data/sync/pull.dart' show cursorKey;
@@ -258,6 +259,101 @@ bool _dependenciesComplete(
   return have.containsAll(want);
 }
 
+bool _hasDirtyOrQueuedDebt(SyncContext ctx, String month) {
+  final db = ctx.db;
+  final oc = db.ownerClause();
+  final up = _nextMonthOf(month);
+  final want = <String>{};
+  for (final r in db.query(
+      'SELECT debtId, data FROM records WHERE _deleted = 0 AND ('
+      '(date >= ? AND date < ?) OR '
+      "(json_extract(data, '\$.incomeDate') >= ? AND json_extract(data, '\$.incomeDate') < ?))"
+      '${oc.sql}',
+      [month, up, month, up, ...oc.params])) {
+    final col = r['debtId'];
+    if (col != null && '$col' != 'null' && '$col'.isNotEmpty) {
+      want.add('$col');
+    }
+    final raw = r['data'];
+    if (raw == null) continue;
+    try {
+      final j = jsonDecode('$raw');
+      if (j is Map) {
+        final id = j['debtId'];
+        if (id != null && '$id' != 'null' && '$id'.isNotEmpty) {
+          want.add('$id');
+        }
+      }
+    } catch (_) {}
+  }
+  if (want.isEmpty) return false;
+  final ids = want.toList();
+  for (final c in _chunks(ids, 400)) {
+    final marks = List.filled(c.length, '?').join(',');
+    final dirtyRow = db.queryFirst(
+        'SELECT 1 c FROM debts WHERE _dirty = 1 AND id IN ($marks)${oc.sql} LIMIT 1',
+        [...c, ...oc.params]);
+    if (dirtyRow != null) return true;
+    final queuedRow = db.queryFirst(
+        "SELECT 1 c FROM sync_queue WHERE table_name = 'debts' AND status <> 'done' "
+        'AND record_id IN ($marks) LIMIT 1',
+        c);
+    if (queuedRow != null) return true;
+  }
+  return false;
+}
+
+typedef _UploadGuardRev = ({
+  int dataVersion,
+  int totalChanges,
+  HlcState hlcState,
+  int mutationSeq,
+});
+
+_UploadGuardRev _captureUploadRev(SyncContext ctx, MoneySnapshotService svc) {
+  var dv = 0;
+  var tc = 0;
+  try {
+    final r1 = ctx.db.queryFirst('PRAGMA data_version');
+    dv = (r1?.values.firstOrNull as num?)?.toInt() ?? 0;
+  } catch (_) {}
+  try {
+    final r2 = ctx.db.queryFirst('SELECT total_changes() c');
+    tc = (r2?['c'] as num?)?.toInt() ?? 0;
+  } catch (_) {}
+  return (
+    dataVersion: dv,
+    totalChanges: tc,
+    hlcState: ctx.db.hlc.getState(),
+    mutationSeq: svc.mutationSeq,
+  );
+}
+
+int _readCursor(SyncContext ctx) =>
+    (num.tryParse('${getMetaValue(ctx.db, cursorKey) ?? ''}') ?? 0).toInt();
+
+String? _monthUploadPrecheck(
+  SyncContext ctx,
+  MoneySnapshotService svc,
+  ServerMonthFp f,
+  int cursor, {
+  required bool allowHeal,
+}) {
+  final m = f.month;
+  final dirty = _dirtyOrQueuedMonths(ctx);
+  if (cursor < f.maxTxid) return 'cursor_behind';
+  if ((svc.monthIsEvicted(m) || !svc.rowsLocal(m)) &&
+      (!allowHeal || !_healIfCountComplete(ctx, svc, f, cursor, dirty))) {
+    return svc.monthIsEvicted(m) ? 'evicted' : 'rows_not_local';
+  }
+  if (dirty.contains(m) || _hasDirtyOrQueuedDebt(ctx, m)) {
+    return 'dirty_or_queued';
+  }
+  if (_localLiveCount(ctx, m) != f.liveCount) return 'count_mismatch';
+  if (!_dependenciesComplete(ctx, svc, m)) return 'dependencies_incomplete';
+  return null;
+}
+
 Map<String, String> _readUploaded(SyncContext ctx) {
   try {
     final raw = getMetaValue(ctx.db, kSnapshotUploadedKey);
@@ -297,11 +393,8 @@ Future<SnapshotUploadResult> uploadMoneySnapshots(
         if (svc.isOldMonth(m)) m,
     ]..sort();
     if (months.isEmpty) return const SnapshotUploadResult();
-    final cursor =
-        (num.tryParse('${getMetaValue(ctx.db, cursorKey) ?? ''}') ?? 0).toInt();
     final uploaded = _readUploaded(ctx);
     await _yield();
-    final dirty = _dirtyOrQueuedMonths(ctx);
     // الأحدثُ أولاً، ≤36 شهراً لكل استدعاء.
     final chunks = _chunks(months, kFingerprintChunk).reversed;
     outer:
@@ -325,29 +418,40 @@ Future<SnapshotUploadResult> uploadMoneySnapshots(
         if (up.length >= maxMonths) break outer;
         await _yield(); // لا نحجب خيطَ الواجهة بين الأشهر
         final m = f.month;
-        if (onServer.contains(m)) continue; // لقطتُه الصالحةُ على الخادم
-        String? why;
-        if (cursor < f.maxTxid) {
-          why = 'cursor_behind';
-        } else if ((svc.monthIsEvicted(m) || !svc.rowsLocal(m)) &&
-            !_healIfCountComplete(ctx, svc, f, cursor, dirty)) {
-          why = svc.monthIsEvicted(m) ? 'evicted' : 'rows_not_local';
-        } else if (dirty.contains(m)) {
-          why = 'dirty_or_queued';
-        } else if (_localLiveCount(ctx, m) != f.liveCount) {
-          why = 'count_mismatch';
-        } else if (!_dependenciesComplete(ctx, svc, m)) {
-          why = 'dependencies_incomplete';
+        if (onServer.contains(m) && !_dirtyOrQueuedMonths(ctx).contains(m)) {
+          continue; // لقطتُه الصالحةُ على الخادم ولم يتغيّر محلياً
         }
+        final why = _monthUploadPrecheck(ctx, svc, f, _readCursor(ctx), allowHeal: true);
         if (why != null) {
           _noteSkip(reasons, '$m:$why');
           skipped++;
           continue;
         }
+        var rev = _captureUploadRev(ctx, svc);
         if (svc.readValid(m, pct) == null) {
           await _yield();
+          final buildRace = _captureUploadRev(ctx, svc) != rev ||
+              _monthUploadPrecheck(ctx, svc, f, _readCursor(ctx),
+                      allowHeal: false) !=
+                  null;
+          if (buildRace) {
+            _noteSkip(reasons, '$m:raced_before_build');
+            skipped++;
+            continue;
+          }
           svc.buildMonth(m, pct);
+          rev = _captureUploadRev(ctx, svc);
           await _yield();
+        }
+        final preUploadRace = _captureUploadRev(ctx, svc) != rev ||
+            _monthUploadPrecheck(ctx, svc, f, _readCursor(ctx),
+                    allowHeal: false) !=
+                null ||
+            svc.readValid(m, pct) == null;
+        if (preUploadRace) {
+          _noteSkip(reasons, '$m:raced_before_upload');
+          skipped++;
+          continue;
         }
         final rows = svc.localRowsForUpload(m, pct);
         if (rows == null) {
@@ -355,10 +459,28 @@ Future<SnapshotUploadResult> uploadMoneySnapshots(
           skipped++;
           continue;
         }
+        // تحقّق أخير ملاصق للاستدعاء الشبكي مباشرة بعد أيّ await أو yield.
+        if (_captureUploadRev(ctx, svc) != rev ||
+            _monthUploadPrecheck(ctx, svc, f, _readCursor(ctx),
+                    allowHeal: false) !=
+                null) {
+          _noteSkip(reasons, '$m:raced_before_upload');
+          skipped++;
+          continue;
+        }
         final r = await tr.upsertMoneySnapshots(
             expectedFp: f.fp, month: m, rows: rows);
         if (r == null) break outer; // غائبة
         if (r) {
+          final postUploadRace = _captureUploadRev(ctx, svc) != rev ||
+              _monthUploadPrecheck(ctx, svc, f, _readCursor(ctx),
+                      allowHeal: false) !=
+                  null;
+          if (postUploadRace) {
+            _noteSkip(reasons, '$m:raced_during_upload');
+            skipped++;
+            continue;
+          }
           up.add(m);
           uploaded[m] = f.fp;
           _writeUploaded(ctx, uploaded);

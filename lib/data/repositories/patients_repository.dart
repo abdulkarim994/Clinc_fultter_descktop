@@ -132,7 +132,7 @@ class PatientsRepository extends BaseRepository {
       final match = '"${q.replaceAll('"', '""')}"';
       final rows = db.query(
         'SELECT f.pid FROM patients_tri f '
-        'JOIN patients p ON p.rowid = f.rowid '
+        'JOIN patients p ON p.id = f.pid '
         'WHERE f.norm MATCH ? AND p._deleted = 0$ownerSql',
         uid != null ? [match, uid] : [match],
       );
@@ -161,7 +161,7 @@ class PatientsRepository extends BaseRepository {
       final match = '"${q.replaceAll('"', '""')}"';
       final rows = db.query(
         'SELECT f.norm FROM patients_tri f '
-        'JOIN patients p ON p.rowid = f.rowid '
+        'JOIN patients p ON p.id = f.pid '
         'WHERE f.norm MATCH ? AND p._deleted = 0$ownerSql',
         uid != null ? [match, uid] : [match],
       );
@@ -204,6 +204,108 @@ class PatientsRepository extends BaseRepository {
     return out;
   }
 
+  /// Batch-load live patient registry rows keyed by `id` (400-id chunks).
+  Map<String, Row> getByPatientIds(Iterable<String> ids) {
+    final rows = registryByIds(ids);
+    if (rows.isEmpty) return const {};
+    return {
+      for (final r in rows)
+        if ('${r['id'] ?? ''}'.isNotEmpty) '${r['id']}': r,
+    };
+  }
+
+  /// Batch-load live records, prosthetics, and debts by `patient_id` (400-id
+  /// chunks), eliminating N+1 queries in scoped landing search maps.
+  ({List<Row> records, List<Row> prosthetics, List<Row> debts})
+      linkedRowsByPatientIds(Iterable<String> patientIds) {
+    final want = {
+      for (final i in patientIds)
+        if (i.trim().isNotEmpty) i.trim(),
+    }.toList();
+    if (want.isEmpty) {
+      return (
+        records: const <Row>[],
+        prosthetics: const <Row>[],
+        debts: const <Row>[],
+      );
+    }
+    final oc = db.ownerClause();
+    final recs = <Row>[];
+    final pros = <Row>[];
+    final dbts = <Row>[];
+    for (var i = 0; i < want.length; i += 400) {
+      final part =
+          want.sublist(i, i + 400 > want.length ? want.length : i + 400);
+      final ph = part.map((_) => '?').join(',');
+      final params = [...part, ...oc.params];
+      for (final r in db.query(
+        'SELECT * FROM records WHERE _deleted = 0 AND patient_id IN ($ph)${oc.sql} '
+        'ORDER BY date DESC',
+        params,
+      )) {
+        recs.add(parseRowDataInPlace(r));
+      }
+      for (final r in db.query(
+        'SELECT * FROM prosthetics WHERE _deleted = 0 AND patient_id IN ($ph)${oc.sql} '
+        'ORDER BY date DESC',
+        params,
+      )) {
+        pros.add(parseRowDataInPlace(r));
+      }
+      for (final r in db.query(
+        'SELECT * FROM debts WHERE _deleted = 0 AND patient_id IN ($ph)${oc.sql} '
+        'ORDER BY updated_at DESC',
+        params,
+      )) {
+        dbts.add(parseRowDataInPlace(r));
+      }
+    }
+    return (records: recs, prosthetics: pros, debts: dbts);
+  }
+
+  /// Scoped indexed fallback hits when FTS5 trigram / `patient_activity`
+  /// search is unavailable — queries `patients` directly with a hard [limit]
+  /// instead of falling back to `getAll()` across 3 tables.
+  List<({String id, String name})> searchLandingFallbackHits(
+    String query, {
+    required bool phoneMode,
+    int limit = 60,
+  }) {
+    if (phoneMode) {
+      final digits = query.replaceAll(RegExp(r'[^0-9]'), '');
+      return searchPhoneHits(digits, limit: limit) ?? const [];
+    }
+    final q = arNorm(query).trim();
+    if (q.isEmpty) return const [];
+    try {
+      final oc = db.ownerClause();
+      final n = arNormSql('name');
+      final rows = db.query(
+        'SELECT id, name FROM patients WHERE _deleted = 0 '
+        'AND instr($n, ?) > 0${oc.sql} '
+        'ORDER BY CASE WHEN $n = ? THEN 0 '
+        'WHEN substr($n, 1, ?) = ? THEN 1 ELSE 2 END, '
+        'last_visit DESC LIMIT ?',
+        [q, ...oc.params, q, q.length, q, limit],
+      );
+      final hits = <({String id, String name})>[
+        for (final r in rows) (id: '${r['id']}', name: '${r['name']}'),
+      ];
+      final act = searchActivityNames(query, limit: limit);
+      if (act != null && act.isNotEmpty) {
+        final seenNames = {for (final h in hits) h.name.trim()};
+        for (final name in act) {
+          if (seenNames.add(name.trim())) {
+            hits.add((id: '', name: name));
+          }
+        }
+      }
+      return hits;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// S2-B — صفوفُ السجلّ الحيّةُ التي **اسمُها المطبَّعُ** (`arNorm`) يساوي
   /// المطبَّعَ لـ[name] (+ التطابقُ الحرفيّ بفهرس `idx_patients_name`).
   /// تُستعمل لتضييق قراءةِ الهوية بدل `getAll` (المقارنةُ بالتطبيع كانت في دارت).
@@ -218,7 +320,7 @@ class PatientsRepository extends BaseRepository {
         final ownerSql =
             uid != null ? ' AND ${LocalDb.ownerPredicate('p.')}' : '';
         final rows = db.query(
-          'SELECT p.* FROM patients_tri f JOIN patients p ON p.rowid = f.rowid '
+          'SELECT p.* FROM patients_tri f JOIN patients p ON p.id = f.pid '
           'WHERE f.norm MATCH ? AND f.norm = ? AND p._deleted = 0$ownerSql',
           ['"${n.replaceAll('"', '""')}"', n, ?uid],
         );
@@ -257,7 +359,7 @@ class PatientsRepository extends BaseRepository {
       final bind = tri ? '"${q.replaceAll('"', '""')}"' : q;
       final rows = db.query(
         'SELECT p.id AS id, p.name AS name, f.norm AS norm '
-        'FROM patients_tri f JOIN patients p ON p.rowid = f.rowid '
+        'FROM patients_tri f JOIN patients p ON p.id = f.pid '
         'WHERE $where AND p._deleted = 0$ownerSql '
         'ORDER BY CASE WHEN f.norm = ? THEN 0 '
         'WHEN substr(f.norm, 1, ?) = ? THEN 1 ELSE 2 END, p.name '
@@ -983,7 +1085,7 @@ class PatientsRepository extends BaseRepository {
     return out;
   }
 
-  List<String> _activityNames(
+  List<({String name, int act})> _activityKeyedNames(
     String clinic, {
     required int? limit,
     ({int act, String name})? after,
@@ -999,7 +1101,7 @@ class PatientsRepository extends BaseRepository {
         ];
       }
       if (limit != null && l.length > limit) l = l.sublist(0, limit);
-      return [for (final e in l) e.name];
+      return l;
     }
     refreshPatientActivity();
     final oc = db.ownerClause();
@@ -1007,7 +1109,7 @@ class PatientsRepository extends BaseRepository {
         ? ''
         : ' AND (pa.act < ? OR (pa.act = ? AND pa.name > ?))';
     final rows = db.query(
-      'SELECT pa.name AS nm FROM patient_activity pa '
+      'SELECT pa.name AS nm, pa.act AS act FROM patient_activity pa '
       'WHERE pa.clinic = ?$cur AND ${_activityEligible('pa', oc)} '
       'ORDER BY pa.act DESC, pa.name ASC'
       '${limit == null ? '' : ' LIMIT $limit'}',
@@ -1017,8 +1119,21 @@ class PatientsRepository extends BaseRepository {
         ...oc.params,
       ],
     );
-    return [for (final r in rows) '${r['nm']}'];
+    return [
+      for (final r in rows)
+        (name: '${r['nm']}', act: (r['act'] as num?)?.toInt() ?? 0),
+    ];
   }
+
+  List<String> _activityNames(
+    String clinic, {
+    required int? limit,
+    ({int act, String name})? after,
+  }) =>
+      [
+        for (final e in _activityKeyedNames(clinic, limit: limit, after: after))
+          e.name,
+      ];
 
   /// S2-B — **صفحةٌ بالمفتاح (keyset)** من أسماء عيادةٍ مرتَّبةً بالنشاط:
   /// `ORDER BY act DESC, name ASC` — بنفس مفتاح [clinicOrderedNames].
@@ -1029,6 +1144,15 @@ class PatientsRepository extends BaseRepository {
     ({int act, String name})? after,
   }) =>
       _activityNames(clinic, limit: limit, after: after);
+
+  /// Keyed variant of [clinicActivityPage] returning `(name, act)` pairs so
+  /// callers can cache the end-of-page keyset cursor without extra queries.
+  List<({String name, int act})> clinicActivityPageKeyed(
+    String clinic, {
+    int limit = 20,
+    ({int act, String name})? after,
+  }) =>
+      _activityKeyedNames(clinic, limit: limit, after: after);
 
   /// مفتاحُ نشاط اسمٍ في عيادة (للّحاق بالصفحة التالية).
   ({int act, String name})? clinicActivityKeyOf(String clinic, String name) {
@@ -1058,47 +1182,108 @@ class PatientsRepository extends BaseRepository {
     return (r?['n'] as num?)?.toInt() ?? 0;
   }
 
-  /// صفحةُ أسماءِ نطاق عياداتٍ: أوّلُ [limit] اسمٍ مميّزٍ بأقصى نشاطٍ عبر
-  /// العيادات (نفسُ `activityPageNames` على الدمج). يكفي أوّلُ [limit] من كلِّ
-  /// عيادةٍ (ترتيبُ الاسم داخلَ عيادته ≤ ترتيبِه في الدمج).
-  List<String> clinicsActivityPage(List<String> clinics, {required int limit}) {
+  /// Keyed page across [clinics] using true SQL keyset filtering [after].
+  ///
+  /// For multi-clinic ranges, excludes any `(clinic, name)` shadowed by a
+  /// higher `act` in another clinic of [clinics] via `NOT EXISTS` on the
+  /// `(clinic, name)` primary key so advancing past [after] neither skips nor
+  /// repeats cross-clinic patients.
+  List<({String name, int act})> clinicsActivityPageKeyed(
+    List<String> clinics, {
+    int limit = 20,
+    ({int act, String name})? after,
+  }) {
+    if (clinics.isEmpty || limit <= 0) return const [];
+    final uniqueClinics = clinics.toSet().toList();
+    if (uniqueClinics.length == 1) {
+      return _activityKeyedNames(
+        uniqueClinics.single,
+        limit: limit,
+        after: after,
+      );
+    }
+
     final best = <String, int>{};
     if (!patientActivityBuilt()) {
-      for (final c in clinics) {
+      for (final c in uniqueClinics) {
         for (final e in _scanKeyed(c)) {
           final cur = best[e.name];
           if (cur == null || e.act > cur) best[e.name] = e.act;
         }
       }
-      final list = best.entries.toList()
-        ..sort((a, b) {
-          final c = b.value.compareTo(a.value);
-          return c != 0 ? c : a.key.compareTo(b.key);
+      final list = [
+        for (final e in best.entries)
+          if (after == null ||
+              e.value < after.act ||
+              (e.value == after.act && e.key.compareTo(after.name) > 0))
+            (name: e.key, act: e.value),
+      ]..sort((a, b) {
+          final c = b.act.compareTo(a.act);
+          return c != 0 ? c : a.name.compareTo(b.name);
         });
-      return [for (final e in list.take(limit)) e.key];
+      return list.take(limit).toList();
     }
-    for (final c in clinics) {
-      final names = _activityNames(c, limit: limit);
-      if (names.isEmpty) continue;
-      final ph = names.map((_) => '?').join(',');
+
+    refreshPatientActivity();
+    final oc = db.ownerClause();
+    final cur = after == null
+        ? ''
+        : ' AND (pa.act < ? OR (pa.act = ? AND pa.name > ?))';
+    for (final c in uniqueClinics) {
+      final otherClinics = [
+        for (final x in uniqueClinics)
+          if (x != c) x,
+      ];
+      final oph = otherClinics.map((_) => '?').join(',');
       final rows = db.query(
-          'SELECT name, act FROM patient_activity WHERE clinic = ? '
-          'AND name IN ($ph)',
-          [c, ...names]);
+        'SELECT pa.name AS nm, pa.act AS act FROM patient_activity pa '
+        'WHERE pa.clinic = ?$cur AND ${_activityEligible('pa', oc)} '
+        'AND NOT EXISTS ('
+        'SELECT 1 FROM patient_activity o '
+        'WHERE o.clinic IN ($oph) AND o.name = pa.name '
+        'AND o.act > pa.act AND ${_activityEligible('o', oc)}'
+        ') '
+        'ORDER BY pa.act DESC, pa.name ASC LIMIT ?',
+        [
+          c,
+          if (after != null) ...[after.act, after.act, after.name],
+          ...oc.params,
+          ...otherClinics,
+          ...oc.params,
+          limit,
+        ],
+      );
       for (final r in rows) {
-        final n = '${r['name']}';
+        final n = '${r['nm']}';
         final a = (r['act'] as num).toInt();
-        final cur = best[n];
-        if (cur == null || a > cur) best[n] = a;
+        final prev = best[n];
+        if (prev == null || a > prev) best[n] = a;
       }
     }
-    final list = best.entries.toList()
-      ..sort((a, b) {
-        final c = b.value.compareTo(a.value);
-        return c != 0 ? c : a.key.compareTo(b.key);
+    final list = [
+      for (final e in best.entries) (name: e.key, act: e.value),
+    ]..sort((a, b) {
+        final c = b.act.compareTo(a.act);
+        return c != 0 ? c : a.name.compareTo(b.name);
       });
-    return [for (final e in list.take(limit)) e.key];
+    return list.take(limit).toList();
   }
+
+  /// صفحةُ أسماءِ نطاق عياداتٍ: أوّلُ [limit] اسمٍ مميّزٍ بأقصى نشاطٍ عبر
+  /// العيادات (نفسُ `activityPageNames` على الدمج) بدعم مؤشّر [after].
+  List<String> clinicsActivityPage(
+    List<String> clinics, {
+    int limit = 20,
+    ({int act, String name})? after,
+  }) =>
+      [
+        for (final e in clinicsActivityPageKeyed(
+          clinics,
+          limit: limit,
+          after: after,
+        ))
+          e.name,
+      ];
 
   /// عددُ الأسماء المميّزة عبر نطاق عيادات.
   int clinicsActivityCount(List<String> clinics) {
@@ -1230,7 +1415,7 @@ class PatientsRepository extends BaseRepository {
             ? ' AND ${LocalDb.ownerPredicate('p.')}'
             : '';
         final rows = db.query(
-          'SELECT p.* FROM patients_fts f JOIN patients p ON p.rowid = f.rowid '
+          'SELECT p.* FROM patients_fts f JOIN patients p ON p.id = f.pid '
           'WHERE f.norm MATCH ? AND p._deleted = 0$ownerSql '
           'ORDER BY p.last_visit DESC',
           uid != null ? [match, uid] : [match],

@@ -15,10 +15,14 @@ import 'package:dental_clinic_flutter/app/providers.dart' show NetPhase;
 
 void main() {
   test('م434/أ — حارسُ مصدر: اسمُ الترويسة على Flexible لا Expanded', () {
-    final src = File('lib/features/shell/app_shell.dart').readAsStringSync();
+    final src = File('lib/features/shell/app_shell.dart')
+        .readAsStringSync()
+        .replaceAll('\r\n', '\n');
     // كتلةُ مجموعة الاسم في الترويسة الكلاسيكية: نأخذ 1600 حرفاً قبل موضع
     // الدائرة — وهي كامل صفّ Row الذي يضمّ الاسم والدائرة.
-    final i = src.indexOf('NetChip(phase: phase, dotOnly: true)');
+    expect(src.contains('NetChip(phase: phase, dotOnly: true)'), isTrue);
+    var i = src.indexOf('const _LiveNetChip(dotOnly: true)');
+    if (i < 0) i = src.indexOf('NetChip(phase: phase, dotOnly: true)');
     expect(i, greaterThan(0), reason: 'كتلةُ اسم الترويسة غير موجودة');
     final block = src.substring(i - 1600 > 0 ? i - 1600 : 0, i + 60);
     expect(

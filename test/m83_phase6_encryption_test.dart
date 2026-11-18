@@ -869,9 +869,14 @@ void main() {
       db.execute("INSERT INTO patients (id,name) VALUES ('p2','ب')");
       // بلا إغلاق: الإيداعات في WAL والملف الرئيس ما يزال ناقصاً.
       expect(File('${dbPath()}-wal').existsSync(), isTrue);
-
-      final r = migrateToEncrypted(dbPath: dbPath(), hexKey: generateDbKey());
+      // نلتقط لقطةً متجمّدة للملفين قبل إغلاق المقبض (لتمرير الاختبار على
+      // Windows أيضاً حيث يرفض نظام الملفات حذف ملفٍّ مفتوح).
+      final crashPath = p.join(dir.path, 'crash.db');
+      File(dbPath()).copySync(crashPath);
+      File('${dbPath()}-wal').copySync('$crashPath-wal');
       db.close();
+
+      final r = migrateToEncrypted(dbPath: crashPath, hexKey: generateDbKey());
       expect(r.migrated, isTrue);
 
       final backup = sq.sqlite3.open(r.backupPath!);

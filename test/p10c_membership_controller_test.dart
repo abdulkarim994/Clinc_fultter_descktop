@@ -332,7 +332,8 @@ void main() {
   group('د-2 — حارسٌ مصدريّ', () {
     test('_resetAccountScopedState يُبطل membershipProvider و xrayForbiddenProvider',
         () {
-      final src = File('lib/app/providers.dart').readAsStringSync();
+      final src =
+          File('lib/app/providers.dart').readAsStringSync().replaceAll('\r\n', '\n');
       final start = src.indexOf('void _resetAccountScopedState()');
       expect(start, greaterThan(0));
       final end = src.indexOf('\n  }\n', start);

@@ -298,20 +298,22 @@ class GlassPanel extends StatelessWidget {
     return ClipRRect(
       borderRadius: radius,
       clipBehavior: active ? Clip.antiAlias : Clip.none,
-      child: BackdropFilter(
-        enabled: active && !opaque,
-        filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-        child: DecoratedBox(
-          decoration: active
-              ? BoxDecoration(
-                  color: opaque ? c.surface : c.surface.withValues(alpha: .86),
-                  border: Border.all(color: c.line),
-                  borderRadius: radius,
-                )
-              : const BoxDecoration(),
-          child: Padding(
-            padding: active ? (padding ?? EdgeInsets.zero) : EdgeInsets.zero,
-            child: child,
+      child: RepaintBoundary(
+        child: BackdropFilter(
+          enabled: active && !opaque,
+          filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+          child: DecoratedBox(
+            decoration: active
+                ? BoxDecoration(
+                    color: opaque ? c.surface : c.surface.withValues(alpha: .86),
+                    border: Border.all(color: c.line),
+                    borderRadius: radius,
+                  )
+                : const BoxDecoration(),
+            child: Padding(
+              padding: active ? (padding ?? EdgeInsets.zero) : EdgeInsets.zero,
+              child: child,
+            ),
           ),
         ),
       ),

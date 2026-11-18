@@ -125,6 +125,12 @@ android {
             }
         }
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             // نسخة تجريبية بمعرّف جانبي: تُفعَّل بخاصية المشروع trialSuffix
             // (ORG_GRADLE_PROJECT_trialSuffix=true) — النشر الحقيقي بدونها
             // يبقى بالمعرّف الأصلي com.dental.clinic.

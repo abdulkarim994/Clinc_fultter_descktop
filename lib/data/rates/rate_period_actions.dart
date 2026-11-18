@@ -1,7 +1,7 @@
 /// نطاقات تطبيق نسب الطبيب وإعادة حساب اللقطات الموجودة ضمنها.
 library;
 
-import '../../core/money.dart' show quantize;
+import '../../core/money.dart' show fromCents, shareCents, toCents;
 import '../../core/utils/js_compat.dart' show jsNumOr0, jsIsoNow, jsTruthy;
 import '../repositories/repositories.dart' show Repositories;
 import 'rate_snapshot.dart' show rateSnapshotVersion;
@@ -145,7 +145,9 @@ int applyRateRulesToSavedRows(
         if (_recordTreatment(row, debtCache, repos) != treatmentId) continue;
         final rate = jsNumOr0(rule['doctorPct']).clamp(0, 100);
         final oldSnap = row['_rateSnapshot'];
-        final oldPct = oldSnap is Map ? jsNumOr0(oldSnap['doctorPct']) : -1;
+        final oldPct = oldSnap is Map && oldSnap['doctorPct'] != null
+            ? jsNumOr0(oldSnap['doctorPct'])
+            : -1;
         final changes = <String, Object?>{
           '_rateSnapshot': _snapshot(rule, date),
         };
@@ -156,11 +158,10 @@ int applyRateRulesToSavedRows(
               ? null
               : (debtCache[debtId] ?? repos.debts.getById(debtId));
           if (debt?['type'] == 'prosthetic') {
-            final gross = jsNumOr0(row['_fullAmount'] ?? row['amount']);
-            final lab = jsNumOr0(row['_labAmount']);
-            final docAmount = quantize(
-              (gross - lab).clamp(0, double.infinity) * rate / 100,
-            );
+            final grossC = toCents(row['_fullAmount'] ?? row['amount']);
+            final labC = toCents(row['_labAmount']);
+            final profitC = grossC > labC ? grossC - labC : 0;
+            final docAmount = fromCents(shareCents(profitC, rate));
             if (oldPct != rate || jsNumOr0(row['_docAmount']) != docAmount) {
               changes['_docAmount'] = docAmount;
               needsWrite = true;
@@ -182,16 +183,15 @@ int applyRateRulesToSavedRows(
           final date = '${row['date'] ?? ''}';
           if (rowClinic != clinic || !_inRange(date, rule)) continue;
           final rate = jsNumOr0(rule['doctorPct']).clamp(0, 100);
-          final net =
-              (jsNumOr0(row['total'] ?? row['amount']) -
-                      jsNumOr0(row['labValue']))
-                  .clamp(0, double.infinity);
-          final doctor = quantize(net * rate / 100);
+          final totalC = toCents(row['total'] ?? row['amount']);
+          final labC = toCents(row['labValue']);
+          final netC = totalC > labC ? totalC - labC : 0;
+          final docC = shareCents(netC, rate);
           repos.prosthetics.upsertLocal({
             ...row,
             '_rateSnapshot': _snapshot(rule, date),
-            'doctorShare': doctor,
-            'clinicShare': quantize(net) - doctor,
+            'doctorShare': fromCents(docC),
+            'clinicShare': fromCents(netC - docC),
           }, base: row);
           changed++;
         }
@@ -201,24 +201,40 @@ int applyRateRulesToSavedRows(
     for (final debtId in affectedProsDebts) {
       final debt = repos.debts.getById(debtId);
       if (debt == null) continue;
-      final earned = repos.records
-          .getByDebtId(debtId)
-          .where((row) => jsTruthy(row['isDebtPayment']))
-          .fold<num>(0, (sum, row) {
-            if (row.containsKey('_docAmount')) {
-              return sum + jsNumOr0(row['_docAmount']);
-            }
-            final snap = row['_rateSnapshot'];
-            final pct = snap is Map ? jsNumOr0(snap['doctorPct']) : 0;
-            final profit =
-                (jsNumOr0(row['_fullAmount'] ?? row['amount']) -
-                        jsNumOr0(row['_labAmount']))
-                    .clamp(0, double.infinity);
-            return sum + quantize(profit * pct / 100);
-          });
+      final recDocById = <String, num>{};
+      var earnedC = 0;
+      for (final row in repos.records.getByDebtId(debtId)) {
+        if (!jsTruthy(row['isDebtPayment'])) continue;
+        final int rowDocC;
+        if (row.containsKey('_docAmount')) {
+          rowDocC = toCents(row['_docAmount']);
+        } else {
+          final snap = row['_rateSnapshot'];
+          final pct = snap is Map ? jsNumOr0(snap['doctorPct']) : 0;
+          final grossC = toCents(row['_fullAmount'] ?? row['amount']);
+          final labC = toCents(row['_labAmount']);
+          final profitC = grossC > labC ? grossC - labC : 0;
+          rowDocC = shareCents(profitC, pct);
+        }
+        earnedC += rowDocC;
+        final rid = '${row['id'] ?? ''}';
+        if (rid.isNotEmpty) recDocById[rid] = fromCents(rowDocC);
+      }
+      final rawInsts = debt['installments'];
+      List<Object?>? nextInsts;
+      if (rawInsts is List) {
+        nextInsts = [
+          for (final el in rawInsts)
+            if (el is Map && recDocById.containsKey('${el['recordId'] ?? ''}'))
+              {...el, 'docAmount': recDocById['${el['recordId']}']}
+            else
+              el,
+        ];
+      }
       repos.debts.upsertLocal({
         ...debt,
-        'doctorEarned': quantize(earned),
+        'installments': ?nextInsts,
+        'doctorEarned': fromCents(earnedC),
       }, base: debt);
     }
   });

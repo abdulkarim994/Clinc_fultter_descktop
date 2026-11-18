@@ -37,6 +37,8 @@ class XrayViewerScreen extends StatefulWidget {
     this.patientName = '',
     this.centerName = '',
     this.onDelete,
+    this.fullBytesOf,
+    this.fetchFull,
   });
 
   final List<String> keys_;
@@ -56,6 +58,12 @@ class XrayViewerScreen extends StatefulWidget {
 
   final void Function(String key)? onDelete;
 
+  /// قراءة النسخة الكاملة من الخزنة المحلية فقط (بلا تراجع للمصغّرة).
+  final Uint8List? Function(String key)? fullBytesOf;
+
+  /// جلب النسخة الكاملة من R2 وحفظها في الخزنة المحلية عند غيابها محلياً.
+  final Future<Uint8List?> Function(String key)? fetchFull;
+
   @override
   State<XrayViewerScreen> createState() => _XrayViewerScreenState();
 }
@@ -68,16 +76,73 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
   double contrast = 100;
   final _tc = TransformationController();
 
+  static const int _fullCacheCap = 4;
+  final Map<String, Uint8List> _fullCache = <String, Uint8List>{};
+  final Set<String> _loadingFull = <String>{};
+  final Set<String> _failedFull = <String>{};
+
   @override
   void initState() {
     super.initState();
-    idx = widget.startIndex.clamp(0, widget.keys_.length - 1);
+    idx = widget.keys_.isEmpty
+        ? 0
+        : widget.startIndex.clamp(0, widget.keys_.length - 1);
+    _ensureFullForCurrent(notifyBefore: false);
   }
 
   @override
   void dispose() {
+    _fullCache.clear();
     _tc.dispose();
     super.dispose();
+  }
+
+  void _cacheFullBytes(String key, Uint8List bytes) {
+    _fullCache.remove(key);
+    while (_fullCache.length >= _fullCacheCap) {
+      _fullCache.remove(_fullCache.keys.first);
+    }
+    _fullCache[key] = bytes;
+  }
+
+  Uint8List? _resolveFull(String key) =>
+      _fullCache[key] ?? widget.fullBytesOf?.call(key);
+
+  Uint8List? _resolveDisplay(String key) =>
+      _resolveFull(key) ?? widget.bytesOf(key);
+
+  Future<void> _ensureFullForCurrent({
+    bool force = false,
+    bool notifyBefore = true,
+  }) async {
+    if (widget.keys_.isEmpty) return;
+    final key = widget.keys_[idx];
+    final fetcher = widget.fetchFull;
+    final fullReader = widget.fullBytesOf;
+    if (fetcher == null || fullReader == null) return;
+    if (_resolveFull(key) != null) return;
+    if (_loadingFull.contains(key)) return;
+    if (!force && _failedFull.contains(key)) return;
+
+    _failedFull.remove(key);
+    _loadingFull.add(key);
+    if (notifyBefore && mounted) setState(() {});
+    try {
+      final fetched = await fetcher(key);
+      if (!mounted) return;
+      if (fetched != null && fetched.isNotEmpty) {
+        _cacheFullBytes(key, fetched);
+        _failedFull.remove(key);
+      } else {
+        _failedFull.add(key);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _failedFull.add(key);
+    } finally {
+      _loadingFull.remove(key);
+      if (mounted) setState(() {});
+    }
   }
 
   void _reset() => setState(() {
@@ -88,10 +153,13 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
         _tc.value = Matrix4.identity();
       });
 
-  void _go(int delta) => setState(() {
-        idx = (idx + delta).clamp(0, widget.keys_.length - 1);
-        _reset();
-      });
+  void _go(int delta) {
+    setState(() {
+      idx = (idx + delta).clamp(0, widget.keys_.length - 1);
+      _reset();
+    });
+    _ensureFullForCurrent();
+  }
 
   void _snack(String msg) => showAppToast(context, msg, duration: const Duration(milliseconds: 1200));
 
@@ -282,7 +350,7 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
   }
 
   Widget _sheetThumb(String k) {
-    final b = widget.bytesOf(k);
+    final b = _resolveDisplay(k);
     if (b == null) {
       return const SizedBox(
           width: 44,
@@ -290,10 +358,17 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
           child: Icon(Icons.image_not_supported_outlined,
               color: Colors.white38));
     }
+    final cacheW =
+        (44 * MediaQuery.devicePixelRatioOf(context)).round().clamp(96, 512);
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
-      child:
-          Image.memory(b, width: 44, height: 44, fit: BoxFit.cover),
+      child: Image.memory(
+        b,
+        width: 44,
+        height: 44,
+        fit: BoxFit.cover,
+        cacheWidth: cacheW,
+      ),
     );
   }
 
@@ -301,7 +376,7 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
   void _pushStudio(String family, List<String> keys) {
     final items = <CompareItem>[];
     for (final k in keys) {
-      final b = widget.bytesOf(k);
+      final b = _resolveDisplay(k);
       if (b == null) {
         _snack('تعذر تحميل إحدى الصور');
         return;
@@ -346,7 +421,9 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
   @override
   Widget build(BuildContext context) {
     final key = widget.keys_.isEmpty ? null : widget.keys_[idx];
-    final bytes = key == null ? null : widget.bytesOf(key);
+    final bytes = key == null ? null : _resolveDisplay(key);
+    final loadingFull = key != null && _loadingFull.contains(key);
+    final failedFull = key != null && _failedFull.contains(key);
     final date =
         key == null || widget.dateOf == null ? '' : widget.dateOf!(key);
     final desktop = isDesktopUi(context);
@@ -438,11 +515,57 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
         child: Column(
           children: [
             Expanded(
-              child: bytes == null
-                  ? const Center(
-                      child: Text('لا صورة',
-                          style: TextStyle(color: Colors.white54)))
-                  : InteractiveViewer(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (bytes == null)
+                    Center(
+                      child: loadingFull
+                          ? const Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 24,
+                                  height: 24,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                                SizedBox(height: 10),
+                                Text(
+                                  'جاري تحميل الدقة الكاملة…',
+                                  style: TextStyle(
+                                      color: Colors.white70, fontSize: 12.5),
+                                ),
+                              ],
+                            )
+                          : failedFull
+                              ? Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      'تعذر تحميل الصورة',
+                                      style: TextStyle(color: Colors.white60),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    FilledButton.icon(
+                                      key: const Key('xv-full-retry'),
+                                      onPressed: () =>
+                                          _ensureFullForCurrent(force: true),
+                                      icon: const Icon(Icons.refresh_rounded,
+                                          size: 16),
+                                      label: const Text('إعادة المحاولة'),
+                                    ),
+                                  ],
+                                )
+                              : const Text(
+                                  'لا صورة',
+                                  style: TextStyle(color: Colors.white54),
+                                ),
+                    )
+                  else
+                    InteractiveViewer(
                       transformationController: _tc,
                       minScale: 0.5,
                       maxScale: 5,
@@ -464,12 +587,79 @@ class _XrayViewerScreenState extends State<XrayViewerScreen> {
                           colorFilter: ColorFilter.matrix(_matrix()),
                           child: RotatedBox(
                             quarterTurns: quarterTurns,
-                            child:
-                                Image.memory(bytes, gaplessPlayback: true),
+                            child: Image.memory(bytes, gaplessPlayback: true),
                           ),
                         ),
                       ),
                     ),
+                  if (bytes != null && loadingFull)
+                    Positioned(
+                      top: 10,
+                      left: 12,
+                      child: Container(
+                        key: const Key('xv-full-loading'),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: .65),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                              color: Colors.white.withValues(alpha: .16)),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.8,
+                                color: Colors.white,
+                              ),
+                            ),
+                            SizedBox(width: 6),
+                            Text(
+                              'جاري تحميل الدقة الكاملة…',
+                              style: TextStyle(
+                                  color: Colors.white, fontSize: 11),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else if (bytes != null && failedFull)
+                    Positioned(
+                      top: 10,
+                      left: 12,
+                      child: Material(
+                        color: Colors.black.withValues(alpha: .68),
+                        borderRadius: BorderRadius.circular(18),
+                        child: InkWell(
+                          key: const Key('xv-full-retry'),
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: () => _ensureFullForCurrent(force: true),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.refresh_rounded,
+                                    size: 14, color: Colors.amber.shade300),
+                                const SizedBox(width: 5),
+                                const Text(
+                                  'تعذر تحميل الأصل — إعادة',
+                                  style: TextStyle(
+                                      color: Colors.white, fontSize: 11),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
             SafeArea(
               top: false,

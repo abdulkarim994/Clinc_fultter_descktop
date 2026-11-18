@@ -34,6 +34,7 @@ library;
 
 import 'dart:async' show Timer, unawaited;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/services.dart'
@@ -195,8 +196,9 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
   /// مؤقّت تحديث خط «الآن» كل دقيقة.
   Timer? _nowTimer;
 
-  /// لحظة «الآن» المعاد رسمها دورياً.
-  DateTime _now = DateTime.now();
+  /// لحظة «الآن» المعاد رسمها دورياً — معزولة في ValueNotifier كي لا تعاد
+  /// بناء أعمدة الأيام السبعة كل دقيقة.
+  final ValueNotifier<DateTime> _now = ValueNotifier<DateTime>(DateTime.now());
 
   /// م166 — Ctrl مضغوطاً؟ (يوقف سكرول الشبكة ليصير العجلةُ تكبيراً).
   bool _ctrlDown = false;
@@ -252,7 +254,7 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
     HardwareKeyboard.instance.addHandler(_onKey);
     // تحديث خط «الآن» كل دقيقة (يُلغى في dispose — لا مؤقتٌ معلّق).
     _nowTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
+      if (mounted) _now.value = DateTime.now();
     });
   }
 
@@ -286,6 +288,7 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
     _nowTimer?.cancel();
+    _now.dispose();
     super.dispose();
   }
 
@@ -546,7 +549,7 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
                           isPast: _ymd(day).compareTo(todayStr) < 0,
                           startHour: startHour,
                           endHour: endHour,
-                          now: _now,
+                          nowListenable: _now,
                             focusedAppointmentId: _focusAppointmentId,
                             focusedAppointmentKey: _focusAppointmentKey,
                           rows: byDay[_ymd(day)] ?? const [],
@@ -998,7 +1001,7 @@ class _DayColumn extends StatefulWidget {
     this.isPast = false, // م169 — يومٌ سابق: عرضٌ مبهت فقط.
     required this.startHour,
     required this.endHour,
-    required this.now,
+    required this.nowListenable,
     required this.focusedAppointmentId,
     required this.focusedAppointmentKey,
     required this.rows,
@@ -1023,7 +1026,7 @@ class _DayColumn extends StatefulWidget {
   final bool isPast;
   final int startHour;
   final int endHour;
-  final DateTime now;
+  final ValueListenable<DateTime> nowListenable;
   final String focusedAppointmentId;
   final GlobalKey focusedAppointmentKey;
   final List<JMap> rows;
@@ -1143,7 +1146,7 @@ class _DayColumnState extends State<_DayColumn> {
             // شبح السحب — يتحرّك وحده أثناء السحب بلا إعادة بناءٍ للشبكة.
             if (_dragId != null) _dragGhost(),
             // خط «الآن» على اليوم الحالي فقط، ضمن مدى الدوام.
-            if (widget.isToday) ..._nowLine(),
+            if (widget.isToday) _nowLineOverlay(),
           ],
         ),
       );
@@ -1186,40 +1189,51 @@ class _DayColumnState extends State<_DayColumn> {
     );
   }
 
-  List<Widget> _nowLine() {
-    final nowMins = widget.now.hour * 60 + widget.now.minute;
-    if (nowMins < widget.startHour * 60 || nowMins >= widget.endHour * 60) {
-      return const [];
-    }
-    final top = _minutesToTop(nowMins);
-    return [
-      Positioned(
-        top: top - 1,
-        left: 0,
-        right: 0,
-        child: IgnorePointer(
-          child: Row(
-            children: [
-            Container(
-              width: 7,
-              height: 7,
-              decoration: const BoxDecoration(
-                color: Color(0xFFEF4444),
-                shape: BoxShape.circle,
-              ),
-            ),
-            Expanded(
-              child: Container(
-                key: const Key('appt-week-nowline'),
-                height: 2,
-                color: const Color(0xFFEF4444),
-              ),
-            ),
-            ],
-          ),
+  Widget _nowLineOverlay() {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: ValueListenableBuilder<DateTime>(
+          valueListenable: widget.nowListenable,
+          builder: (context, now, _) {
+            final nowMins = now.hour * 60 + now.minute;
+            if (nowMins < widget.startHour * 60 ||
+                nowMins >= widget.endHour * 60) {
+              return const SizedBox.shrink();
+            }
+            final top = _minutesToTop(nowMins);
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned(
+                  top: top - 1,
+                  left: 0,
+                  right: 0,
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFEF4444),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      Expanded(
+                        child: Container(
+                          key: const Key('appt-week-nowline'),
+                          height: 2,
+                          color: const Color(0xFFEF4444),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
-    ];
+    );
   }
 
   Widget _buildCard(

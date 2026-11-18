@@ -7,6 +7,9 @@
 /// وصف إجمالي (مجموع الوحدات + مجموع القيم). القيمة = قيمة المختبر.
 library;
 
+import 'dart:async';
+
+import '../../core/search/normalize.dart' show normalizeSearchName;
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/widgets/full_text_toast.dart';
 import 'package:flutter/material.dart';
@@ -68,9 +71,20 @@ class _LabsLanding extends ConsumerStatefulWidget {
 
 class _LabsLandingState extends ConsumerState<_LabsLanding> {
   final _searchCtl = TextEditingController();
+  Timer? _searchDebounce;
+  String _query = '';
+
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 250), () {
+      if (!mounted) return;
+      setState(() => _query = _searchCtl.text.trim());
+    });
+  }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchCtl.dispose();
     super.dispose();
   }
@@ -112,88 +126,99 @@ class _LabsLandingState extends ConsumerState<_LabsLanding> {
     final prosthetics =
         labsFilterByClinic(periodPros, ref.watch(labsClinicFilterProvider));
 
-    final q = _searchCtl.text.trim();
+    final q = _query;
+    final nq = normalizeSearchName(q);
     final cards = [
       for (final k in labCards(labs, prosthetics: prosthetics, month: period))
-        if (q.isEmpty || k.name.contains(q)) k,
+        if (nq.isEmpty || normalizeSearchName(k.name).contains(nq)) k,
     ];
 
-    return ListView(
+    final itemCount = 1 + (cards.isEmpty ? 1 : cards.length);
+    return ListView.builder(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 40),
-      children: [
-        Row(children: [
-           LabLogo(size: 19, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text('المختبرات — $period',
-                style: TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 14,
-                    color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900))),
-          ),
-        ]),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(
-            child: SizedBox(
-              height: 36,
-              child: TextField(
-                key: const Key('labs-search'),
-                controller: _searchCtl,
-                style: const TextStyle(fontSize: 12),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: 'بحث باسم المختبر…',
-                  prefixIcon: const Icon(Icons.search_rounded, size: 16),
-                  prefixIconConstraints:
-                      const BoxConstraints(minWidth: 30, minHeight: 30),
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10)),
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 10),
+      itemCount: itemCount,
+      itemBuilder: (context, i) {
+        if (i == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                 LabLogo(size: 19, color: (GlassColors.active(context) ? GlassColors.of(context).brandIcon : GlassColors.of(context).brand600)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('المختبرات — $period',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 14,
+                          color: (GlassColors.active(context) ? GlassColors.of(context).brandText : GlassColors.of(context).brand900))),
                 ),
-                onChanged: (_) => setState(() {}),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Material(
-            color: GlassColors.of(context).gold.withValues(alpha: .08),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-              side: BorderSide(color: GlassColors.of(context).gold.withValues(alpha: .3)),
-            ),
-            child: InkWell(
-              key: const Key('labs-print-all'),
-              borderRadius: BorderRadius.circular(10),
-              onTap:
-                  cards.isEmpty ? null : () => _printAllValues(cards, period),
-              child: SizedBox(
-                width: 38,
-                height: 36,
-                child: Icon(Icons.print_rounded,
-                    size: 16, color: GlassColors.of(context).goldDark),
-              ),
-            ),
-          ),
-        ]),
-        const SizedBox(height: 8),
-        LabsFilterBar(clinics: labsClinicsOfRows(periodPros)),
-        const SizedBox(height: 12),
-        if (cards.isEmpty)
-          Padding(
+              ]),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 36,
+                    child: TextField(
+                      key: const Key('labs-search'),
+                      controller: _searchCtl,
+                      style: const TextStyle(fontSize: 12),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: 'بحث باسم المختبر…',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 16),
+                        prefixIconConstraints:
+                            const BoxConstraints(minWidth: 30, minHeight: 30),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                        contentPadding:
+                            const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      onChanged: _onSearchChanged,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Material(
+                  color: GlassColors.of(context).gold.withValues(alpha: .08),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: BorderSide(color: GlassColors.of(context).gold.withValues(alpha: .3)),
+                  ),
+                  child: InkWell(
+                    key: const Key('labs-print-all'),
+                    borderRadius: BorderRadius.circular(10),
+                    onTap:
+                        cards.isEmpty ? null : () => _printAllValues(cards, period),
+                    child: SizedBox(
+                      width: 38,
+                      height: 36,
+                      child: Icon(Icons.print_rounded,
+                          size: 16, color: GlassColors.of(context).goldDark),
+                    ),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              LabsFilterBar(clinics: labsClinicsOfRows(periodPros)),
+              const SizedBox(height: 12),
+            ],
+          );
+        }
+        if (cards.isEmpty) {
+          return Padding(
             padding: const EdgeInsets.all(22),
             child: Center(
               child: Text('لا مختبرات مطابقة',
                   style: TextStyle(fontSize: 12.5, color: GlassColors.of(context).mut2)),
             ),
-          )
-        else
-          for (var i = 0; i < cards.length; i++) ...[
-            if (i > 0) const SizedBox(height: 8),
-            _labCard(cards[i], cur, n),
-          ],
-      ],
+          );
+        }
+        final cardIdx = i - 1;
+        return Padding(
+          padding: EdgeInsets.only(top: cardIdx > 0 ? 8 : 0),
+          child: _labCard(cards[cardIdx], cur, n),
+        );
+      },
     );
   }
 
@@ -294,9 +319,20 @@ class LabDetailScreen extends ConsumerStatefulWidget {
 
 class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
   final _searchCtl = TextEditingController();
+  Timer? _searchDebounce;
+  String _query = '';
+
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 250), () {
+      if (!mounted) return;
+      setState(() => _query = _searchCtl.text.trim());
+    });
+  }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchCtl.dispose();
     super.dispose();
   }
@@ -317,10 +353,14 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
             ref.watch(labsPeriodProsProvider(period)),
             ref.watch(labsClinicFilterProvider)),
         month: period);
-    final q = _searchCtl.text.trim();
+    final q = _query;
+    final nq = normalizeSearchName(q);
     final rows = [
       for (final r in allRows)
-        if (q.isEmpty || r.name.contains(q) || r.clinic.contains(q)) r,
+        if (nq.isEmpty ||
+            normalizeSearchName(r.name).contains(nq) ||
+            normalizeSearchName(r.clinic).contains(nq))
+          r,
     ];
     final totUnits = rows.fold<num>(0, (t, r) => t + r.units);
     final totValue = rows.fold<num>(0, (t, r) => t + r.value);
@@ -357,7 +397,7 @@ class _LabDetailScreenState extends ConsumerState<LabDetailScreen> {
                       contentPadding:
                           const EdgeInsets.symmetric(horizontal: 10),
                     ),
-                    onChanged: (_) => setState(() {}),
+                    onChanged: _onSearchChanged,
                   ),
                 ),
               ),

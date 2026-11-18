@@ -105,7 +105,7 @@ Map<String, int> _scan(RegExp pattern) {
   for (final e in Directory('lib').listSync(recursive: true)) {
     if (e is! File || !e.path.endsWith('.dart')) continue;
     final n = _countIn(e, pattern);
-    if (n > 0) out[e.path.replaceFirst('lib/', '')] = n;
+    if (n > 0) out[e.path.replaceAll('\\', '/').replaceFirst('lib/', '')] = n;
   }
   return out;
 }

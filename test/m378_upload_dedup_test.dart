@@ -230,17 +230,27 @@ void main() {
         .join('\n');
 
     test('🔴 العاملُ لا يسكّ المفتاحَ بـ`Date.now()` في مسار الرفع', () {
-      final src = live('supabase/worker/dental-xray-worker.js');
-      // م10-هـ: النطاقُ صار tenantId (للمالك = userId). السطرُ الحارسُ هو سطرُ السكّ نفسُه.
-      var i = src.indexOf(r'const key = `${tenantId}');
+      final src = live('supabase/worker/dental-xray-worker.js')
+          .replaceAll('\r\n', '\n');
+      // م10-هـ + التخزين المفرَّق: relKey من `${patientName}/${fileName}` وkey من `${tenantId}/(thumb|full)/${relKey}`.
+      final relLineIdx = src.indexOf(r'relKey = `${patientName}/${fileName}`');
+      expect(relLineIdx, isNot(-1), reason: 'سطرُ اشتقاق relKey الحتمي');
+      final relLine = src.substring(relLineIdx, src.indexOf('\n', relLineIdx));
+      expect(relLine.contains('Date.now()'), isFalse);
+      expect(relLine, contains(r'${fileName}'),
+          reason: 'والتفرّدُ يبقى: `fileName` يحمل طابعَ العميل الثابت');
+
+      var i = src.indexOf('const key = isThumbVariant');
+      if (i == -1) i = src.indexOf(r'const key = `${tenantId}');
       if (i == -1) i = src.indexOf(r'const key = `${userId}');
       expect(i, isNot(-1), reason: 'سطرُ سكِّ المفتاح');
-      final line = src.substring(i, src.indexOf('\n', i));
-      expect(line.contains('Date.now()'), isFalse,
+      final stmtEnd = src.indexOf(';', i);
+      final stmt = src.substring(i, stmtEnd > i ? stmtEnd : src.indexOf('\n', i));
+      expect(stmt.contains('Date.now()'), isFalse,
           reason: '🔴 بطابعٍ زمنيٍّ لكلِّ طلبٍ يستحيل منعُ التكرار بنيويّاً: '
               'رفعتان لنفس البايتات كائنان مختلفان دائماً.');
-      expect(line, contains(r'${fileName}'),
-          reason: 'والتفرّدُ يبقى: `fileName` يحمل طابعَ العميل الثابت');
+      expect(
+          stmt.contains(r'${relKey}') || stmt.contains(r'${fileName}'), isTrue);
     });
 
     test('🔴 النيّةُ تُكتب **قبل** `await remote.upload` لا بعده', () {

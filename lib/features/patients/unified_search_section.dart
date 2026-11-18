@@ -27,6 +27,8 @@ import '../../app/providers.dart'
         syncEngineProvider;
 import '../../core/search/normalize.dart' show normalizeSearchName;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+import '../../widgets/app_skeleton.dart'
+    show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
 import '../../data/search/patient_search_session.dart';
 import '../../data/sync/feature_flags.dart' show isColdNameSearchEnabled;
 import '../../data/sync/transport.dart'
@@ -226,24 +228,20 @@ class _UnifiedSearchServerSectionState
             ),
           ),
         if (s.loadingFirstPage && serverOnly.isEmpty)
-          Padding(
+          AppSkeletonGate(
             key: const Key('server-search-loading'),
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'جارٍ البحث في الخادم…',
-                  style: TextStyle(fontSize: 11.5, color: muted),
-                ),
-              ],
+            isLoading: true,
+            hasData: false,
+            delay: const Duration(milliseconds: 180),
+            placeholderHeight: 244,
+            skeletonBuilder: (_) => const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: AppSkeleton(
+                variant: AppSkeletonVariant.searchRow,
+                itemCount: 4,
+              ),
             ),
+            builder: (_) => const SizedBox.shrink(),
           ),
         if (s.failure != null)
           Padding(

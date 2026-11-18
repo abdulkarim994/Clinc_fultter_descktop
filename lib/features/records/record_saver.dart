@@ -11,10 +11,11 @@
 library;
 
 import '../../core/file_code.dart' show normalizeFileCode;
-import '../../core/money.dart' show quantize;
+import '../../core/money.dart' show fromCents, quantize, shareCents, toCents;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
+import '../../data/audit/audit_trail.dart' show recordAudit;
 import '../../data/db/local_db.dart' show LocalDb;
 import '../../data/rates/rate_snapshot.dart';
 import '../../data/repositories/repositories.dart';
@@ -397,6 +398,15 @@ String? validateRecordInput(SaveRecordInput f) {
   return (rowId: rowId, pid: rowId);
 }
 
+/// Preflight input + patient/file_code identity guard before opening an outer
+/// write transaction (preserves zero-transaction / zero-write guarantee on
+/// rejected edits).
+void preflightSaveRecord(Repositories repos, SaveRecordInput f) {
+  final err = validateRecordInput(f);
+  if (err != null) throw ArgumentError(err);
+  _newVisitIdentity(repos, f);
+}
+
 SaveRecordResult saveNewRecord(
   Repositories repos,
   JMap config,
@@ -465,8 +475,10 @@ SaveRecordResult saveNewRecord(
       );
       final pct = jsNumOr0(prosSnap['doctorPct']);
       // الحصّتان بالقروش الصحيحة، والعيادة بالطرح ⇒ مجموعهما = net بالضبط.
-      final docShare = quantize(net * (pct / 100));
-      final clinShare = net - docShare;
+      final netC = toCents(net);
+      final docC = shareCents(netC, pct);
+      final docShare = fromCents(docC);
+      final clinShare = fromCents(netC - docC);
       repos.prosthetics.upsertLocal({
         'id': entryId,
         'createdBy': ?staffCreatedBy(), // م120 — هوية المُدخِل
@@ -508,12 +520,18 @@ SaveRecordResult saveNewRecord(
           jsNumOr0(f.firstPay).clamp(0, amount.toDouble()),
         );
         debtId = genId();
-        final toLab = firstPay < lab ? firstPay : lab;
-        final toProfit = firstPay - toLab;
-        final initRem = (amount - firstPay) > 0
-            ? quantize(amount - firstPay)
-            : 0.0;
-        final isFull = initRem <= 0.01;
+        final firstPayC = toCents(firstPay);
+        final labC = toCents(lab);
+        final toLabC = firstPayC < labC ? firstPayC : labC;
+        final toProfitC = firstPayC - toLabC;
+        final toLab = fromCents(toLabC);
+        final firstDocAmt = toProfitC > 0
+            ? fromCents(shareCents(toProfitC, pct))
+            : 0;
+        final amountC = toCents(amount);
+        final initRemC = amountC > firstPayC ? amountC - firstPayC : 0;
+        final initRem = fromCents(initRemC);
+        final isFull = initRemC <= 1;
         final installments = <JMap>[];
         String? firstPayRecId;
         if (firstPay > 0) {
@@ -522,6 +540,7 @@ SaveRecordResult saveNewRecord(
             'id': genId(),
             'createdBy': ?staffCreatedBy(), // م120
             'amount': firstPay,
+            'docAmount': firstDocAmt,
             'date': f.date,
             'incomeDate': ?incomeDay,
             'payment': f.payment,
@@ -548,7 +567,7 @@ SaveRecordResult saveNewRecord(
           'paidAmount': firstPay,
           'paid_amount': firstPay,
           'remaining': initRem,
-          'doctorEarned': toProfit > 0 ? quantize(toProfit * (pct / 100)) : 0,
+          'doctorEarned': firstDocAmt,
           'payment': f.payment,
           'clinic': f.clinic,
           'clinic_id': f.clinic,
@@ -573,7 +592,7 @@ SaveRecordResult saveNewRecord(
             'amount': firstPay,
             '_fullAmount': firstPay,
             '_labAmount': toLab,
-            '_docAmount': toProfit > 0 ? quantize(toProfit * (pct / 100)) : 0,
+            '_docAmount': firstDocAmt,
             '_rateSnapshot': prosSnap,
             'clinic': f.clinic,
             'clinic_id': f.clinic,
@@ -634,10 +653,11 @@ SaveRecordResult saveNewRecord(
           jsNumOr0(f.firstPay).clamp(0, amount.toDouble()),
         );
         debtId = genId();
-        final initRem = (amount - firstPay) > 0
-            ? quantize(amount - firstPay)
-            : 0.0;
-        final isFull = initRem <= 0.01;
+        final amountC = toCents(amount);
+        final firstPayC = toCents(firstPay);
+        final initRemC = amountC > firstPayC ? amountC - firstPayC : 0;
+        final initRem = fromCents(initRemC);
+        final isFull = initRemC <= 1;
         final installments = <JMap>[];
         String? firstPayRecId;
         if (firstPay > 0) {
@@ -833,6 +853,19 @@ SaveRecordResult saveNewRecord(
           : prevVisit,
       'patient_id': ?pid,
     });
+    recordAudit(
+      repos.db,
+      action: 'record.add',
+      entity: ip ? 'prosthetics' : 'records',
+      entityId: entryId,
+      detail: {
+        'amount': amount,
+        'isPros': ip ? 1 : 0,
+        'isDebt': f.isDebt ? 1 : 0,
+        'service': f.service,
+        'clinic': f.clinic,
+      },
+    );
   }); // repos.db.transaction
 
   // م75 — العودة التلقائية (قرار المالك): مريض مؤرشف حصل على معالجة/تركيبة

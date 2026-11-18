@@ -15,6 +15,7 @@
 ///      UNCHANGED (never read live settings here).
 library;
 
+import '../../../core/money.dart' show fromCents, shareCents, toCents;
 import '../../../core/utils/js_compat.dart';
 
 typedef DomainRow = Map<String, Object?>;
@@ -31,11 +32,12 @@ DomainRow recomputeProsthetics(DomainRow row) {
   final pct = snapPct.clamp(0, 100);
   // م67 — نفس علّة الديون: التركيبة قد تحمل الإجمالي في العمود total_amount
   // وحده (صفوف Vue القديمة). القيمة الطازجة `total` أولاً ثم العمود ملاذاً.
-  final total = jsNumOr0(row['total'] ?? row['total_amount']);
-  final labValue = jsNumOr0(row['labValue']);
-  final profit = total - labValue;
-  final doctorShare = jsRound(profit * (pct / 100));
-  final clinicShare = profit - doctorShare;
+  final totalC = toCents(row['total'] ?? row['total_amount']);
+  final labC = toCents(row['labValue']);
+  final profitC = totalC - labC;
+  final docC = shareCents(profitC, pct);
+  final doctorShare = fromCents(docC);
+  final clinicShare = fromCents(profitC - docC);
   // Idempotent: already consistent → same reference (no churn).
   if (_numEq(row['doctorShare'], doctorShare) &&
       _numEq(row['clinicShare'], clinicShare)) {
@@ -44,11 +46,11 @@ DomainRow recomputeProsthetics(DomainRow row) {
   return {...row, 'doctorShare': doctorShare, 'clinicShare': clinicShare};
 }
 
-List<Map> _activeInstallments(Object? arr) {
+List<Map> activeInstallments(Object? arr) {
   if (arr is! List) return const [];
   return [
     for (final el in arr)
-      if (el is Map && jsNumber(el['_deleted']) != 1) el,
+      if (el is Map && !jsTruthy(el['_deleted'])) el,
   ];
 }
 
@@ -58,32 +60,57 @@ List<Map> _activeInstallments(Object? arr) {
 /// Status thresholds mirror DebtsTab.vue EXACTLY: remaining<=0.01 → paid
 /// (remaining clamped to 0), else paidAmount>0.01 → partial, else unpaid.
 DomainRow recomputeDebts(DomainRow row) {
-  final items = _activeInstallments(row['installments']);
-  final paid = items.fold<double>(0, (s, el) => s + jsNumOr0(el['amount']));
+  final rawInsts = row['installments'];
+  final items = activeInstallments(rawInsts);
+  var paidC = 0;
+  for (final el in items) {
+    paidC += toCents(el['amount']);
+  }
+  final paid = fromCents(paidC);
   // دفعة أول/ب (م67) — أضيف `total_amount` (العمود الحقيقي) إلى سلسلة قراءة
   // الإجمالي. كانت تقرأ total ?? totalAmount فقط، فدينٌ كتبه تطبيق Vue القديم
   // بالإجمالي في العمود snake_case وحده كان يُعاد حسابه إلى إجمالي صفر ⇒
   // متبقٍ صفر ⇒ حالة «مسدَّد» — دين يُشطب بصمت. الترتيب يقدّم القيم الطازجة
   // (camelCase التي يعدّلها منطق الأعمال) ثم العمود كملاذ للصفوف القديمة.
-  final total = jsNumOr0(row['total'] ?? row['totalAmount'] ?? row['total_amount']);
-  var remaining = (total - paid) > 0 ? (total - paid) : 0.0;
+  final totalC = toCents(row['total'] ?? row['totalAmount'] ?? row['total_amount']);
+  var remC = totalC > paidC ? totalC - paidC : 0;
   String status;
-  if (remaining <= 0.01) {
-    remaining = 0;
+  if (remC <= 1) {
+    remC = 0;
     status = 'paid';
-  } else if (paid > 0.01) {
+  } else if (paidC > 1) {
     status = 'partial';
   } else {
     status = 'unpaid';
   }
+  final remaining = fromCents(remC);
   final isPros = row['type'] == 'prosthetic';
-  final labValue = jsNumOr0(row['labValue']);
-  final labPaid = isPros ? (labValue < paid ? labValue : paid) : row['labPaid'];
+  final labC = toCents(row['labValue']);
+  final labPaid = isPros
+      ? fromCents(labC < paidC ? labC : paidC)
+      : row['labPaid'];
+  num? nextDoctorEarned;
+  if (isPros) {
+    if (items.isNotEmpty && items.every((el) => el['docAmount'] != null)) {
+      var docC = 0;
+      for (final el in items) {
+        docC += toCents(el['docAmount']);
+      }
+      nextDoctorEarned = fromCents(docC);
+    } else if (items.isEmpty &&
+        rawInsts is List &&
+        rawInsts.isNotEmpty &&
+        rawInsts.whereType<Map>().any((el) => el['docAmount'] != null)) {
+      nextDoctorEarned = 0;
+    }
+  }
   // Idempotent: already consistent → same reference.
   final same = _numEq(row['paidAmount'], paid) &&
       _numEq(row['remaining'], remaining) &&
       row['status'] == status &&
-      (!isPros || _numEq(row['labPaid'], labPaid as num));
+      (!isPros || _numEq(row['labPaid'], labPaid as num)) &&
+      (nextDoctorEarned == null ||
+          _numEq(row['doctorEarned'], nextDoctorEarned));
   if (same) return row;
   final out = <String, Object?>{
     ...row,
@@ -91,7 +118,10 @@ DomainRow recomputeDebts(DomainRow row) {
     'remaining': remaining,
     'status': status,
   };
-  if (isPros) out['labPaid'] = labPaid;
+  if (isPros) {
+    out['labPaid'] = labPaid;
+    if (nextDoctorEarned != null) out['doctorEarned'] = nextDoctorEarned;
+  }
   return out;
 }
 

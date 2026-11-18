@@ -11,7 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/utils/js_compat.dart' show getCurrentDate;
+import '../../core/utils/js_compat.dart' show getCurrentDate, jsNumOr0;
 import '../../core/utils/uid.dart' show genId;
 import '../../data/audit/audit_trail.dart' show recordAudit;
 import 'expense_paged_list.dart';
@@ -27,8 +27,7 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../settings/readonly_notice.dart' show blockedByReadOnly;
 
 String _money(num v) => v.toStringAsFixed(2);
-double _numOf(Object? v) =>
-    v is num ? v.toDouble() : (double.tryParse('${v ?? ''}') ?? 0);
+double _numOf(Object? v) => jsNumOr0(v);
 
 class ExpenseListSection extends ConsumerWidget {
   const ExpenseListSection(
@@ -192,7 +191,7 @@ class ExpenseListSection extends ConsumerWidget {
             FilledButton(
               key: const Key('exp-save'),
               onPressed: () {
-                final amt = double.tryParse(amountC.text.trim()) ?? 0;
+                final amt = jsNumOr0(amountC.text.trim());
                 if (amt <= 0) {
                   setLocal(() => error = 'أدخل مبلغاً أكبر من صفر');
                   return;
@@ -206,7 +205,7 @@ class ExpenseListSection extends ConsumerWidget {
       ),
     );
     if (ok != true) return;
-    final amt = double.tryParse(amountC.text.trim()) ?? 0;
+    final amt = jsNumOr0(amountC.text.trim());
     if (amt <= 0) return;
     final repos = ref.read(reposProvider);
     // م117 — مصروفٌ بتاريخ يومٍ مقفول؟ تنبيه ومتابعة بالتأكيد فقط.

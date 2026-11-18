@@ -866,13 +866,13 @@ class FakeSyncServer
       final nn = normalizeSearchName(name);
       final np = normalizeSearchPhone('${r.payload['phone'] ?? ''}');
       final fc = normalizeSearchFileCode(fileCode);
-      PatientSearchRow mk(int bucket) => PatientSearchRow(
+      PatientSearchRow mk(int bucket, [String? sortKey]) => PatientSearchRow(
             id: id,
             name: name,
             fileCode: fileCode,
             clinicId: '${r.clinicId ?? ''}',
             bucket: bucket,
-            sortKey: nn,
+            sortKey: sortKey ?? nn,
           );
       final nameHit = nq.isNotEmpty && nn.contains(nq);
       final phoneHit = isPhone && np.contains(dq);
@@ -893,12 +893,19 @@ class FakeSyncServer
         ranked.add(mk(bucket));
       } else if (nq.runes.length >= 3) {
         final sim = trigramSimilarity(nn, nq);
-        if (sim >= 0.3) fuzzy.add((sim: sim, row: mk(3)));
+        if (sim >= 0.3) {
+          final inv = (1000000 - (sim * 1000000).round().clamp(0, 1000000))
+              .toString()
+              .padLeft(7, '0');
+          fuzzy.add((sim: sim, row: mk(3, '$inv:$nn')));
+        }
       }
     });
     fuzzy.sort((a, b) {
       final s = b.sim.compareTo(a.sim);
-      return s != 0 ? s : a.row.id.compareTo(b.row.id);
+      if (s != 0) return s;
+      final k = a.row.sortKey.compareTo(b.row.sortKey);
+      return k != 0 ? k : a.row.id.compareTo(b.row.id);
     });
     final all = <PatientSearchRow>[
       ...ranked,
