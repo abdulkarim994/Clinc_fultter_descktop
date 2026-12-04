@@ -28,8 +28,7 @@ import 'money_snapshot_sync.dart';
 import '../../core/error_log.dart' show recordError;
 import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/sync/context.dart' show SyncContext;
-import '../../data/sync/money_coverage.dart'
-    show moneyCoverage, moneyMonthsFetchedHook;
+import '../../data/sync/money_coverage.dart' show moneyCoverage;
 import '../../data/sync/space_maintenance.dart' show evictedIndex;
 import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
 import '../appointments/appointments_tab.dart' show apptRevProvider;
@@ -258,27 +257,12 @@ List<String> localOldMoneyMonths(LocalDb db, MoneySnapshotService svc) {
 }
 
 /// T1 — مجهولةُ العضوية ⇒ مسموح؛ يُتخطّى العضوُ المعروفُ فقط.
+/// (تبقى للاختبارات وتوصيف السياسة؛ لم يعد في الإنتاج رافعٌ من العميل.)
 bool snapshotUploadAllowed(Membership? m) => m == null || !m.isMember;
 
-/// الرافعُ: للمالك المؤكَّد وحده؛ ≤ 6 أشهر كلَّ ≥ 5 دقائق.
-final moneySnapshotUploaderProvider = Provider<MoneySnapshotUploader>((ref) {
-  final svc = ref.watch(moneySnapshotServiceProvider);
-  final up = MoneySnapshotUploader(
-    ctx: ref.watch(syncContextProvider),
-    service: svc,
-    pct: () => moneyDoctorPct(ref),
-    // T1 — «العضويةُ مجهولة» مسموحٌ؛ يُتخطّى فقط العضوُ المعروف (الخادمُ
-    // يرفض غيرَ المالك على أيّ حال).
-    isOwner: () => snapshotUploadAllowed(ref.read(membershipProvider).membership),
-    monthsProvider: () => localOldMoneyMonths(ref.read(reposProvider).db, svc),
-  );
-  // T1 — بعد جلبِ شهرٍ قديمٍ عند الطلب: ارفعه قريباً.
-  moneyMonthsFetchedHook = (_) => up.runSoon();
-  ref.onDispose(() {
-    if (moneyMonthsFetchedHook != null) moneyMonthsFetchedHook = null;
-  });
-  return up;
-});
+// 0134 — أُزيل رافعُ اللقطات من العميل: البناءُ صار على الخادم عبر pg_cron
+// (build_money_snapshots)، والعميلُ يقرأ get_money_snapshots فقط. سببُ الإزالة:
+// الرفعُ كان يفشل دائماً بسقف 8 ثوانٍ مقابل 21–30 ثانية، فيُعاد كلَّ دورة.
 
 /// تقريرُ سنةٍ مخدومٌ + صفوفُ عياداتها.
 typedef YearProfitView = ({
