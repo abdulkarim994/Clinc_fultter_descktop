@@ -567,7 +567,7 @@ List<String> ftsStatements() {
 /// ثابتُ نسخةِ الحساب. يُرفع عند أيِّ تغييرِ صيغةٍ في profits_logic /
 /// treasury_logic / month_stats فتسقط كلُّ اللقطاتِ القديمة (تُعدّ قديمة).
 /// (يُقرأ أيضاً في [MoneySnapshotService] — مصدرٌ واحد.)
-const int kMoneySnapshotCalcVersion = 1;
+const int kMoneySnapshotCalcVersion = 2;
 
 /// جدولا اللقطات + محفِّزاتُ الإبطال. **تُشغَّل بعد الهجرات** (أعمدةُ
 /// `records.payment/debtId` الساخنة تُضاف بالهجرة، ومحفّزٌ يشير إلى عمودٍ
