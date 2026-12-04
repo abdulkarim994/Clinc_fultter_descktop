@@ -1,12 +1,14 @@
--- 0135 rollback: explicit pre-0135 definitions (compute/builder: 0134; get: 0131).
--- Deliberately restores the legacy ACL/behavior, including its known integrity
--- limitations. Use only as an operational rollback, not as a reconciliation.
--- Remove ONLY derived v2 snapshots; never modify/delete source financial rows
--- or relabel v2 as v1. New clients must fetch raw rows when v1 is returned.
+-- 0135 rollback: REPOSITORY pre-0135 v1 (compute/builder: 0134; get: 0131).
+-- NOT the live-only optimized v2 definitions/ACLs; DO NOT blindly run in production.
+-- Production requires separately approved live definitions/ACL backup, restored
+-- staging tests and performance validation. This is not reconciliation/readiness.
+-- Deliberately restores repository legacy permissions and integrity limitations.
+-- Remove ONLY derived v3; preserve historical v1/deployed v2 rows unchanged.
+-- Never modify/delete source rows or relabel snapshots. Clients must use raw data.
 begin;
 set local lock_timeout = '10s';
 
-delete from public.money_month_snapshots where calc_version = 2;
+delete from public.money_month_snapshots where calc_version = 3;
 
 -- Restore 0132 m_pct, retaining the 0133 search-path/ACL hardening. The shared
 -- amount parser m_js was never changed. Remove the rate-only seam afterwards.

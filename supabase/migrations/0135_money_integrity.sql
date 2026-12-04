@@ -1,10 +1,11 @@
--- 0135 — server-only money snapshots, calculation/provenance boundary v2.
--- Historical v1 rows are NOT relabelled. Source financial rows are never changed.
+-- 0135 — server-only money snapshots, calculation/provenance boundary v3.
+-- Historical v1/deployed v2 are NOT relabelled. Source rows are never changed.
 -- Rollback: supabase/rollback/0135_money_integrity.sql
 begin;
 set local lock_timeout = '10s';
 
--- After this revocation, built_by IS NULL + calc_version=2 denotes server output.
+-- v2 already exists in deployed SQL with legacy write/download permissions.
+-- After this revocation, built_by IS NULL + calc_version=3 denotes server output.
 -- Keep the legacy RPC definition for compatibility/rollback, not client execution.
 revoke all on function public.upsert_money_snapshots(text, text, jsonb)
   from public, anon, authenticated;
@@ -407,7 +408,7 @@ begin
                               'ord', o.ord) as fields
       from clinic_ord o
   )
-  select o.clinic_key, p_month, 2, o.fields, pr.uses_fb, p_doctor_pct
+  select o.clinic_key, p_month, 3, o.fields, pr.uses_fb, p_doctor_pct
     from out_rows o
    cross join probe pr
    where v_clinics is null
@@ -453,7 +454,7 @@ begin
              from public.money_month_snapshots s0
             where s0.user_id = v_tenant
               and s0.month = any (p_months)
-              and s0.calc_version = 2
+              and s0.calc_version = 3
               and s0.built_by is null
               and (v_clinics is null
                    or (s0.clinic_key like 'c:%'
@@ -466,8 +467,8 @@ begin
        where s.user_id = v_tenant
          and s.month = m
          and s.fp = v_fp
-          and s.calc_version = 2
-          and s.built_by is null
+         and s.calc_version = 3
+         and s.built_by is null
          and (v_clinics is null
               or (s.clinic_key like 'c:%'
                   and substr(s.clinic_key, 3) = any (v_clinics)));
@@ -579,7 +580,7 @@ begin
       perform set_config('request.jwt.claim.role', v_role, true);
       perform set_config('request.jwt.claims', v_claims, true);
 
-      if v_rows is null or not v_rows @> '[{"clinic_key":"*","calc_version":2}]'::jsonb then
+      if v_rows is null or not v_rows @> '[{"clinic_key":"*","calc_version":3}]'::jsonb then
         raise exception 'incomplete server money computation';
       end if;
       -- Skip only an EXACT valid server-built set, not merely an intact '*'.

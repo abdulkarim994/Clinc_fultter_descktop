@@ -18,7 +18,7 @@ import 'transport.dart' show ServerSnapshotRow;
 
 typedef _P = Map<String, Object?>;
 
-const int kFakeComputeCalcVersion = 2;
+const int kFakeComputeCalcVersion = 3;
 
 // ── JS-semantics (من وصف m_* في SQL) ────────────────────────────────────
 

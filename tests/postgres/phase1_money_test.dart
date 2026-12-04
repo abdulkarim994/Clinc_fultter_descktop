@@ -241,6 +241,7 @@ void main() {
         reason: '$m pct=$pct $key uses_fallback',
       );
       expect(row['month'], m);
+      expect(row['calc_version'], kMoneySnapshotCalcVersion);
       expect(num.parse('${row['doctor_pct']}'), pct);
     }
   }
@@ -624,11 +625,16 @@ void main() {
   );
 
   test(
-    'calc version 2 is emitted, historical version 1 is not relabelled',
+    'version boundary emits current3, historical version1 is not relabelled',
     () async {
-      expect(kMoneySnapshotCalcVersion, 2);
+      expect(kMoneySnapshotCalcVersion, 3);
       await put('records', record('r'));
-      expect((await compute(0)).every((r) => r['calc_version'] == 2), true);
+      expect(
+        (await compute(
+          0,
+        )).every((r) => r['calc_version'] == kMoneySnapshotCalcVersion),
+        true,
+      );
       await pg.query('reset role');
       await pg.query(
         "insert into money_month_snapshots(user_id,clinic_key,month,calc_version,fields,fp,built_by) "
@@ -656,7 +662,7 @@ void main() {
           'select public.build_money_snapshots(1)',
           'select * from public.money_month_snapshots',
           "insert into public.money_month_snapshots(user_id,clinic_key,month,calc_version,fields,fp,built_by) "
-              "values ('$owner','*','2024-01',2,'{}','x',null)",
+              "values ('$owner','*','2024-01',$kMoneySnapshotCalcVersion,'{}','x',null)",
         ]) {
           final result = await pg.send({'action': 'query', 'sql': sql});
           expect(result['code'], '42501', reason: '$role $sql $result');
@@ -684,13 +690,13 @@ void main() {
   );
 
   test(
-    'downloads reject client-built version2 and server-built version1, accept only current server provenance',
+    'downloads reject client-built current version and server-built version1, accept only current server provenance',
     () async {
       await put('records', record('r'));
       await pg.query(
         "insert into money_month_snapshots(user_id,clinic_key,month,calc_version,fields,fp,built_by) "
-        "select \$1,'*',\$2,2,'{}',fp,\$1 from money_month_fp(\$1,\$2)",
-        [owner, month],
+        "select \$1,'*',\$2,\$3,'{}',fp,\$1 from money_month_fp(\$1,\$2)",
+        [owner, month, kMoneySnapshotCalcVersion],
       );
       expect(await downloads(), isEmpty);
       await pg.query('reset role');
@@ -701,7 +707,42 @@ void main() {
       await build();
       final rows = await downloads();
       expect(rows.map((r) => r['clinic_key']).toSet(), {'*', 'c:A'});
-      expect(rows.every((r) => r['calc_version'] == 2), true);
+      expect(
+        rows.every((r) => r['calc_version'] == kMoneySnapshotCalcVersion),
+        true,
+      );
+    },
+  );
+
+  test(
+    'version boundary denies server-built deployed2 and leaves historical rows unchanged',
+    () async {
+      await config({'doctorPct': 0});
+      await put('records', record('r'));
+      final result = await build();
+      expect(result['notices'], isEmpty, reason: '$result');
+      // Keep every genuine field, current fingerprint and server provenance;
+      // only the old version makes these rows untrusted.
+      for (final legacyVersion in [1, 2]) {
+        await pg.query('reset role');
+        await pg.query('update money_month_snapshots set calc_version=\$1', [
+          legacyVersion,
+        ]);
+        final before = await pg.query(
+          'select * from money_month_snapshots order by clinic_key',
+        );
+        expect(before, hasLength(2));
+        expect(before.every((r) => r['built_by'] == null), true);
+        expect(await downloads(), isEmpty, reason: 'legacy$legacyVersion');
+        await pg.query('reset role');
+        expect(
+          await pg.query(
+            'select * from money_month_snapshots order by clinic_key',
+          ),
+          before,
+          reason: 'reject, never relabel or delete legacy$legacyVersion',
+        );
+      }
     },
   );
 
@@ -910,6 +951,7 @@ void main() {
       );
       for (final change in [
         'calc_version=1',
+        'calc_version=2',
         'uses_fallback=false',
         'doctor_pct=50',
         "fp='stale'",
@@ -1123,20 +1165,31 @@ void main() {
   );
 
   test(
-    'rollback explicitly restores old definitions without source loss; reapply rebuilds version2',
+    'version boundary rollback preserves legacy1/deployed2 without source loss; reapply rebuilds current3',
     () async {
       await config({'doctorPct': 0});
       await put('records', record('a'));
       await build();
       await pg.query('reset role');
-      await pg.query(
-        "insert into money_month_snapshots(user_id,clinic_key,month,calc_version,fields,fp,built_by) "
-        "select \$1,'c:legacy','2023-12',1,'{}',fp,\$1 from money_month_fp(\$1,'2023-12')",
-        [owner],
-      );
+      for (final (version, m) in [(1, '2023-11'), (2, '2023-12')]) {
+        await pg.query(
+          'insert into money_month_snapshots(user_id,clinic_key,month,calc_version,fields,fp,built_by) '
+          'select \$1,\$2,\$3,\$4,\$5::jsonb,fp,\$6::uuid from money_month_fp(\$1,\$3)',
+          [
+            owner,
+            'c:legacy$version',
+            m,
+            version,
+            jsonEncode({'legacy': version}),
+            version == 2 ? null : owner,
+          ],
+        );
+      }
       final legacy = await pg.query(
-        "select * from money_month_snapshots where calc_version=1",
+        'select * from money_month_snapshots where month <> \$1 order by month,clinic_key',
+        [month],
       );
+      expect(legacy.map((r) => r['calc_version']).toList(), [1, 2]);
       final source = await pg.query(
         'select * from sync_rows order by entity,id',
       );
@@ -1147,19 +1200,24 @@ void main() {
         source,
       );
       expect(
-        await pg.query('select * from money_month_snapshots'),
+        await pg.query(
+          'select * from money_month_snapshots order by month,clinic_key',
+        ),
         legacy,
-        reason: 'delete only derived v2, preserve historical v1 unchanged',
+        reason: 'delete only derived v3, preserve legacy1/deployed2 unchanged',
       );
       expect(
         await downloads(),
         isEmpty,
-        reason: 'v2 rows were removed, not relabelled',
+        reason: 'v3 rows were removed, not relabelled',
       );
       expect(
-        (await downloads(months: ['2023-12'])).single['clinic_key'],
-        'c:legacy',
-        reason: 'legacy get definition accepts historical client provenance',
+        (await downloads(
+          months: ['2023-11', '2023-12'],
+        )).map((r) => r['clinic_key']).toSet(),
+        {'c:legacy1', 'c:legacy2'},
+        reason:
+            'repository legacy get accepts both historical versions/provenances',
       );
       expect((await compute(0)).every((r) => r['calc_version'] == 1), true);
       await pg.query('reset role');
@@ -1185,7 +1243,10 @@ void main() {
       await build();
       final current = await downloads();
       expect(current.map((r) => r['clinic_key']).toSet(), {'*', 'c:A'});
-      expect(current.every((r) => r['calc_version'] == 2), true);
+      expect(
+        current.every((r) => r['calc_version'] == kMoneySnapshotCalcVersion),
+        true,
+      );
       await identity(owner);
       expect(
         (await pg.send({
