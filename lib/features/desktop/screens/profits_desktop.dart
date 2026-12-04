@@ -17,7 +17,6 @@ import 'package:flutter_riverpod/legacy.dart';
 import '../../../app/providers.dart';
 import '../../../core/money.dart' show fromCents, toCents;
 import '../../../core/theme/app_theme.dart';
-import '../../../core/utils/js_compat.dart';
 import '../../appointments/appointments_tab.dart' show apptRevProvider;
 import '../../finance/finance_screen.dart'
     show financeRevProvider, financeSectionAllowed;
@@ -25,7 +24,7 @@ import '../../finance/profits_logic.dart';
 import '../../finance/profits_section.dart'
     show buildHybridYearView, frozenClinicProfitRows;
 import '../../finance/money_snapshots.dart'
-    show MonthMoney, MoneySource, YearServe;
+    show MonthMoney, MoneySource, YearServe, moneyDoctorPctOf;
 import '../../finance/money_snapshot_serving.dart'
     show
         moneySnapshotServiceProvider,
@@ -87,8 +86,7 @@ class _DesktopProfitsScreenState
     // م180 — ميزة النسب: مطفأة ⇒ نسبة الطبيب الحية صفر (السجلات القديمة
     // بلقطاتها المجمّدة لا تتأثر) وتختفي أعمدة الحصص من كل الجداول.
     final ratesOn = ref.watch(ratesEnabledProvider);
-    final doctorPct =
-        ratesOn ? jsNumOr0(jsOr(cfg['doctorPct'], 50)) : 0;
+    final doctorPct = moneyDoctorPctOf(cfg, ratesOn);
     final years = ref.watch(profitYearsProvider);
     if (!years.contains(selectedYear)) selectedYear = years.first;
 

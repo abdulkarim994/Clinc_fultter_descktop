@@ -52,6 +52,7 @@ import '../../core/utils/js_compat.dart';
 import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/db/schema_sql.dart'
     show kMoneySnapshotCalcVersion, moneySnapshotTriggerNames;
+import '../../data/rates/rate_snapshot.dart' show resolveDoctorPct;
 import '../../data/sync/local_window.dart'
     show MonthSnapshotPort, kWindowEntities, windowFetchedKeys;
 import '../../data/sync/transport.dart'
@@ -857,9 +858,10 @@ String _nextMonth(String month) {
 }
 
 /// نسبةُ الطبيب كما تحسبها شاشةُ الأرباح (مصدرٌ واحدٌ للمُخلي والشاشات):
-/// ميزةُ النِّسب مطفأةٌ ⇒ 0، وإلا `doctorPct` (الافتراضي 50).
+/// ميزةُ النِّسب مطفأةٌ ⇒ 0، وإلا [resolveDoctorPct] (الافتراضي 50).
+/// [ratesOn] هو المرجع الصريح للميزة، حتى إن اختلف عن العلم داخل [cfg].
 num moneyDoctorPctOf(Map<String, Object?> cfg, bool ratesOn) =>
-    ratesOn ? jsNumOr0(jsOr(cfg['doctorPct'], 50)) : 0;
+    resolveDoctorPct({...cfg, 'ratesEnabled': ratesOn});
 
 
 /// م82 — محوّلُ [MoneySnapshotService] إلى منفذ طبقة البيانات (للمُخلي).
