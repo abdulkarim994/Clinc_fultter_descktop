@@ -102,8 +102,6 @@ import '../features/records/tooth_notation.dart'
 import '../features/auth/account_admin.dart';
 import '../features/patients/audit_trail.dart' show AuditAction, recordAudit;
 import '../features/finance/finance_screen.dart' show financeRevProvider;
-import '../features/finance/money_snapshot_serving.dart'
-    show moneySnapshotUploaderProvider;
 // مراجعة wave B — فلترا المختبرات (الفترة/العيادة) حالةٌ تخصّ الحساب.
 import '../features/labs/labs_scoped.dart'
     show labsClinicFilterProvider, labsPeriodYearProvider;
@@ -974,11 +972,8 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
         inWindowCallback = false;
       }
     }
-    // R2 — رفعُ لقطات المال القديمة (مالكٌ فقط، ≤ 6 أشهر كلَّ ≥ 5 دقائق،
-    // لا ينتظره أحد ولا يرمي).
-    try {
-      ref.read(moneySnapshotUploaderProvider).maybeRun();
-    } catch (_) {/* أفضلُ جهد */}
+    // R2 — لقطاتُ المال تُبنى على الخادم (pg_cron، هجرة 0134)؛ لم يعد العميلُ
+    // يرفعها، فلا دورةَ فاشلةَ تُعاد في كل مزامنة.
     // م-عزل — تجديد العضوية بعد كل مزامنةٍ ناجحة (بحدّ 12 ساعة داخله).
     // لا يرمي ولا ينتظره أحد.
     unawaited(ref.read(membershipProvider.notifier).renewIfDue());
