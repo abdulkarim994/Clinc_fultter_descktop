@@ -194,15 +194,22 @@ void main() {
     String uid = owner,
   }) async {
     await identity(uid);
-    return pg.query('select * from public.compute_money_month(\$1,\$2)', [
-      m,
-      pct,
-    ]);
+    final result = await pg.send({
+      'action': 'query',
+      'sql': 'select * from public.compute_money_month(\$1,\$2)',
+      'params': [m, pct],
+    });
+    expect(result.containsKey('error'), false, reason: '$m pct=$pct $result');
+    expect(result['notices'], isEmpty, reason: '$m pct=$pct $result');
+    return (result['rows'] as List)
+        .cast<Map>()
+        .map((r) => r.cast<String, Object?>())
+        .toList();
   }
 
-  Future<void> parity(num pct, {String m = month}) async {
+  Future<void> parity(num pct, {String m = month, List<Json>? rows}) async {
     final live = service.computeLive(m, pct);
-    final sql = await compute(pct, m: m);
+    final sql = rows ?? await compute(pct, m: m);
     final expected = <String, Json>{'*': live.money.main};
     for (var i = 0; i < live.money.clinics.length; i++) {
       final c = live.money.clinics[i];
@@ -741,6 +748,129 @@ void main() {
           reason: '$cfg',
         );
       }
+    },
+  );
+
+  for (final (raw, generalPct, usesFallback) in <(String, num, bool)>[
+    ('1e999', 50, true),
+    ('-1e999', 50, true),
+    ('١e٩٩٩', 50, true),
+    ('1e-999', 0, false),
+    ('-1e-999', 0, false),
+    ('١e-٩٩٩', 0, false),
+    ('2e-324', 0, false),
+    ('5e-324', 5e-324, false),
+    ('1e-310', 1e-310, false),
+    ('1e308', 100, false),
+    ('-1e308', 0, false),
+    ('0', 0, false),
+  ]) {
+    test('rate conversion general $raw builds without warning', () async {
+      final cfg = {'ratesEnabled': true, 'doctorPct': raw};
+      final want = moneyDoctorPctOf(cfg, ratesFeatureEnabled(cfg));
+      expect(want, generalPct, reason: 'actual Dart rate resolution');
+      await config(cfg);
+      await put('records', record('r'));
+      await parity(want);
+      final result = await build();
+      expect(result['notices'], isEmpty, reason: '$raw $result');
+      expect(result['rows'], [
+        {'built': 1},
+      ]);
+      await parity(want, rows: await downloads());
+    });
+
+    test(
+      'rate conversion frozen $raw computes and builds without warning',
+      () async {
+        await config({'ratesEnabled': true, 'doctorPct': 37.5});
+        final snapshot = {
+          '_rateSnapshot': {'doctorPct': raw},
+        };
+        await put('records', record('r', extra: snapshot));
+        for (final entity in ['records', 'prosthetics']) {
+          if (entity == 'prosthetics') {
+            // Isolate the prosthetic structural check from the regular-share path.
+            await put('records', record('r', extra: snapshot), deleted: true);
+            await put('prosthetics', prosthetic('p', extra: snapshot));
+          }
+          expect(
+            service.computeLive(month, 37.5).usesFallback,
+            usesFallback,
+            reason: '$entity $raw actual Dart frozen-rate validity',
+          );
+          for (final pct in [0, 37.5, 100]) {
+            await parity(pct);
+          }
+          final result = await build();
+          expect(result['notices'], isEmpty, reason: '$entity $raw $result');
+          expect(result['rows'], [
+            {'built': 1},
+          ]);
+          await parity(37.5, rows: await downloads());
+        }
+      },
+    );
+  }
+
+  test(
+    'rate conversion stays separate from amounts and rollback restores the original rate helper',
+    () async {
+      await pg.query('reset role');
+      final payload = jsonEncode({
+        '_rateSnapshot': {'doctorPct': '1e999'},
+      });
+      expect(
+        (await pg.query('select app_private.m_pct(\$1::jsonb,37.5) as pct', [
+          payload,
+        ])).single['pct'],
+        37.5,
+      );
+      for (final raw in ['1e999', '1e-999']) {
+        expect(
+          (await pg.send({
+            'action': 'query',
+            'sql': 'select app_private.m_js(\$1::jsonb)',
+            'params': [jsonEncode(raw)],
+          }))['code'],
+          '22003',
+          reason: 'the shared amount parser must not change',
+        );
+      }
+      expect(
+        (await pg.query(
+          "select has_function_privilege('authenticated','app_private.m_rate_js(jsonb)','execute') as allowed",
+        )).single['allowed'],
+        false,
+      );
+      try {
+        final result = await pg.send({'action': 'rollback'});
+        expect(result.containsKey('error'), false, reason: '$result');
+        expect(
+          (await pg.query(
+            "select to_regprocedure('app_private.m_rate_js(jsonb)') is null as removed",
+          )).single['removed'],
+          true,
+        );
+        expect(
+          (await pg.send({
+            'action': 'query',
+            'sql': 'select app_private.m_pct(\$1::jsonb,37.5)',
+            'params': [payload],
+          }))['code'],
+          '22003',
+          reason: 'rollback must restore the original m_pct conversion',
+        );
+      } finally {
+        final upgraded = await pg.send({'action': 'upgrade'});
+        expect(upgraded.containsKey('error'), false, reason: '$upgraded');
+      }
+      expect(
+        (await pg.query('select app_private.m_pct(\$1::jsonb,37.5) as pct', [
+          payload,
+        ])).single['pct'],
+        37.5,
+      );
     },
   );
 

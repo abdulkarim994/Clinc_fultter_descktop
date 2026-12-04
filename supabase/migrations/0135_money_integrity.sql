@@ -10,6 +10,48 @@ revoke all on function public.upsert_money_snapshots(text, text, jsonb)
   from public, anon, authenticated;
 revoke all on table public.money_month_snapshots from public, anon, authenticated;
 
+-- Rate-only seam: keep m_js's accepted syntax/coercion and all amount callers.
+-- PostgreSQL rejects float input that overflows OR rounds down to zero; Dart
+-- returns a nonfinite value OR finite zero respectively. Only retry the range
+-- error, using exact numeric magnitude to distinguish those two cases.
+create or replace function app_private.m_rate_js(j jsonb)
+returns float8 language plpgsql immutable parallel safe
+set search_path = public, app_private, pg_temp
+as $$
+declare t text;
+begin
+  return app_private.m_js(j);
+exception when numeric_value_out_of_range then
+  -- m_js has already validated string syntax (or received a JSON number).
+  t := app_private.m_ws(j #>> '{}');
+  t := translate(t, '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789');
+  t := replace(replace(replace(t, '٫', '.'), '٬', ''), '،', '');
+  if abs(t::numeric) < 1 then return 0; end if;
+  return 'NaN'::float8;
+end
+$$;
+revoke all on function app_private.m_rate_js(jsonb) from public, anon, authenticated;
+
+-- Same effectiveDoctorPct rules as 0132, only the rate conversion is protected.
+-- Rollback explicitly restores m_pct before removing m_rate_js.
+create or replace function app_private.m_pct(p jsonb, fb float8)
+returns float8 language plpgsql immutable parallel safe
+set search_path = public, app_private, pg_temp
+as $$
+declare s jsonb := p -> '_rateSnapshot'; v float8;
+begin
+  if jsonb_typeof(s) = 'object' then
+    v := app_private.m_rate_js(s -> 'doctorPct');
+    if v <> 'NaN'::float8 and v <> 'Infinity'::float8 and v <> '-Infinity'::float8 then
+      return least(greatest(v, 0), 100);
+    end if;
+  end if;
+  if fb is null or fb = 'NaN'::float8 or abs(fb) = 'Infinity'::float8 then return 50; end if;
+  return least(greatest(fb, 0), 100);
+end
+$$;
+revoke all on function app_private.m_pct(jsonb, float8) from public, anon, authenticated;
+
 create or replace function public.compute_money_month(p_month text, p_doctor_pct numeric)
 returns table (clinic_key text, month text, calc_version integer,
                fields jsonb, uses_fallback boolean, doctor_pct numeric)
@@ -134,7 +176,7 @@ begin
       ) x
        where not app_private.m_truthy(x.p -> 'isAnalysis')
          and (jsonb_typeof(x.p -> '_rateSnapshot') = 'object'
-              and app_private.m_js(x.p -> '_rateSnapshot' -> 'doctorPct')
+              and app_private.m_rate_js(x.p -> '_rateSnapshot' -> 'doctorPct')
                   not in ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)) is not true
     ) as struct_uses
   ),
@@ -503,13 +545,13 @@ begin
         else false
       end;
       -- moneyDoctorPctOf / resolveDoctorPct: zero is valid, only missing/null/
-      -- blank/invalid/nonfinite defaults to 50 when enabled. m_js folds Arabic.
+      -- blank/invalid/nonfinite defaults to 50 when enabled. m_rate_js folds Arabic.
       v_pct := 0;
       if v_rates_on then
         v_pct := 50;
         if v_cfg -> 'doctorPct' is not null and v_cfg -> 'doctorPct' <> 'null'::jsonb
            and app_private.m_ws(v_cfg ->> 'doctorPct') <> '' then
-          v_dp := app_private.m_js(v_cfg -> 'doctorPct');
+          v_dp := app_private.m_rate_js(v_cfg -> 'doctorPct');
           if v_dp not in ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8) then
             v_pct := least(greatest(v_dp, 0), 100)::numeric;
           end if;

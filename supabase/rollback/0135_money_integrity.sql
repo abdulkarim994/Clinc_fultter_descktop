@@ -8,6 +8,27 @@ set local lock_timeout = '10s';
 
 delete from public.money_month_snapshots where calc_version = 2;
 
+-- Restore 0132 m_pct, retaining the 0133 search-path/ACL hardening. The shared
+-- amount parser m_js was never changed. Remove the rate-only seam afterwards.
+create or replace function app_private.m_pct(p jsonb, fb float8)
+returns float8 language plpgsql immutable parallel safe
+set search_path = public, app_private, pg_temp
+as $$
+declare s jsonb := p -> '_rateSnapshot'; v float8;
+begin
+  if jsonb_typeof(s) = 'object' then
+    v := app_private.m_js(s -> 'doctorPct');
+    if v <> 'NaN'::float8 and v <> 'Infinity'::float8 and v <> '-Infinity'::float8 then
+      return least(greatest(v, 0), 100);
+    end if;
+  end if;
+  if fb is null or fb = 'NaN'::float8 or abs(fb) = 'Infinity'::float8 then return 50; end if;
+  return least(greatest(fb, 0), 100);
+end
+$$;
+revoke all on function app_private.m_pct(jsonb, float8) from public, anon, authenticated;
+drop function if exists app_private.m_rate_js(jsonb);
+
 create or replace function public.compute_money_month(p_month text, p_doctor_pct numeric)
 returns table (clinic_key text, month text, calc_version integer,
                fields jsonb, uses_fallback boolean, doctor_pct numeric)
