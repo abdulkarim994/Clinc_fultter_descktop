@@ -9,7 +9,8 @@
 ///     والعميلُ كان يمسح `_dirty` ⇒ تعديلُ المستخدم يتبخّر ولا يُعاد
 ///     إرسالُه أبداً. الآن يبقى قذراً فتحسمه دورةُ السحب دمجاً.
 ///   • **P0-2** صفٌّ يتعذّر دمجُه كان يمنع تقدّمَ المؤشر ⇒ **لا يصل
-///     الجهازَ أيُّ صفٍّ بعده أبداً**. الآن يُسجَّل ويُتخطّى ويمرّ الباقي.
+///     الجهازَ أيُّ صفٍّ بعده أبداً**. تُنقَذ الصفوف السليمة، لكن الصفحة
+///     تبقى فاشلة حتى تُعاد بنجاح؛ لا شهادة اكتمال لنسخة ناقصة.
 ///   • **P0-4** `app.config` كان يُكتب كتلةً قذرة (قِيس 1.88 م.ب على
 ///     الإنتاج) فيسمّم كلَّ دفعة. الآن صفوفُ `cfg:*` المتغيّرة وحدها.
 ///   • **P0-5** العقوبةُ الجماعية: عطلُ شبكةٍ عابر كان يرفع عدّادَ 200
@@ -26,7 +27,7 @@ import 'package:dental_clinic_flutter/data/sync/db_sync.dart';
 import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
 import 'package:dental_clinic_flutter/data/sync/pull.dart'
-    show mergePage, unmergeableKey;
+    show mergePage, unmergeableKey, IncompleteMergePageException;
 import 'package:dental_clinic_flutter/data/sync/push.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -133,8 +134,12 @@ void main() {
   });
 
   group('م215/٢ — P0-2: صفٌّ يتعذّر دمجُه لا يجمّد السحب', () {
-    test('صفٌّ عاطلٌ يُتخطّى ويُسجَّل، والباقي يُدمج', () {
-      // كيانٌ مجهولُ الشكل لا يملك مستودعاً ⇒ مسارُ الدمج يرمي عليه.
+    test('صفٌّ عاطلٌ يُسجَّل والباقي يُدمج، لكن الصفحة تفشل صراحة', () {
+      db.execute('''
+        CREATE TEMP TRIGGER reject_bad_patient BEFORE INSERT ON patients
+        WHEN NEW.id = 'bad1'
+        BEGIN SELECT RAISE(ABORT, 'synthetic rejection'); END
+      ''');
       final rows = [
         PullRow(
             entity: 'patients',
@@ -144,11 +149,11 @@ void main() {
             hlc: '${DateTime.now().millisecondsSinceEpoch}:0:srv',
             serverSeq: 1,
             txid: 1),
-        // صفٌّ سام: حمولةٌ تحمل عموداً غيرَ موجودٍ في الجدول ⇒ استثناءُ SQL.
+        // رفض SQLite حقيقي في منتصف الصفحة، لا محاكاة لاستثناء الدمج.
         PullRow(
             entity: 'patients',
             id: 'bad1',
-            payload: {'id': 'bad1', 'عمودٌ-لا-وجودَ-له': 1},
+            payload: {'id': 'bad1', 'name': 'اختبار'},
             deleted: false,
             hlc: '${DateTime.now().millisecondsSinceEpoch}:1:srv',
             serverSeq: 2,
@@ -163,11 +168,9 @@ void main() {
             txid: 3),
       ];
 
-      // لا يرمي: هذا هو الجذرُ — كان الاستثناءُ يصعد فيجمّد المؤشر أبداً.
-      final merged = mergePage(ctx, rows);
-
-      expect(merged, greaterThanOrEqualTo(2),
-          reason: 'الصفوفُ السليمة مرّت رغم وجود صفٍّ عاطل');
+      expect(() => mergePage(ctx, rows),
+          throwsA(isA<IncompleteMergePageException>()
+              .having((e) => e.merged, 'salvaged rows', 2)));
       expect(repos.patients.getById('ok1'), isNotNull);
       expect(repos.patients.getById('ok2'), isNotNull,
           reason: 'ما بعد الصفِّ العاطل وصل — وهذا كان مستحيلاً قبل م215');

@@ -491,6 +491,7 @@ Future<int> restoreAllEvicted({
   int limit = kRestoreMonthLimit,
   void Function(int done, int total)? onProgress,
 }) async {
+  if (ctx.isStaleEpoch) return 0;
   final idx = evictedIndex(ctx.db);
   if (idx.isEmpty) return 0;
   final done = <String>{};
@@ -502,9 +503,11 @@ Future<int> restoreAllEvicted({
     try {
       rows = await transport.fetchEntityMonth(e.entity, e.month, limit: limit);
     } catch (_) {
+      if (ctx.isStaleEpoch) return restored;
       onProgress?.call(n, idx.length);
       continue; // تعذّر ⇒ يبقى
     }
+    if (ctx.isStaleEpoch) return restored;
     // فارغٌ: لا إثباتَ للرجوع ⇒ يبقى (كما في م472). بلوغُ السقف ⇒ ربما مقطوع ⇒ يبقى.
     if (rows.isNotEmpty) {
       try {
@@ -514,6 +517,7 @@ Future<int> restoreAllEvicted({
     }
     onProgress?.call(n, idx.length);
   }
+  if (ctx.isStaleEpoch) return restored;
   try {
     _removeFromIndex(ctx.db, done);
   } catch (_) {/* فهرسٌ لم يُحدَّث ⇒ يُعاد الجلبُ لاحقاً (آمن) */}

@@ -148,6 +148,8 @@ void main() {
     final fc = FakeEntityRangeFetch(b.server);
     final svcC = _svc(c, fc);
     expect(svcC.serveMonth(_oldM, _pct).source, MoneySource.needsFetch);
+    expect(await verifyServerCalcParity(c.ctx, svcC,
+        [_cur.substring(0, 7)], _pct, isOwner: true), ServerCalcVerdict.trusted);
     final got = await downloadMoneySnapshots(c.ctx, svcC, [_oldM], _pct);
     expect(got, {_oldM});
     expect(fc.calls, isEmpty);

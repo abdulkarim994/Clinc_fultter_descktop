@@ -105,8 +105,28 @@ Row reconstruct(PullRow sr) {
   };
 }
 
-/// Merge one pulled page. On native the whole page commits in ONE transaction;
-/// on failure it rolls back and re-applies row-by-row (never loses/skips).
+/// Good rows have committed, but the page MUST be retried before any cursor or
+/// coverage can advance. Keys are bounded server coordinates, never payloads or
+/// patient identifiers; they are diagnostics, not a recovery queue.
+class IncompleteMergePageException implements Exception {
+  IncompleteMergePageException({
+    required this.merged,
+    required this.failedCount,
+    required List<String> failedKeys,
+  }) : failedKeys = List.unmodifiable(failedKeys.take(200));
+
+  final int merged;
+  final int failedCount;
+  final List<String> failedKeys;
+
+  @override
+  String toString() => 'IncompleteMergePageException('
+      'merged: $merged, failed: $failedCount, keys: $failedKeys)';
+}
+
+/// Merge a page atomically where possible, salvaging good rows on failure.
+/// A partial salvage throws [IncompleteMergePageException]: later pages wait
+/// for repair rather than certifying an incomplete replica.
 int mergePage(SyncContext ctx, List<PullRow> rows) {
   // م-خروج آمن — 🔴 نقطةُ الدمج الوحيدة لكلّ صفٍّ واصل (السحب، التمهيدات،
   // البحث البارد، ملفّ المريض): ردٌّ وصل بعد انتهاء حقبة الحساب (خروج أو
@@ -117,7 +137,9 @@ int mergePage(SyncContext ctx, List<PullRow> rows) {
     try {
       var merged = 0;
       for (final sr in rows) {
-        if (sr.entity.isEmpty || sr.id.isEmpty) continue;
+        if (sr.entity.trim().isEmpty || sr.id.trim().isEmpty) {
+          throw const FormatException('Missing merge identifier');
+        }
         mergeRemoteRow(ctx, sr.entity, reconstruct(sr));
         ctx.touchedEntities.add(sr.entity);
         merged++;
@@ -131,33 +153,38 @@ int mergePage(SyncContext ctx, List<PullRow> rows) {
       // fall through to the row-by-row path
     }
   } catch (_) {/* transaction unsupported — row-by-row */}
-  // م215 — المسارُ الاحتياطي **محروسٌ صفاً صفاً**. كان استثناءُ دمجِ صفٍّ
-  // واحدٍ هنا يصعد إلى `pullOnce` فلا يتقدّم المؤشرُ أبداً: الدورةُ
-  // التالية تعيد النافذةَ نفسها فتصطدم بالصفِّ نفسه ⇒ **لا يصل هذا
-  // الجهازَ أيُّ صفٍّ من أي جهازٍ بعد تلك اللحظة، إلى الأبد** — والدفعُ
-  // يستمر فتبدو المزامنةُ حيّةً (تدقيقُ م214: الفقدُ هنا ليس صفاً بل
-  // كلَّ ما بعده). الآن: الصفُّ العاطل يُسجَّل ويُتخطّى، والباقي يمرّ،
-  // والمؤشرُ يتقدّم. والصفُّ باقٍ على الخادم فيُعاد دمجُه بعد الإصلاح.
+  // Salvage the entire page, but never let a failed row certify completeness.
   final failed = <String>[];
+  var failedCount = 0;
   var merged = 0;
   for (final sr in rows) {
-    if (sr.entity.isEmpty || sr.id.isEmpty) continue;
     try {
+      if (sr.entity.trim().isEmpty || sr.id.trim().isEmpty) {
+        throw const FormatException('Missing merge identifier');
+      }
       mergeRemoteRow(ctx, sr.entity, reconstruct(sr));
       ctx.touchedEntities.add(sr.entity);
       merged++;
-    } catch (e) {
-      failed.add('${sr.entity}:${sr.id}');
-      recordError(e, StackTrace.current, context: 'sync:merge-row');
+    } catch (_) {
+      failedCount++;
+      if (failed.length < 200) {
+        failed.add('txid=${sr.txid};seq=${sr.serverSeq}');
+      }
     }
   }
-  if (failed.isNotEmpty) _rememberUnmergeable(ctx, failed);
+  if (failedCount > 0) {
+    _rememberUnmergeable(ctx, failed);
+    final error = IncompleteMergePageException(
+        merged: merged, failedCount: failedCount, failedKeys: failed);
+    // SQL exceptions can include bound patient data; log only safe diagnostics.
+    recordError(error, StackTrace.current, context: 'sync:merge-page');
+    throw error;
+  }
   return merged;
 }
 
-/// م215 — مفاتيحُ صفوفٍ تعذّر دمجُها (محليٌّ فقط، غيرُ مُزامَن). تُعرض
-/// في بطاقة حالة المزامنة كالمحجورات فلا يبقى العطلُ صامتاً، ولا يُحذف
-/// منها شيءٌ تلقائياً.
+/// Bounded local diagnosis only. Recovery replays the previous durable page,
+/// independent of this list (including failures beyond its cap).
 const unmergeableKey = 'sync.unmergeable';
 
 void _rememberUnmergeable(SyncContext ctx, List<String> keys) {

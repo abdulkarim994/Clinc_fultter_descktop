@@ -32,6 +32,7 @@ const activeBootKey = 'sync.active_boot.v1';
 
 /// يُحمّل النشطين وسجلاتهم الحديثة ويدمجها. يعيد عددَ ما دُمج. لا يرمي أبداً.
 Future<int> runActiveBootstrap(SyncContext ctx) async {
+  if (ctx.isStaleEpoch) return 0;
   try {
     if (getMetaValue(ctx.db, activeBootKey) != null) return 0;
     final cur = getMetaValue(ctx.db, cursorKey);
@@ -58,6 +59,7 @@ Future<int> runActiveBootstrap(SyncContext ctx) async {
     } catch (_) {
       return 0;
     }
+    if (ctx.isStaleEpoch) return 0;
     if (rows.isEmpty) break;
     active.addAll(rows);
     after = rows.last.id;
@@ -66,6 +68,7 @@ Future<int> runActiveBootstrap(SyncContext ctx) async {
   if (active.isEmpty) return 0;
 
   var merged = 0;
+  var degraded = false;
   try {
     merged += mergePage(ctx, active);
   } catch (_) {
@@ -79,14 +82,16 @@ Future<int> runActiveBootstrap(SyncContext ctx) async {
       try {
         final name = '${p.payload['name'] ?? ''}'.trim();
         final hist = await cold.fetchPatientHistory(key: p.id, name: name);
+        if (ctx.isStaleEpoch) return merged;
         if (hist.isNotEmpty) merged += mergePage(ctx, hist);
       } catch (_) {
+        degraded = true;
         /* فشلُ مريضٍ واحدٍ لا يُسقط الباقين — السحبُ العاديُّ يغطّيه */
       }
     }
   }
 
-  if (merged > 0) {
+  if (merged > 0 && !degraded && !ctx.isStaleEpoch) {
     try {
       setMetaValue(ctx.db, activeBootKey, '1');
     } catch (_) {/* الوسمُ الضائعُ يُعاد التمهيدُ — مُحايدُ التكرار يحمي */}

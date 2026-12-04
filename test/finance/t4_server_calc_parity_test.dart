@@ -323,7 +323,7 @@ void main() {
           verifyMonths: () => [recent.substring(0, 7), ymd(now).substring(0, 7)],
         );
 
-    test('تكافؤٌ ⇒ موثوق ⇒ جهازٌ جديدٌ يحصل على الأشهر القديمة بلا جلبٍ خام ويرفعُها', () async {
+    test('تكافؤٌ ⇒ موثوق ⇒ جهازٌ جديدٌ يحصل على الأشهر القديمة بلا جلبٍ خام أو رفع', () async {
       final b = await bundle();
       addTearDown(b.dispose);
       final a = svcA(b.a);
@@ -349,9 +349,9 @@ void main() {
         expect(s.source, MoneySource.snapshot);
         expect(s.money!.diff(truth[m]!), isEmpty, reason: m);
       }
-      // رُفعت لقطاتُه بالبصمة الحالية ⇒ جهازٌ ثالثٌ يحصل عليها من get_money_snapshots.
-      expect(b.server.snapshotStore.keys.where((k) => k.startsWith('*|')).length,
-          months.length);
+      // Phase1: compute is read-only; trusted server builders own stored snapshots.
+      expect(b.server.snapshotStore, isEmpty);
+      expect(b.server.upsertCalls, 0);
       final calls = b.server.computeCalls;
       // الحكمُ مخزَّنٌ: لا فحصَ ثانياً.
       expect(await verifyServerCalcParity(b.b.ctx, sb, [recent.substring(0, 7)], pct, isOwner: true),

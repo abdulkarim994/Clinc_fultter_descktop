@@ -52,6 +52,7 @@ import '../../core/utils/js_compat.dart';
 import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/db/schema_sql.dart'
     show kMoneySnapshotCalcVersion, moneySnapshotTriggerNames;
+import '../../data/rates/rate_snapshot.dart' show resolveDoctorPct;
 import '../../data/sync/local_window.dart'
     show MonthSnapshotPort, kWindowEntities, windowFetchedKeys;
 import '../../data/sync/transport.dart'
@@ -128,6 +129,123 @@ class MonthMoney {
     }
     return out;
   }
+}
+
+/// Complete v3 wire contract, shared by parity, storage and cached reads.
+const _mainSnapshotFields = {
+  'report/recCount',
+  'report/recCash',
+  'report/recXfer',
+  'report/recTotal',
+  'report/recDoctor',
+  'report/recClinic',
+  'report/prosCount',
+  'report/prosRevenue',
+  'report/prosLabCost',
+  'report/prosProfit',
+  'report/prosDoctor',
+  'report/prosClinic',
+  'report/doctorTotal',
+  'report/clinicTotal',
+  'report/grandTotal',
+  'treasury/cash',
+  'treasury/xfer',
+  'treasury/prosDoc',
+  'treasury/prosPaid',
+  'treasury/grand',
+  'analyses/total',
+  'analyses/cash',
+  'analyses/transfer',
+  'archive/cash',
+  'archive/xfer',
+  'archive/prosDoc',
+  'archive/prosTotal',
+  'archive/total',
+  'archive/inMem',
+  'yt/cash',
+  'yt/xfer',
+  'yt/prosDoc',
+  'yt/prosCash',
+  'yt/prosXfer',
+  'yr/analyses',
+  'exp/total',
+};
+const _clinicSnapshotFields = {
+  'revenue',
+  'doctor',
+  'clinicShare',
+  'lab',
+  'ord',
+};
+
+typedef ParsedMoneySnapshot = ({
+  MonthMoney money,
+  bool usesFallback,
+  num doctorPct,
+});
+
+ParsedMoneySnapshot? parseMoneySnapshotRows(
+  List<ServerSnapshotRow> rows,
+  String month, {
+  num? doctorPct,
+}) {
+  if (rows.isEmpty) return null;
+  final first = rows.first;
+  final pct = first.doctorPct;
+  if (pct == null ||
+      !pct.isFinite ||
+      (first.usesFallback && doctorPct != null && pct != doctorPct)) {
+    return null;
+  }
+  Map<String, int>? main;
+  final keys = <String>{};
+  final clinics = <int, ClinicCents>{};
+  for (final r in rows) {
+    if (r.month != month ||
+        r.calcVersion != kMoneySnapshotCalcVersion ||
+        r.usesFallback != first.usesFallback ||
+        r.doctorPct != pct ||
+        !keys.add(r.clinicKey)) {
+      return null;
+    }
+    final isMain = r.clinicKey == kAllClinicsKey;
+    if (!isMain && !r.clinicKey.startsWith('c:')) return null;
+    final required = isMain ? _mainSnapshotFields : _clinicSnapshotFields;
+    if (r.fields.length != required.length ||
+        !r.fields.keys.toSet().containsAll(required)) {
+      return null;
+    }
+    final fields = <String, int>{};
+    for (final e in r.fields.entries) {
+      final v = e.value;
+      if (v is! num || !v.isFinite || v != v.toInt()) return null;
+      fields[e.key] = v.toInt();
+    }
+    if (isMain) {
+      main = fields;
+    } else {
+      final ord = fields['ord']!;
+      if (ord < 0 || clinics.containsKey(ord)) return null;
+      clinics[ord] = ClinicCents(
+        r.clinicKey.substring(2),
+        fields['revenue']!,
+        fields['doctor']!,
+        fields['clinicShare']!,
+        fields['lab']!,
+      );
+    }
+  }
+  if (main == null ||
+      !List.generate(clinics.length, (i) => i).every(clinics.containsKey)) {
+    return null;
+  }
+  return (
+    money: MonthMoney(main, [
+      for (var i = 0; i < clinics.length; i++) clinics[i]!,
+    ]),
+    usesFallback: first.usesFallback,
+    doctorPct: pct,
+  );
 }
 
 class MonthServe {
@@ -507,62 +625,27 @@ class MoneySnapshotService {
   /// عليها، حقولٌ صحيحةٌ بالقروش، وصفُّ '*' موجود. يعيد true إن خُزِّنت.
   /// لا يمسّ شهراً له لقطةٌ صالحةٌ محلياً.
   bool acceptServerRows(
-      String month, List<ServerSnapshotRow> rows, num doctorPct) {
+    String month,
+    List<ServerSnapshotRow> rows,
+    num doctorPct,
+  ) {
     if (rows.isEmpty || !enabled || !isOldMonth(month)) return false;
     if (!triggersComplete()) return false;
-    final parsed = <(String, Map<String, int>, bool, num?)>[];
-    var hasMain = false;
-    for (final r in rows) {
-      if (r.month != month) return false;
-      if (r.calcVersion != kMoneySnapshotCalcVersion) return false;
-      if (r.usesFallback) {
-        final p = r.doctorPct;
-        if (p == null || p.toDouble() != doctorPct.toDouble()) return false;
-      }
-      final f = <String, int>{};
-      for (final e in r.fields.entries) {
-        final v = e.value;
-        if (v is! num || v != v.toInt()) return false; // قروشٌ صحيحة فقط
-        f[e.key] = v.toInt();
-      }
-      if (r.clinicKey == kAllClinicsKey) {
-        hasMain = true;
-      } else if (r.clinicKey.startsWith('c:')) {
-        for (final k in const ['revenue', 'doctor', 'clinicShare', 'lab', 'ord']) {
-          if (!f.containsKey(k)) return false;
-        }
-      } else {
-        return false;
-      }
-      parsed.add((r.clinicKey, f, r.usesFallback, r.doctorPct));
+    final parsed = parseMoneySnapshotRows(rows, month, doctorPct: doctorPct);
+    if (parsed == null) return false;
+    if (readValid(month, doctorPct) != null) return true;
+    try {
+      storeSnapshot(
+        month,
+        parsed.money,
+        usesFallback: parsed.usesFallback,
+        doctorPct: parsed.doctorPct,
+      );
+      return true;
+    } catch (_) {
+      // The transaction restores the previous month on any insertion failure.
+      return false;
     }
-    if (!hasMain) return false;
-    final owner = _owner;
-    final now = _now().millisecondsSinceEpoch;
-    db.transaction(() {
-      db.execute(
-          'DELETE FROM money_snapshots WHERE owner_uid = ? AND month = ?',
-          [owner, month]);
-      for (final p in parsed) {
-        db.execute(
-          'INSERT INTO money_snapshots(owner_uid, clinic_key, month, '
-          'calc_version, fields, uses_fallback, doctor_pct, built_at, stale) '
-          'VALUES (?,?,?,?,?,?,?,?,0)',
-          [
-            owner,
-            p.$1,
-            month,
-            kMoneySnapshotCalcVersion,
-            jsonEncode(p.$2),
-            p.$3 ? 1 : 0,
-            (p.$4 ?? doctorPct).toDouble(),
-            now,
-          ],
-        );
-      }
-    });
-    _mutationSeq++;
-    return readValid(month, doctorPct) != null;
   }
 
   /// R2 — لقطاتُ الشهر المحليةُ الصالحةُ كصفوف رفع (أو null).
@@ -596,38 +679,29 @@ class MoneySnapshotService {
       [_owner, month],
     );
     if (rows.isEmpty) return null;
-    Map<String, int>? main;
-    final clinics = <(int, ClinicCents)>[];
-    for (final r in rows) {
-      if ((r['stale'] as int?) != 0) return null;
-      if ((r['calc_version'] as int?) != kMoneySnapshotCalcVersion) {
-        return null;
+    try {
+      final wire = <ServerSnapshotRow>[];
+      for (final r in rows) {
+        if (r['stale'] != 0 ||
+            (r['uses_fallback'] != 0 && r['uses_fallback'] != 1)) {
+          return null;
+        }
+        wire.add(
+          ServerSnapshotRow(
+            clinicKey: '${r['clinic_key']}',
+            month: month,
+            calcVersion: r['calc_version'] as int,
+            fields:
+                (jsonDecode('${r['fields']}') as Map).cast<String, Object?>(),
+            usesFallback: r['uses_fallback'] == 1,
+            doctorPct: r['doctor_pct'] as num?,
+          ),
+        );
       }
-      if ((r['uses_fallback'] as int?) == 1) {
-        final p = r['doctor_pct'];
-        if (p is! num || p.toDouble() != doctorPct.toDouble()) return null;
-      }
-      final Map<String, Object?> f;
-      try {
-        f = (jsonDecode('${r['fields']}') as Map).cast<String, Object?>();
-      } catch (_) {
-        return null;
-      }
-      final key = '${r['clinic_key']}';
-      if (key == kAllClinicsKey) {
-        main = {for (final e in f.entries) e.key: (e.value as num).toInt()};
-      } else if (key.startsWith('c:')) {
-        int g(String k) => (f[k] as num).toInt();
-        clinics.add((
-          g('ord'),
-          ClinicCents(key.substring(2), g('revenue'), g('doctor'),
-              g('clinicShare'), g('lab')),
-        ));
-      }
+      return parseMoneySnapshotRows(wire, month, doctorPct: doctorPct)?.money;
+    } catch (_) {
+      return null;
     }
-    if (main == null) return null;
-    clinics.sort((a, b) => a.$1.compareTo(b.$1));
-    return MonthMoney(main, [for (final c in clinics) c.$2]);
   }
 
   /// يُبطل لقطاتِ شهر (أو كلَّها).
@@ -857,9 +931,10 @@ String _nextMonth(String month) {
 }
 
 /// نسبةُ الطبيب كما تحسبها شاشةُ الأرباح (مصدرٌ واحدٌ للمُخلي والشاشات):
-/// ميزةُ النِّسب مطفأةٌ ⇒ 0، وإلا `doctorPct` (الافتراضي 50).
+/// ميزةُ النِّسب مطفأةٌ ⇒ 0، وإلا [resolveDoctorPct] (الافتراضي 50).
+/// [ratesOn] هو المرجع الصريح للميزة، حتى إن اختلف عن العلم داخل [cfg].
 num moneyDoctorPctOf(Map<String, Object?> cfg, bool ratesOn) =>
-    ratesOn ? jsNumOr0(jsOr(cfg['doctorPct'], 50)) : 0;
+    resolveDoctorPct({...cfg, 'ratesEnabled': ratesOn});
 
 
 /// م82 — محوّلُ [MoneySnapshotService] إلى منفذ طبقة البيانات (للمُخلي).

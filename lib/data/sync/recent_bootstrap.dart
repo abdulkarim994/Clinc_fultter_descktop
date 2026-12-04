@@ -182,6 +182,7 @@ Future<int> runRecentBootstrap(
     }),
     eagerError: false,
   );
+  if (ctx.isStaleEpoch) return 0;
   var merged = 0;
   for (final rows in batches) {
     if (rows.isEmpty) continue;
@@ -192,7 +193,7 @@ Future<int> runRecentBootstrap(
     }
   }
   // الوسمُ بإثباتِ وصولٍ فقط (انظر أعلى الملف) — وبلا تدهور.
-  if (merged > 0 && !degraded) {
+  if (merged > 0 && !degraded && !ctx.isStaleEpoch) {
     try {
       setMetaValue(ctx.db, recentBootKey, '1');
     } catch (_) {
@@ -247,7 +248,7 @@ Future<int> runTailBootstrap(
   } catch (_) {
     return 0;
   }
-  if (rows.isEmpty) return 0;
+  if (ctx.isStaleEpoch || rows.isEmpty) return 0;
   var merged = 0;
   try {
     merged = mergePage(ctx, rows);

@@ -92,6 +92,7 @@ Future<int?> runWindowBootstrap(
   DateTime? now,
   void Function(BootstrapProgress p)? onProgress,
 }) async {
+  if (ctx.isStaleEpoch) return null;
   try {
     if (!isFastFirstSyncEnabled()) return null;
     final t = ctx.transport;
@@ -144,6 +145,7 @@ Future<int?> runWindowBootstrap(
     //     المفتوحةُ القديمةُ ومرتبطاتُها وما بلا تاريخ (سلسلةُ الخادم من 9).
     // المؤشّرُ = high_water من **أولِ** نداء، ولا يُكتب إلا بعد اكتمال (ب).
     Future<void> runPhase(int phase, {bool chain = false}) async {
+      if (ctx.isStaleEpoch) throw StateError('bootstrap_window: stale epoch');
       var cur = BootstrapCursor(phase: phase);
       for (var i = 0; i < 100000; i++) {
         final pg = await bt.bootstrapWindow(
@@ -153,6 +155,7 @@ Future<int?> runWindowBootstrap(
           highWater: highWater,
           limit: kBootstrapPageSize,
         );
+        if (ctx.isStaleEpoch) throw StateError('bootstrap_window: stale epoch');
         highWater ??= pg.highWater;
         final pf = pg.maxFileSeq;
         final ff0 = fileFloor;
@@ -161,6 +164,7 @@ Future<int?> runWindowBootstrap(
         pages++;
         report(coreDone ? 2 : 1, core: coreDone);
         await Future<void>.delayed(Duration.zero); // أسلِم الخيطَ للواجهة
+        if (ctx.isStaleEpoch) throw StateError('bootstrap_window: stale epoch');
         final nx = pg.next;
         if (nx == null) return;
         if (!chain && nx.phase != phase) return;
@@ -183,6 +187,7 @@ Future<int?> runWindowBootstrap(
 
     await runPhase(6); // المواعيد
     await runPhase(9, chain: true); // ديونٌ مفتوحةٌ قديمة ⇒ مرتبطاتُها ⇒ بلا تاريخ
+    if (ctx.isStaleEpoch) return null;
     final hw = highWater;
     if (hw == null || hw <= 0) throw StateError('bootstrap_window: no high_water');
     // T1 — لا مرحلة 2: الأشهرُ الأقدم تُجلب عند الطلب شهراً شهراً.
@@ -210,11 +215,13 @@ Future<int?> runWindowBootstrap(
     report(1, core: true, done: true);
     return merged;
   } on BootstrapWindowUnavailable {
+    if (ctx.isStaleEpoch) return null;
     try {
       _unsupported[ctx.transport] = true;
     } catch (_) {}
     return null;
   } catch (_) {
+    if (ctx.isStaleEpoch) return null;
     try {
       final f =
           int.tryParse('${getMetaValue(ctx.db, fastBootFailKey) ?? ''}') ?? 0;

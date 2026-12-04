@@ -31,7 +31,7 @@ import 'statement_section.dart';
 // م170 — اللقطات المالية المجمدة للعيادات المحذوفة (تبقى بالسجل المالي).
 import '../settings/clinic_admin.dart' show frozenRowsForMonth;
 import 'money_snapshots.dart'
-    show MonthMoney, MoneySource, YearServe;
+    show MonthMoney, MoneySource, YearServe, moneyDoctorPctOf;
 import 'money_snapshot_serving.dart'
     show
         moneySnapshotServiceProvider,
@@ -226,8 +226,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     // م180 — ميزة النسب: مطفأة ⇒ نسبة الطبيب الحية صفر (السجلات القديمة
     // بلقطاتها المجمّدة لا تتأثر) وتختفي أعمدة الحصص من كل الجداول.
     final ratesOn = ref.watch(ratesEnabledProvider);
-    final doctorPct =
-        ratesOn ? jsNumOr0(jsOr(cfg['doctorPct'], 50)) : 0;
+    final doctorPct = moneyDoctorPctOf(cfg, ratesOn);
     if (!years.contains(selectedYear)) selectedYear = years.first;
 
     // م119/م178 — الحبب بصلاحيات أقسامها: الأرباح لحبتَي الشهرية/السنوية

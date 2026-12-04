@@ -19,7 +19,8 @@ final _now = DateTime.now();
 DateTime _mo(int back) => DateTime(_now.year, _now.month - back, 10);
 final _d1 = _ymd(_mo(9)), _d2 = _ymd(_mo(11)), _d3 = _ymd(_mo(13));
 final _months = [_d1, _d2, _d3].map((d) => d.substring(0, 7)).toList()..sort();
-final _recent = _ymd(_mo(1));
+// Fast bootstrap retains the current month: a nonempty clean parity witness.
+final _recent = _ymd(_mo(0));
 const num _pct = 40;
 
 Future<void> _pushAll(SyncDevice d) async {
@@ -88,6 +89,8 @@ void main() {
       expect(svcB.serveMonth(m, _pct).source, MoneySource.needsFetch);
     }
 
+    expect(await verifyServerCalcParity(b.b.ctx, svcB,
+        [_recent.substring(0, 7)], _pct, isOwner: true), ServerCalcVerdict.trusted);
     final got = await downloadMoneySnapshots(b.b.ctx, svcB, _months, _pct);
     expect(got, _months.toSet());
     expect(fetch.calls, isEmpty); // 🔴 لا جلبَ خاماً
@@ -146,6 +149,8 @@ void main() {
     await b.b.sync();
     final fetch = FakeEntityRangeFetch(b.server);
     final svcB = _svcB(b.b, fetch);
+    expect(await verifyServerCalcParity(b.b.ctx, svcB,
+        [_recent.substring(0, 7)], _pct, isOwner: true), ServerCalcVerdict.trusted);
     final got = await downloadMoneySnapshots(b.b.ctx, svcB, _months, _pct);
     expect(got.contains(changed), isFalse);
     expect(got.length, _months.length - 1);

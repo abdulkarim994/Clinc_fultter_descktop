@@ -639,6 +639,7 @@ class SyncEngine {
   Future<PatientHistoryOutcome> fetchPatientHistoryOutcome(
       {String? key, String? name}) async {
     const fail = PatientHistoryOutcome(merged: 0, ok: false, capped: false);
+    if (ctx.isStaleEpoch) return fail;
     try {
       if (!isHistoryOnOpenEnabled()) return fail;
       if ((key ?? '').trim().isEmpty && (name ?? '').trim().isEmpty) {
@@ -658,6 +659,7 @@ class SyncEngine {
       try {
         final found = await (t as ColdPatientReadTransport)
             .fetchPatientHistory(key: key, name: name);
+        if (ctx.isStaleEpoch) return fail;
         final capped = found.length >= kPatientHistoryRowCap;
         if (found.isEmpty) {
           _markColdHistory(memKey);
@@ -709,6 +711,7 @@ class SyncEngine {
 
   /// م475/و-3 — وسمُ آخرِ جلبٍ لملفِ مريضٍ في `meta` (`cold_hist.<key>`).
   void _markColdHistory(String memKey) {
+    if (ctx.isStaleEpoch) return;
     try {
       setMetaValue(ctx.db, '$coldHistMetaPrefix$memKey',
           '${DateTime.now().millisecondsSinceEpoch}');
