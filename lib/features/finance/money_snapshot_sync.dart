@@ -45,35 +45,57 @@ Future<Set<String>> downloadMoneySnapshots(
   final need = snapshotDownloadCandidates(svc, months, pct);
   if (need.isEmpty) return {};
   final ok = <String>{};
+  final owner = ctx.db.getOwnerUid();
   try {
-    if (!ctx.isOnline()) return {};
-    final rows = <ServerSnapshotRow>[];
+    final trustedRev = await _ensureServerCalcTrusted(ctx, svc, pct, serverCalc);
+    if (trustedRev == null ||
+        _captureUploadRev(ctx, svc) != trustedRev ||
+        !_sameAccount(ctx, owner)) {
+      return {};
+    }
+    final tr = t as MoneySnapshotTransport;
     for (final c in _chunks(need, kSnapshotDownloadChunk)) {
-      final part = await (t as MoneySnapshotTransport).getMoneySnapshots(c);
+      final guard =
+          _RemoteMoneyGuard(ctx, svc, c, allowed: serverCalc?.isOwner);
+      if (!guard.valid() || !serverCalcTrusted(ctx)) return ok;
+      final before = _uniqueFingerprints(await tr.moneyMonthFingerprints(c), c);
+      if (before == null || !guard.valid()) return ok;
+      final part = await tr.getMoneySnapshots(c);
+      if (!guard.valid()) return ok;
       if (part == null) break;
-      rows.addAll(part);
-    }
-    final by = <String, List<ServerSnapshotRow>>{};
-    for (final r in rows) {
-      (by[r.month] ??= []).add(r);
-    }
-    for (final m in need) {
-      final mr = by[m];
-      if (mr == null) continue;
-      // قد يكون الشهرُ صار محلياً أثناء الانتظار ⇒ المحليُّ أصدق.
-      if (svc.rowsLocal(m)) continue;
-      if (svc.acceptServerRows(m, mr, pct)) ok.add(m);
+      final after = _uniqueFingerprints(await tr.moneyMonthFingerprints(c), c);
+      if (after == null ||
+          !guard.valid() ||
+          !serverCalcTrusted(ctx) ||
+          !c.every((m) => _sameFingerprint(before[m]!, after[m]!))) {
+        return ok;
+      }
+      final by = <String, List<ServerSnapshotRow>>{};
+      for (final r in part) {
+        (by[r.month] ??= []).add(r);
+      }
+      // No await between this final evidence check and the transactional writes.
+      for (final m in c) {
+        final mr = by[m];
+        if (mr == null) continue;
+        if (svc.acceptServerRows(m, mr, pct)) ok.add(m);
+      }
     }
   } catch (_) {
     return ok;
   }
   // T4 — لا لقطةَ على الخادم لهذه الأشهر: حسابُ الخادم إن ثبت تكافؤُه على هذا الجهاز.
-  if (serverCalc != null) {
-    final rest = [for (final m in need) if (!ok.contains(m)) m];
+  if (serverCalc != null && _sameAccount(ctx, owner)) {
+    final rest = [
+      for (final m in need)
+        if (!ok.contains(m)) m,
+    ];
     if (rest.isNotEmpty) {
       try {
         ok.addAll(await fetchServerCalcMonths(ctx, svc, rest, pct, serverCalc));
-      } catch (_) {/* أفضلُ جهد */}
+      } catch (_) {
+        /* أفضلُ جهد */
+      }
     }
   }
   return ok;
@@ -326,12 +348,14 @@ bool _dependenciesComplete(
 
   collect(recs);
   collect(income);
+  final dirty = _dirtyOrQueuedMonths(ctx);
   for (final r in income) {
     final dm = _m7(r['date']);
     if (dm == month) continue;
     if (dm.isEmpty) return false;
     if (svc.monthIsEvicted(dm)) return false;
-    if (svc.isOldMonth(dm) && !svc.rowsLocal(dm)) return false;
+    if (!svc.rowsLocal(dm)) return false;
+    if (dirty.contains(dm) || _hasDirtyOrQueuedDebt(ctx, dm)) return false;
   }
   if (want.isEmpty) return true;
   final ids = want.toList();
@@ -399,16 +423,10 @@ typedef _UploadGuardRev = ({
 });
 
 _UploadGuardRev _captureUploadRev(SyncContext ctx, MoneySnapshotService svc) {
-  var dv = 0;
-  var tc = 0;
-  try {
-    final r1 = ctx.db.queryFirst('PRAGMA data_version');
-    dv = (r1?.values.firstOrNull as num?)?.toInt() ?? 0;
-  } catch (_) {}
-  try {
-    final r2 = ctx.db.queryFirst('SELECT total_changes() c');
-    tc = (r2?['c'] as num?)?.toInt() ?? 0;
-  } catch (_) {}
+  final dv =
+      (ctx.db.queryFirst('PRAGMA data_version')!.values.first as num).toInt();
+  final tc =
+      (ctx.db.queryFirst('SELECT total_changes() c')!['c'] as num).toInt();
   return (
     dataVersion: dv,
     totalChanges: tc,
@@ -488,7 +506,9 @@ Future<SnapshotUploadResult> uploadMoneySnapshots(
     outer:
     for (final chunk in chunks) {
       final fps = await tr.moneyMonthFingerprints(chunk);
-      if (fps == null) return SnapshotUploadResult(uploaded: up, skipped: skipped);
+      if (fps == null) {
+        return SnapshotUploadResult(uploaded: up, skipped: skipped);
+      }
       // ما رُفع بالبصمة نفسها سابقاً: نتأكّد أنّ الخادمَ ما زال يحمل لقطتَه
       // الصالحة (قد تُحذف) قبل التخطّي.
       final same = [
@@ -701,13 +721,25 @@ class ServerCalcOptions {
   final int maxUploads;
 }
 
-enum ServerCalcVerdict { trusted, untrusted, unavailable, noEligibleMonths, off }
+enum ServerCalcVerdict {
+  trusted,
+  untrusted,
+  unavailable,
+  noEligibleMonths,
+  off,
+}
 
 class ServerCalcState {
-  const ServerCalcState(this.calcVersion, this.trusted, this.diff);
+  const ServerCalcState(
+    this.calcVersion,
+    this.trusted,
+    this.diff, {
+    this.owner,
+  });
   final int calcVersion;
   final bool trusted;
   final Map<String, String> diff;
+  final String? owner;
 }
 
 ServerCalcState? readServerCalcState(SyncContext ctx) {
@@ -716,72 +748,157 @@ ServerCalcState? readServerCalcState(SyncContext ctx) {
     if (raw == null || '$raw'.isEmpty) return null;
     final j = jsonDecode('$raw');
     if (j is! Map) return null;
+    final version = j['calcVersion'];
+    if (version is! num || !version.isFinite || version != version.toInt()) {
+      return null;
+    }
     return ServerCalcState(
-        (j['calcVersion'] as num?)?.toInt() ?? -1,
+        version.toInt(),
         j['trusted'] == true,
         {
           for (final e in ((j['diff'] as Map?) ?? const {}).entries)
-            '${e.key}': '${e.value}'
-        });
+            '${e.key}': '${e.value}',
+        },
+        owner: j['owner'] as String?);
   } catch (_) {
     return null;
   }
 }
 
-void _writeServerCalcState(SyncContext ctx, bool trusted, List<String> months,
-    Map<String, String> diff) {
+void _writeServerCalcState(
+  SyncContext ctx,
+  bool trusted,
+  List<String> months,
+  Map<String, String> diff,
+) {
   try {
     setMetaValue(
-        ctx.db,
-        kServerCalcMetaKey,
-        jsonEncode({
-          'calcVersion': kMoneySnapshotCalcVersion,
-          'trusted': trusted,
-          'at': DateTime.now().toUtc().toIso8601String(),
-          'months': months,
-          if (diff.isNotEmpty) 'diff': diff,
-        }));
+      ctx.db,
+      kServerCalcMetaKey,
+      jsonEncode({
+        'calcVersion': kMoneySnapshotCalcVersion,
+        'owner': ctx.db.getOwnerUid() ?? '',
+        'trusted': trusted,
+        'at': DateTime.now().toUtc().toIso8601String(),
+        'months': months,
+        if (diff.isNotEmpty) 'diff': diff,
+      }),
+    );
   } catch (_) {}
 }
 
 /// موثوقٌ **لهذه النسخة** من الحساب فقط (رفعُ calc_version يُسقط الثقة).
 bool serverCalcTrusted(SyncContext ctx) {
   final s = readServerCalcState(ctx);
-  return s != null && s.trusted && s.calcVersion == kMoneySnapshotCalcVersion;
+  return !ctx.isStaleEpoch &&
+      s != null &&
+      s.trusted &&
+      s.owner == (ctx.db.getOwnerUid() ?? '') &&
+      s.calcVersion == kMoneySnapshotCalcVersion;
+}
+
+Future<_UploadGuardRev?> _ensureServerCalcTrusted(
+  SyncContext ctx,
+  MoneySnapshotService svc,
+  num pct,
+  ServerCalcOptions? opt,
+) async {
+  if (ctx.isStaleEpoch ||
+      !svc.enabled ||
+      !ctx.isOnline() ||
+      (opt != null && !opt.isOwner())) {
+    return null;
+  }
+  if (serverCalcTrusted(ctx)) return _captureUploadRev(ctx, svc);
+  if (opt == null || !opt.enabled()) return null;
+  final owner = ctx.db.getOwnerUid();
+  _UploadGuardRev? trustedRev;
+  final result = await _verifyServerCalcParity(
+    ctx,
+    svc,
+    opt.verifyMonths?.call() ?? const [],
+    pct,
+    isOwner: opt.isOwner(),
+    enabled: () => opt.enabled() && opt.isOwner(),
+    onTrusted: () => trustedRev = _captureUploadRev(ctx, svc),
+  );
+  if (trustedRev == null ||
+      _captureUploadRev(ctx, svc) != trustedRev ||
+      !_sameAccount(ctx, owner) ||
+      !opt.enabled() ||
+      !opt.isOwner() ||
+      result != ServerCalcVerdict.trusted ||
+      !serverCalcTrusted(ctx)) {
+    return null;
+  }
+  return trustedRev;
 }
 
 /// ناتجُ الخادم كأرقام شهر (null ⇒ شكلٌ غيرُ صالح).
 MonthMoney? serverRowsToMoney(List<ServerSnapshotRow> rows, String month) {
-  Map<String, int>? main;
-  final cl = <(int, ClinicCents)>[];
-  for (final r in rows) {
-    if (r.month != month || r.calcVersion != kMoneySnapshotCalcVersion) {
+  return parseMoneySnapshotRows(rows, month)?.money;
+}
+
+bool _sameAccount(SyncContext ctx, String? owner) =>
+    !ctx.isStaleEpoch && ctx.db.getOwnerUid() == owner;
+
+Map<String, ServerMonthFp>? _uniqueFingerprints(
+  List<ServerMonthFp>? rows,
+  List<String> months,
+) {
+  if (rows == null || rows.length != months.length) return null;
+  final out = <String, ServerMonthFp>{};
+  for (final f in rows) {
+    if (!months.contains(f.month) ||
+        out.containsKey(f.month) ||
+        f.fp.isEmpty ||
+        f.liveCount < 0 ||
+        f.maxTxid < 0) {
       return null;
     }
-    final f = <String, int>{};
-    for (final e in r.fields.entries) {
-      final v = e.value;
-      if (v is! num || v != v.toInt()) return null;
-      f[e.key] = v.toInt();
-    }
-    if (r.clinicKey == kAllClinicsKey) {
-      main = f;
-    } else if (r.clinicKey.startsWith('c:')) {
-      for (final k in const ['revenue', 'doctor', 'clinicShare', 'lab', 'ord']) {
-        if (!f.containsKey(k)) return null;
-      }
-      cl.add((
-        f['ord']!,
-        ClinicCents(r.clinicKey.substring(2), f['revenue']!, f['doctor']!,
-            f['clinicShare']!, f['lab']!)
-      ));
-    } else {
-      return null;
-    }
+    out[f.month] = f;
   }
-  if (main == null) return null;
-  cl.sort((a, b) => a.$1.compareTo(b.$1));
-  return MonthMoney(main, [for (final c in cl) c.$2]);
+  return out.length == months.length ? out : null;
+}
+
+bool _sameFingerprint(ServerMonthFp a, ServerMonthFp b) =>
+    a.month == b.month &&
+    a.fp == b.fp &&
+    a.liveCount == b.liveCount &&
+    a.maxTxid == b.maxTxid;
+
+/// Remote reads cannot certify missing raw rows; they can only prove that the
+/// existing local/account/completeness evidence did not change across awaits.
+class _RemoteMoneyGuard {
+  _RemoteMoneyGuard(this.ctx, this.svc, this.months, {this.allowed})
+      : owner = ctx.db.getOwnerUid(),
+        rev = _captureUploadRev(ctx, svc),
+        cursor = _readCursor(ctx),
+        evicted = {for (final m in months) m: svc.monthIsEvicted(m)};
+  final SyncContext ctx;
+  final MoneySnapshotService svc;
+  final List<String> months;
+  final bool Function()? allowed;
+  final String? owner;
+  final _UploadGuardRev rev;
+  final int cursor;
+  final Map<String, bool> evicted;
+
+  bool valid() =>
+      _sameAccount(ctx, owner) &&
+      (allowed?.call() ?? true) &&
+      svc.enabled &&
+      ctx.isOnline() &&
+      _captureUploadRev(ctx, svc) == rev &&
+      _readCursor(ctx) == cursor &&
+      months.every(
+        (m) =>
+            !svc.rowsLocal(m) &&
+            svc.monthIsEvicted(m) == evicted[m] &&
+            !_dirtyOrQueuedMonths(ctx).contains(m) &&
+            !_hasDirtyOrQueuedDebt(ctx, m) &&
+            _dependenciesComplete(ctx, svc, m),
+      );
 }
 
 /// فرقُ (محلي ⇒ خادم) حقلاً بحقل. ترتيبُ العيادات متساويةِ الإيراد غيرُ ملزِم (الفرزُ غيرُ
@@ -813,37 +930,32 @@ Map<String, String> serverCalcDiff(MonthMoney local, MonthMoney server) {
 
 /// أهليةُ شهرٍ لفحص التكافؤ: محليٌّ كاملٌ، نظيفٌ (لا متسخَ ولا طابور)، والخادمُ على
 /// المؤشّر نفسِه وعددُ صفوفه الحيّة = المحلي، ولديه مال (شهرٌ فارغٌ لا يُثبت شيئاً).
-Future<List<String>> _eligibleParityMonths(
-    SyncContext ctx,
-    MoneySnapshotService svc,
-    MoneySnapshotTransport tr,
-    Iterable<String> candidates,
-    int maxMonths) async {
+Future<Map<String, ServerMonthFp>?> _eligibleParityMonths(
+  SyncContext ctx,
+  MoneySnapshotService svc,
+  MoneySnapshotTransport tr,
+  Iterable<String> candidates,
+  int maxMonths,
+) async {
   final months = ({...candidates}.toList()..sort()).reversed.toList();
-  if (months.isEmpty) return const [];
-  final cursor =
-      (num.tryParse('${getMetaValue(ctx.db, cursorKey) ?? ''}') ?? 0).toInt();
-  final dirty = _dirtyOrQueuedMonths(ctx);
-  final fps = <ServerMonthFp>[];
+  if (months.isEmpty) return const {};
+  final fps = <String, ServerMonthFp>{};
   for (final c in _chunks(months, kFingerprintChunk)) {
-    final part = await tr.moneyMonthFingerprints(c);
-    if (part == null) return const [];
+    final part = _uniqueFingerprints(await tr.moneyMonthFingerprints(c), c);
+    if (part == null) return null;
     fps.addAll(part);
   }
-  final out = <String>[];
-  for (final f in fps) {
+  final out = <String, ServerMonthFp>{};
+  for (final f in fps.values) {
     if (out.length >= maxMonths) break;
-    final m = f.month;
-    final ok = f.liveCount > 0 &&
-        cursor >= f.maxTxid &&
-        ((!svc.monthIsEvicted(m) && svc.rowsLocal(m)) ||
-            _healIfCountComplete(ctx, svc, f, cursor, dirty)) &&
-        !dirty.contains(m) &&
-        _localLiveCount(ctx, m) == f.liveCount &&
-        _dependenciesComplete(ctx, svc, m);
-    if (ok) out.add(m);
+    // Verification is read-only until its final verdict. Incomplete evidence
+    // must not be healed by the verifier's own writes across a race window.
+    if (f.liveCount > 0 &&
+        _monthUploadPrecheck(ctx, svc, f, _readCursor(ctx), allowHeal: false) ==
+            null) {
+      out[f.month] = f;
+    }
   }
-  out.sort();
   return out;
 }
 
@@ -856,43 +968,109 @@ Future<ServerCalcVerdict> verifyServerCalcParity(
   required bool isOwner,
   int maxMonths = 3,
   bool force = false,
+  bool Function()? enabled,
+}) =>
+    _verifyServerCalcParity(
+      ctx,
+      svc,
+      candidateMonths,
+      pct,
+      isOwner: isOwner,
+      maxMonths: maxMonths,
+      force: force,
+      enabled: enabled,
+    );
+
+Future<ServerCalcVerdict> _verifyServerCalcParity(
+  SyncContext ctx,
+  MoneySnapshotService svc,
+  Iterable<String> candidateMonths,
+  num pct, {
+  required bool isOwner,
+  int maxMonths = 3,
+  bool force = false,
+  bool Function()? enabled,
+  void Function()? onTrusted,
 }) async {
   try {
+    final owner = ctx.db.getOwnerUid();
+    bool active() =>
+        _sameAccount(ctx, owner) &&
+        svc.enabled &&
+        ctx.isOnline() &&
+        (enabled?.call() ?? true);
+    if (!active()) return ServerCalcVerdict.off;
     final t = ctx.transport;
     if (t is! MoneyComputeTransport || t is! MoneySnapshotTransport) {
       return ServerCalcVerdict.unavailable;
     }
     if (!isOwner) return ServerCalcVerdict.unavailable; // العضو لا يرى '*'
     final st = readServerCalcState(ctx);
-    if (!force && st != null && st.calcVersion == kMoneySnapshotCalcVersion) {
-      return st.trusted ? ServerCalcVerdict.trusted : ServerCalcVerdict.untrusted;
+    if (!force &&
+        st != null &&
+        st.owner == (owner ?? '') &&
+        st.calcVersion == kMoneySnapshotCalcVersion) {
+      if (st.trusted) onTrusted?.call();
+      return st.trusted
+          ? ServerCalcVerdict.trusted
+          : ServerCalcVerdict.untrusted;
     }
     if (!ctx.isOnline()) return ServerCalcVerdict.unavailable;
     final tr = t as MoneySnapshotTransport;
     final ct = t as MoneyComputeTransport;
-    final elig =
-        await _eligibleParityMonths(ctx, svc, tr, candidateMonths, maxMonths);
+    final rev = _captureUploadRev(ctx, svc);
+    final elig = await _eligibleParityMonths(
+      ctx,
+      svc,
+      tr,
+      candidateMonths,
+      maxMonths,
+    );
+    if (!active() || _captureUploadRev(ctx, svc) != rev || elig == null) {
+      return ServerCalcVerdict.unavailable;
+    }
     if (elig.isEmpty) return ServerCalcVerdict.noEligibleMonths;
+    final months = elig.keys.toList()..sort();
+    bool evidenceCurrent() =>
+        active() &&
+        _captureUploadRev(ctx, svc) == rev &&
+        elig.values.every(
+          (f) =>
+              _monthUploadPrecheck(
+                ctx,
+                svc,
+                f,
+                _readCursor(ctx),
+                allowHeal: false,
+              ) ==
+              null,
+        );
 
     final served = <String, List<ServerSnapshotRow>>{};
-    for (final m in elig) {
+    for (final m in months) {
       await _yield();
+      if (!evidenceCurrent()) return ServerCalcVerdict.unavailable;
       final rows = await ct.computeMoneyMonth(m, pct);
+      if (!evidenceCurrent()) return ServerCalcVerdict.unavailable;
       if (rows == null) return ServerCalcVerdict.unavailable; // الدالةُ غائبة
       served[m] = rows;
     }
     // الخادمُ لم يتغيّر أثناء الحساب (وإلا فالشهرُ لا يُحكم به).
-    final fps2 = await tr.moneyMonthFingerprints(elig);
-    if (fps2 == null) return ServerCalcVerdict.unavailable;
-    final again = {for (final f in fps2) f.month: f};
+    final again = _uniqueFingerprints(
+      await tr.moneyMonthFingerprints(months),
+      months,
+    );
+    if (again == null ||
+        !evidenceCurrent() ||
+        !months.every((m) => _sameFingerprint(elig[m]!, again[m]!))) {
+      return ServerCalcVerdict.unavailable;
+    }
     final diffAll = <String, String>{};
     var compared = 0;
     final checked = <String>[];
-    for (final m in elig) {
-      final f = again[m];
-      if (f == null || _localLiveCount(ctx, m) != f.liveCount) continue;
-      if (_dirtyOrQueuedMonths(ctx).contains(m)) continue;
+    for (final m in months) {
       await _yield();
+      if (!evidenceCurrent()) return ServerCalcVerdict.unavailable;
       final local = svc.computeLive(m, pct);
       final srv = serverRowsToMoney(served[m]!, m);
       compared++;
@@ -915,19 +1093,25 @@ Future<ServerCalcVerdict> verifyServerCalcParity(
         }
       }
     }
+    if (!evidenceCurrent()) return ServerCalcVerdict.unavailable;
     if (compared == 0) return ServerCalcVerdict.noEligibleMonths;
     if (diffAll.isEmpty) {
       _writeServerCalcState(ctx, true, checked, const {});
+      // Capture after our safe metadata write, before yielding back to callers.
+      onTrusted?.call();
       return ServerCalcVerdict.trusted;
     }
     _writeServerCalcState(ctx, false, checked, {
       for (final e in diffAll.entries.take(40)) e.key: e.value,
     });
     recordError(
-        StateError('server money calc parity FAILED — untrusted: '
-            '${diffAll.entries.take(12).map((e) => '${e.key}: ${e.value}').join(' | ')}'),
-        StackTrace.current,
-        context: 'money_servercalc:parity');
+      StateError(
+        'server money calc parity FAILED — untrusted: '
+        '${diffAll.entries.take(12).map((e) => '${e.key}: ${e.value}').join(' | ')}',
+      ),
+      StackTrace.current,
+      context: 'money_servercalc:parity',
+    );
     return ServerCalcVerdict.untrusted;
   } catch (e, st) {
     recordError(e, st, context: 'money_servercalc:verify');
@@ -935,8 +1119,8 @@ Future<ServerCalcVerdict> verifyServerCalcParity(
   }
 }
 
-/// أشهرٌ قديمةٌ ناقصةٌ محلياً ⇒ من `compute_money_month` (إن وُثِّق) تُخزَّن لقطةً محلية، ويرفعها
-/// المالكُ بالبصمة الحالية لتعيد أجهزةٌ أخرى استعمالَها. يعيد الأشهرَ التي صارت صالحةً محلياً.
+/// أشهرٌ قديمةٌ ناقصةٌ محلياً ⇒ من `compute_money_month` (إن وُثِّق) تُخزَّن لقطةً محلية.
+/// لا رفعَ من هذا المسار: بناءُ لقطات الخادم لدورٍ موثوق فقط.
 /// **لا يرمي.** غيرُ موثوق/مُطفأ/عضو ⇒ لا شيء.
 Future<Set<String>> fetchServerCalcMonths(
   SyncContext ctx,
@@ -947,39 +1131,43 @@ Future<Set<String>> fetchServerCalcMonths(
 ) async {
   final ok = <String>{};
   try {
+    final owner = ctx.db.getOwnerUid();
+    bool active() => _sameAccount(ctx, owner) && opt.enabled() && opt.isOwner();
     if (!opt.enabled() || !svc.enabled) return ok;
     final t = ctx.transport;
     if (t is! MoneyComputeTransport || t is! MoneySnapshotTransport) return ok;
-    final owner = opt.isOwner();
-    if (!owner) return ok;
-    if (!ctx.isOnline()) return ok;
-    var verdict = readServerCalcState(ctx);
-    if (verdict == null || verdict.calcVersion != kMoneySnapshotCalcVersion) {
-      final v = await verifyServerCalcParity(
-          ctx, svc, opt.verifyMonths?.call() ?? const <String>[], pct,
-          isOwner: owner);
-      if (v != ServerCalcVerdict.trusted) return ok;
-    } else if (!serverCalcTrusted(ctx)) {
-      return ok; // مُجرَّبٌ وفاشل: لا يُستعمل أبداً
+    if (!active()) return ok;
+    final trustedRev = await _ensureServerCalcTrusted(ctx, svc, pct, opt);
+    if (trustedRev == null ||
+        _captureUploadRev(ctx, svc) != trustedRev ||
+        !active()) {
+      return ok;
     }
     final tr = t as MoneySnapshotTransport;
     final ct = t as MoneyComputeTransport;
     final need = snapshotDownloadCandidates(svc, months, pct);
-    var uploads = 0;
     for (final m in need) {
+      final guard = _RemoteMoneyGuard(ctx, svc, [m]);
       await _yield();
-      final fp0 = (await tr.moneyMonthFingerprints([m]))?.firstOrNull;
+      if (!active() || !guard.valid() || !serverCalcTrusted(ctx)) break;
+      final fp0 = _uniqueFingerprints(await tr.moneyMonthFingerprints([m]), [
+        m,
+      ]);
+      if (fp0 == null || !active() || !guard.valid()) break;
       final rows = await ct.computeMoneyMonth(m, pct);
-      if (rows == null) break;
-      if (svc.rowsLocal(m)) continue; // صار محلياً أثناء الانتظار ⇒ المحليُّ أصدق
+      if (rows == null || !active() || !guard.valid()) break;
+      final fp1 = _uniqueFingerprints(await tr.moneyMonthFingerprints([m]), [
+        m,
+      ]);
+      if (fp1 == null ||
+          !active() ||
+          !guard.valid() ||
+          !serverCalcTrusted(ctx) ||
+          !_sameFingerprint(fp0[m]!, fp1[m]!)) {
+        break;
+      }
       if (!svc.acceptServerRows(m, rows, pct)) continue;
       ok.add(m);
-      if (uploads >= opt.maxUploads || fp0 == null) continue;
-      final fp1 = (await tr.moneyMonthFingerprints([m]))?.firstOrNull;
-      if (fp1 == null || fp1.fp != fp0.fp) continue; // تغيّر الشهرُ أثناء الحساب
-      final r = await tr.upsertMoneySnapshots(
-          expectedFp: fp0.fp, month: m, rows: rows);
-      if (r == true) uploads++;
     }
   } catch (e, st) {
     recordError(e, st, context: 'money_servercalc:fetch');

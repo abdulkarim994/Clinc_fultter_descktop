@@ -43,6 +43,7 @@ import 'package:dental_clinic_flutter/features/finance/money_snapshot_sync.dart'
         discoverRemoteMoneyYears,
         downloadMoneySnapshots,
         kRemoteMoneyYearsKey,
+        kServerCalcMetaKey,
         kSnapshotDownloadChunk,
         readRemoteMoneyYears;
 import 'package:dental_clinic_flutter/features/finance/money_tables.dart'
@@ -334,7 +335,12 @@ void main() {
           now: () => DateTime(2026, 11, 18),
           rowsPresent: (_) => false,
         );
-
+        // Transport/UI fixture only: explicitly supply a current owner-bound
+        // verdict. Real parity and trust rejection are tested separately.
+        setMetaValue(fx.db, kServerCalcMetaKey, jsonEncode({
+          'calcVersion': kMoneySnapshotCalcVersion, 'trusted': true,
+          'owner': fx.db.getOwnerUid() ?? '',
+        }));
         final got = await downloadMoneySnapshots(ctx, svc, months, 50);
         expect(got.length, 12);
         expect(kSnapshotDownloadChunk, 2);
@@ -395,6 +401,11 @@ void main() {
           });
           setMetaValue(repos.db, cursorKey, '10');
           setMetaValue(repos.db, windowFloorKey, nowYm);
+          // This UI test assumes an already verified owner-bound v3 verdict.
+          setMetaValue(repos.db, kServerCalcMetaKey, jsonEncode({
+            'calcVersion': kMoneySnapshotCalcVersion, 'trusted': true,
+            'owner': repos.db.getOwnerUid() ?? '',
+          }));
           setMetaValue(
             repos.db,
             evictedIndexKey,

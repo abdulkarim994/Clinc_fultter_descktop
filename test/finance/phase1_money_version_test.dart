@@ -83,6 +83,7 @@ void main() {
           jsonEncode({
             'calcVersion': kMoneySnapshotCalcVersion,
             'trusted': true,
+            'owner': g.db.getOwnerUid() ?? '',
           }),
         );
         expect(serverCalcTrusted(ctx), true);
