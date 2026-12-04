@@ -69,3 +69,6 @@ test/goldens/
 
 # ناتجُ Gradle المحليّ (دخل خطأً في #213)
 android/build/
+
+# حالةُ ربط Supabase CLI (محليّةٌ لا تُرفع)
+supabase/.temp/
