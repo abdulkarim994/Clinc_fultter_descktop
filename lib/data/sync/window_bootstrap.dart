@@ -177,7 +177,7 @@ Future<int?> runWindowBootstrap(
     }
 
     report(1);
-    for (final ph in const [0, 1, 2, 3, 4, 5, 7, 8]) {
+    for (final ph in const [1, 0, 2, 3, 4, 5, 7, 8]) {
       await runPhase(ph);
     }
     final hw0 = highWater;
