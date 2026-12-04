@@ -216,7 +216,10 @@ void main() {
         );
         if (resumed) setMetaValue(db, pullResumeKey, resume.encode());
 
-        await expectLater(pullOnce(ctx), throwsA(isA<Exception>()));
+        await expectLater(
+          pullOnce(ctx),
+          throwsA(isA<IncompleteMergePageException>()),
+        );
         expect(recordIds(), {'good-before', 'good-after'});
         expect(getMetaValue(db, cursorKey), '0');
         expect(
@@ -253,7 +256,10 @@ void main() {
         _row('bad', 502),
         _row('second-after', 503),
       ];
-      await expectLater(pullOnce(ctx), throwsA(isA<Exception>()));
+      await expectLater(
+        pullOnce(ctx),
+        throwsA(isA<IncompleteMergePageException>()),
+      );
       final durable = PullResume.decode('${getMetaValue(db, pullResumeKey)}')!;
       expect(durable.pageSeq, pageSize);
       expect(getMetaValue(db, cursorKey), isNull);
@@ -281,7 +287,11 @@ void main() {
             ),
             _row('good-after', 3),
           ]),
-          throwsA(isA<Exception>()),
+          throwsA(
+            isA<IncompleteMergePageException>()
+                .having((e) => e.failedCount, 'failures', 1)
+                .having((e) => e.merged, 'salvaged', 2),
+          ),
         );
         expect(recordIds(), {'good-before', 'good-after'});
       },
@@ -498,6 +508,28 @@ void main() {
       expect(getMetaValue(db, tailBootKey), isNull);
     },
   );
+
+  for (final tail in [false, true]) {
+    for (final empty in [false, true]) {
+      test(
+        'late ${empty ? 'empty' : 'nonempty'} ${tail ? 'tail' : 'recent'} response cannot certify bootstrap',
+        () async {
+          server.pageRows = empty ? [] : threeRows();
+          server.beforeResponse = bumpAccountEpoch;
+          final result = tail
+              ? await runTailBootstrap(ctx)
+              : await runRecentBootstrap(ctx, now: DateTime(2025, 2, 10));
+          expect(ctx.isStaleEpoch, isTrue);
+          expect(result, 0);
+          expect(recordIds(), isEmpty);
+          expect(ctx.touchedEntities, isEmpty);
+          expect(getMetaValue(db, recentBootKey), isNull);
+          expect(getMetaValue(db, tailBootKey), isNull);
+          expect(getMetaValue(db, cursorKey), isNull);
+        },
+      );
+    }
+  }
 
   for (final empty in [false, true]) {
     test(
