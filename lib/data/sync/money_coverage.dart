@@ -364,6 +364,7 @@ Future<RangeLoadResult> ensureMoneyMonthsLoaded(
   EntityRangeFetchTransport? fetcher,
   MoneyMonths m,
 ) async {
+  if (ctx.isStaleEpoch) return RangeLoadResult.failed;
   if (fetcher == null) return RangeLoadResult.unsupported;
   final cov = moneyCoverage(ctx, fetcher, m);
   if (cov.covered) return RangeLoadResult.loaded;
@@ -385,6 +386,7 @@ Future<RangeLoadResult> ensureMoneyMonthsLoaded(
       months.sort();
       final res = await _fetch(ctx, fetcher, e, '${months.first}-01',
           monthEndYmd(months.last));
+      if (ctx.isStaleEpoch) return RangeLoadResult.failed;
       if (res != RangeLoadResult.loaded) return res;
       // كلُّ أشهر الامتداد جُلبت (لا الناقصةُ وحدَها) — تُسجَّل كلُّها.
       final span = monthsIn((first: months.first, last: months.last));
@@ -409,6 +411,7 @@ Future<RangeLoadResult> ensureMoneyMonthsLoaded(
       if (upTo.compareTo(m.last) < 0 && _debtRefsMissing(ctx, m)) {
         final res =
             await _fetch(ctx, fetcher, 'debts', '', monthEndYmd(m.last));
+        if (ctx.isStaleEpoch) return RangeLoadResult.failed;
         if (res != RangeLoadResult.loaded) return res;
         setMetaValue(ctx.db, kDebtsHistoryUpToKey, m.last);
       }

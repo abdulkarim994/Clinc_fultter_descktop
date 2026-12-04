@@ -82,6 +82,9 @@ Future<({RangeLoadResult result, int merged, int fetched})> loadEntityRange(
   int pageLimit = 1000,
   int maxPages = 20,
 }) async {
+  if (ctx.isStaleEpoch) {
+    return (result: RangeLoadResult.failed, merged: 0, fetched: 0);
+  }
   if (fetcher == null) {
     return (result: RangeLoadResult.unsupported, merged: 0, fetched: 0);
   }
@@ -102,6 +105,9 @@ Future<({RangeLoadResult result, int merged, int fetched})> loadEntityRange(
         afterId: afterId,
         limit: pageLimit,
       );
+      if (ctx.isStaleEpoch) {
+        return (result: RangeLoadResult.failed, merged: merged, fetched: fetched);
+      }
       fetched += rows.length;
       if (rows.isNotEmpty) merged += mergePage(ctx, rows);
       if (rows.length < pageLimit) break;
