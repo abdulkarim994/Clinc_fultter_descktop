@@ -16,6 +16,7 @@ import 'context.dart';
 import 'db_sync.dart';
 import 'merge/compaction.dart';
 import 'merge/tombstones.dart' show compactionHorizonKey;
+import 'recovery_reset.dart' show hotReplayKey;
 import 'transport.dart';
 
 const cursorKey = 'sync.cursor.txid';
@@ -335,10 +336,19 @@ Future<PullResult> pullOnce(SyncContext ctx,
 
     // Short page ⇒ the pinned [cursor, safe) window is fully drained.
     if (rows.length < pageSize) {
-      if (upto > lower) setMetaValue(ctx.db, cursorKey, '$upto');
-      // م301 — النافذةُ استُنزفت والمؤشرُ تقدّم ⇒ لا معنى للعلامة بعدها،
-      // وبقاؤها يجعل دورةً لاحقةً تستأنف في نافذةٍ منتهية.
-      setMetaValue(ctx.db, pullResumeKey, '');
+      // لا تنتهي نية الإعادة إلا مع تثبيت موضع اكتمال الاستنزاف ذرّياً.
+      // SQL مباشر: الكتابة بأفضل جهد قد تُخفي فشلاً وتُسقط نية الإصلاح.
+      ctx.db.transaction(() {
+        if (upto! > lower) {
+          ctx.db.execute(
+              'INSERT OR REPLACE INTO sync_meta(key, value) VALUES (?, ?)',
+              [cursorKey, '$upto']);
+        }
+        ctx.db.execute(
+            'INSERT OR REPLACE INTO sync_meta(key, value) VALUES (?, ?)',
+            [pullResumeKey, '']);
+        ctx.db.execute('DELETE FROM sync_meta WHERE key = ?', [hotReplayKey]);
+      });
       // م21 — مكنسة شفاء ما بعد السحب: صفوف وصلت قبل تطبيع الدمج (أو من
       // نسخ أقدم على هذا الجهاز) قد تحمل عمود ربط فارغاً؛ تحديثات
       // idempotent محروسة (لا تمس قيمة حاضرة) تشتق patient_name/patient_id

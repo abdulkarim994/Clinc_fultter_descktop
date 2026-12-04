@@ -53,7 +53,12 @@ class SyncContext {
   final int accountEpoch = currentAccountEpoch;
 
   /// هل انتهت حقبةُ هذا السياق (خروجٌ أو تبديلُ حسابٍ بعد إنشائه)؟
-  bool get isStaleEpoch => accountEpoch != currentAccountEpoch;
+  bool get isStaleEpoch => _invalidated || accountEpoch != currentAccountEpoch;
+
+  bool _invalidated = false;
+
+  /// تقاعدٌ نهائي لهذا السياق وحده؛ لا يغيّر حقبة الحساب ولا يُعاد إحياؤه.
+  void invalidate() => _invalidated = true;
 
   String get deviceId => db.deviceId;
   String tick() => db.hlc.tick(db.deviceId);

@@ -35,6 +35,9 @@ import '../../data/rates/rate_period_actions.dart'
     show applyRateRulesToSavedRows, ratePeriodYmd, replaceRatePeriodRule;
 import '../records/record_saver.dart' show isProsthetic;
 import '../../data/sync/transport.dart' show AccountProbeTransport;
+import '../../data/sync/account_epoch.dart' show currentAccountEpoch;
+import '../../data/sync/recovery_reset.dart' show resetSyncReadPositions;
+import '../../core/error_log.dart' show recordError;
 import '../../data/license/clinic_access.dart';
 import '../../data/license/license_state.dart'
     show
@@ -2974,42 +2977,54 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// و«إعادة المحاولة» لا تُخرج منها — **ولم يَحُلَّها إلا مسحُ بيانات
   /// التطبيق**.
   ///
-  /// ⚠️ **ولم أُثبت السببَ الجذريَّ بعد.** فُحصت أربعُ فرضياتٍ وسقطت كلُّها
-  /// بالقراءة: مؤشّرُ السحبِ يُمسح مع بيانات الحساب (`sync.%`)، وعلامةُ
-  /// الاستئناف كذلك، ومخبأُ الإعدادات يُبطَل بتغيّرِ الجدول، وحارسُ التبديل
-  /// يمسح عند اختلاف الحساب. **ولا يُشحن إصلاحٌ لعلّةٍ لم تُشخَّص** — ولا
-  /// يُترك المالكُ عالقاً بانتظار التشخيص.
-  ///
-  /// فيُشحن أمران:
-  ///
-  ///   ١) **مخرجٌ آمنٌ يفعل ما فعله مسحُ البيانات — بلا مسحِ بيانات**:
-  ///      يُصفَّر مؤشّرُ السحب وعلامةُ الاستئناف فتُعاد قراءةُ كلِّ شيءٍ من
-  ///      الخادم من أوّله. ولا يُحذف صفٌّ محليٌّ ولا تعديلٌ لم يُدفع بعد.
-  ///   ٢) **سطرُ حالةٍ يُقرأ من لقطة شاشة**: يقول أين توقّف الحسمُ بالضبط
-  ///      (أوصلت الإعدادات؟ كم عيادة؟ أَعَلَمُ الإكمال مضبوط؟ أمعالجٌ
-  ///      عالقٌ في منتصفه؟) — فأوّلُ تكرارٍ للعطل يُشخّصه نهائياً.
+  /// كان الحذف يطال metadata بينما المواضع الفعلية في sync_meta.
+  /// نتقاعد بالسياق أولاً، ثم نصفر المواضع ذرّياً ونطلب إعادة السحب الساخن.
+  /// لا نحذف تعديلاً محلياً ولا أدلة نقص التغطية؛ الأرشيف البارد مستقل.
   Future<void> _repairAndRefetch() async {
+    if (_repairing) return;
     final r = _r;
+    final epoch = currentAccountEpoch;
+    final oldContext = ref.read(syncContextProvider);
+    final oldEngine = ref.read(syncEngineProvider);
+    bool unchangedAccount() => mounted &&
+        r.uid.isNotEmpty &&
+        _r.uid == r.uid &&
+        identical(_r.db, r.db) &&
+        currentAccountEpoch == epoch;
     setState(() {
       _verifyError = '';
       _verifyAttempt = 0;
       _repairing = true;
+      _bootPhase = BootPhase.start;
+      _bootRows = 0;
     });
     try {
-      // تصفيرُ موضعِ القراءة من الخادم — نظيرُ ما يفعله مسحُ البيانات،
-      // بلا حذفِ صفٍّ واحد.
-      for (final k in const ['sync.cursor.txid', 'sync.pull.resume']) {
-        try {
-          r.db.execute('DELETE FROM metadata WHERE key = ?', [k]);
-        } catch (_) {
-          /* أفضل جهد */
+      // المهلة لا تلغي الطلب الأصلي؛ التقاعد يسبق انتظار إيقاف المحرك.
+      oldContext.invalidate();
+      await oldEngine.stopEngine();
+      if (!unchangedAccount()) return;
+      try {
+        resetSyncReadPositions(r.db);
+      } finally {
+        // حتى عند فشل المعاملة لا نعيد استعمال السياق المتقاعد أو جاهزيته.
+        if (unchangedAccount()) {
+          ref.invalidate(syncContextProvider);
+          ref.read(syncContextProvider);
         }
+      }
+      if (!unchangedAccount()) return;
+      await _decide();
+    } catch (error, stack) {
+      recordError(error, stack, context: 'sync:recovery-reset');
+      if (unchangedAccount()) {
+        setState(() {
+          _state = _GateState.verifying;
+          _verifyError = 'تعذّر إصلاح موضع القراءة. لم تُحذف بياناتك؛ أعد المحاولة.';
+        });
       }
     } finally {
       if (mounted) setState(() => _repairing = false);
     }
-    if (!mounted) return;
-    await _decide();
   }
 
   /// سطرُ التشخيص — حقائقُ لا تخميناتٌ، ولا اسمَ مريضٍ فيه ولا سرّ.
@@ -3147,14 +3162,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                     : () => unawaited(_repairAndRefetch()),
                 icon: const Icon(Icons.cloud_download_rounded, size: 18),
                 label: Text(
-                  _repairing ? 'جارٍ الإصلاح...' : 'إصلاح واستعادة من الخادم',
+                  _repairing ? 'جارٍ الإصلاح...' : 'إصلاح وإعادة القراءة من الخادم',
                 ),
               ),
             ),
             const SizedBox(height: 8),
             Text(
-              'يعيد تحميل كل شيء من الخادم من أوله. **لا يحذف أيَّ بيانات '
-              'على جهازك** — ولا حتى تعديلاً لم يُرفع بعد.',
+              'يعيد قراءة البيانات المتاحة على الخادم مع الحفاظ على بيانات '
+              'جهازك وتعديلاتك التي لم تُرفع. لا يستعيد كل الأرشيف البارد.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 10.5,

@@ -37,6 +37,9 @@ const backoffCap = 5 * 60 * 1000;
 const lastSyncKey = 'sync.lastSyncTs';
 const cycleTimeoutMs = 20 * 1000;
 
+const _stoppedCycle = CycleResult(
+    ok: false, status: 'stopped', pushed: 0, merged: 0);
+
 /// م472-بطء — سقفُ عمل السحب في الدورة الواحدة: نُسلّم الخيط بسرعة (يُرسم
 /// الإطار) ثم نُكمل من نفس العلامة. كلاهما صغيرٌ عمداً كي لا تُشبَع الواجهة.
 const int pullBudgetMs = 4000; // 4 ثوانٍ كحدٍّ أعلى لعمل السحب في الدورة
@@ -265,6 +268,8 @@ class SyncEngine {
 
   /// Run one push-then-pull cycle. Single-flight; explicit status on no-op.
   Future<CycleResult> runCycle(String reason, {bool force = false}) async {
+    // سياق الإصلاح متقاعد نهائياً، حتى للطلبات القسرية المنتظرة.
+    if (ctx.isStaleEpoch) return _stoppedCycle;
     if (!isSyncV2Enabled()) {
       return const CycleResult(
           ok: false, status: 'disabled', pushed: 0, merged: 0);
@@ -277,7 +282,7 @@ class SyncEngine {
       try {
         await _runningFuture;
       } catch (_) {/* fall through to a fresh forced cycle */}
-      if (genAtEntry != _engineGeneration) {
+      if (ctx.isStaleEpoch || genAtEntry != _engineGeneration) {
         return const CycleResult(
             ok: false, status: 'stopped', pushed: 0, merged: 0);
       }
@@ -352,6 +357,7 @@ class SyncEngine {
               syncedTotal: _syncedTotal + p.rows,
               boot: p));
         });
+        if (ctx.isStaleEpoch) return _stoppedCycle;
         if (fb != null) {
           fastDone = true;
           merged += fb;
@@ -360,6 +366,7 @@ class SyncEngine {
       } catch (_) {/* سحبٌ كاملٌ كما كان */}
       try {
         final ab = fastDone ? 0 : await runActiveBootstrap(ctx);
+        if (ctx.isStaleEpoch) return _stoppedCycle;
         if (ab > 0) {
           merged += ab;
           _syncedTotal += ab;
@@ -370,6 +377,7 @@ class SyncEngine {
               budgetMs: pullBudgetMs, maxPages: pullMaxPagesPerCycle),
           cycleTimeoutMs,
           'pull');
+      if (ctx.isStaleEpoch) return _stoppedCycle;
       merged += pl.merged;
       // م472/P0 — تراكمٌ للعرض فقط (لا قرار). يُحفَظ بعد نجاح السحب.
       _syncedTotal += pl.merged;
@@ -382,11 +390,13 @@ class SyncEngine {
       // 🔴 لا يعطّل الدورةَ أبداً: أفضلُ جهدٍ، والاكتمالُ للسحب العاديّ.
       try {
         final tb = await runTailBootstrap(ctx);
+        if (ctx.isStaleEpoch) return _stoppedCycle;
         if (tb > 0) {
           merged += tb;
           _syncedTotal += tb;
         }
         final rb = await runRecentBootstrap(ctx);
+        if (ctx.isStaleEpoch) return _stoppedCycle;
         if (rb > 0) {
           merged += rb;
           _syncedTotal += rb;
@@ -396,6 +406,7 @@ class SyncEngine {
       }
       final pr =
           await _withTimeout(pushOnce(ctx), cycleTimeoutMs, 'push');
+      if (ctx.isStaleEpoch) return _stoppedCycle;
       pushed = pr.pushed;
       // م472-بطء — «بقيت صفوف» من السحب أيضاً ⇒ دورةٌ فورية تُكمل (فيبقى
       // التطبيق حيّاً: كلُّ دورةٍ مقنَّنةٌ تُسلّم الخيط).
@@ -407,6 +418,7 @@ class SyncEngine {
         if (hook != null) {
           try {
             await hook(pr.rejectedReadonly);
+            if (ctx.isStaleEpoch) return _stoppedCycle;
           } catch (_) {/* أفضل جهد */}
         }
       }
@@ -420,9 +432,11 @@ class SyncEngine {
           await tick();
         } catch (_) {/* أفضل جهد */}
       }
+      if (ctx.isStaleEpoch) return _stoppedCycle;
       setMetaValue(
           ctx.db, lastSyncKey, '${DateTime.now().millisecondsSinceEpoch}');
     } on MembershipRevokedException {
+      if (ctx.isStaleEpoch) return _stoppedCycle;
       // م-عزل — الخادم يقول إن هذا الحساب أُوقف: لا تراجعٌ أُسّي ولا إعادة
       // محاولة (كلُّها بلا جدوى) — نوقف المحرّك ونُعلم المضيف مرةً واحدة.
       ok = false;
@@ -438,17 +452,20 @@ class SyncEngine {
         }
       }
     } catch (_) {
+      if (ctx.isStaleEpoch) return _stoppedCycle;
       ok = false;
       _cycleRetries += 1;
       _backoffUntil = DateTime.now().millisecondsSinceEpoch + _nextBackoff();
     } finally {
-      _emitStatus(_buildCounts(
-        phase: ok ? 'complete' : (revoked ? 'revoked' : 'error'),
-        reason: reason,
-        pushed: pushed,
-        merged: merged,
-        syncedTotal: _syncedTotal,
-      ));
+      if (!ctx.isStaleEpoch) {
+        _emitStatus(_buildCounts(
+          phase: ok ? 'complete' : (revoked ? 'revoked' : 'error'),
+          reason: reason,
+          pushed: pushed,
+          merged: merged,
+          syncedTotal: _syncedTotal,
+        ));
+      }
     }
     // Reactive projection: a pull that merged rows must refresh the UI.
     //

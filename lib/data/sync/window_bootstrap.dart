@@ -23,6 +23,7 @@ import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'feature_flags.dart' show isFastFirstSyncEnabled;
 import 'money_coverage.dart' show kMoneyEntities;
 import 'pull.dart' show cursorKey, mergePage;
+import 'recovery_reset.dart' show isHotReplayPending;
 import 'space_maintenance.dart' show addEvictedIndexInTx;
 import 'transport.dart'
     show
@@ -95,6 +96,8 @@ Future<int?> runWindowBootstrap(
   if (ctx.isStaleEpoch) return null;
   try {
     if (!isFastFirstSyncEnabled()) return null;
+    // الإصلاح يعيد كل البيانات الساخنة المتاحة، لا نافذةً انتقائيةً جديدة.
+    if (isHotReplayPending(ctx.db)) return null;
     final t = ctx.transport;
     if (t is! BootstrapWindowTransport) return null;
     if (_unsupported[t] == true) return null;
