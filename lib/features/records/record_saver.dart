@@ -11,6 +11,7 @@
 library;
 
 import '../../core/file_code.dart' show normalizeFileCode;
+import '../../core/error_log.dart' show recordError;
 import '../../core/money.dart' show fromCents, quantize, shareCents, toCents;
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
@@ -262,6 +263,7 @@ class SaveRecordResult {
     this.patientId,
     required this.isPros,
     required this.message,
+    this.followUpWarning = '',
   });
 
   final String entryId;
@@ -272,6 +274,7 @@ class SaveRecordResult {
   final String? patientId;
   final bool isPros;
   final String message;
+  final String followUpWarning;
 }
 
 /// رسائل التحقق العربية نفسها (كانت toasts).
@@ -417,6 +420,7 @@ SaveRecordResult saveNewRecord(
 
   // Preflight before transaction/any writes; repeat under the write lock below.
   final identity = _newVisitIdentity(repos, f);
+  final hasOuterTransaction = repos.db.isInTransaction;
   final name = f.name.trim();
   final nowMod = jsNow();
   // م101 — يوم الاحتساب يُخزَّن فقط حين يخالف تاريخ السجل.
@@ -874,9 +878,17 @@ SaveRecordResult saveNewRecord(
   // معاملة السجل يمنع أي تشابك، ولا تفعل شيئاً إن لم يكن مؤرشفاً.
   // م189 — العودة التلقائية بهوية المريض (هاتفه) لا باسمه وحده:
   // زيارةٌ لسميٍّ لا تُخرج سميَّه من الأرشيف.
-  PatientArchiveStore(
-    repos.settings,
-  ).autoReactivateOnActivity(name, f.clinic, f.phone);
+  var followUpWarning = '';
+  try {
+    PatientArchiveStore(
+      repos.settings,
+    ).autoReactivateOnActivity(name, f.clinic, f.phone);
+  } catch (e, s) {
+    // نقطة الحفظ الداخلية ليست التزاماً: فشل الاستبدال يُرجع الأصل أيضاً.
+    if (hasOuterTransaction) rethrow;
+    recordError(e, s, context: 'record_saver:archive_follow_up');
+    followUpWarning = 'تعذّرت إعادة تنشيط المريض المؤرشف — راجع الأرشيف';
+  }
 
   var msg = ip ? 'تم حفظ التركيبة' : 'تم حفظ السجل';
   if (f.isDebt) msg += ' + تم إنشاء دين جديد مرتبط';
@@ -886,5 +898,6 @@ SaveRecordResult saveNewRecord(
     patientId: identity.rowId,
     isPros: ip,
     message: msg,
+    followUpWarning: followUpWarning,
   );
 }

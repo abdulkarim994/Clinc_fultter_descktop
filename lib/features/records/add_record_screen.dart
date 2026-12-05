@@ -470,6 +470,7 @@ class AddRecordScreen extends ConsumerStatefulWidget {
 }
 
 class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
+  bool _saving = false;
   @override
   void initState() {
     super.initState();
@@ -1151,7 +1152,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   /// «حفظ وإضافة أخرى» — يحفظ ولا يُغلق، ويُعيد التركيزَ إلى الاسم.
   Widget _saveMoreBtn({bool fullWidth = true}) => OutlinedButton.icon(
     key: const Key('rec-save-more'),
-    onPressed: () => _save(keepOpen: true),
+    onPressed: _saving ? null : () => _save(keepOpen: true),
     style: OutlinedButton.styleFrom(
       foregroundColor: (GlassColors.active(context)
           ? GlassColors.of(context).brandText
@@ -1172,103 +1173,167 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     ),
   );
 
+  SaveRecordInput _formInput({String incomeDay = ''}) => SaveRecordInput(
+    selectedPatientId: selectedPatientId,
+    expectedFileCode: widget.editEntry == null
+        ? fileCodeCtl.text
+        : _originalFileCode,
+    fileCodeEdited: fileCodeEdited,
+    incomeDate: incomeDay,
+    name: nameCtl.text,
+    date: date,
+    amount: jsNumOr0(amountCtl.text),
+    clinic: clinic,
+    service: service,
+    payment: payment,
+    isDebt: isDebt,
+    firstPay: jsNumOr0(firstPayCtl.text),
+    phone: phoneCtl.text.trim(),
+    phone2: phone2Ctl.text.trim(),
+    notes: notesCtl.text.trim(),
+    labValue: jsNumOr0(labValueCtl.text),
+    labName: labName,
+    prosType: prosType,
+    prosUnits: jsNumOr0(prosUnitsCtl.text) == 0
+        ? 1
+        : jsNumOr0(prosUnitsCtl.text),
+    prosUnitPrice: jsNumOr0(prosUnitPriceCtl.text),
+    report: hasReport && reportEntries.isNotEmpty
+        ? {'entries': reportEntries, 'meta': reportMeta}
+        : null,
+    analysis: triAnalysisFor(
+      creating: widget.editEntry == null,
+      checked: hasAnalysis,
+      cfg: ref.read(appConfigProvider),
+      payment: analysisPay,
+    ),
+  );
+
   Future<void> _save({bool keepOpen = false}) async {
-    _syncPins();
-    // م167/ب — رقم هاتف ناقص (غير فارغ وأقل من 10 أرقام) يوقف الحفظ؛
-    // الفارغ يمر كما كان (الحقل اختياري — لا كسر للبيانات القديمة).
-    for (final ctl in [phoneCtl, phone2Ctl]) {
-      final digits = ctl.text.replaceAll(RegExp(r'[^0-9]'), '');
-      if (digits.isNotEmpty && digits.length < 10) {
-        _snack('⚠ رقم الهاتف ناقص — الصيغة 09XXXXXXXX');
-        return;
+    // يشمل الاختصارات والاستدعاءات القديمة، لا تعطيل الزر المرئي وحده.
+    if (_saving) return;
+    setState(() => _saving = true);
+    var committed = false;
+    var warning = '';
+    void followUp(VoidCallback action) {
+      try {
+        action();
+      } catch (e, s) {
+        recordError(e, s, context: 'add_record:committed_follow_up');
+        warning = [
+          if (warning.isNotEmpty) warning,
+          'تعذّر إكمال بعض الخطوات اللاحقة — لا تُعد إدخال الزيارة',
+        ].join('. ');
       }
     }
-    // م149 — قاعدة تكرار التحليل: إن كانت علامة «التحاليل الثلاثية» مؤشَّرة
-    // والمريض ممنوعاً (لم تمضِ المدة المضبوطة منذ آخر تحليل) يتوقف الحفظ
-    // **كله** برسالة الخطأ حتى يزيل المستخدم العلامة — قرار المالك الصريح.
-    {
-      final cfg = ref.read(appConfigProvider);
-      final wouldWriteAnalysis =
-          widget.editEntry == null &&
-          hasAnalysis &&
-          triAnalysesEnabled(cfg) &&
-          triAnalysesPrice(cfg) > 0;
-      if (wouldWriteAnalysis) {
-        // م187 — البوابة بدرجتيها: حجبٌ قاطع للهوية المؤكَّدة (نفس
-        // الهاتف/المعرّف في أي عيادة بالمركز)، وتحذيرٌ قابل للتجاوز حين
-        // يكون التطابق بالاسم وحده بلا هاتفٍ مميِّز.
-        if (!await passTriGate(
-          context,
-          ref,
-          patientName: nameCtl.text.trim(),
-          clinic: clinic,
-          phone: phoneCtl.text.trim(),
-        )) {
+
+    void savedMessage(String message) {
+      if (mounted) {
+        _snack(warning.isEmpty ? message : 'تم الحفظ — $message. $warning');
+      }
+    }
+    try {
+      _syncPins();
+      // تحقق نقي قبل الشبكة أو الحوارات، ثم يُعاد على المدخل النهائي.
+      final initialError = validateRecordInput(_formInput());
+      if (initialError != null) {
+        _snack(initialError);
+        return;
+      }
+      // م167/ب — رقم هاتف ناقص (غير فارغ وأقل من 10 أرقام) يوقف الحفظ؛
+      // الفارغ يمر كما كان (الحقل اختياري — لا كسر للبيانات القديمة).
+      for (final ctl in [phoneCtl, phone2Ctl]) {
+        final digits = ctl.text.replaceAll(RegExp(r'[^0-9]'), '');
+        if (digits.isNotEmpty && digits.length < 10) {
+          _snack('⚠ رقم الهاتف ناقص — الصيغة 09XXXXXXXX');
           return;
         }
       }
-    }
-    if (!mounted) return;
-    final repos = ref.read(reposProvider);
-    if (widget.editEntry == null &&
-        selectedPatientId.isEmpty &&
-        syncFlags.fastFirstSync &&
-        !localPatientNameExists(repos, nameCtl.text)) {
-      try {
-        if (ref.read(onlineProvider)) {
-          final tp = ref.read(transportProvider);
-          if (tp case final ColdPatientReadTransport coldTp) {
-            await consultServerForNewPatient(
-              repos,
-              name: nameCtl.text,
-              searchServer: (q) async {
-                if (isColdNameSearchEnabled()) {
-                  return ref
-                      .read(syncEngineProvider)
-                      .searchColdPatientsNow(q);
-                }
-                final raw = await coldTp.searchPatientsByName(q);
-                if (raw.isNotEmpty) {
-                  mergePage(ref.read(syncContextProvider), raw);
-                }
-                return [for (final pr in raw) reconstruct(pr)];
-              },
-            );
-            if (!mounted) return;
+      // م149 — قاعدة تكرار التحليل: إن كانت علامة «التحاليل الثلاثية» مؤشَّرة
+      // والمريض ممنوعاً (لم تمضِ المدة المضبوطة منذ آخر تحليل) يتوقف الحفظ
+      // **كله** برسالة الخطأ حتى يزيل المستخدم العلامة — قرار المالك الصريح.
+      {
+        final cfg = ref.read(appConfigProvider);
+        final wouldWriteAnalysis =
+            widget.editEntry == null &&
+            hasAnalysis &&
+            triAnalysesEnabled(cfg) &&
+            triAnalysesPrice(cfg) > 0;
+        if (wouldWriteAnalysis) {
+          // م187 — البوابة بدرجتيها: حجبٌ قاطع للهوية المؤكَّدة (نفس
+          // الهاتف/المعرّف في أي عيادة بالمركز)، وتحذيرٌ قابل للتجاوز حين
+          // يكون التطابق بالاسم وحده بلا هاتفٍ مميِّز.
+          if (!await passTriGate(
+            context,
+            ref,
+            patientName: nameCtl.text.trim(),
+            clinic: clinic,
+            phone: phoneCtl.text.trim(),
+          )) {
+            return;
           }
         }
-      } catch (_) {
-        // أفضل جهد: تعذّر الاستعلام السحابي لا يوقف الحفظ المحلي.
       }
-    }
-    // م90 — حارس السميّين قبل أي كتابة.
-    if (!await _confirmTwinIdentity()) return;
-    if (!mounted) return;
-    // م101/م117 — يوم احتساب الإيراد:
-    //  • إضافةٌ جديدة، أو تعديلٌ **غيّر التاريخ** فعلاً ⇒ يُسأل «أين يُحسب؟».
-    //  • تعديلٌ بلا تغيير تاريخ ⇒ يُحتفظ بيوم الاحتساب الأصلي بلا سؤال
-    //    (فلا يُزعَج الطبيب ولا يضيع اختيار «السجلات والمالية فقط»).
-    final String incomeDay;
-    final e = widget.editEntry;
-    if (e != null && date == '${e['date'] ?? ''}') {
-      incomeDay =
-          '${e['incomeDate'] ?? ''}'; // الأصلي كما هو (قد يكون فارغاً/none).
-    } else {
-      final asked = await askIncomeDay(context, date);
-      if (asked == null || !mounted) return;
-      incomeDay = asked;
-    }
-    // م104/م117 — اليوم الفعلي للاحتساب مقفول؟ تنبيه ومتابعة بالتأكيد.
-    // «none» خارج كل جداول اليوم فلا يُحرَس؛ الفارغ يعني تاريخ السجل.
-    final guardDay = (incomeDay.isNotEmpty && incomeDay != kNoIncomeDay)
-        ? incomeDay
-        : (incomeDay == kNoIncomeDay ? '' : date);
-    if (!await confirmClosedDayWrite(context, repos.settings, guardDay)) {
-      return;
-    }
-    if (!mounted) return;
-    final config = ref.read(appConfigProvider);
-    try {
+      if (!mounted) return;
+      final repos = ref.read(reposProvider);
+      if (widget.editEntry == null &&
+          selectedPatientId.isEmpty &&
+          syncFlags.fastFirstSync &&
+          !localPatientNameExists(repos, nameCtl.text)) {
+        try {
+          if (ref.read(onlineProvider)) {
+            final tp = ref.read(transportProvider);
+            if (tp case final ColdPatientReadTransport coldTp) {
+              await consultServerForNewPatient(
+                repos,
+                name: nameCtl.text,
+                searchServer: (q) async {
+                  if (isColdNameSearchEnabled()) {
+                    return ref
+                        .read(syncEngineProvider)
+                        .searchColdPatientsNow(q);
+                  }
+                  final raw = await coldTp.searchPatientsByName(q);
+                  if (raw.isNotEmpty) {
+                    mergePage(ref.read(syncContextProvider), raw);
+                  }
+                  return [for (final pr in raw) reconstruct(pr)];
+                },
+              );
+              if (!mounted) return;
+            }
+          }
+        } catch (_) {
+          // أفضل جهد: تعذّر الاستعلام السحابي لا يوقف الحفظ المحلي.
+        }
+      }
+      // م90 — حارس السميّين قبل أي كتابة.
+      if (!await _confirmTwinIdentity()) return;
+      if (!mounted) return;
+      // م101/م117 — يوم احتساب الإيراد:
+      //  • إضافةٌ جديدة، أو تعديلٌ **غيّر التاريخ** فعلاً ⇒ يُسأل «أين يُحسب؟».
+      //  • تعديلٌ بلا تغيير تاريخ ⇒ يُحتفظ بيوم الاحتساب الأصلي بلا سؤال
+      //    (فلا يُزعَج الطبيب ولا يضيع اختيار «السجلات والمالية فقط»).
+      final String incomeDay;
+      final e = widget.editEntry;
+      if (e != null && date == '${e['date'] ?? ''}') {
+        incomeDay =
+            '${e['incomeDate'] ?? ''}'; // الأصلي كما هو (قد يكون فارغاً/none).
+      } else {
+        final asked = await askIncomeDay(context, date);
+        if (asked == null || !mounted) return;
+        incomeDay = asked;
+      }
+      // م104/م117 — اليوم الفعلي للاحتساب مقفول؟ تنبيه ومتابعة بالتأكيد.
+      // «none» خارج كل جداول اليوم فلا يُحرَس؛ الفارغ يعني تاريخ السجل.
+      final guardDay = (incomeDay.isNotEmpty && incomeDay != kNoIncomeDay)
+          ? incomeDay
+          : (incomeDay == kNoIncomeDay ? '' : date);
+      if (!await confirmClosedDayWrite(context, repos.settings, guardDay)) {
+        return;
+      }
+      if (!mounted) return;
+      final config = ref.read(appConfigProvider);
       if (_selectionError != null) throw ArgumentError(_selectionError);
       Map<String, Object?>? exactRow;
       if (selectedPatientId.isEmpty) {
@@ -1288,55 +1353,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       } else {
         _refreshFileCode(deep: true);
       }
-      final input = SaveRecordInput(
-        selectedPatientId: selectedPatientId,
-        expectedFileCode: widget.editEntry == null
-            ? fileCodeCtl.text
-            : _originalFileCode,
-        fileCodeEdited: fileCodeEdited,
-        incomeDate: incomeDay,
-        name: nameCtl.text,
-        date: date,
-        amount: jsNumOr0(amountCtl.text),
-        clinic: clinic,
-        service: service,
-        payment: payment,
-        isDebt: isDebt,
-        firstPay: jsNumOr0(firstPayCtl.text),
-        phone: phoneCtl.text.trim(),
-        phone2: phone2Ctl.text.trim(),
-        notes: notesCtl.text.trim(),
-        labValue: jsNumOr0(labValueCtl.text),
-        labName: labName,
-        prosType: prosType,
-        prosUnits: jsNumOr0(prosUnitsCtl.text) == 0
-            ? 1
-            : jsNumOr0(prosUnitsCtl.text),
-        prosUnitPrice: jsNumOr0(prosUnitPriceCtl.text),
-        report: hasReport && reportEntries.isNotEmpty
-            ? {'entries': reportEntries, 'meta': reportMeta}
-            : null,
-        // نظام «التحاليل الثلاثية» — دالة نقية تعيد null في وضع التعديل أو
-        // حين الميزة معطّلة أو السعر صفر، وإلا تعيد AnalysisInput بالاسم
-        // والسعر الثابتَين من الإعدادات.
-        analysis: triAnalysisFor(
-          creating: widget.editEntry == null,
-          checked: hasAnalysis,
-          cfg: config,
-          payment: analysisPay,
-        ),
-      );
+      final input = _formInput(incomeDay: incomeDay);
+      final err = validateRecordInput(input);
+      if (err != null) {
+        _snack(err);
+        return;
+      }
 
       // ═══ م100 — وضع التعديل: إنشاء البديل أولاً ثم حذف الأصل ═══
       // الترتيب مقصود: فشلُ الإنشاء يُبقي الأصل سليماً (لا فقدان)؛
-      // وفشلُ الحذف بعده يترك نسخة مكررة ظاهرة تُحذف يدوياً — أهون
-      // الشرّين في سجل طبي. التحقق يسبق كل شيء.
+      // كلاهما في معاملة واحدة: فشل أي خطوة يُبقي الأصل بلا بديل.
       if (widget.editEntry != null) {
-        final err = validateRecordInput(input);
-        if (err != null) {
-          _snack(err);
-          return;
-        }
         preflightSaveRecord(repos, input);
         final oldId = '${widget.editEntry!['id']}';
         repos.db.transaction(() {
@@ -1355,77 +1382,92 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             detail: {'note': 'تعديل من الرئيسية', 'replaced': oldId},
           );
         });
-        _snack('تم تعديل السجل');
-        ref.read(patientsRevProvider.notifier).state++;
-        ref.read(financeRevProvider.notifier).state++;
-        widget.onSaved?.call();
+        committed = true;
+        followUp(() => ref.read(patientsRevProvider.notifier).state++);
+        followUp(() => ref.read(financeRevProvider.notifier).state++);
+        followUp(() => widget.onSaved?.call());
+        savedMessage('تم تعديل السجل');
         return;
       }
 
       final result = saveNewRecord(repos, config, input);
+      committed = true;
+      warning = result.followUpWarning;
+      var message = result.message;
       // m399: only assign an uncoded file after the prewrite identity guard
       // succeeds. A rejection must never reach assignment or success UI.
-      final codeOut = applyFileCodeAfterSave(
-        repos,
-        name: input.name,
-        phone: input.phone,
-        patientId: result.patientId,
-        typed: fileCodeCtl.text,
-        edited: fileCodeEdited,
-        fingerprint: HardwareId.raw ?? '',
-      );
-      // 🔴 **ولا تُغيَّر رسالةُ الحفظ حين لا شيءَ يُقال.** ألحقتُ الرقمَ
-      //  بها أوّلاً فكسرتُ نصّاً تعتمده اختباراتٌ قائمة (م90) — والأهمُّ
-      //  أنّ الرقمَ **مرئيٌّ في الحقلِ قبل الحفظ** أصلاً، فإلحاقُه ضجيجٌ.
-      //  ⇒ لا يُقال شيءٌ إلا حين يختلف الواقعُ عمّا رآه المستخدم.
-      _snack(codeOut.message.isNotEmpty ? codeOut.message : result.message);
-      // م34 — تذكّر آخر معالجة اختارها المستخدم (تفضيل محلي فوري).
-      rememberTreatment(ref.read(localDbProvider), service);
-      ref.read(patientsRevProvider.notifier).state++;
-      setState(() {
-        nameCtl.clear();
-        phoneCtl.clear();
-        phone2Ctl.clear();
-        // م390 — الرقمُ التالي للمريض القادم، وعلمُ التعديل يُصفَّر.
-        fileCodeEdited = false;
-        fileCodeCtl.clear();
-        amountCtl.clear();
-        firstPayCtl.clear();
-        labValueCtl.clear();
-        notesCtl.clear();
-        isDebt = false;
-        showPhone2 = false;
-        selectedPatient = '';
-        _clearVisitSelection();
-        suggestions = const [];
-        // بند 2 — التاريخُ المختارُ يبقى كما هو للنموذجِ التالي دائماً
-        // (كان يعود إلى اليوم/المثبَّت فيُضطر العاملُ لإعادةِ اختيارِ يومٍ
-        // سابقٍ مع كلِّ حفظ). فالدبوسُ صار بلا وظيفةٍ وأُزيل من الحقل —
-        // والتثبيتُ عند الفتحِ الجديدِ (جلسةُ التطبيق) كما هو.
-        hasReport = false;
-        reportEntries = [];
-        reportMeta = {};
-        labName = '';
-        prosType = '';
-        prosUnitsCtl.text = '1';
-        prosUnitPriceCtl.clear();
-        // نظام «التحاليل الثلاثية» — تصفير حالة التحليل بعد الحفظ.
-        hasAnalysis = false;
-        analysisPay = 'كاش';
+      followUp(() {
+        final codeOut = applyFileCodeAfterSave(
+          repos,
+          name: input.name,
+          phone: input.phone,
+          patientId: result.patientId,
+          typed: fileCodeCtl.text,
+          edited: fileCodeEdited,
+          fingerprint: HardwareId.raw ?? '',
+        );
+        // 🔴 **ولا تُغيَّر رسالةُ الحفظ حين لا شيءَ يُقال.** ألحقتُ الرقمَ
+        //  بها أوّلاً فكسرتُ نصّاً تعتمده اختباراتٌ قائمة (م90) — والأهمُّ
+        //  أنّ الرقمَ **مرئيٌّ في الحقلِ قبل الحفظ** أصلاً، فإلحاقُه ضجيجٌ.
+        //  ⇒ لا يُقال شيءٌ إلا حين يختلف الواقعُ عمّا رآه المستخدم.
+        if (codeOut.message.isNotEmpty) message = codeOut.message;
       });
-      _codeCandidate = ''; // يُعاد حسابُه بعد أن استُهلك رقمُ هذه الزيارة
-      _refreshFileCode(deep: true); // مرشَّحُ المريض القادم
+      // م34 — تذكّر آخر معالجة اختارها المستخدم (تفضيل محلي فوري).
+      followUp(() => rememberTreatment(ref.read(localDbProvider), service));
+      followUp(() => ref.read(patientsRevProvider.notifier).state++);
+      // نموذج سيُغلق: لا نولّد مرشحاً لنموذج تالٍ سيُرمى فوراً.
+      if (keepOpen || widget.onSaved == null) {
+        followUp(() {
+          setState(() {
+            nameCtl.clear();
+            phoneCtl.clear();
+            phone2Ctl.clear();
+            // م390 — الرقمُ التالي للمريض القادم، وعلمُ التعديل يُصفَّر.
+            fileCodeEdited = false;
+            fileCodeCtl.clear();
+            amountCtl.clear();
+            firstPayCtl.clear();
+            labValueCtl.clear();
+            notesCtl.clear();
+            isDebt = false;
+            showPhone2 = false;
+            selectedPatient = '';
+            _clearVisitSelection();
+            suggestions = const [];
+            // بند 2 — التاريخُ المختارُ يبقى كما هو للنموذجِ التالي دائماً
+            // (كان يعود إلى اليوم/المثبَّت فيُضطر العاملُ لإعادةِ اختيارِ يومٍ
+            // سابقٍ مع كلِّ حفظ). فالدبوسُ صار بلا وظيفةٍ وأُزيل من الحقل —
+            // والتثبيتُ عند الفتحِ الجديدِ (جلسةُ التطبيق) كما هو.
+            hasReport = false;
+            reportEntries = [];
+            reportMeta = {};
+            labName = '';
+            prosType = '';
+            prosUnitsCtl.text = '1';
+            prosUnitPriceCtl.clear();
+            // نظام «التحاليل الثلاثية» — تصفير حالة التحليل بعد الحفظ.
+            hasAnalysis = false;
+            analysisPay = 'كاش';
+          });
+          _codeCandidate = ''; // يُعاد حسابُه بعد أن استُهلك رقمُ هذه الزيارة
+          _refreshFileCode(deep: true); // مرشَّحُ المريض القادم
+          nameFocus.requestFocus();
+        });
+      }
       // في الورقة السفلية: تُغلق بعد حفظٍ ناجح (جدول الدخل يتحدّث عبر
       // patientsRevProvider). خارج الورقة (onSaved == null) لا أثر.
-      if (keepOpen) {
-        // م341 — «حفظ وإضافة أخرى»: الشاشةُ تبقى، والتركيزُ يعود للاسم.
-        nameFocus.requestFocus();
-      } else {
-        widget.onSaved?.call();
-      }
-    } on ArgumentError catch (e) {
+      if (!keepOpen) followUp(() => widget.onSaved?.call());
+      savedMessage(message);
+    } on ArgumentError catch (e, s) {
       // تحقّق مدخلات — رسالة عربية جاهزة للمستخدم.
-      _snack('${e.message}');
+      if (committed) {
+        recordError(e, s, context: 'add_record:committed_ui');
+        if (mounted) {
+          _snack('تم الحفظ — تعذّر إكمال الخطوات اللاحقة. لا تُعد إدخال الزيارة');
+        }
+      } else if (mounted) {
+        _snack('${e.message}');
+      }
     } catch (e, s) {
       // م77 — كان هذا المسار **مفتوحاً**: `on ArgumentError` وحده يلتقط
       // أخطاء التحقق، بينما `saveNewRecord` يفتح معاملة SQLite. فقرصٌ
@@ -1437,7 +1479,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       // المعاملة نفسها ذرّية (نقاط حفظ متداخلة) فلا صفّ نصفيّ على القرص —
       // الناقص كان إبلاغ المستخدم وتسجيل الأثر، لا سلامة البيانات.
       recordError(e, s, context: 'add_record:_save');
-      _snack('تعذّر الحفظ — لم تُسجَّل الزيارة. أعد المحاولة');
+      if (mounted) {
+        _snack(committed
+            ? 'تم الحفظ — تعذّر إكمال الخطوات اللاحقة. لا تُعد إدخال الزيارة'
+            : 'تعذّر الحفظ — لم تُسجَّل الزيارة. أعد المحاولة');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      } else {
+        _saving = false;
+      }
     }
   }
 
@@ -2602,7 +2654,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               const SizedBox(height: 14),
               FilledButton.icon(
                 key: const Key('rec-save'),
-                onPressed: _save,
+                onPressed: _saving ? null : _save,
                 style: FilledButton.styleFrom(
                   backgroundColor: GlassColors.of(context).brand600,
                   foregroundColor: Colors.white,
@@ -3511,7 +3563,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // م167 — زر الحفظ بنفس ارتفاع الحقول وزواياها (نظام واحد).
     final saveBtn = FilledButton.icon(
       key: const Key('rec-save'),
-      onPressed: _save,
+      onPressed: _saving ? null : _save,
       style: FilledButton.styleFrom(
         backgroundColor: GlassColors.of(context).brand600,
         foregroundColor: Colors.white,

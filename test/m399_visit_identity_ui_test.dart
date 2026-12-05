@@ -118,13 +118,21 @@ class _Settings implements SettingsRepository {
 }
 
 class _Db implements LocalDb {
+  int _depth = 0;
+  @override
+  bool get isInTransaction => _depth > 0;
   late _Patients patients;
   int writes = 0;
   int transactions = 0;
   @override
   T transaction<T>(T Function() body) {
     transactions++;
-    return body();
+    _depth++;
+    try {
+      return body();
+    } finally {
+      _depth--;
+    }
   }
 
   @override

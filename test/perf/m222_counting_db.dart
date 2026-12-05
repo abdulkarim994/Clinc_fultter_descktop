@@ -160,6 +160,8 @@ class CountingDb implements LocalDb {
   @override
   T transaction<T>(T Function() body) => _inner.transaction(body);
   @override
+  bool get isInTransaction => _inner.isInTransaction;
+  @override
   void setOwnerUid(String? uid) => _inner.setOwnerUid(uid);
   @override
   String? getOwnerUid() => _inner.getOwnerUid();

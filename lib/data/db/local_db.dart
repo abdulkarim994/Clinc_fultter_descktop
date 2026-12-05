@@ -108,6 +108,9 @@ class LocalDb {
   int _txDepth = 0;
   bool _kickPending = false;
 
+  /// حالة للقراءة فقط: نجاح نقطة حفظ داخلية ليس التزاماً نهائياً.
+  bool get isInTransaction => _txDepth > 0;
+
   /// Kick the delta sync engine after a local write (best-effort, never throws).
   /// أثناء معاملة: تؤجَّل الركلة إلى الالتزام النهائي.
   void kickSync() {
