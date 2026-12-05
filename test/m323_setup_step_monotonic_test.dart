@@ -51,6 +51,8 @@ import 'package:dental_clinic_flutter/data/sync/engine.dart';
 import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/hlc.dart' show isNewer;
 import 'package:dental_clinic_flutter/data/sync/pull.dart' show pullOnce;
+import 'package:dental_clinic_flutter/data/sync/recovery_reset.dart'
+    show resetSyncReadPositions;
 import 'package:dental_clinic_flutter/features/auth/onboarding_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -199,11 +201,8 @@ void main() {
     });
     await pullOnce(second.ctx);
 
-    // ما يفعله زرُّ «إصلاح واستعادة من الخادم» حرفياً: مسحُ المؤشّرين
-    // ثم إعادةُ الحسم. (المسحُ هنا مباشرٌ على المفتاحين نفسِهما.)
-    second.db.execute(
-        "DELETE FROM metadata WHERE key IN ('sync.cursor.txid', "
-        "'sync.pull.resume')");
+    // نستعمل إعادة الضبط الإنتاجية لمواضع sync_meta مع نية إعادة القراءة.
+    resetSyncReadPositions(second.db);
     await pullOnce(second.ctx);
 
     expect(

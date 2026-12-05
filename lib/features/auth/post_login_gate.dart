@@ -18,7 +18,8 @@ library;
 
 import '../../core/theme/phone_glass_theme.dart';
 
-import 'dart:async' show StreamSubscription, Timer, unawaited;
+import 'dart:async'
+    show Completer, StreamSubscription, Timer, scheduleMicrotask, unawaited;
 import 'dart:convert' show base64Decode, jsonEncode;
 
 import 'package:flutter/material.dart';
@@ -37,6 +38,9 @@ import '../records/record_saver.dart' show isProsthetic;
 import '../../data/sync/transport.dart' show AccountProbeTransport;
 import '../../data/sync/account_epoch.dart' show currentAccountEpoch;
 import '../../data/sync/recovery_reset.dart' show resetSyncReadPositions;
+import '../../data/sync/engine.dart' show SyncEngine, EngineStatus, CycleResult;
+import '../../data/sync/db_sync.dart' show getMetaValue;
+import '../../data/sync/pull.dart' show cursorKey, pullResumeKey;
 import '../../core/error_log.dart' show recordError;
 import '../../data/license/clinic_access.dart';
 import '../../data/license/license_state.dart'
@@ -88,7 +92,6 @@ import '../../core/theme/app_theme.dart' show BrandColors;
 
 // ثوابت توقيت الترحيب — حرفياً من الأصل (تنسيق الحركة فقط؛ التحميل حقيقي).
 const _fadeInDelay = Duration(milliseconds: 300); // FADE_IN_DELAY_MS
-const _minRead = Duration(milliseconds: 2800); // MIN_READ_MS
 const _fadeOut = Duration(milliseconds: 500); // FADE_OUT_MS
 
 // ── لوحة الهوية (main.css :root) ────────────────────────────────────────────
@@ -110,6 +113,35 @@ Color get _ink => BrandColors.darkMode ? const Color(0xFFEAF3EE) : _inkLight;
 Color get _softRed => BrandColors.darkMode ? const Color(0xFFFF8A80) : _softRedLight;
 
 typedef _SetupRateWindow = ({String from, String through});
+
+// عمل الإقلاع ملكٌ لمحاولة واحدة، لا لمستقبل coreReady الدائم للمحرك.
+class _StartupAttempt {
+  _StartupAttempt(this.uid, this.db, this.engine, this.epoch);
+  final String uid;
+  final LocalDb db;
+  final SyncEngine engine;
+  final int epoch;
+  _StartupLoad? load;
+  Future<bool>? versionDecision;
+  bool enteredShell = false;
+}
+
+class _StartupLoad {
+  final ready = Completer<bool>();
+  late final Future<CycleResult> work;
+  void Function()? detach;
+  Timer? deadline;
+
+  void finish(bool value) {
+    deadline?.cancel();
+    deadline = null;
+    // قد ينادينا المحرك أثناء اجتياز قائمة مستمعيه؛ الإزالة بعد الاجتياز.
+    final remove = detach;
+    detach = null;
+    if (remove != null) scheduleMicrotask(remove);
+    if (!ready.isCompleted) ready.complete(value);
+  }
+}
 
 // م135 — activation: حالةٌ سادسة قبل setup — شاشة تفعيل الاشتراك حين يمنع
 // الترخيصُ الدخول (منتهٍ/محظور/مجمَّد/بلا اشتراك) والإجبارُ مفعَّل.
@@ -143,6 +175,70 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     with WidgetsBindingObserver {
   _GateState _state = _GateState.loading;
   bool _welcomeOut = false;
+  int _welcomeRevision = 0;
+  _StartupAttempt? _startup;
+  // إعدادات وصلت أثناء الاستعادة ليست دليلاً محلياً سابقاً عند إعادة المحاولة.
+  ({String uid, LocalDb db, int epoch, bool complete})? _localSetupEvidence;
+
+  bool _isCurrent(_StartupAttempt attempt) =>
+      mounted &&
+      identical(_startup, attempt) &&
+      _r.uid == attempt.uid &&
+      identical(_r.db, attempt.db) &&
+      currentAccountEpoch == attempt.epoch &&
+      identical(ref.read(syncEngineProvider), attempt.engine) &&
+      !attempt.engine.ctx.isStaleEpoch;
+
+  void _cancelStartup() {
+    _startup?.load?.finish(false);
+    _startup = null;
+  }
+
+  void _promoteLocalSetupEvidence(_StartupAttempt attempt) {
+    if (!_isCurrent(attempt) ||
+        !isSetupComplete(attempt.db, attempt.uid, _configFresh())) {
+      return;
+    }
+    _localSetupEvidence = (
+      uid: attempt.uid, db: attempt.db, epoch: attempt.epoch, complete: true,
+    );
+  }
+
+  _StartupLoad _startStartupLoad(_StartupAttempt attempt) {
+    final existing = attempt.load;
+    if (existing != null) return existing;
+    final load = _StartupLoad();
+    attempt.load = load;
+    // لا نرقّي الإعدادات إلا بشاهد نواة حالي أو سحب كامل ناجح.
+    unawaited(
+      load.ready.future.then((ready) {
+        if (ready) _promoteLocalSetupEvidence(attempt);
+      }),
+    );
+    final engine = attempt.engine;
+    void progress(EngineStatus status) {
+      if (!_isCurrent(attempt)) {
+        load.finish(false);
+      } else if (status.boot?.coreReady == true) {
+        load.finish(true);
+      }
+    }
+    // الاشتراك يسبق بدء العمل أو الانضمام إليه؛ لا نقرأ تقدماً مخبأً قديماً.
+    engine.statusListeners.add(progress);
+    load.detach = () => engine.statusListeners.remove(progress);
+    // الإقلاع ينضم للدورة الجارية؛ زر المزامنة اليدوي يبقى قسرياً كما كان.
+    load.work = engine.syncNow(force: false);
+    unawaited(
+      load.work.then((result) {
+        final completePull = _isCurrent(attempt) &&
+            result.ok &&
+            getMetaValue(attempt.db, cursorKey) != null &&
+            '${getMetaValue(attempt.db, pullResumeKey) ?? ''}'.isEmpty;
+        load.finish(completePull);
+      }, onError: (Object _, StackTrace _) { load.finish(false); }),
+    );
+    return load;
+  }
 
   /// م472-إقلاع — آخرُ مرحلةٍ **تحقّقت فعلاً** (تُغذّي النسبةَ في الدائرة)،
   /// وعددُ السجلات المُدمَجة المقيس (يُعرض تحت الدائرة أثناء التحميل).
@@ -293,8 +389,17 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       _GateState.activation,
     };
     if (!live.contains(_state)) return;
+    final attempt = _startup;
+    // كل نبضة حية تنضم لقرار النسخة نفسه قبل أي أثر لتقييم الترخيص.
+    if (attempt == null || !await _checkMinVersion() ||
+        !_isCurrent(attempt) || !live.contains(_state)) {
+      return;
+    }
     final snap = await ref.read(licenseServiceProvider).evaluate();
-    if (!mounted || _state == _GateState.mustUpdate) return;
+    if (!_isCurrent(attempt) ||
+        _state == _GateState.mustUpdate) {
+      return;
+    }
     _license = snap;
     ref.read(currentLicenseProvider.notifier).state = snap;
     // 🔴 م372 — **نبضةُ إعادة الحسم بعد كلِّ تقييمٍ ناجح.**
@@ -313,6 +418,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     ref.read(clinicAccessRevProvider.notifier).state++;
     // م194 — إبطالٌ إداريّ اكتُشف أثناء الاستعمال ⇒ خروجٌ فوري.
     if (snap.result == LicenseGateResult.sessionRevoked) {
+      _welcomeRevision++;
       await ref.read(authProvider.notifier).logout();
       return;
     }
@@ -321,6 +427,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // التطبيقُ إلى وضع القراءة والشريطُ الأحمرُ يشرح (م371). أمّا الحظرُ
     // والتجميدُ فيبقيان جداراً فورياً كما كانا.
     if (!snap.allowed && !snap.readOnlyEntry) {
+      // المنع يُبطل استمرار الترحيب، لا حمله المشترك ولا دليل النواة الصحيح.
+      _welcomeRevision++;
       if (_state != _GateState.activation) {
         setState(() {
           _activationError = '';
@@ -343,13 +451,21 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       return;
     }
     if (_state == _GateState.clinicsPick) {
-      // زال السببُ (رُفع الحدُّ من اللوحة) ⇒ عودةٌ إلى الصدفة بلا اختيار.
-      setState(() => _state = _GateState.done);
+      // عودة الجلسة المفتوحة فورية؛ منتقي الإقلاع لا يثبت جاهزية النواة.
+      if (attempt.enteredShell) {
+        _goHome();
+      } else {
+        await _runWelcome(
+          localReady: _localSetupEvidence?.complete == true &&
+              isSetupComplete(attempt.db, attempt.uid, _configFresh()),
+        );
+      }
     }
   }
 
   @override
   void dispose() {
+    _cancelStartup();
     WidgetsBinding.instance.removeObserver(this);
     _pokeSub?.cancel();
     _pokeDebounce?.cancel();
@@ -429,7 +545,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// غياب إعداد محلي مكتمل يبقيان على البوابة الصارمة المعتادة.
   bool _resumeConfiguredSessionFromCache() {
     final r = _r;
-    if (ref.read(authProvider.notifier).justLoggedIn ||
+    if (_localSetupEvidence?.complete != true ||
+        ref.read(authProvider.notifier).justLoggedIn ||
         !isSetupComplete(r.db, r.uid, _configFresh())) {
       return false;
     }
@@ -452,14 +569,13 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // لا نحجب أول إطار بانتظار الشبكة. القيود الصريحة عند وصولها ما زالت
     // تغيّر الحالة إلى شاشة التحديث/التفعيل أو تُسقط الجلسة الملغاة.
     unawaited(ref.read(storageMeterProvider).refreshFromServer());
-    unawaited(_recheckLicense());
-    unawaited(
-      _checkMinVersion().timeout(
-        const Duration(seconds: 3),
-        onTimeout: () => true,
-      ),
-    );
+    unawaited(_refreshCachedSecurity(_startup!));
     return true;
+  }
+
+  Future<void> _refreshCachedSecurity(_StartupAttempt attempt) async {
+    if (!await _checkMinVersion() || !_isCurrent(attempt)) return;
+    await _recheckLicense();
   }
 
   /// م472-إقلاع — يُسجّل مرحلةَ الإقلاع (للدائرة) مرّةً واحدةً لكلِّ انتقال،
@@ -489,6 +605,24 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   /// القرار على الإقلاع — توأم onMounted في الأصل.
   Future<void> _decide() async {
+    _cancelStartup();
+    final initial = _r;
+    final evidence = _localSetupEvidence;
+    if (evidence == null || evidence.uid != initial.uid ||
+        !identical(evidence.db, initial.db) ||
+        evidence.epoch != currentAccountEpoch) {
+      // الرصد الأول فقط محلي؛ تبديل الهوية يسقط الثقة حتى شاهد نواة جديد.
+      // ختم الترحيل يبقى بعد حسم الفحوص الأمنية.
+      final config = _configFresh();
+      _localSetupEvidence = (uid: initial.uid, db: initial.db,
+          epoch: currentAccountEpoch,
+          complete: evidence == null && isAccountConfigured(config) &&
+              (isSetupFlagSet(initial.db, initial.uid) ||
+                  !setupInProgress(config)));
+    }
+    final attempt = _StartupAttempt(initial.uid, initial.db,
+        ref.read(syncEngineProvider), currentAccountEpoch);
+    _startup = attempt;
     _refreshAllCaches();
     _resetUiState();
     if (_resumeConfiguredSessionFromCache()) return;
@@ -499,7 +633,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     unawaited(ref.read(storageMeterProvider).refreshFromServer());
     // م472-إقلاع — المسبارُ يُبدأ الآن فيجري بالتوازي مع فحصَي النسخة/الترخيص
     // أدناه (كان يُنتظر تسلسلياً بعدَهما). لا أثرَ له ولا يُعطّل شيئاً.
-    final probeFut = _startAccountProbe();
+    final probeFut = _localSetupEvidence!.complete
+        ? null : _startAccountProbe();
     // م135 — حارس الترخيص أولاً: قبل أي ترحيبٍ أو إعداد.
     // المنتهي/المحظور/المجمَّد/بلا اشتراك ⇒ شاشةُ التفعيل.
     //
@@ -515,9 +650,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // تُعامَل كادّعاءاتٍ تُختبر»).
     // م273/و-3 — الحدُّ الأدنى للنسخة **قبل** كلِّ شيء: نسخةٌ قديمةٌ قد
     // تكتب بصيغةٍ لم تعد مفهومةً على الخادم، فلا تُترك تعمل ثم تُصلَح.
-    if (!await _checkMinVersion()) return;
+    if (!await _checkMinVersion() || !_isCurrent(attempt)) return;
     _setBoot(BootPhase.version);
-    if (!await _checkLicense()) return;
+    if (!await _checkLicense() || !_isCurrent(attempt)) return;
     _setBoot(BootPhase.license);
     // م192/ب — بوابة العيادات: خُفِّضت الخطة وعددُ العيادات فوق الحد ولا
     // قائمة نشطة صالحة ⇒ نافذةٌ إلزامية لا تُتجاوز حتى يختار المستخدم
@@ -537,10 +672,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     final r = _r;
     // ١) مكتمل محلياً (قديم/نفس الجهاز) ⇒ ترحيب (إن كان دخولاً صريحاً)
     //    أو الرئيسية مباشرة عند استعادة الجلسة.
-    if (isSetupComplete(r.db, r.uid, _config())) {
+    if (_localSetupEvidence!.complete &&
+        isSetupComplete(r.db, r.uid, _configFresh())) {
       final fresh = ref.read(authProvider.notifier).justLoggedIn;
       if (fresh) {
-        await _runWelcome();
+        await _runWelcome(localReady: true);
       } else {
         // م86 — إقلاعٌ على جلسة مستعادة (لا دخولٌ صريح): إن وُجد مُتحقِّق
         // قفلٍ محلي فابدأ **مقفلاً**. قفلُ الخمول كان حالةَ ذاكرةٍ فقط
@@ -570,7 +706,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     //    الخادم** قبل أي حكم (م199): الحكمُ المحلي وحده لا يميّز «جديد» من
     //    «لم يصل بعد»، وكِلاهما يظهر فارغاً على جهازٍ نظيف.
     if (!mounted) return;
-    if (!await _resolveNewAccount(probe: probeFut)) {
+    if (!await _resolveNewAccount(probe: probeFut) || !_isCurrent(attempt)) {
       return; // تولّت هي الحكم والعرض
     }
     // ٣) جديد فعلاً ⇒ نموذج الإعداد الإجباري.
@@ -612,27 +748,36 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   Future<bool> _resolveNewAccount({
     Future<Map<String, Object?>?>? probe,
   }) async {
+    final attempt = _startup;
+    if (attempt == null || !_isCurrent(attempt)) return false;
     final r = _r;
     final t = ref.read(transportProvider);
     final probe0 = t is AccountProbeTransport
         ? t as AccountProbeTransport
         : null;
 
-    // وضعٌ محليٌّ بلا سحابة (أو خادمٌ أقدم بلا الدالة): السلوك القديم حرفياً
-    // — سحبةٌ واحدة ثم حكم. لا شيء نسأله، والحكم المحلي هو كل ما لدينا.
+    // بلا مسبار نجرب سحبة واحدة؛ فراغ جهاز سحابي ليس دليلاً على حساب جديد.
     if (probe0 == null) {
       setState(() => _state = _GateState.loading);
       try {
-        await ref.read(syncEngineProvider).syncNow();
+        await _startStartupLoad(attempt).work;
       } catch (_) {
         /* أوفلاين */
       }
-      if (!mounted) return false;
+      if (!_isCurrent(attempt)) return false;
       if (isSetupComplete(r.db, r.uid, _configFresh())) {
         await _runWelcome();
         return false;
       }
-      return true;
+      if (!ref.read(licenseServiceProvider).hasCloudTransport &&
+          ref.read(cloudConfigProvider) == null) {
+        return true;
+      }
+      setState(() {
+        _state = _GateState.verifying;
+        _verifyError = 'تعذّر التحقق من حسابك — تحقق من الإنترنت.';
+      });
+      return false;
     }
 
     setState(() => _state = _GateState.verifying);
@@ -652,7 +797,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       // تعذّر السؤال (أوفلاين/خادمٌ أقدم/خطأ). قد يكون الحساب مهيَّأً
       // ولا نعلم ⇒ **لا معالج**. إن وُجد دليلٌ محليٌّ كافٍ ندخل، وإلا
       // شاشةُ استعادةٍ بإعادة محاولة.
-      if (!mounted) return false;
+      if (!_isCurrent(attempt)) return false;
       if (isSetupComplete(r.db, r.uid, _configFresh())) {
         await _runWelcome();
         return false;
@@ -663,13 +808,19 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       });
       return false;
     }
-    if (!mounted) return false;
+    if (!_isCurrent(attempt)) return false;
 
-    final configured = res['configured'] == true;
-    if (!configured) {
+    if (res['configured'] == false) {
       // جديدٌ فعلاً (أو معالجٌ انقطع فيُستأنف) — وهذا الحكم من الخادم لا
       // من فراغٍ محلي. للمنادي أن يعرض المعالج.
       return true;
+    }
+    if (res['configured'] != true) {
+      setState(() {
+        _state = _GateState.verifying;
+        _verifyError = 'تعذّر التحقق من حسابك — تحقق من الإنترنت.';
+      });
+      return false;
     }
 
     // مهيَّأٌ على الخادم ⇒ يجب أن ننتظر وصولَ إعداداته، لا أن نسأل المستخدم
@@ -690,58 +841,74 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // (الإعداداتُ أوّلُها) **ثم** تعود البوابةُ لتفحص ⇒ فحسابٌ بمليون سجلٍّ
     // ينتظر ~20 ث قبل أن يفتح رغم أنّ إعداداته وصلت في الثانية الأولى.
     //
-    // الآن: تُبدأ المزامنة **بلا حجب**، وتُراقَب القاعدةُ كلَّ 250 مث؛ فتُفتح
-    // البوابةُ بأوّلِ ما تصل الإعدادات (عادةً أوّلُ الصفحات)، والباقي يكمل في
-    // الخلفية بلا أن يراه المستخدم في شاشة انتظار.
-    final engine = ref.read(syncEngineProvider);
-    unawaited(engine.syncNow()); // forced، بلا انتظار الدورة
+    // الآن: نراقب الإعدادات كل 250 مث، ثم يستهلك الترحيب العمل نفسه وينتظر
+    // جاهزية النواة الحالية (أو سحباً كاملاً ناجحاً)، لا الإعدادات وحدها.
+    _startStartupLoad(attempt);
     // م472/ب — عدّادُ الثواني **حقيقيٌّ** (وقتٌ منقضٍ على ساعة الجدار) لا
     // ضربَ نبضات: كلُّ 250 مث نبضةُ فحص، وكان `ticks ~/ 4` يفترض انتظامَها
     // فينحرف الرقمُ عن الزمن الفعلي إن تجمّد مؤقّتٌ أو تعطّل إطارٌ تحت الحمل.
     // نأخذ الفرق من نقطة البداية نفسِها التي منها انطلقت المهلة.
     final startedAt = DateTime.now();
-    final deadline = startedAt.add(const Duration(seconds: 90));
+    var expired = false;
+    final timeout = Timer(const Duration(seconds: 90), () {
+      expired = true;
+      attempt.load?.finish(false);
+    });
     var shownSecs = 0;
     var shownRows = -1;
     var prevCfg = _configFresh();
     var prevStamp = r.db.cfgStamp;
-    while (mounted && DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      if (!mounted) return false;
-      final freshCfg = _configFresh();
-      final freshStamp = r.db.cfgStamp;
-      if (freshStamp != prevStamp || !_configDeepEqual(prevCfg, freshCfg)) {
-        prevCfg = freshCfg;
-        prevStamp = freshStamp;
-        // نبضةٌ للمخبأ فقط عند تغيّر الإعدادات فعلاً.
-        ref.read(configRevProvider.notifier).state++;
+    try {
+      while (_isCurrent(attempt) && !expired) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (!_isCurrent(attempt)) return false;
+        final freshCfg = _configFresh();
+        final freshStamp = r.db.cfgStamp;
+        if (freshStamp != prevStamp || !_configDeepEqual(prevCfg, freshCfg)) {
+          prevCfg = freshCfg;
+          prevStamp = freshStamp;
+          // نبضةٌ للمخبأ فقط عند تغيّر الإعدادات فعلاً.
+          ref.read(configRevProvider.notifier).state++;
+        }
+        if (isSetupComplete(r.db, r.uid, freshCfg)) {
+          if (!_checkClinicsWithinPlan()) return false;
+          await _runWelcome();
+          return false;
+        }
+        // رقمٌ متزايدٌ = «التطبيقُ يعمل» لا انتظارُ صمّاء. نُحدِّث الإطار عند
+        // تغيّر الثانية فقط (لا كلَّ نبضة) فلا نُثقله setState عبثاً.
+        final secs = DateTime.now().difference(startedAt).inSeconds;
+        // م472-إقلاع — عددُ السجلات المُدمَجة **المقيس** (يُعرض تحت الدائرة):
+        // دليلٌ حيّ أنّ التحميلَ يتقدّم. نُحدِّث عند تغيّر الرقم فقط.
+        final rows = ref.read(syncActivityProvider).rows;
+        if (secs != shownSecs || rows != shownRows) {
+          shownSecs = secs;
+          shownRows = rows;
+          setState(() {
+            _verifyAttempt = secs;
+            _bootRows = rows;
+          });
+        }
       }
-      if (isSetupComplete(r.db, r.uid, freshCfg)) {
-        await _runWelcome();
-        return false;
-      }
-      // رقمٌ متزايدٌ = «التطبيقُ يعمل» لا انتظارُ صمّاء. نُحدِّث الإطار عند
-      // تغيّر الثانية فقط (لا كلَّ نبضة) فلا نُثقله setState عبثاً.
-      final secs = DateTime.now().difference(startedAt).inSeconds;
-      // م472-إقلاع — عددُ السجلات المُدمَجة **المقيس** (يُعرض تحت الدائرة):
-      // دليلٌ حيّ أنّ التحميلَ يتقدّم. نُحدِّث عند تغيّر الرقم فقط.
-      final rows = ref.read(syncActivityProvider).rows;
-      if (secs != shownSecs || rows != shownRows) {
-        shownSecs = secs;
-        shownRows = rows;
-        setState(() {
-          _verifyAttempt = secs;
-          _bootRows = rows;
-        });
+      if (!_isCurrent(attempt)) return false;
+      // انتهت المهلة ولم تصل: نصارح المستخدم ونتيح إعادة المحاولة. ولا معالجَ
+      // إعدادٍ بحالٍ — حسابُه موجودٌ ومعروفٌ اسمُه وعددُ عياداته.
+      setState(() {
+        _state = _GateState.verifying;
+        _verifyError = 'حسابك موجود وإعداداته لم تُكتمل تحميلاً بعد.';
+      });
+      return false;
+    } finally {
+      final load = attempt.load;
+      if (_isCurrent(attempt) && _state == _GateState.clinicsPick &&
+          load != null && !load.ready.isCompleted) {
+        // يبقى شاهد النواة حياً خلف المنتقي، لكن بمهلة الاستعادة نفسها.
+        load.deadline = timeout;
+      } else {
+        timeout.cancel();
+        load?.finish(false);
       }
     }
-    // انتهت المهلة ولم تصل: نصارح المستخدم ونتيح إعادة المحاولة. ولا معالجَ
-    // إعدادٍ بحالٍ — حسابُه موجودٌ ومعروفٌ اسمُه وعددُ عياداته.
-    setState(() {
-      _state = _GateState.verifying;
-      _verifyError = 'حسابك موجود وإعداداته لم تُكتمل تحميلاً بعد.';
-    });
-    return false;
   }
 
   static int _asInt(Object? v) =>
@@ -845,16 +1012,25 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   String _updateUrl = '';
   String _minVersion = '';
 
-  Future<bool> _checkMinVersion() async {
+  Future<bool> _checkMinVersion() {
+    final attempt = _startup;
+    if (attempt == null || !_isCurrent(attempt)) return Future.value(false);
+    return attempt.versionDecision ??= _resolveMinVersion(attempt).then(
+      (allowed) => _isCurrent(attempt) && allowed,
+    );
+  }
+
+  Future<bool> _resolveMinVersion(_StartupAttempt attempt) async {
     final t = ref.read(transportProvider);
     if (t is! NotificationsTransport) return true; // وضعٌ محليٌّ: لا حدَّ
     Map<String, Object?> update = const {};
     try {
       update = await (t as NotificationsTransport).getAppUpdate();
     } catch (_) {
-      return true; // أوفلاين أو خادمٌ متوقّف ⇒ لا حجب
+      // فشل النقل يمر؛ القرار المشترك أعلاه يحجب المحاولة المتقادمة.
+      return true;
     }
-    if (!mounted) return false;
+    if (!_isCurrent(attempt)) return false;
     if (!blockedByMinVersion(update: update, current: appVersion)) return true;
     setState(() {
       _minVersion = '${update['min_version'] ?? ''}'.trim();
@@ -893,8 +1069,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   Future<bool> _checkLicense() async {
     if (!mounted) return false;
     setState(() => _state = _GateState.loading);
+    final attempt = _startup;
     final snap = await ref.read(licenseServiceProvider).evaluate();
-    if (!mounted) return false;
+    if (!mounted || (attempt != null && !_isCurrent(attempt))) return false;
     // نُبقي اللقطة دائماً (حتى عند السماح) كي تقرأ شاشة الإعداد حدّ العيادات.
     _license = snap;
     // م348 — وتُنشر للواجهات (تبويبُ الأشعة وشريطُ التخزين يتبعان الخطة).
@@ -1226,11 +1403,15 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     await ref.read(authProvider.notifier).logout();
   }
 
-  /// الترحيب الفاخر: خلفية أولاً ← بعد ~300ms يبدأ الظهور المتدرّج للأسطر
-  /// (0/140/300/460ms) ← ثبات (حد أدنى 2.8s + التحميل الفعلي معاً) ←
-  /// تلاشٍ 500ms — توأم runWelcome حرفياً.
-  Future<void> _runWelcome() async {
-    if (!mounted) return;
+  /// يبدأ التحميل قبل الحركة؛ 300 مث للدخول و500 للخروج بلا انتظار مصطنع.
+  Future<void> _runWelcome({bool localReady = false}) async {
+    final attempt = _startup;
+    if (attempt == null || !_isCurrent(attempt)) return;
+    if (!_checkClinicsWithinPlan()) return;
+    final revision = ++_welcomeRevision;
+    bool currentWelcome() => _isCurrent(attempt) &&
+        revision == _welcomeRevision && _state == _GateState.welcome;
+    final load = _startStartupLoad(attempt);
     setState(() {
       _centerName = ref.read(centerNameProvider);
       // م88 — اسم حساب Google (إن وُجد) لترحيبٍ شخصيّ: «أهلاً بك مجدداً، د. أحمد».
@@ -1243,36 +1424,41 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       }
     });
     await Future<void>.delayed(_fadeInDelay);
-    if (!mounted) return;
+    if (!currentWelcome()) return;
     // تدرّج ظهور الأسطر — transition-delay: 0/140/300/460ms.
     const delays = [0, 140, 300, 460];
     for (var i = 0; i < 4; i++) {
       Future<void>.delayed(Duration(milliseconds: delays[i]), () {
-        if (mounted && _state == _GateState.welcome) {
+        if (currentWelcome()) {
           setState(() => _lineIn[i] = true);
         }
       });
     }
-    // الشرطان معاً: حد القراءة الأدنى + التحميل الفعلي (مزامنة أفضل-جهد).
-    final load = () async {
-      try {
-        // R4 — تكفي جاهزيّةُ البيانات الأساسية (المرحلة 1)؛ الأشهرُ الأقدم
-        // تكمل في الخلفية. أيُّهما أسبق: اكتمالُ الدورة أو جاهزيّةُ النواة.
-        final eng = ref.read(syncEngineProvider);
-        await Future.any<void>([eng.syncNow(), eng.coreReady]);
-      } catch (_) {
-        /* فشل الشبكة لا يعلّق الشاشة */
+    if (!localReady && !await load.ready.future) {
+      if (currentWelcome()) {
+        setState(() {
+          _state = _GateState.verifying;
+          _verifyError = 'حسابك موجود وإعداداته لم تُكتمل تحميلاً بعد.';
+        });
       }
-    }();
-    await Future.wait([Future<void>.delayed(_minRead), load]);
-    if (!mounted) return;
+      return;
+    }
+    if (!currentWelcome()) return;
+    if (!localReady) _promoteLocalSetupEvidence(attempt);
+    if (!_checkClinicsWithinPlan()) return;
     setState(() => _welcomeOut = true);
     await Future<void>.delayed(_fadeOut);
+    if (!currentWelcome() || !_checkClinicsWithinPlan()) return;
+    load.finish(false);
     _goHome();
   }
 
   void _goHome() {
     if (!mounted) return;
+    final attempt = _startup;
+    if (attempt != null && _isCurrent(attempt)) attempt.enteredShell = true;
+    // نفرغ إعادة حساب الإعدادات قبل بناء الصدفة ومستمعيها المتفرعين.
+    _config();
     setState(() {
       _state = _GateState.done;
       _bootPhase = BootPhase.ready;
@@ -2982,8 +3168,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   /// لا نحذف تعديلاً محلياً ولا أدلة نقص التغطية؛ الأرشيف البارد مستقل.
   Future<void> _repairAndRefetch() async {
     if (_repairing) return;
+    _cancelStartup();
     final r = _r;
     final epoch = currentAccountEpoch;
+    // الإصلاح يحتفظ بالإعدادات، لكنه يسقط الثقة حتى شاهد استعادة جديد.
+    _localSetupEvidence = (uid: r.uid, db: r.db, epoch: epoch, complete: false);
     final oldContext = ref.read(syncContextProvider);
     final oldEngine = ref.read(syncEngineProvider);
     bool unchangedAccount() => mounted &&
