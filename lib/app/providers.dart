@@ -1111,8 +1111,8 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   engine.statusListeners.add(errorPusher.onEngineStatus);
 
   // م472/P0 — نشاطٌ حيّ للواجهة من نبضات المحرّك نفسِها (بلا استعلامٍ جديد):
-  // active تُشعَل ببدء دورةٍ، ولا تُطفأ إلا باكتمالٍ نظيفٍ بلا دمجٍ (فانقطاعٌ
-  // عابرٌ [error/timeout] لا يُخفي المؤشّر ثم يُظهره ارتعاشاً)، وrows تراكميّة.
+  // active تُشعَل ببدء دورةٍ وتُطفأ باكتمالها الناجح ولو دمجت صفوفاً؛ فلا
+  // يبقى اسم المركز محجوباً بانتظار دورة فارغة. الفشل العابر يبقيها، وrows تراكميّة.
   final syncAct = ref.read(syncActivityProvider.notifier);
   engine.statusListeners.add((s) {
     final cur = syncAct.state;
@@ -1132,7 +1132,7 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     if (s.phase == 'start') {
       active = true;
     } else if (s.phase == 'complete') {
-      active = (s.merged ?? 0) > 0;
+      active = false;
       merged = s.merged ?? 0;
     }
     syncAct.state = (
@@ -1268,7 +1268,7 @@ void kickPresenceSync(dynamic ref) {
 /// م472/P0 — نشاطُ المزامنة الحيّ للواجهة (تقدّمٌ رقميّ صادق).
 ///
 /// `rows` تراكميّةٌ منذ بدء المحرّك (لا تُصفَّر إلا بإعادة تشغيله)، و`active`
-/// تعني دورةً بدأت ولم تُحسم بفراغٍ نظيفٍ بعد. تُغذّى من نبضات المحرّك نفسِها
+/// تعني دورةً بدأت ولم تُحسم بنجاحٍ بعد. تُغذّى من نبضات المحرّك نفسِها
 /// (لا استعلامَ إضافيّ ولا كلفة).
 typedef SyncActivity = ({int rows, bool active, int merged});
 

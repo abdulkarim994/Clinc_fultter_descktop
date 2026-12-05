@@ -18,6 +18,7 @@ import 'package:dental_clinic_flutter/features/finance/finance_screen.dart'
 import 'package:dental_clinic_flutter/features/patients/patients_tab.dart'
     show patientsRevProvider;
 import 'package:dental_clinic_flutter/main.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -109,6 +110,12 @@ void main() {
       final fin0 = c.read(financeRevProvider);
 
       final engine = c.read(syncEngineProvider);
+      final starts = <bool>[];
+      engine.statusListeners.add((s) {
+        if (s.phase == 'start') {
+          starts.add(c.read(syncActivityProvider).active);
+        }
+      });
       final r = await engine.syncNow();
       expect(r.ok, isTrue);
       expect(r.merged, greaterThanOrEqualTo(3));
@@ -124,6 +131,33 @@ void main() {
       expect(c.read(centerNameProvider), 'عيادة السحابة');
       // البيانات وصلت أيضاً.
       expect(c.read(reposProvider).records.getAll(), hasLength(1));
+      expect(starts, [true]);
+      final activity = c.read(syncActivityProvider);
+      expect(activity.rows, r.merged);
+      expect(activity.merged, r.merged);
+      expect(
+        activity.active,
+        isFalse,
+        reason: 'اكتمال السحب لا ينتظر دورة فارغة لإعادة اسم المركز',
+      );
+    });
+
+    test('فشل السحب يحتفظ بالنشاط حتى نجاح إعادة المحاولة', () async {
+      final c = freshDevice();
+      addTearDown(c.dispose);
+      final engine = c.read(syncEngineProvider);
+      server.failPulls = 1;
+      final failed = await engine.syncNow();
+      expect(failed.ok, isFalse);
+      expect(c.read(syncActivityProvider).active, isTrue);
+      final rowsBeforeRetry = c.read(syncActivityProvider).rows;
+      final recovered = await engine.syncNow();
+      expect(recovered.ok, isTrue);
+      expect(c.read(syncActivityProvider).active, isFalse);
+      expect(
+        c.read(syncActivityProvider).rows,
+        rowsBeforeRetry + recovered.merged,
+      );
     });
 
     test('دورة بلا دمج جديد لا تقفز العدّادات (لا وميض عبثي)', () async {
@@ -162,31 +196,47 @@ void main() {
             child: const DentalApp(),
           ),
         );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 150));
-
-        // م31 — الجهاز الفارغ غير مُعَدّ محلياً: البوابة (لا الرئيسية) تظهر
-        // وتسحب إعدادات الحساب من الخادم قبل الحكم — الهيدر الافتراضي «ما
-        // يطلع» لأن الرئيسية محجوبة خلف البوابة (هذا جوهر الإصلاح).
-        expect(find.text('DENTSHINE'), findsNothing);
-
-        // البوابة: loading → سحب → (مُعَدّ عبر الخادم) → ترحيب → الرئيسية.
-        // ننتظر السحب + الترحيب (300ms ظهور + 2800ms قراءة + 500ms تلاشٍ).
-        for (var i = 0; i < 14; i++) {
-          await tester.pump(const Duration(milliseconds: 400));
-        }
-
-        // بعد اكتمال البوابة: الرئيسية بالاسم السحابي والإعدادات في القاعدة.
-        expect(find.text('عيادة السحابة'), findsWidgets);
-        final chk = ProviderContainer(
-          overrides: [
-            staffAdminSession(),
-            dbDirProvider.overrideWithValue(tmp.path),
-          ],
+        final appContainer = ProviderScope.containerOf(
+          tester.element(find.byType(DentalApp)),
         );
-        addTearDown(chk.dispose);
-        final cfg = chk.read(reposProvider).settings.get('app.config');
-        expect((cfg as Map)['clinics'], ['الصفوة السحابية', 'فرع الظهرة']);
+        try {
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 150));
+
+          // م31 — الجهاز الفارغ غير مُعَدّ محلياً: البوابة (لا الرئيسية) تظهر
+          // وتسحب إعدادات الحساب من الخادم قبل الحكم — الهيدر الافتراضي «ما
+          // يطلع» لأن الرئيسية محجوبة خلف البوابة (هذا جوهر الإصلاح).
+          expect(find.text('DENTSHINE'), findsNothing);
+
+          // البوابة: loading → سحب → (مُعَدّ عبر الخادم) → ترحيب → الرئيسية.
+          // ننتظر السحب والترحيب بلا طلب دورة فارغة لتصفير مؤشّر التحميل.
+          for (var i = 0; i < 14; i++) {
+            await tester.pump(const Duration(milliseconds: 400));
+          }
+
+          // بعد اكتمال البوابة: الرئيسية بالاسم السحابي والإعدادات في القاعدة.
+          expect(
+            find.text('عيادة السحابة'),
+            findsWidgets,
+            reason: 'activity=${appContainer.read(syncActivityProvider)}',
+          );
+          final chk = ProviderContainer(
+            overrides: [
+              staffAdminSession(),
+              dbDirProvider.overrideWithValue(tmp.path),
+            ],
+          );
+          try {
+            final cfg = chk.read(reposProvider).settings.get('app.config');
+            expect((cfg as Map)['clinics'], ['الصفوة السحابية', 'فرع الظهرة']);
+          } finally {
+            chk.dispose();
+          }
+        } finally {
+          await appContainer.read(syncEngineProvider).stopEngine();
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump();
+        }
       },
     );
   });

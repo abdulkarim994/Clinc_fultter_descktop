@@ -650,7 +650,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // تُعامَل كادّعاءاتٍ تُختبر»).
     // م273/و-3 — الحدُّ الأدنى للنسخة **قبل** كلِّ شيء: نسخةٌ قديمةٌ قد
     // تكتب بصيغةٍ لم تعد مفهومةً على الخادم، فلا تُترك تعمل ثم تُصلَح.
-    if (!await _checkMinVersion() || !_isCurrent(attempt)) return;
+    if (!await _checkMinVersion()) return;
+    if (!_isCurrent(attempt)) return;
     _setBoot(BootPhase.version);
     if (!await _checkLicense() || !_isCurrent(attempt)) return;
     _setBoot(BootPhase.license);
