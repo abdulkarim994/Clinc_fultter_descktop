@@ -121,12 +121,21 @@ void main() {
 
   // ══════════════════════════════════════════════════════════════════════
   group('م82/ج — مفاتيح قائمة السجلات', () {
-    test('كل بطاقة سجلّ تحمل مفتاحاً ثابتاً بمعرّفها', () {
-      final src = File('lib/features/patients/patient_profile_screen.dart')
+    test('القائمة الإنتاجية lazy وتستخدم مفتاحاً مركباً ثابتاً', () {
+      final screen = File('lib/features/patients/patient_profile_screen.dart')
           .readAsStringSync();
-      expect(src, contains("ValueKey('rec-"),
-          reason: 'م82: بلا مفتاح تُستبدل الشجرة الفرعية بدل تحريكها');
-      expect(src, contains('KeyedSubtree'));
+      final list = File('lib/features/patients/patient_visits_list.dart')
+          .readAsStringSync();
+      expect(screen, contains('PatientVisitsList('));
+      expect(screen, contains('items: visitPageSession?.items'));
+      expect(list, contains('SliverList('));
+      expect(list, contains('SliverChildBuilderDelegate'));
+      expect(list, contains('final visitKey = PatientVisitKey('));
+      expect(list, contains("kind: '\${item['_kind'] ?? ''}'"));
+      expect(list, contains("id: '\${item['id'] ?? ''}'"));
+      expect(list, contains('KeyedSubtree('));
+      expect(list, contains('ValueKey<PatientVisitKey>(visitKey)'));
+      expect(list, isNot(contains('shrinkWrap: true')));
     });
   });
 }

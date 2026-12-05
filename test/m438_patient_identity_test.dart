@@ -102,12 +102,10 @@ void main() {
     final desktop = File('lib/features/desktop/screens/home_desktop.dart')
         .readAsStringSync();
     for (final source in [mobile, desktop]) {
-      expect(source.contains('resolvePatientProfileSource('), isTrue,
-          reason: '🔴 نقطة دخول بقيت تمرر child patient_id مباشرة');
-      // raw child id يجب أن يظهر فقط كمدخل للحلال، أمّا شاشة الملف فتستقبل
-      // exactId المحلول. لذلك نحرس عقد الشاشة لا غياب raw من الملف كله.
-      expect(source.contains('patientId: exactId'), isTrue,
-          reason: '🔴 الشاشة لا تستقبل registry patientId المحلول');
+      expect(source.contains('resolvePatientProfileTarget('), isTrue,
+          reason: '🔴 نقطة الدخول لا تحلّ الهدف المشترك للملف');
+      expect(source.contains('patientProfileForTarget(target)'), isTrue,
+          reason: '🔴 نقطة الدخول لا تستخدم مُنشئ الشاشة المشترك');
     }
   });
 

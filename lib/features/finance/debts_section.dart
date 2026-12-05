@@ -1031,6 +1031,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
   void _goPatient(
     String name, {
     String patientId = '',
+    String phone = '',
     String clinic = '',
     String identity = '',
   }) => openPatientProfileByName(
@@ -1038,6 +1039,7 @@ class _DebtsSectionState extends ConsumerState<DebtsSection> {
     ref,
     name,
     patientId: patientId,
+    phone: phone,
     clinic: clinic,
     identity: identity,
   );

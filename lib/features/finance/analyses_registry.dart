@@ -31,9 +31,8 @@ import '../print/treatment_tables.dart' show formatNumber;
 // م168 — بعد الإيقاف يصير السجل عرضاً تاريخياً فقط (بلا تعديل/حذف).
 import '../settings/analyses3.dart' show kTriAnalysesName, triAnalysesEnabled;
 import '../../core/utils/ar_normalize.dart' show normPhone;
-import '../patients/patient_profile_screen.dart' show PatientProfileScreen;
-import '../patients/patient_profile_identity.dart'
-    show resolvePatientProfileSource, identityForPatientProfileSource;
+import '../patients/patient_profile_target.dart'
+    show resolvePatientProfileTarget, patientProfileForTarget;
 import '../patients/patients_logic.dart'
     show LazyIdentityResolver, PhoneResolver, identityOfRow;
 import '../patients/patients_tab.dart' show patientsRevProvider;
@@ -484,27 +483,21 @@ class _AnalysesRegistryCardState extends ConsumerState<AnalysesRegistryCard> {
       return;
     }
     final repos = ref.read(reposProvider);
-    final source = resolvePatientProfileSource(
+    final target = resolvePatientProfileTarget(
       repos,
       name: name,
       patientId: '${r['patient_id'] ?? ''}',
       phone: '${r['phone'] ?? ''}',
+      clinic: clinic,
       identity: identityOfRow(r, idx),
     );
-    final exactId = source.patientId;
-    if (exactId == null || exactId.isEmpty) {
+    if (target == null) {
       showAppToast(context, 'تعذّر تحديد ملف المريض بدقة');
       return;
     }
-    final patient = repos.patients.getById(exactId);
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => PatientProfileScreen(
-          patientName: '${patient?['name'] ?? name}',
-          patientId: exactId,
-          clinic: clinic,
-          identity: identityForPatientProfileSource(source),
-        ),
+        builder: (_) => patientProfileForTarget(target),
       ),
     );
   }

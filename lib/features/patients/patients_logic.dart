@@ -20,6 +20,7 @@ import 'patient_identity_guard.dart';
 import '../../core/utils/ar_normalize.dart';
 import '../../core/locked_services.dart' show isDocumentationOnly;
 import '../../core/utils/js_compat.dart';
+import '../../core/patients/patient_read_fold.dart';
 import 'clinic_scope.dart' show clinicScopedKey, medicalScopedKey;
 import '../appointments/appointments_logic.dart'
     show fuzzyMatch, fuzzyMatchN, levenshtein;
@@ -366,7 +367,7 @@ String navIdentityOf(dynamic repos, JMap row) => identityOfRow(
 /// م35 (قرار مالك): الهوية = (اسم + عيادة) — نفس الاسم في عيادتين
 /// تجميعتان مستقلتان تماماً.
 /// م90: وعند التشابه داخل العيادة الواحدة تنقسم بالهاتف ([identity]).
-class PatientAgg {
+class PatientAgg extends PatientMoneyFold {
   PatientAgg(
     this.name, [
     this.clinic = '',
@@ -414,9 +415,6 @@ class PatientAgg {
   }
 
   final List<JMap> entries = [];
-  num total = 0;
-  num grossTotal = 0;
-  int visitCount = 0;
   String lastDate = '';
   num lastMod = 0;
 
@@ -455,10 +453,6 @@ class PatientAgg {
   }
 
   final Set<String> services = {};
-  num debtTotal = 0;
-  num debtRemaining = 0;
-  num labTotal = 0;
-  num labPaid = 0;
 
   /// م271/د-10ب — خلاصاتٌ تُحسب أثناء التجميع، فتُغني قائمةَ المرضى عن
   /// [entries] كلِّها.
@@ -621,6 +615,7 @@ Map<String, PatientAgg> buildPatientMap(
   bool groupByClinic = true,
   bool splitSameName = true,
   bool collectEntries = true,
+  PhoneResolver? identityResolver,
 }) {
   final all = [...recs, ...pros];
   // وسم صفوف التركيبات قبل الدمج (توأم _t == 'p').
@@ -630,7 +625,7 @@ Map<String, PatientAgg> buildPatientMap(
 
   // م181 — حلّال الهوية الموروث: يُبنى من الجداول الثلاثة معاً فتحلّ
   // دفعةٌ بلا هاتف إلى هوية دينها وسجلها (إصلاح بيانات ما قبل م181).
-  final idx = IdentityIndex(recs, pros, dbts);
+  final idx = identityResolver ?? IdentityIndex(recs, pros, dbts);
 
   // م267/د-10 — مؤشّرُ «صفٌّ ← دَينُه»: يُبنى **مرةً** بدل مسحِ جدول
   // الديون كاملاً لكلِّ صفِّ دَين.
@@ -717,30 +712,17 @@ Map<String, PatientAgg> buildPatientMap(
       agg.entries.add({
         ...r,
         '_s': isPros ? 'p' : 'r',
-        'amount': jsNumOr0(jsOr(r['amount'], r['total'])),
+        'amount': patientEntryAmount(r),
       });
     }
 
-    final entryGross = jsNumOr0(jsOr(r['amount'], r['total']));
-
-    if (jsTruthy(r['isDebtPayment'])) {
-      // دفعات الديون محسوبة سلفاً في paidAmount — لا شيء هنا.
-    } else if (jsTruthy(r['isDebt'])) {
-      agg.visitCount++;
-      agg.grossTotal += entryGross;
-      // م267/د-10 — قراءةٌ واحدةٌ من المؤشّر بدل مسحِ الجدول.
-      final JMap? dbt = isPros
-          ? debtByProstheticId[r['id']]
-          : debtByRecordId[r['id']];
-      if (dbt != null) matchedDebtIds.add('${dbt['id']}');
-      agg.total += dbt != null ? jsNumOr0(dbt['paidAmount']) : entryGross;
-    } else if (!jsTruthy(r['isAnalysis'])) {
-      // نظام «التحاليل» — التحليل لا يزيد عدد الزيارات ولا الإجمالي
-      // (دخلٌ مخبري معزول). يبقى في [entries] للعرض فقط دون أثرٍ مالي.
-      agg.visitCount++;
-      agg.grossTotal += entryGross;
-      agg.total += entryGross;
+    final JMap? dbt = isPros
+        ? debtByProstheticId[r['id']]
+        : debtByRecordId[r['id']];
+    if (!jsTruthy(r['isDebtPayment']) && jsTruthy(r['isDebt']) && dbt != null) {
+      matchedDebtIds.add('${dbt['id']}');
     }
+    agg.foldEntryMoney(r, dbt);
 
     final date = '${r['date'] ?? ''}';
     if (agg.lastDate.isEmpty || date.compareTo(agg.lastDate) > 0) {
@@ -778,17 +760,8 @@ Map<String, PatientAgg> buildPatientMap(
     // على الطرفين: `max({مفاتيحُ السجلات} ∪ {0 لكلِّ دَين})` — تعريفٌ واحدٌ
     // لا تعريفان.
     agg.foldActivity(0);
-    agg.debtTotal += jsNumOr0(jsOr(d['totalAmount'], d['total']));
-    agg.debtRemaining += jsNumOr0(d['remaining']);
-    if (d['type'] == 'prosthetic') {
-      agg.labTotal += jsNumOr0(d['labValue']);
-      agg.labPaid += jsNumOr0(d['labPaid']);
-    }
+    agg.foldDebtMoney(d, matched: matchedDebtIds.contains('${d['id']}'));
     if (!matchedDebtIds.contains('${d['id']}')) {
-      final debtGross = jsNumOr0(jsOr(d['totalAmount'], d['total']));
-      agg.visitCount++;
-      agg.grossTotal += debtGross;
-      agg.total += jsNumOr0(d['paidAmount']);
       final date = '${d['date'] ?? ''}';
       if (date.isNotEmpty &&
           (agg.lastDate.isEmpty || date.compareTo(agg.lastDate) > 0)) {
@@ -1025,13 +998,14 @@ List<PatientAgg> _sortedByFuzzy(String q, List<PatientAgg> cand) {
 /// الدرجةُ من `fuzzyScoreN` على `normName` المحسوم — مساويةٌ للأصل حرفياً،
 /// وفكُّ التعادلِ نفسُه (الاسمُ الخامُ ثم العيادة) فيبقى الترتيبُ مطابقاً.
 List<PatientAgg> _sortedByFuzzyN(String nq, List<PatientAgg> cand) {
-  final dec = [for (final p in cand) (score: fuzzyScoreN(nq, p.normName), agg: p)]
-    ..sort((a, b) {
-      final s = a.score.compareTo(b.score);
-      if (s != 0) return s;
-      final n = a.agg.name.compareTo(b.agg.name);
-      return n != 0 ? n : a.agg.clinic.compareTo(b.agg.clinic);
-    });
+  final dec =
+      [for (final p in cand) (score: fuzzyScoreN(nq, p.normName), agg: p)]
+        ..sort((a, b) {
+          final s = a.score.compareTo(b.score);
+          if (s != 0) return s;
+          final n = a.agg.name.compareTo(b.agg.name);
+          return n != 0 ? n : a.agg.clinic.compareTo(b.agg.clinic);
+        });
   return [for (final d in dec) d.agg];
 }
 
@@ -1119,10 +1093,8 @@ Map<String, PatientAgg>? buildLandingSearchMap(
         ];
         more = h.length >= limit || act.length >= limit;
       }
-      final names = <String>{
-        for (final h in hits) h.name.trim(),
-        ...extraNames,
-      }..remove('');
+      final names = <String>{for (final h in hits) h.name.trim(), ...extraNames}
+        ..remove('');
       final pids = <String>{for (final h in hits) h.id, ...extraPids}
         ..remove('');
       final recs = <String, JMap>{};
@@ -1180,12 +1152,9 @@ Map<String, PatientAgg> buildLandingSearchFallbackMap(
       phoneMode: phoneMode,
       limit: 60,
     );
-    final names = <String>{
-      for (final h in hits) h.name.trim(),
-      ...extraNames,
-    }..remove('');
-    final pids = <String>{for (final h in hits) h.id, ...extraPids}
+    final names = <String>{for (final h in hits) h.name.trim(), ...extraNames}
       ..remove('');
+    final pids = <String>{for (final h in hits) h.id, ...extraPids}..remove('');
     if (names.isEmpty && pids.isEmpty) return const <String, PatientAgg>{};
 
     final recs = <String, JMap>{};
@@ -1708,9 +1677,7 @@ List<TreatmentCardGroup> treatmentCards({
         break;
       }
     }
-    final paid = debt != null
-        ? jsNumOr0(debt['paidAmount'])
-        : (jsTruthy(p['isDebt']) ? 0 : total);
+    final paid = patientTreatmentPaid(p, debt, prosthetic: true, amount: total);
     g.records.add(
       TreatmentCardRec(
         id: '${p['id']}',
@@ -1743,7 +1710,12 @@ List<TreatmentCardGroup> treatmentCards({
           break;
         }
       }
-      final paid = debt != null ? jsNumOr0(debt['paidAmount']) : amount;
+      final paid = patientTreatmentPaid(
+        r,
+        debt,
+        prosthetic: false,
+        amount: amount,
+      );
       g.records.add(
         TreatmentCardRec(
           id: '${r['id']}',

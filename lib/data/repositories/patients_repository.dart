@@ -192,12 +192,16 @@ class PatientsRepository extends BaseRepository {
     final oc = db.ownerClause();
     final out = <Row>[];
     for (var i = 0; i < want.length; i += 400) {
-      final part = want.sublist(i, i + 400 > want.length ? want.length : i + 400);
+      final part = want.sublist(
+        i,
+        i + 400 > want.length ? want.length : i + 400,
+      );
       final ph = part.map((_) => '?').join(',');
       out.addAll([
         for (final r in db.query(
-            'SELECT * FROM patients WHERE _deleted = 0 AND id IN ($ph)${oc.sql}',
-            [...part, ...oc.params]))
+          'SELECT * FROM patients WHERE _deleted = 0 AND id IN ($ph)${oc.sql}',
+          [...part, ...oc.params],
+        ))
           parseRowDataInPlace(r),
       ]);
     }
@@ -217,7 +221,7 @@ class PatientsRepository extends BaseRepository {
   /// Batch-load live records, prosthetics, and debts by `patient_id` (400-id
   /// chunks), eliminating N+1 queries in scoped landing search maps.
   ({List<Row> records, List<Row> prosthetics, List<Row> debts})
-      linkedRowsByPatientIds(Iterable<String> patientIds) {
+  linkedRowsByPatientIds(Iterable<String> patientIds) {
     final want = {
       for (final i in patientIds)
         if (i.trim().isNotEmpty) i.trim(),
@@ -234,8 +238,10 @@ class PatientsRepository extends BaseRepository {
     final pros = <Row>[];
     final dbts = <Row>[];
     for (var i = 0; i < want.length; i += 400) {
-      final part =
-          want.sublist(i, i + 400 > want.length ? want.length : i + 400);
+      final part = want.sublist(
+        i,
+        i + 400 > want.length ? want.length : i + 400,
+      );
       final ph = part.map((_) => '?').join(',');
       final params = [...part, ...oc.params];
       for (final r in db.query(
@@ -317,8 +323,9 @@ class PatientsRepository extends BaseRepository {
     try {
       if (n.length >= 3) {
         final uid = db.getOwnerUid();
-        final ownerSql =
-            uid != null ? ' AND ${LocalDb.ownerPredicate('p.')}' : '';
+        final ownerSql = uid != null
+            ? ' AND ${LocalDb.ownerPredicate('p.')}'
+            : '';
         final rows = db.query(
           'SELECT p.* FROM patients_tri f JOIN patients p ON p.id = f.pid '
           'WHERE f.norm MATCH ? AND f.norm = ? AND p._deleted = 0$ownerSql',
@@ -328,14 +335,22 @@ class PatientsRepository extends BaseRepository {
           byId['${r['id']}'] = parseRowDataInPlace(r);
         }
       }
-    } catch (_) {/* الحرفيُّ أدناه يكفي احتياطاً */}
+    } catch (_) {
+      /* الحرفيُّ أدناه يكفي احتياطاً */
+    }
     for (final r in db.query(
-        'SELECT * FROM patients WHERE _deleted = 0 AND name = ?${oc.sql}',
-        [name.trim(), ...oc.params])) {
+      'SELECT * FROM patients WHERE _deleted = 0 AND name = ?${oc.sql}',
+      [name.trim(), ...oc.params],
+    )) {
       byId['${r['id']}'] = parseRowDataInPlace(r);
     }
     return byId.values.toList();
   }
+
+  /// Complete local registry candidates for profile identity resolution.
+  /// Unlike interactive search this has no result cap: ambiguity must be
+  /// determined from the complete owner-scoped normalized-name match set.
+  List<Row> profileCandidates(String name) => registryByNormName(name);
 
   /// S2-B — **أفضلُ [limit] مريضاً يحتوي اسمُهم المقطعَ** مرتَّبين بدرجة
   /// `fuzzyScoreN` (تطابقٌ ثم بادئةٌ ثم احتواء) ثم الاسم — في SQL، فلا
@@ -352,8 +367,9 @@ class PatientsRepository extends BaseRepository {
     if (q.isEmpty) return const [];
     try {
       final uid = db.getOwnerUid();
-      final ownerSql =
-          uid != null ? ' AND ${LocalDb.ownerPredicate('p.')}' : '';
+      final ownerSql = uid != null
+          ? ' AND ${LocalDb.ownerPredicate('p.')}'
+          : '';
       final tri = q.length >= 3;
       final where = tri ? 'f.norm MATCH ?' : 'instr(f.norm, ?) > 0';
       final bind = tri ? '"${q.replaceAll('"', '""')}"' : q;
@@ -401,12 +417,15 @@ class PatientsRepository extends BaseRepository {
 
   /// S2-B — مرضى يحتوي هاتفُهم الأرقامَ [digits] (مسحُ جدول المرضى لا
   /// السجلات). `null` عند الإخفاق.
-  List<({String id, String name})>? searchPhoneHits(String digits,
-      {int limit = 60}) {
+  List<({String id, String name})>? searchPhoneHits(
+    String digits, {
+    int limit = 60,
+  }) {
     if (digits.isEmpty) return const [];
     try {
       final oc = db.ownerClause();
-      String d(String col) => "replace(replace(replace(replace("
+      String d(String col) =>
+          "replace(replace(replace(replace("
           "COALESCE($col, ''), ' ', ''), '-', ''), '+', ''), '(', '')";
       final rows = db.query(
         'SELECT id, name FROM patients WHERE _deleted = 0 '
@@ -415,9 +434,7 @@ class PatientsRepository extends BaseRepository {
         '${oc.sql} ORDER BY last_visit DESC LIMIT ?',
         [digits, digits, ...oc.params, limit],
       );
-      return [
-        for (final r in rows) (id: '${r['id']}', name: '${r['name']}'),
-      ];
+      return [for (final r in rows) (id: '${r['id']}', name: '${r['name']}')];
     } catch (_) {
       return null;
     }
@@ -426,7 +443,11 @@ class PatientsRepository extends BaseRepository {
   /// أرقامُ الملفات للمرضى المشار إليهم في صفوف إدخال اليوم — استعلامٌ
   /// مجمّعٌ بالـIDs حتى لا نُصدر استعلاماً لكل صف.
   Map<String, String> fileCodesByIds(Iterable<String> patientIds) {
-    final ids = patientIds.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
+    final ids = patientIds
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
     if (ids.isEmpty) return const {};
     final out = <String, String>{};
     final uid = db.getOwnerUid();
@@ -469,9 +490,7 @@ class PatientsRepository extends BaseRepository {
     if (c.isEmpty) return const [];
     try {
       final uid = db.getOwnerUid();
-      final ownerSql = uid != null
-          ? ' AND ${LocalDb.ownerPredicate()}'
-          : '';
+      final ownerSql = uid != null ? ' AND ${LocalDb.ownerPredicate()}' : '';
       return db.query(
         'SELECT * FROM patients '
         'WHERE file_code = ? AND _deleted = 0$ownerSql',
@@ -490,9 +509,7 @@ class PatientsRepository extends BaseRepository {
   int? highestFileCodeSeq() {
     try {
       final uid = db.getOwnerUid();
-      final ownerSql = uid != null
-          ? ' AND ${LocalDb.ownerPredicate()}'
-          : '';
+      final ownerSql = uid != null ? ' AND ${LocalDb.ownerPredicate()}' : '';
       final rows = db.query(
         'SELECT file_code FROM patients '
         'WHERE file_code IS NOT NULL AND file_code <> \'\'$ownerSql',
@@ -523,9 +540,7 @@ class PatientsRepository extends BaseRepository {
   bool fileCodeTaken(String code) {
     try {
       final uid = db.getOwnerUid();
-      final ownerSql = uid != null
-          ? ' AND ${LocalDb.ownerPredicate()}'
-          : '';
+      final ownerSql = uid != null ? ' AND ${LocalDb.ownerPredicate()}' : '';
       // م418 — رقم ملفٍّ محذوفٍ **حرٌّ**: بطاقته المطبوعة لا تفتح أحداً (البحث
       // يفلتر _deleted=0)، فلا معنى لحجزه إلى الأبد. يُتحرر لملف جديد.
       final rows = db.query(
@@ -652,9 +667,7 @@ class PatientsRepository extends BaseRepository {
     final List<Row> pending;
     try {
       final uid = db.getOwnerUid();
-      final ownerSql = uid != null
-          ? ' AND ${LocalDb.ownerPredicate()}'
-          : '';
+      final ownerSql = uid != null ? ' AND ${LocalDb.ownerPredicate()}' : '';
       pending = db.query(
         'SELECT id FROM patients '
         "WHERE (file_code IS NULL OR file_code = '') "
@@ -739,9 +752,7 @@ class PatientsRepository extends BaseRepository {
       var onlySelf = false;
       try {
         final uid = db.getOwnerUid();
-        final ownerSql = uid != null
-            ? ' AND ${LocalDb.ownerPredicate()}'
-            : '';
+        final ownerSql = uid != null ? ' AND ${LocalDb.ownerPredicate()}' : '';
         final holders = db.query(
           'SELECT DISTINCT id FROM patients WHERE file_code = ?$ownerSql',
           uid != null ? [code, uid] : [code],
@@ -755,9 +766,7 @@ class PatientsRepository extends BaseRepository {
       // الرقم حرٌّ الآن — لكن هل كان لملفٍّ محذوف؟ نكشفه للتحذير.
       try {
         final uid = db.getOwnerUid();
-        final ownerSql = uid != null
-            ? ' AND ${LocalDb.ownerPredicate()}'
-            : '';
+        final ownerSql = uid != null ? ' AND ${LocalDb.ownerPredicate()}' : '';
         final deletedHolder = db.queryFirst(
           'SELECT 1 FROM patients WHERE file_code = ? AND _deleted = 1$ownerSql LIMIT 1',
           uid != null ? [code, uid] : [code],
@@ -792,9 +801,7 @@ class PatientsRepository extends BaseRepository {
     if (pfx.isEmpty) return const [];
     try {
       final uid = db.getOwnerUid();
-      final ownerSql = uid != null
-          ? ' AND ${LocalDb.ownerPredicate()}'
-          : '';
+      final ownerSql = uid != null ? ' AND ${LocalDb.ownerPredicate()}' : '';
       // ⚠️ تُهرَّب محارفُ LIKE: مريضٌ رقمُه يحوي `%` مستحيلٌ بصيغتنا، لكنّ
       //  الإفلاتَ من التهريب عادةٌ سيّئةٌ تُورث.
       final esc = pfx.replaceAll('%', r'\%').replaceAll('_', r'\_');
@@ -826,9 +833,7 @@ class PatientsRepository extends BaseRepository {
   Map<String, List<String>> duplicateFileCodes() {
     try {
       final uid = db.getOwnerUid();
-      final ownerSql = uid != null
-          ? ' AND ${LocalDb.ownerPredicate()}'
-          : '';
+      final ownerSql = uid != null ? ' AND ${LocalDb.ownerPredicate()}' : '';
       final rows = db.query(
         'SELECT id, file_code, name, phone FROM patients '
         "WHERE file_code IS NOT NULL AND file_code <> '' "
@@ -926,7 +931,8 @@ class PatientsRepository extends BaseRepository {
     const clinicX = "json_extract(data, '\$.clinic')";
     const actX = "json_extract(data, '\$._activityAt')";
     // ف4 — الدَّينُ مُنشِئٌ فقط لاسمٍ مسجَّلٍ في جدول المرضى (حيّ).
-    final regX = 'CASE WHEN TRIM($nameX) IN '
+    final regX =
+        'CASE WHEN TRIM($nameX) IN '
         '(SELECT TRIM(name) FROM patients WHERE _deleted = 0${oc.sql}) '
         'THEN 1 ELSE 0 END';
     for (final (table, clinicExpr, withActivity) in const [
@@ -936,8 +942,9 @@ class PatientsRepository extends BaseRepository {
       ('debts', clinicX, false),
     ]) {
       final creatorX = switch (table) {
-        'records' => 'CASE WHEN COALESCE(isDebtPayment, 0) = 0 '
-            'THEN 1 ELSE 0 END',
+        'records' =>
+          'CASE WHEN COALESCE(isDebtPayment, 0) = 0 '
+              'THEN 1 ELSE 0 END',
         'prosthetics' => '1',
         _ => regX,
       };
@@ -1014,14 +1021,17 @@ class PatientsRepository extends BaseRepository {
   /// يُعيد حسابَ المجموعات المعلَّمة `stale` (مُقطَّعاً). رخيصٌ حين لا شيء.
   void refreshPatientActivity() {
     final pending = db.queryFirst(
-        'SELECT 1 AS x FROM patient_activity WHERE stale = 1 LIMIT 1');
+      'SELECT 1 AS x FROM patient_activity WHERE stale = 1 LIMIT 1',
+    );
     if (pending == null) return;
     for (var guard = 0; guard < 10000; guard++) {
       for (final stmt in refreshStaleSql(limit: 2000)) {
         db.execute(stmt);
       }
-      if (db.queryFirst('SELECT 1 AS x FROM patient_activity '
-              'WHERE stale = 1 LIMIT 1') ==
+      if (db.queryFirst(
+            'SELECT 1 AS x FROM patient_activity '
+            'WHERE stale = 1 LIMIT 1',
+          ) ==
           null) {
         return;
       }
@@ -1040,8 +1050,9 @@ class PatientsRepository extends BaseRepository {
           db.execute(stmt);
         }
         db.execute(
-            "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, '1')",
-            [patientActivityFlag]);
+          "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, '1')",
+          [patientActivityFlag],
+        );
         db.execute('COMMIT');
       } catch (_) {
         db.execute('ROLLBACK');
@@ -1069,8 +1080,9 @@ class PatientsRepository extends BaseRepository {
   bool patientActivityBuilt() {
     if (_activityBuiltCache) return true;
     try {
-      final r = db.queryFirst(
-          'SELECT 1 AS x FROM metadata WHERE key = ?', [patientActivityFlag]);
+      final r = db.queryFirst('SELECT 1 AS x FROM metadata WHERE key = ?', [
+        patientActivityFlag,
+      ]);
       if (r != null) _activityBuiltCache = true;
     } catch (_) {}
     return _activityBuiltCache;
@@ -1097,7 +1109,7 @@ class PatientsRepository extends BaseRepository {
           for (final e in l)
             if (e.act < after.act ||
                 (e.act == after.act && e.name.compareTo(after.name) > 0))
-              e
+              e,
         ];
       }
       if (limit != null && l.length > limit) l = l.sublist(0, limit);
@@ -1129,11 +1141,10 @@ class PatientsRepository extends BaseRepository {
     String clinic, {
     required int? limit,
     ({int act, String name})? after,
-  }) =>
-      [
-        for (final e in _activityKeyedNames(clinic, limit: limit, after: after))
-          e.name,
-      ];
+  }) => [
+    for (final e in _activityKeyedNames(clinic, limit: limit, after: after))
+      e.name,
+  ];
 
   /// S2-B — **صفحةٌ بالمفتاح (keyset)** من أسماء عيادةٍ مرتَّبةً بالنشاط:
   /// `ORDER BY act DESC, name ASC` — بنفس مفتاح [clinicOrderedNames].
@@ -1142,8 +1153,7 @@ class PatientsRepository extends BaseRepository {
     String clinic, {
     int limit = 20,
     ({int act, String name})? after,
-  }) =>
-      _activityNames(clinic, limit: limit, after: after);
+  }) => _activityNames(clinic, limit: limit, after: after);
 
   /// Keyed variant of [clinicActivityPage] returning `(name, act)` pairs so
   /// callers can cache the end-of-page keyset cursor without extra queries.
@@ -1151,8 +1161,7 @@ class PatientsRepository extends BaseRepository {
     String clinic, {
     int limit = 20,
     ({int act, String name})? after,
-  }) =>
-      _activityKeyedNames(clinic, limit: limit, after: after);
+  }) => _activityKeyedNames(clinic, limit: limit, after: after);
 
   /// مفتاحُ نشاط اسمٍ في عيادة (للّحاق بالصفحة التالية).
   ({int act, String name})? clinicActivityKeyOf(String clinic, String name) {
@@ -1163,8 +1172,9 @@ class PatientsRepository extends BaseRepository {
       return null;
     }
     final r = db.queryFirst(
-        'SELECT act FROM patient_activity WHERE clinic = ? AND name = ?',
-        [clinic, name]);
+      'SELECT act FROM patient_activity WHERE clinic = ? AND name = ?',
+      [clinic, name],
+    );
     if (r == null) return null;
     return (act: (r['act'] as num).toInt(), name: name);
   }
@@ -1211,16 +1221,17 @@ class PatientsRepository extends BaseRepository {
           if (cur == null || e.act > cur) best[e.name] = e.act;
         }
       }
-      final list = [
-        for (final e in best.entries)
-          if (after == null ||
-              e.value < after.act ||
-              (e.value == after.act && e.key.compareTo(after.name) > 0))
-            (name: e.key, act: e.value),
-      ]..sort((a, b) {
-          final c = b.act.compareTo(a.act);
-          return c != 0 ? c : a.name.compareTo(b.name);
-        });
+      final list =
+          [
+            for (final e in best.entries)
+              if (after == null ||
+                  e.value < after.act ||
+                  (e.value == after.act && e.key.compareTo(after.name) > 0))
+                (name: e.key, act: e.value),
+          ]..sort((a, b) {
+            final c = b.act.compareTo(a.act);
+            return c != 0 ? c : a.name.compareTo(b.name);
+          });
       return list.take(limit).toList();
     }
 
@@ -1260,9 +1271,8 @@ class PatientsRepository extends BaseRepository {
         if (prev == null || a > prev) best[n] = a;
       }
     }
-    final list = [
-      for (final e in best.entries) (name: e.key, act: e.value),
-    ]..sort((a, b) {
+    final list = [for (final e in best.entries) (name: e.key, act: e.value)]
+      ..sort((a, b) {
         final c = b.act.compareTo(a.act);
         return c != 0 ? c : a.name.compareTo(b.name);
       });
@@ -1275,22 +1285,21 @@ class PatientsRepository extends BaseRepository {
     List<String> clinics, {
     int limit = 20,
     ({int act, String name})? after,
-  }) =>
-      [
-        for (final e in clinicsActivityPageKeyed(
-          clinics,
-          limit: limit,
-          after: after,
-        ))
-          e.name,
-      ];
+  }) => [
+    for (final e in clinicsActivityPageKeyed(
+      clinics,
+      limit: limit,
+      after: after,
+    ))
+      e.name,
+  ];
 
   /// عددُ الأسماء المميّزة عبر نطاق عيادات.
   int clinicsActivityCount(List<String> clinics) {
     if (clinics.isEmpty) return 0;
     if (!patientActivityBuilt()) {
       return {
-        for (final c in clinics) ...[for (final e in _scanKeyed(c)) e.name]
+        for (final c in clinics) ...[for (final e in _scanKeyed(c)) e.name],
       }.length;
     }
     refreshPatientActivity();
@@ -1312,7 +1321,10 @@ class PatientsRepository extends BaseRepository {
       final oc = db.ownerClause();
       final out = <String>{};
       for (var i = 0; i < list.length; i += 400) {
-        final part = list.sublist(i, i + 400 > list.length ? list.length : i + 400);
+        final part = list.sublist(
+          i,
+          i + 400 > list.length ? list.length : i + 400,
+        );
         final ph = part.map((_) => '?').join(',');
         final rows = db.query(
           'SELECT DISTINCT name FROM patients WHERE _deleted = 0 '
@@ -1332,15 +1344,16 @@ class PatientsRepository extends BaseRepository {
 
   /// المسحُ القديمُ الكاملُ (مرجعُ التكافؤ في الاختبارات + احتياطُ الإخفاق).
   List<String> clinicOrderedNamesScan(String clinic) => [
-        for (final r in _clinicScanRows(clinic)) '${r['nm']}'
-      ];
+    for (final r in _clinicScanRows(clinic)) '${r['nm']}',
+  ];
 
   List<Map<String, Object?>> _clinicScanRows(String clinic) {
     final oc = db.ownerClause();
     const nameX = "json_extract(data, '\$.name')";
     const clinicX = "json_extract(data, '\$.clinic')";
     // مفتاحُ النشاط: `_activityAt` إن كان ≠ صفر، وإلا تاريخُ الصفّ بالمللي.
-    const act = "COALESCE(NULLIF(CAST(json_extract(data, '\$._activityAt') "
+    const act =
+        "COALESCE(NULLIF(CAST(json_extract(data, '\$._activityAt') "
         "AS INTEGER), 0), CAST((julianday(date) - 2440587.5) * 86400000 "
         'AS INTEGER), 0)';
     final rows = db.query(

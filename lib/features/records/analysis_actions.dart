@@ -13,6 +13,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/utils/ar_normalize.dart' show arNorm, normPhone;
 import '../../core/utils/js_compat.dart' show getCurrentDate;
+import '../../data/repositories/patient_read_repository.dart'
+    show PatientReadScope, PatientVisitKey;
+import '../../data/repositories/repositories.dart' show Repositories;
 import '../patients/patients_logic.dart' show IdentityIndex;
 import '../settings/analyses3.dart'
     show
@@ -233,9 +236,15 @@ Future<bool> promptAddAnalysisToVisit(
   /// م187 — هاتف المريض للبوابة: يُمرَّر من المنادي إن عرفه، وإلا يُقرأ
   /// من صفّ الزيارة نفسها (analysisOf) — فلا يبقى الفحص أعمى عن الهاتف.
   String? patientPhone,
+  PatientReadScope? visitScope,
+  PatientVisitKey? visitKey,
 }) async {
   final repos = ref.read(reposProvider);
   final cfg = ref.read(appConfigProvider);
+  if ((visitScope == null) != (visitKey == null) ||
+      (visitKey != null && visitKey.id != analysisOf)) {
+    return false;
+  }
   if (!triAnalysesEnabled(cfg) || triAnalysesPrice(cfg) <= 0) {
     if (context.mounted) {
       showAppToast(context, 'فعّل «التحاليل الثلاثية» وحدّد سعرها من الإعدادات أولاً');
@@ -249,7 +258,18 @@ Future<bool> promptAddAnalysisToVisit(
   // م189 — وإن خلا عمودُ الزيارة من الهاتف: يُورَّث من معرّف هويتها أو من
   // أصلها بالحلّال — فلا يمضي الفحص أعمى ولا يُكتب صفٌّ بلا هوية (ملفٌ
   // فارغ في سجلات المريض — بلاغ المالك).
-  final visitRow = repos.records.getById(analysisOf);
+  final visitRow = visitScope == null
+      ? repos.records.getById(analysisOf)
+      : _readScopedAnalysisVisit(repos, visitScope, visitKey!);
+  if (visitScope != null && visitRow == null) {
+    if (context.mounted) {
+      showAppToast(
+        context,
+        'الزيارة لم تعد متاحة لهذا الملف؛ حدّثه وأعد المحاولة',
+      );
+    }
+    return false;
+  }
   final gatePhone = (patientPhone ?? '').trim().isNotEmpty
       ? patientPhone!.trim()
       : (visitRow == null
@@ -285,9 +305,23 @@ Future<bool> promptAddAnalysisToVisit(
     // أعلاه لم يرجع true إلا بموافقة الطبيب الصريحة، فلا يردّه الكاتب.
     phone: gatePhone,
     overrideWarn: true,
+    visitScope: visitScope,
+    visitKey: visitKey,
   );
   if (ok && context.mounted) {
     showAppToast(context, 'أُضيفت التحاليل الثلاثية');
   }
   return ok;
+}
+
+Map<String, Object?>? _readScopedAnalysisVisit(
+  Repositories repos,
+  PatientReadScope scope,
+  PatientVisitKey key,
+) {
+  try {
+    return repos.patientReads.readVisit(scope, key);
+  } catch (_) {
+    return null;
+  }
 }

@@ -322,6 +322,7 @@ class _FileCodesSectionState extends ConsumerState<FileCodesSection> {
                           ref,
                           '${patient['name'] ?? ''}',
                           patientId: '${patient['id'] ?? ''}',
+                          phone: '${patient['phone'] ?? ''}',
                           clinic: '${patient['clinic'] ?? ''}',
                           identity: normPhone(patient['phone']).isEmpty
                               ? 'none'

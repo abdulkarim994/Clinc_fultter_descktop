@@ -114,7 +114,13 @@ bool addAnalysisToVisit(
   /// م187 — تجاوزُ **التحذير** وحده بعد موافقة الطبيب الصريحة (هوية
   /// غير مؤكَّدة: اسمٌ مكرر بلا هاتف مميِّز). الحجب القاطع لا يُتجاوَز.
   bool overrideWarn = false,
+  PatientReadScope? visitScope,
+  PatientVisitKey? visitKey,
 }) {
+  if ((visitScope == null) != (visitKey == null) ||
+      (visitKey != null && visitKey.id != analysisOf)) {
+    return false;
+  }
   if (!triAnalysesEnabled(cfg)) return false;
   final aPrice = quantize(triAnalysesPrice(cfg));
   if (aPrice <= 0) return false;
@@ -158,6 +164,15 @@ bool addAnalysisToVisit(
       (isPhoneIdentityEnabled() && aPhone.isNotEmpty
           ? patientKeyFor(name: patientName.trim(), phone: aPhone)
           : null);
+  if (visitScope != null) {
+    try {
+      if (repos.patientReads.readVisit(visitScope, visitKey!) == null) {
+        return false;
+      }
+    } catch (_) {
+      return false;
+    }
+  }
   repos.records.upsertLocal({
     'id': genId(),
     'createdBy': ?staffCreatedBy(),

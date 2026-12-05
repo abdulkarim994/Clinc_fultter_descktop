@@ -254,21 +254,148 @@ void main() {
         })
         .join('\n');
 
-    test('🔴 قائمةُ الزيارات تستبعد أصلَ الدَّين — كما كانت', () {
-      // 🔴 **الحارسُ يقرأ الموضعَ لا الملفَّ كلَّه.** أوّلُ نسخةٍ لي بحثت
-      //   في المصدر كاملاً — والنصُّ يظهر فيه **ثلاثَ مرّاتٍ** لأغراضٍ
-      //   أخرى، فمرّ الحارسُ وأنا أُسقط المرشِّحَ عمداً. وهو الفخُّ نفسُه
-      //   الذي وقعتُ فيه في م373 وم379: **موضعُ الادّعاء لا وجودُ النصّ**.
-      final src = live('lib/features/patients/patient_profile_screen.dart');
-      final i = src.indexOf('final allEntries');
-      expect(i, isNot(-1), reason: 'باني قائمة الزيارات');
-      final block = src.substring(i, (i + 500).clamp(0, src.length));
-      expect(block, contains("!jsTruthy(r['isDebt'])"),
-          reason: '🔴 قرارُ المالك: قيمةُ الدَّين الكاملةُ لا تُعرض في '
-              'السجلات — الدفعاتُ وحدَها. وعرضُها معها يجعل المجموعَ '
-              'المرئيَّ أكبرَ من الملخّص.');
-      expect(src.contains('showDebtOrigin'), isFalse,
-          reason: '🔴 حارسٌ يمنع عودةَ القاعدة الملغاة');
+    test('القائمةُ الحقيقيةُ تستهلك الصفحات لا تاريخاً كاملاً', () {
+      final screen = live('lib/features/patients/patient_profile_screen.dart');
+      final list = live('lib/features/patients/patient_visits_list.dart');
+      final start = screen.indexOf('PatientVisitsList(');
+      expect(start, greaterThanOrEqualTo(0), reason: 'مستهلك الصفحة في الملف');
+      final end = screen.indexOf('SliverPadding(', start);
+      expect(end, greaterThan(start), reason: 'حدود استدعاء القائمة الفعلية');
+      final wiring = screen.substring(start, end);
+      expect(wiring, contains('items: visitPageSession?.items'));
+      expect(wiring, contains('onMore: _loadMoreProfileVisits'));
+      expect(wiring, contains('_recordRowCard('));
+      expect(wiring, isNot(contains('allEntries')));
+      expect(screen.contains('showDebtOrigin'), isFalse,
+          reason: 'قرار المالك يمنع عودة قاعدة عرض أصل الدين الملغاة');
+      final reads = live('lib/features/patients/patient_profile_reads.dart');
+      final readerStart = reads.indexOf('PatientVisitPage readVisitPage(');
+      expect(readerStart, greaterThanOrEqualTo(0));
+      final readerEnd = reads.indexOf('readVisitContexts(', readerStart);
+      expect(readerEnd, greaterThan(readerStart));
+      expect(
+        reads.substring(readerStart, readerEnd),
+        contains('repos.patientReads.readVisitPage(scope, cursor: cursor)'),
+      );
+      expect(list, contains('SliverChildBuilderDelegate'));
+      expect(list, contains('ValueKey<PatientVisitKey>(visitKey)'));
+    });
+
+    test('readVisitPage يستبعد أصول الديون ويبقي الدفعات بما فيها دين التركيبة', () {
+      const ownerUid = 'm380-visit-owner';
+      const patientId = 'm380-visit-patient';
+      const patientName = 'مريض صفحة الزيارة';
+      db.setOwnerUid(ownerUid);
+      repos.patients.upsertLocal({
+        'id': patientId,
+        'patient_id': patientId,
+        'name': patientName,
+      });
+
+      repos.records.upsertLocal({
+        'id': 'ordinary-record',
+        'patient_id': patientId,
+        'name': patientName,
+        'clinic': cl,
+        'date': '2026-09-05',
+        'amount': 50,
+        'service': 'زيارة عادية',
+      });
+      repos.records.upsertLocal({
+        'id': 'record-debt-origin',
+        'patient_id': patientId,
+        'name': patientName,
+        'clinic': cl,
+        'date': '2026-09-06',
+        'amount': 300,
+        'payment': 'دين',
+        'isDebt': true,
+      });
+      repos.debts.upsertLocal({
+        'id': 'record-parent-debt',
+        'patient_id': patientId,
+        'name': patientName,
+        'clinic': cl,
+        'recordId': 'record-debt-origin',
+        'total': 300,
+        'remaining': 200,
+      });
+      repos.records.upsertLocal({
+        'id': 'record-payment',
+        'patient_id': patientId,
+        'name': patientName,
+        'clinic': cl,
+        'date': '2026-09-07',
+        'amount': 100,
+        'payment': 'كاش',
+        'isDebtPayment': true,
+        'debtId': 'record-parent-debt',
+      });
+
+      repos.prosthetics.upsertLocal({
+        'id': 'prosthetic-debt-origin',
+        'patient_id': patientId,
+        'name': patientName,
+        'clinic': cl,
+        'clinic_id': cl,
+        'date': '2026-09-08',
+        'total': 600,
+        'service': 'تركيبة أصل دين',
+        'isDebt': true,
+      });
+      repos.debts.upsertLocal({
+        'id': 'prosthetic-parent-debt',
+        'patient_id': patientId,
+        'name': patientName,
+        'clinic': cl,
+        'prostheticId': 'prosthetic-debt-origin',
+        'total': 600,
+        'remaining': 400,
+      });
+      repos.records.upsertLocal({
+        'id': 'prosthetic-payment',
+        'patient_id': patientId,
+        'name': patientName,
+        'clinic': cl,
+        'date': '2026-09-09',
+        'amount': 200,
+        'payment': 'كاش',
+        'isDebtPayment': true,
+        'debtId': 'prosthetic-parent-debt',
+      });
+      repos.prosthetics.upsertLocal({
+        'id': 'ordinary-prosthetic',
+        'patient_id': patientId,
+        'name': patientName,
+        'clinic': cl,
+        'clinic_id': cl,
+        'date': '2026-09-10',
+        'total': 250,
+        'service': 'تركيبة عادية',
+      });
+
+      final scope = PatientReadScope(
+        databaseIdentity: repos.patientReads.databaseIdentity,
+        ownerUid: ownerUid,
+        patientId: patientId,
+        name: patientName,
+        clinic: cl,
+        identity: '',
+        revision: repos.patientReads.revision,
+      );
+      final page = repos.patientReads.readVisitPage(scope);
+
+      expect(
+        page.items.map((row) => '${row['_kind']}:${row['id']}').toSet(),
+        {
+          'r:ordinary-record',
+          'r:record-payment',
+          'r:prosthetic-payment',
+          'p:ordinary-prosthetic',
+        },
+      );
+      expect(page.items, hasLength(4));
+      expect(page.hasMore, isFalse);
     });
 
     test('🔴 وإصلاحُ عمود الاسم: صفٌّ كُسر قبل 2308 يصير مرئياً', () {

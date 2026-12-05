@@ -199,13 +199,14 @@ void main() {
     test('الملخّصُ يضمّ التحاليلَ في الإجمالي والمدفوع — كلُّ متغيّراته', () {
       // للملخّص أربعُ صيغٍ (مضغوطةٌ · موسّعةٌ عريضةٌ · موسّعةٌ ضيّقةٌ)، ولو
       // عُدِّلت واحدةٌ فقط لاختلف الرقمُ بين حالتَي عرضٍ لنفس المريض.
-      expect(prof.split('n(agg.grossTotal + anal)').length - 1, 4,
+      final normalized = prof.replaceAll(RegExp(r'\s+'), '');
+      expect(RegExp(r'n\(agg\.grossTotal\+anal,?\)').allMatches(normalized).length, 4,
           reason: 'أربعُ صيغِ الملخّص كلُّها');
-      expect(prof.split('n(agg.total + anal)').length - 1, 4);
+      expect(RegExp(r'n\(agg\.total\+anal,?\)').allMatches(normalized).length, 4);
       // ولا صيغةٌ بقيت على الرقم القديم.
-      expect(prof.contains('n(agg.grossTotal),'), isFalse,
+      expect(normalized.contains('n(agg.grossTotal),'), isFalse,
           reason: 'صيغةٌ لم تُعدَّل = رقمانِ مختلفانِ لنفس المريض');
-      expect(prof.contains('n(agg.total),'), isFalse);
+      expect(normalized.contains('n(agg.total),'), isFalse);
     });
 
     test('التحاليلُ تُحسب مرةً لكلِّ بناء لا في أربعة مواضع (درسُ م234)', () {
@@ -222,17 +223,25 @@ void main() {
 
     test('ورقةُ الـPDF: الإجمالي والمدفوع من الصفوف المطبوعة والتحاليل', () {
       // م451 — مصدرُ إجمالي الطباعة صار الصفوفَ المعروضة فعلياً؛ لا أصلَ
-      // دينٍ مجمّعٍ يدخل مع دفعاته. يبقى التحليل مضافاً والمديونية من التجميعة.
+      // دينٍ مجمّعٍ يدخل مع دفعاته. يقرأ مسار الطباعة نطاقه الصريح، ويضيف
+      // تحليل صفوفه المؤهلة؛ أما المديونية فتبقى من التجميعة.
       final normalized = prof.replaceAll(RegExp(r'\s+'), ' ');
       expect(
         normalized.contains(
-          'totalServices: rows.fold<num>(0, (sum, row) => sum + row.paid) + _analysesTotal',
+          "for (final row in records) { if (jsTruthy(row['isAnalysis'])) analysisTotal += jsNumOr0(row['amount']); }",
+        ),
+        isTrue,
+        reason: 'التحاليل تُحتسب من الصفوف المقروءة صراحةً للطباعة',
+      );
+      expect(
+        normalized.contains(
+          'totalServices: rows.fold<num>(0, (sum, row) => sum + row.paid) + analysisTotal',
         ),
         isTrue,
       );
       expect(
         normalized.contains(
-          'totalPaid: rows.fold<num>(0, (sum, row) => sum + row.paid) + _analysesTotal',
+          'totalPaid: rows.fold<num>(0, (sum, row) => sum + row.paid) + analysisTotal',
         ),
         isTrue,
       );

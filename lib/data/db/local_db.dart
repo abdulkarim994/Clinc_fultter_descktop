@@ -357,7 +357,19 @@ class LocalDb {
     );
   }
 
-  void close() => db.close();
+  final List<void Function()> _beforeClose = [];
+
+  /// Connection-owned read functions may hold native prepared statements.
+  /// Release those before closing the handle (especially important on Windows).
+  void beforeClose(void Function() release) => _beforeClose.add(release);
+
+  void close() {
+    for (final release in _beforeClose) {
+      release();
+    }
+    _beforeClose.clear();
+    db.close();
+  }
 
   // ── HLC persistence into metadata (hlcPersistence.js equivalent) ──────────
 

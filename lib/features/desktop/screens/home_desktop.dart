@@ -33,9 +33,8 @@ import '../../expenses/expenses_report.dart'
     show expenseCategoryLabel, expenseIsCash;
 import '../../expenses/expenses_screen.dart' show expensesRefreshProvider;
 import '../../finance/finance_screen.dart' show financeRevProvider;
-import '../../patients/patient_profile_screen.dart' show PatientProfileScreen;
-import '../../patients/patient_profile_identity.dart'
-    show resolvePatientProfileSource, identityForPatientProfileSource;
+import '../../patients/patient_profile_target.dart'
+    show resolvePatientProfileTarget, patientProfileForTarget;
 import '../../patients/patients_logic.dart' show navIdentityOf;
 import '../../patients/patients_tab.dart' show patientsRevProvider;
 import '../../patients/profile_actions.dart' show deleteEntryCascade;
@@ -524,7 +523,9 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
-                        color: code.isEmpty ? BrandColors.faint : BrandColors.ink,
+                        color: code.isEmpty
+                            ? BrandColors.faint
+                            : BrandColors.ink,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     );
@@ -824,7 +825,9 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
           width: 34,
           height: 34,
           decoration: BoxDecoration(
-            color: _multiSelectMode ? BrandColors.brand600 : BrandColors.surface2,
+            color: _multiSelectMode
+                ? BrandColors.brand600
+                : BrandColors.surface2,
             borderRadius: BorderRadius.circular(9),
             border: Border.all(
               color: _multiSelectMode ? BrandColors.brand600 : BrandColors.line,
@@ -1036,31 +1039,25 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
     final child = row.kind == 'p'
         ? repos.prosthetics.getById(row.id)
         : repos.records.getById(row.id);
-    final source = resolvePatientProfileSource(
+    final target = resolvePatientProfileTarget(
       repos,
       name: row.name,
       patientId: '${child?['patient_id'] ?? ''}',
       phone: '${child?['phone'] ?? row.phone}',
+      clinic: row.clinic == kNoClinic ? '' : row.clinic,
       identity: _rowIdentity(row),
     );
-    final exactId = source.patientId;
-    if (exactId == null || exactId.isEmpty) {
+    if (target == null) {
       _snack('تعذّر تحديد ملف المريض بدقة — افتحه من السجلات');
       return;
     }
-    final patient = repos.patients.getById(exactId);
     showDesktopPanel<void>(
       context,
-      title: '${patient?['name'] ?? row.name}',
-      subtitle: row.clinic == kNoClinic ? null : row.clinic,
+      title: target.name,
+      subtitle: target.clinic,
       builder: (_) => DetailHost(
-        hostKey: 'home-profile-$exactId-${row.clinic}',
-        child: PatientProfileScreen(
-          patientName: '${patient?['name'] ?? row.name}',
-          patientId: exactId,
-          clinic: row.clinic == kNoClinic ? '' : row.clinic,
-          identity: identityForPatientProfileSource(source),
-        ),
+        hostKey: 'home-profile-${target.patientId}-${target.clinic}',
+        child: patientProfileForTarget(target),
       ),
     );
   }
@@ -1095,7 +1092,11 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
       final link = row.kind == 'p' ? 'prostheticId' : 'recordId';
       // م470 — المرشَّحون بالفهرس بدل جدول الديون كاملاً.
       d = pickLinkedDebt(
-          linkedDebtCandidates(repos, link, row.id, e), link, row.id, e);
+        linkedDebtCandidates(repos, link, row.id, e),
+        link,
+        row.id,
+        e,
+      );
       final inst = d?['installments'];
       if (inst is List && inst.length > 1) {
         _snack('لهذا الدين دفعات متعددة — عدّله من ملف المريض');

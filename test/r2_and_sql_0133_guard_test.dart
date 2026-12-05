@@ -38,13 +38,13 @@ void main() {
     setUpAll(() {
       sql0133 = File(
         'supabase/migrations/0133_speed_scale_audit_fixes.sql',
-      ).readAsStringSync();
+      ).readAsStringSync().replaceAll('\r\n', '\n');
       sql0133b = File(
         'supabase/migrations/0133b_speed_scale_partition_indexes.sql',
-      ).readAsStringSync();
+      ).readAsStringSync().replaceAll('\r\n', '\n');
       rb0133 = File(
         'supabase/rollback/0133_speed_scale_audit_fixes.sql',
-      ).readAsStringSync();
+      ).readAsStringSync().replaceAll('\r\n', '\n');
     });
 
     test('parent ON ONLY indexes in 0133 match CONCURRENTLY + ATTACH in 0133b/0133c', () {

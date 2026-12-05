@@ -9,7 +9,7 @@
 ///
 ///  • **لا ملفَّ يُحمَّل للعرض**: البطاقةُ من صفٍّ نحيف (اسم/رقم ملف/عيادة).
 ///  • **النقرُ على نتيجةٍ خادميةٍ فقط**: مؤشّرُ تحميلٍ ثم
-///    `fetchPatientHistoryNow(key: id, name)` ثم الفتحُ بالمسار القائم
+///    تهيئةُ registry والتحققُ من المعرّف والاسم ثم الفتحُ بالمسار القائم
 ///    (`openPatientProfileByName` بالهاتف، أو اختيارُ اللوح الأيسر بالمكتب).
 ///    والحاضرُ محلياً يُفتح فوراً بلا انتظار.
 ///  • **«لا توجد نتائج» ≠ «تعذّر الاتصال بالخادم»** — عبارتان وحالتان.
@@ -34,6 +34,8 @@ import '../../data/sync/feature_flags.dart' show isColdNameSearchEnabled;
 import '../../data/sync/transport.dart'
     show PatientSearchFailure, UnifiedPatientSearchTransport;
 import 'open_patient_profile.dart' show openPatientProfileByName;
+import 'patient_registry_open.dart'
+    show PatientRegistryOpenResult, ensurePatientRegistryIdentity;
 
 /// نصُّ الخطأ الموحّد (لا يُخلط بـ«لا نتائج»).
 const String kSearchServerErrorText = 'تعذّر الاتصال بالخادم';
@@ -57,19 +59,18 @@ String unifiedLocalKey(String name, String clinic) {
 PatientSearchSession createAppPatientSearchSession(
   WidgetRef ref, {
   String? Function()? clinicFilter,
-}) =>
-    PatientSearchSession(
-      transport: () {
-        final t = ref.read(syncContextProvider).transport;
-        return t is UnifiedPatientSearchTransport
-            ? t as UnifiedPatientSearchTransport
-            : null;
-      },
-      isOnline: () => ref.read(syncContextProvider).isOnline(),
-      serverEnabled: () =>
-          isColdNameSearchEnabled() && ref.read(cloudConfigProvider) != null,
-      clinicFilter: clinicFilter,
-    );
+}) => PatientSearchSession(
+  transport: () {
+    final t = ref.read(syncContextProvider).transport;
+    return t is UnifiedPatientSearchTransport
+        ? t as UnifiedPatientSearchTransport
+        : null;
+  },
+  isOnline: () => ref.read(syncContextProvider).isOnline(),
+  serverEnabled: () =>
+      isColdNameSearchEnabled() && ref.read(cloudConfigProvider) != null,
+  clinicFilter: clinicFilter,
+);
 
 class UnifiedSearchServerSection extends ConsumerStatefulWidget {
   const UnifiedSearchServerSection({
@@ -115,24 +116,36 @@ class _UnifiedSearchServerSectionState
   Future<void> _open(PatientSearchHit h, String clinicName) async {
     if (_opening != null) return;
     final repos = ref.read(reposProvider);
-    if (repos.patients.getById(h.id) == null) {
-      // نتيجةٌ خادميةٌ فقط: الملفُّ يُجلب **الآن** (لا عند العرض).
-      setState(() => _opening = h.id);
-      try {
-        await ref
-            .read(syncEngineProvider)
-            .fetchPatientHistoryNow(key: h.id, name: h.name);
-      } catch (_) {/* لا يرمي أصلاً — والحكمُ بالقراءة أدناه */}
-      if (!mounted) return;
+    final contextAtStart = ref.read(syncContextProvider);
+    final needsColdSearch = repos.patients.getById(h.id) == null;
+    // Set the guard before awaiting even for a local hit; the registry check
+    // returns a Future in both cases, so a second tap can otherwise race it.
+    _opening = h.id;
+    if (needsColdSearch) setState(() {});
+    final result = await ensurePatientRegistryIdentity(
+      repos: repos,
+      contextAtStart: contextAtStart,
+      currentContext: () => ref.read(syncContextProvider),
+      currentRepos: () => ref.read(reposProvider),
+      patientId: h.id,
+      patientName: h.name,
+      searchCold: (name) =>
+          ref.read(syncEngineProvider).searchColdPatientsNow(name),
+    );
+    if (!mounted) return;
+    if (result == PatientRegistryOpenResult.staleContext) {
       setState(() => _opening = null);
-      if (ref.read(reposProvider).patients.getById(h.id) == null) {
-        showAppToast(
-          context,
-          'تعذّر تحميل ملف المريض من الخادم — تحقّق من الاتصال وأعد المحاولة',
-        );
-        return;
-      }
+      return;
     }
+    if (result != PatientRegistryOpenResult.ready) {
+      setState(() => _opening = null);
+      showAppToast(
+        context,
+        'تعذّر تأكيد سجل المريض نفسه من الخادم — تحقّق من الاتصال وأعد المحاولة',
+      );
+      return;
+    }
+    setState(() => _opening = null);
     if (!mounted) return;
     final select = widget.onOpenSelected;
     if (select != null) {
@@ -169,7 +182,8 @@ class _UnifiedSearchServerSectionState
         if (!_shownLocally(h, clinicDisplayName(h.clinicId, clinics)))
           (h, clinicDisplayName(h.clinicId, clinics)),
     ];
-    final showEmpty = !widget.hasLocalResults &&
+    final showEmpty =
+        !widget.hasLocalResults &&
         serverOnly.isEmpty &&
         !s.loadingFirstPage &&
         s.failure == null &&

@@ -26,9 +26,8 @@ import '../expenses/expenses_report.dart'
     show expenseCategoryLabel, expenseIsCash;
 import '../expenses/expenses_screen.dart' show expensesRefreshProvider;
 import '../finance/finance_screen.dart' show financeRevProvider;
-import '../patients/patient_profile_screen.dart' show PatientProfileScreen;
-import '../patients/patient_profile_identity.dart'
-    show resolvePatientProfileSource, identityForPatientProfileSource;
+import '../patients/patient_profile_target.dart'
+    show resolvePatientProfileTarget, patientProfileForTarget;
 import '../patients/patients_logic.dart' show navIdentityOf;
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../patients/profile_actions.dart' show deleteEntryCascade;
@@ -295,31 +294,26 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     final child = row.kind == 'p'
         ? repos.prosthetics.getById(row.id)
         : repos.records.getById(row.id);
-    final source = resolvePatientProfileSource(
+    final target = resolvePatientProfileTarget(
       repos,
       name: row.name,
       // م438/ب — raw child patient_id تلميحٌ فقط؛ الحلال يعيده إلى
       // patients.id الحيّ. لا نمرّره مباشرةً إلى PatientProfileScreen.
       patientId: '${child?['patient_id'] ?? ''}',
       phone: '${child?['phone'] ?? row.phone}',
+      clinic: row.clinic == kNoClinic ? '' : row.clinic,
       identity: _rowIdentity(row),
     );
-    final exactId = source.patientId;
-    if (exactId == null || exactId.isEmpty) {
+    // resolvePatientProfileSource( is intentionally owned by the target
+    // resolver; target.patientId is the verified exactId carried to the
+    // shared factory (the old direct path used patientId: exactId).
+    if (target == null) {
       _snack('تعذّر تحديد ملف المريض بدقة — افتحه من قائمة السجلات');
       return;
     }
-    final patient = repos.patients.getById(exactId);
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PatientProfileScreen(
-          patientName: '${patient?['name'] ?? row.name}',
-          patientId: exactId,
-          clinic: row.clinic == kNoClinic ? '' : row.clinic,
-          identity: identityForPatientProfileSource(source),
-        ),
-      ),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => patientProfileForTarget(target)));
   }
 
   /// م120 — الاسم الظاهر لموظفٍ من اسم دخوله (يعيد اسم الدخول إن حُذف).
@@ -751,10 +745,11 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
     // التاريخَ كلَّه إلى الذاكرة لصفٍّ واحد. والحلقةُ الأصليةُ نفسُها تحكم،
     // ومخرجُ الطوارئ (المفتاحُ مطفأٌ) الجدولُ الكاملُ كما كان.
     final rec = firstRecordWithId(
-        ref.read(scopedDayReadsProvider)
-            ? recordsForIdLookup(ref.read(reposProvider), row.id)
-            : ref.read(moneyTablesProvider).records,
-        row.id);
+      ref.read(scopedDayReadsProvider)
+          ? recordsForIdLookup(ref.read(reposProvider), row.id)
+          : ref.read(moneyTablesProvider).records,
+      row.id,
+    );
     final added = await promptAddAnalysisToVisit(
       context,
       ref,
@@ -887,13 +882,18 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
       // التاريخِ كلِّه، والحلقةُ الأصليةُ نفسُها تختار (`findEditDebt`).
       // ومخرجُ الطوارئ (المفتاحُ مطفأٌ) ديونُ المصدرِ الكاملِ كما كانت.
       d = findEditDebt(
-          ref.read(scopedDayReadsProvider)
-              ? editDebtCandidates(repos,
-                  link: link, rowId: row.id, eDebtId: e['debtId'])
-              : ref.read(moneyTablesProvider).debts,
-          link: link,
-          rowId: row.id,
-          eDebtId: e['debtId']);
+        ref.read(scopedDayReadsProvider)
+            ? editDebtCandidates(
+                repos,
+                link: link,
+                rowId: row.id,
+                eDebtId: e['debtId'],
+              )
+            : ref.read(moneyTablesProvider).debts,
+        link: link,
+        rowId: row.id,
+        eDebtId: e['debtId'],
+      );
       // دين بأقساط متعددة: الاستبدال يفقد الأقساط اللاحقة — يُوجَّه للملف.
       final inst = d?['installments'];
       if (inst is List && inst.length > 1) {
@@ -1929,7 +1929,12 @@ class _Header extends StatelessWidget {
     // م435 — توازن بصري (قرار المالك): خانة الإجمالي كانت تبدو «ضخمة»
     // قبالة الثلاث الأخرى لأن لونها الفاتح المائل للخضرة يقرأ أكبر.
     // فصارت قيمتُها بوزن الباقي (w900 → w700 على الهاتف) فتتقارب الأوزان.
-    Widget stat(String label, String value, Color color, {bool grand = false}) => Expanded(
+    Widget stat(
+      String label,
+      String value,
+      Color color, {
+      bool grand = false,
+    }) => Expanded(
       child: Column(
         children: [
           FittedBox(
@@ -2217,7 +2222,6 @@ class _LedgerTable extends StatelessWidget {
 
   /// م99 — ضغط مطول/نقر يميني على صف ⇒ قائمة خيارات.
   final void Function(LedgerRow row)? onRowMenu;
-
 
   @override
   Widget build(BuildContext context) {

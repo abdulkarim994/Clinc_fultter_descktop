@@ -47,8 +47,7 @@ class CountingDb implements LocalDb {
   @override
   Map<String, Object?>? get retiredXrayCache => _inner.retiredXrayCache;
   @override
-  set retiredXrayCache(Map<String, Object?>? v) =>
-      _inner.retiredXrayCache = v;
+  set retiredXrayCache(Map<String, Object?>? v) => _inner.retiredXrayCache = v;
   @override
   String? get retiredXrayStamp => _inner.retiredXrayStamp;
   @override
@@ -168,6 +167,8 @@ class CountingDb implements LocalDb {
   @override
   OwnerClause ownerClause([String prefix = 'AND']) =>
       _inner.ownerClause(prefix);
+  @override
+  void beforeClose(void Function() release) => _inner.beforeClose(release);
   @override
   void close() => _inner.close();
 }

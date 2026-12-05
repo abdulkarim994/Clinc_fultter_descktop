@@ -10,10 +10,12 @@
 library;
 
 import '../../core/utils/ar_normalize.dart' show normAr, normPhone;
-import '../../core/utils/js_compat.dart' show jsTruthy;
 
-typedef PatientProfileSource =
-    ({String? patientId, String? phone, String? phone2});
+typedef PatientProfileSource = ({
+  String? patientId,
+  String? phone,
+  String? phone2,
+});
 
 PatientProfileSource resolvePatientProfileSource(
   dynamic repos, {
@@ -35,9 +37,7 @@ PatientProfileSource resolvePatientProfileSource(
   final raw = patientId.trim();
   if (raw.isNotEmpty) {
     final exact = repos.patients.getById(raw);
-    if (exact is Map &&
-        '${exact['id'] ?? ''}' == raw &&
-        sameName(exact)) {
+    if (exact is Map && '${exact['id'] ?? ''}' == raw && sameName(exact)) {
       final row = Map<String, Object?>.from(exact);
       return (
         patientId: raw,
@@ -61,11 +61,10 @@ PatientProfileSource resolvePatientProfileSource(
     selectedPhone = normPhone(raw.substring(2).split(':').first);
   }
 
-  final candidates = (repos.patients.getAll() as List)
+  final candidates = (repos.patients.profileCandidates(name) as List)
       .cast<Map<String, Object?>>()
       .where(
         (row) =>
-            !jsTruthy(row['_deleted']) &&
             sameName(row) &&
             (selectedPhone == null ||
                 normPhone(registryPhone(row)) == selectedPhone),

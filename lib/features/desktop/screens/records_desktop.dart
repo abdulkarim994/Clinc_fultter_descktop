@@ -30,9 +30,9 @@ import '../../patients/archive_store.dart' show PatientArchiveStore;
 import '../../patients/clinic_scope.dart' show medicalScopedKey;
 import '../../patients/file_code_scan.dart'
     show handleFileCodeSubmit, kFileCodeSearchHint;
-import '../../patients/patient_profile_screen.dart' show PatientProfileScreen;
-import '../../patients/patient_profile_identity.dart'
-    show identityForPatientProfileSource, resolvePatientProfileSource;
+import '../../patients/patient_profile_target.dart'
+    show PatientProfileTarget, resolvePatientProfileTarget,
+        patientProfileForTarget;
 import '../../finance/money_tables.dart' show patientsPageEnabledProvider;
 import '../../patients/patients_logic.dart'
     show
@@ -203,6 +203,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
 
   /// المريض المختار حالياً (null = لم يختر بعد).
   PatientAgg? _selectedAgg;
+  PatientProfileTarget? _selectedTarget;
 
   /// م410 — معرّف صف المريض الدقيق الذي أنتج اختيار القائمة.
   String _selectedPatientId = '';
@@ -366,19 +367,22 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   /// يختار مريضاً ويعرض ملفه في القسم الأيسر دون فتح صفحة.
   /// [autoPrint] — يفتح الطباعة مباشرة في اللوح التفصيلي (فعل «طباعة الملف»).
   void _select(PatientAgg agg, {bool autoPrint = false}) {
-    final source = patientRenameSource(
+    final target = resolvePatientProfileTarget(
       ref.read(reposProvider),
       name: agg.name,
       phone: agg.phone,
+      clinic: agg.clinic,
       identity: agg.identity,
+      autoPrint: autoPrint,
     );
-    if (source.patientId == null) {
+    if (target == null) {
       _snack('تعذّر تحديد الملف بدقة — استخدم البحث بالهاتف أو رقم الملف');
       return;
     }
     setState(() {
       _selectedAgg = agg;
-      _selectedPatientId = source.patientId!;
+      _selectedTarget = target;
+      _selectedPatientId = target.patientId;
       _selectedAutoPrint = autoPrint;
       _analysesOpen = false; // م155 — اختيار مريض يغلق سجل التحاليل.
       _keyboardIndex = null; // إعادة تعيين التحديد اللوحي
@@ -394,36 +398,37 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final phone = '${row['phone'] ?? ''}'.trim();
     final clinic = '${row['clinic'] ?? row['clinic_id'] ?? ''}'.trim();
     final identity = '${row['identity'] ?? ''}'.trim();
-    final source = resolvePatientProfileSource(
+    final target = resolvePatientProfileTarget(
       ref.read(reposProvider),
       name: name,
       patientId: '${row['id'] ?? row['patient_id'] ?? ''}'.trim(),
       phone: phone,
+      clinic: clinic,
       identity: identity,
     );
-    final id = source.patientId;
-    if (id == null || id.isEmpty) {
+    if (target == null) {
       showAppToast(context,
           'لم أستطع تحديد ملف «$name» بهوية فريدة — ابحث بالاسم أو الهاتف');
       return;
     }
-    final resolvedPhone = source.phone ?? phone;
-    final resolvedIdentity = identityForPatientProfileSource(source);
+    final resolvedPhone = target.phone;
+    final resolvedIdentity = target.identity;
     final matching = [
       for (final p in visible)
         if (p.agg.name == name &&
-            (clinic.isEmpty || p.agg.clinic == clinic) &&
+            (target.clinic.isEmpty || p.agg.clinic == target.clinic) &&
             (resolvedPhone.isEmpty || p.agg.phone == resolvedPhone))
           p,
     ];
     final agg = matching.length == 1
         ? matching.single.agg
-        : (PatientAgg(name, clinic, resolvedIdentity, resolvedPhone)
+        : (PatientAgg(name, target.clinic, resolvedIdentity, resolvedPhone)
           ..noteRawPhone(resolvedPhone));
     final clinics = ref.read(clinicsProvider);
     setState(() {
       _selectedAgg = agg;
-      _selectedPatientId = id;
+      _selectedTarget = target;
+      _selectedPatientId = target.patientId;
       _selectedAutoPrint = false;
       _analysesOpen = false;
       _selectMode = false;
@@ -444,6 +449,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     setState(() {
       _analysesOpen = true;
       _selectedAgg = null;
+      _selectedTarget = null;
       _selectedPatientId = '';
       _keyboardIndex = null;
     });
@@ -1054,14 +1060,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
                   // عند التبديل أو عند طلب طباعة نفس المريض من جديد.
                   hostKey:
                       '${_selectedAgg!.name}|${_selectedAgg!.clinic}|${_selectedAgg!.identity}|$_selectedPatientId|$_selectedAutoPrint',
-                  child: PatientProfileScreen(
-                    patientName: _selectedAgg!.name,
-                    patientId: _selectedPatientId,
-                    clinic: _selectedAgg!.clinic,
-                    identity: _selectedAgg!.identity,
-                    // م(طباعة) — فتح الطباعة تلقائياً عند فعل «طباعة الملف».
-                    autoPrint: _selectedAutoPrint,
-                  ),
+                  child: patientProfileForTarget(_selectedTarget!),
                 ),
         ),
       ),

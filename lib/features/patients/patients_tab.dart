@@ -26,7 +26,8 @@ import '../../core/utils/ar_normalize.dart' show normAr;
 import '../print/treatment_tables.dart' show formatNumber;
 import 'archive_store.dart' show PatientArchiveStore;
 import 'clinic_scope.dart' show medicalScopedKey;
-import 'patient_profile_screen.dart' hide JMap;
+import 'patient_profile_target.dart'
+    show resolvePatientProfileTarget, patientProfileForTarget;
 import 'patient_profile_identity.dart' show resolvePatientProfileSource;
 import '../finance/money_tables.dart'
     show
@@ -187,15 +188,17 @@ final patientMapProvider = Provider<Map<String, PatientAgg>>((ref) {
 /// م447 — أسماء العيادة مرتبةً بالنشاط تُذكّر وحدها: صفوف ترتيب نحيفة
 /// فقط (اسم/تاريخ/نشاط)، فتبديل 20→40 لا يعيد ثلاث استعلامات ترتيب ولا فرز
 /// 1800 مريض. يُبطَل بنبضة المرضى نفسها.
-final clinicActivityNamesProvider =
-    Provider.family<List<String>, String>((ref, clinic) {
-      ref.watch(patientsRevProvider);
-      final repos = ref.watch(reposProvider);
-      // م472-بطء (إصلاح ٢) — الأسماءُ مرتَّبةً **في SQL** بنفس مفتاح
-      // activityPageNames (يُثبته m472_clinic_ordered_names_test): لا جلبَ
-      // 45 ألف صفٍّ إلى دارت ثم فرزاً — C يفعل الاثنين.
-      return repos.patients.clinicOrderedNames(clinic);
-    });
+final clinicActivityNamesProvider = Provider.family<List<String>, String>((
+  ref,
+  clinic,
+) {
+  ref.watch(patientsRevProvider);
+  final repos = ref.watch(reposProvider);
+  // م472-بطء (إصلاح ٢) — الأسماءُ مرتَّبةً **في SQL** بنفس مفتاح
+  // activityPageNames (يُثبته m472_clinic_ordered_names_test): لا جلبَ
+  // 45 ألف صفٍّ إلى دارت ثم فرزاً — C يفعل الاثنين.
+  return repos.patients.clinicOrderedNames(clinic);
+});
 
 /// م473-بحث — نظيرُ [clinicActivityNamesProvider] **مطبَّعاً سلفاً**.
 ///
@@ -203,13 +206,14 @@ final clinicActivityNamesProvider =
 /// فقط حين تتبدّل القائمةُ المذكَّرة (نفسُ نبضةِ الإبطال)، فيطابق
 /// `matchedClinicNamesForQuery` على الجاهز (`fuzzyMatchN`) بلا SQL مكرَّرٍ
 /// ولا تطبيعٍ مكرَّر. الترتيبُ والطولُ موازيان للقائمة الأمّ (فهرسٌ لفهرس).
-final clinicActivityNormNamesProvider =
-    Provider.family<List<String>, String>((ref, clinic) {
-      return [
-        for (final n in ref.watch(clinicActivityNamesProvider(clinic)))
-          normAr(n),
-      ];
-    });
+final clinicActivityNormNamesProvider = Provider.family<List<String>, String>((
+  ref,
+  clinic,
+) {
+  return [
+    for (final n in ref.watch(clinicActivityNamesProvider(clinic))) normAr(n),
+  ];
+});
 
 /// م310/ي-8 — **صفوفُ صفحة مستقلة** لعيادة، بلا بناءِ خريطةِ المرضى.
 ///
@@ -277,7 +281,8 @@ const int _kMaxPageCursorCacheEntries = 64;
 /// مخبأُ مؤشّراتِ الـkeyset المحدودُ السعة (≤ 64 مدخلاً لكلِّ نطاق)، يُفرَغ
 /// تلقائياً عند نبضةِ `patientsRevProvider` أو تغيّرِ المستودعات.
 class _PageCursorCache {
-  final Map<String, LinkedHashMap<_PageCursorKey, _ActivityCursor>> _scopes = {};
+  final Map<String, LinkedHashMap<_PageCursorKey, _ActivityCursor>> _scopes =
+      {};
 
   _ActivityCursor? get(String scope, _PageCursorKey key) {
     final map = _scopes[scope];
@@ -335,7 +340,8 @@ List<String> _pagedNamesKeyset({
   required List<({String name, int act})> Function({
     required int limit,
     _ActivityCursor? after,
-  }) fetchKeyed,
+  })
+  fetchKeyed,
 }) {
   if (limit <= 0) return const <String>[];
   if (offset <= 0) {
@@ -396,7 +402,8 @@ List<String> _pagedNamesKeyset({
   List<JMap> pros,
   List<JMap> dbts,
   Map<String, PatientAgg> map,
-}) _buildPagePatientMap(Repositories repos, List<String> names) {
+})
+_buildPagePatientMap(Repositories repos, List<String> names) {
   final recs = repos.records.getByBlobNames(names).cast<JMap>();
   final pros = repos.prosthetics.getByBlobNames(names).cast<JMap>();
   final dbts = repos.debts.getByBlobNames(names).cast<JMap>();
@@ -494,20 +501,22 @@ String clinicsPageKeyOf(List<String> clinics) => clinics.join(kClinicsKeySep);
 
 /// م447 — أسماء نطاق العيادات مرتبةً وتُذكّر مرة: صفحة جديدة لا تعيد
 /// دمج/فرز 10 سنوات عند كل 20 مريض.
-final clinicsActivityNamesProvider =
-    Provider.family<List<String>, String>((ref, clinicsJoined) {
-      ref.watch(patientsRevProvider);
-      final repos = ref.watch(reposProvider);
-      final clinics = clinicsJoined.isEmpty
-          ? const <String>[]
-          : clinicsJoined.split(kClinicsKeySep);
-      // S2-B — (مرجعُ الأسماء الكاملة للبحث فقط؛ الصفحاتُ لا تمرّ من هنا.)
-      final merged = <({String name, Object? date, Object? activityAt})>[];
-      for (final c in clinics) {
-        merged.addAll(repos.patients.clinicOrderRows(c));
-      }
-      return activityPageNames(merged, limit: merged.length);
-    });
+final clinicsActivityNamesProvider = Provider.family<List<String>, String>((
+  ref,
+  clinicsJoined,
+) {
+  ref.watch(patientsRevProvider);
+  final repos = ref.watch(reposProvider);
+  final clinics = clinicsJoined.isEmpty
+      ? const <String>[]
+      : clinicsJoined.split(kClinicsKeySep);
+  // S2-B — (مرجعُ الأسماء الكاملة للبحث فقط؛ الصفحاتُ لا تمرّ من هنا.)
+  final merged = <({String name, Object? date, Object? activityAt})>[];
+  for (final c in clinics) {
+    merged.addAll(repos.patients.clinicOrderRows(c));
+  }
+  return activityPageNames(merged, limit: merged.length);
+});
 
 final clinicsPageRowsProvider =
     Provider.family<
@@ -642,25 +651,25 @@ final clinicQueryRowsProvider =
 /// B1 — نظيرُ [clinicQueryRowsProvider] **بأعلى الصلة فقط** (انظر
 /// `clinicQueryRowsTop`): الشاشتان تمرّران فلترَي الدَّين والأرشفة ليُوسَّع
 /// الجلبُ حتى يكفي ما يُعرض بعد الترشيح.
-final clinicQueryTopRowsProvider = Provider.family<List<ClinicPatientRow>,
-    ({String clinic, String query, bool debtOnly, bool showArchived})>((
-  ref,
-  key,
-) {
-  ref.watch(patientsRevProvider);
-  ref.watch(financeRevProvider);
-  ref.watch(apptRevProvider);
-  return clinicQueryRowsTop(
-    key.clinic,
-    key.query,
-    ref.watch(reposProvider),
-    names: ref.watch(clinicActivityNamesProvider(key.clinic)),
-    normNames: ref.watch(clinicActivityNormNamesProvider(key.clinic)),
-    lean: leanRecordsEnabled(ref.watch(appConfigProvider)),
-    debtOnly: key.debtOnly,
-    showArchived: key.showArchived,
-  );
-});
+final clinicQueryTopRowsProvider =
+    Provider.family<
+      List<ClinicPatientRow>,
+      ({String clinic, String query, bool debtOnly, bool showArchived})
+    >((ref, key) {
+      ref.watch(patientsRevProvider);
+      ref.watch(financeRevProvider);
+      ref.watch(apptRevProvider);
+      return clinicQueryRowsTop(
+        key.clinic,
+        key.query,
+        ref.watch(reposProvider),
+        names: ref.watch(clinicActivityNamesProvider(key.clinic)),
+        normNames: ref.watch(clinicActivityNormNamesProvider(key.clinic)),
+        lean: leanRecordsEnabled(ref.watch(appConfigProvider)),
+        debtOnly: key.debtOnly,
+        showArchived: key.showArchived,
+      );
+    });
 
 /// م470 — مفتاحُ [clinicCardsProvider]: الشهرُ وقائمةُ البطاقات بترتيبها.
 typedef ClinicCardsKey = ({String month, String clinicsJoined});
@@ -671,15 +680,14 @@ ClinicCardsKey clinicCardsKeyOf(
   String month,
   List<String> clinics,
   List<String> archivedShown,
-) =>
-    (
-      month: month,
-      clinicsJoined: [
-        ...clinics,
-        for (final a in archivedShown)
-          if (!clinics.contains(a)) a,
-      ].join('\u0000'),
-    );
+) => (
+  month: month,
+  clinicsJoined: [
+    ...clinics,
+    for (final a in archivedShown)
+      if (!clinics.contains(a)) a,
+  ].join('\u0000'),
+);
 
 /// م470 — **بطاقاتُ العيادات لشهرٍ واحد**، مصدرٌ واحدٌ للهاتف والكمبيوتر.
 ///
@@ -699,8 +707,10 @@ ClinicCardsKey clinicCardsKeyOf(
 /// يُفتح، وقيمتُه بطاقاتٌ معدودة.
 ///
 /// وعند إطفاء `scopedMonthReads` (مخرجُ الطوارئ) يعود إلى الجداول الكاملة.
-final clinicCardsProvider =
-    Provider.family<List<ClinicCard>, ClinicCardsKey>((ref, key) {
+final clinicCardsProvider = Provider.family<List<ClinicCard>, ClinicCardsKey>((
+  ref,
+  key,
+) {
   ref.watch(patientsRevProvider);
   ref.watch(financeRevProvider);
   ref.watch(apptRevProvider);
@@ -855,11 +865,15 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     // م170 — العيادات المؤرشفة (اسمٌ قديم بعد تعديل «للجديد فقط») تبقى
     // ببطاقاتها التاريخية في السجلات — عرضٌ وتصفح فقط، لا إدخال عليها.
     // م470 — شهرٌ واحدٌ بمزوّدٍ مشترك مع الكمبيوتر، لا التاريخُ كلُّه.
-    final cards = ref.watch(clinicCardsProvider(clinicCardsKeyOf(
-      month,
-      clinics,
-      ref.watch(archivedClinicsShownProvider),
-    )));
+    final cards = ref.watch(
+      clinicCardsProvider(
+        clinicCardsKeyOf(
+          month,
+          clinics,
+          ref.watch(archivedClinicsShownProvider),
+        ),
+      ),
+    );
     // م307/ي-5 — البحثُ من القاعدة حين يكفي، وإلا فالمسحُ القديم كما هو.
     // (مطفأٌ افتراضياً: `dbNameSearch` — والغيابُ إطفاءٌ.)
     final dbSearch = ref.watch(dbNameSearchProvider);
@@ -894,7 +908,8 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
           extraPids: extraPids,
         );
       }
-      patientMap = scoped ??
+      patientMap =
+          scoped ??
           buildLandingSearchFallbackMap(
             query,
             repos: repos,
@@ -920,10 +935,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     //  «مرات يكون مكرر» بحرفه، وإخفاءُ الثاني يجعله يفتح ملفاً ويظنّه
     //  الوحيدَ — وذاك أخطرُ ما في هذه الميزة.
     final codeResults = (!phoneMode && looksLikeFileCodePrefix(query))
-        ? fileCodeSearchResults(
-            codeRows,
-            patientMap: patientMap,
-          )
+        ? fileCodeSearchResults(codeRows, patientMap: patientMap)
         : const <LandingResult>[];
     // ولا يتكرّر صفٌّ ظهر في الاقتراحات ثمّ في نتائج الاسم.
     final codeKeys = {
@@ -1142,106 +1154,101 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         if (query.trim().isNotEmpty) ...[
           const SizedBox(height: 8),
           for (final r in results)
-              Card(
-                margin: const EdgeInsets.symmetric(vertical: 3),
-                child: ListTile(
-                  // م35 — نفس الاسم بعيادتين = بطاقتان: المفتاح يضم
-                  // العيادة عند التكرار (والاسم وحده وإلا — ثبات المفاتيح).
-                  key: Key(
-                    results.where((x) => x.agg.name == r.agg.name).length > 1
-                        // م90 — سميّان في نفس العيادة: الهوية تدخل المفتاح.
-                        ? 'patient-card-${r.agg.name}|${r.clinic}'
-                              '${r.agg.identity.isEmpty ? '' : '|${r.agg.identity}'}'
-                        : 'patient-card-${r.agg.name}',
+            Card(
+              margin: const EdgeInsets.symmetric(vertical: 3),
+              child: ListTile(
+                // م35 — نفس الاسم بعيادتين = بطاقتان: المفتاح يضم
+                // العيادة عند التكرار (والاسم وحده وإلا — ثبات المفاتيح).
+                key: Key(
+                  results.where((x) => x.agg.name == r.agg.name).length > 1
+                      // م90 — سميّان في نفس العيادة: الهوية تدخل المفتاح.
+                      ? 'patient-card-${r.agg.name}|${r.clinic}'
+                            '${r.agg.identity.isEmpty ? '' : '|${r.agg.identity}'}'
+                      : 'patient-card-${r.agg.name}',
+                ),
+                dense: true,
+                leading: CircleAvatar(
+                  radius: 16,
+                  backgroundColor: GlassColors.of(
+                    context,
+                  ).brand600.withValues(alpha: .12),
+                  child: Icon(
+                    Icons.person_rounded,
+                    size: 17,
+                    color: (GlassColors.active(context)
+                        ? GlassColors.of(context).brandIcon
+                        : GlassColors.of(context).brand600),
                   ),
-                  dense: true,
-                  leading: CircleAvatar(
-                    radius: 16,
-                    backgroundColor: GlassColors.of(
-                      context,
-                    ).brand600.withValues(alpha: .12),
-                    child: Icon(
-                      Icons.person_rounded,
-                      size: 17,
-                      color: (GlassColors.active(context)
-                          ? GlassColors.of(context).brandIcon
-                          : GlassColors.of(context).brand600),
-                    ),
-                  ),
-                  title: Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          r.agg.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
+                ),
+                title: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        r.agg.name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      if (r.clinic.isNotEmpty)
-                        Flexible(
-                          child: Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: Text(
-                              r.clinic,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: GlassColors.of(context).brandText,
-                              ),
+                    ),
+                    if (r.clinic.isNotEmpty)
+                      Flexible(
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Text(
+                            r.clinic,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: GlassColors.of(context).brandText,
                             ),
                           ),
                         ),
-                    ],
-                  ),
-                  subtitle: Text(
-                    // م90 — سطر الهاتف الصغير يفرّق السميّين بصرياً.
-                    '${r.agg.identity.isEmpty ? '' : '${r.agg.phone.isEmpty ? 'بلا رقم' : r.agg.phone} • '}'
-                    '${r.agg.visitCount} زيارة • آخر: ${r.agg.lastDate.isEmpty ? '—' : r.agg.lastDate}',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: GlassColors.of(context).mut2,
-                    ),
-                  ),
-                  trailing: Text(
-                    '${n(r.agg.total)} $cur',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: BrandColors.goldText,
-                    ),
-                  ),
-                  onTap: () {
-                    final source = patientRenameSource(
-                      ref.read(reposProvider),
-                      name: r.agg.name,
-                      phone: r.agg.phone,
-                      identity: r.agg.identity,
-                    );
-                    if (source.patientId == null) {
-                      showAppToast(
-                        context,
-                        'تعذّر تحديد الملف بدقة — افتحه من نتيجة تحمل هاتفاً '
-                        'أو رقم ملف واضحاً',
-                      );
-                      return;
-                    }
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => PatientProfileScreen(
-                          patientName: r.agg.name,
-                          patientId: source.patientId!,
-                          clinic: r.clinic,
-                          // م90 — فتحُ هوية البطاقة نفسها لا السميّ.
-                          identity: r.agg.identity,
-                        ),
                       ),
-                    );
-                  },
+                  ],
                 ),
+                subtitle: Text(
+                  // م90 — سطر الهاتف الصغير يفرّق السميّين بصرياً.
+                  '${r.agg.identity.isEmpty ? '' : '${r.agg.phone.isEmpty ? 'بلا رقم' : r.agg.phone} • '}'
+                  '${r.agg.visitCount} زيارة • آخر: ${r.agg.lastDate.isEmpty ? '—' : r.agg.lastDate}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: GlassColors.of(context).mut2,
+                  ),
+                ),
+                trailing: Text(
+                  '${n(r.agg.total)} $cur',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: BrandColors.goldText,
+                  ),
+                ),
+                onTap: () {
+                  final target = resolvePatientProfileTarget(
+                    ref.read(reposProvider),
+                    name: r.agg.name,
+                    phone: r.agg.phone,
+                    clinic: r.clinic,
+                    identity: r.agg.identity,
+                  );
+                  if (target == null) {
+                    showAppToast(
+                      context,
+                      'تعذّر تحديد الملف بدقة — افتحه من نتيجة تحمل هاتفاً '
+                      'أو رقم ملف واضحاً',
+                    );
+                    return;
+                  }
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => patientProfileForTarget(target),
+                    ),
+                  );
+                },
               ),
+            ),
           UnifiedSearchServerSection(
             session: _session,
             hasLocalResults: results.isNotEmpty,
@@ -1641,11 +1648,13 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       // متذكر. عند 20→40 تُحسب صفحة 20 فقط، والصفحة 0 تبقى من الذاكرة.
       final pages = <({List<ClinicPatientRow> rows, int totalNames})>[
         for (var offset = 0; offset <= _pageOffset; offset += kClinicPageSize)
-          ref.watch(clinicPageRowsProvider((
-            clinic: widget.clinicName,
-            offset: offset,
-            limit: kClinicPageSize,
-          ))),
+          ref.watch(
+            clinicPageRowsProvider((
+              clinic: widget.clinicName,
+              offset: offset,
+              limit: kClinicPageSize,
+            )),
+          ),
       ];
       rows = [for (final p in pages) ...p.rows];
       _totalNames = pages.isEmpty ? 0 : pages.last.totalNames;
@@ -1921,7 +1930,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                   controller: _listCtl,
                   padding: const EdgeInsets.fromLTRB(14, 4, 14, 90),
                   // م315 — سطرٌ أخيرٌ يقول «جارٍ تحميل المزيد» ما بقيت صفحات.
-                  itemCount: filtered.length +
+                  itemCount:
+                      filtered.length +
                       (moreToLoad ? 1 : 0) +
                       (searchCtl.text.trim().isNotEmpty ? 1 : 0),
                   itemBuilder: (context, i) => i < filtered.length
@@ -2134,7 +2144,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
       title: isMany
           ? 'حذف ${pts.length} ملفات مرضى نهائياً؟'
           : 'حذف ملف المريض «${first.name}» نهائياً؟',
-      msg: 'سيتم حذف كل بيانات ${isMany ? "هؤلاء المرضى" : "هذا المريض"}: '
+      msg:
+          'سيتم حذف كل بيانات ${isMany ? "هؤلاء المرضى" : "هذا المريض"}: '
           'سجلات العلاج والتركيبات والديون و**صور الأشعة من الجهاز والسحابة**.\n'
           'لا يمكن التراجع عن هذا الحذف.',
     );
@@ -2216,26 +2227,34 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
           color: GlassColors.of(context).red.withValues(alpha: .10),
           borderRadius: BorderRadius.circular(12),
         ),
-        child: Row(children: [
-          SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(value: progress, strokeWidth: 2.5),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'جارٍ حذف $_deleteProgress من أصل $_deleteTotal',
-              key: const Key('patients-delete-progress-text'),
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(
+                value: progress,
+                strokeWidth: 2.5,
+              ),
             ),
-          ),
-          TextButton(
-            key: const Key('patients-delete-cancel'),
-            onPressed: () => setState(() => _cancelPatientDelete = true),
-            child: const Text('إلغاء'),
-          ),
-        ]),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'جارٍ حذف $_deleteProgress من أصل $_deleteTotal',
+                key: const Key('patients-delete-progress-text'),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            TextButton(
+              key: const Key('patients-delete-cancel'),
+              onPressed: () => setState(() => _cancelPatientDelete = true),
+              child: const Text('إلغاء'),
+            ),
+          ],
+        ),
       );
     }
     return Container(
@@ -2465,31 +2484,24 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     String phone = '',
     String identity = '',
   }) {
-    final source = patientRenameSource(
+    final target = resolvePatientProfileTarget(
       ref.read(reposProvider),
       name: name,
       phone: phone,
+      clinic: widget.clinicName,
       identity: identity,
+      autoPrint: print,
     );
-    if (source.patientId == null) {
+    if (target == null) {
       showAppToast(
         context,
         'تعذّر تحديد الملف بدقة — استخدم البحث بالهاتف أو رقم الملف',
       );
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PatientProfileScreen(
-          patientName: name,
-          patientId: source.patientId!,
-          clinic: widget.clinicName,
-          // م90 — هوية السميّ المقصود من الإجراءات السريعة أيضاً.
-          identity: identity,
-          autoPrint: print,
-        ),
-      ),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => patientProfileForTarget(target)));
   }
 
   // ── م75 — أرشفة المرضى ──────────────────────────────────────────────────
@@ -2637,11 +2649,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     final scope = patientScopedRows(repos, name: p.agg.name);
     final idIdx = IdentityIndex(scope.records, scope.prosthetics, scope.debts);
     final all =
-        [
-              ...scope.records,
-              ...scope.prosthetics,
-              ...scope.debts,
-            ]
+        [...scope.records, ...scope.prosthetics, ...scope.debts]
             .where(
               (r) =>
                   r['name'] == p.agg.name &&

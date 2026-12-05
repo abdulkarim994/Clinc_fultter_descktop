@@ -87,6 +87,7 @@ void _openFileCodeRow(
     ref,
     name,
     patientId: id,
+    phone: '${row['phone'] ?? ''}',
     clinic: '${row['clinic'] ?? row['clinic_id'] ?? ''}'.trim(),
     identity: phone.isEmpty ? 'none' : 'p:$phone',
   );

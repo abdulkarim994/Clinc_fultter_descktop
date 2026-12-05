@@ -420,8 +420,12 @@ void main() {
   // ════════════════════════════════════════════════════════════════════
   group('م470/٦ — حرّاسُ المصدر', () {
     test('بوابةُ الهاتف ولوحةُ الكمبيوتر: البطاقاتُ من المزوّد المقصور', () {
-      final phone = _live('lib/features/patients/patients_tab.dart');
-      final desk = _live('lib/features/desktop/screens/records_desktop.dart');
+      final phone = _live(
+        'lib/features/patients/patients_tab.dart',
+      ).replaceAll(RegExp(r'\s+'), '');
+      final desk = _live(
+        'lib/features/desktop/screens/records_desktop.dart',
+      ).replaceAll(RegExp(r'\s+'), '');
       expect(desk.contains('moneyTablesProvider'), isFalse);
       expect(desk.contains('ref.watch(clinicCardsProvider(clinicCardsKeyOf('),
           isTrue);

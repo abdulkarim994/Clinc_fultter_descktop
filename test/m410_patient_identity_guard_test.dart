@@ -261,6 +261,9 @@ void main() {
   testWidgets('PID الدقيق يمنع عرض سجل سمي مطابق بالاسم والهاتف والعيادة', (
     tester,
   ) async {
+    // Page reads require the active account scope established by production
+    // auth/session providers. Bind it before creating this visit-list fixture.
+    db.setOwnerUid('current-owner');
     const name = 'توأمان متطابقان ظاهرياً';
     final first = addPatient(name, id: 'opaque-first');
     final second = addPatient(name, id: 'opaque-second', fileCode: '151CD');

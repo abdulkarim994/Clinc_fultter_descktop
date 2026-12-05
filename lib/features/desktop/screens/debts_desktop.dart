@@ -688,6 +688,7 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
   void _goPatient(
     String name, {
     String patientId = '',
+    String phone = '',
     String clinic = '',
     String identity = '',
   }) {
@@ -697,6 +698,7 @@ class _DesktopDebtsScreenState extends ConsumerState<DesktopDebtsScreen> {
       ref,
       name,
       patientId: patientId,
+      phone: phone,
       clinic: clinic,
       identity: identity,
     );

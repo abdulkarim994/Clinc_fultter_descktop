@@ -8,9 +8,8 @@
 ///  * الصفوفُ **للعرض فقط** — لا تُدمَج في القاعدة المحلية (لا `mergePage`).
 ///  * 20 ثم «المزيد» 20 · مهلةُ كتابة ~300مث · الردودُ القديمةُ تُسقط.
 ///  * «تعذّر الوصول إلى الخادم» مختلفةٌ عن «لا نتائج».
-///  * النقرُ على صفٍّ: **يُجلب ملفُّ المريض كاملاً أوّلاً**
-///    (`fetchPatientHistoryNow` — مسارُ الفتح القائم م474) ثم يُفتح بالمسار
-///    نفسِه الذي تستعمله الشاشتان (`openPatientProfileByName`).
+///  * النقرُ على صفٍّ: تُهيّأ هويةُ سجلّ المريض من بحثٍ باردٍ في registry
+///    فقط، ثم يُفتح بالمسار نفسِه الذي تستعمله الشاشتان.
 library;
 
 import 'dart:async';
@@ -18,13 +17,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../app/providers.dart' show syncEngineProvider;
+import '../../app/providers.dart'
+    show reposProvider, syncContextProvider, syncEngineProvider;
+import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../data/cloud/debts_cloud_transport.dart';
 import '../../widgets/app_skeleton.dart'
     show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../staff/staff_gate.dart' show gateStaff;
 import 'debts_cloud_search.dart';
+import '../patients/patient_registry_open.dart'
+    show PatientRegistryOpenResult, ensurePatientRegistryIdentity;
 
 /// تسمياتُ الحالة كما يقرؤها المالك.
 const kDebtStatusLabels = {
@@ -43,12 +46,12 @@ Future<void> showDebtsCloudSearch(
   String clinic = '',
 }) {
   Widget panel(BuildContext ctx) => DebtsCloudSearchPanel(
-        clinic: clinic,
-        onOpenPatient: (row) {
-          Navigator.of(ctx).pop();
-          onOpenPatient(row);
-        },
-      );
+    clinic: clinic,
+    onOpenPatient: (row) {
+      Navigator.of(ctx).pop();
+      onOpenPatient(row);
+    },
+  );
   if (desktop) {
     return showDialog<void>(
       context: context,
@@ -133,12 +136,12 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
       '${d.day.toString().padLeft(2, '0')}';
 
   DebtsCloudCriteria _criteria() => DebtsCloudCriteria(
-        q: _nameCtl.text.trim(),
-        from: _range == null ? null : _ymd(_range!.start),
-        to: _range == null ? null : _ymd(_range!.end),
-        status: _status,
-        clinic: widget.clinic.trim().isEmpty ? null : widget.clinic.trim(),
-      );
+    q: _nameCtl.text.trim(),
+    from: _range == null ? null : _ymd(_range!.start),
+    to: _range == null ? null : _ymd(_range!.end),
+    status: _status,
+    clinic: widget.clinic.trim().isEmpty ? null : widget.clinic.trim(),
+  );
 
   Future<void> _run() async {
     _debounce?.cancel();
@@ -176,19 +179,32 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
   Future<void> _open(DebtCloudRow row) async {
     if (_opening != null) return;
     if (!gateStaff(context, 'patients.view')) return;
-    setState(() => _opening = row.id);
-    try {
-      // مسارُ الفتح القائم: الملفُّ كاملاً من الخادم **ثم** الفتح.
-      final engine = ref.read(syncEngineProvider);
-      await engine.fetchPatientHistoryNow(
-        key: row.patientId,
-        name: row.patientName,
-      );
-    } catch (_) {
-      // لا يمنع الفتح: الملفُّ يُفتح على ما هو محليّ (كمسار م474).
-    }
+    final repos = ref.read(reposProvider);
+    final contextAtStart = ref.read(syncContextProvider);
+    final needsColdSearch = repos.patients.getById(row.patientId) == null;
+    // Lock local and cold opens alike before the async identity check yields.
+    _opening = row.id;
+    if (needsColdSearch) setState(() {});
+    final result = await ensurePatientRegistryIdentity(
+      repos: repos,
+      contextAtStart: contextAtStart,
+      currentContext: () => ref.read(syncContextProvider),
+      currentRepos: () => ref.read(reposProvider),
+      patientId: row.patientId,
+      patientName: row.patientName,
+      searchCold: (name) =>
+          ref.read(syncEngineProvider).searchColdPatientsNow(name),
+    );
     if (!mounted) return;
     setState(() => _opening = null);
+    if (result == PatientRegistryOpenResult.staleContext) return;
+    if (result != PatientRegistryOpenResult.ready) {
+      showAppToast(
+        context,
+        'تعذّر تأكيد سجل المريض نفسه من الخادم — تحقّق من الاتصال وأعد المحاولة',
+      );
+      return;
+    }
     widget.onOpenPatient(row);
   }
 
@@ -200,29 +216,35 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
 
     final children = <Widget>[];
     if (s.error) {
-      children.add(_Message(
-        key: const Key('debts-cloud-error'),
-        icon: Icons.cloud_off_rounded,
-        text: 'تعذّر الوصول إلى الخادم — تحقّق من الاتصال ثم أعد المحاولة',
-        color: scheme.error,
-        action: TextButton(
-          key: const Key('debts-cloud-retry'),
-          onPressed: _run,
-          child: const Text('إعادة المحاولة'),
+      children.add(
+        _Message(
+          key: const Key('debts-cloud-error'),
+          icon: Icons.cloud_off_rounded,
+          text: 'تعذّر الوصول إلى الخادم — تحقّق من الاتصال ثم أعد المحاولة',
+          color: scheme.error,
+          action: TextButton(
+            key: const Key('debts-cloud-retry'),
+            onPressed: _run,
+            child: const Text('إعادة المحاولة'),
+          ),
         ),
-      ));
+      );
     } else if (s.noResults) {
-      children.add(const _Message(
-        key: Key('debts-cloud-empty'),
-        icon: Icons.search_off_rounded,
-        text: 'لا توجد ديون مطابقة على الخادم',
-      ));
+      children.add(
+        const _Message(
+          key: Key('debts-cloud-empty'),
+          icon: Icons.search_off_rounded,
+          text: 'لا توجد ديون مطابقة على الخادم',
+        ),
+      );
     } else if (!s.searched && !s.loading) {
-      children.add(const _Message(
-        key: Key('debts-cloud-idle'),
-        icon: Icons.cloud_queue_rounded,
-        text: 'اكتب اسماً (حرفان فأكثر) أو اختر مدى تاريخ',
-      ));
+      children.add(
+        const _Message(
+          key: Key('debts-cloud-idle'),
+          icon: Icons.cloud_queue_rounded,
+          text: 'اكتب اسماً (حرفان فأكثر) أو اختر مدى تاريخ',
+        ),
+      );
     }
 
     return Padding(
@@ -232,10 +254,9 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
         children: [
           Text(
             'بحث الديون في السحابة',
-            style: Theme.of(context)
-                .textTheme
-                .titleSmall
-                ?.copyWith(fontWeight: FontWeight.w800),
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 2),
           Text(
@@ -292,9 +313,13 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
                 style: TextStyle(fontSize: 12, color: scheme.onSurface),
                 items: [
                   const DropdownMenuItem<String?>(
-                      value: null, child: Text('كل الحالات')),
+                    value: null,
+                    child: Text('كل الحالات'),
+                  ),
                   const DropdownMenuItem<String?>(
-                      value: kDebtStatusOpen, child: Text('نشطة (غير مسددة)')),
+                    value: kDebtStatusOpen,
+                    child: Text('نشطة (غير مسددة)'),
+                  ),
                   for (final st in kDebtStatuses)
                     DropdownMenuItem<String?>(
                       value: st,
@@ -358,7 +383,11 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
     );
   }
 
-  Widget _row(BuildContext context, DebtCloudRow r, String Function(Object?) n) {
+  Widget _row(
+    BuildContext context,
+    DebtCloudRow r,
+    String Function(Object?) n,
+  ) {
     final scheme = Theme.of(context).colorScheme;
     final color = switch (r.status) {
       'paid' => Colors.green.shade700,

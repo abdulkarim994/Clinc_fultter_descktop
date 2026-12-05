@@ -290,8 +290,18 @@ void main() {
         (tester) async {
       final src = File('lib/features/patients/patient_profile_screen.dart')
           .readAsStringSync();
-      final i = src.indexOf("Key('pp-summary-toggle')");
-      final after = src.substring(i, i + 12000);
+      // Keep this guard bounded to the expanded summary block, while ignoring
+      // formatter-only newlines inside Key constructors and formula calls.
+      final normalized = src.replaceAll(RegExp(r'\s+'), '');
+      final i = normalized.indexOf("Key('pp-summary-toggle')");
+      expect(i, greaterThanOrEqualTo(0));
+      final end = RegExp(r"Key\('pp-total',?\)")
+          .firstMatch(normalized.substring(i))
+          ?.start;
+      expect(end, isNotNull, reason: 'نهاية كتلة الملخص عند أول إجمالي');
+      final endIndex = i + end!;
+      expect(endIndex, greaterThan(i));
+      final after = normalized.substring(i, endIndex);
       expect(after.contains('LayoutBuilder('), isTrue,
           reason: 'العرضُ من الحاوي: اللوحُ جزءٌ من شاشةٍ مقسومة');
       expect(after.contains('cons.maxWidth'), isTrue);

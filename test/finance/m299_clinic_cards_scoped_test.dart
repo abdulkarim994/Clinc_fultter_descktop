@@ -292,7 +292,7 @@ void main() {
       // بحقل في `test/m470_clinic_cards_scoped_test.dart` (ومعه شاهدٌ سالبٌ
       // يُقصر الديونَ على الشهر فيرى الفرق).
       for (final f in [_mobile, _desktop]) {
-        final code = liveCode(f);
+        final code = liveCode(f).replaceAll(RegExp(r'\s+'), '');
         expect(code.contains('ref.watch(clinicCardsProvider('), isTrue,
             reason: '🔴 $f — البطاقاتُ خارجَ المصدر المشترك المُثبَت');
         expect(code.contains('debts.getForMonth'), isFalse,

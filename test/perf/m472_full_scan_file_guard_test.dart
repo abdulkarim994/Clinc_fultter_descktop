@@ -64,7 +64,8 @@ const Map<String, int> _baseline = <String, int>{
   // م472-بطء (إصلاح ٣) — finance_screen: إجمالي متبقي الديون صار جمعاً في SQL
   // (`openRemainingTotal`) بدل `getAll()` ⇒ نزل من 1 إلى 0 فحُذف السطر.
   'features/finance/installment_dialog.dart': 1,
-  'features/patients/patient_profile_identity.dart': 1,
+  // Phase 3 profile identity now uses the account-scoped registry name query
+  // rather than loading the full patient registry into Dart.
   'features/patients/patient_profile_screen.dart': 1,
   'features/patients/quick_info_dialog.dart': 1,
   'features/queue/queue_screen.dart': 1,

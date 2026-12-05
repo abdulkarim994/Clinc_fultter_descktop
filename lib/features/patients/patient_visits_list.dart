@@ -1,0 +1,193 @@
+import 'dart:async' show unawaited;
+
+import 'package:flutter/material.dart';
+
+import '../../data/db/local_db.dart' as local_db;
+import '../../data/repositories/patient_read_repository.dart'
+    show PatientVisitContext, PatientVisitKey;
+
+/// Lazy sliver rendering for the profile's already-bounded visit pages.
+///
+/// This widget accepts only session-loaded rows and their page-scoped context;
+/// it has no repository or full-history input.
+class PatientVisitsList extends StatelessWidget {
+  const PatientVisitsList({
+    super.key,
+    required this.items,
+    required this.contexts,
+    required this.fullCount,
+    required this.pageError,
+    this.isUnavailable = false,
+    required this.isLoading,
+    required this.isLoadingMore,
+    required this.hasMore,
+    required this.onMore,
+    required this.itemBuilder,
+    this.accentColor,
+    this.titleColor,
+    this.mutedColor,
+    this.padding = const EdgeInsets.symmetric(horizontal: 9),
+  });
+
+  final List<local_db.Row> items;
+  final Map<PatientVisitKey, PatientVisitContext> contexts;
+  final int fullCount;
+  final Object? pageError;
+  final bool isUnavailable;
+  final bool isLoading;
+  final bool isLoadingMore;
+  final bool hasMore;
+  final Future<void> Function() onMore;
+  final Color? accentColor;
+  final Color? titleColor;
+  final Color? mutedColor;
+  final EdgeInsetsGeometry padding;
+  final Widget Function(
+    BuildContext context,
+    local_db.Row item,
+    int index,
+    PatientVisitContext? visitContext,
+  )
+  itemBuilder;
+
+  @override
+  Widget build(BuildContext context) => SliverPadding(
+    padding: padding,
+    sliver: SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            key: const Key('pp-visits-list'),
+            padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
+            child: Row(
+              children: [
+                Container(
+                  width: 5,
+                  height: 17,
+                  decoration: BoxDecoration(
+                    color:
+                        accentColor ?? Theme.of(context).colorScheme.secondary,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    'السجلات ($fullCount)',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      color: titleColor,
+                    ),
+                  ),
+                ),
+                Text(
+                  'المحمّل: ${items.length}',
+                  key: const Key('pp-visit-loaded-count'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color:
+                        mutedColor ??
+                        Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (items.isNotEmpty)
+          SliverList(
+            delegate: SliverChildBuilderDelegate((context, index) {
+              final item = items[index];
+              final visitKey = PatientVisitKey(
+                kind: '${item['_kind'] ?? ''}',
+                id: '${item['id'] ?? ''}',
+              );
+              return KeyedSubtree(
+                key: ValueKey<PatientVisitKey>(visitKey),
+                child: itemBuilder(context, item, index, contexts[visitKey]),
+              );
+            }, childCount: items.length),
+          )
+        else if (!isLoading && pageError == null && !isUnavailable)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.all(10),
+              child: Text('لا سجلات بعد', key: Key('pp-visits-empty')),
+            ),
+          ),
+        SliverToBoxAdapter(child: _control(context)),
+      ],
+    ),
+  );
+
+  Widget _control(BuildContext context) {
+    if (isUnavailable) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          children: [
+            const Text(
+              'تعذّر التحقق من نطاق هذا الملف؛ الزيارات غير متاحة حالياً.',
+              key: Key('pp-visit-unavailable'),
+              textAlign: TextAlign.center,
+            ),
+            TextButton(
+              key: const Key('pp-visit-retry'),
+              onPressed: isLoadingMore ? null : () => unawaited(onMore()),
+              child: const Text('إعادة المحاولة'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (isLoading && items.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Center(
+          child: CircularProgressIndicator(key: Key('pp-visits-loading')),
+        ),
+      );
+    }
+    if (pageError != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          children: [
+            const Text(
+              'تعذّر تحميل الزيارات؛ بقيت السجلات المحمّلة كما هي.',
+              key: Key('pp-visits-page-error'),
+              textAlign: TextAlign.center,
+            ),
+            TextButton(
+              key: const Key('pp-visit-retry'),
+              onPressed: isLoadingMore ? null : () => unawaited(onMore()),
+              child: const Text('إعادة المحاولة'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (hasMore) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Center(
+          child: TextButton.icon(
+            key: const Key('pp-visit-more'),
+            onPressed: isLoadingMore ? null : () => unawaited(onMore()),
+            icon: isLoadingMore
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.expand_more_rounded),
+            label: Text(
+              isLoadingMore ? 'جارٍ التحميل…' : 'تحميل المزيد من الزيارات',
+            ),
+          ),
+        ),
+      );
+    }
+    return const SizedBox(height: 4, key: Key('pp-visits-end'));
+  }
+}
