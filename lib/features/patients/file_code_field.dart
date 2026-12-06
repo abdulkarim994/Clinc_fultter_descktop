@@ -260,6 +260,8 @@ class FileCodeBox extends StatelessWidget {
     this.onChanged,
     this.compact = false,
     this.textAlign = TextAlign.center,
+    this.decoration,
+    this.textStyle,
   });
 
   final TextEditingController controller;
@@ -279,6 +281,10 @@ class FileCodeBox extends StatelessWidget {
   /// **داخل صفِّ الهويّة** بصفرِ ارتفاعٍ إضافيّ، والتلميحُ يبقى على الهاتف
   /// حيث الشاشةُ تمرّر أصلاً.
   final bool compact;
+
+  /// Optional desktop host styling; phone defaults remain unchanged.
+  final InputDecoration? decoration;
+  final TextStyle? textStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -310,14 +316,14 @@ class FileCodeBox extends StatelessWidget {
             enabled: enabled,
             // م436 — الرقم يملأ مربّعه: خطٌّ أوضح وأسمك قليلاً (قرار
             // المالك: «بالوسط ويملأ المربع بالكامل»).
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            style: textStyle ?? const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
             textDirection: TextDirection.ltr,
             textAlign: textAlign,
             textCapitalization: TextCapitalization.characters,
             inputFormatters: [
               FilteringTextInputFormatter.deny(RegExp(r'[\s\n]')),
             ],
-            decoration: InputDecoration(
+            decoration: decoration ?? InputDecoration(
               labelText: 'رقم الملف',
               hintText: '102AB',
               isDense: true,

@@ -18,6 +18,7 @@ import 'dart:typed_data' show ByteData;
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
 import 'package:dental_clinic_flutter/main.dart';
+import 'package:dental_clinic_flutter/features/desktop/widgets/add_record_dock.dart';
 import 'package:flutter/material.dart' hide Row;
 import 'package:flutter/services.dart'
     show EventChannel, FontLoader, LogicalKeyboardKey, MethodChannel;
@@ -94,21 +95,34 @@ void main() {
   Future<void> boot(
     WidgetTester tester, {
     Size size = const Size(1600, 1000),
+    bool dark = false,
+    double scale = 1,
   }) async {
     debugForceDesktopUi = true;
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    final c = ProviderContainer(overrides: [
-      staffAdminSession(),
-      dbDirProvider.overrideWithValue(tmp.path),
-    ]);
+    final c = ProviderContainer(
+      overrides: [
+        staffAdminSession(),
+        dbDirProvider.overrideWithValue(tmp.path),
+      ],
+    );
     final auth = c.read(authServiceProvider);
     await auth.register('doc@clinic.ly', 'secret12');
     await auth.login('doc@clinic.ly', 'secret12', remember: true);
     c.read(reposProvider).settings.set('app.config', {
       'centerName': 'عيادة الصفوة',
       'clinics': ['الصفوة', 'النخبة'],
+      'labs': ['مختبر الابتسامة', 'مختبر النور'],
+      'labTypesByLab': {
+        'مختبر الابتسامة': [
+          {'name': 'زيركون', 'defaultPrice': 200},
+        ],
+        'مختبر النور': [
+          {'name': 'بورسلين', 'defaultPrice': 150},
+        ],
+      },
       'services': ['حشو', 'قلع', 'تركيبات', 'تنظيف'],
       'payments': ['كاش', 'تحويل'],
       'servicePrices': {'حشو': 150, 'تركيبات': 900},
@@ -120,6 +134,8 @@ void main() {
       ProviderScope(
         overrides: [
           staffAdminSession(),
+          themeModeProvider.overrideWith((ref)=>dark?'dark':'light'),
+          fontScaleProvider.overrideWith((ref)=>scale),
           dbDirProvider.overrideWithValue(tmp.path),
         ],
         child: const DentalApp(),
@@ -188,6 +204,121 @@ void main() {
     );
   }, skip: !_goldens);
 
+  for (final size in [
+    const Size(1366, 768),
+    const Size(1600, 1000),
+    const Size(1100, 650),
+  ]) {
+    testWidgets(
+      'All expanded visit fields visible without scrolling at ' +
+          size.toString(),
+      (tester) async {
+        await boot(tester, size: size);
+        await openPanel(tester);
+        await pickService(tester, 'تركيبات');
+        await pickDebt(tester);
+        await tester.tap(find.byKey(const Key('rec-analysis-toggle')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.byKey(const Key('rec-phone2-add')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+        if (_goldens)
+          await expectLater(
+            find.byType(DentalApp),
+            matchesGoldenFile(
+              'goldens/expanded-' + size.width.toInt().toString() + '.png',
+            ),
+          );
+        final panel = tester.getRect(
+          find.byKey(const Key('desktop-visit-form')),
+        );
+        for (final key in [
+          'rec-labname',
+          'rec-prostype',
+          'rec-prosunits',
+          'rec-prosunitprice',
+          'rec-lab',
+          'pros-net',
+          'pros-doc',
+          'pros-clin',
+          'rec-firstpay',
+          'rec-analysis-pay',
+          'rec-phone2',
+          'rec-notes',
+          'rec-save',
+        ]) {
+          final finder = find.byKey(Key(key));
+          expect(finder, findsOneWidget);
+          final r = tester.getRect(finder);
+          expect(r.top, greaterThanOrEqualTo(panel.top - 1), reason: key);
+          expect(r.bottom, lessThanOrEqualTo(panel.bottom), reason: key);
+          expect(r.left, greaterThanOrEqualTo(0), reason: key);
+          expect(r.right, lessThanOrEqualTo(size.width), reason: key);
+          expect(
+            finder.hitTestable(),
+            findsOneWidget,
+            reason: key + ' must be hittable',
+          );
+        }
+        final form = find.byKey(const Key('desktop-visit-form'));
+        for (final element
+            in find
+                .descendant(of: form, matching: find.byType(Scrollable))
+                .evaluate()) {
+          final state = (element as StatefulElement).state as ScrollableState;
+          expect(
+            state.position.maxScrollExtent,
+            0,
+            reason: 'No overflowing form scrollable',
+          );
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'Populated prosthetics dark enlarged and dependent lab selection',
+    (t) async {
+      await boot(t, dark: true, scale: 1.15);
+      await openPanel(t);
+      await pickService(t, 'تركيبات');
+      await pickDebt(t);
+      await t.tap(find.byKey(const Key('rec-analysis-toggle')));
+      await t.pump();
+      await t.enterText(find.byKey(const Key('rec-name')), 'محمد أحمد السنوسي');
+      await t.enterText(find.byKey(const Key('rec-amount')), '1200');
+      await t.tap(find.byKey(const Key('rec-labname')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('مختبر الابتسامة').last);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('rec-prostype')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('زيركون').last);
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('rec-prosunits')), '2');
+      await t.enterText(find.byKey(const Key('rec-firstpay')), '300');
+      await t.pump();
+      expect(
+        t.widget<TextField>(find.byKey(const Key('rec-lab'))).controller!.text,
+        '400',
+      );
+      if (_goldens)
+        await expectLater(
+          find.byType(DentalApp),
+          matchesGoldenFile('goldens/visit-dark-enlarged.png'),
+        );
+      await t.tap(find.byKey(const Key('rec-labname')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('مختبر النور').last);
+      await t.pumpAndSettle();
+      expect(find.text('زيركون'), findsNothing);
+      expect(t.takeException(), isNull);
+    },
+  );
+
   testWidgets('لقطة + حارس اللاتمرير: أسوأ حالة على 1366×768', (tester) async {
     await boot(tester, size: const Size(1366, 768));
     await openPanel(tester);
@@ -196,8 +327,11 @@ void main() {
     // أي RenderFlex overflow يُسقط الاختبار هنا تلقائياً.
     // زر الحفظ يجب أن يبقى داخل حدود الشاشة بلا تمرير.
     final saveRect = tester.getRect(find.byKey(const Key('rec-save')));
-    expect(saveRect.bottom, lessThanOrEqualTo(768),
-        reason: 'زر الحفظ خرج عن الشاشة — ميزانية اللاتمرير انكسرت');
+    expect(
+      saveRect.bottom,
+      lessThanOrEqualTo(768),
+      reason: 'زر الحفظ خرج عن الشاشة — ميزانية اللاتمرير انكسرت',
+    );
     if (_goldens) {
       await expectLater(
         find.byType(DentalApp),
