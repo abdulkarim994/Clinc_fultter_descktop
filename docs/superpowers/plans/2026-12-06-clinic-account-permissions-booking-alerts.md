@@ -37,7 +37,7 @@
 - تعديل: `supabase/functions/clinic-accounts/index.ts`
 - تعديل: `lib/data/cloud/clinic_accounts_client.dart`
 - تعديل: `lib/features/settings/clinic_accounts_section.dart`
-- إنشاء: `lib/features/settings/clinic_permissions.dart`
+- إنشاء: `lib/data/cloud/clinic_permissions.dart`
 - إنشاء: `supabase/migrations/0142_clinic_member_permissions.sql`
 - إنشاء: `test/p10e_clinic_permission_model_test.dart`
 - إنشاء: `supabase/functions/clinic-accounts/index.test.ts`
@@ -157,6 +157,7 @@
 - تعديل: `android/app/src/main/kotlin/com/dental/clinic/MainActivity.kt` إذا احتاج إنشاء قناة Android الأصلية.
 - إعداد: FlutterFire Android app registration للمعرّفين `com.dental.clinic` و`com.dental.clinic.debug`؛ لا تُحفظ بيانات خدمة الإرسال في التطبيق.
 - تعديل: `lib/main.dart` و`lib/app/providers.dart`
+- تعديل: `lib/features/shell/app_shell.dart` لفتح الحدث بعد اكتمال بوابات الجلسة.
 - إنشاء: `lib/data/cloud/push_registration_transport.dart`
 - إنشاء: `lib/features/notifications/booking_push_coordinator.dart`
 - إنشاء: `supabase/functions/send-booking-push/index.ts`
