@@ -73,7 +73,7 @@ final addRecordDockPosProvider = StateProvider<Offset?>((ref) => null);
 /// عرض اللوح — دالة مشتركة (اللوح نفسه وصدفة سطح المكتب للقص الذكي).
 /// م342 — أرحب: كان .52 بسقف 840 (832 على 1600) — «أحسها مضغوطة شوية».
 double addRecordPanelWidth(Size screen) =>
-    (screen.width * .60).clamp(760.0, 1040.0);
+    (screen.width - 240).clamp(800.0, 1160.0);
 
 /// اللوح الجانبي العائم — يُبنى فقط حين [addRecordDockProvider] غير null.
 class AddRecordSidePanel extends ConsumerStatefulWidget {
@@ -125,7 +125,7 @@ class _AddRecordSidePanelState extends ConsumerState<AddRecordSidePanel> {
     final width = addRecordPanelWidth(screen);
     // سقفُ ارتفاعٍ تعانق البطاقة المحتوى دونه: صافي مساحة العمل (تقديرٌ
     // متحفّظ ‎128 للهيدر/الشريط/الهوامش) — التمرير يعمل فوق هذا السقف فقط.
-    final maxH = (screen.height - 128).clamp(360.0, 1000.0);
+    final maxH = (screen.height - 100).clamp(360.0, 1000.0);
 
     return AnimatedSlide(
       // في RTL: Offset(-1,0) خارج حافة البداية (اليمين) — فينزلق منها.
@@ -136,79 +136,69 @@ class _AddRecordSidePanelState extends ConsumerState<AddRecordSidePanel> {
       // لا شريط بارتفاعٍ كامل ولا فراغٌ ميت أسفله. التوسعات تنمي قاعها
       // بانتقالٍ ناعمٍ واحد (AnimatedSize)، وConstrainedBox يسقُف الارتفاع
       // بصافي مساحة العمل فيعمل التمرير فوق ذلك السقف فقط.
-      child: AnimatedSize(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        alignment: widget.growFromBottom
-            ? Alignment.bottomCenter
-            : Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxH),
-          child: Container(
-            width: width,
-            decoration: const BoxDecoration(
-              // ظلٌّ مزدوج الطبقات يمنح البطاقة عمقاً ورقياً مريحاً فوق مساحة العمل.
-              boxShadow: [
-                BoxShadow(
-                  color: Color.fromRGBO(10, 48, 36, .22),
-                  blurRadius: 32,
-                  spreadRadius: 1,
-                  offset: Offset(0, 12),
-                ),
-                BoxShadow(
-                  color: Color.fromRGBO(10, 48, 36, .10),
-                  blurRadius: 10,
-                  offset: Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Material(
-              color: BrandColors.surface,
-              clipBehavior: Clip.antiAlias,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: BorderSide(
-                  color: BrandColors.gold.withValues(alpha: .38),
-                  width: 1.1,
-                ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxH),
+        child: Container(
+          width: width,
+          decoration: const BoxDecoration(
+            // ظلٌّ مزدوج الطبقات يمنح البطاقة عمقاً ورقياً مريحاً فوق مساحة العمل.
+            boxShadow: [
+              BoxShadow(
+                color: Color.fromRGBO(10, 48, 36, .22),
+                blurRadius: 32,
+                spreadRadius: 1,
+                offset: Offset(0, 12),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _PanelHeader(
-                    onDrag: widget.onDrag,
-                    onDragEnd: widget.onDragEnd,
-                    isEdit: req.isEdit,
-                    title: req.isEdit ? 'تعديل السجل' : 'زيارة جديدة',
-                    subtitle: req.isEdit
-                        ? 'عدّل ما تشاء ثم احفظ — يستبدل السجل الأصلي'
-                        : 'Enter للحقل التالي · Ctrl+Enter حفظ · Ctrl+Shift+Enter حفظٌ وإضافة',
-                    onClose: _close,
-                  ),
-                  // المحتوى يعانَق بارتفاعه الطبيعي؛ Flexible يسمح بالتمرير
-                  // فقط حين يبلغ المحتوى سقف ConstrainedBox أعلاه.
-                  Flexible(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(22, 16, 22, 18),
-                      child: AddRecordScreen(
-                        // مفتاحٌ مقترن بهوية الطلب: تبديل «جديد↔تعديل» أو
-                        // سجلٍ لآخر يعيد إنشاء حالة النموذج بلا تسرّب حقول.
-                        key: ValueKey(
-                          'panel-${req.isEdit ? '${req.editKind}-${req.editEntry!['id']}' : 'new-${req.initialDate ?? ''}'}',
-                        ),
-                        compact: true,
-                        horizontal: true,
-                        editEntry: req.editEntry,
-                        editKind: req.editKind,
-                        editDebt: req.editDebt,
-                        initialDate: req.initialDate,
-                        onSaved: _close,
+              BoxShadow(
+                color: Color.fromRGBO(10, 48, 36, .10),
+                blurRadius: 10,
+                offset: Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Material(
+            color: BrandColors.surface,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: BrandColors.line, width: 1.1),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _PanelHeader(
+                  onDrag: widget.onDrag,
+                  onDragEnd: widget.onDragEnd,
+                  isEdit: req.isEdit,
+                  title: req.isEdit ? 'تعديل السجل' : 'زيارة جديدة',
+                  subtitle: req.isEdit
+                      ? 'عدّل ما تشاء ثم احفظ — يستبدل السجل الأصلي'
+                      : 'تسجيل المعالجة والدفع في ملف المريض',
+                  onClose: _close,
+                ),
+                // المحتوى يعانَق بارتفاعه الطبيعي؛ Flexible يسمح بالتمرير
+                // فقط حين يبلغ المحتوى سقف ConstrainedBox أعلاه.
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                    child: AddRecordScreen(
+                      // مفتاحٌ مقترن بهوية الطلب: تبديل «جديد↔تعديل» أو
+                      // سجلٍ لآخر يعيد إنشاء حالة النموذج بلا تسرّب حقول.
+                      key: ValueKey(
+                        'panel-${req.isEdit ? '${req.editKind}-${req.editEntry!['id']}' : 'new-${req.initialDate ?? ''}'}',
                       ),
+                      compact: true,
+                      horizontal: true,
+                      editEntry: req.editEntry,
+                      editKind: req.editKind,
+                      editDebt: req.editDebt,
+                      initialDate: req.initialDate,
+                      onSaved: _close,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -241,17 +231,15 @@ class _PanelHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MouseRegion(
-      cursor: onDrag == null
-          ? MouseCursor.defer
-          : SystemMouseCursors.grab,
+      cursor: onDrag == null ? MouseCursor.defer : SystemMouseCursors.grab,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onPanUpdate: onDrag == null ? null : (d) => onDrag!(d.delta),
         onPanEnd: onDragEnd == null ? null : (_) => onDragEnd!(),
         child: Container(
-          padding: const EdgeInsetsDirectional.fromSTEB(16, 11, 12, 11),
-          decoration: const BoxDecoration(
-            gradient: BrandColors.brandGradient,
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 12, 8),
+          decoration: BoxDecoration(
+            color: BrandColors.surface,
             border: Border(
               bottom: BorderSide(
                 color: Color.fromRGBO(201, 162, 75, .32),
@@ -265,7 +253,7 @@ class _PanelHeader extends StatelessWidget {
               Icon(
                 Icons.drag_indicator_rounded,
                 size: 16,
-                color: Colors.white.withValues(alpha: .55),
+                color: BrandColors.mut2,
               ),
               const SizedBox(width: 6),
               Container(
@@ -282,7 +270,7 @@ class _PanelHeader extends StatelessWidget {
                 child: Icon(
                   isEdit ? Icons.edit_note_rounded : Icons.add_rounded,
                   size: 19,
-                  color: BrandColors.goldLight,
+                  color: BrandColors.brandText,
                 ),
               ),
               const SizedBox(width: 10),
@@ -296,8 +284,8 @@ class _PanelHeader extends StatelessWidget {
                       key: const Key('dock-title'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: BrandColors.brandText,
                         fontSize: 15,
                         fontWeight: FontWeight.w900,
                       ),
@@ -306,18 +294,17 @@ class _PanelHeader extends StatelessWidget {
                       subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: BrandColors.goldLight.withValues(alpha: .88),
-                        fontSize: 11,
-                      ),
+                      style: TextStyle(color: BrandColors.mut2, fontSize: 11),
                     ),
                   ],
                 ),
               ),
               // تلميح الاختصار — Esc يغلق (معالجته في DesktopShell).
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3.5,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: .10),
                   borderRadius: BorderRadius.circular(7),
@@ -328,7 +315,7 @@ class _PanelHeader extends StatelessWidget {
                 child: Text(
                   'Esc',
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: .80),
+                    color: BrandColors.mut,
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
                   ),
@@ -352,10 +339,10 @@ class _PanelHeader extends StatelessWidget {
                         color: const Color.fromRGBO(201, 162, 75, .26),
                       ),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.close_rounded,
                       size: 18,
-                      color: BrandColors.goldLight,
+                      color: BrandColors.brandText,
                     ),
                   ),
                 ),
