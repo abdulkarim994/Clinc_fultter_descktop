@@ -52,6 +52,10 @@ const ERR: Record<string, { status: number; ar: string }> = {
   email_exists: { status: 409, ar: "هذا البريد مسجَّل من قبل" },
   not_found: { status: 404, ar: "الحساب غير موجود ضمن حسابات عياداتك" },
   invalid_permissions: { status: 400, ar: "صلاحيات الحساب غير صالحة" },
+  xrays_unavailable: {
+    status: 400,
+    ar: "الأشعة غير متاحة حتى تأمين خدمة الصور",
+  },
   server_error: { status: 500, ar: "خطأ في الخادم — حاول مجدداً" },
 };
 
@@ -92,6 +96,7 @@ export function normalizeClinicPermissions(value: unknown): Record<string, boole
       throw new ApiError("invalid_permissions");
     }
   }
+  if (input.xrays === true) throw new ApiError("xrays_unavailable");
   return Object.fromEntries(PERMISSION_KEYS.map((key) => [key, input[key] === true]));
 }
 

@@ -22,6 +22,10 @@ Deno.test("permissions reject non-boolean values", () => {
   assertThrows(() => normalizeClinicPermissions({ finance: 1 }), Error, "invalid_permissions");
 });
 
+Deno.test("permissions reject x-ray access until the image service is secured", () => {
+  assertThrows(() => normalizeClinicPermissions({ xrays: true }), Error, "xrays_unavailable");
+});
+
 Deno.test("clinic member callers are rejected as non-owners", () => {
   assertThrows(() => assertOwnerAccess(true), Error, "forbidden_not_owner");
 });

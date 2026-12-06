@@ -88,6 +88,8 @@ String clinicAccountsErrorAr(String code) {
       return 'البريد الإلكتروني غير صالح';
     case 'not_found':
       return 'الحساب غير موجود ضمن حسابات عياداتك';
+    case 'xrays_unavailable':
+      return 'الأشعة غير متاحة حتى تأمين خدمة الصور';
     case 'bad_request':
       return 'بيانات الطلب غير مكتملة';
     default:
