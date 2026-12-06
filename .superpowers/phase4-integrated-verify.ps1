@@ -38,7 +38,14 @@ try {
       'test/m277_shared_phone_identity_test.dart', 'test/m263_clinic_rows_memo_test.dart',
       'test/m261_debts_phone_lazy_test.dart', 'test/r2_and_sql_0133_guard_test.dart',
       'test/desktop_records_test.dart', 'test/m399_ui_identity_test.dart',
-      'test/m392_ui_polish_test.dart', 'test/m383_file_code_card_test.dart'
+      'test/m392_ui_polish_test.dart', 'test/m383_file_code_card_test.dart',
+      'test/finance/m299_clinic_cards_scoped_test.dart', 'test/m470_clinic_cards_scoped_test.dart',
+      'test/m390_code_on_add_test.dart', 'test/m3_screens_test.dart',
+      'test/m41_max_font_no_clip_test.dart', 'test/m10_records_section_test.dart',
+      'test/m101_profile_teeth_repro_test.dart', 'test/m104_tooth_summary_test.dart',
+      'test/m11_visual_parity_test.dart', 'test/m28_record_card_geometry_test.dart',
+       'test/m4_records_test.dart', 'test/m4c_tooth_xray_labs_archive_test.dart',
+       'test/patient_profile_test_readiness_test.dart'
     )
     foreach ($p in $regressions) { if (-not (Test-Path -LiteralPath $p)) { throw "Missing planned regression: $p" } }
     if ($phase4.Count -lt 10) { throw "Expected all ten owning Phase4 test files before frozen verification; found $($phase4.Count)" }
