@@ -348,8 +348,9 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
     final scope = _readScope();
     if (scope == null ||
         !scope.permitsClinic(row.clinic) ||
-        !_session.rows.any((r) => identical(r, row)))
+        !_session.rows.any((r) => identical(r, row))) {
       return;
+    }
     if (!gateStaff(context, 'patients.view')) return;
     final repos = ref.read(reposProvider);
     final contextAtStart = ref.read(syncContextProvider);
@@ -384,7 +385,7 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
         }
       },
     );
-    if (!isCurrent()) return;
+    if (!mounted || !isCurrent()) return;
     setState(() => _opening = null);
     if (result == PatientRegistryOpenResult.staleContext) return;
     if (result != PatientRegistryOpenResult.ready) {

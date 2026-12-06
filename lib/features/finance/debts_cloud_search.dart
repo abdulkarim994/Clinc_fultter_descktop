@@ -45,11 +45,9 @@ class DebtsCloudSearchSession {
     this._transport, {
     this.pageSize = kDebtsCloudPageSize,
     DebtsCloudSearchTransport? Function()? transport,
-    Object? Function()? scopeKey,
-    bool Function()? scopeValid,
-  }) : _resolveTransport = transport,
-       _scopeKey = scopeKey,
-       _scopeValid = scopeValid {
+    this._scopeKey,
+    this._scopeValid,
+  }) : _resolveTransport = transport {
     if (pageSize < 1 || pageSize > 49) {
       throw ArgumentError.value(
         pageSize,

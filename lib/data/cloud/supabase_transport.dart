@@ -620,8 +620,9 @@ class SupabaseTransport
       out.addAll(_toPullRows(map['rows']));
       if (map['has_more'] != true) return out;
       final next = map['next'];
-      if (next is! Map)
+      if (next is! Map) {
         throw TransportException('history v2: has_more without next');
+      }
       cursor = next;
     }
     throw TransportException('history v2: page cap exceeded');

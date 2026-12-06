@@ -157,6 +157,7 @@ class _UnifiedSearchServerSectionState
       searchCold: (name) =>
           ref.read(syncEngineProvider).searchColdPatientsNow(name),
     );
+    if (!mounted) return;
     if (!isCurrent()) {
       // A newer intent owns its own spinner. Never clear that intent here.
       if (mounted && intent == _openIntent) setState(_expireOpen);

@@ -1341,13 +1341,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
 
   /// البحث الموحّد — جلسةُ الخادم **مقصورةً على هذه العيادة** (تصفيةٌ على
   /// العميل بـ`clinic_id`)، والواجهةُ تقول ذلك صراحةً تحت النتائج.
-  late final PatientSearchSession _session = createAppPatientSearchSession(
-    ref,
-    clinicFilter: () => widget.clinicName,
-    localOnly: () => _richSearchMode,
-    filterKey: () =>
-        (phoneMode, sortBy, _localSortSelected, debtOnly, showArchived),
-  );
+  late final PatientSearchSession _session;
 
   // Thin registry hits cannot verify financial/activity/archive predicates.
   // Explicit tools retain the original local financial-card semantics only.
@@ -1417,6 +1411,13 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   @override
   void initState() {
     super.initState();
+    _session = createAppPatientSearchSession(
+      ref,
+      clinicFilter: () => widget.clinicName,
+      localOnly: () => _richSearchMode,
+      filterKey: () =>
+          (phoneMode, sortBy, _localSortSelected, debtOnly, showArchived),
+    );
     _listCtl.addListener(_onListScroll);
   }
 

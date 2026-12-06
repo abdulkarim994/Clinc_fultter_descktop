@@ -28,7 +28,7 @@ class PatientSearchScopeSnapshot {
     required this.authIdentity,
     required this.staffIdentity,
     required this.transportIdentity,
-    required Object membershipKey,
+    required this._membershipKey,
     required Set<String>? allowedClinics,
     required this.selectedClinic,
     required this.filterKey,
@@ -36,8 +36,7 @@ class PatientSearchScopeSnapshot {
     required this.localOnly,
     required this.isValid,
     required this.leaseExpiresAt,
-  }) : _membershipKey = membershipKey,
-       allowedClinics = allowedClinics == null
+  }) : allowedClinics = allowedClinics == null
            ? null
            : Set.unmodifiable(allowedClinics);
 
@@ -271,8 +270,9 @@ PatientSearchRow? projectPatientSearchRemoteRow(
       (allowed == null || allowed.contains(home))) {
     return row;
   }
-  if (row.id.trim().isEmpty || (allowed != null && allowed.isEmpty))
+  if (row.id.trim().isEmpty || (allowed != null && allowed.isEmpty)) {
     return null;
+  }
 
   final uid = scope.ownerUid;
   final ownerSql = uid == null ? '' : ' AND ${LocalDb.ownerPredicate('h.')}';
@@ -294,7 +294,7 @@ PatientSearchRow? projectPatientSearchRemoteRow(
       'SELECT trim($clinic) AS clinic FROM $table h '
       'WHERE h.patient_id = ? AND h._deleted = 0$ownerSql',
     );
-    parameters.addAll([row.id, if (uid != null) uid]);
+    parameters.addAll([row.id, ?uid]);
   }
   final permits = allowed == null ? null : (allowed.toList()..sort());
   final linked = repos.db.query(
@@ -303,7 +303,7 @@ PatientSearchRow? projectPatientSearchRemoteRow(
     '${selected == null ? '' : 'AND clinic = ? '}'
     '${permits == null ? '' : 'AND clinic IN (${List.filled(permits.length, '?').join(',')}) '}'
     'ORDER BY clinic COLLATE BINARY LIMIT 1',
-    [...parameters, if (selected != null) selected, ...?permits],
+    [...parameters, ?selected, ...?permits],
   );
   if (linked.isEmpty) return null;
   return PatientSearchRow(

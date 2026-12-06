@@ -184,6 +184,113 @@ void main() {
     container.invalidate(cloudConfigProvider);
   }
 
+  testWidgets(
+    'empty clinic browse disposes an initialized session without ref access',
+    (t) async {
+      seed('browse-id', 'Browse Person', '111AB');
+      repos.records.upsertLocal({
+        'id': 'browse-visit',
+        'patient_id': 'browse-id',
+        'name': 'Browse Person',
+        'patient_name': 'Browse Person',
+        'clinic': 'Clinic A',
+        'date': '2026-12-06',
+        'amount': 37,
+        'service': 'Test',
+      });
+      await mount(t, const ClinicPatientsScreen(clinicName: 'Clinic A'));
+      expect(
+        find.byKey(const Key('patient-card-Browse Person')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('37'), findsWidgets);
+      expect(find.byType(UnifiedSearchServerSection), findsNothing);
+      expect(server.queries, isEmpty);
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pump(const Duration(milliseconds: 650));
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ordinary clinic typing retires rich browse without loading history',
+    (t) async {
+      for (final (id, name, code) in [
+        ('a', 'Browse Person', '111AB'),
+        ('b', 'Other Person', '222CD'),
+      ]) {
+        seed(id, name, code);
+        repos.records.upsertLocal({
+          'id': 'visit-$id',
+          'patient_id': id,
+          'name': name,
+          'patient_name': name,
+          'clinic': 'Clinic A',
+          'date': '2026-12-06',
+          'amount': 37,
+          'service': 'Test',
+        });
+      }
+      await mount(t, const ClinicPatientsScreen(clinicName: 'Clinic A'));
+      expect(
+        find.byKey(const Key('patient-card-Other Person')),
+        findsOneWidget,
+      );
+      db.historyPayloadRows = 0;
+      for (final query in ['B', 'Br', 'Bro', 'Browse']) {
+        await t.enterText(find.byKey(const Key('cp-search')), query);
+        await t.pump(const Duration(milliseconds: 60));
+        expect(
+          find.byKey(const Key('patient-card-Other Person')),
+          findsNothing,
+        );
+      }
+      await t.pump(const Duration(milliseconds: 400));
+      expect(renderedIds(t), ['a']);
+      expect(db.historyPayloadRows, 0);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('explicit local rich mode keeps debounced financial filtering', (
+    t,
+  ) async {
+    for (final (id, name, code) in [
+      ('a', 'Browse Person', '111AB'),
+      ('b', 'Other Person', '222CD'),
+    ]) {
+      seed(id, name, code);
+      repos.records.upsertLocal({
+        'id': 'visit-$id',
+        'patient_id': id,
+        'name': name,
+        'patient_name': name,
+        'clinic': 'Clinic A',
+        'date': '2026-12-06',
+        'amount': 37,
+        'service': 'Test',
+      });
+    }
+    await mount(t, const ClinicPatientsScreen(clinicName: 'Clinic A'));
+    await t.tap(find.byKey(const Key('cp-tools')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('cp-sort-activity')));
+    await t.pumpAndSettle();
+    for (final query in ['B', 'Br', 'Bro', 'Browse']) {
+      await t.enterText(find.byKey(const Key('cp-search')), query);
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    expect(find.byKey(const Key('patient-card-Other Person')), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const Key('patient-card-Other Person')), findsNothing);
+    expect(find.byKey(const Key('patient-card-Browse Person')), findsOneWidget);
+    expect(find.byKey(const Key('phone-search-local-only')), findsOneWidget);
+    expect(find.byType(UnifiedSearchServerSection), findsNothing);
+    await search(t, 'cp-search', '');
+    expect(find.byKey(const Key('patient-card-Other Person')), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final clinic in [false, true]) {
     testWidgets(
       '${clinic ? 'clinic' : 'landing'} unique-visible-name automation alias opens exact local identity',
@@ -442,7 +549,7 @@ void main() {
       t,
       ValueListenableBuilder<String>(
         valueListenable: clinic,
-        builder: (_, name, __) => ClinicPatientsScreen(clinicName: name),
+        builder: (_, name, _) => ClinicPatientsScreen(clinicName: name),
       ),
     );
     await search(t, 'cp-search', 'Search');

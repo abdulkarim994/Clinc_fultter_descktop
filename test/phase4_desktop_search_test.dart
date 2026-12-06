@@ -12,7 +12,6 @@ import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
 import 'package:dental_clinic_flutter/features/desktop/screens/records_desktop.dart';
 import 'package:dental_clinic_flutter/features/desktop/widgets/split_view.dart';
-import 'package:dental_clinic_flutter/features/patients/patient_profile_reads.dart';
 import 'package:dental_clinic_flutter/features/patients/patient_profile_screen.dart';
 import 'package:dental_clinic_flutter/features/patients/unified_search_section.dart';
 import 'package:dental_clinic_flutter/features/staff/staff_session.dart';
@@ -62,15 +61,19 @@ class _RegistryEngine implements SyncEngine {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-PatientSearchRow _remote(String id, String name, String code) =>
-    PatientSearchRow(
-      id: id,
-      name: name,
-      fileCode: code,
-      clinicId: 'ع1',
-      bucket: 0,
-      sortKey: name,
-    );
+PatientSearchRow _remote(
+  String id,
+  String name,
+  String code, {
+  String clinic = 'ع1',
+}) => PatientSearchRow(
+  id: id,
+  name: name,
+  fileCode: code,
+  clinicId: clinic,
+  bucket: 0,
+  sortKey: name,
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -137,13 +140,19 @@ void main() {
     syncFlags.resetForTest();
   });
 
-  void seed(String id, String name, String code, {bool visit = false}) {
+  void seed(
+    String id,
+    String name,
+    String code, {
+    bool visit = false,
+    String clinic = 'ع1',
+  }) {
     repos.patients.upsertLocal({
       'id': id,
       'name': name,
       'phone': '0911111111',
-      'clinic': 'ع1',
-      'clinic_id': 'ع1',
+      'clinic': clinic,
+      'clinic_id': clinic,
       'file_code': code,
     });
     if (visit) {
@@ -152,7 +161,7 @@ void main() {
         'patient_id': id,
         'name': name,
         'phone': '0911111111',
-        'clinic': 'ع1',
+        'clinic': clinic,
         'date': '2026-12-06',
         'service': 'حشو',
         'amount': 150,
@@ -284,6 +293,70 @@ void main() {
       await tap(tester, 'dr-clinic-open-back');
       expect(renderedIds(tester), expected(20));
       expect(find.byKey(const Key('server-search-more')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'mixed twenty-local twenty-remote query resets budget across clinics and opens exact new-clinic ID',
+    (tester) async {
+      String id(String source, int i) =>
+          '$source-${i.toString().padLeft(2, '0')}';
+      final localIds = {for (var i = 0; i < 20; i++) id('local', i)};
+      final firstClinicIds = {
+        ...localIds,
+        for (var i = 0; i < 20; i++) id('remote', i),
+      };
+      final secondClinicIds = {for (var i = 20; i < 25; i++) id('remote', i)};
+      for (var i = 0; i < 20; i++) {
+        seed(id('local', i), 'سالم', '${14300 + i}');
+      }
+      transport.rows = [
+        for (var i = 0; i < 25; i++)
+          _remote(
+            id('remote', i),
+            'سالم',
+            '${24500 + i}',
+            clinic: i < 20 ? 'ع1' : 'ع2',
+          ),
+      ];
+      await mount(tester);
+      await tap(tester, 'dr-clinic-card-ع1');
+      await search(tester, 'سالم');
+      expect(renderedIds(tester), localIds);
+      await tap(tester, 'server-search-more');
+      expect(renderedIds(tester), firstClinicIds);
+      expect(find.byKey(const Key('dr-patient-card-سالم')), findsNothing);
+
+      // The real back control changes presentation scope without changing text.
+      // Its new session budget must be twenty, not the previous scope's forty.
+      await tap(tester, 'dr-clinic-open-back');
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('dr-patient-search')))
+            .controller!
+            .text,
+        'سالم',
+      );
+      expect(renderedIds(tester), localIds);
+      await tap(tester, 'server-search-more');
+      expect(renderedIds(tester), firstClinicIds);
+      await tap(tester, 'server-search-more');
+      expect(renderedIds(tester), {...firstClinicIds, ...secondClinicIds});
+      expect(find.byKey(const Key('server-search-more')), findsNothing);
+
+      // All names/phones are equal; only this second-clinic PID may open.
+      await tap(tester, 'server-hit-remote-24');
+      expect(engine.requests, 1);
+      seed('remote-24', 'سالم', '24524', clinic: 'ع2');
+      await finishRegistry(tester);
+      expect(profile(tester).patientId, 'remote-24');
+      expect(profile(tester).clinic, 'ع2');
+      expect(find.byType(DetailHost), findsOneWidget);
+      await search(tester, 'سالم');
+      expect(renderedIds(tester), secondClinicIds);
+      expect(find.textContaining('24524'), findsWidgets);
+      expect(profile(tester).patientId, 'remote-24');
+      expect(find.byKey(const Key('server-search-more')), findsNothing);
     },
   );
 

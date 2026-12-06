@@ -282,6 +282,47 @@ void main() {
     },
   );
 
+  test('inherited nested notification safely disposes an in-flight session',
+      () async {
+    final errors = <FlutterErrorDetails>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = errors.add;
+    addTearDown(() => FlutterError.onError = previous);
+    final remote = _CancellableGate();
+    var disposals = 0;
+    final s = _ManualSearchSession(
+      transport: () => remote,
+      isOnline: () => true,
+      onDispose: () => disposals++,
+    );
+    addTearDown(s.dispose);
+    final pending = s.runNow('same');
+    final signal = remote.signals.single;
+    final oldToken = s.token;
+    var notifications = 0;
+    s.addListener(() {
+      notifications++;
+      if (notifications == 1) {
+        s.emitChange();
+      } else {
+        s.dispose();
+        expect(signal.isCancelled, isTrue);
+        expect(s.token, greaterThan(oldToken));
+        s.dispose();
+      }
+    });
+    s.emitChange();
+    expect(errors, isEmpty);
+    expect(disposals, 1);
+    expect(notifications, 2);
+    s.emitChange();
+    expect(notifications, 2);
+    remote.gates.single.complete(PatientSearchResult.ok([row(99)]));
+    await pending;
+    expect(s.hits, isEmpty);
+    expect(disposals, 1);
+  });
+
   test(
     'same canonical identity is replaced, namesakes remain distinct',
     () async {
@@ -691,6 +732,16 @@ void main() {
       expect(s.hits, isEmpty);
     },
   );
+}
+
+class _ManualSearchSession extends PatientSearchSession {
+  _ManualSearchSession({
+    required super.transport,
+    required super.isOnline,
+    super.onDispose,
+  });
+
+  void emitChange() => notifyListeners();
 }
 
 class _Gate implements UnifiedPatientSearchTransport {

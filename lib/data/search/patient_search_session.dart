@@ -614,21 +614,21 @@ class PatientSearchSession extends ChangeNotifier {
   PatientSearchHit _worst() =>
       _visible.values.reduce((a, b) => _compareHits(a, b) > 0 ? a : b);
 
-  void _notify() {
+  void _notify() => notifyListeners();
+
+  @override
+  void notifyListeners() {
     if (_disposed) return;
     _notificationDepth++;
     try {
-      notifyListeners();
+      super.notifyListeners();
     } finally {
       _notificationDepth--;
-      if (_disposed && _notificationDepth == 0) _disposeNotifier();
+      // Flutter cannot clear its listener array during a notification. Track
+      // inherited/manual dispatch as well as session updates, and finalize
+      // through the actual dispose override only when every dispatch unwinds.
+      if (_disposed && _notificationDepth == 0) dispose();
     }
-  }
-
-  void _disposeNotifier() {
-    if (_notifierDisposed) return;
-    _notifierDisposed = true;
-    super.dispose();
   }
 
   static void _call(VoidCallback? callback) {
@@ -641,23 +641,27 @@ class PatientSearchSession extends ChangeNotifier {
 
   @override
   void dispose() {
-    if (_disposed) return;
-    _disposed = true;
-    ++_token;
-    _timer?.cancel();
-    _timer = null;
-    final request = _request;
-    _request = null;
-    _visible.clear();
-    _local = _SearchSource();
-    _remote = _SearchSource();
-    _busy = false;
-    _loadingMore = false;
-    _serverActive = false;
-    request?.cancel();
-    if (request != null) _call(onCancelInFlight);
-    _call(onDispose);
-    if (_notificationDepth == 0) _disposeNotifier();
+    if (!_disposed) {
+      _disposed = true;
+      ++_token;
+      _timer?.cancel();
+      _timer = null;
+      final request = _request;
+      _request = null;
+      _visible.clear();
+      _local = _SearchSource();
+      _remote = _SearchSource();
+      _busy = false;
+      _loadingMore = false;
+      _serverActive = false;
+      request?.cancel();
+      if (request != null) _call(onCancelInFlight);
+      _call(onDispose);
+    }
+    if (_notificationDepth == 0 && !_notifierDisposed) {
+      _notifierDisposed = true;
+      super.dispose();
+    }
   }
 }
 

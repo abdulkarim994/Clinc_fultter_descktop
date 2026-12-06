@@ -45,17 +45,33 @@ class _ColdEngine implements SyncEngine {
   late final release = Completer<void>();
   int requests = 0;
   VoidCallback? onRelease;
+  Future<void> Function(String)? waitForLookup;
 
   @override
   Future<List<Json>> searchColdPatientsNow(String query) async {
     requests++;
-    await release.future;
+    final wait = waitForLookup;
+    if (wait == null) {
+      await release.future;
+    } else {
+      await wait(query);
+    }
     onRelease?.call();
     return [];
   }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _NavigationObserver extends NavigatorObserver {
+  int pushes = 0;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    pushes++;
+    super.didPush(route, previousRoute);
+  }
 }
 
 PatientSearchRow _row(
@@ -130,11 +146,14 @@ void main() {
     bool showAllHits = false,
     String? localOnlyLabel,
     String? legacyCardKeyPrefix,
+    bool usePhoneNavigation = false,
+    NavigatorObserver? observer,
   }) async {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          navigatorObservers: [?observer],
           home: Scaffold(
             body: ListView(
               children: [
@@ -150,8 +169,9 @@ void main() {
                   showAllHits: showAllHits,
                   localOnlyLabel: localOnlyLabel,
                   legacyCardKeyPrefix: legacyCardKeyPrefix,
-                  onOpenSelected: (hit, clinic) =>
-                      opened.add('${hit.id}|$clinic'),
+                  onOpenSelected: usePhoneNavigation
+                      ? null
+                      : (hit, clinic) => opened.add('${hit.id}|$clinic'),
                 ),
               ],
             ),
@@ -512,6 +532,81 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(opened, isEmpty);
   });
+
+  for (final failedLookup in [false, true]) {
+    testWidgets(
+      'unmounted phone cold ${failedLookup ? 'failure' : 'success'} never uses context or navigates',
+      (tester) async {
+        final observer = _NavigationObserver();
+        transport.rows = [_row('B')];
+        await session.runNow('أحمد');
+        await mount(tester, usePhoneNavigation: true, observer: observer);
+        await tester.tap(find.byKey(const Key('server-hit-B')));
+        await tester.pump();
+        expect(engine.requests, 1);
+        expect(observer.pushes, 1);
+        engine.onRelease = () => seed('B');
+        await tester.pumpWidget(const SizedBox.shrink());
+        if (failedLookup) {
+          engine.release.completeError(
+            StateError('controlled cold lookup failure'),
+          );
+        } else {
+          engine.release.complete();
+        }
+        await tester.pumpAndSettle();
+
+        expect(observer.pushes, 1);
+        expect(find.byKey(const Key('app-toast')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'obsolete cold completion cannot clear the newer intent spinner',
+    (tester) async {
+      final oldGate = Completer<void>();
+      final currentGate = Completer<void>();
+      const nextName = 'سالم محمود';
+      engine.waitForLookup = (name) async {
+        if (name == _name) {
+          await oldGate.future;
+          seed('B');
+        } else {
+          await currentGate.future;
+          seed('C', name: nextName);
+        }
+      };
+      transport.rows = [_row('B')];
+      await session.runNow('أحمد');
+      await mount(tester);
+      await tester.tap(find.byKey(const Key('server-hit-B')));
+      await tester.pump();
+      transport.rows = [_row('C', name: nextName)];
+      await session.runNow('سالم');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('server-hit-C')));
+      await tester.pump();
+      expect(engine.requests, 2);
+      expect(find.byKey(const Key('server-hit-opening')), findsOneWidget);
+
+      oldGate.complete();
+      await tester.pump();
+      expect(opened, isEmpty);
+      expect(find.byKey(const Key('server-hit-opening')), findsOneWidget);
+      expect(
+        tester.widget<ListTile>(find.byKey(const Key('server-hit-C'))).onTap,
+        isNull,
+      );
+
+      currentGate.complete();
+      await tester.pumpAndSettle();
+      expect(opened, ['C|Clinic A']);
+      expect(find.byKey(const Key('server-hit-opening')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'repeated cold taps hydrate once and open only selected exact ID',
