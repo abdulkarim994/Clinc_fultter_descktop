@@ -272,23 +272,20 @@ class SupabaseTransport
   }
 
   /// م472/P0/P2 — جلبُ شهرٍ للجلب عند الطلب بعد إخلاءٍ محليّ.
-  /// تُدمَج النتيجةُ محلياً بالمسار نفسه. فارغةٌ عند أيِّ فشل (لا استثناءَ يصعد).
+  /// فارغةٌ عند نجاح الجلب بلا صفوف فقط. يلتقط المنادي أخطاء النقل كي لا
+  /// يعتمد شهراً لم يكتمل جلبه، مع إبقاء مسارات الاسترجاع والتمهيد آمنة.
   @override
   Future<List<PullRow>> fetchEntityMonth(
     String entity,
     String month, {
     int limit = 5000,
   }) async {
-    try {
-      final data = await _rpc('fetch_entity_month', {
-        'p_entity': entity,
-        'p_month': month,
-        'p_limit': limit,
-      });
-      return _toPullRows(data);
-    } catch (_) {
-      return const [];
-    }
+    final data = await _rpc('fetch_entity_month', {
+      'p_entity': entity,
+      'p_month': month,
+      'p_limit': limit,
+    });
+    return _toPullRows(data);
   }
 
   /// م474 — محلّلُ صفوفِ `SETOF sync_rows` المشترك (الذيلُ والقراءةُ

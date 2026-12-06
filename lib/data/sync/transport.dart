@@ -176,7 +176,8 @@ abstract interface class AccountProbeTransport {
 /// فلا جلبَ عند الطلب — فشلٌ آمنٌ يبقي السلوكَ القديم.
 abstract interface class MonthFetchTransport {
   /// صفوفُ (`entity`, شهر `YYYY-MM`) من `sync_rows` كاملةً (تُدمَج محلياً
-  /// بالمسار نفسه). فارغةٌ إن لم يوجد أو تعذّر — لا استثناءَ يصعد.
+  /// بالمسار نفسه). فارغةٌ عند نجاح الجلب بلا صفوف؛ ترمي عند تعذّر النقل
+  /// كي يبقي المنادي الشهر غير مكتمل ويعيد المحاولة بأمان.
   Future<List<PullRow>> fetchEntityMonth(
     String entity,
     String month, {
