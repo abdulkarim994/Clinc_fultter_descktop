@@ -27,6 +27,8 @@ import 'package:dental_clinic_flutter/features/settings/analyses3.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import 'patient_search_guard_controls.dart';
+
 typedef JMap = Map<String, Object?>;
 
 const _owner = 'm470-owner';
@@ -439,29 +441,8 @@ void main() {
       expect(uses, 2, reason: 'مخرجُ الطوارئ + clinicRowsProvider فقط');
     });
 
-    test('🔴 خريطةُ المرضى لا تُبنى عند فتح البوابة بلا بحث', () {
-      final phone = _live('lib/features/patients/patients_tab.dart');
-      // 🔴 م472/P1 — استُخرج البحثُ المقصورُ من صيغةٍ ثلاثيةٍ إلى
-      // `if (searching) { … }`، فصار الحارسُ يبحث عن صيغةٍ لم تبقَ. والنيةُ
-      // نفسُها تُؤكَّد بنيوياً: الخريطةُ تُهيَّأ **فارغةً** (const) خارج الفرع،
-      // ولا تُراقَب (`ref.watch(patientMapProvider)`) إلا **بعد** دخول فرع
-      // البحث ⇒ فتحُ البوابة بلا بحثٍ لا يبني الخريطة.
-      final init = phone.indexOf(
-          'Map<String, PatientAgg> patientMap = const <String, PatientAgg>{};');
-      final branch = phone.indexOf('if (searching) {');
-      // S2-B: المشاهدةُ صارت ملاذاً بعد المسار المقصور (`scoped ?? ref.watch(…)`).
-      final watch = RegExp(
-              r'patientMap = (?:\w+ \?\? )?ref\.watch\(patientMapProvider\)')
-          .firstMatch(phone)
-          ?.start ??
-          -1;
-      expect(init, greaterThanOrEqualTo(0),
-          reason: 'التهيئةُ الفارغةُ هي ضمانُ عدمِ البناء');
-      expect(branch, greaterThanOrEqualTo(0));
-      final anyWatch = phone.indexOf('patientMapProvider', init);
-      expect(anyWatch == -1 || watch > branch, isTrue,
-          reason: 'إمّا استبعاد patientMapProvider كلياً أو داخل فرع البحث فقط');
-    });
+    testWidgets('🔴 خريطةُ المرضى لا تُبنى عند فتح البوابة بلا بحث',
+        verifyEmptyLandingDoesNotBuildPatientMap);
 
     test('clinicCardsProvider عائلةٌ بلا autoDispose (قيدُ م299)', () {
       final phone = _live('lib/features/patients/patients_tab.dart');

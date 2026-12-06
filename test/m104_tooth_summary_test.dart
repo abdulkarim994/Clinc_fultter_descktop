@@ -4,6 +4,7 @@
 library;
 
 import 'dart:io';
+import 'patient_profile_test_readiness.dart';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/features/records/tooth_notation.dart';
@@ -265,6 +266,7 @@ void main() {
       // ضختان: بدء انتقال الدفع ثم إتمامه (نمط settle في بقية العدد).
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
+      await expectProfileVisitsReady(tester, expectedKeys: {('r', 'r1')}, fullCount: 1);
     }
 
     testWidgets('Palmer: فم كامل ⇒ الشبكة الصليبية (م105)', (tester) async {

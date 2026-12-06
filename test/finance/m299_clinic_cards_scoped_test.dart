@@ -53,6 +53,10 @@
 /// بنيوياً لا بالحظّ. وهذا الملفُّ يُثبته حقلاً بحقل.
 library;
 
+// Phase4: the historical full-map spelling guard below is now a real-screen
+// canonical registry paging/cold-tail witness. Registryless history remains an
+// independent compatibility gate; this does not certify whole-screen cost.
+
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
@@ -60,6 +64,8 @@ import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/features/patients/patients_logic.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+
+import '../patient_search_guard_controls.dart';
 
 typedef JMap = Map<String, Object?>;
 
@@ -310,28 +316,7 @@ void main() {
           reason: '🔴 تقصيرُ الديون بالتاريخ يُدخل دخلاً مرّتين');
     });
 
-    test('٨ — 🔴 والقائمةُ **لم تُرقَّم**: البحثُ الشاملُ يمنعه (ي-5 أوّلاً)',
-        () {
-      // حارسُ قرارٍ لا حارسُ كود: `landingSearchResults` يمشي على الخريطة
-      // **كلِّها**. فترقيمُها يجعل البحثَ يفقد نتائجَ **صامتاً** — وذاك
-      // أسوأُ من البطء. فيُمنع الترقيمُ حتى ينزل البحثُ إلى القاعدة (ي-5).
-      //
-      // وهذا الشاهدُ يسقط يومَ يُرقَّم شيءٌ قبل البحث، فيُذكّر بالترتيب.
-      // 🔴 **تحديثُ صياغةٍ لا إضعافُ حارس (م392)**: كان يفحص السطرَ حرفياً
-      //  `patientMap: ref.watch(patientMapProvider)`. وم392 استخرجت الخريطةَ
-      //  إلى متغيّرٍ لأنّ **اقتراحاتِ رقمِ الملفّ** تحتاجها أيضاً — فتغيّر
-      //  الإملاءُ والخاصّيّةُ المحروسةُ كما هي: القراءةُ للخريطة **كاملةً**
-      //  ثمّ تمريرُها للبحث بلا تقصير. ⇒ يُفحص الأمران معاً.
-      final code = liveCode(_mobile);
-      expect(code.contains('ref.watch(patientMapProvider)'), isTrue,
-          reason: '🔴 لم تُقرأ خريطةُ المرضى كاملةً');
-      expect(code.contains('patientMap: patientMap'), isTrue,
-          reason: '🔴 البحثُ الشاملُ لم يعد على الخريطة الكاملة ⇒ إن كان '
-              'ذلك ترقيماً فهو **يفقد نتائجَ بحثٍ صامتاً**؛ ولا يجوز قبل '
-              'وصلِ `patients_fts` (ي-5)');
-      // ولا تقصيرَ تسلّل بين القراءةِ والتمرير.
-      expect(code.contains('patientMapProvider).take('), isFalse,
-          reason: '🔴 ترقيمٌ على الخريطة قبل نزولِ البحث إلى القاعدة');
-    });
+    testWidgets('٨ — البحث في القاعدة لا يفقد نتائج خارج الصفحة',
+        verifyLandingSearchDoesNotLosePagedResults);
   });
 }

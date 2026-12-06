@@ -8,6 +8,7 @@
 library;
 
 import 'dart:io';
+import 'patient_profile_test_readiness.dart';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart';
@@ -593,6 +594,7 @@ void main() {
       await settle(tester);
 
       // تحديد الأسنان عبر قائمة ⋮ لبطاقة السجل (م11).
+      await expectProfileVisitsReady(tester, expectedKeys: {('r', 'r1')}, fullCount: 1);
       await tester.ensureVisible(find.byKey(const Key('rr-kebab-0')));
       await tester.pumpAndSettle();
       await tester.tap(

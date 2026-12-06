@@ -9,6 +9,7 @@
 library;
 
 import 'dart:io';
+import 'patient_profile_test_readiness.dart';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart';
@@ -925,6 +926,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
+      await expectProfileVisitsReady(tester, expectedKeys: {('p', 'p1')}, fullCount: 1);
       await tester.tap(
         find.byKey(const Key('rr-kebab-0')),
         warnIfMissed: false,

@@ -5,6 +5,7 @@
 library;
 
 import 'dart:io';
+import 'patient_profile_test_readiness.dart';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/utils/js_compat.dart';
@@ -339,6 +340,16 @@ void main() {
       await settle(tester);
       expect(find.text('تم حفظ السجل'), findsOneWidget);
 
+      // Capture the actual newly persisted storage key, not a rendered-row or
+      // name-derived identity. The later readiness check must display this row.
+      final mountedContainer = ProviderScope.containerOf(
+        tester.element(find.byType(DentalApp)),
+        listen: false,
+      );
+      final savedRecord = mountedContainer.read(reposProvider).records.getAll().single;
+      final savedRecordId = savedRecord['id'] as String;
+      expect(savedRecordId, isNotEmpty);
+
       // م179 — الشريط صار **أسفل** افتراضياً، والشعار السفلي يغطيه حتى
       // ينقضي: يُصرَّف أولاً وإلا التقط نقرةَ التبويب (فخ القسم 11).
       await tester.pump(const Duration(seconds: 5));
@@ -355,6 +366,11 @@ void main() {
       );
       await settle(tester);
 
+      await expectProfileVisitsReady(
+        tester,
+        expectedKeys: {('r', savedRecordId)},
+        fullCount: 1,
+      );
       expect(find.text('حشو'), findsWidgets); // في قائمة السجلات
       expect(find.textContaining('السجلات (1)'), findsOneWidget);
     });

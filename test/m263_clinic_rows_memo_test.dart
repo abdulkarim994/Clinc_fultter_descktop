@@ -68,6 +68,15 @@ String liveCode(String path) => File(path)
     })
     .join('\n');
 
+// Only the local financial-card filter is debounced here. Thin canonical and
+// source-bound historical discovery have separate query/intent contracts.
+bool phoneFinancialFilterUsesAppliedQuery(String source) {
+  final calls = RegExp(
+    r'\bfilterClinicPatients\(\s*rows,\s*query:\s*([^,]+),',
+  ).allMatches(source).toList();
+  return calls.length == 1 && calls.single.group(1)!.trim() == '_query';
+}
+
 void main() {
   late Directory tmp;
   late ProviderContainer c;
@@ -307,11 +316,27 @@ void main() {
     test('والفلترةُ تقرأ النصَّ المُطبَّق لا محتوى الحقل لحظةً', () {
       // درسُ م262: قراءةُ الحقلِ لحظةً تُبطل المهلةَ من حيث لا يُشعر —
       // إعادةُ بناءٍ لسببٍ آخرَ تُطبّق كتابةً لم تنضج.
-      expect(liveCode(phone).contains('query: searchCtl.text'), isFalse);
+      expect(phoneFinancialFilterUsesAppliedQuery(liveCode(phone)), isTrue);
       expect(liveCode(desktop).contains('query: _searchCtl.text'), isFalse);
       for (final f in [phone, desktop]) {
         expect(liveCode(f).contains('query: _query'), isTrue, reason: f);
       }
+    });
+
+    test('financial-filter guard rejects raw and missing call controls', () {
+      final source = liveCode(phone);
+      expect(phoneFinancialFilterUsesAppliedQuery(source), isTrue);
+      final call = RegExp(
+        r'\bfilterClinicPatients\(\s*rows,\s*query:\s*_query,',
+      );
+      expect(call.allMatches(source), hasLength(1));
+      final rawField = source.replaceFirstMapped(
+        call,
+        (match) => match[0]!.replaceFirst('_query,', 'searchCtl.text,'),
+      );
+      expect(phoneFinancialFilterUsesAppliedQuery(rawField), isFalse);
+      expect(phoneFinancialFilterUsesAppliedQuery(''), isFalse);
+      expect(phoneFinancialFilterUsesAppliedQuery('$source\n$source'), isFalse);
     });
 
     test('والمؤقّتُ يُلغى عند التخلّص في كليهما (درسُ م239)', () {
@@ -403,6 +428,45 @@ void main() {
         isTrue,
         reason: 'المسحُ يجب أن يمرَّ بالمهلة نفسِها لا بمسارٍ فوريّ',
       );
+    });
+
+    testWidgets('pending rich query and clear survive unrelated rebuilds', (
+      tester,
+    ) async {
+      await boot(tester);
+      await tester.tap(find.byKey(const Key('cp-tools')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('cp-sort-activity')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('مريض 3'), findsWidgets);
+      final mounted = ProviderScope.containerOf(
+        tester.element(find.byType(ClinicPatientsScreen)),
+        listen: false,
+      );
+      final field = find.byType(TextField).first;
+
+      await tester.enterText(field, 'زهرة');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const Key('phone-search-local-only')), findsOneWidget);
+      mounted.read(patientsRevProvider.notifier).state++;
+      await tester.pump();
+      expect(find.textContaining('مريض 3'), findsWidgets);
+      await tester.pump(const Duration(milliseconds: 179));
+      expect(find.textContaining('مريض 3'), findsWidgets);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(find.textContaining('زهرة المميزة'), findsWidgets);
+      expect(find.textContaining('مريض 3'), findsNothing);
+
+      await tester.enterText(field, '');
+      await tester.pump(const Duration(milliseconds: 100));
+      mounted.read(patientsRevProvider.notifier).state++;
+      await tester.pump();
+      expect(find.textContaining('زهرة المميزة'), findsWidgets);
+      expect(find.textContaining('مريض 3'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 179));
+      expect(find.textContaining('مريض 3'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(find.textContaining('مريض 3'), findsWidgets);
     });
   });
 

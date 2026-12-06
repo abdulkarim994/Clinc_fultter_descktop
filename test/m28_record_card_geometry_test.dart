@@ -12,6 +12,7 @@
 library;
 
 import 'dart:io';
+import 'patient_profile_test_readiness.dart';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/main.dart';
@@ -122,6 +123,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 400));
     // ظهور البطاقة الثانية للقياس.
+    await expectProfileVisitsReady(
+      tester,
+      expectedKeys: {('r', 'r2'), ('r', 'p1')},
+      fullCount: 2,
+    );
     await tester.ensureVisible(find.byKey(const Key('rr-kebab-1')));
     await tester.pumpAndSettle();
   }

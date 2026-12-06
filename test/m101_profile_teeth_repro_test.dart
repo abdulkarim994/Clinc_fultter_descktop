@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'staff_test_session.dart' show staffAdminSession;
+import 'patient_profile_test_readiness.dart';
 
 /// م358 — قيودُ التقرير بشكلَيه: {entries} القانونيّ أو المصفوفةُ القديمة.
 List<Object?> _entriesOf(Object? report) {
@@ -97,6 +98,7 @@ void main() {
       warnIfMissed: false,
     );
     await settle(tester);
+    await expectProfileVisitsReady(tester, expectedKeys: {('r', 'r1')}, fullCount: 1);
     await tester.ensureVisible(find.byKey(const Key('rr-kebab-0')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('rr-kebab-0')), warnIfMissed: false);
@@ -264,6 +266,7 @@ void main() {
       warnIfMissed: false,
     );
     await settle(tester);
+    await expectProfileVisitsReady(tester, expectedKeys: {('r', 'r1')}, fullCount: 1);
     expect(
       find.text('13'),
       findsWidgets,

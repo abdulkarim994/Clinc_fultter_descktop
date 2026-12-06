@@ -25,6 +25,8 @@ import 'package:dental_clinic_flutter/features/patients/file_code_field.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import 'patient_search_guard_controls.dart';
+
 String liveCode(String path) => File(path)
     .readAsLinesSync()
     .where((l) {
@@ -373,13 +375,8 @@ void main() {
     const qv = 'lib/features/patients/quick_visit_sheet.dart';
     const panel = 'lib/features/patients/file_code_duplicates.dart';
 
-    test('🔴 شاشةُ الملفِّ تقرأ الصفَّ بالهويّة لا بالاسم', () {
-      final s = liveCode(profile);
-      expect(s, contains('patientRowFor(repos, name: name'),
-          reason: '🔴 عودةُ القراءةِ بالاسم ⇒ يختفي سطرُ الرقم مرّةً أخرى');
-      expect(s.contains('final patient = repos.patients.getById(name);'),
-          isFalse);
-    });
+    testWidgets('🔴 شاشةُ الملفِّ تقرأ الصفَّ بالهويّة لا بالاسم',
+        verifyProfileHeaderUsesExactRegistryIdentity);
 
     test('🔴 ورسالةُ «مساحة الجهاز» الكاذبةُ نُزعت', () {
       final s = liveCode(profile);

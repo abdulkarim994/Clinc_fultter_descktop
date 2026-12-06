@@ -57,6 +57,7 @@ import '../../data/search/patient_search_session.dart'
     show PatientSearchSession;
 import 'unified_search_section.dart'
     show UnifiedSearchServerSection, createAppPatientSearchSession;
+import 'legacy_history_search_section.dart' show LegacyHistorySearchSection;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/widgets/double_confirm.dart' show confirmDelete;
@@ -803,6 +804,22 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   /// متى وُجد سميٌّ محليٌّ واحد، ويبتلعان الأخطاءَ فيقولان «لا نتائج» أوفلاين.
   late final PatientSearchSession _session;
 
+  // Legacy intent is caller-owned and advances before the next child frame.
+  // The route reader below is ref-free; restored text never revives a token.
+  int _legacyIntentGeneration = 0;
+  String _legacyIntentText = '';
+  ProviderSubscription<String>? _legacySeedSubscription;
+
+  bool _isLegacyIntentCurrent(int generation) =>
+      mounted && generation == _legacyIntentGeneration;
+
+  void _onLegacyTextChanged() {
+    final text = searchCtl.text;
+    if (text == _legacyIntentText) return;
+    _legacyIntentText = text;
+    _legacyIntentGeneration++;
+  }
+
   void _onSearchChanged(String _) {
     // الخادمُ: الجلسةُ تُمهل وحدَها (300مث) وتُسقط المتقادم.
     _session.setQuery(searchCtl.text);
@@ -823,6 +840,13 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     super.initState();
     _appliedQuery = ref.read(patientSearchProvider);
     searchCtl = TextEditingController(text: _appliedQuery);
+    _legacyIntentText = searchCtl.text;
+    searchCtl.addListener(_onLegacyTextChanged);
+    _legacySeedSubscription = ref.listenManual(patientSearchProvider, (_, next) {
+      // Our debounce stamps _appliedQuery before publishing its own echo.
+      // An external seed retires old callbacks even before controller rebuild.
+      if (mounted && next != _appliedQuery) _legacyIntentGeneration++;
+    });
     _session = createAppPatientSearchSession(ref, filterKey: () => phoneMode);
     // بحثٌ مبذورٌ من الخارج (goPatient) قبل فتح التبويب.
     if (_appliedQuery.trim().isNotEmpty) _session.setQuery(_appliedQuery);
@@ -830,6 +854,9 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
 
   @override
   void dispose() {
+    _legacyIntentGeneration++;
+    _legacySeedSubscription?.close();
+    searchCtl.removeListener(_onLegacyTextChanged);
     _searchDebounce?.cancel();
     _session.dispose();
     searchFocus.dispose();
@@ -1011,6 +1038,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
                 key: const Key('search-phone-mode'),
                 tooltip: 'نمط البحث',
                 onSelected: (v) {
+                  if (phoneMode != v) _legacyIntentGeneration++;
                   setState(() => phoneMode = v);
                   _session.refreshScope();
                 },
@@ -1085,6 +1113,15 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             session: _session,
             legacyCardKeyPrefix: 'patient-card-',
             showAllHits: true,
+          ),
+          ListenableBuilder(
+            listenable: _session,
+            builder: (context, _) => LegacyHistorySearchSection(
+              query: searchCtl.text,
+              intentGeneration: _legacyIntentGeneration,
+              isIntentCurrent: _isLegacyIntentCurrent,
+              canonicalNames: {for (final hit in _session.hits) hit.name},
+            ),
           ),
         ],
         const SizedBox(height: 12),
@@ -1325,6 +1362,18 @@ class ClinicPatientsScreen extends ConsumerStatefulWidget {
 
 class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   final searchCtl = TextEditingController();
+  int _legacyIntentGeneration = 0;
+  String _legacyIntentText = '';
+
+  bool _isLegacyIntentCurrent(int generation) =>
+      mounted && generation == _legacyIntentGeneration;
+
+  void _onLegacyTextChanged() {
+    final text = searchCtl.text;
+    if (text == _legacyIntentText) return;
+    _legacyIntentText = text;
+    _legacyIntentGeneration++;
+  }
 
   /// م263/ج-3 — مهلةُ بحثٍ في **قائمة مرضى العيادة**.
   ///
@@ -1411,6 +1460,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   @override
   void initState() {
     super.initState();
+    searchCtl.addListener(_onLegacyTextChanged);
     _session = createAppPatientSearchSession(
       ref,
       clinicFilter: () => widget.clinicName,
@@ -1425,6 +1475,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   void didUpdateWidget(covariant ClinicPatientsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.clinicName != widget.clinicName) {
+      _legacyIntentGeneration++;
       _pageOffset = 0;
       _totalNames = null;
       _hasMore = false;
@@ -1436,6 +1487,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
 
   @override
   void dispose() {
+    _legacyIntentGeneration++;
+    searchCtl.removeListener(_onLegacyTextChanged);
     _searchDebounce?.cancel();
     _session.dispose();
     _listCtl.dispose();
@@ -1696,6 +1749,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                   key: const Key('cp-tools'),
                   tooltip: 'أدوات البحث والفرز',
                   onSelected: (v) {
+                    final oldFilters =
+                        (phoneMode, sortBy, _localSortSelected, debtOnly, showArchived);
                     setState(() {
                       if (v == 'mode:name') phoneMode = false;
                       if (v == 'mode:phone') phoneMode = true;
@@ -1707,6 +1762,10 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                       }
                       if (v == 'debt') debtOnly = !debtOnly;
                       if (v == 'archived') showArchived = !showArchived; // م75
+                      if (oldFilters !=
+                          (phoneMode, sortBy, _localSortSelected, debtOnly, showArchived)) {
+                        _legacyIntentGeneration++;
+                      }
                     });
                     _pageOffset = 0;
                     _session.refreshScope();
@@ -1818,6 +1877,16 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                       session: _session,
                       legacyCardKeyPrefix: 'patient-card-',
                       showAllHits: true,
+                    ),
+                    ListenableBuilder(
+                      listenable: _session,
+                      builder: (context, _) => LegacyHistorySearchSection(
+                        query: searchCtl.text,
+                        clinic: widget.clinicName,
+                        intentGeneration: _legacyIntentGeneration,
+                        isIntentCurrent: _isLegacyIntentCurrent,
+                        canonicalNames: {for (final hit in _session.hits) hit.name},
+                      ),
                     ),
                   ],
                 )
