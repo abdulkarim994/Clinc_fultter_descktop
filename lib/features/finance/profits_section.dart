@@ -39,6 +39,7 @@ import 'money_snapshot_serving.dart'
         yearPendingMonthsProvider,
         yearProfitsProvider,
         yearServeProvider,
+        yearProfitCoverageProvider,
         YearProfitView;
 import 'money_tables.dart'
     show
@@ -320,6 +321,13 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
               if (yv != null) {
                 return _yearlyRender(
                     yv.report, pv?.report, yv.clinicRows, cur, ratesOn);
+              }
+              if (ys != null) {
+                ref.watch(yearProfitCoverageProvider(selectedYear));
+                return _yearlyRender(
+                  ys.availableReport, null, ys.clinicRows, cur, ratesOn,
+                  pending: pending,
+                );
               }
               final flagOn = ref.watch(moneySnapshotsFlagProvider);
               // المفتاحُ مطفأ ⇒ المسارُ القديمُ حرفياً. مشغَّلٌ ⇒ السنةُ

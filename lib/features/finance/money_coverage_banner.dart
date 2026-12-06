@@ -155,6 +155,8 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
 
   void _evaluate() {
     if (!mounted) return;
+    final previousTotal = _allMonths.length;
+    final previousDone = _doneMonths.length;
     final reg = _registry;
     var next = MoneyCoverageView.complete;
     try {
@@ -163,6 +165,9 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
       if (reg != null && fetcher != null) {
         final ctx = ref.read(syncContextProvider);
         final live = reg.live.toSet();
+        final liveMonths = {for (final range in live) ...monthsIn(range)};
+        _allMonths.retainAll(liveMonths);
+        _doneMonths.retainAll(liveMonths);
         var anyLoading = false, anyFailed = false, anyOffline = false;
         for (final m in live) {
           final st = _status[m];
@@ -208,7 +213,10 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
       _allMonths.clear();
       _doneMonths.clear();
     }
-    if (next != _view && mounted) setState(() => _view = next);
+    if (mounted && (next != _view || previousTotal != _allMonths.length ||
+        previousDone != _doneMonths.length)) {
+      setState(() => _view = next);
+    }
   }
 
   Future<void> _load(
@@ -216,68 +224,61 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
     EntityRangeFetchTransport fetcher,
     MoneyMonths m,
   ) async {
-    // R2 — لقطاتُ الخادم أولاً: إن أغنت العرضَ السنويَّ زال المدى من السجلّ
-    // (لا يعلنه المزوّدُ بعد الآن) فنتخطّى الجلبَ الخام.
-    try {
-      if (ref.read(moneySnapshotsFlagProvider) &&
-          ctx.transport is MoneySnapshotTransport) {
-        final pf = ref.read(snapshotPrefetcherProvider);
-        final svc = ref.read(moneySnapshotServiceProvider);
-        final pct = moneyDoctorPctOf(
-            ref.read(appConfigProvider), ref.read(ratesEnabledProvider));
-        final oldMonths = [
-          for (final mo in monthsIn(m))
-            if (svc.isOldMonth(mo) &&
-                !moneyCoverage(ctx, fetcher, (first: mo, last: mo)).covered &&
-                svc.readValid(mo, pct) == null)
-              mo,
-        ];
-        if (oldMonths.isNotEmpty) {
-          pf.request(oldMonths, pct);
-        }
-        if (pf.attempted.isNotEmpty || pf.busy) {
-          await pf.settle();
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          await Future<void>.delayed(Duration.zero);
-          if (!mounted) return;
-          final reg = _registry;
-          if (_rangeCoveredOrSnapshotted(ctx, fetcher, m) ||
-              (reg != null && !reg.live.contains(m))) {
-            _status.remove(m);
-            _evaluate();
-            return;
-          }
-        }
-      }
-    } catch (_) {/* الجلبُ الخامُ كما كان */}
-    // R3 — مدىً متعدّد الأشهر يُجلب شهراً شهراً (الأحدثُ أولاً) فيظهر كلُّ
-    // شهرٍ مكتملٍ فور وصوله بنبضةِ بياناتٍ، ويتقدّم العدّاد.
+    // Complete recent months first. Waiting for the entire snapshot queue here
+    // kept the counter at 0/12 and blocked even an unrelated monthly report.
     final ms = monthsIn(m).reversed.toList();
     var r = RangeLoadResult.loaded;
-    if (ms.length <= 1) {
-      if (!_rangeCoveredOrSnapshotted(ctx, fetcher, m)) {
-        r = await ensureMoneyMonthsLoaded(ctx, fetcher, m);
+    for (final mo in ms) {
+      await Future<void>.delayed(Duration.zero);
+      if (!mounted || ctx.isStaleEpoch) return;
+      if (!(_registry?.live.contains(m) ?? false)) {
+        _status.remove(m);
+        _evaluate();
+        return;
       }
-    } else {
-      for (final mo in ms) {
-        if (!mounted) return;
-        final one = (first: mo, last: mo);
-        if (!_monthSatisfiedBySnapshot(mo) &&
-            !moneyCoverage(ctx, fetcher, one).covered) {
-          r = await ensureMoneyMonthsLoaded(ctx, fetcher, one);
-          if (r != RangeLoadResult.loaded &&
-              r != RangeLoadResult.unsupported) {
-            break;
-          }
-          if (r == RangeLoadResult.loaded && mounted) {
-            try {
-              bumpDataRevision(ref);
-            } catch (_) {/* حاويةٌ مُغلقة */}
+      final one = (first: mo, last: mo);
+      // Prefer a verified snapshot for this month only; keep the existing
+      // parity/fingerprint guards and never await another report's queue.
+      try {
+        if (ref.read(moneySnapshotsFlagProvider) &&
+            ctx.transport is MoneySnapshotTransport &&
+            !_rangeCoveredOrSnapshotted(ctx, fetcher, one)) {
+          final svc = ref.read(moneySnapshotServiceProvider);
+          if (svc.isOldMonth(mo)) {
+            final pf = ref.read(snapshotPrefetcherProvider);
+            final pct = moneyDoctorPctOf(
+              ref.read(appConfigProvider),
+              ref.read(ratesEnabledProvider),
+            );
+            pf.request([mo], pct);
+            await pf.settleMonths([mo]);
           }
         }
-        _doneMonths.add(mo);
-        if (mounted) setState(() {});
+      } catch (_) {
+        /* Fall back to this month's raw rows. */
       }
+      if (!mounted || ctx.isStaleEpoch) return;
+      if (!(_registry?.live.contains(m) ?? false)) {
+        _status.remove(m);
+        _evaluate();
+        return;
+      }
+      if (!_monthSatisfiedBySnapshot(mo) &&
+          !moneyCoverage(ctx, fetcher, one).covered) {
+        r = await ensureMoneyMonthsLoaded(ctx, fetcher, one);
+        if (r != RangeLoadResult.loaded && r != RangeLoadResult.unsupported) {
+          break;
+        }
+        if (r == RangeLoadResult.loaded && mounted) {
+          try {
+            bumpDataRevision(ref);
+          } catch (_) {
+            /* حاويةٌ مُغلقة */
+          }
+        }
+      }
+      _doneMonths.add(mo);
+      if (mounted) setState(() {});
     }
     switch (r) {
       case RangeLoadResult.loaded:
@@ -301,7 +302,9 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
     if (r == RangeLoadResult.loaded) {
       try {
         bumpDataRevision(ref);
-      } catch (_) {/* حاويةٌ مُغلقة */}
+      } catch (_) {
+        /* حاويةٌ مُغلقة */
+      }
     }
     _evaluate();
   }

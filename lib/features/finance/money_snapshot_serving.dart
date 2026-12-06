@@ -25,6 +25,7 @@ import '../../app/data_pulses.dart' show revsForLocalTable;
 import '../../app/providers.dart';
 import '../../data/cloud/membership_transport.dart' show Membership;
 import 'money_snapshot_sync.dart';
+import 'money_coverage_registry.dart' show trackMoneyRange;
 import '../../core/error_log.dart' show recordError;
 import '../../data/db/local_db.dart' show LocalDb, parseRowDataInPlace;
 import '../../data/sync/context.dart' show SyncContext;
@@ -166,6 +167,7 @@ class SnapshotPrefetcher {
   final void Function() onChanged;
   final Set<String> attempted = {};
   final List<Future<void>> _inflight = [];
+  final Map<String, Future<void>> _monthInflight = {};
 
   bool get busy => _inflight.isNotEmpty;
 
@@ -173,18 +175,26 @@ class SnapshotPrefetcher {
     final fresh = [for (final m in months) if (!attempted.contains(m)) m];
     if (fresh.isEmpty) return;
     attempted.addAll(fresh);
-    late Future<void> f;
-    f = () async {
+    final f = Future<void>(() async {
       try {
         final r = read();
         final got = await downloadMoneySnapshots(r.ctx, r.svc, fresh, pct,
             serverCalc: serverCalc?.call());
         if (got.isNotEmpty) onChanged();
-      } catch (_) {/* أفضلُ جهد */} finally {
-        _inflight.remove(f);
+      } catch (_) {
+        /* أفضلُ جهد */
       }
-    }();
+    });
     _inflight.add(f);
+    for (final m in fresh) {
+      _monthInflight[m] = f;
+    }
+    f.whenComplete(() {
+      _inflight.remove(f);
+      for (final m in fresh) {
+        if (identical(_monthInflight[m], f)) _monthInflight.remove(m);
+      }
+    });
   }
 
   /// ينتظر التنزيلات الجارية (للافتة التغطية: لا جلبَ خاماً قبلها).
@@ -192,6 +202,16 @@ class SnapshotPrefetcher {
     while (_inflight.isNotEmpty) {
       await Future.wait(List.of(_inflight));
     }
+  }
+
+  /// Wait only for the requested months, without holding the selected year
+  /// behind an unrelated archive/comparison download.
+  Future<void> settleMonths(Iterable<String> months) async {
+    final pending = <Future<void>>{
+      for (final month in months)
+        ?_monthInflight[month],
+    };
+    await Future.wait(pending);
   }
 }
 
@@ -293,16 +313,18 @@ final yearServeProvider = Provider.autoDispose
       queue.enqueue(m.month, key.pct);
     }
   }
-  // R2 — شهرٌ قديمٌ ناقصٌ محلياً: اطلب لقطتَه من الخادم قبل الجلب الخام.
-  final missing = [
-    for (final m in ys.months)
-      if (m.source == MoneySource.needsFetch) m.month
-  ];
-  if (missing.isNotEmpty) {
-    ref.read(snapshotPrefetcherProvider).request(missing, key.pct);
-  }
   return ys;
 });
+
+/// Only the displayed year registers a load. Comparison years stay read-only;
+/// coverage registration does not read or decode raw annual tables.
+final yearProfitCoverageProvider = Provider.autoDispose.family<void, String>(
+  (ref, year) => trackMoneyRange(
+    ref,
+    '$year-01',
+    '${(int.parse(year) + 1).toString().padLeft(4, '0')}-01',
+  ),
+);
 
 /// R3 — الأشهرُ التي ما زالت ناقصةً محلياً (تُعرض «…» لا «—»).
 /// فارغةٌ ⇒ السنةُ مكتملة (أو المفتاحُ مطفأ).
