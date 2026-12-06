@@ -3,10 +3,13 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 function Read-Failures([string]$Path) {
   $counts = @{}
+  $seen = @{}
   foreach ($line in [System.IO.File]::ReadLines($Path)) {
-    if ($line -notmatch '\[E\]') { continue }
-    if ($line -match 'test[/\\](?<file>[^:]+?_test\.dart):') {
+    if ($line -match 'test[/\\](?<file>[^:]+?_test\.dart):\s*(?<name>.*?)\s*\[E\]\s*$') {
       $file = $Matches['file'].Replace('\','/')
+      $key = $file + ':' + $Matches['name']
+      if ($seen.ContainsKey($key)) { continue }
+      $seen[$key] = $true
       if (-not $counts.ContainsKey($file)) { $counts[$file] = 0 }
       $counts[$file]++
     }
@@ -27,7 +30,9 @@ function Read-FailureCases([string]$Path) {
 }
 $baselinePath = Join-Path $root '.superpowers/sdd/2026-12-05-phase3-patients-visits/corrective-20261206-final-full-suite.log'
 $manifestPath = if ([System.IO.Path]::IsPathRooted($Manifest)) { $Manifest } else { Join-Path $root $Manifest }
-$runs = @(Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json)
+# Windows PowerShell preserves ConvertFrom-Json's array as one pipeline object;
+# wrapping that pipeline in @() nests it and selects every log through .label.
+$runs = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
 $full = @($runs | Where-Object { $_.label -eq 'full-suite' })
 if ($full.Count -ne 1) { throw 'Require exactly one completed full-suite entry; do not compare partial logs.' }
 $old = Read-Failures $baselinePath

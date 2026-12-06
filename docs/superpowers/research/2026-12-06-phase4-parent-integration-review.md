@@ -1,4 +1,4 @@
-# Phase 4 parent integration review (in progress)
+# Phase 4 parent integration review (acceptance blocked)
 
 ## Review target
 
@@ -299,3 +299,163 @@ Publication completed: non-force push of source checkpoint
 at `2026-12-06T00:19:22.9733854Z`. Publication record and results now reflect
 that outcome. No installer build/release was dispatched. All acceptance failures
 above remain open.
+
+## Corrective wave2 — chronology, not final acceptance
+
+The owner requested ten agents to start stabilization. The same ten original
+sessions were resumed with disjoint ownership; no eleventh worker. Production
+0136 is immutable in this wave; no new production operations, push or build.
+
+- Patient transport: parent reviewed braces-only correction and recorded59/0.
+- Debt transport/SQL source: no owned diff; actual37/0. Local SQL witness blocked
+  because no discoverable PostgreSQL/container/WSL runtime; no provisioning or
+  production witness was attempted. Structural equality is not runtime RLS proof.
+- Session lifecycle: added behavioral regression exposed inherited nested
+  notification disposal (33pass/1fail); repaired tracking of all dispatch and
+  deferred superclass cleanup. Original session hit provider100-turn cap; parent
+  completed verification without another agent: strict scoped analysis clean,
+  tests34/0. Parent spec/quality review clean for this correction.
+- Phone: source diff moves lazy clinic session initializer to initState with
+  identical callbacks, preventing ref.listenManual construction during unmount.
+  Both original NUL bytes preserved. Existing money/empty-browse paths unchanged.
+  Three owned behavior controls added; final serial results still pending.
+- Renderer: explicit direct mounted guard after await, retaining ref-free helper
+  fencing/generation and newer-spinner ownership. Three preservation cases;
+  owning30/0, combined association57/0, strict file analysis clean. Parent review
+  of the renderer correction is clean; final integrated checks remain pending.
+
+### Parent m392 disposition and verification
+
+Agent05 independently reproduced completed13pass/4fail. Two fixtures lacked
+registry IDs AND exact-PID aggregate linkage; two source guards required the
+removed ad-hoc code/name list tier. Restoring guessed identity or unreachable
+legacy strings was rejected.
+
+Parent preserved holder-name/dedup assertions and supplied exact registry IDs
+and authoritative aggregate rows, adding exact-ID and unresolved-link rejection
+assertions. The two obsolete source-literal guards became real mounted PatientsTab
+field/card tests: duplicate-code namesakes both remain, off-query namesake excluded,
+P2 opens exactly; numeric code-prefix holders precede a contains-name decoy despite
+the decoy sorting alphabetically first. This tests the binding exact/prefix/contains
+ranking, not an invented unconditional code-first priority over exact names.
+
+Initial adapted run failed compilation due to duplicate exported JMap imports;
+imports were narrowed. This was a test harness error, not behavioral RED. Actual
+recheck:18/0 exit0,
+`wave2-parent-m392-safe-contract-recheck-20261206-005055153.log`.
+Only that test was then formatted; frozen integrated checks will verify the final
+source. Original05 performs independent review of the parent-owned test diff.
+No skip/suppression/financial change or claim of final acceptance.
+
+### Final wave2 barrier / actual verification launch
+
+All ten original ownership areas are frozen. Original03/07/08/10 acknowledged
+the final source barrier and report-only completion. Parent read exact completed
+log tails: repository+legacy47/0, scope14/0, desktop25/0 and debt46/0. These are
+overlapping targeted runs, not additive unique-test totals or full-suite proof.
+
+Original05 independently approved the parent legacy-test adaptation, with no
+blocking finding. Parent incorporated its optional exact numeric-name rank
+control, both-origin rendered-ID inspection and earlier resource teardown
+registration. Parent m263 adaptation selects explicit activity/local-rich mode
+before the existing debounce checks; all old assertions remain. Formatter churn
+in m263 is incidental and not evidence of logic changes or relaxed assertions.
+
+Fresh locked verification of the latest two legacy files: **33 passed /0 failed,
+exit0**, `wave2-parent-final-legacy-20261206-005444610.log`. This postdates all
+review-strengthening edits and formatting. Windows generated hashes still match
+the three preserved pre-existing values; complete diff whitespace check clean.
+
+Parent launched the DEFAULT integrated verifier, without `-SkipFullSuite`, as
+background shell `sh_248d950520016EFX2JRWQz25kH`. Prior diagnostic manifest and
+source freeze were copied to timestamped `pre-wave2-final-*` artifacts first.
+The new run serially covers Phase4, Phase3, named regressions, fatal analysis and
+the complete suite, checking source hashes after every group. Final results and
+actual baseline case/source/stack comparison were pending at launch; do not replace them
+with the earlier comparator parser-only selfcheck. No new production operation,
+commit, push, main merge or release.
+
+## Completed wave2 integration — 2026-12-06
+
+The default verifier completed all five groups without `-SkipFullSuite`. This
+supersedes launch-time statements above, not the diagnostic history or acceptance
+limits. The final manifest contains exactly five entries; all five `sourceDrift`
+arrays are empty.
+
+| Group | Actual result | Source drift |
+| --- | --- | --- |
+| Phase4 focused | 243 passed / 0 failed; exit0 | 0 |
+| Phase3 focused | 169 passed / 0 failed; exit0 | 0 |
+| Search regressions | 318 passed / 0 failed; exit0 | 0 |
+| Strict global analyzer | No issues found; exit0 | 0 |
+| Complete suite | 5016 passed / 73 skipped / 17 failed; exit1 | 0 |
+
+Full-suite completion: `2026-12-06T01:37:52.3119683Z`. Evidence under
+`.superpowers/phase4-verification/`: `integrated-manifest.json` and
+`integrated-full-suite-20261206-010731.log`. Focused counts overlap the full suite;
+they must not be added as unique test totals.
+
+The actual comparator completed, finding 13 matching raw historical case
+identities across eight files and four additional failing cases/files. This is
+triage, not root-cause equivalence. Case JSON names contain encoding artifacts;
+individual assertion/stack/source comparison remains open for all 13 matches.
+The previously captured 16/16 Phase3 source-hash matches cover only a subset and
+cannot establish case equivalence.
+
+### Four additional failures — initial source review, no corrective edits
+
+- `test/finance/m299_clinic_cards_scoped_test.dart:328` expects the old literal
+  `patientMap: patientMap`. Its rationale is preventing silent result loss before
+  database search exists. The current caller uses the thin paged session. Any
+  adaptation must prove continuation/completeness behavior, not restore the old
+  history-backed tier to satisfy a string guard.
+- `test/m470_clinic_cards_scoped_test.dart:458` expects an empty-map initializer
+  that no longer exists. Its no-history-map-on-empty-browse invariant remains
+  binding and needs behavioral evidence before replacement of the source guard.
+- `test/m3_screens_test.dart:243` cannot find the Arabic search result. The seed
+  writes historical records without explicit registry IDs/patient linkage.
+- `test/m41_max_font_no_clip_test.dart:123` cannot find the patient card to open.
+  Its seed likewise writes records/debt without an explicit registry identity.
+
+The last two are **not classified as obsolete fixtures**. Registry-less legacy
+compatibility is an unresolved contract/acceptance gate; adding registry rows
+alone could conceal a real compatibility defect. Do not synthesize identity,
+restore unsafe name inference, or weaken the Arabic/maximum-font assertions.
+Secondary Windows temporary-directory cleanup exceptions do not explain the
+missing results. Original owners retain product ownership; parent retains legacy
+test ownership. No redispatch, application/test edit, skip or suppression was
+performed in this post-result review.
+
+### Local PostgreSQL and remaining acceptance
+
+Later owner authorization provisioned portable PostgreSQL17.12 at the dedicated
+loopback endpoint `127.0.0.1:55436`, database `phase4_witness`. Authenticated live
+configuration/HBA/SCRAM checks, Arabic UTF8 SQL, rollback, missing-password
+rejection and stop/start/reverification succeeded. No Windows service/global PATH
+change or production schema access occurred. Runtime absence is resolved.
+
+The authentic application schema is not available from this repository's missing
+foundational migrations; the application witness remains unexecuted. A trusted
+offline schema-only artifact is needed, not permissive bootstrap mocks or RLS
+bypass. See `docs/LOCAL_POSTGRES_WITNESS_AR.md` for verified runtime evidence.
+
+**Phase4 remains technically unaccepted.** Full-suite failures, authentic SQL
+witness, registry-less compatibility and unresolved Phase3/device/performance
+gates remain open. At result review, corrective changes were uncommitted over
+`7f7debf139bd4857164ccc592f7b5c6d0a2fdee7`; later publication below supersedes
+that Git status only, not acceptance.
+
+## Later owner authorization — publish corrections first, then continue
+
+The owner explicitly requested publication before continuing Phase4. Parent
+reviewed the complete corrective source/test diff and checked every captured
+frozen-source hash against current bytes: no drift from the completed verifier.
+Only the thirteen corrective Dart/test paths were staged for the source commit;
+generated Windows changes, local logs, runtime files and production helper were
+excluded. Staged whitespace and credential-pattern checks passed.
+
+Source checkpoint `796c7e23771fd9d94e690c705aeabad2accb2e8a` was committed and
+non-force pushed to `origin/2026-12-4-1`. Independent `git ls-remote` matched at
+`2026-12-06T01:48:15.2637191Z`. It is explicitly WIP: full-suite17 failures and
+all open gates remain. No main merge, installer, release or production operation.
+Documentation and comparator corrections accompany a separate follow-up commit.
