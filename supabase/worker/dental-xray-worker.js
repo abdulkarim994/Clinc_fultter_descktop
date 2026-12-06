@@ -232,7 +232,7 @@ async function quotaGate(env, token, addBytes, cors) {
   }
   let guard;
   try {
-    guard = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/storage_can_upload`, {
+    guard = await fetchWithTimeout(`${env.SUPABASE_URL}/rest/v1/rpc/storage_can_upload`, {
       method: "POST",
       headers: {
         apikey: env.SUPABASE_ANON_KEY,
@@ -256,8 +256,14 @@ async function quotaGate(env, token, addBytes, cors) {
   if (!q || typeof q !== "object" || typeof q.allowed !== "boolean") {
     return json({ error: "quota_check_unavailable", reason: "bad_shape" }, 503, cors);
   }
-  if (q.enforced === true && q.allowed === false) {
-    return json({ error: "storage_full", used: q.used, quota: q.quota }, 413, cors);
+  if (q.allowed === false) {
+    if (q.reason === "xray_disabled") {
+      return json({ error: "xray_disabled" }, 403, cors);
+    }
+    if (q.enforced === true) {
+      return json({ error: "storage_full", used: q.used, quota: q.quota }, 413, cors);
+    }
+    return json({ error: "upload_denied" }, 403, cors);
   }
   return null; // مسموح
 }

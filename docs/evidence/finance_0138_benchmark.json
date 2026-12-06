@@ -1,0 +1,69 @@
+{
+  "runtime": "Disposable local PostgreSQL; synthetic data; not production latency",
+  "measured": [
+    {
+      "stage": "live_v2",
+      "round": 0,
+      "source_rows": 3000,
+      "clinics": 20,
+      "result_rows": 21,
+      "elapsed_ms": 1728.3
+    },
+    {
+      "stage": "live_v2",
+      "round": 1,
+      "source_rows": 3000,
+      "clinics": 20,
+      "result_rows": 21,
+      "elapsed_ms": 1760
+    },
+    {
+      "stage": "compat_0138",
+      "round": 0,
+      "source_rows": 3000,
+      "clinics": 20,
+      "result_rows": 21,
+      "elapsed_ms": 877.1
+    },
+    {
+      "stage": "compat_0138",
+      "round": 1,
+      "source_rows": 3000,
+      "clinics": 20,
+      "result_rows": 21,
+      "elapsed_ms": 978.7
+    },
+    {
+      "stage": "live_v2",
+      "round": 0,
+      "source_rows": 30000,
+      "clinics": 20,
+      "result_rows": 21,
+      "elapsed_ms": 15657.2
+    },
+    {
+      "stage": "live_v2",
+      "round": 1,
+      "source_rows": 30000,
+      "clinics": 20,
+      "result_rows": 21,
+      "elapsed_ms": 15713.6
+    },
+    {
+      "stage": "compat_0138",
+      "round": 0,
+      "source_rows": 30000,
+      "clinics": 20,
+      "result_rows": 21,
+      "elapsed_ms": 9246.3
+    },
+    {
+      "stage": "compat_0138",
+      "round": 1,
+      "source_rows": 30000,
+      "clinics": 20,
+      "result_rows": 21,
+      "elapsed_ms": 10835.8
+    }
+  ]
+}
