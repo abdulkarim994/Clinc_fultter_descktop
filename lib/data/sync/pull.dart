@@ -184,6 +184,42 @@ int mergePage(SyncContext ctx, List<PullRow> rows) {
   return merged;
 }
 
+/// Keep SQLite transactions short enough for input and frames to run between
+/// batches. A caller may certify a page only after this future completes.
+const int kSyncMergeBatchSize = 25;
+
+class StaleSyncMergeException implements Exception {
+  const StaleSyncMergeException(this.merged);
+  final int merged;
+}
+
+Future<int> mergePageInBatches(SyncContext ctx, List<PullRow> rows) async {
+  var merged = 0;
+  var failedCount = 0;
+  final failedKeys = <String>[];
+  for (var start = 0; start < rows.length; start += kSyncMergeBatchSize) {
+    await Future<void>.delayed(Duration.zero);
+    if (ctx.isStaleEpoch) throw StaleSyncMergeException(merged);
+    final end = start + kSyncMergeBatchSize;
+    try {
+      merged += mergePage(ctx,
+          rows.sublist(start, end > rows.length ? rows.length : end));
+    } on IncompleteMergePageException catch (e) {
+      // Preserve whole-page salvage: later good rows still merge, while no
+      // cursor/coverage may advance over any rejected row in this page.
+      merged += e.merged;
+      failedCount += e.failedCount;
+      failedKeys.addAll(e.failedKeys.take(200 - failedKeys.length));
+    }
+  }
+  if (ctx.isStaleEpoch) throw StaleSyncMergeException(merged);
+  if (failedCount > 0) {
+    throw IncompleteMergePageException(
+        merged: merged, failedCount: failedCount, failedKeys: failedKeys);
+  }
+  return merged;
+}
+
 /// Bounded local diagnosis only. Recovery replays the previous durable page,
 /// independent of this list (including failures beyond its cap).
 const unmergeableKey = 'sync.unmergeable';
@@ -316,7 +352,15 @@ Future<PullResult> pullOnce(SyncContext ctx,
         if (sr.entity.isEmpty || sr.id.isEmpty) continue;
         (touched[sr.entity] ??= <String>{}).add(sr.id);
       }
-      merged += mergePage(ctx, rows);
+      try {
+        merged += await mergePageInBatches(ctx, rows);
+      } on StaleSyncMergeException catch (e) {
+        return PullResult(
+            merged: merged + e.merged, batches: batches, cursor: lower);
+      }
+      if (ctx.isStaleEpoch) {
+        return PullResult(merged: merged, batches: batches, cursor: lower);
+      }
       batches++;
       pageTxid = rows.last.txid;
       pageSeq = rows.last.serverSeq;

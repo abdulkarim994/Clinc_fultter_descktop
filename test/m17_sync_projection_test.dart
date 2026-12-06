@@ -142,17 +142,24 @@ void main() {
       );
     });
 
-    test('فشل السحب يحتفظ بالنشاط حتى نجاح إعادة المحاولة', () async {
+    test('فشل السحب ينهي النشاط وإعادة المحاولة تعيده حتى الاكتمال', () async {
       final c = freshDevice();
       addTearDown(c.dispose);
       final engine = c.read(syncEngineProvider);
       server.failPulls = 1;
       final failed = await engine.syncNow();
       expect(failed.ok, isFalse);
-      expect(c.read(syncActivityProvider).active, isTrue);
+      expect(c.read(syncActivityProvider).active, isFalse);
       final rowsBeforeRetry = c.read(syncActivityProvider).rows;
+      final retryStarts = <bool>[];
+      engine.statusListeners.add((s) {
+        if (s.phase == 'start') {
+          retryStarts.add(c.read(syncActivityProvider).active);
+        }
+      });
       final recovered = await engine.syncNow();
       expect(recovered.ok, isTrue);
+      expect(retryStarts, [true]);
       expect(c.read(syncActivityProvider).active, isFalse);
       expect(
         c.read(syncActivityProvider).rows,

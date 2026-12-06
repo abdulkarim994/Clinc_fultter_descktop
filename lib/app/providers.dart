@@ -1111,8 +1111,8 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   engine.statusListeners.add(errorPusher.onEngineStatus);
 
   // م472/P0 — نشاطٌ حيّ للواجهة من نبضات المحرّك نفسِها (بلا استعلامٍ جديد):
-  // active تُشعَل ببدء دورةٍ وتُطفأ باكتمالها الناجح ولو دمجت صفوفاً؛ فلا
-  // يبقى اسم المركز محجوباً بانتظار دورة فارغة. الفشل العابر يبقيها، وrows تراكميّة.
+  // active تصف العمل الجاري فقط؛ الاكتمال والفشل والإيقاف يعيدان اسم
+  // المركز فوراً. الانتظار حتى إعادة المحاولة ليس تحميلاً، وrows تراكميّة.
   final syncAct = ref.read(syncActivityProvider.notifier);
   engine.statusListeners.add((s) {
     final cur = syncAct.state;
@@ -1129,11 +1129,14 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     if (ref.read(bootstrapProgressProvider) != next) {
       ref.read(bootstrapProgressProvider.notifier).state = next;
     }
-    if (s.phase == 'start') {
+    if (s.phase == 'start' || s.phase == 'bootstrap') {
       active = true;
-    } else if (s.phase == 'complete') {
+    } else if (s.phase == 'complete' ||
+        s.phase == 'error' ||
+        s.phase == 'revoked' ||
+        s.phase == 'stopped') {
       active = false;
-      merged = s.merged ?? 0;
+      merged = s.merged ?? (s.phase == 'complete' ? 0 : merged);
     }
     syncAct.state = (
       rows: s.syncedTotal ?? cur.rows,
@@ -1175,7 +1178,7 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   ref.onDispose(() {
     disposed = true;
     _detachLifecycleObserver(lifecycleObs);
-    engine.stopEngine();
+    engine.stopEngine(emitStatus: false);
   });
   return engine;
 });
@@ -1268,7 +1271,7 @@ void kickPresenceSync(dynamic ref) {
 /// م472/P0 — نشاطُ المزامنة الحيّ للواجهة (تقدّمٌ رقميّ صادق).
 ///
 /// `rows` تراكميّةٌ منذ بدء المحرّك (لا تُصفَّر إلا بإعادة تشغيله)، و`active`
-/// تعني دورةً بدأت ولم تُحسم بنجاحٍ بعد. تُغذّى من نبضات المحرّك نفسِها
+/// تعني دورةً قيد التنفيذ (لا انتظارَ إعادة المحاولة). تُغذّى من نبضات المحرّك نفسِها
 /// (لا استعلامَ إضافيّ ولا كلفة).
 typedef SyncActivity = ({int rows, bool active, int merged});
 

@@ -25,7 +25,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
-import '../shell/sync_progress_chip.dart' show SyncProgressChip;
+import '../shell/sync_name_swap.dart' show SyncNameSwap;
 import '../../core/theme/app_theme.dart';
 import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../../core/utils/js_compat.dart' show getCurrentDate;
@@ -450,23 +450,26 @@ class _DesktopHeader extends ConsumerWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                centerName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: BrandColors.goldLight,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
+          // Keep progress in the existing name slot, as on the phone. A
+          // detached overlay under the sync button escaped the header's text
+          // style and bounds; long center names also need a finite width.
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SyncNameSwap(
+                  name: centerName,
+                  style: const TextStyle(
+                    color: BrandColors.goldLight,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              NetChip(phase: phase, fontSize: 10),
-            ],
+                const SizedBox(height: 2),
+                NetChip(phase: phase, fontSize: 10),
+              ],
+            ),
           ),
           const Spacer(),
           if (pendingX > 0) ...[
@@ -484,7 +487,6 @@ class _DesktopHeader extends ConsumerWidget {
             ),
             const SizedBox(width: 4),
           ],
-          const SyncProgressChip(fontSize: 10.5, endPadding: 4),
           _HdrBtn(
             tooltip: 'مزامنة',
             icon: Icons.sync_rounded,

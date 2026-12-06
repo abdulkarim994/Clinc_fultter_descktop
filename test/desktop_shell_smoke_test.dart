@@ -30,7 +30,8 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  Future<void> boot(WidgetTester tester, {required bool desktop}) async {
+  Future<void> boot(WidgetTester tester,
+      {required bool desktop, String centerName = 'مركز الاختبار'}) async {
     debugForceDesktopUi = desktop;
     if (desktop) {
       tester.view.physicalSize = const Size(1600, 1000);
@@ -45,7 +46,7 @@ void main() {
     await auth.register('doc@clinic.ly', 'secret12');
     await auth.login('doc@clinic.ly', 'secret12', remember: true);
     c.read(reposProvider).settings.set('app.config', {
-      'centerName': 'مركز الاختبار',
+      'centerName': centerName,
       'clinics': ['ع1'],
       'services': ['حشو', 'قلع'],
       'payments': ['كاش', 'تحويل'],
@@ -62,6 +63,10 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
   }
 
   testWidgets('البوابة: سطح المكتب يعرض DesktopShell بتبويبات الترتيب الجديد',
@@ -103,6 +108,79 @@ void main() {
     expect(find.text('المالية'), findsOneWidget);
     expect(find.text('الخزينة'), findsNothing);
     expect(find.byKey(const Key('desk-new-visit')), findsNothing);
+  });
+
+  testWidgets('تقدم المزامنة يبقى في خانة الاسم ولا يعطل أزرار المكتب', (
+    tester,
+  ) async {
+    await boot(tester, desktop: true);
+    final c = ProviderScope.containerOf(
+      tester.element(find.byType(DesktopShell)),
+    );
+    final nameRect = tester.getRect(find.text('مركز الاختبار'));
+    final monthRect = tester.getRect(find.byKey(const Key('desk-month-chip')));
+    final accountRect = tester.getRect(
+      find.byKey(const Key('desk-account-chip')),
+    );
+
+    c.read(syncActivityProvider.notifier).state = (
+      rows: 5000,
+      active: true,
+      merged: 500,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final progress = find.text('جارٍ التحميل… 5000');
+    expect(progress, findsOneWidget);
+    final progressRect = tester.getRect(progress);
+    expect(progressRect.top, closeTo(nameRect.top, 0.1));
+    expect(progressRect.right, closeTo(nameRect.right, 0.1));
+    expect(tester.getRect(find.byKey(const Key('desk-month-chip'))), monthRect);
+    expect(
+      tester.getRect(find.byKey(const Key('desk-account-chip'))),
+      accountRect,
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(const Key('desk-tab-clinics')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(c.read(desktopTabProvider), 'clinics');
+
+    c.read(syncActivityProvider.notifier).state = (
+      rows: 5000,
+      active: false,
+      merged: 0,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('مركز الاختبار'), findsOneWidget);
+    expect(progress, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('اسم مركز طويل وعدد تحميل كبير يبقيان داخل الهيدر', (
+    tester,
+  ) async {
+    final name = List.filled(30, 'مركز طب الأسنان التخصصي').join(' ');
+    await boot(tester, desktop: true, centerName: name);
+    expect(tester.takeException(), isNull);
+    final c = ProviderScope.containerOf(
+      tester.element(find.byType(DesktopShell)),
+    );
+    final monthRect = tester.getRect(find.byKey(const Key('desk-month-chip')));
+    final nameRect = tester.getRect(find.text(name));
+    expect(nameRect.left, greaterThan(monthRect.right));
+    c.read(syncActivityProvider.notifier).state = (
+      rows: 999999999,
+      active: true,
+      merged: 500,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final label = tester.widget<Text>(find.text('جارٍ التحميل… 999999999'));
+    expect(label.style?.decoration ?? TextDecoration.none, TextDecoration.none);
+    expect(tester.getRect(find.byKey(const Key('desk-month-chip'))), monthRect);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('تبديل التبويب يبدّل المحتوى فقط (خزينة/ديون) بلا صفحات',

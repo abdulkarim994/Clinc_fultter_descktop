@@ -49,7 +49,7 @@ import '../db/local_db.dart';
 import 'context.dart' show SyncContext;
 import 'db_sync.dart' show getMetaJson, getMetaValue;
 import 'engine.dart' show SyncEngine;
-import 'pull.dart' show archiveHorizonKey, mergePage;
+import 'pull.dart' show archiveHorizonKey, mergePageInBatches;
 import 'push.dart' show quarantineKey;
 import 'tier_lifecycle.dart' show localEvictEnabled;
 import 'transport.dart' show MonthFetchTransport, PullRow;
@@ -511,7 +511,8 @@ Future<int> restoreAllEvicted({
     // فارغٌ: لا إثباتَ للرجوع ⇒ يبقى (كما في م472). بلوغُ السقف ⇒ ربما مقطوع ⇒ يبقى.
     if (rows.isNotEmpty) {
       try {
-        restored += mergePage(ctx, rows);
+        restored += await mergePageInBatches(ctx, rows);
+        if (ctx.isStaleEpoch) return restored;
         if (rows.length < limit) done.add('${e.entity}|${e.month}');
       } catch (_) {/* دمجٌ فاشل ⇒ يبقى */}
     }

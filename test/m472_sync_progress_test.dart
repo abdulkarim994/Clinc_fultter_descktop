@@ -24,16 +24,20 @@ void main() {
     test('syncedTotal يتراكم مع الدمج ويطابق المدمَج كاملاً', () async {
       final a = bundle.a, b = bundle.b;
       const n = 2000;
-      for (var i = 0; i < n; i++) {
-        a.repos.records.upsertLocal(<String, Object?>{
-          'id': 'pg-$i',
-          'name': 'مريض $i',
-          'phone': '09${10000000 + i}',
-          'date': '2026-01-15',
-          'service': 'كشف',
-          'amount': 50,
-        });
-      }
+      // Fixture setup is not part of the sync under test. One transaction
+      // avoids thousands of disk commits consuming the test's time budget.
+      a.db.transaction(() {
+        for (var i = 0; i < n; i++) {
+          a.repos.records.upsertLocal(<String, Object?>{
+            'id': 'pg-$i',
+            'name': 'مريض $i',
+            'phone': '09${10000000 + i}',
+            'date': '2026-01-15',
+            'service': 'كشف',
+            'amount': 50,
+          });
+        }
+      });
       // دفعُ A كاملاً إلى الخادم المزيّف.
       for (var i = 0; i < 500; i++) {
         await a.engine.runCycle('probe');

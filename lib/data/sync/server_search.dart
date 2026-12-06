@@ -14,7 +14,7 @@ library;
 import '../../core/file_code.dart' show normalizeFileCode;
 import '../../core/utils/ar_normalize.dart' show normPhone;
 import 'context.dart';
-import 'pull.dart' show mergePage;
+import 'pull.dart' show mergePageInBatches;
 import 'transport.dart' show PagedPatientSearchTransport, PullRow;
 
 enum ServerSearchKind { phone, file, name }
@@ -83,8 +83,9 @@ Future<ServerSearchPage> fetchServerSearchPage(
     if (rows.isEmpty) return empty;
     var merged = 0;
     try {
-      merged = mergePage(ctx, rows);
+      merged = await mergePageInBatches(ctx, rows);
     } catch (_) {/* دُمج ما دُمج */}
+    if (ctx.isStaleEpoch) return empty;
     return ServerSearchPage(
       rows: rows,
       hasMore: rows.length >= limit,
