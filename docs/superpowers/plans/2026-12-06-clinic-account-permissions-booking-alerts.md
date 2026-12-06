@@ -31,7 +31,7 @@
 
 ---
 
-### المهمة 1: عقد الصلاحيات وإدارة حساب العيادة
+### Task 1: عقد الصلاحيات وإدارة حساب العيادة
 
 **الملفات:**
 - تعديل: `supabase/functions/clinic-accounts/index.ts`
@@ -57,7 +57,7 @@
 - [ ] شغّل الاختبارين السابقين و`flutter test test/p10c_membership_widgets_test.dart`.
 - [ ] راجع الهجرة في قاعدة Supabase محلية قبل أي تطبيق بعيد.
 
-### المهمة 2: فرض الصلاحيات في المزامنة وقراءات Supabase
+### Task 2: فرض الصلاحيات في المزامنة وقراءات Supabase
 
 **الملفات:**
 - إنشاء: `supabase/migrations/0143_enforce_clinic_member_permissions.sql`
@@ -78,7 +78,7 @@
 - [ ] اختبر إسقاط مفاتيح المالية في كل شكل رد (مزامنة، بحث، تاريخ مريض)، مع بقاء الحقول السريرية عند `patients_records=true` و`finance=false`.
 - [ ] شغّل `supabase test db` و`flutter test test/p10e_clinic_member_sql_guard_test.dart test/m35_clinic_isolation_test.dart test/s1_transport_v2_test.dart test/p4_debts_cloud_search_test.dart`.
 
-### المهمة 3: صلاحيات الجلسة ومسح التخزين المحلي
+### Task 3: صلاحيات الجلسة ومسح التخزين المحلي
 
 **الملفات:**
 - تعديل: `lib/data/cloud/membership_transport.dart`
@@ -98,7 +98,7 @@
 - [ ] امسح الذاكرة المحلية ونقاط التصدير المعلقة للأقسام المسحوبة، ثم أعد جلب نطاق القسم بعد تجديد العضوية.
 - [ ] شغّل `flutter test test/p10e_member_permission_session_test.dart test/p10c_membership_controller_test.dart test/m30_account_switch_wipe_test.dart test/p10c_engine_revoked_test.dart`.
 
-### المهمة 4: سجل أحداث الحجز وإيصالات القراءة
+### Task 4: سجل أحداث الحجز وإيصالات القراءة
 
 **الملفات:**
 - إنشاء: `supabase/migrations/0144_booking_alert_outbox.sql`
@@ -123,7 +123,7 @@
 - [ ] أضف ناقل Flutter للصفحات، الإيصال والإعادة مع أخطاء typed وإزالة التكرار.
 - [ ] شغّل اختبارات العقد السابقة و`flutter test test/m141_notifications_test.dart test/m56_queue_parity_test.dart`.
 
-### المهمة 5: واجهات المواعيد والدور وحساب العيادة
+### Task 5: واجهات المواعيد والدور وحساب العيادة
 
 **الملفات:**
 - تعديل: `lib/features/appointments/appointments_tab.dart`
@@ -149,7 +149,7 @@
 - [ ] اجعل العلامة نصيًا «غير مقروء/قُرئ» لقارئ الشاشة، واضبط التركيز وأهداف اللمس وتعطيل الإرسال المكرر.
 - [ ] شغّل `flutter test test/p10e_booking_alert_ui_test.dart test/m470_appointments_scoped_test.dart test/m56_queue_parity_test.dart test/desktop_appointments_test.dart`.
 
-### المهمة 6: تنبيهات Android عبر FCM
+### Task 6: تنبيهات Android عبر FCM
 
 **الملفات:**
 - تعديل: `pubspec.yaml` و`pubspec.lock`
@@ -179,7 +179,7 @@
 - [ ] شغّل `flutter test test/p10e_booking_push_test.dart test/m141_notifications_test.dart` ثم ابنِ APK تجريبيًا.
 - [ ] تحقق على هاتف Android فعلي من الإذن، foreground، الخلفية، إنهاء التطبيق، الضغط، وفشل/إعادة محاولة FCM؛ لا تعتبر قبول FCM دليل قراءة.
 
-### المهمة 7: تدقيق وإطلاق تدريجي
+### Task 7: تدقيق وإطلاق تدريجي
 
 **الملفات:**
 - تعديل: `docs/superpowers/specs/2026-12-06-clinic-accounts-booking-alerts-design.md` عند تغيّر أي قرار ثابت.
