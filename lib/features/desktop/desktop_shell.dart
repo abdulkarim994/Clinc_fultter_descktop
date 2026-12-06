@@ -316,28 +316,35 @@ class DesktopShell extends ConsumerWidget {
 
                         Widget panelOf(AddRecordDockRequest req,
                                 {required bool fromBottom}) =>
-                            AddRecordSidePanel(
-                              key: _dockPanelKey,
-                              request: req,
-                              growFromBottom: fromBottom,
-                              onDrag: (delta) {
-                                final cur = ref.read(addRecordDockPosProvider) ??
-                                    clamped ??
-                                    _boxTopLeftIn(_dockPanelKey, _workspaceKey) ??
-                                    Offset(centeredLeft, cons.maxHeight - 60);
-                                ref
-                                    .read(addRecordDockPosProvider.notifier)
-                                    .state = clampPos(cur + delta);
-                              },
-                              onDragEnd: () {
-                                final p = ref.read(addRecordDockPosProvider);
-                                if (p == null) return; // لم يُسحب — يبقى افتراضياً
-                                saveDesktopPref(
-                                    ref,
-                                    'dock.pos',
-                                    '${p.dx.round()},${p.dy.round()}',
-                                    immediate: true);
-                              },
+                            ConstrainedBox(
+                              // Use the actual workspace below app banners.
+                              constraints: BoxConstraints(
+                                maxHeight: (cons.maxHeight - 24)
+                                    .clamp(0.0, double.infinity),
+                              ),
+                              child: AddRecordSidePanel(
+                                key: _dockPanelKey,
+                                request: req,
+                                growFromBottom: fromBottom,
+                                onDrag: (delta) {
+                                  final cur = ref.read(addRecordDockPosProvider) ??
+                                      clamped ??
+                                      _boxTopLeftIn(_dockPanelKey, _workspaceKey) ??
+                                      Offset(centeredLeft, cons.maxHeight - 60);
+                                  ref
+                                      .read(addRecordDockPosProvider.notifier)
+                                      .state = clampPos(cur + delta);
+                                },
+                                onDragEnd: () {
+                                  final p = ref.read(addRecordDockPosProvider);
+                                  if (p == null) return; // لم يُسحب — يبقى افتراضياً
+                                  saveDesktopPref(
+                                      ref,
+                                      'dock.pos',
+                                      '${p.dx.round()},${p.dy.round()}',
+                                      immediate: true);
+                                },
+                              ),
                             );
 
                         return Stack(

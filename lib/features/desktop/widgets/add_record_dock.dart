@@ -287,6 +287,7 @@ class _PanelHeader extends StatelessWidget {
                       style: TextStyle(
                         color: BrandColors.brandText,
                         fontSize: 15,
+                        height: 1.2,
                         fontWeight: FontWeight.w900,
                       ),
                     ),
@@ -294,7 +295,11 @@ class _PanelHeader extends StatelessWidget {
                       subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: BrandColors.mut2, fontSize: 11),
+                      style: TextStyle(
+                        color: BrandColors.mut2,
+                        fontSize: 11,
+                        height: 1.2,
+                      ),
                     ),
                   ],
                 ),
