@@ -41,10 +41,12 @@
 ///   فالدفعُ اللاحقُ لا يتأثّر.
 library;
 
+import 'dart:async' show TimeoutException;
+
 import 'context.dart' show SyncContext;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'feature_flags.dart' show isTailBootEnabled;
-import 'pull.dart' show cursorKey, mergePageInBatches;
+import 'pull.dart' show cursorKey, kSyncMergeBatchSize, mergePageInBatches;
 import 'transport.dart' show MonthFetchTransport, PullRow, TailFetchTransport;
 
 /// وسمُ التمهيد في `meta` — وُجد ⇒ سكتَ للأبد.
@@ -139,11 +141,17 @@ List<(String entity, String month)> recentBootstrapPlan({DateTime? now}) {
 ///
 /// **لا يرمي أبداً** — أيُّ عطلٍ (نقلٍ أو دمجٍ أو قراءةِ وسم) يعني التخطّي
 /// (`0`)، والسحبُ العاديُّ يبقى المسؤولَ عن الاكتمال.
+/// ميزانيةُ [timeBudget] تشمل انتظار الشبكة والدمج وتسليم حلقة الأحداث؛ عند
+/// نفادها تعود الدورة إلى عملها المعتاد دون وسم اكتمال أو دمج ردود متأخرة.
 Future<int> runRecentBootstrap(
   SyncContext ctx, {
   DateTime? now,
   int limit = 5000,
+  Duration timeBudget = const Duration(seconds: 30),
 }) async {
+  final watch = Stopwatch()..start();
+  Duration remaining() => timeBudget - watch.elapsed;
+  bool expired() => remaining() <= Duration.zero;
   try {
     if (getMetaValue(ctx.db, recentBootKey) != null) return 0;
   } catch (_) {
@@ -162,36 +170,63 @@ Future<int> runRecentBootstrap(
   }
   final t = ctx.transport;
   if (t is! MonthFetchTransport) return 0;
-  try {
-    if (!ctx.isOnline()) return 0;
-  } catch (_) {
-    return 0;
+  bool canFetch() {
+    if (ctx.isStaleEpoch || expired()) return false;
+    try {
+      return ctx.isOnline();
+    } catch (_) {
+      return false;
+    }
   }
+  if (!canFetch()) return 0;
   final fetch = t as MonthFetchTransport;
   final plan = recentBootstrapPlan(now: now);
   var degraded = false;
-  // الجلبُ متوازٍ (شبكة)، والدمجُ متسلسلٌ بعده (قرص).
-  final batches = await Future.wait(
-    plan.map((e) async {
-      try {
-        return await fetch.fetchEntityMonth(e.$1, e.$2, limit: limit);
-      } catch (_) {
-        degraded = true;
-        return const <PullRow>[];
-      }
-    }),
-    eagerError: false,
-  );
-  if (ctx.isStaleEpoch) return 0;
-  var merged = 0;
-  for (final rows in batches) {
-    if (ctx.isStaleEpoch) return merged;
-    if (rows.isEmpty) continue;
+  Future<List<PullRow>> fetchMonth((String, String) entry) async {
     try {
-      merged += await mergePageInBatches(ctx, rows);
+      return await fetch.fetchEntityMonth(entry.$1, entry.$2, limit: limit);
     } catch (_) {
       degraded = true;
+      return const <PullRow>[];
     }
+  }
+
+  // طلبان فقط قيد الانتظار: لا نُغرق Supabase بعشرين طلباً عند الإقلاع،
+  // ولا نحتفظ بجميع الأشهر في الذاكرة قبل دمج أول ردّ. الدمج بترتيب الخطة
+  // ومتسلسل على SQLite؛ أخطاء الطلبات المنتظرة ممسوكة حتى إن تقاعد السياق.
+  final pending = <Future<List<PullRow>>>[];
+  var next = 0;
+  void fillPending() {
+    while (pending.length < 2 && next < plan.length && canFetch()) {
+      pending.add(fetchMonth(plan[next++]));
+    }
+  }
+
+  fillPending();
+  var merged = 0;
+  while (pending.isNotEmpty) {
+    if (expired()) return merged;
+    List<PullRow> rows;
+    try {
+      rows = await pending.removeAt(0).timeout(remaining());
+    } on TimeoutException {
+      return merged;
+    }
+    if (ctx.isStaleEpoch || expired()) return merged;
+    // ننتظر اكتمال كل دفعة ولا نهجر Future دمج قد يكتب بعد رجوع الدالة.
+    // الفحص بين الدفعات يحسب وقت SQLite وتسليم الأحداث ضمن الميزانية أيضاً.
+    for (var start = 0; start < rows.length; start += kSyncMergeBatchSize) {
+      if (ctx.isStaleEpoch || expired()) return merged;
+      final end = start + kSyncMergeBatchSize;
+      try {
+        merged += await mergePageInBatches(ctx,
+            rows.sublist(start, end > rows.length ? rows.length : end));
+      } catch (_) {
+        degraded = true;
+      }
+    }
+    if (!canFetch()) return merged;
+    fillPending();
   }
   // الوسمُ بإثباتِ وصولٍ فقط (انظر أعلى الملف) — وبلا تدهور.
   if (merged > 0 && !degraded && !ctx.isStaleEpoch) {
