@@ -211,9 +211,13 @@ void main() {
     // اللوح أسفل الهيدر وأضيق من الشاشة (جزء من الجدول يبقى مرئياً).
     final rect = tester.getRect(find.byType(AddRecordSidePanel));
     expect(rect.top, greaterThan(0));
-    // م167/ب — اللوح صار أعرض (~840) لاستغلال الشاشة؛ يبقى أضيق منها.
-    // م342 — العرضُ صار .60 بسقف 1040 بقرار المالك («مضغوطة شوية»)؛
-    // المقصدُ باقٍ: اللوحُ لا يملأ الشاشة.
-    expect(rect.width, lessThan(1100));
+    // Compare against the real workspace: the approved wide design has no
+    // fixed 1100px ceiling, but must leave the sidebar and app header visible.
+    final workspace = tester.getRect(find.byKey(const Key('desk-workspace')));
+    expect(rect.width, lessThan(workspace.width));
+    expect(rect.left, greaterThanOrEqualTo(workspace.left));
+    expect(rect.right, lessThanOrEqualTo(workspace.right));
+    expect(rect.top, greaterThanOrEqualTo(workspace.top));
+    expect(rect.bottom, lessThanOrEqualTo(workspace.bottom));
   });
 }

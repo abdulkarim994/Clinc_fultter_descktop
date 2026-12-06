@@ -2707,6 +2707,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // جوهر ميزانية اللاتمرير على شاشة 768.
     // م342 — حشوٌ أرحبُ للمكتب وحدَه (الهاتفُ على dec الأصليّ): 13 ← 16
     //    عمودياً، والتلميحُ 12.5 ← 13.5. «أحسها مضغوطة شوية» — قرارُ المالك.
+    final compactHeight = MediaQuery.sizeOf(context).height < 700;
     InputDecoration hdec(String hint) => dec(hint).copyWith(
       fillColor: GlassColors.of(context).surface,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
@@ -2717,7 +2718,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide(
-          color: GlassColors.of(context).brand600,
+          color: GlassColors.of(context).brandText,
           width: 1.5,
         ),
       ),
@@ -2755,10 +2756,18 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         );
 
     InputDecoration identityDecoration(String label) => InputDecoration(
-      isDense:true,filled:false,border:InputBorder.none,enabledBorder:InputBorder.none,focusedBorder:InputBorder.none,
-      constraints:const BoxConstraints(minHeight:44,maxHeight:44),
-      contentPadding:const EdgeInsets.symmetric(horizontal:12,vertical:10),
-      hintStyle:TextStyle(height:1.2,fontSize:13.5,color:GlassColors.of(context).mut),
+      isDense: true,
+      filled: false,
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      constraints: const BoxConstraints(minHeight: 44, maxHeight: 44),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      hintStyle: TextStyle(
+        height: 1.2,
+        fontSize: 13.5,
+        color: GlassColors.of(context).mut,
+      ),
     );
     Widget identityBox(String label, Widget child) => Focus(
       canRequestFocus: false,
@@ -3296,6 +3305,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     final paySelected = segPays.contains(payment) ? payment : segPays.first;
     final segStyle = SegmentedButton.styleFrom(
       visualDensity: VisualDensity.compact,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       backgroundColor: GlassColors.of(context).surface2,
       foregroundColor: GlassColors.of(context).mut,
       selectedBackgroundColor: GlassColors.of(context).brand600,
@@ -3314,6 +3324,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       key: const Key('rec-debt-toggle'),
       style: SegmentedButton.styleFrom(
         visualDensity: VisualDensity.compact,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         backgroundColor: GlassColors.of(context).surface2,
         foregroundColor: GlassColors.of(context).goldDark,
         selectedBackgroundColor: (GlassColors.active(context)
@@ -3373,7 +3384,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             color: GlassColors.of(context).brandText,
           ),
         ),
-        const SizedBox(height: 10),
+        SizedBox(height: compactHeight ? 8 : 10),
         if (_isDoc)
           Container(
             key: const Key('rec-pay-seg-locked'),
@@ -3450,7 +3461,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           ),
         ],
         if (!_isDoc) ...[
-          const Divider(height: 16),
+          Divider(height: compactHeight ? 12 : 16),
           summaryLine('قيمة المعالجة', '${n(jsNumOr0(amountCtl.text))} $cur'),
           summaryLine(
             'المدفوع للزيارة',
@@ -3468,7 +3479,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // قسم التركيبات — صفّا إدخالٍ كثيفان + سطرُ معاينةٍ واحد.
     // م146/و — تظليلٌ خفيف بحدٍّ ناعم يجمّع الحقول بصرياً.
     final prosSection = Container(
-      padding: const EdgeInsets.all(10),
+      padding: EdgeInsets.all(compactHeight ? 8 : 10),
       decoration: BoxDecoration(
         color: GlassColors.of(context).surface2.withValues(alpha: .75),
         borderRadius: BorderRadius.circular(12),
@@ -3668,7 +3679,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     child: identityBox('رقم الهاتف', phoneField),
                   ),
                   const SizedBox(width: 10),
-                  Expanded(flex: 2, child: identityBox('التاريخ', dateField)),
+                  SizedBox(
+                    width: 164,
+                    child: identityBox('التاريخ', dateField),
+                  ),
                   if (widget.editEntry == null) ...[
                     const SizedBox(width: 10),
                     SizedBox(
@@ -3693,7 +3707,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 ],
               ),
 
-              const Divider(height: 16),
+              Divider(height: compactHeight ? 12 : 16),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -3773,7 +3787,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   ),
                 ],
               ),
-              const Divider(height: 12),
+              Divider(height: compactHeight ? 8 : 12),
               Row(
                 children: [
                   Expanded(

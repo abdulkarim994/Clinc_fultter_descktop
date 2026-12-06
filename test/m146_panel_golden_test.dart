@@ -18,8 +18,8 @@ import 'dart:typed_data' show ByteData;
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/features/desktop/desktop_gate.dart';
 import 'package:dental_clinic_flutter/main.dart';
-import 'package:dental_clinic_flutter/features/desktop/widgets/add_record_dock.dart';
 import 'package:flutter/material.dart' hide Row;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart'
     show EventChannel, FontLoader, LogicalKeyboardKey, MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +28,99 @@ import 'package:flutter_test/flutter_test.dart';
 import 'staff_test_session.dart' show staffAdminSession;
 
 final _goldens = Platform.environment.containsKey('GOLDENS');
+
+/// InputDecorator can occupy 44px while painting a shorter outline inside it.
+/// Measure its painted container from a descendant, not the TextField bounds.
+({Rect frame, Rect content}) _paintedFieldGeometry(
+  WidgetTester tester,
+  String key,
+) {
+  final field = find.byKey(Key(key));
+  final decoratorFinder = find.descendant(
+    of: field,
+    matching: find.byType(InputDecorator),
+  );
+  expect(decoratorFinder, findsOneWidget, reason: key);
+  final decorator = tester.widget<InputDecorator>(decoratorFinder);
+  final editable = find.descendant(
+    of: decoratorFinder,
+    matching: find.byType(EditableText),
+  );
+  final content = editable.evaluate().isNotEmpty
+      ? editable
+      : find.byWidget(decorator.child!);
+  final container = InputDecorator.containerOf(tester.element(content));
+  expect(container, isNotNull, reason: '$key must have a painted container');
+  return (
+    frame: container!.localToGlobal(Offset.zero) & container.size,
+    content: tester.getRect(content),
+  );
+}
+
+void _expectConsistentPaintedFieldHeights(WidgetTester tester) {
+  // The identity row draws its outline in a DecoratedBox around FileCodeBox.
+  final identityFrame = tester.getRect(
+    find
+        .ancestor(
+          of: find.byKey(const Key('rec-file-code')),
+          matching: find.byType(DecoratedBox),
+        )
+        .first,
+  );
+  expect(identityFrame.height, closeTo(44, .1));
+  for (final key in ['rec-name', 'rec-clinic', 'rec-phone', 'rec-date']) {
+    final frame = tester.getRect(
+      find
+          .ancestor(
+            of: find.byKey(Key(key)),
+            matching: find.byType(DecoratedBox),
+          )
+          .first,
+    );
+    expect(frame.height, closeTo(identityFrame.height, .1), reason: key);
+  }
+  final dateText = find
+      .descendant(
+        of: find.byKey(const Key('rec-date')),
+        matching: find.byType(Text),
+      )
+      .first;
+  final dateParagraph = tester.renderObject<RenderParagraph>(dateText);
+  expect(
+    dateParagraph.getMaxIntrinsicWidth(double.infinity),
+    lessThanOrEqualTo(dateParagraph.size.width + .1),
+    reason: 'The full date must fit, including its last digit',
+  );
+  for (final key in [
+    'rec-service',
+    'rec-amount',
+    'rec-labname',
+    'rec-prostype',
+    'rec-prosunits',
+    'rec-prosunitprice',
+    'rec-lab',
+    'rec-firstpay',
+    'rec-phone2',
+    'rec-notes',
+  ]) {
+    final geometry = _paintedFieldGeometry(tester, key);
+    expect(
+      geometry.frame.height,
+      closeTo(identityFrame.height, .1),
+      reason: '$key outline must match the identity row, not just its widget',
+    );
+    expect(
+      geometry.content.top,
+      greaterThanOrEqualTo(geometry.frame.top - .1),
+      reason: '$key content must fit above the bottom border',
+    );
+    expect(
+      geometry.content.bottom,
+      lessThanOrEqualTo(geometry.frame.bottom + .1),
+      reason: '$key content must fit inside the painted outline',
+    );
+  }
+}
 
 /// تحميل خطوط التطبيق الحقيقية كي لا تُرسم اللقطات بمربعات Ahem.
 Future<void> _loadAppFonts() async {
@@ -113,7 +206,11 @@ void main() {
     await auth.login('doc@clinic.ly', 'secret12', remember: true);
     c.read(reposProvider).settings.set('app.config', {
       'centerName': 'عيادة الصفوة',
-      'clinics': ['الصفوة', 'النخبة'],
+      'clinics': [
+        'الصفوة',
+        'النخبة',
+        'عيادة الدكتور عبدالرحمن السنوسي لطب وجراحة الأسنان',
+      ],
       'labs': ['مختبر الابتسامة', 'مختبر النور'],
       'labTypesByLab': {
         'مختبر الابتسامة': [
@@ -134,8 +231,8 @@ void main() {
       ProviderScope(
         overrides: [
           staffAdminSession(),
-          themeModeProvider.overrideWith((ref)=>dark?'dark':'light'),
-          fontScaleProvider.overrideWith((ref)=>scale),
+          themeModeProvider.overrideWith((ref) => dark ? 'dark' : 'light'),
+          fontScaleProvider.overrideWith((ref) => scale),
           dbDirProvider.overrideWithValue(tmp.path),
         ],
         child: const DentalApp(),
@@ -210,8 +307,7 @@ void main() {
     const Size(1100, 650),
   ]) {
     testWidgets(
-      'All expanded visit fields visible without scrolling at ' +
-          size.toString(),
+      'All expanded visit fields visible without scrolling at $size',
       (tester) async {
         await boot(tester, size: size);
         await openPanel(tester);
@@ -224,13 +320,13 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
         await tester.pump(const Duration(milliseconds: 400));
-        if (_goldens)
+        _expectConsistentPaintedFieldHeights(tester);
+        if (_goldens) {
           await expectLater(
             find.byType(DentalApp),
-            matchesGoldenFile(
-              'goldens/expanded-' + size.width.toInt().toString() + '.png',
-            ),
+            matchesGoldenFile('goldens/expanded-${size.width.toInt()}.png'),
           );
+        }
         final panel = tester.getRect(
           find.byKey(const Key('desktop-visit-form')),
         );
@@ -259,7 +355,7 @@ void main() {
           expect(
             finder.hitTestable(),
             findsOneWidget,
-            reason: key + ' must be hittable',
+            reason: '$key must be hittable',
           );
         }
         final form = find.byKey(const Key('desktop-visit-form'));
@@ -274,50 +370,128 @@ void main() {
             reason: 'No overflowing form scrollable',
           );
         }
+        final amountBeforeFocus = _paintedFieldGeometry(tester, 'rec-amount');
+        await tester.tap(find.byKey(const Key('rec-amount')));
+        await tester.pump(const Duration(milliseconds: 220));
+        expect(
+          tester
+              .widget<InputDecorator>(
+                find.descendant(
+                  of: find.byKey(const Key('rec-amount')),
+                  matching: find.byType(InputDecorator),
+                ),
+              )
+              .isFocused,
+          isTrue,
+        );
+        expect(
+          _paintedFieldGeometry(tester, 'rec-amount').frame,
+          amountBeforeFocus.frame,
+          reason: 'Focusing an amount must preserve the painted field size',
+        );
+        final nameFrame = find
+            .ancestor(
+              of: find.byKey(const Key('rec-name')),
+              matching: find.byType(DecoratedBox),
+            )
+            .first;
+        final beforeNameFocus = tester.getRect(nameFrame);
+        await tester.tap(find.byKey(const Key('rec-name')));
+        await tester.pump(const Duration(milliseconds: 220));
+        final focusedBorder =
+            (tester.widget<DecoratedBox>(nameFrame).decoration as BoxDecoration)
+                    .border!
+                as Border;
+        expect(
+          focusedBorder.top.width,
+          1.5,
+          reason: 'Identity inputs must show keyboard/pointer focus',
+        );
+        expect(tester.getRect(nameFrame), beforeNameFocus);
         expect(tester.takeException(), isNull);
       },
     );
   }
 
-  testWidgets(
-    'Populated prosthetics dark enlarged and dependent lab selection',
-    (t) async {
-      await boot(t, dark: true, scale: 1.15);
-      await openPanel(t);
-      await pickService(t, 'تركيبات');
-      await pickDebt(t);
-      await t.tap(find.byKey(const Key('rec-analysis-toggle')));
-      await t.pump();
-      await t.enterText(find.byKey(const Key('rec-name')), 'محمد أحمد السنوسي');
-      await t.enterText(find.byKey(const Key('rec-amount')), '1200');
-      await t.tap(find.byKey(const Key('rec-labname')));
-      await t.pumpAndSettle();
-      await t.tap(find.text('مختبر الابتسامة').last);
-      await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('rec-prostype')));
-      await t.pumpAndSettle();
-      await t.tap(find.text('زيركون').last);
-      await t.pumpAndSettle();
-      await t.enterText(find.byKey(const Key('rec-prosunits')), '2');
-      await t.enterText(find.byKey(const Key('rec-firstpay')), '300');
-      await t.pump();
-      expect(
-        t.widget<TextField>(find.byKey(const Key('rec-lab'))).controller!.text,
-        '400',
-      );
-      if (_goldens)
-        await expectLater(
-          find.byType(DentalApp),
-          matchesGoldenFile('goldens/visit-dark-enlarged.png'),
+  for (final fixture in [
+    (dark: true, size: const Size(1600, 1000), golden: 'visit-dark-enlarged'),
+    (
+      dark: false,
+      size: const Size(1100, 650),
+      golden: 'visit-compact-enlarged',
+    ),
+  ]) {
+    testWidgets(
+      'Populated prosthetics enlarged ${fixture.size} dark=${fixture.dark}',
+      (t) async {
+        await boot(t, size: fixture.size, dark: fixture.dark, scale: 1.15);
+        await openPanel(t);
+        await pickService(t, 'تركيبات');
+        await pickDebt(t);
+        await t.tap(find.byKey(const Key('rec-analysis-toggle')));
+        await t.pump();
+        await t.enterText(
+          find.byKey(const Key('rec-name')),
+          'عبدالرحمن محمد عبدالله السنوسي المصراتي',
         );
-      await t.tap(find.byKey(const Key('rec-labname')));
-      await t.pumpAndSettle();
-      await t.tap(find.text('مختبر النور').last);
-      await t.pumpAndSettle();
-      expect(find.text('زيركون'), findsNothing);
-      expect(t.takeException(), isNull);
-    },
-  );
+        await t.enterText(find.byKey(const Key('rec-phone')), '0912345678');
+        await t.tap(find.byKey(const Key('rec-phone2-add')));
+        await t.pump();
+        await t.enterText(find.byKey(const Key('rec-phone2')), '0923456789');
+        await t.enterText(
+          find.byKey(const Key('rec-notes')),
+          'تركيبات زيركون للفك العلوي',
+        );
+        await t.tap(find.byKey(const Key('rec-clinic')));
+        await t.pumpAndSettle();
+        await t.tap(
+          find.text('عيادة الدكتور عبدالرحمن السنوسي لطب وجراحة الأسنان').last,
+        );
+        await t.pumpAndSettle();
+        await t.enterText(find.byKey(const Key('rec-amount')), '1200');
+        await t.tap(find.byKey(const Key('rec-labname')));
+        await t.pumpAndSettle();
+        await t.tap(find.text('مختبر الابتسامة').last);
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('rec-prostype')));
+        await t.pumpAndSettle();
+        await t.tap(find.text('زيركون').last);
+        await t.pumpAndSettle();
+        await t.enterText(find.byKey(const Key('rec-prosunits')), '2');
+        await t.enterText(find.byKey(const Key('rec-firstpay')), '300');
+        await t.pump();
+        expect(
+          t
+              .widget<TextField>(find.byKey(const Key('rec-lab')))
+              .controller!
+              .text,
+          '400',
+        );
+        _expectConsistentPaintedFieldHeights(t);
+        expect(
+          t.getRect(find.byKey(const Key('rec-save'))).bottom,
+          lessThanOrEqualTo(fixture.size.height),
+        );
+        expect(
+          t.getRect(find.byKey(const Key('dock-title'))).top,
+          greaterThan(t.getRect(find.byKey(const Key('desk-workspace'))).top),
+          reason: 'The visit title must stay below the app header and banners',
+        );
+        if (_goldens) {
+          await expectLater(
+            find.byType(DentalApp),
+            matchesGoldenFile('goldens/${fixture.golden}.png'),
+          );
+        }
+        await t.tap(find.byKey(const Key('rec-labname')));
+        await t.pumpAndSettle();
+        await t.tap(find.text('مختبر النور').last);
+        await t.pumpAndSettle();
+        expect(find.text('زيركون'), findsNothing);
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('لقطة + حارس اللاتمرير: أسوأ حالة على 1366×768', (tester) async {
     await boot(tester, size: const Size(1366, 768));
