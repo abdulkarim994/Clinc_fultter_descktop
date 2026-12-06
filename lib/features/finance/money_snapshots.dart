@@ -266,13 +266,24 @@ class YearTotalsCents {
 }
 
 class YearServe {
-  const YearServe._(this.year, this.months, this.report, this.clinicRows,
-      this.totals, this.debugSources);
+  const YearServe._(
+    this.year,
+    this.months,
+    this.report,
+    this.clinicRows,
+    this.totals,
+    this.debugSources,
+    this.availableReport,
+  );
   final String year;
   final List<MonthServe> months;
 
   /// null ⇔ [needsFetch].
   final YearReport? report;
+
+  /// Only covered months contribute; pending months stay visibly incomplete.
+  /// Reuses already served months without another raw year scan.
+  final YearReport availableReport;
   final List<ClinicProfitRow> clinicRows;
   final YearTotalsCents? totals;
   final Map<String, MoneySource> debugSources;
@@ -417,6 +428,50 @@ class MoneySnapshotService {
   // عدّاداتٌ للاختبار والتشخيص.
   int snapshotHits = 0, liveComputes = 0, builds = 0, shadowChecks = 0;
   int mismatches = 0, needsFetchCount = 0;
+
+  // At most two years of live display values. Both this connection's writes
+  // and writes from other SQLite connections invalidate the entire memo.
+  (String, int, int)? _displayRevision;
+  final Map<(String, num), MonthMoney> _displayMonths = {};
+
+  MonthMoney _displayMonth(String month, num doctorPct) {
+    // total_changes() includes rolled-back writes and does not advance on
+    // ROLLBACK itself. Never retain a value read from an open transaction.
+    if (!db.db.autocommit) return _computeDisplayMonth(month, doctorPct);
+    final revision = (
+      _owner,
+      (db.queryFirst('SELECT total_changes() n')!['n'] as num).toInt(),
+      (db.queryFirst('PRAGMA data_version')!.values.first as num).toInt(),
+    );
+    if (_displayRevision != revision) {
+      _displayMonths.clear();
+      _displayRevision = revision;
+    }
+    final key = (month, doctorPct);
+    final cached = _displayMonths.remove(key);
+    if (cached != null) {
+      _displayMonths[key] = cached;
+      return cached;
+    }
+    final money = _computeDisplayMonth(month, doctorPct);
+    if (_displayMonths.length >= 24) {
+      _displayMonths.remove(_displayMonths.keys.first);
+    }
+    _displayMonths[key] = money;
+    return money;
+  }
+
+  MonthMoney _computeDisplayMonth(String month, num doctorPct) {
+    final rows = readRows(month);
+    return computeMonthMoney(
+      month: month,
+      records: rows.records,
+      prosthetics: rows.prosthetics,
+      debts: rows.debts,
+      doctorPct: doctorPct,
+      expensesCents: _c(repos.expenses.monthExpenseTotals(month).total),
+    );
+  }
 
   int _mutationSeq = 0;
 
@@ -750,7 +805,10 @@ class MoneySnapshotService {
       }
       liveComputes++;
       return MonthServe(
-          month, MoneySource.live, computeLive(month, doctorPct).money);
+        month,
+        MoneySource.live,
+        _displayMonth(month, doctorPct),
+      );
     }
     final old = isOldMonth(month);
     if (old) {
@@ -758,7 +816,7 @@ class MoneySnapshotService {
       if (snap != null) {
         if (_present(month) && _sampleShadow()) {
           shadowChecks++;
-          final live = computeLive(month, doctorPct).money;
+          final live = _displayMonth(month, doctorPct);
           final d = snap.diff(live);
           if (d.isNotEmpty) {
             mismatches++;
@@ -782,7 +840,10 @@ class MoneySnapshotService {
       }
       liveComputes++;
       return MonthServe(
-          month, MoneySource.live, computeLive(month, doctorPct).money);
+        month,
+        MoneySource.live,
+        _displayMonth(month, doctorPct),
+      );
     }
     needsFetchCount++;
     return MonthServe(month, MoneySource.needsFetch, null);
@@ -815,9 +876,7 @@ class MoneySnapshotService {
       for (final m in monthsOfYear(year)) serveMonth(m, doctorPct)
     ];
     final src = {for (final s in served) s.month: s.source};
-    if (served.any((s) => s.needsFetch)) {
-      return YearServe._(year, served, null, const [], null, src);
-    }
+    final complete = !served.any((s) => s.needsFetch);
 
     final months = <MonthProfitRow>[];
     var revC = 0, docC = 0, clinC = 0, expC = 0, labC = 0, anaC = 0;
@@ -834,42 +893,44 @@ class MoneySnapshotService {
     for (var i = 0; i < 12; i++) {
       final s = served[i];
       final m = s.month;
-      final f = s.money!.main;
-      var mRevC = f['report/grandTotal']!;
-      var mDocC = f['report/doctorTotal']!;
-      var mClinC = f['report/clinicTotal']!;
-      final mLabC = f['report/prosLabCost']!;
+      final f = s.money?.main ?? const <String, int>{};
+      var mRevC = f['report/grandTotal'] ?? 0;
+      var mDocC = f['report/doctorTotal'] ?? 0;
+      var mClinC = f['report/clinicTotal'] ?? 0;
+      final mLabC = f['report/prosLabCost'] ?? 0;
       final frozen = frozenRowsOf?.call(m) ?? const <ClinicProfitRow>[];
       for (final fr in frozen) {
         mRevC += toCents(fr.revenue);
         mDocC += toCents(fr.doctor);
         mClinC += toCents(fr.clinicShare);
       }
-      final mExpC = f['exp/total']!;
-      final mAnaC = f['yr/analyses']!;
-      months.add(MonthProfitRow(
-        month: m,
-        idx: i,
-        revenue: fromCents(mRevC),
-        doctor: fromCents(mDocC),
-        clinic: fromCents(mClinC),
-        expenses: fromCents(mExpC),
-        lab: fromCents(mLabC),
-        analyses: fromCents(mAnaC),
-      ));
+      final mExpC = f['exp/total'] ?? 0;
+      final mAnaC = f['yr/analyses'] ?? 0;
+      months.add(
+        MonthProfitRow(
+          month: m,
+          idx: i,
+          revenue: fromCents(mRevC),
+          doctor: fromCents(mDocC),
+          clinic: fromCents(mClinC),
+          expenses: fromCents(mExpC),
+          lab: fromCents(mLabC),
+          analyses: fromCents(mAnaC),
+        ),
+      );
       revC += mRevC;
       docC += mDocC;
       clinC += mClinC;
       expC += mExpC;
       labC += mLabC;
       anaC += mAnaC;
-      tCash += f['yt/cash']!;
-      tXfer += f['yt/xfer']!;
-      tProsDoc += f['yt/prosDoc']!;
-      tProsCash += f['yt/prosCash']!;
-      tProsXfer += f['yt/prosXfer']!;
+      tCash += f['yt/cash'] ?? 0;
+      tXfer += f['yt/xfer'] ?? 0;
+      tProsDoc += f['yt/prosDoc'] ?? 0;
+      tProsCash += f['yt/prosCash'] ?? 0;
+      tProsXfer += f['yt/prosXfer'] ?? 0;
 
-      for (final r in s.money!.clinics) {
+      for (final r in s.money?.clinics ?? const <ClinicCents>[]) {
         final a = acc.putIfAbsent(r.name, () => [0, 0, 0, 0]);
         a[0] += r.revenue;
         a[1] += r.doctor;
@@ -889,7 +950,7 @@ class MoneySnapshotService {
       lab: fromCents(labC),
       analyses: fromCents(anaC),
       months: months,
-      complete: true,
+      complete: complete,
     );
     final clinicRows = [
       for (final e in acc.entries)
@@ -898,12 +959,16 @@ class MoneySnapshotService {
               fromCents(e.value[2]), fromCents(e.value[3])),
     ]..sort((a, b) => b.revenue.compareTo(a.revenue));
     return YearServe._(
-        year,
-        served,
-        report,
-        clinicRows,
-        YearTotalsCents(tCash, tXfer, tProsDoc, tProsCash, tProsXfer),
-        src);
+      year,
+      served,
+      complete ? report : null,
+      clinicRows,
+      complete
+          ? YearTotalsCents(tCash, tXfer, tProsDoc, tProsCash, tProsXfer)
+          : null,
+      src,
+      report,
+    );
   }
 
   /// صفُّ الأرشيف الشهريُّ لشهرٍ (أو null = يلزم جلب).

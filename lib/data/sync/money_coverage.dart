@@ -285,7 +285,8 @@ MoneyCoverage moneyCoverage(
   }
   try {
     final full = hasFullHistory(ctx);
-    final fetched = full ? const <String>{} : _fetchedSet(ctx);
+    // Read/parse each metadata list once, rather than once per entity/month.
+    final fetched = _fetchedSet(ctx);
     final evicted = _evictedSet(ctx);
     // S6 — عتبةُ نافذة المزامنة السريعة: ما قبلها ليس «تاريخاً كاملاً» حتى
     // لو المؤشّرُ موجب (لم يُسحب أصلاً) — يحتاج جلباً ما لم يُجلب.
@@ -298,16 +299,15 @@ MoneyCoverage moneyCoverage(
         final belowFloor = floor.isNotEmpty && mm.compareTo(floor) < 0;
         if (evicted.contains(k) ||
             (!full && !fetched.contains(k)) ||
-            (belowFloor &&
-                full &&
-                !_fetchedSet(ctx).contains(k) &&
-                !wf.contains(k))) {
+            (belowFloor && full && !fetched.contains(k) && !wf.contains(k))) {
           missing.add(k);
         }
       }
     }
     var refs = false;
-    if (!full) {
+    // A fast bootstrap can advance the cursor without fetching older debts.
+    // The cursor certifies the hot window, not every debt it references.
+    if (!full || floor.isNotEmpty) {
       final upTo = '${getMetaValue(ctx.db, kDebtsHistoryUpToKey) ?? ''}';
       if (upTo.compareTo(m.last) < 0) refs = _debtRefsMissing(ctx, m);
     }
@@ -353,8 +353,8 @@ Future<RangeLoadResult> _fetch(
 }
 
 /// 🔴 **يضمن تغطيةَ [m]**: مغطّى ⇒ لا نداءَ ويُعيد `loaded`. وإلا — متصلاً —
-/// يجلب لكلِّ كيانٍ **الأشهرَ الناقصةَ وحدَها** (نداءٌ مُصفَّحٌ واحدٌ يمتدّ من
-/// أوّلِ ناقصٍ إلى آخرِه)، ويدمج بـ`mergePage` (لا تكرار: المعرّفُ مفتاحٌ ودمجُ
+/// يجلب لكلِّ كيانٍ **الأشهرَ الناقصةَ وحدَها** (مدى لكل امتدادٍ متصلٍ من
+/// الأشهر الناقصة)، ويدمج بـ`mergePage` (لا تكرار: المعرّفُ مفتاحٌ ودمجُ
 /// HLC محايدُ التكرار)، ويسجّل ما جُلب. ثم الديونُ المُشار إليها إن لزم.
 ///
 /// النتيجة: `loaded` · `offline` (لم يُسأل الخادم) · `failed` · `unsupported`
@@ -384,19 +384,34 @@ Future<RangeLoadResult> ensureMoneyMonthsLoaded(
       final months = byEntity[e];
       if (months == null || months.isEmpty) continue;
       months.sort();
-      final res = await _fetch(ctx, fetcher, e, '${months.first}-01',
-          monthEndYmd(months.last));
-      if (ctx.isStaleEpoch) return RangeLoadResult.failed;
-      if (res != RangeLoadResult.loaded) return res;
-      // كلُّ أشهر الامتداد جُلبت (لا الناقصةُ وحدَها) — تُسجَّل كلُّها.
-      final span = monthsIn((first: months.first, last: months.last));
-      markMoneyMonthsFetched(ctx, e, span);
-      // H5 — ما جُلب لا يُعاد إخلاؤه 24 ساعة.
-      try {
-        pinMonthsFromEviction(ctx.db, e, span);
-      } catch (_) {/* أفضلُ جهد */}
-      _clearEvicted(ctx, e, span);
-      markWindowMonthsFetched(ctx.db, e, span); // T1: كلا الفهرسين + المجلوبة
+      var start = 0;
+      while (start < months.length) {
+        var end = start + 1;
+        while (end < months.length &&
+            months[end] == _nextMonth(months[end - 1])) {
+          end++;
+        }
+        final span = months.sublist(start, end);
+        final res = await _fetch(
+          ctx,
+          fetcher,
+          e,
+          '${span.first}-01',
+          monthEndYmd(span.last),
+        );
+        if (ctx.isStaleEpoch) return RangeLoadResult.failed;
+        if (res != RangeLoadResult.loaded) return res;
+        markMoneyMonthsFetched(ctx, e, span);
+        // H5 — ما جُلب لا يُعاد إخلاؤه 24 ساعة.
+        try {
+          pinMonthsFromEviction(ctx.db, e, span);
+        } catch (_) {
+          /* أفضلُ جهد */
+        }
+        _clearEvicted(ctx, e, span);
+        markWindowMonthsFetched(ctx.db, e, span);
+        start = end;
+      }
     }
     try {
       moneyMonthsFetchedHook?.call(cov.missing
@@ -406,7 +421,8 @@ Future<RangeLoadResult> ensureMoneyMonthsLoaded(
         ..sort());
     } catch (_) {}
     // الديونُ المُشار إليها — بعد السجلات والتركيبات (الإشاراتُ منها).
-    if (!hasFullHistory(ctx)) {
+    final floor = '${getMetaValue(ctx.db, 'sync.window.floor.v1') ?? ''}';
+    if (!hasFullHistory(ctx) || floor.isNotEmpty) {
       final upTo = '${getMetaValue(ctx.db, kDebtsHistoryUpToKey) ?? ''}';
       if (upTo.compareTo(m.last) < 0 && _debtRefsMissing(ctx, m)) {
         final res =
