@@ -33,6 +33,7 @@ import '../../core/error_log.dart' show recordError;
 import '../../core/widgets/locked_field.dart' show kReviewLockedMsg;
 import '../../core/widgets/fast_pick_sheet.dart' show showFastPickSheet;
 import '../../core/widgets/desktop_choice_picker.dart';
+import '../../core/widgets/mobile_choice_picker.dart';
 import 'record_entry_pins.dart';
 import '../../core/locked_services.dart'
     show isDocumentationOnly, kVariablePriceServices, visibleServices;
@@ -78,6 +79,8 @@ import '../settings/analyses3.dart' show triAnalysesEnabled, triAnalysesPrice;
 import 'analysis_actions.dart' show passTriGate;
 import '../staff/staff_gate.dart' show gateStaff;
 import '../../core/widgets/app_toast.dart' show showAppToast;
+
+part 'mobile_visit_form.dart';
 
 /// m399: adapt a name/phone UI selection to an exact registry id. Suggestions
 /// from old financial rows have no id: never turn their first name match into
@@ -303,12 +306,8 @@ String _enDate(String iso) => iso.replaceAll('-', '/');
 /// يفتح نموذج الإدخال الكامل كورقة سفلية (بديل تبويب الرئيسية القديم بكل
 /// خياراته). يُستدعى من زر «+» في الصدفة ومن مسارات «إضافة زيارة».
 ///
-/// م94 — الهوية البصرية توأم ورقة «الزيارة السريعة» في بطاقة المريض
-/// حرفياً (quick_visit_sheet): سطحٌ بزوايا 22 وإطار ذهبي شفاف، مقبض
-/// 38×4، ترويسة عنوان/سطر فرعي + زر حاسبة ذهبي 40×40، تمريرة خارجية
-/// واحدة تعانق المحتوى، وزر «حفظ الزيارة» الحبي داخل المحتوى — مع سقف
-/// ارتفاعٍ 90٪ يمنع عودة قصّ ما قبل 92 (هذا النموذج أطول من نموذج
-/// الزيارة السريعة).
+/// الهاتف: غلاف ثابت داخل المنطقة الآمنة؛ تتقلص مساحة المحتوى وحدها
+/// عند ظهور الكيبورد، مع ترويسة وذيل حفظ خارج التمرير.
 Future<void> openAddRecordSheet(
   BuildContext context, {
   Map<String, Object?>? editEntry,
@@ -325,7 +324,7 @@ Future<void> openAddRecordSheet(
   // نسخة الكمبيوتر: بدل الدرج الجانبي الضيق، يُضبط لوح «زيارة جديدة»
   // المرسى في DesktopShell (يدفع مساحة العمل للأعلى بتخطيطٍ أفقي متعدد
   // الأعمدة) — لا حوارٌ ولا overlay. النموذج نفسه بكل حقوله ومنطقه حرفياً؛
-  // الإغلاق يعيد المزود إلى null. مسار الهاتف أدناه لا يتغير بحرف.
+  // الإغلاق يعيد المزود إلى null. للهاتف غلافه الثابت أدناه.
   if (isDesktopUi(context)) {
     ProviderScope.containerOf(
       context,
@@ -340,81 +339,38 @@ Future<void> openAddRecordSheet(
   }
   return showModalBottomSheet<void>(
     context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
     sheetAnimationStyle: const AnimationStyle(
       duration: Duration(milliseconds: 180),
       reverseDuration: Duration(milliseconds: 150),
     ),
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (sheetCtx) {
-      final media = MediaQuery.of(sheetCtx);
-      return Padding(
-        // رفع الورقة فوق لوحة المفاتيح (توأم الزيارة السريعة).
-        padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: media.size.height * 0.9),
-          child: Material(
-            color: GlassColors.of(context).surface,
-            clipBehavior: Clip.antiAlias,
-            shape: RoundedRectangleBorder(
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(26),
-              ),
-              side: BorderSide(
-                color: (GlassColors.active(context)
-                    ? GlassColors.of(context).gold.withValues(alpha: .32)
-                    : const Color.fromRGBO(201, 162, 75, .32)),
-                width: 1,
-              ),
-            ),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: const Alignment(0, .18),
-                  colors: [
-                    GlassColors.of(context).brand600.withValues(alpha: .045),
-                    GlassColors.of(context).surface.withValues(alpha: 0),
-                  ],
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // مقبض الورقة.
-                      Center(
-                        child: Container(
-                          width: 42,
-                          height: 4.5,
-                          margin: const EdgeInsets.only(bottom: 12),
-                          decoration: BoxDecoration(
-                            color: GlassColors.of(context).line,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                        ),
-                      ),
-                      // النموذج الكامل — ترويسته داخلية.
-                      AddRecordScreen(
-                        compact: true,
-                        editEntry: editEntry,
-                        editKind: editKind,
-                        editDebt: editDebt,
-                        initialDate: initialDate,
-                        onSaved: () => Navigator.of(sheetCtx).pop(),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+    builder: (sheetCtx) => SizedBox(
+      // A stable shell: the keyboard resizes the Scaffold body, never its top.
+      height: MediaQuery.sizeOf(sheetCtx).height * .96,
+      child: Material(
+        key: const Key('mobile-visit-sheet'),
+        color: GlassColors.of(sheetCtx).surface,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          side: BorderSide(color: GlassColors.of(sheetCtx).line, width: .8),
+        ),
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          resizeToAvoidBottomInset: true,
+          body: AddRecordScreen(
+            compact: true,
+            editEntry: editEntry,
+            editKind: editKind,
+            editDebt: editDebt,
+            initialDate: initialDate,
+            onSaved: () => Navigator.of(sheetCtx).pop(),
           ),
         ),
-      );
-    },
+      ),
+    ),
   );
 }
 
@@ -472,6 +428,8 @@ class AddRecordScreen extends ConsumerStatefulWidget {
 
 class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   bool _saving = false;
+
+  void _updatePhone(VoidCallback change) => setState(change);
   @override
   void initState() {
     super.initState();
@@ -482,9 +440,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         _captureVisitSelection(
           originalId: '${widget.editEntry!['patient_id'] ?? ''}',
         );
-        // Hidden in edit mode: preserve original row evidence, never invent a
-        // new-patient candidate for a field the user cannot see.
+        // Preserve the original evidence; editing never generates a new code.
         _originalFileCode = '${_selectedRow?['file_code'] ?? ''}'.trim();
+        if (widget.compact && !widget.horizontal) {
+          setState(() {}); // The phone shows the captured code read-only.
+        }
       } else {
         // بند 4 — بلا setState: المتحكّمُ يُحدّث حقلَ الرقمِ ذاتياً،
         // وغلافُ setState هنا كان يفرض إعادةَ بناءٍ كاملةً ثانيةً لحظةَ
@@ -1655,6 +1615,14 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       );
     }
 
+    if (widget.compact) {
+      return _phoneBody(
+        clinics: clinics, services: services, payments: payments, config: config,
+        cur: cur, pros: pros, prosNet: prosNet, prosPctLive: prosPctLive,
+        prosDocShare: prosDocShare, prosClinShare: prosClinShare,
+      );
+    }
+
     // م94 — المضغوط (ورقة الإدخال): قائمة منكمشة بلا تمرير ذاتي — التمرير
     // كله للتمريرة الخارجية الواحدة في الورقة (توأم الزيارة السريعة)،
     // وبلا حشوة جانبية (الورقة توفّر 16 من الجانبين).
@@ -2760,7 +2728,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       hintStyle: TextStyle(
         height: 1.2,
         fontSize: 13.5,
-        color: GlassColors.of(context).faint,
+        color: GlassColors.of(context).mut,
       ),
     );
 
@@ -2770,11 +2738,15 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           floatingLabelBehavior: FloatingLabelBehavior.always,
           floatingLabelStyle: TextStyle(
             height: 1.2,
-            fontSize: 13.5,
+            // Flutter scales the floating outline label to 75%: 16 → 12,
+            // matching the labels drawn around the identity row.
+            fontSize: 16,
             fontWeight: FontWeight.w800,
             color: GlassColors.of(context).brandText,
           ),
-          isDense: true,
+          // A dense decorator may paint a 26–35px outline inside a 44px
+          // widget. The standard minimum fills the constrained 44px frame.
+          isDense: false,
           constraints: const BoxConstraints(minHeight: 44, maxHeight: 44),
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 12,
@@ -2786,46 +2758,58 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       isDense:true,filled:false,border:InputBorder.none,enabledBorder:InputBorder.none,focusedBorder:InputBorder.none,
       constraints:const BoxConstraints(minHeight:44,maxHeight:44),
       contentPadding:const EdgeInsets.symmetric(horizontal:12,vertical:10),
-      hintStyle:TextStyle(height:1.2,fontSize:13.5,color:GlassColors.of(context).faint),
+      hintStyle:TextStyle(height:1.2,fontSize:13.5,color:GlassColors.of(context).mut),
     );
-    Widget identityBox(String label, Widget child) => SizedBox(
-      height: 44,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: GlassColors.of(context).surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: GlassColors.of(context).line,
-                  width: .85,
-                ),
-              ),
-              child: child,
-            ),
-          ),
-          PositionedDirectional(
-            start: 12,
-            top: -8,
-            child: ColoredBox(
-              color: GlassColors.of(context).surface,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    height: 1.2,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: GlassColors.of(context).brandText,
+    Widget identityBox(String label, Widget child) => Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      includeSemantics: false,
+      child: Builder(
+        builder: (fieldContext) {
+          final focused = Focus.of(fieldContext).hasFocus;
+          return SizedBox(
+            height: 44,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: GlassColors.of(context).surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: focused
+                            ? GlassColors.of(context).brandText
+                            : GlassColors.of(context).line,
+                        width: focused ? 1.5 : .85,
+                      ),
+                    ),
+                    child: child,
                   ),
                 ),
-              ),
+                PositionedDirectional(
+                  start: 12,
+                  top: -8,
+                  child: ColoredBox(
+                    color: GlassColors.of(context).surface,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          height: 1.2,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: GlassColors.of(context).brandText,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
+          );
+        },
       ),
     );
 
@@ -2863,7 +2847,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                   style: TextStyle(
                     height: 1.2,
                     fontSize: 14,
-                    color: value.isEmpty ? GlassColors.of(context).faint : null,
+                    color: value.isEmpty ? GlassColors.of(context).mut : null,
                   ),
                 ),
               ),
@@ -3527,7 +3511,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
