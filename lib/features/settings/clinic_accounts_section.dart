@@ -327,7 +327,8 @@ class _PermissionsDialog extends StatefulWidget {
 
 class _PermissionsDialogState extends State<_PermissionsDialog> {
   late bool _patients = widget.initial.patientsRecords;
-  late bool _xrays = widget.initial.xrays;
+  // الأشعة تبقى مغلقة إلى أن يُراجع عامل تخزين الصور الخارجي.
+  final bool _xrays = false;
   late bool _finance = widget.initial.finance;
 
   @override
@@ -352,7 +353,8 @@ class _PermissionsDialogState extends State<_PermissionsDialog> {
             key: const Key('ca-permission-xrays'),
             value: _xrays,
             title: const Text('الأشعة'),
-            onChanged: (v) => setState(() => _xrays = v == true),
+            subtitle: const Text('غير متاح حتى تأمين خدمة الصور'),
+            onChanged: null,
           ),
           CheckboxListTile(
             key: const Key('ca-permission-finance'),

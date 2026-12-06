@@ -43,6 +43,7 @@ class _FakeApi implements ClinicAccountsApi {
   Object? listError;
   final revoked = <String>[];
   final created = <Map<String, Object?>>[];
+  final updatedPermissions = <String, ClinicPermissions>{};
 
   @override
   Future<List<ClinicAccount>> list() async {
@@ -72,7 +73,12 @@ class _FakeApi implements ClinicAccountsApi {
   Future<void> updateClinics(String userId, List<String> clinics) async {}
   @override
   Future<void> updatePermissions(
-      String userId, ClinicPermissions permissions) async {}
+    String userId,
+    ClinicPermissions permissions,
+  ) async {
+    updatedPermissions[userId] = permissions;
+  }
+
   @override
   Future<void> revoke(String userId) async => revoked.add(userId);
   @override
@@ -205,6 +211,39 @@ void main() {
       await tester.tap(find.text('إيقاف'));
       await tester.pumpAndSettle();
       expect(api.revoked, ['u1']);
+    });
+
+    testWidgets('الأشعة غير متاحة والحفظ يبقي الصلاحية مغلقة', (tester) async {
+      final api = _FakeApi();
+      api.members = [
+        ClinicAccount(
+          userId: 'u1',
+          email: 'a@clinic.ly',
+          label: 'استقبال 1',
+          role: 'clinic',
+          active: true,
+          clinics: const ['عيادة 1'],
+          permissions: const ClinicPermissions(xrays: true),
+        ),
+      ];
+      await tester.pumpWidget(section(api));
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('ca-menu-u1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('صلاحيات القراءة'));
+      await tester.pumpAndSettle();
+
+      final xrays = tester.widget<CheckboxListTile>(
+        find.byKey(const Key('ca-permission-xrays')),
+      );
+      expect(xrays.value, isFalse);
+      expect(xrays.onChanged, isNull);
+      expect(find.text('غير متاح حتى تأمين خدمة الصور'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('ca-permissions-save')));
+      await tester.pumpAndSettle();
+      expect(api.updatedPermissions['u1']?.xrays, isFalse);
     });
 
     testWidgets('إنشاء حساب: تحقّقٌ محلي ثم إرسال البريد والدور والعيادات', (
