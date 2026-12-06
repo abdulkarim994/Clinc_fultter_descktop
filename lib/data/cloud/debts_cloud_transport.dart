@@ -18,10 +18,12 @@
 /// الترويسات ونفسُ إعادةِ المحاولة مرّةً عند 401 ونفسُ فكِّ UTF-8.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../sync/transport.dart' show PatientSearchCancellation;
 import 'supabase_transport.dart' show SupabaseTransport, TransportException;
 
 /// حالاتُ الدَّين كما يكتبها التطبيق (`debt_actions.recomputeDebts`):
@@ -58,15 +60,15 @@ class DebtsCloudQuery {
   final int limit;
 
   Map<String, Object?> toRpcParams() => {
-        'p_q': _nz(q),
-        'p_from': _nz(from),
-        'p_to': _nz(to),
-        'p_status': _nz(status),
-        'p_clinic': _nz(clinic),
-        'p_after_date': afterId == null ? null : (afterDate ?? ''),
-        'p_after_id': _nz(afterId),
-        'p_limit': limit,
-      };
+    'p_q': _nz(q),
+    'p_from': _nz(from),
+    'p_to': _nz(to),
+    'p_status': _nz(status),
+    'p_clinic': _nz(clinic),
+    'p_after_date': afterId == null ? null : (afterDate ?? ''),
+    'p_after_id': _nz(afterId),
+    'p_limit': limit,
+  };
 
   static String? _nz(String? s) {
     final t = (s ?? '').trim();
@@ -105,9 +107,29 @@ class DebtCloudRow {
   static String _s(Object? v) => v == null ? '' : '$v';
 
   factory DebtCloudRow.fromJson(Map<String, Object?> j) {
+    final id = j['id'];
+    if (id is! String || id.trim().isEmpty) {
+      throw const FormatException('Invalid debt row identity');
+    }
+    // Legacy patient IDs may be absent/blank. Do not discard those debt rows,
+    // stringify structured values, or change the established numeric decoder.
+    for (final key in const [
+      'patient_name',
+      'patient_id',
+      'file_code',
+      'clinic_id',
+      'date',
+      'status',
+      'type',
+    ]) {
+      final value = j[key];
+      if (value != null && value is! String) {
+        throw const FormatException('Invalid debt row text field');
+      }
+    }
     final fc = _s(j['file_code']).trim();
     return DebtCloudRow(
-      id: _s(j['id']),
+      id: id,
       patientName: _s(j['patient_name']),
       patientId: _s(j['patient_id']),
       fileCode: fc.isEmpty ? null : fc,
@@ -175,8 +197,17 @@ abstract interface class DebtsCloudSearchTransport {
   Future<List<DebtCloudRow>> searchDebts(DebtsCloudQuery query);
 }
 
+/// Optional capability: cancellation belongs to this search, not its client.
+abstract interface class CancellableDebtsCloudSearchTransport {
+  Future<List<DebtCloudRow>> searchDebtsCancellable(
+    DebtsCloudQuery query,
+    PatientSearchCancellation cancellation,
+  );
+}
+
 /// ناقلُ `search_debts` الحقيقيّ.
-class SupabaseDebtsCloudSearch implements DebtsCloudSearchTransport {
+class SupabaseDebtsCloudSearch
+    implements DebtsCloudSearchTransport, CancellableDebtsCloudSearchTransport {
   SupabaseDebtsCloudSearch({
     required this.baseUrl,
     required this.anonKey,
@@ -204,26 +235,71 @@ class SupabaseDebtsCloudSearch implements DebtsCloudSearchTransport {
   final Duration timeout;
 
   /// نسخةٌ من `SupabaseTransport._rpc` سلوكاً (الترويسات · 401 مرّةً · UTF-8).
-  Future<Object?> _rpc(String fn, Map<String, Object?> params) async {
-    Future<http.Response> call(String? token) => _http
-        .post(
-          Uri.parse('$baseUrl/rest/v1/rpc/$fn'),
-          headers: {
-            'apikey': anonKey,
-            'Content-Type': 'application/json',
-            if (token != null && token.isNotEmpty)
-              'Authorization': 'Bearer $token',
-          },
-          body: jsonEncode(params),
-        )
-        .timeout(timeout);
+  Future<Object?> _rpc(
+    String fn,
+    Map<String, Object?> params, {
+    PatientSearchCancellation? cancellation,
+  }) async {
+    final uri = Uri.parse('$baseUrl/rest/v1/rpc/$fn');
+    void checkActive() {
+      if (cancellation?.isCancelled ?? false) {
+        throw http.RequestAbortedException(uri);
+      }
+    }
 
-    var res = await call(await accessToken());
+    Future<T> whileActive<T>(Future<T> work) async {
+      if (cancellation == null) return work;
+      final result = await Future.any<T>([
+        work,
+        cancellation.whenCancelled.then<T>((_) {
+          throw http.RequestAbortedException(uri);
+        }),
+      ]);
+      checkActive();
+      return result;
+    }
+
+    Future<http.Response> call(String? token) async {
+      checkActive();
+      // Every HTTP attempt owns its deadline signal, including legacy callers.
+      // A timeout must not cancel a caller's token or any concurrent request.
+      final timedOut = Completer<void>();
+      final abortTrigger = cancellation == null
+          ? timedOut.future
+          : Future.any<void>([timedOut.future, cancellation.whenCancelled]);
+      final request =
+          http.AbortableRequest('POST', uri, abortTrigger: abortTrigger)
+            ..headers.addAll({
+              'apikey': anonKey,
+              'Content-Type': 'application/json',
+              if (token != null && token.isNotEmpty)
+                'Authorization': 'Bearer $token',
+            })
+            ..bodyBytes = utf8.encode(jsonEncode(params));
+      Future<http.Response> send() async =>
+          http.Response.fromStream(await _http.send(request));
+      return whileActive(
+        send().timeout(
+          timeout,
+          onTimeout: () {
+            timedOut.complete();
+            throw TimeoutException('Debt search request timed out', timeout);
+          },
+        ),
+      );
+    }
+
+    checkActive();
+    final token = await whileActive(accessToken());
+    var res = await call(token);
+    checkActive();
     if (res.statusCode == 401 && onUnauthorized != null) {
-      final fresh = await onUnauthorized!();
+      final fresh = await whileActive(onUnauthorized!());
+      checkActive();
       if (fresh != null && fresh.isNotEmpty) res = await call(fresh);
     }
-    final body = utf8.decode(res.bodyBytes, allowMalformed: true);
+    checkActive();
+    final body = utf8.decode(res.bodyBytes);
     if (res.statusCode >= 400) {
       String msg = body;
       try {
@@ -236,27 +312,51 @@ class SupabaseDebtsCloudSearch implements DebtsCloudSearchTransport {
   }
 
   @override
-  Future<List<DebtCloudRow>> searchDebts(DebtsCloudQuery query) async {
-    final data = await _rpc('search_debts', query.toRpcParams());
-    if (data is! List) return const [];
-    return [
-      for (final e in data)
-        if (e is Map) DebtCloudRow.fromJson(e.cast<String, Object?>()),
-    ];
+  Future<List<DebtCloudRow>> searchDebts(DebtsCloudQuery query) =>
+      _search(query);
+
+  @override
+  Future<List<DebtCloudRow>> searchDebtsCancellable(
+    DebtsCloudQuery query,
+    PatientSearchCancellation cancellation,
+  ) => _search(query, cancellation: cancellation);
+
+  Future<List<DebtCloudRow>> _search(
+    DebtsCloudQuery query, {
+    PatientSearchCancellation? cancellation,
+  }) async {
+    final data = await _rpc(
+      'search_debts',
+      query.toRpcParams(),
+      cancellation: cancellation,
+    );
+    if (data is! List) {
+      throw const FormatException('Expected a debt search row list');
+    }
+    final rows = <DebtCloudRow>[];
+    for (final value in data) {
+      if (value is! Map<String, Object?>) {
+        throw const FormatException('Expected a debt search row object');
+      }
+      rows.add(DebtCloudRow.fromJson(value));
+    }
+    return rows;
   }
 }
 
 /// ناقلٌ واحدٌ لكلِّ `SupabaseTransport` (لا عميلَ HTTP جديدٌ لكلِّ بحث).
-final Expando<SupabaseDebtsCloudSearch> _adapters =
-    Expando('ف4/ناقل-بحث-الديون');
+final Expando<SupabaseDebtsCloudSearch> _adapters = Expando(
+  'ف4/ناقل-بحث-الديون',
+);
 
 /// يحلّ ناقلَ البحث من ناقل المزامنة: المزيَّفُ الذي ينفّذ العقدَ بنفسه، أو
 /// محوِّلٌ فوق `SupabaseTransport`. `null` = لا قناةَ سحابية (أوفلاين/اختبار).
 DebtsCloudSearchTransport? debtsCloudSearchFor(Object? transport) {
   if (transport is DebtsCloudSearchTransport) return transport;
   if (transport is SupabaseTransport) {
-    return _adapters[transport] ??=
-        SupabaseDebtsCloudSearch.fromTransport(transport);
+    return _adapters[transport] ??= SupabaseDebtsCloudSearch.fromTransport(
+      transport,
+    );
   }
   return null;
 }

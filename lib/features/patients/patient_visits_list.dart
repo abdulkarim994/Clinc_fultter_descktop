@@ -17,6 +17,9 @@ class PatientVisitsList extends StatelessWidget {
     required this.contexts,
     required this.fullCount,
     required this.pageError,
+    this.contextError,
+    this.isLoadingContexts = false,
+    this.onRetryContexts,
     this.isUnavailable = false,
     required this.isLoading,
     required this.isLoadingMore,
@@ -33,6 +36,9 @@ class PatientVisitsList extends StatelessWidget {
   final Map<PatientVisitKey, PatientVisitContext> contexts;
   final int fullCount;
   final Object? pageError;
+  final Object? contextError;
+  final bool isLoadingContexts;
+  final Future<void> Function()? onRetryContexts;
   final bool isUnavailable;
   final bool isLoading;
   final bool isLoadingMore;
@@ -95,6 +101,33 @@ class PatientVisitsList extends StatelessWidget {
             ),
           ),
         ),
+        if (contextError != null)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(
+                children: [
+                  const Text(
+                    'تعذّر تحميل تفاصيل الزيارات المرتبطة؛ السجلات باقية دون تسميات غير مؤكدة.',
+                    key: Key('pp-visits-context-error'),
+                    textAlign: TextAlign.center,
+                  ),
+                  if (onRetryContexts case final retry?)
+                    TextButton(
+                      key: const Key('pp-visit-context-retry'),
+                      onPressed: isLoadingContexts
+                          ? null
+                          : () => unawaited(retry()),
+                      child: Text(
+                        isLoadingContexts
+                            ? 'جارٍ التحميل…'
+                            : 'إعادة تحميل التفاصيل',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
         if (items.isNotEmpty)
           SliverList(
             delegate: SliverChildBuilderDelegate((context, index) {
@@ -105,7 +138,24 @@ class PatientVisitsList extends StatelessWidget {
               );
               return KeyedSubtree(
                 key: ValueKey<PatientVisitKey>(visitKey),
-                child: itemBuilder(context, item, index, contexts[visitKey]),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    itemBuilder(context, item, index, contexts[visitKey]),
+                    if (!contexts.containsKey(visitKey))
+                      const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        child: Text(
+                          'تفاصيل الربط ورقم الدفعة غير متاحة حالياً.',
+                          key: Key('pp-visit-context-unavailable'),
+                          style: TextStyle(fontSize: 11),
+                        ),
+                      ),
+                  ],
+                ),
               );
             }, childCount: items.length),
           )
@@ -128,7 +178,7 @@ class PatientVisitsList extends StatelessWidget {
         child: Column(
           children: [
             const Text(
-              'تعذّر التحقق من نطاق هذا الملف؛ الزيارات غير متاحة حالياً.',
+              'تعذّر التحقق من نطاق هذا الملف؛ تحقّق من الحساب وصلاحية العيادة وسجل المريض ثم أعد فتح الملف.',
               key: Key('pp-visit-unavailable'),
               textAlign: TextAlign.center,
             ),

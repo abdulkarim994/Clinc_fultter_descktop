@@ -8,7 +8,7 @@
 ///  * العيادة: `clinic_id` وإلا `payload.clinic`.
 ///  * الترتيب: التاريخُ تنازلاً ثم المعرّفُ تصاعداً، والـkeyset بالزوج.
 ///  * الحدّ: يُقصّ إلى 1..50.
-///  * رقمُ الملف: من صفِّ مريضٍ بالمعرّف (`patient_id`) وإلا بالاسم.
+///  * رقمُ الملف: من صفِّ مريضٍ حيٍّ بالمعرّف (`patient_id`) فقط، لا بالاسم.
 ///
 /// [failWith] يجعله يرمي (محاكاةُ تعذُّر الشبكة)، و[gate] يؤخّر الردَّ حتى
 /// يُكمَل (لاختبار إسقاطِ الردود القديمة) — و[calls] عدّادُ النداءات.
@@ -17,18 +17,20 @@ library;
 import 'dart:async';
 
 import '../../core/utils/ar_normalize.dart' show normAr;
+import '../sync/transport.dart' show PatientSearchCancellation;
 import 'debts_cloud_transport.dart';
 
-class FakeDebtsCloudSearch implements DebtsCloudSearchTransport {
+class FakeDebtsCloudSearch
+    implements DebtsCloudSearchTransport, CancellableDebtsCloudSearchTransport {
   FakeDebtsCloudSearch({
     List<FakeServerDebt> debts = const [],
     List<Map<String, Object?>> patients = const [],
-  })  : debts = [...debts],
-        patients = [...patients];
+  }) : debts = [...debts],
+       patients = [...patients];
 
   final List<FakeServerDebt> debts;
 
-  /// حمولاتُ صفوفِ `patients` (`id` · `name` · `file_code`).
+  /// حمولاتُ صفوفِ `patients` (`id` · `name` · `file_code` · `_deleted` اختياري).
   final List<Map<String, Object?>> patients;
 
   Object? failWith;
@@ -37,7 +39,35 @@ class FakeDebtsCloudSearch implements DebtsCloudSearchTransport {
   final List<DebtsCloudQuery> seen = [];
 
   @override
-  Future<List<DebtCloudRow>> searchDebts(DebtsCloudQuery query) async {
+  Future<List<DebtCloudRow>> searchDebts(DebtsCloudQuery query) =>
+      _search(query);
+
+  @override
+  Future<List<DebtCloudRow>> searchDebtsCancellable(
+    DebtsCloudQuery query,
+    PatientSearchCancellation cancellation,
+  ) async {
+    void checkActive() {
+      if (cancellation.isCancelled) {
+        throw StateError('Debt search cancelled');
+      }
+    }
+
+    checkActive();
+    // Dispatch through the legacy virtual method so existing fake subclasses
+    // retain their behavior. The base legacy method uses a private implementation,
+    // not this capability, so overrides may safely delegate to super.
+    final rows = await Future.any<List<DebtCloudRow>>([
+      searchDebts(query),
+      cancellation.whenCancelled.then<List<DebtCloudRow>>((_) {
+        throw StateError('Debt search cancelled');
+      }),
+    ]);
+    checkActive();
+    return rows;
+  }
+
+  Future<List<DebtCloudRow>> _search(DebtsCloudQuery query) async {
     calls++;
     seen.add(query);
     final g = gate;
@@ -68,32 +98,39 @@ class FakeDebtsCloudSearch implements DebtsCloudSearchTransport {
           : '${p['clinic'] ?? ''}'.trim();
       if (clinic.isNotEmpty && cl != clinic) continue;
       final total = safeDebtNum(
-          p['totalAmount'] ?? p['total_amount'] ?? p['total']);
+        p['totalAmount'] ?? p['total_amount'] ?? p['total'],
+      );
       final paid = safeDebtNum(p['paidAmount'] ?? p['paid_amount']);
       final remaining = p.containsKey('remaining')
           ? safeDebtNum(p['remaining'])
           : ((total - paid) > 0 ? total - paid : 0);
       final st = effectiveDebtStatus(
-          status: p['status'], total: total, paid: paid, remaining: remaining);
+        status: p['status'],
+        total: total,
+        paid: paid,
+        remaining: remaining,
+      );
       if (status == kDebtStatusOpen) {
         if (st == 'paid') continue;
       } else if (status.isNotEmpty && st != status) {
         continue;
       }
       final pid = '${p['patient_id'] ?? ''}';
-      rows.add(DebtCloudRow(
-        id: d.id,
-        patientName: name,
-        patientId: pid,
-        fileCode: _fileCode(pid, name),
-        clinic: cl,
-        date: date,
-        total: total,
-        paid: paid,
-        remaining: remaining,
-        status: st,
-        type: '${p['type'] ?? ''}',
-      ));
+      rows.add(
+        DebtCloudRow(
+          id: d.id,
+          patientName: name,
+          patientId: pid,
+          fileCode: _fileCode(pid),
+          clinic: cl,
+          date: date,
+          total: total,
+          paid: paid,
+          remaining: remaining,
+          status: st,
+          type: '${p['type'] ?? ''}',
+        ),
+      );
     }
     rows.sort((a, b) {
       final c = b.date.compareTo(a.date);
@@ -119,26 +156,15 @@ class FakeDebtsCloudSearch implements DebtsCloudSearchTransport {
     return s.length > 10 ? s.substring(0, 10) : s;
   }
 
-  String? _fileCode(String pid, String name) {
-    Map<String, Object?>? hit;
-    if (pid.isNotEmpty) {
-      for (final p in patients) {
-        if ('${p['id'] ?? ''}' == pid) {
-          hit = p;
-          break;
-        }
+  String? _fileCode(String pid) {
+    if (pid.isEmpty) return null;
+    for (final p in patients) {
+      if (p['_deleted'] != true && p['id'] == pid) {
+        final fc = '${p['file_code'] ?? ''}'.trim();
+        return fc.isEmpty ? null : fc;
       }
     }
-    if (hit == null) {
-      for (final p in patients) {
-        if ('${p['name'] ?? ''}'.trim() == name.trim()) {
-          hit = p;
-          break;
-        }
-      }
-    }
-    final fc = '${hit?['file_code'] ?? ''}'.trim();
-    return fc.isEmpty ? null : fc;
+    return null;
   }
 }
 

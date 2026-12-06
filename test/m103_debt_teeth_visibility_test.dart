@@ -87,6 +87,9 @@ void main() {
       warnIfMissed: false,
     );
     await settle(tester);
+    // Audit/history writes invalidate the opening page. Wait for its fenced
+    // asynchronous reload before asserting rendered teeth or opening actions.
+    await tester.pumpAndSettle();
   }
 
   /// إنشاء معالجة دَينية بأسنان عبر مسار الحفظ الحقيقي نفسه (ما تستدعيه

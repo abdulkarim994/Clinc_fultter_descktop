@@ -19,6 +19,13 @@ import 'patients_logic.dart'
         rowMatchesIdentity,
         treatmentCards;
 
+/// Validates the live database, owner, registry, revision and membership without
+/// materializing visit history. Revalidate after awaits and before publishing.
+void assertPatientProfileReadScope(
+  Repositories repos,
+  PatientReadScope scope,
+) => _assertFresh(repos, scope);
+
 /// Explicitly loads all local rows required by profile actions. This must not
 /// be called from a widget build or summary/header calculation.
 MoneyTables readProfileActionTables(
@@ -33,6 +40,26 @@ MoneyTables readProfilePrintTables(
   Repositories repos,
   PatientReadScope scope,
 ) => _readProfileTables(repos, scope);
+
+/// Determines identity from the complete permitted local action range, never
+/// from a visit page or the aggregate candidate. Call only on explicit actions.
+/// [tables], when supplied, must be the result of [readProfileActionTables] or
+/// [readProfilePrintTables] for this same scope, not page rows.
+String readProfileEffectiveIdentity(
+  Repositories repos,
+  PatientReadScope scope, {
+  MoneyTables? tables,
+}) {
+  final allowed = _assertScope(repos, scope);
+  final local = tables ?? _readProfileTables(repos, scope);
+  final identity = _effectiveIdentity(scope.identity, [
+    ...local.records,
+    ...local.prosthetics,
+    ...local.debts,
+  ], _identityResolver(repos, allowed));
+  assertPatientProfileReadScope(repos, scope);
+  return identity;
+}
 
 /// Repository-bound feature reads. The scope intentionally contains an opaque
 /// database identity, not a [Repositories] reference, so explicit treatment
@@ -102,12 +129,14 @@ class PatientVisitPageSession extends ChangeNotifier {
   bool _hasMore = false;
   bool _isLoading = false;
   bool _isLoadingMore = false;
+  bool _isLoadingContexts = false;
   bool _disposed = false;
   int _generation = 0;
   Object? _pageError;
   Object? _contextError;
   Future<void>? _initialFlight;
   Future<void>? _moreFlight;
+  Future<void>? _contextFlight;
 
   PatientReadScope get scope => _scope;
   List<Row> get items => List<Row>.unmodifiable(_items);
@@ -116,6 +145,7 @@ class PatientVisitPageSession extends ChangeNotifier {
   bool get hasMore => _hasMore;
   bool get isLoading => _isLoading;
   bool get isLoadingMore => _isLoadingMore;
+  bool get isLoadingContexts => _isLoadingContexts;
   Object? get pageError => _pageError;
   Object? get contextError => _contextError;
 
@@ -123,6 +153,7 @@ class PatientVisitPageSession extends ChangeNotifier {
   /// started or awaited here.
   Future<void> loadInitial() {
     if (_disposed) return Future<void>.value();
+    if (!_accept(_scope, _generation)) return Future<void>.value();
     final running = _initialFlight;
     if (running != null) return running;
     _items.clear();
@@ -144,6 +175,7 @@ class PatientVisitPageSession extends ChangeNotifier {
   /// intact so the same action can safely retry.
   Future<void> loadMore() {
     if (_disposed || !_hasMore || _isLoading) return Future<void>.value();
+    if (!_accept(_scope, _generation)) return Future<void>.value();
     final running = _moreFlight;
     if (running != null) return running;
     final cursor = _cursor;
@@ -154,6 +186,32 @@ class PatientVisitPageSession extends ChangeNotifier {
     _moreFlight = flight;
     return flight.whenComplete(() {
       if (identical(_moreFlight, flight)) _moreFlight = null;
+    });
+  }
+
+  /// Retries only missing contexts for stable loaded keys, in batches of at
+  /// most 20. Does not reread pages or infer labels from partial history.
+  Future<void> retryContexts() {
+    if (_disposed) return Future<void>.value();
+    final running = _contextFlight;
+    if (running != null) return running;
+    if (_isLoading || _isLoadingMore || !_accept(_scope, _generation)) {
+      return Future<void>.value();
+    }
+    final keys = _missingContextKeys();
+    if (keys.isEmpty) return Future<void>.value();
+    final scope = _scope;
+    final generation = _generation;
+    _isLoadingContexts = true;
+    _notify();
+    final flight = _loadContexts(scope, generation, keys);
+    _contextFlight = flight;
+    return flight.whenComplete(() {
+      if (identical(_contextFlight, flight)) _contextFlight = null;
+      if (_accept(scope, generation)) {
+        _isLoadingContexts = false;
+        _notify();
+      }
     });
   }
 
@@ -171,8 +229,10 @@ class PatientVisitPageSession extends ChangeNotifier {
     _contextError = null;
     _isLoading = false;
     _isLoadingMore = false;
+    _isLoadingContexts = false;
     _initialFlight = null;
     _moreFlight = null;
+    _contextFlight = null;
     _notify();
   }
 
@@ -182,6 +242,7 @@ class PatientVisitPageSession extends ChangeNotifier {
     PatientVisitCursor? cursor,
   ) async {
     try {
+      if (!_accept(scopeAtStart, generationAtStart)) return;
       final page = await _readPage(scopeAtStart, cursor);
       if (!_accept(scopeAtStart, generationAtStart)) return;
       _items.addAll(page.items);
@@ -196,16 +257,8 @@ class PatientVisitPageSession extends ChangeNotifier {
               id: '${item['id'] ?? ''}',
             ),
         ];
-        try {
-          final pageContexts = await _readContexts(scopeAtStart, keys);
-          if (!_accept(scopeAtStart, generationAtStart)) return;
-          _contexts.addAll(pageContexts);
-          _contextError = null;
-        } catch (error) {
-          if (_accept(scopeAtStart, generationAtStart)) {
-            _contextError = error;
-          }
-        }
+        _isLoadingContexts = true;
+        await _loadContexts(scopeAtStart, generationAtStart, keys);
       }
     } catch (error) {
       if (_accept(scopeAtStart, generationAtStart)) _pageError = error;
@@ -213,13 +266,78 @@ class PatientVisitPageSession extends ChangeNotifier {
       if (_accept(scopeAtStart, generationAtStart)) {
         _isLoading = false;
         _isLoadingMore = false;
+        _isLoadingContexts = false;
         _notify();
       }
     }
   }
 
-  bool _accept(PatientReadScope scope, int generation) =>
-      !_disposed && generation == _generation && _sameScope(_scope, scope);
+  Future<void> _loadContexts(
+    PatientReadScope scope,
+    int generation,
+    List<PatientVisitKey> keys,
+  ) async {
+    try {
+      for (var start = 0; start < keys.length; start += 20) {
+        if (!_accept(scope, generation)) return;
+        final end = start + 20 < keys.length ? start + 20 : keys.length;
+        final batch = List<PatientVisitKey>.unmodifiable(
+          keys.sublist(start, end),
+        );
+        final loaded = await _readContexts(scope, batch);
+        if (!_accept(scope, generation)) return;
+        // Never publish unsolicited contexts, including from injected loaders.
+        for (final key in batch) {
+          final context = loaded[key];
+          if (context != null) _contexts[key] = context;
+        }
+        if (batch.any((key) => !_contexts.containsKey(key))) {
+          throw StateError('Visit context unavailable');
+        }
+      }
+      if (_accept(scope, generation) && _missingContextKeys().isEmpty) {
+        _contextError = null;
+      }
+    } catch (error) {
+      if (_accept(scope, generation)) _contextError = error;
+    }
+  }
+
+  List<PatientVisitKey> _missingContextKeys() => <PatientVisitKey>{
+    for (final item in _items)
+      PatientVisitKey(
+        kind: '${item['_kind'] ?? ''}',
+        id: '${item['id'] ?? ''}',
+      ),
+  }.where((key) => !_contexts.containsKey(key)).toList();
+
+  bool _accept(PatientReadScope scope, int generation) {
+    if (_disposed || generation != _generation || !_sameScope(_scope, scope)) {
+      return false;
+    }
+    try {
+      assertPatientProfileReadScope(reads.repos, scope);
+      return true;
+    } catch (error) {
+      // The originating session may remain mounted (e.g. desktop embedding).
+      // Clear sensitive rows and stop all spinners even without a rebuild.
+      _generation++;
+      _items.clear();
+      _contexts.clear();
+      _cursor = null;
+      _hasMore = false;
+      _pageError = error;
+      _contextError = null;
+      _isLoading = false;
+      _isLoadingMore = false;
+      _isLoadingContexts = false;
+      _initialFlight = null;
+      _moreFlight = null;
+      _contextFlight = null;
+      _notify();
+      return false;
+    }
+  }
 
   bool _sameScope(PatientReadScope a, PatientReadScope b) =>
       identical(a.databaseIdentity, b.databaseIdentity) &&
@@ -245,10 +363,12 @@ class PatientVisitPageSession extends ChangeNotifier {
     _hasMore = false;
     _isLoading = false;
     _isLoadingMore = false;
+    _isLoadingContexts = false;
     _pageError = null;
     _contextError = null;
     _initialFlight = null;
     _moreFlight = null;
+    _contextFlight = null;
     super.dispose();
   }
 }
@@ -258,22 +378,13 @@ List<TreatmentCardRec> _readTreatmentDetails(
   PatientReadScope scope,
   PatientTreatmentSummary group,
 ) {
-  final summary = repos.patientReads.readProfileSummary(scope);
-  final matches = summary.treatments.where(
-    (candidate) =>
-        candidate.service == group.service && candidate.isPros == group.isPros,
-  );
-  if (matches.length != 1 || !_sameTreatmentSummary(matches.single, group)) {
-    throw StateError('Treatment summary is stale or outside this profile');
-  }
-
   final allowed = _assertScope(repos, scope);
   final tables = _readProfileTables(repos, scope);
   final patientRow = repos.patients.getById(scope.patientId);
   if (patientRow == null) throw StateError('Patient no longer exists');
   final patientName = '${patientRow['name'] ?? scope.name}';
   final resolver = _identityResolver(repos, allowed);
-  final identity = _effectiveIdentity(summary.effectiveIdentity, [
+  final identity = _effectiveIdentity(scope.identity, [
     ...tables.records,
     ...tables.prosthetics,
     ...tables.debts,
@@ -312,7 +423,18 @@ List<TreatmentCardRec> _readTreatmentDetails(
     (candidate) =>
         candidate.service == group.service && candidate.isPros == group.isPros,
   );
-  if (detail.length != 1 || detail.single.records.length != group.count) {
+  if (detail.length != 1 ||
+      !_sameTreatmentSummary(
+        PatientTreatmentSummary(
+          service: detail.single.service,
+          isPros: detail.single.isPros,
+          paidTotal: detail.single.paidTotal,
+          grossTotal: detail.single.grossTotal,
+          count: detail.single.records.length,
+          colorIdx: detail.single.colorIdx,
+        ),
+        group,
+      )) {
     throw StateError('Treatment details no longer match the profile summary');
   }
   _assertFresh(repos, scope);

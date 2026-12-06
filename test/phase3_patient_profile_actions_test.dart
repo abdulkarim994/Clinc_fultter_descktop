@@ -109,7 +109,11 @@ void main() {
     final actionPath = source.substring(start, end);
 
     expect(actionPath, contains('readProfileActionTables('));
-    expect(actionPath, contains('readProfileSummary(scope)'));
+    expect(
+      actionPath,
+      contains('readProfileEffectiveIdentity(repos, scope, tables: tables)'),
+    );
+    expect(actionPath, isNot(contains('readProfileSummary')));
     expect(actionPath, isNot(contains('_records')));
   });
 

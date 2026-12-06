@@ -1187,9 +1187,9 @@ class PatientReadRepository {
               pr_trim(pr_text(${_fieldToken(alias, table, 'name')}))
                 IN (SELECT value FROM json_each((SELECT names FROM request)))''';
       final nameIndex = switch (table) {
-        'records' => 'idx_records_jname',
-        'prosthetics' => 'idx_pros_jname',
-        _ => 'idx_debts_jname',
+        'records' => 'idx_records_jname_read',
+        'prosthetics' => 'idx_pros_jname_read',
+        _ => 'idx_debts_jname_read',
       };
       final index = names == null ? '' : ' INDEXED BY $nameIndex';
       if (names == null) {
@@ -1504,6 +1504,7 @@ class PatientReadRepository {
         if (name.trim().isNotEmpty) ...{name, name.trim()},
     };
     if (wanted.isEmpty) return const [];
+    ensurePatientCardRootIndexes(db);
     final params = <Object?>[];
     final identity = _identity(allowed, params, names: wanted);
     params.addAll([jsonEncode(wanted.toList()), jsonEncode(clinics.toList())]);

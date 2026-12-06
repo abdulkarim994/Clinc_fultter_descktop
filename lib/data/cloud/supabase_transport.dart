@@ -7,6 +7,7 @@
 /// الخادم المزيف في الاختبارات أثبت العقد نفسه (0010/0011) وهذا يطابقه.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -61,7 +62,8 @@ class SupabaseTransport
         ColdPatientReadTransport,
         ActivePatientsTransport,
         PagedPatientSearchTransport,
-        UnifiedPatientSearchTransport {
+        UnifiedPatientSearchTransport,
+        CancellablePatientSearchTransport {
   SupabaseTransport({
     required this.baseUrl,
     required this.anonKey,
@@ -223,8 +225,12 @@ class SupabaseTransport
     };
     // S1 — pull_changes_v2 (مقارنة صفٍّ keyset) إن وُجد، وإلا pull_changes
     // القديمة تلقائياً. العقدُ والمخرجاتُ نفسُها.
-    final data =
-        await _rpcV2OrLegacy('pull_changes_v2', 'pull_changes', pullParams, pullParams);
+    final data = await _rpcV2OrLegacy(
+      'pull_changes_v2',
+      'pull_changes',
+      pullParams,
+      pullParams,
+    );
     // م-عزل — الخادم يعيد 200 بجسم {"error":"membership_revoked"} لعضوٍ
     // أُوقف حسابُه. نرميه استثناءً مطبوعاً: المحرّك يوقف المزامنة ويقفل
     // الشاشة. 🔴 بلا هذا الفحص كان الجسمُ يُقرأ «صفحةً فارغة ناجحة» فيتقدّم
@@ -301,7 +307,9 @@ class SupabaseTransport
           clinicId: r['clinic_id'],
           hlc: r['_hlc'] as String?,
           deleted:
-              r['_deleted'] == true || r['_deleted'] == 1 || r['_deleted'] == 't',
+              r['_deleted'] == true ||
+              r['_deleted'] == 1 ||
+              r['_deleted'] == 't',
           origin: r['_origin'] as String?,
           serverSeq: (r['server_seq'] as num?)?.toInt() ?? 0,
           txid: (r['txid'] as num?)?.toInt() ?? 0,
@@ -353,46 +361,187 @@ class SupabaseTransport
     required String query,
     PatientSearchCursor? after,
     int limit = 21,
+  }) => searchPatientsV2Cancellable(
+    query: query,
+    after: after,
+    limit: limit,
+    cancellation: PatientSearchCancellation(),
+  );
+
+  @override
+  Future<PatientSearchResult> searchPatientsV2Cancellable({
+    required String query,
+    PatientSearchCursor? after,
+    int limit = 21,
+    required PatientSearchCancellation cancellation,
   }) async {
-    Object? data;
     try {
-      data = await _rpc('search_patients_v2', {
+      _checkSearchActive(cancellation);
+      if (limit < 1 ||
+          limit > 50 ||
+          (after != null &&
+              (after.bucket < 0 ||
+                  after.bucket > 3 ||
+                  after.id.trim().isEmpty))) {
+        throw const FormatException('invalid patient search request');
+      }
+      final data = await _searchRpc({
         'p_q': query,
         'p_after_bucket': after?.bucket,
         'p_after_key': after?.sortKey,
         'p_after_id': after?.id,
         'p_limit': limit,
-      });
+      }, cancellation);
+      _checkSearchActive(cancellation);
+      // Decode the entire raw page, including its lookahead row, atomically.
+      // An invalid element must never shorten a page into false exhaustion.
+      if (data is! List || data.length > limit) {
+        throw const FormatException('invalid patient search page');
+      }
+      final rows = <PatientSearchRow>[];
+      for (final value in data) {
+        if (value is! Map) {
+          throw const FormatException('invalid patient search row');
+        }
+        final id = value['id'];
+        final bucket = value['bucket'];
+        final key = value['sort_key'];
+        if (id is! String ||
+            id.trim().isEmpty ||
+            bucket is! num ||
+            bucket < 0 ||
+            bucket > 3 ||
+            bucket != bucket.toInt() ||
+            key is! String) {
+          throw const FormatException('invalid patient search identity/cursor');
+        }
+        String display(String field) {
+          final text = value[field];
+          if (text == null) return '';
+          if (text is! String) {
+            throw const FormatException('invalid patient search display field');
+          }
+          return text;
+        }
+
+        rows.add(
+          PatientSearchRow(
+            id: id,
+            name: display('name'),
+            fileCode: display('file_code'),
+            clinicId: display('clinic_id'),
+            bucket: bucket.toInt(),
+            // Opaque server key: empty and colon-bearing keys are both valid.
+            sortKey: key,
+          ),
+        );
+      }
+      return PatientSearchResult.ok(rows);
     } on TransportException catch (e) {
       return PatientSearchResult.failed(
         PatientSearchFailure.unreachable,
         detail: 'http ${e.statusCode}: ${e.message}',
       );
+    } on http.RequestAbortedException {
+      return const PatientSearchResult.failed(
+        PatientSearchFailure.unreachable,
+        detail: 'patient search cancelled',
+      );
+    } on FormatException {
+      return const PatientSearchResult.failed(
+        PatientSearchFailure.unreachable,
+        detail: 'invalid patient search response or request',
+      );
     } catch (e) {
-      // مهلة/مقبس/عميل HTTP — كلُّها «لم أستطع السؤال».
+      // Do not put a patient payload or credentials in diagnostic details.
       return PatientSearchResult.failed(
         PatientSearchFailure.unreachable,
-        detail: '$e',
+        detail: 'patient search failed: ${e.runtimeType}',
       );
     }
-    if (data is! List) {
-      // ردٌّ بشكلٍ غيرِ متوقّع ليس «لا نتائج» — لا ندّعي جواباً لم يصل.
-      return PatientSearchResult.failed(
-        PatientSearchFailure.unreachable,
-        detail: 'unexpected payload: ${data.runtimeType}',
+  }
+
+  static void _checkSearchActive(PatientSearchCancellation cancellation) {
+    if (cancellation.isCancelled) throw http.RequestAbortedException();
+  }
+
+  // Race only this operation's continuation; never cancel a shared token/refresh
+  // Future. The source Future remains observed even if cancellation wins.
+  static Future<T> _awaitSearch<T>(
+    Future<T> work,
+    PatientSearchCancellation cancellation,
+  ) => Future.any<T>([
+    work,
+    cancellation.whenCancelled.then<T>(
+      (_) => throw http.RequestAbortedException(),
+    ),
+  ]);
+
+  /// Search alone uses request-scoped abort. Other RPCs retain their established
+  /// behavior. HTTP abort is best effort on supporting clients, not SQL cancel.
+  Future<Object?> _searchRpc(
+    Map<String, Object?> params,
+    PatientSearchCancellation cancellation,
+  ) async {
+    Future<http.Response> call(String? token) async {
+      _checkSearchActive(cancellation);
+      final timedOut = Completer<void>();
+      final request =
+          http.AbortableRequest(
+              'POST',
+              Uri.parse('$baseUrl/rest/v1/rpc/search_patients_v2'),
+              abortTrigger: Future.any<void>([
+                cancellation.whenCancelled,
+                timedOut.future,
+              ]),
+            )
+            ..headers.addAll({
+              'apikey': anonKey,
+              'Content-Type': 'application/json; charset=utf-8',
+              if (token != null && token.isNotEmpty)
+                'Authorization': 'Bearer $token',
+            })
+            ..body = jsonEncode(params);
+      final response = () async {
+        final stream = await _http.send(request);
+        // Keep consuming the stream so timeout covers both headers and body.
+        final result = await http.Response.fromStream(stream);
+        _checkSearchActive(cancellation);
+        return result;
+      }();
+      final result = await _awaitSearch(response, cancellation).timeout(
+        timeout,
+        onTimeout: () {
+          timedOut.complete();
+          throw TimeoutException('patient search request timed out', timeout);
+        },
+      );
+      _checkSearchActive(cancellation);
+      return result;
+    }
+
+    _checkSearchActive(cancellation);
+    final token = await _awaitSearch(accessToken(), cancellation);
+    _checkSearchActive(cancellation);
+    var res = await call(token);
+    _checkSearchActive(cancellation);
+    if (res.statusCode == 401 && onUnauthorized != null) {
+      _checkSearchActive(cancellation);
+      final fresh = await _awaitSearch(onUnauthorized!(), cancellation);
+      _checkSearchActive(cancellation);
+      if (fresh != null && fresh.isNotEmpty) {
+        _checkSearchActive(cancellation);
+        res = await call(fresh);
+      }
+    }
+    _checkSearchActive(cancellation);
+    if (res.statusCode >= 400) {
+      throw TransportException(
+        'patient search request failed',
+        statusCode: res.statusCode,
       );
     }
-    return PatientSearchResult.ok([
-      for (final r in data.whereType<Map>())
-        PatientSearchRow(
-          id: '${r['id'] ?? ''}',
-          name: '${r['name'] ?? ''}',
-          fileCode: '${r['file_code'] ?? ''}',
-          clinicId: '${r['clinic_id'] ?? ''}',
-          bucket: (r['bucket'] as num?)?.toInt() ?? 3,
-          sortKey: '${r['sort_key'] ?? ''}',
-        ),
-    ]);
+    return jsonDecode(utf8.decode(res.bodyBytes));
   }
 
   /// م475 — المرضى النشطون بصفحة (`list_active_patients`). فارغةٌ عند أيِّ فشل.
@@ -419,8 +568,7 @@ class SupabaseTransport
   @override
   Future<List<PullRow>> searchPatientsByName(String query) async {
     try {
-      final data =
-          await _rpc('search_patients_by_name', {'p_q': query});
+      final data = await _rpc('search_patients_by_name', {'p_q': query});
       return _toPullRows(data);
     } catch (_) {
       return const [];
@@ -430,8 +578,7 @@ class SupabaseTransport
   /// م474 — ملفُّ مريضٍ كاملٌ (`fetch_patient_history`). فارغٌ عند
   /// الغيابِ أو التعذُّر — لا استثناءَ يصعد.
   @override
-  Future<List<PullRow>> fetchPatientHistory(
-      {String? key, String? name}) async {
+  Future<List<PullRow>> fetchPatientHistory({String? key, String? name}) async {
     try {
       if (useV2 && !_missingFns.contains('fetch_patient_history_v2')) {
         try {
@@ -473,7 +620,8 @@ class SupabaseTransport
       out.addAll(_toPullRows(map['rows']));
       if (map['has_more'] != true) return out;
       final next = map['next'];
-      if (next is! Map) throw TransportException('history v2: has_more without next');
+      if (next is! Map)
+        throw TransportException('history v2: has_more without next');
       cursor = next;
     }
     throw TransportException('history v2: page cap exceeded');
@@ -521,7 +669,8 @@ class SupabaseTransport
           ? BootstrapCursor(
               phase: (n['phase'] as num?)?.toInt() ?? 0,
               a: n['a'] as String?,
-              b: n['b'] as String?)
+              b: n['b'] as String?,
+            )
           : null,
       highWater: (map['high_water'] as num?)?.toInt() ?? 0,
       maxTxid: (map['max_txid'] as num?)?.toInt(),
@@ -547,10 +696,12 @@ class SupabaseTransport
 
   @override
   Future<List<ServerMonthFp>?> moneyMonthFingerprints(
-      List<String> months) async {
+    List<String> months,
+  ) async {
     if (_missingFns.contains('money_month_fingerprints')) return null;
-    final d = await _optionalRpc(
-        'money_month_fingerprints', {'p_months': months});
+    final d = await _optionalRpc('money_month_fingerprints', {
+      'p_months': months,
+    });
     if (d == null && _missingFns.contains('money_month_fingerprints')) {
       return null;
     }
@@ -558,16 +709,18 @@ class SupabaseTransport
       for (final r in (d is List ? d : const []))
         if (r is Map)
           ServerMonthFp(
-              month: '${r['month']}',
-              fp: '${r['fp']}',
-              liveCount: (r['live_count'] as num?)?.toInt() ?? 0,
-              maxTxid: (r['max_txid'] as num?)?.toInt() ?? 0),
+            month: '${r['month']}',
+            fp: '${r['fp']}',
+            liveCount: (r['live_count'] as num?)?.toInt() ?? 0,
+            maxTxid: (r['max_txid'] as num?)?.toInt() ?? 0,
+          ),
     ];
   }
 
   @override
   Future<List<ServerSnapshotRow>?> getMoneySnapshots(
-      List<String> months) async {
+    List<String> months,
+  ) async {
     if (_missingFns.contains('get_money_snapshots')) return null;
     final d = await _optionalRpc('get_money_snapshots', {'p_months': months});
     if (d == null && _missingFns.contains('get_money_snapshots')) return null;
@@ -577,16 +730,18 @@ class SupabaseTransport
       final f = r['fields'];
       final fm = f is String ? jsonDecode(f) : f;
       if (fm is! Map) continue;
-      out.add(ServerSnapshotRow(
-        clinicKey: '${r['clinic_key']}',
-        month: '${r['month']}',
-        calcVersion: (r['calc_version'] as num?)?.toInt() ?? -1,
-        fields: fm.cast<String, Object?>(),
-        usesFallback: r['uses_fallback'] == true,
-        doctorPct: r['doctor_pct'] is num
-            ? r['doctor_pct'] as num
-            : num.tryParse('${r['doctor_pct'] ?? ''}'),
-      ));
+      out.add(
+        ServerSnapshotRow(
+          clinicKey: '${r['clinic_key']}',
+          month: '${r['month']}',
+          calcVersion: (r['calc_version'] as num?)?.toInt() ?? -1,
+          fields: fm.cast<String, Object?>(),
+          usesFallback: r['uses_fallback'] == true,
+          doctorPct: r['doctor_pct'] is num
+              ? r['doctor_pct'] as num
+              : num.tryParse('${r['doctor_pct'] ?? ''}'),
+        ),
+      );
     }
     return out;
   }
@@ -594,10 +749,14 @@ class SupabaseTransport
   /// T4 — `compute_money_month`: الغائبةُ ⇒ null للجلسة.
   @override
   Future<List<ServerSnapshotRow>?> computeMoneyMonth(
-      String month, num doctorPct) async {
+    String month,
+    num doctorPct,
+  ) async {
     if (_missingFns.contains('compute_money_month')) return null;
-    final d = await _optionalRpc(
-        'compute_money_month', {'p_month': month, 'p_doctor_pct': doctorPct});
+    final d = await _optionalRpc('compute_money_month', {
+      'p_month': month,
+      'p_doctor_pct': doctorPct,
+    });
     if (d == null && _missingFns.contains('compute_money_month')) return null;
     final out = <ServerSnapshotRow>[];
     for (final r in (d is List ? d : const [])) {
@@ -605,16 +764,18 @@ class SupabaseTransport
       final f = r['fields'];
       final fm = f is String ? jsonDecode(f) : f;
       if (fm is! Map) continue;
-      out.add(ServerSnapshotRow(
-        clinicKey: '${r['clinic_key']}',
-        month: '${r['month']}',
-        calcVersion: (r['calc_version'] as num?)?.toInt() ?? -1,
-        fields: fm.cast<String, Object?>(),
-        usesFallback: r['uses_fallback'] == true,
-        doctorPct: r['doctor_pct'] is num
-            ? r['doctor_pct'] as num
-            : num.tryParse('${r['doctor_pct'] ?? ''}'),
-      ));
+      out.add(
+        ServerSnapshotRow(
+          clinicKey: '${r['clinic_key']}',
+          month: '${r['month']}',
+          calcVersion: (r['calc_version'] as num?)?.toInt() ?? -1,
+          fields: fm.cast<String, Object?>(),
+          usesFallback: r['uses_fallback'] == true,
+          doctorPct: r['doctor_pct'] is num
+              ? r['doctor_pct'] as num
+              : num.tryParse('${r['doctor_pct'] ?? ''}'),
+        ),
+      );
     }
     return out;
   }
@@ -792,7 +953,8 @@ class SupabaseTransport
   /// وهي ما يعنينا (`name` و`file_code`). ويُترك التسويةُ إلى الطبقة الأعلى.
   @override
   Future<List<Map<String, Object?>>> searchPatientsByFileCode(
-      String code) async {
+    String code,
+  ) async {
     final data = await _rpc('search_patients_by_file_code', {'p_code': code});
     if (data is List) {
       return [

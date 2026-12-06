@@ -152,6 +152,10 @@ void main() {
       ),
     );
     await tester.pump();
+    // View audit and the real disabled/offline history transport can each
+    // advance revision. Let the bounded page recover those fresh snapshots.
+    await tester.pump();
+    await tester.pump();
   }
 
   ProviderContainer containerForRepos(Repositories repos) {

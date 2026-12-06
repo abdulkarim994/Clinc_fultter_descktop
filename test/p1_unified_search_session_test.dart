@@ -95,7 +95,8 @@ class _DupBoundary implements UnifiedPatientSearchTransport {
     if (after == null || !res.ok) return res;
     final prev = await inner.searchPatientsV2(query: query, limit: 50);
     final boundary = prev.rows.firstWhere((r) => r.id == after.id);
-    return PatientSearchResult.ok([boundary, ...res.rows]);
+    // Preserve the duplicate boundary without violating the requested raw limit.
+    return PatientSearchResult.ok([boundary, ...res.rows].take(limit).toList());
   }
 }
 
@@ -310,8 +311,9 @@ void main() {
       final s = _session(
         srv,
         local: (q) => const [
-          PatientSearchHit(id: 'both', name: 'سارة القديمة'),
-          PatientSearchHit(id: 'local-only', name: 'سارة المحلية'),
+          // Replacement requires the same exact ID AND presentation clinic.
+          PatientSearchHit(id: 'both', name: 'سارة القديمة', clinicId: 'ع1'),
+          PatientSearchHit(id: 'local-only', name: 'سارة المحلية', clinicId: 'ع1'),
         ],
       );
       addTearDown(s.dispose);

@@ -1,18 +1,5 @@
-/// ============================================================================
-///  البحث الموحّد — **ذيلُ القائمة الواحدة**: نتائجُ الخادم + المزيد + الحالة
-/// ============================================================================
-///
-///  ودجةٌ واحدةٌ تُلحَق **بنهاية قائمة النتائج المحلية نفسِها** في الأسطح
-///  الثلاثة (بوابة السجلات بالهاتف · مربعُ بحث العيادة · لوحُ السجلات بالمكتب)
-///  — فلا قائمةٌ ثانيةٌ ولا قسمُ «أرشيف»: النتيجةُ المحليةُ بطاقتُها القائمة،
-///  والخادميةُ التي لا نظيرَ محلياً لها تُلحَق تحتها، ثم «عرض المزيد».
-///
-///  • **لا ملفَّ يُحمَّل للعرض**: البطاقةُ من صفٍّ نحيف (اسم/رقم ملف/عيادة).
-///  • **النقرُ على نتيجةٍ خادميةٍ فقط**: مؤشّرُ تحميلٍ ثم
-///    تهيئةُ registry والتحققُ من المعرّف والاسم ثم الفتحُ بالمسار القائم
-///    (`openPatientProfileByName` بالهاتف، أو اختيارُ اللوح الأيسر بالمكتب).
-///    والحاضرُ محلياً يُفتح فوراً بلا انتظار.
-///  • **«لا توجد نتائج» ≠ «تعذّر الاتصال بالخادم»** — عبارتان وحالتان.
+/// Thin identity-bearing local/server search cards, continuation and status.
+/// Ordinary search renders one ranked union; display never loads history.
 library;
 
 import 'package:flutter/material.dart';
@@ -20,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart'
     show
-        cloudConfigProvider,
         clinicsProvider,
         reposProvider,
         syncContextProvider,
@@ -30,70 +16,57 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../widgets/app_skeleton.dart'
     show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
 import '../../data/search/patient_search_session.dart';
-import '../../data/sync/feature_flags.dart' show isColdNameSearchEnabled;
-import '../../data/sync/transport.dart'
-    show PatientSearchFailure, UnifiedPatientSearchTransport;
+import '../../data/sync/transport.dart' show PatientSearchFailure;
 import 'open_patient_profile.dart' show openPatientProfileByName;
 import 'patient_registry_open.dart'
     show PatientRegistryOpenResult, ensurePatientRegistryIdentity;
+import 'patient_search_factory.dart' show createAppPatientSearchSession;
 
-/// نصُّ الخطأ الموحّد (لا يُخلط بـ«لا نتائج»).
+export 'patient_search_factory.dart' show createAppPatientSearchSession;
+
 const String kSearchServerErrorText = 'تعذّر الاتصال بالخادم';
 
-/// مفتاحُ مطابقةِ بطاقةٍ محلية بنتيجةٍ خادمية: الاسمُ المطبَّع + العيادة.
-/// [clinic] فارغةٌ ⇒ مفتاحُ الاسم وحدَه (`|*`).
+/// Legacy presentation key only: normalized names never prove patient identity.
+@Deprecated('Names are not patient identity. Render session.hits instead.')
 String unifiedLocalKey(String name, String clinic) {
   final c = clinic.trim();
   return '${normalizeSearchName(name)}|${c.isEmpty ? '*' : c}';
 }
 
-/// جلسةٌ موصولةٌ بمزوّدات التطبيق: النقلُ الحاليُّ وبوابةُ الشبكة نفسُها التي
-/// يستعملها المحرّك، وعلمُ `coldNameSearch` مخرجَ طوارئ (إطفاؤه يعيد البحثَ
-/// محلياً بحتاً كما كان).
-///
-/// ⚠️ **الخادمُ يُسأل في الوضع السحابيّ وحدَه** (`cloudConfigProvider` غيرُ
-/// null): في «الوضع المحليّ» النقلُ خادمٌ مزيّفٌ في الذاكرة لا خادمَ حقيقياً،
-/// فسؤالُه وهمٌ — والسلوكُ هناك يبقى محلياً حرفياً كما كان.
-///
-/// 🔴 تُنشأ في `initState` وتُتلف في `dispose` (لا في `build`).
-PatientSearchSession createAppPatientSearchSession(
-  WidgetRef ref, {
-  String? Function()? clinicFilter,
-}) => PatientSearchSession(
-  transport: () {
-    final t = ref.read(syncContextProvider).transport;
-    return t is UnifiedPatientSearchTransport
-        ? t as UnifiedPatientSearchTransport
-        : null;
-  },
-  isOnline: () => ref.read(syncContextProvider).isOnline(),
-  serverEnabled: () =>
-      isColdNameSearchEnabled() && ref.read(cloudConfigProvider) != null,
-  clinicFilter: clinicFilter,
-);
-
+/// Sessions are created by [createAppPatientSearchSession] and owned by callers.
 class UnifiedSearchServerSection extends ConsumerStatefulWidget {
   const UnifiedSearchServerSection({
     super.key,
     required this.session,
-    required this.localKeys,
-    required this.hasLocalResults,
+    this.localKeys = const {},
+    this.hasLocalResults = false,
+    this.showAllHits = false,
+    this.localOnlyLabel,
+    this.legacyCardKeyPrefix,
     this.emptyText = 'لا توجد نتائج',
     this.onOpenSelected,
   });
 
   final PatientSearchSession session;
 
-  /// مفاتيحُ البطاقات المحلية المعروضة ([unifiedLocalKey]) — نتيجةٌ خادميةٌ
-  /// تطابق إحداها لا تُكرَّر تحتها.
+  /// Compatibility-only presentation keys. They are deliberately NOT used to
+  /// hide exact registry hits: a legacy aggregate may have no proven identity.
   final Set<String> localKeys;
-
-  /// هل في القائمة المحلية فوقنا بطاقاتٌ؟ (يحكم ظهورَ «لا توجد نتائج».)
   final bool hasLocalResults;
 
+  /// Render the session's combined, ranked visible page, including local hits.
+  /// Callers must not prepend a competing legacy local tier in this mode.
+  final bool showAllHits;
+
+  /// An explicit label for locally verified rich filters, not a remote claim.
+  final String? localOnlyLabel;
+
+  /// Optional automation alias, only for an exact raw name unique in the
+  /// canonical visible page. Never used for identity, suppression or opening.
+  final String? legacyCardKeyPrefix;
   final String emptyText;
 
-  /// المكتب: يختار الملفَّ في اللوح الأيسر بدل دفع صفحة. null ⇒ الهاتف.
+  /// Desktop selects the existing embedded pane; null uses phone navigation.
   final void Function(PatientSearchHit hit, String clinicName)? onOpenSelected;
 
   @override
@@ -103,28 +76,80 @@ class UnifiedSearchServerSection extends ConsumerStatefulWidget {
 
 class _UnifiedSearchServerSectionState
     extends ConsumerState<UnifiedSearchServerSection> {
-  /// معرّفُ النتيجة التي يُجلب ملفُّها الآن (مؤشّرُ التحميل + منعُ نقرٍ ثانٍ).
   String? _opening;
+  String? _openingClinic;
+  int _openIntent = 0;
+  (int, String, String?)? _openingScope;
 
-  bool _shownLocally(PatientSearchHit h, String clinicName) =>
-      widget.localKeys.contains(unifiedLocalKey(h.name, clinicName)) ||
-      (clinicName.trim().isEmpty &&
-          widget.localKeys.any(
-            (k) => k.startsWith('${normalizeSearchName(h.name)}|'),
-          ));
+  (int, String, String?) get _scope =>
+      (widget.session.token, widget.session.query, widget.session.clinicFilter);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.session.addListener(_sessionChanged);
+  }
+
+  void _sessionChanged() {
+    if (_openingScope != null && _openingScope != _scope) {
+      _expireOpen();
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _expireOpen() {
+    _openIntent++;
+    _opening = null;
+    _openingClinic = null;
+    _openingScope = null;
+  }
+
+  @override
+  void didUpdateWidget(covariant UnifiedSearchServerSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.session, widget.session)) {
+      oldWidget.session.removeListener(_sessionChanged);
+      widget.session.addListener(_sessionChanged);
+      _expireOpen();
+    } else if (oldWidget.showAllHits != widget.showAllHits ||
+        oldWidget.localOnlyLabel != widget.localOnlyLabel ||
+        (_openingScope != null && _openingScope != _scope)) {
+      _expireOpen();
+    }
+  }
+
+  @override
+  void dispose() {
+    _expireOpen();
+    widget.session.removeListener(_sessionChanged);
+    super.dispose();
+  }
 
   Future<void> _open(PatientSearchHit h, String clinicName) async {
     if (_opening != null) return;
+    final session = widget.session;
+    final scope = _scope;
+    final intent = ++_openIntent;
+    // Mounted/intent checks precede scope reads (which can refresh the factory).
+    // The helper calls this before its currentContext/currentRepos ref closures.
+    bool isCurrent() =>
+        mounted &&
+        intent == _openIntent &&
+        identical(widget.session, session) &&
+        scope == _scope;
+
     final repos = ref.read(reposProvider);
     final contextAtStart = ref.read(syncContextProvider);
     final needsColdSearch = repos.patients.getById(h.id) == null;
-    // Set the guard before awaiting even for a local hit; the registry check
-    // returns a Future in both cases, so a second tap can otherwise race it.
+    _openingScope = scope;
+    _openingClinic = h.clinicId.trim();
+    // Lock before awaiting, including the already-local registry fast path.
     _opening = h.id;
     if (needsColdSearch) setState(() {});
     final result = await ensurePatientRegistryIdentity(
       repos: repos,
       contextAtStart: contextAtStart,
+      isCurrent: isCurrent,
       currentContext: () => ref.read(syncContextProvider),
       currentRepos: () => ref.read(reposProvider),
       patientId: h.id,
@@ -132,21 +157,24 @@ class _UnifiedSearchServerSectionState
       searchCold: (name) =>
           ref.read(syncEngineProvider).searchColdPatientsNow(name),
     );
-    if (!mounted) return;
-    if (result == PatientRegistryOpenResult.staleContext) {
-      setState(() => _opening = null);
+    if (!isCurrent()) {
+      // A newer intent owns its own spinner. Never clear that intent here.
+      if (mounted && intent == _openIntent) setState(_expireOpen);
       return;
     }
+    setState(() {
+      _opening = null;
+      _openingClinic = null;
+      _openingScope = null;
+    });
+    if (result == PatientRegistryOpenResult.staleContext) return;
     if (result != PatientRegistryOpenResult.ready) {
-      setState(() => _opening = null);
       showAppToast(
         context,
         'تعذّر تأكيد سجل المريض نفسه من الخادم — تحقّق من الاتصال وأعد المحاولة',
       );
       return;
     }
-    setState(() => _opening = null);
-    if (!mounted) return;
     final select = widget.onOpenSelected;
     if (select != null) {
       select(h, clinicName);
@@ -163,7 +191,6 @@ class _UnifiedSearchServerSectionState
 
   @override
   Widget build(BuildContext context) {
-    // 🔴 القراءةُ هنا في بناء الحالة لا داخل باني المستمِع (قاعدةُ Riverpod).
     final clinics = ref.watch(clinicsProvider);
     return ListenableBuilder(
       listenable: widget.session,
@@ -171,20 +198,32 @@ class _UnifiedSearchServerSectionState
     );
   }
 
+  Widget _withLegacyCardAlias(
+    PatientSearchHit hit,
+    Map<String, int> nameCounts,
+    Widget card,
+  ) {
+    final prefix = widget.legacyCardKeyPrefix;
+    if (prefix == null || nameCounts[hit.name] != 1) return card;
+    // A finder alias only: no gesture, semantics or identity behavior added.
+    return KeyedSubtree(key: Key('$prefix${hit.name}'), child: card);
+  }
+
   Widget _body(BuildContext context, List<String> clinics) {
     final s = widget.session;
     if (s.query.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.color?.withValues(alpha: .75);
-
-    final serverOnly = <(PatientSearchHit, String)>[
-      for (final h in s.serverHits)
-        if (!_shownLocally(h, clinicDisplayName(h.clinicId, clinics)))
-          (h, clinicDisplayName(h.clinicId, clinics)),
-    ];
+    final visible = widget.showAllHits ? s.hits : s.serverHits;
+    final nameCounts = <String, int>{};
+    if (widget.legacyCardKeyPrefix != null) {
+      for (final hit in s.hits) {
+        nameCounts.update(hit.name, (count) => count + 1, ifAbsent: () => 1);
+      }
+    }
     final showEmpty =
-        !widget.hasLocalResults &&
-        serverOnly.isEmpty &&
+        !(widget.hasLocalResults && !widget.showAllHits) &&
+        visible.isEmpty &&
         !s.loadingFirstPage &&
         s.failure == null &&
         !s.hasMore;
@@ -194,7 +233,16 @@ class _UnifiedSearchServerSectionState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (s.serverActive && s.clinicFilter != null)
+        if (widget.localOnlyLabel case final label?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 2),
+            child: Text(
+              label,
+              key: const Key('search-local-only-label'),
+              style: TextStyle(fontSize: 11, color: muted),
+            ),
+          )
+        else if (s.serverActive && s.clinicFilter != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 6, 4, 2),
             child: Text(
@@ -203,45 +251,62 @@ class _UnifiedSearchServerSectionState
               style: TextStyle(fontSize: 11, color: muted),
             ),
           ),
-        for (final (h, clinicName) in serverOnly)
-          Card(
-            margin: const EdgeInsets.symmetric(vertical: 3),
-            child: ListTile(
-              key: Key('server-hit-${h.id}'),
-              dense: true,
-              leading: const CircleAvatar(
-                radius: 16,
-                child: Icon(Icons.cloud_outlined, size: 17),
-              ),
-              title: Text(
-                h.name,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
+        for (final h in visible)
+          _withLegacyCardAlias(
+            h,
+            nameCounts,
+            Card(
+              key: ValueKey((h.id, h.clinicId.trim())),
+              margin: const EdgeInsets.symmetric(vertical: 3),
+              child: ListTile(
+                key: Key('${h.isLocal ? 'local' : 'server'}-hit-${h.id}'),
+                dense: true,
+                leading: CircleAvatar(
+                  radius: 16,
+                  child: Icon(
+                    h.isLocal ? Icons.storage_outlined : Icons.cloud_outlined,
+                    size: 17,
+                  ),
                 ),
+                title: Text(
+                  h.name,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  [
+                    h.fileCode.trim().isNotEmpty
+                        ? 'ملف ${h.fileCode.trim()}'
+                        : 'رقم الملف غير متاح',
+                    clinicDisplayName(h.clinicId, clinics).isNotEmpty
+                        ? clinicDisplayName(h.clinicId, clinics)
+                        : 'العيادة غير محددة',
+                    h.isLocal ? 'على هذا الجهاز' : 'من الخادم',
+                  ].join(' • '),
+                  softWrap: true,
+                  style: TextStyle(fontSize: 11.5, color: muted),
+                ),
+                trailing:
+                    _opening == h.id && _openingClinic == h.clinicId.trim()
+                    ? const SizedBox(
+                        key: Key('server-hit-opening'),
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          semanticsLabel: 'جارٍ تأكيد سجل المريض',
+                        ),
+                      )
+                    : const Icon(Icons.chevron_left_rounded, size: 18),
+                onTap: _opening != null
+                    ? null
+                    : () => _open(h, clinicDisplayName(h.clinicId, clinics)),
               ),
-              subtitle: Text(
-                [
-                  if (h.fileCode.trim().isNotEmpty) 'ملف ${h.fileCode.trim()}',
-                  if (clinicName.isNotEmpty) clinicName,
-                  'من الخادم',
-                ].join(' • '),
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11.5, color: muted),
-              ),
-              trailing: _opening == h.id
-                  ? const SizedBox(
-                      key: Key('server-hit-opening'),
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.chevron_left_rounded, size: 18),
-              onTap: _opening != null ? null : () => _open(h, clinicName),
             ),
           ),
-        if (s.loadingFirstPage && serverOnly.isEmpty)
+        if (s.loadingFirstPage && visible.isEmpty)
           AppSkeletonGate(
             key: const Key('server-search-loading'),
             isLoading: true,
@@ -262,15 +327,18 @@ class _UnifiedSearchServerSectionState
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Column(
               children: [
-                Text(
-                  s.failure == PatientSearchFailure.offline
-                      ? '$kSearchServerErrorText — الجهاز غير متصل بالإنترنت'
-                      : kSearchServerErrorText,
-                  key: const Key('server-search-error'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: theme.colorScheme.error,
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    s.failure == PatientSearchFailure.offline
+                        ? '$kSearchServerErrorText — الجهاز غير متصل بالإنترنت'
+                        : kSearchServerErrorText,
+                    key: const Key('server-search-error'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: theme.colorScheme.error,
+                    ),
                   ),
                 ),
                 TextButton(
@@ -289,7 +357,10 @@ class _UnifiedSearchServerSectionState
                     child: SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        semanticsLabel: 'جارٍ تحميل المزيد من النتائج',
+                      ),
                     ),
                   )
                 : TextButton(

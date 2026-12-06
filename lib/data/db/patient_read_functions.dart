@@ -12,6 +12,7 @@ import 'local_db.dart';
 
 final _registered = Expando<bool>('patient-read-functions');
 final _plans = Expando<Map<String, PreparedStatement>>('patient-read-plans');
+final _cardRootIndexes = Expando<bool>('patient-card-root-indexes');
 
 /// Connection-owned SQL plans only, never cached rows or source JSON. Every
 /// call binds all parameters anew and resets the native statement afterward.
@@ -86,6 +87,29 @@ Object? patientReadSqlValue(Object? value, Object? type) {
   }
 }
 
+/// Install lookup metadata only when a permitted card read actually needs it.
+/// In particular, opening a visit page must not scan history to build indexes.
+/// The first card call pays the installation cost in its own synchronous read;
+/// no raw rows or financial results are cached here.
+void ensurePatientCardRootIndexes(LocalDb db) {
+  if (_cardRootIndexes[db.db] == true) return;
+  // Root selection must not visit the history table just to check the JSON
+  // name's type, ownership and deletion flag. On report-heavy databases those
+  // deferred table seeks dominate the entire aggregate, even though EXPLAIN
+  // already says SEARCH on the old single-expression name indexes. These are
+  // raw lookup indexes, not derived or persisted financial summaries.
+  for (final (table, index) in [
+    ('records', 'idx_records_jname_read'),
+    ('prosthetics', 'idx_pros_jname_read'),
+    ('debts', 'idx_debts_jname_read'),
+  ]) {
+    db.execute('''CREATE INDEX IF NOT EXISTS $index ON $table(
+      json_extract(data, '\$.name'), json_type(data, '\$.name'),
+      owner_uid, _deleted)''');
+  }
+  _cardRootIndexes[db.db] = true;
+}
+
 void registerPatientReadFunctions(LocalDb db) {
   if (_registered[db.db] == true) return;
   final plans = <String, PreparedStatement>{};
@@ -97,6 +121,7 @@ void registerPatientReadFunctions(LocalDb db) {
     plans.clear();
     _plans[db.db] = null;
     _registered[db.db] = null;
+    _cardRootIndexes[db.db] = null;
   });
   void scalar(String name, int count, ScalarFunction fn) =>
       db.db.createFunction(

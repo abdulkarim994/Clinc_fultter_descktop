@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../../data/cloud/membership_transport.dart'
+    show Membership, membershipLeaseExpired;
 import '../../data/db/local_db.dart' show Row;
 import '../../data/repositories/patient_read_repository.dart';
 import '../../data/sync/engine.dart' show PatientHistoryOutcome;
@@ -20,11 +23,14 @@ typedef PatientHistoryLoader = Future<PatientHistoryOutcome> Function();
 /// The repository reads remain synchronous SQL operations. The injectable
 /// loaders are an async seam for tests and for fencing late completions; they
 /// do not move or defer full history work into the session.
+/// With [historyOnly], this owns source status only and never reads a summary
+/// or visit page, including during revision recovery.
 class PatientProfileSession extends ChangeNotifier {
   PatientProfileSession(
     this.repository,
     PatientReadScope scope, {
     required this.fetchHistory,
+    this.historyOnly = false,
     PatientProfileSummaryLoader? readSummary,
     PatientVisitPageLoader? readPage,
   }) : _scope = scope,
@@ -39,6 +45,7 @@ class PatientProfileSession extends ChangeNotifier {
 
   final PatientReadRepository repository;
   final PatientHistoryLoader fetchHistory;
+  final bool historyOnly;
   final PatientProfileSummaryLoader _readSummary;
   final PatientVisitPageLoader _readPage;
 
@@ -53,6 +60,8 @@ class PatientProfileSession extends ChangeNotifier {
   bool _isHistoryLoading = false;
   bool _disposed = false;
   int _generation = 0;
+  int _historyGeneration = 0;
+  String? _historyMembership;
   int _loadedPages = 0;
   Object? _summaryError;
   Object? _pageError;
@@ -80,7 +89,7 @@ class PatientProfileSession extends ChangeNotifier {
   /// Reads the summary and first bounded visit page. No history future is
   /// awaited or started here.
   Future<void> loadInitial() {
-    if (_disposed) return Future<void>.value();
+    if (_disposed || historyOnly) return Future<void>.value();
     final running = _initialFlight;
     if (running != null) return running;
     final flight = _loadSnapshot(_loadedPages == 0 ? 1 : _loadedPages);
@@ -94,7 +103,9 @@ class PatientProfileSession extends ChangeNotifier {
   /// Errors leave the current rows, cursor, and `hasMore` untouched so callers
   /// can safely retry.
   Future<void> loadMore() {
-    if (_disposed || !_hasMore || _isLoading) return Future<void>.value();
+    if (_disposed || historyOnly || !_hasMore || _isLoading) {
+      return Future<void>.value();
+    }
     final running = _moreFlight;
     if (running != null) return running;
     final cursor = _cursor;
@@ -152,6 +163,9 @@ class PatientProfileSession extends ChangeNotifier {
   void replaceScope(PatientReadScope scope) {
     if (_disposed || _sameScope(_scope, scope)) return;
     final sameTarget = _sameTarget(_scope, scope);
+    final keepHistory =
+        sameTarget &&
+        (!_historyStarted || _acceptHistory(_scope, _historyGeneration));
     final wantedPages = sameTarget && _loadedPages > 0 ? _loadedPages : 1;
     _generation++;
     _scope = scope;
@@ -160,10 +174,13 @@ class PatientProfileSession extends ChangeNotifier {
     _loadedPages = 0;
     _summaryError = null;
     _pageError = null;
-    _historyOutcome = null;
-    _historyError = null;
-    if (!sameTarget) _historyStarted = false;
-    _isHistoryLoading = false;
+    if (!keepHistory) {
+      _historyGeneration++;
+      _historyOutcome = null;
+      _historyError = null;
+      _isHistoryLoading = false;
+      if (!sameTarget) _historyStarted = false;
+    }
     _summary = null;
     _items.clear();
     _isLoading = false;
@@ -174,14 +191,15 @@ class PatientProfileSession extends ChangeNotifier {
     _startSnapshot(wantedPages);
   }
 
-  /// Starts the remote history fetch at most once per session. Local summary
-  /// and visit-page loading are independent of this future.
+  /// Starts the remote history fetch at most once per target. Local summary
+  /// and visit-page loading are independent of this future. Its outcome is
+  /// source status, not proof of archive completeness.
   void startHistoryAfterFirstFrame() {
     if (_disposed || _historyStarted) return;
     _historyStarted = true;
     _isHistoryLoading = true;
     final scopeAtStart = _scope;
-    final generationAtStart = _generation;
+    final generationAtStart = _historyGeneration;
     _notify();
     unawaited(_loadHistory(scopeAtStart, generationAtStart));
   }
@@ -191,21 +209,29 @@ class PatientProfileSession extends ChangeNotifier {
     int generationAtStart,
   ) async {
     try {
+      _historyMembership = _readHistoryMembership(scopeAtStart);
       final outcome = await fetchHistory();
-      if (!_accept(scopeAtStart, generationAtStart)) {
-        _recoverStaleSnapshot(
-          scopeAtStart,
-          generationAtStart,
-          _loadedPages == 0 ? 1 : _loadedPages,
-        );
-        return;
-      }
+      if (!_acceptHistory(scopeAtStart, generationAtStart)) return;
+      // History/audit writes are allowed to change the data revision. Retain
+      // the completed source result before recovering only the local snapshot.
       _historyOutcome = outcome;
       _historyError = null;
+      _recoverStaleSnapshot(
+        _scope,
+        _generation,
+        _loadedPages == 0 ? 1 : _loadedPages,
+      );
     } catch (error) {
-      if (_acceptGeneration(generationAtStart)) _historyError = error;
+      if (_acceptHistory(scopeAtStart, generationAtStart)) {
+        _historyError = error;
+        _recoverStaleSnapshot(
+          _scope,
+          _generation,
+          _loadedPages == 0 ? 1 : _loadedPages,
+        );
+      }
     } finally {
-      if (_acceptGeneration(generationAtStart)) {
+      if (!_disposed && generationAtStart == _historyGeneration) {
         _isHistoryLoading = false;
         _notify();
       }
@@ -213,7 +239,7 @@ class PatientProfileSession extends ChangeNotifier {
   }
 
   Future<void> _loadSnapshot(int requestedPages) async {
-    if (_disposed) return;
+    if (_disposed || historyOnly) return;
     final scopeAtStart = _scope;
     final generationAtStart = _generation;
     final wantedPages = requestedPages < 1 ? 1 : requestedPages;
@@ -284,6 +310,7 @@ class PatientProfileSession extends ChangeNotifier {
   }
 
   void _startSnapshot(int wantedPages) {
+    if (historyOnly) return;
     final flight = _loadSnapshot(wantedPages);
     _initialFlight = flight;
     unawaited(
@@ -309,6 +336,65 @@ class PatientProfileSession extends ChangeNotifier {
   bool _acceptGeneration(int generation) =>
       !_disposed && generation == _generation;
 
+  bool _acceptHistory(PatientReadScope expected, int generation) {
+    if (_disposed ||
+        generation != _historyGeneration ||
+        !_sameTarget(_scope, expected)) {
+      return false;
+    }
+    try {
+      return _readHistoryMembership(expected) == _historyMembership;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Source status has no dependency on financial/history rows. Validate only
+  // the live DB/owner/member/clinic boundary, including lease expiry without a
+  // revision write, and retain the membership epoch across the async fetch.
+  String? _readHistoryMembership(PatientReadScope scope) {
+    if (!identical(scope.databaseIdentity, repository.databaseIdentity) ||
+        scope.ownerUid != repository.db.getOwnerUid()) {
+      throw StateError('Stale patient history scope');
+    }
+    final values = {
+      for (final row in repository.db.query(
+        "SELECT key, value FROM sync_meta WHERE key IN ('membership.cache', 'membership.revoked', 'membership.last_renewed_ms')",
+      ))
+        row['key']: row['value'],
+    };
+    if (values['membership.revoked'] == '1') {
+      throw StateError('Membership revoked');
+    }
+    final raw = values['membership.cache'] as String?;
+    if (raw == null || raw.isEmpty) return raw; // Existing local/owner mode.
+    final membership = Membership.parse(jsonDecode(raw));
+    final renewed = int.tryParse(
+      '${values['membership.last_renewed_ms'] ?? ''}',
+    );
+    if (!membership.active ||
+        membershipLeaseExpired(
+          membership: membership,
+          lastRenewed: renewed == null
+              ? null
+              : DateTime.fromMillisecondsSinceEpoch(renewed),
+          now: DateTime.now(),
+        ) ||
+        (membership.isMember && membership.tenantId != scope.ownerUid) ||
+        (membership.isClinicScoped &&
+            scope.clinic.isNotEmpty &&
+            !membership.clinics.contains(scope.clinic.trim()))) {
+      throw StateError('Patient history membership unavailable');
+    }
+    // Renewal timestamps affect live lease validity, not authorization identity.
+    // Refreshing the same lease must not erase an offline/capped result.
+    return jsonEncode({
+      ...membership.toJson(),
+      'clinics': membership.clinics.toSet().toList()..sort(),
+      'last_renewed_at': null,
+    });
+  }
+
   void _recoverStaleSnapshot(
     PatientReadScope expected,
     int generation,
@@ -318,10 +404,7 @@ class PatientProfileSession extends ChangeNotifier {
       return;
     }
     try {
-      if (!identical(expected.databaseIdentity, repository.databaseIdentity) ||
-          expected.ownerUid != repository.db.getOwnerUid()) {
-        return;
-      }
+      _readHistoryMembership(expected);
       final revision = repository.revision;
       if (revision == _scope.revision) return;
       _generation++;
@@ -333,7 +416,6 @@ class PatientProfileSession extends ChangeNotifier {
       _loadedPages = 0;
       _summaryError = null;
       _pageError = null;
-      _isHistoryLoading = false;
       _isLoading = false;
       _isLoadingMore = false;
       _initialFlight = null;
@@ -380,6 +462,7 @@ class PatientProfileSession extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     _generation++;
+    _historyGeneration++;
     _summary = null;
     _items.clear();
     _cursor = null;

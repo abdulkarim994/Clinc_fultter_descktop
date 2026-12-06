@@ -13,18 +13,32 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart'
-    show reposProvider, syncContextProvider, syncEngineProvider;
+    show
+        accountEpochProvider,
+        authProvider,
+        cloudConfigProvider,
+        configRevProvider,
+        localDbProvider,
+        membershipClockProvider,
+        membershipProvider,
+        reposProvider,
+        syncContextProvider,
+        syncEngineProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../data/cloud/debts_cloud_transport.dart';
 import '../../widgets/app_skeleton.dart'
     show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
 import '../print/treatment_tables.dart' show formatNumber;
-import '../staff/staff_gate.dart' show gateStaff;
+import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
+import '../staff/staff_clinics.dart' show staffClinicsOf;
+import '../staff/staff_session.dart' show currentStaffProvider;
+import '../patients/patient_search_scope.dart';
 import 'debts_cloud_search.dart';
 import '../patients/patient_registry_open.dart'
     show PatientRegistryOpenResult, ensurePatientRegistryIdentity;
@@ -102,6 +116,15 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
   late final DebtsCloudSearchSession _session;
   final _nameCtl = TextEditingController();
   Timer? _debounce;
+  Timer? _leaseTimer;
+  DateTime? _leaseExpiry;
+  final _subscriptions = <ProviderSubscription<dynamic>>[];
+  Object? _lastScope;
+  Object? _transportSource;
+  DebtsCloudSearchTransport? _resolvedTransport;
+  bool _alive = true;
+  bool _scopeRefreshQueued = false;
+  int _openIntent = 0;
   DateTimeRange? _range;
   String? _status;
   String? _opening;
@@ -111,21 +134,156 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
   @override
   void initState() {
     super.initState();
-    _session = DebtsCloudSearchSession(widget.transport ?? _resolve());
+    _session = DebtsCloudSearchSession(
+      null,
+      transport: _resolve,
+      scopeKey: _scopeKey,
+      scopeValid: () => _readScope()?.isValid ?? false,
+    );
+    _lastScope = _scopeKey();
+    _subscriptions.addAll([
+      ref.listenManual(reposProvider, (_, _) => _queueScopeRefresh()),
+      ref.listenManual(localDbProvider, (_, _) => _queueScopeRefresh()),
+      ref.listenManual(syncContextProvider, (_, _) => _queueScopeRefresh()),
+      ref.listenManual(accountEpochProvider, (_, _) => _queueScopeRefresh()),
+      ref.listenManual(authProvider, (_, _) => _queueScopeRefresh()),
+      ref.listenManual(membershipProvider, (_, _) => _queueScopeRefresh()),
+      ref.listenManual(currentStaffProvider, (_, _) => _queueScopeRefresh()),
+      ref.listenManual(cloudConfigProvider, (_, _) => _queueScopeRefresh()),
+      ref.listenManual(configRevProvider, (_, _) => _queueScopeRefresh()),
+    ]);
   }
 
   DebtsCloudSearchTransport? _resolve() {
+    if (!_alive || !mounted) return null;
+    if (widget.transport != null) return widget.transport;
     try {
-      final engine = ref.read(syncEngineProvider);
-      return debtsCloudSearchFor(engine.ctx.transport);
+      final transport = ref.read(syncContextProvider).transport;
+      if (!identical(transport, _transportSource) ||
+          _resolvedTransport == null) {
+        _transportSource = transport;
+        _resolvedTransport = debtsCloudSearchFor(transport);
+      }
+      return _resolvedTransport;
     } catch (_) {
       return null; // لا قناة ⇒ كلُّ بحثٍ «تعذّر الوصول» لا «لا نتائج»
     }
   }
 
+  PatientSearchScopeSnapshot? _readScope() {
+    if (!_alive || !mounted) return null;
+    final repos = ref.read(reposProvider);
+    final sync = ref.read(syncContextProvider);
+    final membership = ref.read(membershipProvider);
+    final staff = ref.read(currentStaffProvider);
+    final now = ref.read(membershipClockProvider)();
+    final scope = readPatientSearchScope(
+      repos,
+      contextIdentity: sync,
+      accountEpoch: ref.read(accountEpochProvider),
+      authIdentity: ref.read(authProvider),
+      staffIdentity: staff == null
+          ? null
+          : (
+              staff['id'],
+              staff['username'],
+              staff['role'],
+              jsonEncode(staff['perms']),
+            ),
+      staffClinics: staffClinicsOf(staff),
+      membership: membership.membership,
+      membershipRevoked: membership.revoked || membership.leaseExpired,
+      lastRenewedAt: membership.lastRenewedAt,
+      now: now,
+      selectedClinic: widget.clinic,
+      transportIdentity: widget.transport ?? sync.transport,
+      contextValid:
+          !sync.isStaleEpoch &&
+          identical(sync.repos, repos) &&
+          identical(sync.db, repos.db),
+    );
+    final expiry = scope.isValid ? scope.leaseExpiresAt : null;
+    if (expiry != _leaseExpiry) {
+      _leaseTimer?.cancel();
+      _leaseExpiry = expiry;
+      if (expiry != null) {
+        final delay = expiry
+            .add(const Duration(milliseconds: 1))
+            .difference(now);
+        _leaseTimer = Timer(
+          delay.isNegative ? Duration.zero : delay,
+          _queueScopeRefresh,
+        );
+      }
+    }
+    return scope;
+  }
+
+  Object? _scopeKey() {
+    final scope = _readScope();
+    if (scope == null) return null;
+    final clinics = scope.allowedClinics?.toList()?..sort();
+    // Remote display-only debt pages are not invalidated by ordinary registry
+    // revision writes (including this panel's own identity hydration). All
+    // account, repository, permit, lease and presentation provenance remains.
+    return (
+      scope.databaseIdentity,
+      scope.repositoriesIdentity,
+      scope.contextIdentity,
+      scope.accountEpoch,
+      scope.ownerUid,
+      scope.authIdentity,
+      scope.staffIdentity,
+      scope.transportIdentity,
+      scope.isValid,
+      scope.leaseExpiresAt,
+      clinics == null ? null : jsonEncode(clinics),
+      scope.selectedClinic,
+    );
+  }
+
+  void _queueScopeRefresh() {
+    if (!_alive || !mounted || _scopeRefreshQueued) return;
+    _scopeRefreshQueued = true;
+    scheduleMicrotask(() {
+      _scopeRefreshQueued = false;
+      if (!_alive || !mounted) return;
+      final key = _scopeKey();
+      if (key == _lastScope) return;
+      _lastScope = key;
+      _invalidateIntent();
+      setState(() {});
+      if (_readScope()?.isValid ?? false) unawaited(_run());
+    });
+  }
+
+  void _invalidateIntent() {
+    _debounce?.cancel();
+    ++_openIntent;
+    _opening = null;
+    _session.invalidate();
+  }
+
+  @override
+  void didUpdateWidget(covariant DebtsCloudSearchPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.clinic != widget.clinic ||
+        !identical(oldWidget.transport, widget.transport)) {
+      _invalidateIntent();
+      _queueScopeRefresh();
+    }
+  }
+
   @override
   void dispose() {
+    _alive = false;
+    ++_openIntent;
     _debounce?.cancel();
+    _leaseTimer?.cancel();
+    for (final subscription in _subscriptions) {
+      subscription.close();
+    }
+    _session.dispose();
     _nameCtl.dispose();
     super.dispose();
   }
@@ -144,7 +302,8 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
   );
 
   Future<void> _run() async {
-    _debounce?.cancel();
+    if (!_alive || !mounted) return;
+    _invalidateIntent();
     final f = _session.search(_criteria());
     if (mounted) setState(() {});
     await f;
@@ -152,8 +311,16 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
   }
 
   void _onNameChanged(String _) {
-    _debounce?.cancel();
+    _invalidateIntent();
+    setState(() {});
     _debounce = Timer(const Duration(milliseconds: _debounceMs), _run);
+  }
+
+  Future<void> _retry() async {
+    final f = _session.retry();
+    if (mounted) setState(() {});
+    await f;
+    if (mounted) setState(() {});
   }
 
   Future<void> _more() async {
@@ -178,9 +345,22 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
 
   Future<void> _open(DebtCloudRow row) async {
     if (_opening != null) return;
+    final scope = _readScope();
+    if (scope == null ||
+        !scope.permitsClinic(row.clinic) ||
+        !_session.rows.any((r) => identical(r, row)))
+      return;
     if (!gateStaff(context, 'patients.view')) return;
     final repos = ref.read(reposProvider);
     final contextAtStart = ref.read(syncContextProvider);
+    final intent = _openIntent;
+    final scopeAtStart = _scopeKey();
+    bool intentCurrent() => _alive && mounted && intent == _openIntent;
+    bool isCurrent() =>
+        intentCurrent() &&
+        scopeAtStart == _scopeKey() &&
+        staffAllowed('patients.view');
+    var networkFailure = !contextAtStart.isOnline();
     final needsColdSearch = repos.patients.getById(row.patientId) == null;
     // Lock local and cold opens alike before the async identity check yields.
     _opening = row.id;
@@ -190,18 +370,31 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
       contextAtStart: contextAtStart,
       currentContext: () => ref.read(syncContextProvider),
       currentRepos: () => ref.read(reposProvider),
+      isCurrent: intentCurrent,
       patientId: row.patientId,
       patientName: row.patientName,
-      searchCold: (name) =>
-          ref.read(syncEngineProvider).searchColdPatientsNow(name),
+      searchCold: (name) async {
+        if (!isCurrent()) return;
+        final engine = ref.read(syncEngineProvider);
+        try {
+          await engine.searchColdPatientsNow(name);
+        } catch (_) {
+          networkFailure = true;
+          rethrow;
+        }
+      },
     );
-    if (!mounted) return;
+    if (!isCurrent()) return;
     setState(() => _opening = null);
     if (result == PatientRegistryOpenResult.staleContext) return;
     if (result != PatientRegistryOpenResult.ready) {
       showAppToast(
         context,
-        'تعذّر تأكيد سجل المريض نفسه من الخادم — تحقّق من الاتصال وأعد المحاولة',
+        !networkFailure &&
+                (result == PatientRegistryOpenResult.missing ||
+                    result == PatientRegistryOpenResult.nameMismatch)
+            ? 'سجل المريض المحدد غير متاح أو لم تعد هويته مطابقة — لا يمكن فتح ملف آخر بالاسم نفسه'
+            : 'تعذّر تأكيد سجل المريض نفسه من الخادم — تحقّق من الاتصال وأعد المحاولة',
       );
       return;
     }
@@ -212,6 +405,10 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final s = _session;
+    final scope = _readScope();
+    final rows = s.rows
+        .where((row) => scope?.permitsClinic(row.clinic) ?? false)
+        .toList(growable: false);
     final n = formatNumber;
 
     final children = <Widget>[];
@@ -224,12 +421,12 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
           color: scheme.error,
           action: TextButton(
             key: const Key('debts-cloud-retry'),
-            onPressed: _run,
+            onPressed: _retry,
             child: const Text('إعادة المحاولة'),
           ),
         ),
       );
-    } else if (s.noResults) {
+    } else if (s.searched && !s.loading && !s.hasMore && rows.isEmpty) {
       children.add(
         const _Message(
           key: Key('debts-cloud-empty'),
@@ -337,8 +534,8 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
           ...children,
           Expanded(
             child: AppSkeletonGate(
-              isLoading: s.loading && s.rows.isEmpty,
-              hasData: s.rows.isNotEmpty,
+              isLoading: s.loading && rows.isEmpty,
+              hasData: rows.isNotEmpty,
               hasError: s.error,
               delay: const Duration(milliseconds: 180),
               skeletonBuilder: (_) => const SingleChildScrollView(
@@ -352,12 +549,12 @@ class _DebtsCloudSearchPanelState extends ConsumerState<DebtsCloudSearchPanel> {
               ),
               builder: (_) => ListView.builder(
                 key: const Key('debts-cloud-list'),
-                itemCount: s.rows.length + 1,
+                itemCount: rows.length + 1,
                 itemBuilder: (ctx, i) {
-                  if (i < s.rows.length) {
-                    return _row(ctx, s.rows[i], n);
+                  if (i < rows.length) {
+                    return _row(ctx, rows[i], n);
                   }
-                  if (s.loading && s.rows.isNotEmpty) {
+                  if (s.loading && rows.isNotEmpty) {
                     return const Padding(
                       padding: EdgeInsets.all(12),
                       child: Center(child: CircularProgressIndicator()),

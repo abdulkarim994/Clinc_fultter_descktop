@@ -31,7 +31,9 @@ import '../../patients/clinic_scope.dart' show medicalScopedKey;
 import '../../patients/file_code_scan.dart'
     show handleFileCodeSubmit, kFileCodeSearchHint;
 import '../../patients/patient_profile_target.dart'
-    show PatientProfileTarget, resolvePatientProfileTarget,
+    show
+        PatientProfileTarget,
+        resolvePatientProfileTarget,
         patientProfileForTarget;
 import '../../finance/money_tables.dart' show patientsPageEnabledProvider;
 import '../../patients/patients_logic.dart'
@@ -64,10 +66,11 @@ import '../../patients/scoped_list_rows.dart' show useScopedClinicQuery;
 import '../../../data/search/patient_search_session.dart'
     show PatientSearchSession;
 import '../../patients/unified_search_section.dart'
-    show
-        UnifiedSearchServerSection,
-        createAppPatientSearchSession,
-        unifiedLocalKey;
+    show UnifiedSearchServerSection, createAppPatientSearchSession;
+import '../../patients/patient_search_scope.dart'
+    show PatientSearchScopeSnapshot, readPatientSearchScope;
+import '../../staff/staff_session.dart' show currentStaffProvider;
+import '../../staff/staff_clinics.dart' show staffClinicsOf;
 import '../../appointments/appointments_tab.dart' show apptBookDraftProvider;
 import '../../appointments/appt_lifecycle.dart' show kNoClinic;
 import '../../patients/quick_visit_sheet.dart' show showQuickVisitSheet;
@@ -98,8 +101,9 @@ const _kItemHeight = 88.0;
 final desktopBarcodeFocusRequestProvider = StateProvider<int>((ref) => 0);
 
 /// طلبٌ مؤقت لفتح ملفٍ دقيق الهوية في اللوح اليساري من قائمة سياق موعد.
-final desktopPatientOpenRequestProvider =
-    StateProvider<Map<String, Object?>?>((ref) => null);
+final desktopPatientOpenRequestProvider = StateProvider<Map<String, Object?>?>(
+  (ref) => null,
+);
 
 /// مفتاح حفظ حالة طيّ شريط العيادات (توأم `split.<id>` — محلي للجهاز).
 const _kClinicStripExpandedKey = 'records.clinicStrip.expanded';
@@ -139,12 +143,52 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   /// نتائجُ الخادم تُلحَق بذيل القائمة الواحدة، مقصورةً على العيادة المفتوحة
   /// إن وُجدت. حلّت محلَّ البحث الباردِ القديم (م474) الذي لا يُسأل إلا عند
   /// الغياب المحليّ التامّ ويبتلع الأخطاء.
-  late final PatientSearchSession _session = createAppPatientSearchSession(
-    ref,
-    clinicFilter: () => _clinicFilter,
-  );
+  late final PatientSearchSession _session;
+
+  // Thin identity search cannot certify activity, archive or financial facts.
+  // Those explicitly selected tools retain the existing local rich-card path.
+  bool get _richLocalOnly =>
+      _phoneMode || _debtOnly || _showArchived || _sortBy != 'activity';
+
+  bool get _canonicalSearch =>
+      _searchCtl.text.trim().isNotEmpty && !_richLocalOnly;
+
+  Object get _searchFilterKey =>
+      (_clinicFilter, _phoneMode, _sortBy, _debtOnly, _showArchived);
+
+  PatientSearchScopeSnapshot _liveScope() {
+    final repos = ref.read(reposProvider);
+    final ctx = ref.read(syncContextProvider);
+    final membership = ref.read(membershipProvider);
+    return readPatientSearchScope(
+      repos,
+      contextIdentity: ctx,
+      accountEpoch: ref.read(accountEpochProvider),
+      contextValid:
+          !ctx.isStaleEpoch &&
+          identical(ctx.repos, repos) &&
+          identical(ctx.db, repos.db),
+      membership: membership.membership,
+      membershipRevoked: membership.revoked,
+      lastRenewedAt: membership.lastRenewedAt,
+      staffClinics: staffClinicsOf(ref.read(currentStaffProvider)),
+      now: ref.read(membershipClockProvider)(),
+    );
+  }
+
+  void _changeSearchView(VoidCallback change) {
+    setState(() {
+      change();
+      _keyboardIndex = null;
+      _resetPage();
+    });
+    _session.refreshScope();
+  }
 
   void _onSearchChanged() {
+    // Immediately retire legacy keyboard indices, even before the rich-query
+    // debounce. Refining the master never clears an already opened detail.
+    setState(() => _keyboardIndex = null);
     _session.setQuery(_searchCtl.text);
     _searchDebounce?.cancel();
     _searchDebounce = Timer(
@@ -162,10 +206,29 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   /// نتيجةٌ خادميةٌ جُلب ملفُّها: تُختار في اللوح الأيسر بالهوية الدقيقة
   /// (نفسُ مسار الباركود) — لا صفحةٌ جديدة.
   void _openServerHit(String id, String name, String clinic) {
-    _selectScannedPatient(
-      <String, Object?>{'id': id, 'name': name, 'clinic': clinic},
-      const <ClinicPatientRow>[],
-    );
+    final scope = _liveScope();
+    if (!scope.isValid) return;
+    var clinicalClinic = _clinicFilter ?? clinic;
+    if (clinicalClinic.isEmpty || !scope.permitsClinic(clinicalClinic)) {
+      // A shared registry row may have an out-of-permit home clinic. Resolve
+      // its linked clinical context instead of rejecting its metadata by home.
+      try {
+        clinicalClinic =
+            ref
+                .read(reposProvider)
+                .patientReads
+                .firstProfileClinic(patientId: id, rawAlias: id) ??
+            '';
+      } on StateError {
+        return;
+      }
+    }
+    if (clinicalClinic.isEmpty || !scope.permitsClinic(clinicalClinic)) return;
+    _selectScannedPatient(<String, Object?>{
+      'id': id,
+      'name': name,
+      'clinic': clinicalClinic,
+    }, const <ClinicPatientRow>[]);
   }
 
   final _searchFocus = FocusNode();
@@ -219,6 +282,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
 
   /// فهرس البند المحدد لوحياً (عبر أسهم ↑/↓) — null = لا تحديد لوحي.
   int? _keyboardIndex;
+  PatientSearchScopeSnapshot? _lastViewScope;
 
   // ── م317/ي-8ج — نموُّ الصفحة بالتمرير على المكتب ─────────────────────────
   //
@@ -255,6 +319,12 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   @override
   void initState() {
     super.initState();
+    _session = createAppPatientSearchSession(
+      ref,
+      clinicFilter: () => _clinicFilter,
+      localOnly: () => _richLocalOnly,
+      filterKey: () => _searchFilterKey,
+    );
     _listCtl.addListener(_onListScroll);
   }
 
@@ -286,12 +356,21 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   /// موحّداً فرعَ العيادة الواحدة وفرعَ «كل العيادات» بالدالة ذاتها.
   List<ClinicPatientRow> _buildRows(WidgetRef ref) {
     final clinics = ref.watch(clinicsProvider);
+    final permits = _liveScope();
+    if (_lastViewScope != permits) {
+      _lastViewScope = permits;
+      _keyboardIndex = null;
+    }
+    if (!permits.isValid) return const [];
 
     // م35 — العيادات المشمولة: المختارة وحدها أو كلها عند «كل العيادات».
     // م263/ج-1 — من المصدر المذكَّر نفسِه الذي يستعمله الهاتف (§17-٣):
     // صفرُ بناءٍ لكلِّ إعادةِ رسم. والعائلةُ بمفتاح العيادة، فتُذكَّر كلُّ
     // عيادةٍ على حدة ولا يُعاد بناءُ الجميع عند تبديل الفلتر.
-    final scope = _clinicFilter != null ? [_clinicFilter!] : clinics;
+    final scope = [
+      for (final c in _clinicFilter != null ? [_clinicFilter!] : clinics)
+        if (permits.permitsClinic(c)) c,
+    ];
 
     // م317/ي-8ج — **والمكتبُ يُرقَّم أيضاً** (قاعدةُ المنصّتين).
     //
@@ -316,11 +395,13 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       // دمج/تجميع أول 40 في إطار واحد.
       final pages = <({List<ClinicPatientRow> rows, int totalNames})>[
         for (var offset = 0; offset <= _pageOffset; offset += kClinicPageSize)
-          ref.watch(clinicsPageRowsProvider((
-            clinicsJoined: clinicsPageKeyOf(scope),
-            offset: offset,
-            limit: kClinicPageSize,
-          ))),
+          ref.watch(
+            clinicsPageRowsProvider((
+              clinicsJoined: clinicsPageKeyOf(scope),
+              offset: offset,
+              limit: kClinicPageSize,
+            )),
+          ),
       ];
       rows = [for (final p in pages) ...p.rows];
       _totalNames = pages.isEmpty ? 0 : pages.last.totalNames;
@@ -336,12 +417,14 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       rows = <ClinicPatientRow>[
         for (final c in scope)
           if (scopedQuery)
-            ...ref.watch(clinicQueryTopRowsProvider((
-              clinic: c,
-              query: _query,
-              debtOnly: _debtOnly,
-              showArchived: _showArchived,
-            )))
+            ...ref.watch(
+              clinicQueryTopRowsProvider((
+                clinic: c,
+                query: _query,
+                debtOnly: _debtOnly,
+                showArchived: _showArchived,
+              )),
+            )
           else
             ...ref.watch(clinicRowsProvider(c)),
       ];
@@ -367,6 +450,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   /// يختار مريضاً ويعرض ملفه في القسم الأيسر دون فتح صفحة.
   /// [autoPrint] — يفتح الطباعة مباشرة في اللوح التفصيلي (فعل «طباعة الملف»).
   void _select(PatientAgg agg, {bool autoPrint = false}) {
+    if (!_liveScope().permitsClinic(agg.clinic)) return;
     final target = resolvePatientProfileTarget(
       ref.read(reposProvider),
       name: agg.name,
@@ -379,6 +463,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       _snack('تعذّر تحديد الملف بدقة — استخدم البحث بالهاتف أو رقم الملف');
       return;
     }
+    if (!_liveScope().permitsClinic(target.clinic)) return;
     setState(() {
       _selectedAgg = agg;
       _selectedTarget = target;
@@ -391,8 +476,10 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
 
   /// الباركود/قائمة الموعد يمران بهوية صف المرضى الدقيقة؛ لا نختار ملفاً
   /// بالاسم وحده، ونعرض النتيجة في اللوحة اليسرى بدلاً من دفع صفحة جديدة.
-  void _selectScannedPatient(Map<String, Object?> row,
-      List<ClinicPatientRow> visible) {
+  void _selectScannedPatient(
+    Map<String, Object?> row,
+    List<ClinicPatientRow> visible,
+  ) {
     final name = '${row['name'] ?? ''}'.trim();
     if (name.isEmpty) return;
     final phone = '${row['phone'] ?? ''}'.trim();
@@ -407,10 +494,13 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       identity: identity,
     );
     if (target == null) {
-      showAppToast(context,
-          'لم أستطع تحديد ملف «$name» بهوية فريدة — ابحث بالاسم أو الهاتف');
+      showAppToast(
+        context,
+        'لم أستطع تحديد ملف «$name» بهوية فريدة — ابحث بالاسم أو الهاتف',
+      );
       return;
     }
+    if (!_liveScope().permitsClinic(target.clinic)) return;
     final resolvedPhone = target.phone;
     final resolvedIdentity = target.identity;
     final matching = [
@@ -423,7 +513,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final agg = matching.length == 1
         ? matching.single.agg
         : (PatientAgg(name, target.clinic, resolvedIdentity, resolvedPhone)
-          ..noteRawPhone(resolvedPhone));
+            ..noteRawPhone(resolvedPhone));
     final clinics = ref.read(clinicsProvider);
     setState(() {
       _selectedAgg = agg;
@@ -441,7 +531,9 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       _searchCtl.clear();
       _query = '';
     });
+    _searchDebounce?.cancel();
     _session.setQuery('');
+    _session.refreshScope();
   }
 
   /// م155 — فتح سجل التحاليل الثلاثية في اللوح التفصيلي.
@@ -518,11 +610,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final scope = patientScopedRows(repos, name: p.agg.name);
     final idIdx = IdentityIndex(scope.records, scope.prosthetics, scope.debts);
     final all =
-        [
-              ...scope.records,
-              ...scope.prosthetics,
-              ...scope.debts,
-            ]
+        [...scope.records, ...scope.prosthetics, ...scope.debts]
             .where(
               (r) =>
                   r['name'] == p.agg.name &&
@@ -855,11 +943,39 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     }
 
     final clinics = ref.watch(clinicsProvider);
+    // Revalidate the selected *clinical* context against live membership/staff
+    // permits, not the registry patient's possibly unrelated home clinic.
+    ref.watch(membershipProvider);
+    ref.watch(currentStaffProvider);
+    ref.watch(syncContextProvider);
+    final permits = _liveScope();
+    if (_clinicFilter != null && !permits.permitsClinic(_clinicFilter!)) {
+      _clinicFilter = null;
+      _keyboardIndex = null;
+      _resetPage();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _session.refreshScope();
+      });
+    }
+    if (_selectedTarget != null &&
+        !permits.permitsClinic(_selectedTarget!.clinic)) {
+      _selectedTarget = null;
+      _selectedAgg = null;
+      _selectedPatientId = '';
+    }
     final month = ref.watch(selectedMonthProvider);
     final cur = ref.watch(currencyProvider);
-    final rows = _buildRows(ref);
+    final canonicalSearch = _canonicalSearch;
+    // Do not even read the legacy aggregate providers behind the thin list.
+    // Apart from cost, their row indices are not canonical patient identities.
+    final rows = canonicalSearch ? const <ClinicPatientRow>[] : _buildRows(ref);
+    if (canonicalSearch) {
+      _totalNames = null;
+      _hasMore = false;
+    }
     final openRequest = ref.watch(desktopPatientOpenRequestProvider);
-    if (openRequest != null && !identical(openRequest, _lastPatientOpenRequest)) {
+    if (openRequest != null &&
+        !identical(openRequest, _lastPatientOpenRequest)) {
       _lastPatientOpenRequest = openRequest;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -875,11 +991,17 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     // م170 — بطاقات المؤرشفة التاريخية تبقى في السجلات (عرضٌ وتصفح).
     // م470 — المزوّدُ المشترك مع الهاتف: شهرٌ واحدٌ لا التاريخُ كلُّه، ويُبنى
     // من المصادر نفسِها (`clinicsProvider`/`selectedMonthProvider`/المؤرشفة).
-    final cards = ref.watch(clinicCardsProvider(clinicCardsKeyOf(
-      month,
-      clinics,
-      ref.watch(archivedClinicsShownProvider),
-    )));
+    final cards = canonicalSearch
+        ? const <ClinicCard>[]
+        : ref.watch(
+            clinicCardsProvider(
+              clinicCardsKeyOf(
+                month,
+                clinics,
+                ref.watch(archivedClinicsShownProvider),
+              ),
+            ),
+          );
 
     // حالة طيّ شريط العيادات: التجاوز المحلي أولاً، ثم المحفوظ، ثم المطويّ
     // افتراضاً (الوضع المضغوط هو السلوك المطلوب عند أول فتح).
@@ -888,7 +1010,8 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     )[_kClinicStripExpandedKey];
     final clinicStripExpanded =
         _clinicStripExpanded ?? (savedExpanded is bool ? savedExpanded : false);
-    final showingClinicGateway = _clinicFilter == null &&
+    final showingClinicGateway =
+        _clinicFilter == null &&
         !_showAllPatients &&
         !_selectMode &&
         _searchCtl.text.trim().isEmpty &&
@@ -903,26 +1026,29 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
           _searchFocus.requestFocus();
         },
         // السهم للأعلى — تنقل لأعلى في القائمة.
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-          if (rows.isEmpty) return;
-          final cur = _keyboardIndex ?? 0;
-          final next = (cur - 1).clamp(0, rows.length - 1);
-          setState(() => _keyboardIndex = next);
-        },
+        if (!canonicalSearch)
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+            if (rows.isEmpty) return;
+            final cur = _keyboardIndex ?? 0;
+            final next = (cur - 1).clamp(0, rows.length - 1);
+            setState(() => _keyboardIndex = next);
+          },
         // السهم للأسفل — تنقل لأسفل في القائمة.
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-          if (rows.isEmpty) return;
-          final cur = _keyboardIndex ?? -1;
-          final next = (cur + 1).clamp(0, rows.length - 1);
-          setState(() => _keyboardIndex = next);
-        },
+        if (!canonicalSearch)
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+            if (rows.isEmpty) return;
+            final cur = _keyboardIndex ?? -1;
+            final next = (cur + 1).clamp(0, rows.length - 1);
+            setState(() => _keyboardIndex = next);
+          },
         // Enter — فتح المريض المحدد لوحياً.
-        const SingleActivator(LogicalKeyboardKey.enter): () {
-          final idx = _keyboardIndex;
-          if (idx != null && idx < rows.length) {
-            _select(rows[idx].agg);
-          }
-        },
+        if (!canonicalSearch)
+          const SingleActivator(LogicalKeyboardKey.enter): () {
+            final idx = _keyboardIndex;
+            if (idx != null && idx < rows.length) {
+              _select(rows[idx].agg);
+            }
+          },
       },
       child: Focus(
         autofocus: true,
@@ -948,7 +1074,8 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             currency: cur,
             clinicFilter: _clinicFilter,
             showAllPatients: _showAllPatients,
-            onShowAllPatients: () => setState(() => _showAllPatients = true),
+            onShowAllPatients: () =>
+                _changeSearchView(() => _showAllPatients = true),
             // م205 — عيادات القراءة-فقط: المصدرُ نفسه الذي تلوّن به بوابة
             // الهاتف بطاقاتها. كانت شجرةُ الكمبيوتر كلُّها لا تقرؤه —
             // فالمنطق يعمل (الكتابة تُرفض في الطبقة الدنيا) والدلالةُ
@@ -962,13 +1089,15 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             // م155 — مدخل التحاليل الثلاثية الثابت (خلف علم الميزة).
             // م168 — أو بوجود تاريخٍ ظاهر قبل الإيقاف (عرضٌ تاريخي فقط).
             // م470 — صفوفٌ كسولةٌ مقصورة (توأمُ الهاتف) لا الجدولُ كلُّه.
-            showAnalysesEntry: triHasVisibleHistory(
-              ref.watch(appConfigProvider),
-              triHistoryCandidates(
-                ref.watch(reposProvider),
-                ref.watch(appConfigProvider),
-              ),
-            ),
+            showAnalysesEntry:
+                !canonicalSearch &&
+                triHasVisibleHistory(
+                  ref.watch(appConfigProvider),
+                  triHistoryCandidates(
+                    ref.watch(reposProvider),
+                    ref.watch(appConfigProvider),
+                  ),
+                ),
             analysesSelected: _analysesOpen,
             onOpenAnalyses: _openAnalyses,
             clinicStripExpanded: clinicStripExpanded,
@@ -977,17 +1106,19 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             debtOnly: _debtOnly,
             showArchived: _showArchived,
             rows: rows,
+            session: _session,
+            canonicalSearch: canonicalSearch,
             // البحث الموحّد: ذيلُ القائمة أثناء البحث وحدَه.
-            serverSection: _searchCtl.text.trim().isEmpty
+            serverSection: !canonicalSearch
                 ? null
                 : UnifiedSearchServerSection(
+                    // Filter/clinic intent is scoped separately from text;
+                    // shared UI also fences the awaited opener by session token.
+                    key: ValueKey(('desktop-search', _searchFilterKey)),
                     session: _session,
-                    hasLocalResults: rows.isNotEmpty,
+                    showAllHits: true,
+                    legacyCardKeyPrefix: 'dr-patient-card-',
                     emptyText: 'لا نتائج مطابقة',
-                    localKeys: {
-                      for (final p in rows)
-                        unifiedLocalKey(p.agg.name, p.agg.clinic),
-                    },
                     onOpenSelected: (h, clinicName) =>
                         _openServerHit(h.id, h.name, clinicName),
                   ),
@@ -998,11 +1129,9 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             keyboardIndex: _keyboardIndex,
             selectMode: _selectMode,
             selectedKeys: _selected,
-            onClinicChanged: (c) => setState(() {
+            onClinicChanged: (c) => _changeSearchView(() {
               _clinicFilter = c;
               _showAllPatients = false;
-              _keyboardIndex = null;
-              _resetPage(); // نطاقٌ جديدٌ ⇒ صفحةٌ من أوّلها
             }),
             onToggleClinicStrip: () {
               final next = !clinicStripExpanded;
@@ -1010,22 +1139,50 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
               saveDesktopPref(ref, _kClinicStripExpandedKey, next);
             },
             onSearch: _onSearchChanged,
-            onPhoneMode: (v) => setState(() {
+            onPhoneMode: (v) => _changeSearchView(() {
               _phoneMode = v;
-              _resetPage();
             }),
-            onSortBy: (v) => setState(() {
+            onSortBy: (v) => _changeSearchView(() {
               _sortBy = v;
-              _resetPage();
             }),
-            onDebtOnly: (v) => setState(() {
+            onDebtOnly: (v) => _changeSearchView(() {
               _debtOnly = v;
-              _resetPage();
             }),
-            onShowArchived: (v) => setState(() {
+            onShowArchived: (v) => _changeSearchView(() {
               _showArchived = v;
-              _resetPage();
             }),
+            richLocalOnlyLabel: _richLocalOnly
+                ? 'نتائج محلية فقط — الفلاتر المتقدمة تُتحقق على هذا الجهاز'
+                : null,
+            identityKeyOf: (p) {
+              final target = resolvePatientProfileTarget(
+                ref.read(reposProvider),
+                name: p.agg.name,
+                phone: p.agg.phone,
+                identity: p.agg.identity,
+                clinic: p.agg.clinic,
+              );
+              return (
+                target?.patientId,
+                p.agg.clinic,
+                p.agg.name,
+                p.agg.identity,
+                p.agg.phone,
+              );
+            },
+            fileCodeOf: (p) {
+              final repos = ref.read(reposProvider);
+              final target = resolvePatientProfileTarget(
+                repos,
+                name: p.agg.name,
+                phone: p.agg.phone,
+                identity: p.agg.identity,
+                clinic: p.agg.clinic,
+              );
+              if (target == null) return '';
+              return '${repos.patients.getById(target.patientId)?['file_code'] ?? ''}'
+                  .trim();
+            },
             onSelect: (p) => _select(p.agg),
             onBarcodeMatch: (row) => _selectScannedPatient(row, rows),
             onToggleSelect: _toggleSelect,
@@ -1094,6 +1251,11 @@ class _MasterPanel extends StatelessWidget {
     required this.debtOnly,
     required this.showArchived,
     required this.rows,
+    required this.session,
+    required this.canonicalSearch,
+    required this.richLocalOnlyLabel,
+    required this.identityKeyOf,
+    required this.fileCodeOf,
     required this.listController,
     required this.moreToLoad,
     required this.totalNames,
@@ -1145,6 +1307,11 @@ class _MasterPanel extends StatelessWidget {
   final bool debtOnly;
   final bool showArchived;
   final List<ClinicPatientRow> rows;
+  final PatientSearchSession session;
+  final bool canonicalSearch;
+  final String? richLocalOnlyLabel;
+  final Object Function(ClinicPatientRow) identityKeyOf;
+  final String Function(ClinicPatientRow) fileCodeOf;
 
   /// م317 — مُتحكِّمُ القائمة: الشاشةُ تسمعه فتوسّع الصفحةَ عند القاع.
   final ScrollController listController;
@@ -1177,8 +1344,15 @@ class _MasterPanel extends StatelessWidget {
   final List<CtxItem> Function(ClinicPatientRow) itemMenuBuilder;
 
   @override
-  Widget build(BuildContext context) {
-    final gateway = clinicFilter == null &&
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: session,
+    builder: (context, _) => _buildPanel(context),
+  );
+
+  Widget _buildPanel(BuildContext context) {
+    final patientCount = canonicalSearch ? session.hits.length : rows.length;
+    final gateway =
+        clinicFilter == null &&
         !showAllPatients &&
         !selectMode &&
         searchCtl.text.trim().isEmpty &&
@@ -1215,21 +1389,20 @@ class _MasterPanel extends StatelessWidget {
       final isKeyboard = keyboardIndex == i;
       final isChecked = selectedKeys.contains(pkeyOf(p));
       return ContextMenuRegion(
+        key: ValueKey(identityKeyOf(p)),
         // في وضع التحديد نُعطّل قائمة السياق (الأفعال جماعية).
         enabled: !selectMode,
         itemsBuilder: () => itemMenuBuilder(p),
         child: _PatientTile(
           row: p,
+          fileCode: fileCodeOf(p),
           currency: currency,
           isSelected: isSelected,
           isKeyboardFocused: isKeyboard,
           selectMode: selectMode,
           isChecked: isChecked,
-          onTap: () =>
-              selectMode ? onToggleSelect(p) : onSelect(p),
-          onLongPress: selectMode
-              ? null
-              : () => onEnterSelect(p),
+          onTap: () => selectMode ? onToggleSelect(p) : onSelect(p),
+          onLongPress: selectMode ? null : () => onEnterSelect(p),
         ),
       );
     }
@@ -1249,7 +1422,7 @@ class _MasterPanel extends StatelessWidget {
           // اسم الدكتور يحل محله تحت البحث كسلوك الهاتف). ──
           if (clinicFilter == null) ...[
             _PanelHeader(
-              count: gateway ? clinicCards.length : rows.length,
+              count: gateway ? clinicCards.length : patientCount,
               title: gateway ? 'العيادات' : 'المرضى',
             ),
             const Divider(height: 1),
@@ -1327,7 +1500,7 @@ class _MasterPanel extends StatelessWidget {
                             Text(
                               moreToLoad
                                   ? '${rows.length} من ${totalNames ?? rows.length} مريض'
-                                  : '${rows.length} مريض',
+                                  : '$patientCount مريض',
                               style: TextStyle(
                                 fontSize: 10,
                                 height: 1.1,
@@ -1447,6 +1620,15 @@ class _MasterPanel extends StatelessWidget {
               onToggleExpand: onToggleClinicStrip,
             ),
           const Divider(height: 1),
+          if (richLocalOnlyLabel != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Text(
+                richLocalOnlyLabel!,
+                key: const Key('dr-search-local-only'),
+                style: TextStyle(fontSize: 11, color: BrandColors.mut2),
+              ),
+            ),
           // ── شريط التحديد الجماعي (م75 — في وضع التحديد فقط) ─────────────
           if (selectMode)
             _SelectionBar(
@@ -1474,7 +1656,7 @@ class _MasterPanel extends StatelessWidget {
                 ? CustomScrollView(
                     controller: listController,
                     slivers: [
-                      if (rows.isNotEmpty)
+                      if (!canonicalSearch && rows.isNotEmpty)
                         SliverFixedExtentList(
                           itemExtent: _kItemHeight,
                           delegate: SliverChildBuilderDelegate(
@@ -2524,6 +2706,7 @@ class _EmptyList extends StatelessWidget {
 class _PatientTile extends StatefulWidget {
   const _PatientTile({
     required this.row,
+    required this.fileCode,
     required this.currency,
     required this.isSelected,
     required this.isKeyboardFocused,
@@ -2534,6 +2717,7 @@ class _PatientTile extends StatefulWidget {
   });
 
   final ClinicPatientRow row;
+  final String fileCode;
   final String currency;
   final bool isSelected;
   final bool isKeyboardFocused;
@@ -2557,13 +2741,13 @@ class _PatientTileState extends State<_PatientTile> {
     final bg = active
         ? BrandColors.brand600.withValues(alpha: .075)
         : _hovered
-            ? BrandColors.brand600.withValues(alpha: .035)
-            : BrandColors.surface;
+        ? BrandColors.brand600.withValues(alpha: .035)
+        : BrandColors.surface;
     final border = widget.isChecked || widget.isSelected
         ? BrandColors.brand600.withValues(alpha: .55)
         : widget.isKeyboardFocused
-            ? BrandColors.goldDark.withValues(alpha: .55)
-            : BrandColors.line;
+        ? BrandColors.goldDark.withValues(alpha: .55)
+        : BrandColors.line;
     final lastDate = agg.lastDate.isEmpty ? '—' : agg.lastDate;
 
     return MouseRegion(
@@ -2609,9 +2793,14 @@ class _PatientTileState extends State<_PatientTile> {
                 else
                   CircleAvatar(
                     radius: 17,
-                    backgroundColor: BrandColors.brand600.withValues(alpha: .10),
-                    child: Icon(Icons.person_rounded,
-                        size: 17, color: BrandColors.brand600),
+                    backgroundColor: BrandColors.brand600.withValues(
+                      alpha: .10,
+                    ),
+                    child: Icon(
+                      Icons.person_rounded,
+                      size: 17,
+                      color: BrandColors.brand600,
+                    ),
                   ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -2619,49 +2808,64 @@ class _PatientTileState extends State<_PatientTile> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Row(children: [
-                        Flexible(
-                          child: Text(
-                            agg.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: BrandColors.brandText,
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              agg.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: BrandColors.brandText,
+                              ),
                             ),
                           ),
-                        ),
-                        if (p.archived) ...[
-                          const SizedBox(width: 5),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 5, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: BrandColors.mut2.withValues(alpha: .13),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text('مؤرشف',
+                          if (p.archived) ...[
+                            const SizedBox(width: 5),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: BrandColors.mut2.withValues(alpha: .13),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                'مؤرشف',
                                 style: TextStyle(
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.w600,
-                                    color: BrandColors.mut2)),
-                          ),
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w600,
+                                  color: BrandColors.mut2,
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
-                      ]),
+                      ),
                       const SizedBox(height: 3),
                       Text(
-                        '${agg.visitCount} زيارة • آخر: $lastDate',
+                        '${widget.fileCode.isEmpty ? '' : 'ملف ${widget.fileCode} • '}${agg.visitCount} زيارة • آخر: $lastDate',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: BrandColors.mut2,
+                        ),
                       ),
                       if (agg.identity.isNotEmpty && agg.phone.isNotEmpty)
-                        Text(agg.phone,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textDirection: TextDirection.ltr,
-                            style: TextStyle(fontSize: 10, color: BrandColors.mut2)),
+                        Text(
+                          agg.phone,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textDirection: TextDirection.ltr,
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: BrandColors.mut2,
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -2670,13 +2874,18 @@ class _PatientTileState extends State<_PatientTile> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(formatNumber(agg.total),
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                            color: BrandColors.goldDark)),
-                    Text(widget.currency,
-                        style: TextStyle(fontSize: 10.5, color: BrandColors.mut2)),
+                    Text(
+                      formatNumber(agg.total),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: BrandColors.goldDark,
+                      ),
+                    ),
+                    Text(
+                      widget.currency,
+                      style: TextStyle(fontSize: 10.5, color: BrandColors.mut2),
+                    ),
                   ],
                 ),
               ],

@@ -8,7 +8,10 @@
 ///  PHONE_IDENTITY gate defaulting to the legacy TRIM(name) key).
 library;
 
+import 'package:sqlite3/sqlite3.dart' show AllowedArgumentCount, ScalarFunction;
+
 import '../../core/file_code.dart';
+import '../../core/search/normalize.dart';
 import '../../core/utils/ar_normalize.dart';
 import '../db/local_db.dart';
 import '../db/patient_activity_sql.dart';
@@ -92,6 +95,55 @@ typedef ColdPhoneSearch = List<Row> Function(String query);
 /// المتزامنِ الميّت؛ يُنادَى من مسارٍ غيرِ متزامنٍ (صندوقُ البحثِ بعد المهلة)
 /// ويُدمَج بالمعرّف (المحليُّ يفوز) — الباردُ **يضيف فقط**.
 typedef ColdNameSearch = Future<List<Row>> Function(String query);
+
+final _searchFunctions = Expando<bool>('patient-search-functions');
+
+/// Prefix-safe digit folding only; raw stored file numbers are never rewritten.
+/// Unlike full barcode validation, a partial suffix remains a valid query.
+String normalizeLocalFileCodePrefix(String value) {
+  final out = StringBuffer();
+  for (final rune in normalizeSearchFileCode(value).runes) {
+    out.writeCharCode(switch (rune) {
+      >= 0x0660 && <= 0x0669 => rune - 0x0660 + 0x30,
+      >= 0x06f0 && <= 0x06f9 => rune - 0x06f0 + 0x30,
+      _ => rune,
+    });
+  }
+  return out.toString();
+}
+
+/// Per-connection read-only scalar functions, not schema or data writes. This
+/// keeps SQL filtering and Dart normalization identical even without trigram.
+void registerPatientSearchFunctions(LocalDb db) {
+  if (_searchFunctions[db.db] == true) return;
+  void scalar(String name, int count, ScalarFunction function) =>
+      db.db.createFunction(
+        functionName: name,
+        argumentCount: AllowedArgumentCount(count),
+        deterministic: true,
+        function: function,
+      );
+  scalar('p4_search_name', 1, (a) => normalizeSearchName('${a[0] ?? ''}'));
+  scalar('p4_registry_name', 1, (a) => arNorm('${a[0] ?? ''}'));
+  scalar('p4_search_phone', 1, (a) => normalizeSearchPhone(a[0]));
+  scalar(
+    'p4_search_code',
+    1,
+    (a) => normalizeLocalFileCodePrefix('${a[0] ?? ''}'),
+  );
+  scalar(
+    'p4_search_similarity',
+    2,
+    (a) => trigramSimilarity(a[0] as String, a[1] as String),
+  );
+  scalar('p4_search_simkey', 2, (a) {
+    final name = a[0] as String;
+    final sim = trigramSimilarity(name, a[1] as String);
+    final inverse = 1000000 - (sim * 1000000).round().clamp(0, 1000000);
+    return '${inverse.toString().padLeft(7, '0')}:$name';
+  });
+  _searchFunctions[db.db] = true;
+}
 
 class PatientsRepository extends BaseRepository {
   PatientsRepository(LocalDb db) : super(db, 'patients', _columns);
@@ -278,8 +330,7 @@ class PatientsRepository extends BaseRepository {
     int limit = 60,
   }) {
     if (phoneMode) {
-      final digits = query.replaceAll(RegExp(r'[^0-9]'), '');
-      return searchPhoneHits(digits, limit: limit) ?? const [];
+      return searchPhoneHits(query, limit: limit) ?? const [];
     }
     final q = arNorm(query).trim();
     if (q.isEmpty) return const [];
@@ -291,7 +342,7 @@ class PatientsRepository extends BaseRepository {
         'AND instr($n, ?) > 0${oc.sql} '
         'ORDER BY CASE WHEN $n = ? THEN 0 '
         'WHEN substr($n, 1, ?) = ? THEN 1 ELSE 2 END, '
-        'last_visit DESC LIMIT ?',
+        'last_visit DESC, id LIMIT ?',
         [q, ...oc.params, q, q.length, q, limit],
       );
       final hits = <({String id, String name})>[
@@ -313,38 +364,25 @@ class PatientsRepository extends BaseRepository {
   }
 
   /// S2-B — صفوفُ السجلّ الحيّةُ التي **اسمُها المطبَّعُ** (`arNorm`) يساوي
-  /// المطبَّعَ لـ[name] (+ التطابقُ الحرفيّ بفهرس `idx_patients_name`).
+  /// المطبَّعَ لـ[name]، حتى مع اسم قصير أو فهرس ثلاثيات غير متاح.
   /// تُستعمل لتضييق قراءةِ الهوية بدل `getAll` (المقارنةُ بالتطبيع كانت في دارت).
   List<Row> registryByNormName(String name) {
     final n = arNorm(name);
     if (n.isEmpty) return const [];
+    registerPatientSearchFunctions(db);
     final oc = db.ownerClause();
-    final byId = <String, Row>{};
-    try {
-      if (n.length >= 3) {
-        final uid = db.getOwnerUid();
-        final ownerSql = uid != null
-            ? ' AND ${LocalDb.ownerPredicate('p.')}'
-            : '';
-        final rows = db.query(
-          'SELECT p.* FROM patients_tri f JOIN patients p ON p.id = f.pid '
-          'WHERE f.norm MATCH ? AND f.norm = ? AND p._deleted = 0$ownerSql',
-          ['"${n.replaceAll('"', '""')}"', n, ?uid],
-        );
-        for (final r in rows) {
-          byId['${r['id']}'] = parseRowDataInPlace(r);
-        }
-      }
-    } catch (_) {
-      /* الحرفيُّ أدناه يكفي احتياطاً */
-    }
-    for (final r in db.query(
-      'SELECT * FROM patients WHERE _deleted = 0 AND name = ?${oc.sql}',
-      [name.trim(), ...oc.params],
-    )) {
-      byId['${r['id']}'] = parseRowDataInPlace(r);
-    }
-    return byId.values.toList();
+    // This identity-resolution API promises ALL normalized namesakes. A raw
+    // equality fallback (or trigram equality alone) cannot prove completeness
+    // for short names, missing indexes, long spaces or Unicode case folding.
+    // Normalize the registry name column, never histories or all registry blobs.
+    return [
+      for (final r in db.query(
+        'SELECT * FROM patients WHERE _deleted = 0 '
+        'AND p4_registry_name(name) = ?${oc.sql} ORDER BY id',
+        [n, ...oc.params],
+      ))
+        parseRowDataInPlace(r),
+    ];
   }
 
   /// Complete local registry candidates for profile identity resolution.
@@ -378,7 +416,7 @@ class PatientsRepository extends BaseRepository {
         'FROM patients_tri f JOIN patients p ON p.id = f.pid '
         'WHERE $where AND p._deleted = 0$ownerSql '
         'ORDER BY CASE WHEN f.norm = ? THEN 0 '
-        'WHEN substr(f.norm, 1, ?) = ? THEN 1 ELSE 2 END, p.name '
+        'WHEN substr(f.norm, 1, ?) = ? THEN 1 ELSE 2 END, p.name, p.id '
         'LIMIT ?',
         [bind, ?uid, q, q.length, q, limit],
       );
@@ -421,18 +459,19 @@ class PatientsRepository extends BaseRepository {
     String digits, {
     int limit = 60,
   }) {
-    if (digits.isEmpty) return const [];
+    final query = normalizeSearchPhone(digits);
+    if (query.isEmpty) return const [];
     try {
+      registerPatientSearchFunctions(db);
       final oc = db.ownerClause();
-      String d(String col) =>
-          "replace(replace(replace(replace("
-          "COALESCE($col, ''), ' ', ''), '-', ''), '+', ''), '(', '')";
       final rows = db.query(
         'SELECT id, name FROM patients WHERE _deleted = 0 '
-        "AND (instr(${d('phone')}, ?) > 0 "
-        "OR instr(${d("json_extract(data, '\$.phone2')")}, ?) > 0)"
-        '${oc.sql} ORDER BY last_visit DESC LIMIT ?',
-        [digits, digits, ...oc.params, limit],
+        'AND (instr(p4_search_phone(phone), ?) > 0 '
+        "OR instr(p4_search_phone(CASE WHEN json_valid(data) THEN "
+        "CASE WHEN json_type(data, '\$.phone2') IN ('text','integer','real') "
+        "THEN json_extract(data, '\$.phone2') END END), ?) > 0)"
+        '${oc.sql} ORDER BY last_visit DESC, id LIMIT ?',
+        [query, query, ...oc.params, limit],
       );
       return [for (final r in rows) (id: '${r['id']}', name: '${r['name']}')];
     } catch (_) {
@@ -797,18 +836,19 @@ class PatientsRepository extends BaseRepository {
   /// فإخفاءُ الثاني يجعله يفتح ملفاً ويظنّه الوحيد. والحدُّ [limit] يمنع
   /// قائمةً لا تنتهي حين يكتب رقماً قصيراً.
   List<Row> byFileCodePrefix(String prefix, {int limit = 25}) {
-    final pfx = prefix.trim().toUpperCase();
+    final pfx = normalizeLocalFileCodePrefix(prefix.trim());
     if (pfx.isEmpty) return const [];
     try {
+      registerPatientSearchFunctions(db);
       final uid = db.getOwnerUid();
       final ownerSql = uid != null ? ' AND ${LocalDb.ownerPredicate()}' : '';
       // ⚠️ تُهرَّب محارفُ LIKE: مريضٌ رقمُه يحوي `%` مستحيلٌ بصيغتنا، لكنّ
       //  الإفلاتَ من التهريب عادةٌ سيّئةٌ تُورث.
-      final esc = pfx.replaceAll('%', r'\%').replaceAll('_', r'\_');
+      final esc = escapeLikePattern(pfx);
       return db.query(
         'SELECT * FROM patients '
-        "WHERE file_code LIKE ? ESCAPE '\\' AND _deleted = 0$ownerSql "
-        'ORDER BY file_code LIMIT ?',
+        "WHERE p4_search_code(file_code) LIKE ? ESCAPE '\\' AND _deleted = 0$ownerSql "
+        'ORDER BY p4_search_code(file_code), id LIMIT ?',
         uid != null ? ['$esc%', uid, limit] : ['$esc%', limit],
       );
     } catch (_) {

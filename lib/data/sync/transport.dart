@@ -20,6 +20,8 @@
 ///    out = { rows, safe }   // safe = commit-safe txid watermark (pinned)
 library;
 
+import 'dart:async';
+
 typedef JsonMap = Map<String, Object?>;
 
 class WireOp {
@@ -359,11 +361,13 @@ class PatientSearchRow {
   /// 0 تامّ · 1 بادئة · 2 احتواء · 3 مشابه.
   final int bucket;
 
-  /// مفتاحُ الترتيب داخل الدلو (الاسمُ المطبَّع) — يُعاد للخادم في الـkeyset.
+  /// Opaque server ordering key (including fuzzy score prefixes). Echo exactly
+  /// in the keyset; never reconstruct it from the displayed name.
   final String sortKey;
 }
 
-/// مؤشّرُ الصفحة التالية: آخرُ (bucket, sort_key, id) استُلم.
+/// Last consumed raw tuple, excluding lookahead and before client filtering.
+/// Keys are echoed unchanged; the client does not reconstruct server ranks.
 class PatientSearchCursor {
   const PatientSearchCursor({
     required this.bucket,
@@ -416,6 +420,30 @@ abstract interface class UnifiedPatientSearchTransport {
     required String query,
     PatientSearchCursor? after,
     int limit = 21,
+  });
+}
+
+/// One request's cancellation signal, never a shared HTTP client shutdown.
+/// Cancellation is synchronous/idempotent; the future completes normally.
+/// HTTP abort support does not imply termination of an executing SQL statement.
+class PatientSearchCancellation {
+  final Completer<void> _cancelled = Completer<void>();
+
+  bool get isCancelled => _cancelled.isCompleted;
+  Future<void> get whenCancelled => _cancelled.future;
+
+  void cancel() {
+    if (!isCancelled) _cancelled.complete();
+  }
+}
+
+/// Optional capability. Legacy unified transports remain source compatible.
+abstract interface class CancellablePatientSearchTransport {
+  Future<PatientSearchResult> searchPatientsV2Cancellable({
+    required String query,
+    PatientSearchCursor? after,
+    int limit = 21,
+    required PatientSearchCancellation cancellation,
   });
 }
 

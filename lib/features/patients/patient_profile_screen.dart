@@ -28,7 +28,6 @@ import '../../core/utils/js_compat.dart';
 import '../../core/file_code.dart';
 import 'file_code_card_sheet.dart' show showFileCodeCard;
 import 'file_code_manual.dart' show showManualFileCodeSheet;
-import 'file_code_field.dart' show patientRowFor;
 import '../../core/device/hardware_id.dart' show HardwareId;
 import '../../data/rates/rate_snapshot.dart' show resolveDoctorPct;
 import '../../core/widgets/double_confirm.dart';
@@ -86,7 +85,6 @@ import '../finance/money_tables.dart' show MoneyTables;
 import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../../data/repositories/patient_read_repository.dart'
     show
-        PatientProfileSummary,
         PatientReadScope,
         PatientTreatmentSummary,
         PatientVisitContext,
@@ -98,9 +96,13 @@ import 'patient_profile_reads.dart'
     show
         readProfileActionTables,
         readProfilePrintTables,
+        readProfileEffectiveIdentity,
+        assertPatientProfileReadScope,
         PatientProfileReads,
         PatientVisitPageSession;
 import 'patient_profile_session.dart' show PatientProfileSession;
+import 'patient_profile_export_guard.dart' show PatientProfileExportFence;
+import 'patient_profile_identity.dart' show resolvePatientProfileSource;
 import 'patient_visits_list.dart' show PatientVisitsList;
 import 'patient_identity_guard.dart' show identityLinkTargets;
 import 'shared_patient_readonly.dart'
@@ -137,6 +139,45 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/theme/app_theme.dart' show BrandColors;
 
 typedef JMap = Map<String, Object?>;
+
+/// Injectable boundaries keep the real screen testable without replacing sync
+/// or PDF implementation. Production defaults retain the existing services.
+typedef PatientProfileHistoryFetcher = Future<PatientHistoryOutcome> Function(
+  String patientId,
+  String patientName,
+);
+final patientProfileHistoryFetcherProvider = Provider<PatientProfileHistoryFetcher>(
+  (ref) => (patientId, patientName) => ref.read(syncEngineProvider)
+      .fetchPatientHistoryOutcome(key: patientId, name: patientName),
+);
+
+typedef PatientProfileVisitSessionFactory = PatientVisitPageSession Function(
+  Repositories repositories,
+  PatientReadScope scope,
+);
+final patientProfileVisitSessionFactoryProvider = Provider<PatientProfileVisitSessionFactory>(
+  (ref) => (repositories, scope) =>
+      PatientVisitPageSession(PatientProfileReads(repositories), scope),
+);
+
+typedef PatientProfilePdfExporter = Future<String> Function({
+  required Uint8List bytes,
+  required String filename,
+  required String patientName,
+  required BuildContext context,
+});
+final patientProfilePdfExporterProvider = Provider<PatientProfilePdfExporter>(
+  (ref) => ({required bytes, required filename, required patientName, required context}) =>
+      printOrSharePdf(ref.read(dbDirProvider), bytes, filename,
+        auditDb: ref.read(localDbProvider), auditEntity: 'patients',
+        auditId: patientName, context: context),
+);
+
+/// Optional observation/suspension at the completed PDF boundary. It receives
+/// only a local row count, never patient data. Production has no hook.
+final patientProfilePdfReadyHookProvider = Provider<
+  Future<void> Function(int localRowCount)?
+>((ref) => null);
 
 // ══════════════════════════════════════════════════════════════════════
 //  م470 — قراءاتُ الملفِّ **بلا جداولَ كاملة**: مجموعةٌ أعمُّ من SQL
@@ -450,6 +491,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   String activeSection = 'visits';
   bool _historyLimited = false;
   PatientProfileSession? _profileSession;
+  Repositories? _historyRepositories;
+  bool _historyRefreshScheduled = false;
   PatientVisitPageSession? _visitPageSession;
   bool _visitPageRefreshScheduled = false;
   int _printRequestGeneration = 0;
@@ -503,7 +546,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       }
       return Map<String, Object?>.from(row);
     }
-    return patientRowFor(repos, name: name, phone: _knownPhone());
+    // A name-only entry must resolve uniquely in the live allowed registry.
+    // Never select the first same-name row or infer identity from full history.
+    final source = resolvePatientProfileSource(
+      repos, name: name, identity: widget.identity,
+    );
+    final resolvedId = source.patientId;
+    if (resolvedId == null || resolvedId.isEmpty) return null;
+    final row = repos.patients.getById(resolvedId);
+    return row == null ? null : Map<String, Object?>.from(row);
   }
 
   List<JMap> get _recordsRaw {
@@ -697,9 +748,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           if (widget.identity.isNotEmpty) 'identity': widget.identity,
         },
       );
-      if (widget.patientId.trim().isNotEmpty) {
-        _profileSession?.startHistoryAfterFirstFrame();
-      }
+      _profileSession?.startHistoryAfterFirstFrame();
     });
     if (widget.autoPrint) {
       WidgetsBinding.instance.addPostFrameCallback(
@@ -709,31 +758,26 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   PatientProfileSession? _createProfileSession() {
-    final patientId = widget.patientId.trim();
-    if (patientId.isEmpty) return null;
     final repos = ref.read(reposProvider);
-    final ownerUid = repos.db.getOwnerUid();
-    if (ownerUid == null || ownerUid.isEmpty || _patientRow(repos) == null) {
+    final PatientReadScope scope;
+    try {
+      scope = _patientProfileReadScope(repos);
+    } catch (_) {
+      _historyRepositories = null;
       return null;
     }
-    final scope = PatientReadScope(
-      databaseIdentity: repos.patientReads.databaseIdentity,
-      ownerUid: ownerUid,
-      patientId: patientId,
-      name: widget.patientName,
-      clinic: widget.clinic,
-      identity: widget.identity,
-      revision: repos.patientReads.revision,
-    );
+    _historyRepositories = repos;
+    final patientId = scope.patientId;
     final patientName = widget.patientName;
     return PatientProfileSession(
       repos.patientReads,
       scope,
+      historyOnly: true,
       fetchHistory: () async {
         final contextAtStart = ref.read(syncContextProvider);
-        final outcome = await ref
-            .read(syncEngineProvider)
-            .fetchPatientHistoryOutcome(key: patientId, name: patientName);
+        final outcome = await ref.read(patientProfileHistoryFetcherProvider)(
+          patientId, patientName,
+        );
         if (!mounted) {
           return const PatientHistoryOutcome(
             merged: 0,
@@ -758,7 +802,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     try {
       final repos = ref.read(reposProvider);
       final scope = _patientProfileReadScope(repos);
-      return PatientVisitPageSession(PatientProfileReads(repos), scope);
+      return ref.read(patientProfileVisitSessionFactoryProvider)(repos, scope);
     } catch (_) {
       // Name-only/legacy profiles without a registered patient cannot use the
       // bounded repository contract. The rest of the legacy profile remains
@@ -771,6 +815,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   void _onProfileSessionChanged() {
     final session = _profileSession;
     if (!mounted || session == null) return;
+    // A repository replacement can leave the old database valid. A live
+    // screen binding, not merely that old database's revision, owns the result.
+    final repos = ref.read(reposProvider);
+    if (!identical(repos, _historyRepositories)) return;
+    try {
+      if (!_samePatientReadTarget(session.scope, _patientProfileReadScope(repos))) {
+        return;
+      }
+    } catch (_) {
+      return;
+    }
     final outcome = session.historyOutcome;
     if (outcome == null && session.historyError == null) return;
     final limited =
@@ -783,6 +838,34 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   void _onVisitPageSessionChanged() {
     if (!mounted) return;
     setState(() {});
+  }
+
+  void _refreshHistoryOwnership(Repositories repos) {
+    PatientReadScope? current;
+    try {
+      current = _patientProfileReadScope(repos);
+    } catch (_) {
+      // Missing/revoked ownership must release the previous history session.
+    }
+    final session = _profileSession;
+    if (identical(repos, _historyRepositories) && current != null &&
+        session != null && _samePatientReadTarget(session.scope, current)) {
+      return; // Audit/history-only revision changes retain their source status.
+    }
+    if ((session == null && current == null) || _historyRefreshScheduled) return;
+    _historyRefreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _historyRefreshScheduled = false;
+      if (!mounted) return;
+      _profileSession
+        ?..removeListener(_onProfileSessionChanged)
+        ..dispose();
+      _historyLimited = false;
+      _profileSession = _createProfileSession()
+        ?..addListener(_onProfileSessionChanged);
+      _profileSession?.startHistoryAfterFirstFrame();
+      setState(() {});
+    });
   }
 
   Future<void> _loadMoreProfileVisits() async {
@@ -864,9 +947,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     _visitPageSession
       ?..removeListener(_onVisitPageSessionChanged)
       ..dispose();
-    final replacement = PatientVisitPageSession(
-      PatientProfileReads(repos),
-      scope,
+    final replacement = ref.read(patientProfileVisitSessionFactoryProvider)(
+      repos, scope,
     );
     _visitPageSession = replacement..addListener(_onVisitPageSessionChanged);
     return replacement;
@@ -882,13 +964,15 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   bool _samePatientReadScope(PatientReadScope a, PatientReadScope b) =>
+      _samePatientReadTarget(a, b) && a.revision == b.revision;
+
+  bool _samePatientReadTarget(PatientReadScope a, PatientReadScope b) =>
       identical(a.databaseIdentity, b.databaseIdentity) &&
       a.ownerUid == b.ownerUid &&
       a.patientId == b.patientId &&
       a.name == b.name &&
       a.clinic == b.clinic &&
-      a.identity == b.identity &&
-      a.revision == b.revision;
+      a.identity == b.identity;
 
   @override
   void didUpdateWidget(covariant PatientProfileScreen oldWidget) {
@@ -944,7 +1028,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         ownerUid.isEmpty) {
       throw StateError('Patient profile identity is unavailable');
     }
-    return PatientReadScope(
+    final scope = PatientReadScope(
       databaseIdentity: repos.patientReads.databaseIdentity,
       ownerUid: ownerUid,
       patientId: patientId,
@@ -953,6 +1037,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       identity: widget.identity,
       revision: repos.patientReads.revision,
     );
+    assertPatientProfileReadScope(repos, scope);
+    return scope;
   }
 
   /// للاستدعاء من build: من الإعدادات المُراقَبة (لا قراءة موفّر مبطَل
@@ -1770,6 +1856,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // م453 — حجز الدور يكتب في queue_patients لا appointments.
     ref.watch(queueRevProvider);
     final repos = ref.watch(reposProvider);
+    ref.watch(membershipProvider);
+    _refreshHistoryOwnership(repos);
     _refreshVisitPageIfStale(repos);
     // ══════════════════════════════════════════════════════════════
     //  م390 — 🔴 **صفُّ المريض يُقرأ بهويّته لا باسمه وحدَه**
@@ -1922,6 +2010,16 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                             ref.watch(membershipProvider).membership,
                           ))
                             const SharedPatientBanner(),
+                          if (visitPageSession == null)
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                'الزيارات والطباعة غير متاحتين لغياب نطاق مريض موثوق. '
+                                'سجّل الدخول للحساب الصحيح، ثم افتح المريض من قائمة المرضى '
+                                'واختر الملف المسجّل الصحيح؛ أعد المحاولة بعد استعادة الصلاحية.',
+                                key: Key('pp-profile-identity-unavailable'),
+                              ),
+                            ),
                           if (_historyLimited)
                             const Padding(
                               padding: EdgeInsets.only(bottom: 8),
@@ -3153,6 +3251,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         contexts: visitPageSession?.contexts ?? const {},
                         fullCount: visibleVisitCount,
                         pageError: visitPageSession?.pageError,
+                        contextError: visitPageSession?.contextError,
+                        isLoadingContexts: visitPageSession?.isLoadingContexts ?? false,
+                        onRetryContexts: visitPageSession?.retryContexts,
                         isUnavailable: visitPageSession == null,
                         isLoading: visitPageSession?.isLoading ?? false,
                         isLoadingMore: visitPageSession?.isLoadingMore ?? false,
@@ -3167,8 +3268,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               index,
                               cur,
                               n,
-                              debts,
-                              records,
                               visitContext: visitContext,
                             ),
                       ),
@@ -3239,29 +3338,22 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     JMap e,
     int i,
     String cur,
-    String Function(Object?) n,
-    List<JMap> debts,
-    List<JMap> records, {
+    String Function(Object?) n, {
     PatientVisitContext? visitContext,
   }) {
     final isP = e['_kind'] == 'p';
-    final teeth = _teethStructured(e);
+    // Missing/pending context is explicitly unavailable, not an invitation to
+    // reconstruct debt/report state through the legacy full-table helpers.
+    final teeth = visitContext == null
+        ? const <({String q, int n, bool p})>[]
+        : _teethStructured(e);
     // م100 — نظام العرض المُزامَن (Palmer/FDI) لرقائق أسنان البطاقة.
     final sys = ref.read(notationSystemProvider);
     final amount = jsNumOr0(isP ? e['total'] : e['amount']);
     // م65 — «معدل» يظهر أيضاً لمن لديه قيود _audit بلا علم _edited
     // (تعديل بيانات المريض في Vue لا يرفع العلم لكنه يكتب القيود).
     final isModified = jsTruthy(e['_edited']) || hasAudit(e);
-    final isDebtPay = jsTruthy(e['isDebtPayment']);
-    JMap? linkedDebt = visitContext?.linkedDebt;
-    if (visitContext == null) {
-      for (final d in debts) {
-        if (isP ? d['prostheticId'] == e['id'] : d['recordId'] == e['id']) {
-          linkedDebt = d;
-          break;
-        }
-      }
-    }
+    final linkedDebt = visitContext?.linkedDebt;
     final rawPayment = '${e['payment'] ?? ''}';
     // displayPayment — توأم RecordRow: «دين» يبقى «دين»؛ غيره كما هو.
     final payment = rawPayment == 'دين' ? 'دين' : rawPayment;
@@ -3269,22 +3361,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final isDebtRow = payment == 'دين';
 
     // الدين المرتبط بدفعة (لأجل الخدمة النظيفة ورقم الدفعة والشارة).
-    JMap? payDebt = visitContext?.paymentDebt;
-    if (isDebtPay && visitContext == null) {
-      final did = '${e['debtId'] ?? ''}';
-      for (final d in debts) {
-        if ('${d['id'] ?? ''}' == did) {
-          payDebt = d;
-          break;
-        }
-      }
-    }
+    final payDebt = visitContext?.paymentDebt;
 
     // العرض عبر الدوال النقية (record_row_logic — مُختبَرة في م27).
     final serviceLabel = recordDisplayService(e, payDebt: payDebt, isPros: isP);
-    final instLabel =
-        visitContext?.installmentLabel ??
-        installmentLabelFor(e, payDebt, records);
+    final instLabel = visitContext?.installmentLabel ?? '';
     final String? installmentLabel = instLabel.isEmpty ? null : instLabel;
 
     // v48 — الشارة مصغّرة إلى ~70% من حجمها السابق (خط 11.5←8،
@@ -4424,9 +4505,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final repos = ref.read(reposProvider);
     final scope = _patientProfileReadScope(repos);
     final tables = readProfileActionTables(repos, scope);
-    final identity = repos.patientReads
-        .readProfileSummary(scope)
-        .effectiveIdentity;
+    final identity = readProfileEffectiveIdentity(repos, scope, tables: tables);
     final identityIndex = _identityIdx();
     final entries =
         [
@@ -5839,18 +5918,21 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final repos = ref.read(reposProvider);
     final PatientReadScope scope;
     final MoneyTables tbPrint;
-    final PatientProfileSummary summary;
+    final String printIdentity;
     try {
       scope = _patientProfileReadScope(repos);
       tbPrint = readProfilePrintTables(repos, scope);
-      summary = repos.patientReads.readProfileSummary(scope);
+      printIdentity = readProfileEffectiveIdentity(repos, scope, tables: tbPrint);
     } catch (_) {
       if (mounted && printGeneration == _printRequestGeneration) {
         _snackMsg('تعذّرت قراءة الملف المحلي كاملاً؛ لم تُنشأ ورقة جزئية');
       }
       return;
     }
-    final printIdentity = summary.effectiveIdentity;
+    final fence = PatientProfileExportFence(
+      repositories: repos, scope: scope, targetKey: _printTargetKey,
+    );
+    if (!_permitsPrint(fence, printGeneration)) return;
     final printIdentityIndex = _identityIdx();
     final agg =
         patientForClinic(
@@ -6053,9 +6135,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           ..sort((a, b) => b.date.compareTo(a.date));
 
     final fonts = await loadPdfBrand(ref);
-    if (!mounted || printGeneration != _printRequestGeneration) return;
+    if (!_permitsPrint(fence, printGeneration)) return;
     // v50 — شعار أبيض/أسود في الورقة الرسمية (تحويل رمادية قبل البناء).
     pdfLogoBytes = await grayscalePngBytes(pdfLogoBytes);
+    if (!_permitsPrint(fence, printGeneration)) return;
     // v50 — المعلومات الطبية المحفوظة تُطبع فوق الجدول (م96: مفتاح الهوية).
     final med = medicalScopedRead(
       cfg['patientMedical'],
@@ -6087,18 +6170,39 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       hideRemaining: hideRemaining,
       medical: med is Map ? Map<String, Object?>.from(med) : null,
     );
-    if (!mounted || printGeneration != _printRequestGeneration) return;
-    final msg = await printOrSharePdf(
-      ref.read(dbDirProvider),
-      bytes,
-      hideRemaining ? 'patient_${name}_no_debt.pdf' : 'patient_$name.pdf',
-      // م79 — تصدير ملف مريض كامل أثقل حدث إخراج بيانات في التطبيق.
-      auditDb: ref.read(localDbProvider),
-      auditEntity: 'patients',
-      auditId: name,
+    if (!_permitsPrint(fence, printGeneration)) return;
+    final readyHook = ref.read(patientProfilePdfReadyHookProvider);
+    if (readyHook != null) await readyHook(rows.length);
+    if (!_permitsPrint(fence, printGeneration)) return;
+    final exporter = ref.read(patientProfilePdfExporterProvider);
+    // No asynchronous gap is allowed between this fresh check and export.
+    if (!mounted || !_permitsPrint(fence, printGeneration)) return;
+    final msg = await exporter(
+      bytes: bytes,
+      filename: hideRemaining ? 'patient_${name}_no_debt.pdf' : 'patient_$name.pdf',
+      patientName: name,
       context: context,
     );
     if (mounted) _snackMsg(msg);
+  }
+
+  String get _printTargetKey => [
+    widget.patientId, name, clinic, widget.identity,
+  ].map((part) => '${part.length}:$part').join();
+
+  bool _permitsPrint(PatientProfileExportFence fence, int generation) {
+    if (!mounted || generation != _printRequestGeneration) return false;
+    try {
+      final current = ref.read(reposProvider);
+      return fence.permits(
+        repositories: current,
+        scope: _patientProfileReadScope(current),
+        targetKey: _printTargetKey,
+        permitted: staffAllowed('print'),
+      );
+    } catch (_) {
+      return false;
+    }
   }
 }
 

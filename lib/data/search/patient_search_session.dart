@@ -36,6 +36,8 @@ import '../sync/transport.dart'
         PatientSearchFailure,
         PatientSearchResult,
         PatientSearchRow,
+        PatientSearchCancellation,
+        CancellablePatientSearchTransport,
         UnifiedPatientSearchTransport;
 
 enum PatientSearchStatus { idle, loading, results, noResults, error }
@@ -53,13 +55,13 @@ class PatientSearchHit {
   });
 
   factory PatientSearchHit.fromRow(PatientSearchRow r) => PatientSearchHit(
-        id: r.id,
-        name: r.name,
-        fileCode: r.fileCode,
-        clinicId: r.clinicId,
-        bucket: r.bucket,
-        sortKey: r.sortKey,
-      );
+    id: r.id,
+    name: r.name,
+    fileCode: r.fileCode,
+    clinicId: r.clinicId,
+    bucket: r.bucket,
+    sortKey: r.sortKey,
+  );
 
   final String id;
   final String name;
@@ -74,6 +76,14 @@ class PatientSearchHit {
 
 /// المسارُ المحليُّ الفوريّ — يُنادى متزامناً بلا مهلة. لا يرمي (يُلتقط).
 typedef LocalPatientSearch = List<PatientSearchHit> Function(String query);
+
+/// Thin local keyset page. Uses the same raw page + one lookahead contract.
+typedef LocalPatientSearchPage =
+    PatientSearchResult Function(
+      String query,
+      PatientSearchCursor? after,
+      int limit,
+    );
 
 /// اسمُ العيادة للعرض من `clinic_id` (= TRIM(اسم العيادة) — `clinicKeyFor`):
 /// الاسمُ المضبوطُ في الإعدادات إن طابق، وإلا المعرّفُ نفسُه (لا نُخفيه).
@@ -92,20 +102,42 @@ class PatientSearchSession extends ChangeNotifier {
     required bool Function() isOnline,
     bool Function()? serverEnabled,
     this.localSearch,
+    this.localPageSearch,
+    this.remoteRowProjection,
+    Object? Function()? scopeKey,
+    bool Function()? scopeValid,
+    this.onDispose,
     String? Function()? clinicFilter,
     this.debounce = const Duration(milliseconds: 300),
     this.pageSize = 20,
     this.onCancelInFlight,
-  })  : _transport = transport,
-        _isOnline = isOnline,
-        _serverEnabled = serverEnabled ?? (() => true),
-        _clinicFilter = clinicFilter ?? (() => null);
+  }) : _transport = transport,
+       _isOnline = isOnline,
+       _serverEnabled = serverEnabled ?? (() => true),
+       _clinicFilter = clinicFilter ?? (() => null),
+       _scopeKey = scopeKey ?? (() => null),
+       _scopeValid = scopeValid ?? (() => true) {
+    if (pageSize < 1 || pageSize > 49) {
+      throw ArgumentError.value(pageSize, 'pageSize', 'must be 1..49');
+    }
+    _scope = _readScope();
+  }
 
   final UnifiedPatientSearchTransport? Function() _transport;
   final bool Function() _isOnline;
   final bool Function() _serverEnabled;
   final String? Function() _clinicFilter;
   final LocalPatientSearch? localSearch;
+  final LocalPatientSearchPage? localPageSearch;
+
+  /// Applied after raw-page progress/lookahead accounting, never by transport
+  /// prefiltering. Null excludes; exceptions fail the page and remain retryable.
+  /// A projection may change presentation clinic only, not identity/raw fields
+  /// or opaque rank keys. The source must retain its raw keyset ordering.
+  final PatientSearchRow? Function(PatientSearchRow)? remoteRowProjection;
+  final Object? Function() _scopeKey;
+  final bool Function() _scopeValid;
+  final VoidCallback? onDispose;
   final Duration debounce;
   final int pageSize;
 
@@ -117,265 +149,563 @@ class PatientSearchSession extends ChangeNotifier {
   int _token = 0;
   Timer? _timer;
   bool _disposed = false;
-
-  List<PatientSearchHit> _local = const [];
-  final List<PatientSearchHit> _server = [];
-  final Set<String> _serverIds = {};
-  PatientSearchCursor? _cursor;
-  bool _hasMore = false;
-  bool _firstPageDone = false;
-  bool _inFlight = false;
+  bool _notifierDisposed = false;
+  int _notificationDepth = 0;
+  bool _busy = false;
   bool _loadingMore = false;
+  bool _firstPageDone = false;
   bool _serverActive = false;
-  PatientSearchFailure? _failure;
+  int _budget = 20;
+  int _initialPages = 0;
+  late (Object?, bool) _scope;
+  _SearchSource _local = _SearchSource();
+  _SearchSource _remote = _SearchSource();
+  final Map<(String, String), PatientSearchHit> _visible = {};
+  PatientSearchCancellation? _request;
 
-  // ── القراءة ──────────────────────────────────────────────────────────────
+  (Object?, bool) _readScope() {
+    try {
+      return ((_scopeKey(), clinicFilter), _scopeValid());
+    } catch (_) {
+      return (null, false);
+    }
+  }
+
+  /// Scope keys must be stable values. Getters clear stale rows synchronously,
+  /// but defer notification/dispatch so a widget build never notifies itself.
+  void refreshScope() => _refreshScope();
+
+  bool _refreshScope() {
+    if (_disposed) return false;
+    final current = _readScope();
+    if (current == _scope) return false;
+    final t = _begin(_query, scope: current);
+    scheduleMicrotask(() {
+      if (_disposed || t != _token) return;
+      _notify();
+      if (!_firstPageDone) {
+        unawaited(_drive(t, usedPages: _initialPages));
+      }
+    });
+    return true;
+  }
+
+  bool _current(int t) {
+    if (_disposed || t != _token) return false;
+    _refreshScope();
+    return !_disposed && t == _token && _scope.$2;
+  }
 
   String get query => _query;
+  int get token {
+    _refreshScope();
+    return _token;
+  }
 
-  /// رمزُ الاستعلام الجاري (للاختبار: يثبت إسقاطَ المتقادم).
-  int get token => _token;
+  bool get serverActive {
+    _refreshScope();
+    return _serverActive;
+  }
 
-  /// هل يُسأل الخادمُ لهذا الاستعلام؟ (علمٌ + قناةٌ + طولٌ كافٍ)
-  bool get serverActive => _serverActive;
+  bool get hasMore {
+    _refreshScope();
+    return !_disposed && (_local.remaining || _remote.remaining);
+  }
 
-  bool get hasMore => _hasMore;
-  bool get loadingMore => _loadingMore;
-  PatientSearchFailure? get failure => _failure;
+  bool get loadingMore {
+    _refreshScope();
+    return _loadingMore;
+  }
 
-  /// العيادةُ التي تُقصَر عليها النتائجُ (null = كلُّ العيادات).
+  PatientSearchFailure? get failure {
+    _refreshScope();
+    return _local.failure ?? _remote.failure;
+  }
+
   String? get clinicFilter {
     final c = _clinicFilter()?.trim();
-    return (c == null || c.isEmpty) ? null : c;
+    return c == null || c.isEmpty ? null : c;
   }
 
-  /// القائمةُ الموحّدة: صفوفُ الخادم بترتيبه (bucket, sort_key, id) ثم ما
-  /// بقي من المحليّ بلا نظيرٍ خادميّ — مقصورةً على [clinicFilter] إن وُجد.
   List<PatientSearchHit> get hits {
-    final merged = <PatientSearchHit>[
-      ..._server,
-      for (final h in _local)
-        if (!_serverIds.contains(h.id)) h,
-    ];
-    final c = clinicFilter;
-    if (c == null) return merged;
-    return [
-      for (final h in merged)
-        if (h.clinicId.trim() == c) h,
-    ];
+    _refreshScope();
+    if (_disposed || !_scope.$2) return const [];
+    return _visible.values.toList()..sort(_compareHits);
   }
 
-  /// صفوفُ الخادم وحدَها (بعد تصفية العيادة) — ما لا يعرفه المحليُّ عادةً.
-  List<PatientSearchHit> get serverHits => [
-        for (final h in hits)
-          if (!h.isLocal) h,
-      ];
+  List<PatientSearchHit> get serverHits =>
+      hits.where((h) => !h.isLocal).toList();
 
   PatientSearchStatus get status {
-    if (_query.isEmpty) return PatientSearchStatus.idle;
     final visible = hits;
-    if (_serverActive && !_firstPageDone) {
-      return visible.isEmpty
-          ? PatientSearchStatus.loading
-          : PatientSearchStatus.results;
-    }
+    if (_query.isEmpty) return PatientSearchStatus.idle;
     if (visible.isNotEmpty) return PatientSearchStatus.results;
-    if (_failure != null) return PatientSearchStatus.error;
+    if (failure != null) return PatientSearchStatus.error;
+    if (loadingFirstPage || hasMore) return PatientSearchStatus.loading;
     return PatientSearchStatus.noResults;
   }
 
-  /// هل الصفحةُ الأولى من الخادم قيد الانتظار؟
-  bool get loadingFirstPage => _serverActive && !_firstPageDone;
+  bool get loadingFirstPage {
+    _refreshScope();
+    return _serverActive && !_firstPageDone;
+  }
 
-  // ── الكتابة ──────────────────────────────────────────────────────────────
-
-  /// تغيّرُ نصِّ البحث (كلُّ ضغطة): المحليُّ فوراً، والخادمُ بعد [debounce].
   void setQuery(String raw) {
     if (_disposed) return;
     final q = raw.trim();
-    if (q == _query) return; // لا جديد ⇒ لا نداءَ ولا وميض.
-    _begin(q);
-    if (_serverActive) {
-      final t = _token;
-      _timer = Timer(debounce, () => unawaited(_fetch(t, first: true)));
-    }
-    _notify();
-  }
-
-  /// نفسُ [setQuery] بلا مهلة — يعيد مستقبلاً يكتمل بعد الصفحة الأولى.
-  /// (للاختبارات وللبذر الخارجيّ حين يُعرف النصُّ كاملاً.)
-  Future<void> runNow(String raw) async {
-    if (_disposed) return;
-    final q = raw.trim();
-    _begin(q);
-    _notify();
-    if (_serverActive) await _fetch(_token, first: true);
-  }
-
-  /// «عرض المزيد»: الصفحةُ التالية بالـkeyset. لا شيءَ إن لم يبقَ مزيد.
-  Future<void> loadMore() async {
-    if (_disposed || !_hasMore || _loadingMore || _inFlight) return;
-    _loadingMore = true;
-    _notify();
-    await _fetch(_token, first: false);
-  }
-
-  /// إعادةُ المحاولة بعد تعذّر الاتصال (نفسُ الاستعلام من أوّله).
-  Future<void> retry() => runNow(_query);
-
-  void _begin(String q) {
-    _timer?.cancel();
-    _timer = null;
-    if (_inFlight) {
-      _cancelInFlight();
-    }
-    _token++;
-    _query = q;
-    _server.clear();
-    _serverIds.clear();
-    _cursor = null;
-    _hasMore = false;
-    _firstPageDone = false;
-    _inFlight = false;
-    _loadingMore = false;
-    _failure = null;
-    _local = const [];
-    if (q.isEmpty) {
-      _serverActive = false;
+    if (q == _query) {
+      _refreshScope(); // Same text can still have a different scope.
       return;
     }
-    final ls = localSearch;
-    if (ls != null) {
-      try {
-        _local = [
-          for (final h in ls(q))
-            PatientSearchHit(
+    final t = _begin(q);
+    if (!_current(t)) {
+      _notify();
+      return;
+    }
+    _timer = Timer(
+      _serverActive ? debounce : Duration.zero,
+      () => unawaited(_drive(t, usedPages: _initialPages)),
+    );
+    _notify();
+  }
+
+  Future<void> runNow(String raw) async {
+    if (_disposed) return;
+    final t = _begin(raw.trim());
+    _notify();
+    await _drive(t, usedPages: _initialPages);
+  }
+
+  Future<void> loadMore() async {
+    if (_refreshScope()) {
+      await _drive(_token, usedPages: _initialPages);
+      return; // A new scope starts at the initial budget, never an old cursor.
+    }
+    if (_disposed || _busy || !hasMore) return;
+    _timer?.cancel();
+    _timer = null;
+    _budget += pageSize;
+    _loadingMore = true;
+    await _drive(_token, usedPages: _firstPageDone ? 0 : _initialPages);
+  }
+
+  Future<void> retry() async {
+    if (_refreshScope()) {
+      await _drive(_token, usedPages: _initialPages);
+      return;
+    }
+    if (_disposed || _busy) return;
+    if (failure == null) {
+      await runNow(_query);
+      return;
+    }
+    _local.failure = null;
+    _remote.failure = null;
+    _loadingMore = _firstPageDone;
+    await _drive(_token, usedPages: _firstPageDone ? 0 : _initialPages);
+  }
+
+  int _begin(String q, {(Object?, bool)? scope}) {
+    final oldRequest = _request;
+    _request = null;
+    final t = ++_token; // Invalidate BEFORE any user cancellation callback.
+    _timer?.cancel();
+    _timer = null;
+    _query = q;
+    _scope = scope ?? _readScope();
+    _visible.clear();
+    _local = _SearchSource();
+    _remote = _SearchSource();
+    _budget = pageSize;
+    _initialPages = 0;
+    _busy = false;
+    _loadingMore = false;
+    _firstPageDone = false;
+    _serverActive = false;
+    oldRequest?.cancel();
+    if (oldRequest != null) _call(onCancelInFlight);
+    if (!_current(t) || q.isEmpty) return t;
+    _local.more = localPageSearch != null || localSearch != null;
+    var enabled = false;
+    try {
+      enabled =
+          _serverEnabled() &&
+          q.runes.length >= kMinServerQueryLength &&
+          _transport() != null;
+    } catch (_) {
+      if (_current(t)) _remote.failure = PatientSearchFailure.unreachable;
+    }
+    if (!_current(t)) return t;
+    _serverActive = enabled;
+    _remote.more = _serverActive;
+    if (_local.more) {
+      _readLocal(t);
+      if (_current(t)) {
+        _initialPages = 1;
+        _mergeAvailable(provisional: true);
+      }
+    }
+    return t;
+  }
+
+  /// Each action consumes <=4 bounded raw pages TOTAL across both sources.
+  /// Unselected source heads are one page at most; no history or result cache.
+  Future<void> _drive(int t, {int usedPages = 0}) async {
+    if (!_current(t) || _busy || _query.isEmpty) return;
+    _timer?.cancel();
+    _timer = null;
+    _busy = true;
+    _notify();
+    while (_current(t)) {
+      // Establish all missing frontiers BEFORE promoting another source's
+      // speculative heads. Otherwise a skewed merge can overfill the hidden
+      // buffer when those speculative rows are subsequently displaced.
+      if (usedPages < 4 && _needsPage(_remote)) {
+        usedPages++;
+        await _readRemote(t);
+      } else if (usedPages < 4 && _needsPage(_local)) {
+        usedPages++;
+        _readLocal(t);
+      } else if (!_mergeAvailable()) {
+        break;
+      }
+    }
+    if (!_current(t)) return;
+    _mergeAvailable();
+    _busy = false;
+    _loadingMore = false;
+    _firstPageDone = true;
+    _notify();
+  }
+
+  bool _needsPage(_SearchSource source) {
+    if (!source.more || source.failure != null || source.heads.isNotEmpty) {
+      return false;
+    }
+    if (_visible.length < _budget || source.cursor == null) return true;
+    // UI frontier scheduling only, NOT a server cursor validity/SQL proof.
+    final c = source.cursor!;
+    return _compareTuple(c.bucket, c.sortKey, c.id, _worst()) < 0;
+  }
+
+  void _readLocal(int t) {
+    final source = _local;
+    PatientSearchResult result;
+    try {
+      final paged = localPageSearch;
+      if (paged != null) {
+        result = paged(_query, source.cursor, pageSize + 1);
+      } else {
+        // Compatibility callback may still produce suggestions. Do not retain
+        // its whole output as a hidden cache; new production callers use pages.
+        final rows = localSearch!(_query);
+        result = PatientSearchResult.ok([
+          for (final h in rows.skip(source.legacyOffset).take(pageSize + 1))
+            PatientSearchRow(
               id: h.id,
               name: h.name,
               fileCode: h.fileCode,
               clinicId: h.clinicId,
               bucket: h.bucket,
               sortKey: h.sortKey,
-              isLocal: true,
             ),
-        ];
-      } catch (_) {
-        _local = const []; // المحليُّ أفضلُ جهد — لا يُسقط الجلسة.
+        ]);
+      }
+    } catch (_) {
+      result = const PatientSearchResult.failed(
+        PatientSearchFailure.unreachable,
+      );
+    }
+    if (_current(t)) _accept(source, result, local: true);
+  }
+
+  Future<void> _readRemote(int t) async {
+    final source = _remote;
+    PatientSearchResult result;
+    final signal = PatientSearchCancellation();
+    try {
+      if (!_isOnline()) {
+        source.failure = PatientSearchFailure.offline;
+        return;
+      }
+      final transport = _transport();
+      if (!_current(t)) return;
+      if (transport == null) {
+        source.failure = PatientSearchFailure.unreachable;
+        return;
+      }
+      _request = signal;
+      result = await (transport is CancellablePatientSearchTransport
+          ? (transport as CancellablePatientSearchTransport)
+                .searchPatientsV2Cancellable(
+                  query: _query,
+                  after: source.cursor,
+                  limit: pageSize + 1,
+                  cancellation: signal,
+                )
+          : transport.searchPatientsV2(
+              query: _query,
+              after: source.cursor,
+              limit: pageSize + 1,
+            ));
+    } catch (_) {
+      result = const PatientSearchResult.failed(
+        PatientSearchFailure.unreachable,
+      );
+    }
+    if (!_current(t)) return;
+    if (identical(_request, signal)) _request = null;
+    _accept(source, result, local: false);
+  }
+
+  void _accept(
+    _SearchSource source,
+    PatientSearchResult result, {
+    required bool local,
+  }) {
+    if (!result.ok) {
+      source.failure = result.failure;
+      return;
+    }
+    final raw = result.rows;
+    if (raw.length > pageSize + 1) {
+      // A custom page seam must obey the same limit as the real transport.
+      // Reject before changing progress/heads, retaining the attempted cursor.
+      source.failure = PatientSearchFailure.unreachable;
+      return;
+    }
+    final rawHasMore = raw.length > pageSize;
+    final page = raw.take(pageSize).toList();
+    final next = page.isEmpty ? null : _cursorFor(page.last);
+    // Opaque tuple equality only. Do not pretend Dart UTF-16 ordering verifies
+    // PostgreSQL C collation. A repeated endpoint/replayed consumed boundary
+    // is a protocol failure, not successful exhaustion or zero-added progress.
+    if (next != null &&
+        (source.recent.any((c) => _sameCursor(c, next)) ||
+            (source.cycleCheckpoint != null &&
+                _sameCursor(source.cycleCheckpoint!, next)) ||
+            (source.cursor != null &&
+                page
+                    .skip(1)
+                    .any((r) => _sameCursor(source.cursor!, _cursorFor(r)))))) {
+      source.failure = PatientSearchFailure.unreachable;
+      return;
+    }
+    // Stage eligible heads after accounting for the UNPROJECTED raw page.
+    // Commit progress only if projection succeeds, so a callback exception
+    // retries the same attempted raw page rather than silently skipping it.
+    final staged = <PatientSearchHit>[];
+    try {
+      final clinic = clinicFilter;
+      for (final rawRow in page) {
+        final project = remoteRowProjection;
+        final r = !local && project != null ? project(rawRow) : rawRow;
+        if (r == null) continue;
+        if (r.id != rawRow.id ||
+            r.name != rawRow.name ||
+            r.fileCode != rawRow.fileCode ||
+            r.bucket != rawRow.bucket ||
+            r.sortKey != rawRow.sortKey) {
+          throw StateError('Remote projection changed canonical fields/rank');
+        }
+        if (clinic != null && r.clinicId.trim() != clinic) continue;
+        final hit = PatientSearchHit(
+          id: r.id,
+          name: r.name,
+          fileCode: r.fileCode,
+          clinicId: r.clinicId,
+          bucket: r.bucket,
+          sortKey: r.sortKey,
+          isLocal: local,
+        );
+        if (staged.any((h) => _identity(h) == _identity(hit))) continue;
+        staged.add(hit);
+      }
+    } catch (_) {
+      source.failure = PatientSearchFailure.unreachable;
+      return;
+    }
+    source.failure = null;
+    source.more = rawHasMore;
+    source.legacyOffset += page.length;
+    if (next != null) {
+      source.cursor = next;
+      source.recent.add(next);
+      if (source.recent.length > 4) source.recent.removeAt(0);
+      // Constant-space cycle detection also catches cycles longer than the
+      // small immediate replay window (e.g. fully excluded sparse pages).
+      source.cycleSpan++;
+      if (source.cycleCheckpoint == null ||
+          source.cycleSpan == source.cyclePower) {
+        source.cycleCheckpoint = next;
+        source.cyclePower *= 2;
+        source.cycleSpan = 0;
       }
     }
-    var enabled = false;
-    try {
-      enabled = _serverEnabled() &&
-          q.runes.length >= kMinServerQueryLength &&
-          _transport() != null;
-    } catch (_) {
-      enabled = false;
-    }
-    _serverActive = enabled;
+    source.heads.addAll(staged);
   }
 
-  Future<void> _fetch(int token, {required bool first}) async {
-    if (_disposed || token != _token) return;
-    UnifiedPatientSearchTransport? t;
-    try {
-      t = _transport();
-    } catch (_) {
-      _finishFailure(token, PatientSearchFailure.unreachable);
-      return;
+  bool _mergeAvailable({bool provisional = false}) {
+    var changed = false;
+    final headsBefore = _local.heads.length + _remote.heads.length;
+    // Server canonical representation wins even if its local twin ranked
+    // earlier; clinic is presentation identity, never authorization.
+    for (final hit in _remote.heads.toList()) {
+      final key = _identity(hit);
+      if (_visible.containsKey(key)) {
+        _visible[key] = hit;
+        _remote.heads.remove(hit);
+        changed = true;
+      }
+      _local.heads.removeWhere((h) => _identity(h) == key);
     }
-    if (t == null) {
-      _finishFailure(token, PatientSearchFailure.unreachable);
-      return;
+    for (final source in [_local, _remote]) {
+      source.heads.removeWhere((h) => _visible.containsKey(_identity(h)));
     }
-    var online = true;
-    try {
-      online = _isOnline();
-    } catch (_) {
-      online = false;
+    while (_local.heads.isNotEmpty || _remote.heads.isNotEmpty) {
+      final source = _local.heads.isEmpty
+          ? _remote
+          : _remote.heads.isEmpty ||
+                _compareHits(_local.heads.first, _remote.heads.first) <= 0
+          ? _local
+          : _remote;
+      final hit = source.heads.first;
+      if (_visible.length >= _budget) {
+        final worst = _worst();
+        if (_compareHits(hit, worst) >= 0) break;
+      }
+      if (!provisional &&
+          [_local, _remote].any(
+            (s) =>
+                s.heads.isEmpty &&
+                s.more &&
+                s.failure == null &&
+                (s.cursor == null ||
+                    _compareTuple(
+                          s.cursor!.bucket,
+                          s.cursor!.sortKey,
+                          s.cursor!.id,
+                          hit,
+                        ) <
+                        0),
+          )) {
+        // An unseen source head can still precede this candidate. Yield to a
+        // bounded fetch, or leave an explicit continuation when drain4 is used.
+        break;
+      }
+      if (_visible.length >= _budget) {
+        final worst = _worst();
+        _visible.remove(_identity(worst));
+        final displaced = worst.isLocal ? _local : _remote;
+        displaced.heads.add(worst);
+        displaced.heads.sort(_compareHits);
+      }
+      source.heads.remove(hit);
+      _visible[_identity(hit)] = hit;
+      changed = true;
     }
-    if (!online) {
-      _finishFailure(token, PatientSearchFailure.offline);
-      return;
-    }
-    _inFlight = true;
-    PatientSearchResult res;
-    try {
-      res = await t.searchPatientsV2(
-        query: _query,
-        after: first ? null : _cursor,
-        limit: pageSize + 1,
-      );
-    } catch (e) {
-      // النقلُ عقدُه ألّا يرمي — وإن رمى فهو «تعذّر» لا «لا نتائج».
-      res = PatientSearchResult.failed(
-        PatientSearchFailure.unreachable,
-        detail: '$e',
-      );
-    }
-    // 🔴 حارسُ التقادم: استعلامٌ أحدثُ بدأ أثناء الانتظار ⇒ يُسقَط هذا الردّ.
-    //  (الشاهدُ السالب في الاختبار: حذفُ هذا السطر يُظهر نتائجَ «أح» فوق
-    //  نتائج «أحمد» فيسقط اختبارُ «الردّ المتقادم يُسقَط».)
-    if (_disposed || token != _token) return;
-    _inFlight = false;
-    _loadingMore = false;
-    _firstPageDone = true;
-    if (!res.ok) {
-      _failure = res.failure;
-      _hasMore = false;
-      _notify();
-      return;
-    }
-    _failure = null;
-    final rows = res.rows;
-    _hasMore = rows.length > pageSize;
-    final page = _hasMore ? rows.sublist(0, pageSize) : rows;
-    for (final r in page) {
-      // لا تكرارَ عبر الصفحات: معرّفٌ رأته الجلسة لا يُضاف ثانيةً.
-      if (_serverIds.add(r.id)) _server.add(PatientSearchHit.fromRow(r));
-    }
-    if (page.isNotEmpty) {
-      final last = page.last;
-      _cursor = PatientSearchCursor(
-        bucket: last.bucket,
-        sortKey: last.sortKey,
-        id: last.id,
-      );
-    }
-    _notify();
+    assert(
+      _local.heads.length <= pageSize && _remote.heads.length <= pageSize,
+      'At most one hidden page per source',
+    );
+    return changed || _local.heads.length + _remote.heads.length < headsBefore;
   }
 
-  void _finishFailure(int token, PatientSearchFailure f) {
-    if (_disposed || token != _token) return;
-    _inFlight = false;
-    _loadingMore = false;
-    _firstPageDone = true;
-    _hasMore = false;
-    _failure = f;
-    _notify();
-  }
+  PatientSearchHit _worst() =>
+      _visible.values.reduce((a, b) => _compareHits(a, b) > 0 ? a : b);
 
   void _notify() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    _notificationDepth++;
+    try {
+      notifyListeners();
+    } finally {
+      _notificationDepth--;
+      if (_disposed && _notificationDepth == 0) _disposeNotifier();
+    }
   }
 
-  void _cancelInFlight() {
-    final cb = onCancelInFlight;
-    if (cb == null) return;
+  void _disposeNotifier() {
+    if (_notifierDisposed) return;
+    _notifierDisposed = true;
+    super.dispose();
+  }
+
+  static void _call(VoidCallback? callback) {
     try {
-      cb();
-    } catch (_) {}
+      callback?.call();
+    } catch (_) {
+      // A synchronous lifecycle hook cannot prevent invalidation/disposal.
+    }
   }
 
   @override
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
+    ++_token;
     _timer?.cancel();
     _timer = null;
-    if (_inFlight) {
-      _inFlight = false;
-      _cancelInFlight();
+    final request = _request;
+    _request = null;
+    _visible.clear();
+    _local = _SearchSource();
+    _remote = _SearchSource();
+    _busy = false;
+    _loadingMore = false;
+    _serverActive = false;
+    request?.cancel();
+    if (request != null) _call(onCancelInFlight);
+    _call(onDispose);
+    if (_notificationDepth == 0) _disposeNotifier();
+  }
+}
+
+class _SearchSource {
+  final List<PatientSearchHit> heads = [];
+  final List<PatientSearchCursor> recent = [];
+  PatientSearchCursor? cursor;
+  PatientSearchCursor? cycleCheckpoint;
+  int cycleSpan = 0;
+  int cyclePower = 1;
+  PatientSearchFailure? failure;
+  int legacyOffset = 0;
+  bool more = false;
+  bool get remaining => heads.isNotEmpty || (more && failure == null);
+}
+
+(String, String) _identity(PatientSearchHit h) => (h.id, h.clinicId.trim());
+PatientSearchCursor _cursorFor(PatientSearchRow r) =>
+    PatientSearchCursor(bucket: r.bucket, sortKey: r.sortKey, id: r.id);
+bool _sameCursor(PatientSearchCursor a, PatientSearchCursor b) =>
+    a.bucket == b.bucket && a.sortKey == b.sortKey && a.id == b.id;
+
+int _compareHits(PatientSearchHit a, PatientSearchHit b) =>
+    _compareTuple(a.bucket, a.sortKey, a.id, b);
+
+int _compareTuple(int bucket, String key, String id, PatientSearchHit b) {
+  final rank = bucket.compareTo(b.bucket);
+  if (rank != 0) return rank;
+  final name = _scalarCompare(key, b.sortKey);
+  return name != 0 ? name : _scalarCompare(id, b.id);
+}
+
+// Presentation merge only: scalar ordering avoids UTF-16 surrogate ordering.
+// Server keys remain opaque and these comparisons never validate raw cursors.
+int _scalarCompare(String a, String b) {
+  final left = a.runes.iterator;
+  final right = b.runes.iterator;
+  while (true) {
+    final l = left.moveNext();
+    final r = right.moveNext();
+    if (!l || !r) {
+      return l == r
+          ? 0
+          : l
+          ? 1
+          : -1;
     }
-    _token++; // أيُّ ردٍّ عالقٍ يُسقَط.
-    super.dispose();
+    final c = left.current.compareTo(right.current);
+    if (c != 0) return c;
   }
 }

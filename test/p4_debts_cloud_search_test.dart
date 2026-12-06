@@ -163,7 +163,8 @@ void main() {
     });
 
     test('٣ — مرشِّحُ الحالة والحالةُ المشتقّة', () async {
-      final s = DebtsCloudSearchSession(_seeded(), pageSize: 50);
+      // The session reserves one transport row for lookahead (49 + 1 <= 50).
+      final s = DebtsCloudSearchSession(_seeded(), pageSize: 49);
       await s.search(const DebtsCloudCriteria(q: 'أحمد', status: 'partial'));
       expect(s.rows, hasLength(15));
       expect(s.rows.every((r) => r.status == 'partial'), isTrue);
@@ -245,7 +246,8 @@ void main() {
     });
 
     test('٧ — جلبُ مدى تاريخٍ بلا اسم: شاملُ الطرفين', () async {
-      final s = DebtsCloudSearchSession(_seeded(), pageSize: 50);
+      // All six expected dates fit without exceeding the 49 + 1 page contract.
+      final s = DebtsCloudSearchSession(_seeded(), pageSize: 49);
       await s.search(DebtsCloudCriteria(from: _day(3), to: _day(5)));
       expect(s.rows, isNotEmpty);
       expect(

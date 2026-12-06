@@ -32,7 +32,6 @@ import 'patient_profile_identity.dart' show resolvePatientProfileSource;
 import '../finance/money_tables.dart'
     show
         clinicCardTables,
-        dbNameSearchProvider,
         moneyTablesProvider,
         patientsPageEnabledProvider,
         scopedMonthReadsProvider;
@@ -57,10 +56,7 @@ import 'quick_visit_sheet.dart' show showQuickVisitSheet;
 import '../../data/search/patient_search_session.dart'
     show PatientSearchSession;
 import 'unified_search_section.dart'
-    show
-        UnifiedSearchServerSection,
-        createAppPatientSearchSession,
-        unifiedLocalKey;
+    show UnifiedSearchServerSection, createAppPatientSearchSession;
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/widgets/double_confirm.dart' show confirmDelete;
@@ -810,6 +806,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   void _onSearchChanged(String _) {
     // الخادمُ: الجلسةُ تُمهل وحدَها (300مث) وتُسقط المتقادم.
     _session.setQuery(searchCtl.text);
+    setState(() {});
     _searchDebounce?.cancel();
     _searchDebounce = Timer(
       const Duration(milliseconds: _searchDebounceMs),
@@ -826,7 +823,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     super.initState();
     _appliedQuery = ref.read(patientSearchProvider);
     searchCtl = TextEditingController(text: _appliedQuery);
-    _session = createAppPatientSearchSession(ref);
+    _session = createAppPatientSearchSession(ref, filterKey: () => phoneMode);
     // بحثٌ مبذورٌ من الخارج (goPatient) قبل فتح التبويب.
     if (_appliedQuery.trim().isNotEmpty) _session.setQuery(_appliedQuery);
   }
@@ -862,92 +859,22 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
       });
     }
 
+    final searching = searchCtl.text.trim().isNotEmpty;
     // م170 — العيادات المؤرشفة (اسمٌ قديم بعد تعديل «للجديد فقط») تبقى
     // ببطاقاتها التاريخية في السجلات — عرضٌ وتصفح فقط، لا إدخال عليها.
     // م470 — شهرٌ واحدٌ بمزوّدٍ مشترك مع الكمبيوتر، لا التاريخُ كلُّه.
-    final cards = ref.watch(
-      clinicCardsProvider(
-        clinicCardsKeyOf(
-          month,
-          clinics,
-          ref.watch(archivedClinicsShownProvider),
-        ),
-      ),
-    );
-    // م307/ي-5 — البحثُ من القاعدة حين يكفي، وإلا فالمسحُ القديم كما هو.
-    // (مطفأٌ افتراضياً: `dbNameSearch` — والغيابُ إطفاءٌ.)
-    final dbSearch = ref.watch(dbNameSearchProvider);
-    // م470 — 🔴 خريطةُ المرضى (التاريخُ كلُّه) **فقط حين يُكتب بحث**:
-    // `landingSearchResults` تعيد قائمةً فارغةً لبحثٍ فارغ قبل أن تلمس
-    // الخريطة ⇒ فتحُ البوابة نفسُه لا يقرأ صفاً من التاريخ.
-    final searching = query.trim().isNotEmpty;
-    // م472/P1 — خريطةٌ مقصورةٌ عند الإمكان (لا مسحَ كاملاً لكلِّ بحث).
-    // إن أعاد فهرسُ الأسماء (FTS) ما يكفي لملء الشاشة (≥15)، نُحضِر صفوفَ تلك
-    // الأسماء وحدَها (ومَن طابق رقمَ ملفٍّ) ونبني عليها — وإلا فالمسارُ الكاملُ
-    // القديم. والتغطيةُ مُتحقَّقٌ منها قبل الاعتماد (أيُّ اسمٍ لا يُحَلُّ ⇒
-    // رجوعٌ للكامل)، فلا نتيجةَ تُفقَد.
-    Map<String, PatientAgg> patientMap = const <String, PatientAgg>{};
-    List<Map<String, Object?>> codeRows = const [];
-    if (searching) {
-      if (!phoneMode && looksLikeFileCodePrefix(query)) {
-        codeRows = ref.read(reposProvider).patients.byFileCodePrefix(query);
-      }
-      // إزالة مخرج `patientMapProvider` (3x getAll) تماماً لصالح استعلامٍ مقصورٍ مفهرس.
-      final repos = ref.read(reposProvider);
-      final extraNames = [
-        for (final r in codeRows) '${r['name'] ?? ''}'.trim(),
-      ];
-      final extraPids = [for (final r in codeRows) '${r['id'] ?? ''}'.trim()];
-      Map<String, PatientAgg>? scoped;
-      if (dbSearch) {
-        scoped = buildLandingSearchMap(
-          query,
-          repos: repos,
-          phoneMode: phoneMode,
-          extraNames: extraNames,
-          extraPids: extraPids,
-        );
-      }
-      patientMap =
-          scoped ??
-          buildLandingSearchFallbackMap(
-            query,
-            repos: repos,
-            phoneMode: phoneMode,
-            extraNames: extraNames,
-            extraPids: extraPids,
+    final cards = searching
+        ? const <ClinicCard>[]
+        : ref.watch(
+            clinicCardsProvider(
+              clinicCardsKeyOf(
+                month,
+                clinics,
+                ref.watch(archivedClinicsShownProvider),
+              ),
+            ),
           );
-    }
-    final nameResults = landingSearchResults(
-      query,
-      patientMap: patientMap,
-      phoneMode: phoneMode,
-      // S2-B — الخريطةُ مقصورةٌ سلفاً على الأفضل صلةً: المسحُ عليها هو نفسُه
-      // الترتيبُ والقصّ؛ فلا مسارَ سريعٌ ثانٍ (كان يعيد الاسمَ للمسح الكامل).
-      normNamesOf: null,
-    );
-    // ══════════════════════════════════════════════════════════════════
-    //  م392 — **اقتراحاتٌ برقم الملفّ** (مطلبُ المالك)
-    // ══════════════════════════════════════════════════════════════════
-    //
-    //  حين يبدو المكتوبُ بدايةَ رقمِ ملفّ، تُعرض الملفاتُ المطابقةُ **قبل**
-    //  نتائج الاسم — فهو يبحث برقمٍ لا باسم. و**المكرَّرُ يظهر كلُّه**:
-    //  «مرات يكون مكرر» بحرفه، وإخفاءُ الثاني يجعله يفتح ملفاً ويظنّه
-    //  الوحيدَ — وذاك أخطرُ ما في هذه الميزة.
-    final codeResults = (!phoneMode && looksLikeFileCodePrefix(query))
-        ? fileCodeSearchResults(codeRows, patientMap: patientMap)
-        : const <LandingResult>[];
-    // ولا يتكرّر صفٌّ ظهر في الاقتراحات ثمّ في نتائج الاسم.
-    final codeKeys = {
-      for (final r in codeResults)
-        '${r.agg.name}|${r.agg.identity}|${r.clinic}',
-    };
-    final results = <LandingResult>[
-      ...codeResults,
-      for (final r in nameResults)
-        if (!codeKeys.contains('${r.agg.name}|${r.agg.identity}|${r.clinic}'))
-          r,
-    ];
+    // Canonical identity results come only from the thin, paged session.
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 90),
@@ -1083,7 +1010,10 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
               child: PopupMenuButton<bool>(
                 key: const Key('search-phone-mode'),
                 tooltip: 'نمط البحث',
-                onSelected: (v) => setState(() => phoneMode = v),
+                onSelected: (v) {
+                  setState(() => phoneMode = v);
+                  _session.refreshScope();
+                },
                 itemBuilder: (context) => [
                   PopupMenuItem(
                     value: false,
@@ -1148,113 +1078,13 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
           ],
         ),
         // ── نتائج البحث الشامل — مباشرة تحت الشريط (v56). ──
-        // البحث الموحّد: قائمةٌ **واحدة** — البطاقاتُ المحليةُ أوّلاً، ثم ذيلُ
-        // الخادم (ما لا نظيرَ محلياً له) و«عرض المزيد» وحالةُ «لا توجد
-        // نتائج»/«تعذّر الاتصال بالخادم» (UnifiedSearchServerSection).
-        if (query.trim().isNotEmpty) ...[
+        // One ranked, identity-bearing list; no competing aggregate tier.
+        if (searching) ...[
           const SizedBox(height: 8),
-          for (final r in results)
-            Card(
-              margin: const EdgeInsets.symmetric(vertical: 3),
-              child: ListTile(
-                // م35 — نفس الاسم بعيادتين = بطاقتان: المفتاح يضم
-                // العيادة عند التكرار (والاسم وحده وإلا — ثبات المفاتيح).
-                key: Key(
-                  results.where((x) => x.agg.name == r.agg.name).length > 1
-                      // م90 — سميّان في نفس العيادة: الهوية تدخل المفتاح.
-                      ? 'patient-card-${r.agg.name}|${r.clinic}'
-                            '${r.agg.identity.isEmpty ? '' : '|${r.agg.identity}'}'
-                      : 'patient-card-${r.agg.name}',
-                ),
-                dense: true,
-                leading: CircleAvatar(
-                  radius: 16,
-                  backgroundColor: GlassColors.of(
-                    context,
-                  ).brand600.withValues(alpha: .12),
-                  child: Icon(
-                    Icons.person_rounded,
-                    size: 17,
-                    color: (GlassColors.active(context)
-                        ? GlassColors.of(context).brandIcon
-                        : GlassColors.of(context).brand600),
-                  ),
-                ),
-                title: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        r.agg.name,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    if (r.clinic.isNotEmpty)
-                      Flexible(
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: Text(
-                            r.clinic,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: GlassColors.of(context).brandText,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                subtitle: Text(
-                  // م90 — سطر الهاتف الصغير يفرّق السميّين بصرياً.
-                  '${r.agg.identity.isEmpty ? '' : '${r.agg.phone.isEmpty ? 'بلا رقم' : r.agg.phone} • '}'
-                  '${r.agg.visitCount} زيارة • آخر: ${r.agg.lastDate.isEmpty ? '—' : r.agg.lastDate}',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: GlassColors.of(context).mut2,
-                  ),
-                ),
-                trailing: Text(
-                  '${n(r.agg.total)} $cur',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: BrandColors.goldText,
-                  ),
-                ),
-                onTap: () {
-                  final target = resolvePatientProfileTarget(
-                    ref.read(reposProvider),
-                    name: r.agg.name,
-                    phone: r.agg.phone,
-                    clinic: r.clinic,
-                    identity: r.agg.identity,
-                  );
-                  if (target == null) {
-                    showAppToast(
-                      context,
-                      'تعذّر تحديد الملف بدقة — افتحه من نتيجة تحمل هاتفاً '
-                      'أو رقم ملف واضحاً',
-                    );
-                    return;
-                  }
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => patientProfileForTarget(target),
-                    ),
-                  );
-                },
-              ),
-            ),
           UnifiedSearchServerSection(
             session: _session,
-            hasLocalResults: results.isNotEmpty,
-            localKeys: {
-              for (final r in results) unifiedLocalKey(r.agg.name, r.clinic),
-            },
+            legacyCardKeyPrefix: 'patient-card-',
+            showAllHits: true,
           ),
         ],
         const SizedBox(height: 12),
@@ -1263,13 +1093,14 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         // م168 — أو حين يوجد تاريخُ تحاليلَ سابقٌ لتاريخ الإيقاف (عرضٌ
         // تاريخي فقط — البيانات القديمة تبقى وصولة ولا مدخل بلا تاريخ).
         // م470 — صفوفٌ كسولةٌ مقصورة لا الجدولُ كلُّه (انظر المولّد).
-        if (triHasVisibleHistory(
-          ref.watch(appConfigProvider),
-          triHistoryCandidates(
-            ref.watch(reposProvider),
-            ref.watch(appConfigProvider),
-          ),
-        )) ...[
+        if (!searching &&
+            triHasVisibleHistory(
+              ref.watch(appConfigProvider),
+              triHistoryCandidates(
+                ref.watch(reposProvider),
+                ref.watch(appConfigProvider),
+              ),
+            )) ...[
           AnalysesRegistryEntry(
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const AnalysesRegistryScreen()),
@@ -1513,10 +1344,23 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   late final PatientSearchSession _session = createAppPatientSearchSession(
     ref,
     clinicFilter: () => widget.clinicName,
+    localOnly: () => _richSearchMode,
+    filterKey: () =>
+        (phoneMode, sortBy, _localSortSelected, debtOnly, showArchived),
   );
+
+  // Thin registry hits cannot verify financial/activity/archive predicates.
+  // Explicit tools retain the original local financial-card semantics only.
+  bool get _richSearchMode => debtOnly || showArchived || _localSortSelected;
+
+  static const _localSearchLabel =
+      'نتائج محلية فقط — فلاتر الدين والأرشفة والنشاط لا تشمل الخادم';
 
   void _onSearchChanged(String _) {
     _session.setQuery(searchCtl.text);
+    // Switch immediately away from browse/rich providers while typing; the
+    // shared session owns its own debounce and canonical visible budget.
+    setState(() {});
     _searchDebounce?.cancel();
     _searchDebounce = Timer(
       const Duration(milliseconds: _searchDebounceMs),
@@ -1557,6 +1401,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
 
   bool phoneMode = false;
   String sortBy = 'activity';
+  bool _localSortSelected = false;
   bool debtOnly = false; // م64 — فلتر «عليه دين/متبقٍ»
 
   // م75 — أرشفة المرضى
@@ -1573,6 +1418,19 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   void initState() {
     super.initState();
     _listCtl.addListener(_onListScroll);
+  }
+
+  @override
+  void didUpdateWidget(covariant ClinicPatientsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.clinicName != widget.clinicName) {
+      _pageOffset = 0;
+      _totalNames = null;
+      _hasMore = false;
+      selected.clear();
+      selectMode = false;
+      _session.refreshScope();
+    }
   }
 
   @override
@@ -1618,6 +1476,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
 
+    final identitySearch = searchCtl.text.trim().isNotEmpty && !_richSearchMode;
+
     // م263/ج-1 — من المصدر المذكَّر: صفرُ بناءٍ لكلِّ إعادةِ رسم.
     //
     // م310/ي-8 — والصفحةُ الأولى وحدَها **حين يصحّ ذلك**، وإلا القائمةُ
@@ -1643,7 +1503,10 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     // م315 — والصفحةُ تنمو بالتمرير: بلا هذا كان الترقيمُ **يُخفي مرضى**.
     var moreToLoad = false;
     List<ClinicPatientRow> rows;
-    if (canPage) {
+    if (identitySearch) {
+      rows = const [];
+      _totalNames = null;
+    } else if (canPage) {
       // م447 — لا نموّ limit يعيد بناء أول 20: كل offset مزود مستقل
       // متذكر. عند 20→40 تُحسب صفحة 20 فقط، والصفحة 0 تبقى من الذاكرة.
       final pages = <({List<ClinicPatientRow> rows, int totalNames})>[
@@ -1748,7 +1611,9 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                       // المعروضُ وحدَه كان يقول للمالك إنّ عيادتَه أصغرُ
                       // ممّا هي.
                       Text(
-                        moreToLoad
+                        identitySearch
+                            ? 'نتائج البحث'
+                            : moreToLoad
                             ? '${filtered.length} من ${_totalNames ?? filtered.length} مريض'
                             : '${filtered.length} مريض',
                         style: TextStyle(
@@ -1829,13 +1694,22 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                 child: PopupMenuButton<String>(
                   key: const Key('cp-tools'),
                   tooltip: 'أدوات البحث والفرز',
-                  onSelected: (v) => setState(() {
-                    if (v == 'mode:name') phoneMode = false;
-                    if (v == 'mode:phone') phoneMode = true;
-                    if (v.startsWith('sort:')) sortBy = v.substring(5);
-                    if (v == 'debt') debtOnly = !debtOnly;
-                    if (v == 'archived') showArchived = !showArchived; // م75
-                  }),
+                  onSelected: (v) {
+                    setState(() {
+                      if (v == 'mode:name') phoneMode = false;
+                      if (v == 'mode:phone') phoneMode = true;
+                      if (v.startsWith('sort:')) {
+                        _localSortSelected = v != 'sort:search';
+                        sortBy = _localSortSelected
+                            ? v.substring(5)
+                            : 'activity';
+                      }
+                      if (v == 'debt') debtOnly = !debtOnly;
+                      if (v == 'archived') showArchived = !showArchived; // م75
+                    });
+                    _pageOffset = 0;
+                    _session.refreshScope();
+                  },
                   itemBuilder: (context) => [
                     CheckedPopupMenuItem(
                       key: const Key('cp-mode-name'),
@@ -1856,11 +1730,24 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                       ),
                     ),
                     const PopupMenuDivider(height: 6),
+                    if (searchCtl.text.trim().isNotEmpty)
+                      CheckedPopupMenuItem(
+                        key: const Key('cp-sort-search'),
+                        value: 'sort:search',
+                        checked: !_localSortSelected,
+                        child: const Text(
+                          'ترتيب البحث الموحد',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ),
                     for (final e in clinicSortLabels.entries)
                       CheckedPopupMenuItem(
                         key: Key('cp-sort-${e.key}'),
                         value: 'sort:${e.key}',
-                        checked: sortBy == e.key,
+                        checked:
+                            sortBy == e.key &&
+                            (searchCtl.text.trim().isEmpty ||
+                                _localSortSelected),
                         child: Text(
                           e.value,
                           style: const TextStyle(fontSize: 12.5),
@@ -1907,14 +1794,33 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
         ),
         const SizedBox(height: 6),
 
+        if (searchCtl.text.trim().isNotEmpty && _richSearchMode)
+          const Padding(
+            key: Key('phone-search-local-only'),
+            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            child: Text(_localSearchLabel, style: TextStyle(fontSize: 11)),
+          ),
+
         // ── م75 — شريط التحديد المتعدد (يظهر في وضع التحديد فقط) ──
         if (selectMode) _selectionBar(filtered),
 
         // ── القائمة ──
-        // البحث الموحّد: أثناء البحث قائمةٌ **واحدة** ذيلُها نتائجُ الخادم
-        // لهذه العيادة و«عرض المزيد» وحالةُ «لا توجد نتائج»/«تعذّر الاتصال».
+        // Canonical identity search and locally verified rich cards are
+        // mutually exclusive; thin remote metadata cannot verify money.
         Expanded(
-          child: filtered.isEmpty && searchCtl.text.trim().isEmpty
+          child: identitySearch
+              ? ListView(
+                  controller: _listCtl,
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 90),
+                  children: [
+                    UnifiedSearchServerSection(
+                      session: _session,
+                      legacyCardKeyPrefix: 'patient-card-',
+                      showAllHits: true,
+                    ),
+                  ],
+                )
+              : filtered.isEmpty
               ? Center(
                   child: Text(
                     searchCtl.text.trim().isNotEmpty
@@ -1930,10 +1836,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                   controller: _listCtl,
                   padding: const EdgeInsets.fromLTRB(14, 4, 14, 90),
                   // م315 — سطرٌ أخيرٌ يقول «جارٍ تحميل المزيد» ما بقيت صفحات.
-                  itemCount:
-                      filtered.length +
-                      (moreToLoad ? 1 : 0) +
-                      (searchCtl.text.trim().isNotEmpty ? 1 : 0),
+                  itemCount: filtered.length + (moreToLoad ? 1 : 0),
                   itemBuilder: (context, i) => i < filtered.length
                       ? _patientRow(filtered[i], cur, n)
                       : (i == filtered.length && moreToLoad)
@@ -1952,14 +1855,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                             builder: (_) => const SizedBox(height: 72),
                           ),
                         )
-                      : UnifiedSearchServerSection(
-                          session: _session,
-                          hasLocalResults: filtered.isNotEmpty,
-                          localKeys: {
-                            for (final p in filtered)
-                              unifiedLocalKey(p.agg.name, widget.clinicName),
-                          },
-                        ),
+                      : const SizedBox.shrink(),
                 ),
         ),
       ],

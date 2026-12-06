@@ -471,6 +471,21 @@ class PatientAgg extends PatientMoneyFold {
   /// كلُّ هواتف صفوف المريض (`phone` و`phone2`) — توأمُ ما كان البحثُ
   /// بالهاتف يستخرجه من `entries` بمسحها كلَّها.
   final Set<String> allPhones = {};
+
+  // Search association evidence only: never used to regroup or fold money.
+  // Kept even when collectEntries=false so thin rich-card maps stay safe.
+  final Set<String> _searchPatientIds = {};
+  bool _hasUnresolvedSearchRows = false;
+
+  void _noteSearchIdentity(JMap row, PhoneResolver resolver) {
+    final pid = '${row['patient_id'] ?? ''}'.trim();
+    final phone = resolver.phoneOf(row);
+    // Two different values already prove ambiguity; do not retain history IDs.
+    if (pid.isNotEmpty && _searchPatientIds.length < 2) {
+      _searchPatientIds.add(pid);
+    }
+    if (pid.isEmpty && phone.isEmpty) _hasUnresolvedSearchRows = true;
+  }
 }
 
 /// م309/ي-8 — **صفحةُ أسماءٍ بترتيبِ «الأحدثِ نشاطاً»**، من صفوفٍ نحيفة.
@@ -690,6 +705,7 @@ Map<String, PatientAgg> buildPatientMap(
     );
     // م189 — هاتف العرض من الصفوف نفسها (كما كُتب) لا من الهوية القانونية.
     agg.noteRawPhone(r['phone']);
+    agg._noteSearchIdentity(r, idx);
     return agg;
   }
 
@@ -908,7 +924,9 @@ Map<String, List<PatientAgg>> nameIndexOf(Map<String, PatientAgg> map) {
 /// أوّلُ محرفٍ رقماً **غيرَ صفر** يفصل الحالتين بلا التباس. ولولاه لظهرت
 /// اقتراحاتُ أرقامِ ملفاتٍ لمن يكتب رقمَ هاتف.
 bool looksLikeFileCodePrefix(String query) {
-  final q = query.trim();
+  // Prefix-safe digit folding, matching core/file_code.dart without requiring
+  // its complete two-letter suffix (and without accepting QR punctuation).
+  final q = _foldSearchDigits(query.trim());
   if (q.length < 2) return false;
   var digits = 0;
   for (var i = 0; i < q.length; i++) {
@@ -940,33 +958,88 @@ List<LandingResult> fileCodeSearchResults(
 }) {
   final byName = nameIndexOf(patientMap);
   final out = <LandingResult>[];
-  final seen = <String>{};
+  final seen = <(String, String, String, String)>{};
   for (final r in codeRows) {
+    final id = '${r['id'] ?? ''}'.trim();
     final nm = '${r['name'] ?? ''}'.trim();
-    if (nm.isEmpty) continue;
-    final aggs = byName[normAr(nm)] ?? const <PatientAgg>[];
+    if (id.isEmpty || nm.isEmpty) continue;
+    final normalizedName = normAr(nm).trim();
+    final aggs = byName[normalizedName] ?? const <PatientAgg>[];
     if (aggs.isEmpty) continue;
     for (final a in aggs) {
-      // مفتاحُ تفرقةٍ يشمل الهويّةَ والعيادة: سميّان أو ملفّان في عيادتين
-      // يظهران معاً، ولا يتكرّر الصفُّ الواحدُ مرّتين.
-      final key = '${a.name}|${a.identity}|${a.clinic}';
+      if (a._hasUnresolvedSearchRows) continue;
+      final exactPid =
+          a._searchPatientIds.length == 1 && a._searchPatientIds.contains(id);
+      // codeRows is query-filtered, not an authoritative registry universe.
+      // A same-name/phone holder outside this code query may also exist; phone
+      // equality cannot prove which PID owns a legacy aggregate.
+      if (!exactPid) continue;
+      final key = (id, a.name, a.identity, a.clinic);
       if (!seen.add(key)) continue;
       out.add(
         LandingResult(
           a,
           a.clinic.isNotEmpty ? a.clinic : (a.firstClinic ?? ''),
+          patientId: id,
+          fileCode: r['file_code']?.toString(),
         ),
       );
     }
   }
+  out.sort((a, b) {
+    final code = (a.fileCode ?? '').compareTo(b.fileCode ?? '');
+    if (code != 0) return code;
+    final byAggregate = _compareSearchAggs(a.agg, b.agg);
+    return byAggregate != 0
+        ? byAggregate
+        : (a.patientId ?? '').compareTo(b.patientId ?? '');
+  });
   return out;
 }
 
 class LandingResult {
-  const LandingResult(this.agg, this.clinic);
+  const LandingResult(this.agg, this.clinic, {this.patientId, this.fileCode});
 
   final PatientAgg agg;
   final String clinic;
+
+  /// Present only when a matched registry row proves the association.
+  final String? patientId;
+  final String? fileCode;
+}
+
+int _compareSearchAggs(PatientAgg a, PatientAgg b) {
+  final name = a.name.compareTo(b.name);
+  if (name != 0) return name;
+  final clinic = a.clinic.compareTo(b.clinic);
+  if (clinic != 0) return clinic;
+  final idA = a._searchPatientIds.length == 1 ? a._searchPatientIds.single : '';
+  final idB = b._searchPatientIds.length == 1 ? b._searchPatientIds.single : '';
+  final id = idA.compareTo(idB);
+  return id != 0 ? id : a.identity.compareTo(b.identity);
+}
+
+// Same digit families as normPhone/core file-code normalization. Keep the
+// leading zero here: local phone search has always supported short partials.
+String _foldSearchDigits(String value) => String.fromCharCodes([
+  for (final rune in value.runes)
+    if (rune >= 0x0660 && rune <= 0x0669)
+      rune - 0x0660 + 0x30
+    else if (rune >= 0x06F0 && rune <= 0x06F9)
+      rune - 0x06F0 + 0x30
+    else
+      rune,
+]);
+
+String _phoneSearchDigits(String value) =>
+    _foldSearchDigits(value).replaceAll(RegExp(r'[^0-9]'), '');
+
+bool _matchesSearchPhone(String query, String phone) {
+  final digits = _phoneSearchDigits(query);
+  if (digits.isEmpty) return false;
+  if (_phoneSearchDigits(phone).contains(digits)) return true;
+  final canonical = normPhone(query);
+  return canonical.isNotEmpty && normPhone(phone).contains(canonical);
 }
 
 /// م307 — مقارِنُ ترتيبِ نتائج البحث: الدرجةُ أوّلاً **ثم الاسمُ فالعيادة**.
@@ -988,8 +1061,7 @@ List<PatientAgg> _sortedByFuzzy(String q, List<PatientAgg> cand) {
     ..sort((a, b) {
       final s = a.score.compareTo(b.score);
       if (s != 0) return s;
-      final n = a.agg.name.compareTo(b.agg.name);
-      return n != 0 ? n : a.agg.clinic.compareTo(b.agg.clinic);
+      return _compareSearchAggs(a.agg, b.agg);
     });
   return [for (final d in dec) d.agg];
 }
@@ -1003,8 +1075,7 @@ List<PatientAgg> _sortedByFuzzyN(String nq, List<PatientAgg> cand) {
         ..sort((a, b) {
           final s = a.score.compareTo(b.score);
           if (s != 0) return s;
-          final n = a.agg.name.compareTo(b.agg.name);
-          return n != 0 ? n : a.agg.clinic.compareTo(b.agg.clinic);
+          return _compareSearchAggs(a.agg, b.agg);
         });
   return [for (final d in dec) d.agg];
 }
@@ -1075,7 +1146,7 @@ Map<String, PatientAgg>? buildLandingSearchMap(
       final List<({String id, String name})> hits;
       var more = false;
       if (phoneMode) {
-        final digits = query.replaceAll(RegExp(r'[^0-9]'), '');
+        final digits = _phoneSearchDigits(query);
         final h = repos.patients.searchPhoneHits(digits, limit: limit);
         if (h == null) return null;
         hits = h;
@@ -1239,18 +1310,16 @@ List<LandingResult> landingSearchResults(
 
   List<PatientAgg> pts;
   if (phoneMode) {
-    final digits = q.replaceAll(RegExp(r'[^0-9]'), '');
+    final digits = _phoneSearchDigits(q);
     if (digits.isEmpty) return const [];
     pts = [
       for (final p in patientMap.values)
         if (() {
           // م271/د-10ب — من المجمِّع لا من نسخِ الصفوف.
-          return p.allPhones.any(
-            (ph) => ph.replaceAll(RegExp(r'[^0-9]'), '').contains(digits),
-          );
+          return p.allPhones.any((ph) => _matchesSearchPhone(q, ph));
         }())
           p,
-    ];
+    ]..sort(_compareSearchAggs);
   } else {
     // م473-بحث — المسحُ على الأسماءِ المطبَّعةِ المحسومة (`normName`) لا على
     // الخام: التطبيعُ مرّةً لكلِّ بياناتٍ لا مرّةً لكلِّ حرف، والاستعلامُ
@@ -1278,6 +1347,7 @@ class ClinicPatientRow {
     required this.hasPros,
     required this.hasReport,
     required this.phones,
+    this.searchPhones = const [],
     this.archived = false,
   });
 
@@ -1286,6 +1356,10 @@ class ClinicPatientRow {
   final bool hasPros;
   final bool hasReport;
   final String phones;
+
+  /// Raw individual values for read-only normalized matching, separate from
+  /// the legacy display string so country prefixes do not join two numbers.
+  final List<String> searchPhones;
 
   /// م75 — مؤرشف: يُخفى من القائمة والبحث افتراضياً، ويظهر بشارة رمادية
   /// عند تفعيل «إظهار المؤرشفين».
@@ -1328,14 +1402,24 @@ List<ClinicPatientRow> clinicPatients(
   final idIdx = IdentityIndex(records, prosthetics, debts);
   final phoneIdx = <String, String>{};
   final phoneIdxByName = <String, String>{};
+  final searchPhoneIdx = <String, Set<String>>{};
+  final searchPhoneIdxByName = <String, Set<String>>{};
   for (final r in [...records, ...prosthetics, ...debts]) {
     final name = '${r['name'] ?? ''}';
     if (name.isEmpty) continue;
+    final phones = [
+      for (final key in ['phone', 'phone2'])
+        if ('${r[key] ?? ''}'.isNotEmpty) '${r[key]}',
+    ];
+    if (phones.isEmpty) continue;
+    final k = '$name|${identityOfRow(r, idIdx)}';
+    (searchPhoneIdx[k] ??= {}).addAll(phones);
+    (searchPhoneIdxByName[name] ??= {}).addAll(phones);
+    // Preserve the old display byte-for-byte; normalization is search-only.
     final ph = ('${r['phone'] ?? ''} ${r['phone2'] ?? ''}')
         .replaceAll(RegExp(r'[^0-9 ]'), '')
         .trim();
     if (ph.isEmpty) continue;
-    final k = '$name|${identityOfRow(r, idIdx)}';
     phoneIdx[k] = ('${phoneIdx[k] ?? ''} $ph').trim();
     // اتحادُ هواتف الاسم — للهوية الموحّدة (غير المنقسمة) التي تضم كل صفوفه.
     phoneIdxByName[name] = ('${phoneIdxByName[name] ?? ''} $ph').trim();
@@ -1375,6 +1459,13 @@ List<ClinicPatientRow> clinicPatients(
           phones: p.identity.isEmpty
               ? phoneIdxByName[p.name] ?? ''
               : (phoneIdx['${p.name}|${p.identity}'] ?? p.phone),
+          searchPhones: p.identity.isEmpty
+              ? searchPhoneIdxByName[p.name]?.toList(growable: false) ??
+                    const []
+              : searchPhoneIdx['${p.name}|${p.identity}']?.toList(
+                      growable: false,
+                    ) ??
+                    [p.phone],
           // م189 — حالةُ الأرشفة **بالهوية**: كانت بمفتاح «اسم|عيادة» وحده
           // فكان السميّان مؤرشفَين معاً حتماً (بلاغ المالك).
           archived: aggArchived(archivedKeys, p),
@@ -1436,21 +1527,27 @@ List<ClinicPatientRow> filterClinicPatients(
   final q = query.trim();
   if (q.isNotEmpty) {
     if (phoneMode) {
-      final digits = q.replaceAll(RegExp(r'[^0-9]'), '');
+      final digits = _phoneSearchDigits(q);
       if (digits.isEmpty) return const [];
       return [
         for (final p in out)
-          if (p.phones.replaceAll(' ', '').contains(digits)) p,
-      ];
+          if ((p.searchPhones.isEmpty ? [p.phones] : p.searchPhones).any(
+            (ph) => _matchesSearchPhone(q, ph),
+          ))
+            p,
+      ]..sort((a, b) => _compareSearchAggs(a.agg, b.agg));
     }
     final named =
         [
           for (final p in out)
             if (fuzzyMatch(q, p.agg.name)) p,
-        ]..sort(
-          (a, b) =>
-              fuzzyScore(q, a.agg.name).compareTo(fuzzyScore(q, b.agg.name)),
-        );
+        ]..sort((a, b) {
+          final score = fuzzyScore(
+            q,
+            a.agg.name,
+          ).compareTo(fuzzyScore(q, b.agg.name));
+          return score != 0 ? score : _compareSearchAggs(a.agg, b.agg);
+        });
     return named;
   }
   // ══ م323 — كلُّ فرزٍ يفكُّ تعادلَه بالاسم ══

@@ -77,7 +77,8 @@ class FakeSyncServer
         ColdPatientReadTransport,
         ActivePatientsTransport,
         PagedPatientSearchTransport,
-        UnifiedPatientSearchTransport {
+        UnifiedPatientSearchTransport,
+        CancellablePatientSearchTransport {
   int _seq = 0;
   int _txid = 0;
 
@@ -148,7 +149,7 @@ class FakeSyncServer
 
   /// كلُّ نداءٍ: (since, after, highWater).
   final List<({String since, BootstrapCursor? after, int? highWater})>
-      bootstrapCalls = [];
+  bootstrapCalls = [];
 
   static const _bwPhases = <String>[
     'patients', 'settings', 'employees', // 0..2: سجلّ كامل (id)
@@ -166,8 +167,12 @@ class FakeSyncServer
 
   /// مفاتيحُ المرحلة [phase] مرتّبةً (ka, kb) — الصفوفُ الحيّةُ فقط.
   List<({String ka, String kb, String entity, String id, SrvRow r})> _bwPhase(
-      int phase, String since, String apptSince) {
-    final out = <({String ka, String kb, String entity, String id, SrvRow r})>[];
+    int phase,
+    String since,
+    String apptSince,
+  ) {
+    final out =
+        <({String ka, String kb, String entity, String id, SrvRow r})>[];
     void add(String ent, String id, SrvRow r, String ka, String kb) =>
         out.add((ka: ka, kb: kb, entity: ent, id: id, r: r));
     String dateOf(SrvRow r) => '${r.payload['date'] ?? ''}';
@@ -176,8 +181,8 @@ class FakeSyncServer
       for (final e in rows.entries)
         e.key: {
           for (final x in e.value.entries)
-            if (!x.value.deleted) x.key: x.value
-        }
+            if (!x.value.deleted) x.key: x.value,
+        },
     };
     if (phase == 0) {
       // T2 — نظيرُ 0130: المرضى المُشار إليهم من صفوفٍ يسلّمها التمهيد + المسجَّلون حديثاً.
@@ -193,7 +198,13 @@ class FakeSyncServer
           if (v.isNotEmpty) names.add(v);
         }
       }
-      for (final ent in const ['records', 'prosthetics', 'appointments', 'debts']) {
+
+      for (final ent in const [
+        'records',
+        'prosthetics',
+        'appointments',
+        'debts',
+      ]) {
         (live[ent] ?? const <String, SrvRow>{}).forEach((id, r) {
           final d = dateOf(r);
           final from = ent == 'appointments' ? apptSince : since;
@@ -226,7 +237,7 @@ class FakeSyncServer
     } else {
       final open = <String, SrvRow>{
         for (final e in (live['debts'] ?? const <String, SrvRow>{}).entries)
-          if (debtIsOpen(e.value.payload)) e.key: e.value
+          if (debtIsOpen(e.value.payload)) e.key: e.value,
       };
       bool older(SrvRow r) => !hasDate(r) || dateOf(r).compareTo(since) < 0;
       if (phase == 9) {
@@ -241,7 +252,8 @@ class FakeSyncServer
       } else {
         final pids = {
           for (final r in open.values)
-            if (r.payload['prostheticId'] != null) '${r.payload['prostheticId']}'
+            if (r.payload['prostheticId'] != null)
+              '${r.payload['prostheticId']}',
         };
         (live['prosthetics'] ?? const <String, SrvRow>{}).forEach((id, r) {
           if (pids.contains(id) && older(r)) add('prosthetics', id, r, '', id);
@@ -301,21 +313,28 @@ class FakeSyncServer
     for (final d in ds) {
       if (d.value.txid > maxAll) maxAll = d.value.txid;
     }
-    final dpart = _md5(ds
-        .map((d) =>
-            '${d.key}:${d.value.payload['type'] ?? ''}:${d.value.deleted}')
-        .join(','));
-    final rSorted = [
-      for (final e in const ['records', 'prosthetics', 'expenses'])
-        for (final en in (rows[e] ?? const <String, SrvRow>{}).entries)
-          if (r.contains(en.value)) (e, en.key, en.value),
-    ]..sort((a, b) {
-        final c = a.$1.compareTo(b.$1);
-        return c != 0 ? c : a.$2.compareTo(b.$2);
-      });
-    final rHash = _md5(rSorted
-        .map((x) => '${x.$1}:${x.$2}:${x.$3.txid}:${x.$3.deleted}')
-        .join(','));
+    final dpart = _md5(
+      ds
+          .map(
+            (d) =>
+                '${d.key}:${d.value.payload['type'] ?? ''}:${d.value.deleted}',
+          )
+          .join(','),
+    );
+    final rSorted =
+        [
+          for (final e in const ['records', 'prosthetics', 'expenses'])
+            for (final en in (rows[e] ?? const <String, SrvRow>{}).entries)
+              if (r.contains(en.value)) (e, en.key, en.value),
+        ]..sort((a, b) {
+          final c = a.$1.compareTo(b.$1);
+          return c != 0 ? c : a.$2.compareTo(b.$2);
+        });
+    final rHash = _md5(
+      rSorted
+          .map((x) => '${x.$1}:${x.$2}:${x.$3.txid}:${x.$3.deleted}')
+          .join(','),
+    );
     final fp = '$rHash:$dpart';
     var live = 0;
     for (final e in const ['records', 'prosthetics', 'expenses']) {
@@ -334,7 +353,8 @@ class FakeSyncServer
 
   @override
   Future<List<ServerMonthFp>?> moneyMonthFingerprints(
-      List<String> months) async {
+    List<String> months,
+  ) async {
     await _delay();
     fpCalls++;
     if (months.length > 36) throw StateError('22023: too many months');
@@ -347,14 +367,19 @@ class FakeSyncServer
         () {
           final f = monthFingerprint(m);
           return ServerMonthFp(
-              month: m, fp: f.fp, liveCount: f.liveCount, maxTxid: f.maxTxid);
+            month: m,
+            fp: f.fp,
+            liveCount: f.liveCount,
+            maxTxid: f.maxTxid,
+          );
         }(),
     ];
   }
 
   @override
   Future<List<ServerSnapshotRow>?> getMoneySnapshots(
-      List<String> months) async {
+    List<String> months,
+  ) async {
     await _delay();
     getSnapshotCalls++;
     if (months.length > 36) throw StateError('22023: too many months');
@@ -384,16 +409,19 @@ class FakeSyncServer
 
   @override
   Future<List<ServerSnapshotRow>?> computeMoneyMonth(
-      String month, num doctorPct) async {
+    String month,
+    num doctorPct,
+  ) async {
     await _delay();
     computeCalls++;
     if (computeMissing) return null;
     return fakeComputeMoneyMonth(
-        rows: rows,
-        month: month,
-        doctorPct: doctorPct,
-        deviations: computeDeviations,
-        memberClinics: computeMemberClinics);
+      rows: rows,
+      month: month,
+      doctorPct: doctorPct,
+      deviations: computeDeviations,
+      memberClinics: computeMemberClinics,
+    );
   }
 
   @override
@@ -413,7 +441,8 @@ class FakeSyncServer
         clinicKey: r.clinicKey,
         month: month,
         calcVersion: r.calcVersion,
-        fields: (jsonDecode(jsonEncode(r.fields)) as Map).cast<String, Object?>(),
+        fields: (jsonDecode(jsonEncode(r.fields)) as Map)
+            .cast<String, Object?>(),
         usesFallback: r.usesFallback,
         doctorPct: r.doctorPct,
       );
@@ -451,7 +480,7 @@ class FakeSyncServer
             (after.a == null && after.b == null) ||
             e.ka.compareTo(ka) > 0 ||
             (e.ka == ka && e.kb.compareTo(kb) > 0))
-          e
+          e,
     ];
     final page = rest.take(lim).toList();
     final more = rest.length > lim;
@@ -487,8 +516,9 @@ class FakeSyncServer
       highWater: highWater ?? ((mt != null && mt > _txid ? mt : _txid) + 1),
       maxTxid: highWater == null ? mt : null,
       maxServerSeq: highWater == null ? ms : null,
-      maxFileSeq:
-          phase == 0 && after?.a == null && after?.b == null ? _maxFileSeq() : null,
+      maxFileSeq: phase == 0 && after?.a == null && after?.b == null
+          ? _maxFileSeq()
+          : null,
     );
   }
 
@@ -496,7 +526,9 @@ class FakeSyncServer
   int? _maxFileSeq() {
     int? best;
     for (final r in (rows['patients'] ?? const <String, SrvRow>{}).values) {
-      final m = RegExp(r'[0-9]{1,9}').firstMatch('${r.payload['file_code'] ?? ''}');
+      final m = RegExp(
+        r'[0-9]{1,9}',
+      ).firstMatch('${r.payload['file_code'] ?? ''}');
       final v = m == null ? null : int.tryParse(m.group(0)!);
       if (v != null && (best == null || v > best)) best = v;
     }
@@ -565,13 +597,15 @@ class FakeSyncServer
         // تُقَرّ بـ`applied:false` ومعها ساعةُ الصفِّ القائمة، فيميّز
         // العميلُ «تخطٍّ لأن قيمتَنا وصلت سابقاً» (نجاح) من «لم تُطبَّق
         // لأن الخادمَ أحدثُ منا» (فقدٌ لو مُسح `_dirty`).
-        acks.add(ApplyAck(
-          opId: op.opId,
-          id: id,
-          serverSeq: existing?.serverSeq,
-          applied: false,
-          appliedHlc: existing?.hlc,
-        ));
+        acks.add(
+          ApplyAck(
+            opId: op.opId,
+            id: id,
+            serverSeq: existing?.serverSeq,
+            applied: false,
+            appliedHlc: existing?.hlc,
+          ),
+        );
         continue;
       }
       appliedOps.add(op.opId);
@@ -588,7 +622,8 @@ class FakeSyncServer
         byId[id] = SrvRow(
           payload: storedPayload,
           hlc: opHlc,
-          deleted: op.action == 'delete' ||
+          deleted:
+              op.action == 'delete' ||
               op.row['_deleted'] == 1 ||
               op.row['_deleted'] == true,
           origin: op.row['_origin'] as String?,
@@ -602,13 +637,15 @@ class FakeSyncServer
       // كان الإقرارُ صامتاً عن ذلك (والتعليقُ القديم يصرّح بأن العميلَ
       // يمسح علمَ الاتساخ ويتقارب بالسحب — وهو ما لا يحدث: الصفُّ لا
       // يُعاد بثُّه، فالتباعدُ دائم. تدقيقُ م214).
-      acks.add(ApplyAck(
-        opId: op.opId,
-        id: id,
-        serverSeq: byId[id]!.serverSeq,
-        applied: didApply,
-        appliedHlc: byId[id]!.hlc,
-      ));
+      acks.add(
+        ApplyAck(
+          opId: op.opId,
+          id: id,
+          serverSeq: byId[id]!.serverSeq,
+          applied: didApply,
+          appliedHlc: byId[id]!.hlc,
+        ),
+      );
     }
     return acks;
   }
@@ -651,23 +688,27 @@ class FakeSyncServer
               (r.txid == pageTxid && r.serverSeq <= pageSeq))) {
         continue;
       }
-      out.add(PullRow(
-        entity: e.entity,
-        id: e.id,
-        payload: r.payload,
-        clinicId: r.clinicId,
-        hlc: r.hlc,
-        deleted: r.deleted,
-        origin: r.origin,
-        serverSeq: r.serverSeq,
-        txid: r.txid,
-      ));
+      out.add(
+        PullRow(
+          entity: e.entity,
+          id: e.id,
+          payload: r.payload,
+          clinicId: r.clinicId,
+          hlc: r.hlc,
+          deleted: r.deleted,
+          origin: r.origin,
+          serverSeq: r.serverSeq,
+          txid: r.txid,
+        ),
+      );
       if (out.length >= limit) break;
     }
     // م80 — تشويهات الواقع، مطفأة افتراضياً.
     var page = out;
     if (duplicateRows && page.isNotEmpty) {
-      page = [for (final r in page) ...[r, r]];
+      page = [
+        for (final r in page) ...[r, r],
+      ];
     }
     if (shuffleRows && page.length > 1) {
       page = page.reversed.toList();
@@ -690,17 +731,19 @@ class FakeSyncServer
       byId.forEach((id, r) {
         if (r.deleted) return;
         if (!'${r.payload['date'] ?? ''}'.startsWith(month)) return;
-        out.add(PullRow(
-          entity: ent,
-          id: id,
-          payload: r.payload,
-          clinicId: r.clinicId,
-          hlc: r.hlc,
-          deleted: r.deleted,
-          origin: r.origin,
-          serverSeq: r.serverSeq,
-          txid: r.txid,
-        ));
+        out.add(
+          PullRow(
+            entity: ent,
+            id: id,
+            payload: r.payload,
+            clinicId: r.clinicId,
+            hlc: r.hlc,
+            deleted: r.deleted,
+            origin: r.origin,
+            serverSeq: r.serverSeq,
+            txid: r.txid,
+          ),
+        );
       });
     });
     out.sort((a, b) {
@@ -719,17 +762,19 @@ class FakeSyncServer
     final all = <PullRow>[];
     rows.forEach((ent, byId) {
       byId.forEach((id, r) {
-        all.add(PullRow(
-          entity: ent,
-          id: id,
-          payload: r.payload,
-          clinicId: r.clinicId,
-          hlc: r.hlc,
-          deleted: r.deleted,
-          origin: r.origin,
-          serverSeq: r.serverSeq,
-          txid: r.txid,
-        ));
+        all.add(
+          PullRow(
+            entity: ent,
+            id: id,
+            payload: r.payload,
+            clinicId: r.clinicId,
+            hlc: r.hlc,
+            deleted: r.deleted,
+            origin: r.origin,
+            serverSeq: r.serverSeq,
+            txid: r.txid,
+          ),
+        );
       });
     });
     all.sort((a, b) {
@@ -752,22 +797,24 @@ class FakeSyncServer
     final out = <PullRow>[];
     byId.forEach((id, r) {
       if (r.deleted) return;
-      if (!'${r.payload['name'] ?? ''}'
-          .toLowerCase()
-          .contains(needle.toLowerCase())) {
+      if (!'${r.payload['name'] ?? ''}'.toLowerCase().contains(
+        needle.toLowerCase(),
+      )) {
         return;
       }
-      out.add(PullRow(
-        entity: 'patients',
-        id: id,
-        payload: r.payload,
-        clinicId: r.clinicId,
-        hlc: r.hlc,
-        deleted: r.deleted,
-        origin: r.origin,
-        serverSeq: r.serverSeq,
-        txid: r.txid,
-      ));
+      out.add(
+        PullRow(
+          entity: 'patients',
+          id: id,
+          payload: r.payload,
+          clinicId: r.clinicId,
+          hlc: r.hlc,
+          deleted: r.deleted,
+          origin: r.origin,
+          serverSeq: r.serverSeq,
+          txid: r.txid,
+        ),
+      );
     });
     out.sort((a, b) => b.txid.compareTo(a.txid));
     if (out.length > 50) return out.sublist(0, 50);
@@ -798,47 +845,107 @@ class FakeSyncServer
       bool hit;
       switch (kind) {
         case 'phone':
-          hit = qDigits.isNotEmpty &&
+          hit =
+              qDigits.isNotEmpty &&
               normPhone('${r.payload['phone'] ?? ''}') == qDigits;
         case 'file':
-          hit = '${r.payload['file_code'] ?? ''}'
-              .toUpperCase()
-              .startsWith(q.toUpperCase());
+          hit = '${r.payload['file_code'] ?? ''}'.toUpperCase().startsWith(
+            q.toUpperCase(),
+          );
         default:
-          hit = '${r.payload['name'] ?? ''}'
-              .toLowerCase()
-              .contains(q.toLowerCase());
+          hit = '${r.payload['name'] ?? ''}'.toLowerCase().contains(
+            q.toLowerCase(),
+          );
       }
       if (!hit) continue;
-      out.add(PullRow(
-        entity: 'patients',
-        id: id,
-        payload: r.payload,
-        clinicId: r.clinicId,
-        hlc: r.hlc,
-        deleted: r.deleted,
-        origin: r.origin,
-        serverSeq: r.serverSeq,
-        txid: r.txid,
-      ));
+      out.add(
+        PullRow(
+          entity: 'patients',
+          id: id,
+          payload: r.payload,
+          clinicId: r.clinicId,
+          hlc: r.hlc,
+          deleted: r.deleted,
+          origin: r.origin,
+          serverSeq: r.serverSeq,
+          txid: r.txid,
+        ),
+      );
       if (out.length >= lim) break;
     }
     return out;
   }
 
-  /// البحث الموحّد — نظيرُ `search_patients_v2` (هجرة 0110) **بدلالته حرفياً**:
+  /// البحث الموحّد — نموذجُ ترتيب `search_patients_v2` المحلي (0133):
   /// نفسُ التطبيع (`normalizeSearchName`/`normalizeSearchPhone` توأما
   /// norm_name/norm_phone)، ونفسُ الدلاء 0..3، ونفسُ الترتيب (bucket, sort_key,
   /// id) بمقارنةٍ ثنائية (= collate "C")، ونفسُ الـkeyset والسقف 1..50، والدلو 3
   /// مستبعَدٌ منه ما سبق ومسقوفٌ بـ200 (تشابهٌ تنازلياً ثم المعرّف).
-  /// ⚠️ التشابه تقريبٌ لـ pg_trgm (`trigramSimilarity`) — يكفي لاختبار الدلاء
-  /// والترتيب لا لمطابقة الأعداد العشرية حرفياً.
+  /// ⚠️ التشابه تقريبٌ لـ pg_trgm (`trigramSimilarity`)، وليس مرجعاً لإثبات
+  /// تطابق SQL أو صلاحيات المستأجر/العيادات في الخادم الحقيقي.
   @override
   Future<PatientSearchResult> searchPatientsV2({
     required String query,
     PatientSearchCursor? after,
     int limit = 21,
+  }) => _searchPatientsV2Base(query: query, after: after, limit: limit);
+
+  @override
+  Future<PatientSearchResult> searchPatientsV2Cancellable({
+    required String query,
+    PatientSearchCursor? after,
+    int limit = 21,
+    required PatientSearchCancellation cancellation,
   }) async {
+    if (cancellation.isCancelled || !_validSearchRequest(after, limit)) {
+      return const PatientSearchResult.failed(
+        PatientSearchFailure.unreachable,
+        detail: 'fake server: cancelled or invalid search request',
+      );
+    }
+    const cancelled = PatientSearchResult.failed(
+      PatientSearchFailure.unreachable,
+      detail: 'fake server: search cancelled',
+    );
+    try {
+      // Dispatch virtually so existing subclasses overriding only the legacy
+      // method retain their rows/gates. The base legacy method never calls back
+      // into this wrapper, so subclasses can also safely call super.
+      final result = await Future.any<PatientSearchResult>([
+        searchPatientsV2(query: query, after: after, limit: limit),
+        cancellation.whenCancelled.then((_) => cancelled),
+      ]);
+      // A legacy implementation need not support abort and can win the Future
+      // race after cancellation. Keep this guard and observe late source errors.
+      return cancellation.isCancelled ? cancelled : result;
+    } catch (_) {
+      if (cancellation.isCancelled) return cancelled;
+      return const PatientSearchResult.failed(
+        PatientSearchFailure.unreachable,
+        detail: 'fake server: legacy search failed',
+      );
+    }
+  }
+
+  static bool _validSearchRequest(PatientSearchCursor? after, int limit) =>
+      limit >= 1 &&
+      limit <= 50 &&
+      (after == null ||
+          (after.bucket >= 0 &&
+              after.bucket <= 3 &&
+              after.id.trim().isNotEmpty));
+
+  Future<PatientSearchResult> _searchPatientsV2Base({
+    required String query,
+    PatientSearchCursor? after,
+    int limit = 21,
+  }) async {
+    if (!_validSearchRequest(after, limit)) {
+      return const PatientSearchResult.failed(
+        PatientSearchFailure.unreachable,
+        detail: 'fake server: invalid search request',
+      );
+    }
     searchCalls++;
     await _delay();
     if (failSearches > 0) {
@@ -867,13 +974,13 @@ class FakeSyncServer
       final np = normalizeSearchPhone('${r.payload['phone'] ?? ''}');
       final fc = normalizeSearchFileCode(fileCode);
       PatientSearchRow mk(int bucket, [String? sortKey]) => PatientSearchRow(
-            id: id,
-            name: name,
-            fileCode: fileCode,
-            clinicId: '${r.clinicId ?? ''}',
-            bucket: bucket,
-            sortKey: sortKey ?? nn,
-          );
+        id: id,
+        name: name,
+        fileCode: fileCode,
+        clinicId: '${r.clinicId ?? ''}',
+        bucket: bucket,
+        sortKey: sortKey ?? nn,
+      );
       final nameHit = nq.isNotEmpty && nn.contains(nq);
       final phoneHit = isPhone && np.contains(dq);
       final fileHit = cq.isNotEmpty && fc.startsWith(cq);
@@ -904,8 +1011,8 @@ class FakeSyncServer
     fuzzy.sort((a, b) {
       final s = b.sim.compareTo(a.sim);
       if (s != 0) return s;
-      final k = a.row.sortKey.compareTo(b.row.sortKey);
-      return k != 0 ? k : a.row.id.compareTo(b.row.id);
+      final k = _searchTextCompare(a.row.sortKey, b.row.sortKey);
+      return k != 0 ? k : _searchTextCompare(a.row.id, b.row.id);
     });
     final all = <PatientSearchRow>[
       ...ranked,
@@ -914,9 +1021,9 @@ class FakeSyncServer
     int cmp(PatientSearchRow a, int bBucket, String bKey, String bId) {
       final c = a.bucket.compareTo(bBucket);
       if (c != 0) return c;
-      final k = a.sortKey.compareTo(bKey);
+      final k = _searchTextCompare(a.sortKey, bKey);
       if (k != 0) return k;
-      return a.id.compareTo(bId);
+      return _searchTextCompare(a.id, bId);
     }
 
     all.sort((a, b) => cmp(a, b.bucket, b.sortKey, b.id));
@@ -929,6 +1036,19 @@ class FakeSyncServer
       if (out.length >= lim) break;
     }
     return PatientSearchResult.ok(out);
+  }
+
+  // PostgreSQL UTF8 COLLATE "C" compares bytes, not UTF16 code units. Use only
+  // in this fake search's ordering/keyset; never reorder opaque server pages.
+  static int _searchTextCompare(String a, String b) {
+    final aa = utf8.encode(a);
+    final bb = utf8.encode(b);
+    final length = aa.length < bb.length ? aa.length : bb.length;
+    for (var i = 0; i < length; i++) {
+      final difference = aa[i].compareTo(bb[i]);
+      if (difference != 0) return difference;
+    }
+    return aa.length.compareTo(bb.length);
   }
 
   /// م475 — نظيرُ `list_active_patients` بدلالته حرفياً: المريضُ نشطٌ إن
@@ -968,17 +1088,19 @@ class FakeSyncServer
       if (r.deleted) continue;
       final nm = '${r.payload['name'] ?? ''}'.trim();
       if (!keys.contains(id) && !names.contains(nm)) continue;
-      out.add(PullRow(
-        entity: 'patients',
-        id: id,
-        payload: r.payload,
-        clinicId: r.clinicId,
-        hlc: r.hlc,
-        deleted: r.deleted,
-        origin: r.origin,
-        serverSeq: r.serverSeq,
-        txid: r.txid,
-      ));
+      out.add(
+        PullRow(
+          entity: 'patients',
+          id: id,
+          payload: r.payload,
+          clinicId: r.clinicId,
+          hlc: r.hlc,
+          deleted: r.deleted,
+          origin: r.origin,
+          serverSeq: r.serverSeq,
+          txid: r.txid,
+        ),
+      );
       if (out.length >= lim) break;
     }
     return out;
@@ -997,8 +1119,7 @@ class FakeSyncServer
   /// م474 — نظيرُ `fetch_patient_history`: كلُّ ما يرتبط بالمفتاحِ أو
   /// الاسمِ المطبَّعِ (والشواهدُ مشمولةٌ كالخادمِ الحقيقي).
   @override
-  Future<List<PullRow>> fetchPatientHistory(
-      {String? key, String? name}) async {
+  Future<List<PullRow>> fetchPatientHistory({String? key, String? name}) async {
     await _delay();
     final k = (key ?? '').trim();
     final nm = (name ?? '').trim();
@@ -1009,25 +1130,30 @@ class FakeSyncServer
       byId.forEach((id, r) {
         var hit = false;
         if (ent == 'patients') {
-          hit = (k.isNotEmpty && id == k) ||
+          hit =
+              (k.isNotEmpty && id == k) ||
               (nm.isNotEmpty && '${r.payload['name'] ?? ''}'.trim() == nm);
         } else {
-          hit = (k.isNotEmpty && '${r.payload['patient_id'] ?? ''}'.trim() == k) ||
+          hit =
+              (k.isNotEmpty &&
+                  '${r.payload['patient_id'] ?? ''}'.trim() == k) ||
               (nm.isNotEmpty &&
                   '${r.payload['patient_name'] ?? ''}'.trim() == nm);
         }
         if (!hit) return;
-        out.add(PullRow(
-          entity: ent,
-          id: id,
-          payload: r.payload,
-          clinicId: r.clinicId,
-          hlc: r.hlc,
-          deleted: r.deleted,
-          origin: r.origin,
-          serverSeq: r.serverSeq,
-          txid: r.txid,
-        ));
+        out.add(
+          PullRow(
+            entity: ent,
+            id: id,
+            payload: r.payload,
+            clinicId: r.clinicId,
+            hlc: r.hlc,
+            deleted: r.deleted,
+            origin: r.origin,
+            serverSeq: r.serverSeq,
+            txid: r.txid,
+          ),
+        );
       });
     });
     out.sort((a, b) => b.txid.compareTo(a.txid));
