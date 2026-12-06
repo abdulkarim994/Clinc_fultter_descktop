@@ -95,6 +95,30 @@ export function normalizeClinicPermissions(value: unknown): Record<string, boole
   return Object.fromEntries(PERMISSION_KEYS.map((key) => [key, input[key] === true]));
 }
 
+export function assertOwnerAccess(hasTenantMembership: boolean): void {
+  if (hasTenantMembership) throw new ApiError("forbidden_not_owner");
+}
+
+type TransactionSql = (
+  strings: TemplateStringsArray,
+  ...values: unknown[]
+) => Promise<unknown>;
+
+export async function updateMemberPermissionsWithEpoch(
+  begin: (work: (tx: TransactionSql) => Promise<void>) => Promise<unknown>,
+  userId: string,
+  tenantId: string,
+  permissions: Record<string, boolean>,
+): Promise<void> {
+  await begin(async (tx) => {
+    await tx`update app_private.tenant_members
+                set permissions = ${JSON.stringify(permissions)}::jsonb,
+                    epoch = epoch + 1
+              where user_id = ${userId} and tenant_id = ${tenantId}
+                and role = 'clinic'`;
+  });
+}
+
 function asClinicList(v: unknown): string[] {
   if (!Array.isArray(v)) throw new ApiError("bad_request");
   const out: string[] = [];
@@ -132,7 +156,12 @@ if (import.meta.main) Deno.serve(async (req: Request): Promise<Response> => {
     // ── ٢) المنادي مالك: لا صفَّ له في tenant_members ───────────────────
     const asMember = await sql`
       select 1 from app_private.tenant_members where user_id = ${caller.id} limit 1`;
-    if (asMember.length > 0) return fail("forbidden_not_owner");
+    try {
+      assertOwnerAccess(asMember.length > 0);
+    } catch (e) {
+      if (e instanceof ApiError) return fail(e.code);
+      throw e;
+    }
 
     let body: Record<string, unknown>;
     try {
@@ -302,12 +331,12 @@ if (import.meta.main) Deno.serve(async (req: Request): Promise<Response> => {
         const m = await ownMember(body.user_id);
         if (m.role !== "clinic") throw new ApiError("invalid_role");
         const permissions = normalizeClinicPermissions(body.permissions);
-        await sql.begin(async (tx) => {
-          await tx`update app_private.tenant_members
-                      set permissions = ${sql.json(permissions)}, epoch = epoch + 1
-                    where user_id = ${m.user_id} and tenant_id = ${caller.id}
-                      and role = 'clinic'`;
-        });
+        await updateMemberPermissionsWithEpoch(
+          sql.begin.bind(sql),
+          m.user_id,
+          caller.id,
+          permissions,
+        );
         await audit("update_permissions", m.user_id, null, { permissions });
         return json({ ok: true, member: await memberView(m.user_id) });
       }
