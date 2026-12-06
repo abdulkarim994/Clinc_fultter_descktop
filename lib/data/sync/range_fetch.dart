@@ -31,7 +31,7 @@ import 'dart:convert';
 import 'context.dart' show SyncContext;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'fake_server.dart' show FakeSyncServer, SrvRow;
-import 'pull.dart' show mergePage;
+import 'pull.dart' show mergePageInBatches;
 import 'transport.dart' show PullRow;
 
 /// الكيانات المسموحة (القائمة البيضاء نفسها في الدالة الخادمية).
@@ -93,6 +93,7 @@ Future<({RangeLoadResult result, int merged, int fetched})> loadEntityRange(
   }
   var merged = 0;
   var fetched = 0;
+  var exhausted = false;
   try {
     String? afterDate;
     String? afterId;
@@ -106,11 +107,21 @@ Future<({RangeLoadResult result, int merged, int fetched})> loadEntityRange(
         limit: pageLimit,
       );
       if (ctx.isStaleEpoch) {
-        return (result: RangeLoadResult.failed, merged: merged, fetched: fetched);
+        return (
+          result: RangeLoadResult.failed,
+          merged: merged,
+          fetched: fetched,
+        );
       }
       fetched += rows.length;
-      if (rows.isNotEmpty) merged += mergePage(ctx, rows);
-      if (rows.length < pageLimit) break;
+      if (rows.isNotEmpty) merged += await mergePageInBatches(ctx, rows);
+      if (ctx.isStaleEpoch) {
+        return (result: RangeLoadResult.failed, merged: merged, fetched: fetched);
+      }
+      if (rows.length < pageLimit) {
+        exhausted = true;
+        break;
+      }
       final last = rows.last;
       afterDate = '${last.payload['date'] ?? ''}';
       afterId = last.id;
@@ -118,7 +129,11 @@ Future<({RangeLoadResult result, int merged, int fetched})> loadEntityRange(
   } catch (_) {
     return (result: RangeLoadResult.failed, merged: merged, fetched: fetched);
   }
-  return (result: RangeLoadResult.loaded, merged: merged, fetched: fetched);
+  return (
+    result: exhausted ? RangeLoadResult.loaded : RangeLoadResult.failed,
+    merged: merged,
+    fetched: fetched,
+  );
 }
 
 // ── سجلُّ الأسابيع المجلوبة (sync_meta — محليٌّ للجهاز، لا يُزامَن) ─────────

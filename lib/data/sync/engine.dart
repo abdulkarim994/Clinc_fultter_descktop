@@ -584,7 +584,9 @@ class SyncEngine {
   /// Stop the engine and release timers (call on logout).
   /// Awaits any in-flight sync cycle (unless invoked re-entrantly from within
   /// that cycle) so shutdown/DB close cannot race with background push/pull.
-  Future<void> stopEngine() async {
+  /// [emitStatus] is false during provider disposal: neither status callbacks
+  /// nor the network-status reader may access a disposed provider container.
+  Future<void> stopEngine({bool emitStatus = true}) async {
     _engineGeneration++;
     _started = false;
     _pausedByLifecycle = false;
@@ -605,6 +607,11 @@ class SyncEngine {
       } catch (_) {}
     }
     _running = false;
+    // A stopped engine has no work in flight. Clear the header's progress
+    // even when no successful cycle follows (offline, logout, auto-sync off).
+    if (emitStatus && !ctx.isStaleEpoch) {
+      _emitStatus(_buildCounts(phase: 'stopped'));
+    }
   }
 
   /// Force a reconcile now (user-initiated by default: bypasses backoff).
@@ -631,11 +638,13 @@ class SyncEngine {
       if (t is! ColdPatientReadTransport) return const [];
       final found =
           await (t as ColdPatientReadTransport).searchPatientsByName(q);
+      if (ctx.isStaleEpoch) return const [];
       if (found.isEmpty) return const [];
       var merged = 0;
       try {
-        merged = mergePage(ctx, found);
+        merged = await mergePageInBatches(ctx, found);
       } catch (_) {/* دُمج ما دُمج */}
+      if (ctx.isStaleEpoch) return const [];
       if (merged > 0) _notifyProjection((merged: merged, reason: 'cold-search'));
       return [for (final PullRow sr in found) reconstruct(sr)];
     } catch (_) {
@@ -685,10 +694,11 @@ class SyncEngine {
         }
         var merged = 0;
         try {
-          merged = mergePage(ctx, found);
+          merged = await mergePageInBatches(ctx, found);
         } catch (_) {
           return PatientHistoryOutcome(merged: merged, ok: false, capped: capped);
         }
+        if (ctx.isStaleEpoch) return fail;
         if (!capped) _markColdHistory(memKey);
         if (merged > 0) {
           _notifyProjection((merged: merged, reason: 'cold-history'));

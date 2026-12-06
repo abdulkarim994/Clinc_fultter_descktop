@@ -129,7 +129,7 @@ class _StoppingEngine extends SyncEngine {
   late final stopped = Completer<void>();
   int stopCalls = 0;
   @override
-  Future<void> stopEngine() async {
+  Future<void> stopEngine({bool emitStatus = true}) async {
     stopCalls++;
     if (!stopping.isCompleted) stopping.complete();
     await stopped.future;

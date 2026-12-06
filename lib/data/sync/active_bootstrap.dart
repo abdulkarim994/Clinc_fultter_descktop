@@ -23,7 +23,7 @@ library;
 import 'context.dart';
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'feature_flags.dart' show activePatientMonths;
-import 'pull.dart' show cursorKey, mergePage;
+import 'pull.dart' show cursorKey, mergePageInBatches;
 import 'transport.dart'
     show ActivePatientsTransport, ColdPatientReadTransport, PullRow;
 
@@ -70,7 +70,7 @@ Future<int> runActiveBootstrap(SyncContext ctx) async {
   var merged = 0;
   var degraded = false;
   try {
-    merged += mergePage(ctx, active);
+    merged += await mergePageInBatches(ctx, active);
   } catch (_) {
     return 0;
   }
@@ -79,11 +79,12 @@ Future<int> runActiveBootstrap(SyncContext ctx) async {
   final cold = t is ColdPatientReadTransport ? t as ColdPatientReadTransport : null;
   if (cold != null) {
     for (final p in active) {
+      if (ctx.isStaleEpoch) return merged;
       try {
         final name = '${p.payload['name'] ?? ''}'.trim();
         final hist = await cold.fetchPatientHistory(key: p.id, name: name);
         if (ctx.isStaleEpoch) return merged;
-        if (hist.isNotEmpty) merged += mergePage(ctx, hist);
+        if (hist.isNotEmpty) merged += await mergePageInBatches(ctx, hist);
       } catch (_) {
         degraded = true;
         /* فشلُ مريضٍ واحدٍ لا يُسقط الباقين — السحبُ العاديُّ يغطّيه */

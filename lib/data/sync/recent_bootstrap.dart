@@ -44,7 +44,7 @@ library;
 import 'context.dart' show SyncContext;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'feature_flags.dart' show isTailBootEnabled;
-import 'pull.dart' show cursorKey, mergePage;
+import 'pull.dart' show cursorKey, mergePageInBatches;
 import 'transport.dart' show MonthFetchTransport, PullRow, TailFetchTransport;
 
 /// وسمُ التمهيد في `meta` — وُجد ⇒ سكتَ للأبد.
@@ -185,9 +185,10 @@ Future<int> runRecentBootstrap(
   if (ctx.isStaleEpoch) return 0;
   var merged = 0;
   for (final rows in batches) {
+    if (ctx.isStaleEpoch) return merged;
     if (rows.isEmpty) continue;
     try {
-      merged += mergePage(ctx, rows);
+      merged += await mergePageInBatches(ctx, rows);
     } catch (_) {
       degraded = true;
     }
@@ -251,12 +252,12 @@ Future<int> runTailBootstrap(
   if (ctx.isStaleEpoch || rows.isEmpty) return 0;
   var merged = 0;
   try {
-    merged = mergePage(ctx, rows);
+    merged = await mergePageInBatches(ctx, rows);
   } catch (_) {
     return 0;
   }
   // الوسمُ بإثباتِ وصولٍ فقط — كالشهريةِ حرفياً.
-  if (merged > 0) {
+  if (merged > 0 && !ctx.isStaleEpoch) {
     try {
       setMetaValue(ctx.db, tailBootKey, '1');
     } catch (_) {

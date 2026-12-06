@@ -22,16 +22,19 @@ void main() {
     final b = FakeServerBundle();
     addTearDown(b.dispose);
     const total = 1200; // > 2 صفحات (2×500)
-    for (var i = 0; i < total; i++) {
-      b.a.repos.records.upsertLocal(<String, Object?>{
-        'id': 'r$i',
-        'name': 'مريض $i',
-        'phone': '0910000$i',
-        'date': '2026-03-01',
-        'service': 'كشف',
-        'amount': 100,
-      });
-    }
+    // Keep fixture disk commits outside the behavior being measured.
+    b.a.db.transaction(() {
+      for (var i = 0; i < total; i++) {
+        b.a.repos.records.upsertLocal(<String, Object?>{
+          'id': 'r$i',
+          'name': 'مريض $i',
+          'phone': '0910000$i',
+          'date': '2026-03-01',
+          'service': 'كشف',
+          'amount': 100,
+        });
+      }
+    });
     // دفعُ كل شيءٍ إلى الخادم المزيّف.
     for (var i = 0; i < 500; i++) {
       await b.a.engine.runCycle('push');
@@ -65,16 +68,18 @@ void main() {
   test('سقفُ الزمن (budgetMs) يعود جزئياً أيضاً', () async {
     final b = FakeServerBundle();
     addTearDown(b.dispose);
-    for (var i = 0; i < 600; i++) {
-      b.a.repos.records.upsertLocal(<String, Object?>{
-        'id': 'r$i',
-        'name': 'م $i',
-        'phone': '0910000$i',
-        'date': '2026-03-01',
-        'service': 'كشف',
-        'amount': 100,
-      });
-    }
+    b.a.db.transaction(() {
+      for (var i = 0; i < 600; i++) {
+        b.a.repos.records.upsertLocal(<String, Object?>{
+          'id': 'r$i',
+          'name': 'م $i',
+          'phone': '0910000$i',
+          'date': '2026-03-01',
+          'service': 'كشف',
+          'amount': 100,
+        });
+      }
+    });
     for (var i = 0; i < 500; i++) {
       await b.a.engine.runCycle('push');
       if (b.a.engine.getEngineStatus().pending == 0) break;

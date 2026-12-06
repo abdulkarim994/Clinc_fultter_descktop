@@ -22,7 +22,7 @@ import 'context.dart';
 import 'db_sync.dart' show getMetaValue, setMetaValue;
 import 'feature_flags.dart' show isFastFirstSyncEnabled;
 import 'money_coverage.dart' show kMoneyEntities;
-import 'pull.dart' show cursorKey, mergePage;
+import 'pull.dart' show cursorKey, mergePageInBatches;
 import 'recovery_reset.dart' show isHotReplayPending;
 import 'space_maintenance.dart' show addEvictedIndexInTx;
 import 'transport.dart'
@@ -163,7 +163,8 @@ Future<int?> runWindowBootstrap(
         final pf = pg.maxFileSeq;
         final ff0 = fileFloor;
         if (pf != null && (ff0 == null || pf > ff0)) fileFloor = pf;
-        if (pg.rows.isNotEmpty) merged += mergePage(ctx, pg.rows);
+        if (pg.rows.isNotEmpty) merged += await mergePageInBatches(ctx, pg.rows);
+        if (ctx.isStaleEpoch) throw StateError('bootstrap_window: stale epoch');
         pages++;
         report(coreDone ? 2 : 1, core: coreDone);
         await Future<void>.delayed(Duration.zero); // أسلِم الخيطَ للواجهة
