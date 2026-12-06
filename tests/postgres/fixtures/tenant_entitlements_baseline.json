@@ -1,0 +1,829 @@
+{
+  "functions": [
+    {
+      "schema": "app_private",
+      "name": "assert_self_or_admin",
+      "definition": "CREATE OR REPLACE FUNCTION app_private.assert_self_or_admin(p_user uuid)\n RETURNS void\n LANGUAGE plpgsql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_claims text := current_setting('request.jwt.claims', true);\nbegin\n  if v_claims is null or v_claims = '' then\n    return;                                    -- اتصالٌ مباشرٌ بالقاعدة\n  end if;\n  if coalesce((v_claims::jsonb ->> 'role') = 'service_role', false) then\n    return;                                    -- دورُ الخدمة\n  end if;\n  if p_user is not null\n     and coalesce(p_user = (select auth.uid()), false) then\n    return;                                    -- الهدفُ هو المستدعي\n  end if;\n  if p_user is not null\n     and coalesce(p_user = (select app_private.my_tenant()), false) then\n    return;                                    -- الهدفُ هو مستأجرُ المستدعي (عضوُ عيادة)\n  end if;\n  if public.is_admin() then\n    return;                                    -- مسؤولٌ موثَّق (admins.user_id)\n  end if;\n  raise exception 'forbidden: helper target is not the caller'\n    using errcode = '42501';\nend;\n$function$\n"
+    },
+    {
+      "schema": "app_private",
+      "name": "my_clinics",
+      "definition": "CREATE OR REPLACE FUNCTION app_private.my_clinics()\n RETURNS text[]\n LANGUAGE plpgsql\n STABLE SECURITY DEFINER\n SET search_path TO 'public', 'app_private', 'pg_temp'\nAS $function$\ndeclare\n  v_uid uuid := auth.uid();\n  m     app_private.tenant_members%rowtype;\n  v_enf boolean;\nbegin\n  if v_uid is null then\n    return null;       -- لا جلسة: my_tenant() NULL فلا يصل شيء؛ NULL = سلوك المالك\n  end if;\n  select * into m from app_private.tenant_members where user_id = v_uid;\n  if not found then\n    return null;                                    -- مالك\n  end if;\n  if m.active is not true or m.revoked_at is not null then\n    return '{}'::text[];                            -- مسحوب: لا شيء\n  end if;\n  if m.role = 'admin' then\n    return null;                                    -- كل عيادات المستأجر\n  end if;\n  select c.enforce into v_enf from app_private.isolation_config c\n   where c.tenant_id = m.tenant_id;\n  if coalesce(v_enf, true) is false then\n    return null;                                    -- المفتاح مُطفأ للمستأجر\n  end if;\n  return coalesce(\n    (select array_agg(mc.clinic_id order by mc.clinic_id)\n       from app_private.member_clinics mc where mc.user_id = v_uid),\n    '{}'::text[]);\nend;\n$function$\n"
+    },
+    {
+      "schema": "app_private",
+      "name": "my_tenant",
+      "definition": "CREATE OR REPLACE FUNCTION app_private.my_tenant()\n RETURNS uuid\n LANGUAGE plpgsql\n STABLE SECURITY DEFINER\n SET search_path TO 'public', 'app_private', 'pg_temp'\nAS $function$\ndeclare\n  v_uid uuid := auth.uid();\n  m     app_private.tenant_members%rowtype;\nbegin\n  if v_uid is null then\n    return null;\n  end if;\n  select * into m from app_private.tenant_members where user_id = v_uid;\n  if not found then\n    return v_uid;                                   -- مالك/حساب بلا أعضاء\n  end if;\n  if m.active is not true or m.revoked_at is not null then\n    return null;                                    -- مسحوب\n  end if;\n  return m.tenant_id;\nend;\n$function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "effective_features",
+      "definition": "CREATE OR REPLACE FUNCTION public.effective_features(p_user uuid)\n RETURNS jsonb\n LANGUAGE plpgsql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v jsonb;\nbegin\n  perform app_private.assert_self_or_admin(p_user);\n  select coalesce(pl.features, '{}'::jsonb)\n       || coalesce(s.features, '{}'::jsonb)\n       || coalesce(s.limits_override, '{}'::jsonb)\n    into v\n    from public.subscriptions s\n    left join public.plans pl on pl.id = s.plan_id\n   where s.user_id = p_user;\n  return v;                                    -- NULL بلا اشتراك — كما كان\nend;\n$function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "get_my_subscription",
+      "definition": "CREATE OR REPLACE FUNCTION public.get_my_subscription()\n RETURNS jsonb\n LANGUAGE plpgsql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_uid uuid := (select auth.uid());\n  s     public.subscriptions%rowtype;\n  v_plan_code text;\n  v_plan_name text;\n  v_code_prefix text;\n  v_last_verified timestamptz;\n  v_last_sync timestamptz;\n  v_device_count int;\nbegin\n  if v_uid is null then\n    raise exception 'not authenticated' using errcode = '28000';\n  end if;\n\n  select * into s from public.subscriptions where user_id = v_uid;\n  select code, name into v_plan_code, v_plan_name\n    from public.plans where id = s.plan_id;\n\n  -- بادئة آخر كودٍ فعّله هذا المستخدم (بلا كشف الكود كاملاً — البادئة فقط).\n  select code_prefix into v_code_prefix\n    from public.activation_codes\n   where bound_user_id = v_uid\n   order by used_at desc nulls last\n   limit 1;\n\n  select last_seen into v_last_verified\n    from public.user_presence where user_id = v_uid;\n\n  select max(last_sync), count(*) filter (where not revoked)\n    into v_last_sync, v_device_count\n    from public.devices where user_id = v_uid;\n\n  return jsonb_build_object(\n    'status',        coalesce(s.status, 'none'),\n    'plan_code',     v_plan_code,\n    'plan_name',     v_plan_name,\n    'trial',         coalesce(s.trial, false),\n    'starts_at',     s.starts_at,\n    'expires_at',    s.expires_at,\n    'code_prefix',   v_code_prefix,\n    'last_verified', v_last_verified,\n    'last_sync',     v_last_sync,\n    'device_count',  coalesce(v_device_count, 0)\n  );\nend;\n$function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "storage_can_upload",
+      "definition": "CREATE OR REPLACE FUNCTION public.storage_can_upload(p_add_bytes bigint)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_uid        uuid := (select auth.uid());\n  v_add        bigint := greatest(coalesce(p_add_bytes, 0), 0);\n  v_used       bigint;\n  v_quota      bigint;\n  v_enforced   boolean;\n  v_would      boolean;\n  v_email      text;\n  v_recent     boolean;\n  v_xray       boolean;\nbegin\n  if v_uid is null then\n    raise exception 'not authenticated' using errcode = '28000';\n  end if;\n\n  select coalesce(used_bytes, 0) into v_used\n    from public.storage_usage where user_id = v_uid;\n  v_used  := coalesce(v_used, 0);\n  v_quota := public.storage_quota_bytes(v_uid);\n  v_would := (v_used + v_add) > v_quota;\n\n  v_enforced := coalesce(\n    (select (value->>'enforce_storage')::boolean\n       from app_private.config where key = 'gate'), false);\n\n  -- م348 — رفعُ الأشعة موقوفٌ للحساب (من الخطة أو من اللوحة) ⇒ رفضٌ صريح،\n  -- مستقلٌّ عن الحصة وعن `enforce_storage`. الغيابُ = مسموح (توافقٌ رجعي).\n  v_xray := coalesce(\n    (public.effective_features(v_uid)->>'allow_xray')::boolean, true);\n  if not v_xray then\n    return jsonb_build_object(\n      'allowed',     false,\n      'reason',      'xray_disabled',\n      'used',        v_used,\n      'quota',       v_quota,\n      'add',         v_add,\n      'would_block', v_would,\n      'enforced',    v_enforced\n    );\n  end if;\n\n  -- قياس فقط حين سيتجاوز ولمّا يُفعَّل الحجب — مرة/ساعة/مستخدم (بلا إغراق).\n  if v_would and not v_enforced then\n    select exists(\n      select 1 from public.admin_audit\n       where action = 'storage_block_probe'\n         and target_user = v_uid\n         and created_at > now() - interval '1 hour'\n    ) into v_recent;\n    if not v_recent then\n      select email into v_email from auth.users where id = v_uid;\n      insert into public.admin_audit\n        (actor, actor_email, action, target_user, target_email, detail)\n      values (v_uid, v_email, 'storage_block_probe', v_uid, v_email,\n              jsonb_build_object('used', v_used, 'add', v_add,\n                                 'quota', v_quota));\n    end if;\n  end if;\n\n  return jsonb_build_object(\n    'allowed',     (not v_would) or (not v_enforced),\n    'used',        v_used,\n    'quota',       v_quota,\n    'add',         v_add,\n    'would_block', v_would,\n    'enforced',    v_enforced\n  );\nend;\n$function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "storage_quota_bytes",
+      "definition": "CREATE OR REPLACE FUNCTION public.storage_quota_bytes(p_user uuid)\n RETURNS bigint\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\n  select coalesce(\n    -- التجاوز الفردي (يضبطه admin_set_storage_quota) يستبدل كل شيء.\n    (select su.quota_bytes from public.storage_usage su\n       where su.user_id = p_user and su.quota_bytes is not null),\n    -- م192/ج: أساس الخطة (أو أرضية 200 م.ب) + المساحة الإضافية جمعاً.\n    (coalesce(\n       nullif(public.effective_features(p_user)->>'storage_mb', '')::bigint,\n       200\n     )\n     + coalesce(\n       nullif(public.effective_features(p_user)->>'extra_storage_mb', '')::bigint,\n       0\n     )) * 1048576\n  );\n$function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "verify_license",
+      "definition": "CREATE OR REPLACE FUNCTION public.verify_license(p_device jsonb)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_uid        uuid := (select auth.uid());\n  v_device_id  text := nullif(p_device->>'device_id', '');\n  v_hw_id      text := left(nullif(p_device->>'hw_id', ''), 64);\n  v_platform   text := nullif(p_device->>'platform', '');\n  v_model      text := nullif(p_device->>'model', '');\n  v_app_ver    text := nullif(p_device->>'app_version', '');\n  v_brand      text := nullif(p_device->>'brand', '');\n  v_os_ver     text := nullif(p_device->>'os_version', '');\n\n  v_gate       jsonb;\n  v_trial_cfg  jsonb;\n  v_lic_cfg    jsonb;\n  v_enforce    boolean;\n  v_trial_en   boolean;\n  v_trial_days int;\n  v_grace      int;\n\n  s            public.subscriptions%rowtype;\n  v_had_paid   boolean;\n  v_trial_plan public.plans%rowtype;\n  v_plan_code  text;\n  v_eff        jsonb;\n  v_max_dev    int;\n  v_dev_count  int;\n  v_dev_enf    boolean;\n  v_dev_block  boolean := false;\n  v_dev_allow  boolean := true;\n  v_mine       public.devices%rowtype;\n  v_seat       text := 'none';\n  v_recent     boolean;\n\n  v_used       bigint := 0;\n  v_quota      bigint;\n  v_files      int := 0;\nbegin\n  if v_uid is null then\n    raise exception 'not authenticated' using errcode = '28000';\n  end if;\n\n  select value into v_gate      from app_private.config where key = 'gate';\n  select value into v_trial_cfg from app_private.config where key = 'trial';\n  select value into v_lic_cfg   from app_private.config where key = 'license';\n  v_enforce    := coalesce((v_gate->>'enforce')::boolean, false);\n  v_trial_en   := coalesce((v_trial_cfg->>'enabled')::boolean, false);\n  v_trial_days := coalesce((v_trial_cfg->>'days')::int, 14);\n  v_dev_enf    := coalesce((v_gate->>'enforce_devices')::boolean, false);\n  -- قرار المالك #4: قابلة للضبط من اللوحة، والافتراض 7 أيام عند الغياب.\n  v_grace      := coalesce((v_lic_cfg->>'grace_days')::int, 7);\n\n  insert into public.user_presence (user_id, last_seen, app_version, platform, updated_at)\n  values (v_uid, now(), v_app_ver, v_platform, now())\n  on conflict (user_id) do update set\n    last_seen   = now(),\n    app_version = coalesce(excluded.app_version, public.user_presence.app_version),\n    platform    = coalesce(excluded.platform,    public.user_presence.platform),\n    updated_at  = now();\n\n  select * into s from public.subscriptions where user_id = v_uid;\n\n  if (s.user_id is null or s.status = 'none') and v_trial_en then\n    select not exists (\n      select 1 from public.activation_codes c where c.bound_user_id = v_uid\n    ) into v_had_paid;\n    if v_had_paid then\n      select * into v_trial_plan from public.plans where code = 'trial';\n      insert into public.subscriptions\n        (user_id, plan_id, status, starts_at, expires_at, trial, features, limits_override)\n      values\n        (v_uid, v_trial_plan.id, 'trial', now(),\n         now() + make_interval(days => v_trial_days), true, '{}'::jsonb, '{}'::jsonb)\n      on conflict (user_id) do update set\n        plan_id    = excluded.plan_id,\n        status     = 'trial',\n        starts_at  = coalesce(public.subscriptions.starts_at, excluded.starts_at),\n        expires_at = excluded.expires_at,\n        trial      = true,\n        updated_at = now();\n      select * into s from public.subscriptions where user_id = v_uid;\n    end if;\n  end if;\n\n  if s.user_id is not null\n     and s.status in ('active','trial')\n     and s.expires_at is not null\n     and s.expires_at < now() then\n    update public.subscriptions\n       set status = 'expired', updated_at = now()\n     where user_id = v_uid;\n    select * into s from public.subscriptions where user_id = v_uid;\n  end if;\n\n  select code into v_plan_code from public.plans where id = s.plan_id;\n  v_eff     := coalesce(public.effective_features(v_uid), '{}'::jsonb);\n  v_max_dev := nullif(v_eff->>'max_devices', '')::int;\n\n  if v_device_id is not null then\n    select * into v_mine\n      from public.devices\n     where user_id = v_uid and device_id = v_device_id;\n\n    if v_mine.id is null and v_hw_id is not null then\n      select * into v_mine\n        from public.devices\n       where user_id = v_uid and hw_id = v_hw_id and revoked = false\n       order by coalesce(last_seen, first_seen) desc\n       limit 1;\n      if v_mine.id is not null then\n        update public.devices\n           set device_id = v_device_id, last_seen = now(), last_sync = now()\n         where id = v_mine.id;\n        insert into public.admin_audit\n          (actor, actor_email, action, target_user, target_email, detail)\n        values (v_uid, (select email from auth.users where id = v_uid),\n                'device_seat_reused', v_uid,\n                (select email from auth.users where id = v_uid),\n                jsonb_build_object('row', v_mine.id,\n                                   'old_device', v_mine.device_id,\n                                   'new_device', v_device_id));\n        v_mine.device_id := v_device_id;\n        v_seat := 'reused';\n      end if;\n    end if;\n\n    if v_mine.id is not null and v_mine.revoked = false then\n      update public.devices set\n        platform    = coalesce(v_platform, platform),\n        model       = coalesce(v_model, model),\n        brand       = coalesce(v_brand, brand),\n        os_version  = coalesce(v_os_ver, os_version),\n        app_version = coalesce(v_app_ver, app_version),\n        hw_id       = coalesce(v_hw_id, hw_id),\n        last_seen   = now(),\n        last_sync   = now()\n      where id = v_mine.id;\n      if v_seat = 'none' then v_seat := 'kept'; end if;\n    else\n      select count(*) into v_dev_count\n        from public.devices\n       where user_id = v_uid and revoked = false;\n      v_dev_block := v_dev_enf\n                     and v_max_dev is not null and v_max_dev > 0\n                     and v_dev_count >= v_max_dev;\n\n      insert into public.devices (user_id, device_id, hw_id, platform, model, brand,\n                                  os_version, app_version, first_seen, last_seen,\n                                  last_sync, revoked)\n      values (v_uid, v_device_id, v_hw_id, v_platform, v_model, v_brand, v_os_ver,\n              v_app_ver, now(), now(), now(), v_dev_block)\n      on conflict (user_id, device_id) do update set\n        platform    = coalesce(excluded.platform, public.devices.platform),\n        model       = coalesce(excluded.model, public.devices.model),\n        brand       = coalesce(excluded.brand, public.devices.brand),\n        os_version  = coalesce(excluded.os_version, public.devices.os_version),\n        app_version = coalesce(excluded.app_version, public.devices.app_version),\n        hw_id       = coalesce(excluded.hw_id, public.devices.hw_id),\n        last_seen   = now(),\n        last_sync   = now(),\n        revoked     = v_dev_block;\n      v_seat := case when v_dev_block then 'blocked' else 'new' end;\n\n      if (not v_dev_enf) and v_max_dev is not null and v_max_dev > 0\n         and v_dev_count >= v_max_dev then\n        select exists(\n          select 1 from public.admin_audit\n           where action = 'device_over_probe' and target_user = v_uid\n             and created_at > now() - interval '1 hour'\n        ) into v_recent;\n        if not v_recent then\n          insert into public.admin_audit\n            (actor, actor_email, action, target_user, target_email, detail)\n          values (v_uid, (select email from auth.users where id = v_uid),\n                  'device_over_probe', v_uid,\n                  (select email from auth.users where id = v_uid),\n                  jsonb_build_object('devices', v_dev_count, 'max', v_max_dev));\n        end if;\n      end if;\n    end if;\n  end if;\n\n  v_dev_allow := not v_dev_block;\n  select count(*) into v_dev_count\n    from public.devices\n   where user_id = v_uid and revoked = false;\n\n  select used_bytes, quota_bytes, file_count\n    into v_used, v_quota, v_files\n    from public.storage_usage where user_id = v_uid;\n  v_used  := coalesce(v_used, 0);\n  v_files := coalesce(v_files, 0);\n  if v_quota is null then\n    v_quota := public.storage_quota_bytes(v_uid);\n  end if;\n\n  return jsonb_build_object(\n    'enforce',        v_enforce,\n    'status',         coalesce(s.status, 'none'),\n    'plan_code',      v_plan_code,\n    'features',       v_eff,\n    'expires_at',     s.expires_at,\n    'server_time',    now(),\n    'session_epoch',  coalesce(s.session_epoch, 0),\n    'grace_days',     v_grace,\n    'trial',          jsonb_build_object('enabled', v_trial_en, 'days', v_trial_days),\n    'device_allowed', v_dev_allow,\n    'device_block',   v_dev_block,\n    'device_enforced', v_dev_enf,\n    'device_count',   v_dev_count,\n    'max_devices',    v_max_dev,\n    'hw_seat',        v_seat,\n    'storage', jsonb_build_object(\n      'used_bytes',  v_used,\n      'quota_bytes', v_quota,\n      'file_count',  v_files\n    )\n  );\nend;\n$function$\n"
+    }
+  ],
+  "columns": [
+    {
+      "udt": "text",
+      "name": "key",
+      "type": "text",
+      "table": "config",
+      "schema": "app_private",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "jsonb",
+      "name": "value",
+      "type": "jsonb",
+      "table": "config",
+      "schema": "app_private",
+      "default": "'{}'::jsonb",
+      "nullable": "NO"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "table": "config",
+      "schema": "app_private",
+      "default": "now()",
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "user_id",
+      "type": "uuid",
+      "table": "member_clinics",
+      "schema": "app_private",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "text",
+      "name": "clinic_id",
+      "type": "text",
+      "table": "member_clinics",
+      "schema": "app_private",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "user_id",
+      "type": "uuid",
+      "table": "tenant_members",
+      "schema": "app_private",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "tenant_id",
+      "type": "uuid",
+      "table": "tenant_members",
+      "schema": "app_private",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "text",
+      "name": "role",
+      "type": "text",
+      "table": "tenant_members",
+      "schema": "app_private",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "text",
+      "name": "label",
+      "type": "text",
+      "table": "tenant_members",
+      "schema": "app_private",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "bool",
+      "name": "active",
+      "type": "boolean",
+      "table": "tenant_members",
+      "schema": "app_private",
+      "default": "true",
+      "nullable": "NO"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "revoked_at",
+      "type": "timestamp with time zone",
+      "table": "tenant_members",
+      "schema": "app_private",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "int4",
+      "name": "lease_days",
+      "type": "integer",
+      "table": "tenant_members",
+      "schema": "app_private",
+      "default": "7",
+      "nullable": "NO"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "last_renewed_at",
+      "type": "timestamp with time zone",
+      "table": "tenant_members",
+      "schema": "app_private",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "int4",
+      "name": "epoch",
+      "type": "integer",
+      "table": "tenant_members",
+      "schema": "app_private",
+      "default": "0",
+      "nullable": "NO"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "table": "tenant_members",
+      "schema": "app_private",
+      "default": "now()",
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "created_by",
+      "type": "uuid",
+      "table": "tenant_members",
+      "schema": "app_private",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "uuid",
+      "name": "id",
+      "type": "uuid",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": "gen_random_uuid()",
+      "nullable": "NO"
+    },
+    {
+      "udt": "text",
+      "name": "code_hash",
+      "type": "text",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "text",
+      "name": "code_prefix",
+      "type": "text",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "plan_id",
+      "type": "uuid",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "jsonb",
+      "name": "features",
+      "type": "jsonb",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": "'{}'::jsonb",
+      "nullable": "NO"
+    },
+    {
+      "udt": "int4",
+      "name": "duration_days",
+      "type": "integer",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "starts_at",
+      "type": "timestamp with time zone",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "expires_at",
+      "type": "timestamp with time zone",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "status",
+      "type": "text",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": "'unused'::text",
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "bound_user_id",
+      "type": "uuid",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "bound_email",
+      "type": "text",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "used_at",
+      "type": "timestamp with time zone",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "uuid",
+      "name": "created_by",
+      "type": "uuid",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "note",
+      "type": "text",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": "''::text",
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": "now()",
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "table": "activation_codes",
+      "schema": "public",
+      "default": "now()",
+      "nullable": "YES"
+    },
+    {
+      "udt": "int8",
+      "name": "id",
+      "type": "bigint",
+      "table": "admin_audit",
+      "schema": "public",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "actor",
+      "type": "uuid",
+      "table": "admin_audit",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "actor_email",
+      "type": "text",
+      "table": "admin_audit",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "action",
+      "type": "text",
+      "table": "admin_audit",
+      "schema": "public",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "target_user",
+      "type": "uuid",
+      "table": "admin_audit",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "target_email",
+      "type": "text",
+      "table": "admin_audit",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "jsonb",
+      "name": "detail",
+      "type": "jsonb",
+      "table": "admin_audit",
+      "schema": "public",
+      "default": "'{}'::jsonb",
+      "nullable": "NO"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "table": "admin_audit",
+      "schema": "public",
+      "default": "now()",
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "id",
+      "type": "uuid",
+      "table": "devices",
+      "schema": "public",
+      "default": "gen_random_uuid()",
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "user_id",
+      "type": "uuid",
+      "table": "devices",
+      "schema": "public",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "text",
+      "name": "device_id",
+      "type": "text",
+      "table": "devices",
+      "schema": "public",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "text",
+      "name": "platform",
+      "type": "text",
+      "table": "devices",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "model",
+      "type": "text",
+      "table": "devices",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "app_version",
+      "type": "text",
+      "table": "devices",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "first_seen",
+      "type": "timestamp with time zone",
+      "table": "devices",
+      "schema": "public",
+      "default": "now()",
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "last_seen",
+      "type": "timestamp with time zone",
+      "table": "devices",
+      "schema": "public",
+      "default": "now()",
+      "nullable": "YES"
+    },
+    {
+      "udt": "bool",
+      "name": "revoked",
+      "type": "boolean",
+      "table": "devices",
+      "schema": "public",
+      "default": "false",
+      "nullable": "NO"
+    },
+    {
+      "udt": "text",
+      "name": "brand",
+      "type": "text",
+      "table": "devices",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "os_version",
+      "type": "text",
+      "table": "devices",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "last_sync",
+      "type": "timestamp with time zone",
+      "table": "devices",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "hw_id",
+      "type": "text",
+      "table": "devices",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "uuid",
+      "name": "id",
+      "type": "uuid",
+      "table": "plans",
+      "schema": "public",
+      "default": "gen_random_uuid()",
+      "nullable": "NO"
+    },
+    {
+      "udt": "text",
+      "name": "code",
+      "type": "text",
+      "table": "plans",
+      "schema": "public",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "text",
+      "name": "name",
+      "type": "text",
+      "table": "plans",
+      "schema": "public",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "text",
+      "name": "description",
+      "type": "text",
+      "table": "plans",
+      "schema": "public",
+      "default": "''::text",
+      "nullable": "YES"
+    },
+    {
+      "udt": "bool",
+      "name": "is_active",
+      "type": "boolean",
+      "table": "plans",
+      "schema": "public",
+      "default": "true",
+      "nullable": "NO"
+    },
+    {
+      "udt": "jsonb",
+      "name": "features",
+      "type": "jsonb",
+      "table": "plans",
+      "schema": "public",
+      "default": "'{}'::jsonb",
+      "nullable": "NO"
+    },
+    {
+      "udt": "int4",
+      "name": "sort",
+      "type": "integer",
+      "table": "plans",
+      "schema": "public",
+      "default": "0",
+      "nullable": "NO"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "table": "plans",
+      "schema": "public",
+      "default": "now()",
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "table": "plans",
+      "schema": "public",
+      "default": "now()",
+      "nullable": "YES"
+    },
+    {
+      "udt": "uuid",
+      "name": "user_id",
+      "type": "uuid",
+      "table": "storage_usage",
+      "schema": "public",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "int8",
+      "name": "used_bytes",
+      "type": "bigint",
+      "table": "storage_usage",
+      "schema": "public",
+      "default": "0",
+      "nullable": "NO"
+    },
+    {
+      "udt": "int8",
+      "name": "quota_bytes",
+      "type": "bigint",
+      "table": "storage_usage",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "int4",
+      "name": "file_count",
+      "type": "integer",
+      "table": "storage_usage",
+      "schema": "public",
+      "default": "0",
+      "nullable": "NO"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "table": "storage_usage",
+      "schema": "public",
+      "default": "now()",
+      "nullable": "YES"
+    },
+    {
+      "udt": "uuid",
+      "name": "id",
+      "type": "uuid",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": "gen_random_uuid()",
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "user_id",
+      "type": "uuid",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "plan_id",
+      "type": "uuid",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "status",
+      "type": "text",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": "'none'::text",
+      "nullable": "NO"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "starts_at",
+      "type": "timestamp with time zone",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "expires_at",
+      "type": "timestamp with time zone",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "jsonb",
+      "name": "features",
+      "type": "jsonb",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": "'{}'::jsonb",
+      "nullable": "NO"
+    },
+    {
+      "udt": "jsonb",
+      "name": "limits_override",
+      "type": "jsonb",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": "'{}'::jsonb",
+      "nullable": "NO"
+    },
+    {
+      "udt": "bool",
+      "name": "trial",
+      "type": "boolean",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": "false",
+      "nullable": "NO"
+    },
+    {
+      "udt": "int4",
+      "name": "session_epoch",
+      "type": "integer",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": "0",
+      "nullable": "NO"
+    },
+    {
+      "udt": "uuid",
+      "name": "activated_code_id",
+      "type": "uuid",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": "now()",
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "table": "subscriptions",
+      "schema": "public",
+      "default": "now()",
+      "nullable": "YES"
+    },
+    {
+      "udt": "uuid",
+      "name": "user_id",
+      "type": "uuid",
+      "table": "user_presence",
+      "schema": "public",
+      "default": null,
+      "nullable": "NO"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "last_seen",
+      "type": "timestamp with time zone",
+      "table": "user_presence",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "last_login",
+      "type": "timestamp with time zone",
+      "table": "user_presence",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "inet",
+      "name": "last_ip",
+      "type": "inet",
+      "table": "user_presence",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "app_version",
+      "type": "text",
+      "table": "user_presence",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "text",
+      "name": "platform",
+      "type": "text",
+      "table": "user_presence",
+      "schema": "public",
+      "default": null,
+      "nullable": "YES"
+    },
+    {
+      "udt": "timestamptz",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "table": "user_presence",
+      "schema": "public",
+      "default": "now()",
+      "nullable": "YES"
+    }
+  ]
+}

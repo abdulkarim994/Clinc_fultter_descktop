@@ -20,6 +20,9 @@ const admin = 'aaaaaaaa-0000-4000-8000-000000000004';
 const revoked = 'aaaaaaaa-0000-4000-8000-000000000005';
 const month = '2024-01';
 
+int get rollbackCalcVersion =>
+    Platform.environment['PHASE1_MONEY_SQL'] == '0138' ? 2 : 1;
+
 class Pg {
   Pg(this.process, this.lines, this.stderr);
   final Process process;
@@ -1219,7 +1222,12 @@ void main() {
         reason:
             'repository legacy get accepts both historical versions/provenances',
       );
-      expect((await compute(0)).every((r) => r['calc_version'] == 1), true);
+      expect(
+        (await compute(
+          0,
+        )).every((r) => r['calc_version'] == rollbackCalcVersion),
+        true,
+      );
       await pg.query('reset role');
       expect(
         (await pg.query(
@@ -1232,11 +1240,14 @@ void main() {
         [
           {'built': 1},
         ],
-        reason: 'restored builder runs actual v1 computation',
+        reason: 'restored builder runs the original computation',
       );
       final oldRows = await downloads();
       expect(oldRows.map((r) => r['clinic_key']).toSet(), {'*', 'c:A'});
-      expect(oldRows.every((r) => r['calc_version'] == 1), true);
+      expect(
+        oldRows.every((r) => r['calc_version'] == rollbackCalcVersion),
+        true,
+      );
       await pg.query('reset role');
       final upgraded = await pg.send({'action': 'upgrade'});
       expect(upgraded.containsKey('error'), false, reason: '$upgraded');

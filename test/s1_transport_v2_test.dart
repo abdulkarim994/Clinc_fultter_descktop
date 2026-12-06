@@ -152,7 +152,7 @@ void main() {
       ]);
     });
 
-    test('فشلٌ في منتصف الترقيم ⇒ فارغ (لا نتيجةٌ جزئيةٌ تبدو كاملة)', () async {
+    test('فشلٌ في منتصف الترقيم ⇒ خطأ (لا نتيجةٌ جزئيةٌ تبدو كاملة)', () async {
       var n = 0;
       final t = _t(MockClient((r) async {
         if (n++ == 0) {
@@ -164,7 +164,8 @@ void main() {
         }
         return _json({'message': 'down'}, 503);
       }));
-      expect(await t.fetchPatientHistory(key: 'p'), isEmpty);
+      await expectLater(t.fetchPatientHistory(key: 'p'),
+          throwsA(isA<TransportException>()));
     });
   });
 

@@ -572,8 +572,8 @@ class SupabaseTransport
     }
   }
 
-  /// م474 — ملفُّ مريضٍ كاملٌ (`fetch_patient_history`). فارغٌ عند
-  /// الغيابِ أو التعذُّر — لا استثناءَ يصعد.
+  /// ملفُّ مريضٍ كاملٌ. الفراغُ يعني نجاحاً بلا صفوف فقط؛ أخطاءُ النقل
+  /// والترقيم تصعد حتى لا يُعلّم المحرّك ملفاً ناقصاً بأنه مكتمل.
   @override
   Future<List<PullRow>> fetchPatientHistory({String? key, String? name}) async {
     try {
@@ -585,14 +585,18 @@ class SupabaseTransport
           _missingFns.add('fetch_patient_history_v2');
         }
       }
-      final data = await _rpc('fetch_patient_history', {
-        'p_key': key ?? '',
-        'p_name': name ?? '',
-      });
-      return _toPullRows(data);
-    } catch (_) {
-      return const [];
     }
+    final data = await _rpc('fetch_patient_history', {
+      'p_key': key ?? '',
+      'p_name': name ?? '',
+    });
+    if (isMembershipRevokedPayload(data)) {
+      throw const MembershipRevokedException();
+    }
+    if (data is! List || data.any((row) => row is! Map)) {
+      throw TransportException('history: malformed rows');
+    }
+    return _toPullRows(data);
   }
 
   /// أقصى صفحاتٍ لملفّ مريضٍ واحد (200 × 1000). تجاوزُه ⇒ فشلٌ (لا اقتطاعٌ صامت).
@@ -600,6 +604,7 @@ class SupabaseTransport
 
   Future<List<PullRow>> _patientHistoryV2(String key, String name) async {
     final out = <PullRow>[];
+    final seenCursors = <String>{};
     Map? cursor;
     for (var i = 0; i < _historyMaxPages; i++) {
       final data = await _rpc('fetch_patient_history_v2', {
@@ -613,12 +618,30 @@ class SupabaseTransport
       if (isMembershipRevokedPayload(data)) {
         throw const MembershipRevokedException();
       }
-      final map = data is Map ? data : const {};
-      out.addAll(_toPullRows(map['rows']));
-      if (map['has_more'] != true) return out;
-      final next = map['next'];
-      if (next is! Map) {
-        throw TransportException('history v2: has_more without next');
+      if (data is! Map || data['has_more'] is! bool || data['rows'] is! List) {
+        throw TransportException('history v2: malformed page');
+      }
+      final rows = data['rows'] as List;
+      if (rows.any((row) => row is! Map)) {
+        throw TransportException('history v2: malformed rows');
+      }
+      out.addAll(_toPullRows(rows));
+      if (data['has_more'] == false) return out;
+      final next = data['next'];
+      if (next is! Map ||
+          next['txid'] is! int ||
+          next['entity'] is! String ||
+          (next['entity'] as String).isEmpty ||
+          next['id'] is! String ||
+          (next['id'] as String).isEmpty) {
+        throw TransportException('history v2: malformed next cursor');
+      }
+      // String ordering belongs to PostgreSQL's collation. Detect repeated
+      // cursors without assuming that Dart compares arbitrary IDs identically.
+      final cursorKey = jsonEncode([next['txid'], next['entity'], next['id']]);
+      if (!seenCursors.add(cursorKey) ||
+          (cursor != null && (next['txid'] as int) < (cursor['txid'] as int))) {
+        throw TransportException('history v2: cursor did not advance');
       }
       cursor = next;
     }

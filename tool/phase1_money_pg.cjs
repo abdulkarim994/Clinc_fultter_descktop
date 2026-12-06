@@ -72,10 +72,16 @@ async function main() {
     await load('supabase/migrations/0134_money_snapshots_cron.sql');
     loaded.push('0134_money_snapshots_cron.sql');
     const version = process.env.PHASE1_MONEY_SQL || '0135';
-    if (!['0134', '0135'].includes(version)) throw new Error('PHASE1_MONEY_SQL must be 0134 or 0135');
+    if (!['0134', '0135', '0138'].includes(version)) throw new Error('PHASE1_MONEY_SQL must be 0134, 0135 or 0138');
     if (version === '0135') {
       await load('supabase/migrations/0135_money_integrity.sql');
       loaded.push('0135_money_integrity.sql');
+    }
+    if (version === '0138') {
+      await load('supabase/baselines/2026-12-06/money_v2.sql');
+      loaded.push('2026-12-06 exact deployed money v2 baseline');
+      await load('supabase/migrations/0138_money_v3_compat.sql');
+      loaded.push('0138_money_v3_compat.sql');
     }
     process.stdout.write(`${JSON.stringify({ ready: true, database: name, loaded })}\n`);
     const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -86,12 +92,12 @@ async function main() {
         notices.length = 0;
         if (request.action === 'close') break;
         if (request.action === 'rollback') {
-          await load('supabase/rollback/0135_money_integrity.sql');
+          await load(version === '0138' ? 'supabase/rollback/0138_money_v3_compat.sql' : 'supabase/rollback/0135_money_integrity.sql');
           process.stdout.write(`${JSON.stringify({ rows: [], notices })}\n`);
           continue;
         }
         if (request.action === 'upgrade') {
-          await load('supabase/migrations/0135_money_integrity.sql');
+          await load(version === '0138' ? 'supabase/migrations/0138_money_v3_compat.sql' : 'supabase/migrations/0135_money_integrity.sql');
           process.stdout.write(`${JSON.stringify({ rows: [], notices })}\n`);
           continue;
         }
