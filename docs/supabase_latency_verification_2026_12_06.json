@@ -1,0 +1,176 @@
+{
+  "date": "2026-12-06",
+  "purpose": "Read-only authenticated before/after digest comparisons; diagnostic tool wall time includes transport and is not app screen latency.",
+  "cases": [
+    {
+      "name": "owner_month_jan",
+      "before_tool_wall_ms": 9184,
+      "after_tool_wall_ms": 1077,
+      "equal": true,
+      "result": [
+        {
+          "count": 5000,
+          "digest": "05d96b9f42f0b2b9da61cf382fba9523"
+        }
+      ]
+    },
+    {
+      "name": "member_month_jan",
+      "before_tool_wall_ms": 5832,
+      "after_tool_wall_ms": 911,
+      "equal": true,
+      "result": [
+        {
+          "count": 1000,
+          "digest": "736c5929be3bb32b1743fb94c6605255"
+        }
+      ]
+    },
+    {
+      "name": "owner_range_jan",
+      "before_tool_wall_ms": 1165,
+      "after_tool_wall_ms": 863,
+      "equal": true,
+      "result": [
+        {
+          "digest": "948e9a2e9a57b936ca522faa0e2874a1",
+          "count": 1000,
+          "has_more": true,
+          "next": {
+            "id": "t222-rec-73216",
+            "date": "2026-01-05"
+          }
+        }
+      ]
+    },
+    {
+      "name": "owner_month_dec",
+      "before_tool_wall_ms": 1209,
+      "after_tool_wall_ms": 473,
+      "equal": true,
+      "result": [
+        {
+          "count": 3,
+          "digest": "00bfe3632b4051f011b71e93ab8f0508"
+        }
+      ]
+    },
+    {
+      "name": "member_range_jan",
+      "before_tool_wall_ms": 15398,
+      "after_tool_wall_ms": 620,
+      "equal": true,
+      "result": [
+        {
+          "digest": "9766799953ffa57bbb657ddd08475109",
+          "count": 10,
+          "has_more": true,
+          "next": {
+            "id": "t222-rec-13545",
+            "date": "2026-01-02"
+          }
+        }
+      ]
+    },
+    {
+      "name": "owner_next_page",
+      "before_tool_wall_ms": 3132,
+      "after_tool_wall_ms": 803,
+      "equal": true,
+      "result": [
+        {
+          "digest": "69c231f8029615c4533a52cac49dc588",
+          "count": 1000,
+          "has_more": true,
+          "next": {
+            "id": "t222-rec-54561",
+            "date": "2026-01-10"
+          }
+        }
+      ]
+    },
+    {
+      "name": "legacy_inclusive_date",
+      "before_tool_wall_ms": 1307,
+      "after_tool_wall_ms": 455,
+      "equal": true,
+      "result": [
+        {
+          "count": 10,
+          "digest": "cf23f32898f731587889a22d2480e3f9"
+        }
+      ]
+    },
+    {
+      "name": "legacy_next_page",
+      "before_tool_wall_ms": 3047,
+      "after_tool_wall_ms": 585,
+      "equal": true,
+      "result": [
+        {
+          "count": 10,
+          "digest": "fc74120290da349e82eeda5df71f92c6"
+        }
+      ]
+    },
+    {
+      "name": "member_settings",
+      "before_tool_wall_ms": 554,
+      "after_tool_wall_ms": 510,
+      "equal": true,
+      "result": [
+        {
+          "count": 0,
+          "digest": "d751713988987e9331980363e24189ce"
+        }
+      ]
+    },
+    {
+      "name": "member_patients",
+      "before_tool_wall_ms": 911,
+      "after_tool_wall_ms": 461,
+      "equal": true,
+      "result": [
+        {
+          "count": 0,
+          "digest": "d751713988987e9331980363e24189ce"
+        }
+      ]
+    },
+    {
+      "name": "owner_legacy_prefix",
+      "before_tool_wall_ms": 2504,
+      "after_tool_wall_ms": 1889,
+      "equal": true,
+      "result": [
+        {
+          "count": 3,
+          "digest": "c4ac57eea41977db475a6594228f8a63"
+        }
+      ]
+    }
+  ],
+  "explain_after": [
+    {
+      "name": "month_5000",
+      "execution_ms": 888.531,
+      "planning_ms": 0.116,
+      "rows": 5000,
+      "temp_written": 923
+    },
+    {
+      "name": "range_member_10",
+      "execution_ms": 320.661,
+      "planning_ms": 0.05,
+      "rows": 1,
+      "temp_written": 0
+    },
+    {
+      "name": "sparse_december",
+      "execution_ms": 107.629,
+      "planning_ms": 0.084,
+      "rows": 3,
+      "temp_written": 0
+    }
+  ]
+}
