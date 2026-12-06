@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../data/cloud/clinic_accounts_client.dart';
+import '../../data/cloud/clinic_permissions.dart';
 
 String clinicRoleLabelAr(String role) =>
     role == 'admin' ? 'مدير (كل العيادات)' : 'حساب عيادة';
@@ -85,8 +86,10 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
   }
 
   /// يشغّل فعلاً على الخادم ثم يعيد التحميل؛ الخطأُ يُعرض ولا يُسقط الشاشة.
-  Future<void> _run(Future<void> Function(ClinicAccountsApi api) action,
-      String okMsg) async {
+  Future<void> _run(
+    Future<void> Function(ClinicAccountsApi api) action,
+    String okMsg,
+  ) async {
     final api = _api;
     if (api == null || _acting) return;
     setState(() => _acting = true);
@@ -109,18 +112,15 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
       builder: (_) => _CreateAccountDialog(clinics: ref.read(clinicsProvider)),
     );
     if (v == null) return;
-    await _run(
-      (api) async {
-        await api.create(
-          email: v.email,
-          password: v.password,
-          label: v.label,
-          role: v.role,
-          clinics: v.clinics,
-        );
-      },
-      'تم إنشاء الحساب',
-    );
+    await _run((api) async {
+      await api.create(
+        email: v.email,
+        password: v.password,
+        label: v.label,
+        role: v.role,
+        clinics: v.clinics,
+      );
+    }, 'تم إنشاء الحساب');
   }
 
   Future<void> _editClinics(ClinicAccount a) async {
@@ -134,6 +134,18 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
     );
     if (v == null) return;
     await _run((api) => api.updateClinics(a.userId, v), 'تم تحديث العيادات');
+  }
+
+  Future<void> _editPermissions(ClinicAccount a) async {
+    final value = await showDialog<ClinicPermissions>(
+      context: context,
+      builder: (_) => _PermissionsDialog(initial: a.permissions),
+    );
+    if (value == null) return;
+    await _run(
+      (api) => api.updatePermissions(a.userId, value),
+      'تم تحديث صلاحيات الحساب',
+    );
   }
 
   Future<void> _resetPassword(ClinicAccount a) async {
@@ -151,17 +163,21 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(revoke ? 'إيقاف الحساب' : 'إعادة تفعيل الحساب'),
-        content: Text(revoke
-            ? 'سيتوقف هذا الحساب فوراً عن الوصول إلى بياناتك، ويُقفل جهازه. '
-                'يمكنك إعادة تفعيله لاحقاً.'
-            : 'سيعود هذا الحساب إلى العمل ويُكمل رفع ما لديه.'),
+        content: Text(
+          revoke
+              ? 'سيتوقف هذا الحساب فوراً عن الوصول إلى بياناتك، ويُقفل جهازه. '
+                    'يمكنك إعادة تفعيله لاحقاً.'
+              : 'سيعود هذا الحساب إلى العمل ويُكمل رفع ما لديه.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('إلغاء')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(revoke ? 'إيقاف' : 'تفعيل')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(revoke ? 'إيقاف' : 'تفعيل'),
+          ),
         ],
       ),
     );
@@ -203,15 +219,18 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 32),
             child: Center(
-                child: CircularProgressIndicator(key: Key('ca-loading'))),
+              child: CircularProgressIndicator(key: Key('ca-loading')),
+            ),
           )
         else if (_error != null)
           Column(
             children: [
-              Text(_error!,
-                  key: const Key('ca-error'),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xFFB3261E), height: 1.6)),
+              Text(
+                _error!,
+                key: const Key('ca-error'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFFB3261E), height: 1.6),
+              ),
               const SizedBox(height: 8),
               OutlinedButton(
                 key: const Key('ca-retry'),
@@ -223,8 +242,11 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
         else if (items == null || items.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 24),
-            child: Text('لا توجد حسابات عيادات بعد',
-                key: Key('ca-empty'), textAlign: TextAlign.center),
+            child: Text(
+              'لا توجد حسابات عيادات بعد',
+              key: Key('ca-empty'),
+              textAlign: TextAlign.center,
+            ),
           )
         else
           for (final a in items) _row(a),
@@ -240,8 +262,10 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
       key: Key('ca-row-${a.userId}'),
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
-        title: Text(a.label.isEmpty ? a.email : a.label,
-            style: const TextStyle(fontWeight: FontWeight.w700)),
+        title: Text(
+          a.label.isEmpty ? a.email : a.label,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
         subtitle: Text(
           '${a.email}\n${clinicRoleLabelAr(a.role)} · $clinics'
           '${a.active ? '' : '\nموقوف'}',
@@ -259,6 +283,8 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
             switch (v) {
               case 'clinics':
                 unawaited(_editClinics(a));
+              case 'permissions':
+                unawaited(_editPermissions(a));
               case 'toggle':
                 unawaited(_toggle(a));
               case 'password':
@@ -267,12 +293,23 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
           },
           itemBuilder: (_) => [
             if (a.role == 'clinic')
-              const PopupMenuItem(value: 'clinics', child: Text('تعديل العيادات')),
+              const PopupMenuItem(
+                value: 'clinics',
+                child: Text('تعديل العيادات'),
+              ),
+            if (a.role == 'clinic')
+              const PopupMenuItem(
+                value: 'permissions',
+                child: Text('صلاحيات القراءة'),
+              ),
             PopupMenuItem(
-                value: 'toggle',
-                child: Text(a.active ? 'إيقاف الحساب' : 'إعادة التفعيل')),
+              value: 'toggle',
+              child: Text(a.active ? 'إيقاف الحساب' : 'إعادة التفعيل'),
+            ),
             const PopupMenuItem(
-                value: 'password', child: Text('إعادة تعيين كلمة المرور')),
+              value: 'password',
+              child: Text('إعادة تعيين كلمة المرور'),
+            ),
           ],
         ),
       ),
@@ -280,16 +317,99 @@ class _ClinicAccountsSectionState extends ConsumerState<ClinicAccountsSection> {
   }
 }
 
+class _PermissionsDialog extends StatefulWidget {
+  const _PermissionsDialog({required this.initial});
+  final ClinicPermissions initial;
+
+  @override
+  State<_PermissionsDialog> createState() => _PermissionsDialogState();
+}
+
+class _PermissionsDialogState extends State<_PermissionsDialog> {
+  late bool _patients = widget.initial.patientsRecords;
+  late bool _xrays = widget.initial.xrays;
+  late bool _finance = widget.initial.finance;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('صلاحيات القراءة'),
+    content: SizedBox(
+      width: 420,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'تُطبّق هذه الصلاحيات على البيانات التي يستطيع الحساب قراءتها. '
+            'المواعيد والدور متاحان دائماً للإضافة والتعديل.',
+          ),
+          CheckboxListTile(
+            key: const Key('ca-permission-patients'),
+            value: _patients,
+            title: const Text('المرضى والعلاجات'),
+            onChanged: (v) => setState(() => _patients = v == true),
+          ),
+          CheckboxListTile(
+            key: const Key('ca-permission-xrays'),
+            value: _xrays,
+            title: const Text('الأشعة'),
+            onChanged: (v) => setState(() => _xrays = v == true),
+          ),
+          CheckboxListTile(
+            key: const Key('ca-permission-finance'),
+            value: _finance,
+            title: const Text('الأرباح والمصروفات'),
+            onChanged: (v) => setState(() => _finance = v == true),
+          ),
+          const CheckboxListTile(
+            key: Key('ca-permission-inventory'),
+            value: false,
+            title: Text('المخزون'),
+            subtitle: Text('لا توجد وحدة مخزون في هذا الإصدار'),
+            onChanged: null,
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('إلغاء'),
+      ),
+      FilledButton(
+        key: const Key('ca-permissions-save'),
+        onPressed: () => Navigator.pop(
+          context,
+          ClinicPermissions(
+            patientsRecords: _patients,
+            xrays: _xrays,
+            finance: _finance,
+          ),
+        ),
+        child: const Text('حفظ'),
+      ),
+    ],
+  );
+}
+
 class _NewAccount {
-  const _NewAccount(this.email, this.password, this.label, this.role, this.clinics);
+  const _NewAccount(
+    this.email,
+    this.password,
+    this.label,
+    this.role,
+    this.clinics,
+  );
   final String email, password, label, role;
   final List<String> clinics;
 }
 
 /// اختيارٌ متعدد للعيادات (مربعات اختيار).
 class _ClinicChecks extends StatelessWidget {
-  const _ClinicChecks(
-      {required this.all, required this.selected, required this.onChanged});
+  const _ClinicChecks({
+    required this.all,
+    required this.selected,
+    required this.onChanged,
+  });
   final List<String> all;
   final Set<String> selected;
   final void Function(String clinic, bool on) onChanged;
@@ -359,8 +479,15 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
     }
     Navigator.pop(
       context,
-      _NewAccount(email, _pass.text, _label.text.trim(), _role,
-          _role == 'clinic' ? widget.clinics.where(_sel.contains).toList() : const []),
+      _NewAccount(
+        email,
+        _pass.text,
+        _label.text.trim(),
+        _role,
+        _role == 'clinic'
+            ? widget.clinics.where(_sel.contains).toList()
+            : const [],
+      ),
     );
   }
 
@@ -384,14 +511,17 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
                 key: const Key('ca-new-email'),
                 controller: _email,
                 keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: 'البريد الإلكتروني'),
+                decoration: const InputDecoration(
+                  labelText: 'البريد الإلكتروني',
+                ),
               ),
               TextField(
                 key: const Key('ca-new-pass'),
                 controller: _pass,
                 obscureText: true,
                 decoration: const InputDecoration(
-                    labelText: 'كلمة المرور (8 أحرف على الأقل)'),
+                  labelText: 'كلمة المرور (8 أحرف على الأقل)',
+                ),
               ),
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
@@ -401,13 +531,19 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
                 decoration: const InputDecoration(labelText: 'الدور'),
                 items: const [
                   DropdownMenuItem(
-                      value: 'clinic',
-                      child: Text('حساب عيادة (عيادات محددة)',
-                          overflow: TextOverflow.ellipsis)),
+                    value: 'clinic',
+                    child: Text(
+                      'حساب عيادة (عيادات محددة)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                   DropdownMenuItem(
-                      value: 'admin',
-                      child: Text('مدير (كل العيادات)',
-                          overflow: TextOverflow.ellipsis)),
+                    value: 'admin',
+                    child: Text(
+                      'مدير (كل العيادات)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ],
                 onChanged: (v) => setState(() => _role = v ?? 'clinic'),
               ),
@@ -424,9 +560,11 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
               if (_err != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: Text(_err!,
-                      key: const Key('ca-new-err'),
-                      style: const TextStyle(color: Color(0xFFB3261E))),
+                  child: Text(
+                    _err!,
+                    key: const Key('ca-new-err'),
+                    style: const TextStyle(color: Color(0xFFB3261E)),
+                  ),
                 ),
             ],
           ),
@@ -434,20 +572,25 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('إلغاء')),
+          onPressed: () => Navigator.pop(context),
+          child: const Text('إلغاء'),
+        ),
         FilledButton(
-            key: const Key('ca-new-submit'),
-            onPressed: _submit,
-            child: const Text('إنشاء')),
+          key: const Key('ca-new-submit'),
+          onPressed: _submit,
+          child: const Text('إنشاء'),
+        ),
       ],
     );
   }
 }
 
 class _ClinicsPickDialog extends StatefulWidget {
-  const _ClinicsPickDialog(
-      {required this.title, required this.all, required this.initial});
+  const _ClinicsPickDialog({
+    required this.title,
+    required this.all,
+    required this.initial,
+  });
   final String title;
   final List<String> all;
   final List<String> initial;
@@ -476,14 +619,17 @@ class _ClinicsPickDialogState extends State<_ClinicsPickDialog> {
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('إلغاء')),
+          onPressed: () => Navigator.pop(context),
+          child: const Text('إلغاء'),
+        ),
         FilledButton(
           key: const Key('ca-clinics-save'),
           onPressed: _sel.isEmpty
               ? null
               : () => Navigator.pop(
-                  context, widget.all.where(_sel.contains).toList()),
+                  context,
+                  widget.all.where(_sel.contains).toList(),
+                ),
           child: const Text('حفظ'),
         ),
       ],
@@ -519,8 +665,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
             key: const Key('ca-pw-field'),
             controller: _c,
             obscureText: true,
-            decoration:
-                const InputDecoration(labelText: '8 أحرف على الأقل'),
+            decoration: const InputDecoration(labelText: '8 أحرف على الأقل'),
           ),
           if (_err != null)
             Text(_err!, style: const TextStyle(color: Color(0xFFB3261E))),
@@ -528,8 +673,9 @@ class _PasswordDialogState extends State<_PasswordDialog> {
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('إلغاء')),
+          onPressed: () => Navigator.pop(context),
+          child: const Text('إلغاء'),
+        ),
         FilledButton(
           key: const Key('ca-pw-save'),
           onPressed: () {

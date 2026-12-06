@@ -10,6 +10,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'clinic_permissions.dart';
+
 /// حساب عيادة (عضو) كما تعيده الدالة.
 class ClinicAccount {
   const ClinicAccount({
@@ -19,6 +21,7 @@ class ClinicAccount {
     required this.role,
     required this.active,
     required this.clinics,
+    this.permissions = const ClinicPermissions(),
     this.revokedAt,
     this.lastRenewedAt,
   });
@@ -31,6 +34,7 @@ class ClinicAccount {
   final String role;
   final bool active;
   final List<String> clinics;
+  final ClinicPermissions permissions;
   final DateTime? revokedAt;
   final DateTime? lastRenewedAt;
 
@@ -45,6 +49,9 @@ class ClinicAccount {
       role: '${j['role'] ?? 'clinic'}',
       active: j['active'] != false && rev == null,
       clinics: cl is List ? [for (final c in cl) '$c'] : const <String>[],
+      permissions: ClinicPermissions.fromJson(
+        j['permissions'] is Map ? j['permissions'] as Map : null,
+      ),
       revokedAt: rev is String ? DateTime.tryParse(rev) : null,
       lastRenewedAt: last is String ? DateTime.tryParse(last) : null,
     );
@@ -98,6 +105,7 @@ abstract interface class ClinicAccountsApi {
     required List<String> clinics,
   });
   Future<void> updateClinics(String userId, List<String> clinics);
+  Future<void> updatePermissions(String userId, ClinicPermissions permissions);
   Future<void> revoke(String userId);
   Future<void> reactivate(String userId);
   Future<void> resetPassword(String userId, String password);
@@ -124,7 +132,9 @@ class ClinicAccountsClient implements ClinicAccountsApi {
     final token = await accessToken();
     if (token == null || token.isEmpty) {
       throw ClinicAccountsException(
-          'unauthorized', clinicAccountsErrorAr('unauthorized'));
+        'unauthorized',
+        clinicAccountsErrorAr('unauthorized'),
+      );
     }
     http.Response res;
     try {
@@ -141,7 +151,9 @@ class ClinicAccountsClient implements ClinicAccountsApi {
           .timeout(timeout);
     } catch (_) {
       throw const ClinicAccountsException(
-          'network', 'تعذّر الاتصال بالخادم — تحقق من الإنترنت وحاول مجدداً');
+        'network',
+        'تعذّر الاتصال بالخادم — تحقق من الإنترنت وحاول مجدداً',
+      );
     }
     Object? decoded;
     try {
@@ -153,13 +165,14 @@ class ClinicAccountsClient implements ClinicAccountsApi {
         ? Map<String, Object?>.from(decoded)
         : <String, Object?>{};
     if (res.statusCode >= 400 || map['ok'] == false) {
-      final code = '${map['error'] ?? (res.statusCode == 404 ? 'not_deployed' : 'server_error')}';
+      final code =
+          '${map['error'] ?? (res.statusCode == 404 ? 'not_deployed' : 'server_error')}';
       final raw = map['message'];
       final msg = raw is String && raw.isNotEmpty
           ? raw
           : code == 'not_deployed'
-              ? 'دالة إدارة الحسابات غير منشورة على الخادم بعد'
-              : clinicAccountsErrorAr(code);
+          ? 'دالة إدارة الحسابات غير منشورة على الخادم بعد'
+          : clinicAccountsErrorAr(code);
       throw ClinicAccountsException(code, msg, statusCode: res.statusCode);
     }
     return map;
@@ -198,8 +211,23 @@ class ClinicAccountsClient implements ClinicAccountsApi {
 
   @override
   Future<void> updateClinics(String userId, List<String> clinics) async {
-    await _call(
-        {'action': 'update_clinics', 'user_id': userId, 'clinics': clinics});
+    await _call({
+      'action': 'update_clinics',
+      'user_id': userId,
+      'clinics': clinics,
+    });
+  }
+
+  @override
+  Future<void> updatePermissions(
+    String userId,
+    ClinicPermissions permissions,
+  ) async {
+    await _call({
+      'action': 'update_permissions',
+      'user_id': userId,
+      'permissions': permissions.toJson(),
+    });
   }
 
   @override
@@ -214,7 +242,10 @@ class ClinicAccountsClient implements ClinicAccountsApi {
 
   @override
   Future<void> resetPassword(String userId, String password) async {
-    await _call(
-        {'action': 'reset_password', 'user_id': userId, 'password': password});
+    await _call({
+      'action': 'reset_password',
+      'user_id': userId,
+      'password': password,
+    });
   }
 }

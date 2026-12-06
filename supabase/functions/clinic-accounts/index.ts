@@ -6,6 +6,7 @@
 //   list
 //   create          { email, password, label, role: 'admin'|'clinic', clinics[] }
 //   update_clinics  { user_id, clinics[] }
+//   update_permissions { user_id, permissions }
 //   revoke          { user_id }
 //   reactivate      { user_id }
 //   reset_password  { user_id, password }
@@ -50,6 +51,7 @@ const ERR: Record<string, { status: number; ar: string }> = {
   },
   email_exists: { status: 409, ar: "هذا البريد مسجَّل من قبل" },
   not_found: { status: 404, ar: "الحساب غير موجود ضمن حسابات عياداتك" },
+  invalid_permissions: { status: 400, ar: "صلاحيات الحساب غير صالحة" },
   server_error: { status: 500, ar: "خطأ في الخادم — حاول مجدداً" },
 };
 
@@ -78,6 +80,20 @@ const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // حظرٌ «طويل» لا نهائياً عملياً (≈100 سنة). صيغة Go duration كما يقبلها GoTrue.
 const LONG_BAN = "876000h";
+const PERMISSION_KEYS = ["patients_records", "xrays", "finance", "inventory"] as const;
+
+export function normalizeClinicPermissions(value: unknown): Record<string, boolean> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new ApiError("invalid_permissions");
+  }
+  const input = value as Record<string, unknown>;
+  for (const [key, flag] of Object.entries(input)) {
+    if (!(PERMISSION_KEYS as readonly string[]).includes(key) || typeof flag !== "boolean") {
+      throw new ApiError("invalid_permissions");
+    }
+  }
+  return Object.fromEntries(PERMISSION_KEYS.map((key) => [key, input[key] === true]));
+}
 
 function asClinicList(v: unknown): string[] {
   if (!Array.isArray(v)) throw new ApiError("bad_request");
@@ -90,7 +106,7 @@ function asClinicList(v: unknown): string[] {
   return out;
 }
 
-Deno.serve(async (req: Request): Promise<Response> => {
+if (import.meta.main) Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return fail("method_not_allowed");
 
@@ -179,7 +195,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     async function memberView(userId: string) {
       const r = await sql`
-        select m.user_id, u.email, m.label, m.role, m.active, m.revoked_at,
+        select m.user_id, u.email, m.label, m.role, m.active, m.revoked_at, m.permissions,
                m.last_renewed_at, m.created_at,
                coalesce((select array_agg(c.clinic_id order by c.clinic_id)
                            from app_private.member_clinics c
@@ -194,7 +210,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       // ── list ──────────────────────────────────────────────────────────
       case "list": {
         const rows = await sql`
-          select m.user_id, u.email, m.label, m.role, m.active, m.revoked_at,
+          select m.user_id, u.email, m.label, m.role, m.active, m.revoked_at, m.permissions,
                  m.last_renewed_at, m.created_at,
                  coalesce((select array_agg(c.clinic_id order by c.clinic_id)
                              from app_private.member_clinics c
@@ -275,8 +291,24 @@ Deno.serve(async (req: Request): Promise<Response> => {
               insert into app_private.member_clinics (user_id, clinic_id)
               values (${m.user_id}, ${c})`;
           }
+          await tx`update app_private.tenant_members set epoch = epoch + 1
+                    where user_id = ${m.user_id} and tenant_id = ${caller.id}`;
         });
         await audit("update_clinics", m.user_id, null, { clinics });
+        return json({ ok: true, member: await memberView(m.user_id) });
+      }
+
+      case "update_permissions": {
+        const m = await ownMember(body.user_id);
+        if (m.role !== "clinic") throw new ApiError("invalid_role");
+        const permissions = normalizeClinicPermissions(body.permissions);
+        await sql.begin(async (tx) => {
+          await tx`update app_private.tenant_members
+                      set permissions = ${sql.json(permissions)}, epoch = epoch + 1
+                    where user_id = ${m.user_id} and tenant_id = ${caller.id}
+                      and role = 'clinic'`;
+        });
+        await audit("update_permissions", m.user_id, null, { permissions });
         return json({ ok: true, member: await memberView(m.user_id) });
       }
 
