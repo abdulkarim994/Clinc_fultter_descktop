@@ -293,3 +293,9 @@ installer release, workflow dispatch, or technical acceptance. Three pre-existin
 generated Windows modifications and bulk local verification artifacts are
 excluded and preserved. Final remote commit evidence is recorded separately in
 `docs/PHASE4_PUBLICATION_AR.md` after a successful push.
+
+Publication completed: non-force push of source checkpoint
+`6a0bc4541f2d3747904e6b84bf66ea310023a0b4`; independent `git ls-remote` matched
+at `2026-12-06T00:19:22.9733854Z`. Publication record and results now reflect
+that outcome. No installer build/release was dispatched. All acceptance failures
+above remain open.
