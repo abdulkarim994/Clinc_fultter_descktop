@@ -21,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../app/providers.dart';
+import '../notifications/owner_booking_alerts.dart';
 import '../../core/utils/js_compat.dart';
 import '../../core/utils/uid.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1216,7 +1217,11 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
       ..sort((a, b) => jsNumOr0(a['seq']).compareTo(jsNumOr0(b['seq'])));
 
     // م177 — الرجوع بعد انغلاق المسار يصفّر العيادة (لوحة ⇒ اختيار).
-    return PopScope(
+    return OwnerBookingAlertsScope(
+      entity: 'queue_patients',
+      bookingIds: [for (final row in rows) '${row['id'] ?? ''}'],
+      revision: ref.watch(queueRevProvider),
+      child: PopScope(
       canPop: !widget.embedded,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) ref.read(queueViewProvider.notifier).back();
@@ -1288,6 +1293,7 @@ class _QueueBoardScreenState extends ConsumerState<QueueBoardScreen>
               ),
         floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       ),
+    ),
     );
   }
 
@@ -2466,7 +2472,11 @@ class _QueueRowState extends ConsumerState<_QueueRow> {
                             ),
                           ),
                           // v62 — شارة «التالي» للأول في الانتظار.
-                          if (widget.isNext)
+                            OwnerBookingAlertStatus(
+                              bookingId: '${row['id']}',
+                              compact: true,
+                            ),
+                            if (widget.isNext)
                             Container(
                                 margin: const EdgeInsets.only(right: 6),
                               padding: const EdgeInsets.symmetric(

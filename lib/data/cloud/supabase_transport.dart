@@ -8,6 +8,10 @@
 library;
 
 import 'dart:async';
+// Booking alert RPCs share the same session/token transport contract. Re-export
+// their typed repository so callers that already depend on this transport module
+// do not accidentally construct a second auth/session client.
+export 'booking_alerts_transport.dart';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;

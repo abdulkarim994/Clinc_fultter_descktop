@@ -14,6 +14,10 @@
 2. جدول `public.admin_audit` موجود (تحقّقنا من أعمدته قراءةً فقط:
    `actor, actor_email, action, target_user, target_email, detail, created_at`).
    إدخال التدقيق أفضلُ جهد — فشله لا يُفشل العملية.
+3. لإصدار الصلاحيات الجديد، اختبر ثم طبّق الهجرات `0142` ثم `0143`
+   ثم `0144` بالترتيب. تتطلب `0143` تعريفات الدوال السابقة المتوافقة مع
+   كتالوج الإنتاج؛ قارنها في بيئة تجريبية قبل الترقية. كل صلاحيات القراءة
+   لحسابات العيادات تبدأ مغلقة، ويضبطها المالك من الإعدادات.
 
 ## الأسرار (لا تُوضع في المستودع ولا في التطبيق)
 Supabase يحقن تلقائياً داخل Edge Functions:
@@ -45,6 +49,7 @@ curl -s -X POST "$SUPABASE_URL/functions/v1/clinic-accounts" \
 | `list` | — | أعضاء مستأجر المنادي مع البريد والعيادات |
 | `create` | `email, password(≥8), label, role('admin'\|'clinic'), clinics[]` | `email_confirm:true`. دور clinic يلزمه ≥1 عيادة، وتُتحقق من `app.config.clinics` للمالك. admin = كل العيادات (بلا صفوف member_clinics). تراجعٌ تلقائي يحذف المستخدم إن فشل إدخال العضوية |
 | `update_clinics` | `user_id, clinics[]` | لدور clinic فقط؛ استبدالٌ ذرّي |
+| `update_permissions` | `user_id, permissions` | للمالك ولعضو clinic تابع له فقط؛ تحديث الأعلام وزيادة epoch في معاملة واحدة |
 | `revoke` | `user_id` | `active=false, revoked_at=now(), epoch+1` ثم حظر Auth (`ban_duration` طويل) ثم حذف `auth.sessions` |
 | `reactivate` | `user_id` | رفع الحظر ثم `active=true, revoked_at=null, epoch+1, last_renewed_at=now()` |
 | `reset_password` | `user_id, password(≥8)` | عبر `auth.admin.updateUserById` |
@@ -58,6 +63,16 @@ curl -s -X POST "$SUPABASE_URL/functions/v1/clinic-accounts" \
 - كل فعلٍ على عضو يشترط `tenant_id = المنادي` (لا يلمس أعضاء مالكٍ آخر).
 - الإيقاف يعمل بثلاث طبقات: RLS الحي (فوراً) + حظر Auth + قتل الجلسات؛ والجهاز
   يكتشفه عبر `membership_revoked` من `pull_changes`.
+- `permissions` يقبل فقط `patients_records`, `xrays`, `finance`, `inventory`
+  بقيم Boolean، وتعيده أفعال القائمة والإنشاء. الأشعة مغلقة حتى تأمين عامل
+  R2 الخارجي، والمخزون غير متاح لأن هذه النسخة لا تحتوي وحدة مخزون.
+- قراءة الأقسام الأخرى مستقلة؛ حقول المال تُحذف من الاستجابات عند إغلاق
+  المالية. المواعيد والدور يسمحان للعيادة بالإضافة والتعديل دون الحذف.
+- العضو يتبع اشتراك صاحب المركز. صلاحية العرض المحلية للأقسام الحساسة
+  تحتاج تجديداً عبر الإنترنت بعد إعادة التشغيل أو مرور 15 دقيقة.
+
+خطوات تنبيهات أندرويد وأسرار الخادم في
+[booking-push-sender](../booking-push-sender/README.md).
 
 ## الرجوع
 `supabase functions delete clinic-accounts --project-ref <PROJECT_REF>`

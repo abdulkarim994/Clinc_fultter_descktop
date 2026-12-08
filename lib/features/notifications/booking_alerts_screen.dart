@@ -1,0 +1,352 @@
+/// واجهة تنبيهات الحجوزات لحسابات العيادات، مع مكوّن علامة القراءة للمالك.
+///
+/// هذه الشاشة لا تنشئ قناة مصادقة جديدة؛ تستقبل مستودعاً مرتبطاً بجلسة
+/// التطبيق من الطبقة العليا. لذلك يمكن استخدامها في الهاتف والمكتب معاً،
+/// وتبقى قابلة للاختبار دون تشغيل Supabase.
+library;
+
+import 'package:flutter/material.dart';
+
+import '../../data/cloud/booking_alerts_transport.dart';
+import '../../core/widgets/app_toast.dart' show showAppToast;
+
+/// علامتا الصح اللتان تظهران بجانب الموعد عند المالك.
+/// الرمادي = لم يقرأه أي حساب عيادة، الأزرق = قرأه حساب واحد على الأقل.
+class BookingAlertReadBadge extends StatelessWidget {
+  const BookingAlertReadBadge({
+    super.key,
+    required this.event,
+    this.onResend,
+    this.resending = false,
+    this.compact = false,
+  });
+
+  final BookingAlertEvent? event;
+  final VoidCallback? onResend;
+  final bool resending;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final read = event?.isRead ?? false;
+    final color = read ? const Color(0xFF1677FF) : Colors.grey.shade500;
+    final labels =
+        event?.readBy
+            .map((receipt) => receipt.label)
+            .where((label) => label.trim().isNotEmpty) ??
+        const <String>[];
+    final label = labels.isEmpty ? '' : labels.join('، ');
+    final check = Tooltip(
+      message: read
+          ? (label.isEmpty ? 'تمت القراءة' : 'قرأه: $label')
+          : 'لم تتم القراءة بعد',
+      child: Semantics(
+        label: read
+            ? (label.isEmpty ? 'تمت القراءة' : 'قرأه: $label')
+            : 'لم تتم القراءة بعد',
+        child: Icon(
+          Icons.done_all_rounded,
+          size: compact ? 16 : 18,
+          color: color,
+        ),
+      ),
+    );
+    if (compact || onResend == null || read) return check;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        check,
+        const SizedBox(width: 6),
+        TextButton.icon(
+          key: const Key('booking-alert-resend'),
+          onPressed: resending ? null : onResend,
+          icon: resending
+              ? const SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.notifications_active_outlined, size: 16),
+          label: const Text('إرسال تنبيه جديد'),
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            minimumSize: const Size(0, 32),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class BookingAlertsInboxScreen extends StatefulWidget {
+  const BookingAlertsInboxScreen({
+    super.key,
+    required this.repository,
+    this.onBookingOpened,
+    this.initialEventId,
+    this.canOpenBooking,
+  });
+
+  final BookingAlertsRepository repository;
+  final ValueChanged<BookingEventDetails>? onBookingOpened;
+  final String? initialEventId;
+  final bool Function()? canOpenBooking;
+
+  @override
+  State<BookingAlertsInboxScreen> createState() =>
+      _BookingAlertsInboxScreenState();
+}
+
+class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
+  final _events = <BookingAlertEvent>[];
+  String? _cursor;
+  Object? _error;
+  bool _loading = false;
+  bool _loadingMore = false;
+  bool _opening = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    final eventId = widget.initialEventId;
+    if (eventId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _open(eventId);
+      });
+    }
+  }
+
+  Future<void> _load({bool more = false}) async {
+    if (widget.canOpenBooking?.call() == false) return;
+    if (more ? _loadingMore : false) return;
+    setState(() {
+      if (more) {
+        _loadingMore = true;
+      } else {
+        _loading = true;
+        _error = null;
+      }
+    });
+    try {
+      final page = await widget.repository.getClinicInbox(
+        after: more ? _cursor : null,
+      );
+      if (!mounted || widget.canOpenBooking?.call() == false) return;
+      setState(() {
+        if (!more) _events.clear();
+        final ids = _events.map((event) => event.eventId).toSet();
+        _events.addAll(page.events.where((event) => ids.add(event.eventId)));
+        _cursor = page.nextCursor;
+        _loading = false;
+        _loadingMore = false;
+      });
+    } catch (error) {
+      if (!mounted || widget.canOpenBooking?.call() == false) return;
+      setState(() {
+        _error = error;
+        _loading = false;
+        _loadingMore = false;
+      });
+    }
+  }
+
+  Future<void> _open(String eventId) async {
+    if (_opening || widget.canOpenBooking?.call() == false) return;
+    _opening = true;
+    try {
+      final details = await widget.repository.getEventDetails(eventId);
+      if (!mounted || widget.canOpenBooking?.call() == false) return;
+      // The RPC is idempotent per recipient. Another clinic user's read must
+      // not prevent this recipient's own read receipt from being recorded.
+      {
+        final receipt = await widget.repository.markRead(
+          details.event.eventId,
+          details.event.revision,
+        );
+        if (!mounted || widget.canOpenBooking?.call() == false) return;
+        final index = _events.indexWhere((item) => item.eventId == eventId);
+        if (index >= 0 && mounted) {
+          final current = details.event;
+          setState(() {
+            _events[index] = BookingAlertEvent(
+              eventId: current.eventId,
+              entity: current.entity,
+              bookingId: current.bookingId,
+              clinicId: current.clinicId,
+              revision: current.revision,
+              readBy: [
+                ...current.readBy.where((r) => r.userId != receipt.userId),
+                receipt,
+              ],
+              deliveryState: current.deliveryState,
+              createdAt: current.createdAt,
+            );
+          });
+        }
+      }
+      if (!mounted || widget.canOpenBooking?.call() == false) return;
+      if (widget.onBookingOpened != null) {
+        widget.onBookingOpened!(details);
+      } else {
+        await showModalBottomSheet<void>(
+          context: context,
+          showDragHandle: true,
+          isScrollControlled: true,
+          builder: (_) => BookingAlertDetailSheet(details: details),
+        );
+      }
+    } catch (error) {
+      if (!mounted || widget.canOpenBooking?.call() == false) return;
+      showAppToast(context, '$error');
+    } finally {
+      _opening = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('تنبيهات الحجوزات'),
+        actions: [
+          IconButton(
+            key: const Key('booking-alert-refresh'),
+            tooltip: 'تحديث',
+            onPressed: _loading ? null : () => _load(),
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
+      body: _body(),
+    );
+  }
+
+  Widget _body() {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null && _events.isEmpty) {
+      return Center(
+        child: FilledButton.icon(
+          onPressed: () => _load(),
+          icon: const Icon(Icons.refresh_rounded),
+          label: Text('تعذّر التحميل — حاول مجدداً'),
+        ),
+      );
+    }
+    if (_events.isEmpty) {
+      return const Center(child: Text('لا توجد تنبيهات حجوزات جديدة'));
+    }
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView.separated(
+        padding: const EdgeInsets.all(12),
+        itemCount: _events.length + (_cursor == null ? 0 : 1),
+        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        itemBuilder: (context, index) {
+          if (index == _events.length) {
+            return Center(
+              child: OutlinedButton(
+                onPressed: _loadingMore ? null : () => _load(more: true),
+                child: Text(_loadingMore ? 'جارٍ التحميل…' : 'تحميل المزيد'),
+              ),
+            );
+          }
+          final event = _events[index];
+          return Card(
+            child: ListTile(
+              key: Key('booking-alert-${event.eventId}'),
+              onTap: () => _open(event.eventId),
+              leading: CircleAvatar(
+                child: Icon(
+                  event.entity == 'queue_patients'
+                      ? Icons.format_list_numbered_rounded
+                      : Icons.event_available_rounded,
+                ),
+              ),
+              title: Text(
+                event.entity == 'queue_patients'
+                    ? 'حجز جديد في الدور'
+                    : 'حجز موعد جديد',
+              ),
+              subtitle: Text(
+                'العيادة: ${event.clinicId} · رقم الحجز: ${event.bookingId}',
+              ),
+              trailing: BookingAlertReadBadge(event: event, compact: true),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class BookingAlertDetailSheet extends StatelessWidget {
+  const BookingAlertDetailSheet({super.key, required this.details});
+
+  final BookingEventDetails details;
+
+  @override
+  Widget build(BuildContext context) {
+    final booking = details.booking;
+    final name = booking['name'] ?? booking['patient_name'] ?? '—';
+    final date = booking['date'] ?? booking['appointment_date'] ?? '—';
+    final time =
+        booking['time'] ??
+        booking['appointment_time'] ??
+        booking['est_time'] ??
+        '—';
+    final phone = booking['phone'] ?? booking['mobile'] ?? '';
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              details.event.entity == 'queue_patients'
+                  ? 'تفاصيل حجز الدور'
+                  : 'تفاصيل الموعد',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 14),
+            _DetailLine(label: 'المريض', value: '$name'),
+            _DetailLine(label: 'التاريخ', value: '$date'),
+            _DetailLine(label: 'الوقت', value: '$time'),
+            if ('$phone'.trim().isNotEmpty)
+              _DetailLine(label: 'الهاتف', value: '$phone'),
+            _DetailLine(label: 'العيادة', value: details.event.clinicId),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('تم'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DetailLine extends StatelessWidget {
+  const _DetailLine({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      children: [
+        SizedBox(
+          width: 82,
+          child: Text(
+            label,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+        Expanded(child: Text(value, overflow: TextOverflow.ellipsis)),
+      ],
+    ),
+  );
+}

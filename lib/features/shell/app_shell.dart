@@ -5,6 +5,7 @@
 /// عناصرها بعد نقله من تبويب سفلي مستقل (انظر additional_tab.dart).
 library;
 
+import 'dart:async' show unawaited;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import 'package:flutter_riverpod/legacy.dart';
 import '../../app/providers.dart';
 import 'sync_name_swap.dart' show SyncNameSwap;
 import '../auth/clinic_pick_dialog.dart' show maybeShowClinicPick;
+import '../auth/idle_lock.dart' show lockedProvider;
 import '../../core/display_prefs.dart' show applyDisplayPrefs;
 import '../../core/locked_services.dart'
     show ensuredPinnedServices, kLockedServices;
@@ -54,6 +56,7 @@ import '../staff/staff_gate.dart' show gateStaff;
 import '../records/daily_income_screen.dart';
 import '../settings/settings_screen.dart';
 import '../queue/queue_screen.dart';
+import '../notifications/booking_alerts_route.dart' show BookingAlertsRoute;
 import '../xrays/pending_uploads_dialog.dart';
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../../core/utils/js_compat.dart';
@@ -88,15 +91,15 @@ bool shellTabAllowed(Map<String, Object?>? u, String id) {
     // م122 — يكفي أي قسم مالي واحد لإظهار التبويب (كلٌّ بصلاحيته).
     'finance' =>
       staffCan(u, 'finance.view') ||
-        staffCan(u, 'treasury.view') ||
-        staffCan(u, 'profits.view') ||
-        staffCan(u, 'statement.view') ||
-        staffCan(u, 'debts.pay') ||
-        staffCan(u, 'debts.manage'),
+          staffCan(u, 'treasury.view') ||
+          staffCan(u, 'profits.view') ||
+          staffCan(u, 'statement.view') ||
+          staffCan(u, 'debts.pay') ||
+          staffCan(u, 'debts.manage'),
     'extra' =>
       staffCan(u, 'labs.view') ||
-        staffCan(u, 'expenses.add') ||
-        staffCan(u, 'expenses.delete'),
+          staffCan(u, 'expenses.add') ||
+          staffCan(u, 'expenses.delete'),
     _ => true,
   };
 }
@@ -292,6 +295,89 @@ class AppShellScreen extends ConsumerStatefulWidget {
 
 class _AppShellScreenState extends ConsumerState<AppShellScreen> {
   int? _bootScheduledEpoch;
+  String? _pushSessionKey;
+  bool _pushInboxOpen = false;
+  ({String userId, String eventId})? _pendingPush;
+
+  void _scheduleBookingPush() {
+    final auth = ref.watch(authProvider);
+    final membership = ref.watch(membershipProvider);
+    final transport = ref.watch(bookingAlertsTransportProvider);
+    final locked = ref.watch(lockedProvider);
+    final authRevision = ref.watch(bookingPushAuthRevisionProvider);
+    final userId = auth is SignedIn ? auth.user.uid : null;
+    final eligible =
+        userId != null &&
+        transport != null &&
+        membership.membership?.isClinicScoped == true &&
+        membership.membership?.active == true &&
+        !membership.locked &&
+        !membership.permissionLeaseExpired;
+    if (_pendingPush?.userId != userId) _pendingPush = null;
+    final pending = _pendingPush;
+    if (eligible && !locked && pending != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pendingPush == pending) {
+          _openPushedBooking(pending.userId, pending.eventId);
+        }
+      });
+    }
+    final key = eligible
+        ? '$userId:${membership.lastRenewedAt}:${membership.membership?.epoch}:$authRevision'
+        : 'inactive';
+    if (_pushSessionKey == key) return;
+    _pushSessionKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pushSessionKey != key) return;
+      final manager = ref.read(androidBookingPushManagerProvider);
+      if (!manager.isSupported) return;
+      if (!eligible) {
+        unawaited(manager.unregisterForCurrentSession());
+        return;
+      }
+      unawaited(
+        manager.registerForClinicAccount(
+          userId: userId,
+          transport: transport,
+          onOpened: (eventId) => _openPushedBooking(userId, eventId),
+        ),
+      );
+    });
+  }
+
+  void _openPushedBooking(String userId, String eventId) {
+    if (!mounted || _pushInboxOpen) return;
+    final auth = ref.read(authProvider);
+    final membership = ref.read(membershipProvider);
+    final repository = ref.read(bookingAlertsRepositoryProvider);
+    if (auth is! SignedIn ||
+        auth.user.uid != userId ||
+        membership.membership?.isClinicScoped != true ||
+        membership.locked ||
+        membership.permissionLeaseExpired ||
+        repository == null) {
+      _pendingPush = null;
+      return;
+    }
+    if (ref.read(lockedProvider)) {
+      _pendingPush = (userId: userId, eventId: eventId);
+      return;
+    }
+    _pendingPush = null;
+    _pushInboxOpen = true;
+    Navigator.of(context)
+        .push<void>(
+          MaterialPageRoute(
+            builder: (_) => BookingAlertsRoute(
+              repository: repository,
+              initialEventId: eventId,
+              userId: userId,
+              epoch: membership.membership?.epoch,
+            ),
+          ),
+        )
+        .whenComplete(() => _pushInboxOpen = false);
+  }
 
   void _scheduleBootTasksOnce(int epoch) {
     if (_bootScheduledEpoch == epoch) return;
@@ -343,6 +429,7 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _scheduleBookingPush();
     // م195 — حارسُ التغيّر البعيد: أيُّ تحديثٍ لوصول العيادات (تفعيلُ كود،
     // تحقُّق ترخيصٍ دوري، أو تغييرٌ أجرته اللوحة وسحبته المزامنة) يُعاد
     // فحصُه هنا فوراً — فإن أوجب الحدُّ الجديد اختياراً ظهرت الشاشة
@@ -362,7 +449,7 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
       showAppToast(
         context,
         '$next ${next == 1 ? 'تعديل' : 'تعديلات'} لعيادة قراءة فقط '
-            'لم يقبلها الخادم — حُفظت على جهازك ولن تُرفع. '
+        'لم يقبلها الخادم — حُفظت على جهازك ولن تُرفع. '
         'لتفعيل العيادة راجع مزوّد الخدمة.',
         duration: const Duration(seconds: 6),
       );
@@ -432,7 +519,12 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
     var active = ref.watch(activeTabProvider);
     // م119 — تبويبٌ محجوب عن هذه الجلسة (بقي من جلسة إدارةٍ سابقة على
     // نفس الجهاز)؟ يُرجَع للرئيسية.
-    if (!shellTabAllowed(staffU, active)) active = 'home';
+    if (!shellTabAllowed(staffU, active) ||
+        !ref.watch(clinicDestinationAllowedProvider(active))) {
+      active = ref.watch(membershipProvider).membership?.isClinicScoped == true
+          ? 'calendar'
+          : 'home';
+    }
     final cfg = ref.watch(appConfigProvider);
     // م116 — تفضيلات العرض العامة (الأرقام/الوقت/فاصل الفترة) تُضبط
     // من الإعدادات لكل المنسقات المركزية.
@@ -511,163 +603,172 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
           children: [
             Column(
               children: [
-            // ── هيدر العلامة — توأم .brand-header حرفياً: تدرج 160deg مع
-            // نقش معيّنات ذهبي بشفافية 6% (brand-header-pattern)، أزرار
-            // دائرية 44px بخلفية بيضاء 8% وحد ذهبي 20% وأيقونات ذهبية
-            // فاتحة (brand-hdr-btn)، وشريحة شهر بنص ذهبي (brand-hdr-inp).
-            if (glass)
-              _GlassShellHeader(
-                centerName: centerName,
-                month: month,
-                settingsTooltip: staffIsAdmin(staffU) || staffU == null
-                    ? 'الإعدادات'
-                    : 'حساب الموظف',
-                onSettings: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => staffIsAdmin(staffU) || staffU == null
-                        ? const SettingsScreen()
-                        : const StaffAccountScreen(),
-                  ),
-                ),
-                onMonth: () {
-                  if (!gateStaff(context, 'months.nav')) return;
-                  _pickMonth(context, ref);
-                },
-              )
-            else
-          Container(
+                // ── هيدر العلامة — توأم .brand-header حرفياً: تدرج 160deg مع
+                // نقش معيّنات ذهبي بشفافية 6% (brand-header-pattern)، أزرار
+                // دائرية 44px بخلفية بيضاء 8% وحد ذهبي 20% وأيقونات ذهبية
+                // فاتحة (brand-hdr-btn)، وشريحة شهر بنص ذهبي (brand-hdr-inp).
+                if (glass)
+                  _GlassShellHeader(
+                    centerName: centerName,
+                    month: month,
+                    settingsTooltip: staffIsAdmin(staffU) || staffU == null
+                        ? 'الإعدادات'
+                        : 'حساب الموظف',
+                    onSettings: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => staffIsAdmin(staffU) || staffU == null
+                            ? const SettingsScreen()
+                            : const StaffAccountScreen(),
+                      ),
+                    ),
+                    onMonth: () {
+                      if (!gateStaff(context, 'months.nav')) return;
+                      _pickMonth(context, ref);
+                    },
+                  )
+                else
+                  Container(
                     decoration: const BoxDecoration(
                       gradient: BrandColors.brandGradient,
                     ),
-            child: CustomPaint(
-              painter: const _HeaderPatternPainter(),
-              child: Padding(
-                padding: EdgeInsets.only(
-                  top: MediaQuery.of(context).padding.top + 16,
-                  bottom: 14,
-                  left: 16,
-                  right: 16,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    _HdrCircleBtn(
-                      tooltip: staffIsAdmin(staffU) || staffU == null
-                          ? 'الإعدادات'
-                          : 'حساب الموظف',
-                      icon: Icons.menu_rounded,
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              staffIsAdmin(staffU) || staffU == null
-                                  ? const SettingsScreen()
-                                  : const StaffAccountScreen(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Flexible(
-                            child: SyncNameSwap(
-                              name: centerName,
-                              style: const TextStyle(
-                                color: BrandColors.goldLight,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          const _LiveNetChip(dotOnly: true),
-                        ],
-                      ),
-                    ),
-                    const _PendingXrayBadgeButton(glass: false),
-                    const _SyncHeaderButton(),
-                    const SizedBox(width: 8),
-                    InkWell(
-                      onTap: () {
-                        if (!gateStaff(context, 'months.nav')) return;
-                        _pickMonth(context, ref);
-                      },
-                      borderRadius: BorderRadius.circular(14),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 9,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: .10),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: const Color.fromRGBO(201, 162, 75, .28),
-                          ),
+                    child: CustomPaint(
+                      painter: const _HeaderPatternPainter(),
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          top: MediaQuery.of(context).padding.top + 16,
+                          bottom: 14,
+                          left: 16,
+                          right: 16,
                         ),
                         child: Row(
-                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            const Icon(Icons.calendar_month_rounded,
-                                size: 16, color: BrandColors.goldLight),
-                            const SizedBox(width: 6),
-                            Text(
-                              month,
-                              style: const TextStyle(
-                                color: BrandColors.goldLight,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
+                            _HdrCircleBtn(
+                              tooltip: staffIsAdmin(staffU) || staffU == null
+                                  ? 'الإعدادات'
+                                  : 'حساب الموظف',
+                              icon: Icons.menu_rounded,
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      staffIsAdmin(staffU) || staffU == null
+                                      ? const SettingsScreen()
+                                      : const StaffAccountScreen(),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Flexible(
+                                    child: SyncNameSwap(
+                                      name: centerName,
+                                      style: const TextStyle(
+                                        color: BrandColors.goldLight,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const _LiveNetChip(dotOnly: true),
+                                ],
+                              ),
+                            ),
+                            const _ClinicBookingsInboxButton(),
+                            const _PendingXrayBadgeButton(glass: false),
+                            const _SyncHeaderButton(),
+                            const SizedBox(width: 8),
+                            InkWell(
+                              onTap: () {
+                                if (!gateStaff(context, 'months.nav')) return;
+                                _pickMonth(context, ref);
+                              },
+                              borderRadius: BorderRadius.circular(14),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: .10),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: const Color.fromRGBO(
+                                      201,
+                                      162,
+                                      75,
+                                      .28,
+                                    ),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.calendar_month_rounded,
+                                      size: 16,
+                                      color: BrandColors.goldLight,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      month,
+                                      style: const TextStyle(
+                                        color: BrandColors.goldLight,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+                  ),
 
-            // م78 — شريط «الوضع المحلي». يظهر فقط حين لا يوجد إعداد سحابي.
-            const LocalModeBanner(),
+                // م78 — شريط «الوضع المحلي». يظهر فقط حين لا يوجد إعداد سحابي.
+                const LocalModeBanner(),
 
-            // م371 — شريطُ قرب انتهاء الاشتراك. يظهر في السبعة أيامٍ الأخيرة
-            // وبعد الانتهاء، ويغيب فيما عدا ذلك وفي الوضع المحليّ. جارُ الشريط
-            // أعلاه ومثلُه: ودجةٌ واحدةٌ تخدم الهاتفَ والمكتبَ معاً (م240).
-            const SubscriptionBanner(),
-            const BootstrapBanner(),
+                // م371 — شريطُ قرب انتهاء الاشتراك. يظهر في السبعة أيامٍ الأخيرة
+                // وبعد الانتهاء، ويغيب فيما عدا ذلك وفي الوضع المحليّ. جارُ الشريط
+                // أعلاه ومثلُه: ودجةٌ واحدةٌ تخدم الهاتفَ والمكتبَ معاً (م240).
+                const SubscriptionBanner(),
+                const BootstrapBanner(),
 
-            if (!tabBottom) tabBar,
+                if (!tabBottom) tabBar,
 
-            // ── محتوى التبويب — خلفية body الحرفية: paper + تدرجان
-            // شعاعيان خافتان (أخضر 4% أعلى اليمين وذهبي 3% أسفل اليسار
-            // في RTL) يعطيان عمق الأصل بدل اللون المسطح. ──
-            Expanded(
-              child: Container(
-                color: glass ? Colors.transparent : BrandColors.paper,
-                child: CustomPaint(
-                  painter: glass || BrandColors.darkMode
-                      ? null
-                      : const _PaperGlowPainter(),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 640),
-                      // The Scaffold already reserves the navigation slot.
-                      // FAB clearance belongs to the tab's scrollable content,
-                      // not a second fixed lane that also squeezes its summary.
-                      child: body,
+                // ── محتوى التبويب — خلفية body الحرفية: paper + تدرجان
+                // شعاعيان خافتان (أخضر 4% أعلى اليمين وذهبي 3% أسفل اليسار
+                // في RTL) يعطيان عمق الأصل بدل اللون المسطح. ──
+                Expanded(
+                  child: Container(
+                    color: glass ? Colors.transparent : BrandColors.paper,
+                    child: CustomPaint(
+                      painter: glass || BrandColors.darkMode
+                          ? null
+                          : const _PaperGlowPainter(),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 640),
+                          // The Scaffold already reserves the navigation slot.
+                          // FAB clearance belongs to the tab's scrollable content,
+                          // not a second fixed lane that also squeezes its summary.
+                          child: body,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
 
-            // الفرعان الداكن وموضع الأعلى يحافظان على التخطيط المحجوز
-            // السابق؛ الكلاسيكي الفاتح السفلي يُرسم فوق المحتوى أدناه.
-            if (tabBottom && !glass && !classicLightBottomOverlay)
-              SafeArea(top: false, child: tabBar),
+                // الفرعان الداكن وموضع الأعلى يحافظان على التخطيط المحجوز
+                // السابق؛ الكلاسيكي الفاتح السفلي يُرسم فوق المحتوى أدناه.
+                if (tabBottom && !glass && !classicLightBottomOverlay)
+                  SafeArea(top: false, child: tabBar),
               ],
             ),
             if (classicLightBottomOverlay)
@@ -716,21 +817,21 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
                       bookingSystemOf(cfg) == 'queue'
                           ? null
                           : Padding(
-                      padding: EdgeInsets.only(bottom: bottomGap),
-                      child: ShinyFab(
-                        key: const Key('fab-book-appt'),
-                        tooltip: 'إضافة حجز',
-                        icon: Icons.event_available_rounded,
+                              padding: EdgeInsets.only(bottom: bottomGap),
+                              child: ShinyFab(
+                                key: const Key('fab-book-appt'),
+                                tooltip: 'إضافة حجز',
+                                icon: Icons.event_available_rounded,
                                 // زر الصدفة للحجز التقليدي فقط؛ نظام الدور
                                 // يستخدم زر الإضافة داخل لوحة العيادة.
-                        onTap: () {
+                                onTap: () {
                                   ref
                                           .read(apptBookDraftProvider.notifier)
                                           .state =
-                              <String, Object?>{};
-                        },
-                      ),
-                    ),
+                                      <String, Object?>{};
+                                },
+                              ),
+                            ),
                     _ => null,
                   };
                   return fab ?? const SizedBox.shrink();
@@ -779,11 +880,7 @@ class _PendingXrayBadgeButton extends ConsumerWidget {
         onPressed: () => showPendingUploadsDialog(context),
         icon: Badge(
           label: Text('$pendingX'),
-          child: Icon(
-            Icons.cloud_upload_rounded,
-            color: colors.ink,
-            size: 20,
-          ),
+          child: Icon(Icons.cloud_upload_rounded, color: colors.ink, size: 20),
         ),
       );
     }
@@ -792,10 +889,7 @@ class _PendingXrayBadgeButton extends ConsumerWidget {
       tooltip: '$pendingX صور بانتظار الرفع',
       onPressed: () => showPendingUploadsDialog(context),
       icon: Badge(
-        label: Text(
-          '$pendingX',
-          style: const TextStyle(fontSize: 11),
-        ),
+        label: Text('$pendingX', style: const TextStyle(fontSize: 11)),
         backgroundColor: const Color(0xFFD97706),
         child: const Icon(
           Icons.cloud_upload_rounded,
@@ -818,6 +912,35 @@ class _SyncHeaderButton extends ConsumerWidget {
       icon: Icons.sync_rounded,
       spinning: syncing,
       onTap: syncing ? null : () => syncNowWithProbe(context, ref),
+    );
+  }
+}
+
+/// Lets a clinic account open its booking inbox from the shared app header.
+class _ClinicBookingsInboxButton extends ConsumerWidget {
+  const _ClinicBookingsInboxButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final clinic =
+        ref.watch(membershipProvider).membership?.isClinicScoped == true;
+    final repository = ref.watch(bookingAlertsRepositoryProvider);
+    final auth = ref.watch(authProvider);
+    final userId = auth is SignedIn ? auth.user.uid : null;
+    final epoch = ref.watch(membershipProvider).membership?.epoch;
+    if (!clinic || repository == null) return const SizedBox.shrink();
+    return _HdrCircleBtn(
+      tooltip: 'تنبيهات الحجوزات',
+      icon: Icons.notifications_active_outlined,
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => BookingAlertsRoute(
+            repository: repository,
+            userId: userId,
+            epoch: epoch,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -866,6 +989,7 @@ class _GlassShellHeader extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
+                  const _ClinicBookingsInboxButton(),
                   const _PendingXrayBadgeButton(glass: true),
                   const _SyncHeaderButton(),
                   const SizedBox(width: 6),
@@ -888,16 +1012,24 @@ class _GlassShellHeader extends StatelessWidget {
                     style: TextButton.styleFrom(
                       minimumSize: const Size(48, 36),
                       foregroundColor: colors.ink,
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
                     ),
                     icon: Icon(
                       Icons.calendar_month_rounded,
                       color: colors.brandIcon,
                       size: 18,
                     ),
-                    label: Text(month,
-                        textDirection: TextDirection.ltr,
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                    label: Text(
+                      month,
+                      textDirection: TextDirection.ltr,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -998,7 +1130,11 @@ class _GlassTabBarState extends State<_GlassTabBar> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final tileWidth = constraints.maxWidth / tabs.length;
-            final labelHeight = _measureLabelHeight(tileWidth, scaler, labelStyle);
+            final labelHeight = _measureLabelHeight(
+              tileWidth,
+              scaler,
+              labelStyle,
+            );
             // 40px circle + 3px gap + natural scaled label + 4px inner padding.
             // 68px tiles + the panel's 12px padding give an 80px capsule.
             // Let exceptionally large accessibility text grow, never clip it.
@@ -1117,6 +1253,8 @@ class _ShellTabBar extends ConsumerWidget {
   static const _gold = Color(0xFFC9A24B);
 
   static void _selectTab(WidgetRef ref, ShellTab tab) {
+    ref.read(membershipProvider.notifier).recompute();
+    if (!ref.read(clinicDestinationAllowedProvider(tab.id))) return;
     // م179 — مغادرة المالية تعيد قسمها للخزينة **دائماً**:
     // خيار keepTabState أُلغي نهائياً (قرار المالك)، والسلوك
     // مُثبَّت على ما كان سارياً افتراضياً (إعادة الضبط).
@@ -1153,9 +1291,17 @@ class _ShellTabBar extends ConsumerWidget {
     if (GlassColors.active(context)) {
       final staff = ref.watch(currentStaffProvider);
       final tabs = shellTabs
-          .where((tab) => shellTabAllowed(staff, tab.id))
+          .where(
+            (tab) =>
+                shellTabAllowed(staff, tab.id) &&
+                ref.watch(clinicDestinationAllowedProvider(tab.id)),
+          )
           .toList();
-      final selected = shellTabAllowed(staff, active) ? active : 'home';
+      final selected =
+          shellTabAllowed(staff, active) &&
+              ref.watch(clinicDestinationAllowedProvider(active))
+          ? active
+          : 'calendar';
       return _GlassTabBar(
         tabs: tabs,
         active: selected,
@@ -1168,9 +1314,17 @@ class _ShellTabBar extends ConsumerWidget {
     if (bottom && !BrandColors.darkMode) {
       final staff = ref.watch(currentStaffProvider);
       final tabs = shellTabs
-          .where((tab) => shellTabAllowed(staff, tab.id))
+          .where(
+            (tab) =>
+                shellTabAllowed(staff, tab.id) &&
+                ref.watch(clinicDestinationAllowedProvider(tab.id)),
+          )
           .toList();
-      final selected = shellTabAllowed(staff, active) ? active : 'home';
+      final selected =
+          shellTabAllowed(staff, active) &&
+              ref.watch(clinicDestinationAllowedProvider(active))
+          ? active
+          : 'calendar';
       return _ClassicSpringTabBar(
         tabs: tabs,
         active: selected,
@@ -1209,7 +1363,8 @@ class _ShellTabBar extends ConsumerWidget {
       child: Row(
         children: [
           for (final tab in shellTabs)
-            if (shellTabAllowed(ref.watch(currentStaffProvider), tab.id))
+            if (shellTabAllowed(ref.watch(currentStaffProvider), tab.id) &&
+                ref.watch(clinicDestinationAllowedProvider(tab.id)))
               Expanded(
                 child: InkWell(
                   onTap: () => _selectTab(ref, tab),
@@ -1421,7 +1576,7 @@ class _TabItem extends ConsumerWidget {
                   decoration: active
                       ? const BoxDecoration(
                           boxShadow: [
-                          BoxShadow(
+                            BoxShadow(
                               color: Color.fromRGBO(201, 162, 75, .4),
                               blurRadius: 8,
                             ),
@@ -1505,8 +1660,8 @@ Future<void> _maybeShowApptNotif(BuildContext context, WidgetRef ref) async {
       .getByDateRange(today, tmrw)
       .cast<Map<String, Object?>>();
   List<Map<String, Object?>> forDay(String d) => [
-        for (final a in appts)
-          if (a['date'] == d && a['status'] != 'cancelled') a,
+    for (final a in appts)
+      if (a['date'] == d && a['status'] != 'cancelled') a,
   ]..sort((a, b) => '${a['time'] ?? ''}'.compareTo('${b['time'] ?? ''}'));
   final todayAppts = forDay(today);
   final tmrwAppts = forDay(tmrw);
@@ -1521,9 +1676,9 @@ Future<void> _maybeShowApptNotif(BuildContext context, WidgetRef ref) async {
             padding: const EdgeInsets.only(top: 8, bottom: 4),
             child: Text(
               '$title (${list.length})',
-                style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
                 color: color,
               ),
             ),
@@ -1539,10 +1694,10 @@ Future<void> _maybeShowApptNotif(BuildContext context, WidgetRef ref) async {
               ),
               child: Row(
                 children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
                           '${a['name'] ?? '—'}',
                           style: const TextStyle(
@@ -1550,7 +1705,7 @@ Future<void> _maybeShowApptNotif(BuildContext context, WidgetRef ref) async {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                      if ('${a['service'] ?? ''}'.isNotEmpty)
+                        if ('${a['service'] ?? ''}'.isNotEmpty)
                           Text(
                             '${a['service']}',
                             style: TextStyle(
@@ -1558,19 +1713,19 @@ Future<void> _maybeShowApptNotif(BuildContext context, WidgetRef ref) async {
                               color: BrandColors.mut2,
                             ),
                           ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                Text(
-                  jsTruthy(a['time']) ? to12h('${a['time']}') : '—',
-                  style: const TextStyle(
+                  Text(
+                    jsTruthy(a['time']) ? to12h('${a['time']}') : '—',
+                    style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
                       color: BrandColors.goldDark,
                     ),
                   ),
                 ],
-                ),
+              ),
             ),
         ],
       );
@@ -1586,8 +1741,8 @@ Future<void> _maybeShowApptNotif(BuildContext context, WidgetRef ref) async {
             size: 18,
             color: BrandColors.goldDark,
           ),
-        SizedBox(width: 6),
-        Text('المواعيد القادمة', style: TextStyle(fontSize: 15)),
+          SizedBox(width: 6),
+          Text('المواعيد القادمة', style: TextStyle(fontSize: 15)),
         ],
       ),
       content: SingleChildScrollView(

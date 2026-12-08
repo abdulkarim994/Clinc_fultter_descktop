@@ -1,0 +1,199 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:dental_clinic_flutter/data/cloud/booking_alerts_transport.dart';
+import 'package:dental_clinic_flutter/features/notifications/booking_alerts_screen.dart';
+
+class _FakeBookingAlertsRepository implements BookingAlertsRepository {
+  _FakeBookingAlertsRepository(this.events);
+
+  final List<BookingAlertEvent> events;
+  int markReadCalls = 0;
+  int resendCalls = 0;
+  Completer<void>? detailGate;
+
+  @override
+  Future<BookingAlertPage> getClinicInbox({
+    String? after,
+    int limit = 50,
+  }) async => BookingAlertPage(events: events);
+
+  @override
+  Future<BookingEventDetails> getEventDetails(String eventId) async {
+    await detailGate?.future;
+    final event = events.singleWhere((item) => item.eventId == eventId);
+    return BookingEventDetails(
+      event: event,
+      booking: const {'name': 'سارة', 'date': '2026-12-08', 'time': '10:00'},
+    );
+  }
+
+  @override
+  Future<BookingReadReceipt> markRead(String eventId, int revision) async {
+    markReadCalls++;
+    return BookingReadReceipt(
+      eventId: eventId,
+      revision: revision,
+      userId: 'reader',
+      label: 'العيادة',
+      readAt: DateTime.utc(2026, 12, 8),
+    );
+  }
+
+  @override
+  Future<List<BookingAlertEvent>> getOwnerAlerts(
+    String entity,
+    List<String> bookingIds,
+  ) async => events;
+
+  @override
+  Future<void> resend(String eventId) async {
+    resendCalls++;
+  }
+}
+
+BookingAlertEvent _event({List<BookingReadReceipt> readBy = const []}) =>
+    BookingAlertEvent(
+      eventId: 'evt-1',
+      entity: 'appointments',
+      bookingId: 'booking-1',
+      clinicId: 'عيادة 1',
+      revision: 2,
+      readBy: readBy,
+    );
+
+void main() {
+  testWidgets(
+    'locking during detail fetch prevents receipt and patient display',
+    (tester) async {
+      final repo = _FakeBookingAlertsRepository([_event()]);
+      repo.detailGate = Completer<void>();
+      var allowed = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BookingAlertsInboxScreen(
+            repository: repo,
+            canOpenBooking: () => allowed,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('booking-alert-evt-1')));
+      await tester.pump();
+      allowed = false;
+      repo.detailGate!.complete();
+      await tester.pumpAndSettle();
+      expect(repo.markReadCalls, 0);
+      expect(find.text('سارة'), findsNothing);
+      expect(find.text('تفاصيل الموعد'), findsNothing);
+    },
+  );
+
+  testWidgets('owner badge is grey when unread and blue when a clinic reads', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: BookingAlertReadBadge(event: null)),
+      ),
+    );
+    expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
+    expect(
+      (tester.widget<Icon>(find.byIcon(Icons.done_all_rounded))).color,
+      Colors.grey.shade500,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: BookingAlertReadBadge(
+            event: _event(
+              readBy: [
+                BookingReadReceipt(
+                  eventId: 'evt-1',
+                  revision: 2,
+                  userId: 'u1',
+                  label: 'عيادة 1',
+                  readAt: DateTime.utc(2026, 12, 8),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(
+      (tester.widget<Icon>(find.byIcon(Icons.done_all_rounded))).color,
+      const Color(0xFF1677FF),
+    );
+  });
+
+  testWidgets(
+    'clinic inbox marks the event read only after opening its details',
+    (tester) async {
+      final repo = _FakeBookingAlertsRepository([_event()]);
+      await tester.pumpWidget(
+        MaterialApp(home: BookingAlertsInboxScreen(repository: repo)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('حجز موعد جديد'), findsOneWidget);
+      expect(repo.markReadCalls, 0);
+
+      await tester.tap(find.byKey(const Key('booking-alert-evt-1')));
+      await tester.pumpAndSettle();
+      expect(repo.markReadCalls, 1);
+      expect(find.text('تفاصيل الموعد'), findsOneWidget);
+      expect(find.text('سارة'), findsOneWidget);
+    },
+  );
+
+  testWidgets('unread owner badge offers resend action', (tester) async {
+    final repo = _FakeBookingAlertsRepository([_event()]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: BookingAlertReadBadge(
+            event: _event(),
+            onResend: () => repo.resend('evt-1'),
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(const Key('booking-alert-resend')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('booking-alert-resend')));
+    expect(repo.resendCalls, 1);
+  });
+
+  testWidgets(
+    'notification tap opens the requested event and records this reader',
+    (tester) async {
+      final repo = _FakeBookingAlertsRepository([
+        _event(
+          readBy: [
+            BookingReadReceipt(
+              eventId: 'evt-1',
+              revision: 2,
+              userId: 'another-reader',
+              label: 'طبيب آخر',
+              readAt: DateTime.utc(2026, 12, 8),
+            ),
+          ],
+        ),
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BookingAlertsInboxScreen(
+            repository: repo,
+            initialEventId: 'evt-1',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('تفاصيل الموعد'), findsOneWidget);
+      expect(find.text('سارة'), findsOneWidget);
+      expect(repo.markReadCalls, 1);
+    },
+  );
+}

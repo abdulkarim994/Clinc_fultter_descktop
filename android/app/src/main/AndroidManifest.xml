@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- إلزامي لوضع السحابة (مزامنة Supabase ورفع R2) في نسخة release -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- تنبيهات الحجوزات على Android 13+ تطلب هذا الإذن أثناء التشغيل. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- م87 — الدخول بالبصمة (بديل أسرع للرمز) -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <!-- م39 — رفع صور الأشعة من المعرض/الملفات:

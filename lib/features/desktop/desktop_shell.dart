@@ -61,6 +61,7 @@ import 'screens/finance_desktop.dart';
 import 'screens/home_desktop.dart';
 import 'screens/queue_desktop.dart';
 import '../queue/queue_screen.dart' show queueViewProvider;
+import '../notifications/booking_alerts_route.dart' show BookingAlertsRoute;
 import 'screens/records_desktop.dart';
 import 'screens/treasury_desktop.dart';
 import '../shell/net_chip.dart' show NetChip, syncNowWithProbe;
@@ -114,15 +115,14 @@ bool desktopTabAllowed(Map<String, Object?>? u, String id) {
   final legacy = staffCan(u, 'finance.view');
   return switch (id) {
     'clinics' => staffCan(u, 'patients.view'),
-    'finance' => staffCan(u, 'profits.view') ||
-        staffCan(u, 'statement.view') ||
-        legacy,
+    'finance' =>
+      staffCan(u, 'profits.view') || staffCan(u, 'statement.view') || legacy,
     'treasury' => staffCan(u, 'treasury.view') || legacy,
     'debts' =>
       staffCan(u, 'debts.pay') || staffCan(u, 'debts.manage') || legacy,
-    'expenses' =>
-      staffCan(u, 'expenses.add') || staffCan(u, 'expenses.delete'),
-    'extra' => staffCan(u, 'labs.view') ||
+    'expenses' => staffCan(u, 'expenses.add') || staffCan(u, 'expenses.delete'),
+    'extra' =>
+      staffCan(u, 'labs.view') ||
         staffCan(u, 'expenses.add') ||
         staffCan(u, 'expenses.delete'),
     _ => true,
@@ -156,16 +156,24 @@ class DesktopShell extends ConsumerWidget {
   }
 
   void _newVisit(BuildContext context, WidgetRef ref) {
+    if (!ref.read(clinicMutationAllowedProvider)) return;
     // م356 — زرُّ +/Ctrl+N يفتح بتاريخ اليوم المفتوح في دفتر اليوم.
-    openAddRecordSheet(context,
-        initialDate: ledgerOpenDayOrNull(ref.read(ledgerDayProvider)));
+    openAddRecordSheet(
+      context,
+      initialDate: ledgerOpenDayOrNull(ref.read(ledgerDayProvider)),
+    );
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final staffU = ref.watch(currentStaffProvider);
     var active = ref.watch(desktopTabProvider);
-    if (!desktopTabAllowed(staffU, active)) active = 'home';
+    if (!desktopTabAllowed(staffU, active) ||
+        !ref.watch(clinicDestinationAllowedProvider(active))) {
+      active = ref.watch(membershipProvider).membership?.isClinicScoped == true
+          ? 'calendar'
+          : 'home';
+    }
     final cfg = ref.watch(appConfigProvider);
     // م461 — منسقات الوقت/الأرقام المركزية تُضبط في سطح المكتب كما الهاتف.
     applyDisplayPrefs(cfg);
@@ -181,17 +189,22 @@ class DesktopShell extends ConsumerWidget {
       'debts' => const DesktopDebtsScreen(),
       'expenses' => const DesktopExpensesScreen(),
       'extra' => const DesktopAdditionalScreen(),
-      _ => cfg['bookingSystem'] == 'queue'
+      _ =>
+        cfg['bookingSystem'] == 'queue'
           ? const DesktopQueueScreen()
           : const DesktopAppointmentsScreen(),
     };
 
     final visibleTabs = [
       for (final t in desktopTabs)
-        if (desktopTabAllowed(staffU, t.id)) t,
+        if (desktopTabAllowed(staffU, t.id) &&
+            ref.watch(clinicDestinationAllowedProvider(t.id)))
+          t,
     ];
     final canScan = visibleTabs.any((t) => t.id == 'clinics');
     void selectDesktopTab(String id) {
+      ref.read(membershipProvider.notifier).recompute();
+      if (!ref.read(clinicDestinationAllowedProvider(id))) return;
       if (ref.read(desktopTabProvider) == 'calendar' && id != 'calendar') {
         ref.read(queueViewProvider.notifier).setDate(getCurrentDate());
       }
@@ -223,8 +236,11 @@ class DesktopShell extends ConsumerWidget {
               selectDesktopTab(visibleTabs[i].id),
         // Ctrl+Shift+B — تحضير قارئ USB-HID في حقل السجلات فقط.
         if (canScan)
-          const SingleActivator(LogicalKeyboardKey.keyB,
-              control: true, shift: true): prepareBarcodeScan,
+          const SingleActivator(
+            LogicalKeyboardKey.keyB,
+            control: true,
+            shift: true,
+          ): prepareBarcodeScan,
         // Ctrl+N — زيارة جديدة.
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
             _newVisit(context, ref),
@@ -256,14 +272,15 @@ class DesktopShell extends ConsumerWidget {
                       active: active,
                       onSelectTab: selectDesktopTab,
                       onBarcodeScan: prepareBarcodeScan,
-                      onNewVisit: (staffU == null ||
-                              staffCan(staffU, 'records.add'))
+                      onNewVisit:
+                          (staffU == null || staffCan(staffU, 'records.add'))
                           ? () => _newVisit(context, ref)
                           : null,
                     ),
                     Container(
                         width: 1,
-                        color: const Color.fromRGBO(20, 80, 59, .08)),
+                      color: const Color.fromRGBO(20, 80, 59, .08),
+                    ),
                     // ── مساحة العمل — كامل العرض المتبقي ──
                     // م146: لوح «زيارة جديدة» الجانبي يطفو فوقها (Stack)
                     // بظلٍّ بلا حاجز — الجدول يبقى مرئياً، واللوح يرسو على
@@ -273,9 +290,11 @@ class DesktopShell extends ConsumerWidget {
                       // م167/ج — اللوح قابل للسحب من رأسه: موضعه الحر في
                       // مزوّدٍ (يُحفظ في تفضيلات الجهاز) بقصٍّ ذكي يمنع
                       // خروجه؛ null = المرسى الافتراضي (بداية RTL).
-                      child: LayoutBuilder(builder: (ctx, cons) {
+                      child: LayoutBuilder(
+                        builder: (ctx, cons) {
                         final panelW = addRecordPanelWidth(
-                            MediaQuery.sizeOf(ctx));
+                            MediaQuery.sizeOf(ctx),
+                          );
                         // الموضع المحفوظ من جلسات سابقة (dock.pos = "x,y").
                         Offset? savedPos() {
                           final raw =
@@ -303,46 +322,62 @@ class DesktopShell extends ConsumerWidget {
                         // من صندوق الرسم فيتحوّل إلى إحداثياتٍ مطلقة — فيبقى
                         // السحبُ والحفظُ كما كانا حرفاً.
                         Offset clampPos(Offset p) => Offset(
-                              p.dx.clamp(80.0 - panelW,
-                                  (cons.maxWidth - 80).clamp(0.0, 1e6)),
+                            p.dx.clamp(
+                              80.0 - panelW,
+                              (cons.maxWidth - 80).clamp(0.0, 1e6),
+                            ),
                               p.dy.clamp(
-                                  0.0, (cons.maxHeight - 60).clamp(0.0, 1e6)),
+                              0.0,
+                              (cons.maxHeight - 60).clamp(0.0, 1e6),
+                            ),
                             );
                         final live = ref.watch(addRecordDockPosProvider);
                         final pos = live ?? savedPos();
                         final clamped = pos == null ? null : clampPos(pos);
-                        final centeredLeft =
-                            ((cons.maxWidth - panelW) / 2).clamp(0.0, 1e6);
+                          final centeredLeft = ((cons.maxWidth - panelW) / 2)
+                              .clamp(0.0, 1e6);
 
-                        Widget panelOf(AddRecordDockRequest req,
-                                {required bool fromBottom}) =>
-                            ConstrainedBox(
+                          Widget panelOf(
+                            AddRecordDockRequest req, {
+                            required bool fromBottom,
+                          }) => ConstrainedBox(
                               // Use the actual workspace below app banners.
                               constraints: BoxConstraints(
-                                maxHeight: (cons.maxHeight - 24)
-                                    .clamp(0.0, double.infinity),
+                              maxHeight: (cons.maxHeight - 24).clamp(
+                                0.0,
+                                double.infinity,
+                              ),
                               ),
                               child: AddRecordSidePanel(
                                 key: _dockPanelKey,
                                 request: req,
                                 growFromBottom: fromBottom,
                                 onDrag: (delta) {
-                                  final cur = ref.read(addRecordDockPosProvider) ??
+                                final cur =
+                                    ref.read(addRecordDockPosProvider) ??
                                       clamped ??
-                                      _boxTopLeftIn(_dockPanelKey, _workspaceKey) ??
+                                    _boxTopLeftIn(
+                                      _dockPanelKey,
+                                      _workspaceKey,
+                                    ) ??
                                       Offset(centeredLeft, cons.maxHeight - 60);
                                   ref
                                       .read(addRecordDockPosProvider.notifier)
-                                      .state = clampPos(cur + delta);
+                                    .state = clampPos(
+                                  cur + delta,
+                                );
                                 },
                                 onDragEnd: () {
                                   final p = ref.read(addRecordDockPosProvider);
-                                  if (p == null) return; // لم يُسحب — يبقى افتراضياً
+                                  if (p == null) {
+                                    return; // لم يُسحب — يبقى افتراضياً
+                                  }
                                   saveDesktopPref(
                                       ref,
                                       'dock.pos',
                                       '${p.dx.round()},${p.dy.round()}',
-                                      immediate: true);
+                                  immediate: true,
+                                );
                                 },
                               ),
                             );
@@ -371,7 +406,8 @@ class DesktopShell extends ConsumerWidget {
                               ),
                           ],
                         );
-                      }),
+                        },
+                      ),
                     ),
                   ],
                 ),
@@ -448,12 +484,18 @@ class _DesktopHeader extends ConsumerWidget {
     final syncUi = ref.watch(syncUiProvider);
     final phase = ref.watch(netPhaseProvider); // م208 — الطورُ الثلاثي
     // م352 — تختفي شارةُ الرفع المعلّق كلياً حين تُوقَف الأشعةُ للحساب.
-    final pendingX =
-        ref.watch(xrayAllowedProvider) ? ref.watch(pendingXrayUploadsProvider) : 0;
+    final pendingX = ref.watch(xrayAllowedProvider)
+        ? ref.watch(pendingXrayUploadsProvider)
+        : 0;
+    final isClinicAccount =
+        ref.watch(membershipProvider).membership?.isClinicScoped == true;
+    final bookingAlertsRepository = ref.watch(bookingAlertsRepositoryProvider);
+    final bookingAuth = ref.watch(authProvider);
+    final bookingUserId = bookingAuth is SignedIn ? bookingAuth.user.uid : null;
+    final bookingEpoch = ref.watch(membershipProvider).membership?.epoch;
 
     return Container(
-      decoration:
-          const BoxDecoration(gradient: BrandColors.brandGradient),
+      decoration: const BoxDecoration(gradient: BrandColors.brandGradient),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
         children: [
@@ -479,17 +521,36 @@ class _DesktopHeader extends ConsumerWidget {
             ),
           ),
           const Spacer(),
+          if (isClinicAccount && bookingAlertsRepository != null)
+            IconButton(
+              tooltip: 'تنبيهات الحجوزات',
+              icon: const Icon(
+                Icons.notifications_active_outlined,
+                color: Color(0xFFFBBF24),
+              ),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => BookingAlertsRoute(
+                    repository: bookingAlertsRepository,
+                    userId: bookingUserId,
+                    epoch: bookingEpoch,
+                  ),
+                ),
+              ),
+            ),
           if (pendingX > 0) ...[
             IconButton(
               key: const Key('desk-pending-uploads'),
               tooltip: '$pendingX صور بانتظار الرفع',
               onPressed: () => showPendingUploadsDialog(context),
               icon: Badge(
-                label: Text('$pendingX',
-                    style: const TextStyle(fontSize: 11)),
+                label: Text('$pendingX', style: const TextStyle(fontSize: 11)),
                 backgroundColor: const Color(0xFFD97706),
-                child: const Icon(Icons.cloud_upload_rounded,
-                    color: Color(0xFFFBBF24), size: 20),
+                child: const Icon(
+                  Icons.cloud_upload_rounded,
+                  color: Color(0xFFFBBF24),
+                  size: 20,
+                ),
               ),
             ),
             const SizedBox(width: 4),
@@ -498,9 +559,7 @@ class _DesktopHeader extends ConsumerWidget {
             tooltip: 'مزامنة',
             icon: Icons.sync_rounded,
             spinning: syncUi.syncing,
-            onTap: syncUi.syncing
-                ? null
-                : () => syncNowWithProbe(context, ref),
+            onTap: syncUi.syncing ? null : () => syncNowWithProbe(context, ref),
           ),
           const SizedBox(width: 6),
           // شريحة الشهر.
@@ -512,26 +571,32 @@ class _DesktopHeader extends ConsumerWidget {
             },
             borderRadius: BorderRadius.circular(14),
             child: Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
               decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: .10),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                    color: const Color.fromRGBO(201, 162, 75, .28)),
+                  color: const Color.fromRGBO(201, 162, 75, .28),
+                ),
               ),
-              child: Row(children: [
-                const Icon(Icons.calendar_month_rounded,
-                    size: 16, color: BrandColors.goldLight),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.calendar_month_rounded,
+                    size: 16,
+                    color: BrandColors.goldLight,
+              ),
                 const SizedBox(width: 6),
                 Text(
                   month,
                   style: const TextStyle(
                       color: BrandColors.goldLight,
                       fontSize: 13,
-                      fontWeight: FontWeight.w700),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
                 ),
-              ]),
             ),
           ),
           const SizedBox(width: 6),
@@ -557,17 +622,21 @@ class _DesktopHeader extends ConsumerWidget {
               );
             },
             child: Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: .10),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                    color: const Color.fromRGBO(201, 162, 75, .28)),
+                  color: const Color.fromRGBO(201, 162, 75, .28),
+                ),
               ),
-              child: Row(children: [
-                const Icon(Icons.settings_rounded,
-                    size: 18, color: BrandColors.goldLight),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.settings_rounded,
+                    size: 18,
+                    color: BrandColors.goldLight,
+              ),
                 const SizedBox(width: 6),
                 Text(
                   staffU == null
@@ -578,9 +647,11 @@ class _DesktopHeader extends ConsumerWidget {
                   style: const TextStyle(
                       color: BrandColors.goldLight,
                       fontSize: 12.5,
-                      fontWeight: FontWeight.w700),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
                 ),
-              ]),
             ),
           ),
         ],
@@ -623,7 +694,9 @@ class _HdrBtn extends StatelessWidget {
                       width: 15,
                       height: 15,
                       child: CircularProgressIndicator(
-                          strokeWidth: 2, color: BrandColors.goldLight),
+                        strokeWidth: 2,
+                        color: BrandColors.goldLight,
+                      ),
                     ),
                   )
                 : Icon(icon, size: 18, color: BrandColors.goldLight),
@@ -725,10 +798,13 @@ class _DesktopSidebar extends ConsumerWidget {
                         onTap: onNewVisit,
                         child: Padding(
                           padding: EdgeInsets.symmetric(
-                              horizontal: collapsed ? 0 : 10, vertical: 10),
+                          horizontal: collapsed ? 0 : 10,
+                          vertical: 10,
+                        ),
                           child: Row(
-                            mainAxisSize:
-                                collapsed ? MainAxisSize.min : MainAxisSize.max,
+                          mainAxisSize: collapsed
+                              ? MainAxisSize.min
+                              : MainAxisSize.max,
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Container(
@@ -738,8 +814,12 @@ class _DesktopSidebar extends ConsumerWidget {
                                   color: const Color.fromRGBO(217, 180, 92, .22),
                                   shape: BoxShape.circle,
                                   border: Border.all(
-                                    color:
-                                        const Color.fromRGBO(217, 180, 92, .45),
+                                  color: const Color.fromRGBO(
+                                    217,
+                                    180,
+                                    92,
+                                    .45,
+                                  ),
                                     width: .8,
                                   ),
                                 ),
@@ -773,21 +853,28 @@ class _DesktopSidebar extends ConsumerWidget {
                                   const SizedBox(width: 4),
                                   Container(
                                     padding: const EdgeInsets.symmetric(
-                                        horizontal: 5, vertical: 2),
+                                    horizontal: 5,
+                                    vertical: 2,
+                                  ),
                                     decoration: BoxDecoration(
                                       color: Colors.white.withValues(alpha: .12),
                                       borderRadius: BorderRadius.circular(6),
                                       border: Border.all(
                                         color: const Color.fromRGBO(
-                                            217, 180, 92, .30),
+                                        217,
+                                        180,
+                                        92,
+                                        .30,
+                                      ),
                                         width: .7,
                                       ),
                                     ),
                                     child: Text(
                                       'Ctrl+N',
                                       style: TextStyle(
-                                        color:
-                                            Colors.white.withValues(alpha: .78),
+                                      color: Colors.white.withValues(
+                                        alpha: .78,
+                                      ),
                                         fontSize: 9.5,
                                         fontWeight: FontWeight.w700,
                                       ),
@@ -822,8 +909,11 @@ class _DesktopSidebar extends ConsumerWidget {
                   // مستمع لوحة مفاتيح عام قد يلوّث نموذجاً مالياً مفتوحاً.
                   if (tabs[i].id == 'clinics')
                     _SidebarItem(
-                      tab: const DesktopTab('scan-usb', 'قارئ الباركود',
-                          Icons.qr_code_scanner_rounded),
+                    tab: const DesktopTab(
+                      'scan-usb',
+                      'قارئ الباركود',
+                      Icons.qr_code_scanner_rounded,
+                    ),
                       active: false,
                       collapsed: collapsed,
                       shortcutHint: 'Ctrl+Shift+B',
@@ -841,7 +931,8 @@ class _DesktopSidebar extends ConsumerWidget {
                 ref,
                 'sidebarCollapsed',
                 ref.read(desktopPrefsProvider)['sidebarCollapsed'] != true,
-                immediate: true),
+            immediate: true,
+          ),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Row(
@@ -857,11 +948,12 @@ class _DesktopSidebar extends ConsumerWidget {
                   if (!collapsed) ...[
                     const SizedBox(width: 6),
                     Flexible(
-                      child: Text('طي الشريط',
+                    child: Text(
+                      'طي الشريط',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 11.5, color: BrandColors.mut2)),
+                      style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
+                    ),
                     ),
                   ],
                 ],
@@ -907,8 +999,7 @@ class _SidebarItemState extends State<_SidebarItem> {
         child: Container(
           height: 44,
           margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          padding: EdgeInsets.symmetric(
-              horizontal: widget.collapsed ? 0 : 10),
+          padding: EdgeInsets.symmetric(horizontal: widget.collapsed ? 0 : 10),
           decoration: BoxDecoration(
             color: active
                 ? BrandColors.brand.withValues(alpha: .08)
@@ -918,8 +1009,8 @@ class _SidebarItemState extends State<_SidebarItem> {
             borderRadius: BorderRadius.circular(10),
             border: active
                 ? Border(
-                    right: BorderSide(
-                        color: _DesktopSidebar._gold, width: 3))
+                    right: BorderSide(color: _DesktopSidebar._gold, width: 3),
+                  )
                 : null,
           ),
           child: Row(
@@ -929,18 +1020,19 @@ class _SidebarItemState extends State<_SidebarItem> {
             children: [
               Container(
                 decoration: active
-                    ? const BoxDecoration(boxShadow: [
+                    ? const BoxDecoration(
+                        boxShadow: [
                         BoxShadow(
                             color: Color.fromRGBO(201, 162, 75, .4),
-                            blurRadius: 8),
-                      ])
+                            blurRadius: 8,
+                          ),
+                        ],
+                      )
                     : null,
                 child: Icon(
                   widget.tab.icon,
                   size: 21,
-                  color: active
-                      ? _DesktopSidebar._gold
-                      : BrandColors.mut,
+                  color: active ? _DesktopSidebar._gold : BrandColors.mut,
                 ),
               ),
               if (!widget.collapsed) ...[
@@ -952,11 +1044,8 @@ class _SidebarItemState extends State<_SidebarItem> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 13,
-                      fontWeight:
-                          active ? FontWeight.w800 : FontWeight.w600,
-                      color: active
-                          ? BrandColors.brandText
-                          : BrandColors.mut,
+                      fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                      color: active ? BrandColors.brandText : BrandColors.mut,
                     ),
                   ),
                 ),
@@ -964,8 +1053,7 @@ class _SidebarItemState extends State<_SidebarItem> {
                   Text(
                     widget.shortcutHint!,
                     textDirection: TextDirection.ltr,
-                    style: TextStyle(
-                        fontSize: 9.5, color: BrandColors.faint),
+                    style: TextStyle(fontSize: 9.5, color: BrandColors.faint),
                   ),
               ],
             ],

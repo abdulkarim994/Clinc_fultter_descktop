@@ -26,6 +26,7 @@
 ///  ولا يُمسّ أي شيء على Supabase إطلاقاً — المسح محليٌّ بحت.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -37,6 +38,7 @@ import '../../data/sync/db_sync.dart' show getDirtyRows, getMetaJson;
 import '../../data/sync/entities.dart' show syncEntities;
 import '../../data/sync/error_push.dart' show kErrorPushMarkerKey;
 import '../../data/sync/push.dart' show quarantineKey;
+import '../../data/cloud/membership_transport.dart' show Membership;
 
 /// علامة «مسحٌ جارٍ» في metadata — تُكتب قبل المسح وتُزال بعد اكتماله.
 const kWipePendingKey = 'account.wipe_pending';
@@ -72,6 +74,111 @@ const Set<String> kDeviceMetaKeys = {
 /// والمؤقتات/المخابئ (نفس قائمة الخروج المصنعي لسطح المكتب).
 const List<String> kAccountDirs = ['xray_images', 'exports', 'tmp', 'cache'];
 
+/// Remove local rows and pending writes that a clinic account can no longer
+/// access after an epoch/assignment change. Owner accounts are deliberately
+/// untouched. Appointments and queue remain available only for assigned
+/// clinics. Sensitive projections are refetched under the new server flags.
+void purgeClinicPermissionData(
+  LocalDb db, {
+  required String dataDir,
+  required Membership membership,
+}) {
+  if (!membership.isClinicScoped) return;
+  final allowed = membership.clinics.map((c) => c.trim()).toSet();
+  final tables = accountTablesOf(db).toSet();
+  db.transaction(() {
+    // Refetch every sensitive projection: a newly hidden finance field may be
+    // embedded in records/prosthetics JSON, FTS, audit/conflict logs or snapshots.
+    // Keeping a partially redacted old row would merge hidden keys back in.
+    for (final table in tables) {
+      if (const {
+        'sync_meta',
+        'sync_queue',
+        'appointments',
+        'queue_patients',
+        'settings',
+      }.contains(table)) {
+        continue;
+      }
+      db.execute('DELETE FROM "$table"');
+    }
+    for (final table in const ['appointments', 'queue_patients']) {
+      final marks = List.filled(allowed.length, '?').join(',');
+      db.execute(
+        allowed.isEmpty
+            ? 'DELETE FROM "$table"'
+            : 'DELETE FROM "$table" WHERE COALESCE(TRIM(clinic), \'\') NOT IN ($marks)',
+        allowed.toList(),
+      );
+    }
+    // Preserve only minimal booking configuration. The refreshed server probe
+    // supplies permitted fields; staff, rates and medical maps are not retained.
+    // `app.config` is an older aggregate row still used by some installations
+    // to render the clinic picker before the first sync, so keep a sanitized
+    // copy of its booking-only fields and evict every other settings row.
+    final appConfig = db.queryFirst('SELECT value FROM settings WHERE id = ?', [
+      'app.config',
+    ]);
+    db.execute(
+      "DELETE FROM settings WHERE id <> 'app.config' "
+      "AND id <> 'cfg:s:bookingSystem' "
+      "AND id NOT LIKE 'cfg:l:clinics:%'",
+    );
+    final rawConfig = appConfig?['value'];
+    if (rawConfig is String) {
+      try {
+        final decoded = jsonDecode(rawConfig);
+        if (decoded is Map) {
+          final minimal = <String, Object?>{
+            if (decoded['clinics'] is List) 'clinics': decoded['clinics'],
+            if (decoded['bookingSystem'] != null)
+              'bookingSystem': decoded['bookingSystem'],
+          };
+          final encoded = jsonEncode(minimal);
+          db.execute(
+            'UPDATE settings SET value = ?, data = ?, _dirty = 0, '
+            '_deleted = 0 WHERE id = ?',
+            [encoded, encoded, 'app.config'],
+          );
+        }
+      } catch (_) {
+        // A malformed legacy aggregate is safer removed than retained.
+        db.execute("DELETE FROM settings WHERE id = 'app.config'");
+      }
+    }
+    db.execute(
+      "DELETE FROM sync_queue WHERE table_name NOT IN ('appointments','queue_patients') "
+      "OR action IN ('delete','remove') "
+      "OR (table_name='appointments' AND record_id NOT IN (SELECT id FROM appointments)) "
+      "OR (table_name='queue_patients' AND record_id NOT IN (SELECT id FROM queue_patients))",
+    );
+    // Reset cursors, section/range coverage, quarantine and shadow rows so the
+    // next sync repopulates precisely the server-authorized projection.
+    db.execute(
+      "DELETE FROM sync_meta WHERE key NOT LIKE 'membership.%' "
+      "AND key NOT LIKE 'auth.%' AND key <> ?",
+      [kErrorPushMarkerKey],
+    );
+    db.execute(
+      "DELETE FROM metadata WHERE key LIKE 'sync.%' OR key LIKE 'xray.%' "
+      "OR key LIKE 'dental_xray%' OR key LIKE 'dental_deleted_xray%' "
+      "OR key LIKE 'dental_superseded_xray%' OR key LIKE 'patient.%' "
+      "OR key LIKE 'finance.%' OR key LIKE 'money.%'",
+    );
+  });
+  db.cfgCache = null;
+  db.cfgStamp = null;
+  db.retiredXrayCache = null;
+  db.retiredXrayStamp = null;
+  // File deletion failures propagate: the controller must keep sections closed
+  // and retry cleanup, never grant a new lease over incompletely evicted data.
+  for (final sub in kAccountDirs) {
+    final path = p.join(dataDir, sub);
+    if (sub == 'xray_images') closeVaultsIn(path);
+    final dir = Directory(path);
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  }
+}
 // ── العدّ ───────────────────────────────────────────────────────────────────
 
 /// ما لم يُرفع بعد. كله يمنع الخروج والتبديل.
@@ -157,23 +264,32 @@ PendingCounts _count(LocalDb db, bool Function(Row row) include) {
     // صورٌ لم تُرفع (نفس شرط `getPendingUploads` بلا عبارة المالك — المالك
     // يُفحص بـ[include] نفسه كي يتّسق العدّان).
     for (final r in db.query(
-        'SELECT owner_uid FROM xrays '
-        "WHERE IFNULL(_deleted, 0) = 0 AND upload_status = 'pending'")) {
+      'SELECT owner_uid FROM xrays '
+      "WHERE IFNULL(_deleted, 0) = 0 AND upload_status = 'pending'",
+    )) {
       if (include(r)) uploads++;
     }
-  } catch (_) {/* جدولٌ غائب في نسخةٍ أقدم */}
+  } catch (_) {
+    /* جدولٌ غائب في نسخةٍ أقدم */
+  }
   try {
     // طابور الرفع القديم (عهد Vue) — لا يكتبه تطبيق Flutter، لكن ما بقي فيه
     // غير مرفوع يُعدّ احتياطاً. بلا عمود مالك — يُعامَل كصفٍّ بلا مالك.
     if (include(const {'owner_uid': null})) {
       final r = db.queryFirst(
-          'SELECT COUNT(*) AS n FROM pending_uploads '
-          "WHERE IFNULL(status, 'pending') NOT IN ('uploaded', 'done')");
+        'SELECT COUNT(*) AS n FROM pending_uploads '
+        "WHERE IFNULL(status, 'pending') NOT IN ('uploaded', 'done')",
+      );
       uploads += ((r?['n'] as num?) ?? 0).toInt();
     }
-  } catch (_) {/* اختياري */}
+  } catch (_) {
+    /* اختياري */
+  }
   return PendingCounts(
-      dirty: dirty, quarantined: quarantined, uploads: uploads);
+    dirty: dirty,
+    quarantined: quarantined,
+    uploads: uploads,
+  );
 }
 
 /// كل ما لم يُرفع على هذا الجهاز (أياً كان مالكه).
@@ -182,8 +298,11 @@ PendingCounts countAccountPending(LocalDb db) => _count(db, (_) => true);
 /// ما لم يُرفع **ولا يخصّ** [uid]: صفوفٌ متسخة بمالكٍ آخر، وبلا مالك إن
 /// [includeOwnerless] (دخولٌ جديد بلا استمرارية جلسة). يحرس مسار «آخر حساب
 /// مجهول» فلا يُدفع عملُ حسابٍ آخر تحت هذا الحساب ولا يُحذف.
-PendingCounts countForeignPending(LocalDb db, String uid,
-    {bool includeOwnerless = true}) {
+PendingCounts countForeignPending(
+  LocalDb db,
+  String uid, {
+  bool includeOwnerless = true,
+}) {
   return _count(db, (row) {
     final o = '${row['owner_uid'] ?? ''}';
     if (o.isEmpty) return includeOwnerless;
@@ -215,8 +334,9 @@ class AccountWipeReport {
 
 bool hasPendingAccountWipe(LocalDb db) {
   try {
-    return db.queryFirst(
-            'SELECT 1 AS x FROM metadata WHERE key = ?', [kWipePendingKey]) !=
+    return db.queryFirst('SELECT 1 AS x FROM metadata WHERE key = ?', [
+          kWipePendingKey,
+        ]) !=
         null;
   } catch (_) {
     return false;
@@ -234,7 +354,9 @@ void markAccountWipePending(LocalDb db) {
 void clearAccountWipeMarker(LocalDb db) {
   try {
     db.execute('DELETE FROM metadata WHERE key = ?', [kWipePendingKey]);
-  } catch (_) {/* best-effort */}
+  } catch (_) {
+    /* best-effort */
+  }
 }
 
 /// جداول بيانات الحساب في القاعدة الحيّة: كل جدولٍ عادي أو افتراضي (FTS)
@@ -246,7 +368,8 @@ void clearAccountWipeMarker(LocalDb db) {
 /// ما فات `wipeAllAccountData` (audit_events · merge_log · فهارس البحث).
 List<String> accountTablesOf(LocalDb db) {
   final rows = db.query(
-      "SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name");
+    "SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name",
+  );
   final virtuals = <String>{
     for (final r in rows)
       if ('${r['sql'] ?? ''}'.toUpperCase().contains('VIRTUAL TABLE'))
@@ -299,8 +422,9 @@ AccountWipeReport wipeAccountLocalData(
           if (t == 'sync_meta') {
             // علامة رفع سجل الأعطال جهازيةٌ (الملف نفسه يبقى) — ما عداها
             // مؤشرٌ وحجرٌ ومحاولاتٌ وظلال تخصّ الحساب.
-            db.execute(
-                'DELETE FROM sync_meta WHERE key <> ?', [kErrorPushMarkerKey]);
+            db.execute('DELETE FROM sync_meta WHERE key <> ?', [
+              kErrorPushMarkerKey,
+            ]);
           } else {
             db.execute('DELETE FROM "$t"');
           }
@@ -346,18 +470,25 @@ AccountWipeReport wipeAccountLocalData(
   // ── ٤) تفريغ WAL كي لا تبقى صفحاتٌ ممسوحة في ملفه (تحوّط) ──
   try {
     db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
-  } catch (_) {/* قاعدة في الذاكرة أو بلا WAL */}
+  } catch (_) {
+    /* قاعدة في الذاكرة أو بلا WAL */
+  }
 
   if (errors.isEmpty && clearMarkerWhenDone) clearAccountWipeMarker(db);
   return AccountWipeReport(
-      tablesCleared: cleared, dirsDeleted: dirs, errors: errors);
+    tablesCleared: cleared,
+    dirsDeleted: dirs,
+    errors: errors,
+  );
 }
 
 /// إقلاعٌ وجد علامة مسحٍ انقطع ⇒ يُتمّه قبل فتح بيانات الحساب. يعيد `null`
 /// إن لم تكن علامة. وإن وُجد معلّقٌ (لا يُفترض — العلامة لا تُكتب إلا بعد
 /// بوابةٍ نظيفة) تُزال العلامة **ولا يُحذف شيء**: البيانات أولى من الإتمام.
-AccountWipeReport? resumePendingAccountWipe(LocalDb db,
-    {required String dataDir}) {
+AccountWipeReport? resumePendingAccountWipe(
+  LocalDb db, {
+  required String dataDir,
+}) {
   if (!hasPendingAccountWipe(db)) return null;
   final report = wipeAccountLocalData(db, dataDir: dataDir);
   if (report.blocked) clearAccountWipeMarker(db);

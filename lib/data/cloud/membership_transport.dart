@@ -17,6 +17,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'clinic_permissions.dart';
+
 /// رمز الخادم الحرفي لعضوٍ أُوقف حسابه.
 const String kMembershipRevokedCode = 'membership_revoked';
 
@@ -49,6 +51,17 @@ class MembershipRpcException implements Exception {
   String toString() => 'MembershipRpcException($statusCode): $message';
 }
 
+/// Raised by local write boundaries when a clinic account has no current
+/// server-backed permission for the target section.  The server remains the
+/// authority; this guard prevents forbidden edits from entering the outbox
+/// while offline.
+class ClinicPermissionDeniedException implements Exception {
+  const ClinicPermissionDeniedException(this.reason);
+  final String reason;
+  @override
+  String toString() => 'ClinicPermissionDeniedException($reason)';
+}
+
 /// هل هذا الردّ المفكوك هو ردّ «العضوية موقوفة»؟ يغطّي الشكلين:
 /// جسمُ 200 `{"error":"membership_revoked"}` (pull_changes) وجسمُ خطأ HTTP
 /// تحمل رسالتُه الرمز (استثناءٌ من `apply_changes` مثلاً).
@@ -74,7 +87,9 @@ class Membership {
     required this.lastRenewedAt,
     required this.epoch,
     required this.isOwner,
-  });
+    this.permissions = const ClinicPermissions(),
+    int? permissionEpoch,
+  }) : permissionEpoch = permissionEpoch ?? epoch;
 
   final String tenantId;
 
@@ -86,6 +101,8 @@ class Membership {
   final DateTime? lastRenewedAt;
   final int epoch;
   final bool isOwner;
+  final ClinicPermissions permissions;
+  final int permissionEpoch;
 
   bool get isMember => !isOwner;
 
@@ -94,15 +111,17 @@ class Membership {
 
   /// شكل الخادم الحرفي — يُخزَّن كما هو في sync_meta ويُقرأ بـ[parse].
   Map<String, Object?> toJson() => {
-        'tenant_id': tenantId,
-        'role': role,
-        'clinics': clinics,
-        'active': active,
-        'lease_days': leaseDays,
-        'last_renewed_at': lastRenewedAt?.toUtc().toIso8601String(),
-        'epoch': epoch,
-        'is_owner': isOwner,
-      };
+    'tenant_id': tenantId,
+    'role': role,
+    'clinics': clinics,
+    'active': active,
+    'lease_days': leaseDays,
+    'last_renewed_at': lastRenewedAt?.toUtc().toIso8601String(),
+    'epoch': epoch,
+    'is_owner': isOwner,
+    'permissions': permissions.toJson(),
+    'permission_epoch': permissionEpoch,
+  };
 
   /// يفكّ ردّ `my_membership`/`renew_membership`.
   ///   • `{"error":"membership_revoked"}` ⇒ [MembershipRevokedException].
@@ -120,7 +139,7 @@ class Membership {
     if (!isOwner && tenant.isEmpty) {
       throw const FormatException('membership payload has no tenant_id');
     }
-    final rawClinics = data['clinics'];
+    final rawClinics = data['clinics'] ?? data['clinic_ids'];
     final lease = data['lease_days'];
     final epoch = data['epoch'];
     final last = data['last_renewed_at'];
@@ -139,7 +158,33 @@ class Membership {
       lastRenewedAt: last is String ? DateTime.tryParse(last) : null,
       epoch: epoch is num ? epoch.toInt() : 0,
       isOwner: isOwner,
+      permissions: ClinicPermissions.fromJson(data['permissions'] as Map?),
+      permissionEpoch: (data['permission_epoch'] as num?)?.toInt(),
     );
+  }
+}
+
+/// Guard all local writes before they are stamped dirty. Appointments and
+/// queue remain writable for assigned clinics. Read flags never grant writes.
+void guardClinicWrite(
+  Membership m,
+  String table,
+  Map<String, Object?>? row, {
+  bool revoked = false,
+}) {
+  if (!m.isClinicScoped) return;
+  if (revoked || !m.active) {
+    throw const ClinicPermissionDeniedException('membership_revoked');
+  }
+  if (table != 'appointments' && table != 'queue_patients') {
+    throw ClinicPermissionDeniedException('read_only:$table');
+  }
+  if (row?['_deleted'] == true || '${row?['_deleted'] ?? 0}' == '1') {
+    throw const ClinicPermissionDeniedException('booking_delete_forbidden');
+  }
+  final clinic = '${row?['clinic'] ?? row?['clinic_id'] ?? ''}'.trim();
+  if (clinic.isEmpty || !m.clinics.any((c) => c.trim() == clinic)) {
+    throw const ClinicPermissionDeniedException('clinic_not_assigned');
   }
 }
 
@@ -166,7 +211,9 @@ bool membershipLeaseExpired({
 /// عضوُ admin، وغيرُ المعروف ⇒ القائمة كاملةً كما هي (السلوك القديم).
 /// المقارنة بعد تشذيب المسافات.
 List<String> filterClinicsForMembership(
-    List<String> all, Membership? membership) {
+  List<String> all,
+  Membership? membership,
+) {
   if (membership == null || !membership.isClinicScoped) return all;
   final allowed = {for (final c in membership.clinics) c.trim()};
   return [
@@ -231,7 +278,9 @@ class SupabaseMembershipTransport implements MembershipTransport {
     }
     if (res.statusCode >= 400) {
       var msg = body;
-      if (decoded is Map) msg = '${decoded['message'] ?? decoded['error'] ?? body}';
+      if (decoded is Map) {
+        msg = '${decoded['message'] ?? decoded['error'] ?? body}';
+      }
       throw MembershipRpcException(msg, statusCode: res.statusCode);
     }
     return decoded;
@@ -291,6 +340,8 @@ class FakeMembershipTransport implements MembershipTransport {
       lastRenewedAt: c.isOwner ? c.lastRenewedAt : clock().toUtc(),
       epoch: c.epoch,
       isOwner: c.isOwner,
+      permissions: c.permissions,
+      permissionEpoch: c.permissionEpoch,
     );
     return current;
   }

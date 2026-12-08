@@ -97,7 +97,9 @@ class SettingsRepository {
     }
 
     final raw = _rawValue('app.config', omitJsonPaths: const [r'$.logo']);
-    final blob = raw is Map ? Map<String, Object?>.from(raw) : <String, Object?>{};
+    final blob = raw is Map
+        ? Map<String, Object?>.from(raw)
+        : <String, Object?>{};
     // م355/ج — معرضُ الأشعة تقاعد من الإعدادات: صفوفُه تُستثنى في SQL
     // ومفاتيحُه تُنزع من الكتلة القديمة — فلا تُجمَّع آلافُ صفوفٍ لا يقرؤها
     // أحد (الجذرُ المقيس: ~2.7 صفٍّ لكل صورة في كلِّ قراءةِ إعدادات).
@@ -106,11 +108,15 @@ class SettingsRepository {
     }
     final out = assembleConfig(
       blob: blob,
-      leafRows: rowsWithPrefix(kCfgLeafPrefix,
-          exclude: const {kLogoLeafKey},
-          excludePrefixes: kRetiredConfigRowPrefixes),
-      itemRows: rowsWithPrefix(kCfgItemPrefix,
-          excludePrefixes: kRetiredConfigRowPrefixes),
+      leafRows: rowsWithPrefix(
+        kCfgLeafPrefix,
+        exclude: const {kLogoLeafKey},
+        excludePrefixes: kRetiredConfigRowPrefixes,
+      ),
+      itemRows: rowsWithPrefix(
+        kCfgItemPrefix,
+        excludePrefixes: kRetiredConfigRowPrefixes,
+      ),
     );
     db.cfgCache = out;
     db.cfgStamp = stamp;
@@ -189,10 +195,12 @@ class SettingsRepository {
   ///
   /// [exclude] — مفاتيحُ تُستبعد من القراءة نفسِها (لا بعدها): استبعادُها
   /// بعد الجلب يدفع ثمنَ التحليل كاملاً وهو الثمنُ المقصودُ تجنّبُه.
-  Map<String, CfgRow> rowsWithPrefix(String prefix,
-      {Set<String> exclude = const {},
-      // م355/ج — بادئاتٌ تُستثنى في SQL (المفاتيحُ المتقاعدة) — لا تُحمَّل أصلاً.
-      List<String> excludePrefixes = const []}) {
+  Map<String, CfgRow> rowsWithPrefix(
+    String prefix, {
+    Set<String> exclude = const {},
+    // م355/ج — بادئاتٌ تُستثنى في SQL (المفاتيحُ المتقاعدة) — لا تُحمَّل أصلاً.
+    List<String> excludePrefixes = const [],
+  }) {
     final oc = db.ownerClause();
     final notIn = exclude.isEmpty
         ? ''
@@ -211,8 +219,10 @@ class SettingsRepository {
     );
     final out = <String, CfgRow>{};
     for (final r in rows) {
-      out['${r['id']}'] =
-          CfgRow(_decode(r['value']), jsNumber(r['_deleted']) == 1);
+      out['${r['id']}'] = CfgRow(
+        _decode(r['value']),
+        jsNumber(r['_deleted']) == 1,
+      );
     }
     return out;
   }
@@ -279,11 +289,13 @@ class SettingsRepository {
     String clinicId = '',
     String? hlc,
     String? origin,
+
     /// v30 — لقطة الإعدادات التي بنت عليها الواجهة قيمتها الجديدة. تمريرها
     /// يجعل الفرق **مطابقاً لنيّة المستخدم تماماً**: يُكتب ما غيّره فقط،
     /// فلا تُرجَع قيمة قديمة فوق تعديل وصل من جهاز آخر بين القراءة والحفظ.
     Map<String, Object?>? configBase,
   }) {
+    db.guardMemberWrite?.call('settings', {'id': key});
     // م372 — الحسابُ بوضع القراءة (اشتراكٌ منتهٍ) ⇒ صدٌّ في المنفذ نفسِه.
     //
     // 🔴 **ولماذا هنا لا في `BaseRepository` وحدَه**: هذا المستودعُ **لا
@@ -362,7 +374,8 @@ class SettingsRepository {
   }
 
   bool configRemoveItem(List<String> listPath, Object? item) => softDelete(
-      '$kCfgItemPrefix${joinCfgPath(listPath)}:${encSeg(itemSlug(item))}');
+    '$kCfgItemPrefix${joinCfgPath(listPath)}:${encSeg(itemSlug(item))}',
+  );
 
   /// v29 — كل صفوف الإعدادات التي يبدأ مفتاحها ببادئة (الحيّة فقط).
   /// أساس مخزن «كل مرحلة صف مستقل»: البادئة تجمع مراحل مريض واحد.
@@ -384,25 +397,26 @@ class SettingsRepository {
   /// مرحلة حُذفت سابقاً فتعود للحياة.
   bool existsIncludingDeleted(String key) {
     final oc = db.ownerClause();
-    final row = db.queryFirst(
-      'SELECT id FROM settings WHERE id = ?${oc.sql}',
-      [key, ...oc.params],
-    );
+    final row = db.queryFirst('SELECT id FROM settings WHERE id = ?${oc.sql}', [
+      key,
+      ...oc.params,
+    ]);
     return row != null;
   }
 
   /// v29 — حذف ناعم يتزامن: شاهد قبر بساعة جديدة (الحذف يصل كل الأجهزة
   /// حتماً ولا يُبعث، بعكس «غياب عنصر من كتلة» الذي لا يمكن تمييزه).
   bool softDelete(String key, {String? hlc, String? origin}) {
+    db.guardMemberWrite?.call('settings', {'id': key, '_deleted': 1});
     // م372 — الحذفُ كتابةٌ (`_dirty = 1`) فيُصدّ كنظيره في `set`.
     if (subscriptionReadOnly(db)) throw const SubscriptionReadOnlyException();
     hlc ??= db.hlc.tick(db.deviceId);
     origin ??= db.deviceId;
     final oc = db.ownerClause();
-    final row = db.queryFirst(
-      'SELECT id FROM settings WHERE id = ?${oc.sql}',
-      [key, ...oc.params],
-    );
+    final row = db.queryFirst('SELECT id FROM settings WHERE id = ?${oc.sql}', [
+      key,
+      ...oc.params,
+    ]);
     if (row == null) {
       // لا صف محلي: نكتب شاهد القبر مباشرة كي ينتشر الحذف.
       final owner = db.getOwnerUid();

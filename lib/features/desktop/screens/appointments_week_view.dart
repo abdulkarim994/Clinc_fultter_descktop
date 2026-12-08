@@ -76,6 +76,7 @@ import '../../appointments/appointments_tab.dart'
         apptPatientDebt,
         apptRevProvider;
 import '../../patients/patients_tab.dart' show patientsRevProvider;
+import '../../notifications/owner_booking_alerts.dart';
 import '../desktop_prefs.dart' show desktopPrefsProvider, saveDesktopPref;
 import '../../../core/widgets/app_toast.dart' show showAppToast;
 
@@ -443,7 +444,15 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
       }
     }
 
-    return Column(
+    return OwnerBookingAlertsScope(
+      entity: 'appointments',
+      bookingIds: [
+        for (final row in rows)
+          if (row['_src'] != 'rec' && !jsTruthy(row['isBreak']))
+            '${row['id'] ?? ''}',
+      ],
+      revision: ref.watch(apptRevProvider),
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _WeekNav(
@@ -633,6 +642,7 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
           ),
         ),
       ],
+    ),
     );
   }
 
@@ -932,7 +942,10 @@ class _NoTimeBar extends StatelessWidget {
                           ).withValues(alpha: .3),
                         ),
                     ),
-                    child: Text(
+                    child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
                       '${a['name'] ?? '—'}'
                       '${'${a['date'] ?? ''}'.isNotEmpty ? ' · ${a['date']}' : ''}',
                       style: TextStyle(
@@ -940,6 +953,13 @@ class _NoTimeBar extends StatelessWidget {
                           fontWeight: FontWeight.w700,
                           color: BrandColors.ink,
                         ),
+                          ),
+                          if (a['_src'] != 'rec' && !jsTruthy(a['isBreak']))
+                            OwnerBookingAlertStatus(
+                              bookingId: '${a['id']}',
+                              compact: true,
+                            ),
+                        ],
                     ),
                   ),
                 ),
@@ -1614,7 +1634,12 @@ class _ApptCardWidgetState extends State<_ApptCardWidget> {
                           ),
                         ),
                       // م-مرحلة6 — كُتب محلياً ولم يُقِرّه الخادم بعد.
-                      if (apptPendingUpload(a)) ...[
+                      if (!isBreak && a['_src'] != 'rec')
+                          OwnerBookingAlertStatus(
+                            bookingId: '${a['id']}',
+                            compact: true,
+                          ),
+                        if (apptPendingUpload(a)) ...[
                         const SizedBox(width: 2),
                         // تنكمش في البطاقة الضيقة بدل تجاوز عرضها.
                         Flexible(

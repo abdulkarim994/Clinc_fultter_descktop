@@ -1,0 +1,69 @@
+{
+  "project_info": {
+    "project_number": "377268790031",
+    "firebase_url": "https://dental-app-53d29-default-rtdb.firebaseio.com",
+    "project_id": "dental-app-53d29",
+    "storage_bucket": "dental-app-53d29.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:377268790031:android:cbc377ffd91852ace6147a",
+        "android_client_info": {
+          "package_name": "com.dental.clinic"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "377268790031-fp34u96kaclm4rruq71nviimidcp3qem.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCOMk9ly6fV7RJyfqt76nuxuVlv1X_ccHs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "377268790031-fp34u96kaclm4rruq71nviimidcp3qem.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:377268790031:android:cb5752d3ae39f245e6147a",
+        "android_client_info": {
+          "package_name": "com.dental.clinic.debug"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "377268790031-fp34u96kaclm4rruq71nviimidcp3qem.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCOMk9ly6fV7RJyfqt76nuxuVlv1X_ccHs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "377268790031-fp34u96kaclm4rruq71nviimidcp3qem.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

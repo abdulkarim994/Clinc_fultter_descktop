@@ -104,10 +104,18 @@ export function assertOwnerAccess(hasTenantMembership: boolean): void {
   if (hasTenantMembership) throw new ApiError("forbidden_not_owner");
 }
 
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
 type TransactionSql = (
   strings: TemplateStringsArray,
-  ...values: unknown[]
-) => Promise<unknown>;
+  ...values: any[]
+) => unknown;
 
 export async function updateMemberPermissionsWithEpoch(
   begin: (work: (tx: TransactionSql) => Promise<void>) => Promise<unknown>,
@@ -215,7 +223,7 @@ if (import.meta.main) Deno.serve(async (req: Request): Promise<Response> => {
       act: string,
       targetUser: string | null,
       targetEmail: string | null,
-      detail: Record<string, unknown>,
+      detail: { [key: string]: JsonValue },
     ) {
       try {
         await sql`
@@ -337,7 +345,10 @@ if (import.meta.main) Deno.serve(async (req: Request): Promise<Response> => {
         if (m.role !== "clinic") throw new ApiError("invalid_role");
         const permissions = normalizeClinicPermissions(body.permissions);
         await updateMemberPermissionsWithEpoch(
-          sql.begin.bind(sql),
+          async (work) =>
+            await sql.begin((tx) =>
+              work((strings, ...values) => tx(strings, ...values))
+            ),
           m.user_id,
           caller.id,
           permissions,

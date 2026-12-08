@@ -9,7 +9,7 @@ import 'dart:io' show Directory, File, Platform;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show visibleForTesting, setEquals;
 import 'package:flutter/widgets.dart'
     show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -40,7 +40,8 @@ import '../features/auth/account_cleaner.dart'
         countForeignPending,
         hasPendingAccountWipe,
         resumePendingAccountWipe,
-        wipeAccountLocalData;
+        wipeAccountLocalData,
+        purgeClinicPermissionData;
 import '../features/auth/oauth_signin.dart';
 import '../features/auth/license_service.dart';
 import '../data/cloud/r2_client.dart';
@@ -50,6 +51,7 @@ import '../features/staff/staff_session.dart' show currentStaffProvider;
 import '../data/cloud/clinic_accounts_client.dart';
 import '../data/cloud/supabase_auth_service.dart';
 import '../data/cloud/supabase_transport.dart';
+import '../data/push/android_booking_push.dart';
 import '../data/license/clinic_access.dart';
 import '../data/db/blob_vault.dart' show closeVaultsIn;
 import '../data/db/db_boot.dart' show dbFactoryResetInProgress, kDbFileName;
@@ -95,7 +97,7 @@ import '../features/appointments/appointments_range.dart'
         apptUpcomingRowsProvider;
 import '../features/auth/auth_service.dart';
 import '../features/auth/idle_lock.dart'
-    show storeLockVerifier, clearLockVerifier;
+    show storeLockVerifier, clearLockVerifier, lockedProvider;
 import '../features/auth/pin_setup.dart' show hasPinVerifier;
 import '../features/records/tooth_notation.dart'
     show NotationSystem, notationSystemFromConfig;
@@ -322,7 +324,9 @@ final r2ClientProvider = Provider<XrayRemote?>((ref) {
         if (ref.read(membershipProvider).isMember) {
           ref.read(xrayForbiddenProvider.notifier).state = true;
         }
-      } catch (_) {/* أفضل جهد */}
+      } catch (_) {
+        /* أفضل جهد */
+      }
     },
   );
 });
@@ -393,11 +397,66 @@ final transportProvider = Provider<SyncTransport>((ref) {
   return FakeSyncServer();
 });
 
+/// Booking alert transport shared by the owner status indicators, clinic
+/// inbox and Android push registration. It follows the same refreshed session
+/// token as the sync transport and is unavailable in local/offline mode.
+final bookingAlertsTransportProvider =
+    Provider<SupabaseBookingAlertsTransport?>((ref) {
+      final cfg = ref.watch(cloudConfigProvider);
+      final auth = ref.watch(supabaseAuthProvider);
+      final session = ref.watch(authProvider);
+      if (cfg == null || auth == null || session is! SignedIn) return null;
+      return SupabaseBookingAlertsTransport(
+        baseUrl: cfg.supabaseUrl,
+        anonKey: cfg.anonKey,
+        accessToken: auth.validAccessToken,
+        expectedUserId: session.user.uid,
+        onUnauthorized: auth.forceRefresh,
+      );
+    });
+
+final bookingAlertsRepositoryProvider = Provider<BookingAlertsRepository?>(
+  (ref) => ref.watch(bookingAlertsTransportProvider),
+);
+
+/// One push lifecycle owner for the authenticated app session.
+final androidBookingPushManagerProvider = Provider<AndroidBookingPushManager>((
+  ref,
+) {
+  final manager = AndroidBookingPushManager();
+  ref.onDispose(() => unawaited(manager.dispose()));
+  return manager;
+});
+
+/// Changes when a same-user sign-in replaces and then restores push ownership.
+final bookingPushAuthRevisionProvider = StateProvider<int>((ref) => 0);
+
+/// Recheck before asynchronous booking-detail, receipt and navigation steps.
+bool bookingAlertsSessionAllowed(WidgetRef ref, String? userId, int? epoch) {
+  if (!ref.context.mounted || ref.read(lockedProvider)) return false;
+  final auth = ref.read(authProvider);
+  final membership = ref.read(membershipProvider);
+  return auth is SignedIn &&
+      auth.user.uid == userId &&
+      membership.membership?.isClinicScoped == true &&
+      membership.membership?.active == true &&
+      membership.membership?.epoch == epoch &&
+      !membership.locked &&
+      !membership.permissionLeaseExpired;
+}
+
 // ── م-عزل (المرحلة 10) — عضوية «حساب العيادة» ─────────────────────────────
 
 /// ساعة العضوية (حقنية: اختبارُ انتهاء العقد بلا ساعة حائط).
-final membershipClockProvider =
-    Provider<DateTime Function()>((ref) => DateTime.now);
+final membershipClockProvider = Provider<DateTime Function()>(
+  (ref) => DateTime.now,
+);
+
+final _membershipMonotonic = Stopwatch()..start();
+final membershipMonotonicClockProvider = Provider<Duration Function()>(
+  (ref) =>
+      () => _membershipMonotonic.elapsed,
+);
 
 /// نقل العضوية — null في الوضع المحلي (لا عضوية ⇒ سلوكٌ قديم حرفياً).
 final membershipTransportProvider = Provider<MembershipTransport?>((ref) {
@@ -430,6 +489,7 @@ class MembershipState {
     this.lastRenewedAt,
     this.revoked = false,
     this.leaseExpired = false,
+    this.permissionLeaseExpired = false,
   });
 
   /// null = غير معروفة (وضع محلي، أو لم يصل تجديدٌ بعد، أو خادمٌ بلا الدالة).
@@ -444,6 +504,10 @@ class MembershipState {
   /// عقد الإيجار انتهى (عضوٌ فقط).
   final bool leaseExpired;
 
+  /// Sensitive clinic sections require a process-scoped monotonic 15-minute
+  /// display lease. It is intentionally not persisted across restarts.
+  final bool permissionLeaseExpired;
+
   bool get isMember => membership?.isMember ?? false;
   bool get isOwner => membership?.isOwner ?? false;
 
@@ -453,11 +517,17 @@ class MembershipState {
 
 class MembershipController extends Notifier<MembershipState> {
   DateTime? _lastAttemptAt;
+  Duration? _permissionGrantedAt;
+
+  static const permissionLease = Duration(minutes: 15);
 
   DateTime _now() => ref.read(membershipClockProvider)();
 
   @override
   MembershipState build() {
+    // A restart invalidates the monotonic lease. The persisted membership is
+    // metadata only; sensitive sections stay closed until an online renewal.
+    _permissionGrantedAt = null;
     Membership? m;
     DateTime? last;
     var revoked = false;
@@ -467,7 +537,9 @@ class MembershipController extends Notifier<MembershipState> {
       if (raw is String && raw.isNotEmpty) {
         m = Membership.parse(jsonDecode(raw));
       }
-      final ms = int.tryParse('${getMetaValue(db, kMembershipRenewedKey) ?? ''}');
+      final ms = int.tryParse(
+        '${getMetaValue(db, kMembershipRenewedKey) ?? ''}',
+      );
       if (ms != null) last = DateTime.fromMillisecondsSinceEpoch(ms);
       revoked = '${getMetaValue(db, kMembershipRevokedKey) ?? ''}' == '1';
     } catch (_) {
@@ -476,14 +548,26 @@ class MembershipController extends Notifier<MembershipState> {
     return _compose(m, last, revoked);
   }
 
-  MembershipState _compose(Membership? m, DateTime? last, bool revoked) =>
-      MembershipState(
-        membership: m,
-        lastRenewedAt: last,
-        revoked: revoked,
-        leaseExpired: m != null &&
-            membershipLeaseExpired(membership: m, lastRenewed: last, now: _now()),
-      );
+  MembershipState _compose(Membership? m, DateTime? last, bool revoked) {
+    final mono = ref.read(membershipMonotonicClockProvider)();
+    final permissionExpired =
+        m != null &&
+        m.isClinicScoped &&
+        (_permissionGrantedAt == null ||
+            mono - _permissionGrantedAt! >= permissionLease);
+    ref.read(localDbProvider).guardMemberWrite = m == null
+        ? null
+        : (table, row) => guardClinicWrite(m, table, row, revoked: revoked);
+    return MembershipState(
+      membership: m,
+      lastRenewedAt: last,
+      revoked: revoked,
+      leaseExpired:
+          m != null &&
+          membershipLeaseExpired(membership: m, lastRenewed: last, now: _now()),
+      permissionLeaseExpired: permissionExpired,
+    );
+  }
 
   /// يعيد حساب انتهاء العقد بالساعة الحالية (مؤقّتٌ دوري في الصدفة).
   void recompute() {
@@ -494,7 +578,9 @@ class MembershipController extends Notifier<MembershipState> {
   void markRevoked() {
     try {
       setMetaValue(ref.read(localDbProvider), kMembershipRevokedKey, '1');
-    } catch (_) {/* أفضل جهد */}
+    } catch (_) {
+      /* أفضل جهد */
+    }
     state = _compose(state.membership, state.lastRenewedAt, true);
   }
 
@@ -507,7 +593,14 @@ class MembershipController extends Notifier<MembershipState> {
     final now = _now();
     if (!force) {
       final last = state.lastRenewedAt;
-      if (state.membership != null &&
+      final permissionDue =
+          state.membership?.isClinicScoped == true &&
+          (_permissionGrantedAt == null ||
+              ref.read(membershipMonotonicClockProvider)() -
+                      _permissionGrantedAt! >=
+                  permissionLease);
+      if (!permissionDue &&
+          state.membership != null &&
           last != null &&
           now.difference(last) < kMembershipRenewEvery) {
         return false;
@@ -539,13 +632,58 @@ class MembershipController extends Notifier<MembershipState> {
       markRevoked();
       return false;
     }
+    final previous = state.membership;
+    final changed =
+        m.isClinicScoped &&
+        (previous == null ||
+            previous.permissionEpoch != m.permissionEpoch ||
+            previous.epoch != m.epoch ||
+            previous.tenantId != m.tenantId ||
+            previous.role != m.role ||
+            !setEquals(previous.clinics.toSet(), m.clinics.toSet()) ||
+            jsonEncode(previous.permissions.toJson()) !=
+                jsonEncode(m.permissions.toJson()));
+    if (changed) {
+      // Bump before deleting so outstanding range/history responses from the
+      // old permission epoch cannot repopulate the cleared database.
+      ref.read(accountEpochProvider.notifier).state = bumpAccountEpoch();
+      try {
+        purgeClinicPermissionData(
+          db,
+          dataDir: ref.read(dbDirProvider),
+          membership: m,
+        );
+      } catch (e, st) {
+        _permissionGrantedAt = null;
+        recompute();
+        recordError(e, st, context: 'clinic-permission-cleanup');
+        return false;
+      }
+      ref.invalidate(patientSearchProvider);
+      ref.invalidate(openClinicProvider);
+      ref.invalidate(addVisitDraftProvider);
+      ref.invalidate(followUpDraftProvider);
+      ref.invalidate(apptPhoneRangeRowsProvider);
+      ref.invalidate(apptUpcomingRowsProvider);
+      ref.invalidate(apptRangeFetcherProvider);
+      ref.read(configRevProvider.notifier).state++;
+      ref.read(patientsRevProvider.notifier).state++;
+      ref.read(financeRevProvider.notifier).state++;
+      ref.read(apptRevProvider.notifier).state++;
+      ref.read(queueRevProvider.notifier).state++;
+      ref.read(xrayVersionProvider.notifier).state++;
+    }
+    _permissionGrantedAt = ref.read(membershipMonotonicClockProvider)();
     final nowMs = now.millisecondsSinceEpoch;
     try {
       setMetaValue(db, kMembershipCacheKey, jsonEncode(m.toJson()));
       setMetaValue(db, kMembershipRenewedKey, '$nowMs');
       setMetaValue(db, kMembershipRevokedKey, '');
-    } catch (_) {/* أفضل جهد */}
+    } catch (_) {
+      /* أفضل جهد */
+    }
     state = _compose(m, now, false);
+    if (changed) db.kickSync();
     return true;
   }
 
@@ -560,7 +698,9 @@ class MembershipController extends Notifier<MembershipState> {
         if (ref.exists(syncEngineProvider)) {
           ref.read(syncEngineProvider).resumeAfterReactivation();
         }
-      } catch (_) {/* محرّك غير جاهز */}
+      } catch (_) {
+        /* محرّك غير جاهز */
+      }
     }
     return ok && !state.locked;
   }
@@ -575,8 +715,61 @@ class MembershipController extends Notifier<MembershipState> {
 /// عضوية حساب العيادة — حسابيةُ الحساب (تُبطَل مع بيانات الحساب).
 final membershipProvider =
     NotifierProvider<MembershipController, MembershipState>(
-  MembershipController.new,
-);
+      MembershipController.new,
+    );
+
+enum ClinicSection { patientsRecords, xrays, finance, inventory }
+
+/// Local clinic read access. A flag in the persisted membership never restores
+/// a process lease. Xrays stay closed until the external R2 gate is deployed.
+final clinicSectionAllowedProvider = Provider.family<bool, ClinicSection>((
+  ref,
+  section,
+) {
+  final state = ref.watch(membershipProvider);
+  final m = state.membership;
+  if (m == null) return ref.watch(cloudConfigProvider) == null;
+  if (!m.isClinicScoped) return !state.locked;
+  if (state.locked || state.permissionLeaseExpired) return false;
+  return switch (section) {
+    ClinicSection.patientsRecords => m.permissions.patientsRecords,
+    ClinicSection.finance => m.permissions.finance,
+    // Inventory has no implementation in this release.
+    ClinicSection.xrays || ClinicSection.inventory => false,
+  };
+});
+
+/// Clinical, financial and configuration edits are owner/admin operations.
+/// Booking editors use their assigned-clinic repository guard instead.
+final clinicMutationAllowedProvider = Provider<bool>((ref) {
+  final state = ref.watch(membershipProvider);
+  if (state.membership == null) return ref.watch(cloudConfigProvider) == null;
+  return state.membership?.isClinicScoped != true && !state.locked;
+});
+
+/// Shared phone/desktop destination contract. Daily income/home combines
+/// clinical and money data, so clinic accounts start on their bookings.
+final clinicDestinationAllowedProvider = Provider.family<bool, String>((
+  ref,
+  id,
+) {
+  final m = ref.watch(membershipProvider).membership;
+  if (m?.isClinicScoped != true) {
+    return m != null ||
+        ref.watch(cloudConfigProvider) == null ||
+        id == 'calendar';
+  }
+  return switch (id) {
+    'calendar' => true,
+    'clinics' => ref.watch(
+      clinicSectionAllowedProvider(ClinicSection.patientsRecords),
+    ),
+    'finance' || 'treasury' || 'debts' || 'expenses' => ref.watch(
+      clinicSectionAllowedProvider(ClinicSection.finance),
+    ),
+    _ => false,
+  };
+});
 
 /// م-عزل — هل يظهر قسم «حسابات العيادات»؟ للمالك المؤكَّد وحده (يُخفى عن كل
 /// عضو، وعن الوضع المحلي، وعن من لم تُعرف عضويتُه بعد — فشلٌ آمن).
@@ -617,9 +810,9 @@ final licenseServiceProvider = Provider<LicenseService>((ref) {
   return LicenseService(
     ref.watch(localDbProvider),
     cloud: t is LicenseTransport ? t as LicenseTransport : null,
-  // م355/ج-2 — النسخةُ الحقيقيةُ المثبَّتة (كانت `kAppStage` المجمَّدة على
-  // «v78» — فكلُّ أجهزة الخادم تقول v78 ولا يُعرف من حُدِّث). في الاختبارات
-  // (بلا `initAppVersion`) تسقط إلى `kAppStage` كما كان حرفياً.
+    // م355/ج-2 — النسخةُ الحقيقيةُ المثبَّتة (كانت `kAppStage` المجمَّدة على
+    // «v78» — فكلُّ أجهزة الخادم تقول v78 ولا يُعرف من حُدِّث). في الاختبارات
+    // (بلا `initAppVersion`) تسقط إلى `kAppStage` كما كان حرفياً.
   )..appVersion = appVersion;
 });
 
@@ -935,7 +1128,7 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   var inWindowCallback = false;
   final windowEvictor = LocalWindowEvictor(
     ref.read(reposProvider),
-        snapshots: MoneySnapshotPortAdapter.factoryFor(ref.read(reposProvider)),
+    snapshots: MoneySnapshotPortAdapter.factoryFor(ref.read(reposProvider)),
     config: () => ref.read(reposProvider).settings.assembledConfig(),
     lastSyncOk: () => engine.getEngineStatus().phase != 'error',
     pendingPush: () => engine.getEngineStatus().pending,
@@ -944,8 +1137,9 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
         inWindowCallback || engine.getEngineStatus().phase != 'running',
     // نفسُ قاعدة الشاشات (النِّسب مطفأة ⇒ 0) — مصدرٌ واحد.
     doctorPct: () => moneyDoctorPctOf(
-        ref.read(reposProvider).settings.assembledConfig(),
-        ref.read(ratesEnabledProvider)),
+      ref.read(reposProvider).settings.assembledConfig(),
+      ref.read(ratesEnabledProvider),
+    ),
     // بلا قناةِ جلبٍ لا استرجاعَ ⇒ لا إخلاء.
     canRestore: () => ref.read(apptRangeFetcherProvider) != null,
     // نبضُ كلِّ المراجع لتتحدّث الشاشاتُ المفتوحة بعد كلِّ شهرٍ مُخلى.
@@ -968,7 +1162,9 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
       inWindowCallback = true;
       try {
         await windowEvictor.onIdle();
-      } catch (_) {/* أفضلُ جهد — لا حذفَ عند الشك */} finally {
+      } catch (_) {
+        /* أفضلُ جهد — لا حذفَ عند الشك */
+      } finally {
         inWindowCallback = false;
       }
     }
@@ -1050,8 +1246,7 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     Future.microtask(() {
       try {
         ref.read(reposProvider).patients.assignMissingFileCodes(
-              fingerprint: HardwareId.raw ?? '',
-            );
+            fingerprint: HardwareId.raw ?? '');
       } catch (_) {
         /* تهيئةٌ خلفية — لا تُعطّل المزامنة */
       }
@@ -1141,7 +1336,7 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     syncAct.state = (
       rows: s.syncedTotal ?? cur.rows,
       active: active,
-      merged: merged
+      merged: merged,
     );
   });
 
@@ -1244,7 +1439,9 @@ void applyAutoSync(dynamic ref) {
         uid: auth.user.uid,
         meter: ref.read(storageMeterProvider) as StorageMeter,
       );
-    } catch (_) {/* لا يمسّ الإقلاع */}
+    } catch (_) {
+      /* لا يمسّ الإقلاع */
+    }
   }
   if (signedIn && cloud && wantAuto) {
     engine.startEngine();
@@ -1276,11 +1473,13 @@ void kickPresenceSync(dynamic ref) {
 typedef SyncActivity = ({int rows, bool active, int merged});
 
 /// R4 — تقدّمُ التمهيد الأول (null خارجه). يغذّي شريط «جارٍ تجهيز بياناتك».
-final bootstrapProgressProvider =
-    StateProvider<BootstrapProgress?>((ref) => null);
+final bootstrapProgressProvider = StateProvider<BootstrapProgress?>(
+  (ref) => null,
+);
 
-final syncActivityProvider =
-    StateProvider<SyncActivity>((ref) => (rows: 0, active: false, merged: 0));
+final syncActivityProvider = StateProvider<SyncActivity>(
+  (ref) => (rows: 0, active: false, merged: 0),
+);
 
 /// حالة مزامنة حية للواجهة (عداد المعلق + جارية الآن).
 class SyncUiState {
@@ -1375,8 +1574,11 @@ class AuthController extends Notifier<AuthState> {
         // لا يصفّي بالمالك). فلا تُستعاد الجلسة؛ والدخول التالي يصطدم
         // بالبوابة نفسها في [_handleAccountSwitch] ويرى رسالتها.
         if (ref.read(accountPendingGateProvider) &&
-            !countForeignPending(db, restored.uid, includeOwnerless: false)
-                .isClean) {
+            !countForeignPending(
+              db,
+              restored.uid,
+              includeOwnerless: false,
+            ).isClean) {
           db.setOwnerUid(null);
           _signOutServiceQuietly(service);
           justLoggedIn = false;
@@ -1402,8 +1604,10 @@ class AuthController extends Notifier<AuthState> {
     try {
       final db = ref.read(localDbProvider);
       if (!hasPendingAccountWipe(db)) return false;
-      final report =
-          resumePendingAccountWipe(db, dataDir: ref.read(dbDirProvider));
+      final report = resumePendingAccountWipe(
+        db,
+        dataDir: ref.read(dbDirProvider),
+      );
       if (report == null || report.blocked) return false;
       if (!report.clean) {
         recordError(
@@ -1595,10 +1799,39 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> login(String email, String password, bool remember) async {
-    final user = await ref
-        .read(authServiceProvider)
-        .login(email, password, remember: remember);
+    final pushPaused = await _pauseBookingPushBeforeAuthChange();
+    late final AuthUser user;
+    try {
+      user = await ref
+          .read(authServiceProvider)
+          .login(email, password, remember: remember);
+    } catch (_) {
+      _refreshBookingPushAfterAuthChange(pushPaused);
+      rethrow;
+    }
     await _guardSignIn(() => _afterSignIn(user, password));
+    _refreshBookingPushAfterAuthChange(pushPaused);
+  }
+
+  Future<bool> _pauseBookingPushBeforeAuthChange() async {
+    if (state is! SignedIn || !ref.exists(androidBookingPushManagerProvider)) {
+      return false;
+    }
+    final manager = ref.read(androidBookingPushManagerProvider);
+    if (!manager.isSupported) return false;
+    try {
+      // The current JWT belongs to this clinic account only until login swaps
+      // the Supabase session. Remove its installation before that boundary.
+      await manager.unregisterForCurrentSession();
+    } catch (_) {
+      // Best effort; all later event reads still enforce recipient membership.
+    }
+    return true;
+  }
+
+  void _refreshBookingPushAfterAuthChange(bool wasPaused) {
+    if (!wasPaused) return;
+    ref.read(bookingPushAuthRevisionProvider.notifier).state++;
   }
 
   /// م-خروج آمن — بوابةٌ منعت تبديل الحساب فتحت جلسةً للحساب الجديد عند
@@ -1660,10 +1893,18 @@ class AuthController extends Notifier<AuthState> {
     required String password,
     bool remember = true,
   }) async {
-    final user = await ref
-        .read(authServiceProvider)
-        .confirmSignup(email: email, code: code, remember: remember);
+    final pushPaused = await _pauseBookingPushBeforeAuthChange();
+    late final AuthUser user;
+    try {
+      user = await ref
+          .read(authServiceProvider)
+          .confirmSignup(email: email, code: code, remember: remember);
+    } catch (_) {
+      _refreshBookingPushAfterAuthChange(pushPaused);
+      rethrow;
+    }
     await _guardSignIn(() => _afterSignIn(user, password));
+    _refreshBookingPushAfterAuthChange(pushPaused);
   }
 
   /// م243 — إعادةُ إرسال رمز التأكيد (المهلةُ مسؤوليةُ الواجهة).
@@ -1681,7 +1922,14 @@ class AuthController extends Notifier<AuthState> {
   /// (post_login_gate/pin_setup)، والبصمة تعمل وحدها بلا مُتحقِّق
   /// (idle_lock). الرمز محليٌّ بنفس ضمانات المُتحقِّق حرفياً.
   Future<void> signInWithGoogle() async {
-    final res = await ref.read(oauthSignInProvider).signInWithGoogle();
+    final pushPaused = await _pauseBookingPushBeforeAuthChange();
+    late final OAuthResult res;
+    try {
+      res = await ref.read(oauthSignInProvider).signInWithGoogle();
+    } catch (_) {
+      _refreshBookingPushAfterAuthChange(pushPaused);
+      rethrow;
+    }
     await _guardSignIn(() {
       _handleAccountSwitch(res.uid);
       final db = ref.read(localDbProvider);
@@ -1693,6 +1941,7 @@ class AuthController extends Notifier<AuthState> {
       );
       unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
     });
+    _refreshBookingPushAfterAuthChange(pushPaused);
   }
 
   Future<void> logout() async {
@@ -1701,6 +1950,17 @@ class AuthController extends Notifier<AuthState> {
     // الفيزيائية نفسِها مهما تكرّر الخروجُ والدخولُ وإعادةُ التثبيت، ولا
     // تتحرّر إلا من لوحة التحكم (إبطالُ جهازٍ أو إعادةُ تعيين). والخادمُ
     // (هجرة 0090) جعل `release_my_device` بلا أثرٍ للنسخ القديمة أيضاً.
+    // Remove this device's push token while the clinic session is still valid.
+    try {
+      // Local/desktop logout must not initialize an unused Android service.
+      if (ref.exists(androidBookingPushManagerProvider)) {
+        await ref
+            .read(androidBookingPushManagerProvider)
+            .unregisterForCurrentSession();
+      }
+    } catch (_) {
+      /* Best effort; membership is rechecked by the sender. */
+    }
     await ref.read(authServiceProvider).logout();
     ref.read(localDbProvider).setOwnerUid(null);
     // إصلاح تبديل الحساب: إبطال خدمتَي التخزين والترخيص كي يعيد الدخول
@@ -1939,9 +2199,10 @@ final themeModeProvider = StateProvider<String>((ref) {
 final phoneGlassProvider = StateProvider<bool>((ref) {
   try {
     final db = ref.watch(localDbProvider);
-    final row = db.queryFirst('SELECT value FROM metadata WHERE key = ?', const [
-      'dental_phone_glass',
-    ]);
+    final row = db.queryFirst(
+      'SELECT value FROM metadata WHERE key = ?',
+      const ['dental_phone_glass'],
+    );
     final value = row?['value'];
     return value == true || value == 'true' || value == 'glass';
   } catch (_) {

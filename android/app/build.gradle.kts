@@ -8,6 +8,7 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
+    id("com.google.gms.google-services")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
@@ -18,6 +19,8 @@ android {
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        // Required by flutter_local_notifications, including immediate alerts.
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -64,6 +67,7 @@ android {
     //     خارج المستودع. أثر تغيير المفتاح على الترقية في PACKAGING_AR.md.
     val keystorePropertiesFile = rootProject.file("key.properties")
     val hasReleaseKey = keystorePropertiesFile.exists()
+    val hasDevKey = file("dental_dev.jks").exists()
     val keystoreProperties = Properties()
     if (hasReleaseKey) {
         FileInputStream(keystorePropertiesFile).use { stream ->
@@ -85,7 +89,9 @@ android {
         //
         // الآن يفشل البناء بصوت عالٍ إن غابت المتغيّرات — وهو السلوك نفسه
         // الذي يفرضه مسار الإصدار الحقيقي أدناه.
-        create("dentalDev") {
+        // Configuration visits every build type. Missing private development
+        // material must still allow the standard Android debug signing path.
+        if (hasDevKey) create("dentalDev") {
             storeFile = file("dental_dev.jks")
             storePassword = System.getenv("DENTAL_DEV_STORE_PASSWORD")
                 ?: throw GradleException(
@@ -120,7 +126,7 @@ android {
             // حقيقي لوظيفة «بناء أندرويد» على GitHub). بغيابه نسقط إلى توقيع
             // debug الافتراضي — يكفي غرضَ الوظيفة (إثبات الترجمة)؛ ومحلياً
             // حيث المخزن موجود تبقى البصمة الثابتة المعهودة لترقية التجربة.
-            if (file("dental_dev.jks").exists()) {
+            if (hasDevKey) {
                 signingConfig = signingConfigs.getByName("dentalDev")
             }
         }
@@ -149,7 +155,11 @@ android {
             signingConfig = when {
                 hasReleaseKey -> signingConfigs.getByName("release")
                 // تجربة بمعرّف جانبي: المفتاح التجريبي مقبول هنا.
-                isTrial -> signingConfigs.getByName("dentalDev")
+                isTrial && hasDevKey -> signingConfigs.getByName("dentalDev")
+                isTrial && wantsRelease -> throw GradleException(
+                    "لا يوجد android/app/dental_dev.jks — بناء الإصدار التجريبي " +
+                    "يتطلب مخزن التطوير الخاص، أو استخدم بناء debug."
+                )
                 // نشر حقيقي مطلوب بلا مفتاح: نفشل بصوت عالٍ لا نوقّع بمكشوف.
                 wantsRelease -> throw GradleException(
                     "لا يوجد android/key.properties — النشر الحقيقي يتطلب " +
@@ -163,6 +173,10 @@ android {
             }
         }
     }
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
 
 kotlin {

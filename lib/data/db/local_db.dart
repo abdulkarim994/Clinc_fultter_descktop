@@ -64,13 +64,17 @@ class LocalDb {
 
   /// Open (creating + migrating if needed) the clinic database at [path] and
   /// load the device id + HLC snapshot. Mirrors sqlite-core init order.
-  factory LocalDb.open(String path,
-      {bool phoneIdentityEnabled = false,
-      String? encryptionKey,
-      String? deviceIdSeed}) {
-    final db = openBootstrappedDb(path,
-        phoneIdentityEnabled: phoneIdentityEnabled,
-        encryptionKey: encryptionKey);
+  factory LocalDb.open(
+    String path, {
+    bool phoneIdentityEnabled = false,
+    String? encryptionKey,
+    String? deviceIdSeed,
+  }) {
+    final db = openBootstrappedDb(
+      path,
+      phoneIdentityEnabled: phoneIdentityEnabled,
+      encryptionKey: encryptionKey,
+    );
     final deviceId = _loadOrCreateDeviceId(db, seed: deviceIdSeed);
     final local = LocalDb._(db, deviceId);
     local._restoreHlc();
@@ -120,7 +124,9 @@ class LocalDb {
     }
     try {
       _syncKick?.call();
-    } catch (_) {/* ignore */}
+    } catch (_) {
+      /* ignore */
+    }
   }
 
   /// ينفّذ [body] ذرّياً. المعاملات تتداخل بأمان عبر SAVEPOINT، فيمكن أن
@@ -148,7 +154,9 @@ class LocalDb {
         _kickPending = false;
         try {
           _syncKick?.call();
-        } catch (_) {/* ignore */}
+        } catch (_) {
+          /* ignore */
+        }
       }
       return result;
     } catch (e) {
@@ -190,12 +198,20 @@ class LocalDb {
     return map?[table] ?? 0;
   }
 
-  static final RegExp _writeVerbRe =
-      RegExp(r'^\s*(INSERT|UPDATE|DELETE|REPLACE)\b', caseSensitive: false);
-  static final RegExp _settingsTableRe =
-      RegExp(r'\bsettings\b', caseSensitive: false);
+  static final RegExp _writeVerbRe = RegExp(
+    r'^\s*(INSERT|UPDATE|DELETE|REPLACE)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _settingsTableRe = RegExp(
+    r'\bsettings\b',
+    caseSensitive: false,
+  );
 
   String? _ownerUid;
+
+  /// Account-scoped local mutation policy, installed by the membership session.
+  /// Server-origin upserts bypass it; repositories invoke it before dirtying.
+  void Function(String table, Row? row)? guardMemberWrite;
 
   void setOwnerUid(String? uid) {
     final next = (uid == null || uid.isEmpty) ? null : uid;
@@ -220,10 +236,7 @@ class LocalDb {
   /// `+x` تساوي `x` قيمةً وتُسقط الفهرسَ فقط. انظر [ownerPredicate].
   OwnerClause ownerClause([String prefix = 'AND']) {
     if (_ownerUid == null) return (sql: '', params: const []);
-    return (
-      sql: ' $prefix ${ownerPredicate()}',
-      params: [_ownerUid],
-    );
+    return (sql: ' $prefix ${ownerPredicate()}', params: [_ownerUid]);
   }
 
   /// م469 — نصُّ شرط الحساب الوحيد في المشروع (بلا بادئة AND). [alias]
@@ -257,7 +270,9 @@ class LocalDb {
   }
 
   static ({String sql, List<String> updCols}) _buildUpsertSql(
-      String table, List<String> cols) {
+    String table,
+    List<String> cols,
+  ) {
     final placeholders = List.filled(cols.length, '?').join(', ');
     final updCols = <String>[
       for (final c in cols)
@@ -266,7 +281,8 @@ class LocalDb {
     final updates = updCols.isEmpty
         ? 'DO NOTHING'
         : 'DO UPDATE SET ${updCols.map((c) => '$c = ?').join(', ')}';
-    final sql = 'INSERT INTO $table (${cols.join(', ')}) '
+    final sql =
+        'INSERT INTO $table (${cols.join(', ')}) '
         'VALUES ($placeholders) '
         'ON CONFLICT(id) $updates';
     return (sql: sql, updCols: updCols);
@@ -292,12 +308,15 @@ class LocalDb {
   void bulkUpsert(String table, List<Row> records, List<String> columns) {
     if (records.isEmpty) return;
     transaction(() {
-      final stmts = <String,
-          ({
-            sq.PreparedStatement stmt,
-            List<String> cols,
-            List<String> updCols,
-          })>{};
+      final stmts =
+          <
+            String,
+            ({
+              sq.PreparedStatement stmt,
+              List<String> cols,
+              List<String> updCols,
+            })
+          >{};
       try {
         for (final r in records) {
           final cols = columns.where(r.containsKey).toList();
@@ -376,8 +395,9 @@ class LocalDb {
   static const _hlcMetaKey = 'hlc_state';
 
   void _restoreHlc() {
-    final row = queryFirst(
-        'SELECT value FROM metadata WHERE key = ?', const [_hlcMetaKey]);
+    final row = queryFirst('SELECT value FROM metadata WHERE key = ?', const [
+      _hlcMetaKey,
+    ]);
     final raw = row?['value'];
     if (raw is String && raw.isNotEmpty) {
       try {
@@ -386,16 +406,23 @@ class LocalDb {
           ms: (m['ms'] as num?)?.toInt() ?? 0,
           counter: (m['counter'] as num?)?.toInt() ?? 0,
         ));
-      } catch (_) {/* fresh install / corrupt snapshot — harmless */}
+      } catch (_) {
+        /* fresh install / corrupt snapshot — harmless */
+      }
     }
     hlc.setPersister((s) {
       try {
         execute(
           'INSERT OR REPLACE INTO metadata(key, value, updated_at) '
           "VALUES (?, ?, datetime('now'))",
-          [_hlcMetaKey, jsonEncode({'ms': s.ms, 'counter': s.counter})],
+          [
+            _hlcMetaKey,
+            jsonEncode({'ms': s.ms, 'counter': s.counter}),
+          ],
         );
-      } catch (_) {/* best-effort */}
+      } catch (_) {
+        /* best-effort */
+      }
     });
   }
 
@@ -404,8 +431,9 @@ class LocalDb {
   static const _deviceMetaKey = 'device_id';
 
   static String _loadOrCreateDeviceId(sq.Database db, {String? seed}) {
-    final rs = db.select(
-        'SELECT value FROM metadata WHERE key = ?', const [_deviceMetaKey]);
+    final rs = db.select('SELECT value FROM metadata WHERE key = ?', const [
+      _deviceMetaKey,
+    ]);
     if (rs.isNotEmpty) {
       final v = rs.first['value'];
       if (v is String && v.isNotEmpty) return v;
@@ -470,7 +498,9 @@ Row parseRowDataInPlace(Row row) {
       if (parsed is Map<String, dynamic>) {
         row.addAll(parsed);
       }
-    } catch (_) {/* keep raw */}
+    } catch (_) {
+      /* keep raw */
+    }
   }
   row.remove('_deleted');
   return row;

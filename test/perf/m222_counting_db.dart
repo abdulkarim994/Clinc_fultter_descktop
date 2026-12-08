@@ -24,6 +24,13 @@ class CountingDb implements LocalDb {
   CountingDb(this._inner);
   final LocalDb _inner;
 
+  @override
+  void Function(String table, Row? row)? get guardMemberWrite =>
+      _inner.guardMemberWrite;
+  @override
+  set guardMemberWrite(void Function(String table, Row? row)? guard) =>
+      _inner.guardMemberWrite = guard;
+
   /// عدّاداتٌ تُصفَّر بين قياسٍ وآخر.
   int queries = 0;
   int rowsRead = 0;

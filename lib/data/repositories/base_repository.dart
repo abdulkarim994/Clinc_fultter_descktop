@@ -699,6 +699,14 @@ class BaseRepository {
   /// Bulk insert/update records (one transaction).
   void bulkUpsert(List<Row> records) {
     if (records.isEmpty) return;
+    for (final r in records) {
+      if (r['id'] != null && r['id'] != '') {
+        // Bulk imports are still local writes. Keep the same membership
+        // boundary as single-row upserts so offline clinic writes cannot
+        // bypass the outbox guard through an import path.
+        db.guardMemberWrite?.call(tableName, r);
+      }
+    }
     final rows = [
       for (final r in records)
         if (r['id'] != null && r['id'] != '')
@@ -719,6 +727,7 @@ class BaseRepository {
   void delete(String id) {
     if (id.isEmpty) return;
     final existing = getById(id);
+    db.guardMemberWrite?.call(tableName, {...?existing, '_deleted': 1});
     // م372 — الحسابُ كلُّه قراءةٌ فقط: الحذفُ كتابةٌ فيُصدّ. ويسري على
     // `settings` وعلى الصفوف التي لا عيادةَ لها — وهو ما لا يغطّيه حارسُ
     // العيادة أدناه.
@@ -803,6 +812,7 @@ class BaseRepository {
   void upsertLocal(Row record, {Row? base}) {
     final id = record['id'];
     if (id == null || id == '') return;
+    db.guardMemberWrite?.call(tableName, record);
     // م372 — الحسابُ كلُّه قراءةٌ فقط (اشتراكٌ منتهٍ) ⇒ صدٌّ **قبل** حساب
     // العيادة. ولماذا لا يكفي حارسُ العيادة أدناه: هو يُعفي صفوفَ
     // `settings` ويُعفي كلَّ صفٍّ لا عيادةَ له — وقرارُ المالك أنّ
@@ -813,10 +823,9 @@ class BaseRepository {
     // الصف المخزَّن — فلا يُنقَل صفٌّ خارج عيادةٍ مقروءة ولا إليها.
     _guardClinicWritable(record);
     // قراءةُ الصفِّ المخزَّن مرّةً واحدةً (تشمل المحذوف) بدل 4 استعلاماتٍ متكررة.
-    final raw = db.queryFirst(
-      'SELECT * FROM $tableName WHERE id = ? LIMIT 1',
-      ['$id'],
-    );
+    final raw = db.queryFirst('SELECT * FROM $tableName WHERE id = ? LIMIT 1', [
+      '$id',
+    ]);
     final rawDeleted = '${raw?['_deleted'] ?? 0}' == '1';
     final owner = db.getOwnerUid();
     final rawOwner = raw?['owner_uid'];
@@ -826,6 +835,7 @@ class BaseRepository {
         ? parseRowDataInPlace(Map<String, Object?>.from(raw))
         : null;
     _guardClinicWritable(storedLive);
+    if (storedLive != null) db.guardMemberWrite?.call(tableName, storedLive);
     var record0 = record;
     if (base != null && storedLive != null) {
       record0 = mergeIntentRow(

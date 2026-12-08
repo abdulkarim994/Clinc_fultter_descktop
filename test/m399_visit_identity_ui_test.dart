@@ -118,6 +118,8 @@ class _Settings implements SettingsRepository {
 }
 
 class _Db implements LocalDb {
+  @override
+  void Function(String table, Row? row)? guardMemberWrite;
   int _depth = 0;
   @override
   bool get isInTransaction => _depth > 0;

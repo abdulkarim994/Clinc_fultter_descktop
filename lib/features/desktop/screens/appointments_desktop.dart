@@ -27,6 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/providers.dart';
+import '../../notifications/owner_booking_alerts.dart';
 // م212 — تنبيهُ العيادة المحميّة الموحّد (مصدرُه م210).
 import '../../settings/readonly_notice.dart'
     show blockedByReadOnly, showReadOnlyClinicNotice;
@@ -1284,7 +1285,18 @@ class _DesktopAppointmentsScreenState
             ),
           );
 
-    return DesktopSplitView(
+    return OwnerBookingAlertsScope(
+      entity: 'appointments',
+      bookingIds: [
+        for (final row in appts)
+          if (row['_src'] != 'rec' && !isBreakRow(row)) '${row['id'] ?? ''}',
+        if (selected != null &&
+            selected['_src'] != 'rec' &&
+            !isBreakRow(selected))
+          '${selected['id'] ?? ''}',
+      ],
+      revision: ref.watch(apptRevProvider),
+      child: DesktopSplitView(
       id: 'appointments',
       emptyIcon: Icons.event_note_rounded,
       emptyTitle: 'اختر موعداً لعرض التفاصيل',
@@ -1292,6 +1304,7 @@ class _DesktopAppointmentsScreenState
       masterWidth: 440,
       master: master,
       detail: detailWidget,
+      ),
     );
   }
 }
@@ -1909,7 +1922,9 @@ class _ApptTileState extends State<_ApptTile> {
                 ),
               ),
               // م-مرحلة6 — كُتب محلياً ولم يُقِرّه الخادم بعد.
-              if (apptPendingUpload(a)) ...[
+              if (a['_src'] != 'rec' && !isBreakRow(a))
+                  OwnerBookingAlertStatus(bookingId: id, compact: true),
+                if (apptPendingUpload(a)) ...[
                 const SizedBox(width: 6),
                 ApptPendingBadge(key: Key('appt-desk-pending-$id')),
               ],
@@ -2086,6 +2101,8 @@ class _ApptDetail extends StatelessWidget {
           const SizedBox(height: 16),
 
           // شارة الدورية.
+          if (row['_src'] != 'rec' && !isBreakRow(row))
+            OwnerBookingAlertStatus(bookingId: '${row['id']}'),
           if (isRecurring)
             Container(
               key: const Key('appt-desk-recur-badge'),

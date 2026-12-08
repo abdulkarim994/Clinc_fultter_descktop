@@ -49,27 +49,41 @@ class MembershipLockGate extends ConsumerStatefulWidget {
   ConsumerState<MembershipLockGate> createState() => _MembershipLockGateState();
 }
 
-class _MembershipLockGateState extends ConsumerState<MembershipLockGate> {
+class _MembershipLockGateState extends ConsumerState<MembershipLockGate>
+    with WidgetsBindingObserver {
   Timer? _tick;
   bool _xrayNoticeShown = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // إعادةُ حساب انتهاء العقد بالساعة الحالية كل 5 دقائق (تطبيقٌ مفتوحٌ
     // لأيام لا يُعيد بناء المزوّد وحدَه).
-    _tick = Timer.periodic(const Duration(minutes: 5), (_) {
+    _tick = Timer.periodic(const Duration(seconds: 15), (_) {
       if (!mounted) return;
       try {
         ref.read(membershipProvider.notifier).recompute();
-      } catch (_) {/* مزوّدٌ أُبطل أثناء الخروج */}
+        unawaited(ref.read(membershipProvider.notifier).renewIfDue());
+      } catch (_) {
+        /* مزوّدٌ أُبطل أثناء الخروج */
+      }
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tick?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.read(membershipProvider.notifier).recompute();
+      unawaited(ref.read(membershipProvider.notifier).renewIfDue(force: true));
+    }
   }
 
   @override
@@ -80,8 +94,33 @@ class _MembershipLockGateState extends ConsumerState<MembershipLockGate> {
     // بقيت القفلُ مخفيةً تحتها.
     ref.listen<bool>(membershipProvider.select((s) => s.locked), (prev, now) {
       if (now && prev != true) {
-        Navigator.of(context, rootNavigator: true)
-            .popUntil((r) => r.isFirst);
+        Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+      }
+    });
+    ref.listen<bool>(
+      membershipProvider.select((s) => s.permissionLeaseExpired),
+      (prev, now) {
+        if (now && prev != true) {
+          Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+        }
+      },
+    );
+    ref.listen(
+      membershipProvider.select(
+        (s) => (s.membership?.tenantId, s.membership?.epoch),
+      ),
+      (previous, current) {
+        if (previous != null && previous != current) {
+          // An open booking sheet can hold data for a clinic removed in the
+          // new membership. Close routes before a freshly authorized read.
+          Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+        }
+      },
+    );
+    ref.listen<AuthState>(authProvider, (previous, current) {
+      if (previous is SignedIn &&
+          (current is! SignedIn || previous.user.uid != current.user.uid)) {
+        Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
       }
     });
 
@@ -134,7 +173,10 @@ Widget _lockScaffold({
                     title,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w800, height: 1.5),
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      height: 1.5,
+                    ),
                   ),
                   if (body != null) ...[
                     const SizedBox(height: 14),
@@ -188,7 +230,9 @@ class _MembershipLeaseScreenState extends ConsumerState<MembershipLeaseScreen> {
     setState(() => _busy = true);
     try {
       await ref.read(membershipProvider.notifier).retry();
-    } catch (_) {/* أوفلاين — تبقى الشاشة */}
+    } catch (_) {
+      /* أوفلاين — تبقى الشاشة */
+    }
     if (mounted) setState(() => _busy = false);
   }
 
@@ -198,7 +242,8 @@ class _MembershipLeaseScreenState extends ConsumerState<MembershipLeaseScreen> {
       key: const Key('membership-lease-lock'),
       icon: Icons.lock_clock_rounded,
       title: kLeaseExpiredTitleAr,
-      body: 'بياناتك محفوظة على الجهاز ولن تُمسح. ستُفتح الشاشة تلقائياً فور '
+      body:
+          'بياناتك محفوظة على الجهاز ولن تُمسح. ستُفتح الشاشة تلقائياً فور '
           'نجاح التجديد.',
       actions: [
         FilledButton.icon(
@@ -208,7 +253,8 @@ class _MembershipLeaseScreenState extends ConsumerState<MembershipLeaseScreen> {
               ? const SizedBox(
                   width: 16,
                   height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2))
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
               : const Icon(Icons.refresh_rounded),
           label: const Text('تجديد الآن'),
         ),
@@ -239,7 +285,9 @@ class _MembershipRevokedScreenState
     });
     PendingCounts? left;
     try {
-      left = await ref.read(membershipProvider.notifier).logoutAfterRevocation();
+      left = await ref
+          .read(membershipProvider.notifier)
+          .logoutAfterRevocation();
     } catch (_) {
       left = null;
     }
@@ -286,7 +334,7 @@ class _MembershipRevokedScreenState
       title: kRevokedTitleAr,
       body: hasPending
           ? 'لديك تغييرات لم تُرفع (${pending.describeAr()}) ولا يمكن رفعها بعد '
-              'إيقاف الحساب. بياناتك محفوظة على الجهاز.'
+                'إيقاف الحساب. بياناتك محفوظة على الجهاز.'
           : 'المزامنة متوقفة على هذا الجهاز.',
       actions: [
         if (_msg != null)
@@ -297,7 +345,10 @@ class _MembershipRevokedScreenState
               key: const Key('membership-revoked-msg'),
               textAlign: TextAlign.center,
               style: const TextStyle(
-                  fontSize: 12.5, height: 1.7, color: Color(0xFFB3261E)),
+                fontSize: 12.5,
+                height: 1.7,
+                color: Color(0xFFB3261E),
+              ),
             ),
           ),
         FilledButton.icon(

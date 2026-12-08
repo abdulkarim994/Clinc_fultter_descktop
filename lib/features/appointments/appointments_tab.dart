@@ -28,6 +28,7 @@ import 'package:flutter_riverpod/legacy.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
+import '../notifications/owner_booking_alerts.dart';
 import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../../data/repositories/base_repository.dart' show BaseRepository;
 import '../../data/repositories/repositories.dart' show Repositories;
@@ -764,6 +765,16 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
     );
     final upcoming = upcomingForClinic(upMap, filterKey, today: today);
     final needClinic = clinicRequired(cfg) && clinic.isEmpty;
+    Widget withAlerts(Widget child, Iterable<JMap> rows) =>
+        OwnerBookingAlertsScope(
+          entity: 'appointments',
+          bookingIds: [
+            for (final a in rows)
+              if (a['_src'] != 'rec' && !isBreakRow(a)) '${a['id'] ?? ''}',
+          ],
+          revision: ref.watch(apptRevProvider),
+          child: child,
+        );
 
     // ── م166: وضع «يوم فقط» — الجدول وزرا الإضافة فقط (شاشة اليوم) ──
     if (widget.dayOnly) {
@@ -771,7 +782,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           ? const <_TimelineEntry>[]
           : _timelineEntries(active, today);
       final dayCount = active.where((a) => !isBreakRow(a)).length;
-      return ListView.builder(
+      return withAlerts(
+        ListView.builder(
         key: const Key('appointments-day-only'),
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 24),
         itemCount: 2 + (active.isEmpty ? 1 : entries.length),
@@ -874,6 +886,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
             currency,
           );
         },
+      ),
+        active,
       );
     }
 
@@ -896,7 +910,8 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
           child: TabBarView(
             controller: _tabCtl,
             children: [
-              _scheduleTabView(
+              withAlerts(
+                _scheduleTabView(
                 needClinic,
                 clinics,
                 apptMap,
@@ -907,8 +922,16 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                 currency,
                 today,
               ),
-              _archiveTabView(needClinic, clinics, archived),
-              _upcomingTabView(needClinic, clinics, upcoming, clinic),
+                active,
+              ),
+              withAlerts(
+                _archiveTabView(needClinic, clinics, archived),
+                archived,
+              ),
+              withAlerts(
+                _upcomingTabView(needClinic, clinics, upcoming, clinic),
+                upcoming,
+              ),
             ],
           ),
         ),
@@ -1750,6 +1773,11 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     ],
                   ),
                 ),
+                if (a['_src'] != 'rec' && !isBreakRow(a))
+                  OwnerBookingAlertStatus(
+                    bookingId: '${a['id']}',
+                    compact: true,
+                ),
                 Icon(
                   Icons.arrow_back_ios_new_rounded,
                   size: 11,
@@ -2165,7 +2193,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                     ),
                   ),
                   const SizedBox(width: 6),
-                  _statusPill(status),
+                      if (!isRec)
+                        OwnerBookingAlertStatus(bookingId: id, compact: true),
+                      _statusPill(status),
                   if (!isRec) ...[
                     const SizedBox(width: 2),
                     IconButton(
@@ -2261,7 +2291,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                 ),
               ],
             ),
-        ),
+          ),
+          if (!isBreak && a['_src'] != 'rec')
+            OwnerBookingAlertStatus(bookingId: id, compact: true),
         _statusPill(normApptStatus(a['status'])),
         IconButton(
           key: Key('appt-undone-$id'),
