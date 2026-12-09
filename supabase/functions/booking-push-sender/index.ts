@@ -12,6 +12,9 @@ export type PushJob = {
   lease_token: string;
   attempt: number;
   installations: Installation[];
+  entity?: string;
+  booking_kind?: string;
+  booking_status?: string;
 };
 
 export type SenderStats = {
@@ -172,18 +175,54 @@ export function buildFcmMessage(
   token: string,
   eventId: string,
   deliveryId: string,
+  details: {
+    entity?: string;
+    bookingKind?: string;
+    bookingStatus?: string;
+  } = {},
 ): JsonMap {
+  const isQueue = details.entity === "queue_patients";
+  const kind = details.bookingKind === "review" ? "review" : "new";
+  const statusLabels: Record<string, string> = isQueue
+    ? { waiting: "في الانتظار", done: "مكتمل" }
+    : {
+      pending: "قادم",
+      scheduled: "مجدول",
+      upcoming: "قادم",
+      completed: "مكتمل",
+      cancelled: "ملغى",
+      no_show: "لم يحضر",
+    };
+  const requestedStatus = details.bookingStatus ?? "";
+  const status = Object.hasOwn(statusLabels, requestedStatus)
+    ? statusLabels[requestedStatus]
+    : isQueue
+    ? "في الانتظار"
+    : "مجدول";
+  const title = isQueue
+    ? kind === "review" ? "مراجعة في الدور" : "دور جديد"
+    : kind === "review"
+    ? "موعد متابعة"
+    : "موعد جديد";
   return {
     message: {
       token,
       notification: {
-        title: "حجز جديد",
-        body: "وصلك حجز جديد من العيادة",
+        title,
+        body: `الحالة: ${status}`,
       },
       data: {
         type: "booking_alert",
         event_id: eventId,
         delivery_id: deliveryId,
+        entity: isQueue ? "queue_patients" : "appointments",
+        booking_kind: kind,
+        booking_status: details.bookingStatus &&
+            Object.hasOwn(statusLabels, details.bookingStatus)
+          ? details.bookingStatus
+          : isQueue
+          ? "waiting"
+          : "scheduled",
       },
       android: {
         priority: "HIGH",
@@ -224,9 +263,7 @@ export function classifyFcmResponse(
 ): Delivery {
   if (response.ok) return "sent";
   const code = fcmErrorCode(payload);
-  if (
-    code === "UNREGISTERED" || (code === "NOT_FOUND" && response.status === 404)
-  ) {
+  if (code === "UNREGISTERED") {
     return "invalid";
   }
   return "retry";
@@ -293,7 +330,11 @@ async function deliverOne(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(
-        buildFcmMessage(installation.token, job.event_id, job.outbox_id),
+        buildFcmMessage(installation.token, job.event_id, job.outbox_id, {
+          entity: job.entity,
+          bookingKind: job.booking_kind,
+          bookingStatus: job.booking_status,
+        }),
       ),
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     },

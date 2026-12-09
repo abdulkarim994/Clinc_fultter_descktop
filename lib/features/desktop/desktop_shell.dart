@@ -41,6 +41,9 @@ import 'widgets/add_record_dock.dart'
         addRecordDockProvider,
         addRecordPanelWidth;
 import '../settings/settings_screen.dart';
+import '../settings/account_section.dart' show ClinicMemberAccountScreen;
+import '../settings/settings_access.dart'
+    show SettingsDestination, resolveSettingsDestination;
 import '../shell/app_shell.dart' show LocalModeBanner;
 import '../shell/bootstrap_banner.dart' show BootstrapBanner;
 import '../shell/subscription_banner.dart' show SubscriptionBanner;
@@ -123,8 +126,8 @@ bool desktopTabAllowed(Map<String, Object?>? u, String id) {
     'expenses' => staffCan(u, 'expenses.add') || staffCan(u, 'expenses.delete'),
     'extra' =>
       staffCan(u, 'labs.view') ||
-        staffCan(u, 'expenses.add') ||
-        staffCan(u, 'expenses.delete'),
+          staffCan(u, 'expenses.add') ||
+          staffCan(u, 'expenses.delete'),
     _ => true,
   };
 }
@@ -191,8 +194,8 @@ class DesktopShell extends ConsumerWidget {
       'extra' => const DesktopAdditionalScreen(),
       _ =>
         cfg['bookingSystem'] == 'queue'
-          ? const DesktopQueueScreen()
-          : const DesktopAppointmentsScreen(),
+            ? const DesktopQueueScreen()
+            : const DesktopAppointmentsScreen(),
     };
 
     final visibleTabs = [
@@ -278,7 +281,7 @@ class DesktopShell extends ConsumerWidget {
                           : null,
                     ),
                     Container(
-                        width: 1,
+                      width: 1,
                       color: const Color.fromRGBO(20, 80, 59, .08),
                     ),
                     // ── مساحة العمل — كامل العرض المتبقي ──
@@ -292,48 +295,48 @@ class DesktopShell extends ConsumerWidget {
                       // خروجه؛ null = المرسى الافتراضي (بداية RTL).
                       child: LayoutBuilder(
                         builder: (ctx, cons) {
-                        final panelW = addRecordPanelWidth(
+                          final panelW = addRecordPanelWidth(
                             MediaQuery.sizeOf(ctx),
                           );
-                        // الموضع المحفوظ من جلسات سابقة (dock.pos = "x,y").
-                        Offset? savedPos() {
-                          final raw =
-                              '${ref.read(desktopPrefsProvider)['dock.pos'] ?? ''}';
-                          final parts = raw.split(',');
-                          if (parts.length != 2) return null;
-                          final x = double.tryParse(parts[0]);
-                          final y = double.tryParse(parts[1]);
-                          return (x == null || y == null)
-                              ? null
-                              : Offset(x, y);
-                        }
+                          // الموضع المحفوظ من جلسات سابقة (dock.pos = "x,y").
+                          Offset? savedPos() {
+                            final raw =
+                                '${ref.read(desktopPrefsProvider)['dock.pos'] ?? ''}';
+                            final parts = raw.split(',');
+                            if (parts.length != 2) return null;
+                            final x = double.tryParse(parts[0]);
+                            final y = double.tryParse(parts[1]);
+                            return (x == null || y == null)
+                                ? null
+                                : Offset(x, y);
+                          }
 
-                        // م340 — 🔴 الموضعُ الافتراضيُّ **أسفلَ الوسط** لا أعلى الحافّة.
-                        //
-                        // كان المرساةُ `Offset(maxWidth - panelW - 10, 10)`: أعلى
-                        // طرفِ المساحة — فيغطّي رأسَ دفتر اليوم حيث تظهر
-                        // الزياراتُ الأحدث، وهي بالضبط ما يريد المالكُ قراءتَه
-                        // أثناء الإدخال («بحيث عند الإضافة يستطيع قراءة الأسماء
-                        // المضافة حديثاً»).
-                        //
-                        // وارتفاعُ اللوح متغيّرٌ (AnimatedSize يعانق المحتوى)،
-                        // فلا يُحسب `top` مسبقاً: بلا موضعٍ حيٍّ ولا محفوظٍ يُرسى
-                        // بـ`bottom` مباشرةً، وعند أوّل سحبٍ يُقرأ موضعُه الفعليُّ
-                        // من صندوق الرسم فيتحوّل إلى إحداثياتٍ مطلقة — فيبقى
-                        // السحبُ والحفظُ كما كانا حرفاً.
-                        Offset clampPos(Offset p) => Offset(
+                          // م340 — 🔴 الموضعُ الافتراضيُّ **أسفلَ الوسط** لا أعلى الحافّة.
+                          //
+                          // كان المرساةُ `Offset(maxWidth - panelW - 10, 10)`: أعلى
+                          // طرفِ المساحة — فيغطّي رأسَ دفتر اليوم حيث تظهر
+                          // الزياراتُ الأحدث، وهي بالضبط ما يريد المالكُ قراءتَه
+                          // أثناء الإدخال («بحيث عند الإضافة يستطيع قراءة الأسماء
+                          // المضافة حديثاً»).
+                          //
+                          // وارتفاعُ اللوح متغيّرٌ (AnimatedSize يعانق المحتوى)،
+                          // فلا يُحسب `top` مسبقاً: بلا موضعٍ حيٍّ ولا محفوظٍ يُرسى
+                          // بـ`bottom` مباشرةً، وعند أوّل سحبٍ يُقرأ موضعُه الفعليُّ
+                          // من صندوق الرسم فيتحوّل إلى إحداثياتٍ مطلقة — فيبقى
+                          // السحبُ والحفظُ كما كانا حرفاً.
+                          Offset clampPos(Offset p) => Offset(
                             p.dx.clamp(
                               80.0 - panelW,
                               (cons.maxWidth - 80).clamp(0.0, 1e6),
                             ),
-                              p.dy.clamp(
+                            p.dy.clamp(
                               0.0,
                               (cons.maxHeight - 60).clamp(0.0, 1e6),
                             ),
-                            );
-                        final live = ref.watch(addRecordDockPosProvider);
-                        final pos = live ?? savedPos();
-                        final clamped = pos == null ? null : clampPos(pos);
+                          );
+                          final live = ref.watch(addRecordDockPosProvider);
+                          final pos = live ?? savedPos();
+                          final clamped = pos == null ? null : clampPos(pos);
                           final centeredLeft = ((cons.maxWidth - panelW) / 2)
                               .clamp(0.0, 1e6);
 
@@ -341,71 +344,71 @@ class DesktopShell extends ConsumerWidget {
                             AddRecordDockRequest req, {
                             required bool fromBottom,
                           }) => ConstrainedBox(
-                              // Use the actual workspace below app banners.
-                              constraints: BoxConstraints(
+                            // Use the actual workspace below app banners.
+                            constraints: BoxConstraints(
                               maxHeight: (cons.maxHeight - 24).clamp(
                                 0.0,
                                 double.infinity,
                               ),
-                              ),
-                              child: AddRecordSidePanel(
-                                key: _dockPanelKey,
-                                request: req,
-                                growFromBottom: fromBottom,
-                                onDrag: (delta) {
+                            ),
+                            child: AddRecordSidePanel(
+                              key: _dockPanelKey,
+                              request: req,
+                              growFromBottom: fromBottom,
+                              onDrag: (delta) {
                                 final cur =
                                     ref.read(addRecordDockPosProvider) ??
-                                      clamped ??
+                                    clamped ??
                                     _boxTopLeftIn(
                                       _dockPanelKey,
                                       _workspaceKey,
                                     ) ??
-                                      Offset(centeredLeft, cons.maxHeight - 60);
-                                  ref
-                                      .read(addRecordDockPosProvider.notifier)
+                                    Offset(centeredLeft, cons.maxHeight - 60);
+                                ref
+                                    .read(addRecordDockPosProvider.notifier)
                                     .state = clampPos(
                                   cur + delta,
                                 );
-                                },
-                                onDragEnd: () {
-                                  final p = ref.read(addRecordDockPosProvider);
-                                  if (p == null) {
-                                    return; // لم يُسحب — يبقى افتراضياً
-                                  }
-                                  saveDesktopPref(
-                                      ref,
-                                      'dock.pos',
-                                      '${p.dx.round()},${p.dy.round()}',
+                              },
+                              onDragEnd: () {
+                                final p = ref.read(addRecordDockPosProvider);
+                                if (p == null) {
+                                  return; // لم يُسحب — يبقى افتراضياً
+                                }
+                                saveDesktopPref(
+                                  ref,
+                                  'dock.pos',
+                                  '${p.dx.round()},${p.dy.round()}',
                                   immediate: true,
                                 );
-                                },
-                              ),
-                            );
-
-                        return Stack(
-                          key: _workspaceKey,
-                          children: [
-                            Positioned.fill(
-                              child: Container(
-                                key: const Key('desk-workspace'),
-                                color: BrandColors.paper,
-                                child: body,
-                              ),
+                              },
                             ),
-                            if (dock != null && clamped == null)
-                              Positioned(
-                                left: centeredLeft,
-                                bottom: 12,
-                                child: panelOf(dock, fromBottom: true),
+                          );
+
+                          return Stack(
+                            key: _workspaceKey,
+                            children: [
+                              Positioned.fill(
+                                child: Container(
+                                  key: const Key('desk-workspace'),
+                                  color: BrandColors.paper,
+                                  child: body,
+                                ),
                               ),
-                            if (dock != null && clamped != null)
-                              Positioned(
-                                left: clamped.dx,
-                                top: clamped.dy,
-                                child: panelOf(dock, fromBottom: false),
-                              ),
-                          ],
-                        );
+                              if (dock != null && clamped == null)
+                                Positioned(
+                                  left: centeredLeft,
+                                  bottom: 12,
+                                  child: panelOf(dock, fromBottom: true),
+                                ),
+                              if (dock != null && clamped != null)
+                                Positioned(
+                                  left: clamped.dx,
+                                  top: clamped.dy,
+                                  child: panelOf(dock, fromBottom: false),
+                                ),
+                            ],
+                          );
                         },
                       ),
                     ),
@@ -479,6 +482,14 @@ class _DesktopHeader extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final staffU = ref.watch(currentStaffProvider);
+    final settingsAuth = ref.watch(authProvider);
+    final settingsDestination = resolveSettingsDestination(
+      cloudConfigured: ref.watch(cloudConfigProvider) != null,
+      signedIn: settingsAuth is SignedIn,
+      membership: ref.watch(membershipProvider).membership,
+      staffSession: staffU != null,
+      staffAdmin: staffIsAdmin(staffU),
+    );
     final centerName = ref.watch(centerNameProvider);
     final month = ref.watch(selectedMonthProvider);
     final syncUi = ref.watch(syncUiProvider);
@@ -585,18 +596,18 @@ class _DesktopHeader extends ConsumerWidget {
                     Icons.calendar_month_rounded,
                     size: 16,
                     color: BrandColors.goldLight,
-              ),
-                const SizedBox(width: 6),
-                Text(
-                  month,
-                  style: const TextStyle(
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    month,
+                    style: const TextStyle(
                       color: BrandColors.goldLight,
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                 ],
-                ),
+              ),
             ),
           ),
           const SizedBox(width: 6),
@@ -605,17 +616,24 @@ class _DesktopHeader extends ConsumerWidget {
             key: const Key('desk-account-chip'),
             borderRadius: BorderRadius.circular(12),
             onTap: () {
-              final admin = staffIsAdmin(staffU) || staffU == null;
               showDesktopPanel<void>(
                 context,
-                title: admin ? 'الإعدادات' : 'حساب الموظف',
+                title: switch (settingsDestination) {
+                  SettingsDestination.owner => 'الإعدادات',
+                  SettingsDestination.account => 'إعدادات الحساب',
+                  SettingsDestination.staffAccount => 'حساب الموظف',
+                },
                 builder: (_) => ClipRect(
                   child: Navigator(
                     onGenerateRoute: (s) => MaterialPageRoute(
                       settings: s,
-                      builder: (_) => admin
-                          ? const SettingsScreen()
-                          : const StaffAccountScreen(),
+                      builder: (_) => switch (settingsDestination) {
+                        SettingsDestination.owner => const SettingsScreen(),
+                        SettingsDestination.account =>
+                          const ClinicMemberAccountScreen(),
+                        SettingsDestination.staffAccount =>
+                          const StaffAccountScreen(),
+                      },
                     ),
                   ),
                 ),
@@ -636,22 +654,25 @@ class _DesktopHeader extends ConsumerWidget {
                     Icons.settings_rounded,
                     size: 18,
                     color: BrandColors.goldLight,
-              ),
-                const SizedBox(width: 6),
-                Text(
-                  staffU == null
-                      ? 'الإعدادات'
-                      : '${staffU['displayName'] ?? staffU['username'] ?? 'حساب'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    switch (settingsDestination) {
+                      SettingsDestination.owner => 'الإعدادات',
+                      SettingsDestination.account => 'إعدادات الحساب',
+                      SettingsDestination.staffAccount =>
+                        '${staffU?['displayName'] ?? staffU?['username'] ?? 'حساب'}',
+                    },
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
                       color: BrandColors.goldLight,
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                 ],
-                ),
+              ),
             ),
           ),
         ],
@@ -757,133 +778,132 @@ class _DesktopSidebar extends ConsumerWidget {
     required double maxWidth,
   }) {
     return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // زر «زيارة جديدة» الأول — CTA زمردي فاخر بحد ذهبي وشارة «+».
-          if (onNewVisit != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 12, 10, 6),
-              child: Tooltip(
-                message: 'زيارة جديدة (Ctrl+N)',
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color.fromRGBO(14, 77, 56, .24),
-                        blurRadius: 12,
-                        offset: Offset(0, 4),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // زر «زيارة جديدة» الأول — CTA زمردي فاخر بحد ذهبي وشارة «+».
+        if (onNewVisit != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 12, 10, 6),
+            child: Tooltip(
+              message: 'زيارة جديدة (Ctrl+N)',
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color.fromRGBO(14, 77, 56, .24),
+                      blurRadius: 12,
+                      offset: Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Material(
+                  borderRadius: BorderRadius.circular(14),
+                  clipBehavior: Clip.antiAlias,
+                  color: Colors.transparent,
+                  child: Ink(
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF15694E), Color(0xFF0E4D38)],
+                        begin: Alignment.topRight,
+                        end: Alignment.bottomLeft,
                       ),
-                    ],
-                  ),
-                  child: Material(
-                    borderRadius: BorderRadius.circular(14),
-                    clipBehavior: Clip.antiAlias,
-                    color: Colors.transparent,
-                    child: Ink(
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF15694E), Color(0xFF0E4D38)],
-                          begin: Alignment.topRight,
-                          end: Alignment.bottomLeft,
-                        ),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: const Color.fromRGBO(201, 162, 75, .55),
-                          width: 1.1,
-                        ),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color.fromRGBO(201, 162, 75, .55),
+                        width: 1.1,
                       ),
-                      child: InkWell(
-                        key: const Key('desk-new-visit'),
-                        onTap: onNewVisit,
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(
+                    ),
+                    child: InkWell(
+                      key: const Key('desk-new-visit'),
+                      onTap: onNewVisit,
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
                           horizontal: collapsed ? 0 : 10,
                           vertical: 10,
                         ),
-                          child: Row(
+                        child: Row(
                           mainAxisSize: collapsed
                               ? MainAxisSize.min
                               : MainAxisSize.max,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Container(
-                                width: 24,
-                                height: 24,
-                                decoration: BoxDecoration(
-                                  color: const Color.fromRGBO(217, 180, 92, .22),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                color: const Color.fromRGBO(217, 180, 92, .22),
+                                shape: BoxShape.circle,
+                                border: Border.all(
                                   color: const Color.fromRGBO(
                                     217,
                                     180,
                                     92,
                                     .45,
                                   ),
-                                    width: .8,
-                                  ),
-                                ),
-                                child: const Icon(
-                                  Icons.add_rounded,
-                                  size: 17,
-                                  color: BrandColors.goldLight,
+                                  width: .8,
                                 ),
                               ),
-                              if (!collapsed) ...[
-                                const SizedBox(width: 7),
-                                Expanded(
-                                  child: Align(
-                                    alignment: AlignmentDirectional.centerStart,
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: const Text(
-                                        'زيارة جديدة',
-                                        maxLines: 1,
-                                        softWrap: false,
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w800,
-                                        ),
+                              child: const Icon(
+                                Icons.add_rounded,
+                                size: 17,
+                                color: BrandColors.goldLight,
+                              ),
+                            ),
+                            if (!collapsed) ...[
+                              const SizedBox(width: 7),
+                              Expanded(
+                                child: Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: const Text(
+                                      'زيارة جديدة',
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
                                       ),
                                     ),
                                   ),
                                 ),
-                                if (maxWidth >= 185) ...[
-                                  const SizedBox(width: 4),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
+                              ),
+                              if (maxWidth >= 185) ...[
+                                const SizedBox(width: 4),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
                                     horizontal: 5,
                                     vertical: 2,
                                   ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: .12),
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(
-                                        color: const Color.fromRGBO(
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: .12),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: const Color.fromRGBO(
                                         217,
                                         180,
                                         92,
                                         .30,
                                       ),
-                                        width: .7,
-                                      ),
+                                      width: .7,
                                     ),
-                                    child: Text(
-                                      'Ctrl+N',
-                                      style: TextStyle(
+                                  ),
+                                  child: Text(
+                                    'Ctrl+N',
+                                    style: TextStyle(
                                       color: Colors.white.withValues(
                                         alpha: .78,
                                       ),
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                ],
+                                ),
                               ],
                             ],
-                          ),
+                          ],
                         ),
                       ),
                     ),
@@ -891,76 +911,77 @@ class _DesktopSidebar extends ConsumerWidget {
                 ),
               ),
             ),
-          const SizedBox(height: 4),
-          // التبويبات.
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              children: [
-                for (var i = 0; i < tabs.length; i++) ...[
+          ),
+        const SizedBox(height: 4),
+        // التبويبات.
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            children: [
+              for (var i = 0; i < tabs.length; i++) ...[
+                _SidebarItem(
+                  tab: tabs[i],
+                  active: active == tabs[i].id,
+                  collapsed: collapsed,
+                  shortcutHint: i < 9 ? 'Ctrl+${i + 1}' : null,
+                  onTap: () => onSelectTab(tabs[i].id),
+                ),
+                // USB-HID يكتب الرمز في حقل السجلات ويرسل Enter؛ لا
+                // مستمع لوحة مفاتيح عام قد يلوّث نموذجاً مالياً مفتوحاً.
+                if (tabs[i].id == 'clinics')
                   _SidebarItem(
-                    tab: tabs[i],
-                    active: active == tabs[i].id,
-                    collapsed: collapsed,
-                    shortcutHint: i < 9 ? 'Ctrl+${i + 1}' : null,
-                    onTap: () => onSelectTab(tabs[i].id),
-                  ),
-                  // USB-HID يكتب الرمز في حقل السجلات ويرسل Enter؛ لا
-                  // مستمع لوحة مفاتيح عام قد يلوّث نموذجاً مالياً مفتوحاً.
-                  if (tabs[i].id == 'clinics')
-                    _SidebarItem(
                     tab: const DesktopTab(
                       'scan-usb',
                       'قارئ الباركود',
                       Icons.qr_code_scanner_rounded,
                     ),
-                      active: false,
-                      collapsed: collapsed,
-                      shortcutHint: 'Ctrl+Shift+B',
-                      onTap: onBarcodeScan,
+                    active: false,
+                    collapsed: collapsed,
+                    shortcutHint: 'Ctrl+Shift+B',
+                    onTap: onBarcodeScan,
+                  ),
+              ],
+            ],
+          ),
+        ),
+        Divider(height: 1, color: BrandColors.line),
+        // زر الطي.
+        InkWell(
+          key: const Key('desk-sidebar-collapse'),
+          onTap: () => saveDesktopPref(
+            ref,
+            'sidebarCollapsed',
+            ref.read(desktopPrefsProvider)['sidebarCollapsed'] != true,
+            immediate: true,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  collapsed
+                      ? Icons.keyboard_double_arrow_right_rounded
+                      : Icons.keyboard_double_arrow_left_rounded,
+                  size: 18,
+                  color: BrandColors.mut2,
+                ),
+                if (!collapsed) ...[
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'طي الشريط',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
                     ),
+                  ),
                 ],
               ],
             ),
           ),
-          Divider(height: 1, color: BrandColors.line),
-          // زر الطي.
-          InkWell(
-            key: const Key('desk-sidebar-collapse'),
-            onTap: () => saveDesktopPref(
-                ref,
-                'sidebarCollapsed',
-                ref.read(desktopPrefsProvider)['sidebarCollapsed'] != true,
-            immediate: true,
-          ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    collapsed
-                        ? Icons.keyboard_double_arrow_right_rounded
-                        : Icons.keyboard_double_arrow_left_rounded,
-                    size: 18,
-                    color: BrandColors.mut2,
-                  ),
-                  if (!collapsed) ...[
-                    const SizedBox(width: 6),
-                    Flexible(
-                    child: Text(
-                      'طي الشريط',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
-                    ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ],
+        ),
+      ],
     );
   }
 }
@@ -1004,8 +1025,8 @@ class _SidebarItemState extends State<_SidebarItem> {
             color: active
                 ? BrandColors.brand.withValues(alpha: .08)
                 : _hover
-                    ? BrandColors.brand.withValues(alpha: .04)
-                    : null,
+                ? BrandColors.brand.withValues(alpha: .04)
+                : null,
             borderRadius: BorderRadius.circular(10),
             border: active
                 ? Border(
@@ -1022,7 +1043,7 @@ class _SidebarItemState extends State<_SidebarItem> {
                 decoration: active
                     ? const BoxDecoration(
                         boxShadow: [
-                        BoxShadow(
+                          BoxShadow(
                             color: Color.fromRGBO(201, 162, 75, .4),
                             blurRadius: 8,
                           ),

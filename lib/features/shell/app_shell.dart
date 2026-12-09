@@ -55,6 +55,9 @@ import '../staff/staff_store.dart' show StaffStore;
 import '../staff/staff_gate.dart' show gateStaff;
 import '../records/daily_income_screen.dart';
 import '../settings/settings_screen.dart';
+import '../settings/account_section.dart' show ClinicMemberAccountScreen;
+import '../settings/settings_access.dart'
+    show SettingsDestination, resolveSettingsDestination;
 import '../queue/queue_screen.dart';
 import '../notifications/booking_alerts_route.dart' show BookingAlertsRoute;
 import '../xrays/pending_uploads_dialog.dart';
@@ -516,6 +519,14 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
       );
     });
     final staffU = ref.watch(currentStaffProvider);
+    final auth = ref.watch(authProvider);
+    final settingsDestination = resolveSettingsDestination(
+      cloudConfigured: ref.watch(cloudConfigProvider) != null,
+      signedIn: auth is SignedIn,
+      membership: ref.watch(membershipProvider).membership,
+      staffSession: staffU != null,
+      staffAdmin: staffIsAdmin(staffU),
+    );
     var active = ref.watch(activeTabProvider);
     // م119 — تبويبٌ محجوب عن هذه الجلسة (بقي من جلسة إدارةٍ سابقة على
     // نفس الجهاز)؟ يُرجَع للرئيسية.
@@ -611,14 +622,20 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
                   _GlassShellHeader(
                     centerName: centerName,
                     month: month,
-                    settingsTooltip: staffIsAdmin(staffU) || staffU == null
-                        ? 'الإعدادات'
-                        : 'حساب الموظف',
+                    settingsTooltip: switch (settingsDestination) {
+                      SettingsDestination.owner => 'الإعدادات',
+                      SettingsDestination.account => 'إعدادات الحساب',
+                      SettingsDestination.staffAccount => 'حساب الموظف',
+                    },
                     onSettings: () => Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => staffIsAdmin(staffU) || staffU == null
-                            ? const SettingsScreen()
-                            : const StaffAccountScreen(),
+                        builder: (_) => switch (settingsDestination) {
+                          SettingsDestination.owner => const SettingsScreen(),
+                          SettingsDestination.account =>
+                            const ClinicMemberAccountScreen(),
+                          SettingsDestination.staffAccount =>
+                            const StaffAccountScreen(),
+                        },
                       ),
                     ),
                     onMonth: () {
@@ -644,16 +661,23 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             _HdrCircleBtn(
-                              tooltip: staffIsAdmin(staffU) || staffU == null
-                                  ? 'الإعدادات'
-                                  : 'حساب الموظف',
+                              tooltip: switch (settingsDestination) {
+                                SettingsDestination.owner => 'الإعدادات',
+                                SettingsDestination.account => 'إعدادات الحساب',
+                                SettingsDestination.staffAccount =>
+                                  'حساب الموظف',
+                              },
                               icon: Icons.menu_rounded,
                               onTap: () => Navigator.of(context).push(
                                 MaterialPageRoute(
-                                  builder: (_) =>
-                                      staffIsAdmin(staffU) || staffU == null
-                                      ? const SettingsScreen()
-                                      : const StaffAccountScreen(),
+                                  builder: (_) => switch (settingsDestination) {
+                                    SettingsDestination.owner =>
+                                      const SettingsScreen(),
+                                    SettingsDestination.account =>
+                                      const ClinicMemberAccountScreen(),
+                                    SettingsDestination.staffAccount =>
+                                      const StaffAccountScreen(),
+                                  },
                                 ),
                               ),
                             ),

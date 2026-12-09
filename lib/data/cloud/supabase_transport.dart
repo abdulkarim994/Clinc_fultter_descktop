@@ -580,14 +580,12 @@ class SupabaseTransport
   /// والترقيم تصعد حتى لا يُعلّم المحرّك ملفاً ناقصاً بأنه مكتمل.
   @override
   Future<List<PullRow>> fetchPatientHistory({String? key, String? name}) async {
-    try {
-      if (useV2 && !_missingFns.contains('fetch_patient_history_v2')) {
-        try {
-          return await _patientHistoryV2(key ?? '', name ?? '');
-        } on TransportException catch (e) {
-          if (!isMissingRpcFunction(e)) rethrow;
-          _missingFns.add('fetch_patient_history_v2');
-        }
+    if (useV2 && !_missingFns.contains('fetch_patient_history_v2')) {
+      try {
+        return await _patientHistoryV2(key ?? '', name ?? '');
+      } on TransportException catch (e) {
+        if (!isMissingRpcFunction(e)) rethrow;
+        _missingFns.add('fetch_patient_history_v2');
       }
     }
     final data = await _rpc('fetch_patient_history', {

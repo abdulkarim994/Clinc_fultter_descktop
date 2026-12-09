@@ -11,8 +11,10 @@ class _FakeBookingAlertsRepository implements BookingAlertsRepository {
 
   final List<BookingAlertEvent> events;
   int markReadCalls = 0;
+  final received = <String>[];
   int resendCalls = 0;
   Completer<void>? detailGate;
+  Completer<Set<String>>? receiptGate;
 
   @override
   Future<BookingAlertPage> getClinicInbox({
@@ -43,6 +45,27 @@ class _FakeBookingAlertsRepository implements BookingAlertsRepository {
   }
 
   @override
+  Stream<void> ownerChanges(String ownerId) => const Stream<void>.empty();
+
+  @override
+  Future<bool> markReceived(String eventId, {String? deliveryId}) async {
+    received.add(eventId);
+    return true;
+  }
+
+  @override
+  Future<Set<String>> markReceivedMany(List<String> eventIds) async {
+    received.addAll(eventIds);
+    return receiptGate?.future ?? eventIds.toSet();
+  }
+
+  @override
+  Future<bool> getAutoSendEnabled() async => true;
+
+  @override
+  Future<void> setAutoSendEnabled(bool enabled) async {}
+
+  @override
   Future<List<BookingAlertEvent>> getOwnerAlerts(
     String entity,
     List<String> bookingIds,
@@ -54,15 +77,22 @@ class _FakeBookingAlertsRepository implements BookingAlertsRepository {
   }
 }
 
-BookingAlertEvent _event({List<BookingReadReceipt> readBy = const []}) =>
-    BookingAlertEvent(
-      eventId: 'evt-1',
-      entity: 'appointments',
-      bookingId: 'booking-1',
-      clinicId: 'عيادة 1',
-      revision: 2,
-      readBy: readBy,
-    );
+BookingAlertEvent _event({
+  List<BookingReadReceipt> readBy = const [],
+  String deliveryState = 'pending',
+  String bookingKind = 'new',
+  String bookingStatus = 'scheduled',
+}) => BookingAlertEvent(
+  eventId: 'evt-1',
+  entity: 'appointments',
+  bookingId: 'booking-1',
+  clinicId: 'عيادة 1',
+  revision: 2,
+  readBy: readBy,
+  deliveryState: deliveryState,
+  bookingKind: bookingKind,
+  bookingStatus: bookingStatus,
+);
 
 void main() {
   testWidgets(
@@ -138,7 +168,7 @@ void main() {
         MaterialApp(home: BookingAlertsInboxScreen(repository: repo)),
       );
       await tester.pumpAndSettle();
-      expect(find.text('حجز موعد جديد'), findsOneWidget);
+      expect(find.text('موعد جديد'), findsOneWidget);
       expect(repo.markReadCalls, 0);
 
       await tester.tap(find.byKey(const Key('booking-alert-evt-1')));
@@ -146,6 +176,27 @@ void main() {
       expect(repo.markReadCalls, 1);
       expect(find.text('تفاصيل الموعد'), findsOneWidget);
       expect(find.text('سارة'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'inbox renders before the receipt call finishes and updates its stage',
+    (tester) async {
+      final repo = _FakeBookingAlertsRepository([
+        _event(deliveryState: 'sent', bookingKind: 'review'),
+      ]);
+      repo.receiptGate = Completer<Set<String>>();
+      await tester.pumpWidget(
+        MaterialApp(home: BookingAlertsInboxScreen(repository: repo)),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.received, ['evt-1']);
+      expect(find.text('موعد متابعة'), findsOneWidget);
+      expect(find.textContaining('الحالة: مجدول'), findsOneWidget);
+      expect(find.textContaining('تم قبول الإرسال'), findsOneWidget);
+      repo.receiptGate!.complete({'evt-1'});
+      await tester.pumpAndSettle();
+      expect(find.textContaining('تم الاستلام داخل التطبيق'), findsOneWidget);
     },
   );
 

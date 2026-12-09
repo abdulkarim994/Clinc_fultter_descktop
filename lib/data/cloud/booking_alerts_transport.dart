@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../sync/booking_alert_event.dart';
 
@@ -38,14 +39,19 @@ class BookingAlertsException implements Exception {
 }
 
 abstract interface class BookingAlertsRepository {
+  Stream<void> ownerChanges(String ownerId);
   Future<BookingAlertPage> getClinicInbox({String? after, int limit = 50});
   Future<BookingEventDetails> getEventDetails(String eventId);
   Future<BookingReadReceipt> markRead(String eventId, int revision);
+  Future<bool> markReceived(String eventId, {String? deliveryId});
+  Future<Set<String>> markReceivedMany(List<String> eventIds);
   Future<List<BookingAlertEvent>> getOwnerAlerts(
     String entity,
     List<String> bookingIds,
   );
   Future<void> resend(String eventId);
+  Future<bool> getAutoSendEnabled();
+  Future<void> setAutoSendEnabled(bool enabled);
 }
 
 /// Uses the app's token callback; never the Supabase SDK's separate session.
@@ -70,33 +76,36 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
   final Duration timeout;
   final http.Client _http;
 
+  void _validateSessionToken(String? token) {
+    if (token == null || token.isEmpty) {
+      throw const BookingAlertsException('unauthorized');
+    }
+    if (expectedUserId == null) return;
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3 ||
+          (jsonDecode(
+                    utf8.decode(
+                      base64Url.decode(base64Url.normalize(parts[1])),
+                    ),
+                  )
+                  as Map)['sub'] !=
+              expectedUserId) {
+        throw const BookingAlertsException('unauthorized');
+      }
+    } on FormatException {
+      throw const BookingAlertsException('unauthorized');
+    } on TypeError {
+      throw const BookingAlertsException('unauthorized');
+    }
+  }
+
   Future<Map<String, Object?>> _rpc(
     String fn,
     Map<String, Object?> body,
   ) async {
     Future<http.Response> call(String? token) {
-      if (token == null || token.isEmpty) {
-        throw const BookingAlertsException('unauthorized');
-      }
-      if (expectedUserId != null) {
-        try {
-          final parts = token.split('.');
-          if (parts.length != 3 ||
-              (jsonDecode(
-                        utf8.decode(
-                          base64Url.decode(base64Url.normalize(parts[1])),
-                        ),
-                      )
-                      as Map)['sub'] !=
-                  expectedUserId) {
-            throw const BookingAlertsException('unauthorized');
-          }
-        } on FormatException {
-          throw const BookingAlertsException('unauthorized');
-        } on TypeError {
-          throw const BookingAlertsException('unauthorized');
-        }
-      }
+      _validateSessionToken(token);
       return _http
           .post(
             Uri.parse(
@@ -161,6 +170,61 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
   }
 
   @override
+  Stream<void> ownerChanges(String ownerId) {
+    if (ownerId.isEmpty ||
+        expectedUserId == null ||
+        expectedUserId != ownerId) {
+      return const Stream<void>.empty();
+    }
+    late final StreamController<void> controller;
+    RealtimeChannel? channel;
+    var cancelled = false;
+    controller = StreamController<void>(
+      onListen: () async {
+        try {
+          // This app's authenticated transport owns the access token. Set it
+          // explicitly before joining the private owner channel so the
+          // channel's RLS identity matches the same user as the RPC calls.
+          final token = await accessToken();
+          if (cancelled || controller.isClosed) return;
+          _validateSessionToken(token);
+          final client = Supabase.instance.client;
+          await client.realtime.setAuth(token);
+          if (cancelled || controller.isClosed) return;
+          channel = client.channel(
+            'owner-booking-alerts:$ownerId',
+            opts: const RealtimeChannelConfig(private: true),
+          );
+          channel!
+              .onBroadcast(
+                event: 'booking_alert_changed',
+                callback: (_) {
+                  if (!controller.isClosed) controller.add(null);
+                },
+              )
+              .subscribe();
+        } catch (error, stack) {
+          if (!controller.isClosed) controller.addError(error, stack);
+        }
+      },
+      onCancel: () async {
+        cancelled = true;
+        final current = channel;
+        channel = null;
+        if (current != null) {
+          try {
+            await Supabase.instance.client.removeChannel(current);
+          } catch (_) {
+            // Removing a channel is best-effort during logout/disposal.
+          }
+        }
+        await controller.close();
+      },
+    );
+    return controller.stream;
+  }
+
+  @override
   Future<BookingAlertPage> getClinicInbox({
     String? after,
     int limit = 50,
@@ -201,6 +265,36 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
       );
 
   @override
+  Future<bool> markReceived(String eventId, {String? deliveryId}) async {
+    final data = await _rpc('mark_booking_push_received', {
+      'p_event_id': eventId,
+      'p_delivery_id': deliveryId,
+    });
+    return data['received'] == true;
+  }
+
+  @override
+  Future<Set<String>> markReceivedMany(List<String> eventIds) async {
+    final ids = eventIds.where((id) => id.isNotEmpty).toSet().toList();
+    if (ids.isEmpty) return const {};
+    final confirmed = <String>{};
+    // Keep every RPC below the server's hard batch bound. Inbox pages are
+    // smaller, but callers may coalesce several pages before acknowledging.
+    for (var start = 0; start < ids.length; start += 100) {
+      final batch = ids.sublist(start, (start + 100).clamp(0, ids.length));
+      final data = await _rpc('mark_booking_push_received_batch', {
+        'p_event_ids': batch,
+      });
+      final received = data['received_event_ids'];
+      if (received is! List || received.any((id) => id is! String)) {
+        throw const FormatException('received event acknowledgement missing');
+      }
+      confirmed.addAll(received.cast<String>().where(batch.toSet().contains));
+    }
+    return Set.unmodifiable(confirmed);
+  }
+
+  @override
   Future<List<BookingAlertEvent>> getOwnerAlerts(
     String entity,
     List<String> bookingIds,
@@ -219,6 +313,22 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
     final data = await _rpc('resend_booking_event', {'p_event_id': eventId});
     if (data['ok'] != true) {
       throw const FormatException('resend acknowledgement missing');
+    }
+  }
+
+  @override
+  Future<bool> getAutoSendEnabled() async =>
+      (await _rpc('get_booking_alert_preferences', {}))['auto_send'] == true;
+
+  @override
+  Future<void> setAutoSendEnabled(bool enabled) async {
+    final data = await _rpc('set_booking_alert_auto_send', {
+      'p_enabled': enabled,
+    });
+    if (data['ok'] != true) {
+      throw const FormatException(
+        'booking alert preference acknowledgement missing',
+      );
     }
   }
 

@@ -90,6 +90,22 @@ class _Alerts implements BookingAlertsRepository {
   }
 
   @override
+  Stream<void> ownerChanges(String ownerId) => const Stream<void>.empty();
+
+  @override
+  Future<bool> markReceived(String eventId, {String? deliveryId}) async => true;
+
+  @override
+  Future<Set<String>> markReceivedMany(List<String> eventIds) async =>
+      eventIds.toSet();
+
+  @override
+  Future<bool> getAutoSendEnabled() async => true;
+
+  @override
+  Future<void> setAutoSendEnabled(bool enabled) async {}
+
+  @override
   Future<List<BookingAlertEvent>> getOwnerAlerts(
     String entity,
     List<String> bookingIds,

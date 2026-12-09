@@ -2,14 +2,16 @@
 
 Internal Supabase Edge Function that leases booking notification jobs from the
 private outbox and sends a generic Android notification through Firebase
-Cloud Messaging HTTP v1. The notification carries only `type` and the opaque
-`event_id` and `delivery_id`; patient names, phone numbers, clinic IDs, and appointment details
-are intentionally absent. The app uses the event ID to open its authenticated
-booking-alert inbox.
+Cloud Messaging HTTP v1. The notification carries opaque `event_id` and
+`delivery_id` values, booking kind, and a safe booking status so the phone can
+show whether it is a new appointment or review and its current state. Patient
+names, phone numbers, clinic IDs, and appointment details are intentionally
+absent. The app uses the event ID to open its authenticated booking-alert inbox.
 
-The sender depends on migration `0144_booking_alert_outbox.sql`. Apply and test
-that migration before enabling a schedule. No production migration, secret, or
-function deployment was performed as part of this implementation.
+The sender uses the booking outbox from migration
+`0144_booking_alert_outbox.sql` and the delivery/preferences fields from
+`0145_booking_alert_delivery_preferences.sql`. Apply both migrations before
+enabling the schedule.
 
 ## Required configuration
 
@@ -95,6 +97,13 @@ an eight-attempt ceiling are enforced by migration 0144.
 npx --yes deno test --allow-env --allow-net supabase/functions/booking-push-sender/index.test.ts
 npx --yes deno check supabase/functions/booking-push-sender/index.ts
 ```
+
+The authenticated empty-queue smoke test runs the full request handler with
+mock OAuth and Supabase responses. It verifies configuration, authentication,
+OAuth, and outbox-claim behavior while returning zero jobs; it asserts that no
+FCM send or outbox-completion request occurs. Do not call the live sender as a
+smoke test unless the outbox is confirmed empty, since every claimed row can
+send a real notification.
 
 For Firebase wire format, credentials, OAuth scope, and IAM permission, see
 [FCM HTTP v1 authorization and sending](https://firebase.google.com/docs/cloud-messaging/send/v1-api)

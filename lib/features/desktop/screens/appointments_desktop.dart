@@ -140,6 +140,7 @@ class _DesktopAppointmentsScreenState
       final ids = apptArchivePurgeIds(repos.appointments, getCurrentDate());
       for (final id in ids) {
         repos.appointments.delete(id);
+        clearOwnerBookingCreated(ref, entity: 'appointments', bookingId: id);
       }
       if (ids.isNotEmpty) _bump();
       // م171 — يوم هبوطٍ من بطاقة المريض: نفرض عرض الأسبوع (الجدولة
@@ -164,9 +165,9 @@ class _DesktopAppointmentsScreenState
           booking: true,
           defaultDate: bookingDate,
           prefill: {
-          'name': draft['name'],
-          'phone': draft['phone'],
-          'clinic': clinic,
+            'name': draft['name'],
+            'phone': draft['phone'],
+            'clinic': clinic,
             'date': bookingDate,
           },
         );
@@ -202,11 +203,12 @@ class _DesktopAppointmentsScreenState
   List<JMap> _repeatGroupRows(String group) {
     ref.watch(apptRevProvider);
     return [
-      for (final a in ref
-          .read(reposProvider)
-          .appointments
-          .getByRepeatGroup(group)
-          .cast<Map<String, Object?>>())
+      for (final a
+          in ref
+              .read(reposProvider)
+              .appointments
+              .getByRepeatGroup(group)
+              .cast<Map<String, Object?>>())
         {...a},
     ];
   }
@@ -228,14 +230,14 @@ class _DesktopAppointmentsScreenState
   List<JMap> _seriesRows(String group) {
     final list =
         [
-      for (final a in _repeatGroupRows(group))
-        if ('${a['repeatGroup'] ?? ''}' == group && group.isNotEmpty) a,
-    ]..sort((a, b) {
-        final ia = jsNumOr0(a['repeatIndex']);
-        final ib = jsNumOr0(b['repeatIndex']);
-        if (ia != ib) return ia.compareTo(ib);
-        return '${a['date'] ?? ''}'.compareTo('${b['date'] ?? ''}');
-      });
+          for (final a in _repeatGroupRows(group))
+            if ('${a['repeatGroup'] ?? ''}' == group && group.isNotEmpty) a,
+        ]..sort((a, b) {
+          final ia = jsNumOr0(a['repeatIndex']);
+          final ib = jsNumOr0(b['repeatIndex']);
+          if (ia != ib) return ia.compareTo(ib);
+          return '${a['date'] ?? ''}'.compareTo('${b['date'] ?? ''}');
+        });
     return list;
   }
 
@@ -351,7 +353,7 @@ class _DesktopAppointmentsScreenState
 
   /// إضافة موعد واحد (توأم فرع الإضافة في saveAppt حرفياً) مع حقول
   /// التكرار الإضافية الاختيارية. [extra] يحمل حقول الدورية أو يكون فارغاً.
-  void _addOne({
+  String _addOne({
     required String name,
     required String phone,
     required String date,
@@ -364,8 +366,9 @@ class _DesktopAppointmentsScreenState
   }) {
     final repos = ref.read(reposProvider);
     final auth = ref.read(authProvider);
+    final bookingId = genId();
     repos.appointments.upsertLocal({
-      'id': genId(),
+      'id': bookingId,
       'uid': auth is SignedIn ? auth.user.uid : '',
       'name': name,
       'phone': phone,
@@ -385,6 +388,7 @@ class _DesktopAppointmentsScreenState
       '_t': 'a',
       ...extra,
     });
+    return bookingId;
   }
 
   /// تقديم التاريخ حسب النمط: أسبوع/أسبوعان/شهر تقويمي — توليد سلسلة الدوري.
@@ -418,12 +422,12 @@ class _DesktopAppointmentsScreenState
     if (r.time.isEmpty) return true;
     final clinics = clinicsOf(ref.read(appConfigProvider));
     final targetDay = filterByClinic([
-        // م231 — **طازجةٌ بقصد**: هذا مدخلُ قرارِ منعٍ قاطعٍ يكتب أو لا
-        //   يكتب. قراءةٌ واحدةٌ عند الحفظ لا وزنَ لها، أمّا الذاكرةُ فتجعل
-        //   صحّةَ المنع رهينةَ أن يكون كلُّ كاتبٍ قد نبض نبضتَه.
-        // A1 — يومُ الموعد وحدَه (idx_appts_date) لا الجدولُ كلُّه.
-        for (final x in ref.read(reposProvider).appointments.getByDate(r.date))
-          if ('${x['date']}' == r.date) x,
+      // م231 — **طازجةٌ بقصد**: هذا مدخلُ قرارِ منعٍ قاطعٍ يكتب أو لا
+      //   يكتب. قراءةٌ واحدةٌ عند الحفظ لا وزنَ لها، أمّا الذاكرةُ فتجعل
+      //   صحّةَ المنع رهينةَ أن يكون كلُّ كاتبٍ قد نبض نبضتَه.
+      // A1 — يومُ الموعد وحدَه (idx_appts_date) لا الجدولُ كلُّه.
+      for (final x in ref.read(reposProvider).appointments.getByDate(r.date))
+        if ('${x['date']}' == r.date) x,
     ], clinics.length <= 1 ? '' : r.clinic);
     final slotMin = (r.durationMin != null && r.durationMin! > 0)
         ? r.durationMin!
@@ -549,7 +553,7 @@ class _DesktopAppointmentsScreenState
     if (r.repeat == null) {
       // موعد عادي — إضافة واحدة. م169/ب: الاستراحة بعلم isBreak: 1
       // (أرقام لا قيم منطقية) وبلا هاتف/خدمة/هوية مريض — توأم الهاتف.
-      _addOne(
+      final bookingId = _addOne(
         name: name,
         phone: r.isBreak ? '' : r.phone,
         date: r.date,
@@ -560,6 +564,13 @@ class _DesktopAppointmentsScreenState
         durationMin: r.durationMin,
         extra: r.isBreak ? const {'isBreak': 1, 'patient_id': ''} : const {},
       );
+      if (!r.isBreak) {
+        markOwnerBookingCreated(
+          ref,
+          entity: 'appointments',
+          bookingId: bookingId,
+        );
+      }
       _snack(r.isBreak ? 'تمت إضافة الاستراحة ☕' : 'تم إضافة الموعد');
       _bump();
       return;
@@ -570,7 +581,7 @@ class _DesktopAppointmentsScreenState
     final group = genId();
     final count = r.count.clamp(2, 24);
     for (var i = 0; i < count; i++) {
-      _addOne(
+      final bookingId = _addOne(
         name: name,
         phone: r.phone,
         date: i == 0 ? r.date : _advance(r.date, r.repeat!, i),
@@ -586,6 +597,13 @@ class _DesktopAppointmentsScreenState
           'repeatCount': count,
         },
       );
+      if (!r.isBreak) {
+        markOwnerBookingCreated(
+          ref,
+          entity: 'appointments',
+          bookingId: bookingId,
+        );
+      }
     }
     _snack('تم إنشاء $count مواعيد (${_repeatLabels[r.repeat]})');
     _bump();
@@ -683,20 +701,23 @@ class _DesktopAppointmentsScreenState
         '${ref.read(appConfigProvider)['centerName'] ?? 'المركز'}';
     final currency = ref.read(currencyProvider);
     // م470 — ديونُ هذا الاسم وحدَه (`getPatientDebt` يطابق الاسمَ حرفياً).
-    final debt =
-        apptPatientDebt(ref.read(reposProvider), name, phone: row['phone']);
+    final debt = apptPatientDebt(
+      ref.read(reposProvider),
+      name,
+      phone: row['phone'],
+    );
     return [
       if (phone.isNotEmpty) ...[
         CtxItem(
           'اتصال',
-            keyId: 'appt-context-call-$id',
-            icon: Icons.call_rounded,
+          keyId: 'appt-context-call-$id',
+          icon: Icons.call_rounded,
           onTap: () => unawaited(_launch('tel:$phone')),
         ),
         CtxItem(
           'تذكير واتساب',
-            keyId: 'appt-context-wa-$id',
-            icon: Icons.chat_rounded,
+          keyId: 'appt-context-wa-$id',
+          icon: Icons.chat_rounded,
           onTap: () => unawaited(
             _launch(
               'https://wa.me/$phone?text=${Uri.encodeComponent(waReminderText(row, centerName))}',
@@ -705,8 +726,8 @@ class _DesktopAppointmentsScreenState
         ),
         CtxItem(
           'رسالة SMS',
-            keyId: 'appt-context-sms-$id',
-            icon: Icons.sms_rounded,
+          keyId: 'appt-context-sms-$id',
+          icon: Icons.sms_rounded,
           onTap: () => unawaited(
             _launch(
               'sms:$phone?body=${Uri.encodeComponent(smsReminderText(row, centerName))}',
@@ -716,8 +737,8 @@ class _DesktopAppointmentsScreenState
         if (debt > 0) ...[
           CtxItem(
             'تذكير الدين عبر واتساب',
-              keyId: 'appt-context-debt-wa-$id',
-              icon: Icons.account_balance_wallet_rounded,
+            keyId: 'appt-context-debt-wa-$id',
+            icon: Icons.account_balance_wallet_rounded,
             onTap: () => unawaited(
               _launch(
                 'https://wa.me/$phone?text=${Uri.encodeComponent(debtWaText(row, debt, currency, centerName))}',
@@ -726,8 +747,8 @@ class _DesktopAppointmentsScreenState
           ),
           CtxItem(
             'تذكير الدين عبر SMS',
-              keyId: 'appt-context-debt-sms-$id',
-              icon: Icons.sms_outlined,
+            keyId: 'appt-context-debt-sms-$id',
+            icon: Icons.sms_outlined,
             onTap: () => unawaited(
               _launch(
                 'sms:$phone?body=${Uri.encodeComponent(debtSmsText(row, debt, currency, centerName))}',
@@ -740,43 +761,43 @@ class _DesktopAppointmentsScreenState
       if (next != null)
         CtxItem(
           'الحالة التالية: ${apptStatusLabel(next)}',
-            keyId: 'appt-context-next-$id',
-            icon: Icons.fast_forward_rounded,
+          keyId: 'appt-context-next-$id',
+          icon: Icons.fast_forward_rounded,
           onTap: () => _setContextStatus(id, next),
         ),
       CtxItem(
         'إنهاء الزيارة — أرشيف اليوم',
-          keyId: 'appt-context-finish-$id',
-          icon: Icons.task_alt_rounded,
+        keyId: 'appt-context-finish-$id',
+        icon: Icons.task_alt_rounded,
         onTap: () => _markDone(id),
       ),
       CtxItem(
         'إلغاء الموعد',
-          keyId: 'appt-context-cancel-$id',
-          icon: Icons.cancel_outlined,
-          destructive: true,
+        keyId: 'appt-context-cancel-$id',
+        icon: Icons.cancel_outlined,
+        destructive: true,
         onTap: () => _cancelOne(id),
       ),
       CtxItem(
         'لم يحضر',
-          keyId: 'appt-context-noshow-$id',
-          icon: Icons.person_off_outlined,
-          destructive: true,
+        keyId: 'appt-context-noshow-$id',
+        icon: Icons.person_off_outlined,
+        destructive: true,
         onTap: () => _setContextStatus(id, 'no_show'),
       ),
       if (group.isNotEmpty)
         CtxItem(
           'إلغاء بقية السلسلة',
-            keyId: 'appt-context-cancel-rest-$id',
-            icon: Icons.repeat_rounded,
-            destructive: true,
+          keyId: 'appt-context-cancel-rest-$id',
+          icon: Icons.repeat_rounded,
+          destructive: true,
           onTap: () => _cancelRestOfSeries(group),
         ),
       CtxItem.divider,
       CtxItem(
         'تعديل الموعد',
-          keyId: 'appt-context-edit-$id',
-          icon: Icons.edit_rounded,
+        keyId: 'appt-context-edit-$id',
+        icon: Icons.edit_rounded,
         onTap: () => unawaited(_openForm(editing: row)),
       ),
       CtxItem(
@@ -799,32 +820,32 @@ class _DesktopAppointmentsScreenState
       ),
       CtxItem(
         'نسخ الموعد إلى نموذج',
-          keyId: 'appt-context-copy-$id',
-          icon: Icons.copy_rounded,
+        keyId: 'appt-context-copy-$id',
+        icon: Icons.copy_rounded,
         onTap: () => unawaited(
           _openForm(
             prefill: {
-            'name': row['name'],
-            'phone': row['phone'],
-            'service': row['service'],
-            'notes': row['notes'],
-            'clinic': '${row['clinic'] ?? ''}',
-            'durationMin': row['durationMin'],
+              'name': row['name'],
+              'phone': row['phone'],
+              'service': row['service'],
+              'notes': row['notes'],
+              'clinic': '${row['clinic'] ?? ''}',
+              'durationMin': row['durationMin'],
             },
           ),
         ),
       ),
       CtxItem(
         'فتح سجل المريض',
-          keyId: 'appt-context-patient-$id',
-          icon: Icons.folder_shared_rounded,
+        keyId: 'appt-context-patient-$id',
+        icon: Icons.folder_shared_rounded,
         onTap: () => _openPatientInDesktopRecords(row),
       ),
       CtxItem(
         'حذف الموعد نهائياً',
-          keyId: 'appt-context-delete-$id',
-          icon: Icons.delete_outline_rounded,
-          destructive: true,
+        keyId: 'appt-context-delete-$id',
+        icon: Icons.delete_outline_rounded,
+        destructive: true,
         onTap: () => unawaited(_deleteOne(row)),
       ),
     ];
@@ -859,8 +880,9 @@ class _DesktopAppointmentsScreenState
     final repos = ref.read(reposProvider);
     final auth = ref.read(authProvider);
     final durationMin = jsNumOr0(src['durationMin']).toInt();
+    final bookingId = genId();
     repos.appointments.upsertLocal({
-      'id': genId(),
+      'id': bookingId,
       'uid': auth is SignedIn ? auth.user.uid : '${src['uid'] ?? ''}',
       'name': '${src['name'] ?? ''}',
       'phone': '${src['phone'] ?? ''}',
@@ -876,6 +898,15 @@ class _DesktopAppointmentsScreenState
       '_mod': jsNow(),
       '_t': 'a',
     });
+    // نسخ الموعد إنشاءٌ جديد، لذا يجب أن تظهر علامة الإنشاء فوراً مثل
+    // بقية مسارات الجدولة. صفوف الاستراحة ليست حجوزات ولا تُنَبَّه.
+    if (!isBreakRow(src)) {
+      markOwnerBookingCreated(
+        ref,
+        entity: 'appointments',
+        bookingId: bookingId,
+      );
+    }
     _snack('تم نسخ الموعد');
     _bump();
   }
@@ -922,7 +953,9 @@ class _DesktopAppointmentsScreenState
       msg: 'المريض: ${a['name'] ?? '—'}',
     );
     if (!ok) return;
-    ref.read(reposProvider).appointments.delete('${a['id']}');
+    final bookingId = '${a['id']}';
+    ref.read(reposProvider).appointments.delete(bookingId);
+    clearOwnerBookingCreated(ref, entity: 'appointments', bookingId: bookingId);
     _snack('تم حذف الموعد');
     if (_selectedId == '${a['id']}') _selectedId = null;
     _bump();
@@ -983,8 +1016,8 @@ class _DesktopAppointmentsScreenState
         // م212 — قابلةٌ للكتابة وحيدة تُثبَّت تلقائياً (كحساب العيادة
         // الواحدة) — كانت القائمةُ الكاملة تخفي هذا الفرع.
         : (editing == null && formClinics.length == 1
-            ? formClinics.first
-            : null);
+              ? formClinics.first
+              : null);
     final result = await showDesktopDialog<_FormResult>(
       context,
       title: editing == null
@@ -992,8 +1025,8 @@ class _DesktopAppointmentsScreenState
           : 'تعديل الموعد',
       subtitle: editing == null
           ? ((prefill == null || booking)
-              ? 'أضف موعداً عادياً أو دورياً'
-              : 'نسخةٌ جديدة — اختر التاريخ والوقت')
+                ? 'أضف موعداً عادياً أو دورياً'
+                : 'نسخةٌ جديدة — اختر التاريخ والوقت')
           : 'تعديل هذا الموعد فقط',
       width: 560,
       builder: (_) => _AppointmentForm(
@@ -1049,34 +1082,34 @@ class _DesktopAppointmentsScreenState
   // ── مجموعة الإجراءات المشتركة — تُمرَّر للجدولة الأسبوعية كي تستدعي نفس
   //    مسارات الكتابة الحرفية (لا تكرار منطقٍ). ──
   ApptActions _actions(String centerName, String currency) => ApptActions(
-        openForm: ({editing, defaultDate, defaultTime, prefill}) => _openForm(
-              editing: editing,
-              defaultDate: defaultDate,
-              defaultTime: defaultTime,
-              prefill: prefill,
-            ),
-        move: (prev, {required date, required time}) =>
-            _moveOne(prev, date: date, time: time),
-        copy: (src, {required date, required time}) =>
-            _copyOne(src, date: date, time: time),
-        setDuration: (prev, min) => _setDuration(prev, min),
-        cancelOne: _cancelOne,
-        markDone: (id, {done = true}) => _markDone(id, done: done),
-        deleteOne: _deleteOne,
-        launch: _launch,
-        openSeriesList: (group) {
-          // «عرض السلسلة»: نبدّل لعرض القائمة بفلتر الكل ونحدّد الموعد
-          // الأول من المجموعة كي يُظهر التفاصيل قسم السلسلة كاملاً.
-          final rows = _seriesRows(group);
-          setState(() {
-            _statusFilter = _StatusFilter.all;
-            if (rows.isNotEmpty) _selectedId = '${rows.first['id']}';
-          });
-          saveDesktopPref(ref, _kViewKey, 'list', immediate: true);
-        },
-        centerName: centerName,
-        currency: currency,
-      );
+    openForm: ({editing, defaultDate, defaultTime, prefill}) => _openForm(
+      editing: editing,
+      defaultDate: defaultDate,
+      defaultTime: defaultTime,
+      prefill: prefill,
+    ),
+    move: (prev, {required date, required time}) =>
+        _moveOne(prev, date: date, time: time),
+    copy: (src, {required date, required time}) =>
+        _copyOne(src, date: date, time: time),
+    setDuration: (prev, min) => _setDuration(prev, min),
+    cancelOne: _cancelOne,
+    markDone: (id, {done = true}) => _markDone(id, done: done),
+    deleteOne: _deleteOne,
+    launch: _launch,
+    openSeriesList: (group) {
+      // «عرض السلسلة»: نبدّل لعرض القائمة بفلتر الكل ونحدّد الموعد
+      // الأول من المجموعة كي يُظهر التفاصيل قسم السلسلة كاملاً.
+      final rows = _seriesRows(group);
+      setState(() {
+        _statusFilter = _StatusFilter.all;
+        if (rows.isNotEmpty) _selectedId = '${rows.first['id']}';
+      });
+      saveDesktopPref(ref, _kViewKey, 'list', immediate: true);
+    },
+    centerName: centerName,
+    currency: currency,
+  );
 
   /// العرض الحالي — يُقرأ من التفضيل المحلي، افتراضياً الجدولة الأسبوعية.
   _ApptView get _view {
@@ -1193,11 +1226,11 @@ class _DesktopAppointmentsScreenState
   void _openFullscreen(String centerName, String currency) {
     Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
-      fullscreenDialog: true,
-      builder: (_) => _FullscreenSchedule(
-        actions: _actions(centerName, currency),
-        onContextMenu: _showAppointmentContextMenu,
-      ),
+        fullscreenDialog: true,
+        builder: (_) => _FullscreenSchedule(
+          actions: _actions(centerName, currency),
+          onContextMenu: _showAppointmentContextMenu,
+        ),
       ),
     );
   }
@@ -1297,13 +1330,13 @@ class _DesktopAppointmentsScreenState
       ],
       revision: ref.watch(apptRevProvider),
       child: DesktopSplitView(
-      id: 'appointments',
-      emptyIcon: Icons.event_note_rounded,
-      emptyTitle: 'اختر موعداً لعرض التفاصيل',
-      emptyHint: 'اختر موعداً من القائمة لعرض تفاصيله وإدارته',
-      masterWidth: 440,
-      master: master,
-      detail: detailWidget,
+        id: 'appointments',
+        emptyIcon: Icons.event_note_rounded,
+        emptyTitle: 'اختر موعداً لعرض التفاصيل',
+        emptyHint: 'اختر موعداً من القائمة لعرض تفاصيله وإدارته',
+        masterWidth: 440,
+        master: master,
+        detail: detailWidget,
       ),
     );
   }
@@ -1335,7 +1368,7 @@ class _FullscreenScheduleState extends ConsumerState<_FullscreenSchedule> {
     final cfg = ref.watch(appConfigProvider);
     // م169 — الفلتر الفعلي (قاعدة «الكل») في ملء الشاشة أيضاً.
     final clinicFilter = effApptClinicFilter(
-        '${ref.read(desktopPrefsProvider)[_kClinicKey] ?? ''}',
+      '${ref.read(desktopPrefsProvider)[_kClinicKey] ?? ''}',
       clinicsOf(cfg),
     );
 
@@ -1360,50 +1393,50 @@ class _FullscreenScheduleState extends ConsumerState<_FullscreenSchedule> {
                   padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
                   child: Row(
                     children: [
-                    IconButton(
-                      key: const Key('appt-desk-fullscreen-exit'),
-                      tooltip: 'خروج من ملء الشاشة (Esc)',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => Navigator.of(context).pop(),
+                      IconButton(
+                        key: const Key('appt-desk-fullscreen-exit'),
+                        tooltip: 'خروج من ملء الشاشة (Esc)',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => Navigator.of(context).pop(),
                         icon: Icon(
                           Icons.fullscreen_exit_rounded,
                           size: 22,
                           color: BrandColors.brand700,
                         ),
-                    ),
-                    const SizedBox(width: 6),
+                      ),
+                      const SizedBox(width: 6),
                       const Text(
                         'جدول المواعيد — ملء الشاشة',
                         style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
                           color: BrandColors.goldDark,
                         ),
                       ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Center(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: _ClinicTabs(
-                            clinics: clinicsOf(cfg),
-                            selected: clinicFilter,
-                            hasUnassigned: hasUnassignedClinic(
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Center(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: _ClinicTabs(
+                              clinics: clinicsOf(cfg),
+                              selected: clinicFilter,
+                              hasUnassigned: hasUnassignedClinic(
                                 ref.watch(appointmentsTableProvider),
                               ),
-                            onChanged: (v) {
+                              onChanged: (v) {
                                 saveDesktopPref(
                                   ref,
                                   _kClinicKey,
                                   v,
                                   immediate: true,
                                 );
-                              setState(() {});
-                            },
+                                setState(() {});
+                              },
+                            ),
                           ),
                         ),
                       ),
-                    ),
                     ],
                   ),
                 ),
@@ -1470,16 +1503,16 @@ class _ClinicTabs extends StatelessWidget {
                 : BrandColors.brand600.withValues(alpha: .06),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-                color: on
-                    ? BrandColors.brand600
+              color: on
+                  ? BrandColors.brand600
                   : BrandColors.brand600.withValues(alpha: .22),
             ),
           ),
           child: Text(
             label,
-              style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
               color: on ? Colors.white : BrandColors.brand700,
             ),
           ),
@@ -1493,15 +1526,15 @@ class _ClinicTabs extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-      // م165 — أيقونة طبية (كانت storefront تشبه الدكان).
+        // م165 — أيقونة طبية (كانت storefront تشبه الدكان).
         Icon(Icons.medical_services_rounded, size: 15, color: BrandColors.mut2),
-      const SizedBox(width: 8),
+        const SizedBox(width: 8),
         Wrap(
           spacing: 6,
           children: [
-        if (clinics.length == 2) tab('', 'الكل'),
-        for (final c in clinics) tab(c, c),
-        if (hasUnassigned) tab(kNoClinic, 'غير محددة'),
+            if (clinics.length == 2) tab('', 'الكل'),
+            for (final c in clinics) tab(c, c),
+            if (hasUnassigned) tab(kNoClinic, 'غير محددة'),
           ],
         ),
       ],
@@ -1627,16 +1660,16 @@ class _Toolbar extends StatelessWidget {
         children: [
           Row(
             children: [
-            Expanded(
-              child: SizedBox(
-                height: 34,
-                child: TextField(
-                  key: const Key('appt-desk-search'),
-                  controller: searchCtl,
-                  style: const TextStyle(fontSize: 12),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: 'بحث بالاسم أو الهاتف...',
+              Expanded(
+                child: SizedBox(
+                  height: 34,
+                  child: TextField(
+                    key: const Key('appt-desk-search'),
+                    controller: searchCtl,
+                    style: const TextStyle(fontSize: 12),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'بحث بالاسم أو الهاتف...',
                       hintStyle: TextStyle(
                         fontSize: 12,
                         color: BrandColors.mut2,
@@ -1646,82 +1679,82 @@ class _Toolbar extends StatelessWidget {
                         size: 16,
                         color: BrandColors.mut2,
                       ),
-                    filled: true,
-                    fillColor: BrandColors.surface2,
+                      filled: true,
+                      fillColor: BrandColors.surface2,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 10,
                       ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
                         borderSide: BorderSide(
                           color: BrandColors.line,
                           width: .8,
                         ),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
                         borderSide: BorderSide(
                           color: BrandColors.line,
                           width: .8,
                         ),
+                      ),
                     ),
+                    onChanged: (_) => onSearch(),
                   ),
-                  onChanged: (_) => onSearch(),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            FilledButton.icon(
-              key: const Key('appt-desk-add'),
-              style: FilledButton.styleFrom(
-                backgroundColor: BrandColors.gold,
-                foregroundColor: BrandColors.brand900,
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                key: const Key('appt-desk-add'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: BrandColors.gold,
+                  foregroundColor: BrandColors.brand900,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 8,
                   ),
-              ),
-              onPressed: onAdd,
-              icon: const Icon(Icons.add_rounded, size: 17),
+                ),
+                onPressed: onAdd,
+                icon: const Icon(Icons.add_rounded, size: 17),
                 label: const Text(
                   'موعد جديد',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                 ),
               ),
             ],
-            ),
+          ),
           const SizedBox(height: 8),
           // فلتر الحالة.
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-              for (final entry in const [
-                (_StatusFilter.upcoming, 'القادمة', 'upcoming'),
-                (_StatusFilter.today, 'اليوم', 'today'),
-                (_StatusFilter.cancelled, 'الملغاة', 'cancelled'),
-                (_StatusFilter.all, 'الكل', 'all'),
-              ])
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 6),
-                  child: ChoiceChip(
-                    key: Key('appt-desk-status-${entry.$3}'),
+                for (final entry in const [
+                  (_StatusFilter.upcoming, 'القادمة', 'upcoming'),
+                  (_StatusFilter.today, 'اليوم', 'today'),
+                  (_StatusFilter.cancelled, 'الملغاة', 'cancelled'),
+                  (_StatusFilter.all, 'الكل', 'all'),
+                ])
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 6),
+                    child: ChoiceChip(
+                      key: Key('appt-desk-status-${entry.$3}'),
                       label: Text(
                         entry.$2,
                         style: const TextStyle(fontSize: 11),
                       ),
-                    selected: statusFilter == entry.$1,
-                    selectedColor: BrandColors.goldDark,
-                    labelStyle: TextStyle(
+                      selected: statusFilter == entry.$1,
+                      selectedColor: BrandColors.goldDark,
+                      labelStyle: TextStyle(
                         color: statusFilter == entry.$1
                             ? Colors.white
                             : BrandColors.ink,
                         fontWeight: FontWeight.w700,
                       ),
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) => onStatus(entry.$1),
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => onStatus(entry.$1),
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -1732,32 +1765,32 @@ class _Toolbar extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                for (final entry in const [
-                  (_RangeFilter.all, 'كل القادم', 'all'),
-                  (_RangeFilter.day, 'اليوم', 'day'),
-                  (_RangeFilter.tomorrow, 'الغد', 'tomorrow'),
-                  (_RangeFilter.week, 'هذا الأسبوع', 'week'),
-                ])
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 6),
-                    child: ChoiceChip(
-                      key: Key('appt-desk-range-${entry.$3}'),
+                  for (final entry in const [
+                    (_RangeFilter.all, 'كل القادم', 'all'),
+                    (_RangeFilter.day, 'اليوم', 'day'),
+                    (_RangeFilter.tomorrow, 'الغد', 'tomorrow'),
+                    (_RangeFilter.week, 'هذا الأسبوع', 'week'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 6),
+                      child: ChoiceChip(
+                        key: Key('appt-desk-range-${entry.$3}'),
                         label: Text(
                           entry.$2,
                           style: const TextStyle(fontSize: 10.5),
                         ),
-                      selected: rangeFilter == entry.$1,
-                      selectedColor: BrandColors.brand600,
-                      labelStyle: TextStyle(
+                        selected: rangeFilter == entry.$1,
+                        selectedColor: BrandColors.brand600,
+                        labelStyle: TextStyle(
                           color: rangeFilter == entry.$1
                               ? Colors.white
                               : BrandColors.ink,
                           fontWeight: FontWeight.w700,
                         ),
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => onRange(entry.$1),
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => onRange(entry.$1),
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -1780,37 +1813,37 @@ class _DateHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(6, 10, 6, 4),
       child: Row(
         children: [
-        Text(
-          date,
-          textDirection: TextDirection.ltr,
-          style: TextStyle(
+          Text(
+            date,
+            textDirection: TextDirection.ltr,
+            style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w800,
               color: BrandColors.brand700,
             ),
-        ),
-        const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-          decoration: BoxDecoration(
-            color: dayDiff(date) == 0
-                ? const Color(0x1AF59E0B)
-                : BrandColors.brand600.withValues(alpha: .08),
-            borderRadius: BorderRadius.circular(8),
           ),
-          child: Text(
-            dayLabel(date),
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+            decoration: BoxDecoration(
               color: dayDiff(date) == 0
-                  ? const Color(0xFFB8860B)
-                  : BrandColors.mut,
+                  ? const Color(0x1AF59E0B)
+                  : BrandColors.brand600.withValues(alpha: .08),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              dayLabel(date),
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: dayDiff(date) == 0
+                    ? const Color(0xFFB8860B)
+                    : BrandColors.mut,
+              ),
             ),
           ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(child: Divider(color: BrandColors.line, height: 1)),
+          const SizedBox(width: 8),
+          Expanded(child: Divider(color: BrandColors.line, height: 1)),
         ],
       ),
     );
@@ -1850,8 +1883,8 @@ class _ApptTileState extends State<_ApptTile> {
     final bg = widget.selected
         ? BrandColors.gold.withValues(alpha: .10)
         : _hovered
-            ? BrandColors.surface2
-            : null;
+        ? BrandColors.surface2
+        : null;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -1876,60 +1909,60 @@ class _ApptTileState extends State<_ApptTile> {
             opacity: completed || cancelled ? .65 : 1,
             child: Row(
               children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Row(
                         children: [
-                      if (isRecurring) ...[
+                          if (isRecurring) ...[
                             Icon(
                               Icons.repeat_rounded,
-                            key: Key('appt-desk-recur-icon-$id'),
-                            size: 13,
+                              key: Key('appt-desk-recur-icon-$id'),
+                              size: 13,
                               color: BrandColors.goldDark,
                             ),
-                        const SizedBox(width: 4),
-                      ],
-                      Flexible(
-                        child: Text(
-                          '${a['name'] ?? '—'}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
+                            const SizedBox(width: 4),
+                          ],
+                          Flexible(
+                            child: Text(
+                              '${a['name'] ?? '—'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
                                 color: BrandColors.brandText,
                               ),
                             ),
-                        ),
+                          ),
                         ],
                       ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${jsOr(a['service'], '—')}'
-                      '${time.isNotEmpty ? ' · ${to12h(time)}' : ''}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      // م165ب — أغمق للقراءة.
-                      style: TextStyle(
+                      const SizedBox(height: 2),
+                      Text(
+                        '${jsOr(a['service'], '—')}'
+                        '${time.isNotEmpty ? ' · ${to12h(time)}' : ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        // م165ب — أغمق للقراءة.
+                        style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
                           color: BrandColors.ink.withValues(alpha: .7),
                         ),
-                    ),
-                  ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              // م-مرحلة6 — كُتب محلياً ولم يُقِرّه الخادم بعد.
-              if (a['_src'] != 'rec' && !isBreakRow(a))
+                // م-مرحلة6 — كُتب محلياً ولم يُقِرّه الخادم بعد.
+                if (a['_src'] != 'rec' && !isBreakRow(a))
                   OwnerBookingAlertStatus(bookingId: id, compact: true),
                 if (apptPendingUpload(a)) ...[
-                const SizedBox(width: 6),
-                ApptPendingBadge(key: Key('appt-desk-pending-$id')),
-              ],
-              const SizedBox(width: 8),
-              _StatusPill(status: status),
+                  const SizedBox(width: 6),
+                  ApptPendingBadge(key: Key('appt-desk-pending-$id')),
+                ],
+                const SizedBox(width: 8),
+                _StatusPill(status: status),
               ],
             ),
           ),
@@ -2031,9 +2064,9 @@ class _ApptDetail extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               value,
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
                 color: BrandColors.ink,
               ),
             ),
@@ -2052,50 +2085,50 @@ class _ApptDetail extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: BrandColors.gold.withValues(alpha: .12),
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: BrandColors.gold.withValues(alpha: .12),
                   border: Border.all(
                     color: BrandColors.gold.withValues(alpha: .35),
                   ),
+                ),
+                child: Icon(
+                  isRecurring ? Icons.repeat_rounded : Icons.event_rounded,
+                  size: 22,
+                  color: BrandColors.goldDark,
+                ),
               ),
-              child: Icon(
-                isRecurring ? Icons.repeat_rounded : Icons.event_rounded,
-                size: 22,
-                color: BrandColors.goldDark,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
                       name,
                       style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w900,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
                         color: BrandColors.brandText,
                       ),
                     ),
-                  const SizedBox(height: 3),
+                    const SizedBox(height: 3),
                     Text(
                       '$date${time.isNotEmpty ? ' · ${to12h(time)}' : ''}',
                       style: TextStyle(fontSize: 11.5, color: BrandColors.mut2),
                     ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            _StatusPill(status: status),
-            IconButton(
-              icon: const Icon(Icons.close_rounded, size: 18),
-              color: BrandColors.mut,
-              tooltip: 'إغلاق',
-              onPressed: onClose,
-            ),
+              _StatusPill(status: status),
+              IconButton(
+                icon: const Icon(Icons.close_rounded, size: 18),
+                color: BrandColors.mut,
+                tooltip: 'إغلاق',
+                onPressed: onClose,
+              ),
             ],
           ),
           const SizedBox(height: 16),
@@ -2122,18 +2155,18 @@ class _ApptDetail extends StatelessWidget {
                     Icons.repeat_rounded,
                     size: 18,
                     color: BrandColors.goldDark,
-              ),
-                const SizedBox(width: 8),
-                Text(
-                  'موعد دوري — ${_repeatLabels[repeat] ?? repeat} ($idx/$cnt)',
-                  style: TextStyle(
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'موعد دوري — ${_repeatLabels[repeat] ?? repeat} ($idx/$cnt)',
+                    style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
                       color: BrandColors.goldDark,
                     ),
                   ),
                 ],
-                ),
+              ),
             ),
 
           // حقول التفاصيل.
@@ -2152,9 +2185,9 @@ class _ApptDetail extends StatelessWidget {
                 field('رقم الهاتف', '${row['phone'] ?? ''}'.trim()),
                 // م164 — العيادة ظاهرة في التفاصيل دائماً.
                 field(
-                    'العيادة',
-                    '${row['clinic'] ?? ''}'.isEmpty
-                        ? 'غير محددة'
+                  'العيادة',
+                  '${row['clinic'] ?? ''}'.isEmpty
+                      ? 'غير محددة'
                       : '${row['clinic']}',
                 ),
                 field('الخدمة / الإجراء', service),
@@ -2174,71 +2207,71 @@ class _ApptDetail extends StatelessWidget {
               spacing: 8,
               runSpacing: 6,
               children: [
-              _ActionChip(
-                label: 'اتصال',
-                icon: Icons.call_rounded,
-                color: const Color(0xFF15604A),
-                keyId: 'appt-desk-call',
-                onTap: () => onLaunch('tel:$phone'),
-              ),
-              _ActionChip(
-                label: 'تذكير واتساب',
-                icon: Icons.chat_rounded,
-                color: const Color(0xFF25D366),
-                keyId: 'appt-desk-wa',
-                onTap: () => onLaunch(
+                _ActionChip(
+                  label: 'اتصال',
+                  icon: Icons.call_rounded,
+                  color: const Color(0xFF15604A),
+                  keyId: 'appt-desk-call',
+                  onTap: () => onLaunch('tel:$phone'),
+                ),
+                _ActionChip(
+                  label: 'تذكير واتساب',
+                  icon: Icons.chat_rounded,
+                  color: const Color(0xFF25D366),
+                  keyId: 'appt-desk-wa',
+                  onTap: () => onLaunch(
                     'https://wa.me/$phone?text=${Uri.encodeComponent(waReminderText(row, centerName))}',
                   ),
-              ),
-              _ActionChip(
-                label: 'SMS',
-                icon: Icons.sms_rounded,
-                color: BrandColors.goldDark,
-                keyId: 'appt-desk-sms',
-                onTap: () => onLaunch(
+                ),
+                _ActionChip(
+                  label: 'SMS',
+                  icon: Icons.sms_rounded,
+                  color: BrandColors.goldDark,
+                  keyId: 'appt-desk-sms',
+                  onTap: () => onLaunch(
                     'sms:$phone?body=${Uri.encodeComponent(smsReminderText(row, centerName))}',
                   ),
                 ),
               ],
-              ),
+            ),
           ],
 
           // أفعال إدارة الموعد.
           const SizedBox(height: 18),
           Row(
             children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                key: const Key('appt-desk-edit'),
-                onPressed: onEdit,
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('appt-desk-edit'),
+                  onPressed: onEdit,
                   icon: Icon(
                     Icons.edit_rounded,
                     size: 15,
                     color: BrandColors.brandIcon,
                   ),
-                label: const Text('تعديل', style: TextStyle(fontSize: 12)),
+                  label: const Text('تعديل', style: TextStyle(fontSize: 12)),
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                key: const Key('appt-desk-cancel'),
-                onPressed: cancelled ? null : onCancel,
-                style: OutlinedButton.styleFrom(
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('appt-desk-cancel'),
+                  onPressed: cancelled ? null : onCancel,
+                  style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFFEF4444),
                   ),
-                icon: const Icon(Icons.block_rounded, size: 15),
+                  icon: const Icon(Icons.block_rounded, size: 15),
                   label: Text(
                     isRecurring ? 'إلغاء هذا الموعد' : 'إلغاء',
                     style: const TextStyle(fontSize: 12),
                   ),
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            IconButton(
-              key: const Key('appt-desk-delete'),
-              tooltip: 'حذف نهائياً',
-              onPressed: onDelete,
+              const SizedBox(width: 8),
+              IconButton(
+                key: const Key('appt-desk-delete'),
+                tooltip: 'حذف نهائياً',
+                onPressed: onDelete,
                 icon: const Icon(
                   Icons.delete_outline_rounded,
                   size: 18,
@@ -2246,7 +2279,7 @@ class _ApptDetail extends StatelessWidget {
                 ),
               ),
             ],
-            ),
+          ),
 
           // قسم السلسلة للموعد الدوري.
           if (isRecurring && series.isNotEmpty) ...[
@@ -2258,30 +2291,30 @@ class _ApptDetail extends StatelessWidget {
                   size: 16,
                   color: BrandColors.goldDark,
                 ),
-              const SizedBox(width: 6),
+                const SizedBox(width: 6),
                 Text(
                   'مواعيد السلسلة (${series.length})',
                   style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
                     color: BrandColors.brand700,
                   ),
                 ),
-              const Spacer(),
-              TextButton.icon(
-                key: const Key('appt-desk-cancel-rest'),
-                onPressed: onCancelRest,
-                style: TextButton.styleFrom(
+                const Spacer(),
+                TextButton.icon(
+                  key: const Key('appt-desk-cancel-rest'),
+                  onPressed: onCancelRest,
+                  style: TextButton.styleFrom(
                     foregroundColor: const Color(0xFFEF4444),
                   ),
-                icon: const Icon(Icons.block_rounded, size: 15),
+                  icon: const Icon(Icons.block_rounded, size: 15),
                   label: const Text(
                     'إلغاء بقية السلسلة',
                     style: TextStyle(fontSize: 11.5),
                   ),
                 ),
               ],
-              ),
+            ),
             const SizedBox(height: 6),
             Container(
               key: const Key('appt-desk-series'),
@@ -2337,35 +2370,35 @@ class _SeriesRow extends StatelessWidget {
         ),
         child: Row(
           children: [
-          Container(
-            width: 24,
-            height: 24,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: BrandColors.brand600.withValues(alpha: .1),
-            ),
+            Container(
+              width: 24,
+              height: 24,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: BrandColors.brand600.withValues(alpha: .1),
+              ),
               child: Text(
                 '$idx',
                 style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
                   color: BrandColors.brand700,
                 ),
               ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              '$date  ·  الموعد $idx من $cnt',
-              style: TextStyle(
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '$date  ·  الموعد $idx من $cnt',
+                style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w600,
                   color: BrandColors.ink,
                 ),
+              ),
             ),
-          ),
-          _StatusPill(status: status),
+            _StatusPill(status: status),
           ],
         ),
       ),
@@ -2404,13 +2437,13 @@ class _ActionChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: 5),
+            Icon(icon, size: 14, color: color),
+            const SizedBox(width: 5),
             Text(
               label,
               style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
                 color: color,
               ),
             ),
@@ -2614,10 +2647,10 @@ class _AppointmentFormState extends State<_AppointmentForm> {
               if (widget.lockedClinic != null) ...[
                 Text(
                   'العيادة: $_clinic',
-                    key: const Key('appt-form-clinic-locked'),
-                    style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
+                  key: const Key('appt-form-clinic-locked'),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
                     color: BrandColors.mut,
                   ),
                 ),
@@ -2632,7 +2665,7 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                   items: [
                     for (final c in widget.clinics)
                       DropdownMenuItem(
-                          value: c,
+                        value: c,
                         child: Text(c, style: const TextStyle(fontSize: 12.5)),
                       ),
                   ],
@@ -2642,9 +2675,9 @@ class _AppointmentFormState extends State<_AppointmentForm> {
               ] else if (widget.clinics.length == 1) ...[
                 Text(
                   'العيادة: ${widget.clinics.first}',
-                    style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
                     color: BrandColors.mut,
                   ),
                 ),
@@ -2660,79 +2693,82 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                       : BrandColors.ink.withValues(alpha: .035),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                      color: _isBreak
-                          ? const Color(0xFFB45309).withValues(alpha: .4)
-                          : BrandColors.line,
+                    color: _isBreak
+                        ? const Color(0xFFB45309).withValues(alpha: .4)
+                        : BrandColors.line,
                     width: .7,
                   ),
                 ),
                 child: Row(
                   children: [
-                  Expanded(
+                    Expanded(
                       child: Text(
                         'استراحة ☕ — تمنع الحجز فوقها',
                         style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                            color: _isBreak
-                                ? const Color(0xFFB45309)
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: _isBreak
+                              ? const Color(0xFFB45309)
                               : BrandColors.mut,
                         ),
                       ),
-                  ),
-                  Switch(
-                    key: const Key('appt-form-break'),
-                    value: _isBreak,
-                    activeTrackColor: const Color(0xFFB45309),
-                    onChanged: _isEdit
-                        ? null // التعديل لا يقلب نوع الصف — سلوك الهاتف.
-                        : (v) => setState(() => _isBreak = v),
-                  ),
+                    ),
+                    Switch(
+                      key: const Key('appt-form-break'),
+                      value: _isBreak,
+                      activeTrackColor: const Color(0xFFB45309),
+                      onChanged: _isEdit
+                          ? null // التعديل لا يقلب نوع الصف — سلوك الهاتف.
+                          : (v) => setState(() => _isBreak = v),
+                    ),
                   ],
                 ),
               ),
               const SizedBox(height: 10),
               Row(
                 children: [
-                Expanded(
-                  child: TextField(
-                    key: const Key('appt-form-name'),
-                    controller: _nameCtl,
-                    autofocus: true,
-                    style: const TextStyle(fontSize: 12.5),
-                    decoration: InputDecoration(
+                  Expanded(
+                    child: TextField(
+                      key: const Key('appt-form-name'),
+                      controller: _nameCtl,
+                      autofocus: true,
+                      style: const TextStyle(fontSize: 12.5),
+                      decoration: InputDecoration(
                         isDense: true,
                         // م169/ب — الاسم اختياري للاستراحة (افتراضه «استراحة»).
                         labelText: _isBreak
                             ? 'اسم الاستراحة (اختياري)'
                             : 'اسم المريض *',
                       ),
-                    onChanged: (v) => setState(() {
-                      // م470 — أقلُّ من حرفين ⇒ لا اقتراح (أوّلُ سطرٍ في
-                      // `apptNameSuggestions` نفسِه)، فلا تُمسح البذورُ لها.
-                      final seed = v.trim().length < 2
-                          ? null
-                          : widget.nameRows.nameSeed;
-                      _suggestions = seed == null
-                          ? const []
-                          : apptNameSuggestions(
-                              v, seed.records, seed.prosthetics);
-                    }),
-                  ),
-                ),
-                if (!_isBreak) ...[
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      key: const Key('appt-form-phone'),
-                      controller: _phoneCtl,
-                      keyboardType: TextInputType.phone,
-                      style: const TextStyle(fontSize: 12.5),
-                      decoration: const InputDecoration(
-                          isDense: true,
-                          labelText: 'رقم الهاتف',
+                      onChanged: (v) => setState(() {
+                        // م470 — أقلُّ من حرفين ⇒ لا اقتراح (أوّلُ سطرٍ في
+                        // `apptNameSuggestions` نفسِه)، فلا تُمسح البذورُ لها.
+                        final seed = v.trim().length < 2
+                            ? null
+                            : widget.nameRows.nameSeed;
+                        _suggestions = seed == null
+                            ? const []
+                            : apptNameSuggestions(
+                                v,
+                                seed.records,
+                                seed.prosthetics,
+                              );
+                      }),
                     ),
                   ),
+                  if (!_isBreak) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        key: const Key('appt-form-phone'),
+                        controller: _phoneCtl,
+                        keyboardType: TextInputType.phone,
+                        style: const TextStyle(fontSize: 12.5),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          labelText: 'رقم الهاتف',
+                        ),
+                      ),
                     ),
                   ],
                 ],
@@ -2746,109 +2782,108 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
                       color: BrandColors.gold.withValues(alpha: .25),
-                  ),
+                    ),
                   ),
                   child: Wrap(
                     spacing: 6,
                     runSpacing: 4,
                     children: [
-                    for (final s in _suggestions)
-                      ActionChip(
-                        key: Key('appt-form-suggest-$s'),
+                      for (final s in _suggestions)
+                        ActionChip(
+                          key: Key('appt-form-suggest-$s'),
                           label: Text(s, style: const TextStyle(fontSize: 11)),
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => setState(() {
-                          _nameCtl.text = s;
-                          _suggestions = [];
-                          final phone = widget.nameRows
-                              .phoneOf(s);
-                          if (phone.isNotEmpty) _phoneCtl.text = phone;
-                        }),
-                      ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setState(() {
+                            _nameCtl.text = s;
+                            _suggestions = [];
+                            final phone = widget.nameRows.phoneOf(s);
+                            if (phone.isNotEmpty) _phoneCtl.text = phone;
+                          }),
+                        ),
                     ],
                   ),
                 ),
               const SizedBox(height: 10),
               // م169/ب — لا حقل خدمة للاستراحة.
               if (!_isBreak)
-              TextField(
-                key: const Key('appt-form-service'),
-                controller: _serviceCtl,
-                style: const TextStyle(fontSize: 12.5),
-                decoration: const InputDecoration(
+                TextField(
+                  key: const Key('appt-form-service'),
+                  controller: _serviceCtl,
+                  style: const TextStyle(fontSize: 12.5),
+                  decoration: const InputDecoration(
                     isDense: true,
                     labelText: 'الخدمة / الإجراء',
                     hintText: 'مثال: كشف، تنظيف، حشو...',
                   ),
-              ),
+                ),
               const SizedBox(height: 10),
               Row(
                 children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    key: const Key('appt-form-date'),
-                    style: OutlinedButton.styleFrom(
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('appt-form-date'),
+                      style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                       ),
-                    onPressed: () async {
-                      final init = _date.isNotEmpty
-                          ? DateTime.tryParse(_date) ?? DateTime.now()
-                          : DateTime.now();
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: init,
-                        firstDate: DateTime(2020),
-                        lastDate: DateTime(2035),
-                      );
-                      if (picked != null) {
+                      onPressed: () async {
+                        final init = _date.isNotEmpty
+                            ? DateTime.tryParse(_date) ?? DateTime.now()
+                            : DateTime.now();
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: init,
+                          firstDate: DateTime(2020),
+                          lastDate: DateTime(2035),
+                        );
+                        if (picked != null) {
                           setState(
                             () => _date =
-                            '${picked.year.toString().padLeft(4, '0')}-'
-                            '${picked.month.toString().padLeft(2, '0')}-'
+                                '${picked.year.toString().padLeft(4, '0')}-'
+                                '${picked.month.toString().padLeft(2, '0')}-'
                                 '${picked.day.toString().padLeft(2, '0')}',
                           );
-                      }
-                    },
-                    icon: const Icon(Icons.event_rounded, size: 14),
+                        }
+                      },
+                      icon: const Icon(Icons.event_rounded, size: 14),
                       label: Text(
                         _date.isEmpty ? 'التاريخ *' : _date,
                         style: const TextStyle(fontSize: 11.5),
                       ),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    key: const Key('appt-form-time'),
-                    style: OutlinedButton.styleFrom(
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('appt-form-time'),
+                      style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                       ),
-                    onPressed: () async {
-                      final picked = await showTimePicker(
-                        context: context,
-                        initialTime: TimeOfDay.now(),
-                        builder: (context, child) => MediaQuery(
+                      onPressed: () async {
+                        final picked = await showTimePicker(
+                          context: context,
+                          initialTime: TimeOfDay.now(),
+                          builder: (context, child) => MediaQuery(
                             data: MediaQuery.of(
                               context,
                             ).copyWith(alwaysUse24HourFormat: k24Hour),
-                          child: child!,
-                        ),
-                      );
-                      if (picked != null) {
+                            child: child!,
+                          ),
+                        );
+                        if (picked != null) {
                           setState(
                             () => _time =
-                            '${picked.hour.toString().padLeft(2, '0')}:'
+                                '${picked.hour.toString().padLeft(2, '0')}:'
                                 '${picked.minute.toString().padLeft(2, '0')}',
                           );
-                      }
-                    },
-                    icon: const Icon(Icons.schedule_rounded, size: 14),
+                        }
+                      },
+                      icon: const Icon(Icons.schedule_rounded, size: 14),
                       label: Text(
                         _time.isEmpty ? 'الوقت' : to12h(_time),
                         style: const TextStyle(fontSize: 11.5),
                       ),
+                    ),
                   ),
-                ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -2859,8 +2894,8 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                 keyboardType: TextInputType.number,
                 style: const TextStyle(fontSize: 12.5),
                 decoration: const InputDecoration(
-                    isDense: true,
-                    labelText: 'المدة (دقائق)',
+                  isDense: true,
+                  labelText: 'المدة (دقائق)',
                   hintText: 'افتراضي 30',
                 ),
               ),
@@ -2871,8 +2906,8 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                 maxLines: 2,
                 style: const TextStyle(fontSize: 12.5),
                 decoration: const InputDecoration(
-                    isDense: true,
-                    labelText: 'ملاحظات',
+                  isDense: true,
+                  labelText: 'ملاحظات',
                   hintText: 'ملاحظات إضافية...',
                 ),
               ),
@@ -2900,12 +2935,12 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                             size: 15,
                             color: BrandColors.goldDark,
                           ),
-                        const SizedBox(width: 6),
+                          const SizedBox(width: 6),
                           Text(
                             'التكرار',
                             style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
                               color: BrandColors.goldDark,
                             ),
                           ),
@@ -2916,30 +2951,30 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                         spacing: 6,
                         runSpacing: 4,
                         children: [
-                        for (final entry in const [
-                          (null, 'بلا', 'none'),
-                          ('weekly', 'أسبوعي', 'weekly'),
-                          ('biweekly', 'كل أسبوعين', 'biweekly'),
-                          ('monthly', 'شهري', 'monthly'),
-                        ])
-                          ChoiceChip(
-                            key: Key('appt-form-repeat-${entry.$3}'),
+                          for (final entry in const [
+                            (null, 'بلا', 'none'),
+                            ('weekly', 'أسبوعي', 'weekly'),
+                            ('biweekly', 'كل أسبوعين', 'biweekly'),
+                            ('monthly', 'شهري', 'monthly'),
+                          ])
+                            ChoiceChip(
+                              key: Key('appt-form-repeat-${entry.$3}'),
                               label: Text(
                                 entry.$2,
                                 style: const TextStyle(fontSize: 11),
                               ),
-                            selected: _repeat == entry.$1,
-                            selectedColor: BrandColors.goldDark,
-                            labelStyle: TextStyle(
+                              selected: _repeat == entry.$1,
+                              selectedColor: BrandColors.goldDark,
+                              labelStyle: TextStyle(
                                 color: _repeat == entry.$1
                                     ? Colors.white
                                     : BrandColors.ink,
                                 fontWeight: FontWeight.w700,
                               ),
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (_) =>
-                                setState(() => _repeat = entry.$1),
-                          ),
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) =>
+                                  setState(() => _repeat = entry.$1),
+                            ),
                         ],
                       ),
                       // عدد المرات (2-24) — يظهر عند اختيار نمط دوري.
@@ -2954,42 +2989,42 @@ class _AppointmentFormState extends State<_AppointmentForm> {
                                 color: BrandColors.mut,
                               ),
                             ),
-                          const SizedBox(width: 10),
-                          IconButton(
-                            key: const Key('appt-form-count-dec'),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: _count > 2
-                                ? () => setState(() => _count--)
-                                : null,
-                            icon: const Icon(
+                            const SizedBox(width: 10),
+                            IconButton(
+                              key: const Key('appt-form-count-dec'),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: _count > 2
+                                  ? () => setState(() => _count--)
+                                  : null,
+                              icon: const Icon(
                                 Icons.remove_circle_outline_rounded,
                                 size: 20,
-                          ),
+                              ),
                             ),
                             Text(
                               '$_count',
                               key: const Key('appt-form-count'),
                               style: const TextStyle(
-                                  fontSize: 15,
+                                fontSize: 15,
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
-                          IconButton(
-                            key: const Key('appt-form-count-inc'),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: _count < 24
-                                ? () => setState(() => _count++)
-                                : null,
-                            icon: const Icon(
+                            IconButton(
+                              key: const Key('appt-form-count-inc'),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: _count < 24
+                                  ? () => setState(() => _count++)
+                                  : null,
+                              icon: const Icon(
                                 Icons.add_circle_outline_rounded,
                                 size: 20,
                               ),
-                          ),
-                          const Spacer(),
+                            ),
+                            const Spacer(),
                             Text(
                               'من 2 إلى 24',
                               style: TextStyle(
-                                  fontSize: 10.5,
+                                fontSize: 10.5,
                                 color: BrandColors.mut2,
                               ),
                             ),
@@ -3004,39 +3039,39 @@ class _AppointmentFormState extends State<_AppointmentForm> {
               const SizedBox(height: 16),
               Row(
                 children: [
-                Expanded(
-                  child: FilledButton(
-                    key: const Key('appt-form-save'),
-                    style: FilledButton.styleFrom(
+                  Expanded(
+                    child: FilledButton(
+                      key: const Key('appt-form-save'),
+                      style: FilledButton.styleFrom(
                         backgroundColor: BrandColors.gold,
                         foregroundColor: BrandColors.brand900,
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
-                    onPressed: _submit,
-                    child: Text(
+                      onPressed: _submit,
+                      child: Text(
                         _isEdit
                             ? 'تحديث'
                             : (_repeat == null
-                                ? 'حفظ الموعد'
-                                : 'إنشاء السلسلة'),
+                                  ? 'حفظ الموعد'
+                                  : 'إنشاء السلسلة'),
                         style: const TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  key: const Key('appt-form-cancel'),
-                  onPressed: () => Navigator.of(context).pop(),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    key: const Key('appt-form-cancel'),
+                    onPressed: () => Navigator.of(context).pop(),
                     child: const Text(
                       'إلغاء',
                       style: TextStyle(fontSize: 12.5),
                     ),
                   ),
                 ],
-                ),
+              ),
             ],
           ),
         ),

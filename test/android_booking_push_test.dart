@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dental_clinic_flutter/data/push/android_booking_push.dart';
@@ -8,7 +9,14 @@ import 'package:dental_clinic_flutter/data/cloud/booking_alerts_transport.dart';
 
 const _eventId = '84e0e550-44ac-4e74-b351-e8e00b97376d';
 const _otherEventId = 'a8ca4be0-76d1-4b9d-a85e-44133de79e99';
-const _message = RemoteMessage(data: {'event_id': _eventId});
+const _message = RemoteMessage(
+  data: {
+    'event_id': _eventId,
+    'entity': 'appointments',
+    'booking_kind': 'review',
+    'booking_status': 'cancelled',
+  },
+);
 
 void main() {
   group('booking push payload', () {
@@ -29,6 +37,15 @@ void main() {
         isNull,
       );
       expect(bookingEventIdFromPushData(const {'event_id': 5}), isNull);
+      expect(bookingPushTitle(_message.data), 'موعد متابعة');
+      expect(bookingPushBody(_message.data), 'الحالة: ملغى');
+      expect(
+        bookingPushTitle(const {
+          'entity': 'queue_patients',
+          'booking_kind': 'new',
+        }),
+        'دور جديد',
+      );
     });
 
     test('local-notification payload stores and extracts only event id', () {
@@ -80,6 +97,17 @@ void main() {
           transport: _PushTransport(server, userId),
           onOpened: opened.add,
         );
+
+    void registerInFakeTime(FakeAsync clock) {
+      // The server-order future and native stream listeners must be created
+      // inside the fake zone, so their continuations and retry timers are
+      // controlled by the same clock.
+      manager = AndroidBookingPushManager(platform: platform, storage: storage);
+      var registered = false;
+      unawaited(register().then((value) => registered = value));
+      clock.flushMicrotasks();
+      expect(registered, isTrue);
+    }
 
     test('logout invalidates registration awaiting initialization', () async {
       platform.initializeGate = Completer<void>();
@@ -237,6 +265,172 @@ void main() {
         platform.foreground.add(resent);
         await _until(() => platform.shown.length == 2);
         expect(platform.shown, [_eventId, _eventId]);
+      },
+    );
+
+    test(
+      'foreground push acknowledges the exact delivery attempt once',
+      () async {
+        expect(await register(), isTrue);
+        const message = RemoteMessage(
+          data: {'event_id': _eventId, 'delivery_id': _otherEventId},
+        );
+        platform.foreground.add(message);
+        platform.foreground.add(message);
+        await _until(() => platform.shown.length == 1);
+        expect(server.receipts, [
+          (eventId: _eventId, deliveryId: _otherEventId),
+        ]);
+      },
+    );
+
+    test('foreground local notification uses event kind and status', () async {
+      expect(await register(), isTrue);
+      platform.foreground.add(_message);
+      await _until(() => platform.shown.length == 1);
+      expect(platform.titles, ['موعد متابعة']);
+      expect(platform.bodies, ['الحالة: ملغى']);
+    });
+
+    test(
+      'receipt RPC never delays displaying a foreground notification',
+      () async {
+        expect(await register(), isTrue);
+        server.receiptGate = Completer<bool>();
+        platform.foreground.add(
+          const RemoteMessage(
+            data: {'event_id': _eventId, 'delivery_id': _otherEventId},
+          ),
+        );
+        await _flush();
+        expect(server.receipts, hasLength(1));
+        expect(platform.shown, [_eventId]);
+        server.receiptGate!.complete(true);
+        await _flush();
+      },
+    );
+
+    test(
+      'an early receipt retries the exact delivery after sender completion',
+      () {
+        fakeAsync((clock) {
+          registerInFakeTime(clock);
+          server.receiptResults.addAll([false, true]);
+          const message = RemoteMessage(
+            data: {'event_id': _eventId, 'delivery_id': _otherEventId},
+          );
+          platform.foreground.add(message);
+          platform.foreground.add(message);
+          clock.flushMicrotasks();
+          expect(server.receipts, hasLength(1));
+          expect(platform.shown, [_eventId]);
+
+          clock.elapse(const Duration(seconds: 1));
+          clock.flushMicrotasks();
+          expect(server.receipts, [
+            (eventId: _eventId, deliveryId: _otherEventId),
+            (eventId: _eventId, deliveryId: _otherEventId),
+          ]);
+          platform.foreground.add(message);
+          clock.elapse(const Duration(minutes: 1));
+          clock.flushMicrotasks();
+          expect(server.receipts, hasLength(2));
+          expect(platform.shown, [_eventId]);
+        });
+      },
+    );
+
+    test(
+      'receipt retries survive a temporary network failure and stay bounded',
+      () {
+        fakeAsync((clock) {
+          registerInFakeTime(clock);
+          server.receiptError = StateError('network unavailable');
+          platform.foreground.add(
+            const RemoteMessage(
+              data: {'event_id': _eventId, 'delivery_id': _otherEventId},
+            ),
+          );
+          clock.flushMicrotasks();
+          expect(platform.shown, [_eventId]);
+          clock.elapse(const Duration(minutes: 1));
+          clock.flushMicrotasks();
+          expect(server.receipts, hasLength(4));
+          expect(clock.nonPeriodicTimerCount, 0);
+        });
+      },
+    );
+
+    test('logout cancels scheduled receipt retries', () {
+      fakeAsync((clock) {
+        registerInFakeTime(clock);
+        server.receiptResults.add(false);
+        platform.foreground.add(
+          const RemoteMessage(
+            data: {'event_id': _eventId, 'delivery_id': _otherEventId},
+          ),
+        );
+        clock.flushMicrotasks();
+        expect(clock.nonPeriodicTimerCount, 1);
+        unawaited(manager.unregisterForCurrentSession());
+        clock.flushMicrotasks();
+        clock.elapse(const Duration(minutes: 1));
+        expect(server.receipts, hasLength(1));
+        expect(clock.nonPeriodicTimerCount, 0);
+      });
+    });
+
+    test('disposal cancels scheduled receipt retries', () {
+      fakeAsync((clock) {
+        registerInFakeTime(clock);
+        server.receiptResults.add(false);
+        platform.foreground.add(
+          const RemoteMessage(
+            data: {'event_id': _eventId, 'delivery_id': _otherEventId},
+          ),
+        );
+        clock.flushMicrotasks();
+        unawaited(manager.dispose());
+        clock.flushMicrotasks();
+        clock.elapse(const Duration(minutes: 1));
+        expect(server.receipts, hasLength(1));
+        expect(clock.nonPeriodicTimerCount, 0);
+      });
+    });
+
+    test(
+      'an old in-flight receipt cannot schedule work for a new account',
+      () async {
+        expect(await register(), isTrue);
+        final oldReceipt = Completer<bool>();
+        server.receiptGate = oldReceipt;
+        platform.foreground.add(
+          const RemoteMessage(
+            data: {'event_id': _eventId, 'delivery_id': _otherEventId},
+          ),
+        );
+        await _until(() => server.receipts.isNotEmpty);
+        expect(await register('clinic-b'), isTrue);
+        server.receiptGate = null;
+        oldReceipt.complete(false);
+        await _flush();
+        expect(server.receipts, hasLength(1));
+        expect(platform.shown, [_eventId]);
+      },
+    );
+
+    test(
+      'legacy or invalid delivery ids cannot acknowledge a later resend',
+      () async {
+        expect(await register(), isTrue);
+        platform.foreground.add(_message);
+        platform.foreground.add(
+          const RemoteMessage(
+            data: {'event_id': _otherEventId, 'delivery_id': 'invalid'},
+          ),
+        );
+        await _until(() => platform.shown.length == 2);
+        expect(server.receipts, isEmpty);
       },
     );
 
@@ -415,6 +609,8 @@ class _FakePushPlatform implements AndroidBookingPushPlatform {
   final shown = <String>[];
   final cancelled = <String>[];
   final visible = <int, String>{};
+  final titles = <String>[];
+  final bodies = <String>[];
   Completer<void>? initializeGate;
   Completer<bool>? permissionGate;
   Completer<String?>? tokenGate;
@@ -468,8 +664,15 @@ class _FakePushPlatform implements AndroidBookingPushPlatform {
       : await initialLocalGate!.future;
 
   @override
-  Future<void> showForeground(String eventId, int notificationId) async {
+  Future<void> showForeground(
+    String eventId,
+    int notificationId, {
+    required String title,
+    required String body,
+  }) async {
     showStarted = true;
+    titles.add(title);
+    bodies.add(body);
     if (showError case final error?) throw error;
     await showGate?.future;
     shown.add(eventId);
@@ -529,7 +732,11 @@ class _MemoryStorage extends FlutterSecureStorage {
 
 class _PushServer {
   final installations = <String, String>{};
+  final receipts = <({String eventId, String? deliveryId})>[];
   Completer<void>? registerGate;
+  Completer<bool>? receiptGate;
+  final receiptResults = <bool>[];
+  Object? receiptError;
   Object? unregisterError;
   var registrationStarted = false;
 }
@@ -557,4 +764,19 @@ class _PushTransport extends SupabaseBookingAlertsTransport {
     if (server.unregisterError case final error?) throw error;
     server.installations.remove(installationId);
   }
+
+  @override
+  Future<bool> markReceived(String eventId, {String? deliveryId}) async {
+    server.receipts.add((eventId: eventId, deliveryId: deliveryId));
+    if (server.receiptError case final error?) throw error;
+    if (server.receiptGate case final gate?) return gate.future;
+    if (server.receiptResults.isNotEmpty) {
+      return server.receiptResults.removeAt(0);
+    }
+    return true;
+  }
+
+  @override
+  Future<Set<String>> markReceivedMany(List<String> eventIds) async =>
+      eventIds.toSet();
 }

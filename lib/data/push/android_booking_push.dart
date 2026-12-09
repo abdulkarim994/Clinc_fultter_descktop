@@ -51,6 +51,33 @@ String? bookingEventIdFromLocalPayload(String? payload) {
   return null;
 }
 
+String bookingPushTitle(Map<String, Object?> data) {
+  final isQueue = data['entity'] == 'queue_patients';
+  final kind = data['booking_kind'] == 'review' ? 'review' : 'new';
+  if (isQueue) return kind == 'review' ? 'مراجعة في الدور' : 'دور جديد';
+  return kind == 'review' ? 'موعد متابعة' : 'موعد جديد';
+}
+
+String bookingPushBody(Map<String, Object?> data) {
+  final isQueue = data['entity'] == 'queue_patients';
+  final status = '${data['booking_status'] ?? ''}';
+  final label = isQueue
+      ? switch (status) {
+          'done' => 'مكتمل',
+          'waiting' => 'في الانتظار',
+          _ => 'في الانتظار',
+        }
+      : switch (status) {
+          'pending' || 'upcoming' => 'قادم',
+          'scheduled' => 'مجدول',
+          'completed' => 'مكتمل',
+          'cancelled' => 'ملغى',
+          'no_show' => 'لم يحضر',
+          _ => 'مجدول',
+        };
+  return 'الحالة: $label';
+}
+
 /// The native boundary, kept injectable so session races can be exercised
 /// without loading Firebase or Android plugins in a test process.
 abstract interface class AndroidBookingPushPlatform {
@@ -63,7 +90,12 @@ abstract interface class AndroidBookingPushPlatform {
   Future<String?> getToken();
   Future<RemoteMessage?> getInitialMessage();
   Future<String?> getInitialLocalPayload();
-  Future<void> showForeground(String eventId, int notificationId);
+  Future<void> showForeground(
+    String eventId,
+    int notificationId, {
+    required String title,
+    required String body,
+  });
   Future<void> cancelNotification(int notificationId);
 }
 
@@ -142,23 +174,27 @@ class _FirebaseAndroidBookingPushPlatform
   }
 
   @override
-  Future<void> showForeground(String eventId, int notificationId) =>
-      _localNotifications.show(
-        id: notificationId,
-        title: 'حجز جديد',
-        body: 'وصلك حجز جديد من المركز',
-        notificationDetails: const NotificationDetails(
-          android: AndroidNotificationDetails(
-            bookingPushChannelId,
-            'تنبيهات الحجوزات',
-            channelDescription: 'تنبيهات المواعيد وحجوزات الدور من المركز',
-            importance: Importance.high,
-            priority: Priority.high,
-            icon: '@mipmap/ic_launcher',
-          ),
-        ),
-        payload: jsonEncode({'event_id': eventId}),
-      );
+  Future<void> showForeground(
+    String eventId,
+    int notificationId, {
+    required String title,
+    required String body,
+  }) => _localNotifications.show(
+    id: notificationId,
+    title: title,
+    body: body,
+    notificationDetails: const NotificationDetails(
+      android: AndroidNotificationDetails(
+        bookingPushChannelId,
+        'تنبيهات الحجوزات',
+        channelDescription: 'تنبيهات المواعيد وحجوزات الدور من المركز',
+        importance: Importance.high,
+        priority: Priority.high,
+        icon: '@mipmap/ic_launcher',
+      ),
+    ),
+    payload: jsonEncode({'event_id': eventId}),
+  );
 
   @override
   Future<void> cancelNotification(int notificationId) =>
@@ -405,12 +441,17 @@ class AndroidBookingPushManager {
     _BookingPushSession session,
     RemoteMessage message,
   ) async {
-    if (!_isCurrent(session) || !session.notificationsAllowed) return;
+    if (!_isCurrent(session)) return;
     final eventId = bookingEventIdFromPushData(message.data);
     if (eventId == null) return;
     final deliveryId = bookingEventIdFromPushData({
       'event_id': message.data['delivery_id'],
     });
+    // A delayed legacy push must not acknowledge the newest resend instead of
+    // the attempt that actually reached this app. Inbox fetches reconcile old
+    // pushes that do not have an opaque delivery identifier.
+    if (deliveryId != null) _acknowledgeReceipt(session, eventId, deliveryId);
+    if (!_isCurrent(session) || !session.notificationsAllowed) return;
     final displayKey = '$eventId:${deliveryId ?? eventId}';
     if (!session.displayedEvents.add(displayKey)) return;
     // Bound deduplication memory for a long-running clinic session.
@@ -421,7 +462,13 @@ class AndroidBookingPushManager {
     // cannot remove a new session's notification for the same booking event.
     final notificationId = _nextNotificationId++ & 0x7fffffff;
     try {
-      await _platform.showForeground(eventId, notificationId);
+      final data = Map<String, Object?>.from(message.data);
+      await _platform.showForeground(
+        eventId,
+        notificationId,
+        title: bookingPushTitle(data),
+        body: bookingPushBody(data),
+      );
       if (!_isCurrent(session)) {
         await _platform.cancelNotification(notificationId);
       }
@@ -430,12 +477,79 @@ class AndroidBookingPushManager {
     }
   }
 
+  static const _receiptRetryDelays = [
+    Duration(seconds: 1),
+    Duration(seconds: 3),
+    Duration(seconds: 10),
+  ];
+
+  void _acknowledgeReceipt(
+    _BookingPushSession session,
+    String eventId,
+    String deliveryId,
+  ) {
+    final key = '$eventId:$deliveryId';
+    if (!_isCurrent(session) ||
+        session.receivedEvents.contains(key) ||
+        session.pendingReceipts.length >= 128 ||
+        !session.pendingReceipts.add(key)) {
+      return;
+    }
+    // Receipt storage is independent of displaying the notification: the
+    // sender may not yet have committed its FCM success or the RPC may be slow.
+    unawaited(_tryReceipt(session, eventId, deliveryId, key, 0));
+  }
+
+  Future<void> _tryReceipt(
+    _BookingPushSession session,
+    String eventId,
+    String deliveryId,
+    String key,
+    int attempt,
+  ) async {
+    if (!_isCurrent(session)) return;
+    var confirmed = false;
+    try {
+      confirmed = await session.transport.markReceived(
+        eventId,
+        deliveryId: deliveryId,
+      );
+    } catch (_) {
+      // A transient network failure follows the same bounded retry path as an
+      // FCM message that arrived before its sender finished the DB lease.
+    }
+    if (!_isCurrent(session)) return;
+    if (confirmed) {
+      session.pendingReceipts.remove(key);
+      session.receivedEvents.add(key);
+      if (session.receivedEvents.length > 128) {
+        session.receivedEvents.remove(session.receivedEvents.first);
+      }
+      return;
+    }
+    if (attempt >= _receiptRetryDelays.length) {
+      session.pendingReceipts.remove(key);
+      return;
+    }
+    session.receiptTimers[key] = Timer(_receiptRetryDelays[attempt], () {
+      session.receiptTimers.remove(key);
+      unawaited(_tryReceipt(session, eventId, deliveryId, key, attempt + 1));
+    });
+  }
+
   static void _ignoreStreamError(Object error, StackTrace stack) {}
 
   _BookingPushSession? _invalidateSession() {
     final previous = _session;
     _generation++;
     _session = null;
+    if (previous != null) {
+      for (final timer in previous.receiptTimers.values) {
+        timer.cancel();
+      }
+      previous.receiptTimers.clear();
+      previous.pendingReceipts.clear();
+    }
     return previous;
   }
 
@@ -497,6 +611,9 @@ class _BookingPushSession {
   final void Function(String eventId) onOpened;
   final Object launchOwner;
   final subscriptions = <StreamSubscription<Object?>>[];
+  final receivedEvents = <String>{};
+  final pendingReceipts = <String>{};
+  final receiptTimers = <String, Timer>{};
   final displayedEvents = <String>{};
   bool notificationsAllowed = false;
   int tokenVersion = 0;

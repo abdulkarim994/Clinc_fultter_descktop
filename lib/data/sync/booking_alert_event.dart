@@ -52,6 +52,9 @@ class BookingAlertEvent {
     required this.revision,
     this.readBy = const [],
     this.deliveryState = 'pending',
+    this.bookingStatus = '',
+    this.bookingKind = 'new',
+    this.autoSend = true,
     this.createdAt,
   });
 
@@ -62,10 +65,25 @@ class BookingAlertEvent {
   final int revision;
   final List<BookingReadReceipt> readBy;
 
-  /// FCM acceptance (`sent`) does not mean delivery or reading.
+  /// `sent` is FCM acceptance; `received` means an authenticated app receipt.
   final String deliveryState;
+  final String bookingStatus;
+  final String bookingKind;
+  final bool autoSend;
   final DateTime? createdAt;
   bool get isRead => readBy.isNotEmpty;
+
+  String get deliveryLabel {
+    if (isRead) return 'تمت القراءة';
+    return switch (deliveryState) {
+      'received' => 'تم الاستلام داخل التطبيق',
+      'sent' => 'تم قبول الإرسال',
+      'leased' => 'يرجى الانتظار — جارٍ الإرسال',
+      'failed' || 'no_token' => 'تعذر الإرسال',
+      'disabled' => 'الإرسال التلقائي متوقف',
+      _ => 'بانتظار إرسال التنبيه',
+    };
+  }
 
   factory BookingAlertEvent.fromJson(Map<dynamic, dynamic> json) {
     final entity = _requiredText(json, 'entity');
@@ -90,6 +108,9 @@ class BookingAlertEvent {
             throw const FormatException('invalid booking receipt'),
       ]),
       deliveryState: '${json['delivery_state'] ?? 'pending'}',
+      bookingStatus: '${json['booking_status'] ?? ''}',
+      bookingKind: '${json['booking_kind'] ?? 'new'}',
+      autoSend: json['auto_send'] != false,
       createdAt: json['created_at'] == null
           ? null
           : DateTime.parse('${json['created_at']}'),

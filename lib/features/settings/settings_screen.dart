@@ -33,7 +33,8 @@ import '../staff/staff_recovery.dart'
 import '../staff/staff_store.dart' show StaffStore;
 import '../staff/staff_users_screen.dart' show StaffUsersScreen;
 import '../staff/activity_log_screen.dart' show ActivityLogScreen;
-import '../staff/staff_account_screen.dart' show StaffAccountCard;
+import '../staff/staff_account_screen.dart'
+    show StaffAccountCard, StaffAccountScreen;
 import '../../core/app_version.dart' show appVersionLabel;
 import '../../core/locked_services.dart'
     show
@@ -69,8 +70,12 @@ import '../records/default_treatment.dart' show clearLastTreatment;
 import '../records/record_saver.dart' show isProsthetic;
 import 'settings_actions.dart';
 import '../patients/file_code_duplicates.dart' show FileCodesSection;
-import 'account_section.dart';
+import 'account_section.dart' show AccountSection, ClinicMemberAccountScreen;
+import 'settings_access.dart'
+    show SettingsDestination, resolveSettingsDestination;
 import 'clinic_accounts_section.dart' show ClinicAccountsSection;
+import 'booking_alert_preferences_section.dart'
+    show BookingAlertPreferencesSection;
 import 'subscription_section.dart';
 import '../auth/idle_lock.dart' show hasLockVerifier;
 import '../auth/lock_prefs.dart';
@@ -586,6 +591,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final staff = ref.watch(currentStaffProvider);
+    final auth = ref.watch(authProvider);
+    final access = resolveSettingsDestination(
+      cloudConfigured: ref.watch(cloudConfigProvider) != null,
+      signedIn: auth is SignedIn,
+      membership: ref.watch(membershipProvider).membership,
+      staffSession: staff != null,
+      staffAdmin: staffIsAdmin(staff),
+    );
+    if (access == SettingsDestination.account) {
+      return const ClinicMemberAccountScreen();
+    }
+    if (access == SettingsDestination.staffAccount) {
+      return const StaffAccountScreen();
+    }
+
     final cfg = ref.watch(appConfigProvider);
     _seed(cfg);
 
@@ -1123,6 +1144,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       sub: 'التقليدي أو الدور، حساب الوقت المتوقع، رسالة الدور الجاهزة',
       body: _bookingBody,
     ),
+    if (ref.watch(clinicAccountsVisibleProvider))
+      (
+        id: 'booking-alerts',
+        icon: Icons.notifications_active_rounded,
+        iconColor: null,
+        title: 'تنبيهات حجوزات العيادات',
+        sub: 'إرسال التنبيه تلقائياً عند إضافة حجز جديد',
+        body: (_) => const BookingAlertPreferencesSection(),
+      ),
     // م425 — «الطابعة»: اختيار طابعة البلوتوث الحرارية واختبار طباعة.
     (
       id: 'printer',
@@ -1333,10 +1363,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       borderRadius: BorderRadius.circular(14),
       border: Border.all(color: GlassColors.of(context).line),
     ),
-    child: Material(
-      type: MaterialType.transparency,
-      child: child,
-    ),
+    child: Material(type: MaterialType.transparency, child: child),
   );
 
   Widget _secH(String s) => Padding(
@@ -2972,11 +2999,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final upper = _nextMonthPrefix(curMonth);
       final oc = repos.db.ownerClause();
       repos.db.transaction(() {
-        for (final repo in [
-          repos.records,
-          repos.prosthetics,
-          repos.expenses,
-        ]) {
+        for (final repo in [repos.records, repos.prosthetics, repos.expenses]) {
           for (final row in repo.getForMonth(curMonth)) {
             if ('${row['currency'] ?? ''}'.trim().isEmpty) {
               repo.upsertLocal({...row, 'currency': stampCur}, base: row);
@@ -2994,17 +3017,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         if (debtIds.isNotEmpty) {
           for (final row in repos.debts.getByIds(debtIds)) {
             if ('${row['currency'] ?? ''}'.trim().isEmpty) {
-              repos.debts.upsertLocal({...row, 'currency': stampCur}, base: row);
+              repos.debts.upsertLocal({
+                ...row,
+                'currency': stampCur,
+              }, base: row);
             }
           }
         }
       });
       _update(
-        (c) => {
-          ...c,
-          'currency': nextCur,
-          'currencyEffectiveFrom': todayYmd,
-        },
+        (c) => {...c, 'currency': nextCur, 'currencyEffectiveFrom': todayYmd},
       );
       _snack('تم حفظ العملة بداية من اليوم');
     } else if (choice == 'nextMonth') {
@@ -4211,8 +4233,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (_printerBusy) return;
     setState(() => _printerBusy = true);
     try {
-      final requestPermission =
-          ref.read(thermalPrinterPermissionRequestProvider);
+      final requestPermission = ref.read(
+        thermalPrinterPermissionRequestProvider,
+      );
       if (!await requestPermission()) {
         if (mounted) {
           showAppToast(
@@ -4298,7 +4321,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         final family = await showDialog<PrinterFamily>(
           context: context,
           builder: (dialogContext) => AlertDialog(
-            title: const Text('حدّد نوع الطابعة', style: TextStyle(fontSize: 14)),
+            title: const Text(
+              'حدّد نوع الطابعة',
+              style: TextStyle(fontSize: 14),
+            ),
             content: const Text(
               'لم أتعرّف على النوع من الاسم. جرّب «الشائع» أولاً — فهو الأشيع. '
               'وإن خرج ورق فارغ أو أسود فأوقف الطابعة وبدّل النوع من هنا.',
@@ -4306,11 +4332,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(dialogContext, PrinterFamily.escPos),
+                onPressed: () =>
+                    Navigator.pop(dialogContext, PrinterFamily.escPos),
                 child: const Text('الشائع (ESC/POS)'),
               ),
               TextButton(
-                onPressed: () => Navigator.pop(dialogContext, PrinterFamily.catBle),
+                onPressed: () =>
+                    Navigator.pop(dialogContext, PrinterFamily.catBle),
                 child: const Text('طابعة صغيرة خاصة'),
               ),
             ],
@@ -4324,11 +4352,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       saveThermalPrinterPreferences(
         ref.read(localDbProvider),
         enabled: enableAfterPick,
-        device: {
-          'id': chosen.id,
-          'name': chosen.name,
-          'family': familyId,
-        },
+        device: {'id': chosen.id, 'name': chosen.name, 'family': familyId},
       );
       if (!mounted) return;
       setState(() {});

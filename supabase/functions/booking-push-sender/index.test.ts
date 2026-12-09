@@ -31,12 +31,15 @@ function sampleJob(
     lease_token: "lease-1",
     attempt: 1,
     installations,
+    entity: "appointments",
+    booking_kind: "new",
+    booking_status: "scheduled",
   };
 }
 
 function baseFetch(fcmHandler: (body: Record<string, unknown>) => Response) {
   const completions: Array<Record<string, unknown>> = [];
-  const fetcher = stubFetch(async (input, init) => {
+  const fetcher = stubFetch((input, init) => {
     const url = String(input);
     if (url.endsWith("/claim_booking_push_outbox")) {
       return Response.json({
@@ -64,14 +67,21 @@ Deno.test("scheduler secret comparison covers equal and unequal input", () => {
   assert(!constantTimeEquals("x", "y"));
 });
 
-Deno.test("FCM payload carries only an opaque event identifier and generic alert", () => {
+Deno.test("FCM payload labels appointment kind and status without patient data", () => {
   const serialized = JSON.stringify(
-    buildFcmMessage("device-token", "opaque-event", "opaque-delivery"),
+    buildFcmMessage("device-token", "opaque-event", "opaque-delivery", {
+      entity: "appointments",
+      bookingKind: "review",
+      bookingStatus: "cancelled",
+    }),
   );
   assertStringIncludes(serialized, "opaque-event");
   assertStringIncludes(serialized, "opaque-delivery");
   assertStringIncludes(serialized, "booking_alert");
-  assertStringIncludes(serialized, "حجز جديد");
+  assertStringIncludes(serialized, "موعد متابعة");
+  assertStringIncludes(serialized, "الحالة: ملغى");
+  assertStringIncludes(serialized, '"booking_kind":"review"');
+  assertStringIncludes(serialized, '"booking_status":"cancelled"');
   for (
     const forbidden of [
       "patient_name",
@@ -86,6 +96,53 @@ Deno.test("FCM payload carries only an opaque event identifier and generic alert
       `unexpected sensitive key: ${forbidden}`,
     );
   }
+});
+
+Deno.test("FCM payload labels a new queue review without exposing patient data", () => {
+  const message = buildFcmMessage("device-token", "event", "delivery", {
+    entity: "queue_patients",
+    bookingKind: "review",
+    bookingStatus: "waiting",
+  }) as { message: Record<string, unknown> };
+  const notification = message.message.notification as Record<string, unknown>;
+  assertEquals(notification.title, "مراجعة في الدور");
+  assertEquals(notification.body, "الحالة: في الانتظار");
+  assertEquals(message.message.data, {
+    type: "booking_alert",
+    event_id: "event",
+    delivery_id: "delivery",
+    entity: "queue_patients",
+    booking_kind: "review",
+    booking_status: "waiting",
+  });
+  const serialized = JSON.stringify(message);
+  for (
+    const sensitiveField of [
+      "patient_name",
+      "patient_id",
+      "phone",
+      "clinic_id",
+      "appointment_time",
+    ]
+  ) {
+    assert(
+      !serialized.includes(sensitiveField),
+      `unexpected field: ${sensitiveField}`,
+    );
+  }
+});
+
+Deno.test("unknown notification status falls back to a safe generic status", () => {
+  const message = buildFcmMessage("device-token", "event", "delivery", {
+    entity: "appointments",
+    bookingKind: "unknown",
+    bookingStatus: "patient-secret-value",
+  }) as { message: Record<string, unknown> };
+  const notification = message.message.notification as Record<string, unknown>;
+  assertEquals(notification.title, "موعد جديد");
+  assertEquals(notification.body, "الحالة: مجدول");
+  const data = message.message.data as Record<string, unknown>;
+  assertEquals(data.booking_status, "scheduled");
 });
 
 Deno.test("only an explicit UNREGISTERED response is treated as a stale token", () => {
@@ -108,6 +165,25 @@ Deno.test("only an explicit UNREGISTERED response is treated as a stale token", 
     ),
     "retry",
   );
+  assertEquals(
+    classifyFcmResponse(
+      new Response("{}", { status: 404 }),
+      { error: { status: "NOT_FOUND" } },
+    ),
+    "retry",
+    "only FCM's explicit UNREGISTERED code proves that a token is stale",
+  );
+});
+
+Deno.test("unknown status keys cannot read object prototype properties", () => {
+  const message = buildFcmMessage("device-token", "event", "delivery", {
+    entity: "appointments",
+    bookingStatus: "constructor",
+  }) as { message: Record<string, unknown> };
+  const notification = message.message.notification as Record<string, unknown>;
+  assertEquals(notification.body, "الحالة: مجدول");
+  const data = message.message.data as Record<string, unknown>;
+  assertEquals(data.booking_status, "scheduled");
 });
 
 Deno.test("a mixed delivery removes stale device tokens and completes once one device accepts", async () => {
@@ -209,6 +285,82 @@ Deno.test("sender refuses a caller that has the worker secret but not service-ro
   );
   assertEquals(response.status, 401);
   assertEquals(fetchCalls, 0);
+});
+
+Deno.test("authenticated empty-queue smoke exercises sender without sending FCM", async () => {
+  const pair = await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  );
+  const privateBytes = new Uint8Array(
+    await crypto.subtle.exportKey("pkcs8", pair.privateKey),
+  );
+  let binary = "";
+  for (const byte of privateBytes) binary += String.fromCharCode(byte);
+  const privateKey = `-----BEGIN PRIVATE KEY-----\n${
+    btoa(binary).match(/.{1,64}/gu)?.join("\n") ?? ""
+  }\n-----END PRIVATE KEY-----`;
+  const workerSecret = "w".repeat(40);
+  const serviceKey = "service-role-jwt";
+  const requested: string[] = [];
+  const fetcher = stubFetch((input) => {
+    const url = String(input);
+    requested.push(url);
+    if (url === "https://oauth2.googleapis.com/token") {
+      return Response.json({ access_token: "short-lived-test-token" });
+    }
+    if (url.endsWith("/claim_booking_push_outbox")) {
+      return Response.json({ jobs: [] });
+    }
+    throw new Error("unexpected_test_url");
+  });
+  const response = await handleRequest(
+    new Request(
+      "https://example.supabase.co/functions/v1/booking-push-sender",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${serviceKey}`,
+          "x-booking-push-secret": workerSecret,
+        },
+      },
+    ),
+    {
+      get: (name: string) =>
+        ({
+          BOOKING_PUSH_WORKER_SECRET: workerSecret,
+          SUPABASE_URL: "https://example.supabase.co",
+          SUPABASE_SERVICE_ROLE_KEY: serviceKey,
+          FCM_SERVICE_ACCOUNT_JSON: JSON.stringify({
+            project_id: "test-project",
+            client_email: "sender@example.iam.gserviceaccount.com",
+            private_key: privateKey,
+          }),
+        })[name],
+    },
+    fetcher,
+  );
+  assertEquals(response.status, 200);
+  assertEquals(await response.json(), {
+    ok: true,
+    claimed: 0,
+    sent: 0,
+    retried: 0,
+    failed: 0,
+    invalidTokens: 0,
+  });
+  assert(requested.includes("https://oauth2.googleapis.com/token"));
+  assert(requested.some((url) => url.endsWith("/claim_booking_push_outbox")));
+  assert(!requested.some((url) => url.includes("messages:send")));
+  assert(
+    !requested.some((url) => url.endsWith("/complete_booking_push_outbox")),
+  );
 });
 
 Deno.test("service-account OAuth request mints a short-lived Firebase messaging token", async () => {

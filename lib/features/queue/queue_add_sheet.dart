@@ -32,8 +32,14 @@ Future<void> showQueueAddSheet(
   String name = '',
   String phone = '',
   String notes = '',
+  ValueChanged<String>? onCreated,
 }) {
-  final form = QueueAddForm(name: name, phone: phone, notes: notes);
+  final form = QueueAddForm(
+    name: name,
+    phone: phone,
+    notes: notes,
+    onCreated: onCreated,
+  );
   if (isDesktopUi(context)) {
     return showDialog<void>(
       context: context,
@@ -95,11 +101,13 @@ class QueueAddForm extends ConsumerStatefulWidget {
     this.name = '',
     this.phone = '',
     this.notes = '',
+    this.onCreated,
   });
 
   final String name;
   final String phone;
   final String notes;
+  final ValueChanged<String>? onCreated;
 
   @override
   ConsumerState<QueueAddForm> createState() => _QueueAddFormState();
@@ -205,6 +213,8 @@ class _QueueAddFormState extends ConsumerState<QueueAddForm> {
       durationMin: duration,
     );
     if (added != null) {
+      final bookingId = '${added['id'] ?? ''}';
+      if (bookingId.isNotEmpty) widget.onCreated?.call(bookingId);
       final recentNames = _recentNames(cl);
       setState(() {
         _added++;
