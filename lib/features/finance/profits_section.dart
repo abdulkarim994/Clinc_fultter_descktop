@@ -14,6 +14,7 @@
 /// هذه نسخة الهاتف؛ الكمبيوتر له تخطيطه المخصص في profits_desktop.dart.
 library;
 
+import 'month_reopen_screen.dart';
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -280,6 +281,22 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                 ),
               ),
             ]),
+          if (ref.watch(membershipProvider).isOwner &&
+              ref.watch(moneyCloseTransportProvider) != null &&
+              view != 'statement')
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: const Key('open-month-reopen'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => MonthReopenScreen(initialYear: selectedYear),
+                  ),
+                ),
+                icon: const Icon(Icons.lock_open_rounded, size: 16),
+                label: const Text('إعادة فتح شهر مقفل'),
+              ),
+            ),
           if (view != 'statement') const SizedBox(height: 8),
           // م178 — ثلاث حبوب (كانت اثنتين): الشهرية/السنوية/كشف الحساب.
           Container(

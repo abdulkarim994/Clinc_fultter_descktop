@@ -8,8 +8,14 @@
 - Patients list: the app already does local keyset paging of 20 + AppSkeleton + server search_patients_v2 with 20-per-page and no full-record fetch until open. `list_patients_page` / `search_patients_page` (0148) are available but NOT wired, to avoid a parallel path.
 - month_closed: apply_changes returns a per-op `rejected`; push.dart already quarantines such rows locally (never deletes).
 
-## Not done (needs owner decision / next round)
-- Wire get_money_months / get_money_year in the profits screens and a «إعادة فتح الشهر» UI (reopen_money_month / finish_reopen_money_month / get_money_audit).
-- Open notification -> jump to the booking list entry with a «جديد» tag on the booking itself (inbox shows the tag; booking list not wired).
-- Phase 06 (housekeeping) and 01c (cron history TTL) — deliberately deferred; no data deleted.
-- Windows manual test of focus loss / dialogs (only widget tests run).
+## Round 2 (no verification beyond `flutter analyze` — 0 errors/warnings on changed files; tests NOT run)
+- Added `MoneyCloseTransport` (get_money_year/months, reopen_money_month, finish_reopen_money_month, get_money_audit) + provider.
+- New screen `MonthReopenScreen` (closed months from server index, reopen with mandatory reason, finish & auto re-close, audit log). Entry button in ProfitsSection, shown to owner only (server enforces owner or reopen_month+finance).
+- Booking detail sheet shows «جديد» chip when the event was unread for this account.
+
+## Not done
+- Monthly/yearly profit tables are NOT rewired to get_money_months/get_money_year: they still use the existing snapshot sync (heavy, parity-checked); rewiring unverified was judged too risky. Needs a dedicated, tested round.
+- Non-owner members with reopen_month+finance do not see the entry button (server would allow them).
+- Notification -> jump to the booking in the booking list, and «جديد» on the booking card itself: not wired (shell tab state is private).
+- Phase 06 and 01c deferred; nothing deleted.
+- Full test suite not completed (m9_home, m15_xrays failed in a partial run, unverified whether pre-existing); no Windows manual test.

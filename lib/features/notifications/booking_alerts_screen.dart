@@ -492,12 +492,22 @@ class BookingAlertDetailSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              details.event.entity == 'queue_patients'
-                  ? 'تفاصيل حجز الدور'
-                  : 'تفاصيل الموعد',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
+            Row(children: [
+              Text(
+                details.event.entity == 'queue_patients'
+                    ? 'تفاصيل حجز الدور'
+                    : 'تفاصيل الموعد',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              ),
+              if (details.event.isNewForMe) ...[
+                const SizedBox(width: 8),
+                Chip(
+                  key: const Key('booking-detail-new'),
+                  label: const Text('جديد'),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ]),
             const SizedBox(height: 14),
             _DetailLine(label: 'المريض', value: '$name'),
             _DetailLine(label: 'التاريخ', value: '$date'),
