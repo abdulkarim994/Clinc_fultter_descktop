@@ -65,6 +65,7 @@ import 'screens/home_desktop.dart';
 import 'screens/queue_desktop.dart';
 import '../queue/queue_screen.dart' show queueViewProvider;
 import '../notifications/booking_alerts_route.dart' show BookingAlertsRoute;
+import '../notifications/clinic_delivery_acker.dart' show clinicDeliveryAckerProvider;
 import 'screens/records_desktop.dart';
 import 'screens/treasury_desktop.dart';
 import '../shell/net_chip.dart' show NetChip, syncNowWithProbe;
@@ -500,6 +501,7 @@ class _DesktopHeader extends ConsumerWidget {
         : 0;
     final isClinicAccount =
         ref.watch(membershipProvider).membership?.isClinicScoped == true;
+    ref.watch(clinicDeliveryAckerProvider);
     final bookingAlertsRepository = ref.watch(bookingAlertsRepositoryProvider);
     final bookingAuth = ref.watch(authProvider);
     final bookingUserId = bookingAuth is SignedIn ? bookingAuth.user.uid : null;

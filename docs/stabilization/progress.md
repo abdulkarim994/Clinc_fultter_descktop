@@ -35,3 +35,12 @@
 - Nothing stored or recomputed on the device; no financial value is modified.
 - Parity: (a) live data, read-only SQL: 32/32 `app_private.money_month_close` rows (4 months, 2026-08..2026-11) have `fields` identical to legacy `public.money_month_snapshots` rows, same doctor_pct and calc_version, 0 diffs; (b) `test/money_server_close_parity_test.dart` (5 tests: cent-exact parse, 1-cent drift detected, live/pending/incomplete never served, year = exact sum of months, kill switch).
 - Not verified: UI on a device; yearly path when current year still has live months (falls back by design).
+
+## Round 5 — WhatsApp-style receipts (delivery ✓✓ grey, read ✓✓ blue, hours) + «اسم المريض / نوع العلاج»
+- Root cause of «لا يمكن معرفة إذا تم الاستلام»: delivery was acknowledged only when the recipient manually opened the alerts screen. Live evidence (read-only, Dentaldk): `booking_event_recipients` 94 rows → 37 delivered (3 via push, 2 via inbox, 32 via read, **0 via realtime**); push outbox 67 failed / 41 sent (22 with receipt).
+- Fix (client): `ClinicDeliveryAcker` (watched by mobile + desktop shells for active clinic accounts) syncs on start, on each `clinic-inbox` broadcast, on app resume and every 60 s, and calls `ack_booking_events_delivered` for events not yet delivered to THIS account. Per-account state; reading untouched.
+- Fix (server, migration 0150, additive, applied to Dentaldk, rollback in `supabase/rollback/0150_*.sql`): `mark_booking_push_received` now also stamps `delivered_at` (via `push`) for the caller's own recipient row only when null, and no longer reports `received:false` when the outbox row is not yet `sent`. No data rewritten; counts before/after identical (94/37/34).
+- Owner main-center: badge is tappable → dialog with delivery hour, read hour and per-account breakdown; the non-compact badge also prints «تم التسليم HH:mm · تمت القراءة HH:mm». ✓ grey = not delivered, ✓✓ grey = delivered to ≥1 account (sticky), ✓✓ blue = read.
+- Clinic-account inbox: the «قادم/مكتمل» text is replaced by «اسم المريض / نوع العلاج» from the booking payload already returned by `get_clinic_booking_inbox_v2`; falls back to name only, service only, then the old status.
+- Tests: `test/booking_delivery_receipts_test.dart` (6). Known pre-existing failures (stale expectations from the earlier v2 switch, not touched): 3 in `p10e_booking_alert_contract_test.dart` (`p_after`→`p_before_seq`, `p_revision`, owner v2 RPC names).
+- Not verified: on-device behavior, FCM background delivery, end-to-end realtime ack with a real clinic account.

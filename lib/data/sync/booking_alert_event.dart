@@ -45,6 +45,47 @@ class BookingReadReceipt {
       );
 }
 
+/// Per-account receipt of one event (independent delivery/read state).
+class BookingRecipientStatus {
+  const BookingRecipientStatus({
+    required this.userId,
+    this.label = '',
+    this.deliveredAt,
+    this.readAt,
+    this.deliveredVia,
+  });
+
+  final String userId;
+  final String label;
+  final DateTime? deliveredAt;
+  final DateTime? readAt;
+  final String? deliveredVia;
+
+  factory BookingRecipientStatus.fromJson(Map<dynamic, dynamic> json) =>
+      BookingRecipientStatus(
+        userId: '${json['user_id'] ?? ''}',
+        label: '${json['label'] ?? ''}',
+        deliveredAt: _optTime(json['delivered_at']),
+        readAt: _optTime(json['read_at']),
+        deliveredVia: json['delivered_via'] as String?,
+      );
+}
+
+/// «اسم المريض / نوع العلاج» for the clinic-account inbox. Falls back to the
+/// name alone, then the service alone; null when neither is known.
+String? bookingSubjectLine(Object? booking) {
+  if (booking is! Map) return null;
+  String clean(Object? v) => v is String ? v.trim() : '';
+  final name = clean(booking['patient_name']).isNotEmpty
+      ? clean(booking['patient_name'])
+      : clean(booking['name']);
+  final service = clean(booking['service']);
+  if (name.isNotEmpty && service.isNotEmpty) return '$name / $service';
+  if (name.isNotEmpty) return name;
+  if (service.isNotEmpty) return service;
+  return null;
+}
+
 class BookingAlertEvent {
   const BookingAlertEvent({
     required this.eventId,
@@ -65,6 +106,10 @@ class BookingAlertEvent {
     this.recipientsTotal = 0,
     this.deliveredCount = 0,
     this.readCount = 0,
+    this.firstDeliveredAt,
+    this.firstReadAt,
+    this.recipients = const [],
+    this.subject,
   });
 
   final String eventId;
@@ -95,6 +140,19 @@ class BookingAlertEvent {
   final int deliveredCount;
   final int readCount;
 
+  /// Owner view: earliest delivery/read across the clinic's accounts, plus the
+  /// per-account breakdown (who received / who read, and when).
+  final DateTime? firstDeliveredAt;
+  final DateTime? firstReadAt;
+  final List<BookingRecipientStatus> recipients;
+
+  /// Clinic view: «اسم المريض / نوع العلاج» (null when the booking is gone).
+  final String? subject;
+
+  bool get isReadByMe => myReadAt != null;
+
+  bool get deliveredAtNone => !isDelivered && !isRead;
+
   bool get isRead => status == 'read' || readBy.isNotEmpty;
   bool get isDelivered =>
       isRead ||
@@ -112,6 +170,10 @@ class BookingAlertEvent {
     DateTime? myDeliveredAt,
     DateTime? myReadAt,
   }) => BookingAlertEvent(
+    firstDeliveredAt: firstDeliveredAt,
+    firstReadAt: firstReadAt,
+    recipients: recipients,
+    subject: subject,
     eventId: eventId,
     entity: entity,
     bookingId: bookingId,
@@ -183,6 +245,13 @@ class BookingAlertEvent {
       recipientsTotal: (json['recipients_total'] as num?)?.toInt() ?? 0,
       deliveredCount: (json['delivered_count'] as num?)?.toInt() ?? 0,
       readCount: (json['read_count'] as num?)?.toInt() ?? 0,
+      firstDeliveredAt: _optTime(json['first_delivered_at']),
+      firstReadAt: _optTime(json['first_read_at']),
+      recipients: List.unmodifiable([
+        for (final r in json['recipients'] as List? ?? const [])
+          if (r is Map) BookingRecipientStatus.fromJson(r),
+      ]),
+      subject: bookingSubjectLine(json['booking']),
     );
   }
 }

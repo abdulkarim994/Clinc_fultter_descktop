@@ -14,6 +14,67 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// علامتا الصح اللتان تظهران بجانب الموعد عند المالك.
 /// الرمادي = لم يقرأه أي حساب عيادة، الأزرق = قرأه حساب واحد على الأقل.
+
+String _hhmm(DateTime? t) {
+  if (t == null) return '—';
+  final l = t.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  final now = DateTime.now();
+  final sameDay = l.year == now.year && l.month == now.month && l.day == now.day;
+  final time = '${two(l.hour)}:${two(l.minute)}';
+  return sameDay ? time : '${l.year}-${two(l.month)}-${two(l.day)} $time';
+}
+
+/// «تم التسليم HH:mm · تمت القراءة HH:mm» for the owner (WhatsApp message info).
+String bookingReceiptTimesLine(BookingAlertEvent e) {
+  final d = e.firstDeliveredAt ?? e.myDeliveredAt;
+  final r = e.firstReadAt ?? e.myReadAt;
+  final parts = <String>[
+    if (d != null) 'تم التسليم ${_hhmm(d)}',
+    if (r != null) 'تمت القراءة ${_hhmm(r)}',
+  ];
+  return parts.join(' · ');
+}
+
+Future<void> showBookingReceiptInfo(BuildContext context, BookingAlertEvent e) {
+  final rows = e.recipients;
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      key: const Key('booking-receipt-info'),
+      title: const Text('معلومات التنبيه'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('✓✓ تم التسليم: ${_hhmm(e.firstDeliveredAt ?? e.myDeliveredAt)}'),
+          const SizedBox(height: 6),
+          Text('✓✓ تمت القراءة: ${_hhmm(e.firstReadAt ?? e.myReadAt)}',
+              style: const TextStyle(color: Color(0xFF34B7F1))),
+          if (rows.isNotEmpty) const Divider(height: 20),
+          for (final r in rows)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                '${r.label.trim().isEmpty ? 'حساب عيادة' : r.label}: '
+                'تسليم ${_hhmm(r.deliveredAt)} · قراءة ${_hhmm(r.readAt)}',
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+          if (e.deliveredAtNone)
+            const Text('لم يصل التنبيه إلى أي حساب بعد (✓ واحدة).'),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('إغلاق'),
+        ),
+      ],
+    ),
+  );
+}
+
 class BookingAlertReadBadge extends StatelessWidget {
   const BookingAlertReadBadge({
     super.key,
@@ -54,10 +115,13 @@ class BookingAlertReadBadge extends StatelessWidget {
             .where((label) => label.trim().isNotEmpty) ??
         const <String>[];
     final label = labels.isEmpty ? '' : labels.join('، ');
-    final stateLabel = read
-        ? (label.isEmpty ? 'تمت القراءة' : 'قرأه: $label')
-        : (event?.deliveryLabel ?? 'بانتظار تأكيد التنبيه');
-    final check = Tooltip(
+    final times = event == null ? '' : bookingReceiptTimesLine(event!);
+    final stateLabel =
+        (read
+            ? (label.isEmpty ? 'تمت القراءة' : 'قرأه: $label')
+            : (event?.deliveryLabel ?? 'بانتظار تأكيد التنبيه')) +
+        (times.isEmpty ? '' : '\n$times');
+    Widget check = Tooltip(
       message: stateLabel,
       child: Semantics(
         label: stateLabel,
@@ -68,6 +132,14 @@ class BookingAlertReadBadge extends StatelessWidget {
         ),
       ),
     );
+    final ev = event;
+    if (ev != null && ev.status != '') {
+      check = InkWell(
+        key: const Key('booking-receipt-tap'),
+        onTap: () => showBookingReceiptInfo(context, ev),
+        child: Padding(padding: const EdgeInsets.all(4), child: check),
+      );
+    }
     if (compact) return check;
     final canResend = onResend != null && !read;
     return Column(
@@ -92,6 +164,17 @@ class BookingAlertReadBadge extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             check,
+            if (times.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              Text(
+                times,
+                key: const Key('booking-receipt-times'),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
             if (canResend) ...[
               const SizedBox(width: 6),
               TextButton.icon(
@@ -434,7 +517,7 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
                 ],
               ),
               subtitle: Text(
-                '${_bookingStatus(event)} · ${event.deliveryLabel}\nالعيادة: ${event.clinicId} · رقم الحجز: ${event.bookingId}',
+                '${bookingInboxSubject(event)} · ${event.deliveryLabel}\nالعيادة: ${event.clinicId} · رقم الحجز: ${event.bookingId}',
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -453,6 +536,10 @@ String _bookingTitle(BookingAlertEvent event) {
   }
   return event.bookingKind == 'review' ? 'موعد متابعة' : 'موعد جديد';
 }
+
+/// «اسم المريض / نوع العلاج» بدل «قادم/مكتمل»؛ عند غيابهما نعود للحالة.
+String bookingInboxSubject(BookingAlertEvent event) =>
+    event.subject ?? _bookingStatus(event);
 
 String _bookingStatus(BookingAlertEvent event) {
   final status = event.bookingStatus.trim();
