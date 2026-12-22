@@ -19,3 +19,14 @@
 - Notification -> jump to the booking in the booking list, and «جديد» on the booking card itself: not wired (shell tab state is private).
 - Phase 06 and 01c deferred; nothing deleted.
 - Full test suite not completed (m9_home, m15_xrays failed in a partial run, unverified whether pre-existing); no Windows manual test.
+
+## Round 3 (flutter analyze only; tests NOT run)
+- Opening an *appointment* alert now closes the inbox, switches to the bookings tab (`activeTabProvider='calendar'`), lands on the booking's day via `apptGoDayProvider`/`apptGoFocusProvider` and marks the card with a «جديد» chip (`newBookingBadgeProvider`, `NewBookingChip`); tapping the chip clears it. Read receipt is still sent by the existing markRead before navigation. Queue alerts keep the detail sheet.
+- Reopen button also shown to a non-clinic-scoped member with staff perms `reopen_month` + `finance.view` (server remains the authority).
+
+## Deferred: profit tables -> get_money_months / get_money_year (parity-test plan)
+Not done on purpose (financial numbers). Proposed plan:
+1. Feature flag off by default; flag on = closed months from `get_money_year`, only the current month live.
+2. Parity test: for every closed month of the pilot tenant, compare server `fields` with the existing local `money_tables` result per clinic_key (exact in cents) and log diffs; zero diffs required.
+3. Reopen-cycle test on a staging copy: reopen -> edit -> finish -> verify revision increments, audit rows, and earlier months unchanged (checksum).
+4. Only then flip the flag, keeping the old path for one release as fallback.

@@ -284,6 +284,43 @@ class _OwnerBookingAlertsData extends InheritedWidget {
       repository != oldWidget.repository;
 }
 
+/// Booking ids opened from a notification and not yet acknowledged on the card.
+/// Local UI state only; receipts/read state stay on the server per account.
+final newBookingBadgeProvider = StateProvider<Set<String>>((ref) => const {});
+
+/// «جديد» chip next to a booking card; tapping it (or opening the booking)
+/// clears it.
+class NewBookingChip extends ConsumerWidget {
+  const NewBookingChip({super.key, required this.bookingId});
+  final String bookingId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(newBookingBadgeProvider).contains(bookingId)) {
+      return const SizedBox.shrink();
+    }
+    return InkWell(
+      key: Key('booking-new-$bookingId'),
+      onTap: () => ref.read(newBookingBadgeProvider.notifier).state = {
+        for (final b in ref.read(newBookingBadgeProvider))
+          if (b != bookingId) b,
+      },
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: const Color(0xFF16A34A),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Text(
+          'جديد',
+          style: TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w800),
+        ),
+      ),
+    );
+  }
+}
+
 /// Small checks open the same receipt/resend panel on phone and desktop. There
 /// is no check before the server creates an event, or while status is unknown.
 class OwnerBookingAlertStatus extends StatelessWidget {
