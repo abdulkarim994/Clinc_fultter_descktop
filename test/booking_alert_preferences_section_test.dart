@@ -17,6 +17,9 @@ class _FakeBookingAlertsRepository implements BookingAlertsRepository {
   final updates = <bool>[];
 
   @override
+  Stream<void> clinicInboxChanges() => const Stream<void>.empty();
+
+  @override
   Future<bool> getAutoSendEnabled() {
     final error = loadError;
     if (error != null) return Future<bool>.error(error);

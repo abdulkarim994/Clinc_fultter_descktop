@@ -2210,6 +2210,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
                         ),
                       ),
                       const SizedBox(width: 6),
+                      if (!isRec) NewBookingChip(bookingId: id),
                       if (!isRec)
                         OwnerBookingAlertStatus(bookingId: id, compact: true),
                       _statusPill(status),
@@ -2309,6 +2310,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
               ],
             ),
           ),
+          if (!isBreak && a['_src'] != 'rec') NewBookingChip(bookingId: id),
           if (!isBreak && a['_src'] != 'rec')
             OwnerBookingAlertStatus(bookingId: id, compact: true),
           _statusPill(normApptStatus(a['status'])),

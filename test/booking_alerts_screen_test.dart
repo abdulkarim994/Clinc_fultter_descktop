@@ -46,6 +46,8 @@ class _FakeBookingAlertsRepository implements BookingAlertsRepository {
 
   @override
   Stream<void> ownerChanges(String ownerId) => const Stream<void>.empty();
+  @override
+  Stream<void> clinicInboxChanges() => const Stream<void>.empty();
 
   @override
   Future<bool> markReceived(String eventId, {String? deliveryId}) async {
@@ -129,9 +131,9 @@ void main() {
         home: Scaffold(body: BookingAlertReadBadge(event: null)),
       ),
     );
-    expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.schedule_rounded), findsOneWidget);
     expect(
-      (tester.widget<Icon>(find.byIcon(Icons.done_all_rounded))).color,
+      (tester.widget<Icon>(find.byIcon(Icons.schedule_rounded))).color,
       Colors.grey.shade500,
     );
 
@@ -156,7 +158,7 @@ void main() {
     );
     expect(
       (tester.widget<Icon>(find.byIcon(Icons.done_all_rounded))).color,
-      const Color(0xFF1677FF),
+      const Color(0xFF34B7F1),
     );
   });
 
@@ -247,4 +249,31 @@ void main() {
       expect(repo.markReadCalls, 1);
     },
   );
+
+  testWidgets('inbox acks delivery, shows جديد, and clears it on open', (
+    tester,
+  ) async {
+    final repo = _FakeBookingAlertsRepository([
+      BookingAlertEvent(
+        eventId: 'evt-1',
+        entity: 'appointments',
+        bookingId: 'booking-1',
+        clinicId: 'c',
+        revision: 1,
+        status: 'sent',
+      ),
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(home: BookingAlertsInboxScreen(repository: repo)),
+    );
+    await tester.pumpAndSettle();
+    expect(repo.received, ['evt-1']); // delivered on reaching the screen
+    expect(find.byKey(const Key('booking-alert-new-evt-1')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('booking-alert-evt-1')));
+    await tester.pumpAndSettle();
+    expect(repo.markReadCalls, 1);
+    await tester.tap(find.text('تم'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('booking-alert-new-evt-1')), findsNothing);
+  });
 }

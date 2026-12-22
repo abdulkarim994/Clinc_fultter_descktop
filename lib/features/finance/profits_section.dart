@@ -14,6 +14,9 @@
 /// هذه نسخة الهاتف؛ الكمبيوتر له تخطيطه المخصص في profits_desktop.dart.
 library;
 
+import 'month_reopen_screen.dart';
+import 'money_server_close.dart';
+import '../staff/staff_session.dart' show currentStaffProvider, staffCan;
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -199,6 +202,17 @@ class ProfitsSection extends ConsumerStatefulWidget {
   ConsumerState<ProfitsSection> createState() => _ProfitsSectionState();
 }
 
+/// Owner, or an account-wide (not clinic-scoped) member holding finance.view
+/// plus reopen_month. The server enforces the real permission regardless.
+bool _canSeeReopen(WidgetRef ref) {
+  final m = ref.watch(membershipProvider).membership;
+  if (m == null) return true; // local/owner mode
+  if (m.isOwner) return true;
+  if (m.isClinicScoped) return false;
+  return staffCan(ref.watch(currentStaffProvider), 'reopen_month') &&
+      staffCan(ref.watch(currentStaffProvider), 'finance.view');
+}
+
 class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
   late String view = widget.initialView;
   String selectedYear = '${DateTime.now().year}';
@@ -280,6 +294,22 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                 ),
               ),
             ]),
+          if (_canSeeReopen(ref) &&
+              ref.watch(moneyCloseTransportProvider) != null &&
+              view != 'statement')
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: const Key('open-month-reopen'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => MonthReopenScreen(initialYear: selectedYear),
+                  ),
+                ),
+                icon: const Icon(Icons.lock_open_rounded, size: 16),
+                label: const Text('إعادة فتح شهر مقفل'),
+              ),
+            ),
           if (view != 'statement') const SizedBox(height: 8),
           // م178 — ثلاث حبوب (كانت اثنتين): الشهرية/السنوية/كشف الحساب.
           Container(
@@ -307,12 +337,39 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
               // F2 — لقطاتُ المال: أشهرُ السنة من اللقطات (والأحدثُ حيّةٌ)؛ شهرٌ
               // ناقصٌ محلياً ⇒ المسارُ القديمُ الكاملُ أدناه (يُعلن المدى فتجلبه
               // لافتةُ التغطية). المفتاحُ مطفأ ⇒ null ⇒ القديمُ حرفياً.
+              // سنةٌ من فهرس الإقفال على الخادم أولاً (قبل أي مزوّد محلي): لا جلبَ
+              // ولا تسجيلَ مدىً ولا إعادةَ حساب. أشهرٌ تنتظر الإقفال ⇒ لوحةُ انتظار
+              // قصيرة (لا مسارَ محلياً ثقيلاً)؛ فشل/انتهاء مهلة ⇒ المسار القديم.
+              final srvAsync = ref.watch(serverClosedYearProvider(selectedYear));
+              if (srvAsync.isLoading && !srvAsync.hasValue) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final sy = srvAsync.value ?? ServerYear.none;
+              if (sy.waitingClose) {
+                return _closingPlaceholder(sy);
+              }
+              if (sy.months.isNotEmpty &&
+                  sy.months.values.every((m) => m.doctorPct == doctorPct)) {
+                final sv = serverYearView(
+                  selectedYear,
+                  sy.months,
+                  frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m),
+                  lenient: sy.unclosed.isEmpty,
+                );
+                if (sv != null) {
+                  return _yearlyRender(
+                    sv.report,
+                    null,
+                    sv.clinicRows,
+                    cur,
+                    ratesOn,
+                  );
+                }
+              }
               final prevKey = (year: prev, pct: doctorPct);
               final curKey = (year: selectedYear, pct: doctorPct);
               final ys = ref.watch(yearServeProvider(curKey));
               final yv = ref.watch(yearProfitsProvider(curKey));
-              // R3 — السنةُ السابقةُ للمقارنة: من اللقطات/المحلي فقط، لا جلبَ
-              // ولا تسجيلَ مدىً أبداً. ناقصةٌ ⇒ pv == null ⇒ النسبةُ مخفيّة.
               YearProfitView? pv;
               if (years.contains(prev)) {
                 pv = ref.watch(yearProfitsProvider(prevKey));
@@ -365,6 +422,26 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                   }
                 }
               }
+              // مقفلٌ على الخادم (get_money_year) ⇒ يُعرض منه بلا إعادة حساب؛
+              // أي نقص/اختلاف نسبة/فشل ⇒ المسار المحلي القديم أدناه.
+              final srvAsync = ref.watch(serverClosedYearProvider(selectedYear));
+              if (srvAsync.isLoading && !srvAsync.hasValue) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final sy = srvAsync.value ?? ServerYear.none;
+              if (sy.waitingClose && sy.unclosed.contains(month)) {
+                return _closingPlaceholder(sy);
+              }
+              final sm = sy.months[month];
+              if (sm != null && sm.doctorPct == doctorPct) {
+                return _monthlyBodyFromSnapshot(
+                  month,
+                  sm.money,
+                  cfg,
+                  cur,
+                  ratesOn,
+                );
+              }
               final tb = ref.watch(monthMoneyTablesProvider(month));
               return _monthlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
                   cur, clinics, doctorPct, ratesOn);
@@ -372,6 +449,34 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
         },
       ),
     ]);
+  }
+
+  /// أولُ استعمالٍ لحسابٍ قديم: الأشهر المنتهية تُقفل على الخادم مرةً واحدة
+  /// (بتحقق مستقل وسجل تدقيق) ثم تُقرأ من الفهرس فوراً بلا إعادة حساب.
+  Widget _closingPlaceholder(ServerYear sy) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 16),
+            Text(
+              'جارٍ إقفال ${sy.unclosed.length} شهر وبناء فهرس الأرباح (مرة واحدة)…',
+              key: const Key('money-closing-placeholder'),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'لن تتكرر هذه العملية؛ بعدها تُحمَّل الأرباح فوراً من الفهرس.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // ───────────────────────── الشهرية — جداول ─────────────────────────

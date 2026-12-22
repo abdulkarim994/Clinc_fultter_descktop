@@ -60,6 +60,7 @@ import '../settings/settings_access.dart'
     show SettingsDestination, resolveSettingsDestination;
 import '../queue/queue_screen.dart';
 import '../notifications/booking_alerts_route.dart' show BookingAlertsRoute;
+import '../notifications/clinic_delivery_acker.dart' show clinicDeliveryAckerProvider;
 import '../xrays/pending_uploads_dialog.dart';
 import '../../data/license/license_state.dart' show xrayAllowedProvider;
 import '../../core/utils/js_compat.dart';
@@ -433,6 +434,7 @@ class _AppShellScreenState extends ConsumerState<AppShellScreen> {
   @override
   Widget build(BuildContext context) {
     _scheduleBookingPush();
+    ref.watch(clinicDeliveryAckerProvider);
     // م195 — حارسُ التغيّر البعيد: أيُّ تحديثٍ لوصول العيادات (تفعيلُ كود،
     // تحقُّق ترخيصٍ دوري، أو تغييرٌ أجرته اللوحة وسحبته المزامنة) يُعاد
     // فحصُه هنا فوراً — فإن أوجب الحدُّ الجديد اختياراً ظهرت الشاشة

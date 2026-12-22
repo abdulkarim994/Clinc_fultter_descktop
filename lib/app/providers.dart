@@ -22,6 +22,7 @@ import '../core/auth/auth_contracts.dart'
 import '../core/app_version.dart' show appVersion;
 import '../core/error_log.dart' show errorLogFile, recordError;
 import '../features/records/ledger_day.dart' show viewDayProvider;
+import '../data/cloud/money_close_transport.dart';
 import '../data/cloud/cloud_config.dart';
 import '../data/cloud/gotrue_client.dart';
 import '../data/cloud/session_store.dart' show SessionStore;
@@ -414,6 +415,19 @@ final bookingAlertsTransportProvider =
         onUnauthorized: auth.forceRefresh,
       );
     });
+
+final moneyCloseTransportProvider = Provider<MoneyCloseTransport?>((ref) {
+  final cfg = ref.watch(cloudConfigProvider);
+  final auth = ref.watch(supabaseAuthProvider);
+  final session = ref.watch(authProvider);
+  if (cfg == null || auth == null || session is! SignedIn) return null;
+  return MoneyCloseTransport(
+    baseUrl: cfg.supabaseUrl,
+    anonKey: cfg.anonKey,
+    accessToken: auth.validAccessToken,
+    onUnauthorized: auth.forceRefresh,
+  );
+});
 
 final bookingAlertsRepositoryProvider = Provider<BookingAlertsRepository?>(
   (ref) => ref.watch(bookingAlertsTransportProvider),

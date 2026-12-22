@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart' show StateProvider;
@@ -147,6 +148,10 @@ class _OwnerBookingAlertsScopeState
     extends ConsumerState<OwnerBookingAlertsScope>
     with WidgetsBindingObserver {
   bool _resumed = true;
+  bool get _isDesktop =>
+      defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.linux ||
+      defaultTargetPlatform == TargetPlatform.macOS;
   _BatchRequest? _lastRequest;
   Map<String, BookingAlertEvent>? _lastEvents;
 
@@ -160,7 +165,14 @@ class _OwnerBookingAlertsScopeState
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (mounted) setState(() => _resumed = state == AppLifecycleState.resumed);
+    // `inactive` on desktop only means the window lost focus; it is still on
+    // screen, so keep treating it as visible. Hidden/paused/detached pause.
+    final visibleNow =
+        state == AppLifecycleState.resumed ||
+        (state == AppLifecycleState.inactive && _isDesktop);
+    if (mounted && visibleNow != _resumed) {
+      setState(() => _resumed = visibleNow);
+    }
   }
 
   @override
@@ -171,10 +183,12 @@ class _OwnerBookingAlertsScopeState
 
   @override
   Widget build(BuildContext context) {
-    final session = _resumed && TickerMode.valuesOf(context).enabled
-        ? ref.watch(ownerBookingAlertsSessionProvider)
-        : null;
-    final canQuery = session != null && ref.watch(onlineProvider);
+    // Identity never depends on focus: losing window focus or opening a dialog
+    // only pauses querying. Clearing the displayed receipts here is what made
+    // the checks vanish.
+    final session = ref.watch(ownerBookingAlertsSessionProvider);
+    final visible = _resumed && TickerMode.valuesOf(context).enabled;
+    final canQuery = session != null && visible && ref.watch(onlineProvider);
     final ids = widget.bookingIds.where((id) => id.isNotEmpty).toSet().toList()
       ..sort();
     final request = (
@@ -194,7 +208,7 @@ class _OwnerBookingAlertsScopeState
                     ids.contains(item.bookingId),
               )
               .toSet();
-    if (session == null || ids.isEmpty) {
+    if (session == null) {
       _lastRequest = null;
       _lastEvents = null;
     } else if (_lastRequest != request) {
@@ -268,6 +282,43 @@ class _OwnerBookingAlertsData extends InheritedWidget {
       events != oldWidget.events ||
       pendingBookingIds != oldWidget.pendingBookingIds ||
       repository != oldWidget.repository;
+}
+
+/// Booking ids opened from a notification and not yet acknowledged on the card.
+/// Local UI state only; receipts/read state stay on the server per account.
+final newBookingBadgeProvider = StateProvider<Set<String>>((ref) => const {});
+
+/// «جديد» chip next to a booking card; tapping it (or opening the booking)
+/// clears it.
+class NewBookingChip extends ConsumerWidget {
+  const NewBookingChip({super.key, required this.bookingId});
+  final String bookingId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(newBookingBadgeProvider).contains(bookingId)) {
+      return const SizedBox.shrink();
+    }
+    return InkWell(
+      key: Key('booking-new-$bookingId'),
+      onTap: () => ref.read(newBookingBadgeProvider.notifier).state = {
+        for (final b in ref.read(newBookingBadgeProvider))
+          if (b != bookingId) b,
+      },
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: const Color(0xFF16A34A),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Text(
+          'جديد',
+          style: TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w800),
+        ),
+      ),
+    );
+  }
 }
 
 /// Small checks open the same receipt/resend panel on phone and desktop. There

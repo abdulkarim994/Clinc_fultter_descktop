@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/data/cloud/booking_alerts_transport.dart';
 import 'package:dental_clinic_flutter/features/notifications/owner_booking_alerts.dart';
+import 'package:dental_clinic_flutter/features/notifications/booking_alerts_screen.dart' show BookingAlertReadBadge;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +34,10 @@ class _Repository implements BookingAlertsRepository {
 
   @override
   Stream<void> ownerChanges(String ownerId) => changes.stream;
+
+  @override
+  Stream<void> clinicInboxChanges() => const Stream<void>.empty();
+
 
   @override
   Future<void> resend(String eventId) async {
@@ -155,7 +160,7 @@ void main() {
       expect(repo.calls.length, 2);
       expect(
         tester.widget<Icon>(find.byIcon(Icons.done_all_rounded)).color,
-        const Color(0xFF1677FF),
+        const Color(0xFF34B7F1),
       );
       expect(find.byTooltip('قرأه: طبيب العيادة'), findsOneWidget);
       expect(find.byKey(const Key('booking-alert-resend')), findsNothing);
@@ -184,7 +189,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester.widget<Icon>(find.byIcon(Icons.done_all_rounded)).color,
-        const Color(0xFF1677FF),
+        const Color(0xFF34B7F1),
       );
       await _dispose(tester, repo);
     },
@@ -237,14 +242,14 @@ void main() {
     expect(find.byIcon(Icons.done_all_rounded), findsNothing);
     await tester.tap(find.text('create'));
     await tester.pump();
-    expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.schedule_rounded), findsOneWidget);
     expect(
-      tester.widget<Icon>(find.byIcon(Icons.done_all_rounded)).color,
+      tester.widget<Icon>(find.byIcon(Icons.schedule_rounded)).color,
       Colors.grey.shade500,
     );
     await tester.tap(find.text('delete'));
     await tester.pump();
-    expect(find.byIcon(Icons.done_all_rounded), findsNothing);
+    expect(find.byIcon(Icons.schedule_rounded), findsNothing);
     await _dispose(tester, repo);
   });
 
@@ -311,14 +316,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester.widget<Icon>(find.byIcon(Icons.done_all_rounded)).color,
-      const Color(0xFF1677FF),
+      const Color(0xFF34B7F1),
     );
 
     await tester.tap(find.byKey(const Key('go-offline')));
     await tester.pumpAndSettle();
     expect(
       tester.widget<Icon>(find.byIcon(Icons.done_all_rounded)).color,
-      const Color(0xFF1677FF),
+      const Color(0xFF34B7F1),
     );
     await tester.tap(find.byKey(const Key('booking-alert-status-a')));
     expect(repo.calls.length, 1);
@@ -351,5 +356,78 @@ void main() {
     expect(repo.calls.map((ids) => ids.length), [500, 500, 1]);
     expect(repo.calls.expand((ids) => ids).toSet().length, 1001);
     await _dispose(tester, repo);
+  });
+
+  testWidgets('checks stay on screen when the window is covered or loses focus',
+      (tester) async {
+    final repo = _Repository()..events = [_event(deliveryState: 'received')];
+    await tester.pumpWidget(_app(repo, compact: true));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
+    // A dialog/route covering the schedule disables tickers: the receipts must
+    // not be cleared (this was the "checks disappear" bug).
+    await tester.pumpWidget(_app(repo, compact: true, enabled: false));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
+    // Desktop focus loss only pauses polling.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(find.byIcon(Icons.done_all_rounded), findsOneWidget);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    await _dispose(tester, repo);
+  });
+
+  testWidgets('server status drives sent, delivered and read icons', (
+    tester,
+  ) async {
+    Future<void> show(BookingAlertEvent e) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: BookingAlertReadBadge(event: e, compact: true)),
+        ),
+      );
+    }
+
+    BookingAlertEvent ev(String status) => BookingAlertEvent(
+      eventId: 'e',
+      entity: 'appointments',
+      bookingId: 'a',
+      clinicId: 'c',
+      revision: 1,
+      status: status,
+    );
+    Icon icon() => tester.widget<Icon>(find.byType(Icon));
+    await show(ev('sent'));
+    expect(icon().icon, Icons.done_rounded);
+    await show(ev('delivered'));
+    expect(icon().icon, Icons.done_all_rounded);
+    expect(icon().color, Colors.grey.shade600);
+    await show(ev('read'));
+    expect(icon().icon, Icons.done_all_rounded);
+    expect(icon().color, const Color(0xFF34B7F1));
+  });
+
+  test('v2 json: sticky read status and per-account fields parse', () {
+    final e = BookingAlertEvent.fromJson({
+      'event_id': 'e1',
+      'event_seq': 7,
+      'entity': 'appointments',
+      'booking_id': 'b',
+      'clinic_id': 'c',
+      'revision': 2,
+      'status': 'read',
+      'recipients_total': 2,
+      'delivered_count': 2,
+      'read_count': 1,
+      'read_by': [],
+      'my_delivered_at': '2026-12-22T10:00:00Z',
+      'my_read_at': null,
+    });
+    expect(e.isRead, isTrue);
+    expect(e.isDelivered, isTrue);
+    expect(e.eventSeq, 7);
+    expect(e.myDeliveredAt, isNotNull);
+    expect(e.isNewForMe, isTrue); // read by the other account, still new for me
   });
 }

@@ -125,7 +125,7 @@ export async function updateMemberPermissionsWithEpoch(
 ): Promise<void> {
   await begin(async (tx) => {
     await tx`update app_private.tenant_members
-                set permissions = ${JSON.stringify(permissions)}::jsonb,
+                set permissions = ${JSON.stringify(permissions)}::text::jsonb,
                     epoch = epoch + 1
               where user_id = ${userId} and tenant_id = ${tenantId}
                 and role = 'clinic'`;
