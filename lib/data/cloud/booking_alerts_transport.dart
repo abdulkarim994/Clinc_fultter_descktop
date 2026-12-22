@@ -40,6 +40,10 @@ class BookingAlertsException implements Exception {
 
 abstract interface class BookingAlertsRepository {
   Stream<void> ownerChanges(String ownerId);
+
+  /// Private `clinic-inbox:<uid>` broadcast: a new booking event reached this
+  /// clinic account. Emits once per event so the inbox can refresh and ack.
+  Stream<void> clinicInboxChanges();
   Future<BookingAlertPage> getClinicInbox({String? after, int limit = 50});
   Future<BookingEventDetails> getEventDetails(String eventId);
   Future<BookingReadReceipt> markRead(String eventId, int revision);
@@ -176,39 +180,81 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
         expectedUserId != ownerId) {
       return const Stream<void>.empty();
     }
+    return _broadcastStream(
+      topic: 'owner-booking-alerts:$ownerId',
+      event: 'booking_alert_changed',
+    );
+  }
+
+  @override
+  Stream<void> clinicInboxChanges() {
+    final uid = expectedUserId;
+    if (uid == null || uid.isEmpty) return const Stream<void>.empty();
+    return _broadcastStream(
+      topic: 'clinic-inbox:$uid',
+      event: 'booking_alert_new',
+    );
+  }
+
+  /// How often the realtime socket token is re-validated. Supabase access
+  /// tokens live ~1h; a private channel whose JWT expired silently stops
+  /// delivering, which looked like "notifications arrive late".
+  static const realtimeTokenRefresh = Duration(minutes: 10);
+
+  Stream<void> _broadcastStream({
+    required String topic,
+    required String event,
+  }) {
     late final StreamController<void> controller;
     RealtimeChannel? channel;
+    Timer? renew;
+    String? lastToken;
     var cancelled = false;
     controller = StreamController<void>(
       onListen: () async {
         try {
           // This app's authenticated transport owns the access token. Set it
-          // explicitly before joining the private owner channel so the
-          // channel's RLS identity matches the same user as the RPC calls.
+          // explicitly before joining the private channel so its RLS
+          // identity matches the same user as the RPC calls.
           final token = await accessToken();
           if (cancelled || controller.isClosed) return;
           _validateSessionToken(token);
+          lastToken = token;
           final client = Supabase.instance.client;
           await client.realtime.setAuth(token);
           if (cancelled || controller.isClosed) return;
-          channel = client.channel(
-            'owner-booking-alerts:$ownerId',
-            opts: const RealtimeChannelConfig(private: true),
-          );
+          channel = client.channel(topic, opts: const RealtimeChannelConfig(private: true));
           channel!
               .onBroadcast(
-                event: 'booking_alert_changed',
+                event: event,
                 callback: (_) {
                   if (!controller.isClosed) controller.add(null);
                 },
               )
               .subscribe();
+          // Renew the realtime JWT before it expires and tell the consumer to
+          // re-read once, so nothing missed while the socket was stale is lost.
+          renew = Timer.periodic(realtimeTokenRefresh, (_) async {
+            try {
+              final fresh = await accessToken();
+              if (cancelled || controller.isClosed) return;
+              _validateSessionToken(fresh);
+              if (fresh != lastToken) {
+                lastToken = fresh;
+                await Supabase.instance.client.realtime.setAuth(fresh);
+                if (!controller.isClosed) controller.add(null);
+              }
+            } catch (_) {
+              // Transient: the next tick retries; RPC polling still works.
+            }
+          });
         } catch (error, stack) {
           if (!controller.isClosed) controller.addError(error, stack);
         }
       },
       onCancel: () async {
         cancelled = true;
+        renew?.cancel();
         final current = channel;
         channel = null;
         if (current != null) {
@@ -229,13 +275,18 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
     String? after,
     int limit = 50,
   }) async {
-    final data = await _rpc('get_clinic_booking_inbox', {
-      'p_after': after,
-      'p_limit': limit.clamp(1, 100),
+    final lim = limit.clamp(1, 100);
+    // `after` is the opaque cursor from the previous page: the last event_seq.
+    final data = await _rpc('get_clinic_booking_inbox_v2', {
+      'p_before_seq': after == null ? null : int.tryParse(after),
+      'p_limit': lim,
     });
+    final events = _events(data['events']);
+    final lastSeq = events.isEmpty ? null : events.last.eventSeq;
     return BookingAlertPage(
-      events: _events(data['events']),
-      nextCursor: data['next_cursor'] as String?,
+      events: events,
+      nextCursor: events.length >= lim && lastSeq != null ? '$lastSeq' : null,
+      unread: (data['unread'] as num?)?.toInt(),
     );
   }
 
@@ -256,13 +307,21 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
   }
 
   @override
-  Future<BookingReadReceipt> markRead(String eventId, int revision) async =>
-      BookingReadReceipt.fromJson(
-        await _rpc('mark_booking_event_read', {
-          'p_event_id': eventId,
-          'p_revision': revision,
-        }),
-      );
+  Future<BookingReadReceipt> markRead(String eventId, int revision) async {
+    final data = await _rpc('mark_booking_event_read_v2', {
+      'p_event_id': eventId,
+    });
+    if (data['ok'] != true) {
+      throw const FormatException('read acknowledgement missing');
+    }
+    return BookingReadReceipt(
+      eventId: eventId,
+      revision: revision,
+      userId: expectedUserId ?? '',
+      label: '',
+      readAt: DateTime.parse('${data['read_at']}'),
+    );
+  }
 
   @override
   Future<bool> markReceived(String eventId, {String? deliveryId}) async {
@@ -278,18 +337,18 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
     final ids = eventIds.where((id) => id.isNotEmpty).toSet().toList();
     if (ids.isEmpty) return const {};
     final confirmed = <String>{};
-    // Keep every RPC below the server's hard batch bound. Inbox pages are
-    // smaller, but callers may coalesce several pages before acknowledging.
+    // The server accepts at most 200 ids per call; stay well below it.
     for (var start = 0; start < ids.length; start += 100) {
       final batch = ids.sublist(start, (start + 100).clamp(0, ids.length));
-      final data = await _rpc('mark_booking_push_received_batch', {
+      final data = await _rpc('ack_booking_events_delivered', {
         'p_event_ids': batch,
+        'p_via': 'inbox',
       });
-      final received = data['received_event_ids'];
-      if (received is! List || received.any((id) => id is! String)) {
+      final acked = data['acked'];
+      if (acked is! List || acked.any((id) => id is! String)) {
         throw const FormatException('received event acknowledgement missing');
       }
-      confirmed.addAll(received.cast<String>().where(batch.toSet().contains));
+      confirmed.addAll(acked.cast<String>().where(batch.toSet().contains));
     }
     return Set.unmodifiable(confirmed);
   }
@@ -301,7 +360,7 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
   ) async {
     if (bookingIds.isEmpty) return const [];
     return _events(
-      (await _rpc('get_owner_booking_alerts', {
+      (await _rpc('get_owner_booking_alerts_v2', {
         'p_entity': entity,
         'p_booking_ids': bookingIds.toSet().toList(),
       }))['events'],

@@ -91,6 +91,8 @@ class _Alerts implements BookingAlertsRepository {
 
   @override
   Stream<void> ownerChanges(String ownerId) => const Stream<void>.empty();
+  @override
+  Stream<void> clinicInboxChanges() => const Stream<void>.empty();
 
   @override
   Future<bool> markReceived(String eventId, {String? deliveryId}) async => true;

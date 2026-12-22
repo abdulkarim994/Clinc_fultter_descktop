@@ -18,6 +18,8 @@ int _revision(Map<dynamic, dynamic> json) {
   return value;
 }
 
+DateTime? _optTime(Object? v) => v == null ? null : DateTime.parse('$v');
+
 class BookingReadReceipt {
   const BookingReadReceipt({
     required this.eventId,
@@ -56,6 +58,13 @@ class BookingAlertEvent {
     this.bookingKind = 'new',
     this.autoSend = true,
     this.createdAt,
+    this.status = '',
+    this.eventSeq,
+    this.myDeliveredAt,
+    this.myReadAt,
+    this.recipientsTotal = 0,
+    this.deliveredCount = 0,
+    this.readCount = 0,
   });
 
   final String eventId;
@@ -71,10 +80,63 @@ class BookingAlertEvent {
   final String bookingKind;
   final bool autoSend;
   final DateTime? createdAt;
-  bool get isRead => readBy.isNotEmpty;
+
+  /// Server-computed WhatsApp-style status: `sent` (✓), `delivered` (grey ✓✓),
+  /// `read` (blue ✓✓) or `no_recipients`. Empty on servers without 0147.
+  /// It is sticky: once any clinic account received/read an earlier event of
+  /// the same booking the owner's checks never go back.
+  final String status;
+  final int? eventSeq;
+
+  /// This account's own state (clinic inbox only); independent per account.
+  final DateTime? myDeliveredAt;
+  final DateTime? myReadAt;
+  final int recipientsTotal;
+  final int deliveredCount;
+  final int readCount;
+
+  bool get isRead => status == 'read' || readBy.isNotEmpty;
+  bool get isDelivered =>
+      isRead ||
+      status == 'delivered' ||
+      deliveryState == 'received' ||
+      deliveredCount > 0;
+
+  /// Clinic inbox: this account has not opened the event yet ("جديد").
+  bool get isNewForMe => myReadAt == null && readBy.isEmpty && status != '';
+
+  BookingAlertEvent copyWith({
+    String? status,
+    String? deliveryState,
+    List<BookingReadReceipt>? readBy,
+    DateTime? myDeliveredAt,
+    DateTime? myReadAt,
+  }) => BookingAlertEvent(
+    eventId: eventId,
+    entity: entity,
+    bookingId: bookingId,
+    clinicId: clinicId,
+    revision: revision,
+    readBy: readBy ?? this.readBy,
+    deliveryState: deliveryState ?? this.deliveryState,
+    bookingStatus: bookingStatus,
+    bookingKind: bookingKind,
+    autoSend: autoSend,
+    createdAt: createdAt,
+    status: status ?? this.status,
+    eventSeq: eventSeq,
+    myDeliveredAt: myDeliveredAt ?? this.myDeliveredAt,
+    myReadAt: myReadAt ?? this.myReadAt,
+    recipientsTotal: recipientsTotal,
+    deliveredCount: deliveredCount,
+    readCount: readCount,
+  );
 
   String get deliveryLabel {
     if (isRead) return 'تمت القراءة';
+    if (status == 'delivered') return 'تم التسليم';
+    if (status == 'sent') return 'تم الإرسال';
+    if (status == 'no_recipients') return 'لا يوجد حساب عيادة نشط';
     return switch (deliveryState) {
       'received' => 'تم الاستلام داخل التطبيق',
       'sent' => 'تم قبول الإرسال',
@@ -114,14 +176,22 @@ class BookingAlertEvent {
       createdAt: json['created_at'] == null
           ? null
           : DateTime.parse('${json['created_at']}'),
+      status: '${json['status'] ?? ''}',
+      eventSeq: (json['event_seq'] as num?)?.toInt(),
+      myDeliveredAt: _optTime(json['my_delivered_at']),
+      myReadAt: _optTime(json['my_read_at']),
+      recipientsTotal: (json['recipients_total'] as num?)?.toInt() ?? 0,
+      deliveredCount: (json['delivered_count'] as num?)?.toInt() ?? 0,
+      readCount: (json['read_count'] as num?)?.toInt() ?? 0,
     );
   }
 }
 
 class BookingAlertPage {
-  const BookingAlertPage({required this.events, this.nextCursor});
+  const BookingAlertPage({required this.events, this.nextCursor, this.unread});
   final List<BookingAlertEvent> events;
   final String? nextCursor;
+  final int? unread;
 }
 
 class BookingEventDetails {

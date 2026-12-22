@@ -35,7 +35,19 @@ class BookingAlertReadBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final read = event?.isRead ?? false;
-    final color = read ? const Color(0xFF1677FF) : Colors.grey.shade500;
+    // WhatsApp semantics. ✓ sent · grey ✓✓ delivered to any clinic account ·
+    // blue ✓✓ read by any account. Never regresses (server status is sticky).
+    final (IconData icon, Color color) = event == null
+        ? (Icons.schedule_rounded, Colors.grey.shade500)
+        : read
+        ? (Icons.done_all_rounded, const Color(0xFF34B7F1))
+        : event!.status == 'no_recipients'
+        ? (Icons.error_outline_rounded, Colors.orange)
+        : event!.isDelivered
+        ? (Icons.done_all_rounded, Colors.grey.shade600)
+        : event!.status == 'sent'
+        ? (Icons.done_rounded, Colors.grey.shade600)
+        : (Icons.done_all_rounded, Colors.grey.shade500);
     final labels =
         event?.readBy
             .map((receipt) => receipt.label)
@@ -50,7 +62,7 @@ class BookingAlertReadBadge extends StatelessWidget {
       child: Semantics(
         label: stateLabel,
         child: Icon(
-          Icons.done_all_rounded,
+          icon,
           size: compact ? 16 : 18,
           color: color,
         ),
@@ -140,6 +152,7 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
   void initState() {
     super.initState();
     _load();
+    _listenLive();
     final eventId = widget.initialEventId;
     if (eventId != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -148,13 +161,41 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
     }
   }
 
-  Future<void> _load({bool more = false}) async {
+  StreamSubscription<void>? _live;
+  Timer? _liveDebounce;
+
+  /// A new event for this account arrives over `clinic-inbox:<uid>`. Refresh
+  /// quietly (no spinner) so the new booking shows immediately and is
+  /// acknowledged as delivered by [_recordReceipts].
+  void _listenLive() {
+    _live = widget.repository.clinicInboxChanges().listen(
+      (_) {
+        _liveDebounce?.cancel();
+        _liveDebounce = Timer(const Duration(milliseconds: 250), () {
+          if (mounted) _load(quiet: true);
+        });
+      },
+      onError: (_) {
+        // Realtime is best-effort; pull-to-refresh and the refresh button
+        // still work and the server keeps the event.
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _liveDebounce?.cancel();
+    _live?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool more = false, bool quiet = false}) async {
     if (widget.canOpenBooking?.call() == false) return;
     if (more ? _loadingMore : false) return;
     setState(() {
       if (more) {
         _loadingMore = true;
-      } else {
+      } else if (!quiet) {
         _loading = true;
         _error = null;
       }
@@ -164,16 +205,34 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
         after: more ? _cursor : null,
       );
       if (!mounted || widget.canOpenBooking?.call() == false) return;
+      // Delivery is per account: acknowledge every event THIS account has not
+      // yet acknowledged, the moment it reaches the notifications screen.
       final receivedIds = page.events
-          .where((event) => event.deliveryState == 'sent')
+          .where(
+            (event) =>
+                event.myDeliveredAt == null &&
+                event.myReadAt == null &&
+                event.readBy.isEmpty,
+          )
           .map((event) => event.eventId)
           .toSet();
       final loadedEvents = page.events;
       setState(() {
         if (!more) {
-          _events
-            ..clear()
-            ..addAll(loadedEvents);
+          if (quiet) {
+            // Merge the newest page without dropping already loaded older ones.
+            final fresh = {for (final e in loadedEvents) e.eventId};
+            final older = _events.where((e) => !fresh.contains(e.eventId));
+            final merged = [...loadedEvents, ...older];
+            _events
+              ..clear()
+              ..addAll(merged);
+          } else {
+            _events
+              ..clear()
+              ..addAll(loadedEvents);
+          }
+          _error = null;
         } else {
           final indices = {
             for (var i = 0; i < _events.length; i++) _events[i].eventId: i,
@@ -187,7 +246,7 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
             }
           }
         }
-        _cursor = page.nextCursor;
+        if (!quiet || more || _cursor == null) _cursor = page.nextCursor;
         _loading = false;
         _loadingMore = false;
       });
@@ -217,9 +276,12 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
       setState(() {
         for (var index = 0; index < _events.length; index++) {
           final current = _events[index];
-          if (received.contains(current.eventId) &&
-              current.deliveryState == 'sent') {
-            _events[index] = _withDeliveryState(current, 'received');
+          if (received.contains(current.eventId)) {
+            _events[index] = current.copyWith(
+              deliveryState: 'received',
+              myDeliveredAt: DateTime.now(),
+              status: current.status == 'sent' ? 'delivered' : null,
+            );
           }
         }
       });
@@ -247,21 +309,14 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
         if (index >= 0 && mounted) {
           final current = details.event;
           setState(() {
-            _events[index] = BookingAlertEvent(
-              eventId: current.eventId,
-              entity: current.entity,
-              bookingId: current.bookingId,
-              clinicId: current.clinicId,
-              revision: current.revision,
+            _events[index] = current.copyWith(
+              status: 'read',
+              myReadAt: receipt.readAt,
+              myDeliveredAt: _events[index].myDeliveredAt ?? receipt.readAt,
               readBy: [
                 ...current.readBy.where((r) => r.userId != receipt.userId),
                 receipt,
               ],
-              deliveryState: current.deliveryState,
-              bookingStatus: current.bookingStatus,
-              bookingKind: current.bookingKind,
-              autoSend: current.autoSend,
-              createdAt: current.createdAt,
             );
           });
         }
@@ -344,7 +399,40 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
                       : Icons.event_available_rounded,
                 ),
               ),
-              title: Text(_bookingTitle(event)),
+              title: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      _bookingTitle(event),
+                      style: event.isNewForMe
+                          ? const TextStyle(fontWeight: FontWeight.w800)
+                          : null,
+                    ),
+                  ),
+                  if (event.isNewForMe) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      key: Key('booking-alert-new-${event.eventId}'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF25D366),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Text(
+                        'جديد',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
               subtitle: Text(
                 '${_bookingStatus(event)} · ${event.deliveryLabel}\nالعيادة: ${event.clinicId} · رقم الحجز: ${event.bookingId}',
                 maxLines: 3,
@@ -358,21 +446,6 @@ class _BookingAlertsInboxScreenState extends State<BookingAlertsInboxScreen> {
     );
   }
 }
-
-BookingAlertEvent _withDeliveryState(BookingAlertEvent event, String state) =>
-    BookingAlertEvent(
-      eventId: event.eventId,
-      entity: event.entity,
-      bookingId: event.bookingId,
-      clinicId: event.clinicId,
-      revision: event.revision,
-      readBy: event.readBy,
-      deliveryState: state,
-      bookingStatus: event.bookingStatus,
-      bookingKind: event.bookingKind,
-      autoSend: event.autoSend,
-      createdAt: event.createdAt,
-    );
 
 String _bookingTitle(BookingAlertEvent event) {
   if (event.entity == 'queue_patients') {
