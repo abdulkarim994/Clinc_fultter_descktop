@@ -271,6 +271,16 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   // م199 — حالة شاشة «التحقق/الاستعادة».
   String _verifyError = '';
+  // حسابٌ ضخم: أولُ دخولٍ قد يتجاوز مهلةَ الانتظار بينما التمهيدُ ما زال يتقدّم.
+  // نعيد الفحصَ تلقائياً مرّتين (المزامنةُ مستمرةٌ ومُحايدةٌ للتكرار) قبل إظهار
+  // الخطأ؛ ضغطُ المستخدم «إعادة المحاولة» يصفّر العدّاد.
+  int _slowLoadAutoRetries = 0;
+  bool _autoRetrySlowLoad() {
+    if (_slowLoadAutoRetries >= 2 || !mounted) return false;
+    _slowLoadAutoRetries++;
+    unawaited(Future<void>.microtask(_decide));
+    return true;
+  }
   String _verifyCenter = '';
   int _verifyClinics = 0;
   int _verifyAttempt = 0;
@@ -892,6 +902,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         }
       }
       if (!_isCurrent(attempt)) return false;
+      if (_autoRetrySlowLoad()) return false;
       // انتهت المهلة ولم تصل: نصارح المستخدم ونتيح إعادة المحاولة. ولا معالجَ
       // إعدادٍ بحالٍ — حسابُه موجودٌ ومعروفٌ اسمُه وعددُ عياداته.
       setState(() {
@@ -1436,6 +1447,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       });
     }
     if (!localReady && !await load.ready.future) {
+      if (currentWelcome() && _autoRetrySlowLoad()) return;
       if (currentWelcome()) {
         setState(() {
           _state = _GateState.verifying;
@@ -3334,6 +3346,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                         setState(() {
                           _verifyError = '';
                           _verifyAttempt = 0;
+                          _slowLoadAutoRetries = 0;
                         });
                         unawaited(_decide());
                       },

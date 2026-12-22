@@ -12,6 +12,8 @@
 ///  • مفتاح الإطفاء: `app.config.moneyServerClose = false`.
 library;
 
+import 'dart:async' show Timer;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
@@ -41,10 +43,13 @@ class ServerClosedMonth {
 /// سليماً. لا يخمّن: أي نقص ⇒ null.
 ServerClosedMonth? serverClosedMonthFromRows(
   List<ClosedMonthRow> rows,
-  String month,
-) {
+  String month, {
+  bool allowLive = false,
+}) {
   if (rows.isEmpty) return null;
-  if (rows.any((r) => r.month != month || r.source != 'closed' || r.pendingReclose)) {
+  bool okSource(ClosedMonthRow r) =>
+      r.source == 'closed' || (allowLive && r.source == 'live');
+  if (rows.any((r) => r.month != month || !okSource(r) || r.pendingReclose)) {
     return null;
   }
   // يحتاج ordinal العيادة (ord) ضمن الحقول — يأتي من الخادم كما في اللقطات.
@@ -66,15 +71,16 @@ ServerClosedMonth? serverClosedMonthFromRows(
 
 /// أشهر سنةٍ كاملة: month → مقفل مخدوم. الأشهر الحيّة/المعلّقة/غير السليمة غائبة.
 Map<String, ServerClosedMonth> serverClosedMonthsOfYear(
-  List<ClosedMonthRow> rows,
-) {
+  List<ClosedMonthRow> rows, {
+  bool allowLive = false,
+}) {
   final byMonth = <String, List<ClosedMonthRow>>{};
   for (final r in rows) {
     byMonth.putIfAbsent(r.month, () => []).add(r);
   }
   final out = <String, ServerClosedMonth>{};
   for (final e in byMonth.entries) {
-    final m = serverClosedMonthFromRows(e.value, e.key);
+    final m = serverClosedMonthFromRows(e.value, e.key, allowLive: allowLive);
     if (m != null) out[e.key] = m;
   }
   return out;
@@ -91,6 +97,7 @@ Map<String, String> moneyParityDiff(MonthMoney server, MonthMoney local) =>
   String year,
   Map<String, ServerClosedMonth> closed, {
   List<ClinicProfitRow> Function(String month)? frozenRowsOf,
+  bool lenient = false,
 }) {
   final months = <MonthProfitRow>[];
   var rev = 0, doc = 0, clin = 0, exp = 0, lab = 0, ana = 0;
@@ -98,7 +105,22 @@ Map<String, String> moneyParityDiff(MonthMoney server, MonthMoney local) =>
   for (var i = 0; i < 12; i++) {
     final m = '$year-${'${i + 1}'.padLeft(2, '0')}';
     final c = closed[m];
-    if (c == null) return null;
+    if (c == null) {
+      // lenient: الخادم أجاب عن كل أشهر السنة وهذا الشهر «فارغ» (لا بيانات مالية)
+      // أو لاحق للشهر الحالي ⇒ صفرٌ مؤكَّد لا تخمين.
+      if (!lenient) return null;
+      months.add(MonthProfitRow(
+        month: m,
+        idx: i,
+        revenue: 0,
+        doctor: 0,
+        clinic: 0,
+        expenses: 0,
+        lab: 0,
+        analyses: 0,
+      ));
+      continue;
+    }
     final f = c.money.main;
     final r = f['report/grandTotal'] ?? 0;
     final d = f['report/doctorTotal'] ?? 0;
@@ -167,16 +189,77 @@ Map<String, String> moneyParityDiff(MonthMoney server, MonthMoney local) =>
   return (report: report, clinicRows: clinicRows);
 }
 
-/// سنةٌ من الخادم؛ أي خطأ ⇒ خريطةٌ فارغة (المسار القديم).
+/// حالةُ سنةٍ من الخادم.
+class ServerYear {
+  const ServerYear({
+    required this.months,
+    this.unclosed = const {},
+    this.empty = const {},
+    this.gaveUp = false,
+  });
+  static const none = ServerYear(months: {});
+
+  /// مقفلٌ (أو الشهر الحاليّ حيّاً من الخادم) ⇒ يُعرض بلا إعادة حساب.
+  final Map<String, ServerClosedMonth> months;
+
+  /// أشهرٌ ماضيةٌ بياناتُها موجودةٌ وتنتظر الإقفال (طُلب إقفالُها).
+  final Set<String> unclosed;
+
+  /// أشهرٌ بلا بيانات مالية أصلاً.
+  final Set<String> empty;
+
+  /// استنفدنا مدةَ الانتظار ⇒ المسارُ المحلي القديم (لا حجبَ للأبد).
+  final bool gaveUp;
+
+  bool get waitingClose => unclosed.isNotEmpty && !gaveUp;
+}
+
+final _closeAttempts = <String, int>{};
+const int kCloseMaxPolls = 15;
+const Duration kClosePollEvery = Duration(seconds: 20);
+
+/// سنةٌ من الخادم. الأشهر الماضية غير المقفلة تُطلَب للإقفال (مرةً واحدة لكل
+/// جهاز/شهر على الخادم) ثم تُستطلع كل 20ث حتى تُقفل — بعدها تُقرأ من الفهرس
+/// فوراً بلا حساب. أي خطأ ⇒ [ServerYear.none] (المسار القديم).
 final serverClosedYearProvider = FutureProvider.autoDispose
-    .family<Map<String, ServerClosedMonth>, String>((ref, year) async {
-  if (!moneyServerCloseEnabled(ref.watch(appConfigProvider))) return const {};
+    .family<ServerYear, String>((ref, year) async {
+  if (!moneyServerCloseEnabled(ref.watch(appConfigProvider))) {
+    return ServerYear.none;
+  }
   final t = ref.watch(moneyCloseTransportProvider);
-  if (t == null) return const {};
+  if (t == null) return ServerYear.none;
   try {
-    return serverClosedMonthsOfYear(await t.getYear(year));
+    final rows = await t.getYear(year);
+    final unclosed = {
+      for (final r in rows)
+        if (r.source == 'unclosed') r.month,
+    };
+    final empty = {
+      for (final r in rows)
+        if (r.source == 'empty') r.month,
+    };
+    final months = serverClosedMonthsOfYear(rows, allowLive: true);
+    if (unclosed.isEmpty) {
+      _closeAttempts.remove(year);
+      return ServerYear(months: months, empty: empty);
+    }
+    final n = (_closeAttempts[year] ?? 0) + 1;
+    _closeAttempts[year] = n;
+    if (n > kCloseMaxPolls) {
+      return ServerYear(months: months, unclosed: unclosed, empty: empty, gaveUp: true);
+    }
+    if (n == 1) {
+      try {
+        await t.requestClose(unclosed.toList()..sort());
+      } catch (e, st) {
+        recordError(e, st, context: 'requestMoneyClose');
+      }
+    }
+    final timer = Timer(kClosePollEvery, ref.invalidateSelf);
+    ref.onDispose(timer.cancel);
+    return ServerYear(months: months, unclosed: unclosed, empty: empty);
   } catch (e, st) {
     recordError(e, st, context: 'serverClosedYearProvider');
-    return const {};
+    return ServerYear.none;
   }
 });

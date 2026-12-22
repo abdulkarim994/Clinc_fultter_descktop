@@ -44,3 +44,16 @@
 - Clinic-account inbox: the «قادم/مكتمل» text is replaced by «اسم المريض / نوع العلاج» from the booking payload already returned by `get_clinic_booking_inbox_v2`; falls back to name only, service only, then the old status.
 - Tests: `test/booking_delivery_receipts_test.dart` (6). Known pre-existing failures (stale expectations from the earlier v2 switch, not touched): 3 in `p10e_booking_alert_contract_test.dart` (`p_after`→`p_before_seq`, `p_revision`, owner v2 RPC names).
 - Not verified: on-device behavior, FCM background delivery, end-to-end realtime ack with a real clinic account.
+
+## Round 6 — الأرباح السنوية/الشهرية (حساب قديم ضخم) + أول دخول بطيء
+### المشكلة 2 — السبب الجذري (مُثبت)
+- `client_errors`: `serverClosedYearProvider: canceling statement due to statement timeout` (3 مرات 2026-12-22 23:09–23:11).
+- الحساب: 115,115 صف، 15 شهراً ماضياً (2025-06 → 2026-08) غير مقفلة (فقط 2026-10/11 مقفلان) لأن الإقفال التلقائي يوم 5 يستثني الأشهر التي فيها `_origin='dSeed'` (كلها seed ≈ 6.3k سجل/شهر). فكان `get_money_year` ⇒ `get_money_months` يحسب كل شهر غير مقفل **حيّاً**: شهر واحد ≈ 3.2 ث (EXPLAIN ANALYZE: 6485 صفاً، 3187ms) × 12 ≫ `statement_timeout=8s` لدور authenticated ⇒ فشل ⇒ الواجهة سقطت للمسار المحلي ⇒ جلب 12 شهراً من 6.5k سجل ⇒ «جارٍ جلب الأشهر 0 من 12» وأصفار.
+### الحل
+- Migration `0151` (+`0151b` علامة empty) إضافية: `get_money_months` لا يحسب أشهراً ماضية غير مقفلة (يعيد `unclosed`/`empty`)، الشهر الحاليّ فقط حيّ؛ `request_money_close(p_months)` يضع الأشهر الماضية ذات البيانات في `money_close_queue` (reason `backfill`) — العامل الموجود (كل دقيقتين) يقفلها بتحقق مستقل `compute_money_month` + Audit `verify_ok/close`. Rollback: `supabase/rollback/0151_*.sql`.
+- Backfill (`supabase/backfill/0151_backfill_closed_months_dam3t7zn995.sql`): أُدخلت 15 شهراً في الطابور (idempotent، `on conflict do nothing`، لا تمسّ مقفلاً، لا الشهر الحالي).
+- Flutter: الأرباح السنوية/الشهرية تقرأ من الفهرس أولاً قبل أي مزوّد محلي (لا جلب ولا تسجيل مدى)، لوحة «جارٍ إقفال … مرة واحدة» أثناء الإقفال مع استطلاع كل 20ث (حد أقصى 15 مرة ثم المسار القديم)، الشهر الفارغ = صفر مؤكَّد، الشهر الحاليّ حيّ من الخادم. مفتاح الإطفاء `moneyServerClose=false` ما زال يعمل.
+### المشكلة 1 — أول دخول
+- قياسات الخادم: `account_config_probe`/صفوف settings/`max(txid)`/مرحلة 10 كلها < 1 ث؛ المتبقي عنق الزجاجة هو قراءة الصفوف الباردة (≈0.5ms/صف) وأنّ المسار المحلي للأرباح كان يجلب 12 شهراً ⇒ (أُزيل بالحل أعلاه). لم أستطع إعادة إنتاج مهلة 90ث لشاشة التحقق من جهاز.
+- تخفيف: البوابة تعيد الفحص تلقائياً مرتين عند انتهاء مهلة 90ث قبل إظهار «إعادة المحاولة/إصلاح» (المزامنة تتابع في الخلفية ومحايدة للتكرار).
+- لم يُتحقق: على جهاز حقيقي، ولا قياس زمن أول دخول بعد الإصلاح.

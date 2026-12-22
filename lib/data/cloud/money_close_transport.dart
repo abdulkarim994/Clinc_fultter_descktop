@@ -47,7 +47,7 @@ class ClosedMonthRow {
   );
   final String month;
   final String clinicKey;
-  final String source; // closed | live ...
+  final String source; // closed | live | unclosed | empty
   final int revision;
   final bool pendingReclose;
   final Map<String, Object?> fields;
@@ -145,6 +145,12 @@ class MoneyCloseTransport {
     await _rpc('get_money_months', {'p_months': months}),
     ClosedMonthRow.fromJson,
   );
+
+  /// يطلب إقفال أشهرٍ ماضيةٍ غير مقفلة (طابور الإقفال على الخادم؛ لا يعدّل بيانات).
+  Future<int> requestClose(List<String> months) async {
+    final d = await _rpc('request_money_close', {'p_months': months});
+    return d is num ? d.toInt() : 0;
+  }
 
   Future<void> reopen(String month, String reason, {int hours = 24}) async =>
       _ok(await _rpc('reopen_money_month', {

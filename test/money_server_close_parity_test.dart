@@ -87,4 +87,39 @@ void main() {
     expect(moneyServerCloseEnabled({'moneyServerClose': false}), isFalse);
     expect(moneyServerCloseEnabled({'moneyServerClose': 'x'}), isFalse);
   });
+
+  test('live current month accepted only with allowLive; unclosed never parsed', () {
+    final live = _month('2026-12', 5000)
+        .map((r) => _row(r.month, r.clinicKey, r.fields, source: 'live'))
+        .toList();
+    expect(serverClosedMonthFromRows(live, '2026-12'), isNull);
+    expect(serverClosedMonthFromRows(live, '2026-12', allowLive: true), isNotNull);
+    final unclosed = [_row('2026-03', '', const {}, source: 'unclosed')];
+    expect(serverClosedMonthFromRows(unclosed, '2026-03', allowLive: true), isNull);
+  });
+
+  test('lenient year: empty month = confirmed zero; totals unchanged; strict stays null', () {
+    final rows = <ClosedMonthRow>[];
+    var total = 0;
+    for (var i = 1; i <= 12; i++) {
+      if (i == 9) continue;
+      final m = '2026-${'$i'.padLeft(2, '0')}';
+      rows.addAll(_month(m, i * 1000));
+      total += i * 1000;
+    }
+    final closed = serverClosedMonthsOfYear(rows, allowLive: true);
+    expect(serverYearView('2026', closed), isNull);
+    final v = serverYearView('2026', closed, lenient: true)!;
+    expect(v.report.revenue, total / 100);
+    expect(v.report.months.length, 12);
+    expect(v.report.months[8].revenue, 0);
+  });
+
+  test('ServerYear waits for close only while unclosed months remain', () {
+    const w = ServerYear(months: {}, unclosed: {'2026-01'});
+    expect(w.waitingClose, isTrue);
+    const g = ServerYear(months: {}, unclosed: {'2026-01'}, gaveUp: true);
+    expect(g.waitingClose, isFalse);
+    expect(ServerYear.none.waitingClose, isFalse);
+  });
 }
