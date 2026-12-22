@@ -15,6 +15,7 @@
 library;
 
 import 'month_reopen_screen.dart';
+import 'money_server_close.dart';
 import '../staff/staff_session.dart' show currentStaffProvider, staffCan;
 import '../../core/theme/phone_glass_theme.dart';
 import 'package:flutter/material.dart';
@@ -347,6 +348,28 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                 pv = ref.watch(yearProfitsProvider(prevKey));
               }
               final pending = ref.watch(yearPendingMonthsProvider(curKey));
+              // سنةٌ مقفلةٌ كاملةً على الخادم ⇒ منه؛ وإلا المسار القديم.
+              final srvYear = ref
+                  .watch(serverClosedYearProvider(selectedYear))
+                  .value;
+              if (srvYear != null &&
+                  srvYear.isNotEmpty &&
+                  srvYear.values.every((m) => m.doctorPct == doctorPct)) {
+                final sv = serverYearView(
+                  selectedYear,
+                  srvYear,
+                  frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m),
+                );
+                if (sv != null) {
+                  return _yearlyRender(
+                    sv.report,
+                    pv?.report,
+                    sv.clinicRows,
+                    cur,
+                    ratesOn,
+                  );
+                }
+              }
               if (yv != null) {
                 return _yearlyRender(
                     yv.report, pv?.report, yv.clinicRows, cur, ratesOn);
@@ -393,6 +416,19 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
                     );
                   }
                 }
+              }
+              // مقفلٌ على الخادم (get_money_year) ⇒ يُعرض منه بلا إعادة حساب؛
+              // أي نقص/اختلاف نسبة/فشل ⇒ المسار المحلي القديم أدناه.
+              final srv = ref.watch(serverClosedYearProvider(selectedYear));
+              final sm = srv.value?[month];
+              if (sm != null && sm.doctorPct == doctorPct) {
+                return _monthlyBodyFromSnapshot(
+                  month,
+                  sm.money,
+                  cfg,
+                  cur,
+                  ratesOn,
+                );
               }
               final tb = ref.watch(monthMoneyTablesProvider(month));
               return _monthlyBody(tb.records, tb.prosthetics, tb.debts, cfg,

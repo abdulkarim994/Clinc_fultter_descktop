@@ -28,6 +28,7 @@ class ClosedMonthRow {
     required this.revision,
     required this.pendingReclose,
     required this.fields,
+    this.doctorPct,
     this.closedAt,
   });
   factory ClosedMonthRow.fromJson(Map<dynamic, dynamic> j) => ClosedMonthRow(
@@ -39,6 +40,9 @@ class ClosedMonthRow {
     fields: j['fields'] is Map
         ? Map<String, Object?>.from(j['fields'] as Map)
         : const {},
+    doctorPct: j['doctor_pct'] is num
+        ? j['doctor_pct'] as num
+        : num.tryParse('${j['doctor_pct']}'),
     closedAt: j['closed_at'] == null ? null : DateTime.tryParse('${j['closed_at']}'),
   );
   final String month;
@@ -47,6 +51,7 @@ class ClosedMonthRow {
   final int revision;
   final bool pendingReclose;
   final Map<String, Object?> fields;
+  final num? doctorPct;
   final DateTime? closedAt;
 }
 

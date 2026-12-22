@@ -53,7 +53,7 @@ Deno.test("permission flags and epoch are written together in one transaction", 
 
   assertEquals(beginCalls, 1);
   assertEquals(statementCount, 1);
-  assertEquals(capturedSql.includes("set permissions = ?::jsonb"), true);
+  assertEquals(capturedSql.includes("set permissions = ?::text::jsonb"), true);
   assertEquals(capturedSql.includes("epoch = epoch + 1"), true);
   assertEquals(capturedValues[0], JSON.stringify({
     patients_records: true,
