@@ -50,6 +50,7 @@ import 'pull.dart' show cursorKey, mergePageInBatches;
 import 'range_fetch.dart'
     show
         DebtReferenceFetchTransport,
+        AnalysisIncomeFetchTransport,
         EntityRangeFetchTransport,
         RangeLoadResult,
         loadEntityRange;
@@ -387,6 +388,78 @@ Future<RangeLoadResult> _loadDebtReferences(
       : RangeLoadResult.loaded;
 }
 
+// Cross-month analyses may be missing even when their income month is within
+// the hot window. Eviction of any clinical-date month invalidates prior proof.
+// Keep a bounded proof cache per context (owner/scope), not across sign-ins.
+final _incomeCoverage = Expando<({String evictions, Set<String> months})>();
+
+Set<String> _incomeMonthProofs(SyncContext ctx) {
+  final evictions = (_evictedSet(
+    ctx,
+  ).where((k) => k.startsWith('records|')).toList()..sort()).join(',');
+  final state = _incomeCoverage[ctx];
+  if (state != null && state.evictions == evictions) return state.months;
+  final months = <String>{};
+  _incomeCoverage[ctx] = (evictions: evictions, months: months);
+  return months;
+}
+
+bool _needsIncomeMonth(SyncContext ctx, String month) {
+  final floor = '${getMetaValue(ctx.db, 'sync.window.floor.v1') ?? ''}';
+  final hasEvictions = _evictedSet(ctx).any((k) => k.startsWith('records|'));
+  if (hasFullHistory(ctx) && floor.isEmpty && !hasEvictions) return false;
+  return !_incomeMonthProofs(ctx).contains(month);
+}
+
+Future<RangeLoadResult> _loadIncomeMonths(
+  SyncContext ctx,
+  AnalysisIncomeFetchTransport fetcher,
+  MoneyMonths m,
+) async {
+  const pageSize = 200;
+  for (final month in monthsIn(m)) {
+    if (!_needsIncomeMonth(ctx, month)) continue;
+    final proof = _incomeMonthProofs(ctx);
+    String? afterId;
+    final seen = <String>{};
+    var exhausted = false;
+    for (var page = 0; page < kMoneyFetchMaxPages; page++) {
+      if (ctx.isStaleEpoch) return RangeLoadResult.failed;
+      if (!ctx.isOnline()) return RangeLoadResult.offline;
+      final rows = await fetcher.fetchAnalysisIncomeMonth(
+        month,
+        afterId: afterId,
+        limit: pageSize,
+      );
+      if (ctx.isStaleEpoch) return RangeLoadResult.failed;
+      if (rows.length > pageSize ||
+          rows.any(
+            (r) =>
+                r.entity != 'records' ||
+                r.id.isEmpty ||
+                !seen.add(r.id) ||
+                !'${r.payload['incomeDate'] ?? ''}'.startsWith(month),
+          )) {
+        return RangeLoadResult.failed;
+      }
+      if (rows.isNotEmpty) await mergePageInBatches(ctx, rows);
+      if (ctx.isStaleEpoch) return RangeLoadResult.failed;
+      if (rows.length < pageSize) {
+        exhausted = true;
+        break;
+      }
+      afterId = rows.last.id;
+    }
+    // A concurrent eviction invalidates this round; don't promise completeness.
+    if (!exhausted || !identical(proof, _incomeMonthProofs(ctx))) {
+      return RangeLoadResult.failed;
+    }
+    proof.add(month);
+    while (proof.length > kFetchedMoneyMonthsCap) proof.remove(proof.first);
+  }
+  return RangeLoadResult.loaded;
+}
+
 /// 🔴 **هل يغطّي المحليُّ المدى [m] كلَّه؟** (نقيٌّ — قراءاتُ `sync_meta` وقراءةٌ
 /// مقصورةٌ واحدة عند غياب التاريخ الكامل). لا يرمي: أيُّ عطلٍ ⇒ «غير مغطّى»
 /// (الأمانُ أن نُنبّه لا أن نعلن اكتمالاً).
@@ -426,7 +499,11 @@ MoneyCoverage moneyCoverage(
       refs = _hasMissingDebtRefs(_missingDebtRefs(ctx, m));
     }
     return (
-      covered: missing.isEmpty && !refs,
+      covered:
+          missing.isEmpty &&
+          !refs &&
+          !(fetcher is AnalysisIncomeFetchTransport &&
+              monthsIn(m).any((month) => _needsIncomeMonth(ctx, month))),
       missing: missing,
       debtRefsMissing: refs,
     );
@@ -473,7 +550,27 @@ Future<RangeLoadResult> _fetch(
 ///
 /// النتيجة: `loaded` · `offline` (لم يُسأل الخادم) · `failed` · `unsupported`
 /// (لا قناة — المحليُّ هو الحقيقة). **لا يرمي.** وأيُّ فشلٍ يوقف بلا تسجيل.
+final _inflightMoneyCoverage =
+    Expando<Map<MoneyMonths, Future<RangeLoadResult>>>();
+
+/// Two visible banners (e.g. mobile master + detail) can request the same
+/// period. Share a single in-flight read for the account context.
 Future<RangeLoadResult> ensureMoneyMonthsLoaded(
+  SyncContext ctx,
+  EntityRangeFetchTransport? fetcher,
+  MoneyMonths m,
+) {
+  final flights = _inflightMoneyCoverage[ctx] ??= {};
+  final existing = flights[m];
+  if (existing != null) return existing;
+  final pending = _ensureMoneyMonthsLoaded(ctx, fetcher, m);
+  flights[m] = pending;
+  return pending.whenComplete(() {
+    if (identical(flights[m], pending)) flights.remove(m);
+  });
+}
+
+Future<RangeLoadResult> _ensureMoneyMonthsLoaded(
   SyncContext ctx,
   EntityRangeFetchTransport? fetcher,
   MoneyMonths m,
@@ -526,6 +623,14 @@ Future<RangeLoadResult> ensureMoneyMonthsLoaded(
         markWindowMonthsFetched(ctx.db, e, span);
         start = end;
       }
+    }
+    if (fetcher is AnalysisIncomeFetchTransport) {
+      final loaded = await _loadIncomeMonths(
+        ctx,
+        fetcher as AnalysisIncomeFetchTransport,
+        m,
+      );
+      if (loaded != RangeLoadResult.loaded) return loaded;
     }
     // الديونُ المُشار إليها — بعد السجلات والتركيبات (الإشاراتُ منها).
     final floor = '${getMetaValue(ctx.db, 'sync.window.floor.v1') ?? ''}';

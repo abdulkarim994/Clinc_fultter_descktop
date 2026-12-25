@@ -27,6 +27,7 @@ import '../../finance/analyses_filter.dart'
     show monthAnalysesRows, monthAnalysesTotals;
 // م-مرحلة5 — لافتةُ تغطية البيانات («جارٍ الجلب…»/«غير مكتملة»).
 import '../../finance/money_coverage_banner.dart' show MoneyCoverageBanner;
+import '../../finance/money_coverage_registry.dart' show rawMoneyMonthRequiredProvider;
 import '../../finance/money_tables.dart'
     show
         MoneyTables,
@@ -103,6 +104,7 @@ class _DesktopTreasuryScreenState
   @override
   Widget build(BuildContext context) {
     final month = ref.watch(selectedMonthProvider);
+    ref.watch(rawMoneyMonthRequiredProvider(month));
     final tb = ref.watch(monthMoneyTablesProvider(month));
     final s = TreasurySlice(
       month,

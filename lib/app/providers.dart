@@ -1593,18 +1593,18 @@ class SyncUiController extends Notifier<SyncUiState> {
         !engine.ctx.isStaleEpoch;
 
     final result = await engine.syncNow();
-    if (!current()) return const CycleResult(
-      ok: false, status: 'stopped', pushed: 0, merged: 0,
-    );
+    if (!current()) {
+      return const CycleResult(ok: false, status: 'stopped', pushed: 0, merged: 0);
+    }
     state = SyncUiState.fromStatus(engine.getEngineStatus(), terminal: result.status);
     // Images have their own queue and do not keep the database-sync spinner
     // active after the real cycle has ended.
     try {
       await ref.read(xrayUploadQueueProvider)?.drainNow();
     } catch (_) {/* أفضل جهد */}
-    if (!current()) return const CycleResult(
-      ok: false, status: 'stopped', pushed: 0, merged: 0,
-    );
+    if (!current()) {
+      return const CycleResult(ok: false, status: 'stopped', pushed: 0, merged: 0);
+    }
     return result;
   }
 }

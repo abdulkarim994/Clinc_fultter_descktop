@@ -121,6 +121,7 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
   }
 
   bool _monthSatisfiedBySnapshot(String mo) {
+    if (_registry?.requiresRawMonth(mo) ?? false) return false;
     try {
       if (!ref.read(moneySnapshotsFlagProvider)) return false;
       final svc = ref.read(moneySnapshotServiceProvider);
@@ -240,7 +241,8 @@ class _MoneyCoverageBannerState extends ConsumerState<MoneyCoverageBanner> {
       // Prefer a verified snapshot for this month only; keep the existing
       // parity/fingerprint guards and never await another report's queue.
       try {
-        if (ref.read(moneySnapshotsFlagProvider) &&
+        if (!(_registry?.requiresRawMonth(mo) ?? false) &&
+            ref.read(moneySnapshotsFlagProvider) &&
             ctx.transport is MoneySnapshotTransport &&
             !_rangeCoveredOrSnapshotted(ctx, fetcher, one)) {
           final svc = ref.read(moneySnapshotServiceProvider);

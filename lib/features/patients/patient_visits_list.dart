@@ -223,10 +223,10 @@ class PatientVisitsList extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Semantics(
+            Semantics(
               liveRegion: true,
               label: 'جارٍ تحميل الزيارات',
-              child: Text('جارٍ تحميل الزيارات…', textAlign: TextAlign.center),
+              child: const Text('جارٍ تحميل الزيارات…', textAlign: TextAlign.center),
             ),
             const SizedBox(height: 8),
             AppSkeleton(

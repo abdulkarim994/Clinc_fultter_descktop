@@ -24,6 +24,8 @@ import 'package:dental_clinic_flutter/data/sync/money_coverage.dart';
 import 'package:dental_clinic_flutter/data/sync/range_fetch.dart';
 import 'package:dental_clinic_flutter/data/sync/space_maintenance.dart'
     show evictedIndex, evictedIndexKey;
+import 'package:dental_clinic_flutter/features/finance/analyses_filter.dart';
+import 'package:dental_clinic_flutter/features/finance/money_tables.dart';
 import 'package:dental_clinic_flutter/features/finance/money_coverage_banner.dart';
 import 'package:dental_clinic_flutter/features/finance/money_coverage_registry.dart';
 import 'package:flutter/material.dart';
@@ -194,6 +196,35 @@ void main() {
       expect(cov.covered, isFalse);
     });
 
+    test('cross-month analysis income is fetched before certifying coverage', () async {
+      final b = await _seeded();
+      addTearDown(b.dispose);
+      b.a.repos.records.upsertLocal({
+        'id': 'analysis-old', 'date': '2024-12-31', 'incomeDate': '2025-02-02',
+        'isAnalysis': 1, 'amount': 45.15, 'payment': 'نقد',
+      });
+      b.a.repos.records.upsertLocal({
+        'id': 'unrelated-old-record', 'date': '2024-12-31',
+        'incomeDate': '2025-02-02', 'amount': 500, 'payment': 'كاش',
+      });
+      await _pushAll(b.a);
+      final fetch = FakeEntityRangeFetch(b.server);
+      final results = await Future.wait([
+        ensureMoneyMonthsLoaded(b.b.ctx, fetch, _febOnly),
+        ensureMoneyMonthsLoaded(b.b.ctx, fetch, _febOnly),
+      ]);
+      expect(results, [RangeLoadResult.loaded, RangeLoadResult.loaded]);
+      expect(fetch.incomeCalls, [_feb]);
+      expect(b.b.repos.records.getByIds(['analysis-old']), hasLength(1));
+      expect(b.b.repos.records.getByIds(['unrelated-old-record']), isEmpty);
+      final rows = moneyRecordsForRange(b.b.repos, _feb, '2025-03');
+      final totals = monthAnalysesTotals(rows, month: _feb);
+      expect(toCents(totals.cash), 4515);
+      expect(moneyCoverage(b.b.ctx, fetch, _febOnly).covered, isTrue);
+      await ensureMoneyMonthsLoaded(b.b.ctx, fetch, _febOnly);
+      expect(fetch.incomeCalls, [_feb], reason: 'no repeated read while covered');
+    });
+
     test('بلا اتصال: offline بلا نداء، ويبقى غيرَ مغطّى', () async {
       final b = await _seeded();
       addTearDown(b.dispose);
@@ -267,6 +298,22 @@ void main() {
       expect(reg.live, [_febOnly]);
       reg.release(_febOnly);
       expect(reg.live, isEmpty);
+    });
+
+    test('raw treasury rows cannot be satisfied by a financial snapshot', () {
+      final reg = MoneyCoverageRegistry();
+      addTearDown(reg.dispose);
+      reg.acquire(_febOnly);
+      expect(reg.requiresRawMonth(_feb), isFalse);
+      reg.acquire(_febOnly, raw: true);
+      reg.acquire(_febOnly, raw: true);
+      expect(reg.requiresRawMonth(_feb), isTrue);
+      expect(reg.requiresRawMonth(_jan), isFalse);
+      reg.release(_febOnly, raw: true);
+      expect(reg.requiresRawMonth(_feb), isTrue);
+      reg.release(_febOnly, raw: true);
+      expect(reg.requiresRawMonth(_feb), isFalse);
+      expect(reg.live, [_febOnly]);
     });
 
     test('التجميع: الجلبُ يسبق الفشلَ يسبق النقص', () {

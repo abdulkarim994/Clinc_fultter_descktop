@@ -30,6 +30,8 @@ import '../settings/analyses3.dart' show triVisibleInMonth;
 // م170 — العيادات المؤرشفة (عرض تاريخي) واللقطات المجمدة للمحذوفة.
 import '../settings/clinic_admin.dart'
     show FrozenRow, archivedClinicsOf, frozenRowsForMonth, frozenTotalsForMonth;
+import 'money_coverage_registry.dart' show rawMoneyMonthRequiredProvider;
+import 'money_coverage_banner.dart' show MoneyCoverageBanner;
 import 'money_tables.dart'
     show
         MoneyTables,
@@ -71,7 +73,10 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
   }
 
   String get _month => ref.watch(selectedMonthProvider);
-  MoneyTables get _tables => ref.watch(monthMoneyTablesProvider(_month));
+  MoneyTables get _tables {
+    ref.watch(rawMoneyMonthRequiredProvider(_month));
+    return ref.watch(monthMoneyTablesProvider(_month));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -310,6 +315,7 @@ class _TreasuryDetailScreenState
   /// المصدر المقصور نفسِه (قاعدةُ المالك: لا تُبرَّد أبداً).
   @override
   Widget build(BuildContext context) {
+    ref.watch(rawMoneyMonthRequiredProvider(widget.month));
     final tb = ref.watch(monthMoneyTablesProvider(widget.month));
     final repos = ref.watch(reposProvider);
     final s = TreasurySlice(
@@ -404,6 +410,7 @@ class _TreasuryDetailScreenState
       body: ListView(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
         children: [
+          const MoneyCoverageBanner(),
           if (isClinic && _prosTab)
             TreasuryProsTable(
               groups: prosGrouped(s, clinic, doctorPct),

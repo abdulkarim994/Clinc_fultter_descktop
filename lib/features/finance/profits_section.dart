@@ -373,7 +373,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
               }
               if (serverProfitMode) {
                 return ServerProfitUnavailable(
-                  onRetry: () => ref.invalidate(serverClosedYearProvider(selectedYear)),
+                  onRetry: () => retryServerProfit(ref, selectedYear),
                 );
               }
               final prevKey = (year: prev, pct: doctorPct);
@@ -460,7 +460,7 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
               }
               if (serverProfitMode) {
                 return ServerProfitUnavailable(
-                  onRetry: () => ref.invalidate(serverClosedYearProvider(month)),
+                  onRetry: () => retryServerProfit(ref, month),
                 );
               }
               final tb = ref.watch(monthMoneyTablesProvider(month));

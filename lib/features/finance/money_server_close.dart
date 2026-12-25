@@ -288,6 +288,14 @@ final serverClosedYearProvider = FutureProvider.autoDispose
       }
     });
 
+/// Explicit retry restarts the bounded poll budget, instead of reusing the
+/// exhausted counter. The server's queue remains idempotent.
+void retryServerProfit(WidgetRef ref, String period) {
+  final t = ref.read(moneyCloseTransportProvider);
+  if (t != null) ref.invalidate(_closePollStateProvider((t, period)));
+  ref.invalidate(serverClosedYearProvider(period));
+}
+
 /// The server result is usable only if every month is present or verified
 /// empty and every returned month's rate matches the local rate.
 ({YearReport report, List<ClinicProfitRow> clinicRows})? completeServerYearView(

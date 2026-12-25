@@ -52,7 +52,7 @@ class _Transport extends MoneyCloseTransport {
   }
 }
 
-ProviderContainer setup(_Transport transport) => ProviderContainer(
+ProviderContainer _setup(_Transport transport) => ProviderContainer(
   overrides: [
     appConfigProvider.overrideWithValue(const {}),
     moneyCloseTransportProvider.overrideWithValue(transport),
@@ -67,7 +67,7 @@ void main() {
     'monthly read queries exactly the selected month, never the year',
     () async {
       final t = _Transport()..rows = [marker('2025-03', verified: true)];
-      final c = setup(t);
+      final c = _setup(t);
       addTearDown(() {
         c.dispose();
         t.close();
@@ -83,7 +83,7 @@ void main() {
 
   test('unverified empty from old RPC is not a financial zero', () async {
     final t = _Transport()..rows = [marker('2025-03')];
-    final c = setup(t);
+    final c = _setup(t);
     addTearDown(() {
       c.dispose();
       t.close();
@@ -97,7 +97,7 @@ void main() {
     'polling cancellation prevents close request after the report is disposed',
     () async {
       final t = _Transport()..delayed = Completer<List<ClosedMonthRow>>();
-      final c = setup(t);
+      final c = _setup(t);
       final p = serverClosedYearProvider('2025-03');
       c.listen(p, (_, _) {});
       await Future<void>.delayed(Duration.zero);
@@ -114,7 +114,7 @@ void main() {
     () async {
       final a = _Transport()..rows = [marker('2025-03', unclosed: true)];
       final b = _Transport()..rows = [marker('2025-03', unclosed: true)];
-      final ca = setup(a), cb = setup(b);
+      final ca = _setup(a), cb = _setup(b);
       addTearDown(() {
         ca.dispose();
         cb.dispose();
@@ -132,6 +132,28 @@ void main() {
       expect(b.requests, [
         ['2025-03'],
       ]);
+    },
+  );
+
+  testWidgets(
+    'polling keeps one request per period while the report stays open',
+    (tester) async {
+      final t = _Transport()..rows = [marker('2025-03', unclosed: true)];
+      final c = _setup(t);
+      final p = serverClosedYearProvider('2025-03');
+      c.listen(p, (_, _) {});
+      await tester.pump();
+      expect(t.requests, [
+        ['2025-03'],
+      ]);
+      await tester.pump(kClosePollEvery);
+      await tester.pump();
+      expect(t.calls.length, 2);
+      expect(t.requests, [
+        ['2025-03'],
+      ]);
+      c.dispose();
+      t.close();
     },
   );
 

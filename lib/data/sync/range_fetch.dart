@@ -67,6 +67,16 @@ abstract interface class DebtReferenceFetchTransport {
   });
 }
 
+/// Analyses whose effective income month differs from their clinical date.
+/// The server returns only selected-month cross-date analysis rows.
+abstract interface class AnalysisIncomeFetchTransport {
+  Future<List<PullRow>> fetchAnalysisIncomeMonth(
+    String month, {
+    String? afterId,
+    int limit,
+  });
+}
+
 /// نتيجةُ تحميل نطاق.
 enum RangeLoadResult {
   /// جُلب ودُمج (حتى لو كان فارغاً) ⇒ يُسجَّل مجلوباً.
@@ -190,7 +200,10 @@ void markWeekFetched(SyncContext ctx, String entity, String weekStart) {
 /// `(date, id)` · سقف 1..2000 · **الشواهد مشمولة**.
 /// يعدّ النداءاتِ ويسجّل كلَّ نطاقٍ طُلب (شاهدُ «أسبوعٌ واحدٌ فقط»).
 class FakeEntityRangeFetch
-    implements EntityRangeFetchTransport, DebtReferenceFetchTransport {
+    implements
+        EntityRangeFetchTransport,
+        DebtReferenceFetchTransport,
+        AnalysisIncomeFetchTransport {
   FakeEntityRangeFetch(this.server);
 
   final FakeSyncServer server;
@@ -231,6 +244,40 @@ class FakeEntityRangeFetch
       for (final e in rows.take(limit))
         PullRow(
           entity: 'debts',
+          id: e.key,
+          payload: e.value.payload,
+          clinicId: e.value.clinicId,
+          hlc: e.value.hlc,
+          deleted: e.value.deleted,
+          origin: e.value.origin,
+          serverSeq: e.value.serverSeq,
+          txid: e.value.txid,
+        ),
+    ];
+  }
+
+  final List<String> incomeCalls = [];
+
+  @override
+  Future<List<PullRow>> fetchAnalysisIncomeMonth(
+    String month, {
+    String? afterId,
+    int limit = 200,
+  }) async {
+    incomeCalls.add(month);
+    final rows =
+        (server.rows['records'] ?? const <String, SrvRow>{}).entries.where((e) {
+          final p = e.value.payload;
+          final flag = p['isAnalysis'];
+          return (flag == true || flag == 1 || flag == '1' || flag == 'true') &&
+              '${p['incomeDate'] ?? ''}'.startsWith(month) &&
+              !'${p['date'] ?? ''}'.startsWith(month) &&
+              (afterId == null || e.key.compareTo(afterId) > 0);
+        }).toList()..sort((a, b) => a.key.compareTo(b.key));
+    return [
+      for (final e in rows.take(limit))
+        PullRow(
+          entity: 'records',
           id: e.key,
           payload: e.value.payload,
           clinicId: e.value.clinicId,

@@ -354,6 +354,30 @@ String _nextMonthOf(String month) {
   return '${ny.toString().padLeft(4, '0')}-${nm.toString().padLeft(2, '0')}';
 }
 
+/// Supplement date-scoped records with analyses paid in this range but
+/// performed outside it. Original IDs win; downstream receipt logic selects
+/// by incomeDate while other treasury/profit logic continues filtering date.
+List<Map<String, Object?>> moneyRecordsForRange(Repositories repos,
+    String from, String toExcl) {
+  if (from.isEmpty || toExcl.isEmpty || from.compareTo(toExcl) >= 0) return [];
+  final records = [...repos.records.getForRange(from, toExcl)];
+  final ids = {for (final row in records) '${row['id']}'};
+  final oc = repos.db.ownerClause();
+  final rows = repos.db.query(
+    "SELECT * FROM records WHERE _deleted = 0 "
+    "AND json_extract(data, '\$.incomeDate') >= ? "
+    "AND json_extract(data, '\$.incomeDate') < ?${oc.sql}",
+    [from, toExcl, ...oc.params],
+  );
+  for (final raw in rows) {
+    final row = parseRowDataInPlace(raw);
+    final flag = row['isAnalysis'];
+    if ((flag == true || flag == 1 || flag == '1' || flag == 'true') &&
+      ids.add('${row['id']}')) records.add(row);
+  }
+  return records;
+}
+
 /// م281/ي-1 — جداولُ المال **لمدىً زمنيٍّ**: السجلاتُ والتركيباتُ من
 /// الفهرس، **والديونُ كاملةٌ دائماً** (تُراجَع بالمعرّف · ولا تُبرَّد أبداً).
 ///
@@ -382,9 +406,7 @@ final rangeMoneyTablesProvider =
   ref.watch(financeRevProvider);
   ref.watch(apptRevProvider);
   final repos = ref.watch(reposProvider);
-  final records = repos.records
-      .getForRange(range.from, range.toExcl)
-      .cast<Map<String, Object?>>();
+  final records = moneyRecordsForRange(repos, range.from, range.toExcl);
   final prosthetics = repos.prosthetics
       .getForRange(range.from, range.toExcl)
       .cast<Map<String, Object?>>();

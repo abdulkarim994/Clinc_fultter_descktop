@@ -20,13 +20,19 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../sync/range_fetch.dart'
-    show EntityRangeFetchTransport, DebtReferenceFetchTransport;
+    show
+        EntityRangeFetchTransport,
+        DebtReferenceFetchTransport,
+        AnalysisIncomeFetchTransport;
 import '../sync/transport.dart' show PullRow;
 import 'supabase_transport.dart'
     show SupabaseTransport, TransportException, isMissingRpcFunction;
 
 class SupabaseEntityRangeFetch
-    implements EntityRangeFetchTransport, DebtReferenceFetchTransport {
+    implements
+        EntityRangeFetchTransport,
+        DebtReferenceFetchTransport,
+        AnalysisIncomeFetchTransport {
   SupabaseEntityRangeFetch(this.transport, {http.Client? httpClient})
     : _http = httpClient ?? http.Client();
 
@@ -144,6 +150,23 @@ class SupabaseEntityRangeFetch
     // Null or malformed envelopes are not a certified empty lookup.
     if (data is! List || data.any((row) => row is! Map)) {
       throw TransportException('invalid_debt_reference_page');
+    }
+    return _pullRows(data);
+  }
+
+  @override
+  Future<List<PullRow>> fetchAnalysisIncomeMonth(
+    String month, {
+    String? afterId,
+    int limit = 200,
+  }) async {
+    final data = await _rpc('fetch_money_analysis_income_month', {
+      'p_month': month,
+      'p_after_id': afterId,
+      'p_limit': limit,
+    });
+    if (data is! List || data.any((row) => row is! Map)) {
+      throw TransportException('invalid_analysis_income_page');
     }
     return _pullRows(data);
   }
