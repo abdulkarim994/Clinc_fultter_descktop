@@ -93,7 +93,7 @@ unset TRIAL_OWNER_SHA256 SUPABASE_URL SUPABASE_ANON_KEY \
   R2_WORKER PHONE_IDENTITY COLD_FETCH GOOGLE_WEB_CLIENT_ID TRIAL_KEY_PASSWORD
 export ORG_GRADLE_PROJECT_trialSuffix=true
 for attempt in 1 2 3; do
-  if flutter build apk --release --target-platform=android-arm64 \
+  if flutter build apk --release --target-platform=android-arm64 --split-per-abi \
       --dart-define-from-file="$scratch/defines.json" > "$scratch/build.log" 2>&1; then
     break
   else
@@ -112,7 +112,7 @@ for attempt in 1 2 3; do
   echo "::warning::Official Maven Central rate limited dependency resolution; bounded cooldown."
   sleep "$((attempt * 60))"
 done
-apk=build/app/outputs/flutter-apk/app-release.apk
+apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 test -s "$apk" || { echo "::error::Expected release APK missing."; exit 1; }
 # The SDK build recently installed by Flutter supplies the Android tooling.
 build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
@@ -132,8 +132,9 @@ import sys
 with ZipFile(sys.argv[1]) as archive:
     libs = {name.split("/")[1] for name in archive.namelist()
             if name.startswith("lib/") and name.endswith(".so")}
-    assert libs == {"arm64-v8a"}, "Trial is not exclusively ARM64"
+    assert libs == {"arm64-v8a"}, "Unexpected native ABI set: " + ",".join(sorted(libs))
     assert "lib/arm64-v8a/libapp.so" in archive.namelist(), "Release Flutter AOT missing"
+    assert "lib/arm64-v8a/libflutter.so" in archive.namelist(), "ARM64 Flutter engine missing"
 PY
 "$build_tools/apksigner" verify --verbose --print-certs "$apk" > "$scratch/signer.log" 2>&1
 actual_signer=$(awk -F ': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2)}' "$scratch/signer.log")

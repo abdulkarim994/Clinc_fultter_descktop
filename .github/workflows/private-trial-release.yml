@@ -1,3 +1,4 @@
+# Retry 2: generate a single verified arm64-v8a APK using Flutter ABI splits.
 # One authorized side-by-side owner preview. No public release/tag, original
 # signing key, plaintext APK artifact, deployment, or database mutation.
 name: Private encrypted Android release trial
