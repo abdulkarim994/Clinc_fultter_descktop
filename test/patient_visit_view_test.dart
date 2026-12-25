@@ -29,6 +29,15 @@ PatientVisitViewPage decode(List<Map<String, Object?>> rows, {bool more = false,
 
 class PendingTransport implements PatientVisitViewTransport {
   final calls = <(PatientVisitViewCursor?, PatientSearchCancellation, Completer<PatientVisitViewPage>)>[];
+  Completer<void>? _nextCall;
+
+  Future<void> waitForCallCount(int count) async {
+    while (calls.length < count) {
+      final next = _nextCall ??= Completer<void>();
+      await next.future.timeout(const Duration(seconds: 3));
+    }
+  }
+
   @override
   Future<PatientVisitViewPage> fetchPatientVisitView({
     required String patientId, required String tenantId, String? clinicId,
@@ -41,6 +50,8 @@ class PendingTransport implements PatientVisitViewTransport {
     expect(limit, 20);
     final pending = Completer<PatientVisitViewPage>();
     calls.add((after, cancellation, pending));
+    _nextCall?.complete();
+    _nextCall = null;
     return pending.future;
   }
 }
@@ -147,11 +158,11 @@ void main() {
       retryBaseDelay:Duration.zero);
     final opening=session.open();
     for(var i=0;i<3;i++) {
+      await transport.waitForCallCount(i+1);
       expect(transport.calls.length,i+1);
       expect(session.isLoading,isTrue);
       expect(session.hasError,isFalse);
       transport.calls[i].$3.completeError(const PatientViewTransientException());
-      await Future<void>.delayed(const Duration(milliseconds: 1));
     }
     await opening;
     expect(transport.calls.length,3);

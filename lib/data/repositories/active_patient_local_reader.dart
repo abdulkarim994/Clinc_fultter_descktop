@@ -108,7 +108,9 @@ class ActivePatientLocalReader {
     required bool xraysAllowed,
   }) {
     if ([ownerUid, clinicId, patientId, generation].any(
-        (part) => part.isEmpty || part.trim() != part)) return null;
+        (part) => part.isEmpty || part.trim() != part)) {
+      return null;
+    }
     final reader = ActivePatientLocalReader._(
       db, ownerUid: ownerUid, clinicId: clinicId, patientId: patientId,
       generation: generation, isScopeCurrent: isScopeCurrent,
@@ -121,7 +123,9 @@ class ActivePatientLocalReader {
     if (_closed) return false;
     try {
       if (_accountEpoch == currentAccountEpoch &&
-          db.getOwnerUid() == ownerUid && isScopeCurrent()) return true;
+          db.getOwnerUid() == ownerUid && isScopeCurrent()) {
+        return true;
+      }
     } catch (_) {
       // A disposed permission/provider context is no longer valid.
     }
@@ -151,7 +155,9 @@ class ActivePatientLocalReader {
     if (!_hostCurrent()) return false;
     try {
       if (db.queryFirst('SELECT 1 AS present WHERE $_scopeFence',
-          _scopeArgs) != null && _hostCurrent()) return true;
+          _scopeArgs) != null && _hostCurrent()) {
+        return true;
+      }
     } catch (_) {
       // A missing/migrating local DB is unavailable, not empty.
     }
@@ -193,7 +199,9 @@ class ActivePatientLocalReader {
     }
     if (!current ||
         (section == ActiveLocalSection.debts && !financeAllowed) ||
-        (section == ActiveLocalSection.xrays && !xraysAllowed)) return null;
+        (section == ActiveLocalSection.xrays && !xraysAllowed)) {
+      return null;
+    }
 
     final columns = switch (section) {
       ActiveLocalSection.records => [

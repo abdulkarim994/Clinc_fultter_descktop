@@ -1,5 +1,6 @@
 /// Materialized by tool/prepare_native_qa.py in a disposable checkout.
 /// This entrypoint does not invoke lib/main.dart or use real service credentials.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dental_clinic_flutter/data/db/active_patient_cache.dart';
@@ -14,12 +15,49 @@ import 'package:path/path.dart' as p;
 import '../test/cloud_patient_profile_widget_test.dart' as profile;
 import '../test/phase4_search_session_test.dart' as search;
 
+/// Process-level RSS is observational only: the engine, native libraries,
+/// retained widgets and GC may all contribute, and an OS can omit the value.
+int? processRssBytes() {
+  try {
+    final rss = ProcessInfo.currentRss;
+    return rss > 0 ? rss : null;
+  } on Object {
+    return null;
+  }
+}
+
+/// Only fixed operation labels and numeric measurements enter logs. No IDs,
+/// query text, payloads, database paths, secrets, or real patient data.
+void emitMetric(Map<String, Object?> fields) {
+  // ignore: avoid_print
+  print('NATIVE_QA_METRIC ${jsonEncode({
+    'platform': Platform.operatingSystem,
+    'synthetic': true,
+    ...fields,
+  })}');
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   // Reuse the actual production PatientProfileScreen, real temporary DB and
   // synthetic transport tests in a device-hosted Flutter engine.
-  group('native profile', profile.main);
+  group('native profile', () {
+    profile.main(onQaMetric: (metric) {
+      final summaries = metric['summaryRequests'] as int;
+      final visits = metric['visitRequests'] as int;
+      final sections = metric['sectionRequests'] as int;
+      emitMetric({
+        'operation': metric['label'],
+        'elapsed_us': metric['elapsedMicroseconds'],
+        'synthetic_summary_requests': summaries,
+        'synthetic_visit_requests': visits,
+        'synthetic_section_requests': sections,
+        'synthetic_requests': summaries + visits + sections,
+        'rss_after_bytes': processRssBytes(),
+      });
+    });
+  });
 
   testWidgets('native thin directory returns 20, 40, 45 unique rows',
       (tester) async {
@@ -42,18 +80,57 @@ void main() {
       debounce: Duration.zero,
     );
     addTearDown(session.dispose);
+    final firstBefore = processRssBytes();
+    final first = Stopwatch()..start();
     await session.runNow('');
+    first.stop();
+    final firstAfter = processRssBytes();
     expect(search.ids(session.hits), List.generate(20, (i) => search.row(i).id));
     expect(limits, [20]);
+    emitMetric({
+      'operation': 'thin_directory_first_20',
+      'elapsed_us': first.elapsedMicroseconds,
+      'synthetic_requests': limits.length,
+      'rows_visible': session.hits.length,
+      'rss_before_bytes': firstBefore,
+      'rss_after_bytes': firstAfter,
+    });
+    final secondBefore = processRssBytes();
+    final second = Stopwatch()..start();
     await session.loadMore();
+    second.stop();
+    final secondAfter = processRssBytes();
     expect(search.ids(session.hits), List.generate(40, (i) => search.row(i).id));
     expect(limits, [20, 20]);
     expect(cursors.last?.id, search.row(19).id);
+    emitMetric({
+      'operation': 'thin_directory_next_20',
+      'elapsed_us': second.elapsedMicroseconds,
+      'synthetic_requests': limits.length - 1,
+      'synthetic_requests_total': limits.length,
+      'rows_visible': session.hits.length,
+      'rss_before_bytes': secondBefore,
+      'rss_after_bytes': secondAfter,
+    });
+    final finalBefore = processRssBytes();
+    final finalPage = Stopwatch()..start();
     await session.loadMore();
+    finalPage.stop();
+    final finalAfter = processRssBytes();
     expect(search.ids(session.hits), List.generate(45, (i) => search.row(i).id));
     expect(limits, [20, 20, 20]);
     expect(session.hasMore, isFalse);
     expect(remote.cursors, isEmpty);
+    emitMetric({
+      'operation': 'thin_directory_terminal_5',
+      'elapsed_us': finalPage.elapsedMicroseconds,
+      'synthetic_requests': limits.length - 2,
+      'synthetic_requests_total': limits.length,
+      'non_directory_requests': remote.cursors.length,
+      'rows_visible': session.hits.length,
+      'rss_before_bytes': finalBefore,
+      'rss_after_bytes': finalAfter,
+    });
     await tester.pump();
   });
 
@@ -73,6 +150,8 @@ void main() {
       return opened;
     }
 
+    final firstBefore = processRssBytes();
+    final first = Stopwatch()..start();
     final db = open();
     final records = RecordsRepository(db);
     records.upsertLocal({
@@ -89,7 +168,19 @@ void main() {
     expect(records.getById('r1')?['_dirty'], 1);
     db.close();
     active = null;
+    first.stop();
+    emitMetric({
+      'operation': 'sqlcipher_create_edit_close',
+      'elapsed_us': first.elapsedMicroseconds,
+      'database_main_file_bytes': File(path).lengthSync(),
+      'local_dirty_rows_verified': 1,
+      'synthetic_requests': 0,
+      'rss_before_bytes': firstBefore,
+      'rss_after_bytes': processRssBytes(),
+    });
 
+    final reopenBefore = processRssBytes();
+    final reopen = Stopwatch()..start();
     final reopened = open();
     final pending = RecordsRepository(reopened).getById('r1')!;
     expect(pending['_dirty'], 1);
@@ -99,6 +190,15 @@ void main() {
           .activity(clinicId: 'Synthetic Clinic', patientId: 'p1')?['generation'],
       marker['generation'],
     );
+    reopen.stop();
+    emitMetric({
+      'operation': 'sqlcipher_reopen_dirty_verify',
+      'elapsed_us': reopen.elapsedMicroseconds,
+      'local_dirty_rows_verified': 1,
+      'synthetic_requests': 0,
+      'rss_before_bytes': reopenBefore,
+      'rss_after_bytes': processRssBytes(),
+    });
     await tester.pump();
   });
 }

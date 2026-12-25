@@ -38,12 +38,17 @@ Firebase initialization provider. It does not change the committed package
 lock or any real application's persisted data. Do not commit the generated
 files or run the preparation command in your normal checkout.
 
-**Android:** use a freshly created/wiped emulator (not a phone running a
+**Android:** the workflow uses GitHub’s official Ubuntu 26.04 runner SDK
+(/usr/local/lib/android/sdk), explicitly adding its command line tools,
+platform-tools and emulator directories to PATH. No installer action is
+introduced. Use a freshly created/wiped emulator (not a phone running a
 real clinic), no signed-in Google account. On a Linux machine with the
 Android SDK and available KVM:
 
 ```sh
-sdkmanager "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+sdkmanager --sdk_root="$ANDROID_HOME" --install "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
 echo no | avdmanager create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2
 emulator -avd clinic_qa -port 5554 -wipe-data -no-snapshot
 # In a separate terminal after boot:
@@ -90,3 +95,20 @@ multi-device synchronization, automatic cache eviction, physical phone
 hardware, or full OS process restart; those remain separate acceptance
 work. The preparation script and YAML can be checked separately without
 launching either device runner.
+
+
+### Measurement output (synthetic only)
+
+Native device logs emit single-line `NATIVE_QA_METRIC` JSON for directory
+pages, read-only first-open and offline active basic reopen, and encrypted
+database create/edit/reopen operations. Each records a
+real Stopwatch elapsed microsecond count on that device, fake-transport call
+counts, and optional process resident memory in bytes before/after where available.
+Profile metrics wait until the expected real widget is present, then record
+summary/visit/section synthetic call counts and a process RSS sample. SQLite's
+main-file byte count excludes WAL and other files. RSS is whole-process,
+not a widget's exclusive memory or proof of leak absence. The same assertions
+remain mandatory; timing and RSS have no pass/fail threshold. These are
+synthetic native observations, not HTTP bandwidth, production before/after
+comparison, or latency guarantees. No patient identifiers or payload content
+are logged.

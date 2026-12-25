@@ -86,6 +86,7 @@ void main() {
           supabaseUrl: 'https://preview.invalid', anonKey: 'test',
         )),
         transportProvider.overrideWithValue(server),
+        onlineProvider.overrideWith((ref) => true),
         bookingAlertsRepositoryProvider.overrideWithValue(null),
         patientExactReadOnlyPreviewProvider.overrideWithValue(true),
         patientProfileHistoryFetcherProvider.overrideWithValue((_, _) async {
@@ -106,8 +107,10 @@ void main() {
       final id = 'synthetic-$i';
       selection.value = id;
       await tester.pump();
-      await tester.pump();
-      await tester.pump();
+      final expected = find.text('Synthetic $id');
+      for (var attempt = 0; attempt < 10 && expected.evaluate().isEmpty; attempt++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
       expect(find.byKey(const Key('pp-cloud-view-only')), findsOneWidget);
       expect(find.text('Synthetic $id'), findsOneWidget);
       expect(fixture.repos.patients.getById(id), isNull);

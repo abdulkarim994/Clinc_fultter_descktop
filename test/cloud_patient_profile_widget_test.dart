@@ -129,7 +129,32 @@ class _AppointmentPreviewServer extends _PreviewServer
   }
 }
 
-void main() {
+// Live device bindings can settle a static skeleton before the asynchronous
+// fake response has been consumed. Wait for the actual milestone, bounded to
+// five seconds, rather than relying on a fixed number of immediate pumps.
+Future<void> _waitFor(
+  WidgetTester tester,
+  bool Function() ready,
+  String description,
+) async {
+  for (var i = 0; i < 50 && !ready(); i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(ready(), isTrue, reason: description);
+}
+
+Future<void> _waitForWidget(WidgetTester tester, Finder finder) =>
+    _waitFor(tester, () => finder.evaluate().isNotEmpty, 'Waiting for $finder');
+
+Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
+  await _waitForWidget(tester, finder);
+  await tester.ensureVisible(finder);
+  await _waitFor(tester, () => finder.hitTestable().evaluate().isNotEmpty,
+      'Action is visible and hit-testable: $finder');
+  await tester.tap(finder);
+}
+
+void main({void Function(Map<String, Object?>)? onQaMetric}) {
   testWidgets('real shared profile cold preview is ephemeral, summary first, visits only on demand',
       (tester) async {
     final fixture=Phase3PatientFixture();
@@ -149,12 +174,14 @@ void main() {
       cloudConfigProvider.overrideWithValue(const CloudConfig(
         supabaseUrl:'https://preview.invalid',anonKey:'test')),
       transportProvider.overrideWithValue(server),
+      onlineProvider.overrideWith((ref) => true),
       patientExactReadOnlyPreviewProvider.overrideWithValue(true),
       patientProfileHistoryFetcherProvider.overrideWithValue((_,_) async {
         throw StateError('Cold preview must not hydrate full history');
       }),
     ];
     final before=fixture.repos.patientReads.revision;
+    final firstOpenWatch = Stopwatch()..start();
     await tester.pumpWidget(ProviderScope(
       overrides:overrides,
       child:const MaterialApp(home:PatientProfileScreen(
@@ -162,23 +189,31 @@ void main() {
         clinic:Phase3PatientFixture.clinic,
       )),
     ));
-    await tester.pump();
-    await tester.pump();
+    await _waitForWidget(tester, find.byKey(const Key('pp-cloud-money-not-final')));
     expect(server.summaries,1);
     expect(server.visits,0);
     expect(server.sectionCalls,isEmpty);
     expect(find.byKey(const Key('pp-cloud-view-only')),findsOneWidget);
     expect(find.byKey(const Key('pp-cloud-money-not-final')),findsOneWidget);
     expect(find.text('المدفوع المرتبط بالمعرّف: 100.50'),findsOneWidget);
+    firstOpenWatch.stop();
+    onQaMetric?.call({
+      'label': 'cold_read_only_first_open',
+      'elapsedMicroseconds': firstOpenWatch.elapsedMicroseconds,
+      'summaryRequests': server.summaries,
+      'visitRequests': server.visits,
+      'sectionRequests': server.sectionCalls.length,
+    });
     expect(fixture.repos.patients.getById('p'),isNull);
     expect(ActivePatientCache(fixture.db).isActive(
       clinicId:Phase3PatientFixture.clinic,patientId:'p'),isFalse);
-    await tester.tap(find.byKey(const Key('pp-cloud-open-visits')));
-    await tester.pump();
+    await _tapVisible(tester, find.byKey(const Key('pp-cloud-open-visits')));
+    await _waitForWidget(tester, find.byKey(const Key('pp-cloud-visits-skeleton')));
+    await _waitFor(tester, () => server.visits == 1, 'Exact visit request');
     expect(server.visits,1);
     expect(tester.widget<AppSkeleton>(
       find.byKey(const Key('pp-cloud-visits-skeleton'))).itemCount,2);
-    await tester.tap(find.text('الملخص'));
+    await _tapVisible(tester, find.text('الملخص'));
     await tester.pump();
     expect(server.visitCancel!.isCancelled,isTrue);
     server.pending.complete(PatientVisitViewPage(rows: const [
@@ -187,9 +222,8 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('pp-cloud-visit-r')),findsNothing);
     expect(fixture.repos.records.getById('r'),isNull);
-    await tester.tap(find.text('المواعيد'));
-    await tester.pump();
-    await tester.pump();
+    await _tapVisible(tester, find.text('المواعيد'));
+    await _waitForWidget(tester, find.byKey(const ValueKey('pp-cloud-visit-a')));
     expect(server.sectionCalls,[PatientViewSection.appointments]);
     expect(server.visits,1);
     expect(fixture.repos.appointments.getById('a'),isNull);
@@ -223,6 +257,7 @@ void main() {
         cloudConfigProvider.overrideWithValue(const CloudConfig(
           supabaseUrl:'https://preview.invalid',anonKey:'test')),
         transportProvider.overrideWithValue(server),
+      onlineProvider.overrideWith((ref) => true),
         syncContextProvider.overrideWithValue(sync),
         patientExactReadOnlyPreviewProvider.overrideWithValue(true),
         patientProfileHistoryFetcherProvider.overrideWithValue((_,_) async {
@@ -234,27 +269,27 @@ void main() {
         clinic:Phase3PatientFixture.clinic,
       )),
     ));
-    await tester.pumpAndSettle(const Duration(milliseconds: 100),
-        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
-    await tester.tap(find.text('المواعيد'));
-    await tester.pumpAndSettle(const Duration(milliseconds: 100),
-        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    await _waitForWidget(tester, find.text('المواعيد'));
+    await _tapVisible(tester, find.text('المواعيد'));
     final add=find.byKey(const Key('pp-cold-appointment-add'));
+    await _waitForWidget(tester, add);
     await tester.ensureVisible(add);
-    await tester.tap(add);
+    await _tapVisible(tester, add);
+    await _waitForWidget(tester, find.byType(DatePickerDialog));
     await tester.pumpAndSettle(const Duration(milliseconds: 100),
         EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     expect(find.byType(DatePickerDialog),findsOneWidget);
     expect(server.registryReads,0);
     expect(fixture.repos.patients.getById('p'),isNull);
     expect(fixture.repos.appointments.getAll(),isEmpty);
-    await tester.tap(find.text('OK'));
+    await _tapVisible(tester, find.text('OK'));
+    await _waitForWidget(tester, find.byKey(const Key('pp-cold-appointment-confirm')));
     await tester.pumpAndSettle(const Duration(milliseconds: 100),
         EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     expect(server.registryReads,0);
     expect(fixture.repos.patients.getById('p'),isNull);
-    await tester.tap(find.byKey(const Key('pp-cold-appointment-confirm')));
-    await tester.pump();
+    await _tapVisible(tester, find.byKey(const Key('pp-cold-appointment-confirm')));
+    await _waitFor(tester, () => server.registryReads == 1, 'Appointment registry preflight');
     expect(server.registryReads,1);
     expect(fixture.repos.appointments.getAll(),isEmpty);
     expect(ActivePatientCache(fixture.db).isActive(
@@ -271,8 +306,7 @@ void main() {
         },
       },
     },actorId:Phase3PatientFixture.owner,patientId:'p',clinicId:Phase3PatientFixture.clinic));
-    await tester.pumpAndSettle(const Duration(milliseconds: 100),
-        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    await _waitForWidget(tester, find.byKey(const Key('pp-active-cached-pane')));
     expect(find.byKey(const Key('pp-cloud-view-only')),findsNothing);
     expect(find.byType(CloudPatientProfile),findsOneWidget);
     expect(find.byKey(const Key('pp-active-cached-pane')),findsOneWidget);
@@ -320,6 +354,7 @@ void main() {
         cloudConfigProvider.overrideWithValue(const CloudConfig(
           supabaseUrl:'https://preview.invalid',anonKey:'test')),
         transportProvider.overrideWithValue(server),
+      onlineProvider.overrideWith((ref) => true),
         syncContextProvider.overrideWithValue(sync),
         patientExactReadOnlyPreviewProvider.overrideWithValue(true),
         patientProfileHistoryFetcherProvider.overrideWithValue((_,_) async {
@@ -331,14 +366,14 @@ void main() {
         clinic:Phase3PatientFixture.clinic,
       )),
     ));
-    await tester.pumpAndSettle(const Duration(milliseconds: 100),
-        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
-    await tester.tap(find.byKey(const Key('pp-cloud-open-visits')));
-    await tester.pumpAndSettle(const Duration(milliseconds: 100),
-        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    await _waitForWidget(tester, find.byKey(const Key('pp-cloud-open-visits')));
+    await _tapVisible(tester, find.byKey(const Key('pp-cloud-open-visits')));
     final add=find.byKey(const Key('pp-cold-review-add'));
+    await _waitForWidget(tester, add);
     await tester.ensureVisible(add);
-    await tester.tap(add);
+    await _tapVisible(tester, add);
+    await _waitForWidget(tester,
+        find.byKey(const Key('pp-cold-review-notes')));
     await tester.pumpAndSettle(const Duration(milliseconds: 100),
         EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     expect(find.text('القيمة: 0 — لا دفع، لا دين، توثيق زيارة فقط.'),findsOneWidget);
@@ -348,8 +383,8 @@ void main() {
     await tester.pump();
     expect(server.registryReads,0);
     expect(fixture.repos.patients.getById('p'),isNull);
-    await tester.tap(find.byKey(const Key('pp-cold-review-confirm')));
-    await tester.pump();
+    await _tapVisible(tester, find.byKey(const Key('pp-cold-review-confirm')));
+    await _waitFor(tester, () => server.registryReads == 1, 'Review registry preflight');
     expect(server.registryReads,1);
     expect(fixture.repos.records.getAll(),isEmpty);
     expect(ActivePatientCache(fixture.db).isActive(
@@ -366,8 +401,7 @@ void main() {
         },
       },
     },actorId:Phase3PatientFixture.owner,patientId:'p',clinicId:Phase3PatientFixture.clinic));
-    await tester.pumpAndSettle(const Duration(milliseconds: 100),
-        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    await _waitForWidget(tester, find.byKey(const Key('pp-active-cached-pane')));
     expect(find.byType(CloudPatientProfile),findsOneWidget);
     expect(find.byKey(const Key('pp-cold-review-committed')),findsOneWidget);
     expect(find.byKey(const Key('pp-active-cached-pane')),findsOneWidget);
@@ -387,7 +421,7 @@ void main() {
     expect(fixture.repos.prosthetics.getAll(),isEmpty);
     expect(ActivePatientCache(fixture.db).isActive(
       clinicId:Phase3PatientFixture.clinic,patientId:'p'),isTrue);
-    await tester.tap(find.text('الملخص'));
+    await _tapVisible(tester, find.text('الملخص'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100),
         EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     expect(find.byKey(const Key('pp-cold-review-committed')),findsOneWidget);
@@ -421,6 +455,9 @@ void main() {
       'clinic_id': Phase3PatientFixture.clinic,
       'service': 'Local Appointment', 'date': '2026-12-30', 'status': 'pending',
     });
+    // upsertLocal schedules the ordinary zero-delay HLC persistence task.
+    // Drain that fake-clock task before measuring/rendering this fixture.
+    await tester.pump(const Duration(milliseconds: 1));
     final server = _PreviewServer();
     addTearDown(server.finishPending);
     final overrides = [
@@ -452,11 +489,11 @@ void main() {
     expect(find.byKey(const Key('pp-cloud-summary-skeleton')),findsNothing);
     expect(find.text('رقم الملف: F-local'),findsOneWidget);
     expect(find.byKey(const Key('pp-active-finance-incomplete')),findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('pp-active-open-records')));
+    await _tapVisible(tester, find.byKey(const ValueKey('pp-active-open-records')));
     await tester.pump();
     expect(find.text('Local Review'),findsOneWidget);
     expect(find.byKey(const ValueKey('pp-active-pending-local-review')),findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('pp-active-open-appointments')));
+    await _tapVisible(tester, find.byKey(const ValueKey('pp-active-open-appointments')));
     await tester.pump();
     expect(find.text('Local Appointment'),findsOneWidget);
     expect(find.byKey(const ValueKey('pp-active-pending-local-appointment')),findsOneWidget);
@@ -465,9 +502,19 @@ void main() {
     expect(server.visits,0);
     expect(server.sectionCalls,isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
+    final reopenWatch = Stopwatch()..start();
     await mount();
+    await _waitForWidget(tester, find.byKey(const Key('pp-active-cached-pane')));
     expect(find.byKey(const Key('pp-active-cached-pane')),findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('pp-active-open-records')));
+    reopenWatch.stop();
+    onQaMetric?.call({
+      'label': 'offline_active_basic_reopen',
+      'elapsedMicroseconds': reopenWatch.elapsedMicroseconds,
+      'summaryRequests': server.summaries,
+      'visitRequests': server.visits,
+      'sectionRequests': server.sectionCalls.length,
+    });
+    await _tapVisible(tester, find.byKey(const ValueKey('pp-active-open-records')));
     await tester.pump();
     expect(find.byKey(const ValueKey('pp-active-pending-local-review')),findsOneWidget);
     expect(server.summaries,0);

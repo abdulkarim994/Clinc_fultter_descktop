@@ -32,7 +32,9 @@ jobs:
       github.event.pull_request.base.ref == 'fix/clinic-stabilization-2026-12-22' &&
       github.event.pull_request.head.ref == 'fix/clinic-stabilization-2026-12-25' &&
       github.event.pull_request.head.repo.full_name == github.repository))
-    runs-on: ubuntu-latest
+    # GitHub's 26.04 runner image includes official Android command line
+    # tools and platform-tools, but they are not guaranteed to be on PATH.
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -47,18 +49,45 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Resolve hosted Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Documented GitHub hosted image default; prefer the runner's own
+          # environment if set. No third-party SDK installer or unpinned curl.
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$sdk_root" || { echo "::error::Hosted Android SDK missing: $sdk_root"; exit 1; }
+          tools="$sdk_root/cmdline-tools/latest/bin"
+          if [[ ! -x "$tools/sdkmanager" || ! -x "$tools/avdmanager" ]]; then
+            tools=""
+            for candidate in "$sdk_root"/cmdline-tools/*/bin; do
+              if [[ -x "$candidate/sdkmanager" && -x "$candidate/avdmanager" ]]; then
+                tools="$candidate"
+              fi
+            done
+          fi
+          test -n "$tools" || { echo "::error::Official Android command line tools not found in hosted SDK"; exit 1; }
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_CMDLINE_TOOLS=$tools" >> "$GITHUB_ENV"
+          printf '%s\n' "$tools" "$sdk_root/platform-tools" "$sdk_root/emulator" >> "$GITHUB_PATH"
+          "$tools/sdkmanager" --version
       - name: Prepare synthetic fixture and SDK dependencies
         run: |
           python3 tool/prepare_native_qa.py --disposable-checkout
           flutter --version
+          flutter config --android-sdk "$ANDROID_HOME"
           flutter pub get
       - name: Start fresh Android emulator
         shell: bash
         run: |
           test -e /dev/kvm
           sudo chown "$(id -u):$(id -g)" /dev/kvm
-          sdkmanager "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
-          echo no | avdmanager create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2
+          "$ANDROID_CMDLINE_TOOLS/sdkmanager" --sdk_root="$ANDROID_HOME" --install "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          test -x "$ANDROID_HOME/emulator/emulator"
+          "$ANDROID_HOME/platform-tools/adb" version
+          echo no | "$ANDROID_CMDLINE_TOOLS/avdmanager" create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2
           nohup "$ANDROID_HOME/emulator/emulator" -avd clinic_qa -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 180 adb -s emulator-5554 wait-for-device
           timeout 300 bash -c 'until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
@@ -70,7 +99,10 @@ jobs:
         run: flutter test integration_test/native_clinic_qa_test.dart -d emulator-5554 --reporter expanded
       - name: Stop emulator
         if: always()
-        run: adb -s emulator-5554 emu kill || true
+        run: |
+          if [[ -n "${ANDROID_HOME:-}" && -x "$ANDROID_HOME/platform-tools/adb" ]]; then
+            "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill || true
+          fi
 
   windows-device:
     if: >-

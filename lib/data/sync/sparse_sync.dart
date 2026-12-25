@@ -101,7 +101,9 @@ bool sparseControlSettingAllowed(String id, Map<String, Object?> payload,
     bool deleted) {
   if (utf8.encode(id).length > 768 ||
       payload.keys.any((key) => !_controlMetadata.contains(key)) ||
-      (payload.containsKey('id') && payload['id'] != id)) return false;
+      (payload.containsKey('id') && payload['id'] != id)) {
+    return false;
+  }
   for (final e in payload.entries) {
     if (e.key != 'value' && e.value != null &&
         e.value is! String && e.value is! num && e.value is! bool) {

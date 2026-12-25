@@ -685,7 +685,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     _refreshAllCaches();
     _resetUiState();
     if (!attempt.engine.ctx.sparseReplication &&
-        _resumeConfiguredSessionFromCache()) return;
+        _resumeConfiguredSessionFromCache()) {
+      return;
+    }
     // إصلاح تبديل الحساب (حرج): بذر حصة/استهلاك الحساب الحالي من الخادم فور
     // العبور. خريطة الأحجام المحلية فارغةٌ لحسابٍ جديد على الجهاز نفسه، فلولا
     // هذا البذر لظهر حسابٌ ممتلئ على الخادم فارغاً محلياً وسُمح له بالرفع.
@@ -793,7 +795,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     setState(() => _state = _GateState.verifying);
     void unsupported() {
       if (!_isCurrent(attempt) || _state == _GateState.activation ||
-          _state == _GateState.mustUpdate) return;
+          _state == _GateState.mustUpdate) {
+        return;
+      }
       setState(() {
         _state = _GateState.verifying;
         _verifyError = 'الإقلاع الانتقائي لا يدعم إعدادات هذا الحساب بعد. '
