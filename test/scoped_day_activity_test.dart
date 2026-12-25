@@ -18,6 +18,16 @@ void main() {
     expect(parsed.certifiesFinancialTotals,isFalse);
     expect(req.parameters,{'p_clinic':'qa-clinic','p_day':'2026-12-31'});
   });
+  test('multi-clinic selection only changes additive RPC version and explicit scope',(){
+    final multi=ScopedDayActivityRequest(owner:'qa-owner',clinic:'qa-clinic',day:'2026-12-31',multiClinic:true);
+    expect(req.activityRpcName,scopedDayActivityRpc);
+    expect(req.financeRpcName,scopedDayFinanceSubsetRpc);
+    expect(multi.activityRpcName,scopedDayMultiClinicActivityRpc);
+    expect(multi.financeRpcName,scopedDayMultiClinicFinanceSubsetRpc);
+    expect(multi.parameters,req.parameters);
+    expect(ScopedDayActivity.decode(data(),multi).appointmentRows,21);
+    expect(()=>ScopedDayActivity.decode({...data(),'clinic':'other'},multi),throwsFormatException);
+  });
   test('wrong actor/clinic/day and malformed/financial counts fail closed',(){
     for(final raw in [
       {...data(),'actor':'other'}, {...data(),'clinic':'other'},

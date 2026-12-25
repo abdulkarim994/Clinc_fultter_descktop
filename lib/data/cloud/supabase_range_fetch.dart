@@ -101,11 +101,11 @@ class SupabaseEntityRangeFetch
 
   @override
   Future<ScopedDayActivity> fetchScopedDayActivity(ScopedDayActivityRequest request) async =>
-      ScopedDayActivity.decode(await _rpc(scopedDayActivityRpc, request.parameters), request);
+      ScopedDayActivity.decode(await _rpc(request.activityRpcName, request.parameters), request);
 
   @override
   Future<ScopedDayFinanceSubset> fetchScopedDayFinanceSubset(ScopedDayActivityRequest request) async =>
-      ScopedDayFinanceSubset.decode(await _rpc(scopedDayFinanceSubsetRpc, request.parameters), request);
+      ScopedDayFinanceSubset.decode(await _rpc(request.financeRpcName, request.parameters), request);
 
   @override
   Future<ScopedCalendarPage> fetchScopedCalendarPage(ScopedCalendarRequest request) async =>

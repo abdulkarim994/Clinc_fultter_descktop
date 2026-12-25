@@ -116,7 +116,7 @@ class _DailyIncomeScreenState extends ConsumerState<DailyIncomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (ref.watch(sparseReplicationProvider)) {
+    if (ref.watch(scopedDayReaderEnabledProvider)) {
       return SparseDayActivityDashboard(initialDay: ref.watch(ledgerDayProvider));
     }
     // م230 — نظيرُ لوحة المكتب في الهاتف: كان يقرأ ثلاثةَ جداولَ كاملةً في

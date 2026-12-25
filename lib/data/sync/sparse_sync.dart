@@ -18,6 +18,7 @@ import 'pull.dart' show PullResume, kSyncMergeBatchSize, mergePage, reconstruct;
 import 'conflict.dart' show mergeRemoteRow;
 import 'sparse_cache_provenance.dart';
 import 'independent_appointment_snapshot.dart';
+import 'independent_runtime_fence.dart';
 import 'sparse_write_conflicts.dart';
 import 'transport.dart';
 
@@ -199,6 +200,9 @@ Future<SparsePullResult> pullSparseScope(
   final key = scope.cursorKey;
   final existing = flights[key];
   if (existing != null) return existing;
+  final runtime=IndependentMaintenanceRuntime.of(ctx.db);
+  final activity=runtime.beginActivity();
+  runtime.beginScope(key);
   final completer = Completer<SparsePullResult>();
   flights[key] = completer.future;
   unawaited(() async {
@@ -211,6 +215,7 @@ Future<SparsePullResult> pullSparseScope(
       completer.completeError(error, stack);
     } finally {
       flights.remove(key);
+      activity.close();
     }
   }());
   return completer.future;
@@ -346,6 +351,11 @@ Future<SparsePullResult> _pullSparseScope(
         write(scope.cursorKey, '$upto');
         ctx.db.execute('DELETE FROM sync_meta WHERE key = ?', [scope.resumeKey]);
       });
+      if(ctx.independentAppointmentCache && !scope.isControl && current()) {
+        IndependentMaintenanceRuntime.of(ctx.db).recordDrained(owner:scope.ownerUid,
+          clinic:scope.clinicId!,patient:scope.patientId!,generation:scope.generation!,
+          cursor:scope.cursorKey,resume:scope.resumeKey,value:'$upto');
+      }
       return SparsePullResult(merged: merged, pages: pages, complete: true);
     }
     // The keyset position is durable only after all rows have committed.
@@ -370,6 +380,7 @@ Future<SparsePullResult> pullSparseStartup(
 /// Repair only the scoped read positions. Pending rows, cache generations,
 /// the global cursor and all financial coverage metadata remain untouched.
 void resetSparseReadPositions(LocalDb db) {
+  IndependentMaintenanceRuntime.of(db).invalidate();
   db.transaction(() {
     db.execute('DELETE FROM sync_meta WHERE key LIKE ? OR key LIKE ?',
         ['$_prefix%', '$_controlPrefix%']);

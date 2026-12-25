@@ -7,6 +7,8 @@ import 'package:dental_clinic_flutter/data/sync/context.dart';
 import 'package:dental_clinic_flutter/data/sync/db_sync.dart';
 import 'package:dental_clinic_flutter/data/sync/independent_appointment_cleanup.dart';
 import 'package:dental_clinic_flutter/data/sync/independent_appointment_snapshot.dart';
+import 'package:dental_clinic_flutter/data/sync/independent_maintenance_host.dart';
+import 'package:dental_clinic_flutter/data/sync/independent_runtime_fence.dart';
 import 'package:dental_clinic_flutter/data/sync/selective_cache_policy.dart';
 import 'package:dental_clinic_flutter/data/sync/selective_cache_proof.dart';
 import 'package:dental_clinic_flutter/data/sync/sparse_sync.dart';
@@ -172,6 +174,85 @@ void main() {
     expect((await clean()).status,IndependentCleanupStatus.changed);
     expect(db.query('SELECT row_id FROM active_patient_appointment_snapshot'),hasLength(22));
     expect(server.mutationCalls,0);
+  });
+
+  test('runtime lease needs host certification, and actual reader/work revokes permanently',() {
+    final runtime=IndependentMaintenanceRuntime.of(db);
+    expect(acquireRuntimeMaintenanceLease(context,hostCertified:()=>false,scopeAuthorized:(_)=>true),isNull);
+    final openReader=reader();
+    expect(acquireRuntimeMaintenanceLease(context,hostCertified:()=>true,scopeAuthorized:(_)=>true),isNull);
+    openReader.close();
+    final lease=acquireRuntimeMaintenanceLease(context,hostCertified:()=>true,scopeAuthorized:(_)=>true)!;
+    // This proof was produced by the actual sparse hydration setup, not by
+    // constructing a fake completed marker from a raw cursor value.
+    expect(lease.isDrained(scope),isTrue);
+    final during=reader();
+    expect(lease.isCurrent(),isFalse);
+    during.close();
+    expect(lease.isCurrent(),isFalse);
+    expect(acquireRuntimeMaintenanceLease(context,hostCertified:()=>true,scopeAuthorized:(_)=>true),isNull);
+    lease.release();
+    final second=acquireRuntimeMaintenanceLease(context,hostCertified:()=>true,scopeAuthorized:(_)=>true)!;
+    final work=runtime.beginActivity();work.close();
+    expect(second.isCurrent(),isFalse);
+    second.release();
+    final third=acquireRuntimeMaintenanceLease(context,hostCertified:()=>true,scopeAuthorized:(_)=>false)!;
+    expect(third.runtimeProtections(scope),isNull);
+    expect(third.isDrained(scope),isFalse);
+    context.invalidate();
+    expect(third.isCurrent(),isFalse);
+    third.release();
+  });
+
+  test('actual incomplete incremental pull and repair erase prior drain evidence',() async {
+    final runtime=IndependentMaintenanceRuntime.of(db);
+    bool drained()=>runtime.isDrained(owner:scope.ownerUid,clinic:scope.clinicId!,patient:scope.patientId!,
+      generation:scope.generation!,cursor:scope.cursorKey,resume:scope.resumeKey);
+    expect(drained(),isTrue);
+    server.safe=200;server.source.add(appointment('new-server',110));
+    final partial=await pullSparseScope(context,scope,isScopeCurrent:()=>true,maxPages:1,pageSize:1);
+    expect(partial.complete,isFalse);
+    expect(drained(),isFalse);
+    await hydrate();
+    expect(drained(),isTrue);
+    resetSparseReadPositions(db);
+    db.execute('INSERT INTO sync_meta(key,value,user_id) VALUES(?,?,?)',[scope.cursorKey,'200',qaEvictionOwner]);
+    expect(drained(),isFalse,reason:'a raw recreated cursor is not a runtime completion witness');
+  });
+
+  test('profile opened and closed during network proof invalidates actual lease',() async {
+    final lease=acquireRuntimeMaintenanceLease(context,hostCertified:()=>true,scopeAuthorized:(_)=>true)!;
+    final guarded=IndependentAppointmentCleanup(context:context,hostCertified:lease.isCurrent,
+      isIdle:lease.isIdle,isDrained:lease.isDrained,
+      readProof:({required owner,required clinic,required rows}) {
+        final during=reader();during.close();
+        return requestSelectiveCacheProof(owner:owner,clinic:clinic,rows:rows,rpc:server.revisionProof);
+      });
+    final result=await guarded.clean(scope,now:now,runtimeProtections:()=>lease.runtimeProtections(scope));
+    expect(result.status,IndependentCleanupStatus.changed);
+    expect(db.query('SELECT row_id FROM active_patient_appointment_snapshot'),hasLength(22));
+    lease.release();
+  });
+
+  test('unrelated same-connection write then reversal during proof still invalidates cleanup',() async {
+    server.duringProof=() async {
+      db.execute("INSERT INTO metadata(key,value) VALUES('qa.unrelated','synthetic')");
+      db.execute("DELETE FROM metadata WHERE key='qa.unrelated'");
+    };
+    expect((await clean()).status,IndependentCleanupStatus.changed);
+    expect(db.query('SELECT row_id FROM active_patient_appointment_snapshot'),hasLength(22));
+  });
+
+  test('different connection commit during proof invalidates cleanup',() async {
+    final other=LocalDb.open(path,encryptionKey:'c'*64);
+    try {
+      server.duringProof=() async {
+        other.execute("INSERT INTO metadata(key,value) VALUES('qa.other.connection','synthetic')");
+        other.execute("DELETE FROM metadata WHERE key='qa.other.connection'");
+      };
+      expect((await clean()).status,IndependentCleanupStatus.changed);
+      expect(db.query('SELECT row_id FROM active_patient_appointment_snapshot'),hasLength(22));
+    } finally {other.close();}
   });
 
   test('partial physical deletion abort rolls back all snapshots and suppression',() async {

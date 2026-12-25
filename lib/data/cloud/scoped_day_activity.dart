@@ -7,10 +7,11 @@ import 'dart:convert';
 import 'scoped_calendar_page.dart' show calendarDate;
 
 const scopedDayActivityRpc = 'scoped_owner_day_activity_v1';
+const scopedDayMultiClinicActivityRpc = 'scoped_owner_day_activity_v2';
 
 class ScopedDayActivityRequest {
   ScopedDayActivityRequest({required this.owner, required this.clinic,
-    required this.day}) {
+    required this.day,this.multiClinic = false}) {
     final date = DateTime.tryParse(day);
     if (owner.trim().isEmpty || clinic.trim() != clinic || clinic.isEmpty ||
         utf8.encode(clinic).length > 512 || date == null ||
@@ -19,6 +20,9 @@ class ScopedDayActivityRequest {
     }
   }
   final String owner, clinic, day;
+  final bool multiClinic;
+  String get activityRpcName => multiClinic ? scopedDayMultiClinicActivityRpc : scopedDayActivityRpc;
+  String get financeRpcName => multiClinic ? scopedDayMultiClinicFinanceSubsetRpc : scopedDayFinanceSubsetRpc;
   Map<String, Object?> get parameters => {'p_clinic': clinic, 'p_day': day};
 }
 
@@ -53,6 +57,7 @@ abstract interface class ScopedDayActivityTransport {
 // An independently versioned, deliberately incomplete financial subset.
 // Never substitute these four categories for ledger totals or net.
 const scopedDayFinanceSubsetRpc = 'scoped_owner_day_finance_subset_v1';
+const scopedDayMultiClinicFinanceSubsetRpc = 'scoped_owner_day_finance_subset_v2';
 
 class ScopedDayFinanceSubset {
   const ScopedDayFinanceSubset._(this.recordCash, this.recordTransfer,

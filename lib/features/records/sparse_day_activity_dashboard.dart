@@ -12,7 +12,8 @@ import '../../data/cloud/scoped_calendar_page.dart' show calendarDate;
 import '../../data/cloud/scoped_day_activity.dart';
 import '../../data/cloud/supabase_range_fetch.dart';
 import '../../data/cloud/supabase_transport.dart';
-import '../appointments/appt_lifecycle.dart' show clinicsOf;
+import '../../data/cloud/exact_configured_clinics.dart';
+import '../appointments/owner_clinic_read_preview.dart';
 import '../print/treatment_tables.dart' show formatNumber;
 
 final scopedDayActivityTransportProvider = Provider.autoDispose<ScopedDayActivityTransport?>((ref) {
@@ -26,20 +27,39 @@ final scopedDayActivityTransportProvider = Provider.autoDispose<ScopedDayActivit
   return null;
 });
 
-typedef _DayKey = ({String owner,String clinic,String day,int epoch});
+// Work with certified sparse admission or the designated exact-owner preview.
+// This never broadens replication, permissions, or mutation capabilities.
+final scopedDayReaderEnabledProvider = Provider<bool>((ref) =>
+    ref.watch(sparseReplicationProvider) ||
+    ref.watch(multiClinicOwnerReadOnlyPreviewProvider));
+
+typedef _DayKey = ({String owner,String clinic,String day,int epoch,
+    String clinicScope,bool multiClinic});
+
+bool _dayScopeMatches(_DayKey key,List<String>? clinics,List<String> allowed) =>
+    clinics!=null && clinics.contains(key.clinic) && allowed.contains(key.clinic) &&
+      exactConfiguredClinicKey(clinics)==key.clinicScope &&
+      (clinics.length>1)==key.multiClinic;
+
+ScopedDayActivityRequest _dayRequest(_DayKey key) => ScopedDayActivityRequest(
+    owner:key.owner,clinic:key.clinic,day:key.day,multiClinic:key.multiClinic);
 final _activityProvider = FutureProvider.autoDispose.family<ScopedDayActivity,_DayKey>((ref,key) async {
   final epoch = ref.watch(accountEpochProvider);
   final db = ref.watch(localDbProvider);
   final transport = ref.watch(scopedDayActivityTransportProvider);
-  if (!ref.watch(sparseReplicationProvider) || !ref.watch(onlineProvider) ||
-      epoch != key.epoch || db.getOwnerUid() != key.owner || transport == null) {
+  final clinics=exactConfiguredClinics(ref.watch(appConfigProvider));
+  if (!ref.watch(scopedDayReaderEnabledProvider) || !ref.watch(onlineProvider) ||
+      epoch != key.epoch || db.getOwnerUid() != key.owner || transport == null ||
+      !_dayScopeMatches(key,clinics,ref.watch(clinicsProvider))) {
     throw StateError('Scope unavailable');
   }
-  final data = await transport.fetchScopedDayActivity(ScopedDayActivityRequest(owner:key.owner,
-      clinic:key.clinic,day:key.day));
+  final data = await transport.fetchScopedDayActivity(_dayRequest(key));
   if (!ref.mounted || ref.read(accountEpochProvider) != epoch ||
-      !ref.read(sparseReplicationProvider) || !ref.read(onlineProvider) ||
-      db.getOwnerUid() != key.owner) {
+      !ref.read(scopedDayReaderEnabledProvider) || !ref.read(onlineProvider) ||
+      !identical(ref.read(localDbProvider),db) ||
+      !identical(ref.read(scopedDayActivityTransportProvider),transport) ||
+      db.getOwnerUid() != key.owner ||
+      !_dayScopeMatches(key,exactConfiguredClinics(ref.read(appConfigProvider)),ref.read(clinicsProvider))) {
     throw StateError('Scope changed');
   }
   return data;
@@ -54,15 +74,19 @@ final _financeSubsetProvider = FutureProvider.autoDispose.family<ScopedDayFinanc
   final epoch = ref.watch(accountEpochProvider);
   final db = ref.watch(localDbProvider);
   final transport = ref.watch(scopedDayFinanceSubsetTransportProvider);
-  if (!ref.watch(sparseReplicationProvider) || !ref.watch(onlineProvider) ||
-      epoch != key.epoch || db.getOwnerUid() != key.owner || transport == null) {
+  final clinics=exactConfiguredClinics(ref.watch(appConfigProvider));
+  if (!ref.watch(scopedDayReaderEnabledProvider) || !ref.watch(onlineProvider) ||
+      epoch != key.epoch || db.getOwnerUid() != key.owner || transport == null ||
+      !_dayScopeMatches(key,clinics,ref.watch(clinicsProvider))) {
     return null;
   }
-  final result = await transport.fetchScopedDayFinanceSubset(ScopedDayActivityRequest(
-      owner:key.owner,clinic:key.clinic,day:key.day));
+  final result = await transport.fetchScopedDayFinanceSubset(_dayRequest(key));
   if (!ref.mounted || ref.read(accountEpochProvider) != epoch ||
-      !ref.read(sparseReplicationProvider) || !ref.read(onlineProvider) ||
-      db.getOwnerUid() != key.owner) {
+      !ref.read(scopedDayReaderEnabledProvider) || !ref.read(onlineProvider) ||
+      !identical(ref.read(localDbProvider),db) ||
+      !identical(ref.read(scopedDayFinanceSubsetTransportProvider),transport) ||
+      db.getOwnerUid() != key.owner ||
+      !_dayScopeMatches(key,exactConfiguredClinics(ref.read(appConfigProvider)),ref.read(clinicsProvider))) {
     return null;
   }
   return result;
@@ -94,22 +118,68 @@ class SparseDayActivityDashboard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final clinics = clinicsOf(ref.watch(appConfigProvider));
+    final clinics = exactConfiguredClinics(ref.watch(appConfigProvider));
     final owner = ref.watch(localDbProvider).getOwnerUid();
     final epoch = ref.watch(accountEpochProvider);
-    if (owner == null || owner.isEmpty || clinics.length != 1 ||
-        clinics.single.trim().isEmpty) {
+    if (owner == null || owner.isEmpty || clinics == null ||
+        !ref.watch(scopedDayReaderEnabledProvider)) {
       return const Center(child: Text('ملخص النشاط السحابي غير متاح لهذا الحساب'));
     }
-    return _SparseDay(key:ValueKey((owner,clinics.single,epoch,initialDay)),
-      owner:owner,clinic:clinics.single,epoch:epoch,initialDay:initialDay);
+    final permitted=ref.watch(clinicsProvider);
+    final allowed=[for(final clinic in clinics) if(permitted.contains(clinic)) clinic];
+    if(allowed.isEmpty) {
+      return const Center(child:Text('لا توجد عيادات مسموحة لعرض نشاط اليوم'));
+    }
+    final scope=exactConfiguredClinicKey(clinics);
+    if(clinics.length==1) {
+      return _SparseDay(key:ValueKey((owner,clinics.single,epoch,initialDay,scope)),
+        owner:owner,clinic:clinics.single,epoch:epoch,clinicScope:scope,
+        multiClinic:false,initialDay:initialDay);
+    }
+    // Never default to the first clinic or request all clinics together.
+    return _DayClinicPicker(
+      key:ValueKey((owner,epoch,scope,exactConfiguredClinicKey(allowed),initialDay)),
+      owner:owner,clinics:allowed,clinicScope:scope,epoch:epoch,initialDay:initialDay);
   }
+}
+
+class _DayClinicPicker extends StatefulWidget {
+  const _DayClinicPicker({super.key,required this.owner,required this.clinics,
+      required this.clinicScope,required this.epoch,this.initialDay});
+  final String owner,clinicScope;
+  final List<String> clinics;
+  final int epoch;
+  final String? initialDay;
+  @override
+  State<_DayClinicPicker> createState()=>_DayClinicPickerState();
+}
+
+class _DayClinicPickerState extends State<_DayClinicPicker> {
+  String? _selected;
+  @override
+  Widget build(BuildContext context)=>Directionality(textDirection:TextDirection.rtl,
+    child:Column(children:[
+      Padding(padding:const EdgeInsets.all(8),child:DropdownButton<String>(
+        key:const Key('sparse-day-clinic-selector'),value:_selected,
+        hint:const Text('اختر عيادة لعرض نشاط اليوم'),isExpanded:true,
+        items:[for(final clinic in widget.clinics) DropdownMenuItem(
+          value:clinic,child:Text(clinic,key:ValueKey(('day-clinic',clinic))))],
+        onChanged:(value)=>setState(()=>_selected=value),
+      )),
+      Expanded(child:_selected==null
+        ? const Center(child:Text('اختر عيادة محددة؛ لا يتم جلب إجماليات جميع العيادات',
+            key:Key('sparse-day-choose-clinic')))
+        : _SparseDay(key:ValueKey(_selected),owner:widget.owner,clinic:_selected!,
+          epoch:widget.epoch,clinicScope:widget.clinicScope,multiClinic:true,
+          initialDay:widget.initialDay)),
+    ]));
 }
 
 class _SparseDay extends ConsumerStatefulWidget {
   const _SparseDay({super.key, required this.owner,required this.clinic,
-      required this.epoch,this.initialDay});
-  final String owner,clinic;
+      required this.epoch,required this.clinicScope,required this.multiClinic,this.initialDay});
+  final String owner,clinic,clinicScope;
+  final bool multiClinic;
   final int epoch;
   final String? initialDay;
   @override
@@ -127,7 +197,8 @@ class _SparseDayState extends ConsumerState<_SparseDay> {
   @override
   Widget build(BuildContext context) {
     final online=ref.watch(onlineProvider);
-    final key=(owner:widget.owner,clinic:widget.clinic,day:_day,epoch:widget.epoch);
+    final key=(owner:widget.owner,clinic:widget.clinic,day:_day,epoch:widget.epoch,
+      clinicScope:widget.clinicScope,multiClinic:widget.multiClinic);
     final data=online ? ref.watch(_activityProvider(key)) : null;
     final finance=online ? ref.watch(_financeSubsetProvider(key)) : null;
     final verifiedFinance=finance?.asData?.value;

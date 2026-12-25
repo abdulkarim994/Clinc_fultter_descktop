@@ -4,6 +4,7 @@ import '../../data/db/active_patient_cache.dart';
 import '../../data/db/local_db.dart';
 import '../../data/sync/conflict.dart' show mergeRemoteRow;
 import '../../data/sync/context.dart';
+import '../../data/sync/independent_runtime_fence.dart';
 import '../../data/sync/pull.dart' show reconstruct;
 import '../../data/sync/transport.dart';
 
@@ -75,6 +76,8 @@ Future<ColdAppointmentCommit> submitColdUntimedAppointment({
 }) async {
   intent.validate(today ?? DateTime.now());
   final db = context.db;
+  final maintenanceWork=IndependentMaintenanceRuntime.of(db).beginActivity();
+  try {
   bool current() => !context.isStaleEpoch &&
       !cancellation.isCancelled &&
       db.getOwnerUid() == intent.actorId &&
@@ -223,4 +226,7 @@ Future<ColdAppointmentCommit> submitColdUntimedAppointment({
       intent.appointmentId, ColdAppointmentCommitStatus.committedLocally,
     );
   });
+  } finally {
+    maintenanceWork.close();
+  }
 }

@@ -5,6 +5,7 @@ library;
 
 import '../db/local_db.dart';
 import '../sync/account_epoch.dart';
+import '../sync/independent_runtime_fence.dart';
 
 const activePatientLocalPageSize = 20;
 
@@ -92,10 +93,15 @@ class ActivePatientLocalReader {
   final bool financeAllowed, xraysAllowed;
   final int _accountEpoch = currentAccountEpoch;
   bool _closed = false;
+  IndependentActivityToken? _activity;
 
   /// A stale reader never revives if permissions return or the same account
   /// signs in again. The host can explicitly release it on route exit.
-  void close() => _closed = true;
+  void close() {
+    _closed = true;
+    _activity?.close();
+    _activity = null;
+  }
 
   static ActivePatientLocalReader? open({
     required LocalDb db,
@@ -116,7 +122,9 @@ class ActivePatientLocalReader {
       generation: generation, isScopeCurrent: isScopeCurrent,
       financeAllowed: financeAllowed, xraysAllowed: xraysAllowed,
     );
-    return reader.current ? reader : null;
+    if(!reader.current) return null;
+    reader._activity=IndependentMaintenanceRuntime.of(db).beginActivity();
+    return reader;
   }
 
   bool _hostCurrent() {

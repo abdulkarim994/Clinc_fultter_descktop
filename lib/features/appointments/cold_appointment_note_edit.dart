@@ -9,6 +9,7 @@ import '../../data/db/local_db.dart';
 import '../../data/sync/appointment_note_cas_queue.dart';
 import '../../data/sync/conflict.dart' show mergeRemoteRow;
 import '../../data/sync/context.dart';
+import '../../data/sync/independent_runtime_fence.dart';
 import '../../data/sync/merge/row_fmeta.dart' show readRowFMeta;
 import '../../data/sync/pull.dart' show reconstruct;
 import '../../data/sync/transport.dart';
@@ -55,6 +56,8 @@ Future<ColdAppointmentNoteCommit> submitColdAppointmentNoteEdit({
 }) async {
   intent.validate();
   final db=context.db;
+  final maintenanceWork=IndependentMaintenanceRuntime.of(db).beginActivity();
+  try {
   bool current()=>!context.isStaleEpoch && !cancellation.isCancelled &&
       db.getOwnerUid()==intent.actorId && mayCommitNow();
   void requireCurrent(){
@@ -202,4 +205,7 @@ Future<ColdAppointmentNoteCommit> submitColdAppointmentNoteEdit({
     return ColdAppointmentNoteCommit(intent.appointmentId,
         ColdAppointmentNoteStatus.committedLocally);
   });
+  } finally {
+    maintenanceWork.close();
+  }
 }

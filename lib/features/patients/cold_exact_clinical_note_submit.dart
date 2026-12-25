@@ -5,6 +5,7 @@ import '../../data/cloud/patient_visit_view.dart';
 import '../../data/db/active_patient_cache.dart';
 import '../../data/db/local_db.dart';
 import '../../data/sync/context.dart';
+import '../../data/sync/independent_runtime_fence.dart';
 import '../../data/sync/conflict.dart' show mergeRemoteRow;
 import '../../data/sync/exact_clinical_note_queue.dart';
 import '../../data/sync/pull.dart' show reconstruct;
@@ -24,6 +25,8 @@ Future<ExactClinicalNoteCommit> submitColdExactClinicalNote({
 })async{
   draft.validate();
   final db=context.db;
+  final maintenanceWork=IndependentMaintenanceRuntime.of(db).beginActivity();
+  try {
   bool current()=>!context.isStaleEpoch && !cancellation.isCancelled &&
       db.getOwnerUid()==draft.actorId && mayCommitNow();
   void requireCurrent(){
@@ -103,4 +106,7 @@ Future<ExactClinicalNoteCommit> submitColdExactClinicalNote({
     db.kickSync();
     return ExactClinicalNoteCommit(draft.id,alreadySaved:false);
   });
+  } finally {
+    maintenanceWork.close();
+  }
 }

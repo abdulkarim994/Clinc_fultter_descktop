@@ -221,7 +221,7 @@ class _DesktopHomeScreenState extends ConsumerState<DesktopHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (ref.watch(sparseReplicationProvider)) {
+    if (ref.watch(scopedDayReaderEnabledProvider)) {
       return SparseDayActivityDashboard(initialDay: ref.watch(ledgerDayProvider));
     }
     ref.watch(patientsRevProvider);

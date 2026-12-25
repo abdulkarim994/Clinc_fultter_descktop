@@ -75,6 +75,7 @@ import '../data/sync/error_push.dart'
         kErrorPushMarkerKey;
 import '../data/sync/selective_sync_admission.dart';
 import '../data/sync/context.dart';
+import '../data/sync/independent_runtime_fence.dart';
 import '../data/sync/engine.dart';
 import '../data/sync/local_window.dart' show LocalWindowEvictor;
 import '../features/finance/money_snapshots.dart'
@@ -1123,12 +1124,18 @@ final pendingXrayUploadsProvider = Provider<int>((ref) {
 final xrayUploadQueueProvider = Provider<XrayUploadQueue?>((ref) {
   final pipeline = ref.watch(xrayPipelineProvider);
   if (pipeline == null) return null;
+  final runtime=IndependentMaintenanceRuntime.of(ref.read(localDbProvider));
   final q = XrayUploadQueue(
     drain: () async {
-      await pipeline.drainUploads();
-      await pipeline.drainDeletes();
-      // نبضة الواجهة: تحدّث اللافتة وشارات «بانتظار الرفع» والمعارض.
-      ref.read(xrayVersionProvider.notifier).state++;
+      final maintenanceWork=runtime.beginActivity();
+      try {
+        await pipeline.drainUploads();
+        await pipeline.drainDeletes();
+        // نبضة الواجهة: تحدّث اللافتة وشارات «بانتظار الرفع» والمعارض.
+        ref.read(xrayVersionProvider.notifier).state++;
+      } finally {
+        maintenanceWork.close();
+      }
     },
   );
   var disposed = false;

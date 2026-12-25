@@ -7,6 +7,7 @@ import '../db/local_db.dart';
 import 'context.dart';
 import 'entities.dart';
 import 'independent_appointment_snapshot.dart';
+import 'independent_runtime_fence.dart';
 import 'selective_cache_dry_run.dart' show CacheProofReader;
 import 'selective_cache_policy.dart';
 import 'selective_cache_proof.dart';
@@ -14,7 +15,7 @@ import 'sparse_sync.dart';
 
 enum IndependentCleanupStatus { removed, blocked, changed, unconfirmed, rolledBack }
 typedef IndependentCleanupResult = ({IndependentCleanupStatus status,int removed});
-typedef _Capture=({int mutation,int cursor,List<CacheRowRevision> rows});
+typedef _Capture=({int mutation,int cursor,List<CacheRowRevision> rows,IndependentWriteWitness witness});
 
 class IndependentAppointmentCleanup {
   IndependentAppointmentCleanup({required this.context,required this.readProof,
@@ -79,7 +80,9 @@ class IndependentAppointmentCleanup {
       revisions.add((owner:scope.owner,clinic:scope.clinic,entity:'appointments',
         id:row['row_id'] as String,serverSeq:row['server_seq'] as int,hlc:row['hlc'] as String,deleted:false));
     }
-    return (mutation:mutation,cursor:cursor,rows:List.unmodifiable(revisions));
+    final witness=captureIndependentWriteWitness(db);
+    if(witness==null) return null;
+    return (mutation:mutation,cursor:cursor,rows:List.unmodifiable(revisions),witness:witness);
   }
   bool _same(List<CacheRowRevision> expected,List<CacheRowRevision>? actual)=>
       actual!=null && expected.length==actual.length && actual.toSet().length==actual.length &&
@@ -103,6 +106,7 @@ class IndependentAppointmentCleanup {
       return db.transaction(() {
         final after=_capture(sparse,now,runtimeProtections);
         if(after==null || after.mutation!=before.mutation || after.cursor!=before.cursor ||
+            after.witness!=before.witness ||
             !_same(before.rows,after.rows)) {
           return (status:IndependentCleanupStatus.changed,removed:0);
         }

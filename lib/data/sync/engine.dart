@@ -33,6 +33,7 @@ import 'recent_bootstrap.dart' show runRecentBootstrap, runTailBootstrap;
 import 'transport.dart' show ColdPatientReadTransport, PullRow;
 import 'sparse_sync.dart';
 import 'active_patient_hydration.dart';
+import 'independent_runtime_fence.dart';
 
 const timerMs = 30 * 1000;
 const idlePollMaxMs = 5 * 60 * 1000;
@@ -344,6 +345,7 @@ class SyncEngine {
           ok: false, status: 'backoff', pushed: 0, merged: 0);
     }
 
+    final maintenanceWork=IndependentMaintenanceRuntime.of(ctx.db).beginActivity();
     _running = true;
     // Publish the shared flight before entering the synchronous portion of
     // _runCycleInner (status listeners can themselves request a cycle).
@@ -359,6 +361,7 @@ class SyncEngine {
       flight.completeError(error, stack);
       return await flight.future;
     } finally {
+      maintenanceWork.close();
       if (identical(_runningFuture, flight.future)) {
         _running = false;
         _runningFuture = null;
@@ -750,6 +753,7 @@ class SyncEngine {
   /// [emitStatus] is false during provider disposal: neither status callbacks
   /// nor the network-status reader may access a disposed provider container.
   Future<void> stopEngine({bool emitStatus = true}) async {
+    IndependentMaintenanceRuntime.of(ctx.db).invalidate();
     final stopGeneration = ++_engineGeneration;
     _coldHistoryGeneration++;
     // Release waiters immediately; the old network response is fenced before

@@ -10,6 +10,7 @@ import '../../data/db/active_patient_cache.dart';
 import '../../data/db/local_db.dart';
 import '../../data/sync/conflict.dart' show mergeRemoteRow;
 import '../../data/sync/context.dart';
+import '../../data/sync/independent_runtime_fence.dart';
 import '../../data/sync/pull.dart' show reconstruct;
 import '../../data/sync/transport.dart';
 import 'storage_meter.dart';
@@ -64,6 +65,8 @@ Future<ColdExactXrayCommit> submitColdExactXray({
     throw const FormatException('Invalid X-ray image size');
   }
   final db = context.db;
+  final maintenanceWork=IndependentMaintenanceRuntime.of(db).beginActivity();
+  try {
   bool current() => !context.isStaleEpoch &&
       !cancellation.isCancelled && db.getOwnerUid() == intent.actorId &&
       store.uid == intent.actorId && identical(store.repos.db, db) &&
@@ -186,4 +189,7 @@ Future<ColdExactXrayCommit> submitColdExactXray({
     requireCurrent();
     return ColdExactXrayCommit(id, alreadySaved: false);
   }));
+  } finally {
+    maintenanceWork.close();
+  }
 }

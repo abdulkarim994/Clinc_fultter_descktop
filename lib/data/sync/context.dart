@@ -10,6 +10,7 @@ library;
 import '../db/local_db.dart';
 import '../repositories/repositories.dart';
 import 'account_epoch.dart';
+import 'independent_runtime_fence.dart';
 import 'transport.dart';
 
 class SyncContext {
@@ -71,7 +72,10 @@ class SyncContext {
   bool _invalidated = false;
 
   /// تقاعدٌ نهائي لهذا السياق وحده؛ لا يغيّر حقبة الحساب ولا يُعاد إحياؤه.
-  void invalidate() => _invalidated = true;
+  void invalidate() {
+    _invalidated = true;
+    IndependentMaintenanceRuntime.of(db).invalidate();
+  }
 
   String get deviceId => db.deviceId;
   String tick() => db.hlc.tick(db.deviceId);
