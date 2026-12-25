@@ -20,6 +20,7 @@ import '../settings/config_rows.dart' show kCfgLeafPrefix;
 import 'context.dart';
 import 'db_sync.dart';
 import 'entities.dart';
+import 'sparse_write_conflicts.dart';
 import 'feature_flags.dart';
 import 'hlc.dart' show isNewer;
 import 'merge/config_merge.dart';
@@ -80,6 +81,10 @@ String mergeRemoteRow(SyncContext ctx, String entity, Row? remote) {
   }
   ctx.receive(remote['_hlc'] as String?);
 
+  if (ctx.sparseReplication && preserveSparseDirtyRow(ctx, entity,
+      getRowRaw(ctx.db,entity,remote['id'] as String),remote)) {
+    return 'kept-local';
+  }
   if (entity == 'settings') return _mergeSetting(ctx, remote);
 
   final repo = repoFor(ctx, entity);

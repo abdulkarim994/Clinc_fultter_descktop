@@ -48,6 +48,8 @@ PatientSearchSession createAppPatientSearchSession(
   bool Function()? localOnly,
   Object? Function()? filterKey,
   bool Function()? directoryEnabled,
+  bool Function()? exactDebtDirectory,
+  bool Function()? suppressLocalSearch,
 }) {
   final widgetContext = ref.context;
   final subscriptions = <ProviderSubscription<dynamic>>[];
@@ -173,6 +175,9 @@ PatientSearchSession createAppPatientSearchSession(
       return projectPatientSearchRemoteRow(ref.read(reposProvider), scope, row);
     },
     localPageSearch: (query, after, limit) {
+      if (suppressLocalSearch?.call() == true) {
+        return const PatientSearchResult.ok([]);
+      }
       final scope = readScope();
       if (scope == null || !scope.isValid) {
         return const PatientSearchResult.ok([]);
@@ -219,6 +224,21 @@ PatientSearchSession createAppPatientSearchSession(
         return Future.value(const PatientSearchResult.failed(
           PatientSearchFailure.unreachable,
         ));
+      }
+      if (exactDebtDirectory?.call() == true) {
+        if (!ref.read(syncContextProvider).sparseReplication ||
+            transport is! ExactDebtPatientDirectoryTransport) {
+          return Future.value(const PatientSearchResult.failed(
+            PatientSearchFailure.unreachable,
+          ));
+        }
+        return (transport as ExactDebtPatientDirectoryTransport).listExactDebtPatients(
+          clinic: scope.selectedClinic,
+          allowedClinics: scope.allowedClinics,
+          after: after,
+          limit: limit,
+          cancellation: cancellation,
+        );
       }
       return (transport as ThinPatientDirectoryTransport).listThinPatients(
         clinic: scope.selectedClinic,

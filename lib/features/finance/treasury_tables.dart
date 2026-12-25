@@ -29,6 +29,7 @@ import '../print/reports.dart' show simpleTablePdf, treatmentTablesPdf;
 import '../print/treatment_tables.dart' show buildTreatmentTables;
 import '../print/treatment_tables.dart' show formatNumber;
 import 'reports_bridge.dart';
+import 'treasury_scope_rows.dart';
 import 'money_tables.dart' show scopedMonthReadsProvider;
 import 'scoped_money_reads.dart'
     show prosCaseDetailTablesFor, prosCaseDetailTablesProvider, prosCaseKeyOf;
@@ -203,6 +204,7 @@ class TreasuryMovesTable extends ConsumerStatefulWidget {
     this.showService = false,
     this.originalPrint = false,
     this.doctorPct = 50,
+    this.allowPrint=true,
   });
 
   /// م154/د — عمود «نوع العلاج» بعد الاسم (حركات العيادات).
@@ -212,6 +214,7 @@ class TreasuryMovesTable extends ConsumerStatefulWidget {
   /// بنسبتي الطبيب/العيادة) حسب الفلترة الظاهرة — لحركات العيادات.
   final bool originalPrint;
   final num doctorPct;
+  final bool allowPrint;
 
   final String title;
 
@@ -308,6 +311,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
   }
 
   Future<void> _print() async {
+    if(!widget.allowPrint) return;
     final n = formatNumber;
     final cur = ref.read(currencyProvider);
     final fonts = await loadPdfBrand(ref);
@@ -477,7 +481,7 @@ class _TreasuryMovesTableState extends ConsumerState<TreasuryMovesTable> {
                   size: 18,
                   color: GlassColors.of(context).brandIcon,
                 ),
-                onPressed: visible.isEmpty ? null : _print,
+                onPressed: !widget.allowPrint || visible.isEmpty ? null : _print,
               ),
             ],
           ),
@@ -833,10 +837,12 @@ class TreasuryProsTable extends ConsumerStatefulWidget {
     required this.clinic,
     this.dense = false,
     this.backHandle,
+    this.allowedClinics,
   });
 
   /// م173 — مقبض رجوعٍ اختياري تربطه شاشة التفصيل بزر رجوع النظام.
   final ProsTableBackHandle? backHandle;
+  final Set<String>? allowedClinics;
 
   final List<ProsGroup> groups;
 
@@ -885,6 +891,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
   }
 
   Future<void> _printAll() async {
+    if(widget.allowedClinics!=null) return;
     final fonts = await loadPdfBrand(ref);
     // م159 — الطباعة مرآة الجدول حرفياً: نفس الصفوف الظاهرة (بفلترة
     // البحث القائمة) ونفس تفاصيل كل حالة من الدوال النقية نفسها —
@@ -951,8 +958,8 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
       final linked = ref.watch(prosCaseDetailTablesProvider(prosCaseKeyOf(oc)));
       final all = prosCaseDetailRows(
         oc,
-        allRecords: linked.records,
-        allPros: linked.prosthetics,
+        allRecords: treasuryStoredScopeRows(ref.read(reposProvider).db,'records',linked.records,widget.allowedClinics),
+        allPros: treasuryStoredScopeRows(ref.read(reposProvider).db,'prosthetics',linked.prosthetics,widget.allowedClinics),
         doctorPct: widget.doctorPct,
       );
       final rows = [
@@ -1086,7 +1093,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                     size: 18,
                     color: GlassColors.of(context).brandIcon,
                   ),
-                  onPressed: _printAll,
+                  onPressed: widget.allowedClinics==null?_printAll:null,
                 ),
               ],
             ),
@@ -1358,7 +1365,7 @@ class _TreasuryProsTableState extends ConsumerState<TreasuryProsTable> {
                 size: 18,
                 color: GlassColors.of(context).brandIcon,
               ),
-              onPressed: widget.groups.isEmpty ? null : _printAll,
+              onPressed: widget.allowedClinics!=null || widget.groups.isEmpty ? null : _printAll,
             ),
           ],
         ),

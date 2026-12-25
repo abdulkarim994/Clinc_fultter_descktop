@@ -154,8 +154,15 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       _showArchived ||
       _sortBy != 'activity';
 
+  bool get _sparseMode => ref.read(syncContextProvider).sparseReplication;
+  bool get _exactDebtBrowse => _sparseMode && _debtOnly &&
+      _searchCtl.text.trim().isEmpty && !_showArchived && !_selectMode &&
+      _sortBy == 'activity' && thinDirectoryAvailable(ref);
+  bool get _unsupportedSparseFilter => _sparseMode && !_exactDebtBrowse &&
+      (_richLocalOnly || _selectMode);
+
   bool get _thinDirectory => _searchCtl.text.trim().isEmpty &&
-      !_richLocalOnly && !_selectMode && thinDirectoryAvailable(ref);
+      (!_richLocalOnly || _exactDebtBrowse) && !_selectMode && thinDirectoryAvailable(ref);
 
   bool get _canonicalSearch => _thinDirectory ||
       _searchCtl.text.trim().isNotEmpty && !_richLocalOnly;
@@ -356,8 +363,10 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     _session = createAppPatientSearchSession(
       ref,
       clinicFilter: () => _clinicFilter,
-      directoryEnabled: () => !_richLocalOnly && !_selectMode,
-      localOnly: () => _richLocalOnly,
+      directoryEnabled: () => (!_richLocalOnly || _exactDebtBrowse) && !_selectMode,
+      exactDebtDirectory: () => _exactDebtBrowse,
+      suppressLocalSearch: () => _unsupportedSparseFilter,
+      localOnly: () => (_richLocalOnly && !_exactDebtBrowse) || _unsupportedSparseFilter,
       filterKey: () => _searchFilterKey,
     );
     _listCtl.addListener(_onListScroll);
@@ -1007,7 +1016,8 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     }
     final month = ref.watch(selectedMonthProvider);
     final cur = ref.watch(currencyProvider);
-    final canonicalSearch = _canonicalSearch;
+    final unsupportedSparse = _unsupportedSparseFilter;
+    final canonicalSearch = _canonicalSearch || unsupportedSparse;
     // Do not even read the legacy aggregate providers behind the thin list.
     // Apart from cost, their row indices are not canonical patient identities.
     final rows = canonicalSearch ? const <ClinicPatientRow>[] : _buildRows(ref);
@@ -1033,7 +1043,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     // م170 — بطاقات المؤرشفة التاريخية تبقى في السجلات (عرضٌ وتصفح).
     // م470 — المزوّدُ المشترك مع الهاتف: شهرٌ واحدٌ لا التاريخُ كلُّه، ويُبنى
     // من المصادر نفسِها (`clinicsProvider`/`selectedMonthProvider`/المؤرشفة).
-    final cards = canonicalSearch && !_thinDirectory
+    final cards = canonicalSearch && (!_thinDirectory || _exactDebtBrowse)
         ? const <ClinicCard>[]
         : ref.watch(
             clinicCardsProvider(
@@ -1053,7 +1063,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final clinicStripExpanded =
         _clinicStripExpanded ?? (savedExpanded is bool ? savedExpanded : false);
     final showingClinicGateway =
-        !_thinDirectory &&
+        !unsupportedSparse && !_thinDirectory &&
         _clinicFilter == null &&
         !_showAllPatients &&
         !_selectMode &&
@@ -1152,8 +1162,26 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             session: _session,
             canonicalSearch: canonicalSearch,
             // البحث الموحّد: ذيلُ القائمة أثناء البحث وحدَه.
-            serverSection: !canonicalSearch
-                ? null
+            serverSection: unsupportedSparse
+                ? Center(child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      const Text('هذا الفلتر غير متاح في التخزين الانتقائي. ألغِ الفلتر أو البحث المركب لعرض نتائج موثوقة.',
+                        key: Key('sparse-patient-filter-unavailable')),
+                      TextButton(
+                        onPressed: () => _changeSearchView(() {
+                          _debtOnly = false;
+                          _showArchived = false;
+                          _sortBy = 'activity';
+                          _phoneMode = false;
+                          _selectMode = false;
+                          _selected.clear();
+                        }),
+                        child: const Text('إلغاء الفلاتر المتقدمة'),
+                      ),
+                    ]),
+                  ))
+                : !canonicalSearch ? null
                 : UnifiedSearchServerSection(
                     // Filter/clinic intent is scoped separately from text;
                     // shared UI also fences the awaited opener by session token.
@@ -1161,7 +1189,8 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
                     session: _session,
                     showAllHits: true,
                     legacyCardKeyPrefix: 'dr-patient-card-',
-                    emptyText: _thinDirectory ? 'لا يوجد مرضى' : 'لا نتائج مطابقة',
+                    emptyText: _exactDebtBrowse ? 'لا توجد ديون موجبة مرتبطة ومتحققة' :
+                        _thinDirectory ? 'لا يوجد مرضى' : 'لا نتائج مطابقة',
                     onOpenSelected: (h, clinicName) =>
                         _openServerHit(h.id, h.name, clinicName),
                     onOpenThinTarget: _openThinTarget,
@@ -1171,8 +1200,8 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             totalNames: _totalNames,
             selectedAgg: _selectedAgg,
             keyboardIndex: _keyboardIndex,
-            selectMode: _selectMode,
-            selectedKeys: _selected,
+            selectMode: _selectMode && !unsupportedSparse,
+            selectedKeys: unsupportedSparse ? const <String>{} : _selected,
             onClinicChanged: (c) => _changeSearchView(() {
               _clinicFilter = c;
               _showAllPatients = false;
@@ -1195,7 +1224,9 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
             onShowArchived: (v) => _changeSearchView(() {
               _showArchived = v;
             }),
-            richLocalOnlyLabel: _richLocalOnly
+            richLocalOnlyLabel: _exactDebtBrowse
+                ? 'ديون موجبة مسجلة ومتحققة، مرتبة بالاسم؛ لا تشمل الديون التاريخية غير المؤكدة أو غير المتسقة'
+                : unsupportedSparse ? null : _richLocalOnly
                 ? 'نتائج محلية فقط — الفلاتر المتقدمة تُتحقق على هذا الجهاز'
                 : null,
             identityKeyOf: (p) {

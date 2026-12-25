@@ -1419,6 +1419,13 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   // Thin registry hits cannot verify financial/activity/archive predicates.
   // Explicit tools retain the original local financial-card semantics only.
   bool get _richSearchMode => debtOnly || showArchived || _localSortSelected;
+  bool get _sparseMode => ref.read(syncContextProvider).sparseReplication;
+  bool get _exactDebtBrowse => _sparseMode && debtOnly &&
+      searchCtl.text.trim().isEmpty && !showArchived &&
+      !_localSortSelected && !selectMode && thinDirectoryAvailable(ref);
+  bool get _unsupportedSparseFilter => _sparseMode && !_exactDebtBrowse &&
+      (_richSearchMode || selectMode);
+
 
   static const _localSearchLabel =
       'نتائج محلية فقط — فلاتر الدين والأرشفة والنشاط لا تشمل الخادم';
@@ -1461,7 +1468,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   void _onListScroll() {
     if (!_listCtl.hasClients) return;
     final pos = _listCtl.position;
-    if ((searchCtl.text.trim().isNotEmpty || thinDirectoryAvailable(ref)) && !_richSearchMode && !selectMode) {
+    if ((searchCtl.text.trim().isNotEmpty || thinDirectoryAvailable(ref)) && (!_richSearchMode || _exactDebtBrowse) && !selectMode) {
       _session.loadMoreNearEnd(pos.extentAfter);
       return;
     }
@@ -1493,8 +1500,10 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     _session = createAppPatientSearchSession(
       ref,
       clinicFilter: () => widget.clinicName,
-      directoryEnabled: () => !_richSearchMode && !selectMode,
-      localOnly: () => _richSearchMode,
+      directoryEnabled: () => (!_richSearchMode || _exactDebtBrowse) && !selectMode,
+      exactDebtDirectory: () => _exactDebtBrowse,
+      suppressLocalSearch: () => _unsupportedSparseFilter,
+      localOnly: () => (_richSearchMode && !_exactDebtBrowse) || _unsupportedSparseFilter,
       filterKey: () =>
           (phoneMode, sortBy, _localSortSelected, debtOnly, showArchived),
     );
@@ -1563,7 +1572,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     ref.watch(onlineProvider);
     ref.watch(cloudConfigProvider);
     ref.watch(syncContextProvider);
-    final browsing = searchCtl.text.trim().isEmpty && !_richSearchMode &&
+    final unsupportedSparse = _unsupportedSparseFilter;
+    final browsing = searchCtl.text.trim().isEmpty && (!_richSearchMode || _exactDebtBrowse) &&
         !selectMode && thinDirectoryAvailable(ref);
     final identitySearch = browsing ||
         (searchCtl.text.trim().isNotEmpty && !_richSearchMode);
@@ -1593,7 +1603,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     // م315 — والصفحةُ تنمو بالتمرير: بلا هذا كان الترقيمُ **يُخفي مرضى**.
     var moreToLoad = false;
     List<ClinicPatientRow> rows;
-    if (identitySearch) {
+    if (identitySearch || unsupportedSparse) {
       rows = const [];
       _totalNames = null;
     } else if (canPage) {
@@ -1890,7 +1900,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
         ),
         const SizedBox(height: 6),
 
-        if (searchCtl.text.trim().isNotEmpty && _richSearchMode)
+        if (searchCtl.text.trim().isNotEmpty && _richSearchMode && !unsupportedSparse)
           const Padding(
             key: Key('phone-search-local-only'),
             padding: EdgeInsets.symmetric(horizontal: 14, vertical: 4),
@@ -1898,21 +1908,51 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
           ),
 
         // ── م75 — شريط التحديد المتعدد (يظهر في وضع التحديد فقط) ──
-        if (selectMode) _selectionBar(filtered),
+        if (selectMode && !unsupportedSparse) _selectionBar(filtered),
 
+        if (_exactDebtBrowse)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            child: Text('ديون موجبة مسجلة ومتحققة، مرتبة بالاسم؛ لا تشمل الديون التاريخية غير المؤكدة أو غير المتسقة',
+              style: TextStyle(fontSize: 11)),
+          ),
         // ── القائمة ──
         // Canonical identity search and locally verified rich cards are
         // mutually exclusive; thin remote metadata cannot verify money.
         Expanded(
-          child: identitySearch
-              ? ListView(
+          child: unsupportedSparse
+              ? Center(child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Text('هذا الفلتر غير متاح في التخزين الانتقائي. ألغِ الفلتر أو البحث المركب لعرض نتائج موثوقة.',
+                      key: Key('sparse-patient-filter-unavailable')),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          debtOnly = false;
+                          showArchived = false;
+                          sortBy = 'activity';
+                          _localSortSelected = false;
+                          phoneMode = false;
+                          selectMode = false;
+                          selected.clear();
+                          _legacyIntentGeneration++;
+                          _pageOffset = 0;
+                        });
+                        _session.refreshScope();
+                      },
+                      child: const Text('إلغاء الفلاتر المتقدمة'),
+                    ),
+                  ]),
+                ))
+              : identitySearch ? ListView(
                   controller: _listCtl,
                   padding: const EdgeInsets.fromLTRB(14, 4, 14, 90),
                   children: [
                     UnifiedSearchServerSection(
                       session: _session,
                       legacyCardKeyPrefix: 'patient-card-',
-                      emptyText: browsing ? 'لا يوجد مرضى في هذه العيادة' : 'لا نتائج مطابقة',
+                      emptyText: _exactDebtBrowse ? 'لا توجد ديون موجبة مرتبطة ومتحققة' : browsing ? 'لا يوجد مرضى في هذه العيادة' : 'لا نتائج مطابقة',
                       showAllHits: true,
                     ),
                     if (!browsing) ListenableBuilder(

@@ -536,6 +536,12 @@ class SyncEngine {
         }
       }
 
+      if (ctx.sparseReplication && getQuarantinedCount(ctx) > 0) {
+        // A completed read window is not a completed write reconciliation.
+        // Keep the independent control proof for an admitted shell, but do
+        // not advance the successful-sync timestamp or report full success.
+        sparseActiveIncomplete = true;
+      }
       if (sparseActiveFailed) {
         throw StateError('One or more active patient scopes failed');
       }

@@ -22,6 +22,7 @@ import 'merge/descriptors.dart' show splitSyncColumns;
 import 'merge/shadow_store.dart' show setShadow;
 import 'transport.dart';
 import 'appointment_note_cas_queue.dart';
+import 'sparse_write_conflicts.dart';
 import '../db/local_tiers.dart';
 
 const batchLimit = 200;
@@ -76,6 +77,9 @@ Map<String, Object?> normalizeWireFlags(Map<String, Object?> payload) {
 
 /// Build the wire payload for one dirty row.
 WireOp buildOp(SyncContext ctx, String entity, Row row) {
+  if (entity == 'xrays' && isExactTemporaryXrayRow(row)) {
+    throw StateError('Exact temporary X-ray is not a metadata wire operation');
+  }
   final id = row['id'];
   final action = jsNumber(row['_deleted']) == 1 ? 'delete' : 'upsert';
   Map<String, Object?> payload;
@@ -304,11 +308,11 @@ Future<PushResult> pushOnce(SyncContext ctx, {
 }) async {
   // م-خروج آمن — سياقٌ من حقبةِ حسابٍ انتهت (خروج/تبديل) لا يدفع ولا يختم
   // ساعاتٍ على صفوف القاعدة الحاضرة.
-  if (ctx.isStaleEpoch) {
+  if (ctx.isStaleEpoch || !ctx.replicationAdmitted ||
+      (ctx.sparseReplication && eligible == null)) {
     return const PushResult(pushed: 0, failed: 0, attempted: 0, hasMore: false);
   }
-  final quarantined =
-      getMetaJson<List>(ctx.db, quarantineKey, const []).toSet();
+  final quarantined = _allQuarantined(ctx);
   final owner = ctx.db.getOwnerUid();
   final casKeys = {
     for (final r in ctx.db.query('SELECT key FROM sync_meta WHERE key LIKE ?',
@@ -334,7 +338,7 @@ Future<PushResult> pushOnce(SyncContext ctx, {
   // Collect dirty rows across all entities, skipping quarantined ids.
   var candidates = <({String entity, Row row})>[];
   for (final entity in syncEntities) {
-    for (final row in getDirtyRows(ctx.db, entity)) {
+    for (final row in getDirtyRows(ctx.db, entity, forMetadataPush: true)) {
       if (quarantined.contains(_keyOf(entity, row['id']))) continue;
       if (entity == 'appointments' &&
           (casIds.contains('${row['id']}') ||
@@ -344,6 +348,7 @@ Future<PushResult> pushOnce(SyncContext ctx, {
       // A sparse cycle may push only rows in a freshly reconciled exact scope.
       // Deferred rows stay dirty and are not counted as attempted or failed.
       if (eligible != null && !eligible(entity, row)) continue;
+      if (!canPushSparseAppend(ctx,entity,row)) continue;
       candidates.add((entity: entity, row: row));
     }
   }
@@ -406,6 +411,17 @@ Future<PushResult> pushOnce(SyncContext ctx, {
     for (final res in results) {
       final op = byOp[res.opId];
       if (op == null) continue;
+      if (ctx.sparseReplication && (res.id != op.row['id'] ||
+          (res.rejected == null && (res.serverSeq == null || res.serverSeq! <= 0 ||
+            res.appliedHlc != op.pushedHlc)))) {
+        final local = getRowRaw(ctx.db,op.entity,'${op.row['id']}');
+        if (local != null && isDirty(local)) {
+          recordSparseWriteBlock(ctx,op.entity,local,reason:'unproven_append_ack',
+            remote:{'server_seq':res.serverSeq,'_hlc':res.appliedHlc});
+        }
+        notApplied++;
+        continue;
+      }
       // م193 — رفضٌ لكل عملية (عيادة قراءة-فقط): الصف يُحجر فوراً —
       // يبقى محلياً كاملاً (لا حذف)، يخرج من عدّاد «بانتظار» فلا يسدّ
       // المزامنة ولا الخروج، ويُعاد من «حالة المزامنة» بعد ترقية الخطة
@@ -518,13 +534,17 @@ bool _isTransient(Object e) {
       s.contains('504');
 }
 
+Set<Object?> _allQuarantined(SyncContext ctx) => {
+  ...getMetaJson<List>(ctx.db,quarantineKey,const []),
+  ...sparseWriteBlockedKeys(ctx.db),
+};
+
 /// Count of rows waiting to sync (dirty, excluding quarantined).
 int getPendingCount(SyncContext ctx) {
-  final quarantined =
-      getMetaJson<List>(ctx.db, quarantineKey, const []).toSet();
+  final quarantined = _allQuarantined(ctx);
   var n = 0;
   for (final entity in syncEntities) {
-    for (final row in getDirtyRows(ctx.db, entity)) {
+    for (final row in getDirtyRows(ctx.db, entity, forMetadataPush: true)) {
       if (!quarantined.contains(_keyOf(entity, row['id']))) n++;
     }
   }
@@ -533,10 +553,12 @@ int getPendingCount(SyncContext ctx) {
 
 /// Count of rows parked in quarantine (needs manual attention).
 int getQuarantinedCount(SyncContext ctx) =>
-    getMetaJson<List>(ctx.db, quarantineKey, const []).length;
+    _allQuarantined(ctx).length;
 
 /// Clear quarantine so parked rows are retried on the next cycle.
 void retryQuarantined(SyncContext ctx) {
+  // Generic retry cannot clear unresolved sparse revisions. The separate
+  // durable marker survives and no ordinary LWW operation can send it.
   setMetaJson(ctx.db, quarantineKey, const []);
   setMetaJson(ctx.db, attemptsKey, const {});
 }

@@ -86,6 +86,7 @@ class SupabaseTransport
         AppointmentNoteCasTransport,
         PatientSectionViewTransport,
         ScopedPatientSearchTransport,
+        ExactDebtPatientDirectoryTransport,
         ThinPatientDirectoryTransport {
   SupabaseTransport({
     required this.baseUrl,
@@ -555,6 +556,30 @@ class SupabaseTransport
     required PatientSearchCursor? after,
     required int limit,
     required PatientSearchCancellation cancellation,
+  }) => _listPatientDirectory(
+    clinic: clinic, allowedClinics: allowedClinics, after: after, limit: limit,
+    cancellation: cancellation, rpcName: 'list_thin_patients_v1',
+  );
+
+  @override
+  Future<PatientSearchResult> listExactDebtPatients({
+    required String? clinic,
+    required Set<String>? allowedClinics,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
+  }) => _listPatientDirectory(
+    clinic: clinic, allowedClinics: allowedClinics, after: after, limit: limit,
+    cancellation: cancellation, rpcName: 'list_patients_exact_debt_v1',
+  );
+
+  Future<PatientSearchResult> _listPatientDirectory({
+    required String? clinic,
+    required Set<String>? allowedClinics,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
+    required String rpcName,
   }) async {
     try {
       _checkSearchActive(cancellation);
@@ -568,7 +593,7 @@ class SupabaseTransport
         'p_after_name': after?.sortKey,
         'p_after_id': after?.id,
         'p_limit': limit,
-      }, cancellation, rpcName: 'list_thin_patients_v1');
+      }, cancellation, rpcName: rpcName);
       _checkSearchActive(cancellation);
       if (data is! List || data.length > limit) throw const FormatException();
       final rows = <PatientSearchRow>[];

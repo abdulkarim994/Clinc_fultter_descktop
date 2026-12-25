@@ -244,6 +244,9 @@ bool apptWeekCovered({
   required String today,
   int startWeekday = DateTime.saturday,
 }) {
+  // A sparse patient cursor and a legacy range watermark never certify
+  // global week coverage. Sparse UI uses the ephemeral calendar transport.
+  if (ctx.sparseReplication) return false;
   if (fetcher == null) return true;
   final from = weekStartYmd(today, startWeekday: startWeekday);
   final to = addDaysYmd(from, kApptDefaultWeeks * 7 - 1);
@@ -264,6 +267,9 @@ Future<RangeLoadResult> ensureApptWeekLoaded(
   required String today,
   int startWeekday = DateTime.saturday,
 }) async {
+  // Never silently merge broad date-range rows into sparse canonical tables,
+  // even if a legacy caller accidentally invokes this helper.
+  if (ctx.sparseReplication) return RangeLoadResult.failed;
   if (apptWeekCovered(
     ctx: ctx,
     fetcher: fetcher,

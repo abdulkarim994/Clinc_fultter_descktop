@@ -577,7 +577,7 @@ class XrayStore {
         !RegExp(r'^[a-z0-9][a-z0-9-]{15,95}\.jpg$')
             .hasMatch(key.split('/').last) ||
         key.split('/').length != 4 ||
-        repos.db.getOwnerUid() != uid ||
+        repos.db.getOwnerUid() != uid || repos.db.isInTransaction ||
         _vault.exists(_nameOf(key)) || _vault.exists(_thumbNameOf(key)) ||
         repos.db.queryFirst('SELECT 1 FROM xrays WHERE id=?', [key]) != null) {
       throw StateError('Exact image key already exists or owner changed');

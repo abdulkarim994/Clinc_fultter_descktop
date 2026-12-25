@@ -38,6 +38,8 @@ import '../../data/sync/db_sync.dart' show getDirtyRows, getMetaJson;
 import '../../data/sync/entities.dart' show syncEntities;
 import '../../data/sync/error_push.dart' show kErrorPushMarkerKey;
 import '../../data/sync/push.dart' show quarantineKey;
+import '../../data/sync/sparse_write_conflicts.dart'
+    show sparseWriteConflictPrefix,sparseWriteConflictMarkerKey;
 import '../../data/sync/appointment_note_cas_queue.dart'
     show appointmentCasPrefix, appointmentCasReceiptPrefix, appointmentCasKey;
 import '../../data/cloud/membership_transport.dart' show Membership;
@@ -158,8 +160,10 @@ void purgeClinicPermissionData(
     // next sync repopulates precisely the server-authorized projection.
     db.execute(
       "DELETE FROM sync_meta WHERE key NOT LIKE 'membership.%' "
-      "AND key NOT LIKE 'auth.%' AND key NOT LIKE ? AND key NOT LIKE ? AND key <> ?",
-      ['$appointmentCasPrefix%', '$appointmentCasReceiptPrefix%', kErrorPushMarkerKey],
+      "AND key NOT LIKE 'auth.%' AND key NOT LIKE ? AND key NOT LIKE ? "
+      "AND key NOT LIKE ? AND key NOT LIKE 'sync.selective.admission.v1.%' AND key <> ?",
+      ['$appointmentCasPrefix%', '$appointmentCasReceiptPrefix%',
+        '$sparseWriteConflictPrefix%', kErrorPushMarkerKey],
     );
     db.execute(
       "DELETE FROM metadata WHERE key LIKE 'sync.%' OR key LIKE 'xray.%' "
@@ -250,6 +254,12 @@ PendingCounts _count(LocalDb db, bool Function(Row row) include) {
   var dirty = 0;
   var quarantined = 0;
   final countedCas = <String>{};
+  final sparseMarkers = {
+    for (final marker in db.query(
+        'SELECT key,user_id FROM sync_meta WHERE key LIKE ?',
+        ['$sparseWriteConflictPrefix%'])) marker['key']: marker['user_id'],
+  };
+  final countedSparse = <Object?>{};
   for (final entity in syncEntities) {
     // getDirtyRows لا يُسقط الشواهد ويقرأ علم الكتلة قبل الترقية — فلا يفوته
     // صفٌّ متسخ في أي كيان (نفس مصدر الدفع حرفياً).
@@ -258,7 +268,11 @@ PendingCounts _count(LocalDb db, bool Function(Row row) include) {
       if (entity == 'appointments') {
         countedCas.add(appointmentCasKey('${row['owner_uid'] ?? ''}','${row['id']}'));
       }
-      if (q.contains('$entity:${row['id']}')) {
+      final marker = sparseWriteConflictMarkerKey(
+          '${row['owner_uid'] ?? db.getOwnerUid() ?? ''}', entity, '${row['id']}');
+      final sparseBlocked = sparseMarkers.containsKey(marker);
+      if (sparseBlocked) countedSparse.add(marker);
+      if (sparseBlocked || q.contains('$entity:${row['id']}')) {
         quarantined++;
       } else {
         dirty++;
@@ -276,6 +290,12 @@ PendingCounts _count(LocalDb db, bool Function(Row row) include) {
       continue;
     }
     quarantined++;
+  }
+  // The marker is a durable unresolved intent, even if some other local
+  // projection removed the dirty row. Never certify a clean account then.
+  for (final marker in sparseMarkers.entries) {
+    if (!countedSparse.contains(marker.key) &&
+        include({'owner_uid':marker.value})) quarantined++;
   }
   var uploads = 0;
   try {

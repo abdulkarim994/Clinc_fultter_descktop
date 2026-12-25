@@ -42,7 +42,7 @@ import 'package:flutter/services.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart'
-    show appConfigProvider, onlineProvider, reposProvider;
+    show appConfigProvider, onlineProvider, reposProvider, sparseReplicationProvider;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/js_compat.dart';
 import '../../../core/utils/week_start.dart'
@@ -54,6 +54,7 @@ import '../../appointments/appointments_range.dart'
         ApptWeekLoader,
         apptPendingUpload,
         apptPushAckBridgeProvider;
+import '../../appointments/sparse_calendar_preview.dart';
 import '../../appointments/appointments_table.dart' show apptRowsForRange;
 import '../../appointments/appointments_logic.dart'
     show
@@ -371,6 +372,9 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(sparseReplicationProvider)) {
+      return SparseCalendarPreview(initialDay: ref.watch(apptGoDayProvider));
+    }
     ref.listen(apptGoDayProvider, (previous, next) {
       if (next.isNotEmpty) _receivePatientAppointmentJump(next);
     });

@@ -45,6 +45,7 @@ import '../../appointments/appointments_table.dart'
 import '../../appointments/appointments_range.dart'
     show ApptPendingBadge, apptPendingUpload, apptPushAckBridgeProvider;
 import '../../appointments/appointments_logic.dart';
+import '../../appointments/sparse_calendar_preview.dart';
 import '../../appointments/appt_lifecycle.dart'
     show
         apptDurationMin, // م169/ب — نص حوار التعارض
@@ -135,7 +136,7 @@ class _DesktopAppointmentsScreenState
     // م164 — تنظيف أرشيف المواعيد (المؤرشف الأقدم من يومين) عند الفتح —
     // توأم التنظيف في نسخة الهاتف ونمط purgeOldDays في الدور.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || ref.read(sparseReplicationProvider)) return;
       final repos = ref.read(reposProvider);
       final ids = apptArchivePurgeIds(repos.appointments, getCurrentDate());
       for (final id in ids) {
@@ -1119,6 +1120,9 @@ class _DesktopAppointmentsScreenState
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(sparseReplicationProvider)) {
+      return SparseCalendarPreview(initialDay: ref.watch(apptGoDayProvider));
+    }
     ref.watch(apptRevProvider);
     ref.watch(patientsRevProvider);
     ref.watch(desktopPrefsProvider);

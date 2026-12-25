@@ -1,6 +1,13 @@
 import 'dart:async';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/core/auth/auth_contracts.dart';
+import 'package:dental_clinic_flutter/data/cloud/cloud_config.dart';
+import 'package:dental_clinic_flutter/data/cloud/clinic_permissions.dart';
+import 'package:dental_clinic_flutter/data/cloud/membership_transport.dart';
+import 'package:dental_clinic_flutter/data/sync/range_fetch.dart';
+import 'package:dental_clinic_flutter/features/appointments/appointments_range.dart';
+import 'package:dental_clinic_flutter/features/auth/idle_lock.dart';
 import 'package:dental_clinic_flutter/data/cloud/treasury_summary_transport.dart';
 import 'package:dental_clinic_flutter/data/sync/context.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
@@ -29,7 +36,7 @@ Map<String,Object?> payload()=> {
 TreasuryMonthTotals? parse(Object? p)=>TreasuryMonthTotals.parseScoped(
   p,month:month,actor:actor,tenant:tenant,clinic:clinic);
 
-class _Transport implements ScopedTreasurySummaryFetchTransport,SyncTransport {
+class _Transport implements ScopedTreasurySummaryFetchTransport,EntityRangeFetchTransport,TreasurySummaryFetchTransport,SyncTransport {
   int calls=0;
   final reply=Completer<Object?>();
   @override
@@ -42,15 +49,119 @@ class _Transport implements ScopedTreasurySummaryFetchTransport,SyncTransport {
   @override
   dynamic noSuchMethod(Invocation invocation)=>super.noSuchMethod(invocation);
 }
+class _Auth extends AuthController {
+  @override
+  AuthState build()=>const SignedIn(AuthUser(uid:actor,email:'synthetic@example.invalid'));
+}
+class _Membership extends MembershipController {
+  _Membership(this.value);
+  final MembershipState value;
+  @override
+  MembershipState build()=>value;
+}
+
+MembershipState member({List<String> clinics=const ['A'],bool owner=false,bool finance=true,bool expired=false})=>
+  MembershipState(membership:Membership(
+    tenantId:owner?actor:tenant,role:owner?'owner':'clinic',clinics:clinics,
+    active:true,leaseDays:7,lastRenewedAt:null,epoch:1,isOwner:owner,
+    permissions:ClinicPermissions(finance:finance),
+  ),permissionLeaseExpired:expired);
+
 void main(){
-  test('scoped treasury rollout is off by default',(){
+  test('deployed scoped capability is enabled by default, but local mode is not a member',(){
     final c=ProviderContainer(overrides:[
+      cloudConfigProvider.overrideWithValue(null),
       treasurySparseModeProvider.overrideWithValue(false),
     ]);
     addTearDown(c.dispose);
-    expect(c.read(scopedTreasuryRolloutProvider),isFalse);
+    expect(c.read(scopedTreasuryRolloutProvider),isTrue);
     expect(c.read(treasuryClinicScopedModeProvider),isFalse);
     expect(c.read(scopedTreasuryRequestProvider(month)),isNull);
+  });
+
+  test('real request gates: owner vs single/multiple/expired/denied member and local write',(){
+    final g=GenDb.open();
+    addTearDown(g.dispose);
+    g.db.setOwnerUid(actor);
+    final tr=_Transport();
+    const oldMonth='2020-01';
+    ProviderContainer cFor(MembershipState membership,List<String> allowed,{bool supported=true})=>ProviderContainer(overrides:[
+      cloudConfigProvider.overrideWithValue(const CloudConfig(supabaseUrl:'https://test.invalid',anonKey:'test')),
+      authProvider.overrideWith(_Auth.new),
+      membershipProvider.overrideWith(()=>_Membership(membership)),
+      reposProvider.overrideWithValue(g.repos),
+      localDbProvider.overrideWithValue(g.db),
+      appConfigProvider.overrideWithValue(const {}),
+      clinicsProvider.overrideWithValue(allowed),
+      treasurySparseModeProvider.overrideWithValue(false),
+      onlineProvider.overrideWith((ref)=>true),
+      lockedProvider.overrideWith((ref)=>false),
+      apptRangeFetcherProvider.overrideWithValue(supported?tr:null),
+      apptPushAckBridgeProvider.overrideWithValue(true),
+    ]);
+    final owner=cFor(member(owner:true),['A']);
+    expect(owner.read(treasuryClinicScopedModeProvider),isFalse);
+    expect(owner.read(scopedTreasuryRequestProvider(oldMonth)),isNull);
+    expect(owner.read(treasuryServerRequestProvider(oldMonth)),isNotNull);
+    owner.dispose();
+    final single=cFor(member(),['A']);
+    expect(single.read(treasuryClinicScopedModeProvider),isTrue);
+    expect(single.read(scopedTreasuryRequestProvider(oldMonth))?.clinic,'A');
+    expect(single.read(treasuryServerRequestProvider(oldMonth)),isNull);
+    expect(single.read(scopedTreasuryLegacyClinicsProvider),{'A'});
+    single.dispose();
+    final multi=cFor(member(clinics:['A','B']),['A','B']);
+    expect(multi.read(scopedTreasuryRequestProvider(oldMonth)),isNull);
+    expect(multi.read(scopedTreasuryLegacyClinicsProvider),{'A','B'});
+    multi.dispose();
+    for(final state in [member(finance:false),member(expired:true)]){
+      final denied=cFor(state,['A']);
+      expect(denied.read(scopedTreasuryRequestProvider(oldMonth)),isNull);
+      expect(denied.read(scopedTreasuryLegacyClinicsProvider),isNull);
+      denied.dispose();
+    }
+    final unsupported=cFor(member(),['A'],supported:false);
+    expect(unsupported.read(scopedTreasuryRequestProvider(oldMonth)),isNull);
+    expect(unsupported.read(scopedTreasuryLegacyClinicsProvider),{'A'});
+    unsupported.dispose();
+    g.db.execute("INSERT INTO sync_queue(action,table_name,record_id,status) VALUES('delete','debts','old','pending')");
+    final dirty=cFor(member(),['A']);
+    expect(dirty.read(scopedTreasuryRequestProvider(oldMonth)),isNull);
+    expect(dirty.read(scopedTreasuryLegacyClinicsProvider),{'A'});
+    dirty.dispose();
+  });
+
+  test('legacy fallback only reads assigned expenses and visible clinic rows',(){
+    final g=GenDb.open();
+    addTearDown(g.dispose);
+    g.db.setOwnerUid(actor);
+    for(final r in [
+      {'id':'a','date':'2027-01-02','clinic_id':'A','amount':10.15,'payment':'نقد'},
+      {'id':'b','date':'2027-01-02','clinic_id':'B','amount':100,'payment':'كاش'},
+      {'id':'global','date':'2027-01-02','amount':1000,'payment':'كاش'},
+      {'id':'a2','date':'2027-01-03','clinic_id':'A','amount':1.23,'payment':'تحويل'},
+      {'id':'old','date':'2026-01-03','clinic_id':'A','amount':10000,'payment':'كاش'},
+    ]) g.repos.expenses.upsert(r);
+    final e=g.repos.expenses.monthExpenseTotals(month,clinics:{'A'});
+    expect(e.total,11.38);
+    expect(e.cash,10.15);
+    expect(e.xfer,1.23);
+    expect(g.repos.expenses.getByMonth(month,clinics:{'A'}).map((e)=>e['id']).toSet(),{'a','a2'});
+    expect(g.repos.expenses.monthExpenseTotals(month).total,1111.38);
+    g.repos.records.upsert({'id':'a','clinic_id':'A','clinic':'A','date':'2027-01-02'});
+    final tb=treasuryTablesInClinics((
+      records:[{'id':'a','clinic_id':'A','clinic':'A'},
+        {'id':'foreign','clinic_id':'B','clinic':'A'},
+        {'id':'unassigned','clinic':'A'},
+        {'id':'conflict','clinic_id':'A','clinic':'B'}],
+      prosthetics:<Map<String,Object?>>[],debts:<Map<String,Object?>>[],
+    ),{'A'},db:g.db);
+    expect(tb.records.map((r)=>r['id']).toList(),['a']);
+    g.repos.records.upsert({'id':'forged','date':'2027-01-02','clinic_id':'B','clinic':'A'});
+    g.db.execute("UPDATE records SET clinic_id='B', data=json_set(data,'$.clinic_id','A') WHERE id='forged'");
+    final forged=g.repos.records.getById('forged')!;
+    expect(forged['clinic_id'],'A'); // historical blob overwrites display column
+    expect(treasuryStoredScopeRows(g.db,'records',[forged],{'A'}),isEmpty);
   });
 
   test('scope identity, exact cents and expense allocation are mandatory',(){
@@ -106,6 +217,8 @@ void main(){
       addTearDown(tester.view.reset);
       final g=GenDb.open();
       g.db.setOwnerUid(actor);
+      g.repos.records.upsert({'id':'a','clinic_id':'A','clinic':'A','date':'2027-01-02','payment':'كاش','amount':10});
+      g.repos.records.upsert({'id':'b','clinic_id':'B','clinic':'B','date':'2027-01-02','payment':'كاش','amount':10000});
       final tr=_Transport();
       var rawReads=0;
       final c=ProviderContainer(overrides:[
@@ -115,13 +228,23 @@ void main(){
         syncContextProvider.overrideWithValue(SyncContext(db:g.db,repos:g.repos,transport:tr)),
         selectedMonthProvider.overrideWith((ref)=>month),
         treasuryClinicScopedModeProvider.overrideWithValue(true),
+        scopedTreasuryLegacyClinicsProvider.overrideWithValue({'A'}),
+        treasurySparseModeProvider.overrideWithValue(false),
+        appConfigProvider.overrideWithValue(const {'clinics':['A']}),
+        clinicsProvider.overrideWithValue(const ['A']),
+        currencyProvider.overrideWithValue('د.ل'),
+        desktopPrefsProvider.overrideWithValue(const {}),
+        apptRangeFetcherProvider.overrideWithValue(null),
         scopedTreasuryRequestProvider(month).overrideWithValue((
           transport:tr,actor:actor,tenant:tenant,clinic:clinic,
           membershipEpoch:1,permissionEpoch:1,db:g.db,
         )),
         monthMoneyTablesProvider(month).overrideWith((ref){
           rawReads++;
-          throw StateError('owner history not authorized');
+          return (records:<Map<String,Object?>>[
+            {'id':'a','clinic_id':'A','clinic':'A','date':'2027-01-02','payment':'كاش','amount':10},
+            {'id':'b','clinic_id':'B','clinic':'B','date':'2027-01-02','payment':'كاش','amount':10000},
+          ],prosthetics:<Map<String,Object?>>[],debts:<Map<String,Object?>>[]);
         }),
       ]);
       addTearDown((){c.dispose();g.dispose();});
@@ -137,6 +260,13 @@ void main(){
       expect(find.byKey(const Key('tr2-row-A')),findsNothing);
       expect(rawReads,0);
       expect(tr.calls,1);
+      await tester.ensureVisible(find.byKey(const Key('treasury-scoped-local-details')));
+      await tester.tap(find.byKey(const Key('treasury-scoped-local-details')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tr2-row-A')),findsOneWidget);
+      expect(find.byKey(const Key('tr2-row-B')),findsNothing);
+      expect(rawReads,1);
+      expect(find.byType(ScopedTreasuryLegacyNotice),findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(tester.takeException(),isNull);
     });

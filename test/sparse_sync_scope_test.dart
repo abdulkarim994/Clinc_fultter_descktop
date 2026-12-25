@@ -301,6 +301,30 @@ void main() {
     }
   });
 
+  test('unresolved active write reports partial, not complete synchronization', () async {
+    final sparse = SyncContext(db:db,repos:ctx.repos,transport:server,
+        sparseReplication:true);
+    final engine = SyncEngine(sparse);
+    try {
+      sparse.repos.patients.upsert({'id':_patient,'name':'Synthetic','clinic_id':_clinic});
+      sparse.repos.records.upsertLocal({
+        'id':'dirty-active','patient_id':_patient,'patient_name':'Synthetic',
+        'clinic_id':_clinic,'clinic':_clinic,'date':'2026-12-01',
+        'amount':25,'server_seq':1,
+      });
+      server.data.add(row(2,'records','dirty-active',patientId:_patient,clinicId:_clinic));
+      expect((await engine.syncNow()).sparseControlReady,isTrue);
+      final result=await engine.syncNow();
+      expect(result.sparseControlReady,isTrue);
+      expect(result.status,'partial');
+      expect(result.ok,isFalse);
+      expect(result.pushed,0);
+      expect(engine.getEngineStatus().quarantined,1);
+      expect(getRowRaw(db,'records','dirty-active')?['amount'],25);
+      expect(getRowRaw(db,'records','dirty-active')?['_dirty'],1);
+    } finally { await engine.stopEngine(); }
+  });
+
   test('failure of scoped transport does not fall back to legacy replication',
       () async {
     final sparse = SyncContext(db: db, repos: ctx.repos,

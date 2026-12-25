@@ -12,10 +12,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'context.dart';
+import 'db_sync.dart' show getDirtyRows;
 import '../db/local_db.dart';
 import 'pull.dart' show PullResume, kSyncMergeBatchSize, mergePage, reconstruct;
 import 'conflict.dart' show mergeRemoteRow;
 import 'sparse_cache_provenance.dart';
+import 'sparse_write_conflicts.dart';
 import 'transport.dart';
 
 /// A separate capability; unavailable RPCs must fail, not fall back to a full
@@ -316,6 +318,20 @@ Future<SparsePullResult> _pullSparseScope(
       }
     }
     if (!current()) return incomplete();
+    if (scope.isControl && ctx.sparseReplication) {
+      // Even when the remote page was empty, dirty control settings lack
+      // an atomic revision protocol and cannot be security/setup evidence.
+      for (final setting in getDirtyRows(ctx.db,'settings')) {
+        if (sparseControlDirtySettingAllowed(setting)) {
+          recordSparseWriteBlock(ctx,'settings',setting,
+              reason:'control_revision_protocol_required');
+        }
+      }
+      if (sparseWriteBlockedKeys(ctx.db).any((key) => key.startsWith('settings:'))) {
+        // Pending rows and durable markers have committed, cursor has not.
+        throw const SparseControlUnsupportedException();
+      }
+    }
     pages++;
     if (page.rows.length < pageSize) {
       ctx.db.transaction(() {

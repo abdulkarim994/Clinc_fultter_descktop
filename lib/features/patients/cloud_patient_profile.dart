@@ -20,6 +20,8 @@ import '../../data/sync/appointment_note_cas_queue.dart';
 import '../appointments/cold_appointment_submit.dart';
 import '../records/cold_review_action.dart';
 import '../records/cold_review_submit.dart';
+import '../xrays/cold_exact_xray_action.dart';
+import '../xrays/cold_exact_xray_submit.dart';
 
 /// Developer-only rollout. Default remains the established editable profile
 /// until an exact-ID first committed mutation is safe for a cold file.
@@ -208,6 +210,13 @@ class _CloudPatientProfileState extends ConsumerState<CloudPatientProfile> {
       financeAllowed: financeAllowed,
       isScopeCurrent: () => isCurrent(requireTransport: true),
       allowColdReview: canFirstCommit,
+      onXrayCommitted: canFirstCommit && !membership.isClinicScoped ? (result) {
+        if (!mounted || !isCurrent()) return;
+        setState(() {
+          _committedSection = ActiveLocalSection.xrays;
+          _commitBanner = 'xray';
+        });
+      } : null,
       onReviewCommitted: canFirstCommit ? (result) {
         if (!mounted || !isCurrent()) return;
         setState(() {
@@ -254,6 +263,7 @@ class PatientExactReadOnlyPane extends StatefulWidget {
     this.onAppointmentCommitted,
     this.onAppointmentNoteCommitted,
     this.onReviewCommitted,
+    this.onXrayCommitted,
   });
   final PatientExactSummaryTransport summaryTransport;
   final PatientVisitViewTransport visitsTransport;
@@ -269,6 +279,7 @@ class PatientExactReadOnlyPane extends StatefulWidget {
   final void Function(ColdAppointmentCommit)? onAppointmentCommitted;
   final void Function(ColdAppointmentNoteCommit)? onAppointmentNoteCommitted;
   final void Function(ColdReviewCommit)? onReviewCommitted;
+  final void Function(ColdExactXrayCommit)? onXrayCommitted;
 
   @override
   State<PatientExactReadOnlyPane> createState() => _PatientExactReadOnlyPaneState();
@@ -557,6 +568,13 @@ class _PatientExactReadOnlyPaneState extends State<PatientExactReadOnlyPane> {
                     clinicId: widget.clinicId,
                     isScopeCurrent: () => _valid,
                     onCommitted: widget.onAppointmentCommitted!,
+                  ),
+                if (_openSection == 'xrays' && _localReview == null &&
+                    widget.xraysAllowed && widget.onXrayCommitted != null)
+                  ColdExactXrayAction(
+                    actorId: widget.actorId, patientId: widget.patientId,
+                    clinicId: widget.clinicId, isScopeCurrent: () => _valid,
+                    onCommitted: widget.onXrayCommitted!,
                   ),
                 ..._visitBody(summary),
               ] else _summaryBody(summary),

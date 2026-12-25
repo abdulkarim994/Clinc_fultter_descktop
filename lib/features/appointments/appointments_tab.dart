@@ -63,6 +63,7 @@ import 'appointments_range.dart'
 import '../../core/utils/week_start.dart'
     show addDaysYmd, weekStartWeekdayOf, weekStartYmd;
 import 'appointments_logic.dart';
+import 'sparse_calendar_preview.dart';
 import 'appt_lifecycle.dart' hide JMap;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/theme/app_theme.dart' show BrandColors;
@@ -469,7 +470,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || ref.read(sparseReplicationProvider)) return;
       // م173 — مسودة شاشة الحجز الكاملة (من بطاقة المريض): فتح المعالج
       // معبأً مباشرةً — تمريرٌ مباشر بلا مزوّد.
       final bp = widget.bookPreset;
@@ -707,6 +708,9 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(sparseReplicationProvider)) {
+      return SparseCalendarPreview(initialDay: widget.initialDay);
+    }
     ref.watch(apptRevProvider);
     ref.watch(apptClinicProvider);
     // م470 — الصفوفُ الحاملةُ موعداً وحدَها، لا التاريخُ كلُّه.

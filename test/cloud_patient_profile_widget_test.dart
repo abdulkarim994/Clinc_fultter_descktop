@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/auth/auth_contracts.dart';
 import 'package:dental_clinic_flutter/data/cloud/cloud_config.dart';
+import 'package:dental_clinic_flutter/data/cloud/r2_client.dart';
+import 'package:dental_clinic_flutter/data/license/license_state.dart' show xrayAllowedProvider;
 import 'package:dental_clinic_flutter/data/cloud/membership_transport.dart';
 import 'package:dental_clinic_flutter/data/cloud/patient_visit_view.dart';
 import 'package:dental_clinic_flutter/data/cloud/patient_appointment_preflight.dart';
@@ -15,6 +19,11 @@ import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:dental_clinic_flutter/features/patients/cloud_patient_profile.dart';
 import 'package:dental_clinic_flutter/features/patients/patient_profile_screen.dart';
 import 'package:dental_clinic_flutter/widgets/app_skeleton.dart';
+import 'package:dental_clinic_flutter/features/xrays/cold_exact_xray_action.dart';
+import 'package:dental_clinic_flutter/features/xrays/xray_store.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:image/image.dart' as img;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -663,6 +672,127 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     await tester.pumpAndSettle(const Duration(milliseconds: 100),
         EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     expect(find.byKey(const Key('pp-cold-review-committed')),findsOneWidget);
+    server.assertScopes();
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('QA exact image confirmation activates only after durable image save', (tester) async {
+    final fixture = Phase3PatientFixture();
+    final store = XrayStore(repos:fixture.repos,baseDir:fixture.directory.path,
+        uid:Phase3PatientFixture.owner,encryptionKey:'c'*64);
+    addTearDown(() {
+      store.close();
+      fixture.db.close();
+      fixture.directory.deleteSync(recursive:true);
+    });
+    fixture.repos.settings.set('app.config', {
+      'clinics':[Phase3PatientFixture.clinic],'bookingSystem':'traditional',
+    });
+    final server = _AppointmentPreviewServer();
+    addTearDown(server.finishPending);
+    final sync = SyncContext(db:fixture.db,repos:fixture.repos,
+        transport:server,isOnline:()=>true);
+    final bytes = Uint8List.fromList(img.encodeJpg(img.Image(width:16,height:16)));
+    var pickerCalls = 0;
+    var workerChecks = 0;
+    var unexpectedWorkerCalls = 0;
+    final remote = R2Client(
+      workerUrl:'https://worker.synthetic.invalid',accessToken:() async=>'synthetic',
+      httpClient:MockClient((request) async {
+        if (request.method == 'GET' &&
+            request.url.path == '/qa-exact-append/v1' &&
+            request.headers['x-tenant-id'] == Phase3PatientFixture.owner) {
+          workerChecks++;
+          return http.Response(jsonEncode({'protocol':1,'conditional_create':true}),200);
+        }
+        unexpectedWorkerCalls++;
+        return http.Response('',403);
+      }),
+    );
+    await tester.pumpWidget(ProviderScope(
+      overrides:[
+        dbDirProvider.overrideWithValue(fixture.directory.path),
+        localDbProvider.overrideWithValue(fixture.db),
+        reposProvider.overrideWithValue(fixture.repos),
+        bookingAlertsRepositoryProvider.overrideWithValue(null),
+        authProvider.overrideWith(_Auth.new),
+        membershipProvider.overrideWith(_Membership.new),
+        cloudConfigProvider.overrideWithValue(const CloudConfig(
+          supabaseUrl:'https://preview.invalid',anonKey:'test')),
+        transportProvider.overrideWithValue(server),
+        onlineProvider.overrideWith((ref)=>true),
+        syncContextProvider.overrideWithValue(sync),
+        patientExactReadOnlyPreviewProvider.overrideWithValue(true),
+        exactXrayAppendPreviewProvider.overrideWithValue(true),
+        exactXrayPickProvider.overrideWithValue(() async {
+          pickerCalls++;
+          return ('synthetic.jpg',bytes);
+        }),
+        xrayAllowedProvider.overrideWithValue(true),
+        r2ClientProvider.overrideWithValue(remote),
+        xrayStoreProvider.overrideWithValue(store),
+        // This widget acceptance is local confirmation only. Separate
+        // pipeline tests exercise actual conditional worker transport.
+        xrayUploadQueueProvider.overrideWithValue(null),
+        patientProfileHistoryFetcherProvider.overrideWithValue((_,_) async {
+          throw StateError('Exact image save must not hydrate full history');
+        }),
+      ],
+      child:const MaterialApp(home:PatientProfileScreen(
+        patientName:'Synthetic Target',patientId:'p',
+        clinic:Phase3PatientFixture.clinic,
+      )),
+    ));
+    await _waitForWidget(tester,find.text('الأشعة'),server:server);
+    await _tapVisible(tester,find.text('الأشعة'));
+    final add = find.byKey(const Key('pp-cold-xray-add'));
+    await _waitForWidget(tester,add);
+    expect(workerChecks,0);
+    expect(pickerCalls,0);
+    expect(server.registryReads,0);
+    expect(fixture.repos.xrays.getAll(),isEmpty);
+    await _tapVisible(tester,add);
+    await _waitForWidget(tester,find.byKey(const Key('pp-cold-xray-confirm')));
+    await tester.pumpAndSettle(const Duration(milliseconds:100),
+        EnginePhase.sendSemanticsUpdate,const Duration(seconds:5));
+    expect(pickerCalls,1);
+    expect(workerChecks,0);
+    expect(server.registryReads,0);
+    expect(fixture.repos.patients.getById('p'),isNull);
+    expect(fixture.repos.xrays.getAll(),isEmpty);
+    await _tapVisible(tester,find.byKey(const Key('pp-cold-xray-confirm')));
+    await _waitFor(tester,()=>server.registryReads==1,
+        'Exact image confirmed registry',server:server);
+    expect(workerChecks,1);
+    expect(fixture.repos.xrays.getAll(),isEmpty);
+    expect(ActivePatientCache(fixture.db).isActive(
+        clinicId:Phase3PatientFixture.clinic,patientId:'p'),isFalse);
+    server.waiting.complete(PatientAppointmentRegistryProof.decode({
+      'version':1,'actor':Phase3PatientFixture.owner,
+      'tenant':Phase3PatientFixture.owner,'scope':'exact_owner_registry',
+      'registry':{
+        'entity':'patients','id':'p','clinic_id':Phase3PatientFixture.clinic,
+        '_hlc':'1760000000000:0:synthetic','_origin':'synthetic',
+        '_deleted':false,'server_seq':4,'txid':3,
+        'payload':{'id':'p','name':'Synthetic Target','clinic_id':Phase3PatientFixture.clinic},
+      },
+    },actorId:Phase3PatientFixture.owner,patientId:'p',clinicId:Phase3PatientFixture.clinic));
+    await _waitForWidget(tester,find.byKey(const Key('pp-active-cached-pane')),server:server);
+    final image = fixture.repos.xrays.getAll().single;
+    expect(image['patient_id'],'p');
+    expect(image['clinic_id'],Phase3PatientFixture.clinic);
+    expect(image['upload_status'],'pending');
+    expect(image['_dirty'],1);
+    expect(store.fileBytes(image['id'] as String),isNotEmpty);
+    expect(store.localThumbnailBytes(image['id'] as String),isNotEmpty);
+    expect(find.byKey(const Key('pp-cold-xray-committed')),findsOneWidget);
+    expect(add,findsOneWidget);
+    expect(server.summaries,1);
+    expect(server.visits,0);
+    expect(server.sectionCalls,[PatientViewSection.xrays]);
+    expect(server.registryReads,1);
+    expect(unexpectedWorkerCalls,0);
     server.assertScopes();
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);

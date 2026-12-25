@@ -17,13 +17,16 @@ import '../auth/idle_lock.dart' show lockedProvider;
 import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../staff/staff_gate.dart' show staffAllowed;
 import 'finance_screen.dart' show financeRevProvider;
+import 'money_tables.dart' show MoneyTables,scopedMonthReadsProvider,scopedDebtReadsProvider;
 import 'treasury_month_summary.dart';
 import 'treasury_tables.dart';
+import 'treasury_scope_rows.dart';
+export 'treasury_scope_rows.dart';
 
-/// QA-only until the additive server RPC is deployed and real member
-/// workflows, including readable details, have passed acceptance tests.
+/// The deployed server's strict, identity-bound response proves capability.
+/// The app.config treasuryServerSummary emergency off switch is still honoured.
 final scopedTreasuryRolloutProvider = Provider<bool>((ref) =>
-    const bool.fromEnvironment('CLINIC_EXPERIMENTAL_SCOPED_TREASURY'));
+    !(const bool.fromEnvironment('CLINIC_DISABLE_SCOPED_TREASURY')));
 
 /// In sparse QA mode an unavailable scoped summary may not fall back to
 /// partial raw rows. Default/legacy replication retains the existing route.
@@ -35,28 +38,64 @@ final treasurySparseModeProvider = Provider<bool>((ref) {
   }
 });
 
-/// Known clinic members use this path even when permission renewal is
-/// pending, the network is down, or the scoped RPC is missing. They must never
-/// fall back to owner totals or cached owner configuration.
+/// Distinguish restricted cloud sessions before choosing a treasury route.
+/// Avoid initializing membership/auth merely to render a local-only screen.
 final treasuryClinicScopedModeProvider = Provider<bool>((ref) {
-  if (!ref.watch(scopedTreasuryRolloutProvider) && !ref.watch(treasurySparseModeProvider)) return false;
   try {
-    final membership=ref.watch(membershipProvider).membership;
-    if (membership!=null) {
-      return !membership.isOwner && membership.role!='admin';
-    }
-    // Unresolved cloud membership cannot fall through to the owner view.
-    return ref.watch(cloudConfigProvider)!=null;
+    if (ref.watch(cloudConfigProvider)==null) return false;
   } catch (_) {
-    try {
-      return ref.watch(cloudConfigProvider)!=null;
-    } catch (_) {
-      // The outer destination gate handles unknown cloud membership; no
-      // cloud configuration is expected in standalone/offline tests.
-      return false;
-    }
+    return false;
+  }
+  try {
+    final m=ref.watch(membershipProvider).membership;
+    return m==null || (!m.isOwner && m.role!='admin');
+  } catch (_) {
+    // Known cloud mode + unknown membership must not show account-wide money.
+    return true;
   }
 });
+
+/// A conventional (not sparse) replica can still present its old selected
+/// month/details when the new RPC is unsupported or a local write is pending.
+/// Never use the emergency all-history readers or expired permission leases.
+final scopedTreasuryLegacyClinicsProvider = Provider<Set<String>?>((ref) {
+  try {
+    if (ref.watch(treasurySparseModeProvider) ||
+        !ref.watch(scopedMonthReadsProvider) || !ref.watch(scopedDebtReadsProvider) ||
+        ref.watch(lockedProvider)) {
+      return null;
+    }
+    final auth=ref.watch(authProvider);
+    final state=ref.watch(membershipProvider);
+    final m=state.membership;
+    if (auth is! SignedIn || m==null || !m.isClinicScoped || !m.active ||
+        state.locked || state.permissionLeaseExpired || !m.permissions.finance ||
+        m.tenantId.isEmpty || ref.watch(reposProvider).db.getOwnerUid()!=auth.user.uid) {
+      return null;
+    }
+    final allowed=ref.watch(clinicsProvider).toSet();
+    if (allowed.isEmpty || !m.clinics.toSet().containsAll(allowed)) return null;
+    return allowed;
+  } catch (_) {
+    return null;
+  }
+});
+
+MoneyTables treasuryTablesInClinics(MoneyTables table,Set<String> allowed,{required LocalDb db})=>(
+  records:treasuryStoredScopeRows(db,'records',table.records,allowed),
+  prosthetics:treasuryStoredScopeRows(db,'prosthetics',table.prosthetics,allowed),
+  debts:treasuryStoredScopeRows(db,'debts',table.debts,allowed),
+);
+
+class ScopedTreasuryLegacyNotice extends StatelessWidget {
+  const ScopedTreasuryLegacyNotice({super.key,this.onVerified});
+  final VoidCallback? onVerified;
+  @override
+  Widget build(BuildContext context)=>Column(children:[
+    const Text('تفاصيل محلية للعيادات المسموحة فقط — قد تكون ناقصة. المصروفات المسندة دون المشتركة، ولا تمثل الأرقام صافي الربح أو رصيداً مؤكداً.',textAlign:TextAlign.center),
+    if(onVerified!=null) TextButton(onPressed:onVerified,child:const Text('العودة إلى الملخص الموثق')),
+  ]);
+}
 
 typedef ScopedTreasuryRequest = ({
   ScopedTreasurySummaryFetchTransport transport,
@@ -139,8 +178,9 @@ final scopedTreasuryMonthProvider = FutureProvider.autoDispose
 /// Both platforms use the same scope-only view. No raw history is registered,
 /// no consolidated net is implied, and an unavailable result isn't shown as 0.
 class ScopedTreasurySummaryView extends ConsumerWidget {
-  const ScopedTreasurySummaryView({super.key,required this.month});
+  const ScopedTreasurySummaryView({super.key,required this.month,this.onLegacyDetails});
   final String month;
+  final VoidCallback? onLegacyDetails;
   @override
   Widget build(BuildContext context,WidgetRef ref) {
     final request=ref.watch(scopedTreasuryRequestProvider(month));
@@ -182,6 +222,11 @@ class ScopedTreasurySummaryView extends ConsumerWidget {
         ),
         const SizedBox(height:8),
         const Text('ملخص العيادة فقط: المصروفات المسندة إليها دون المصروفات المشتركة. لا يمثل رصيداً أو صافي ربح، ولا يتضمن تفاصيل سجلات المرضى.',textAlign:TextAlign.center),
+        if(onLegacyDetails!=null) TextButton.icon(
+          key:const Key('treasury-scoped-local-details'),
+          onPressed:onLegacyDetails,icon:const Icon(Icons.list_alt_rounded),
+          label:const Text('عرض تفاصيل الشهر المحلية'),
+        ),
       ],
     );
   }

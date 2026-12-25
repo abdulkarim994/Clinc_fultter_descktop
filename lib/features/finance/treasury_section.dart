@@ -57,15 +57,31 @@ class TreasurySection extends ConsumerStatefulWidget {
 class _TreasurySectionState extends ConsumerState<TreasurySection> {
   /// وضع «الإجمالي» — الافتراضي «التفصيل».
   bool _totalsView = false;
+  String? _legacyMonth;
+  ScopedTreasuryRequest? _legacyRequest;
 
   @override
   Widget build(BuildContext context) {
     final month = ref.watch(selectedMonthProvider);
-    if (ref.watch(treasuryClinicScopedModeProvider)) {
-      return ScopedTreasurySummaryView(month:month);
-    }
+    final restricted=ref.watch(treasuryClinicScopedModeProvider);
     final sparse = ref.watch(treasurySparseModeProvider);
-    final request = ref.watch(treasuryServerRequestProvider(month));
+    final scopedRequest=restricted?ref.watch(scopedTreasuryRequestProvider(month)):null;
+    final scopedRemote=scopedRequest==null?null:ref.watch(scopedTreasuryMonthProvider(month));
+    final legacyScope=restricted?ref.watch(scopedTreasuryLegacyClinicsProvider):null;
+    final legacyChosen= _legacyMonth==month && _legacyRequest==scopedRequest;
+    final scopedVerified=scopedRemote?.asData?.value!=null && scopedRemote?.isLoading!=true;
+    if(restricted && (legacyScope==null || (!legacyChosen &&
+        (scopedRemote?.isLoading==true || scopedVerified)))) {
+      return ScopedTreasurySummaryView(
+        month:month,
+        onLegacyDetails:legacyScope==null?null:()=>setState((){
+          _legacyMonth=month;
+          _legacyRequest=scopedRequest;
+          _totalsView=false;
+        }),
+      );
+    }
+    final request = restricted?null:ref.watch(treasuryServerRequestProvider(month));
     final remote = request == null
         ? null
         : ref.watch(treasuryServerMonthProvider(month));
@@ -76,14 +92,15 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
       // Current month, pending local writes, scoped member, network failure,
       // or invalid response: retain the existing explicit raw-coverage path.
       ref.watch(rawMoneyMonthRequiredProvider(month));
-      final tb = ref.watch(monthMoneyTablesProvider(month));
+      final raw = ref.watch(monthMoneyTablesProvider(month));
+      final tb=legacyScope==null?raw:treasuryTablesInClinics(raw,legacyScope,db:ref.watch(reposProvider).db);
       final s = TreasurySlice(
         month,
         records: tb.records,
         prosthetics: tb.prosthetics,
         debts: tb.debts,
       );
-      final ex = ref.watch(reposProvider).expenses.monthExpenseTotals(month);
+      final ex = ref.watch(reposProvider).expenses.monthExpenseTotals(month,clinics:legacyScope);
       totals = TreasuryMonthTotals.local(
         slice: s,
         records: tb.records,
@@ -93,21 +110,21 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
     }
     final summary = totals;
     final cur = ref.watch(currencyProvider);
-    final clinics = ref.watch(clinicsProvider);
+    final clinics = legacyScope?.toList() ?? ref.watch(clinicsProvider);
     final n = formatNumber;
     final det = staffAllowed('treasury.details');
     // م168 — رؤية التحاليل لهذا الشهر: الأشهر التاريخية (حتى شهر
     // الإيقاف) تبقى ببطاقتها وقيمها، والتالية تختفي كلياً بلا فراغ.
     final cfg170 = ref.watch(appConfigProvider);
-    final triSee = triVisibleInMonth(cfg170, month);
+    final triSee = restricted || triVisibleInMonth(cfg170, month);
     // م170 — العيادات المؤرشفة ذات نشاطٍ بالشهر (صفوفها التاريخية باقية)
     // + صفوف العيادات المحذوفة من لقطاتها المجمدة (عرضٌ فقط).
     final archivedActive = [
-      for (final a in archivedClinicsOf(cfg170))
+      for (final a in restricted?const <String>[]:archivedClinicsOf(cfg170))
         if (summary.clinicTotal(a) != 0) a,
     ];
-    final frozenRows = frozenRowsForMonth(cfg170, month);
-    final frozenTot = frozenTotalsForMonth(cfg170, month);
+    final frozenRows = restricted?const <FrozenRow>[]:frozenRowsForMonth(cfg170, month);
+    final frozenTot = restricted?(cash:0,xfer:0,prosCash:0,prosXfer:0,analCash:0,analXfer:0):frozenTotalsForMonth(cfg170, month);
 
     return ListView(
       key: const Key('treasury-main'),
@@ -145,6 +162,10 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
           ],
         ),
         const SizedBox(height: 12),
+        if(restricted) ScopedTreasuryLegacyNotice(onVerified:scopedVerified?()=>setState((){
+          _legacyMonth=null;
+          _legacyRequest=null;
+        }):null),
 
         if (_totalsView || sparse)
           // ── وضع «الإجمالي»: الجدول الواحد ────────────────────────────
@@ -166,6 +187,7 @@ class _TreasurySectionState extends ConsumerState<TreasurySection> {
             dense: true,
             // م168 — إخفاء صف التحاليل للأشهر التالية للإيقاف.
             showAnal: triSee,
+            scopedClinic:legacyScope?.join("، "),
           )
         else ...[
           // ── وضع «التفصيل»: صفوف بسيطة بروح الديون ────────────────────
@@ -329,8 +351,18 @@ class _TreasuryDetailScreenState extends ConsumerState<_TreasuryDetailScreen> {
   /// المصدر المقصور نفسِه (قاعدةُ المالك: لا تُبرَّد أبداً).
   @override
   Widget build(BuildContext context) {
+    final restricted=ref.watch(treasuryClinicScopedModeProvider);
+    final legacyScope=restricted?ref.watch(scopedTreasuryLegacyClinicsProvider):null;
+    if(restricted && (legacyScope==null || (widget.sel.startsWith('c:') &&
+        !legacyScope.contains(widget.sel.substring(2))))) {
+      return Scaffold(appBar:AppBar(),body:ScopedTreasurySummaryView(month:widget.month));
+    }
+    if (ref.watch(treasurySparseModeProvider)) {
+      return Scaffold(appBar:AppBar(),body:SparseTreasuryUnavailable(month:widget.month));
+    }
     ref.watch(rawMoneyMonthRequiredProvider(widget.month));
-    final tb = ref.watch(monthMoneyTablesProvider(widget.month));
+    final raw = ref.watch(monthMoneyTablesProvider(widget.month));
+    final tb=legacyScope==null?raw:treasuryTablesInClinics(raw,legacyScope,db:ref.watch(reposProvider).db);
     final repos = ref.watch(reposProvider);
     final s = TreasurySlice(
       widget.month,
@@ -352,7 +384,7 @@ class _TreasuryDetailScreenState extends ConsumerState<_TreasuryDetailScreen> {
         : widget.sel == 'anal'
         ? monthAnalysesRows(records, month: widget.month)
         : <_JMap>[
-            for (final e in repos.expenses.getByMonth(widget.month))
+            for (final e in repos.expenses.getByMonth(widget.month,clinics:legacyScope))
               {
                 'date': e['date'],
                 'name': ('${e['title'] ?? ''}'.trim().isNotEmpty)
@@ -440,6 +472,7 @@ class _TreasuryDetailScreenState extends ConsumerState<_TreasuryDetailScreen> {
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
           children: [
             const MoneyCoverageBanner(),
+            if(restricted) const ScopedTreasuryLegacyNotice(),
             if (isClinic && _prosTab)
               TreasuryProsTable(
                 groups: prosGrouped(s, clinic, doctorPct),
@@ -469,8 +502,8 @@ class _TreasuryDetailScreenState extends ConsumerState<_TreasuryDetailScreen> {
                   // الشهر نفسِها (دَينُ التركيبة · دَينُ الدفعة · تركيبتُه الأمّ)
                   // ⇒ تُجلب بالمعرّف **من أيِّ شهر** — فالدفعةُ العابرةُ باقية
                   // (برهانُه عند [prosCaseLinkTables]). ومذكَّرةٌ بهويةِ `tb`.
-                  allDebts: _prosLinks(tb).debts,
-                  allPros: _prosLinks(tb).prosthetics,
+                  allDebts: treasuryStoredScopeRows(ref.read(reposProvider).db,'debts',_prosLinks(tb).debts,legacyScope),
+                  allPros: treasuryStoredScopeRows(ref.read(reposProvider).db,'prosthetics',_prosLinks(tb).prosthetics,legacyScope),
                   doctorPct: doctorPct,
                 ),
                 doctorPct: doctorPct,
@@ -478,6 +511,7 @@ class _TreasuryDetailScreenState extends ConsumerState<_TreasuryDetailScreen> {
                 clinic: clinic,
                 dense: true,
                 backHandle: _prosBack,
+                allowedClinics:legacyScope,
               )
             else
               TreasuryMovesTable(
@@ -486,7 +520,8 @@ class _TreasuryDetailScreenState extends ConsumerState<_TreasuryDetailScreen> {
                 rows: rows,
                 dense: true,
                 showService: isClinic,
-                originalPrint: isClinic,
+                originalPrint: isClinic && !restricted,
+                allowPrint:!restricted,
                 doctorPct: doctorPct,
               ),
           ],

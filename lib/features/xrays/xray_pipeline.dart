@@ -35,6 +35,7 @@ import '../../data/license/clinic_access.dart';
 import '../../data/sync/db_sync.dart' show getMetaValue, setMetaValue;
 import '../../data/repositories/repositories.dart';
 import 'storage_meter.dart' show StorageMeter;
+import 'exact_xray_upload.dart';
 import 'xray_store.dart';
 
 const _deletedGuardKey = 'dental_deleted_xray_keys';
@@ -280,6 +281,15 @@ class XrayPipeline {
   /// جسمُ [reconcileOne] بعد إحرازِ القفل — مفصولٌ كي يبقى `finally` واحداً
   /// لا يُنسى عند كلِّ `return` في الجسم (وفيه ستّةُ مخارج).
   Future<bool> _reconcileOneLocked(String id) async {
+    // Never route even a malformed exact preview key to the legacy
+    // name-based, fail-open upload implementation.
+    if (id.contains('/qa-exact/')) {
+      return reconcileExactXray(
+        id: id, db: db, repos: repos, store: store, remote: remote,
+        meter: meter, markSuperseded: (key) => markXraySuperseded(db, key),
+        remap: remapConfigKey,
+      );
+    }
     // إعادة قراءة الحالة الموثوقة (منع التكرار): قد يكون اكتمل في مسار آخر.
     final current = repos.xrays.getById(id);
     if (current == null || '${current['upload_status']}' != 'pending') {

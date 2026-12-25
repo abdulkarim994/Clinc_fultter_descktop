@@ -8,6 +8,7 @@ import '../appointments/appointments_tab.dart' show apptRevProvider;
 import '../appointments/cold_appointment_action.dart';
 import '../finance/finance_screen.dart' show financeRevProvider;
 import '../records/cold_review_action.dart';
+import '../xrays/cold_exact_xray_action.dart';
 import 'patients_tab.dart' show patientsRevProvider;
 
 /// Restricted QA profile after a committed mutation. The source is an exact
@@ -169,6 +170,10 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
                 Text('${row.fields['date'] ?? row.fields['created_at'] ?? row.fields['updated_at'] ?? ''}'),
                 if ('${row.fields['time'] ?? ''}'.isNotEmpty)
                   Text('${row.fields['time']}'),
+                if (row.fields['upload_status'] == 'pending')
+                  const Text('الصورة بانتظار تأكيد الرفع'),
+                if (row.fields['upload_status'] == 'uploaded')
+                  const Text('الرفع مؤكد؛ تسجيل البيانات يخضع لحالة المزامنة'),
                 if (_reader.financeAllowed && row.fields['amount'] != null)
                   Text('قيمة السجل المحلي: ${row.fields['amount']}'),
                 if (_reader.financeAllowed && row.fields['total_amount'] != null)
@@ -255,6 +260,9 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
             if (banner == 'review')
               const Text('تم حفظ المراجعة محلياً؛ راجع حالة مزامنتها في السجل.',
                   key: Key('pp-cold-review-committed')),
+            if (banner == 'xray')
+              const Text('تم حفظ الصورة محلياً؛ تأكيد تسجيلها على الخادم لم يكتمل بعد.',
+                  key: Key('pp-cold-xray-committed')),
             if ('${basic.fields['file_code'] ?? ''}'.isNotEmpty)
               Text('رقم الملف: ${basic.fields['file_code']}'),
             if ('${basic.fields['phone'] ?? ''}'.isNotEmpty)
@@ -304,6 +312,15 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
                 clinicId: _reader.clinicId,
                 isScopeCurrent: () => mounted && _reader.current,
                 onCommitted: (_) => _onAppended('appointment'),
+              ),
+            if (online && widget.allowScopedAppend && _reader.xraysAllowed &&
+                _section == ActiveLocalSection.xrays)
+              ColdExactXrayAction(
+                key: ValueKey(('active-xray',_appendCycle)),
+                actorId: _reader.ownerUid, patientId: _reader.patientId,
+                clinicId: _reader.clinicId,
+                isScopeCurrent: () => mounted && _reader.current,
+                onCommitted: (_) => _onAppended('xray'),
               ),
             if (_section != null) ..._rows(),
             const SizedBox(height: 16),

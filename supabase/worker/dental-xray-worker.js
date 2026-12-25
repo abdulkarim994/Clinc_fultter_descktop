@@ -317,7 +317,7 @@ var index_default = {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET,POST,PUT,HEAD,DELETE,OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type,Authorization,X-Patient-Name,X-File-Name,X-Tenant-Id,X-Xray-Variant",
-      "Access-Control-Expose-Headers": "X-File-Name,X-Patient-Name,X-Upload-Date,X-Thumb-Source,X-Auth-Cache,ETag,X-Bytes-Length",
+      "Access-Control-Expose-Headers": "X-File-Name,X-Patient-Name,X-Upload-Date,X-Thumb-Source,X-Auth-Cache,ETag,X-Bytes-Length,X-Content-SHA256",
     };
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: cors });
@@ -355,12 +355,24 @@ var index_default = {
       (request.headers.get("X-Xray-Variant") || "").toLowerCase() === "thumb";
 
     try {
+      // Additive, explicitly disabled-by-default exact append protocol.
+      // A distinct route prevents old workers from ignoring a new header
+      // and accidentally performing an unconditional legacy overwrite.
+      const isExactRoute = path === "/qa-exact-append/v1";
+      if (isExactRoute && (env.QA_EXACT_XRAY_APPEND !== "1" ||
+          env.QA_EXACT_XRAY_OWNER !== tenantId || userId !== tenantId || hinted !== tenantId)) {
+        return json({ error: "exact_append_unavailable" }, 403, cors);
+      }
+      if (isExactRoute && request.method === "GET") {
+        return json({ protocol: 1, conditional_create: true }, 200, cors);
+      }
+      const isExactUpload = isExactRoute && request.method === "PUT";
       const isUploadRoute =
         (request.method === "POST" || request.method === "PUT") && path === "/upload";
       const isPutImageRoute =
         request.method === "PUT" && path.startsWith("/image/");
 
-      if (isUploadRoute || isPutImageRoute) {
+      if (isUploadRoute || isPutImageRoute || isExactUpload) {
         const declared = Number(request.headers.get("Content-Length") || "0");
         if (Number.isFinite(declared) && declared > MAX_BYTES) {
           return json({ error: "File too large (max 5MB)" }, 413, cors);
@@ -383,6 +395,15 @@ var index_default = {
           relKey = `${patientName}/${fileName}`;
         }
 
+        const exactName = /^qa-exact-v1-[a-z0-9][a-z0-9-]{15,37}-[a-f0-9]{64}\.jpg$/;
+        // Legacy routes must not bypass the conditional-create protection.
+        if (fileName.startsWith("qa-exact-v1-") && !isExactUpload) {
+          return json({ error: "exact_append_route_required" }, 403, cors);
+        }
+        if (isExactUpload && (!/^[a-f0-9]{16}$/.test(patientName) ||
+            !exactName.test(fileName))) {
+          return json({ error: "bad_exact_append_key" }, 400, cors);
+        }
         const body = await request.arrayBuffer();
         if (body.byteLength > MAX_BYTES) {
           return json({ error: "File too large (max 5MB)" }, 413, cors);
@@ -396,9 +417,23 @@ var index_default = {
           ? `${tenantId}/thumb/${relKey}`
           : `${tenantId}/full/${relKey}`;
         const contentType = request.headers.get("Content-Type") || "image/jpeg";
+        const digest = isExactUpload
+          ? await crypto.subtle.digest("SHA-256", body) : null;
+        const digestHex = digest
+          ? Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("")
+          : "";
+        if (isExactUpload && !isThumbVariant &&
+            !fileName.endsWith(`-${digestHex}.jpg`)) {
+          return json({ error: "exact_append_digest_mismatch" }, 400, cors);
+        }
         const putRes = await env.XRAY_BUCKET.put(key, body, {
+          ...(isExactUpload ? {
+            onlyIf: new Headers({ "If-None-Match": "*" }),
+            sha256: digest,
+          } : {}),
           httpMetadata: { contentType },
           customMetadata: {
+            ...(isExactUpload ? { exactProtocol: "1", contentSha256: digestHex } : {}),
             patientName,
             fileName,
             userId,
@@ -407,12 +442,16 @@ var index_default = {
             uploadDate: new Date().toISOString().substring(0, 10),
           },
         });
+        if (isExactUpload && !putRes) {
+          return json({ error: "exact_append_exists", protocol: 1 }, 412, cors);
+        }
         const etag = String(putRes?.etag || putRes?.httpEtag || "").replace(/^"|"$/g, "");
         const size = typeof putRes?.size === "number" ? putRes.size : body.byteLength;
         return json(
           {
             ok: true,
             success: true,
+            ...(isExactUpload ? { protocol: 1, sha256: digestHex } : {}),
             variant,
             key,
             size,
@@ -502,6 +541,9 @@ var index_default = {
             ...(etag ? { ETag: etag } : {}),
             "Content-Length": String(obj.size ?? 0),
             "X-Bytes-Length": String(obj.size ?? 0),
+            ...(obj.customMetadata?.exactProtocol === "1" &&
+                /^[a-f0-9]{64}$/.test(obj.customMetadata?.contentSha256 || "")
+              ? { "X-Content-SHA256": obj.customMetadata.contentSha256 } : {}),
           },
         });
       }

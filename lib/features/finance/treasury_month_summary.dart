@@ -194,14 +194,16 @@ typedef TreasurySummaryRequest = ({
   LocalDb db,
 });
 
-/// Historical owner summaries only. Current-month and member screens keep
-/// the existing pending-aware local path. A config flag is an emergency off
+/// Historical owner summaries and the sparse-mode hot month only. Conventional
+/// current-month screens retain the existing pending-aware local path. A config flag is an emergency off
 /// switch, not an opt-in prerequisite for the verified owner contract.
 final treasuryServerRequestProvider = Provider.autoDispose
     .family<TreasurySummaryRequest?, String>((ref, month) {
       try {
+        final current=getCurrentDate().substring(0,7);
         if (!RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(month) ||
-            month.compareTo(getCurrentDate().substring(0, 7)) >= 0) {
+            month.compareTo(current)>0 ||
+            (month==current && !ref.watch(sparseReplicationProvider))) {
           return null;
         }
         final cfg = ref.watch(appConfigProvider)['treasuryServerSummary'];

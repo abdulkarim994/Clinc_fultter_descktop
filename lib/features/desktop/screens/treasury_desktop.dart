@@ -89,6 +89,8 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
 
   /// تجاوز محلي لوضع العرض — null = اتبع المحفوظ (الافتراضي: التفصيل).
   bool? _totalsView;
+  String? _legacyMonth;
+  ScopedTreasuryRequest? _legacyRequest;
 
   /// م260/ب-1 — المصدرُ المذكَّر بدل ستِّ قراءاتٍ كاملةٍ لكلِّ إعادةِ رسم.
   ///
@@ -108,16 +110,33 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
   @override
   Widget build(BuildContext context) {
     final month = ref.watch(selectedMonthProvider);
-    if (ref.watch(treasuryClinicScopedModeProvider)) {
-      return ScopedTreasurySummaryView(month:month);
-    }
+    final restricted=ref.watch(treasuryClinicScopedModeProvider);
     final sparse = ref.watch(treasurySparseModeProvider);
+    final scopedRequest=restricted?ref.watch(scopedTreasuryRequestProvider(month)):null;
+    final scopedRemote=scopedRequest==null?null:ref.watch(scopedTreasuryMonthProvider(month));
+    final legacyScope=restricted?ref.watch(scopedTreasuryLegacyClinicsProvider):null;
+    final legacyChosen=_legacyMonth==month && _legacyRequest==scopedRequest;
+    final scopedVerified=scopedRemote?.asData?.value!=null && scopedRemote?.isLoading!=true;
+    if(restricted && (legacyScope==null || (!legacyChosen &&
+        (scopedRemote?.isLoading==true || scopedVerified)))) {
+      return ScopedTreasurySummaryView(
+        month:month,
+        onLegacyDetails:legacyScope==null?null:()=>setState((){
+          _legacyMonth=month;
+          _legacyRequest=scopedRequest;
+          _sel=null;
+          _totalsView=false;
+        }),
+      );
+    }
     final cfg170 = ref.watch(appConfigProvider);
-    final triSee = triVisibleInMonth(cfg170, month);
-    final effSel = (_sel == 'anal' && !triSee) ? null : _sel;
+    final triSee = restricted || triVisibleInMonth(cfg170, month);
+    final invalidScopedSel=legacyScope!=null && (_sel?.startsWith('c:')??false) &&
+        !legacyScope.contains(_sel!.substring(2));
+    final effSel = invalidScopedSel || (_sel == 'anal' && !triSee) ? null : _sel;
     final saved = ref.watch(desktopPrefsProvider)[_kViewKey];
     final totalsView = sparse || (_totalsView ?? (saved is bool ? saved : false));
-    final request = ref.watch(treasuryServerRequestProvider(month));
+    final request = restricted?null:ref.watch(treasuryServerRequestProvider(month));
     final remote = request == null
         ? null
         : ref.watch(treasuryServerMonthProvider(month));
@@ -130,7 +149,8 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
     // pane (or explicit fallback) registers demand for the exact month.
     if (totals == null || (!totalsView && effSel != null)) {
       ref.watch(rawMoneyMonthRequiredProvider(month));
-      final monthTables = ref.watch(monthMoneyTablesProvider(month));
+      final raw = ref.watch(monthMoneyTablesProvider(month));
+      final monthTables=legacyScope==null?raw:treasuryTablesInClinics(raw,legacyScope,db:ref.watch(reposProvider).db);
       tb = monthTables;
       s = TreasurySlice(
         month,
@@ -139,7 +159,7 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
         debts: monthTables.debts,
       );
       if (totals == null) {
-        final ex = ref.watch(reposProvider).expenses.monthExpenseTotals(month);
+        final ex = ref.watch(reposProvider).expenses.monthExpenseTotals(month,clinics:legacyScope);
         totals = TreasuryMonthTotals.local(
           slice: s,
           records: monthTables.records,
@@ -150,15 +170,15 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
     }
     final summary = totals;
     final cur = ref.watch(currencyProvider);
-    final clinics = ref.watch(clinicsProvider);
+    final clinics = legacyScope?.toList() ?? ref.watch(clinicsProvider);
     final n = formatNumber;
     final det = staffAllowed('treasury.details');
     final archivedActive = [
-      for (final a in archivedClinicsOf(cfg170))
+      for (final a in restricted?const <String>[]:archivedClinicsOf(cfg170))
         if (summary.clinicTotal(a) != 0) a,
     ];
-    final frozenRows = frozenRowsForMonth(cfg170, month);
-    final frozenTot = frozenTotalsForMonth(cfg170, month);
+    final frozenRows = restricted?const <FrozenRow>[]:frozenRowsForMonth(cfg170, month);
+    final frozenTot = restricted?(cash:0,xfer:0,prosCash:0,prosXfer:0,analCash:0,analXfer:0):frozenTotalsForMonth(cfg170, month);
 
     // ── الرأس: العنوان + مبدّل التفصيل/الإجمالي ──────────────────────────
     final headerRow = Padding(
@@ -202,7 +222,14 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
     final header = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
-      children: [headerRow, const MoneyCoverageBanner()],
+      children: [
+        headerRow,const MoneyCoverageBanner(),
+        if(restricted) ScopedTreasuryLegacyNotice(onVerified:scopedVerified?()=>setState((){
+          _legacyMonth=null;
+          _legacyRequest=null;
+          _sel=null;
+        }):null),
+      ],
     );
 
     // ── وضع «الإجمالي»: جدول واحد بعرضٍ مريح ─────────────────────────────
@@ -234,6 +261,7 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
                     det: det,
                     // م168 — إخفاء صف التحاليل للأشهر التالية للإيقاف.
                     showAnal: triSee,
+                    scopedClinic:legacyScope?.join("، "),
                   ),
                 ),
               ),
@@ -333,7 +361,7 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
           ? null
           : KeyedSubtree(
               key: ValueKey('tr2-detail-$effSel-$_prosTab'),
-              child: _detail(s!, tb!, cur, effSel),
+              child: _detail(s!, tb!, cur, effSel,legacyScope),
             ),
     );
   }
@@ -372,7 +400,7 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
   // ── لوح التفصيل ───────────────────────────────────────────────────────
 
   // م168 — البند المعروض يُمرَّر صراحةً (effSel) بدل قراءة _sel مباشرة.
-  Widget _detail(TreasurySlice s, MoneyTables tb, String cur, String sel) {
+  Widget _detail(TreasurySlice s, MoneyTables tb, String cur, String sel,Set<String>? legacyScope) {
     final records = tb.records;
     final isClinic = sel.startsWith('c:');
     final clinic = isClinic ? sel.substring(2) : '';
@@ -388,7 +416,7 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
         ? monthAnalysesRows(records, month: s.month)
         : <_JMap>[
             for (final e
-                in ref.watch(reposProvider).expenses.getByMonth(s.month))
+                in ref.watch(reposProvider).expenses.getByMonth(s.month,clinics:legacyScope))
               {
                 'date': e['date'],
                 'name': ('${e['title'] ?? ''}'.trim().isNotEmpty)
@@ -502,13 +530,14 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
               // م260/ب-1 — من المصدر المذكَّر لا قراءتين كاملتين.
               // م470 — وبالروابط لا بالتاريخ كلِّه: توأمُ الهاتف حرفياً
               // (§17-٣)، والبرهانُ عند [prosCaseLinkTables].
-              allDebts: _prosLinks(tb).debts,
-              allPros: _prosLinks(tb).prosthetics,
+              allDebts: treasuryStoredScopeRows(ref.read(reposProvider).db,'debts',_prosLinks(tb).debts,legacyScope),
+              allPros: treasuryStoredScopeRows(ref.read(reposProvider).db,'prosthetics',_prosLinks(tb).prosthetics,legacyScope),
               doctorPct: doctorPct,
             ),
             doctorPct: doctorPct,
             month: s.month,
             clinic: clinic,
+            allowedClinics:legacyScope,
           );
         }
         return TreasuryMovesTable(
@@ -516,7 +545,8 @@ class _DesktopTreasuryScreenState extends ConsumerState<DesktopTreasuryScreen> {
           subtitle: s.month,
           rows: rows,
           showService: isClinic,
-          originalPrint: isClinic,
+          originalPrint: isClinic && legacyScope==null,
+          allowPrint:legacyScope==null,
           doctorPct: doctorPct,
         );
       },

@@ -28,7 +28,7 @@ class ColdExactXrayIntent {
   String get temporaryKey => 'xray/$actorId/qa-exact/$mutationId.jpg';
 
   void validate() {
-    if (!RegExp(r'^[a-z0-9][a-z0-9-]{15,95}$').hasMatch(mutationId) ||
+    if (!RegExp(r'^[a-z0-9][a-z0-9-]{15,37}$').hasMatch(mutationId) ||
         !RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(actorId) ||
         patientId.trim().isEmpty || patientId.trim() != patientId ||
         clinicId.trim().isEmpty || clinicId.trim() != clinicId ||
@@ -72,7 +72,8 @@ Future<ColdExactXrayCommit> submitColdExactXray({
     if (!current()) throw StateError('Exact X-ray scope changed');
   }
   requireCurrent();
-  final rawDigest = sha256.convert(bytes).toString();
+  final selected = Uint8List.fromList(bytes);
+  final rawDigest = sha256.convert(selected).toString();
   final id = intent.temporaryKey;
   final receiptKey = 'qa.exact.xray.receipt.v1.${jsonEncode([intent.actorId, intent.mutationId])}';
   final receiptValue = jsonEncode({
@@ -117,9 +118,10 @@ Future<ColdExactXrayCommit> submitColdExactXray({
       proof.row.clinicId != intent.clinicId) {
     throw StateError('Exact X-ray registry proof mismatch');
   }
-  final image = await store.prepareExactXray(bytes);
+  final image = await store.prepareExactXray(selected);
   requireCurrent();
-  if (!meter.check(image.full.length).allowed) {
+  if (image.full.length > 5 * 1024 * 1024 ||
+      !meter.check(image.full.length).allowed) {
     throw StateError('Storage quota unavailable');
   }
   // Recheck the same stable intent after asynchronous preparation.

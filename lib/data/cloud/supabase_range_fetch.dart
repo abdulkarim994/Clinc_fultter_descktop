@@ -26,6 +26,7 @@ import '../sync/range_fetch.dart'
         AnalysisIncomeFetchTransport;
 import '../sync/transport.dart' show PullRow;
 import 'treasury_summary_transport.dart';
+import 'scoped_calendar_page.dart';
 import 'supabase_transport.dart'
     show SupabaseTransport, TransportException, isMissingRpcFunction;
 
@@ -35,7 +36,8 @@ class SupabaseEntityRangeFetch
         DebtReferenceFetchTransport,
         AnalysisIncomeFetchTransport,
         TreasurySummaryFetchTransport,
-        ScopedTreasurySummaryFetchTransport {
+        ScopedTreasurySummaryFetchTransport,
+        ScopedCalendarTransport {
   SupabaseEntityRangeFetch(this.transport, {http.Client? httpClient})
     : _http = httpClient ?? http.Client();
 
@@ -93,6 +95,10 @@ class SupabaseEntityRangeFetch
     }
     return body.isEmpty ? null : jsonDecode(body);
   }
+
+  @override
+  Future<ScopedCalendarPage> fetchScopedCalendarPage(ScopedCalendarRequest request) async =>
+      ScopedCalendarPage.decode(await _rpc(scopedCalendarRpc, request.parameters), request);
 
   @override
   Future<Object?> fetchTreasuryMonthSummary(String month) =>

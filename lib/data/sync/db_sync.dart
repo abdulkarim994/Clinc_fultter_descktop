@@ -70,8 +70,20 @@ bool _canUseDirtyIndex(LocalDb db, String table) {
   return false;
 }
 
+/// Exact temporary image metadata is local-only until both deterministic R2
+/// objects have been proven and a separate final row is created. This
+/// predicate is deliberately independent of rollout flags, owner, and syntax
+/// validity, so an interrupted/old account cannot fall back to generic push.
+bool isExactTemporaryXrayRow(Row row) =>
+    '${row['id'] ?? ''}'.contains('/qa-exact/') ||
+    '${row['file_key'] ?? ''}'.contains('/qa-exact/');
+
 /// All dirty rows for a table, INCLUDING tombstones (merged rows).
-List<Row> getDirtyRows(LocalDb db, String table) {
+/// Sign-out/repair inventory uses the default and therefore still sees
+/// unsent image changes. Metadata push may omit local-only image operations.
+List<Row> getDirtyRows(LocalDb db, String table, {
+  bool forMetadataPush = false,
+}) {
   List<Row> rows;
   try {
     rows = _canUseDirtyIndex(db, table)
@@ -80,10 +92,19 @@ List<Row> getDirtyRows(LocalDb db, String table) {
   } catch (_) {
     return const [];
   }
-  return [
-    for (final r in rows)
-      if (isDirty(mergeRow(r))) mergeRow(r)!,
-  ];
+  final result = <Row>[];
+  for (final r in rows) {
+    final merged = mergeRow(r)!;
+    if (!isDirty(merged)) continue;
+    // Check authoritative columns BEFORE considering blob aliases, as well
+    // as the merged wire row. An old/malformed JSON alias cannot bypass it.
+    if (forMetadataPush && table == 'xrays' &&
+        (isExactTemporaryXrayRow(r) || isExactTemporaryXrayRow(merged))) {
+      continue;
+    }
+    result.add(merged);
+  }
+  return result;
 }
 
 /// Count dirty rows across a set of tables (status badge).

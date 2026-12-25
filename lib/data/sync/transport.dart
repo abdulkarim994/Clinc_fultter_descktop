@@ -446,6 +446,17 @@ abstract interface class ScopedPatientSearchTransport {
   });
 }
 
+/// Sparse-only positive exact recorded debt directory; not a complete balance.
+abstract interface class ExactDebtPatientDirectoryTransport {
+  Future<PatientSearchResult> listExactDebtPatients({
+    required String? clinic,
+    required Set<String>? allowedClinics,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
+  });
+}
+
 /// Separate read-only directory: never sends a patient payload or merges rows.
 abstract interface class ThinPatientDirectoryTransport {
   Future<PatientSearchResult> listThinPatients({

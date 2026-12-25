@@ -104,9 +104,9 @@ void main() {
       // لا تُؤخذان من جداولِ الشهر المقصورة.
       for (final f in [_treasuryMobile, _treasuryDesktop]) {
         final code = liveCode(f);
-        expect(code.contains('allPros: _prosLinks(tb).prosthetics'), isTrue,
+        expect(code.contains('_prosLinks(tb).prosthetics') && code.contains('treasuryStoredScopeRows('), isTrue,
             reason: '$f — `allPros` يجب أن تكون روابطَ كاملة');
-        expect(code.contains('allDebts: _prosLinks(tb).debts'), isTrue,
+        expect(code.contains('_prosLinks(tb).debts') && code.contains('treasuryStoredScopeRows('), isTrue,
             reason: '$f — `allDebts` يجب أن تكون روابطَ كاملة');
         for (final bad in ['allPros: tb.prosthetics', 'allDebts: tb.debts']) {
           expect(code.contains(bad), isFalse,
