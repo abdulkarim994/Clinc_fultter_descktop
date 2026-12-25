@@ -5462,16 +5462,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   key: const Key('sync-now'),
-                  onPressed: () async {
-                    await ref.read(syncUiProvider.notifier).manualSync();
-                    _snack('اكتملت المزامنة');
-                  },
+                  onPressed: ref.watch(syncUiProvider.select((s) => s.syncing))
+                      ? null
+                      : () async {
+                          final result = await ref.read(syncUiProvider.notifier).manualSync();
+                          if (!mounted || result.status == 'stopped') return;
+                          _snack(syncUiText(
+                            ref.read(syncUiProvider),
+                            ref.read(netPhaseProvider),
+                          ));
+                        },
                   icon: const Icon(Icons.sync_rounded, size: 15),
                   label: const Text(
                     'مزامنة الآن',
                     style: TextStyle(fontSize: 12),
                   ),
                 ),
+              ),
+              Text(
+                syncUiText(ref.watch(syncUiProvider), ref.watch(netPhaseProvider)),
+                key: const Key('sync-now-status'),
+                style: TextStyle(fontSize: 11, color: GlassColors.of(context).mut),
               ),
             ],
           ),

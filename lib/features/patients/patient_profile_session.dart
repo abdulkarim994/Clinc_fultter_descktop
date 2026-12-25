@@ -204,6 +204,22 @@ class PatientProfileSession extends ChangeNotifier {
     unawaited(_loadHistory(scopeAtStart, generationAtStart));
   }
 
+  /// Retry a failed source read without restarting the screen or local
+  /// snapshot. A successfully capped response needs pagination, not another
+  /// identical request. Never launch a second in-flight source read.
+  bool get canRetryHistory =>
+      !_disposed &&
+      !_isHistoryLoading &&
+      (_historyError != null || _historyOutcome?.ok == false);
+
+  void retryHistory() {
+    if (!canRetryHistory) return;
+    _historyStarted = false;
+    _historyError = null;
+    _historyOutcome = null;
+    startHistoryAfterFirstFrame();
+  }
+
   Future<void> _loadHistory(
     PatientReadScope scopeAtStart,
     int generationAtStart,

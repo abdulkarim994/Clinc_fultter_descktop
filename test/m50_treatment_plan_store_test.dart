@@ -76,6 +76,29 @@ void main() {
     }
   }
 
+  test('header preview matches migration but performs no writes or resurrection', () {
+    final base = a.plans.add('مريض تجريبي', 'عيادة', 'مرحلة قديمة');
+    const name = 'مريض تجريبي';
+    const clinic = 'عيادة';
+    const phone = '0910000000';
+    const config = {
+      'treatmentPlans': {
+        'مريض تجريبي|عيادة': [
+          {'id': 'legacy-stage', 'desc': 'مرحلة تراثية', 'done': true},
+          {'id': 'deleted-stage', 'desc': 'محذوفة'},
+        ],
+      },
+    };
+    // Explicit tombstone at the target prevents a legacy resurrection.
+    a.plans.remove(name, clinic, 'deleted-stage', phone: phone);
+    final before = a.db.query('SELECT total_changes() AS n').single['n'];
+    final preview = a.plans.preview(name, clinic, phone: phone, legacyConfig: config);
+    expect(a.db.query('SELECT total_changes() AS n').single['n'], before);
+    expect(preview.map((s) => s.id).toSet(), {base.id, 'legacy-stage'});
+    final real = a.plans.read(name, clinic, phone: phone, legacyConfig: config);
+    expect(preview.map((s) => s.toJson()).toList(), real.map((s) => s.toJson()).toList());
+  });
+
   test('إضافة مرحلة من كل جهاز: الاثنتان تظهران على الجهازين', () async {
     a.plans.add('سالم', 'الصفوة', 'تنظيف');
     await settle();

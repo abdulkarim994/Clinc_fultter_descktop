@@ -19,14 +19,16 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-import '../sync/range_fetch.dart' show EntityRangeFetchTransport;
+import '../sync/range_fetch.dart'
+    show EntityRangeFetchTransport, DebtReferenceFetchTransport;
 import '../sync/transport.dart' show PullRow;
 import 'supabase_transport.dart'
     show SupabaseTransport, TransportException, isMissingRpcFunction;
 
-class SupabaseEntityRangeFetch implements EntityRangeFetchTransport {
+class SupabaseEntityRangeFetch
+    implements EntityRangeFetchTransport, DebtReferenceFetchTransport {
   SupabaseEntityRangeFetch(this.transport, {http.Client? httpClient})
-      : _http = httpClient ?? http.Client();
+    : _http = httpClient ?? http.Client();
 
   final SupabaseTransport transport;
   final http.Client _http;
@@ -41,7 +43,11 @@ class SupabaseEntityRangeFetch implements EntityRangeFetchTransport {
   static String? _exclusiveTo(String to) {
     final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(to);
     if (m == null) return null;
-    final d = DateTime.utc(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
+    final d = DateTime.utc(
+      int.parse(m[1]!),
+      int.parse(m[2]!),
+      int.parse(m[3]!),
+    );
     final n = d.add(const Duration(days: 1));
     String two(int v) => v.toString().padLeft(2, '0');
     return '${n.year.toString().padLeft(4, '0')}-${two(n.month)}-${two(n.day)}';
@@ -119,6 +125,30 @@ class SupabaseEntityRangeFetch implements EntityRangeFetchTransport {
       'p_after_id': afterId,
       'p_limit': limit,
     });
+    return _pullRows(data);
+  }
+
+  @override
+  Future<List<PullRow>> fetchDebtReferences({
+    required List<String> debtIds,
+    required List<String> prostheticIds,
+    String? afterId,
+    int limit = 200,
+  }) async {
+    final data = await _rpc('fetch_money_debt_references', {
+      'p_debt_ids': debtIds,
+      'p_prosthetic_ids': prostheticIds,
+      'p_after_id': afterId,
+      'p_limit': limit,
+    });
+    // Null or malformed envelopes are not a certified empty lookup.
+    if (data is! List || data.any((row) => row is! Map)) {
+      throw TransportException('invalid_debt_reference_page');
+    }
+    return _pullRows(data);
+  }
+
+  List<PullRow> _pullRows(Object? data) {
     // نفسُ تطبيع `SupabaseTransport._toPullRows` (شكلُ `SETOF sync_rows`).
     final found = (data as List? ?? const []).whereType<Map>();
     return [
@@ -132,7 +162,9 @@ class SupabaseEntityRangeFetch implements EntityRangeFetchTransport {
           clinicId: r['clinic_id'],
           hlc: r['_hlc'] as String?,
           deleted:
-              r['_deleted'] == true || r['_deleted'] == 1 || r['_deleted'] == 't',
+              r['_deleted'] == true ||
+              r['_deleted'] == 1 ||
+              r['_deleted'] == 't',
           origin: r['_origin'] as String?,
           serverSeq: (r['server_seq'] as num?)?.toInt() ?? 0,
           txid: (r['txid'] as num?)?.toInt() ?? 0,

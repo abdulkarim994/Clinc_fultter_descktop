@@ -276,6 +276,21 @@ class PatientSearchSession extends ChangeNotifier {
     await _drive(t, usedPages: _initialPages);
   }
 
+  /// Screen scroll listeners share the same guarded continuation as the
+  /// manual button. An initial debounce/failure must not widen the budget.
+  void loadMoreNearEnd(double extentAfter) {
+    if (extentAfter > 240 ||
+        _query.isEmpty ||
+        loadingFirstPage ||
+        _disposed ||
+        _busy ||
+        failure != null ||
+        !hasMore) {
+      return;
+    }
+    unawaited(loadMore());
+  }
+
   Future<void> loadMore() async {
     if (_refreshScope()) {
       await _drive(_token, usedPages: _initialPages);

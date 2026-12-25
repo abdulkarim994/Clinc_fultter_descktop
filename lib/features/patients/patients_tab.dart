@@ -803,6 +803,12 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
   /// كانا يُسألان **فقط عند الغياب المحليّ التامّ** فيُخفيان مريضاً سحابياً
   /// متى وُجد سميٌّ محليٌّ واحد، ويبتلعان الأخطاءَ فيقولان «لا نتائج» أوفلاين.
   late final PatientSearchSession _session;
+  final _searchScroll = ScrollController();
+
+  void _onSearchScroll() {
+    if (!_searchScroll.hasClients || searchCtl.text.trim().isEmpty) return;
+    _session.loadMoreNearEnd(_searchScroll.position.extentAfter);
+  }
 
   // Legacy intent is caller-owned and advances before the next child frame.
   // The route reader below is ref-free; restored text never revives a token.
@@ -848,6 +854,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
       if (mounted && next != _appliedQuery) _legacyIntentGeneration++;
     });
     _session = createAppPatientSearchSession(ref, filterKey: () => phoneMode);
+    _searchScroll.addListener(_onSearchScroll);
     // بحثٌ مبذورٌ من الخارج (goPatient) قبل فتح التبويب.
     if (_appliedQuery.trim().isNotEmpty) _session.setQuery(_appliedQuery);
   }
@@ -858,6 +865,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     _legacySeedSubscription?.close();
     searchCtl.removeListener(_onLegacyTextChanged);
     _searchDebounce?.cancel();
+    _searchScroll.dispose();
     _session.dispose();
     searchFocus.dispose();
     searchCtl.dispose();
@@ -904,6 +912,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     // Canonical identity results come only from the thin, paged session.
 
     return ListView(
+      controller: _searchScroll,
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 90),
       children: [
         // ── v56 — البحث الشامل **فوق** الشبكة بهوية بحث الديون
@@ -1435,8 +1444,13 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   bool _hasMore = false;
 
   void _onListScroll() {
-    if (!_hasMore || !_listCtl.hasClients) return;
+    if (!_listCtl.hasClients) return;
     final pos = _listCtl.position;
+    if (searchCtl.text.trim().isNotEmpty && !_richSearchMode) {
+      _session.loadMoreNearEnd(pos.extentAfter);
+      return;
+    }
+    if (!_hasMore) return;
     // 🔴 والتوسيعُ **قبل** بلوغِ القاع بشاشةٍ تقريباً، فلا يرى المالكُ وقفةً.
     if (pos.pixels < pos.maxScrollExtent - 600) return;
     setState(() => _pageOffset += kClinicPageSize);

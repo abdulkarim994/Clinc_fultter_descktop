@@ -421,12 +421,15 @@ final moneyCloseTransportProvider = Provider<MoneyCloseTransport?>((ref) {
   final auth = ref.watch(supabaseAuthProvider);
   final session = ref.watch(authProvider);
   if (cfg == null || auth == null || session is! SignedIn) return null;
-  return MoneyCloseTransport(
+  final transport = MoneyCloseTransport(
     baseUrl: cfg.supabaseUrl,
     anonKey: cfg.anonKey,
     accessToken: auth.validAccessToken,
+    expectedUserId: session.user.uid,
     onUnauthorized: auth.forceRefresh,
   );
+  ref.onDispose(transport.close);
+  return transport;
 });
 
 final bookingAlertsRepositoryProvider = Provider<BookingAlertsRepository?>(
@@ -1487,48 +1490,122 @@ void kickPresenceSync(dynamic ref) {
 typedef SyncActivity = ({int rows, bool active, int merged});
 
 /// R4 — تقدّمُ التمهيد الأول (null خارجه). يغذّي شريط «جارٍ تجهيز بياناتك».
-final bootstrapProgressProvider = StateProvider<BootstrapProgress?>(
-  (ref) => null,
-);
+final bootstrapProgressProvider = StateProvider<BootstrapProgress?>((ref) {
+  ref.watch(accountEpochProvider);
+  return null;
+});
 
-final syncActivityProvider = StateProvider<SyncActivity>(
-  (ref) => (rows: 0, active: false, merged: 0),
-);
+final syncActivityProvider = StateProvider<SyncActivity>((ref) {
+  // A stopped/retired account may have no terminal event. Never show its
+  // previous progress or count in the next account.
+  ref.watch(accountEpochProvider);
+  return (rows: 0, active: false, merged: 0);
+});
 
-/// حالة مزامنة حية للواجهة (عداد المعلق + جارية الآن).
+/// حالة مزامنة حية مستمدة من نبضات المحرك، لا من مجرد ضغط زر.
 class SyncUiState {
-  const SyncUiState({this.syncing = false, this.pending = 0, this.lastOk});
+  const SyncUiState({
+    this.syncing = false,
+    this.pending = 0,
+    this.quarantined = 0,
+    this.lastOk,
+    this.status,
+  });
 
   final bool syncing;
   final int pending;
+  final int quarantined;
   final DateTime? lastOk;
+  final String? status;
+
+  factory SyncUiState.fromStatus(EngineStatus s, {String? terminal}) {
+    final phase = terminal ?? s.phase;
+    return SyncUiState(
+      syncing: terminal == null &&
+          (phase == 'start' || phase == 'running' || phase == 'bootstrap'),
+      pending: s.pending,
+      quarantined: s.quarantined,
+      lastOk: s.lastSyncTs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(s.lastSyncTs!),
+      status: phase,
+    );
+  }
+}
+
+/// No success text for queued or quarantined changes, no spinner for backoff.
+String syncUiText(SyncUiState value, NetPhase network) {
+  if (value.syncing) return 'جارٍ مزامنة التغييرات';
+  if (network == NetPhase.offline || value.status == 'offline') {
+    return 'لا يوجد اتصال بالإنترنت';
+  }
+  if (value.quarantined > 0 || value.status == 'error' ||
+      value.status == 'revoked') {
+    return 'تعذر مزامنة بعض التغييرات';
+  }
+  if (value.pending > 0) return 'تغييرات بانتظار الإرسال (${value.pending})';
+  if (value.status == 'complete' || value.status == 'ok') {
+    return 'تمت المزامنة';
+  }
+  return 'المزامنة بانتظار التشغيل';
 }
 
 class SyncUiController extends Notifier<SyncUiState> {
-  @override
-  SyncUiState build() => const SyncUiState();
+  Future<CycleResult>? _manualFlight;
+  SyncEngine? _manualEngine;
 
-  Future<void> manualSync() async {
+  @override
+  SyncUiState build() {
+    final engine = ref.watch(syncEngineProvider);
+    _manualFlight = null;
+    _manualEngine = null;
+    void onStatus(EngineStatus s) {
+      if (ref.mounted && identical(ref.read(syncEngineProvider), engine) &&
+          !engine.ctx.isStaleEpoch) {
+        state = SyncUiState.fromStatus(s);
+      }
+    }
+    engine.statusListeners.add(onStatus);
+    ref.onDispose(() => engine.statusListeners.remove(onStatus));
+    return SyncUiState.fromStatus(engine.getEngineStatus());
+  }
+
+  Future<CycleResult> manualSync() {
     final engine = ref.read(syncEngineProvider);
-    state = SyncUiState(
-      syncing: true,
-      pending: state.pending,
-      lastOk: state.lastOk,
+    final existing = _manualFlight;
+    if (existing != null && identical(_manualEngine, engine)) return existing;
+    _manualEngine = engine;
+    final future = _runManual(engine);
+    _manualFlight = future;
+    return future.whenComplete(() {
+      if (identical(_manualFlight, future)) {
+        _manualFlight = null;
+        _manualEngine = null;
+      }
+    });
+  }
+
+  Future<CycleResult> _runManual(SyncEngine engine) async {
+    final epoch = currentAccountEpoch;
+    bool current() => ref.mounted &&
+        epoch == currentAccountEpoch &&
+        identical(ref.read(syncEngineProvider), engine) &&
+        !engine.ctx.isStaleEpoch;
+
+    final result = await engine.syncNow();
+    if (!current()) return const CycleResult(
+      ok: false, status: 'stopped', pushed: 0, merged: 0,
     );
-    final r = await engine.syncNow();
-    // في الوضع السحابي: تصريف صور الأشعة بعد الدورة عبر الطابور أحادي
-    // الرحلة (م24) — نداء متزامن مع المؤقت/عودة الاتصال يتشارك التشغيلة
-    // نفسها فلا رفع مزدوجاً. أفضل جهد — لا يفشل المزامنة نفسها.
+    state = SyncUiState.fromStatus(engine.getEngineStatus(), terminal: result.status);
+    // Images have their own queue and do not keep the database-sync spinner
+    // active after the real cycle has ended.
     try {
       await ref.read(xrayUploadQueueProvider)?.drainNow();
-    } catch (_) {
-      /* أفضل جهد */
-    }
-    state = SyncUiState(
-      syncing: false,
-      pending: engine.getEngineStatus().pending,
-      lastOk: r.ok ? DateTime.now() : state.lastOk,
+    } catch (_) {/* أفضل جهد */}
+    if (!current()) return const CycleResult(
+      ok: false, status: 'stopped', pushed: 0, merged: 0,
     );
+    return result;
   }
 }
 

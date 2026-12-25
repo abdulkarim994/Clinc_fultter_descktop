@@ -108,6 +108,56 @@ class TreatmentPlanStore {
     return _readRows(pk);
   }
 
+  /// View the same effective stages for header counts without dirtying the
+  /// database or syncing merely because the profile rebuilt. Historical
+  /// sources are projected using the same precedence/tombstones as [read].
+  List<PlanStage> preview(
+    String name,
+    String clinic, {
+    Object? phone,
+    Map<String, Object?>? legacyConfig,
+  }) {
+    final pk = keyFor(name, clinic, phone);
+    final plain = clinicScopedKey(name, clinic);
+    final stages = {
+      for (final stage in _readRows(pk)) stage.id: stage,
+    };
+    void addIfNew(PlanStage stage) {
+      if (!stages.containsKey(stage.id) &&
+          !settings.existsIncludingDeleted(planRowKey(pk, stage.id))) {
+        stages[stage.id] = stage;
+      }
+    }
+    if (pk != plain) {
+      for (final stage in _readRows(plain)) {
+        addIfNew(stage);
+      }
+    }
+    final plans = legacyConfig?['treatmentPlans'];
+    final list = plans is Map ? plans[plain] : null;
+    if (list is List) {
+      for (var i = 0; i < list.length; i++) {
+        final el = list[i];
+        if (el is! Map) continue;
+        final m = Map<String, Object?>.from(el);
+        final id = '${m['id'] ?? ''}'.isNotEmpty
+            ? '${m['id']}'
+            : 'lg${plain.hashCode.abs()}_${i + 1}';
+        addIfNew(PlanStage(
+          id: id,
+          desc: '${m['desc'] ?? ''}',
+          done: m['done'] == true,
+          doneDate: '${m['doneDate'] ?? ''}',
+          order: m['order'] is num ? m['order'] as num : i + 1,
+        ));
+      }
+    }
+    return stages.values.toList()..sort((a, b) {
+      final c = a.order.compareTo(b.order);
+      return c != 0 ? c : a.id.compareTo(b.id);
+    });
+  }
+
   List<PlanStage> _readRows(String patientKey) {
     final rows = settings.valuesWithPrefix(planRowPrefixFor(patientKey));
     final out = <PlanStage>[];

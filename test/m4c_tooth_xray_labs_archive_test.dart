@@ -594,7 +594,11 @@ void main() {
       await settle(tester);
 
       // تحديد الأسنان عبر قائمة ⋮ لبطاقة السجل (م11).
-      await expectProfileVisitsReady(tester, expectedKeys: {('r', 'r1')}, fullCount: 1);
+      await expectProfileVisitsReady(
+        tester,
+        expectedKeys: {('r', 'r1')},
+        fullCount: 1,
+      );
       await tester.ensureVisible(find.byKey(const Key('rr-kebab-0')));
       await tester.pumpAndSettle();
       await tester.tap(
@@ -978,39 +982,37 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('fab-add')), warnIfMissed: false);
       await settle(tester);
-      await tester.tap(
-        find.byKey(const Key('rec-service')),
-        warnIfMissed: false,
-      );
-      await settle(tester);
-      await tester.tap(find.text('تركيبات').last, warnIfMissed: false);
-      await settle(tester);
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('rec-prostype')),
-        200,
-        scrollable: vScrollable(),
-      );
-      await tester.pump();
-      // م162 — الأنواع صارت لكل مختبر: نختار المختبر أولاً فتظهر أنواعه.
-      await tester.tap(
-        find.byKey(const Key('rec-labname')),
-        warnIfMissed: false,
-      );
-      await settle(tester);
-      await tester.tap(find.text('مخبر النور').last, warnIfMissed: false);
-      await settle(tester);
-      await tester.tap(
-        find.byKey(const Key('rec-prostype')),
-        warnIfMissed: false,
-      );
-      await settle(tester);
-      await tester.tap(find.text('بورسلين').last, warnIfMissed: false);
-      await settle(tester);
+      // The current phone form has its own scrollable viewport and
+      // searchable selector routes. Reveal each actual field before tapping
+      // (scrolling a background route hides the lab selector above the type).
+      Future<void> pick(String key, String value) async {
+        final field = find.byKey(Key(key));
+        await tester.ensureVisible(field);
+        await tester.pumpAndSettle();
+        expect(field.hitTestable(), findsOneWidget);
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+        final search = find.byKey(const Key('mobile-choice-search'));
+        expect(search, findsOneWidget);
+        await tester.enterText(search, value);
+        await tester.pumpAndSettle();
+        final option = find.text(value).last;
+        expect(option.hitTestable(), findsOneWidget);
+        await tester.tap(option);
+        await tester.pumpAndSettle();
+      }
+
+      await pick('rec-service', 'تركيبات');
+      // م162 — الأنواع لكل مختبر: اختره أولاً كي تُعرض أنواعه.
+      await pick('rec-labname', 'مخبر النور');
+      await pick('rec-prostype', 'بورسلين');
       final labField = tester.widget<TextField>(
         find.byKey(const Key('rec-lab')),
       );
       expect(labField.controller!.text, '80'); // 1 × 80
       // وحدتان ⇒ 160.
+      await tester.ensureVisible(find.byKey(const Key('rec-prosunits')));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('rec-prosunits')), '2');
       await settle(tester);
       expect(labField.controller!.text, '160');

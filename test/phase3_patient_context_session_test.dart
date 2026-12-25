@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:dental_clinic_flutter/core/error_log.dart'
+    show initErrorLog, disposeErrorLog;
 import 'package:dental_clinic_flutter/data/repositories/patient_read_repository.dart';
 import 'package:dental_clinic_flutter/features/patients/patient_profile_reads.dart';
 import 'package:dental_clinic_flutter/features/patients/patient_visits_list.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'support/phase3_patient_fixture.dart';
 
@@ -25,6 +29,189 @@ void main() {
     });
   });
   tearDown(() => fixture.dispose());
+
+  test(
+    'busy first page retries without exposing a premature failure',
+    () async {
+      final scope = fixture.scope();
+      var calls = 0;
+      final session = PatientVisitPageSession(
+        PatientProfileReads(fixture.repos),
+        scope,
+        readPage: (_, _) async {
+          calls++;
+          if (calls < 3) {
+            throw SqliteException(extendedResultCode: 5, message: 'busy');
+          }
+          return fixture.repos.patientReads.readVisitPage(scope);
+        },
+        readContexts: (scope, keys) async =>
+            fixture.repos.patientReads.readVisitContexts(scope, keys),
+      );
+      addTearDown(session.dispose);
+      final flight = session.loadInitial();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(session.isLoading, isTrue);
+      expect(session.pageError, isNull);
+      await flight;
+      expect(calls, 3);
+      expect(session.items, hasLength(1));
+      expect(session.pageError, isNull);
+    },
+  );
+
+  test('failed first-page refresh preserves rows and retries that first page', () async {
+    final reads = PatientProfileReads(fixture.repos);
+    var calls = 0;
+    final session = PatientVisitPageSession(
+      reads, fixture.scope(),
+      readPage: (scope, cursor) async {
+        calls++;
+        expect(cursor, isNull);
+        if (calls == 2) throw StateError('refresh unavailable');
+        return reads.readVisitPage(scope);
+      },
+    );
+    addTearDown(session.dispose);
+    await session.loadInitial();
+    expect(session.items, hasLength(1));
+    await session.loadInitial();
+    expect(session.items, hasLength(1));
+    expect(session.pageError, isA<StateError>());
+    await session.retryPage();
+    expect(calls, 3);
+    expect(session.items, hasLength(1));
+    expect(session.pageError, isNull);
+  });
+
+  test('disposal cancels a pending transient SQLite retry', () async {
+    final failed = Completer<void>();
+    var calls = 0;
+    final session = PatientVisitPageSession(
+      PatientProfileReads(fixture.repos),
+      fixture.scope(),
+      readPage: (_, _) async {
+        calls++;
+        if (!failed.isCompleted) failed.complete();
+        throw SqliteException(extendedResultCode: 5, message: 'busy');
+      },
+    );
+    final flight = session.loadInitial();
+    await failed.future;
+    // Allow the catch block to install the backoff, then dispose.
+    await Future<void>.microtask(() {});
+    session.dispose();
+    await flight;
+    expect(calls, 1);
+    expect(session.items, isEmpty);
+  });
+
+  testWidgets('initial loading uses a bounded skeleton, not a false empty', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: CustomScrollView(slivers: [
+        PatientVisitsList(
+          items: const [],
+          contexts: const {},
+          fullCount: 2,
+          pageError: null,
+          isLoading: true,
+          isLoadingMore: false,
+          hasMore: false,
+          onMore: () async {},
+          itemBuilder: (_, _, _, _) => const SizedBox.shrink(),
+        ),
+      ])),
+    ));
+    expect(find.byKey(const Key('pp-visits-loading')), findsOneWidget);
+    expect(find.byKey(const Key('app-skeleton-item-0')), findsOneWidget);
+    expect(find.byKey(const Key('app-skeleton-item-1')), findsOneWidget);
+    expect(find.byKey(const Key('pp-visits-empty')), findsNothing);
+    expect(find.byKey(const Key('pp-visits-page-error')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('locked visit contexts retry for the loaded page only', () async {
+    final scope = fixture.scope();
+    var pageCalls = 0;
+    var contextCalls = 0;
+    final session = PatientVisitPageSession(
+      PatientProfileReads(fixture.repos),
+      scope,
+      readPage: (_, cursor) async {
+        pageCalls++;
+        return fixture.repos.patientReads.readVisitPage(scope, cursor: cursor);
+      },
+      readContexts: (scope, keys) async {
+        contextCalls++;
+        if (contextCalls == 1) {
+          throw SqliteException(extendedResultCode: 6, message: 'locked');
+        }
+        return fixture.repos.patientReads.readVisitContexts(scope, keys);
+      },
+    );
+    addTearDown(session.dispose);
+    await session.loadInitial();
+    expect(pageCalls, 1);
+    expect(contextCalls, 2);
+    expect(session.items, hasLength(1));
+    expect(session.contextError, isNull);
+    expect(
+      session.contexts,
+      contains(const PatientVisitKey(kind: 'r', id: 'visit')),
+    );
+  });
+
+  test('non-transient SQL error remains visible and is not retried', () async {
+    initErrorLog(fixture.directory.path);
+    addTearDown(disposeErrorLog);
+    var calls = 0;
+    final session = PatientVisitPageSession(
+      PatientProfileReads(fixture.repos),
+      fixture.scope(),
+      readPage: (_, _) async {
+        calls++;
+        throw SqliteException(
+          extendedResultCode: 1,
+          message: 'Private Patient Name',
+          causingStatement: 'SELECT Private Patient Name',
+          parametersToStatement: ['Private Patient Name'],
+        );
+      },
+    );
+    addTearDown(session.dispose);
+    await session.loadInitial();
+    expect(calls, 1);
+    expect(session.pageError, isA<SqliteException>());
+    expect(session.isLoading, isFalse);
+    final log = File('${fixture.directory.path}/errors.log').readAsStringSync();
+    expect(log, contains('profile_visit_page_sqlite_1'));
+    expect(log, isNot(contains('Private Patient Name')));
+  });
+
+  test(
+    'revocation during busy backoff never retries or publishes visits',
+    () async {
+      var calls = 0;
+      final session = PatientVisitPageSession(
+        PatientProfileReads(fixture.repos),
+        fixture.scope(),
+        readPage: (_, _) async {
+          calls++;
+          throw SqliteException(extendedResultCode: 6, message: 'locked');
+        },
+      );
+      addTearDown(session.dispose);
+      final flight = session.loadInitial();
+      fixture.db.execute(
+        "INSERT OR REPLACE INTO sync_meta (key,value) VALUES ('membership.revoked','1')",
+      );
+      await flight;
+      expect(calls, 1);
+      expect(session.items, isEmpty);
+      expect(session.pageError, isNotNull);
+      expect(session.isLoading, isFalse);
+    },
+  );
 
   for (final change in ['membership', 'owner', 'revision']) {
     test('suspended page clears state after live $change loss', () async {

@@ -13,7 +13,7 @@
 ///
 /// ## ما يحرسه هذا الملف
 ///
-/// §أ العرضُ ≥ 940 على 1600 (ولا يملأ الشاشة: ≤ 1100).
+/// §أ العرضُ ≥ 940 على 1600، ويظل داخل مساحة العمل ولا يحجب الشريط الجانبي.
 /// §ب Ctrl+Enter يحفظ (ويُغلق كالزرّ) · Ctrl+Shift+Enter يحفظ ويُبقي اللوح.
 /// §ج الحقولُ النصيةُ الأفقيةُ تنقل التركيزَ بـEnter (`TextInputAction.next`)
 ///    والحشوُ أرحب — حرّاسُ مصدرٍ لأنّ الرسمَ لا يُرى في الحاوية.
@@ -34,10 +34,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'staff_test_session.dart' show staffAdminSession;
 
-String _live(String p) => File(p).readAsLinesSync().where((l) {
-  final t = l.trimLeft();
-  return !t.startsWith('//') && !t.startsWith('///');
-}).join('\n');
+String _live(String p) => File(p)
+    .readAsLinesSync()
+    .where((l) {
+      final t = l.trimLeft();
+      return !t.startsWith('//') && !t.startsWith('///');
+    })
+    .join('\n');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -51,9 +54,9 @@ void main() {
   });
 
   List<Override> ov() => [
-        staffAdminSession(),
-        dbDirProvider.overrideWithValue(tmp.path),
-      ];
+    staffAdminSession(),
+    dbDirProvider.overrideWithValue(tmp.path),
+  ];
 
   Future<void> boot(WidgetTester t) async {
     debugForceDesktopUi = true;
@@ -72,7 +75,9 @@ void main() {
     });
     c0.dispose();
     probe = ProviderContainer(overrides: ov());
-    await t.pumpWidget(ProviderScope(overrides: ov(), child: const DentalApp()));
+    await t.pumpWidget(
+      ProviderScope(overrides: ov(), child: const DentalApp()),
+    );
     await t.pump();
     await t.pump(const Duration(milliseconds: 300));
     await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -97,9 +102,22 @@ void main() {
     testWidgets('🔴 اللوحُ أرحب: ≥ 940 على شاشة 1600 ولا يملأها', (t) async {
       await boot(t);
       final w = t.getRect(find.byType(AddRecordSidePanel)).width;
-      expect(w, greaterThanOrEqualTo(940),
-          reason: '🔴 العرضُ $w — «مضغوطة شوية» كما قال المالك (كان 832)');
-      expect(w, lessThanOrEqualTo(1100), reason: 'لا يملأ الشاشة');
+      expect(
+        w,
+        greaterThanOrEqualTo(940),
+        reason: '🔴 العرضُ $w — «مضغوطة شوية» كما قال المالك (كان 832)',
+      );
+      // The wider December desktop redesign deliberately replaced the
+      // old fixed 1100 ceiling. Guard the actual workspace, not that number.
+      final panel = t.getRect(find.byType(AddRecordSidePanel));
+      final workspace = t.getRect(find.byKey(const Key('desk-workspace')));
+      expect(w, addRecordPanelWidth(const Size(1600, 1000)));
+      expect(w, lessThan(workspace.width));
+      expect(panel.left, greaterThanOrEqualTo(workspace.left));
+      expect(panel.right, lessThanOrEqualTo(workspace.right));
+      expect(panel.top, greaterThanOrEqualTo(workspace.top));
+      expect(panel.bottom, lessThanOrEqualTo(workspace.bottom));
+      expect(find.byKey(const Key('desk-new-visit')), findsOneWidget);
     });
   });
 
@@ -112,8 +130,11 @@ void main() {
       await t.pumpAndSettle();
       await ctrlEnter(t);
       expect(records(), before + 1, reason: '🔴 Ctrl+Enter لم يحفظ شيئاً');
-      expect(find.byType(AddRecordSidePanel), findsNothing,
-          reason: 'الحفظُ العاديُّ يُغلق اللوح — كالزرّ حرفاً');
+      expect(
+        find.byType(AddRecordSidePanel),
+        findsNothing,
+        reason: 'الحفظُ العاديُّ يُغلق اللوح — كالزرّ حرفاً',
+      );
     });
 
     testWidgets('🔴 Ctrl+Shift+Enter يحفظ ويُبقي اللوحَ للتالي', (t) async {
@@ -124,8 +145,11 @@ void main() {
       await t.pumpAndSettle();
       await ctrlEnter(t, shift: true);
       expect(records(), before + 1, reason: '🔴 لم يحفظ');
-      expect(find.byType(AddRecordSidePanel), findsOneWidget,
-          reason: '🔴 اللوحُ أُغلق رغم «حفظٌ وإضافة»');
+      expect(
+        find.byType(AddRecordSidePanel),
+        findsOneWidget,
+        reason: '🔴 اللوحُ أُغلق رغم «حفظٌ وإضافة»',
+      );
     });
   });
 
@@ -135,31 +159,46 @@ void main() {
       final s = live.indexOf('Widget _horizontalBody(');
       expect(s, greaterThan(0));
       final body = live.substring(s, live.indexOf('\n  }\n', s));
-      final nexts = RegExp(r'textInputAction: TextInputAction\.next')
-          .allMatches(body)
-          .length;
-      expect(nexts, greaterThanOrEqualTo(3),
-          reason:
-              '🔴 $nexts فقط — الاسمُ والهاتفُ والقيمةُ يجب أن تنقل التركيزَ '
-              'بـEnter؛ «مافيها سرعة بالإضافة» كما قال المالك');
-      expect(body.contains('vertical: 16'), isTrue,
-          reason: '🔴 حشوُ الحقول ما زال 13 — «مضغوطة»');
-      expect(body.contains('CallbackShortcuts'), isTrue,
-          reason: '🔴 لا اختصاراتَ حفظٍ في الأفقيّ');
+      final nexts = RegExp(
+        r'textInputAction: TextInputAction\.next',
+      ).allMatches(body).length;
+      expect(
+        nexts,
+        greaterThanOrEqualTo(3),
+        reason:
+            '🔴 $nexts فقط — الاسمُ والهاتفُ والقيمةُ يجب أن تنقل التركيزَ '
+            'بـEnter؛ «مافيها سرعة بالإضافة» كما قال المالك',
+      );
+      expect(
+        body.contains('vertical: 16'),
+        isTrue,
+        reason: '🔴 حشوُ الحقول ما زال 13 — «مضغوطة»',
+      );
+      expect(
+        body.contains('CallbackShortcuts'),
+        isTrue,
+        reason: '🔴 لا اختصاراتَ حفظٍ في الأفقيّ',
+      );
     });
 
-    test('🔴 العرضُ الافتراضيُّ للوح 60% بسقفٍ أعلى', () {
-      final live = _live('lib/features/desktop/widgets/add_record_dock.dart');
-      expect(live.contains('screen.width * .60'), isTrue,
-          reason: '🔴 ما زال .52');
+    test('عرض اللوح يتكيف مع مساحة العمل وفق التصميم الأعرض', () {
+      // Test behavior rather than the obsolete literal .60: the new design
+      // retains 240px for the workspace at intermediate screen sizes.
+      expect(addRecordPanelWidth(const Size(1100, 650)), 860);
+      expect(addRecordPanelWidth(const Size(1366, 768)), 1126);
+      expect(addRecordPanelWidth(const Size(1600, 1000)), 1160);
+      expect(addRecordPanelWidth(const Size(2200, 1200)), 1160);
     });
   });
 
   group('م342/د — رأسُ اللوح يُعلن الاختصارات', () {
     testWidgets('النصُّ يذكر Ctrl+Enter', (t) async {
       await boot(t);
-      expect(find.textContaining('Ctrl+Enter'), findsWidgets,
-          reason: '🔴 السرعةُ لا تُكتشف بالصدفة — الرأسُ يُعلنها');
+      expect(
+        find.textContaining('Ctrl+Enter'),
+        findsWidgets,
+        reason: '🔴 السرعةُ لا تُكتشف بالصدفة — الرأسُ يُعلنها',
+      );
     });
   });
 }

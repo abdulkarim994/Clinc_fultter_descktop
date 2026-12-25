@@ -21,6 +21,7 @@ import '../../appointments/appointments_tab.dart' show apptRevProvider;
 import '../../finance/finance_screen.dart'
     show financeRevProvider, financeSectionAllowed;
 import '../../finance/profits_logic.dart';
+import '../../finance/money_server_close.dart';
 import '../../finance/profits_section.dart'
     show buildHybridYearView, frozenClinicProfitRows;
 import '../../finance/money_snapshots.dart'
@@ -88,6 +89,12 @@ class _DesktopProfitsScreenState
     // بلقطاتها المجمّدة لا تتأثر) وتختفي أعمدة الحصص من كل الجداول.
     final ratesOn = ref.watch(ratesEnabledProvider);
     final doctorPct = moneyDoctorPctOf(cfg, ratesOn);
+    // A clinic-scoped account receives per-clinic rows, not the all-clinics
+    // totals required by the strict snapshot parser. Preserve its existing
+    // permission-fenced local path until a scoped summary contract is added.
+    final serverProfitMode = moneyServerCloseEnabled(cfg) &&
+        ref.watch(membershipProvider).membership?.isClinicScoped != true &&
+        ref.watch(moneyCloseTransportProvider) != null;
     final years = ref.watch(profitYearsProvider);
     if (!years.contains(selectedYear)) selectedYear = years.first;
 
@@ -204,6 +211,32 @@ class _DesktopProfitsScreenState
               // F2 — لقطاتُ المال: أشهرُ السنة من اللقطات (والأحدثُ حيّةٌ)؛ شهرٌ
               // ناقصٌ محلياً ⇒ المسارُ القديمُ الكاملُ أدناه (يُعلن المدى فتجلبه
               // لافتةُ التغطية). المفتاحُ مطفأ ⇒ null ⇒ القديمُ حرفياً.
+              final srvAsync = serverProfitMode
+                  ? ref.watch(serverClosedYearProvider(selectedYear))
+                  : null;
+              if (srvAsync?.isLoading == true) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final sy = srvAsync?.value ?? ServerYear.none;
+              if (sy.waitingClose) return _closingPlaceholder(sy);
+              final sv = completeServerYearView(selectedYear, sy, doctorPct,
+                  frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m));
+              if (sv != null) {
+                final priorAsync = years.contains(prev)
+                    ? ref.watch(serverClosedYearProvider(prev))
+                    : null;
+                final prior = priorAsync == null || priorAsync.isLoading
+                    ? null : priorAsync.value;
+                final pv = prior == null ? null : completeServerYearView(
+                    prev, prior, doctorPct,
+                    frozenRowsOf: (m) => frozenClinicProfitRows(cfg, m));
+                return _yearlyRender(sv.report, pv?.report, sv.clinicRows, cur, ratesOn);
+              }
+              if (serverProfitMode) {
+                return ServerProfitUnavailable(
+                  onRetry: () => ref.invalidate(serverClosedYearProvider(selectedYear)),
+                );
+              }
               final prevKey = (year: prev, pct: doctorPct);
               final curKey = (year: selectedYear, pct: doctorPct);
               final ys = ref.watch(yearServeProvider(curKey));
@@ -242,7 +275,7 @@ class _DesktopProfitsScreenState
           _ => () {
               final month =
                   '$selectedYear-${'${monthIdx + 1}'.padLeft(2, '0')}';
-              if (ref.watch(moneySnapshotsFlagProvider)) {
+              if (!serverProfitMode && ref.watch(moneySnapshotsFlagProvider)) {
                 ref.watch(patientsRevProvider);
                 ref.watch(financeRevProvider);
                 ref.watch(apptRevProvider);
@@ -262,6 +295,29 @@ class _DesktopProfitsScreenState
                   }
                 }
               }
+              final srvAsync = serverProfitMode
+                  ? ref.watch(serverClosedYearProvider(month))
+                  : null;
+              if (srvAsync?.isLoading == true) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final sy = srvAsync?.value ?? ServerYear.none;
+              if (sy.waitingClose && sy.unclosed.contains(month)) {
+                return _closingPlaceholder(sy);
+              }
+              if (sy.empty.contains(month)) {
+                return _monthlyBodyFromSnapshot(month,
+                    const MonthMoney({'exp/total': 0}, []), cfg, cur, ratesOn);
+              }
+              final sm = sy.months[month];
+              if (sm != null && sm.doctorPct == doctorPct) {
+                return _monthlyBodyFromSnapshot(month, sm.money, cfg, cur, ratesOn);
+              }
+              if (serverProfitMode) {
+                return ServerProfitUnavailable(
+                  onRetry: () => ref.invalidate(serverClosedYearProvider(month)),
+                );
+              }
               final tb = ref.watch(monthMoneyTablesProvider(month));
               return _monthlyBody(tb.records, tb.prosthetics, tb.debts, cfg,
                   cur, clinics, doctorPct, ratesOn);
@@ -270,6 +326,16 @@ class _DesktopProfitsScreenState
       ),
     ]);
   }
+
+  Widget _closingPlaceholder(ServerYear sy) => Center(
+    child: Column(mainAxisSize: MainAxisSize.min, children: [
+      const CircularProgressIndicator(),
+      const SizedBox(height: 16),
+      Text('جارٍ إقفال ${sy.unclosed.length} شهر وبناء فهرس الأرباح (مرة واحدة)…',
+          key: const Key('desk-money-closing-placeholder'),
+          textAlign: TextAlign.center),
+    ]),
+  );
 
   // ───────────── الشهرية: جدولان جنباً إلى جنب ─────────────
 

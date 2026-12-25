@@ -1136,6 +1136,31 @@ void main() {
   );
 
   testWidgets(
+    'explicit startup retry bypasses failure backoff without an automatic loop',
+    (tester) async {
+      twoClinics();
+      resetSyncReadPositions(db);
+      server.pullFails = true;
+      await mount(tester, explicit: true);
+      await tick(tester, 1200);
+      expect(find.byKey(const Key('gate-verify-retry')), findsOneWidget);
+      expect(find.text('تعذّر إكمال التحقق من الحساب'), findsOneWidget);
+      expect(server.pulls, 1);
+      expect(server.probes, 1);
+      expect(find.byType(AppShellScreen), findsNothing);
+
+      server.pullFails = false;
+      await tester.tap(find.byKey(const Key('gate-verify-retry')));
+      await tick(tester, 1800);
+      expect(server.pulls, 2,
+          reason: 'a deliberate retry must make a real request despite backoff');
+      expect(server.probes, 2);
+      expect(find.byType(AppShellScreen), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'strict entry probes while version is pending, license starts only after version',
     (tester) async {
       server.configured = false;

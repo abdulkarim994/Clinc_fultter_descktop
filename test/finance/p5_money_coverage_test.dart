@@ -63,6 +63,7 @@ void _seed(SyncDevice a) {
   r.prosthetics.upsertLocal({'id': 'p2', 'date': '$_feb-20', 'name': 'منى', 'clinic': 'ع1', 'payment': 'كاش', 'total': 500, 'isDebt': 0, 'labValue': 100, 'doctorShare': 200, 'clinicShare': 200, 'prosType': 'تاج'});
   r.debts.upsertLocal({'id': 'd1', 'type': 'prosthetic', 'prostheticId': 'p1', 'date': '$_jan-12', 'clinic': 'ع1', 'name': 'سالم', 'total': 1000, 'paidAmount': 300, 'remaining': 700, 'status': 'partial', 'installments': [{'id': 'i1', 'amount': 300, 'date': '$_feb-10'}]});
   r.debts.upsertLocal({'id': 'd2', 'type': 'treatment', 'date': '$_feb-01', 'clinic': 'ع1', 'name': 'منى', 'total': 200, 'paidAmount': 50, 'remaining': 150, 'status': 'partial', 'installments': [{'id': 'i2', 'amount': 50, 'date': '$_feb-15'}]});
+  r.debts.upsertLocal({'id': 'unrelated-old', 'date': '2024-01-01', 'type': 'treatment', 'total': 50});
   r.expenses.upsertLocal({'id': 'e1', 'date': '$_feb-03', 'category': 'other', 'title': 'بند', 'amount': 30, 'payment': 'كاش'});
 }
 
@@ -140,11 +141,13 @@ void main() {
       final ids = {for (final x in b.b.repos.records.getAll()) '${x['id']}'};
       expect(ids, {'r2', 'r4', 'rp', 'rd'});
       expect(b.b.repos.records.getAll().length, 4);
-      // 🔴 الدينُ المُشار إليه (يناير) وصل عبر جلب تاريخ الديون.
+      // Exact missing debt only; unrelated historical debt is never loaded.
       expect({for (final d in b.b.repos.debts.getAll()) '${d['id']}'},
           containsAll(['d1', 'd2']));
       expect(fetch.calls.where((c) => c.entity == 'debts' && c.from == ''),
-          hasLength(1));
+          isEmpty);
+      expect(fetch.debtReferenceCalls.single.debtIds, ['d1']);
+      expect(b.b.repos.debts.getByIds(['unrelated-old']), isEmpty);
 
       final full = _febFp(b.a);
       final got = _febFp(b.b);
@@ -157,9 +160,11 @@ void main() {
 
       // مغطّى الآن ⇒ لا نداءَ جديد.
       final n = fetch.calls.length;
+      final refs = fetch.debtReferenceCalls.length;
       expect(await ensureMoneyMonthsLoaded(b.b.ctx, fetch, _febOnly),
           RangeLoadResult.loaded);
       expect(fetch.calls.length, n);
+      expect(fetch.debtReferenceCalls.length, refs);
     });
 
     test('🔴 جلبُ «الشهر وحده» بلا ديونه السابقة يُفسد التصنيف (الشاهد يميّز)',

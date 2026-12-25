@@ -3,6 +3,7 @@ import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 
 import '../../data/db/local_db.dart' as local_db;
+import '../../widgets/app_skeleton.dart' show AppSkeleton, AppSkeletonVariant;
 import '../../data/repositories/patient_read_repository.dart'
     show PatientVisitContext, PatientVisitKey;
 
@@ -21,6 +22,7 @@ class PatientVisitsList extends StatelessWidget {
     this.isLoadingContexts = false,
     this.onRetryContexts,
     this.isUnavailable = false,
+    this.isHistoryIncomplete = false,
     required this.isLoading,
     required this.isLoadingMore,
     required this.hasMore,
@@ -40,6 +42,7 @@ class PatientVisitsList extends StatelessWidget {
   final bool isLoadingContexts;
   final Future<void> Function()? onRetryContexts;
   final bool isUnavailable;
+  final bool isHistoryIncomplete;
   final bool isLoading;
   final bool isLoadingMore;
   final bool hasMore;
@@ -101,7 +104,7 @@ class PatientVisitsList extends StatelessWidget {
             ),
           ),
         ),
-        if (contextError != null)
+        if (contextError != null && !isLoadingContexts)
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
@@ -142,7 +145,17 @@ class PatientVisitsList extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     itemBuilder(context, item, index, contexts[visitKey]),
-                    if (!contexts.containsKey(visitKey))
+                    if (!contexts.containsKey(visitKey) && isLoadingContexts)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        child: AppSkeleton(
+                          key: Key('pp-visit-context-loading'),
+                          variant: AppSkeletonVariant.textLine,
+                          height: 12,
+                          width: 140,
+                        ),
+                      )
+                    else if (!contexts.containsKey(visitKey))
                       const Padding(
                         padding: EdgeInsets.symmetric(
                           horizontal: 10,
@@ -159,11 +172,22 @@ class PatientVisitsList extends StatelessWidget {
               );
             }, childCount: items.length),
           )
-        else if (!isLoading && pageError == null && !isUnavailable)
-          const SliverToBoxAdapter(
+        else if (!isLoading && pageError == null && !isUnavailable && fullCount == 0)
+          SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.all(10),
-              child: Text('لا سجلات بعد', key: Key('pp-visits-empty')),
+              padding: const EdgeInsets.all(10),
+              child: isHistoryIncomplete
+                  ? const Text('لا زيارات محلية؛ لم يتأكد اكتمال السجل الخادمي.',
+                      key: Key('pp-visits-local-empty'))
+                  : const Text('لا سجلات بعد', key: Key('pp-visits-empty')),
+            ),
+          ),
+        if (isLoadingMore)
+          const SliverToBoxAdapter(
+            child: AppSkeleton(
+              key: Key('pp-visits-more-skeleton'),
+              variant: AppSkeletonVariant.patientCard,
+              padding: EdgeInsets.symmetric(vertical: 8),
             ),
           ),
         SliverToBoxAdapter(child: _control(context)),
@@ -184,18 +208,33 @@ class PatientVisitsList extends StatelessWidget {
             ),
             TextButton(
               key: const Key('pp-visit-retry'),
-              onPressed: isLoadingMore ? null : () => unawaited(onMore()),
-              child: const Text('إعادة المحاولة'),
+              onPressed: isLoading || isLoadingMore || isLoadingContexts
+                  ? null : () => unawaited(onMore()),
+              child: const Text('إعادة تحميل'),
             ),
           ],
         ),
       );
     }
     if (isLoading && items.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(16),
-        child: Center(
-          child: CircularProgressIndicator(key: Key('pp-visits-loading')),
+      return Padding(
+        key: const Key('pp-visits-loading'),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Semantics(
+              liveRegion: true,
+              label: 'جارٍ تحميل الزيارات',
+              child: Text('جارٍ تحميل الزيارات…', textAlign: TextAlign.center),
+            ),
+            const SizedBox(height: 8),
+            AppSkeleton(
+              variant: AppSkeletonVariant.patientCard,
+              itemCount: fullCount > 0 && fullCount < 3 ? fullCount : 3,
+              spacing: 8,
+            ),
+          ],
         ),
       );
     }
@@ -211,8 +250,29 @@ class PatientVisitsList extends StatelessWidget {
             ),
             TextButton(
               key: const Key('pp-visit-retry'),
-              onPressed: isLoadingMore ? null : () => unawaited(onMore()),
-              child: const Text('إعادة المحاولة'),
+              onPressed: isLoading || isLoadingMore || isLoadingContexts
+                  ? null : () => unawaited(onMore()),
+              child: const Text('إعادة تحميل'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (items.isEmpty && fullCount > 0 && !hasMore) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          children: [
+            const Text(
+              'عدد السجلات لا يطابق الزيارات المتاحة حالياً.',
+              key: Key('pp-visits-count-mismatch'),
+              textAlign: TextAlign.center,
+            ),
+            TextButton(
+              key: const Key('pp-visit-retry'),
+              onPressed: isLoading || isLoadingMore || isLoadingContexts
+                  ? null : () => unawaited(onMore()),
+              child: const Text('إعادة تحميل'),
             ),
           ],
         ),
@@ -224,7 +284,8 @@ class PatientVisitsList extends StatelessWidget {
         child: Center(
           child: TextButton.icon(
             key: const Key('pp-visit-more'),
-            onPressed: isLoadingMore ? null : () => unawaited(onMore()),
+            onPressed: isLoading || isLoadingMore || isLoadingContexts
+                ? null : () => unawaited(onMore()),
             icon: isLoadingMore
                 ? const SizedBox.square(
                     dimension: 16,

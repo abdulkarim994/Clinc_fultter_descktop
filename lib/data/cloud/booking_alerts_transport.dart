@@ -223,7 +223,10 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
           final client = Supabase.instance.client;
           await client.realtime.setAuth(token);
           if (cancelled || controller.isClosed) return;
-          channel = client.channel(topic, opts: const RealtimeChannelConfig(private: true));
+          channel = client.channel(
+            topic,
+            opts: const RealtimeChannelConfig(private: true),
+          );
           channel!
               .onBroadcast(
                 event: event,
@@ -276,18 +279,17 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
     int limit = 50,
   }) async {
     final lim = limit.clamp(1, 100);
-    // `after` is the opaque cursor from the previous page: the last event_seq.
+    // `after` is the cursor from the previous page: the last event_seq.
+    // A malformed cursor must not silently restart from the first page.
+    final before = after == null ? null : int.tryParse(after);
+    if (after != null && (before == null || before <= 0)) {
+      throw const FormatException('invalid booking inbox cursor');
+    }
     final data = await _rpc('get_clinic_booking_inbox_v2', {
-      'p_before_seq': after == null ? null : int.tryParse(after),
+      'p_before_seq': before,
       'p_limit': lim,
     });
-    final events = _events(data['events']);
-    final lastSeq = events.isEmpty ? null : events.last.eventSeq;
-    return BookingAlertPage(
-      events: events,
-      nextCursor: events.length >= lim && lastSeq != null ? '$lastSeq' : null,
-      unread: (data['unread'] as num?)?.toInt(),
-    );
+    return BookingAlertPage.fromInboxV2(data, before: before, limit: lim);
   }
 
   @override
@@ -311,7 +313,7 @@ class SupabaseBookingAlertsTransport implements BookingAlertsRepository {
     final data = await _rpc('mark_booking_event_read_v2', {
       'p_event_id': eventId,
     });
-    if (data['ok'] != true) {
+    if (data['ok'] != true || data['event_id'] != eventId) {
       throw const FormatException('read acknowledgement missing');
     }
     return BookingReadReceipt(

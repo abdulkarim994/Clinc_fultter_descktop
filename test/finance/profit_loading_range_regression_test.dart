@@ -241,14 +241,60 @@ void main() {
         await ensureMoneyMonthsLoaded(b.b.ctx, f, mo),
         RangeLoadResult.loaded,
       );
-      expect(f.calls.map((c) => (c.entity, c.from, c.to)).toList(), [
-        ('debts', '', '2025-08-31'),
-      ]);
+      expect(f.calls, isEmpty);
+      expect(f.debtReferenceCalls.single.debtIds, ['older-prosthetic-debt']);
       expect(
         moneyCoverage(b.b.ctx, f, mo).covered,
         isTrue,
         reason: 'a reference absent from the server must not loop forever',
       );
+    },
+  );
+
+  test(
+    'a new missing reference is not hidden by a prior absence proof',
+    () async {
+      final b = FakeServerBundle();
+      addTearDown(b.dispose);
+      final f = FakeEntityRangeFetch(b.server);
+      setMetaValue(b.b.db, cursorKey, 100);
+      setMetaValue(b.b.db, 'sync.window.floor.v1', '2025-07');
+      const mo = (first: '2025-08', last: '2025-08');
+      void payment(String id, String debt) {
+        b.b.repos.records.upsertLocal({
+          'id': id,
+          'date': '2025-08-05',
+          'amount': 100,
+          'isDebtPayment': 1,
+          'debtId': debt,
+        });
+      }
+
+      payment('p1', 'missing-1');
+      expect(
+        await ensureMoneyMonthsLoaded(b.b.ctx, f, mo),
+        RangeLoadResult.loaded,
+      );
+      expect(moneyCoverage(b.b.ctx, f, mo).covered, isTrue);
+      payment('p2', 'missing-2');
+      expect(moneyCoverage(b.b.ctx, f, mo).covered, isFalse);
+      f.failNextDebtReference = true;
+      expect(
+        await ensureMoneyMonthsLoaded(b.b.ctx, f, mo),
+        RangeLoadResult.failed,
+      );
+      expect(moneyCoverage(b.b.ctx, f, mo).covered, isFalse);
+      expect(
+        await ensureMoneyMonthsLoaded(b.b.ctx, f, mo),
+        RangeLoadResult.loaded,
+      );
+      expect(moneyCoverage(b.b.ctx, f, mo).covered, isTrue);
+      expect(f.calls, isEmpty);
+      expect(f.debtReferenceCalls.map((x) => x.debtIds), [
+        ['missing-1'],
+        ['missing-2'],
+        ['missing-2'],
+      ]);
     },
   );
 

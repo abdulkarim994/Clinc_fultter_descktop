@@ -43,7 +43,9 @@ class ClosedMonthRow {
     doctorPct: j['doctor_pct'] is num
         ? j['doctor_pct'] as num
         : num.tryParse('${j['doctor_pct']}'),
-    closedAt: j['closed_at'] == null ? null : DateTime.tryParse('${j['closed_at']}'),
+    closedAt: j['closed_at'] == null
+        ? null
+        : DateTime.tryParse('${j['closed_at']}'),
   );
   final String month;
   final String clinicKey;
@@ -66,7 +68,9 @@ class MoneyAuditRow {
     this.reopenId = '',
   });
   factory MoneyAuditRow.fromJson(Map<dynamic, dynamic> j) => MoneyAuditRow(
-    at: DateTime.tryParse('${j['at']}') ?? DateTime.fromMillisecondsSinceEpoch(0),
+    at:
+        DateTime.tryParse('${j['at']}') ??
+        DateTime.fromMillisecondsSinceEpoch(0),
     month: '${j['month'] ?? ''}',
     action: '${j['action'] ?? ''}',
     actor: '${j['actor'] ?? ''}',
@@ -89,6 +93,7 @@ class MoneyCloseTransport {
     required this.anonKey,
     required this.accessToken,
     this.onUnauthorized,
+    this.expectedUserId,
     http.Client? httpClient,
   }) : _http = httpClient ?? http.Client();
 
@@ -96,20 +101,55 @@ class MoneyCloseTransport {
   final String anonKey;
   final Future<String?> Function() accessToken;
   final Future<String?> Function()? onUnauthorized;
+  final String? expectedUserId;
   final http.Client _http;
 
+  void close() => _http.close();
+
+  // A transport is bound to the session it was created for. A refresh after
+  // logout/account switch must never send the new account's token.
+  void _validateSessionToken(String? token) {
+    if (token == null || token.isEmpty) {
+      throw const MoneyCloseException('unauthorized', statusCode: 401);
+    }
+    if (expectedUserId == null) return;
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3 ||
+          (jsonDecode(
+                    utf8.decode(
+                      base64Url.decode(base64Url.normalize(parts[1])),
+                    ),
+                  )
+                  as Map)['sub'] !=
+              expectedUserId) {
+        throw const MoneyCloseException('unauthorized', statusCode: 401);
+      }
+    } on FormatException {
+      throw const MoneyCloseException('unauthorized', statusCode: 401);
+    } on TypeError {
+      throw const MoneyCloseException('unauthorized', statusCode: 401);
+    }
+  }
+
   Future<Object?> _rpc(String fn, Map<String, Object?> body) async {
-    Future<http.Response> call(String? token) => _http
-        .post(
-          Uri.parse('${baseUrl.replaceFirst(RegExp(r'/$'), '')}/rest/v1/rpc/$fn'),
-          headers: {
-            'apikey': anonKey,
-            'Authorization': 'Bearer $token',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode(body),
-        )
-        .timeout(const Duration(seconds: 60));
+    Future<http.Response> call(String? token) {
+      _validateSessionToken(token);
+      return _http
+          .post(
+            Uri.parse(
+              '${baseUrl.replaceFirst(RegExp(r'/$'), '')}/rest/v1/rpc/$fn',
+            ),
+            headers: {
+              'apikey': anonKey,
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode(body),
+          )
+          .timeout(const Duration(seconds: 60));
+    }
+
     http.Response r;
     try {
       r = await call(await accessToken());
@@ -121,7 +161,9 @@ class MoneyCloseTransport {
     } on http.ClientException {
       throw const MoneyCloseException('offline');
     }
-    final decoded = r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
+    final decoded = r.body.isEmpty
+        ? null
+        : jsonDecode(utf8.decode(r.bodyBytes));
     if (r.statusCode >= 400) {
       final m = decoded is Map ? decoded : const {};
       throw MoneyCloseException(
@@ -132,8 +174,10 @@ class MoneyCloseTransport {
     return decoded;
   }
 
-  List<T> _rows<T>(Object? d, T Function(Map) f) =>
-      [for (final e in (d as List? ?? const [])) if (e is Map) f(e)];
+  List<T> _rows<T>(Object? d, T Function(Map) f) => [
+    for (final e in (d as List? ?? const []))
+      if (e is Map) f(e),
+  ];
 
   /// Closed months come from the server index; only the current month is live.
   Future<List<ClosedMonthRow>> getYear(String year) async => _rows(
@@ -153,11 +197,13 @@ class MoneyCloseTransport {
   }
 
   Future<void> reopen(String month, String reason, {int hours = 24}) async =>
-      _ok(await _rpc('reopen_money_month', {
-        'p_month': month,
-        'p_reason': reason,
-        'p_hours': hours,
-      }));
+      _ok(
+        await _rpc('reopen_money_month', {
+          'p_month': month,
+          'p_reason': reason,
+          'p_hours': hours,
+        }),
+      );
 
   Future<void> finishReopen(String reopenId) async =>
       _ok(await _rpc('finish_reopen_money_month', {'p_reopen_id': reopenId}));

@@ -144,6 +144,8 @@ class SyncEngine {
   bool _pausedByLifecycle = false;
   int _engineGeneration = 0;
   Future<CycleResult>? _runningFuture;
+  String? _lastPhase;
+  bool _kickAfterCurrent = false;
   Timer? _timer;
   Timer? _startTimer;
   Timer? _kickT;
@@ -197,7 +199,8 @@ class SyncEngine {
   }
 
   void _emitStatus(EngineStatus s) {
-    for (final cb in statusListeners) {
+    _lastPhase = s.phase;
+    for (final cb in List.of(statusListeners)) {
       try {
         cb(s);
       } catch (_) {/* ignore */}
@@ -277,15 +280,19 @@ class SyncEngine {
     final genAtEntry = _engineGeneration;
     // Coalesce with the in-flight cycle. EXCEPTION: a forced sync awaits it
     // then runs a fresh cycle so the newest edits push and newest rows pull.
-    if (_running && _runningFuture != null) {
-      if (!force) return _runningFuture!;
+    final active = _runningFuture;
+    if (active != null) {
+      if (!force) return active;
       try {
-        await _runningFuture;
+        await active;
       } catch (_) {/* fall through to a fresh forced cycle */}
       if (ctx.isStaleEpoch || genAtEntry != _engineGeneration) {
-        return const CycleResult(
-            ok: false, status: 'stopped', pushed: 0, merged: 0);
+        return _stoppedCycle;
       }
+      // The first forced waiter starts the follow-up. Other simultaneous
+      // waiters join it instead of each starting their own push/pull.
+      final followUp = _runningFuture;
+      if (followUp != null) return followUp;
     }
     if (_pausedByLifecycle && !force && reason != 'manual') {
       return const CycleResult(
@@ -308,16 +315,29 @@ class SyncEngine {
     }
 
     _running = true;
-    final cycleFuture = Zone.current
-        .fork(zoneValues: {_inCycleZoneKey: true})
-        .run(() => _runCycleInner(reason, genAtEntry));
-    _runningFuture = cycleFuture;
+    // Publish the shared flight before entering the synchronous portion of
+    // _runCycleInner (status listeners can themselves request a cycle).
+    final flight = Completer<CycleResult>();
+    _runningFuture = flight.future;
     try {
-      return await cycleFuture;
+      final result = await Zone.current
+          .fork(zoneValues: {_inCycleZoneKey: true})
+          .run(() => _runCycleInner(reason, genAtEntry));
+      flight.complete(result);
+      return result;
+    } catch (error, stack) {
+      flight.completeError(error, stack);
+      return await flight.future;
     } finally {
-      _running = false;
-      if (identical(_runningFuture, cycleFuture)) {
+      if (identical(_runningFuture, flight.future)) {
+        _running = false;
         _runningFuture = null;
+        final kick = _kickAfterCurrent;
+        _kickAfterCurrent = false;
+        if (kick && genAtEntry == _engineGeneration && !ctx.isStaleEpoch &&
+            !_pausedByLifecycle) {
+          kickSync();
+        }
       }
     }
   }
@@ -511,6 +531,12 @@ class SyncEngine {
     _kickT = Timer(Duration(milliseconds: delay), () {
       _kickT = null;
       if (gen != _engineGeneration || _pausedByLifecycle) return;
+      if (_runningFuture != null) {
+        // A write after the current push batch was read must not be lost by
+        // merely joining this cycle. Defer one debounced reconciliation.
+        _kickAfterCurrent = true;
+        return;
+      }
       unawaited(runCycle('kick'));
     });
   }
@@ -587,8 +613,9 @@ class SyncEngine {
   /// [emitStatus] is false during provider disposal: neither status callbacks
   /// nor the network-status reader may access a disposed provider container.
   Future<void> stopEngine({bool emitStatus = true}) async {
-    _engineGeneration++;
+    final stopGeneration = ++_engineGeneration;
     _started = false;
+    _kickAfterCurrent = false;
     _pausedByLifecycle = false;
     _timer?.cancel();
     _timer = null;
@@ -606,7 +633,8 @@ class SyncEngine {
         await inflight;
       } catch (_) {}
     }
-    _running = false;
+    if (stopGeneration != _engineGeneration) return;
+    if (_runningFuture == null) _running = false;
     // A stopped engine has no work in flight. Clear the header's progress
     // even when no successful cycle follows (offline, logout, auto-sync off).
     if (emitStatus && !ctx.isStaleEpoch) {
@@ -774,7 +802,7 @@ class SyncEngine {
 
   /// Snapshot of engine status (one-off reads).
   EngineStatus getEngineStatus() => _buildCounts(
-        phase: _running ? 'running' : 'idle',
+        phase: _running ? 'running' : (_lastPhase ?? 'idle'),
         cursor: getCursor(ctx),
         syncedTotal: _syncedTotal,
       );

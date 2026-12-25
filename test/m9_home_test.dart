@@ -525,9 +525,11 @@ void main() {
         // الاختبار: تشغيلٌ يعبر منتصفَ الليل بين الحفظ والمقارنة يصير
         // أحمرَ كذباً — قنبلةُ التاريخ التي انفجرت في م178 الليلة.)
         expect(medLineText('${med['diagnosis']}'), 'التهاب لثة');
-        expect(medLineDate('${med['diagnosis']}'),
-            matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')),
-            reason: '🔴 م344 — سطرُ التشخيص يُحفظ مختوماً بتاريخ إنشائه');
+        expect(
+          medLineDate('${med['diagnosis']}'),
+          matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')),
+          reason: '🔴 م344 — سطرُ التشخيص يُحفظ مختوماً بتاريخ إنشائه',
+        );
         // المفتاح مفعّل الآن (البيانات حقيقية + مريض محدد) — م12: Switch.
         final sw = tester.widget<Switch>(
           find.byKey(const Key('rec-medical-tgl')),
@@ -536,13 +538,18 @@ void main() {
 
         // م66 — إعادة فتح النافذة بعد وجود بيانات ⇒ وضع الورقة (عرض غير
         // قابل للتعديل) لا النموذج؛ الحفظ مخفي، والقلم يعيد للتحرير.
-        await tester.ensureVisible(find.byKey(const Key('rec-medical-tgl')));
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('rec-medical-tgl')),
-          warnIfMissed: false,
+        // Return to the actual phone viewport after the medical dialog's
+        // keyboard/focus transitions. A centered control cannot be obscured by
+        // the fixed bottom save bar, unlike a widget aligned at its edge.
+        final medicalToggle = find.byKey(const Key('rec-medical-tgl'));
+        await Scrollable.ensureVisible(
+          tester.element(medicalToggle),
+          alignment: .5,
         );
-        await settle(tester);
+        await tester.pumpAndSettle();
+        expect(medicalToggle.hitTestable(), findsOneWidget);
+        await tester.tap(medicalToggle);
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('med-sheet')), findsOneWidget);
         expect(find.byKey(const Key('med-save')), findsNothing);
         expect(find.byKey(const Key('med-edit')), findsOneWidget);

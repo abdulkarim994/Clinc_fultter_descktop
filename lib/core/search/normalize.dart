@@ -92,8 +92,7 @@ bool isPhoneLikeQuery(String? q) {
 }
 
 /// تطبيعُ رقم الملف للمطابقة التامّة/البادئة: `upper(btrim(x))` (قصُّ فراغات).
-String normalizeSearchFileCode(String? s) =>
-    _trimSpaces(s ?? '').toUpperCase();
+String normalizeSearchFileCode(String? s) => _trimSpaces(s ?? '').toUpperCase();
 
 /// أدنى طولٍ لاستعلامٍ يُرسَل للخادم (بعد القصّ) — حرفٌ واحدٌ يطابق الآلاف.
 const int kMinServerQueryLength = 2;
@@ -125,4 +124,13 @@ double trigramSimilarity(String a, String b) {
   if (ta.isEmpty || tb.isEmpty) return 0;
   final shared = ta.intersection(tb).length;
   return shared / (ta.length + tb.length - shared);
+}
+
+/// Query tokens are already normalized. Require every whole token, in any
+/// order. Single-word prefixes keep their existing separate ranking tier.
+bool matchesReorderedSearchTokens(String name, String query) {
+  final terms = query.split(' ').where((t) => t.isNotEmpty).toList();
+  if (terms.length < 2) return false;
+  final words = name.split(' ').toSet();
+  return terms.every(words.contains);
 }

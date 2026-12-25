@@ -27,19 +27,12 @@
 ///   ✗ وفي كلِّ الأحوال: شهرٌ مسجَّلٌ في فهرس الإخلاء (`clinical.evicted.v1`)
 ///     لكيانه ⇒ **غيرُ مغطّى** مهما كان المؤشر (الإخلاءُ يحذف بعد السحب).
 ///
-/// ## 🔴 والديونُ المُشار إليها — القرارُ وسببُه
-/// دفعةُ دينٍ في المدى قد تُشير (`debtId`) إلى دينٍ تاريخُه **قبل** المدى، ودينُ
-/// تركيبةٍ في المدى قد يكون مؤرَّخاً بغير تاريخها. فجلبُ ديون المدى وحدَها لا
-/// يكفي. والخياراتُ:
-///   • `fetch_patient_history` لكلِّ مريضٍ ناقص: نداءٌ لكلِّ مريض ويجلب تاريخَه
-///     كلَّه (سجلاتٍ وأشعةً…) — كلفةٌ بلا سقفٍ وكياناتٌ لا تلزم.
-///   • **جلبُ الديون بمدى تاريخها `['' .. نهاية المدى]`** — المختار: الدَّينُ
-///     يُنشأ لحظةَ العلاج/التركيبة **فتاريخُه ≤ تاريخ أيِّ دفعةٍ عليه**؛
-///     وجدولُ الديون صغيرٌ نسبياً ولا يُبرَّد أبداً (قرارُ المالك)، والجلبُ
-///     مُصفَّحٌ بـkeyset ومدمجٌ بـ`mergePage`. ويُجرى **مرّةً** فقط وحين يُكشف
-///     نقصٌ فعليّ (إشارةٌ لا يجدها محلياً) وبلا تاريخٍ كامل. وبعدها أيُّ
-///     إشارةٍ باقيةٍ يتيمةٌ **على الخادم أيضاً** — فالمحليُّ يطابق الخادم.
-///     ويُسجَّل [kDebtsHistoryUpToKey] = آخرُ شهرٍ غطّاه.
+/// ## Linked debt references
+/// A payment in the displayed month can link to an older debt and a prosthetic
+/// can link to a debt dated in another month. Fetch just those exact missing
+/// IDs/links using the member-scoped RPC. Never download an unbounded debt
+/// history. A successful exhaustive query can remember an absent reference in
+/// this account context; errors must never certify completeness.
 ///
 /// ## العقدُ مع الخادم
 /// `fetch_entity_range` (هجرة 0113) عبر [EntityRangeFetchTransport] و
@@ -53,10 +46,15 @@ import 'dart:convert';
 import '../../core/utils/js_compat.dart' show jsTruthy;
 import 'context.dart' show SyncContext;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
-import 'pull.dart' show cursorKey;
+import 'pull.dart' show cursorKey, mergePageInBatches;
 import 'range_fetch.dart'
-    show EntityRangeFetchTransport, RangeLoadResult, loadEntityRange;
-import 'local_window.dart' show pinMonthsFromEviction, markWindowMonthsFetched, windowFetchedKeys;
+    show
+        DebtReferenceFetchTransport,
+        EntityRangeFetchTransport,
+        RangeLoadResult,
+        loadEntityRange;
+import 'local_window.dart'
+    show pinMonthsFromEviction, markWindowMonthsFetched, windowFetchedKeys;
 import 'space_maintenance.dart' show evictedIndex, evictedIndexKey;
 
 /// كياناتُ المال التي تُبنى منها الأرقام (والمصروفات للصافي).
@@ -192,7 +190,10 @@ Set<String> _evictedSet(SyncContext ctx) {
 
 /// يسجّل أشهراً مجلوبةً لكيان (بلا تكرار، بسقف — الأحدثُ يبقى).
 void markMoneyMonthsFetched(
-    SyncContext ctx, String entity, Iterable<String> months) {
+  SyncContext ctx,
+  String entity,
+  Iterable<String> months,
+) {
   final cur = _readList(ctx, kFetchedMoneyMonthsKey);
   for (final m in months) {
     final k = '$entity|$m';
@@ -214,12 +215,19 @@ void Function(List<String> months)? moneyMonthsFetchedHook;
 void _clearEvicted(SyncContext ctx, String entity, Iterable<String> months) {
   try {
     final drop = {for (final m in months) '$entity|$m'};
-    final cur = [for (final e in evictedIndex(ctx.db)) '${e.entity}|${e.month}'];
-    final kept = [for (final k in cur) if (!drop.contains(k)) k];
+    final cur = [
+      for (final e in evictedIndex(ctx.db)) '${e.entity}|${e.month}',
+    ];
+    final kept = [
+      for (final k in cur)
+        if (!drop.contains(k)) k,
+    ];
     if (kept.length != cur.length) {
       setMetaValue(ctx.db, evictedIndexKey, jsonEncode(kept));
     }
-  } catch (_) {/* أفضلُ جهد — الفهرسُ يبقى كما هو فيُعاد جلبُه لاحقاً */}
+  } catch (_) {
+    /* أفضلُ جهد — الفهرسُ يبقى كما هو فيُعاد جلبُه لاحقاً */
+  }
 }
 
 // ── التغطية ──────────────────────────────────────────────────────────────
@@ -232,44 +240,151 @@ typedef MoneyCoverage = ({
   bool debtRefsMissing,
 });
 
-/// إشاراتُ ديونٍ ناقصة في المدى: دفعةٌ `debtId` لا دَينَ له محلياً، أو
-/// تركيبةٌ دَينيةٌ لا دَينَ يحمل معرّفَها. قراءةٌ مقصورةٌ على المدى.
-bool _debtRefsMissing(SyncContext ctx, MoneyMonths m) {
+/// Scope negative lookup proofs to this exact SyncContext, not to a date
+/// watermark or another user/permission context. Only absent references are
+/// remembered, and the cache is bounded. Normal incremental sync can still
+/// supply a formerly absent debt; it is then resolved from local rows.
+final _checkedAbsentDebtRefs = Expando<Set<String>>();
+const int _debtRefBatch = 100;
+const int _debtRefPage = 200;
+const int _debtRefMaxPages = 50;
+const int _debtRefCacheCap = 2000;
+
+typedef _DebtReferences = ({Set<String> debts, Set<String> prosthetics});
+
+_DebtReferences _missingDebtRefs(
+  SyncContext ctx,
+  MoneyMonths m, {
+  bool ignoreChecked = false,
+}) {
+  final repos = ctx.repos;
   final from = m.first;
   final toExcl = _nextMonth(m.last);
-  final repos = ctx.repos;
-  final recs = repos.records
-      .getForRange(from, toExcl)
-      .cast<Map<String, Object?>>();
   final wantIds = <String>{
-    for (final r in recs)
+    for (final r in repos.records.getForRange(from, toExcl))
       if (jsTruthy(r['debtId']) && '${r['debtId']}' != 'null') '${r['debtId']}',
   };
-  if (wantIds.isNotEmpty) {
-    final have = {
-      for (final d in repos.debts
-          .getByIds(wantIds.toList())
-          .cast<Map<String, Object?>>())
-        '${d['id']}',
-    };
-    if (!have.containsAll(wantIds)) return true;
-  }
+  final haveIds = {
+    for (final d in repos.debts.getByIds(wantIds.toList())) '${d['id']}',
+  };
   final prosIds = <String>{
-    for (final p in repos.prosthetics
-        .getForRange(from, toExcl)
-        .cast<Map<String, Object?>>())
+    for (final p in repos.prosthetics.getForRange(from, toExcl))
       if (jsTruthy(p['isDebt']) && p['id'] != null) '${p['id']}',
   };
-  if (prosIds.isNotEmpty) {
-    final linked = {
-      for (final d in repos.debts
-          .getByJsonFieldIn('prostheticId', prosIds.toList())
-          .cast<Map<String, Object?>>())
-        '${d['prostheticId']}',
-    };
-    if (!linked.containsAll(prosIds)) return true;
+  final linked = {
+    for (final d in repos.debts.getByJsonFieldIn(
+      'prostheticId',
+      prosIds.toList(),
+    ))
+      '${d['prostheticId']}',
+  };
+  final checked = ignoreChecked
+      ? const <String>{}
+      : (_checkedAbsentDebtRefs[ctx] ?? const <String>{});
+  return (
+    debts: wantIds
+        .difference(haveIds)
+        .where((id) => !checked.contains('d:$id'))
+        .toSet(),
+    prosthetics: prosIds
+        .difference(linked)
+        .where((id) => !checked.contains('p:$id'))
+        .toSet(),
+  );
+}
+
+bool _hasMissingDebtRefs(_DebtReferences refs) =>
+    refs.debts.isNotEmpty || refs.prosthetics.isNotEmpty;
+
+Future<RangeLoadResult> _loadDebtReferences(
+  SyncContext ctx,
+  EntityRangeFetchTransport fetcher,
+  MoneyMonths m,
+) async {
+  final missing = _missingDebtRefs(ctx, m);
+  if (!_hasMissingDebtRefs(missing)) return RangeLoadResult.loaded;
+  // A deployment missing the exact RPC is incomplete, not an excuse to load
+  // every debt from the beginning of the clinic's history.
+  if (fetcher is! DebtReferenceFetchTransport) return RangeLoadResult.failed;
+  final exact = fetcher as DebtReferenceFetchTransport;
+  final tagged = [
+    for (final id in missing.debts) (debt: true, id: id),
+    for (final id in missing.prosthetics) (debt: false, id: id),
+  ];
+  final seenLiveDebtIds = <String>{};
+  final seenLiveProstheticIds = <String>{};
+  for (var i = 0; i < tagged.length; i += _debtRefBatch) {
+    if (ctx.isStaleEpoch) return RangeLoadResult.failed;
+    if (!ctx.isOnline()) return RangeLoadResult.offline;
+    final batch = tagged.skip(i).take(_debtRefBatch);
+    final debts = [
+      for (final r in batch)
+        if (r.debt) r.id,
+    ];
+    final pros = [
+      for (final r in batch)
+        if (!r.debt) r.id,
+    ];
+    String? afterId;
+    var exhausted = false;
+    final seenIds = <String>{};
+    for (var j = 0; j < _debtRefMaxPages; j++) {
+      final rows = await exact.fetchDebtReferences(
+        debtIds: debts,
+        prostheticIds: pros,
+        afterId: afterId,
+        limit: _debtRefPage,
+      );
+      if (ctx.isStaleEpoch) return RangeLoadResult.failed;
+      if (rows.length > _debtRefPage ||
+          rows.any(
+            (r) =>
+                r.entity != 'debts' ||
+                r.id.isEmpty ||
+                !seenIds.add(r.id) ||
+                (!debts.contains(r.id) &&
+                    !pros.contains(r.payload['prostheticId'])),
+          )) {
+        return RangeLoadResult.failed;
+      }
+      for (final row in rows) {
+        if (row.deleted) continue;
+        seenLiveDebtIds.add(row.id);
+        final linked = row.payload['prostheticId'];
+        if (linked is String && linked.isNotEmpty) {
+          seenLiveProstheticIds.add(linked);
+        }
+      }
+      if (rows.isNotEmpty) await mergePageInBatches(ctx, rows);
+      if (ctx.isStaleEpoch) return RangeLoadResult.failed;
+      if (rows.length < _debtRefPage) {
+        exhausted = true;
+        break;
+      }
+      afterId = rows.last.id;
+    }
+    if (!exhausted) return RangeLoadResult.failed;
   }
-  return false;
+  // Certify only absent refs actually requested after exhaustive responses.
+  // A returned live row that failed to merge is not an absence certificate.
+  final remaining = _missingDebtRefs(ctx, m, ignoreChecked: true);
+  if (remaining.debts.intersection(seenLiveDebtIds).isNotEmpty ||
+      remaining.prosthetics.intersection(seenLiveProstheticIds).isNotEmpty) {
+    return RangeLoadResult.failed;
+  }
+  final checked = _checkedAbsentDebtRefs[ctx] ??= <String>{};
+  for (final id in missing.debts.intersection(remaining.debts)) {
+    checked.add('d:$id');
+  }
+  for (final id in missing.prosthetics.intersection(remaining.prosthetics)) {
+    checked.add('p:$id');
+  }
+  while (checked.length > _debtRefCacheCap) {
+    checked.remove(checked.first);
+  }
+  return _hasMissingDebtRefs(_missingDebtRefs(ctx, m))
+      ? RangeLoadResult.failed
+      : RangeLoadResult.loaded;
 }
 
 /// 🔴 **هل يغطّي المحليُّ المدى [m] كلَّه؟** (نقيٌّ — قراءاتُ `sync_meta` وقراءةٌ
@@ -308,8 +423,7 @@ MoneyCoverage moneyCoverage(
     // A fast bootstrap can advance the cursor without fetching older debts.
     // The cursor certifies the hot window, not every debt it references.
     if (!full || floor.isNotEmpty) {
-      final upTo = '${getMetaValue(ctx.db, kDebtsHistoryUpToKey) ?? ''}';
-      if (upTo.compareTo(m.last) < 0) refs = _debtRefsMissing(ctx, m);
+      refs = _hasMissingDebtRefs(_missingDebtRefs(ctx, m));
     }
     return (
       covered: missing.isEmpty && !refs,
@@ -413,25 +527,18 @@ Future<RangeLoadResult> ensureMoneyMonthsLoaded(
         start = end;
       }
     }
-    try {
-      moneyMonthsFetchedHook?.call(cov.missing
-          .map((k) => k.substring(k.indexOf('|') + 1))
-          .toSet()
-          .toList()
-        ..sort());
-    } catch (_) {}
     // الديونُ المُشار إليها — بعد السجلات والتركيبات (الإشاراتُ منها).
     final floor = '${getMetaValue(ctx.db, 'sync.window.floor.v1') ?? ''}';
     if (!hasFullHistory(ctx) || floor.isNotEmpty) {
-      final upTo = '${getMetaValue(ctx.db, kDebtsHistoryUpToKey) ?? ''}';
-      if (upTo.compareTo(m.last) < 0 && _debtRefsMissing(ctx, m)) {
-        final res =
-            await _fetch(ctx, fetcher, 'debts', '', monthEndYmd(m.last));
-        if (ctx.isStaleEpoch) return RangeLoadResult.failed;
-        if (res != RangeLoadResult.loaded) return res;
-        setMetaValue(ctx.db, kDebtsHistoryUpToKey, m.last);
-      }
+      final result = await _loadDebtReferences(ctx, fetcher, m);
+      if (result != RangeLoadResult.loaded) return result;
     }
+    try {
+      moneyMonthsFetchedHook?.call(
+        cov.missing.map((k) => k.substring(k.indexOf('|') + 1)).toSet().toList()
+          ..sort(),
+      );
+    } catch (_) {}
   } catch (_) {
     return RangeLoadResult.failed;
   }
