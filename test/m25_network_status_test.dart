@@ -46,6 +46,20 @@ class SpyTransport implements SyncTransport {
 }
 
 void main() {
+  test('concurrent refresh calls share the current link probe', () async {
+    final response = Completer<bool>();
+    var calls = 0;
+    final net = NetworkStatus(linkStream: const Stream<bool>.empty(), probe: () {
+      calls++;
+      return response.future;
+    });
+    addTearDown(net.dispose);
+    net.start();
+    final both = Future.wait([net.refresh(),net.refresh()]);
+    response.complete(true);
+    expect(await both,[true,true]);
+    expect(calls,1);
+  });
   group('الوحدات — NetworkStatus', () {
     test('وصلة بلا وصول = غير متصل؛ الفحص الدوري يقلبها عند عودة الخادم',
         () {

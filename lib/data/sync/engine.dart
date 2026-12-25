@@ -138,6 +138,7 @@ class SyncEngine {
 
   bool _started = false;
   bool _running = false;
+  int _stalledPushes = 0;
   bool _pausedByLifecycle = false;
   int _engineGeneration = 0;
   Future<CycleResult>? _runningFuture;
@@ -258,12 +259,8 @@ class SyncEngine {
     );
   }
 
-  /// Bound a future so a hung transport can never wedge a cycle open.
-  Future<T> _withTimeout<T>(Future<T> f, int ms, String label) =>
-      f.timeout(Duration(milliseconds: ms),
-          onTimeout: () => throw TimeoutException('$label timed out'));
-
-  /// Run one push-then-pull cycle. Single-flight; explicit status on no-op.
+  // Bound transport waits inside pull/push. Timing out the entire merge
+  // would leave its local writes running alongside the next cycle.
   Future<CycleResult> runCycle(String reason, {bool force = false}) async {
     // سياق الإصلاح متقاعد نهائياً، حتى للطلبات القسرية المنتظرة.
     if (ctx.isStaleEpoch) return _stoppedCycle;
@@ -374,11 +371,9 @@ class SyncEngine {
           _syncedTotal += ab;
         }
       } catch (_) {/* تخطٍّ — السحبُ العاديُّ يغطّي */}
-      final pl = await _withTimeout(
-          pullOnce(ctx,
-              budgetMs: pullBudgetMs, maxPages: pullMaxPagesPerCycle),
-          cycleTimeoutMs,
-          'pull');
+      final pl = await pullOnce(ctx, budgetMs: pullBudgetMs,
+          maxPages: pullMaxPagesPerCycle,
+          requestTimeout: const Duration(milliseconds: cycleTimeoutMs));
       if (ctx.isStaleEpoch) return _stoppedCycle;
       merged += pl.merged;
       // م472/P0 — تراكمٌ للعرض فقط (لا قرار). يُحفَظ بعد نجاح السحب.
@@ -407,12 +402,16 @@ class SyncEngine {
         /* تمهيدٌ فاشلٌ = سحبٌ عاديٌّ كما كان */
       }
       final pr =
-          await _withTimeout(pushOnce(ctx), cycleTimeoutMs, 'push');
+          await pushOnce(ctx, requestTimeout: const Duration(milliseconds: cycleTimeoutMs));
       if (ctx.isStaleEpoch) return _stoppedCycle;
       pushed = pr.pushed;
       // م472-بطء — «بقيت صفوف» من السحب أيضاً ⇒ دورةٌ فورية تُكمل (فيبقى
       // التطبيق حيّاً: كلُّ دورةٍ مقنَّنةٌ تُسلّم الخيط).
-      drainMore = pr.hasMore || pl.hasMore;
+      // A batch rejected in full by newer server clocks needs a fresh
+      // pull. Limit immediate retries when that pull makes no progress.
+      final stalled = pr.notApplied > 0 && pr.pushed == 0 && pl.merged == 0;
+      _stalledPushes = stalled ? _stalledPushes + 1 : 0;
+      drainMore = pl.hasMore || (pr.hasMore && _stalledPushes < 2);
       // م193 — رفض الخادم عملياتِ عيادةٍ قراءة-فقط (تخبئة باردة التقطت
       // أوفلاين قبل وصول التخفيض): الشفاء الذاتي يعيد تحقق الترخيص.
       if (pr.rejectedReadonly > 0) {
@@ -504,6 +503,19 @@ class SyncEngine {
         merged: merged);
   }
 
+  /// A verified transition back online bypasses the old offline backoff.
+  /// Auto-sync must still be enabled and the engine must be in the foreground.
+  void onReconnect() {
+    if (!_started || _pausedByLifecycle || ctx.isStaleEpoch ||
+        _membershipRevoked || !ctx.isOnline()) {
+      return;
+    }
+    _backoffUntil = 0;
+    _pollDelay = _pollBase;
+    _schedulePoll(_pollDelay);
+    kickSync(0);
+  }
+
   /// Debounced trigger (after local writes / `kickSync`).
   void kickSync([int delay = kickDebounceMs]) {
     if (!isSyncV2Enabled() || _pausedByLifecycle) return;
@@ -513,6 +525,19 @@ class SyncEngine {
     _kickT = Timer(Duration(milliseconds: delay), () {
       _kickT = null;
       if (gen != _engineGeneration || _pausedByLifecycle) return;
+      if (_running) {
+        final active = _runningFuture;
+        if (active != null) {
+          unawaited(active.then((_) {
+            if (gen == _engineGeneration && !ctx.isStaleEpoch &&
+                !_pausedByLifecycle && _kickT == null && !_running &&
+                getPendingCount(ctx) > 0) {
+              kickSync();
+            }
+          }));
+        }
+        return;
+      }
       unawaited(runCycle('kick'));
     });
   }
@@ -778,7 +803,16 @@ class SyncEngine {
   /// هنا بلا force فيبتلعها التراجعُ (`status: backoff`) وتعرض الواجهةُ
   /// «أُعيدت المحاولة» وقد أُعيد **لا شيء** — زرٌّ كاذبٌ في اللحظة الوحيدة
   /// التي يحتاجه المستخدمُ فيها. (قِيس في م211 مع انسداد إعادة التسمية.)
-  Future<CycleResult> retryFailedAndSync() async {
+  Future<CycleResult>? _retrying;
+  Future<CycleResult> retryFailedAndSync() {
+    return _retrying ??= _retryBatch().whenComplete(() => _retrying = null);
+  }
+
+  Future<CycleResult> _retryBatch() async {
+    if (ctx.isStaleEpoch || _membershipRevoked) return _stoppedCycle;
+    if (!ctx.isOnline()) {
+      return const CycleResult(ok:false,status:'offline',pushed:0,merged:0);
+    }
     retryQuarantined(ctx);
     return runCycle('retry', force: true);
   }

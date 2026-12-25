@@ -17,6 +17,7 @@
 ///  الإجمالي (كاش/تحويل/منها تحاليل). الأعمدةُ الستة كما هي.
 library;
 
+import 'dart:convert';
 import '../../core/theme/phone_glass_theme.dart';
 import '../../core/money.dart' show toCents, fromCents;
 import '../../core/widgets/full_text_toast.dart';
@@ -48,6 +49,8 @@ import '../appointments/appointments_range.dart' show apptRangeFetcherProvider;
 import '../../data/sync/money_coverage.dart' show ensureMoneyMonthsLoaded, moneyMonthsOfClosed, moneyCoverage;
 import '../../data/sync/range_fetch.dart' show RangeLoadResult;
 import 'finance_screen.dart' show financeRevProvider;
+import '../appointments/appointments_tab.dart' show apptRevProvider;
+import '../patients/patients_tab.dart' show patientsRevProvider;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 
 /// صفُّ الجدول المسطّح (م178/ب) + النوع (م360).
@@ -60,6 +63,22 @@ typedef _StRow = ({
   String service,
   String kind,
   num amount,
+});
+
+// Selection and print state should not repeat date-range SQL or regroup
+// historical payments. This provider never initiates a network operation.
+typedef _Filters=({String from,String to,String name,String clinics,String categories});
+final _statementGroups=Provider.autoDispose.family<List<StatementGroup>,_Filters>((ref,q){
+  ref.watch(financeRevProvider);
+  ref.watch(patientsRevProvider);
+  ref.watch(apptRevProvider);
+  ref.watch(accountEpochProvider);
+  final clinics=(jsonDecode(q.clinics) as List).cast<String>().toSet();
+  final categories=(jsonDecode(q.categories) as List).cast<String>().toSet();
+  final src=statementTables(ref.watch(reposProvider),from:q.from,to:q.to,
+      scopedDebts:ref.watch(scopedDebtReadsProvider),nameQuery:q.name,clinics:clinics);
+  return financialStatement(src.records,src.prosthetics,src.debts,
+      from:q.from,to:q.to,clinics:clinics,categories:categories,nameQuery:q.name);
 });
 
 class StatementSection extends ConsumerStatefulWidget {
@@ -406,23 +425,12 @@ class _StatementSectionState extends ConsumerState<StatementSection> {
     ref.listen(syncContextProvider, (previous, next) {
       if (!identical(previous, next)) setState(_resetResults);
     });
-    if (_ready) ref.watch(financeRevProvider);
-    final src = _ready
-        ? statementTables(ref.watch(reposProvider), from: _from, to: _to,
-            scopedDebts: ref.watch(scopedDebtReadsProvider), nameQuery: _nameQuery, clinics: _clinics)
-        : (records: <Map<String, Object?>>[], prosthetics: <Map<String, Object?>>[], debts: <Map<String, Object?>>[]);
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
-    final groups = financialStatement(
-      src.records,
-      src.prosthetics,
-      src.debts,
-      from: _from,
-      to: _to,
-      clinics: _clinics,
-      categories: _cats,
-      nameQuery: _nameQuery,
-    );
+    final groups=_ready ? ref.watch(_statementGroups((
+      from:_from,to:_to,name:_nameQuery,clinics:jsonEncode(_clinics.toList()..sort()),
+      categories:jsonEncode(_cats.toList()..sort())
+    ))) : const <StatementGroup>[];
     // م360 — المجاميع بالقروش الصحيحة مع توزيعها (كاش/تحويل/منها تحاليل).
     final tot = statementTotals(groups);
     final grand = tot.grand;

@@ -47,7 +47,7 @@ bool isTombstone(Row? row) => row != null && jsNumber(row['_deleted']) == 1;
 /// `phase1bRestTables` فصار المسار السريع صحيحاً لهما. prosthetics/
 /// queue_patients/settings عمودها من المخطط الأساس فعلاً.
 const Set<String> _dirtyColumnEntities = {
-  'records', 'prosthetics', 'xrays', 'queue_patients', 'settings',
+  'records', 'prosthetics', 'xrays', 'queue_patients', 'settings', 'employees', 'expenses',
 };
 
 /// Entities promoted to real `_dirty` columns in Phase 1b — indexed fast path
@@ -82,8 +82,20 @@ List<Row> getDirtyRows(LocalDb db, String table) {
   }
   return [
     for (final r in rows)
-      if (isDirty(mergeRow(r))) mergeRow(r)!,
+      if (mergeRow(r) case final row? when isDirty(row)) row,
   ];
+}
+
+/// Keep legacy blob precedence for databases awaiting promotion. The normal
+/// path uses the dirty index and does not decode clinical rows in Dart.
+String pendingWhere(LocalDb db, String table) {
+  final indexed = _canUseDirtyIndex(db, table);
+  final prefix = indexed ? '_dirty = 1 AND ' : '';
+  final fallback = indexed ? '1' : '0';
+  return """${prefix}CASE WHEN json_valid(data) AND data IS NOT NULL THEN
+    CASE WHEN json_type(data, '\$._dirty') IS NULL THEN $fallback
+      ELSE CAST(json_extract(data, '\$._dirty') AS REAL) END
+    ELSE $fallback END = 1""";
 }
 
 /// Count dirty rows across a set of tables (status badge).

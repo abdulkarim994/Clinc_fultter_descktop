@@ -193,6 +193,9 @@ class SupabaseTransport
     final data = await _rpc('apply_changes', {
       'ops': [for (final o in ops) o.toWire()],
     });
+    if (isMembershipRevokedPayload(data)) {
+      throw const MembershipRevokedException();
+    }
     final results = data is Map
         ? (data['results'] as List? ?? const [])
         : const [];
@@ -245,8 +248,18 @@ class SupabaseTransport
     if (isMembershipRevokedPayload(data)) {
       throw const MembershipRevokedException();
     }
-    final map = data is Map ? data : const {};
-    final rows = (map['rows'] as List? ?? const []).whereType<Map>();
+    if (data is! Map || data['safe'] is! int || data['rows'] is! List) {
+      throw const FormatException('Incomplete synchronization response');
+    }
+    final map = data;
+    final rows = (map['rows'] as List).cast<Map>();
+    for (final row in rows) {
+      if (row['id'] is! String || row['entity'] is! String ||
+          row['txid'] is! int || row['server_seq'] is! int ||
+          (row['payload'] is! Map && !const [true,1,'t'].contains(row['_deleted']))) {
+        throw const FormatException('Invalid synchronization row');
+      }
+    }
     return PullPage(
       rows: [
         for (final r in rows)
@@ -488,26 +501,39 @@ class SupabaseTransport
     required String id, required String clinic, required PatientSearchCancellation cancel,
     String? section, int? txid, String? afterId,
   }) async {
-    for (var attempt=0;;attempt++) {
+    return _retryPatientRead(cancel, () async {
+      final value = await _searchRpc({
+        'p_patient_id': id,
+        'p_clinic_id': clinic,
+        if(section != null) ...{
+          'p_entity': section,'p_limit':20,'p_after_txid':txid,'p_after_id':afterId,
+        },
+      },cancel, endpoint: section == null ? 'fetch_patient_exact_view_summary' : 'fetch_patient_section_page');
+      if(value is! Map<String,dynamic> || value['identity_scope']!='exact_registry_id'){
+        throw const FormatException('Unverified profile');
+      }
+      return value;
+    });
+  }
+
+  Future<T> _retryPatientRead<T>(
+    PatientSearchCancellation cancel,
+    Future<T> Function() read,
+  ) async {
+    for (var attempt = 0; ; attempt++) {
+      _checkSearchActive(cancel);
       try {
-        final value = await _searchRpc({
-          'p_patient_id': id,
-          'p_clinic_id': clinic,
-          if(section != null) ...{
-            'p_entity': section,'p_limit':20,'p_after_txid':txid,'p_after_id':afterId,
-          },
-        },cancel, endpoint: section == null ? 'fetch_patient_exact_view_summary' : 'fetch_patient_section_page');
-        if(value is! Map<String,dynamic> || value['identity_scope']!='exact_registry_id'){
-          throw const FormatException('Unverified profile');
-        }
-        return value;
-      } catch(e) {
-        if(cancel.isCancelled || attempt>=2 ||
-          !(e is TimeoutException || e is http.ClientException ||
-             (e is TransportException && const {408,429,502,503,504}.contains(e.statusCode)))) {
-          rethrow;
-        }
-        await _awaitSearch(Future<void>.delayed(Duration(milliseconds: 200 << attempt)), cancel);
+        return await read();
+      } catch (e) {
+        final temporary = e is TimeoutException ||
+            e is http.ClientException ||
+            (e is TransportException &&
+                const {408, 429, 500, 502, 503, 504}.contains(e.statusCode));
+        if (cancel.isCancelled || !temporary || attempt >= 2) rethrow;
+        await _awaitSearch(
+          Future<void>.delayed(Duration(milliseconds: 200 << attempt)),
+          cancel,
+        );
       }
     }
   }
@@ -516,11 +542,28 @@ class SupabaseTransport
   /// behavior. HTTP abort is best effort on supporting clients, not SQL cancel.
   Future<List<Map>> historyPage(String id, String clinic, Map? cursor,
       PatientSearchCancellation token) async {
-    final page = await _searchRpc({
-      'p_patient_id':id, 'p_clinic_id':clinic,
-      'p_after_txid':cursor?['change_id'], 'p_after_id':cursor?['item_key'],
-    },token,endpoint:'clinic_history_page');
-    return (page as List).cast<Map>();
+    return _retryPatientRead(token, () async {
+      final page = await _searchRpc({
+        'p_patient_id': id,
+        'p_clinic_id': clinic,
+        'p_after_txid': cursor?['change_id'],
+        'p_after_id': cursor?['item_key'],
+      }, token, endpoint: 'clinic_history_page');
+      if (page is! List || page.length > 21) {
+        throw const FormatException('Invalid history page');
+      }
+      final keys = <String>{};
+      for (final row in page) {
+        if (row is! Map || row['item_key'] is! String ||
+            (row['item_key'] as String).isEmpty || row['change_id'] is! int ||
+            !keys.add(row['item_key']) ||
+            (row['item_key'] == cursor?['item_key'] &&
+                row['change_id'] == cursor?['change_id'])) {
+          throw const FormatException('Invalid history cursor');
+        }
+      }
+      return page.cast<Map>();
+    });
   }
 
   Future<Object?> _searchRpc(
@@ -570,13 +613,13 @@ class SupabaseTransport
     }
 
     _checkSearchActive(cancellation);
-    var token = await _awaitSearch(accessToken(), cancellation);
+    var token = await _awaitSearch(accessToken(), cancellation).timeout(timeout);
     _checkSearchActive(cancellation);
     var res = await call(token);
     _checkSearchActive(cancellation);
     if (res.statusCode == 401 && onUnauthorized != null) {
       _checkSearchActive(cancellation);
-      final fresh = await _awaitSearch(onUnauthorized!(), cancellation);
+      final fresh = await _awaitSearch(onUnauthorized!(), cancellation).timeout(timeout);
       _checkSearchActive(cancellation);
       if (fresh != null && fresh.isNotEmpty) {
         _checkSearchActive(cancellation);

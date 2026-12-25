@@ -10,6 +10,7 @@
 ///     (never auto-deleted; surfaced as "needs attention")
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import '../../core/utils/js_compat.dart';
@@ -197,7 +198,11 @@ class PushResult {
 }
 
 /// Drain dirty rows to the server once.
-Future<PushResult> pushOnce(SyncContext ctx) async {
+class IncompleteAcknowledgement implements Exception {
+  const IncompleteAcknowledgement();
+}
+
+Future<PushResult> pushOnce(SyncContext ctx, {Duration? requestTimeout}) async {
   // م-خروج آمن — سياقٌ من حقبةِ حسابٍ انتهت (خروج/تبديل) لا يدفع ولا يختم
   // ساعاتٍ على صفوف القاعدة الحاضرة.
   if (ctx.isStaleEpoch) {
@@ -206,22 +211,30 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
   final quarantined =
       getMetaJson<List>(ctx.db, quarantineKey, const []).toSet();
 
-  // Collect dirty rows across all entities, skipping quarantined ids.
-  var candidates = <({String entity, Row row})>[];
-  for (final entity in syncEntities) {
-    for (final row in getDirtyRows(ctx.db, entity)) {
-      if (quarantined.contains(_keyOf(entity, row['id']))) continue;
-      candidates.add((entity: entity, row: row));
-    }
-  }
-  if (candidates.isEmpty) {
+  // Rank narrow keys across entities, with one lookahead for the next
+  // batch. Only selected IDs are expanded, in one query per entity.
+  final keys = _pendingRows(ctx.db, quarantined, countOnly:false);
+  if (keys.isEmpty) {
     return const PushResult(pushed: 0, failed: 0, attempted: 0, hasMore: false);
   }
-
-  // Oldest first (causal order).
-  candidates.sort((a, b) =>
-      jsNumOr0(a.row['_mod']).compareTo(jsNumOr0(b.row['_mod'])));
-  final totalCandidates = candidates.length;
+  final totalCandidates = keys.length;
+  final ids = <String,List<String>>{};
+  for (final key in keys.take(batchLimit)) {
+    (ids[key['entity'] as String] ??= []).add(key['id'] as String);
+  }
+  final selected = <(String,String),Row>{};
+  for (final e in ids.entries) {
+    final placeholders = List.filled(e.value.length,'?').join(',');
+    for (final row in ctx.db.query(
+        'SELECT * FROM ${e.key} WHERE id IN ($placeholders)',e.value)) {
+      selected[(e.key,row['id'] as String)] = mergeRow(row)!;
+    }
+  }
+  var candidates = [
+    for (final key in keys.take(batchLimit))
+      (entity:key['entity'] as String,
+       row:selected[(key['entity'] as String,key['id'] as String)]!),
+  ];
   // م215 — الميزانيةُ بالبايتات لا بالعدد وحده. كان القطعُ عند 200 عملية
   // أيّاً كان حجمُها: صفٌّ واحدٌ ثقيل (قِيس على الإنتاج صفُّ إعداداتٍ
   // بـ1.88 م.ب) يجعل الدفعةَ تحتاج نطاقاً لا يتوفر داخل مهلة الدورة
@@ -257,7 +270,9 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
   // التالية بلا حجرٍ ولا رفعِ عدّاد.
   var notApplied = 0;
   try {
-    final results = await ctx.transport.applyChanges(ops);
+    final request = ctx.transport.applyChanges(ops);
+    final results = await (requestTimeout == null
+        ? request : request.timeout(requestTimeout));
     // م-خروج آمن — 🔴 **إقرارٌ متأخر بعد الخروج/التبديل يُسقَط كاملاً.**
     // بين إرسال الدفعة ووصول الإقرار قد تُمسح بياناتُ الحساب ويدخل غيرُه؛
     // فكتابةُ `_dirty=0` أو الظلال أو عدّادِ المحاولات هنا تمسّ قاعدةً لم تعد له.
@@ -267,6 +282,12 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
           pushed: 0, failed: 0, attempted: ops.length, hasMore: false);
     }
     final byOp = {for (final o in ops) o.opId: o};
+    final seen = <String>{};
+    // Validate the whole response before clearing any local changes.
+    if (results.length != ops.length || results.any((ack) =>
+        !seen.add(ack.opId) || byOp[ack.opId]?.row['id'] != ack.id)) {
+      throw const IncompleteAcknowledgement();
+    }
     final qSet = getMetaJson<List>(ctx.db, quarantineKey, const [])
         .cast<Object?>()
         .toSet();
@@ -322,6 +343,10 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
       rejectedReadonly: rejectedRo,
       notApplied: notApplied,
     );
+  } on TimeoutException {
+    rethrow;
+  } on IncompleteAcknowledgement {
+    rethrow;
   } on MembershipRevokedException {
     // م-عزل — الخادم أعلن إيقاف العضوية (خطأٌ مطبوع من `_rpc`): لا عدّاد
     // محاولات ولا حجر — الصفوف تبقى قذرةً كما هي، والمحرّك يلتقط الاستثناء
@@ -389,13 +414,26 @@ bool _isTransient(Object e) {
 int getPendingCount(SyncContext ctx) {
   final quarantined =
       getMetaJson<List>(ctx.db, quarantineKey, const []).toSet();
-  var n = 0;
-  for (final entity in syncEntities) {
-    for (final row in getDirtyRows(ctx.db, entity)) {
-      if (!quarantined.contains(_keyOf(entity, row['id']))) n++;
+  return _pendingRows(ctx.db, quarantined, countOnly:true).single['n'] as int;
+}
+
+List<Row> _pendingRows(LocalDb db, Set<Object?> quarantine, {required bool countOnly}) {
+  final args = <Object?>[];
+  final parts = <String>[];
+  for (final table in syncEntities) {
+    final owner = db.ownerClause();
+    args.addAll(owner.params);
+    var filter = '${pendingWhere(db, table)} ${owner.sql}';
+    if (quarantine.isNotEmpty) {
+      filter += " AND '$table:' || id NOT IN (SELECT value FROM json_each(?))";
+      args.add(jsonEncode(quarantine.toList()));
     }
+    final fields = countOnly ? 'count(*) n' : "'$table' entity,id,_mod";
+    parts.add('SELECT $fields FROM $table WHERE $filter');
   }
-  return n;
+  final union=parts.join(' UNION ALL ');
+  return db.query(countOnly ? 'SELECT sum(n) n FROM ($union)' :
+      'SELECT entity,id FROM ($union) ORDER BY _mod, entity, id LIMIT ${batchLimit+1}',args);
 }
 
 /// Count of rows parked in quarantine (needs manual attention).

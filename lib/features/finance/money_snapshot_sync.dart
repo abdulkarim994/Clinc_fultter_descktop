@@ -169,12 +169,13 @@ Future<bool> discoverRemoteMoneyYears(
 
     final owner = ctx.db.getOwnerUid() ?? '';
     final curYear = (now ?? DateTime.now)().year;
+    bool current()=>!ctx.isStaleEpoch && (ctx.db.getOwnerUid()??'')==owner;
     final probeKey = '$owner|$curYear';
     final seen = (_remoteYearProbedByDb[ctx.db] ??= <String>{});
     if (!seen.add(probeKey)) return false;
 
     await Future<void>.delayed(Duration.zero);
-    if (!ctx.isOnline()) {
+    if (!current() || !ctx.isOnline()) {
       seen.remove(probeKey);
       return false;
     }
@@ -191,6 +192,10 @@ Future<bool> discoverRemoteMoneyYears(
       for (final chunk in _chunks(monthsDesc, kSnapshotDownloadChunk)) {
         final fps = await (t as MoneySnapshotTransport)
             .moneyMonthFingerprints(chunk);
+        if (!current()) {
+          seen.remove(probeKey);
+          return false;
+        }
         if (fps == null) {
           aborted = true;
           break;

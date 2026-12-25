@@ -89,8 +89,6 @@ class _DesktopProfitsScreenState
     // بلقطاتها المجمّدة لا تتأثر) وتختفي أعمدة الحصص من كل الجداول.
     final ratesOn = ref.watch(ratesEnabledProvider);
     final doctorPct = moneyDoctorPctOf(cfg, ratesOn);
-    final years = ref.watch(profitYearsProvider);
-    if (!years.contains(selectedYear)) selectedYear = years.first;
 
     final canProfits = financeSectionAllowed('profits');
     final canStatement = financeSectionAllowed('statement');
@@ -114,6 +112,21 @@ class _DesktopProfitsScreenState
     }
     var view = ref.watch(desktopProfitsViewProvider);
     if (!sections.any((s) => s.id == view)) view = sections.first.id;
+
+    if (view != 'statement') {
+      ref.listen(profitCalendarProvider,(last,now){
+        if(last==null)return;
+        if(last.year!=now.year)ref.invalidate(profitYearsProvider);
+        if(selectedYear=='${last.year}' && monthIdx==last.month-1){
+          setState((){
+            selectedYear='${now.year}';
+            monthIdx=now.month-1;
+          });
+        }
+      });
+    }
+    final years = view == 'statement' ? const <String>[] : ref.watch(profitYearsProvider);
+    if (years.isNotEmpty && !years.contains(selectedYear)) selectedYear = years.first;
 
     return Column(children: [
       Padding(

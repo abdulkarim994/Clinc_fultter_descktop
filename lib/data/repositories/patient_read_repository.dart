@@ -1182,7 +1182,8 @@ class PatientReadRepository {
       final selected = names == null
           ? '''(SELECT names FROM request) IS NULL AND
               ($alias.patient_id = (SELECT pid FROM request) OR
-               $alias.patient_name = (SELECT alias FROM request))'''
+               ($alias.patient_name = (SELECT alias FROM request) AND NOT EXISTS
+                (SELECT 1 FROM patients linked WHERE linked.id = $alias.patient_id)))'''
           : '''(SELECT names FROM request) IS NOT NULL AND
               pr_trim(pr_text(${_fieldToken(alias, table, 'name')}))
                 IN (SELECT value FROM json_each((SELECT names FROM request)))''';

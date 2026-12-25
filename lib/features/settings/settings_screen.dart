@@ -972,8 +972,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 // والرسالةُ من نتيجتها الفعلية.
                 var ok = false;
                 try {
-                  ok = (await ref.read(syncEngineProvider).retryFailedAndSync())
-                      .ok;
+                  final engine=ref.read(syncEngineProvider);
+                  final result=await engine.retryFailedAndSync();
+                  if (!mounted || engine.ctx.isStaleEpoch) return;
+                  final status=engine.getEngineStatus();
+                  ok=result.ok && status.quarantined==0 && status.pending==0;
                 } catch (_) {
                   /* أفضل جهد */
                 }

@@ -160,7 +160,20 @@ class NetworkStatus {
 
   /// وصلة قائمة ⇒ يؤكد الوصول بالفاحص؛ نتيجة فحصٍ عتيق (سبقه تغيّر
   /// وصلة) تُهمل.
-  Future<void> _recheck() async {
+  Future<void>? _checking;
+  int? _checkingGeneration;
+
+  Future<void> _recheck() {
+    final running = _checking;
+    if (running != null && _checkingGeneration == _generation) return running;
+    final generation = _generation;
+    _checkingGeneration = generation;
+    return _checking = _probeLink().whenComplete(() {
+      if (_checkingGeneration == generation) _checking = null;
+    });
+  }
+
+  Future<void> _probeLink() async {
     if (!_link) {
       _emit(false);
       return;

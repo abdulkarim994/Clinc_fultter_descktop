@@ -269,6 +269,16 @@ typedef ProfitPeriod = ({
   bool stale,
 });
 
+/// Refresh an open report at the local calendar boundary. The server still
+/// decides which accounting periods are eligible to close.
+final profitCalendarProvider = Provider.autoDispose<DateTime>((ref) {
+  final now = DateTime.now();
+  final next = DateTime(now.year, now.month + 1);
+  final timer = Timer(next.difference(now), ref.invalidateSelf);
+  ref.onDispose(timer.cancel);
+  return DateTime(now.year, now.month);
+});
+
 final profitPeriodProvider = StreamProvider.autoDispose
     .family<ProfitPeriod, String>((ref, period) async* {
       final transport = ref.watch(moneyCloseTransportProvider);
@@ -320,10 +330,7 @@ final profitPeriodProvider = StreamProvider.autoDispose
               for (var i = 1; i <= 12; i++)
                 '$period-${i.toString().padLeft(2, '0')}',
             ];
-      final cached = {
-        for (final m in keys)
-          m: ?store.read(m),
-      };
+      final cached = {for (final m in keys) m: ?store.read(m)};
       final prior = {
         for (final e in cached.entries)
           e.key: verifiedMonth(e.value.rows, e.key)!,
@@ -342,8 +349,11 @@ final profitPeriodProvider = StreamProvider.autoDispose
         if (!complete) throw StateError('Offline');
         return;
       }
-      final refresh = Timer(const Duration(minutes: 2), ref.invalidateSelf);
-      ref.onDispose(refresh.cancel);
+      void scheduleRefresh() {
+        final refresh = Timer(const Duration(minutes: 2), ref.invalidateSelf);
+        ref.onDispose(refresh.cancel);
+      }
+
       try {
         var changed = keys;
         if (cached.isNotEmpty) {
@@ -380,55 +390,37 @@ final profitPeriodProvider = StreamProvider.autoDispose
           if (fetched.any((r) => !changed.contains(r.month))) {
             throw const FormatException();
           }
-          final rows = [
-            for (final k in keys)
-              if (!changed.contains(k)) ...cached[k]!.rows,
-            ...fetched,
-          ];
-          final missing = {
-            for (final r in rows)
-              if (r.source == 'unclosed') r.month,
-          };
-          final pending = {
-            ...missing,
-            for (final r in rows)
-              if (r.pendingReclose) r.month,
-          };
-          if (pending.isEmpty) {
-            final months = serverClosedMonthsOfYear(rows, allowLive: true);
-            for (final row in rows.where(
-              (r) =>
-                  r.source == 'empty' &&
-                  r.fields['empty_verified'] == true &&
-                  rows.where((x) => x.month == r.month).length == 1,
-            )) {
-              months[row.month] = ServerClosedMonth(
-                const MonthMoney({'exp/total': 0}, []),
-                row.doctorPct ?? 0,
-              );
+          final now = DateTime.now();
+          final missing = <String>{};
+          final pending = <String>{};
+          final batches = <String, List<ClosedMonthRow>>{};
+          for (final m in changed) {
+            final batch = fetched.where((r) => r.month == m).toList();
+            if (batch.isEmpty) throw StateError('Missing requested month');
+            if (batch.any((r) => r.source == 'unclosed')) missing.add(m);
+            if (missing.contains(m) || batch.any((r) => r.pendingReclose)) {
+              pending.add(m);
+              continue;
             }
-            if (monthly
-                ? months.length != 1 || !months.containsKey(period)
-                : months.length != 12 ||
-                      List.generate(
-                        months.length,
-                        (i) => '$period-${(i + 1).toString().padLeft(2, "0")}',
-                      ).any((m) => !months.containsKey(m))) {
+            if (verifiedMonth(batch, m) == null) {
               throw StateError('Incomplete profit period');
             }
-            final now = DateTime.now();
-            if (changed.isNotEmpty) {
-              final batches = {
-                for (final m in changed)
-                  m: fetched.where((e) => e.month == m).toList(),
-              };
-              store.write(batches, now);
-              for (final e in batches.entries) {
-                if (e.value.first.source == 'live') {
-                  (_liveRevisions[db] ??= {})[store._key(e.key)] = rev;
-                }
+            batches[m] = batch;
+          }
+          if (batches.isNotEmpty) {
+            store.write(batches, now);
+            for (final e in batches.entries) {
+              cached[e.key] = (rows: e.value, at: now);
+              if (e.value.first.source == 'live') {
+                (_liveRevisions[db] ??= {})[store._key(e.key)] = rev;
               }
             }
+          }
+          if (pending.isEmpty) {
+            final months = {
+              for (final m in keys) m: verifiedMonth(cached[m]!.rows, m)!,
+            };
+            scheduleRefresh();
             yield (
               months: months,
               pending: 0,
@@ -437,7 +429,18 @@ final profitPeriodProvider = StreamProvider.autoDispose
             );
             return;
           }
-          if (attempt == 15) throw StateError('Pending month close');
+          changed = pending.toList()..sort();
+          if (attempt == 15) {
+            scheduleRefresh();
+            if (!complete) throw StateError('Pending month close');
+            yield (
+              months: prior,
+              pending: pending.length,
+              saved: saved,
+              stale: true,
+            );
+            return;
+          }
           if (attempt == 0 && missing.isNotEmpty) {
             await transport.requestClose(missing.toList()..sort());
             if (!ref.mounted) return;
@@ -458,6 +461,7 @@ final profitPeriodProvider = StreamProvider.autoDispose
         }
       } on MoneyCloseException catch (e) {
         if (!complete || e.forbidden || e.statusCode == 401) rethrow;
+        scheduleRefresh();
         yield (months: prior, pending: 0, saved: saved, stale: true);
       }
     }, retry: (_, _) => null);

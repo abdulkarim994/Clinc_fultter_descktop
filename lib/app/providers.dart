@@ -1435,7 +1435,8 @@ final reconnectKickProvider = Provider<ReconnectKick?>((ref) {
   if (ref.watch(cloudConfigProvider) == null) return null;
   final engine = ref.watch(syncEngineProvider);
   final kick = ReconnectKick(() {
-    engine.kickSync(0);
+    if (engine.ctx.isStaleEpoch || ref.read(authProvider) is! SignedIn) return;
+    engine.onReconnect();
     // تصريف صور الأشعة بعد عودة الاتصال — عبر الطابور أحادي الرحلة
     // (توأم مستمع online في الأصل: نفس التشغيلة يتشاركها الجميع).
     ref.read(xrayUploadQueueProvider)?.drainNow();
@@ -1443,7 +1444,13 @@ final reconnectKickProvider = Provider<ReconnectKick?>((ref) {
   // م25 — مصدر واحد: يستهلك خدمة الشبكة الموحدة (وصلة + وصول مؤكد)
   // بدل اشتراك خاص بالوصلة الخام — توأم اشتراك onNetworkChange بالخدمة.
   final net = ref.watch(networkStatusProvider);
-  void onNet(bool online) => kick.onEvent(online);
+  var disconnected = !net.online;
+  void onNet(bool online) {
+    if (!online) disconnected = true;
+    if (!disconnected) return;
+    kick.onEvent(online);
+    if (online) disconnected = false;
+  }
   net.listeners.add(onNet);
   ref.onDispose(() {
     net.listeners.remove(onNet);
@@ -1540,29 +1547,49 @@ class SyncUiState {
 
 class SyncUiController extends Notifier<SyncUiState> {
   @override
-  SyncUiState build() => const SyncUiState();
+  SyncUiState build() {
+    ref.watch(accountEpochProvider);
+    ref.watch(syncEngineProvider);
+    _flight = null;
+    return const SyncUiState();
+  }
 
-  Future<void> manualSync() async {
+  Future<void>? _flight;
+
+  Future<void> manualSync() {
+    final current = _flight;
+    if (current != null) return current;
     final engine = ref.read(syncEngineProvider);
-    state = SyncUiState(
-      syncing: true,
-      pending: state.pending,
-      lastOk: state.lastOk,
-    );
-    final r = await engine.syncNow();
-    // في الوضع السحابي: تصريف صور الأشعة بعد الدورة عبر الطابور أحادي
-    // الرحلة (م24) — نداء متزامن مع المؤقت/عودة الاتصال يتشارك التشغيلة
-    // نفسها فلا رفع مزدوجاً. أفضل جهد — لا يفشل المزامنة نفسها.
+    late final Future<void> request;
+    request = Future.microtask(() => _sync(engine)).whenComplete(() {
+      if (identical(request, _flight)) _flight = null;
+    });
+    return _flight = request;
+  }
+
+  Future<void> _sync(SyncEngine engine) async {
+    bool current() => ref.mounted && !engine.ctx.isStaleEpoch &&
+        identical(engine, ref.read(syncEngineProvider));
+    if (!current()) return;
+    state = SyncUiState(syncing:true,pending:state.pending,lastOk:state.lastOk);
+    var succeeded=false;
     try {
-      await ref.read(xrayUploadQueueProvider)?.drainNow();
-    } catch (_) {
-      /* أفضل جهد */
+      final result=await engine.syncNow();
+      if (!current()) return;
+      succeeded=result.ok;
+      if (result.ok) {
+        try {
+          await ref.read(xrayUploadQueueProvider)?.drainNow();
+        } catch (_) { /* uploads have their own retry queue */ }
+      }
+    } finally {
+      if(current()){
+        final status=engine.getEngineStatus();
+        state=SyncUiState(pending:status.pending,
+          lastOk:succeeded && status.pending==0 && status.quarantined==0
+              ? DateTime.now():state.lastOk);
+      }
     }
-    state = SyncUiState(
-      syncing: false,
-      pending: engine.getEngineStatus().pending,
-      lastOk: r.ok ? DateTime.now() : state.lastOk,
-    );
   }
 }
 

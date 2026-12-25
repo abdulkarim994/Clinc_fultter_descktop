@@ -96,7 +96,7 @@ void main() {
     test('retryFailedAndSync يمرّر force: true', () {
       final i = engine.indexOf('Future<CycleResult> retryFailedAndSync');
       expect(i, greaterThan(0));
-      final end = engine.indexOf('}', engine.indexOf('{', i));
+      final end = engine.indexOf('\n  }', engine.indexOf('Future<CycleResult> _retryBatch()',i));
       final body = engine.substring(i, end + 1);
       expect(body.contains("runCycle('retry', force: true)"), isTrue,
           reason: 'بلا force يبتلعه التراجعُ الأسّي بعد الإخفاقات الثمانية');

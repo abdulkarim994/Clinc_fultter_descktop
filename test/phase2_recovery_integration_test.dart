@@ -580,6 +580,9 @@ void main() {
         );
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
+        // The shell started the real connectivity timer in this externally
+        // owned container. Dispose it while the test clock is still alive.
+        container.invalidate(networkStatusProvider);
         await tester.pump(const Duration(milliseconds: 250));
       },
     );

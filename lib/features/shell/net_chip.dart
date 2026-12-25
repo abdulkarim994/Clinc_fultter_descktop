@@ -104,6 +104,7 @@ class NetChip extends StatelessWidget {
 ///  حقيقي لا بعد ظنّ. وأثناء السؤال يعرض الطورَ «يحاول الاتصال» فيرى المالكُ
 ///  أن نقرتَه فعلت شيئاً.
 Future<void> syncNowWithProbe(BuildContext context, WidgetRef ref) async {
+  final engine = ref.read(syncEngineProvider);
   final messenger = captureAppToast(context); // م239
   ref.read(netPhaseProvider.notifier).state = NetPhase.checking;
   bool ok;
@@ -114,6 +115,10 @@ Future<void> syncNowWithProbe(BuildContext context, WidgetRef ref) async {
   }
   // خدمةُ الشبكة تُبلّغ الطورَ بنفسها عند الحسم؛ وإن لم تُبلّغ (قيمةٌ لم
   // تتغيّر بعد حسمٍ سابق) نضبطه هنا كي لا يبقى الدوّار دائراً.
+  if (!context.mounted || engine.ctx.isStaleEpoch ||
+      !identical(ref.read(syncEngineProvider), engine)) {
+    return;
+  }
   ref.read(netPhaseProvider.notifier).state =
       ok ? NetPhase.online : NetPhase.offline;
   if (!ok) {

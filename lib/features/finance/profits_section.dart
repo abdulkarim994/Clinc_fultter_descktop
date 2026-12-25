@@ -234,7 +234,6 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     //   • كشفُ الحساب ⇒ شاشةٌ مستقلّةٌ بمصدرها.
     // وقائمةُ السنوات صارت `DISTINCT` في القاعدة بدل مسحِ كلِّ الصفوف.
     // والمفتاحُ مطفأٌ ⇒ يُعاد الكائنُ الكاملُ حرفياً فلا يتغيّر شيء.
-    final years = ref.watch(profitYearsProvider);
     final cfg = ref.watch(appConfigProvider);
     final cur = ref.watch(currencyProvider);
     final clinics = ref.watch(clinicsProvider);
@@ -242,7 +241,6 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     // بلقطاتها المجمّدة لا تتأثر) وتختفي أعمدة الحصص من كل الجداول.
     final ratesOn = ref.watch(ratesEnabledProvider);
     final doctorPct = moneyDoctorPctOf(cfg, ratesOn);
-    if (!years.contains(selectedYear)) selectedYear = years.first;
 
     // م119/م178 — الحبب بصلاحيات أقسامها: الأرباح لحبتَي الشهرية/السنوية
     // وكشف الحساب لحبته — فمَن يملك إحداهما فقط يرى قسمه وحده.
@@ -256,6 +254,21 @@ class _ProfitsSectionState extends ConsumerState<ProfitsSection> {
     if (pills.isNotEmpty && !pills.any((p) => p.$1 == view)) {
       view = pills.first.$1;
     }
+
+    if (view != 'statement') {
+      ref.listen(profitCalendarProvider,(last,now){
+        if(last==null)return;
+        if(last.year!=now.year)ref.invalidate(profitYearsProvider);
+        if(selectedYear=='${last.year}' && monthIdx==last.month-1){
+          setState((){
+            selectedYear='${now.year}';
+            monthIdx=now.month-1;
+          });
+        }
+      });
+    }
+    final years = view == 'statement' ? const <String>[] : ref.watch(profitYearsProvider);
+    if (years.isNotEmpty && !years.contains(selectedYear)) selectedYear = years.first;
 
     return Column(children: [
       Padding(

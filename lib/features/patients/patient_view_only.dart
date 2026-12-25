@@ -10,6 +10,8 @@ import '../../data/sync/transport.dart' show PatientSearchCancellation;
 import '../../widgets/app_skeleton.dart';
 import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
 import 'audit_trail.dart';
+import 'clinic_scope.dart' show medicalScopedKey, phoneDigits;
+import 'treatment_plan_store.dart';
 
 /// Temporary exact-ID view for an online owner. No sync cursor, SQLite merge
 /// or history freshness marker is advanced by these reads.
@@ -45,6 +47,8 @@ class _PatientViewOnlyState extends ConsumerState<PatientViewOnly> {
     'debts': 'الديون',
     'appointments': 'المواعيد',
     'xrays': 'الأشعة',
+    'plan': 'خطة العلاج',
+    'medical': 'المعلومات الطبية',
   };
   final pages = <String, _Section>{};
   final basic = _Section();
@@ -175,9 +179,39 @@ class _PatientViewOnlyState extends ConsumerState<PatientViewOnly> {
 
   void choose(String key) {
     if (selected == key) return;
-    if (selected != null) cancel(pages[selected]!);
+    if (pages[selected] case final previous?) cancel(previous);
     setState(() => selected = key);
+    if (key=='plan'||key=='medical')return;
     if (pages[key]?.loaded != true) unawaited(load(key));
+  }
+
+  Widget _localSection(Map basic) {
+    final name='${basic['name']??''}'.trim();
+    final phone=phoneDigits(basic['phone']);
+    if(ref.watch(initialDataPendingProvider)){
+      return const AppSkeleton(variant:AppSkeletonVariant.patientCard,itemCount:2);
+    }
+    if(name.isEmpty || phone.isEmpty){
+      return const Text('لا يمكن تأكيد ارتباط هذه البيانات بالملف دون اسم ورقم هاتف.');
+    }
+    ref.watch(configRevProvider);
+    if(selected=='plan'){
+      final stages=TreatmentPlanStore(widget.source.repos.settings)
+          .preview(name,widget.clinic,phone:phone,exactOnly:true);
+      if(stages.isEmpty)return const Text('لا توجد مراحل محفوظة لهذه الهوية على الجهاز');
+      return Column(children:[for(final stage in stages)
+        ListTile(leading:Icon(stage.done?Icons.check_circle_outline:Icons.circle_outlined),
+          title:Text(stage.desc),subtitle:stage.doneDate.isEmpty?null:Text(stage.doneDate))]);
+    }
+    final medical=ref.watch(appConfigProvider)['patientMedical'];
+    final data=medical is Map ? medical[medicalScopedKey(name,widget.clinic,phone)]:null;
+    if(data is! Map)return const Text('لا توجد معلومات طبية محفوظة لهذه الهوية على الجهاز');
+    return Column(children:[
+      for(final field in const {'age':'العمر','gender':'الجنس','conditions':'الحالات الطبية','diagnosis':'التشخيص','notes':'ملاحظات'}.entries)
+        if(data[field.key]!=null && data[field.key].toString().trim().isNotEmpty)
+          ListTile(title:Text(field.value),subtitle:Text(data[field.key] is List ?
+              (data[field.key] as List).join('، ') : data[field.key].toString())),
+    ]);
   }
 
   Widget control(_Section page, String? key) {
@@ -250,6 +284,7 @@ class _PatientViewOnlyState extends ConsumerState<PatientViewOnly> {
                     ),
                 ],
               ),
+              if(selected=='medical'||selected=='plan') _localSection(details),
               if (page != null) ...[
                 Text('المحمّل  ${page.rows.length}'),
                 for (final row in page.rows.values)
@@ -266,7 +301,7 @@ class _PatientViewOnlyState extends ConsumerState<PatientViewOnly> {
                 control(page, selected),
               ],
               OutlinedButton.icon(
-                onPressed: () => Navigator.pop(context, true),
+                onPressed: ref.watch(initialDataPendingProvider) ? null : () => Navigator.pop(context, true),
                 icon: const Icon(Icons.edit_outlined),
                 label: const Text('فتح الملف الكامل للتعديل'),
               ),

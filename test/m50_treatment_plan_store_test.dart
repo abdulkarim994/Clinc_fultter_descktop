@@ -148,6 +148,11 @@ void main() {
     final cfg = Map<String, Object?>.from(
         a.repos.settings.get('app.config') as Map);
 
+    final before = a.db.query('SELECT total_changes() AS n').single['n'];
+    expect(a.plans.preview('سالم', 'الصفوة', legacyConfig: cfg), hasLength(2));
+    expect(a.plans.preview('سالم', 'الصفوة', phone:'0901', exactOnly:true,
+        legacyConfig: cfg), isEmpty);
+    expect(a.db.query('SELECT total_changes() AS n').single['n'],before);
     // أول قراءة تستورد، والقراءة الثانية لا تكرّر.
     expect(a.plans.read('سالم', 'الصفوة', legacyConfig: cfg).length, 2);
     expect(a.plans.read('سالم', 'الصفوة', legacyConfig: cfg).length, 2,
@@ -159,6 +164,7 @@ void main() {
 
     // حذف مرحلة مستوردة لا يعيدها استيراد لاحق (شاهد قبرها موجود).
     a.plans.remove('سالم', 'الصفوة', 'old1');
+    expect(a.plans.preview('سالم', 'الصفوة', legacyConfig: cfg),hasLength(1));
     expect(a.plans.read('سالم', 'الصفوة', legacyConfig: cfg).length, 1,
         reason: 'المحذوف لا يعود بالاستيراد');
     await settle();

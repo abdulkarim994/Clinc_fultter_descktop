@@ -612,7 +612,8 @@ class BaseRepository {
     // منه (normAr يطيّب «n:X» و«X» للشخص نفسه) — فتظهر كل الصفوف مهما
     // كُتبت. بلا لمس البيانات المكتوبة: قراءةٌ أوسع لا كتابة.
     final rows = db.query(
-      'SELECT * FROM $tableName WHERE (patient_id = ? OR patient_name = ?) '
+      'SELECT * FROM $tableName WHERE (patient_id = ? OR (patient_name = ? '
+      'AND NOT EXISTS (SELECT 1 FROM patients linked WHERE linked.id = $tableName.patient_id))) '
       'AND _deleted = 0${oc.sql}',
       [patientId, _patientNameFromId(patientId), ...oc.params],
     );

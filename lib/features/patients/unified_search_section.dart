@@ -509,6 +509,8 @@ class _HistoryPage extends ConsumerStatefulWidget {
 class _HistoryState extends ConsumerState<_HistoryPage> {
   final token = PatientSearchCancellation();
   final rows = <Map>[];
+  final seen = <String>{};
+  Map? cursor;
   bool loading = false, more = true, error = false;
   bool get valid {
     if (!mounted || !widget.current()) return false;
@@ -542,12 +544,15 @@ class _HistoryState extends ConsumerState<_HistoryPage> {
       final page = await widget.transport.historyPage(
         widget.hit.id,
         widget.hit.clinicId,
-        rows.lastOrNull,
+        cursor,
         token,
       );
       if (!valid) return;
       setState(() {
-        rows.addAll(page.take(20));
+        for (final row in page.take(20)) {
+          if (seen.add(row['item_key'] as String)) rows.add(row);
+          cursor = row;
+        }
         more = page.length > 20;
       });
     } catch (_) {

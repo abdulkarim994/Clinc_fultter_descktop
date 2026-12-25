@@ -411,6 +411,12 @@ class ProfileRevCache {
   }
 
   final Map<String,List<JMap>> raw = {};
+  String? resolvedIdentity;
+  PatientAgg? summary;
+  List<TreatmentCardGroup>? treatment;
+  int? visitCount;
+  num? analyses;
+  final Map<String,List<JMap>> filtered = {};
   final Object key;
   final Repositories repos;
   late final LazyIdentityResolver resolver;
@@ -661,8 +667,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// أُهملت — فتعديلُ بياناتٍ وحَّد الهواتف لا يُخفي صفوفاً من الملف.
   String _identityNow() {
     if (widget.identity.isEmpty) return '';
+    final cache = _cache();
+    if(cache.resolvedIdentity!=null)return cache.resolvedIdentity!;
     final rows = [..._recordsRaw, ..._prosRaw, ..._debtsRaw];
-    return distinctIdentityPhones(rows, _identityIdx()).length >= 2
+    return cache.resolvedIdentity = distinctIdentityPhones(rows, _identityIdx()).length >= 2
         ? widget.identity
         : '';
   }
@@ -679,11 +687,11 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   /// م90 — صفوف الملف الثلاثة بعد ترشيح الهوية: كلُّ ما تحتها (الإحصاءات،
   /// الأقسام، الطباعة) يرى صفوف هذه الهوية وحدها تلقائياً.
-  List<JMap> get _records => _byIdentity(_recordsRaw);
+  List<JMap> get _records => _cache().filtered.putIfAbsent('records',()=>_byIdentity(_recordsRaw));
 
-  List<JMap> get _pros => _byIdentity(_prosRaw);
+  List<JMap> get _pros => _cache().filtered.putIfAbsent('pros',()=>_byIdentity(_prosRaw));
 
-  List<JMap> get _debts => _byIdentity(_debtsRaw);
+  List<JMap> get _debts => _cache().filtered.putIfAbsent('debts',()=>_byIdentity(_debtsRaw));
 
   /// م235 — **قيمةُ التحاليل لهذا المريض** (بطلب المالك).
   ///
@@ -1065,7 +1073,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   List<JMap> _stagesFrom(Map<String, Object?> cfg) => [
     // م97 — مفتاح الهوية (عيادة + هاتف): عزل الخطة عن مشابهي الاسم.
-    for (final st in _planStore.read(
+    for (final st in _planStore.preview(
       name,
       clinic,
       phone: _medPhone(),
@@ -1897,7 +1905,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       for (final d in debts)
         if (d['status'] != 'paid') d,
     ];
-    final stages = _stagesFrom(cfg);
+    final stages = activeSection == 'plan' || summaryOpen
+        ? _stagesFrom(cfg) : const <JMap>[];
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
 
@@ -1935,8 +1944,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final scopedDebts = legacy?.debts ?? debts;
     // م235 — قيمةُ التحاليل تُحسب مرةً واحدةً لكلِّ بناء (لا خاصّةً تُنادى
     // في أربعة مواضعَ، وهو درسُ م234 مباشرةً).
-    final anal = _analysesTotal;
-    final agg =
+    final cache = _cache();
+    final anal = cache.analyses ??= _analysesTotal;
+    final agg = cache.summary ??=
         patientForClinic(
           readName,
           clinic,
@@ -1946,7 +1956,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           identity: idNow,
         ) ??
         PatientAgg(readName);
-    final cards = treatmentCards(
+    final cards = !summaryOpen ? const <TreatmentCardGroup>[] :
+        cache.treatment ??= treatmentCards(
       patient: agg,
       patientName: name,
       clinic: clinic,
@@ -1959,7 +1970,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
     // Keep the established full local count for the legacy header, but do not
     // construct a full visit list. Display rows come only from the page session.
-    final visibleVisitCount =
+    final visibleVisitCount = cache.visitCount ??=
         records
             .where((r) => !jsTruthy(r['isDebt']) && !jsTruthy(r['isAnalysis']))
             .length +
@@ -3117,6 +3128,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                         )) {
                                       return;
                                     }
+                                    if (ref.read(initialDataPendingProvider)) return;
+                                    _planStore.read(name, clinic, phone: _medPhone(), legacyConfig: ref.read(appConfigProvider));
                                     _planStore.add(
                                       name,
                                       clinic,
@@ -3191,6 +3204,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                 )) {
                                                   return;
                                                 }
+                                                if (ref.read(initialDataPendingProvider)) return;
+                                                _planStore.read(name, clinic, phone: _medPhone(), legacyConfig: ref.read(appConfigProvider));
                                                 _planStore.remove(
                                                   name,
                                                   clinic,
@@ -3208,6 +3223,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                               )) {
                                                 return;
                                               }
+                                              if (ref.read(initialDataPendingProvider)) return;
+                                              _planStore.read(name, clinic, phone: _medPhone(), legacyConfig: ref.read(appConfigProvider));
                                               _planStore.setDone(
                                                 name,
                                                 clinic,

@@ -260,7 +260,7 @@ class PullResult {
 /// استنزافٌ متواصل لـ115 ألف صفّ يمنع رسم الإطار؛ ومع السقف نُسلّم الخيط
 /// كلَّ دورة فيبقى التطبيق حيّاً، والمزامنة تتقدّم بنفس المعدّل.
 Future<PullResult> pullOnce(SyncContext ctx,
-    {int budgetMs = 0, int maxPages = 0}) async {
+    {int budgetMs = 0, int maxPages = 0, Duration? requestTimeout}) async {
   final sw = Stopwatch()..start();
   final lower =
       (num.tryParse('${getMetaValue(ctx.db, cursorKey) ?? ''}') ?? 0).toInt();
@@ -295,13 +295,15 @@ Future<PullResult> pullOnce(SyncContext ctx,
   }
 
   for (;;) {
-    final page = await ctx.transport.pullChanges(
+    final request = ctx.transport.pullChanges(
       lower: lower,
       pageTxid: pageTxid,
       pageSeq: pageSeq,
       upto: upto,
       limit: pageSize,
     );
+    final page = await (requestTimeout == null
+        ? request : request.timeout(requestTimeout));
     // م-خروج آمن — 🔴 صفحةٌ وصلت بعد الخروج/التبديل: لا دمج ولا مؤشّر
     // ولا آفاق ولا علامة استئناف (كلّها تخصّ حساباً مُسح لتوّه). الصفوفُ
     // باقيةٌ على الخادم فتُسحب من جديد عند العودة للحساب.
@@ -309,6 +311,11 @@ Future<PullResult> pullOnce(SyncContext ctx,
       return PullResult(merged: merged, batches: batches, cursor: lower);
     }
     final rows = page.rows;
+    if (pageTxid != null && rows.isNotEmpty &&
+        (rows.last.txid < pageTxid ||
+         (rows.last.txid == pageTxid && rows.last.serverSeq <= pageSeq))) {
+      throw const FormatException('Non-advancing synchronization page');
+    }
     upto ??= page.safe;
 
     // م65 — أفق الضغط من الخادم: أدنى مؤشر طبّقته **كل** أجهزة الحساب.

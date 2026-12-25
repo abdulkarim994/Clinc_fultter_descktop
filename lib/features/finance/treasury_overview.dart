@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/money.dart' show fromCents;
 import '../../widgets/app_skeleton.dart';
-import '../staff/staff_session.dart' show currentStaffProvider;
+import '../staff/staff_session.dart' show currentStaffProvider, staffIsAdmin;
 import 'finance_screen.dart' show financeRevProvider;
 
 /// Exact integer cents. A missing category must never turn into an implicit zero.
@@ -69,13 +69,14 @@ final _overview = FutureProvider.autoDispose.family<TreasuryOverview, String>((
 /// Only owners may use the account-wide RPC. The detail pane separately
 /// acquires the selected month when opened.
 AsyncValue<TreasuryOverview>? treasuryOverview(WidgetRef ref, String month) {
+  final member=ref.watch(membershipProvider);
+  final staff=ref.watch(currentStaffProvider);
   final now = DateTime.now();
   final current = '${now.year}-${now.month.toString().padLeft(2, "0")}';
   if (month.compareTo(current) >= 0 ||
       ref.watch(moneyCloseTransportProvider) == null ||
-      !ref.watch(membershipProvider).isOwner ||
-      ref.watch(membershipProvider).revoked ||
-      ref.watch(currentStaffProvider) != null ||
+      !member.isOwner || member.locked || member.permissionLeaseExpired ||
+      (staff!=null && !staffIsAdmin(staff)) ||
       !ref.watch(syncContextProvider).isOnline()) {
     return null;
   }

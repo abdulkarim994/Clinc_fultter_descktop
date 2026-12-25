@@ -44,6 +44,116 @@ class _Access extends MembershipController {
 }
 
 void main() {
+  test('push recognizes a revoked membership even with HTTP 200', () async {
+    final transport = SupabaseTransport(
+      baseUrl: 'https://example.invalid',
+      anonKey: 'test',
+      accessToken: () async => 'test',
+      httpClient: MockClient(
+        (_) async => http.Response('{"error":"membership_revoked"}', 200),
+      ),
+    );
+    await expectLater(
+      transport.applyChanges(const []),
+      throwsA(isA<MembershipRevokedException>()),
+    );
+  });
+
+
+  test(
+    'history retries a temporary outage and rejects repeated cursors',
+    () async {
+      var calls = 0;
+      final transport = SupabaseTransport(
+        baseUrl: 'https://example.invalid',
+        anonKey: 'test',
+        accessToken: () async => 'test',
+        httpClient: MockClient((req) async {
+          if (++calls == 1) return http.Response('{}', 503);
+          return http.Response('[{"item_key":"records:a","change_id":8}]', 200);
+        }),
+      );
+      final token = PatientSearchCancellation();
+      final page = await transport.historyPage('id', 'A', null, token);
+      expect(calls, 2);
+      await expectLater(
+        transport.historyPage('id', 'A', page.single, token),
+        throwsFormatException,
+      );
+      expect(calls, 3);
+    },
+  );
+
+  testWidgets(
+    'annual report keeps eleven verified months while the twelfth closes',
+    (tester) async {
+      final f = Phase3PatientFixture();
+      addTearDown(f.dispose);
+      final calls = <String>[];
+      final requestedMonths = <String>[];
+      Map<String, Object> empty(String month) => {
+        'month': month,
+        'source': 'empty',
+        'doctor_pct': 50,
+        'fields': {'empty_verified': true},
+      };
+      final remote = MoneyCloseTransport(
+        baseUrl: 'https://example.invalid',
+        anonKey: 'test',
+        accessToken: () async => 'test',
+        httpClient: MockClient((req) async {
+          final fn = req.url.pathSegments.last;
+          calls.add(fn);
+          if (fn == 'get_money_year') {
+            return http.Response(
+              jsonEncode([
+                for (var m = 1; m <= 11; m++)
+                  empty('2024-${m.toString().padLeft(2, "0")}'),
+                {
+                  'month': '2024-12',
+                  'source': 'unclosed',
+                  'pending_reclose': true,
+                },
+              ]),
+              200,
+            );
+          }
+          if (fn == 'request_money_close') return http.Response('1', 200);
+          requestedMonths.add(jsonDecode(req.body)['p_month'] as String);
+          return http.Response(jsonEncode([empty('2024-12')]), 200);
+        }),
+      );
+      addTearDown(remote.close);
+      final container = ProviderContainer(
+        overrides: [
+          localDbProvider.overrideWithValue(f.db),
+          authProvider.overrideWith(_Owner.new),
+          membershipProvider.overrideWith(_Access.new),
+          moneyCloseTransportProvider.overrideWithValue(remote),
+        ],
+      );
+      try {
+        final provider = profitPeriodProvider('2024');
+        container.listen(provider, (_, _) {});
+        await tester.pump();
+        expect(container.read(provider).requireValue.pending, 1);
+        await tester.pump(const Duration(seconds: 20));
+        await tester.pump();
+        final finalState = container.read(provider);
+        expect(finalState.error, isNull, reason: '${finalState.stackTrace}');
+        expect(finalState.requireValue.months.length, 12, reason: '$calls');
+        expect(calls, [
+          'get_money_year',
+          'request_money_close',
+          'read_profit_month',
+        ]);
+        expect(requestedMonths, ['2024-12']);
+      } finally {
+        container.dispose();
+      }
+    },
+  );
+
   test(
     'reopening a year reads cache first and requests only the changed month',
     () async {
@@ -326,7 +436,13 @@ void main() {
       await t.pumpAndSettle();
       expect(requests, ['summary']);
       expect(find.text('ريم علي'), findsOneWidget);
-      for (final label in ['الزيارات', 'الديون', 'الزيارات']) {
+      for (final label in [
+        'الزيارات',
+        'الديون',
+        'خطة العلاج',
+        'المعلومات الطبية',
+        'الزيارات',
+      ]) {
         await t.tap(find.text(label));
         await t.pumpAndSettle();
       }

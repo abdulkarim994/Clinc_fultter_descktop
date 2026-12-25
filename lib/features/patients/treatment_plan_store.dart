@@ -239,12 +239,31 @@ class TreatmentPlanStore {
   /// م97 — **أُلغي الاستيراد من المدخل العاري بالاسم** (كان يسرّب خطة
   /// مشابه الاسم من عيادةٍ أخرى): هجرة الإقلاع تنقل العاري إلى مفتاح
   /// عيادة أحدث نشاط، وهنا يُقرأ مفتاح العيادة وحده.
-  int importLegacy(String name, String clinic, Map<String, Object?> config,
-      {Object? phone}) {
+  /// Preview never publishes writes, promotes an alias or revives a tombstone.
+  List<PlanStage> preview(String name, String clinic,
+      {Object? phone, Map<String,Object?>? legacyConfig, bool exactOnly=false}) {
+    final target=keyFor(name,clinic,phone);
+    final current=_readRows(target);
+    if(exactOnly)return current;
+    final plain=clinicScopedKey(name,clinic);
+    final ids=current.map((s)=>s.id).toSet();
+    for(final stage in [
+      if(target!=plain) ..._readRows(plain),
+      if(legacyConfig!=null) ..._legacyStages(name,clinic,legacyConfig),
+    ]){
+      if(ids.add(stage.id) && !settings.existsIncludingDeleted(planRowKey(target,stage.id))){
+        current.add(stage);
+      }
+    }
+    current.sort((a,b)=>a.order==b.order?a.id.compareTo(b.id):a.order.compareTo(b.order));
+    return current;
+  }
+
+  Iterable<PlanStage> _legacyStages(String name,String clinic,Map<String,Object?> config) sync* {
     final plans = config['treatmentPlans'];
-    if (plans is! Map) return 0;
-    var imported = 0;
-    final target = keyFor(name, clinic, phone);
+    if (plans is! Map) return;
+
+
     for (final legacyKey in <String>{clinicScopedKey(name, clinic)}) {
       final list = plans[legacyKey];
       if (list is! List) continue;
@@ -258,17 +277,21 @@ class TreatmentPlanStore {
             // مرحلة قديمة بلا معرّف: معرّف مشتق ثابت (نفسه على كل جهاز)
             // فلا تتكرر عند الاستيراد من جهازين.
             : 'lg${legacyKey.hashCode.abs()}_$i';
-        final rowKey = planRowKey(target, id);
-        if (settings.existsIncludingDeleted(rowKey)) continue;
-        settings.set(rowKey, {
-          'id': id,
-          'desc': '${m['desc'] ?? ''}',
-          'done': m['done'] == true,
-          'doneDate': '${m['doneDate'] ?? ''}',
-          'order': m['order'] is num ? m['order'] : i,
-        });
-        imported++;
+        yield PlanStage(id:id,desc:'${m['desc'] ?? ''}',done:m['done']==true,
+          doneDate:'${m['doneDate'] ?? ''}',order:m['order'] is num?m['order'] as num:i);
       }
+    }
+  }
+
+  int importLegacy(String name, String clinic, Map<String, Object?> config,
+      {Object? phone}) {
+    final target=keyFor(name,clinic,phone);
+    var imported=0;
+    for(final stage in _legacyStages(name,clinic,config)){
+      final key=planRowKey(target,stage.id);
+      if(settings.existsIncludingDeleted(key))continue;
+      settings.set(key,stage.toJson());
+      imported++;
     }
     return imported;
   }

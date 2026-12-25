@@ -43,6 +43,24 @@ void main() {
     if (dir.existsSync()) dir.deleteSync(recursive: true);
   });
 
+  test('لا يستعير ملف مسجل زيارات ملف آخر له الاسم نفسه', () {
+    final repos = c.read(reposProvider);
+    for (final phone in ['0911', '0922']) {
+      final id = 'p:$phone:سالم';
+      repos.patients.upsert({'id': id, 'name': 'سالم', 'phone': phone});
+      repos.records.upsert({
+        'id': 'visit-$phone',
+        'name': 'سالم',
+        'patient_name': 'سالم',
+        'patient_id': id,
+        'clinic': 'A',
+        'date': '2026-09-14',
+      });
+    }
+    expect(repos.records.getByExactPatientId('p:0911:سالم').map((r) => r['id']),
+        ['visit-0911']);
+  });
+
   test('م438/ب — raw child patient_id القديم يُحلّ إلى patients.id الحقيقي', () {
     final repos = c.read(reposProvider);
     repos.patients.upsert({
