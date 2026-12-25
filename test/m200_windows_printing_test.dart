@@ -274,14 +274,27 @@ void main() {
           .readAsStringSync();
       expect(src.contains("Key('tr2-tot-print')"), isTrue);
       expect(src.contains('_printTotals(context, ref)'), isTrue);
-      expect(src.contains("staffAllowed('print')"), isTrue,
-          reason: 'الطباعة صلاحيةٌ — الزرُّ يُعطَّل بلا إذن');
-      final i = src.indexOf('Future<void> _printTotals');
-      final fn = src.substring(i, i + 1600);
+      final totals = src.substring(src.indexOf('class TreasuryTotalsTable'));
+      expect(
+        RegExp(r"onPressed:\s*staffAllowed\('print'\)\s*&&\s*_scopedPrintAllowed\(ref\)")
+            .hasMatch(totals),
+        isTrue,
+        reason: 'الطباعة صلاحيةٌ — الزرُّ يُعطَّل بلا إذن أو نطاق صالح',
+      );
+      final i = totals.indexOf('Future<void> _printTotals');
+      final end = totals.indexOf('@override', i);
+      expect(end, greaterThan(i));
+      // Delimit the complete function, not a fixed-length prefix: scoped
+      // reporting adds identity checks before the same print/share gateway.
+      final fn = totals.substring(i, end);
       expect(fn.contains('printOrSharePdf('), isTrue);
       expect(fn.contains('context: context'), isTrue);
       expect(fn.contains('صافي الخزينة (بعد الخصم)'), isTrue,
           reason: 'المطبوعُ هو المرئي حرفاً بحرف');
+      expect(fn.contains('إجمالي المقبوضات'), isTrue,
+          reason: 'العضو المقيّد لا يطبع صافي الخزينة الشامل');
+      expect(fn.lastIndexOf('_scopedPrintAllowed(ref)'), lessThan(fn.indexOf('printOrSharePdf(')));
+      expect(fn.lastIndexOf('_scopedPrintAllowed(ref)'), greaterThan(fn.indexOf('await simpleTablePdf(')));
     });
   });
 }

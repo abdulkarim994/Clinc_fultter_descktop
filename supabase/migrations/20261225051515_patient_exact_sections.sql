@@ -74,11 +74,11 @@ begin
       and nullif(trim(s.payload->>'patient_id'),'') = v_key
       and (v_clinic is null or s.clinic_id = v_clinic)
       and app_private.can_see_row(s.entity,s.id,s.clinic_id,s.payload)
-      and (p_after_txid is null or (s.txid,s.id) > (p_after_txid,p_after_id))
-    order by s.txid,s.id
+      and (p_after_txid is null or (s.txid,s.id collate "C") > (p_after_txid,p_after_id collate "C"))
+    order by s.txid,s.id collate "C"
     limit v_limit + 1
   ), numbered as (
-    select p.*,row_number() over(order by p.txid,p.id) as n
+    select p.*,row_number() over(order by p.txid,p.id collate "C") as n
     from page p
   ), projected as (
     select n.n,n.id,n.txid,

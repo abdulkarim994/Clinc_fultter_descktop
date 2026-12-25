@@ -43,6 +43,15 @@ class _PreviewServer extends FakeSyncServer
   final pending = Completer<PatientVisitViewPage>();
   PatientSearchCancellation? visitCancel;
 
+  void finishPending() {
+    visitCancel?.cancel();
+    if (!pending.isCompleted) {
+      pending.complete(PatientVisitViewPage(
+        rows: const [], next: null, hasUnlinkedNameMatches: false,
+      ));
+    }
+  }
+
   @override
   Future<PatientExactSummary> fetchPatientExactSummary({
     required String actorId, required String tenantId, required String patientId,
@@ -98,6 +107,15 @@ class _AppointmentPreviewServer extends _PreviewServer
     implements PatientAppointmentPreflightTransport {
   int registryReads = 0;
   final waiting = Completer<PatientAppointmentRegistryProof>();
+
+  @override
+  void finishPending() {
+    super.finishPending();
+    if (registryReads > 0 && !waiting.isCompleted) {
+      waiting.completeError(StateError('test registry request closed'));
+    }
+  }
+
   @override
   Future<PatientAppointmentRegistryProof> fetchPatientAppointmentRegistry({
     required String actorId, required String patientId,
@@ -120,10 +138,12 @@ void main() {
       fixture.directory.deleteSync(recursive:true);
     });
     final server=_PreviewServer();
+    addTearDown(server.finishPending);
     final overrides=[
       dbDirProvider.overrideWithValue(fixture.directory.path),
       localDbProvider.overrideWithValue(fixture.db),
       reposProvider.overrideWithValue(fixture.repos),
+      bookingAlertsRepositoryProvider.overrideWithValue(null),
       authProvider.overrideWith(_Auth.new),
       membershipProvider.overrideWith(_Membership.new),
       cloudConfigProvider.overrideWithValue(const CloudConfig(
@@ -189,6 +209,7 @@ void main() {
       'bookingSystem':'traditional',
     });
     final server=_AppointmentPreviewServer();
+    addTearDown(server.finishPending);
     final sync=SyncContext(db:fixture.db,repos:fixture.repos,transport:server,
       isOnline:()=>true);
     await tester.pumpWidget(ProviderScope(
@@ -196,6 +217,7 @@ void main() {
         dbDirProvider.overrideWithValue(fixture.directory.path),
         localDbProvider.overrideWithValue(fixture.db),
         reposProvider.overrideWithValue(fixture.repos),
+      bookingAlertsRepositoryProvider.overrideWithValue(null),
         authProvider.overrideWith(_Auth.new),
         membershipProvider.overrideWith(_Membership.new),
         cloudConfigProvider.overrideWithValue(const CloudConfig(
@@ -212,19 +234,23 @@ void main() {
         clinic:Phase3PatientFixture.clinic,
       )),
     ));
-    await tester.pumpAndSettle();
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     await tester.tap(find.text('المواعيد'));
-    await tester.pumpAndSettle();
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     final add=find.byKey(const Key('pp-cold-appointment-add'));
     await tester.ensureVisible(add);
     await tester.tap(add);
-    await tester.pumpAndSettle();
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     expect(find.byType(DatePickerDialog),findsOneWidget);
     expect(server.registryReads,0);
     expect(fixture.repos.patients.getById('p'),isNull);
     expect(fixture.repos.appointments.getAll(),isEmpty);
     await tester.tap(find.text('OK'));
-    await tester.pumpAndSettle();
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     expect(server.registryReads,0);
     expect(fixture.repos.patients.getById('p'),isNull);
     await tester.tap(find.byKey(const Key('pp-cold-appointment-confirm')));
@@ -245,14 +271,208 @@ void main() {
         },
       },
     },actorId:Phase3PatientFixture.owner,patientId:'p',clinicId:Phase3PatientFixture.clinic));
-    await tester.pumpAndSettle();
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     expect(find.byKey(const Key('pp-cloud-view-only')),findsNothing);
+    expect(find.byType(CloudPatientProfile),findsOneWidget);
+    expect(find.byKey(const Key('pp-active-cached-pane')),findsOneWidget);
     expect(find.byKey(const Key('pp-cold-appointment-local-status')),findsOneWidget);
     expect(find.byKey(const Key('pp-active-finance-incomplete')),findsOneWidget);
-    expect(fixture.repos.appointments.getAll().single['patient_id'],'p');
+    final committed = fixture.repos.appointments.getAll().single;
+    expect(find.byKey(ValueKey('pp-active-pending-${committed['id']}')),findsOneWidget);
+    expect(find.byKey(const Key('pp-cold-appointment-add')),findsNothing);
+    expect(server.sectionCalls,[PatientViewSection.appointments]);
+    expect(server.visits,0);
+    expect(server.summaries,1);
+    expect(committed['patient_id'],'p');
     expect(fixture.repos.appointments.getAll().single['_dirty'],1);
     expect(ActivePatientCache(fixture.db).isActive(
       clinicId:Phase3PatientFixture.clinic,patientId:'p'),isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+
+
+  testWidgets('QA review actual confirmation saves zero-cost exact record and keeps restricted preview', (tester) async {
+    final fixture=Phase3PatientFixture();
+    addTearDown(() {
+      fixture.db.close();
+      fixture.directory.deleteSync(recursive:true);
+    });
+    fixture.repos.settings.set('app.config',{
+      'clinics':[Phase3PatientFixture.clinic],
+      'bookingSystem':'traditional',
+    });
+    final server=_AppointmentPreviewServer();
+    addTearDown(server.finishPending);
+    final sync=SyncContext(db:fixture.db,repos:fixture.repos,transport:server,
+      isOnline:()=>true);
+    server.pending.complete(PatientVisitViewPage(rows:const [],next:null,
+      hasUnlinkedNameMatches:false));
+    await tester.pumpWidget(ProviderScope(
+      overrides:[
+        dbDirProvider.overrideWithValue(fixture.directory.path),
+        localDbProvider.overrideWithValue(fixture.db),
+        reposProvider.overrideWithValue(fixture.repos),
+      bookingAlertsRepositoryProvider.overrideWithValue(null),
+        authProvider.overrideWith(_Auth.new),
+        membershipProvider.overrideWith(_Membership.new),
+        cloudConfigProvider.overrideWithValue(const CloudConfig(
+          supabaseUrl:'https://preview.invalid',anonKey:'test')),
+        transportProvider.overrideWithValue(server),
+        syncContextProvider.overrideWithValue(sync),
+        patientExactReadOnlyPreviewProvider.overrideWithValue(true),
+        patientProfileHistoryFetcherProvider.overrideWithValue((_,_) async {
+          throw StateError('Cold review must not hydrate full history');
+        }),
+      ],
+      child:const MaterialApp(home:PatientProfileScreen(
+        patientName:'Synthetic Target',patientId:'p',
+        clinic:Phase3PatientFixture.clinic,
+      )),
+    ));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    await tester.tap(find.byKey(const Key('pp-cloud-open-visits')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    final add=find.byKey(const Key('pp-cold-review-add'));
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    expect(find.text('القيمة: 0 — لا دفع، لا دين، توثيق زيارة فقط.'),findsOneWidget);
+    expect(server.registryReads,0);
+    expect(fixture.repos.records.getAll(),isEmpty);
+    await tester.enterText(find.byKey(const Key('pp-cold-review-notes')),'synthetic review');
+    await tester.pump();
+    expect(server.registryReads,0);
+    expect(fixture.repos.patients.getById('p'),isNull);
+    await tester.tap(find.byKey(const Key('pp-cold-review-confirm')));
+    await tester.pump();
+    expect(server.registryReads,1);
+    expect(fixture.repos.records.getAll(),isEmpty);
+    expect(ActivePatientCache(fixture.db).isActive(
+      clinicId:Phase3PatientFixture.clinic,patientId:'p'),isFalse);
+    server.waiting.complete(PatientAppointmentRegistryProof.decode({
+      'version':1,'actor':Phase3PatientFixture.owner,
+      'tenant':Phase3PatientFixture.owner,'scope':'exact_owner_registry',
+      'registry':{
+        'entity':'patients','id':'p','clinic_id':Phase3PatientFixture.clinic,
+        '_hlc':'1760000000000:0:synthetic','_origin':'synthetic',
+        '_deleted':false,'server_seq':4,'txid':3,
+        'payload':{
+          'id':'p','name':'Synthetic Target','clinic_id':Phase3PatientFixture.clinic,
+        },
+      },
+    },actorId:Phase3PatientFixture.owner,patientId:'p',clinicId:Phase3PatientFixture.clinic));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    expect(find.byType(CloudPatientProfile),findsOneWidget);
+    expect(find.byKey(const Key('pp-cold-review-committed')),findsOneWidget);
+    expect(find.byKey(const Key('pp-active-cached-pane')),findsOneWidget);
+    expect(find.byKey(const Key('pp-active-finance-incomplete')),findsOneWidget);
+    expect(find.byKey(const Key('pp-cold-review-add')),findsNothing);
+    final record=fixture.repos.records.getAll().single;
+    expect(find.byKey(ValueKey('pp-active-pending-${record['id']}')),findsOneWidget);
+    expect(server.visits,1);
+    expect(server.sectionCalls,isEmpty);
+    expect(server.summaries,1);
+    expect(record['patient_id'],'p');
+    expect(record['amount'],0);
+    expect(record['payment'],'');
+    expect(record['_dirty'],1);
+    expect(record['notes'],'synthetic review');
+    expect(fixture.repos.debts.getAll(),isEmpty);
+    expect(fixture.repos.prosthetics.getAll(),isEmpty);
+    expect(ActivePatientCache(fixture.db).isActive(
+      clinicId:Phase3PatientFixture.clinic,patientId:'p'),isTrue);
+    await tester.tap(find.text('الملخص'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    expect(find.byKey(const Key('pp-cold-review-committed')),findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('offline exact active reopen shows cached basic and pending pages without raw remote calls',
+      (tester) async {
+    final fixture = Phase3PatientFixture();
+    addTearDown(() {
+      fixture.db.close();
+      fixture.directory.deleteSync(recursive: true);
+    });
+    fixture.repos.patients.upsert({
+      'id': 'p', 'patient_id': 'p', 'name': 'Synthetic Target',
+      'clinic_id': Phase3PatientFixture.clinic, 'file_code': 'F-local',
+      'phone': '000', '_hlc': '1760000000000:0:synthetic', 'server_seq': 4,
+    });
+    fixture.repos.records.upsertLocal({
+      'id': 'local-review', 'patient_id': 'p',
+      'patient_name': 'Synthetic Target',
+      'clinic': Phase3PatientFixture.clinic,
+      'clinic_id': Phase3PatientFixture.clinic,
+      'service': 'Local Review', 'date': '2026-12-01', 'amount': 0,
+    });
+    fixture.repos.appointments.upsertLocal({
+      'id': 'local-appointment', 'patient_id': 'p',
+      'patient_name': 'Synthetic Target',
+      'clinic': Phase3PatientFixture.clinic,
+      'clinic_id': Phase3PatientFixture.clinic,
+      'service': 'Local Appointment', 'date': '2026-12-30', 'status': 'pending',
+    });
+    final server = _PreviewServer();
+    addTearDown(server.finishPending);
+    final overrides = [
+      dbDirProvider.overrideWithValue(fixture.directory.path),
+      localDbProvider.overrideWithValue(fixture.db),
+      reposProvider.overrideWithValue(fixture.repos),
+      bookingAlertsRepositoryProvider.overrideWithValue(null),
+      authProvider.overrideWith(_Auth.new),
+      membershipProvider.overrideWith(_Membership.new),
+      cloudConfigProvider.overrideWithValue(const CloudConfig(
+        supabaseUrl: 'https://preview.invalid', anonKey: 'test')),
+      transportProvider.overrideWithValue(server),
+      onlineProvider.overrideWith((ref) => false),
+      patientExactReadOnlyPreviewProvider.overrideWithValue(true),
+      patientProfileHistoryFetcherProvider.overrideWithValue((_,_) async {
+        throw StateError('Active view must not hydrate the archive');
+      }),
+    ];
+    Future<void> mount() => tester.pumpWidget(ProviderScope(
+      overrides: overrides,
+      child: const MaterialApp(home: PatientProfileScreen(
+        patientName: 'Synthetic Target', patientId: 'p',
+        clinic: Phase3PatientFixture.clinic,
+      )),
+    ));
+    await mount();
+    expect(find.byKey(const Key('pp-active-cached-pane')),findsOneWidget);
+    expect(find.byKey(const Key('pp-active-offline')),findsOneWidget);
+    expect(find.byKey(const Key('pp-cloud-summary-skeleton')),findsNothing);
+    expect(find.text('رقم الملف: F-local'),findsOneWidget);
+    expect(find.byKey(const Key('pp-active-finance-incomplete')),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('pp-active-open-records')));
+    await tester.pump();
+    expect(find.text('Local Review'),findsOneWidget);
+    expect(find.byKey(const ValueKey('pp-active-pending-local-review')),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('pp-active-open-appointments')));
+    await tester.pump();
+    expect(find.text('Local Appointment'),findsOneWidget);
+    expect(find.byKey(const ValueKey('pp-active-pending-local-appointment')),findsOneWidget);
+    expect(find.byKey(const Key('pp-cold-appointment-add')),findsNothing);
+    expect(server.summaries,0);
+    expect(server.visits,0);
+    expect(server.sectionCalls,isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await mount();
+    expect(find.byKey(const Key('pp-active-cached-pane')),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('pp-active-open-records')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('pp-active-pending-local-review')),findsOneWidget);
+    expect(server.summaries,0);
+    expect(server.visits,0);
+    expect(server.sectionCalls,isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);
   });

@@ -6,6 +6,7 @@ begin;
 do $$
 begin
   if to_regprocedure('public.pull_sparse_scope_v1(bigint,bigint,bigint,bigint,integer,text,text)') is null
+    or to_regprocedure('app_private.sparse_control_setting_allowed(text,jsonb,boolean)') is null
     or to_regprocedure('public.pull_changes_v2(bigint,bigint,bigint,bigint,integer)') is null
   then raise exception 'expected sparse and legacy pull functions before rollback'; end if;
 end
@@ -15,6 +16,7 @@ $$;
 do $$
 begin
   if to_regprocedure('public.pull_sparse_scope_v1(bigint,bigint,bigint,bigint,integer,text,text)') is not null
+    or to_regprocedure('app_private.sparse_control_setting_allowed(text,jsonb,boolean)') is not null
     or to_regprocedure('public.pull_changes_v2(bigint,bigint,bigint,bigint,integer)') is null
     or to_regclass('public.sync_rows') is null
   then raise exception 'rollback removed unrelated compatibility surface or did not remove sparse function'; end if;

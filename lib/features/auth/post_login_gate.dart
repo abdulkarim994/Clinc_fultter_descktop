@@ -181,6 +181,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   bool _welcomeOut = false;
   int _welcomeRevision = 0;
   _StartupAttempt? _startup;
+  void Function()? _sparseSecurityDetach;
   // إعدادات وصلت أثناء الاستعادة ليست دليلاً محلياً سابقاً عند إعادة المحاولة.
   ({String uid, LocalDb db, int epoch, bool complete})? _localSetupEvidence;
 
@@ -195,6 +196,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   void _cancelStartup() {
     _startup?.load?.finish(false);
+    _sparseSecurityDetach?.call();
+    _sparseSecurityDetach = null;
     _startup = null;
   }
 
@@ -216,7 +219,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // لا نرقّي الإعدادات إلا بشاهد نواة حالي أو سحب كامل ناجح.
     unawaited(
       load.ready.future.then((ready) {
-        if (ready) _promoteLocalSetupEvidence(attempt);
+        if (ready && !attempt.engine.ctx.sparseReplication) {
+          _promoteLocalSetupEvidence(attempt);
+        }
       }),
     );
     final engine = attempt.engine;
@@ -658,9 +663,29 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         ref.read(syncEngineProvider), currentAccountEpoch,
         userRetry: userRetry);
     _startup = attempt;
+    if (attempt.engine.ctx.sparseReplication) {
+      void monitor(EngineStatus status) {
+        if (!_isCurrent(attempt) || !status.sparseControlBlocked ||
+            _state == _GateState.activation || _state == _GateState.mustUpdate) {
+          return;
+        }
+        // A newly configured staff gate or unsupported control shape must
+        // close a previously opened sparse shell, not silently grant access.
+        _welcomeRevision++;
+        attempt.load?.finish(false);
+        setState(() {
+          _state = _GateState.verifying;
+          _verifyError = 'الإقلاع الانتقائي لا يدعم إعدادات هذا الحساب بعد. '
+              'لم تُحمّل بيانات المرضى أو تُحذف بياناتك.';
+        });
+      }
+      attempt.engine.statusListeners.add(monitor);
+      _sparseSecurityDetach = () => attempt.engine.statusListeners.remove(monitor);
+    }
     _refreshAllCaches();
     _resetUiState();
-    if (_resumeConfiguredSessionFromCache()) return;
+    if (!attempt.engine.ctx.sparseReplication &&
+        _resumeConfiguredSessionFromCache()) return;
     // إصلاح تبديل الحساب (حرج): بذر حصة/استهلاك الحساب الحالي من الخادم فور
     // العبور. خريطة الأحجام المحلية فارغةٌ لحسابٍ جديد على الجهاز نفسه، فلولا
     // هذا البذر لظهر حسابٌ ممتلئ على الخادم فارغاً محلياً وسُمح له بالرفع.
@@ -668,7 +693,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     unawaited(ref.read(storageMeterProvider).refreshFromServer());
     // م472-إقلاع — المسبارُ يُبدأ الآن فيجري بالتوازي مع فحصَي النسخة/الترخيص
     // أدناه (كان يُنتظر تسلسلياً بعدَهما). لا أثرَ له ولا يُعطّل شيئاً.
-    final probeFut = _localSetupEvidence!.complete
+    final probeFut = _localSetupEvidence!.complete && !attempt.engine.ctx.sparseReplication
         ? null : _startAccountProbe();
     // م135 — حارس الترخيص أولاً: قبل أي ترحيبٍ أو إعداد.
     // المنتهي/المحظور/المجمَّد/بلا اشتراك ⇒ شاشةُ التفعيل.
@@ -690,6 +715,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     _setBoot(BootPhase.version);
     if (!await _checkLicense() || !_isCurrent(attempt)) return;
     _setBoot(BootPhase.license);
+    if (attempt.engine.ctx.sparseReplication) {
+      await _resolveSparseAccount(attempt, probeFut);
+      return;
+    }
     // م192/ب — بوابة العيادات: خُفِّضت الخطة وعددُ العيادات فوق الحد ولا
     // قائمة نشطة صالحة ⇒ نافذةٌ إلزامية لا تُتجاوز حتى يختار المستخدم
     // عياداته النشطة (الباقي قراءةً فقط — لا حذف ولا فقدان بيانات).
@@ -750,6 +779,90 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     // فالمنعُ من الدخول بحسابٍ ناقص لا يجوز أن يعني إعادة كل شيءٍ يدوياً.
     _resumeSetupFromConfig();
     setState(() => _state = _GateState.setup);
+  }
+
+  /// QA-only sparse mode must prove the *current* split control config
+  /// before entering the shell, even on an already configured device. A
+  /// server which only has a legacy app.config or staff records cannot be
+  /// represented by this restricted transport and must remain gated.
+  Future<void> _resolveSparseAccount(
+    _StartupAttempt attempt,
+    Future<Map<String, Object?>?>? probe,
+  ) async {
+    if (!_isCurrent(attempt)) return;
+    setState(() => _state = _GateState.verifying);
+    void unsupported() {
+      if (!_isCurrent(attempt) || _state == _GateState.activation ||
+          _state == _GateState.mustUpdate) return;
+      setState(() {
+        _state = _GateState.verifying;
+        _verifyError = 'الإقلاع الانتقائي لا يدعم إعدادات هذا الحساب بعد. '
+            'لم تُحمّل بيانات المرضى أو تُحذف بياناتك.';
+      });
+    }
+
+    final remote = await (probe ?? _startAccountProbe() ??
+        Future<Map<String, Object?>?>.value(null));
+    if (!_isCurrent(attempt)) return;
+    if (remote == null || remote['configured'] != true ||
+        remote['clinics'] is! List) {
+      unsupported();
+      return;
+    }
+    _verifiedExistingAccount = true;
+    _verifyCenter = '${remote['center_name'] ?? ''}';
+    _verifyClinics = _asInt(remote['clinic_count']);
+    final ready = await _startStartupLoad(attempt).ready.future;
+    if (!_isCurrent(attempt)) return;
+    if (!ready || _verifyError.isNotEmpty) {
+      unsupported();
+      return;
+    }
+
+    final settings = ref.read(reposProvider).settings;
+    final center = settings.get('cfg:s:centerName');
+    final step = settings.get('cfg:s:setupStep');
+    final splitClinics = <String>{
+      for (final row in settings.rowsWithPrefix('cfg:l:clinics:').values)
+        if (!row.deleted && row.value is Map &&
+            (row.value as Map)['v'] is String)
+          ((row.value as Map)['v'] as String).trim(),
+    }..remove('');
+    final expectedClinics = <String>{
+      for (final clinic in remote['clinics'] as List)
+        if (clinic is String && clinic.trim().isNotEmpty) clinic.trim(),
+    };
+    final config = _configFresh();
+    final rawClinics = config['clinics'];
+    if (rawClinics is! List) {
+      unsupported();
+      return;
+    }
+    final assembledClinics = <String>{
+      for (final clinic in rawClinics)
+        if (clinic is String && clinic.trim().isNotEmpty) clinic.trim(),
+    };
+    bool sameSet(Set<String> a, Set<String> b) =>
+        a.length == b.length && a.containsAll(b);
+    if (center is! Map || center['v'] != _verifyCenter ||
+        step is! Map || step['v'] != 3 ||
+        expectedClinics.isEmpty || !sameSet(splitClinics, expectedClinics) ||
+        !sameSet(assembledClinics, expectedClinics) ||
+        config['centerName'] != _verifyCenter || setupInProgress(config) ||
+        !isSetupComplete(attempt.db, attempt.uid, config)) {
+      unsupported();
+      return;
+    }
+
+    ref.read(configRevProvider.notifier).state++;
+    if (!_checkClinicsWithinPlan()) return;
+    _setBoot(BootPhase.clinics);
+    if (!ref.read(authProvider.notifier).justLoggedIn &&
+        (hasLockVerifier(attempt.db) || biometricEnabled(attempt.db)) &&
+        lockOnStartEnabled(attempt.db)) {
+      ref.read(lockedProvider.notifier).state = true;
+    }
+    await _runWelcome();
   }
 
   /// م199 — حرسٌ أخير قبل أي كتابةٍ من المعالج: إن وصلت إعدادات الحساب

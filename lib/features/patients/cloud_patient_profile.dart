@@ -6,31 +6,60 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../data/cloud/patient_visit_view.dart';
 import '../../data/cloud/patient_appointment_preflight.dart';
+import '../../data/db/active_patient_cache.dart';
+import '../../data/repositories/active_patient_local_reader.dart';
+import 'active_cached_patient_pane.dart';
+import 'patients_tab.dart' show patientsRevProvider;
 import '../../data/sync/transport.dart';
 import '../../widgets/app_skeleton.dart';
 import '../appointments/cold_appointment_action.dart';
 import '../appointments/cold_appointment_submit.dart';
+import '../records/cold_review_action.dart';
+import '../records/cold_review_submit.dart';
 
 /// Developer-only rollout. Default remains the established editable profile
 /// until an exact-ID first committed mutation is safe for a cold file.
 final patientExactReadOnlyPreviewProvider = Provider<bool>((ref) =>
     const bool.fromEnvironment('PATIENT_EXACT_READ_ONLY_PREVIEW'));
 
-/// Shared phone/desktop view-only entry point. No repository, audit payload,
-/// profile history merge, or patient cache write is part of this read path.
-class CloudPatientProfile extends ConsumerWidget {
+/// Shared phone/desktop QA route. Cold profiles are ephemeral; only an
+/// already-committed exact active generation uses the bounded local pane.
+/// Neither branch is an unrestricted legacy editor.
+class CloudPatientProfile extends ConsumerStatefulWidget {
   const CloudPatientProfile({
     super.key,
     required this.patientId,
     required this.clinicId,
-    this.onAppointmentCommitted,
   });
-  final void Function(ColdAppointmentCommit)? onAppointmentCommitted;
   final String patientId;
   final String clinicId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CloudPatientProfile> createState() =>
+      _CloudPatientProfileState();
+}
+
+class _CloudPatientProfileState extends ConsumerState<CloudPatientProfile> {
+  ActiveLocalSection? _committedSection;
+  String? _commitBanner;
+
+  @override
+  void didUpdateWidget(covariant CloudPatientProfile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.patientId != widget.patientId ||
+        oldWidget.clinicId != widget.clinicId) {
+      _committedSection = null;
+      _commitBanner = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final patientId = widget.patientId;
+    final clinicId = widget.clinicId;
+    final preview = ref.watch(patientExactReadOnlyPreviewProvider);
+    ref.watch(patientsRevProvider);
+    final db = ref.watch(localDbProvider);
     final auth = ref.watch(authProvider);
     final state = ref.watch(membershipProvider);
     final epoch = ref.watch(accountEpochProvider);
@@ -47,12 +76,10 @@ class CloudPatientProfile extends ConsumerWidget {
         !membership.active ||
         state.locked ||
         !allowed ||
-        patientId.trim().isEmpty ||
-        clinicId.trim().isEmpty ||
+        patientId.isEmpty || patientId.trim() != patientId ||
+        clinicId.isEmpty || clinicId.trim() != clinicId ||
         (membership.isClinicScoped &&
-            !membership.clinics.contains(clinicId)) ||
-        transport is! PatientVisitViewTransport ||
-        transport is! PatientExactSummaryTransport) {
+            !membership.clinics.contains(clinicId))) {
       return Scaffold(
         appBar: AppBar(title: const Text('ملف المريض')),
         body: const Center(
@@ -66,16 +93,22 @@ class CloudPatientProfile extends ConsumerWidget {
     final actor = auth.user.uid;
     final tenant = membership.tenantId.isEmpty ? actor : membership.tenantId;
     final scope = (actor, tenant, epoch, membership.permissionEpoch,
-        clinicId, patientId, financeAllowed, transport);
-    bool isCurrent() {
+        db, clinicId, patientId, financeAllowed, transport, preview,
+        membership.isOwner, membership.isClinicScoped);
+    bool isCurrent({bool requireTransport = false}) {
       try {
         final nowAuth = ref.read(authProvider);
         final nowState = ref.read(membershipProvider);
         final nowMember = nowState.membership;
-        return nowAuth is SignedIn &&
+        return mounted && widget.patientId == patientId &&
+            widget.clinicId == clinicId &&
+            ref.read(patientExactReadOnlyPreviewProvider) == preview &&
+            nowAuth is SignedIn &&
             nowAuth.user.uid == actor &&
             nowMember != null &&
             nowMember.active &&
+            nowMember.isOwner == membership.isOwner &&
+            nowMember.isClinicScoped == membership.isClinicScoped &&
             !nowState.locked &&
             (!nowMember.isClinicScoped || nowMember.clinics.contains(clinicId)) &&
             (nowMember.tenantId.isEmpty ? actor : nowMember.tenantId) == tenant &&
@@ -83,12 +116,77 @@ class CloudPatientProfile extends ConsumerWidget {
             ref.read(accountEpochProvider) == epoch &&
             ref.read(clinicSectionAllowedProvider(ClinicSection.patientsRecords)) &&
             ref.read(clinicSectionAllowedProvider(ClinicSection.finance)) == financeAllowed &&
-            identical(ref.read(transportProvider), transport);
+            identical(ref.read(localDbProvider), db) &&
+            (!requireTransport || identical(ref.read(transportProvider), transport));
       } catch (_) {
         return false;
       }
     }
 
+    if (preview) {
+      // Exact activity is created only by a committed write. Cold viewing
+      // cannot promote itself. If the active marker exists but its scope
+      // cannot be verified, fail closed rather than open a legacy editor or
+      // redownload the archive.
+      Map<String, Object?>? marker;
+      try {
+        if (db.getOwnerUid() != actor) {
+          throw StateError('Local account scope unavailable');
+        }
+        marker = ActivePatientCache(db).activity(
+          clinicId: clinicId, patientId: patientId,
+        );
+      } catch (_) {
+        return Scaffold(
+          appBar: AppBar(title: const Text('ملف المريض')),
+          body: const Center(child: Text(
+            'تعذّر تأكيد نطاق الحساب المحلي.',
+            key: Key('pp-cloud-unavailable'),
+          )),
+        );
+      }
+      if (marker != null) {
+        final generation = marker['generation'];
+        final reader = generation is String
+            ? ActivePatientLocalReader.open(
+                db: db, ownerUid: actor, clinicId: clinicId,
+                patientId: patientId, generation: generation,
+                isScopeCurrent: () => isCurrent(),
+                financeAllowed: financeAllowed,
+                xraysAllowed: !membership.isClinicScoped,
+              )
+            : null;
+        if (reader == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('ملف المريض')),
+            body: const Center(child: Text(
+              'تعذّر تأكيد نطاق الملف النشط المحلي؛ لم يُطلب تنزيل السجلات.',
+              key: Key('pp-cloud-unavailable'),
+            )),
+          );
+        }
+        return ActiveCachedPatientPane(
+          key: ValueKey((actor, tenant, epoch, membership.permissionEpoch,
+              db, clinicId, patientId, generation, financeAllowed,
+              !membership.isClinicScoped)),
+          reader: reader,
+          initialSection: _committedSection,
+          commitBanner: _commitBanner,
+        );
+      }
+    }
+    if (transport is! PatientVisitViewTransport ||
+        transport is! PatientExactSummaryTransport) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('ملف المريض')),
+        body: const Center(child: Text(
+          'الملف للعرض فقط؛ خدمة القراءة غير متاحة.',
+          key: Key('pp-cloud-unavailable'),
+        )),
+      );
+    }
+    final canFirstCommit = preview && membership.isOwner &&
+        transport is PatientAppointmentPreflightTransport;
     return PatientExactReadOnlyPane(
       key: ValueKey(scope),
       summaryTransport: transport as PatientExactSummaryTransport,
@@ -102,10 +200,22 @@ class CloudPatientProfile extends ConsumerWidget {
       patientId: patientId,
       clinicId: clinicId,
       financeAllowed: financeAllowed,
-      isScopeCurrent: isCurrent,
-      onAppointmentCommitted: membership.isOwner &&
-          transport is PatientAppointmentPreflightTransport
-          ? onAppointmentCommitted : null,
+      isScopeCurrent: () => isCurrent(requireTransport: true),
+      allowColdReview: canFirstCommit,
+      onReviewCommitted: canFirstCommit ? (result) {
+        if (!mounted || !isCurrent()) return;
+        setState(() {
+          _committedSection = ActiveLocalSection.records;
+          _commitBanner = 'review';
+        });
+      } : null,
+      onAppointmentCommitted: canFirstCommit ? (result) {
+        if (!mounted || !isCurrent()) return;
+        setState(() {
+          _committedSection = ActiveLocalSection.appointments;
+          _commitBanner = 'appointment';
+        });
+      } : null,
     );
   }
 }
@@ -119,6 +229,7 @@ class PatientExactReadOnlyPane extends StatefulWidget {
     required this.visitsTransport,
     this.sectionsTransport,
     this.xraysAllowed = false,
+    this.allowColdReview = false,
     required this.actorId,
     required this.tenantId,
     required this.patientId,
@@ -126,11 +237,13 @@ class PatientExactReadOnlyPane extends StatefulWidget {
     required this.financeAllowed,
     required this.isScopeCurrent,
     this.onAppointmentCommitted,
+    this.onReviewCommitted,
   });
   final PatientExactSummaryTransport summaryTransport;
   final PatientVisitViewTransport visitsTransport;
   final PatientSectionViewTransport? sectionsTransport;
   final bool xraysAllowed;
+  final bool allowColdReview;
   final String actorId;
   final String tenantId;
   final String patientId;
@@ -138,6 +251,7 @@ class PatientExactReadOnlyPane extends StatefulWidget {
   final bool financeAllowed;
   final bool Function() isScopeCurrent;
   final void Function(ColdAppointmentCommit)? onAppointmentCommitted;
+  final void Function(ColdReviewCommit)? onReviewCommitted;
 
   @override
   State<PatientExactReadOnlyPane> createState() => _PatientExactReadOnlyPaneState();
@@ -149,6 +263,7 @@ class _PatientExactReadOnlyPaneState extends State<PatientExactReadOnlyPane> {
   bool _summaryFailed = false;
   PatientVisitViewSession? _visits;
   String _openSection = 'summary';
+  ColdReviewCommit? _localReview;
 
   bool get _valid => mounted && widget.isScopeCurrent();
 
@@ -348,8 +463,13 @@ class _PatientExactReadOnlyPaneState extends State<PatientExactReadOnlyPane> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text('عرض مؤقت فقط؛ لا تُحفظ السجلات على الجهاز.',
-                key: Key('pp-cloud-view-only')),
+            if (!_valid || _localReview == null)
+              const Text('عرض مؤقت فقط؛ لا تُحفظ السجلات على الجهاز.',
+                  key: Key('pp-cloud-view-only'))
+            else
+              const Text('تم حفظ المراجعة محلياً وتفعيل ملف المريض. '
+                  'تأكيد الخادم غير متحقق في هذا العرض؛ بقية الملف للعرض المؤقت حتى التحقق.',
+                  key: Key('pp-cold-review-committed')),
             if (!_valid)
               const Text('تعذّر تأكيد صلاحية الملف.', key: Key('pp-cloud-unavailable'))
             else if (summary == null) ...[
@@ -386,7 +506,20 @@ class _PatientExactReadOnlyPaneState extends State<PatientExactReadOnlyPane> {
                 if (summary.phone.isNotEmpty) Text('الهاتف: ${summary.phone}'),
                 if (widget.financeAllowed && summary.paidCents != null)
                   Text('المدفوع المرتبط بالمعرّف: ${_money(summary.paidCents!)} (جزئي)'),
-                if (_openSection == 'appointments' &&
+                if (_openSection == 'records' &&
+                    widget.allowColdReview && _localReview == null)
+                  ColdReviewAction(
+                    actorId: widget.actorId, patientId: widget.patientId,
+                    clinicId: widget.clinicId,
+                    isScopeCurrent: () => _valid,
+                    onCommitted: (result) {
+                      if (_valid) {
+                        setState(() => _localReview = result);
+                        widget.onReviewCommitted?.call(result);
+                      }
+                    },
+                  ),
+                if (_openSection == 'appointments' && _localReview == null &&
                     widget.onAppointmentCommitted != null)
                   ColdAppointmentAction(
                     actorId: widget.actorId, patientId: widget.patientId,

@@ -33,6 +33,7 @@ abstract interface class SparseSyncTransport {
 }
 
 const _prefix = 'sync.sparse.v1.';
+const _controlPrefix = 'sync.sparse.v2.control.';
 const kSparsePageSize = 500;
 const _childEntities = {
   'records', 'prosthetics', 'debts', 'appointments', 'xrays', 'queue_patients',
@@ -62,16 +63,102 @@ class SparseScope {
   bool get isControl => patientId == null;
 
   String get cursorKey =>
-      '$_prefix${jsonEncode([ownerUid, clinicId, patientId, generation])}.cursor';
+      '${isControl ? _controlPrefix : _prefix}${jsonEncode([ownerUid, clinicId, patientId, generation])}.cursor';
   String get resumeKey => '$cursorKey.resume';
 
   bool accepts(PullRow row) {
-    if (isControl) return row.entity == 'settings' || row.entity == 'employees';
+    if (isControl) {
+      return row.entity == 'settings' &&
+          sparseControlSettingAllowed(row.id, row.payload, row.deleted);
+    }
     if (row.entity == 'patients') return row.id == patientId;
     return _childEntities.contains(row.entity) &&
         '${row.payload['patient_id'] ?? ''}'.trim() == patientId &&
         '${row.clinicId ?? ''}' == clinicId;
   }
+}
+
+/// The server deliberately refuses staff/membership/legacy-only setup rather
+/// than treating absence of their rows as permission to enter the shell.
+class SparseControlUnsupportedException implements Exception {
+  const SparseControlUnsupportedException();
+}
+
+const _controlLeafIds = {
+  'cfg:s:centerName', 'cfg:s:bookingSystem', 'cfg:s:setupStep',
+  'cfg:s:setupRateChoicePending', 'cfg:s:setupLabsPending',
+  'cfg:s:setupLogoPending', 'cfg:s:setupCurrencyPending',
+  'cfg:s:currency', 'cfg:s:autoSync',
+};
+
+const _controlMetadata = {
+  'id', 'value', 'clinic_id', '_hlc', '_origin', '_mod', '_deleted',
+};
+
+/// Same positive allowlist as app_private.sparse_control_setting_allowed.
+/// Never project part of a canonical row and then merge it as a full value.
+bool sparseControlSettingAllowed(String id, Map<String, Object?> payload,
+    bool deleted) {
+  if (utf8.encode(id).length > 768 ||
+      payload.keys.any((key) => !_controlMetadata.contains(key)) ||
+      (payload.containsKey('id') && payload['id'] != id)) return false;
+  for (final e in payload.entries) {
+    if (e.key != 'value' && e.value != null &&
+        e.value is! String && e.value is! num && e.value is! bool) {
+      return false;
+    }
+  }
+  try {
+    if (utf8.encode(jsonEncode(payload)).length > 4096) return false;
+  } catch (_) { return false; }
+  final v = payload['value'];
+  const clinicPrefix = 'cfg:l:clinics:';
+  if (id.startsWith(clinicPrefix)) {
+    final slug = id.substring(clinicPrefix.length);
+    if (slug.isEmpty || slug.contains(':') || slug.contains('.')) return false;
+    if (deleted && v == null) return true;
+    if (v is! Map || v.keys.any((k) => k != 'v' && k != 'o') ||
+        !v.containsKey('v') || (v.containsKey('o') && v['o'] is! num)) {
+      return false;
+    }
+    final x = v['v'];
+    if (slug == '__empty__') return x == null;
+    return x is String && x.trim().isNotEmpty &&
+        utf8.encode(x).length <= 512 &&
+        slug == x.replaceAll('~', '~0').replaceAll('.', '~1').replaceAll(':', '~2');
+  }
+  if (!_controlLeafIds.contains(id)) return false;
+  if (deleted && v == null) return true;
+  if (v is! Map || v.length != 1 || !v.containsKey('v')) return false;
+  final x = v['v'];
+  switch (id) {
+    case 'cfg:s:centerName':
+      return x is String && utf8.encode(x).length <= 512;
+    case 'cfg:s:bookingSystem':
+      return x == 'traditional' || x == 'queue';
+    case 'cfg:s:setupStep':
+      return x is int && x >= 0 && x <= 3;
+    case 'cfg:s:currency':
+      return x is String && utf8.encode(x).length <= 64;
+    default:
+      return x is bool;
+  }
+}
+
+/// Use the same control boundary when pushing existing dirty settings. In
+/// particular never push an app.config/clinical map which was not reconciled
+/// by this scoped pull.
+bool sparseControlDirtySettingAllowed(Row row) {
+  final id = row['id'];
+  if (id is! String) return false;
+  Object? value = row['value'];
+  if (value is String) {
+    try { value = jsonDecode(value); } catch (_) { return false; }
+  }
+  return sparseControlSettingAllowed(id, {
+    'id': id, 'value': value, 'clinic_id': row['clinic_id'],
+    '_hlc': row['_hlc'], '_origin': row['_origin'],
+  }, row['_deleted'] == 1 || row['_deleted'] == true);
 }
 
 String _requiredScopePart(String value) {
@@ -244,8 +331,8 @@ Future<SparsePullResult> _pullSparseScope(
   return incomplete();
 }
 
-/// Startup has no patient scope and performs no historical fallback. Settings
-/// and employee configuration are the only rows this contract certifies;
+/// Startup has no patient scope and performs no historical fallback. Bounded split settings
+/// are the only rows this contract certifies;
 /// license/entitlement checks and thin list retrieval remain independent.
 Future<SparsePullResult> pullSparseStartup(
   SyncContext ctx, {
@@ -258,6 +345,7 @@ Future<SparsePullResult> pullSparseStartup(
 /// the global cursor and all financial coverage metadata remain untouched.
 void resetSparseReadPositions(LocalDb db) {
   db.transaction(() {
-    db.execute("DELETE FROM sync_meta WHERE key LIKE ?", ['$_prefix%']);
+    db.execute('DELETE FROM sync_meta WHERE key LIKE ? OR key LIKE ?',
+        ['$_prefix%', '$_controlPrefix%']);
   });
 }

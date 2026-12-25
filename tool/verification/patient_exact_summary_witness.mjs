@@ -19,6 +19,7 @@ try {
    (auth.uid(),'records','r1','A','{"id":"r1","patient_id":"p1","amount":100.25}',false),
    (auth.uid(),'records','r2','A','{"id":"r2","patient_id":"p1","amount":200.30,"isDebt":true}',false),
    (auth.uid(),'records','r3','A','{"id":"r3","patient_id":"p1","amount":50.10,"isDebtPayment":true,"debtId":"d1"}',false),
+   (auth.uid(),'records','r5','A','{"id":"r5","patient_id":"p1","amount":0,"isDebtPayment":true,"debtId":"d1"}',false),
    (auth.uid(),'records','r4','A','{"id":"r4","patient_id":"p1","amount":10.25,"isAnalysis":true}',false),
    (auth.uid(),'debts','d1','A','{"id":"d1","patient_id":"p1","recordId":"r2","totalAmount":200.30,"paidAmount":50.10,"remaining":150.20}',false),
    (auth.uid(),'prosthetics','p2','A','{"id":"p2","patient_id":"p1","total":150.40}',false),
@@ -31,13 +32,17 @@ try {
   const read=async()=>(await db.query("select public.fetch_patient_exact_view_summary('p1','A') s")).rows[0].s;
   let s=await read();
   assert.deepEqual(s.known_financial_cents,{gross:54140,paid:33110,remaining:21030});
-  assert.equal(s.exact_visible_record_count,4); assert.equal(s.financial_is_final,false); assert.equal(s.has_unlinked_name_matches,true); assert.equal(s.identity_scope,'exact_registry_id');
+  assert.equal(s.exact_visible_record_count,5); assert.equal(s.exact_visible_visit_count,3); assert.equal(s.financial_is_final,false); assert.equal(s.has_unlinked_name_matches,true); assert.equal(s.identity_scope,'exact_registry_id');
   assert.deepEqual(Object.keys(s.basic).sort(),['file_code','id','name','phone']);
   await assert.rejects(db.query("select public.fetch_patient_exact_view_summary('p1','B')"),/patient_summary_forbidden/);
   await assert.rejects(db.query("select public.fetch_patient_exact_view_summary('wrong','A')"),/patient_registry_unavailable/);
   await db.exec(`insert into sync_rows values (auth.uid(),'records','bad','A','{"patient_id":"p1","amount":"12abc"}',false);`);
   assert.equal((await read()).known_financial_cents,null);
-  await db.exec("delete from sync_rows where id='bad'; create or replace function app_private.member_has_permission(text) returns bool language sql as $$select $1<>'finance'$$;");
+  await db.exec("delete from sync_rows where id='bad'; update sync_rows set payload=jsonb_set(payload,'{remaining}','151.20') where id='d1'");
+  assert.equal((await read()).known_financial_cents,null);
+  await db.exec("update sync_rows set payload=jsonb_set(payload,'{remaining}','150.20') where id='d1'; update sync_rows set payload=jsonb_set(payload,'{amount}','201.30') where id='r2'");
+  assert.equal((await read()).known_financial_cents,null);
+  await db.exec("update sync_rows set payload=jsonb_set(payload,'{amount}','200.30') where id='r2'; create or replace function app_private.member_has_permission(text) returns bool language sql as $$select $1<>'finance'$$;");
   assert.equal((await read()).known_financial_cents,null);
   assert.equal((await db.query("select has_function_privilege('anon','public.fetch_patient_exact_view_summary(text,text)','execute') a")).rows[0].a,false);
   await db.exec(readFileSync(new URL('supabase/rollback/20261225051433_patient_exact_view_summary.sql',root),'utf8'));

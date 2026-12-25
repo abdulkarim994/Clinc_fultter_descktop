@@ -86,9 +86,11 @@ class EngineStatus {
     this.syncedTotal,
     this.boot,
     this.sparseControlReady = false,
+    this.sparseControlBlocked = false,
   });
 
   final bool sparseControlReady;
+  final bool sparseControlBlocked;
 
   /// R4 — تقدّمُ التمهيد الأول (null خارج التمهيد).
   final BootstrapProgress? boot;
@@ -251,6 +253,7 @@ class SyncEngine {
     int? syncedTotal,
     BootstrapProgress? boot,
     bool sparseControlReady = false,
+    bool sparseControlBlocked = false,
   }) {
     var pending = 0;
     var quarantined = 0;
@@ -278,6 +281,7 @@ class SyncEngine {
       syncedTotal: syncedTotal,
       boot: boot,
       sparseControlReady: sparseControlReady,
+      sparseControlBlocked: sparseControlBlocked,
     );
   }
 
@@ -376,6 +380,7 @@ class SyncEngine {
     var drainMore = false;
     var revoked = false;
     var sparseControlReady = false;
+    var sparseControlBlocked = false;
     var sparseActiveIncomplete = false;
     var sparseActiveFailed = false;
     bool Function(String entity, Row row)? scopedEligible;
@@ -425,7 +430,7 @@ class SyncEngine {
         // Unknown/legacy dirty rows must remain pending rather than being
         // pushed without first reconciling their exact remote state.
         scopedEligible = (entity, row) => current() &&
-            (entity == 'settings' || entity == 'employees' ||
+            ((entity == 'settings' && sparseControlDirtySettingAllowed(row)) ||
                 completedScopes.any((scope) =>
                     _eligibleInSparseScope(scope, entity, row)));
       } else {
@@ -560,8 +565,10 @@ class SyncEngine {
           } catch (_) {/* أفضل جهد */}
         }
       }
-    } catch (_) {
+    } catch (error) {
       if (ctx.isStaleEpoch) return _stoppedCycle;
+      sparseControlBlocked = ctx.sparseReplication && !sparseControlReady &&
+          (error is SparseControlUnsupportedException || error is FormatException);
       ok = false;
       _cycleRetries += 1;
       _backoffUntil = DateTime.now().millisecondsSinceEpoch + _nextBackoff();
@@ -576,6 +583,7 @@ class SyncEngine {
           merged: merged,
           syncedTotal: _syncedTotal,
           sparseControlReady: sparseControlReady,
+          sparseControlBlocked: sparseControlBlocked,
         ));
       }
     }

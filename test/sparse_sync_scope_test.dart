@@ -40,6 +40,7 @@ class _Server extends FakeSyncServer implements SparseSyncTransport {
   final requests = <(String?, String?, int, int?, int?)>[];
   int safe = 100;
   bool malformed = false;
+  bool blockControl = false;
   Completer<void>? hold;
   int fullPulls = 0;
 
@@ -63,6 +64,9 @@ class _Server extends FakeSyncServer implements SparseSyncTransport {
     String? clinicId,
   }) async {
     requests.add((patientId, clinicId, lower, pageTxid, upto));
+    if (blockControl && patientId == null) {
+      throw const SparseControlUnsupportedException();
+    }
     await hold?.future;
     final scope = patientId == null ? const SparseScope.control(ownerUid: _owner) :
         SparseScope.patient(ownerUid: _owner, patientId: patientId,
@@ -116,6 +120,60 @@ void main() {
     expect(getMetaValue(db, cursorKey), isNull);
     expect(getMetaValue(db,
         const SparseScope.control(ownerUid: _owner).cursorKey), '100');
+  });
+
+  test('control allowlist rejects legacy aggregates, medical maps, plans and credentials',
+      () async {
+    final scope = const SparseScope.control(ownerUid: _owner);
+    expect(scope.accepts(row(1, 'settings', 'cfg:s:centerName')), isTrue);
+    for (final id in [
+      'app.config', 'cfg:s:patientMedical.p1', 'cfg:l:treatmentPlans.p1:item',
+      'tp:p1', 'cfg:s:logo', 'staff:admin', 'stafflock:admin',
+    ]) {
+      expect(scope.accepts(row(1, 'settings', id)), isFalse);
+    }
+    expect(scope.accepts(row(1, 'employees', 'employee')), isFalse);
+    expect(sparseControlSettingAllowed('cfg:s:centerName',
+        {'value': {'v': {'patientMedical': 'private'}}}, false), isFalse);
+    expect(sparseControlSettingAllowed('cfg:s:centerName',
+        {'value': {'v': List.filled(5000, 'x').join()}}, false), isFalse);
+    expect(sparseControlSettingAllowed('cfg:l:clinics:clinic-a',
+        {'value': {'v': 'clinic-a', 'o': 0}}, false), isTrue);
+    expect(sparseControlSettingAllowed('cfg:l:clinics:clinic-b',
+        {'value': {'v': 'clinic-a', 'o': 0}}, false), isFalse);
+
+    // A misbehaving older endpoint cannot overwrite canonical local config.
+    ctx.repos.settings.setBaseline('app.config', {'centerName': 'Local clinic',
+      'clinics': [_clinic], 'patientMedical': {'local': 'retain'}});
+    final canonical = getRowRaw(db, 'settings', 'app.config');
+    expect(canonical, isNotNull);
+    server.malformed = true;
+    server.data.add(row(1, 'settings', 'app.config'));
+    await expectLater(pullSparseScope(ctx, scope, isScopeCurrent: () => true),
+        throwsFormatException);
+    expect(getRowRaw(db, 'settings', 'app.config')?['value'], canonical?['value']);
+    expect(getMetaValue(db, scope.cursorKey), isNull);
+  });
+
+  test('unsupported control is a blocking engine event and never pulls or pushes',
+      () async {
+    final sparse = SyncContext(db: db, repos: ctx.repos, transport: server,
+        sparseReplication: true);
+    final engine = SyncEngine(sparse);
+    final events = <EngineStatus>[];
+    engine.statusListeners.add(events.add);
+    sparse.repos.settings.set('cfg:s:bookingSystem', {'v': 'queue'});
+    server.blockControl = true;
+    try {
+      final result = await engine.syncNow();
+      expect(result.ok, isFalse);
+      expect(result.sparseControlReady, isFalse);
+      expect(events.last.sparseControlBlocked, isTrue);
+      expect(server.fullPulls, 0);
+      expect(getPendingCount(sparse), 1);
+    } finally {
+      await engine.stopEngine();
+    }
   });
 
   test('per-generation patient scope is exact, incremental and merges tombstones',

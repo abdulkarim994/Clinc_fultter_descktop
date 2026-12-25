@@ -34,7 +34,9 @@ begin
    where s.user_id=v_tenant and s.entity='patients' and s.id=v_key and not s._deleted
      and app_private.can_see_row(s.entity,s.id,s.clinic_id,s.payload);
   if not found then raise exception 'patient_registry_unavailable' using errcode='42501'; end if;
-  select count(*) filter (where not app_private.m_truthy(s.payload->'isDebt')
+  -- Known clinical entry count includes debt-origin visits, but not installments
+  -- or analysis-only rows; standalone legacy debts are not proof of a visit.
+  select count(*) filter (where not app_private.m_truthy(s.payload->'isDebtPayment')
       and not app_private.m_truthy(s.payload->'isAnalysis'))::integer,
     count(*) filter (where s.entity='records')::integer
     into v_visits,v_records from public.sync_rows s
@@ -65,7 +67,7 @@ begin
         app_private.patient_exact_cents(d.p->'remaining') remaining
       from domain d where d.entity='debts'
     ), links as materialized (
-      select e.entity,e.id,d.id debt_id,d.paid
+      select e.entity,e.id,d.id debt_id,d.paid,d.gross debt_gross
       from entries e join debts d on
         (e.entity='records' and d.p->'recordId'=coalesce(e.p->'id',to_jsonb(e.id))) or
         (e.entity='prosthetics' and d.p->'prostheticId'=coalesce(e.p->'id',to_jsonb(e.id)))
@@ -75,8 +77,13 @@ begin
         or (e.analysis and (e.debt or e.payment))
         or (e.debt and not e.payment and (select count(*) from links l where l.entity=e.entity and l.id=e.id)<>1)
         or (e.payment and not exists(select 1 from debts d where to_jsonb(d.id)=e.p->'debtId' or d.p->'id'=e.p->'debtId'))
+      -- Do not present a guessed subtotal when a historical adjustment has no
+      -- matching gross/paid/remaining arithmetic or a changed parent amount.
       union all select 1 from debts d where d.gross is null or d.paid is null or d.remaining is null
+        or d.gross-d.paid<>d.remaining
         or (select count(*) from links l where l.debt_id=d.id)>1
+      union all select 1 from entries e join links l on l.entity=e.entity and l.id=e.id
+        where e.gross is distinct from l.debt_gross
     ), components as (
       -- PatientMoneyFold: debt payment rows are excluded (already accounted by
       -- debt.paidAmount); linked debt paid counted once, standalone debt once;

@@ -25,7 +25,7 @@ import '../sync/selective_cache_proof.dart' show requestSelectiveCacheProof;
 import '../sync/transport.dart';
 import 'patient_visit_view.dart';
 import 'patient_appointment_preflight.dart';
-import '../sync/sparse_sync.dart' show SparseSyncTransport;
+import '../sync/sparse_sync.dart' show SparseSyncTransport, SparseControlUnsupportedException;
 import 'membership_transport.dart'
     show MembershipRevokedException, isMembershipRevokedPayload;
 
@@ -909,6 +909,11 @@ class SupabaseTransport
     });
     if (isMembershipRevokedPayload(data)) {
       throw const MembershipRevokedException();
+    }
+    if (patientId == null && (data is! Map ||
+        data['error'] == 'sparse_control_unsupported' ||
+        data['control_contract'] != 2)) {
+      throw const SparseControlUnsupportedException();
     }
     if (data is! Map || data['rows'] is! List || data['safe'] is! num ||
         (data['rows'] as List).any((row) => row is! Map ||

@@ -1,0 +1,92 @@
+# Synthetic native device acceptance harness
+
+This opt-in harness uses Flutter's official SDK `integration_test` binding
+and the app's real clinic widgets and SQLCipher repository. It is distinct
+from the existing host widget/unit tests and Android/Windows compile-only CI.
+
+**Not yet executed on a device.** A successful regular CI build or host
+widget run is not evidence that these native tests passed. The new workflow is
+`Native device QA (synthetic)` (`.github/workflows/native-qa.yml`). Because
+manual dispatch is unavailable before a new workflow is on the default
+branch, synchronization of **PR #388 only** (head
+`fix/clinic-stabilization-2026-12-25`, base
+`fix/clinic-stabilization-2026-12-22`, same exact repository) also starts both
+jobs. Later pushes supersede in-flight runs; unrelated PRs/forks are skipped.
+No default branch merge is required. Manual dispatch is allowed only for the
+exact stabilization branch, once GitHub recognizes the workflow.
+It does not deploy, sign a release, access Supabase, use repository secrets,
+or need a Google account. The explicit fake transport fixture is not a
+live-network/API acceptance test.
+
+### Exact local commands (fresh disposable checkout only)
+
+Use the app's pinned Flutter 3.44.8 (Dart 3.12.2) SDK and Android SDK or
+Windows Visual Studio C++ desktop tooling:
+
+```sh
+git worktree add --detach ../clinic-native-qa HEAD
+cd ../clinic-native-qa
+python tool/prepare_native_qa.py --disposable-checkout
+flutter pub get
+flutter devices
+```
+
+The preparation command locally adds the SDK integration dev dependency,
+materializes the test template under `integration_test/`, replaces the
+Firebase configuration with synthetic values, and disables the Android
+Firebase initialization provider. It does not change the committed package
+lock or any real application's persisted data. Do not commit the generated
+files or run the preparation command in your normal checkout.
+
+**Android:** use a freshly created/wiped emulator (not a phone running a
+real clinic), no signed-in Google account. On a Linux machine with the
+Android SDK and available KVM:
+
+```sh
+sdkmanager "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+echo no | avdmanager create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2
+emulator -avd clinic_qa -port 5554 -wipe-data -no-snapshot
+# In a separate terminal after boot:
+adb -s emulator-5554 shell cmd connectivity airplane-mode enable
+adb -s emulator-5554 shell svc wifi disable
+adb -s emulator-5554 shell svc data disable
+flutter test integration_test/native_clinic_qa_test.dart -d emulator-5554 --reporter expanded
+```
+
+**Windows:** run in a separate disposable checkout with no real clinic data.
+The test never invokes the normal production main or opens its database.
+
+```powershell
+flutter config --enable-windows-desktop
+flutter test integration_test/native_clinic_qa_test.dart -d windows --reporter expanded
+```
+
+On exit remove only your disposable worktree (from the original checkout).
+Generated files are intentionally not tracked in the production build.
+
+### Scenarios
+
+* Thin patient directory service: synthetic 45 rows, first 20 then 40 then
+  45 ordered unique results, exactly 20 requested per page, no full
+  historical pull. This exercises the actual session logic on the native
+  engine, not a physical swipe gesture or live Supabase performance.
+* Actual shared profile screen: first open makes one summary request and
+  zero visit/section requests; switching to visits displays skeleton,
+  switching away cancels it, and opening appointments issues only its
+  section request. Synthetic read-only preview leaves the local replica
+  unchanged.
+* Appointment local transition: only a confirmed local save materializes the
+  exact registry record and activation marker. No external appointment
+  service is contacted.
+* Native encrypted SQLite: create a synthetic dirty visit, close the actual
+  DB handle, reopen it, and verify dirty amount and exact active marker
+  generation persist. This is a real native library/DB reopen, not a test of
+  OS process death or cross-device network sync.
+
+The runner uses native integration binding and fails if the native engine,
+plugin, SQLCipher library or assertions fail. Neither the harness nor a
+future green native run validates production auth, production latency,
+multi-device synchronization, automatic cache eviction, physical phone
+hardware, or full OS process restart; those remain separate acceptance
+work. The preparation script and YAML can be checked separately without
+launching either device runner.

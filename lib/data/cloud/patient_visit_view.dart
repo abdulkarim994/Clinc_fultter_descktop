@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import '../sync/transport.dart';
 
@@ -7,6 +8,18 @@ const patientViewMaxAutomaticRetries = 2;
 
 class PatientViewTransientException implements Exception {
   const PatientViewTransientException();
+}
+
+/// PostgreSQL uses explicit C collation for row IDs, i.e. UTF-8 order.
+int _compareViewIds(String left, String right) {
+  final a = utf8.encode(left);
+  final b = utf8.encode(right);
+  final n = a.length < b.length ? a.length : b.length;
+  for (var i = 0; i < n; i++) {
+    final cmp = a[i].compareTo(b[i]);
+    if (cmp != 0) return cmp;
+  }
+  return a.length.compareTo(b.length);
 }
 
 /// An exact-ID server page is not a complete patient archive. In particular,
@@ -89,8 +102,9 @@ class PatientVisitViewPage {
           (payload['patient_id'] as String).trim() != patientId ||
           !ids.add(id) ||
           (after != null && (txid < after.txid ||
-              (txid == after.txid && id == after.id))) ||
-          (rows.isNotEmpty && txid < rows.last.txid)) {
+              (txid == after.txid && _compareViewIds(id, after.id) <= 0))) ||
+          (rows.isNotEmpty && (txid < rows.last.txid ||
+              (txid == rows.last.txid && _compareViewIds(id, rows.last.id) <= 0)))) {
         malformed();
       }
       rows.add(PatientVisitViewRow(

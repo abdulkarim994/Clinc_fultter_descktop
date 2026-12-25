@@ -106,6 +106,11 @@ void main() {
     expect(() => decode([row('a',patient:'other')]), throwsFormatException);
     expect(() => decode([row('a')..['user_id']='another-tenant']), throwsFormatException);
     expect(() => decode([row('a'),row('a')]), throwsFormatException);
+    expect(() => decode([row('b'),row('a')]), throwsFormatException);
+    expect(() => PatientVisitViewPage.decode(response([row('a')]),
+        patientId: 'p',tenantId: 'tenant',clinicId: 'A',limit:20,
+        after: const PatientVisitViewCursor(5,'b')), throwsFormatException);
+
     expect(() => decode([row('a')],more:true), throwsFormatException);
   });
 

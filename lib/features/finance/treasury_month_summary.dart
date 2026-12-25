@@ -83,7 +83,9 @@ class TreasuryMonthTotals {
     }
     final parsed = _parseAmounts(json);
     if (parsed == null || parsed.clinicCents.length != 1 ||
-        !parsed.clinicCents.containsKey(clinic)) return null;
+        !parsed.clinicCents.containsKey(clinic)) {
+      return null;
+    }
     final cents = parsed.cents;
     // Bound intermediate sums on native and web; never lose a cent through
     // overflow or large-value cancellation in the scoped display/print.

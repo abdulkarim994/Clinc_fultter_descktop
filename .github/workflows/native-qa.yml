@@ -1,0 +1,109 @@
+# Independent explicitly scoped synthetic device-hosted integration checks. No release,
+# no production secrets, no external deployment, no third-party setup action.
+name: Native device QA (synthetic)
+on:
+  workflow_dispatch:
+  # The workflow is new on PR #388 and manual dispatch requires a
+  # default-branch workflow. Allow only synchronization of this one existing
+  # PR; the job-level gate also checks exact repository, PR and head branch.
+  pull_request:
+    types: [synchronize]
+    branches: ['fix/clinic-stabilization-2026-12-22']
+
+concurrency:
+  group: native-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.44.8'
+  CI: true
+
+jobs:
+  android-device:
+    if: >-
+      github.repository == 'abdulkarim994/Clinc_fultter_descktop' &&
+      ((github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/fix/clinic-stabilization-2026-12-25') ||
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.number == 388 &&
+      github.event.pull_request.base.ref == 'fix/clinic-stabilization-2026-12-22' &&
+      github.event.pull_request.head.ref == 'fix/clinic-stabilization-2026-12-25' &&
+      github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up official pinned Flutter SDK
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "${FLUTTER_VERSION}" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare synthetic fixture and SDK dependencies
+        run: |
+          python3 tool/prepare_native_qa.py --disposable-checkout
+          flutter --version
+          flutter pub get
+      - name: Start fresh Android emulator
+        shell: bash
+        run: |
+          test -e /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sdkmanager "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          echo no | avdmanager create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2
+          nohup "$ANDROID_HOME/emulator/emulator" -avd clinic_qa -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 180 adb -s emulator-5554 wait-for-device
+          timeout 300 bash -c 'until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 shell cmd connectivity airplane-mode enable
+          adb -s emulator-5554 shell svc wifi disable
+          adb -s emulator-5554 shell svc data disable
+      - name: Run Android device-hosted integration tests
+        run: flutter test integration_test/native_clinic_qa_test.dart -d emulator-5554 --reporter expanded
+      - name: Stop emulator
+        if: always()
+        run: adb -s emulator-5554 emu kill || true
+
+  windows-device:
+    if: >-
+      github.repository == 'abdulkarim994/Clinc_fultter_descktop' &&
+      ((github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/fix/clinic-stabilization-2026-12-25') ||
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.number == 388 &&
+      github.event.pull_request.base.ref == 'fix/clinic-stabilization-2026-12-22' &&
+      github.event.pull_request.head.ref == 'fix/clinic-stabilization-2026-12-25' &&
+      github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up official pinned Flutter SDK
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch "$env:FLUTTER_VERSION" https://github.com/flutter/flutter.git "$env:RUNNER_TEMP/flutter"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:RUNNER_TEMP/flutter/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Prepare synthetic fixture and SDK dependencies
+        shell: pwsh
+        run: |
+          python tool/prepare_native_qa.py --disposable-checkout
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter config --enable-windows-desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter pub get
+      - name: Run Windows device-hosted integration tests
+        shell: pwsh
+        run: flutter test integration_test/native_clinic_qa_test.dart -d windows --reporter expanded
