@@ -39,6 +39,8 @@ import '../../data/sync/transport.dart' show AccountProbeTransport;
 import '../../data/sync/account_epoch.dart' show currentAccountEpoch;
 import '../../data/sync/recovery_reset.dart' show resetSyncReadPositions;
 import '../../data/sync/sparse_sync.dart' show resetSparseReadPositions;
+import '../../data/sync/selective_sync_admission.dart';
+import 'account_cleaner.dart' show countAccountPending;
 import '../../data/sync/engine.dart' show SyncEngine, EngineStatus, CycleResult;
 import '../../data/sync/db_sync.dart' show getMetaValue;
 import '../../data/sync/pull.dart' show cursorKey, pullResumeKey;
@@ -181,6 +183,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   bool _welcomeOut = false;
   int _welcomeRevision = 0;
   _StartupAttempt? _startup;
+  int _decisionRevision = 0;
   void Function()? _sparseSecurityDetach;
   // إعدادات وصلت أثناء الاستعادة ليست دليلاً محلياً سابقاً عند إعادة المحاولة.
   ({String uid, LocalDb db, int epoch, bool complete})? _localSetupEvidence;
@@ -195,6 +198,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       !attempt.engine.ctx.isStaleEpoch;
 
   void _cancelStartup() {
+    _decisionRevision++;
     _startup?.load?.finish(false);
     _sparseSecurityDetach?.call();
     _sparseSecurityDetach = null;
@@ -646,6 +650,41 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     _verifyError = '';
     _verifyAttempt = 0;
     final initial = _r;
+    final revision = _decisionRevision;
+    final epoch = currentAccountEpoch;
+    final mode = ref.read(selectiveSyncModeProvider);
+    final negotiatedSparse = mode == SelectiveSyncMode.sparse &&
+        ref.read(selectiveSessionAdmissionProvider)?.mode == SelectiveSyncMode.sparse;
+    if (mode == SelectiveSyncMode.undecided ||
+        mode == SelectiveSyncMode.blocked ||
+        (userRetry && negotiatedSparse)) {
+      bool current() => mounted && revision == _decisionRevision &&
+          currentAccountEpoch == epoch && _r.uid == initial.uid &&
+          identical(_r.db, initial.db);
+      final t = ref.read(transportProvider);
+      final selective = t is SelectiveSyncCapabilityTransport
+          ? await negotiateSelectiveSync(
+              db: initial.db,
+              ownerUid: initial.uid,
+              transport: t as SelectiveSyncCapabilityTransport,
+              isCurrent: current,
+              pendingClean: () => countAccountPending(initial.db).isClean,
+              clientReady: ref.read(selectiveProfileReadyProvider),
+            )
+          : SelectiveSyncMode.blocked;
+      if (!current()) return;
+      ref.read(selectiveSessionAdmissionProvider.notifier).state =
+          SelectiveSessionAdmission(ownerUid: initial.uid, epoch: epoch,
+              mode: selective);
+      if (selective == SelectiveSyncMode.blocked) {
+        setState(() {
+          _state = _GateState.verifying;
+          _verifyError = 'تعذّر التحقق من وضع المزامنة الانتقائية. '
+              'لم تُمسح أي تغييرات ولم يبدأ تنزيل كامل. أعد المحاولة.';
+        });
+        return;
+      }
+    }
     final evidence = _localSetupEvidence;
     if (evidence == null || evidence.uid != initial.uid ||
         !identical(evidence.db, initial.db) ||
@@ -3350,11 +3389,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       await oldEngine.stopEngine();
       if (!unchangedAccount()) return;
       try {
-        if (oldContext.sparseReplication) {
+        if (oldContext.sparseReplication ||
+            hasPriorSelectiveAdmission(r.db, r.uid)) {
           resetSparseReadPositions(r.db);
-        } else {
+        } else if (oldContext.replicationAdmitted) {
           resetSyncReadPositions(r.db);
         }
+        // No read position exists for an unresolved admission. Retry the
+        // capability rather than creating global hot-replay intent.
       } finally {
         // حتى عند فشل المعاملة لا نعيد استعمال السياق المتقاعد أو جاهزيته.
         if (unchangedAccount()) {

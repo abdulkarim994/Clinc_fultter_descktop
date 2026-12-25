@@ -567,7 +567,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     expect(find.byKey(const Key('pp-cold-review-committed')),findsOneWidget);
     expect(find.byKey(const Key('pp-active-cached-pane')),findsOneWidget);
     expect(find.byKey(const Key('pp-active-finance-incomplete')),findsOneWidget);
-    expect(find.byKey(const Key('pp-cold-review-add')),findsNothing);
+    expect(find.byKey(const Key('pp-cold-review-add')),findsOneWidget);
     final record=fixture.repos.records.getAll().single;
     expect(find.byKey(ValueKey('pp-active-pending-${record['id']}')),findsOneWidget);
     expect(server.visits,1);
@@ -580,8 +580,38 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     expect(record['notes'],'synthetic review');
     expect(fixture.repos.debts.getAll(),isEmpty);
     expect(fixture.repos.prosthetics.getAll(),isEmpty);
-    expect(ActivePatientCache(fixture.db).isActive(
-      clinicId:Phase3PatientFixture.clinic,patientId:'p'),isTrue);
+    final marker = ActivePatientCache(fixture.db).activity(
+      clinicId: Phase3PatientFixture.clinic, patientId: 'p');
+    expect(marker, isNotNull);
+    // Reopen the same exact active record section and save another review.
+    // The form itself must not preflight or load any historical section.
+    await _tapVisible(tester, find.byKey(const Key('pp-cold-review-add')));
+    await _waitForWidget(tester,
+        find.byKey(const Key('pp-cold-review-notes')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    expect(server.registryReads, 1);
+    expect(fixture.repos.records.getAll(), hasLength(1));
+    await tester.enterText(find.byKey(const Key('pp-cold-review-notes')),
+        'second synthetic review');
+    await _tapVisible(tester,
+        find.byKey(const Key('pp-cold-review-confirm')));
+    await _waitFor(tester, () => fixture.repos.records.getAll().length == 2,
+        'Second active review commit', server: server);
+    expect(server.registryReads, 2);
+    expect(server.visits, 1);
+    expect(server.sectionCalls, isEmpty);
+    expect(server.summaries, 1);
+    final records = fixture.repos.records.getAll();
+    expect(records.map((row) => row['id']).toSet(), hasLength(2));
+    expect(records.map((row) => row['patient_id']), everyElement('p'));
+    expect(records.map((row) => row['_dirty']), everyElement(1));
+    expect(records.map((row) => row['amount']), everyElement(0));
+    expect(fixture.repos.debts.getAll(), isEmpty);
+    expect(fixture.repos.prosthetics.getAll(), isEmpty);
+    expect(ActivePatientCache(fixture.db).activity(
+      clinicId: Phase3PatientFixture.clinic, patientId: 'p')?['generation'],
+      marker?['generation']);
     await _tapVisible(tester, find.text('الملخص'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100),
         EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));

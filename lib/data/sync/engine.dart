@@ -294,6 +294,10 @@ class SyncEngine {
   Future<CycleResult> runCycle(String reason, {bool force = false}) async {
     // سياق الإصلاح متقاعد نهائياً، حتى للطلبات القسرية المنتظرة.
     if (ctx.isStaleEpoch) return _stoppedCycle;
+    if (!ctx.replicationAdmitted) {
+      return const CycleResult(
+          ok: false, status: 'admission-pending', pushed: 0, merged: 0);
+    }
     if (!isSyncV2Enabled()) {
       return const CycleResult(
           ok: false, status: 'disabled', pushed: 0, merged: 0);
@@ -782,7 +786,8 @@ class SyncEngine {
     try {
       // Sparse directory results are ephemeral. Never merge a broad legacy
       // name lookup merely because the user viewed/searches a patient.
-      if (ctx.sparseReplication || !isColdNameSearchEnabled()) return const [];
+      if (!ctx.replicationAdmitted || ctx.sparseReplication ||
+          !isColdNameSearchEnabled()) return const [];
       final q = query.trim();
       if (q.length < 2) return const [];
       if (!ctx.isOnline()) return const [];
@@ -817,7 +822,8 @@ class SyncEngine {
   Future<PatientHistoryOutcome> fetchPatientHistoryOutcome(
       {String? key, String? name}) async {
     const fail = PatientHistoryOutcome(merged: 0, ok: false, capped: false);
-    if (ctx.isStaleEpoch || ctx.sparseReplication) return fail;
+    if (ctx.isStaleEpoch || !ctx.replicationAdmitted ||
+        ctx.sparseReplication) return fail;
     try {
       if (!isHistoryOnOpenEnabled()) return fail;
       if ((key ?? '').trim().isEmpty && (name ?? '').trim().isEmpty) {
@@ -872,7 +878,8 @@ class SyncEngine {
     int limit = 25,
   }) async {
     try {
-      if (!isColdNameSearchEnabled()) {
+      if (!ctx.replicationAdmitted || ctx.sparseReplication ||
+          !isColdNameSearchEnabled()) {
         return const ServerSearchPage(
             rows: [], hasMore: false, lastId: null, merged: 0);
       }

@@ -20,6 +20,7 @@ class SyncContext {
     bool Function()? isOnline,
     bool Function()? hasCloudImages,
     this.sparseReplication = false,
+    this.replicationAdmitted = true,
   })  : isOnline = isOnline ?? (() => true),
         hasCloudImages = hasCloudImages ?? (() => false);
 
@@ -30,6 +31,9 @@ class SyncContext {
   /// Experimental scoped replication is explicit and immutable for the
   /// lifetime of this context. A scoped cursor is not global coverage.
   final bool sparseReplication;
+
+  /// Do not start any pull/push until the account's mode has been admitted.
+  final bool replicationAdmitted;
 
   /// G3 — كياناتُ الصفوف المدموجة منذ آخر إبلاغِ إسقاط (mergePage يملؤها،
   /// والمحرّك يفرغها في حدث الإسقاط) فتنبض الواجهةُ ما يخصّها فقط.

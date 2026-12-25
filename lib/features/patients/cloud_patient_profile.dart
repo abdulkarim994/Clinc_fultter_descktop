@@ -176,6 +176,8 @@ class _CloudPatientProfileState extends ConsumerState<CloudPatientProfile> {
           reader: reader,
           initialSection: _committedSection,
           commitBanner: _commitBanner,
+          allowScopedAppend: membership.isOwner &&
+              transport is PatientAppointmentPreflightTransport,
         );
       }
     }

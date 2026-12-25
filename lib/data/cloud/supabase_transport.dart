@@ -28,6 +28,7 @@ import 'patient_visit_view.dart';
 import 'patient_appointment_preflight.dart';
 import 'patient_appointment_edit_preflight.dart';
 import '../sync/sparse_sync.dart' show SparseSyncTransport, SparseControlUnsupportedException;
+import '../sync/selective_sync_admission.dart';
 import 'membership_transport.dart'
     show MembershipRevokedException, isMembershipRevokedPayload;
 
@@ -56,6 +57,7 @@ bool isMissingRpcFunction(Object e) {
 class SupabaseTransport
     implements
         SparseSyncTransport,
+        SelectiveSyncCapabilityTransport,
         BootstrapWindowTransport,
         AnalysisIncomeFetchTransport,
         MoneySnapshotTransport,
@@ -953,6 +955,28 @@ class SupabaseTransport
       cursor = next;
     }
     throw TransportException('history v2: page cap exceeded');
+  }
+
+  @override
+  Future<SelectiveServerCapability> selectiveSyncCapability(String ownerUid) async {
+    final Object? data;
+    try {
+      data = await _rpc('selective_sync_capability_v1', const {});
+    } on TransportException catch (error) {
+      // Only a definitive missing RPC means an older compatible server.
+      // Network/auth errors and malformed replies must not choose full sync.
+      if (!isMissingRpcFunction(error)) rethrow;
+      return SelectiveServerCapability(ownerUid: ownerUid, supported: false);
+    }
+    if (data is! Map || data['protocol'] != 1 ||
+        data['actor'] != ownerUid || data['supported'] is! bool) {
+      throw const FormatException('Invalid selective capability reply');
+    }
+    final supported = data['supported'] == true;
+    if (supported && data['contract'] != selectiveOwnerPreviewContract) {
+      throw const FormatException('Unknown selective capability contract');
+    }
+    return SelectiveServerCapability(ownerUid: ownerUid, supported: supported);
   }
 
   /// Opt-in exact scoped pull. Missing RPC is an error, never a legacy

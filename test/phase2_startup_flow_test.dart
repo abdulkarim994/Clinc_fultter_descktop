@@ -18,6 +18,8 @@ import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
 import 'package:dental_clinic_flutter/data/sync/pull.dart';
 import 'package:dental_clinic_flutter/data/sync/recovery_reset.dart';
+import 'package:dental_clinic_flutter/data/sync/selective_sync_admission.dart';
+import 'package:dental_clinic_flutter/data/sync/sparse_sync.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:dental_clinic_flutter/features/auth/license_service.dart';
 import 'package:dental_clinic_flutter/features/auth/idle_lock.dart';
@@ -186,6 +188,50 @@ class _Server extends FakeSyncServer
   }
 }
 
+/// Only the new representative fixture supports negotiation. Legacy tests
+/// continue exercising their original transport and startup behavior.
+class _SelectiveServer extends _Server
+    implements SelectiveSyncCapabilityTransport, SparseSyncTransport {
+  bool enrolled = true;
+  bool capabilityFails = false;
+  int capabilities = 0;
+  final scopedPatients = <String?>[];
+
+  @override
+  Future<SelectiveServerCapability> selectiveSyncCapability(String ownerUid) async {
+    capabilities++;
+    if (capabilityFails) throw StateError('synthetic capability unavailable');
+    return SelectiveServerCapability(ownerUid: ownerUid, supported: enrolled);
+  }
+
+  @override
+  Future<PullPage> pullSparseScope({
+    required int lower,
+    required int? pageTxid,
+    required int pageSeq,
+    required int? upto,
+    required int limit,
+    String? patientId,
+    String? clinicId,
+  }) async {
+    scopedPatients.add(patientId);
+    return PullPage(
+      safe: 10000,
+      rows: lower != 0 || patientId != null ? [] : [
+        for (final (i, id, value) in <(int, String, Object)>[
+          (1, 'cfg:s:centerName', 'Restored'),
+          (2, 'cfg:l:clinics:one', 'one'),
+          (3, 'cfg:s:setupStep', 3),
+        ])
+          PullRow(entity: 'settings', id: id,
+              payload: {'id':id, 'value': {'v':value}},
+              hlc: '1700000000000:$i:server', deleted:false,
+              serverSeq:i, txid:i),
+      ],
+    );
+  }
+}
+
 class _Pokes implements LicensePokeSource {
   final events = StreamController<void>.broadcast();
   @override
@@ -233,6 +279,7 @@ void main() {
     container = ProviderContainer(
       overrides: [
         staffAdminSession(),
+        selectiveProfileReadyProvider.overrideWithValue(true),
         dbDirProvider.overrideWithValue(dir.path),
         localDbProvider.overrideWithValue(db),
         authProvider.overrideWith(_Auth.new),
@@ -353,6 +400,46 @@ void main() {
       expect(300 + 2800 + 500, 3600);
     },
   );
+
+  testWidgets('enrolled clean owner negotiates sparse startup without whole-account pull',
+      (tester) async {
+    cloudMode = true;
+    final selective = _SelectiveServer()
+      ..probePayload = {
+        'configured': true, 'center_name': 'Restored',
+        'clinics': ['one'], 'clinic_count': 1, 'setup_step': '3',
+      };
+    server = selective;
+    await mount(tester, explicit: true);
+    await tick(tester, 2000);
+    expect(selective.capabilities, 1);
+    expect(container.read(sparseReplicationProvider), isTrue);
+    expect(find.byType(AppShellScreen), findsOneWidget);
+    expect(selective.scopedPatients, isNotEmpty);
+    expect(selective.scopedPatients.every((patient) => patient == null), isTrue);
+    expect(selective.windows, 0);
+    expect(selective.pulls, 0);
+    expect(getMetaValue(db, cursorKey), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await container.read(syncEngineProvider).stopEngine();
+  });
+
+  testWidgets('unknown capability keeps gate closed and never starts a legacy pull',
+      (tester) async {
+    cloudMode = true;
+    final selective = _SelectiveServer()..capabilityFails = true;
+    server = selective;
+    await mount(tester, explicit: true);
+    await tick(tester, 1200);
+    expect(selective.capabilities, 1);
+    expect(container.read(selectiveSyncModeProvider), SelectiveSyncMode.blocked);
+    expect(find.byType(AppShellScreen), findsNothing);
+    expect(selective.windows, 0);
+    expect(selective.pulls, 0);
+    expect(selective.scopedPatients, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    await container.read(syncEngineProvider).stopEngine();
+  });
 
   testWidgets(
     'explicit local setup starts load before entrance, opens in 800ms without probe',

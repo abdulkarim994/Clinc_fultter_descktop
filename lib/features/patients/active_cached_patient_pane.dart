@@ -5,23 +5,28 @@ import '../../app/providers.dart' show onlineProvider, syncActivityProvider, xra
 import '../../data/db/active_patient_cache.dart';
 import '../../data/repositories/active_patient_local_reader.dart';
 import '../appointments/appointments_tab.dart' show apptRevProvider;
+import '../appointments/cold_appointment_action.dart';
 import '../finance/finance_screen.dart' show financeRevProvider;
+import '../records/cold_review_action.dart';
 import 'patients_tab.dart' show patientsRevProvider;
 
 /// Restricted QA profile after a committed mutation. The source is an exact
 /// active local generation, not a completed archive or unrestricted editor.
-/// There is no network transport in this pane.
+/// Display is local-only. Scoped append actions may verify one exact registry
+/// row over the network only upon confirmed save.
 class ActiveCachedPatientPane extends ConsumerStatefulWidget {
   const ActiveCachedPatientPane({
     super.key,
     required this.reader,
     this.initialSection,
     this.commitBanner,
+    this.allowScopedAppend = false,
   });
 
   final ActivePatientLocalReader reader;
   final ActiveLocalSection? initialSection;
   final String? commitBanner;
+  final bool allowScopedAppend;
 
   @override
   ConsumerState<ActiveCachedPatientPane> createState() =>
@@ -34,6 +39,17 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
   ActiveLocalPage? _page;
   ActiveLocalCursor? _pageStart;
   Object? _lastRevision;
+  int _appendCycle = 0;
+  String? _lastAppendBanner;
+
+  void _onAppended(String banner) {
+    if (!mounted || !_reader.current) return;
+    setState(() {
+      _appendCycle++;
+      _lastAppendBanner = banner;
+      _loadFirst();
+    });
+  }
 
   @override
   void initState() {
@@ -217,6 +233,7 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
             key: Key('pp-cloud-unavailable'))),
       );
     }
+    final banner = _lastAppendBanner ?? widget.commitBanner;
     return Scaffold(
       key: const Key('pp-active-cached-pane'),
       appBar: AppBar(title: Text('${basic.fields['name'] ?? 'ملف المريض'}')),
@@ -229,13 +246,13 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
             if (!online)
               const Text('لا يوجد اتصال بالإنترنت؛ المعروض بيانات محلية.',
                   key: Key('pp-active-offline')),
-            if (widget.commitBanner == 'appointment')
+            if (banner == 'appointment')
               const Text('تم حفظ الموعد محلياً؛ راجع حالة مزامنته في السجل.',
                   key: Key('pp-cold-appointment-local-status')),
-            if (widget.commitBanner == 'appointment-note')
+            if (banner == 'appointment-note')
               const Text('تم تعديل الملاحظة محلياً؛ راجع حالة المزامنة الآمنة في السجل.',
                 key: Key('pp-cold-appointment-note-local-status')),
-            if (widget.commitBanner == 'review')
+            if (banner == 'review')
               const Text('تم حفظ المراجعة محلياً؛ راجع حالة مزامنتها في السجل.',
                   key: Key('pp-cold-review-committed')),
             if ('${basic.fields['file_code'] ?? ''}'.isNotEmpty)
@@ -265,6 +282,29 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
                     ),
               ],
             ),
+            // Only the existing exact append actions are safe with partially
+            // hydrated history. Their own live permission and registry-version
+            // checks execute on confirmed save, never while opening this pane.
+            if (online && widget.allowScopedAppend &&
+                _section == ActiveLocalSection.records)
+              ColdReviewAction(
+                key: ValueKey(('active-review', _appendCycle)),
+                actorId: _reader.ownerUid,
+                patientId: _reader.patientId,
+                clinicId: _reader.clinicId,
+                isScopeCurrent: () => mounted && _reader.current,
+                onCommitted: (_) => _onAppended('review'),
+              ),
+            if (online && widget.allowScopedAppend &&
+                _section == ActiveLocalSection.appointments)
+              ColdAppointmentAction(
+                key: ValueKey(('active-appointment', _appendCycle)),
+                actorId: _reader.ownerUid,
+                patientId: _reader.patientId,
+                clinicId: _reader.clinicId,
+                isScopeCurrent: () => mounted && _reader.current,
+                onCommitted: (_) => _onAppended('appointment'),
+              ),
             if (_section != null) ..._rows(),
             const SizedBox(height: 16),
             const Text('تعديل الملف الكامل والطباعة غير متاحين حتى التحقق من اكتمال البيانات.',

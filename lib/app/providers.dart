@@ -71,6 +71,7 @@ import '../data/sync/error_push.dart'
         ErrorTransport,
         errorReportingEnabled,
         kErrorPushMarkerKey;
+import '../data/sync/selective_sync_admission.dart';
 import '../data/sync/context.dart';
 import '../data/sync/engine.dart';
 import '../data/sync/local_window.dart' show LocalWindowEvictor;
@@ -907,20 +908,50 @@ final accountPendingGateProvider = Provider<bool>(
   (ref) => ref.watch(cloudConfigProvider) != null,
 );
 
-/// Explicit QA-only switch. Do not enable for production before all
-/// operational screens and legacy identity/dirty reconciliation are migrated.
+/// Session-bound mode; no engine may pull globally while the real cloud
+/// transport's capability is unresolved. Local and established legacy
+/// transports retain their existing behavior. Explicit QA builds retain the
+/// previous controlled sparse fixture path.
+// An enrolled account must not enter a legacy editor against a partial replica.
+// Until the restricted exact profile is approved for automatic rollout,
+// only its explicit build switch permits the negotiated cohort.
+final selectiveProfileReadyProvider = Provider<bool>((ref) =>
+    const bool.fromEnvironment('PATIENT_EXACT_READ_ONLY_PREVIEW'));
+
+final selectiveSessionAdmissionProvider = StateProvider<SelectiveSessionAdmission?>(
+    (ref) => null);
+
+final selectiveSyncModeProvider = Provider<SelectiveSyncMode>((ref) {
+  if (ref.watch(cloudConfigProvider) == null) return SelectiveSyncMode.legacy;
+  if (const bool.fromEnvironment('CLINIC_EXPERIMENTAL_SPARSE_SYNC')) {
+    return SelectiveSyncMode.sparse;
+  }
+  final epoch = ref.watch(accountEpochProvider);
+  final db = ref.watch(localDbProvider);
+  final owner = db.getOwnerUid();
+  if (ref.watch(transportProvider) is! SelectiveSyncCapabilityTransport) {
+    return owner != null && hasPriorSelectiveAdmission(db, owner)
+        ? SelectiveSyncMode.blocked : SelectiveSyncMode.legacy;
+  }
+  final admission = ref.watch(selectiveSessionAdmissionProvider);
+  return admission?.applies(owner, epoch) == true
+      ? admission!.mode : SelectiveSyncMode.undecided;
+});
+
 final sparseReplicationProvider = Provider<bool>((ref) =>
-    const bool.fromEnvironment('CLINIC_EXPERIMENTAL_SPARSE_SYNC') &&
-    ref.watch(cloudConfigProvider) != null);
+    ref.watch(selectiveSyncModeProvider) == SelectiveSyncMode.sparse);
 
 final syncContextProvider = Provider<SyncContext>((ref) {
   // م-خروج آمن — سياقٌ جديد لكلّ حقبة حساب (القديم تُسقَط ردودُه المتأخرة).
   ref.watch(accountEpochProvider);
-  return SyncContext(
+  final mode = ref.watch(selectiveSyncModeProvider);
+  final context = SyncContext(
     db: ref.watch(localDbProvider),
     repos: ref.watch(reposProvider),
     transport: ref.watch(transportProvider),
     sparseReplication: ref.watch(sparseReplicationProvider),
+    replicationAdmitted: mode == SelectiveSyncMode.sparse ||
+        mode == SelectiveSyncMode.legacy,
     // بوابة المحرك — توأم getIsOnline: دورة أوفلاين تعود 'offline'
     // بلا نداء شبكة، ويستأنفها محفز إعادة الاتصال فور العودة.
     isOnline: () => ref.read(onlineProvider),
@@ -928,6 +959,8 @@ final syncContextProvider = Provider<SyncContext>((ref) {
     // (العامل يخدمها بـ`?v=thumb`). تُقرأ حيّةً فتعطيلُ R2 يعيدها فوراً.
     hasCloudImages: () => ref.read(cloudConfigProvider)?.hasImages ?? false,
   );
+  ref.onDispose(context.invalidate);
+  return context;
 });
 
 /// م70 — الأرشفة الباردة: لا تُبنى إلا بوضع سحابي كامل (ناقل Supabase
@@ -936,7 +969,8 @@ final syncContextProvider = Provider<SyncContext>((ref) {
 final coldArchiveProvider = Provider<ColdArchive?>((ref) {
   final remote = ref.watch(r2ClientProvider);
   final transport = ref.watch(transportProvider);
-  if (ref.watch(sparseReplicationProvider) ||
+  if (ref.watch(selectiveSyncModeProvider) != SelectiveSyncMode.legacy ||
+      ref.watch(sparseReplicationProvider) ||
       remote == null || transport is! ArchiveTransport) {
     return null;
   }
@@ -1834,6 +1868,7 @@ class AuthController extends Notifier<AuthState> {
   /// المحرّك. ولا يُبطَل هنا ما يراقب [authProvider] (مثل `xrayStoreProvider`)
   /// — دورةُ اعتماد؛ تغيّرُ حالة المصادقة يُعيد بناءه وحده.
   void _resetAccountScopedState() {
+    ref.invalidate(selectiveSessionAdmissionProvider);
     ref.invalidate(storageMeterProvider);
     ref.invalidate(licenseServiceProvider);
     ref.invalidate(patientSearchProvider);
@@ -2075,6 +2110,7 @@ class AuthController extends Notifier<AuthState> {
     }
     await ref.read(authServiceProvider).logout();
     ref.read(localDbProvider).setOwnerUid(null);
+    ref.invalidate(selectiveSessionAdmissionProvider);
     // إصلاح تبديل الحساب: إبطال خدمتَي التخزين والترخيص كي يعيد الدخول
     // التالي بناءهما نظيفتين (لا لقطة/حصة محفوظة في الذاكرة من حسابٍ سابق).
     // الحالة نفسها في القاعدة تُمسح عند التبديل، وهذا يمنع أي بقايا ذاكرة.
