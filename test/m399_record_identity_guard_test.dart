@@ -39,7 +39,7 @@ class _Registry {
     return null;
   }
 
-  List<Map<String, Object?>> getAll() {
+  List<Map<String, Object?>> registryByNormName(String name) {
     scans++;
     return rows;
   }

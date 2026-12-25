@@ -289,36 +289,17 @@ void main() {
     test('**مُعالِجا الكتابةِ لكلِّ حرفٍ** لا يقرآن جدولاً — أخطرُ موضعَين', () {
       final src =
           File('lib/features/records/add_record_screen.dart').readAsStringSync();
-      for (final fn in ['_refreshNameSuggestions', '_refreshPhoneSuggestions']) {
-        final i = src.indexOf('void $fn(');
-        expect(i, greaterThan(0), reason: 'الدالةُ $fn موجودة');
-        // حتى نهايةِ الدالة (أولُ `\n  }` بعدها).
-        final body = src.substring(i, src.indexOf('\n  }', i));
-        for (final t in [
-          'records.getAll()',
-          'prosthetics.getAll()',
-          'debts.getAll()',
-        ]) {
-          expect(body.contains(t), isFalse,
-              reason: '$fn تُنادى **لكلِّ حرف** — لا يجوز فيها $t');
-        }
-        // 🔴 م470 — تحديثُ صياغةٍ لا إضعافُ حارس: المصدرُ المذكّرُ صار
-        // `EntrySuggestIndex` (دليلٌ مفهرسٌ مذكَّرٌ بنبضات البيانات نفسِها)
-        // بدل الجداول الكاملة. والخاصّيةُ المحروسة كما هي — لا قراءةَ جدولٍ
-        // لكلِّ حرف — وتكافؤُ الناتج حرفاً بحرف في
-        // `test/m470_entry_suggestions_test.dart`.
-        expect(body.contains('moneyTablesProvider'), isFalse,
-            reason: '$fn لا تحمّل التاريخ كلَّه لكلِّ حرف');
-        expect(
-            body.contains(fn == '_refreshNameSuggestions'
-                ? '_suggest.names('
-                : '_suggest.phones('),
-            isTrue,
-            reason: '$fn يجب أن تقرأ من الدليل المذكّر');
+      final i = src.indexOf('void _identityChanged(');
+      expect(i, greaterThan(0));
+      final body = src.substring(i, src.indexOf('\n  }', i));
+      for (final read in ['ref.read(', 'getAll(', '_suggest.', '_refreshFileCode(', 'searchPage(']) {
+        expect(body, isNot(contains(read)));
       }
-      // والوصلُ نفسُه ما زال قائماً — لم نحذف الاقتراحات.
-      expect(src.contains('onChanged: _refreshNameSuggestions'), isTrue);
-      expect(src.contains('onChanged: _refreshPhoneSuggestions'), isTrue);
+      for (final form in [src, File('lib/features/records/mobile_visit_form.dart').readAsStringSync()]) {
+        expect(form, contains('onChanged: (_) => _identityChanged(phone: true)'));
+        expect(form, contains('onChanged: (_) => _identityChanged(phone: false)'));
+        expect(form, contains("Key('entry-patient-search')"));
+      }
     });
 
     test('**فحصُ التعارضِ يقرأ طازجاً بقصد** — حدُّ التذكيرِ المعلَن', () {

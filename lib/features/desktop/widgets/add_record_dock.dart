@@ -73,7 +73,7 @@ final addRecordDockPosProvider = StateProvider<Offset?>((ref) => null);
 /// عرض اللوح — دالة مشتركة (اللوح نفسه وصدفة سطح المكتب للقص الذكي).
 /// م342 — أرحب: كان .52 بسقف 840 (832 على 1600) — «أحسها مضغوطة شوية».
 double addRecordPanelWidth(Size screen) =>
-    (screen.width - 240).clamp(800.0, 1160.0);
+    (screen.width * .60).clamp(900.0, 1080.0).clamp(0.0, (screen.width - 32).clamp(0.0, double.infinity));
 
 /// اللوح الجانبي العائم — يُبنى فقط حين [addRecordDockProvider] غير null.
 class AddRecordSidePanel extends ConsumerStatefulWidget {
@@ -181,7 +181,7 @@ class _AddRecordSidePanelState extends ConsumerState<AddRecordSidePanel> {
                 // فقط حين يبلغ المحتوى سقف ConstrainedBox أعلاه.
                 Flexible(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: screen.height < 700 ? 8 : 14),
                     child: AddRecordScreen(
                       // مفتاحٌ مقترن بهوية الطلب: تبديل «جديد↔تعديل» أو
                       // سجلٍ لآخر يعيد إنشاء حالة النموذج بلا تسرّب حقول.

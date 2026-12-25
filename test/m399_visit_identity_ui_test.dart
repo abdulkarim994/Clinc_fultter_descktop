@@ -1,6 +1,7 @@
 // m399: real saver with strict fakes plus SQLite end-to-end code ownership tests.
 import 'dart:convert';
 import 'dart:io';
+import 'package:sqlite3/sqlite3.dart' as sq;
 
 import 'package:dental_clinic_flutter/core/file_code.dart';
 
@@ -29,9 +30,18 @@ typedef JMap = Map<String, Object?>;
 class _Rows {
   final rows = <String, JMap>{};
   int writes = 0;
+  int calls = 0;
   dynamic call(Invocation i) {
+    calls++;
     final args = i.positionalArguments;
     switch (i.memberName) {
+      case #registryByNormName:
+        return rows.values
+            .where(
+              (r) => arNorm('${r['name']}') == arNorm(args.first as String),
+            )
+            .map(JMap.from)
+            .toList();
       case #getAll:
         return rows.values.map((r) => JMap.from(r)).toList();
       case #getById:
@@ -118,6 +128,9 @@ class _Settings implements SettingsRepository {
 }
 
 class _Db implements LocalDb {
+  final registry = LocalDb.open(':memory:');
+  @override
+  sq.Database get db => registry.db;
   @override
   void Function(String table, Row? row)? guardMemberWrite;
   int _depth = 0;
@@ -126,6 +139,7 @@ class _Db implements LocalDb {
   late _Patients patients;
   int writes = 0;
   int transactions = 0;
+  int queries = 0;
   @override
   T transaction<T>(T Function() body) {
     transactions++;
@@ -145,6 +159,16 @@ class _Db implements LocalDb {
       (sql: '', params: const []);
   @override
   List<JMap> query(String sql, [List<Object?> params = const []]) {
+    queries++;
+    if (sql.contains('p4_search_name')) {
+      for (final row in patients.store.rows.values) {
+        registry.execute(
+          'INSERT OR REPLACE INTO patients(id,name,phone,file_code,clinic_id) VALUES(?,?,?,?,?)',
+          [row['id'], row['name'], row['phone'], row['file_code'], 'ع1'],
+        );
+      }
+      return registry.query(sql, params);
+    }
     if (sql.contains('FROM patients')) {
       return patients.store.rows.values
           .where(
@@ -223,6 +247,8 @@ void main() {
     syncFlags.phoneIdentity = true;
     saved = 0;
     repos = _Repos();
+    final dbDir = Directory.systemTemp.createTempSync('m399-picker');
+    addTearDown(() => dbDir.deleteSync(recursive: true));
     repos.patients.store.rows[id] = {
       'id': id,
       'name': name,
@@ -244,6 +270,7 @@ void main() {
     container = ProviderContainer(
       overrides: [
         staffAdminSession(),
+        dbDirProvider.overrideWithValue(dbDir.path),
         reposProvider.overrideWithValue(repos),
         localDbProvider.overrideWithValue(repos.db),
         appConfigProvider.overrideWithValue(cfg),
@@ -261,6 +288,7 @@ void main() {
   });
   tearDown(() {
     container.dispose();
+    repos.db.registry.close();
     debugForceDesktopUi = null;
     syncFlags.resetForTest();
   });
@@ -340,7 +368,8 @@ void main() {
   Future<void> select(WidgetTester t) async {
     await t.enterText(find.byKey(const Key('rec-name')), 'محمد');
     await settle(t);
-    await t.tap(find.textContaining(name).first);
+    await tap(t, 'entry-patient-search');
+    await t.tap(find.byKey(const Key('entry-hit-legacy-registry-exact-id')));
     await settle(t);
   }
 
@@ -350,6 +379,37 @@ void main() {
   }
 
   for (final desktop in [false, true]) {
+    testWidgets(
+      'typing a name and phone performs no patient or history reads (desktop=$desktop)',
+      (t) async {
+        await mount(t, desktop: desktop);
+        int reads() =>
+            repos.db.queries +
+            repos.patients.store.calls +
+            repos.records.store.calls +
+            repos.prosthetics.store.calls +
+            repos.debts.store.calls;
+        final before = reads();
+        for (final entry in {
+          'rec-name': 'نور الهدى',
+          'rec-phone': '0912345678',
+        }.entries) {
+          for (var i = 1; i <= entry.value.length; i++) {
+            await t.enterText(
+              find.byKey(Key(entry.key)),
+              entry.value.substring(0, i),
+            );
+            await t.pump(const Duration(milliseconds: 50));
+          }
+        }
+        await t.pump(const Duration(milliseconds: 600));
+        expect(reads() - before, 0);
+        expect(text(t, 'rec-name'), 'نور الهدى');
+        expect(text(t, 'rec-phone'), '0912345678');
+        await close(t);
+      },
+    );
+
     testWidgets(
       'add ${desktop ? 'desktop horizontal' : 'phone'} blocks differing code before any write',
       (t) async {
@@ -548,7 +608,9 @@ void main() {
         };
         await mount(t, quick: quick);
         if (!quick) {
-          await select(t);
+          // Typed identity without an explicit ID must not select a duplicate.
+          await t.enterText(find.byKey(const Key('rec-name')), name);
+          await t.enterText(find.byKey(const Key('rec-phone')), phone);
           await t.enterText(find.byKey(const Key('rec-amount')), '120');
         }
         final before = repos.snapshot();
@@ -679,6 +741,7 @@ void main() {
           container = ProviderContainer(
             overrides: [
               staffAdminSession(),
+              dbDirProvider.overrideWithValue(tmp.path),
               reposProvider.overrideWithValue(real),
               localDbProvider.overrideWithValue(db),
               appConfigProvider.overrideWithValue(cfg),

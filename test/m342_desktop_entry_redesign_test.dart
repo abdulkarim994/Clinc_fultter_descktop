@@ -34,10 +34,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'staff_test_session.dart' show staffAdminSession;
 
-String _live(String p) => File(p).readAsLinesSync().where((l) {
-  final t = l.trimLeft();
-  return !t.startsWith('//') && !t.startsWith('///');
-}).join('\n');
+String _live(String p) => File(p)
+    .readAsLinesSync()
+    .where((l) {
+      final t = l.trimLeft();
+      return !t.startsWith('//') && !t.startsWith('///');
+    })
+    .join('\n');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -51,9 +54,9 @@ void main() {
   });
 
   List<Override> ov() => [
-        staffAdminSession(),
-        dbDirProvider.overrideWithValue(tmp.path),
-      ];
+    staffAdminSession(),
+    dbDirProvider.overrideWithValue(tmp.path),
+  ];
 
   Future<void> boot(WidgetTester t) async {
     debugForceDesktopUi = true;
@@ -72,7 +75,9 @@ void main() {
     });
     c0.dispose();
     probe = ProviderContainer(overrides: ov());
-    await t.pumpWidget(ProviderScope(overrides: ov(), child: const DentalApp()));
+    await t.pumpWidget(
+      ProviderScope(overrides: ov(), child: const DentalApp()),
+    );
     await t.pump();
     await t.pump(const Duration(milliseconds: 300));
     await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -93,12 +98,61 @@ void main() {
 
   int records() => probe.read(reposProvider).records.count();
 
+  testWidgets(
+    'explicit lookup selects only the requested clinic and fills the exact phone and file',
+    (t) async {
+      await boot(t);
+      final container = ProviderScope.containerOf(
+        t.element(find.byType(AddRecordSidePanel)),
+        listen: false,
+      );
+      final repos = container.read(reposProvider);
+      for (final id in ['one', 'two']) {
+        repos.patients.upsert({
+          'id': id,
+          'name': 'نور الهدى',
+          'phone': id == 'one' ? '0912345678' : '0922113344',
+          'clinic_id': id == 'one' ? 'ع1' : 'ع2',
+          'file_code': id == 'one' ? '100XJ' : '102XJ',
+        });
+      }
+      final name = find.byKey(const Key('rec-name'));
+      final phone = find.byKey(const Key('rec-phone'));
+      final lookup = find.byKey(const Key('entry-patient-search'));
+      await t.enterText(name, 'نور');
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('rec-suggest-نور الهدى')), findsNothing);
+      expect(t.widget<TextField>(phone).controller!.text, isEmpty);
+      await t.tap(lookup);
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('entry-hit-two')), findsNothing);
+      await t.tap(find.byKey(const Key('entry-hit-one')));
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(name).controller!.text, 'نور الهدى');
+      expect(t.widget<TextField>(phone).controller!.text, '0912345678');
+      expect(find.text('100XJ'), findsWidgets);
+      await t.enterText(phone, '091234');
+      await t.pumpAndSettle();
+      expect(find.text('100XJ'), findsNothing);
+      await t.tap(lookup);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('entry-hit-one')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('rec-amount')), '80');
+      await ctrlEnter(t);
+      expect(repos.records.getAll().single['patient_id'], 'one');
+    },
+  );
+
   group('م342/أ — العرض', () {
     testWidgets('🔴 اللوحُ أرحب: ≥ 940 على شاشة 1600 ولا يملأها', (t) async {
       await boot(t);
       final w = t.getRect(find.byType(AddRecordSidePanel)).width;
-      expect(w, greaterThanOrEqualTo(940),
-          reason: '🔴 العرضُ $w — «مضغوطة شوية» كما قال المالك (كان 832)');
+      expect(
+        w,
+        greaterThanOrEqualTo(940),
+        reason: '🔴 العرضُ $w — «مضغوطة شوية» كما قال المالك (كان 832)',
+      );
       expect(w, lessThanOrEqualTo(1100), reason: 'لا يملأ الشاشة');
     });
   });
@@ -112,8 +166,11 @@ void main() {
       await t.pumpAndSettle();
       await ctrlEnter(t);
       expect(records(), before + 1, reason: '🔴 Ctrl+Enter لم يحفظ شيئاً');
-      expect(find.byType(AddRecordSidePanel), findsNothing,
-          reason: 'الحفظُ العاديُّ يُغلق اللوح — كالزرّ حرفاً');
+      expect(
+        find.byType(AddRecordSidePanel),
+        findsNothing,
+        reason: 'الحفظُ العاديُّ يُغلق اللوح — كالزرّ حرفاً',
+      );
     });
 
     testWidgets('🔴 Ctrl+Shift+Enter يحفظ ويُبقي اللوحَ للتالي', (t) async {
@@ -124,8 +181,11 @@ void main() {
       await t.pumpAndSettle();
       await ctrlEnter(t, shift: true);
       expect(records(), before + 1, reason: '🔴 لم يحفظ');
-      expect(find.byType(AddRecordSidePanel), findsOneWidget,
-          reason: '🔴 اللوحُ أُغلق رغم «حفظٌ وإضافة»');
+      expect(
+        find.byType(AddRecordSidePanel),
+        findsOneWidget,
+        reason: '🔴 اللوحُ أُغلق رغم «حفظٌ وإضافة»',
+      );
     });
   });
 
@@ -135,31 +195,46 @@ void main() {
       final s = live.indexOf('Widget _horizontalBody(');
       expect(s, greaterThan(0));
       final body = live.substring(s, live.indexOf('\n  }\n', s));
-      final nexts = RegExp(r'textInputAction: TextInputAction\.next')
-          .allMatches(body)
-          .length;
-      expect(nexts, greaterThanOrEqualTo(3),
-          reason:
-              '🔴 $nexts فقط — الاسمُ والهاتفُ والقيمةُ يجب أن تنقل التركيزَ '
-              'بـEnter؛ «مافيها سرعة بالإضافة» كما قال المالك');
-      expect(body.contains('vertical: 16'), isTrue,
-          reason: '🔴 حشوُ الحقول ما زال 13 — «مضغوطة»');
-      expect(body.contains('CallbackShortcuts'), isTrue,
-          reason: '🔴 لا اختصاراتَ حفظٍ في الأفقيّ');
+      final nexts = RegExp(
+        r'textInputAction: TextInputAction\.next',
+      ).allMatches(body).length;
+      expect(
+        nexts,
+        greaterThanOrEqualTo(3),
+        reason:
+            '🔴 $nexts فقط — الاسمُ والهاتفُ والقيمةُ يجب أن تنقل التركيزَ '
+            'بـEnter؛ «مافيها سرعة بالإضافة» كما قال المالك',
+      );
+      expect(
+        body.contains('vertical: 16'),
+        isTrue,
+        reason: '🔴 حشوُ الحقول ما زال 13 — «مضغوطة»',
+      );
+      expect(
+        body.contains('CallbackShortcuts'),
+        isTrue,
+        reason: '🔴 لا اختصاراتَ حفظٍ في الأفقيّ',
+      );
     });
 
     test('🔴 العرضُ الافتراضيُّ للوح 60% بسقفٍ أعلى', () {
       final live = _live('lib/features/desktop/widgets/add_record_dock.dart');
-      expect(live.contains('screen.width * .60'), isTrue,
-          reason: '🔴 ما زال .52');
+      expect(
+        live.contains('screen.width * .60'),
+        isTrue,
+        reason: '🔴 ما زال .52',
+      );
     });
   });
 
   group('م342/د — رأسُ اللوح يُعلن الاختصارات', () {
     testWidgets('النصُّ يذكر Ctrl+Enter', (t) async {
       await boot(t);
-      expect(find.textContaining('Ctrl+Enter'), findsWidgets,
-          reason: '🔴 السرعةُ لا تُكتشف بالصدفة — الرأسُ يُعلنها');
+      expect(
+        find.textContaining('Ctrl+Enter'),
+        findsWidgets,
+        reason: '🔴 السرعةُ لا تُكتشف بالصدفة — الرأسُ يُعلنها',
+      );
     });
   });
 }

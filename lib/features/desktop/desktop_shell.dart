@@ -298,7 +298,7 @@ class DesktopShell extends ConsumerWidget {
                         builder: (ctx, cons) {
                           final panelW = addRecordPanelWidth(
                             MediaQuery.sizeOf(ctx),
-                          );
+                          ).clamp(0.0, (cons.maxWidth - 24).clamp(0.0, double.infinity));
                           // الموضع المحفوظ من جلسات سابقة (dock.pos = "x,y").
                           Offset? savedPos() {
                             final raw =
@@ -347,6 +347,7 @@ class DesktopShell extends ConsumerWidget {
                           }) => ConstrainedBox(
                             // Use the actual workspace below app banners.
                             constraints: BoxConstraints(
+                              maxWidth: panelW,
                               maxHeight: (cons.maxHeight - 24).clamp(
                                 0.0,
                                 double.infinity,

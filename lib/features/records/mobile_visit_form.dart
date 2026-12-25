@@ -181,7 +181,22 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
       ),
     );
     final fields = <Widget>[
-      heading('بيانات المريض', Icons.person_outline_rounded),
+      Row(
+        children: [
+          Expanded(
+            child: heading('بيانات المريض', Icons.person_outline_rounded),
+          ),
+          if (widget.editEntry == null)
+            IconButton(
+              key: const Key('entry-patient-search'),
+              tooltip: 'بحث بالاسم أو الهاتف',
+              onPressed: _saving || clinic.isEmpty
+                  ? null
+                  : _chooseExistingPatient,
+              icon: Icon(Icons.person_search_outlined, color: colors.brandIcon),
+            ),
+        ],
+      ),
       pair(
         field(
           'التاريخ',
@@ -253,7 +268,7 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
         'rec-clinic',
         clinic,
         clinics,
-        (v) => _updatePhone(() => clinic = v),
+        _changeClinic,
         trailing: _pinBtn(date: false),
       ),
       gap,
@@ -266,8 +281,8 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
             focusNode: nameFocus,
             style: textStyle,
             textInputAction: TextInputAction.next,
-            decoration: decoration('ابحث أو أدخل اسماً'),
-            onChanged: _refreshNameSuggestions,
+            decoration: decoration('أدخل اسم المريض'),
+            onChanged: (_) => _identityChanged(phone: false),
           ),
         ),
         field(
@@ -294,7 +309,7 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
                       ),
                     ),
             ),
-            onChanged: _refreshPhoneSuggestions,
+            onChanged: (_) => _identityChanged(phone: true),
           ),
         ),
       ),
@@ -321,33 +336,6 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
                 icon: Icon(Icons.close_rounded, size: 20, color: colors.mut2),
               ),
             ),
-          ),
-        ),
-      ],
-      if (suggestions.isNotEmpty) ...[
-        gap,
-        Material(
-          color: colors.surface2,
-          borderRadius: BorderRadius.circular(12),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              for (final s in suggestions)
-                ListTile(
-                  key: Key('rec-suggest-${s.name}'),
-                  title: Text(s.name, style: textStyle),
-                  subtitle: Text(
-                    [s.clinic, s.phone].where((v) => v.isNotEmpty).join(' · '),
-                    style: textStyle.copyWith(fontSize: 12, color: colors.mut2),
-                  ),
-                  trailing: Icon(
-                    Icons.north_west_rounded,
-                    color: colors.brandIcon,
-                    size: 18,
-                  ),
-                  onTap: () => _selectSuggestion(s),
-                ),
-            ],
           ),
         ),
       ],
@@ -532,14 +520,17 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
         onLabelTap: hasReport ? _openReport : null,
       ),
       gap,
-      _formToggleCard(
-        switchKey: const Key('rec-medical-tgl'),
-        value: _hasMedical,
-        onChanged: (_) => _openMedicalInfo(),
-        label: 'المعلومات الطبية',
-        active: _hasMedical,
-        labelKey: const Key('rec-medical-open'),
-        onLabelTap: _openMedicalInfo,
+      KeyedSubtree(
+        key: _medicalAnchor,
+        child: _formToggleCard(
+          switchKey: const Key('rec-medical-tgl'),
+          value: _hasMedical,
+          onChanged: (_) => _openMedicalInfo(),
+          label: 'المعلومات الطبية',
+          active: _hasMedical,
+          labelKey: const Key('rec-medical-open'),
+          onLabelTap: _openMedicalInfo,
+        ),
       ),
       if (widget.editEntry == null && triAnalysesEnabled(config)) ...[
         gap,
@@ -586,7 +577,7 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
             Expanded(
               child: FilledButton(
                 key: const Key('rec-save'),
-                onPressed: _saving ? null : _save,
+                onPressed: _saveDisabled ? null : _save,
                 style: FilledButton.styleFrom(
                   backgroundColor: colors.brand600,
                   foregroundColor: Colors.white,
@@ -614,7 +605,7 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
               Expanded(
                 child: OutlinedButton(
                   key: const Key('rec-save-more'),
-                  onPressed: _saving ? null : () => _save(keepOpen: true),
+                  onPressed: _saveDisabled ? null : () => _save(keepOpen: true),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: colors.brandText,
                     minimumSize: const Size(0, 48),
@@ -656,10 +647,16 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
             ],
           );
         }
+        // In short landscape windows the keyboard can leave less room than
+        // the fixed bars alone. Keep the same viewport and focused fields.
+        final short = constraints.maxHeight < 180;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            header,
+            if (constraints.maxHeight >= 90)
+              header
+            else
+              const SizedBox.shrink(),
             Divider(height: 1, color: colors.line),
             Expanded(
               child: SingleChildScrollView(
@@ -670,11 +667,11 @@ extension _PhoneVisitLayout on _AddRecordScreenState {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: fields,
+                  children: [...fields, if (short) footer],
                 ),
               ),
             ),
-            footer,
+            if (!short) footer,
           ],
         );
       },

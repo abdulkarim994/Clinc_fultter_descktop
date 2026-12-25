@@ -128,6 +128,7 @@ void main() {
       // مريضٌ قائمٌ **له رقمُ ملفٍّ مطبوعٌ على بطاقته**.
       repos.patients.upsertLocal({
         'id': 'محمد الخالد',
+        'clinic_id': 'ع1',
         'name': 'محمد الخالد',
         'phone': '0919292254',
         'file_code': '133AB',
@@ -178,8 +179,12 @@ void main() {
       expect(before, isNotEmpty, reason: 'المرشَّحُ لم يظهر أصلاً');
       expect(before, isNot('133AB'), reason: 'تهيئة: مرشَّحٌ لا رقمُ المريض');
 
-      // كتابةُ جزءٍ من الاسم ⇒ تظهر الاقتراحات.
+      // كتابة الاسم لا تبدأ البحث قبل الضغط على الزر.
       await tester.enterText(find.byKey(const Key('rec-name')), 'محمد');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('محمد الخالد'), findsNothing);
+      await tester.tap(find.byKey(const Key('entry-patient-search')));
+      await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 300));
 
       // اختيارُ الاقتراح — نفسُ ما يفعله المالكُ بإصبعه.
@@ -199,6 +204,10 @@ void main() {
           find.byKey(const Key('rec-file-code')), '199ZZ');
       await tester.pump();
       await tester.enterText(find.byKey(const Key('rec-name')), 'محمد');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('محمد الخالد'), findsNothing);
+      await tester.tap(find.byKey(const Key('entry-patient-search')));
+      await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.textContaining('محمد الخالد').first,
           warnIfMissed: false);
@@ -214,11 +223,12 @@ void main() {
 
     test('🔴 اختيارُ الاقتراحِ يُحدّث الرقمَ — والتحديثُ عميق', () {
       final s = liveCode(add);
-      final pick = s.indexOf('void _selectSuggestion(');
+      final pick = s.indexOf('Future<void> _chooseExistingPatient(');
       expect(pick, greaterThan(-1));
       final end = s.indexOf('\n  }', pick);
       final body = s.substring(pick, end);
-      expect(body, contains('_refreshFileCode(deep: true)'),
+      expect(body, contains('selectedPatientId = hit.id'));
+      expect(body, contains('_refreshFileCode()'),
           reason: '🔴 اختيارُ الاقتراحِ لا يُحدّث الرقم — بلاغُ المالك');
     });
 
@@ -234,9 +244,9 @@ void main() {
       expect(s, contains('cachedCandidate: _codeCandidate'),
           reason: 'مسحُ 1500 ملفٍّ مع كلِّ محرفٍ يُثقل الشاشة');
       // والكتابةُ الحيّةُ تستعمل القراءةَ الرخيصة (الافتراضُ `deep: false`).
-      final live = s.indexOf('void _refreshNameSuggestions(');
+      final live = s.indexOf('void _identityChanged(');
       final endLive = s.indexOf('\n  }', live);
-      expect(s.substring(live, endLive), contains('_refreshFileCode();'),
+      expect(s.substring(live, endLive), isNot(contains('_refreshFileCode(')),
           reason: 'الكتابةُ الحيّةُ يجب أن تبقى على القراءةِ الرخيصة');
     });
   });

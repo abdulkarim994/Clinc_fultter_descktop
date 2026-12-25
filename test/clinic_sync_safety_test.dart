@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
 import 'package:dental_clinic_flutter/data/sync/entities.dart';
 import 'package:dental_clinic_flutter/data/sync/db_sync.dart';
 import 'package:dental_clinic_flutter/data/sync/pull.dart';
@@ -99,6 +100,38 @@ void main() {
     expect(result.hasMore, isTrue);
     expect(getPendingCount(d.ctx), 10002 - batchLimit);
   });
+
+  test(
+    'a visit imports only the selected registry ID, ignoring late lookups',
+    () async {
+      final previous = syncFlags.coldNameSearch;
+      syncFlags.coldNameSearch = true;
+      addTearDown(() => syncFlags.coldNameSearch = previous);
+      final peer = Device('registry', server);
+      addTearDown(peer.dispose);
+      for (final id in ['one', 'two']) {
+        peer.repos.patients.upsertLocal({'id': id, 'name': 'ريم سالم'});
+      }
+      await pushOnce(peer.ctx);
+      var current = true;
+      final late = d.engine.loadSelectedRegistryRow(
+        id: 'two',
+        name: 'ريم سالم',
+        isCurrent: () => current,
+      );
+      current = false;
+      await late;
+      expect(d.repos.patients.getById('two'), isNull);
+      await d.engine.loadSelectedRegistryRow(
+        id: 'one',
+        name: 'ريم سالم',
+        isCurrent: () => true,
+      );
+      expect(d.repos.patients.getById('one'), isNotNull);
+      expect(d.repos.patients.getById('two'), isNull);
+      expect(getPendingCount(d.ctx), 2);
+    },
+  );
 
   test('late pull cannot advance the cursor after timeout', () async {
     server.pullGate = Completer<void>();

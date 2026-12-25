@@ -12,6 +12,8 @@ library;
 
 import '../../core/theme/phone_glass_theme.dart';
 // م432 — يوم العرض الموحّد: زر «اليوم» يكتبه فيتبعه الجميع.
+import 'entry_patient_picker.dart';
+import '../../data/search/patient_search_session.dart' show PatientSearchHit;
 import 'ledger_day.dart' show ledgerDayProvider, viewDayProvider;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -50,7 +52,6 @@ import '../finance/money_tables.dart'
 import '../patients/patients_logic.dart'
     show IdentityIndex, distinctIdentityPhones;
 import '../patients/patient_identity_guard.dart' show identityLinkTargets;
-import '../appointments/appointments_tab.dart' show apptRevProvider;
 import '../../data/db/local_db.dart' show parseRowDataInPlace;
 import '../patients/patients_tab.dart'
     show addVisitDraftProvider, patientsRevProvider;
@@ -104,7 +105,7 @@ Map<String, Object?>? visitSelectionRow(
     );
   }
   if (name.trim().isEmpty) return null;
-  final all = repos.patients.getAll();
+  final all = repos.patients.registryByNormName(name);
   if (!explicitSelection &&
       normPhone(phone).isEmpty &&
       all.any(
@@ -158,8 +159,12 @@ String? entryNextDay(String day) {
   final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(day);
   if (m == null) return null;
   final d = DateTime.utc(
-      int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!) + 1);
-  final out = '${d.year.toString().padLeft(4, '0')}-'
+    int.parse(m[1]!),
+    int.parse(m[2]!),
+    int.parse(m[3]!) + 1,
+  );
+  final out =
+      '${d.year.toString().padLeft(4, '0')}-'
       '${d.month.toString().padLeft(2, '0')}-'
       '${d.day.toString().padLeft(2, '0')}';
   return out.compareTo(day) > 0 ? out : null;
@@ -429,6 +434,8 @@ class AddRecordScreen extends ConsumerStatefulWidget {
 class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   bool _saving = false;
 
+  bool get _saveDisabled => _saving || ref.watch(initialDataPendingProvider);
+
   void _updatePhone(VoidCallback change) => setState(change);
   @override
   void initState() {
@@ -616,7 +623,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   bool get _isDoc => isDocumentationOnly(service);
 
   bool showPhone2 = false;
-  List<PatientSuggestion> suggestions = const [];
 
   // ── نظام «التحاليل الثلاثية» — تحليلٌ واحدٌ ثابتُ الاسم والسعر (معزول مالياً) ──
   // التفعيل يظهر قائمة طريقة الدفع فقط — الاسم والسعر ثابتان من الإعدادات.
@@ -669,6 +675,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   void dispose() {
     for (final c in [
       nameCtl,
+      fileCodeCtl,
       phoneCtl,
       phone2Ctl,
       amountCtl,
@@ -757,8 +764,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       return;
     }
     if (sel != null && jsTruthy(sel['defaultPrice'])) {
-      prosUnitPriceCtl.text =
-          jsNumOr0(sel['defaultPrice']).toStringAsFixed(0);
+      prosUnitPriceCtl.text = jsNumOr0(sel['defaultPrice']).toStringAsFixed(0);
       _onUnitsChange();
       return;
     }
@@ -815,84 +821,81 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     }
   }
 
-  // ── الاقتراحات (الهاتف أولاً + الاسم) ──
-  // م470 — فهرسُ الاقتراحات لهذه الشاشة (يُحرَّر معها). كان المصدرُ
-  // `moneyTablesProvider` (التاريخُ كلُّه في الذاكرة) — والناتجُ نفسُه حرفياً.
-  EntrySuggestIndex? _suggestIx;
+  bool _lastEditedPhone = false;
 
-  EntrySuggestIndex get _suggest {
-    final repos = ref.read(reposProvider);
-    final cur = _suggestIx;
-    if (cur != null && identical(cur.repos, repos)) return cur;
-    return _suggestIx = EntrySuggestIndex(repos);
-  }
-
-  /// نبضاتُ البيانات نفسُها التي كانت تُبطل المصدرَ الكامل ⇒ حدُّ التقادم هو هو.
-  Object get _dataRev => (
-        ref.read(patientsRevProvider),
-        ref.read(financeRevProvider),
-        ref.read(apptRevProvider),
-      );
-
-  void _refreshNameSuggestions(String q) {
-    _clearVisitSelection();
-    _refreshFileCode();
-    setState(() {
-      if (selectedPatient.isNotEmpty && q.trim() != selectedPatient.trim()) {
-        selectedPatient = ''; // فكّ الربط عند تغيير الاسم (الحارس).
-      }
-      suggestions = q.trim().length < 2
-          ? const []
-          : _suggest.names(q, selectedClinic: clinic, revKey: _dataRev);
-    });
-  }
-
-  void _refreshPhoneSuggestions(String phone) {
+  void _identityChanged({required bool phone}) {
+    _lastEditedPhone = phone;
+    final linked = selectedPatient.isNotEmpty || selectedPatientId.isNotEmpty;
+    if (linked &&
+        phone2Ctl.text.isNotEmpty &&
+        phone2Ctl.text == _selectedRow?['phone2']) {
+      phone2Ctl.clear();
+      showPhone2 = false;
+    }
     _clearVisitSelection();
     selectedPatient = '';
-    _refreshFileCode();
-    final found =
-        _suggest.phones(phone, selectedClinic: clinic, revKey: _dataRev);
-    if (found.isNotEmpty || suggestions.isNotEmpty) {
-      setState(() => suggestions = found);
+    if (widget.editEntry == null &&
+        !fileCodeEdited &&
+        fileCodeCtl.text != _codeCandidate) {
+      fileCodeCtl.text = _codeCandidate;
     }
+    if (linked) setState(() {});
   }
 
-  /// selectPatientName — الربط الصريح الوحيد: اسم + هاتفان + رسالة.
-  void _selectSuggestion(PatientSuggestion s) {
-    if (clinic.isNotEmpty && s.clinic.isNotEmpty && s.clinic != clinic) {
-      _snack('هذا المريض مسجَّل في عيادة أخرى — لا يمكن ربطه بالعيادة الحالية');
-      setState(() => suggestions = const []);
+  Widget _patientLookupButton() => TextButton.icon(
+    key: const Key('entry-patient-search'),
+    onPressed: _saving || clinic.isEmpty ? null : _chooseExistingPatient,
+    style: TextButton.styleFrom(
+      minimumSize: const Size(0, 32),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+    icon: const Icon(Icons.person_search_outlined, size: 19),
+    label: const Text('بحث بالاسم أو الهاتف'),
+  );
+
+  void _changeClinic(String value) {
+    if (clinic == value) return;
+    _identityChanged(phone: false);
+    setState(() => clinic = value);
+  }
+
+  Future<void> _chooseExistingPatient() async {
+    if (_saving || clinic.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    final scope = ref.read(syncContextProvider);
+    final selectedClinic = clinic;
+    final hit = await showDialog<PatientSearchHit>(
+      context: context,
+      builder: (_) => EntryPatientPicker(
+        clinic: selectedClinic,
+        initial: (_lastEditedPhone ? phoneCtl.text : nameCtl.text).trim(),
+      ),
+    );
+    if (!mounted ||
+        hit == null ||
+        clinic != selectedClinic ||
+        scope.isStaleEpoch ||
+        !identical(scope, ref.read(syncContextProvider))) {
+      return;
+    }
+    final row = ref.read(reposProvider).patients.getById(hit.id);
+    if (row == null || arNorm('${row['name']}') != arNorm(hit.name)) {
+      _snack('تغيّر الملف، أعد البحث');
       return;
     }
     setState(() {
-      selectedPatient = s.name;
-      nameCtl.text = s.name;
-      // The suggestion selects its own phone, not a previously typed phone
-      // belonging to someone else (including an explicitly empty phone).
-      phoneCtl.text = s.phone;
-      if (s.phone2.isNotEmpty && phone2Ctl.text.trim().isEmpty) {
-        phone2Ctl.text = s.phone2;
-        showPhone2 = true;
-      }
-      suggestions = const [];
+      selectedPatient = nameCtl.text = '${row['name']}';
+      phoneCtl.text = '${row['phone'] ?? ''}';
+      phone2Ctl.text = '${row['phone2'] ?? ''}';
+      showPhone2 = phone2Ctl.text.isNotEmpty;
+      _lastEditedPhone = false;
+      _selectedRow = Map<String, Object?>.from(row);
+      selectedPatientId = hit.id;
+      _selectionError = null;
+      _refreshFileCode();
     });
-    // ══════════════════════════════════════════════════════════════════
-    //  🔴 م391 — **بلاغُ المالك**: «لو اخترت الاقتراح صح بيربط بملف
-    //  المريض، لكن الرقم ما بيرتبط — بيضل الرقم يلي تولّد تلقائياً».
-    //
-    //  الجذرُ: هذه المفردةُ تملأ الحقولَ **برمجياً**، وضبطُ `.text`
-    //  **لا يُطلق `onChanged`** — وهو المكانُ الوحيدُ الذي كان يُحدّث
-    //  رقمَ الملفّ. فيبقى المرشَّحُ معروضاً ويُثبَّت عند الحفظ فوق رقمِ
-    //  المريضِ الحقيقيّ. ⇒ تحديثٌ صريحٌ هنا، **وعميقٌ** لأنّ المريضَ
-    //  صار معروفاً بعينه فتستحقّ القراءةُ الأشمل كلفتَها مرّةً واحدة.
-    // ══════════════════════════════════════════════════════════════════
-    if (!_captureVisitSelection()) {
-      selectedPatient = '';
-      return;
-    }
-    _refreshFileCode(deep: true);
-    _snack('تم الربط بسجل المريض: ${s.name}');
+    _snack('تم الربط بسجل المريض: ${hit.name}');
   }
 
   // ── المعلومات الطبية ──
@@ -915,6 +918,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     return medicalHasData(med);
   }
 
+  final _medicalAnchor = GlobalKey();
+
   Future<void> _openMedicalInfo() async {
     final nm = nameCtl.text.trim();
     if (nm.isEmpty) {
@@ -930,13 +935,22 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       phoneCtl.text,
       rowPhone: rowPhone,
     );
+    // Restoring focus to the name field after a modal closes can scroll
+    // the medical toggle underneath the phone's fixed save bar.
+    FocusScope.of(context).unfocus();
+    final epoch = ref.read(accountEpochProvider);
     final result = await showMedicalInfoDialog(
       context,
       patientName: nm,
       initial: saved is Map ? Map<String, Object?>.from(saved) : const {},
       conditions: medConditionsOf(cfg),
     );
-    if (result == null || !mounted) return;
+    if (result == null ||
+        !mounted ||
+        epoch != ref.read(accountEpochProvider) ||
+        ref.read(initialDataPendingProvider)) {
+      return;
+    }
     final repos = ref.read(reposProvider);
     final cur = Map<String, Object?>.from(ref.read(appConfigProvider));
     repos.settings.set('app.config', {
@@ -954,6 +968,13 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // الإضافة الصريحة فعلٌ على هذا المريض ⇒ يصبح محدداً (سلوك الأصل).
     setState(() => selectedPatient = nm);
     _snack('تم حفظ المعلومات الطبية');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final anchor = _medicalAnchor.currentContext;
+      if (anchor != null) {
+        Scrollable.ensureVisible(anchor, alignment: .5);
+      }
+    });
   }
 
   /// م90 — حارس السميّين: قبل حفظ زيارةٍ باسمٍ له وجودٌ سابق في العيادة
@@ -991,8 +1012,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // م181 — قرار التوأمة بالحلّال الموروث: دفعةُ ما قبل م181 بلا هاتفٍ
     // تُحلّ لهوية أصلها فلا تُحسب «بلا هاتف» زوراً.
     // م470 — الفهرسُ نفسُه على إغلاق روابط الصفوف لا على الجداول كاملةً.
-    final phones =
-        distinctIdentityPhones(rows, twinIdentityIndex(repos, rows, twinPros));
+    final phones = distinctIdentityPhones(
+      rows,
+      twinIdentityIndex(repos, rows, twinPros),
+    );
 
     if (typedPhone.isEmpty) {
       if (phones.isEmpty) return true; // كلاهما بلا هاتف — نفس الملف كما كان.
@@ -1113,7 +1136,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
   /// «حفظ وإضافة أخرى» — يحفظ ولا يُغلق، ويُعيد التركيزَ إلى الاسم.
   Widget _saveMoreBtn({bool fullWidth = true}) => OutlinedButton.icon(
     key: const Key('rec-save-more'),
-    onPressed: _saving ? null : () => _save(keepOpen: true),
+    onPressed: _saveDisabled ? null : () => _save(keepOpen: true),
     style: OutlinedButton.styleFrom(
       foregroundColor: (widget.horizontal || GlassColors.active(context)
           ? GlassColors.of(context).brandText
@@ -1172,7 +1195,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
   Future<void> _save({bool keepOpen = false}) async {
     // يشمل الاختصارات والاستدعاءات القديمة، لا تعطيل الزر المرئي وحده.
-    if (_saving) return;
+    if (_saving || ref.read(initialDataPendingProvider)) return;
+    final epoch = ref.read(accountEpochProvider);
     setState(() => _saving = true);
     var committed = false;
     var warning = '';
@@ -1193,6 +1217,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         _snack(warning.isEmpty ? message : 'تم الحفظ — $message. $warning');
       }
     }
+
     try {
       _syncPins();
       // تحقق نقي قبل الشبكة أو الحوارات، ثم يُعاد على المدخل النهائي.
@@ -1294,6 +1319,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         return;
       }
       if (!mounted) return;
+      if (ref.read(initialDataPendingProvider) ||
+          epoch != ref.read(accountEpochProvider) ||
+          !identical(repos, ref.read(reposProvider))) {
+        return;
+      }
       final config = ref.read(appConfigProvider);
       if (_selectionError != null) throw ArgumentError(_selectionError);
       Map<String, Object?>? exactRow;
@@ -1394,7 +1424,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             showPhone2 = false;
             selectedPatient = '';
             _clearVisitSelection();
-            suggestions = const [];
+            _lastEditedPhone = false;
             // بند 2 — التاريخُ المختارُ يبقى كما هو للنموذجِ التالي دائماً
             // (كان يعود إلى اليوم/المثبَّت فيُضطر العاملُ لإعادةِ اختيارِ يومٍ
             // سابقٍ مع كلِّ حفظ). فالدبوسُ صار بلا وظيفةٍ وأُزيل من الحقل —
@@ -1424,7 +1454,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       if (committed) {
         recordError(e, s, context: 'add_record:committed_ui');
         if (mounted) {
-          _snack('تم الحفظ — تعذّر إكمال الخطوات اللاحقة. لا تُعد إدخال الزيارة');
+          _snack(
+            'تم الحفظ — تعذّر إكمال الخطوات اللاحقة. لا تُعد إدخال الزيارة',
+          );
         }
       } else if (mounted) {
         _snack('${e.message}');
@@ -1441,9 +1473,11 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       // الناقص كان إبلاغ المستخدم وتسجيل الأثر، لا سلامة البيانات.
       recordError(e, s, context: 'add_record:_save');
       if (mounted) {
-        _snack(committed
-            ? 'تم الحفظ — تعذّر إكمال الخطوات اللاحقة. لا تُعد إدخال الزيارة'
-            : 'تعذّر الحفظ — لم تُسجَّل الزيارة. أعد المحاولة');
+        _snack(
+          committed
+              ? 'تم الحفظ — تعذّر إكمال الخطوات اللاحقة. لا تُعد إدخال الزيارة'
+              : 'تعذّر الحفظ — لم تُسجَّل الزيارة. أعد المحاولة',
+        );
       }
     } finally {
       if (mounted) {
@@ -1617,9 +1651,16 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
     if (widget.compact) {
       return _phoneBody(
-        clinics: clinics, services: services, payments: payments, config: config,
-        cur: cur, pros: pros, prosNet: prosNet, prosPctLive: prosPctLive,
-        prosDocShare: prosDocShare, prosClinShare: prosClinShare,
+        clinics: clinics,
+        services: services,
+        payments: payments,
+        config: config,
+        cur: cur,
+        pros: pros,
+        prosNet: prosNet,
+        prosPctLive: prosPctLive,
+        prosDocShare: prosDocShare,
+        prosClinShare: prosClinShare,
       );
     }
 
@@ -1668,10 +1709,14 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 width: 32,
                 height: 32,
                 decoration: BoxDecoration(
-                  color: GlassColors.of(context).brand600.withValues(alpha: .10),
+                  color: GlassColors.of(
+                    context,
+                  ).brand600.withValues(alpha: .10),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: GlassColors.of(context).brand600.withValues(alpha: .22),
+                    color: GlassColors.of(
+                      context,
+                    ).brand600.withValues(alpha: .22),
                     width: .8,
                   ),
                 ),
@@ -1901,17 +1946,17 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                                 key: const Key('rec-clinic'),
                                 borderRadius: BorderRadius.circular(10),
                                 onTap: () async {
-                                  final v =
-                                      await showFastPickSheet<String>(
+                                  final v = await showFastPickSheet<String>(
                                     context,
                                     title: 'العيادة',
                                     options: clinics,
                                     label: (c) => c,
-                                    selectedValue:
-                                        clinic.isEmpty ? null : clinic,
+                                    selectedValue: clinic.isEmpty
+                                        ? null
+                                        : clinic,
                                   );
                                   if (v == null || !mounted) return;
-                                  setState(() => clinic = v);
+                                  _changeClinic(v);
                                 },
                                 // م436 — نصّها متوسّطٌ كباقي الحقول.
                                 child: Padding(
@@ -1971,8 +2016,8 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                         focusNode: nameFocus,
                         controller: nameCtl,
                         textAlign: TextAlign.center, // م436
-                        decoration: dec('ابحث أو أدخل اسماً'),
-                        onChanged: _refreshNameSuggestions,
+                        decoration: dec('أدخل اسم المريض'),
+                        onChanged: (_) => _identityChanged(phone: false),
                       ),
                     ),
                   ),
@@ -2008,7 +2053,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                             minHeight: 34,
                           ),
                         ),
-                        onChanged: _refreshPhoneSuggestions,
+                        onChanged: (_) => _identityChanged(phone: true),
                       ),
                     ),
                   ),
@@ -2062,80 +2107,10 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                 ),
               ],
 
-              // ── لوحة اقتراحات المرضى (تحت الهاتف) ──
-              if (suggestions.isNotEmpty)
-                Container(
-                  margin: const EdgeInsets.only(top: 6),
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: GlassColors.of(context).gold.withValues(alpha: .06),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: GlassColors.of(
-                        context,
-                      ).gold.withValues(alpha: .25),
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      for (final s in suggestions)
-                        InkWell(
-                          key: Key('rec-suggest-${s.name}'),
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => _selectSuggestion(s),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 5,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Row(
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          s.name,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ),
-                                      if (s.clinic.isNotEmpty)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            right: 6,
-                                          ),
-                                          child: Text(
-                                            s.clinic,
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              color: GlassColors.of(
-                                                context,
-                                              ).brandText,
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                                if (s.phone.isNotEmpty)
-                                  Text(
-                                    s.phone,
-                                    textDirection: TextDirection.ltr,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: GlassColors.of(context).mut2,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+              if (widget.editEntry == null)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: _patientLookupButton(),
                 ),
               const SizedBox(height: 10),
 
@@ -2366,7 +2341,9 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                     color: GlassColors.of(context).surface2,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: GlassColors.of(context).gold.withValues(alpha: .35),
+                      color: GlassColors.of(
+                        context,
+                      ).gold.withValues(alpha: .35),
                       width: .9,
                     ),
                   ),
@@ -2436,9 +2413,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
                               ],
                               onChanged: (v) {
                                 prosType = v ?? '';
-                                _onProsTypeChange(
-                                  labTypesFor(config, labName),
-                                );
+                                _onProsTypeChange(labTypesFor(config, labName));
                               },
                             ),
                           ),
@@ -2623,7 +2598,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
               const SizedBox(height: 14),
               FilledButton.icon(
                 key: const Key('rec-save'),
-                onPressed: _saving ? null : _save,
+                onPressed: _saveDisabled ? null : _save,
                 style: FilledButton.styleFrom(
                   backgroundColor: GlassColors.of(context).brand600,
                   foregroundColor: Colors.white,
@@ -2762,7 +2737,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       enabledBorder: InputBorder.none,
       focusedBorder: InputBorder.none,
       constraints: const BoxConstraints(minHeight: 44, maxHeight: 44),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       hintStyle: TextStyle(
         height: 1.2,
         fontSize: 13.5,
@@ -2939,7 +2914,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
             'العيادة',
             clinic,
             clinics,
-            (v) => setState(() => clinic = v),
+            _changeClinic,
           ),
         ),
         _pinBtn(date: false),
@@ -2948,6 +2923,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
     final phoneField = TextField(
       key: const Key('rec-phone'),
+      textAlignVertical: TextAlignVertical.center,
       textInputAction: TextInputAction.next,
       controller: phoneCtl,
       style: const TextStyle(height: 1.2, fontSize: 14),
@@ -2975,19 +2951,20 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           minHeight: 32,
         ),
       ),
-      onChanged: _refreshPhoneSuggestions,
+      onChanged: (_) => _identityChanged(phone: true),
     );
 
     final nameField = TextField(
       key: const Key('rec-name'),
+      textAlignVertical: TextAlignVertical.center,
       textInputAction: TextInputAction.next,
       focusNode: nameFocus,
       controller: nameCtl,
       style: const TextStyle(height: 1.2, fontSize: 14),
       decoration: identityDecoration(
         'اسم المريض',
-      ).copyWith(hintText: 'ابحث أو أدخل اسماً'),
-      onChanged: _refreshNameSuggestions,
+      ).copyWith(hintText: 'أدخل اسم المريض'),
+      onChanged: (_) => _identityChanged(phone: false),
     );
 
     final phone2Row = Row(
@@ -3020,48 +2997,6 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
 
     // اقتراحات الأسماء/الهواتف — سقفٌ بارتفاعها كي لا تكسر ميزانية
     // اللاتمرير أثناء الكتابة؛ تتمرر داخلياً عند الamounts الكثيرة.
-    final suggestionsPanel = Material(
-      elevation: 8,
-      color: GlassColors.of(context).surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: GlassColors.of(context).line),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final item in suggestions)
-            InkWell(
-              key: Key('rec-suggest-${item.name}'),
-              onTap: () => _selectSuggestion(item),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        item.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13, height: 1.2),
-                      ),
-                    ),
-                    Text(
-                      item.phone,
-                      textDirection: TextDirection.ltr,
-                      style: const TextStyle(fontSize: 12, height: 1.2),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-
     // م419 — ورقة سفلية سريعة للمعالجة (كان DropdownButtonFormField ينبثق
     // أعلى الشاشة ويُبنى كله كلَّ فتح ⇒ بطء). يحافظ مفتاح rec-service ومنطق
     // تعبئة السعر (م55/م181/م253) حرفياً.
@@ -3112,6 +3047,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
           )
         : TextField(
             key: const Key('rec-amount'),
+            textAlignVertical: TextAlignVertical.center,
             textInputAction: TextInputAction.next,
             controller: amountCtl,
             style: const TextStyle(height: 1.2, fontSize: 14),
@@ -3603,6 +3539,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
       key: const Key('rec-notes'),
       controller: notesCtl,
       style: const TextStyle(height: 1.2, fontSize: 14),
+      textAlignVertical: TextAlignVertical.center,
       maxLines: 2,
       minLines: 1,
       decoration: ddec('معلومات مختصرة', hint: 'اختياري'),
@@ -3611,7 +3548,7 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
     // م167 — زر الحفظ بنفس ارتفاع الحقول وزواياها (نظام واحد).
     final saveBtn = FilledButton.icon(
       key: const Key('rec-save'),
-      onPressed: _saving ? null : _save,
+      onPressed: _saveDisabled ? null : _save,
       style: FilledButton.styleFrom(
         backgroundColor: GlassColors.of(context).brand600,
         foregroundColor: Colors.white,
@@ -3646,175 +3583,179 @@ class _AddRecordScreenState extends ConsumerState<AddRecordScreen> {
         ): () =>
             _save(),
       },
-      child: Stack(
-        clipBehavior: Clip.none,
+      child: Column(
+        key: const Key('desktop-visit-form'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Column(
-            key: const Key('desktop-visit-form'),
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
+          Row(
             children: [
-              Text(
-                'بيانات المريض',
-                style: TextStyle(
-                  height: 1.2,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: GlassColors.of(context).brandText,
+              Expanded(
+                child: Text(
+                  'بيانات المريض',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: GlassColors.of(context).brandText,
+                  ),
                 ),
               ),
-              const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: identityBox('اسم المريض', nameField),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(flex: 2, child: identityBox('العيادة', clinicField)),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: identityBox('رقم الهاتف', phoneField),
-                  ),
-                  const SizedBox(width: 10),
-                  SizedBox(
-                    width: 164,
-                    child: identityBox('التاريخ', dateField),
-                  ),
-                  if (widget.editEntry == null) ...[
-                    const SizedBox(width: 10),
-                    SizedBox(
-                      width: 118,
-                      child: identityBox(
-                        'رقم الملف',
-                        FileCodeBox(
-                          controller: fileCodeCtl,
-                          fieldKey: const Key('rec-file-code'),
-                          compact: true,
-                          decoration: identityDecoration('رقم الملف'),
-                          textStyle: const TextStyle(
-                            height: 1.2,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                          ),
-                          onChanged: (_) => fileCodeEdited = true,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-
-              Divider(height: compactHeight ? 12 : 16),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 7,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'المعالجة',
-                                style: TextStyle(
-                                  height: 1.2,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w800,
-                                  color: GlassColors.of(context).brandText,
-                                ),
-                              ),
-                            ),
-                            medicalChip,
-                            const SizedBox(width: 8),
-                            Tooltip(
-                              message: 'تحديد الأسنان',
-                              child: teethIconBtn,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(flex: 3, child: serviceField),
-                            const SizedBox(width: 12),
-                            Expanded(flex: 2, child: amountField),
-                          ],
-                        ),
-                        if (pros) ...[const SizedBox(height: 8), prosSection],
-                        if (_isDoc) ...[
-                          const SizedBox(height: 8),
-                          const Text(
-                            'مراجعة لتوثيق الزيارة فقط',
-                            style: TextStyle(height: 1.2, fontSize: 13),
-                          ),
-                        ],
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(child: notesField),
-                            if (showPhone2) ...[
-                              const SizedBox(width: 10),
-                              Expanded(child: phone2Row),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 20),
-                  Expanded(
-                    flex: 3,
-                    child: Container(
-                      padding: const EdgeInsetsDirectional.only(start: 18),
-                      decoration: BoxDecoration(
-                        border: BorderDirectional(
-                          start: BorderSide(
-                            color: GlassColors.of(
-                              context,
-                            ).line.withValues(alpha: .6),
-                          ),
-                        ),
-                      ),
-                      child: paymentPanel,
-                    ),
-                  ),
-                ],
-              ),
-              Divider(height: compactHeight ? 8 : 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Ctrl+Enter حفظ · Esc إغلاق',
-                      style: TextStyle(
-                        height: 1.2,
-                        fontSize: 11,
-                        color: GlassColors.of(context).mut2,
-                      ),
-                    ),
-                  ),
-                  if (widget.editEntry == null) ...[
-                    SizedBox(
-                      width: 186,
-                      height: 44,
-                      child: _saveMoreBtn(fullWidth: false),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  SizedBox(width: 158, height: 44, child: saveBtn),
-                ],
-              ),
+              if (widget.editEntry == null) _patientLookupButton(),
             ],
           ),
-          if (suggestions.isNotEmpty)
-            Positioned(top: 82, right: 0, width: 520, child: suggestionsPanel),
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 3, child: identityBox('اسم المريض', nameField)),
+              const SizedBox(width: 10),
+              Expanded(flex: 2, child: identityBox('العيادة', clinicField)),
+              const SizedBox(width: 10),
+              Expanded(flex: 2, child: identityBox('رقم الهاتف', phoneField)),
+              const SizedBox(width: 10),
+              SizedBox(width: 164, child: identityBox('التاريخ', dateField)),
+              if (widget.editEntry == null) ...[
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 118,
+                  child: identityBox(
+                    'رقم الملف',
+                    FileCodeBox(
+                      controller: fileCodeCtl,
+                      fieldKey: const Key('rec-file-code'),
+                      compact: true,
+                      decoration: identityDecoration('رقم الملف'),
+                      textStyle: const TextStyle(
+                        height: 1.2,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                      ),
+                      onChanged: (_) => fileCodeEdited = true,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+
+          Divider(height: compactHeight ? 12 : 16),
+          Flexible(
+            child: SingleChildScrollView(
+              primary: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        flex: 7,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'المعالجة',
+                                    style: TextStyle(
+                                      height: 1.2,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: GlassColors.of(context).brandText,
+                                    ),
+                                  ),
+                                ),
+                                medicalChip,
+                                const SizedBox(width: 8),
+                                Tooltip(
+                                  message: 'تحديد الأسنان',
+                                  child: teethIconBtn,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(flex: 3, child: serviceField),
+                                const SizedBox(width: 12),
+                                Expanded(flex: 2, child: amountField),
+                              ],
+                            ),
+                            if (pros) ...[
+                              const SizedBox(height: 8),
+                              prosSection,
+                            ],
+                            if (_isDoc) ...[
+                              const SizedBox(height: 8),
+                              const Text(
+                                'مراجعة لتوثيق الزيارة فقط',
+                                style: TextStyle(height: 1.2, fontSize: 13),
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(child: notesField),
+                                if (showPhone2) ...[
+                                  const SizedBox(width: 10),
+                                  Expanded(child: phone2Row),
+                                ],
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 20),
+                      Expanded(
+                        flex: 3,
+                        child: Container(
+                          padding: const EdgeInsetsDirectional.only(start: 18),
+                          decoration: BoxDecoration(
+                            border: BorderDirectional(
+                              start: BorderSide(
+                                color: GlassColors.of(
+                                  context,
+                                ).line.withValues(alpha: .6),
+                              ),
+                            ),
+                          ),
+                          child: paymentPanel,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Divider(height: compactHeight ? 16 : 24),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Ctrl+Enter حفظ · Esc إغلاق',
+                  style: TextStyle(
+                    height: 1.2,
+                    fontSize: 11,
+                    color: GlassColors.of(context).mut2,
+                  ),
+                ),
+              ),
+              if (widget.editEntry == null) ...[
+                SizedBox(
+                  width: 192,
+                  height: 46,
+                  child: _saveMoreBtn(fullWidth: false),
+                ),
+                const SizedBox(width: 8),
+              ],
+              SizedBox(width: 192, height: 46, child: saveBtn),
+            ],
+          ),
         ],
       ),
     );

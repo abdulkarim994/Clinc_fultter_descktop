@@ -645,6 +645,31 @@ class SyncEngine {
   Future<CycleResult> syncNow({bool force = true}) =>
       runCycle('manual', force: force);
 
+  /// A directory hit is already ranked and authorized. The compatibility
+  /// lookup can return namesakes. Never import them into the visit editor.
+  Future<void> loadSelectedRegistryRow({
+    required String id,
+    required String name,
+    required bool Function() isCurrent,
+  }) async {
+    final transport = ctx.transport;
+    if (id.trim().isEmpty || name.trim().length < 2 ||
+        !isColdNameSearchEnabled() || ctx.isStaleEpoch || !isCurrent() ||
+        !ctx.isOnline() || transport is! ColdPatientReadTransport) {
+      return;
+    }
+    final matches = await (transport as ColdPatientReadTransport)
+        .searchPatientsByName(name.trim()).timeout(const Duration(seconds: 12));
+    if (ctx.isStaleEpoch || !isCurrent()) return;
+    final selected = matches.where((r) => r.entity == 'patients' &&
+        r.id == id && !r.deleted).toList();
+    if (selected.length != 1) return;
+    final merged = await mergePageInBatches(ctx, selected);
+    if (!ctx.isStaleEpoch && merged > 0) {
+      _notifyProjection((merged: merged, reason: 'cold-search'));
+    }
+  }
+
   /// م474 — بحثٌ اسميٌّ بارد: مريضٌ قديمٌ لا يجدُه المحليُّ يُسأل عنه
   /// الخادمُ (`search_patients_by_name`) ويُدمَج بالمسار نفسِه — فيُفتَح
   /// ملفُّه بلا انتظارِ سحبِ التاريخ. يعيد الصفوفَ للعرضِ الفوريّ (والمدموجُ

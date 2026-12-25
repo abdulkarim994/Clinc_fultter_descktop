@@ -398,6 +398,15 @@ void main() {
       await boot(
         tester,
         seed: (c) {
+          c.read(reposProvider).patients.upsertLocal({
+            'id': 'r1',
+            'name': 'هدى السالم',
+            'clinic_id': 'ع1',
+            'phone': '0917777777',
+            'phone2': '0928888888',
+            'date': '2026-01-01',
+            'amount': 10,
+          });
           c.read(reposProvider).records.upsertLocal({
             'id': 'r1',
             'name': 'هدى السالم',
@@ -413,9 +422,12 @@ void main() {
       await settle(tester);
       await tester.enterText(find.byKey(const Key('rec-name')), 'هدى');
       await settle(tester);
-      expect(find.byKey(const Key('rec-suggest-هدى السالم')), findsOneWidget);
+      expect(find.byKey(const Key('rec-suggest-هدى السالم')), findsNothing);
+      await tester.tap(find.byKey(const Key('entry-patient-search')));
+      await settle(tester);
+      expect(find.byKey(const Key('entry-hit-r1')), findsOneWidget);
       await tester.tap(
-        find.byKey(const Key('rec-suggest-هدى السالم')),
+        find.byKey(const Key('entry-hit-r1')),
         warnIfMissed: false,
       );
       await settle(tester);
@@ -436,11 +448,27 @@ void main() {
       await boot(
         tester,
         seed: (c) {
+          c.read(reposProvider).patients.upsertLocal({
+            'id': 'r1',
+            'name': 'سعاد',
+            'clinic_id': 'ع1',
+            'phone': '0911111111',
+            'date': '2026-01-01',
+            'amount': 10,
+          });
           c.read(reposProvider).records.upsertLocal({
             'id': 'r1',
             'name': 'سعاد',
             'clinic': 'ع1',
             'phone': '0911111111',
+            'date': '2026-01-01',
+            'amount': 10,
+          });
+          c.read(reposProvider).patients.upsertLocal({
+            'id': 'r2',
+            'name': 'غريب',
+            'clinic_id': 'ع2',
+            'phone': '0933333333',
             'date': '2026-01-01',
             'amount': 10,
           });
@@ -459,11 +487,18 @@ void main() {
       // العيادة الافتراضية ع1 — رقم ع1 يقترح
       await tester.enterText(find.byKey(const Key('rec-phone')), '0911111111');
       await settle(tester);
-      expect(find.byKey(const Key('rec-suggest-سعاد')), findsOneWidget);
+      expect(find.byKey(const Key('entry-hit-r1')), findsNothing);
+      await tester.tap(find.byKey(const Key('entry-patient-search')));
+      await settle(tester);
+      expect(find.byKey(const Key('entry-hit-r1')), findsOneWidget);
+      await tester.tap(find.byType(CloseButton).last);
+      await settle(tester);
       // رقم ع2 لا يقترح داخل ع1
       await tester.enterText(find.byKey(const Key('rec-phone')), '0933333333');
       await settle(tester);
-      expect(find.byKey(const Key('rec-suggest-غريب')), findsNothing);
+      await tester.tap(find.byKey(const Key('entry-patient-search')));
+      await settle(tester);
+      expect(find.byKey(const Key('entry-hit-r2')), findsNothing);
     });
 
     // م133 — نفس انتقال rec-* إلى ورقة fab-add أعلاه.
@@ -479,7 +514,6 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('rec-medical-tgl')),
-          warnIfMissed: false,
         );
         await settle(tester);
         // النافذة مفتوحة — اختر جنساً وحالتين واكتب تشخيصاً ثم احفظ.
@@ -506,7 +540,7 @@ void main() {
           find.byKey(const Key('med-save')),
           warnIfMissed: false,
         );
-        await settle(tester);
+        await tester.pumpAndSettle();
 
         final c = container();
         addTearDown(c.dispose);
@@ -540,7 +574,6 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('rec-medical-tgl')),
-          warnIfMissed: false,
         );
         await settle(tester);
         expect(find.byKey(const Key('med-sheet')), findsOneWidget);

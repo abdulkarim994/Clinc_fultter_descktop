@@ -73,15 +73,17 @@ class LocalPatientSearchRepository {
         );
       }
       final effectiveClinic =
-          '''(
+          '''CASE WHEN trim(p.clinic_id) <> ''
+          AND (i.selected IS NULL OR trim(p.clinic_id) = i.selected)
+          AND (i.permits IS NULL OR trim(p.clinic_id) IN (SELECT value FROM json_each(i.permits)))
+        THEN trim(p.clinic_id) ELSE (
         SELECT c FROM (
-          SELECT trim(p.clinic_id) AS c, 0 AS priority
-          UNION ALL ${links.join(' UNION ALL ')}
+          ${links.join(' UNION ALL ')}
         ) WHERE c <> ''
           AND (i.selected IS NULL OR c = i.selected)
           AND (i.permits IS NULL OR c IN (SELECT value FROM json_each(i.permits)))
         ORDER BY priority, c LIMIT 1
-      )''';
+      ) END''';
       final cursorSql = after == null
           ? ''
           : ' AND (bucket, sort_key, id) > (?, ?, ?)';

@@ -141,6 +141,24 @@ void main() {
   }
 
   testWidgets(
+    'phone patient search remains usable above a landscape keyboard',
+    (t) async {
+      await boot(t, width: 740, height: 360);
+      await t.tap(find.byKey(const Key('entry-patient-search')));
+      await t.pumpAndSettle();
+      t.view.viewInsets = const FakeViewPadding(bottom: 190);
+      await t.pumpAndSettle();
+      expect(find.byTooltip('بحث'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      t.view.viewInsets = FakeViewPadding.zero;
+      await t.pumpAndSettle();
+      await t.tap(find.byType(CloseButton).last);
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('rec-save')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'phone sheet header stays fixed through keyboard open and close',
     (t) async {
       await boot(t);

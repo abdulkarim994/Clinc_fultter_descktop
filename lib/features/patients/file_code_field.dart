@@ -63,9 +63,8 @@ Map<String, Object?>? patientRowFor(
     // Deep lookup must run even when a name key exists: a custom exact-phone
     // row outranks a blank legacy row, and duplicate exact matches are unsafe.
     if (deep) {
-      // مسارٌ باردٌ (حفظٌ لا ضغطةُ مفتاح) على سجلّ المرضى وحده (صفٌّ لكلِّ
-      // مريض): المطابقةُ بالهاتف القانوني تحتاج السجلَّ كاملاً (م399).
-      for (final row in repos.patients.getAll() as List) {
+      // Check every namesake for ambiguity, without expanding unrelated rows.
+      for (final row in repos.patients.registryByNormName(n) as List) {
         add(row);
       }
     }
