@@ -49,6 +49,43 @@ class Pages implements UnifiedPatientSearchTransport {
 }
 
 void main() {
+  test(
+    'scroll continuation adds twenty, preserves first page and stops on failure',
+    () async {
+      final remote = Pages(List.generate(45, row));
+      final s = PatientSearchSession(
+        transport: () => remote,
+        isOnline: () => true,
+        debounce: Duration.zero,
+      );
+      addTearDown(s.dispose);
+      await s.runNow('same');
+      expect(s.hits.length, 20);
+      s.loadMoreNearEnd(500);
+      await Future<void>.delayed(Duration.zero);
+      expect(remote.cursors.length, 1);
+      s.loadMoreNearEnd(100);
+      s.loadMoreNearEnd(100);
+      await Future<void>.delayed(Duration.zero);
+      expect(s.hits.length, 40);
+      expect(remote.cursors.length, 2);
+      expect(ids(s.hits), List.generate(40, (i) => row(i).id));
+      remote.fail = true;
+      s.loadMoreNearEnd(0);
+      await Future<void>.delayed(Duration.zero);
+      expect(s.failure, PatientSearchFailure.unreachable);
+      expect(s.hits.length, 40);
+      final count = remote.cursors.length;
+      s.loadMoreNearEnd(0);
+      await Future<void>.delayed(Duration.zero);
+      expect(remote.cursors.length, count);
+      remote.fail = false;
+      await s.retry();
+      expect(s.hits.length, 45);
+      expect(s.hasMore, isFalse);
+    },
+  );
+
   test('cancellation is synchronous, idempotent and request-local', () async {
     final a = PatientSearchCancellation();
     final b = PatientSearchCancellation();

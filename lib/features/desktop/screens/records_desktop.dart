@@ -26,6 +26,7 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/search/normalize.dart' show isPhoneLikeQuery;
 import '../../patients/archive_store.dart' show PatientArchiveStore;
 import '../../patients/clinic_scope.dart' show medicalScopedKey;
 import '../../patients/file_code_scan.dart'
@@ -148,7 +149,10 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   // Thin identity search cannot certify activity, archive or financial facts.
   // Those explicitly selected tools retain the existing local rich-card path.
   bool get _richLocalOnly =>
-      _phoneMode || _debtOnly || _showArchived || _sortBy != 'activity';
+      (_phoneMode && !isPhoneLikeQuery(_searchCtl.text)) ||
+      _debtOnly ||
+      _showArchived ||
+      _sortBy != 'activity';
 
   bool get _canonicalSearch =>
       _searchCtl.text.trim().isNotEmpty && !_richLocalOnly;
@@ -301,9 +305,13 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   bool _hasMore = false;
 
   void _onListScroll() {
-    if (!_hasMore || !_listCtl.hasClients) return;
+    if (!_listCtl.hasClients) return;
     final pos = _listCtl.position;
-    if (pos.pixels < pos.maxScrollExtent - 600) return;
+    if (_canonicalSearch) {
+      _session.loadMoreNearEnd(pos.extentAfter);
+      return;
+    }
+    if (!_hasMore || pos.pixels < pos.maxScrollExtent - 600) return;
     setState(() => _pageOffset += kClinicPageSize);
   }
 

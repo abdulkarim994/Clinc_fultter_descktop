@@ -109,7 +109,8 @@ class LocalPatientSearchRepository {
               WHEN (i.nq <> '' AND (instr(n.nn, i.nq) = 1
                   OR instr(' ' || n.nn, ' ' || i.nq) > 0))
                 OR (i.cq <> '' AND instr(n.fc, i.cq) = 1) THEN 1
-              WHEN (i.nq <> '' AND instr(n.nn, i.nq) > 0)
+              WHEN (i.nq <> '' AND (instr(n.nn, i.nq) > 0
+                  OR p4_search_tokens(n.nn, i.nq) = 1))
                 OR (i.phone_mode AND (instr(n.np, i.dq) > 0
                   OR instr(n.np2, i.dq) > 0)) THEN 2
               WHEN length(i.nq) >= 3 AND p4_search_similarity(n.nn, i.nq) >= 0.3 THEN 3
@@ -119,6 +120,12 @@ class LocalPatientSearchRepository {
         ), keyed AS (
           SELECT r.id, r.name, r.file_code, r.clinic_id, r.bucket,
             CASE WHEN r.bucket = 3 THEN p4_search_simkey(r.nn, i.nq)
+              WHEN r.bucket = 1 THEN (CASE
+                WHEN instr(r.nn, i.nq) = 1
+                  OR (i.cq <> '' AND instr(p4_search_code(r.file_code), i.cq) = 1)
+                    THEN '0:' ELSE '1:' END) || r.nn
+              WHEN r.bucket = 2 THEN (CASE
+                WHEN p4_search_tokens(r.nn, i.nq) = 1 THEN '0:' ELSE '1:' END) || r.nn
               ELSE r.nn END AS sort_key
           FROM ranked r CROSS JOIN input i WHERE r.bucket >= 0
         )

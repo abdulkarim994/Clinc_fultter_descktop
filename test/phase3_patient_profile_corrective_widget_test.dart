@@ -8,6 +8,7 @@ import 'package:dental_clinic_flutter/data/sync/engine.dart'
     show PatientHistoryOutcome;
 import 'package:dental_clinic_flutter/features/patients/patient_profile_reads.dart';
 import 'package:dental_clinic_flutter/features/patients/patient_profile_screen.dart';
+import 'package:dental_clinic_flutter/features/patients/patients_tab.dart' show patientsRevProvider;
 import 'package:dental_clinic_flutter/features/print/print_service.dart'
     show pdfFontsProvider, printOrSharePdf;
 import 'package:dental_clinic_flutter/features/print/reports.dart'
@@ -172,6 +173,7 @@ void main() {
     WidgetTester tester, {
     bool autoPrint = false,
     String patientId = 'synthetic-target',
+    String patientName = Phase3PatientFixture.name,
   }) async {
     tester.view.physicalSize = const Size(1100, 1000);
     tester.view.devicePixelRatio = 1;
@@ -185,7 +187,7 @@ void main() {
             children: [
               Expanded(
                 child: PatientProfileScreen(
-                  patientName: Phase3PatientFixture.name,
+                  patientName: patientName,
                   patientId: patientId,
                   clinic: Phase3PatientFixture.clinic,
                   autoPrint: autoPrint,
@@ -208,6 +210,99 @@ void main() {
     await tester.pump();
     await tester.pump();
   }
+
+  testWidgets(
+    'real profile uses stored Arabic spelling for the first visit page after audit',
+    (tester) async {
+      const id = 'n:ادريس تجريبي';
+      const stored = 'ادريس تجريبي';
+      fixture.repos.patients.upsert({
+        'id': id,
+        'name': stored,
+        'clinic_id': Phase3PatientFixture.clinic,
+      });
+      for (var i = 0; i < 2; i++) {
+        fixture.insert(
+          'records',
+          'arabic-$i',
+          {
+            'id': 'arabic-$i',
+            'name': stored,
+            'patient_name': stored,
+            'patient_id': id,
+            'clinic': Phase3PatientFixture.clinic,
+            'date': '2026-12-05',
+            'amount': 10,
+            'service': 'Synthetic Arabic visit $i',
+          },
+          columns: {'patient_id': id, 'patient_name': stored},
+        );
+      }
+      var calls = 0;
+      visitFactory = (repositories, scope) {
+        final reads = PatientProfileReads(repositories);
+        return PatientVisitPageSession(
+          reads, scope,
+          readPage: (scope, cursor) async {
+            calls++;
+            expect(scope.name, stored);
+            expect(
+              fixture.db.query(
+                "SELECT id FROM audit_events WHERE action = 'view.patient'",
+              ),
+              hasLength(1),
+              reason: 'audit must not invalidate the first page after it starts',
+            );
+            return reads.readVisitPage(scope, cursor: cursor);
+          },
+        );
+      };
+      await mount(tester, patientId: id, patientName: 'إدريس تجريبي');
+      expect(find.text('السجلات (2)'), findsOneWidget);
+      expect(find.text('المحمّل: 2'), findsOneWidget);
+      expect(find.byKey(const Key('pp-visits-page-error')), findsNothing);
+      expect(calls, 1);
+    },
+  );
+
+  testWidgets(
+    'visit page is not re-queried on another tab, returns with current revision',
+    (tester) async {
+      seedVisits(2);
+      var calls = 0;
+      visitFactory = (repositories, scope) {
+        final reads = PatientProfileReads(repositories);
+        return PatientVisitPageSession(
+          reads, scope,
+          readPage: (scope, cursor) async {
+            calls++;
+            return reads.readVisitPage(scope, cursor: cursor);
+          },
+        );
+      };
+      await mount(tester);
+      expect(calls, 1);
+      final tab = find.byKey(const Key('psec-plan'));
+      await tester.scrollUntilVisible(
+        tab, 300, scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(tab);
+      await tester.pump();
+      fixture.db.execute(
+        "INSERT INTO sync_meta (key,value) VALUES ('profile.test.change','1')",
+      );
+      container.read(patientsRevProvider.notifier).state++;
+      await tester.pump();
+      await tester.pump();
+      expect(calls, 1);
+      await tester.tap(find.byKey(const Key('psec-visits')));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(calls, 2);
+      expect(find.text('المحمّل: 2'), findsOneWidget);
+    },
+  );
 
   for (final capped in [true, false]) {
     testWidgets(

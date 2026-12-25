@@ -258,6 +258,56 @@ class BookingAlertEvent {
 
 class BookingAlertPage {
   const BookingAlertPage({required this.events, this.nextCursor, this.unread});
+
+  /// Parse the actual v2 RPC page, where continuation is derived from the
+  /// last raw descending event_seq rather than a server next_cursor field.
+  factory BookingAlertPage.fromInboxV2(
+    Map<String, Object?> json, {
+    required int? before,
+    required int limit,
+  }) {
+    final rows = json['events'];
+    if (rows is! List || rows.length > limit) {
+      throw const FormatException('booking RPC response has invalid events');
+    }
+    // A duplicate full page must still advance even though the display
+    // list is deduplicated. Reject a nonadvancing or unordered cursor rather
+    // than repeatedly fetching the same page.
+    var previous = before;
+    int? lastSeq;
+    final seenSeq = <int, String>{};
+    final seenIds = <String, int>{};
+    final events = <BookingAlertEvent>[];
+    for (final row in rows) {
+      if (row is! Map) {
+        throw const FormatException('invalid booking event');
+      }
+      final event = BookingAlertEvent.fromJson(row);
+      final seq = event.eventSeq;
+      if (seq == null ||
+          seq <= 0 ||
+          row['event_seq'] != seq ||
+          (before != null && seq >= before) ||
+          (previous != null && seq > previous) ||
+          (seenSeq.containsKey(seq) && seenSeq[seq] != event.eventId) ||
+          (seenIds.containsKey(event.eventId) &&
+              seenIds[event.eventId] != seq)) {
+        throw const FormatException('invalid booking inbox page sequence');
+      }
+      seenSeq[seq] = event.eventId;
+      previous = lastSeq = seq;
+      if (!seenIds.containsKey(event.eventId)) {
+        seenIds[event.eventId] = seq;
+        events.add(event);
+      }
+    }
+    return BookingAlertPage(
+      events: List.unmodifiable(events),
+      nextCursor: rows.length == limit && lastSeq != null ? '$lastSeq' : null,
+      unread: (json['unread'] as num?)?.toInt(),
+    );
+  }
+
   final List<BookingAlertEvent> events;
   final String? nextCursor;
   final int? unread;

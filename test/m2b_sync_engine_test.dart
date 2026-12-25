@@ -394,6 +394,37 @@ void main() {
       expect(server.rows['patients']!.length, 1);
     });
 
+    test('simultaneous forced retries share one follow-up cycle', () async {
+      // Hold the first request away from the synchronous call stack so all
+      // three manual requests arrive during the same cycle.
+      server.latency = const Duration(milliseconds: 5);
+      a.repos.patients.upsertLocal({'id': 'p1', 'name': 'اختبار'});
+      var starts = 0;
+      a.engine.statusListeners.add((status) {
+        if (status.phase == 'start') starts++;
+      });
+      final first = a.engine.runCycle('background');
+      final results = await Future.wait([
+        first,
+        a.engine.syncNow(),
+        a.engine.syncNow(),
+        a.engine.syncNow(),
+      ]);
+      expect(results.every((r) => r.ok), isTrue);
+      expect(starts, 2,
+          reason: 'one background cycle and one coalesced forced follow-up');
+      expect(server.rows['patients']!.length, 1);
+      expect(a.engine.getEngineStatus().phase, 'complete');
+    });
+
+    test('terminal failure stays visible until a real retry succeeds', () async {
+      server.failPulls = 1;
+      expect((await a.engine.syncNow()).ok, isFalse);
+      expect(a.engine.getEngineStatus().phase, 'error');
+      expect((await a.engine.syncNow()).ok, isTrue);
+      expect(a.engine.getEngineStatus().phase, 'complete');
+    });
+
     test('المؤشر يتقدم ولا يُعاد دمج صفحات قديمة عبثاً', () async {
       a.repos.patients.upsertLocal({'id': 'p1', 'name': 'أحمد'});
       await a.sync();

@@ -60,6 +60,76 @@ void main() {
     },
   );
 
+  test('failed first-page refresh preserves rows and retries that first page', () async {
+    final reads = PatientProfileReads(fixture.repos);
+    var calls = 0;
+    final session = PatientVisitPageSession(
+      reads, fixture.scope(),
+      readPage: (scope, cursor) async {
+        calls++;
+        expect(cursor, isNull);
+        if (calls == 2) throw StateError('refresh unavailable');
+        return reads.readVisitPage(scope);
+      },
+    );
+    addTearDown(session.dispose);
+    await session.loadInitial();
+    expect(session.items, hasLength(1));
+    await session.loadInitial();
+    expect(session.items, hasLength(1));
+    expect(session.pageError, isA<StateError>());
+    await session.retryPage();
+    expect(calls, 3);
+    expect(session.items, hasLength(1));
+    expect(session.pageError, isNull);
+  });
+
+  test('disposal cancels a pending transient SQLite retry', () async {
+    final failed = Completer<void>();
+    var calls = 0;
+    final session = PatientVisitPageSession(
+      PatientProfileReads(fixture.repos),
+      fixture.scope(),
+      readPage: (_, _) async {
+        calls++;
+        if (!failed.isCompleted) failed.complete();
+        throw SqliteException(extendedResultCode: 5, message: 'busy');
+      },
+    );
+    final flight = session.loadInitial();
+    await failed.future;
+    // Allow the catch block to install the backoff, then dispose.
+    await Future<void>.microtask(() {});
+    session.dispose();
+    await flight;
+    expect(calls, 1);
+    expect(session.items, isEmpty);
+  });
+
+  testWidgets('initial loading uses a bounded skeleton, not a false empty', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: CustomScrollView(slivers: [
+        PatientVisitsList(
+          items: const [],
+          contexts: const {},
+          fullCount: 2,
+          pageError: null,
+          isLoading: true,
+          isLoadingMore: false,
+          hasMore: false,
+          onMore: () async {},
+          itemBuilder: (_, _, _, _) => const SizedBox.shrink(),
+        ),
+      ])),
+    ));
+    expect(find.byKey(const Key('pp-visits-loading')), findsOneWidget);
+    expect(find.byKey(const Key('app-skeleton-item-0')), findsOneWidget);
+    expect(find.byKey(const Key('app-skeleton-item-1')), findsOneWidget);
+    expect(find.byKey(const Key('pp-visits-empty')), findsNothing);
+    expect(find.byKey(const Key('pp-visits-page-error')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('locked visit contexts retry for the loaded page only', () async {
     final scope = fixture.scope();
     var pageCalls = 0;

@@ -21,7 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/utils/js_compat.dart';
-import '../expenses/expenses_report.dart' show expenseCategoryLabel;
+import '../expenses/expenses_report.dart' show expenseCategoryLabel, expenseIsCash;
 import '../print/treatment_tables.dart' show formatNumber;
 import '../staff/staff_gate.dart' show staffAllowed;
 import 'analyses_filter.dart' show monthAnalysesRows, monthAnalysesTotals;
@@ -338,9 +338,7 @@ class _TreasuryDetailScreenState
                     'name': ('${e['title'] ?? ''}'.trim().isNotEmpty)
                         ? e['title']
                         : expenseCategoryLabel(e['category']),
-                    '_pay': ('${e['payment'] ?? ''}'.trim() == 'تحويل')
-                        ? 'تحويل'
-                        : 'كاش',
+                    '_pay': expenseIsCash(e['payment']) ? 'كاش' : 'تحويل',
                     'amount': e['amount'],
                   },
               ];

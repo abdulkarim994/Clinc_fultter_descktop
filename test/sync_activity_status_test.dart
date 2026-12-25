@@ -42,6 +42,39 @@ void main() {
     }
   }
 
+  test('sync status distinguishes real activity, offline, failed, pending and complete', () {
+    expect(syncUiText(const SyncUiState(syncing: true), NetPhase.online),
+        'جارٍ مزامنة التغييرات');
+    expect(syncUiText(const SyncUiState(status: 'ok'), NetPhase.offline),
+        'لا يوجد اتصال بالإنترنت');
+    expect(syncUiText(const SyncUiState(status: 'error'), NetPhase.online),
+        'تعذر مزامنة بعض التغييرات');
+    expect(syncUiText(const SyncUiState(status: 'ok', quarantined: 1), NetPhase.online),
+        'تعذر مزامنة بعض التغييرات');
+    expect(syncUiText(const SyncUiState(status: 'complete', pending: 3), NetPhase.online),
+        'تغييرات بانتظار الإرسال (3)');
+    expect(syncUiText(const SyncUiState(status: 'complete'), NetPhase.online),
+        'تمت المزامنة');
+  });
+
+  test('automatic engine events update UI without manual button', () {
+    final ui = container.read(syncUiProvider);
+    expect(ui.syncing, isFalse);
+    emit('start');
+    expect(container.read(syncUiProvider).syncing, isTrue);
+    emit('error');
+    expect(container.read(syncUiProvider).syncing, isFalse);
+    expect(container.read(syncUiProvider).status, 'error');
+  });
+
+  test('account epoch transition resets the previous account progress', () {
+    container.read(syncActivityProvider.notifier).state =
+        (rows: 5000, active: true, merged: 500);
+    container.read(accountEpochProvider.notifier).state++;
+    expect(container.read(syncActivityProvider),
+        (rows: 0, active: false, merged: 0));
+  });
+
   for (final phase in ['complete', 'error', 'revoked', 'stopped']) {
     test('$phase hides progress without losing the completed row count', () {
       container.read(syncActivityProvider.notifier).state =

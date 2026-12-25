@@ -116,11 +116,13 @@ typedef _SetupRateWindow = ({String from, String through});
 
 // عمل الإقلاع ملكٌ لمحاولة واحدة، لا لمستقبل coreReady الدائم للمحرك.
 class _StartupAttempt {
-  _StartupAttempt(this.uid, this.db, this.engine, this.epoch);
+  _StartupAttempt(this.uid, this.db, this.engine, this.epoch,
+      {this.userRetry = false});
   final String uid;
   final LocalDb db;
   final SyncEngine engine;
   final int epoch;
+  final bool userRetry;
   _StartupLoad? load;
   Future<bool>? versionDecision;
   bool enteredShell = false;
@@ -129,6 +131,7 @@ class _StartupAttempt {
 class _StartupLoad {
   final ready = Completer<bool>();
   late final Future<CycleResult> work;
+  CycleResult? result;
   void Function()? detach;
   Timer? deadline;
 
@@ -227,15 +230,31 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     engine.statusListeners.add(progress);
     load.detach = () => engine.statusListeners.remove(progress);
     // الإقلاع ينضم للدورة الجارية؛ زر المزامنة اليدوي يبقى قسرياً كما كان.
-    load.work = engine.syncNow(force: false);
+    load.work = () async {
+      final result = await engine.syncNow(force: false);
+      // Only a deliberate retry bypasses the backoff. A running cycle is
+      // shared; startup never creates a second pull solely because the UI
+      // was waiting for the first one.
+      if (attempt.userRetry &&
+          result.status == 'backoff' &&
+          _isCurrent(attempt)) {
+        return engine.syncNow(force: true);
+      }
+      return result;
+    }();
     unawaited(
       load.work.then((result) {
+        load.result = result;
         final completePull = _isCurrent(attempt) &&
             result.ok &&
             getMetaValue(attempt.db, cursorKey) != null &&
             '${getMetaValue(attempt.db, pullResumeKey) ?? ''}'.isEmpty;
         load.finish(completePull);
-      }, onError: (Object _, StackTrace _) { load.finish(false); }),
+      }, onError: (Object _, StackTrace _) {
+        load.result = const CycleResult(
+            ok: false, status: 'error', pushed: 0, merged: 0);
+        load.finish(false);
+      }),
     );
     return load;
   }
@@ -271,16 +290,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
   // م199 — حالة شاشة «التحقق/الاستعادة».
   String _verifyError = '';
-  // حسابٌ ضخم: أولُ دخولٍ قد يتجاوز مهلةَ الانتظار بينما التمهيدُ ما زال يتقدّم.
-  // نعيد الفحصَ تلقائياً مرّتين (المزامنةُ مستمرةٌ ومُحايدةٌ للتكرار) قبل إظهار
-  // الخطأ؛ ضغطُ المستخدم «إعادة المحاولة» يصفّر العدّاد.
-  int _slowLoadAutoRetries = 0;
-  bool _autoRetrySlowLoad() {
-    if (_slowLoadAutoRetries >= 2 || !mounted) return false;
-    _slowLoadAutoRetries++;
-    unawaited(Future<void>.microtask(_decide));
-    return true;
-  }
+  // A failed or incomplete restore is not evidence of readiness. Show a
+  // real retry instead of restarting security probes and pulling three
+  // consecutive budgets without any user action.
+  bool _verifiedExistingAccount = false;
   String _verifyCenter = '';
   int _verifyClinics = 0;
   int _verifyAttempt = 0;
@@ -614,8 +627,14 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   }
 
   /// القرار على الإقلاع — توأم onMounted في الأصل.
-  Future<void> _decide() async {
+  Future<void> _decide({bool userRetry = false}) async {
+    if (!mounted) return;
     _cancelStartup();
+    _verifiedExistingAccount = false;
+    _verifyCenter = '';
+    _verifyClinics = 0;
+    _verifyError = '';
+    _verifyAttempt = 0;
     final initial = _r;
     final evidence = _localSetupEvidence;
     if (evidence == null || evidence.uid != initial.uid ||
@@ -631,7 +650,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                   !setupInProgress(config)));
     }
     final attempt = _StartupAttempt(initial.uid, initial.db,
-        ref.read(syncEngineProvider), currentAccountEpoch);
+        ref.read(syncEngineProvider), currentAccountEpoch,
+        userRetry: userRetry);
     _startup = attempt;
     _refreshAllCaches();
     _resetUiState();
@@ -836,6 +856,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
 
     // مهيَّأٌ على الخادم ⇒ يجب أن ننتظر وصولَ إعداداته، لا أن نسأل المستخدم
     // عنها. نسحب ونُعيد القراءة **طازجةً** بعد كل محاولة.
+    _verifiedExistingAccount = true;
     _verifyCenter = '${res['center_name'] ?? ''}';
     _verifyClinics = _asInt(res['clinic_count']);
     if (!mounted) return false;
@@ -854,7 +875,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     //
     // الآن: نراقب الإعدادات كل 250 مث، ثم يستهلك الترحيب العمل نفسه وينتظر
     // جاهزية النواة الحالية (أو سحباً كاملاً ناجحاً)، لا الإعدادات وحدها.
-    _startStartupLoad(attempt);
+    final startupLoad = _startStartupLoad(attempt);
     // م472/ب — عدّادُ الثواني **حقيقيٌّ** (وقتٌ منقضٍ على ساعة الجدار) لا
     // ضربَ نبضات: كلُّ 250 مث نبضةُ فحص، وكان `ticks ~/ 4` يفترض انتظامَها
     // فينحرف الرقمُ عن الزمن الفعلي إن تجمّد مؤقّتٌ أو تعطّل إطارٌ تحت الحمل.
@@ -886,6 +907,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
           await _runWelcome();
           return false;
         }
+        // No request is still running after a terminal cycle failure. Do
+        // not show a spinner for the remaining 90-second budget.
+        if (startupLoad.result?.ok == false) break;
         // رقمٌ متزايدٌ = «التطبيقُ يعمل» لا انتظارُ صمّاء. نُحدِّث الإطار عند
         // تغيّر الثانية فقط (لا كلَّ نبضة) فلا نُثقله setState عبثاً.
         final secs = DateTime.now().difference(startedAt).inSeconds;
@@ -902,7 +926,6 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         }
       }
       if (!_isCurrent(attempt)) return false;
-      if (_autoRetrySlowLoad()) return false;
       // انتهت المهلة ولم تصل: نصارح المستخدم ونتيح إعادة المحاولة. ولا معالجَ
       // إعدادٍ بحالٍ — حسابُه موجودٌ ومعروفٌ اسمُه وعددُ عياداته.
       setState(() {
@@ -1447,7 +1470,6 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       });
     }
     if (!localReady && !await load.ready.future) {
-      if (currentWelcome() && _autoRetrySlowLoad()) return;
       if (currentWelcome()) {
         setState(() {
           _state = _GateState.verifying;
@@ -3244,7 +3266,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
   }
 
   Widget _verifyCard() {
-    final known = _verifyCenter.trim().isNotEmpty;
+    final known = _verifiedExistingAccount;
     final retrying = _verifyError.isEmpty;
     return _glass(
       child: Column(
@@ -3262,7 +3284,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             ),
           const SizedBox(height: 18),
           Text(
-            known ? 'جارٍ تحميل إعدادات حسابك' : 'جارٍ التحقق من حسابك',
+            retrying
+                ? (known ? 'جارٍ تحميل إعدادات حسابك' : 'جارٍ التحقق من حسابك')
+                : 'تعذّر إكمال التحقق من الحساب',
             key: const Key('gate-verify-title'),
             textAlign: TextAlign.center,
             style: TextStyle(
@@ -3273,7 +3297,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                   : _goldL),
             ),
           ),
-          if (known) ...[
+          if (known && _verifyCenter.trim().isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
               '$_verifyCenter — $_verifyClinics '
@@ -3288,8 +3312,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
             _verifyError.isNotEmpty
                 ? '$_verifyError لن نطلب منك إعداد الحساب من جديد — '
                       'إعداداتك محفوظة على الخادم وتصل عند أول اتصالٍ ناجح.'
-                : 'حسابك مُهيَّأ مسبقاً، ونحضر إعداداته الآن. '
-                      'لن يُطلب منك إدخالها من جديد.',
+                : known
+                    ? 'حسابك مُهيَّأ مسبقاً، ونحضر إعداداته الآن. '
+                          'لن يُطلب منك إدخالها من جديد.'
+                    : 'نتحقق من حالة الحساب قبل تحميل الإعدادات.',
             key: const Key('gate-verify-msg'),
             textAlign: TextAlign.center,
             style: TextStyle(
@@ -3346,9 +3372,8 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
                         setState(() {
                           _verifyError = '';
                           _verifyAttempt = 0;
-                          _slowLoadAutoRetries = 0;
                         });
-                        unawaited(_decide());
+                        unawaited(_decide(userRetry: true));
                       },
                 icon: const Icon(Icons.refresh_rounded, size: 18),
                 label: const Text('إعادة المحاولة'),

@@ -21,7 +21,8 @@ import '../../core/search/normalize.dart'
         normalizeSearchName,
         normalizeSearchPhone,
         sqlTrim,
-        trigramSimilarity;
+        trigramSimilarity,
+        matchesReorderedSearchTokens;
 import '../../core/utils/ar_normalize.dart' show normPhone;
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'hlc.dart' show isNewer, kMaxClockDriftMs;
@@ -981,7 +982,8 @@ class FakeSyncServer
         bucket: bucket,
         sortKey: sortKey ?? nn,
       );
-      final nameHit = nq.isNotEmpty && nn.contains(nq);
+      final tokenHit = matchesReorderedSearchTokens(nn, nq);
+      final nameHit = nq.isNotEmpty && (nn.contains(nq) || tokenHit);
       final phoneHit = isPhone && np.contains(dq);
       final fileHit = cq.isNotEmpty && fc.startsWith(cq);
       if (nameHit || phoneHit || fileHit) {
@@ -997,7 +999,12 @@ class FakeSyncServer
         } else {
           bucket = 2;
         }
-        ranked.add(mk(bucket));
+        final key = switch (bucket) {
+          1 => '${nn.startsWith(nq) || fileHit ? '0' : '1'}:$nn',
+          2 => '${tokenHit ? '0' : '1'}:$nn',
+          _ => nn,
+        };
+        ranked.add(mk(bucket, key));
       } else if (nq.runes.length >= 3) {
         final sim = trigramSimilarity(nn, nq);
         if (sim >= 0.3) {
@@ -1014,10 +1021,7 @@ class FakeSyncServer
       final k = _searchTextCompare(a.row.sortKey, b.row.sortKey);
       return k != 0 ? k : _searchTextCompare(a.row.id, b.row.id);
     });
-    final all = <PatientSearchRow>[
-      ...ranked,
-      for (final f in fuzzy.take(200)) f.row,
-    ];
+    final all = <PatientSearchRow>[...ranked, for (final f in fuzzy) f.row];
     int cmp(PatientSearchRow a, int bBucket, String bKey, String bId) {
       final c = a.bucket.compareTo(bBucket);
       if (c != 0) return c;

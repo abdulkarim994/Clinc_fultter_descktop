@@ -495,6 +495,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   bool _historyRefreshScheduled = false;
   PatientVisitPageSession? _visitPageSession;
   bool _visitPageRefreshScheduled = false;
+  bool _visitPagePending = true;
+  int _visitPageScheduleGeneration = 0;
   int _printRequestGeneration = 0;
   // م65 — بطاقة الملخص قابلة للطي (مطوية افتراضياً — توفير مساحة):
   // الشريط المضغوط يعرض خلاصة سطر واحد، واللمس يوسع للبطاقة الكاملة.
@@ -557,16 +559,25 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     return row == null ? null : Map<String, Object?>.from(row);
   }
 
+  // Build-local cache only. Event handlers and write paths always use
+  // fresh reads; no cross-revision patient rows are retained by these getters.
+  Map<String, List<JMap>>? _buildRawRows;
+  String? _buildIdentity;
+
   List<JMap> get _recordsRaw {
+    final cached = _buildRawRows?['records'];
+    if (cached != null) return cached;
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
     final rows = exact.isNotEmpty
         ? repos.records.getByExactPatientId(exact)
         : repos.records.getByPatient(name);
-    return [
+    final filtered = [
       for (final row in rows)
         if (_inClinic(row)) row,
     ];
+    if (_buildRawRows case final cache?) cache['records'] = filtered;
+    return filtered;
   }
 
   /// م234 — **مسحٌ كاملٌ كان يجري أربعةَ عشرَ مرةً لكلِّ بناء.**
@@ -589,6 +600,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   ///  مفهرسةٌ بترتيب الجدول ([prosByLegacyName]) ثم **المسندُ نفسُه**،
   ///  وتوحيدُ المثيل ([ProfileRevCache.canon]) لأن صفوفَه كانت من moneyTables.
   List<JMap> get _prosRaw {
+    final cached = _buildRawRows?['prosthetics'];
+    if (cached != null) return cached;
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
     final rows = exact.isNotEmpty
@@ -598,22 +611,28 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
               if ('${row['patient_name'] ?? row['name'] ?? ''}' == name)
                 _cache().canon('prosthetics', row),
           ];
-    return [
+    final filtered = [
       for (final row in rows)
         if (_inClinic(row)) row,
     ];
+    if (_buildRawRows case final cache?) cache['prosthetics'] = filtered;
+    return filtered;
   }
 
   List<JMap> get _debtsRaw {
+    final cached = _buildRawRows?['debts'];
+    if (cached != null) return cached;
     final repos = ref.read(reposProvider);
     final exact = widget.patientId.trim();
     final rows = exact.isNotEmpty
         ? repos.debts.getByExactPatientId(exact)
         : repos.debts.getDebtsByPatient(name);
-    return [
+    final filtered = [
       for (final row in rows)
         if (_inClinic(row)) row,
     ];
+    if (_buildRawRows case final cache?) cache['debts'] = filtered;
+    return filtered;
   }
 
   /// م181 — حلّال الهوية الموروث للملف: من قوائم المستودعات **الكاملة**
@@ -630,6 +649,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   PhoneResolver _identityIdx() => _cache().resolver;
 
   ProfileRevCache? _revCache;
+  Object? _appointmentCacheKey;
+  List<JMap> _appointmentCache = const [];
 
   /// م470 — ذاكرةُ المراجعة الحالية: تُجدَّد متى تغيّرت نبضةٌ من النبضات
   /// التي كانت تُبطل moneyTablesProvider (أو المستودعات) — لا قبل ولا بعد.
@@ -651,10 +672,14 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// أُهملت — فتعديلُ بياناتٍ وحَّد الهواتف لا يُخفي صفوفاً من الملف.
   String _identityNow() {
     if (widget.identity.isEmpty) return '';
+    final cached = _buildIdentity;
+    if (cached != null) return cached;
     final rows = [..._recordsRaw, ..._prosRaw, ..._debtsRaw];
-    return distinctIdentityPhones(rows, _identityIdx()).length >= 2
+    final resolved = distinctIdentityPhones(rows, _identityIdx()).length >= 2
         ? widget.identity
         : '';
+    if (_buildRawRows != null) _buildIdentity = resolved;
+    return resolved;
   }
 
   List<JMap> _byIdentity(List<JMap> rows) {
@@ -714,11 +739,6 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     super.initState();
     _profileSession = _createProfileSession()
       ?..addListener(_onProfileSessionChanged);
-    _visitPageSession = _createVisitPageSession()
-      ?..addListener(_onVisitPageSessionChanged);
-    if (_visitPageSession case final session?) {
-      unawaited(session.loadInitial());
-    }
     // م79 — تسجيل الاطّلاع. «من اطّلع على ملف هذا المريض؟» هو أكثر ما
     // يُسأل عنه في تحقيق تسريب بيانات صحية، ولم يكن يُسجَّل إطلاقاً.
     //
@@ -748,6 +768,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           if (widget.identity.isNotEmpty) 'identity': widget.identity,
         },
       );
+      // Audit writes change the SQLite revision. Capture the visit scope
+      // only afterwards, so an opening write cannot invalidate its own page.
+      _beginVisitPage();
       _profileSession?.startHistoryAfterFirstFrame();
     });
     if (widget.autoPrint) {
@@ -768,7 +791,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     }
     _historyRepositories = repos;
     final patientId = scope.patientId;
-    final patientName = widget.patientName;
+    final patientName = scope.name;
     return PatientProfileSession(
       repos.patientReads,
       scope,
@@ -827,12 +850,13 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       return;
     }
     final outcome = session.historyOutcome;
-    if (outcome == null && session.historyError == null) return;
-    final limited =
-        session.historyError != null || !outcome!.ok || outcome.capped;
-    if (_historyLimited != limited) {
-      setState(() => _historyLimited = limited);
-    }
+    // Show real history loading separately from the local visit page. A
+    // successful history merge can change the local revision even when the
+    // previous and new limited flags are both false.
+    final limited = !session.isHistoryLoading &&
+        (session.historyError != null ||
+            (outcome != null && (!outcome.ok || outcome.capped)));
+    setState(() => _historyLimited = limited);
   }
 
   void _onVisitPageSessionChanged() {
@@ -869,6 +893,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   Future<void> _loadMoreProfileVisits() async {
+    if (!mounted || activeSection != 'visits' || _visitPagePending) return;
     var session = _visitPageSession;
     if (session == null) {
       session = _createVisitPageSession();
@@ -896,47 +921,79 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       await session.loadInitial();
       return;
     }
-    if (session.items.isEmpty) {
+    if (session.pageError != null) {
+      await session.retryPage();
+    } else if (session.items.isEmpty) {
       await session.loadInitial();
     } else {
       await session.loadMore();
     }
   }
 
-  void _refreshVisitPageIfStale(Repositories repos) {
-    final session = _visitPageSession;
-    if (session == null || _visitPageRefreshScheduled) {
-      return;
+  void _beginVisitPage() {
+    if (!mounted) return;
+    _visitPagePending = false;
+    if (activeSection != 'visits') return;
+    try {
+      final repos = ref.read(reposProvider);
+      final scope = _patientProfileReadScope(repos);
+      var session = _visitPageSession;
+      if (session == null || !identical(session.reads.repos, repos)) {
+        session = _replaceVisitPageSession(repos, scope);
+      } else if (!_samePatientReadScope(session.scope, scope)) {
+        session.replaceScope(scope);
+      }
+      unawaited(session.loadInitial());
+    } catch (_) {
+      final session = _visitPageSession;
+      if (session != null) {
+        _invalidateVisitPageSession(session);
+      } else {
+        setState(() {});
+      }
     }
+  }
+
+  void _refreshVisitPageIfStale(Repositories repos) {
+    // Non-visit tabs do not reload visits. Still invalidate a hidden
+    // session when its owner/registry/membership disappears.
+    if (_visitPagePending || _visitPageRefreshScheduled) return;
+    final session = _visitPageSession;
+    if (activeSection != 'visits' && session == null) return;
     PatientReadScope? currentScope;
     try {
       currentScope = _patientProfileReadScope(repos);
     } catch (_) {
-      // The scope may disappear between frames; clear the old page below.
+      // The scope may disappear between frames; clear old rows below.
     }
-    if (identical(session.reads.repos, repos) &&
+    if (session != null &&
+        identical(session.reads.repos, repos) &&
         currentScope != null &&
         _samePatientReadScope(session.scope, currentScope)) {
       return;
     }
-
-    _visitPageRefreshScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      _visitPageRefreshScheduled = false;
-      if (!mounted || !identical(session, _visitPageSession)) return;
-      try {
-        final currentRepos = ref.read(reposProvider);
-        final scope = _patientProfileReadScope(currentRepos);
-        if (!identical(session.reads.repos, currentRepos)) {
-          final replacement = _replaceVisitPageSession(currentRepos, scope);
-          await replacement.loadInitial();
-        } else if (!_samePatientReadScope(session.scope, scope)) {
-          session.replaceScope(scope);
-          await session.loadInitial();
-        }
-      } catch (_) {
-        _invalidateVisitPageSession(session);
+    if (session == null && currentScope == null) return;
+    if (activeSection != 'visits') {
+      // A data-revision-only change is deferred until the tab is reopened.
+      // Loss of authorization or a different target releases sensitive rows.
+      if (session != null &&
+          (currentScope == null ||
+              !identical(session.reads.repos, repos) ||
+              !_samePatientReadTarget(session.scope, currentScope))) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _invalidateVisitPageSession(session);
+        });
       }
+      return;
+    }
+
+    _visitPagePending = true;
+    _visitPageRefreshScheduled = true;
+    final generation = ++_visitPageScheduleGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || generation != _visitPageScheduleGeneration) return;
+      _visitPageRefreshScheduled = false;
+      _beginVisitPage();
     });
   }
 
@@ -993,16 +1050,19 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     _visitPageSession
       ?..removeListener(_onVisitPageSessionChanged)
       ..dispose();
-    _visitPageSession = _createVisitPageSession()
-      ?..addListener(_onVisitPageSessionChanged);
-    if (_visitPageSession case final session?) {
-      unawaited(session.loadInitial());
-    }
-    if (_profileSession != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _profileSession?.startHistoryAfterFirstFrame();
-      });
-    }
+    _visitPageSession = null;
+    _revCache = null;
+    _appointmentCacheKey = null;
+    _appointmentCache = const [];
+    _visitPagePending = true;
+    _visitPageRefreshScheduled = true;
+    final generation = ++_visitPageScheduleGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || generation != _visitPageScheduleGeneration) return;
+      _visitPageRefreshScheduled = false;
+      _beginVisitPage();
+      _profileSession?.startHistoryAfterFirstFrame();
+    });
   }
 
   @override
@@ -1032,7 +1092,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
       databaseIdentity: repos.patientReads.databaseIdentity,
       ownerUid: ownerUid,
       patientId: patientId,
-      name: widget.patientName,
+      // _patientRow already validated the ID/name relationship. The visit
+      // SQL matches the stored name literally, just like the header math.
+      name: '${patient['name'] ?? widget.patientName}',
       clinic: widget.clinic,
       identity: widget.identity,
       revision: repos.patientReads.revision,
@@ -1050,7 +1112,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   List<JMap> _stagesFrom(Map<String, Object?> cfg) => [
     // م97 — مفتاح الهوية (عيادة + هاتف): عزل الخطة عن مشابهي الاسم.
-    for (final st in _planStore.read(
+    for (final st in _planStore.preview(
       name,
       clinic,
       phone: _medPhone(),
@@ -1058,6 +1120,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     ))
       st.toJson(),
   ];
+
+  // Old stages are materialized only before editing the treatment
+  // plan. No migration writes are allowed merely to draw header counts.
+  void _materializePlan() {
+    _planStore.read(
+      name,
+      clinic,
+      phone: _medPhone(),
+      legacyConfig: ref.read(appConfigProvider),
+    );
+  }
 
   /// نبضة إعادة قراءة بعد كتابة صف مرحلة.
   void _planChanged() {
@@ -1859,6 +1932,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     ref.watch(membershipProvider);
     _refreshHistoryOwnership(repos);
     _refreshVisitPageIfStale(repos);
+    _buildRawRows = {};
+    _buildIdentity = null;
+    try {
+      return _buildProfile(context, cfg, repos);
+    } finally {
+      _buildRawRows = null;
+      _buildIdentity = null;
+    }
+  }
+
+  Widget _buildProfile(BuildContext context, JMap cfg, Repositories repos) {
     // ══════════════════════════════════════════════════════════════
     //  م390 — 🔴 **صفُّ المريض يُقرأ بهويّته لا باسمه وحدَه**
     // ══════════════════════════════════════════════════════════════
@@ -1883,6 +1967,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         if (d['status'] != 'paid') d,
     ];
     final stages = _stagesFrom(cfg);
+    // Count and the lazily rendered appointments tab share one read of this
+    // patient's bounded list instead of two/three reads on every rebuild.
+    final appointments = _cachedPatientAppts();
     final cur = ref.watch(currencyProvider);
     final n = formatNumber;
 
@@ -1951,7 +2038,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         pros
             .where((p) => !jsTruthy(p['isDebt']) && !jsTruthy(p['isAnalysis']))
             .length;
-    final visitPageSession = _visitPageSession;
+    final visitPageSession = _visitPagePending ? null : _visitPageSession;
 
     final headerPhone = () {
       // أول هاتف من قيود المريض (patientPhone حرفياً) ثم صف المرضى.
@@ -2010,7 +2097,8 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                             ref.watch(membershipProvider).membership,
                           ))
                             const SharedPatientBanner(),
-                          if (visitPageSession == null)
+                          if (activeSection == 'visits' &&
+                              visitPageSession == null && !_visitPagePending)
                             const Padding(
                               padding: EdgeInsets.only(bottom: 8),
                               child: Text(
@@ -2021,11 +2109,22 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               ),
                             ),
                           if (_historyLimited)
-                            const Padding(
-                              padding: EdgeInsets.only(bottom: 8),
-                              child: Text(
-                                'المعروض محلي فقط أو محدود؛ تعذّر تأكيد اكتمال السجل الخادمي.',
-                                key: Key('pp-history-limited'),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'المعروض محلي فقط أو محدود؛ تعذّر تأكيد اكتمال السجل الخادمي.',
+                                    key: Key('pp-history-limited'),
+                                  ),
+                                  if (_profileSession?.canRetryHistory ?? false)
+                                    TextButton(
+                                      key: const Key('pp-history-retry'),
+                                      onPressed: _profileSession?.retryHistory,
+                                      child: const Text('إعادة جلب تاريخ المريض'),
+                                    ),
+                                ],
                               ),
                             ),
                           // م405 — العنوانان طرفان متكافئان بين زري التحكم:
@@ -3022,7 +3121,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                               // م171 — المواعيد بعد الديون وقبل الأشعة (طلب المالك).
                               _secTab(
                                 'appts',
-                                'المواعيد${_patientAppts().isNotEmpty ? ' (${_patientAppts().length})' : ''}',
+                                'المواعيد${appointments.isNotEmpty ? ' (${appointments.length})' : ''}',
                                 Icons.event_note_rounded,
                               ),
                               // م348 — تبويبُ الأشعة يتبع الخطة: `allow_xray=false`
@@ -3096,6 +3195,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                         )) {
                                       return;
                                     }
+                                    _materializePlan();
                                     _planStore.add(
                                       name,
                                       clinic,
@@ -3170,6 +3270,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                                 )) {
                                                   return;
                                                 }
+                                                _materializePlan();
                                                 _planStore.remove(
                                                   name,
                                                   clinic,
@@ -3187,6 +3288,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                                               )) {
                                                 return;
                                               }
+                                              _materializePlan();
                                               _planStore.setDone(
                                                 name,
                                                 clinic,
@@ -3254,8 +3356,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                         contextError: visitPageSession?.contextError,
                         isLoadingContexts: visitPageSession?.isLoadingContexts ?? false,
                         onRetryContexts: visitPageSession?.retryContexts,
-                        isUnavailable: visitPageSession == null,
-                        isLoading: visitPageSession?.isLoading ?? false,
+                        isUnavailable: visitPageSession == null && !_visitPagePending,
+                        isHistoryIncomplete: _historyLimited,
+                        isLoading: _visitPagePending ||
+                            (visitPageSession?.isLoading ?? false) ||
+                            ((_profileSession?.isHistoryLoading ?? false) &&
+                                (visitPageSession?.items.isEmpty ?? true)),
                         isLoadingMore: visitPageSession?.isLoadingMore ?? false,
                         hasMore: visitPageSession?.hasMore ?? false,
                         onMore: _loadMoreProfileVisits,
@@ -3281,7 +3387,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
                           if (activeSection == 'appts')
                             _Section(
                               title: 'المواعيد المحجوزة',
-                              child: _appointmentsBody(),
+                              child: _appointmentsBody(appointments),
                             ),
 
                           // ── صور الأشعة ──
@@ -4081,6 +4187,27 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     );
   }
 
+  List<JMap> _cachedPatientAppts() {
+    final key = (
+      ref.read(reposProvider),
+      ref.read(reposProvider).db.getOwnerUid(),
+      ref.read(apptRevProvider),
+      ref.read(queueRevProvider),
+      ref.read(patientsRevProvider),
+      ref.read(membershipProvider),
+      name,
+      widget.patientId,
+      clinic,
+      widget.identity,
+    );
+    if (key != _appointmentCacheKey) {
+      final rows = _patientAppts();
+      _appointmentCache = List.unmodifiable(rows);
+      _appointmentCacheKey = key;
+    }
+    return _appointmentCache;
+  }
+
   /// م171 — مواعيد المريض القادمة (المعلقة) بهويته (الاسم + هاتف الهوية
   /// لاستبعاد السميّ) — مصدر تبويب «المواعيد» وعدّاده.
   List<JMap> _patientAppts() {
@@ -4108,7 +4235,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
           },
     ];
     return patientUpcomingAppointments(
-      [...rows.cast<JMap>(), ...queueRows],
+      [for (final row in rows.cast<JMap>()) if (_inClinic(row)) row, ...queueRows],
       name,
       phone: phone,
     ).cast<JMap>();
@@ -4116,8 +4243,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   /// م171 — جسم تبويب «المواعيد»: قائمة الحجوزات القادمة (التاريخ/الوقت/
   /// العيادة/الحالة) — النقر ينقل ليوم الحجز، وزر حجزٍ سريع أعلى القائمة.
-  Widget _appointmentsBody() {
-    final appts = _patientAppts();
+  Widget _appointmentsBody(List<JMap> appts) {
     String latin(String d) => d.replaceAll('-', '/');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -350,7 +350,7 @@ class _UnifiedSearchServerSectionState
               ],
             ),
           ),
-        if (s.hasMore)
+        if (s.hasMore && !s.loadingFirstPage && s.failure == null)
           Center(
             child: s.loadingMore
                 ? const Padding(
