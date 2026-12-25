@@ -48,7 +48,7 @@ import 'staff_test_session.dart' show staffAdminSession;
 import 'perf/m222_counting_db.dart' show CountingDb;
 
 class _GuardCountingDb extends CountingDb {
-  _GuardCountingDb(LocalDb inner) : super(inner);
+  _GuardCountingDb(super.inner);
   int guardReads = 0;
 
   @override

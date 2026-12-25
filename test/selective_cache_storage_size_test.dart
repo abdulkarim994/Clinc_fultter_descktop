@@ -47,6 +47,20 @@ void main() {
     // measure as zero without trusting a platform-specific error code.
     expect(FileSystemEntity.typeSync('$path-journal', followLinks: false),
         FileSystemEntityType.notFound);
+    // SQLCipher's keyed PRAGMA page_size is a codec override: unlike
+    // ordinary SQLite, its single cell is decimal TEXT and the column is
+    // called cipher_page_size. Do not silently use a default page size.
+    final sizeRows = db.query('PRAGMA page_size');
+    expect(sizeRows, hasLength(1));
+    expect(sizeRows.single.keys.single, 'cipher_page_size');
+    final rawPageSize = sizeRows.single.values.single;
+    expect(rawPageSize, '4096');
+    final countRows = db.query('PRAGMA page_count');
+    final freeRows = db.query('PRAGMA freelist_count');
+    expect(countRows, hasLength(1));
+    expect(freeRows, hasLength(1));
+    expect(countRows.single.values.single, isA<int>());
+    expect(freeRows.single.values.single, isA<int>());
     final before = measureSelectiveCacheStorage(db, targetBytes: 1);
     expect(before.database, isNotNull,
         reason: 'Storage sample unavailable: ${before.unknownReason}');
@@ -59,8 +73,9 @@ void main() {
     expect(size.databaseFamilyFileBytes,
         fileBytes(path) + walBefore + fileBytes('$path-shm') +
         fileBytes('$path-journal'));
-    expect(size.pageSize, db.queryFirst('PRAGMA page_size')?['page_size']);
-    expect(size.pageCount, db.queryFirst('PRAGMA page_count')?['page_count']);
+    expect(size.pageSize, int.parse(rawPageSize as String));
+    expect(size.pageCount, countRows.single.values.single);
+    expect(size.freelistCount, freeRows.single.values.single);
     expect(size.logicalPageBytes, greaterThan(0));
     expect(size.reusablePageBytes, lessThanOrEqualTo(size.logicalPageBytes));
     expect(before.status, CacheStoragePressureStatus.databaseAboveTarget);
@@ -71,6 +86,25 @@ void main() {
     expect(before.mayEvict, isFalse);
     expect(db.queryFirst('SELECT total_changes() AS n')?['n'], changesBefore);
     expect(fileBytes('$path-wal'), walBefore);
+  });
+
+  test('unkeyed SQLite retains ordinary INTEGER page metadata', () {
+    final directory = Directory.systemTemp.createTempSync('qa_plain_pages_');
+    final db = LocalDb.open(p.join(directory.path, 'synthetic.db'))
+      ..setOwnerUid('synthetic-storage-account');
+    addTearDown(() {
+      db.close();
+      directory.deleteSync(recursive: true);
+    });
+    final raw = db.query('PRAGMA page_size');
+    expect(raw, hasLength(1));
+    expect(raw.single.keys.single, 'page_size');
+    expect(raw.single.values.single, isA<int>());
+    final report = measureSelectiveCacheStorage(db);
+    expect(report.database, isNotNull,
+        reason: 'Storage sample unavailable: ${report.unknownReason}');
+    expect(report.database!.pageSize, raw.single.values.single);
+    expect(report.mayEvict, isFalse);
   });
 
   test('dry-run report respects configured target but never certifies cache size', () {

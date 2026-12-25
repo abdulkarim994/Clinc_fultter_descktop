@@ -1,11 +1,11 @@
 # جرد الملفات المعدلة في الفرع – 25 ديسمبر 2026
 
-مقارنة مع الفرع الأساسي `fix/clinic-stabilization-2026-12-22` عند الالتزام `5b0cff0`. يشمل الجرد التعديلات الموروثة فوق الأساس وعمل الاستقرار الحالي؛ لا يساوي كل سطر عملاً جديدًا. الجرد لقطة بعد إضافة تعديل ملاحظات الموعد التجريبي، ولا يؤكد نشر أي هجرة إضافية.
+مقارنة مع الفرع الأساسي `fix/clinic-stabilization-2026-12-22` عند الالتزام `5b0cff0`. يشمل الجرد التعديلات الموروثة فوق الأساس وعمل الاستقرار الحالي؛ لا يساوي كل سطر عملاً جديدًا. الجرد لقطة بعد نجاح Native QA #8 وإصلاح قراءة SQLCipher، ولا يؤكد نشر أي هجرة إضافية.
 
 ## CI (1)
 - `A` `.github/workflows/native-qa.yml`
 
-## التطبيق (71)
+## التطبيق (74)
 - `M` `lib/app/providers.dart`
 - `M` `lib/core/search/normalize.dart`
 - `M` `lib/data/cloud/booking_alerts_transport.dart`
@@ -36,6 +36,7 @@
 - `A` `lib/data/sync/selective_cache_dry_run.dart`
 - `A` `lib/data/sync/selective_cache_policy.dart`
 - `A` `lib/data/sync/selective_cache_proof.dart`
+- `A` `lib/data/sync/selective_cache_storage_size.dart`
 - `A` `lib/data/sync/sparse_cache_provenance.dart`
 - `A` `lib/data/sync/sparse_sync.dart`
 - `M` `lib/data/sync/transport.dart`
@@ -76,7 +77,9 @@
 - `A` `lib/features/records/cold_review_submit.dart`
 - `M` `lib/features/records/record_saver.dart`
 - `M` `lib/features/settings/settings_screen.dart`
+- `M` `lib/features/xrays/xray_pipeline.dart`
 - `M` `lib/features/xrays/xray_rows_backfill.dart`
+- `M` `lib/features/xrays/xray_store.dart`
 
 ## هجرات Supabase (15)
 - `A` `supabase/migrations/20261225044613_money_verified_empty_months.sql`
@@ -120,7 +123,7 @@
 - `A` `supabase/tests/run_qa_appointment_note_cas_local.mjs`
 - `A` `supabase/tests/run_selective_cache_revision_proof_local.mjs`
 
-## اختبارات التطبيق (51)
+## اختبارات التطبيق (54)
 - `A` `test/active_patient_cache_test.dart`
 - `A` `test/active_patient_hydration_test.dart`
 - `A` `test/active_patient_local_reader_test.dart`
@@ -144,6 +147,8 @@
 - `M` `test/m200_windows_printing_test.dart`
 - `M` `test/m2b_sync_engine_test.dart`
 - `M` `test/m342_desktop_entry_redesign_test.dart`
+- `M` `test/m355_xray_rows_source_test.dart`
+- `M` `test/m378_upload_dedup_test.dart`
 - `M` `test/m4c_tooth_xray_labs_archive_test.dart`
 - `M` `test/m50_treatment_plan_store_test.dart`
 - `M` `test/m9_home_test.dart`
@@ -167,15 +172,17 @@
 - `A` `test/selective_cache_dry_run_test.dart`
 - `A` `test/selective_cache_policy_test.dart`
 - `A` `test/selective_cache_proof_test.dart`
+- `A` `test/selective_cache_storage_size_test.dart`
 - `A` `test/sparse_cache_provenance_test.dart`
 - `A` `test/sparse_sync_scope_test.dart`
 - `A` `test/support/synthetic_selective_cache_eviction.dart`
 - `M` `test/sync_activity_status_test.dart`
 - `A` `test/synthetic_selective_cache_eviction_test.dart`
 
-## أدوات التحقق (14)
+## أدوات التحقق (15)
 - `A` `tool/native_qa/README.md`
 - `A` `tool/native_qa/native_clinic_qa_test.dart.in`
+- `A` `tool/native_qa/run_android_tests.sh`
 - `A` `tool/native_qa/start_android_emulator.sh`
 - `A` `tool/native_qa/test_emulator_preflight.py`
 - `A` `tool/patient_directory_witness.cjs`
@@ -189,9 +196,12 @@
 - `A` `tool/verification/money_verified_empty_months.mjs`
 - `A` `tool/verification/patient_exact_summary_witness.mjs`
 
-## تقارير (2)
+## تقارير (5)
+- `A` `docs/legacy-startup-xray-backfill.md`
+- `A` `docs/stabilization/2026-12-25-acceptance.md`
 - `A` `docs/stabilization/2026-12-25-file-inventory.md`
 - `A` `docs/stabilization/2026-12-25-progress.md`
+- `A` `docs/xray-pending-integrity.md`
 
 ## أخرى (2)
 - `A` `supabase/witnesses/witness_sparse_control_allowlist.sql`

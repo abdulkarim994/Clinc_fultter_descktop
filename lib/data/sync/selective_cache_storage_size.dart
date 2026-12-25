@@ -137,6 +137,16 @@ CacheStoragePressure measureSelectiveCacheStorage(
         if (result == null || result.length != 1) return null;
         final value = result.values.single;
         if (value is int) return value;
+        // SQLCipher intercepts encrypted PRAGMA page_size and returns
+        // its page size as decimal TEXT (column cipher_page_size), not
+        // SQLite's normal INTEGER page_size. Accept only an exact bounded
+        // ASCII integer representation; no generic string coercion,
+        // whitespace, sign, fractional, exponent or hexadecimal parsing.
+        if (value is String && value.isNotEmpty && value.length <= 10 &&
+            value.codeUnits.every((c) => c >= 48 && c <= 57)) {
+          final parsed = int.tryParse(value);
+          return parsed != null && parsed <= 0xffffffff ? parsed : null;
+        }
         // Some native adapters expose an exact integral numeric pragma as
         // a double. Do not round fractional or invalid results.
         if (value is num && value.isFinite && value >= 0 &&
@@ -148,7 +158,8 @@ CacheStoragePressure measureSelectiveCacheStorage(
       final size = read('page_size');
       final count = read('page_count');
       final free = read('freelist_count');
-      if (size == null || size <= 0 || size > 65536 ||
+      if (size == null || size < 512 || size > 65536 ||
+          (size & (size - 1)) != 0 ||
           count == null || count <= 0 || count > 0xffffffff ||
           free == null || free < 0 || free > count) {
         return null;
