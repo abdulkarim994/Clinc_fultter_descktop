@@ -1,15 +1,16 @@
 # جرد الملفات المعدلة في الفرع – 25 ديسمبر 2026
 
-مقارنة مع الفرع الأساسي `fix/clinic-stabilization-2026-12-22` عند الالتزام `5b0cff0`. يشمل الجرد تعديلات #386 الموروثة فوق الأساس، وكذلك عمل الاستقرار الحالي؛ لا يساوي كل سطر عملاً جديدًا مني. حالته قبل نتيجة CI 890؛ قد تتغير بعد الاختبارات. هذا الجرد لا يؤكد نشر أي هجرة إضافية.
+مقارنة مع الفرع الأساسي `fix/clinic-stabilization-2026-12-22` عند الالتزام `5b0cff0`. يشمل الجرد التعديلات الموروثة فوق الأساس وعمل الاستقرار الحالي؛ لا يساوي كل سطر عملاً جديدًا. الجرد لقطة بعد إضافة تعديل ملاحظات الموعد التجريبي، ولا يؤكد نشر أي هجرة إضافية.
 
 ## CI (1)
 - `A` `.github/workflows/native-qa.yml`
 
-## التطبيق (66)
+## التطبيق (71)
 - `M` `lib/app/providers.dart`
 - `M` `lib/core/search/normalize.dart`
 - `M` `lib/data/cloud/booking_alerts_transport.dart`
 - `M` `lib/data/cloud/money_close_transport.dart`
+- `A` `lib/data/cloud/patient_appointment_edit_preflight.dart`
 - `A` `lib/data/cloud/patient_appointment_preflight.dart`
 - `A` `lib/data/cloud/patient_visit_view.dart`
 - `M` `lib/data/cloud/supabase_range_fetch.dart`
@@ -24,6 +25,7 @@
 - `M` `lib/data/repositories/xrays_repository.dart`
 - `M` `lib/data/search/patient_search_session.dart`
 - `A` `lib/data/sync/active_patient_hydration.dart`
+- `A` `lib/data/sync/appointment_note_cas_queue.dart`
 - `M` `lib/data/sync/booking_alert_event.dart`
 - `M` `lib/data/sync/context.dart`
 - `M` `lib/data/sync/engine.dart`
@@ -39,7 +41,10 @@
 - `M` `lib/data/sync/transport.dart`
 - `M` `lib/data/sync/window_bootstrap.dart`
 - `A` `lib/features/appointments/cold_appointment_action.dart`
+- `A` `lib/features/appointments/cold_appointment_note_action.dart`
+- `A` `lib/features/appointments/cold_appointment_note_edit.dart`
 - `A` `lib/features/appointments/cold_appointment_submit.dart`
+- `M` `lib/features/auth/account_cleaner.dart`
 - `M` `lib/features/auth/onboarding_service.dart`
 - `M` `lib/features/auth/post_login_gate.dart`
 - `M` `lib/features/desktop/screens/profits_desktop.dart`
@@ -73,7 +78,7 @@
 - `M` `lib/features/settings/settings_screen.dart`
 - `M` `lib/features/xrays/xray_rows_backfill.dart`
 
-## Supabase, migrations و rollback (35)
+## هجرات Supabase (15)
 - `A` `supabase/migrations/20261225044613_money_verified_empty_months.sql`
 - `A` `supabase/migrations/20261225044824_patient_search_ranked_keyset.sql`
 - `A` `supabase/migrations/20261225044930_money_scoped_debt_references.sql`
@@ -86,8 +91,11 @@
 - `A` `supabase/migrations/20261225051515_patient_exact_sections.sql`
 - `A` `supabase/migrations/20261225052830_patient_appointment_registry_preflight.sql`
 - `A` `supabase/migrations/20261225052850_treasury_single_clinic_summary.sql`
+- `A` `supabase/migrations/20261225063230_qa_appointment_note_cas.sql`
 - `A` `supabase/migrations/20261225070120_thin_patient_directory.sql`
 - `A` `supabase/migrations/20261225074500_patient_legacy_identity_diagnostic.sql`
+
+## التراجع عن الهجرات (15)
 - `A` `supabase/rollback/20261225044613_money_verified_empty_months.sql`
 - `A` `supabase/rollback/20261225044824_patient_search_ranked_keyset.sql`
 - `A` `supabase/rollback/20261225044930_money_scoped_debt_references.sql`
@@ -100,23 +108,26 @@
 - `A` `supabase/rollback/20261225051515_patient_exact_sections.sql`
 - `A` `supabase/rollback/20261225052830_patient_appointment_registry_preflight.sql`
 - `A` `supabase/rollback/20261225052850_treasury_single_clinic_summary.sql`
+- `A` `supabase/rollback/20261225063230_qa_appointment_note_cas.sql`
 - `A` `supabase/rollback/20261225070120_thin_patient_directory.sql`
 - `A` `supabase/rollback/20261225074500_patient_legacy_identity_diagnostic.sql`
+
+## اختبارات Supabase (6)
 - `A` `supabase/tests/run_patient_appointment_registry_local.mjs`
 - `A` `supabase/tests/run_patient_section_page_local.mjs`
 - `A` `supabase/tests/run_patient_summary_acl_local.mjs`
 - `A` `supabase/tests/run_patient_visit_sync_page_local.mjs`
+- `A` `supabase/tests/run_qa_appointment_note_cas_local.mjs`
 - `A` `supabase/tests/run_selective_cache_revision_proof_local.mjs`
-- `A` `supabase/witnesses/witness_sparse_control_allowlist.sql`
-- `A` `supabase/witnesses/witness_sparse_scope_rollback.sql`
 
-## اختبارات Dart/Flutter (50)
+## اختبارات التطبيق (51)
 - `A` `test/active_patient_cache_test.dart`
 - `A` `test/active_patient_hydration_test.dart`
 - `A` `test/active_patient_local_reader_test.dart`
 - `M` `test/booking_delivery_receipts_test.dart`
 - `A` `test/cloud_patient_profile_widget_test.dart`
 - `A` `test/cloud_profile_readonly_scale_test.dart`
+- `A` `test/cold_appointment_note_cas_test.dart`
 - `A` `test/cold_appointment_submit_test.dart`
 - `A` `test/cold_review_submit_test.dart`
 - `M` `test/desktop_choice_picker_test.dart`
@@ -162,9 +173,11 @@
 - `M` `test/sync_activity_status_test.dart`
 - `A` `test/synthetic_selective_cache_eviction_test.dart`
 
-## شواهد وقياسات (12)
+## أدوات التحقق (14)
 - `A` `tool/native_qa/README.md`
 - `A` `tool/native_qa/native_clinic_qa_test.dart.in`
+- `A` `tool/native_qa/start_android_emulator.sh`
+- `A` `tool/native_qa/test_emulator_preflight.py`
 - `A` `tool/patient_directory_witness.cjs`
 - `A` `tool/patient_legacy_identity_witness.cjs`
 - `A` `tool/patient_search_ranked_witness.cjs`
@@ -176,7 +189,12 @@
 - `A` `tool/verification/money_verified_empty_months.mjs`
 - `A` `tool/verification/patient_exact_summary_witness.mjs`
 
-## تقارير (1)
+## تقارير (2)
+- `A` `docs/stabilization/2026-12-25-file-inventory.md`
 - `A` `docs/stabilization/2026-12-25-progress.md`
+
+## أخرى (2)
+- `A` `supabase/witnesses/witness_sparse_control_allowlist.sql`
+- `A` `supabase/witnesses/witness_sparse_scope_rollback.sql`
 
 * A إضافة، M تعديل، D حذف ملف من المصدر إن وجد؛ لا علاقة بحذف بيانات المستخدم أو قاعدة الإنتاج.

@@ -6,6 +6,8 @@ import 'package:dental_clinic_flutter/data/cloud/cloud_config.dart';
 import 'package:dental_clinic_flutter/data/cloud/membership_transport.dart';
 import 'package:dental_clinic_flutter/data/cloud/patient_visit_view.dart';
 import 'package:dental_clinic_flutter/data/cloud/patient_appointment_preflight.dart';
+import 'package:dental_clinic_flutter/data/cloud/patient_appointment_edit_preflight.dart';
+import 'package:dental_clinic_flutter/data/sync/appointment_note_cas_queue.dart';
 import 'package:dental_clinic_flutter/data/sync/context.dart';
 import 'package:dental_clinic_flutter/data/db/active_patient_cache.dart';
 import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
@@ -189,6 +191,60 @@ class _AppointmentPreviewServer extends _PreviewServer
     registryScopes.add(scope);
     validateScope(scope == _expectedRegistryScope);
     return waiting.future;
+  }
+}
+
+class _AppointmentNotePreviewServer extends _AppointmentPreviewServer
+    implements PatientAppointmentEditTransport, AppointmentNoteCasTransport {
+  int capabilityReads=0;
+  int exactReads=0;
+  int casCalls=0;
+  static const payload=<String,Object?>{
+    'id':'a','patient_id':'p','uid':Phase3PatientFixture.owner,
+    'clinic_id':Phase3PatientFixture.clinic,'clinic':Phase3PatientFixture.clinic,
+    'name':'Synthetic Target','patient_name':'Synthetic Target',
+    'date':'2026-12-26','time':'','status':'pending','booking_kind':'new',
+    'notes':'synthetic old note','service':'synthetic',
+  };
+
+  @override
+  Future<PatientVisitViewPage> fetchPatientSectionView({
+    required PatientViewSection section,required String patientId,
+    required String tenantId,String? clinicId,PatientVisitViewCursor? after,
+    int limit=20,required PatientSearchCancellation cancellation,
+  }) async{
+    sectionCalls.add(section);
+    final scope=(patientId,tenantId,clinicId,after,limit);
+    sectionScopes.add(scope);
+    validateScope(scope==_expectedPageScope && section==PatientViewSection.appointments);
+    return PatientVisitViewPage(rows:const [
+      PatientVisitViewRow(id:'a',txid:4,deleted:false,payload:payload),
+      PatientVisitViewRow(id:'timed',txid:5,deleted:false,payload:{...payload,'time':'09:00'}),
+    ],next:null,hasUnlinkedNameMatches:false);
+  }
+  @override
+  Future<bool> verifyAppointmentNoteCasProtocol(String actorId,PatientSearchCancellation cancellation) async{
+    capabilityReads++;
+    validateScope(actorId==Phase3PatientFixture.owner);
+    return true;
+  }
+  @override
+  Future<PatientAppointmentEditProof> fetchExactAppointmentForNotes({
+    required String actorId,required String patientId,required String clinicId,
+    required String appointmentId,required PatientSearchCancellation cancellation,
+  }) async{
+    exactReads++;
+    validateScope((actorId,patientId,clinicId)==_expectedRegistryScope && appointmentId=='a');
+    return PatientAppointmentEditProof.decode([{
+      'user_id':Phase3PatientFixture.owner,'entity':'appointments','id':'a',
+      'clinic_id':Phase3PatientFixture.clinic,'_hlc':'1760000000000:0:synthetic',
+      '_origin':'synthetic','_deleted':false,'server_seq':5,'txid':4,'payload':payload,
+    }],actorId:actorId,patientId:patientId,clinicId:clinicId,appointmentId:appointmentId);
+  }
+  @override
+  Future<AppointmentNoteCasAck> applyAppointmentNoteCas(AppointmentNoteCasIntent request) async{
+    casCalls++;
+    throw StateError('Widget test only verifies durable local save, not server dispatch');
   }
 }
 
@@ -624,6 +680,93 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     expect(server.visits,0);
     expect(server.sectionCalls,isEmpty);
     server.assertScopes();
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+
+
+  testWidgets('QA exact appointment notes edit ignores no-op, then activates only after confirmed save', (tester) async {
+    final fixture=Phase3PatientFixture();
+    addTearDown((){
+      fixture.db.close();
+      fixture.directory.deleteSync(recursive:true);
+    });
+    fixture.repos.settings.set('app.config',{
+      'clinics':[Phase3PatientFixture.clinic],'bookingSystem':'traditional',
+    });
+    final server=_AppointmentNotePreviewServer();
+    addTearDown(server.finishPending);
+    final sync=SyncContext(db:fixture.db,repos:fixture.repos,transport:server,
+      isOnline:()=>true);
+    await tester.pumpWidget(ProviderScope(
+      overrides:[
+        dbDirProvider.overrideWithValue(fixture.directory.path),
+        localDbProvider.overrideWithValue(fixture.db),
+        reposProvider.overrideWithValue(fixture.repos),
+        bookingAlertsRepositoryProvider.overrideWithValue(null),
+        authProvider.overrideWith(_Auth.new),
+        membershipProvider.overrideWith(_Membership.new),
+        cloudConfigProvider.overrideWithValue(const CloudConfig(
+          supabaseUrl:'https://preview.invalid',anonKey:'test')),
+        transportProvider.overrideWithValue(server),
+        onlineProvider.overrideWith((ref)=>true),
+        syncContextProvider.overrideWithValue(sync),
+        patientExactReadOnlyPreviewProvider.overrideWithValue(true),
+        patientProfileHistoryFetcherProvider.overrideWithValue((_,_)async{
+          throw StateError('Must not hydrate history for note edit');
+        }),
+      ],
+      child:const MaterialApp(home:PatientProfileScreen(
+        patientName:'Synthetic Target',patientId:'p',clinic:Phase3PatientFixture.clinic,
+      )),
+    ));
+    await _waitForWidget(tester,find.text('المواعيد'),server:server);
+    await _tapVisible(tester,find.text('المواعيد'));
+    final action=find.byKey(const ValueKey('pp-cold-edit-note-a'));
+    await _waitForWidget(tester,action,server:server);
+    expect(find.byKey(const ValueKey('pp-cold-edit-note-timed')),findsNothing);
+    await _tapVisible(tester,action);
+    final confirm=find.byKey(const Key('pp-cold-edit-note-confirm'));
+    await _waitForWidget(tester,confirm);
+    expect(server.capabilityReads,0);expect(server.registryReads,0);expect(server.exactReads,0);
+    await _tapVisible(tester,confirm);
+    await _waitFor(tester,()=>confirm.evaluate().isEmpty,'Close unchanged notes');
+    expect(server.capabilityReads,0);
+    expect(fixture.repos.appointments.getAll(),isEmpty);
+    expect(ActivePatientCache(fixture.db).isActive(
+      clinicId:Phase3PatientFixture.clinic,patientId:'p'),isFalse);
+    await _tapVisible(tester,action);
+    await _waitForWidget(tester,confirm);
+    await tester.enterText(find.byKey(const Key('pp-cold-edit-note-text')),'synthetic new note');
+    expect(server.registryReads,0);
+    await _tapVisible(tester,confirm);
+    await _waitFor(tester,()=>server.registryReads==1,'Registry verification',server:server);
+    expect(server.capabilityReads,1);
+    expect(server.exactReads,0);
+    expect(fixture.repos.patients.getById('p'),isNull);
+    server.waiting.complete(PatientAppointmentRegistryProof.decode({
+      'version':1,'actor':Phase3PatientFixture.owner,'tenant':Phase3PatientFixture.owner,
+      'scope':'exact_owner_registry','registry':{
+        'entity':'patients','id':'p','clinic_id':Phase3PatientFixture.clinic,
+        '_hlc':'1760000000000:0:synthetic','_origin':'synthetic',
+        '_deleted':false,'server_seq':4,'txid':3,
+        'payload':{'id':'p','name':'Synthetic Target','clinic_id':Phase3PatientFixture.clinic},
+      },
+    },actorId:Phase3PatientFixture.owner,patientId:'p',clinicId:Phase3PatientFixture.clinic));
+    await _waitForWidget(tester,find.byKey(const Key('pp-active-cached-pane')),server:server);
+    expect(server.exactReads,1);
+    expect(find.byKey(const Key('pp-cold-appointment-note-local-status')),findsOneWidget);
+    expect(find.byKey(const ValueKey('pp-active-pending-a')),findsOneWidget);
+    final row=fixture.repos.appointments.getAll().single;
+    expect(row['id'],'a');expect(row['notes'],'synthetic new note');
+    expect(row['time'],'');expect(row['_dirty'],1);
+    expect(ActivePatientCache(fixture.db).isActive(
+      clinicId:Phase3PatientFixture.clinic,patientId:'p'),isTrue);
+    expect(fixture.db.queryFirst('SELECT key FROM sync_meta WHERE key=?',
+      [appointmentCasKey(Phase3PatientFixture.owner,'a')]),isNotNull);
+    expect(server.casCalls,0);
+    expect(server.visits,0);
+    expect(server.invalidScopes,0);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);
   });

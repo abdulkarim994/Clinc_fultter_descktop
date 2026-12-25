@@ -128,3 +128,15 @@ PulseAudio, ALSA, graphics and XCB because the hosted runner is missing
 `libpulse.so.0` even when emulator audio is disabled. It prints targeted
 `ldd` diagnostics before starting the official SDK emulator; no extra package
 repositories or third-party installer scripts are used.
+
+Native run #5 reached actual Android boot, compiled and installed the APK,
+and started the first case, then ADB reported the device offline. This is
+an incomplete acceptance run, not evidence of passing Android tests. The
+next runner warms the debug x64 build and native dependencies before starting
+the emulator, retains the real integration-test runner, uses 720x1280 pixels
+at 280 dpi (roughly the same phone-sized logical viewport as the previous
+1080x1920/420), keeps the temporary emulator awake, and samples ADB state,
+emulator RSS, host free memory, and cgroup memory events. It fails if the
+emulator exits or stays offline; it does not reconnect or retry tests.
+Flutter 3.44.8's test command has no prebuilt application binary flag,
+so the warm build is not a substitute for the final test wrapper.

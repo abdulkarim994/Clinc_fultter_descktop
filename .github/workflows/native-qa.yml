@@ -90,6 +90,16 @@ jobs:
             libpulse0 libasound2t64 libgl1 libegl1 libgbm1 libvulkan1 \
             libxcb-cursor0 libxkbcommon-x11-0 libnss3
           ldconfig -p | grep -F 'libpulse.so.0'
+      - name: Prewarm debug native build before starting emulator
+        shell: bash
+        run: |
+          # Flutter 3.44.8 test creates an integration entrypoint; it does not
+          # accept --use-application-binary. Warm Gradle, NDK/CMake, x64
+          # artifacts and the same synthetic test code with no guest running.
+          # The test step still builds its own exact integration wrapper.
+          free -m
+          flutter build apk --debug --target-platform=android-x64 --target=integration_test/native_clinic_qa_test.dart
+          free -m
       - name: Start fresh Android emulator
         shell: bash
         run: |
@@ -118,15 +128,31 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$ANDROID_CMDLINE_TOOLS/avdmanager" create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2 --path "$ANDROID_AVD_HOME/clinic_qa.avd"
           "$ANDROID_CMDLINE_TOOLS/avdmanager" list avd
+          # Lower physical pixels while preserving approximately the same
+          # 411x731 logical dp shape (720/280 density vs 1080/420).
+          python3 -c 'from pathlib import Path; import sys; p=Path(sys.argv[1]); d=p.read_text().splitlines(); v={"hw.lcd.width":"720","hw.lcd.height":"1280","hw.lcd.density":"280"}; p.write_text("\n".join([line for line in d if line.split("=",1)[0].strip() not in v]+[f"{k}={x}" for k,x in v.items()])+"\n")' "$ANDROID_AVD_HOME/clinic_qa.avd/config.ini"
           bash tool/native_qa/start_android_emulator.sh
       - name: Run Android device-hosted integration tests
-        run: flutter test integration_test/native_clinic_qa_test.dart -d emulator-5554 --reporter expanded
+        shell: bash
+        run: bash tool/native_qa/run_android_tests.sh
       - name: Print emulator diagnostics on failure
         if: failure()
         shell: bash
         run: |
           if [[ -f "$RUNNER_TEMP/emulator.log" ]]; then
             tail -n 200 "$RUNNER_TEMP/emulator.log"
+          fi
+          if [[ -f "$RUNNER_TEMP/clinic-qa-device-health.log" ]]; then
+            tail -n 120 "$RUNNER_TEMP/clinic-qa-device-health.log"
+          fi
+          free -m || true
+          if [[ -r /sys/fs/cgroup/memory.events ]]; then
+            cat /sys/fs/cgroup/memory.events
+          fi
+          dmesg 2>/dev/null | grep -Ei 'out of memory|oom.kill|killed process|segfault' | tail -n 30 || true
+          if [[ -n "${ANDROID_HOME:-}" && -x "$ANDROID_HOME/platform-tools/adb" ]]; then
+            "$ANDROID_HOME/platform-tools/adb" devices -l || true
+            timeout 10 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 logcat -b crash -d -t 80 || true
           fi
       - name: Stop emulator
         if: always()

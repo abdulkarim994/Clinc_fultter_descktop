@@ -64,7 +64,7 @@ trap cleanup_failure EXIT
 # VM CPU acceleration remains on, with KVM checked before launch.
 nohup "$emulator" -avd clinic_qa -port 5554 -no-window -no-audio \
   -no-boot-anim -no-snapshot -wipe-data -gpu software -accel on \
-  -memory 2048 -cores 2 -verbose > "$log" 2>&1 &
+  -memory 2048 -cores 2 > "$log" 2>&1 &
 pid=$!
 printf '%s\n' "$pid" > "$pid_file"
 deadline=$((SECONDS + boot_timeout))
@@ -80,6 +80,11 @@ while (( SECONDS < deadline )); do
     boot="$(timeout 5 "$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
     if [[ "$boot" == 1 ]]; then
       # Only run on the fresh synthetic AVD, with network radios disabled.
+      # Confirm the smaller synthetic framebuffer and keep the display awake
+      # during the device runner. Logical viewport remains phone-sized.
+      "$adb" -s emulator-5554 shell wm size 720x1280
+      "$adb" -s emulator-5554 shell wm density 280
+      "$adb" -s emulator-5554 shell svc power stayon true
       "$adb" -s emulator-5554 shell input keyevent 82
       "$adb" -s emulator-5554 shell cmd connectivity airplane-mode enable
       "$adb" -s emulator-5554 shell svc wifi disable

@@ -38,6 +38,8 @@ import '../../data/sync/db_sync.dart' show getDirtyRows, getMetaJson;
 import '../../data/sync/entities.dart' show syncEntities;
 import '../../data/sync/error_push.dart' show kErrorPushMarkerKey;
 import '../../data/sync/push.dart' show quarantineKey;
+import '../../data/sync/appointment_note_cas_queue.dart'
+    show appointmentCasPrefix, appointmentCasReceiptPrefix, appointmentCasKey;
 import '../../data/cloud/membership_transport.dart' show Membership;
 
 /// علامة «مسحٌ جارٍ» في metadata — تُكتب قبل المسح وتُزال بعد اكتماله.
@@ -156,8 +158,8 @@ void purgeClinicPermissionData(
     // next sync repopulates precisely the server-authorized projection.
     db.execute(
       "DELETE FROM sync_meta WHERE key NOT LIKE 'membership.%' "
-      "AND key NOT LIKE 'auth.%' AND key <> ?",
-      [kErrorPushMarkerKey],
+      "AND key NOT LIKE 'auth.%' AND key NOT LIKE ? AND key NOT LIKE ? AND key <> ?",
+      ['$appointmentCasPrefix%', '$appointmentCasReceiptPrefix%', kErrorPushMarkerKey],
     );
     db.execute(
       "DELETE FROM metadata WHERE key LIKE 'sync.%' OR key LIKE 'xray.%' "
@@ -247,17 +249,31 @@ PendingCounts _count(LocalDb db, bool Function(Row row) include) {
   final q = _quarantineSet(db);
   var dirty = 0;
   var quarantined = 0;
+  final countedCas = <String>{};
   for (final entity in syncEntities) {
     // getDirtyRows لا يُسقط الشواهد ويقرأ علم الكتلة قبل الترقية — فلا يفوته
     // صفٌّ متسخ في أي كيان (نفس مصدر الدفع حرفياً).
     for (final row in getDirtyRows(db, entity)) {
       if (!include(row)) continue;
+      if (entity == 'appointments') {
+        countedCas.add(appointmentCasKey('${row['owner_uid'] ?? ''}','${row['id']}'));
+      }
       if (q.contains('$entity:${row['id']}')) {
         quarantined++;
       } else {
         dirty++;
       }
     }
+  }
+  // A remote merge or membership projection can remove the dirty row while
+  // a specialized CAS intent is still pending. Never certify a clean account
+  // or discard that unsent intent solely because its canonical row changed.
+  for (final marker in db.query(
+    'SELECT key,user_id FROM sync_meta WHERE key LIKE ?', ['$appointmentCasPrefix%'],
+  )) {
+    if (!include({'owner_uid':marker['user_id']}) ||
+        countedCas.contains(marker['key'])) continue;
+    quarantined++;
   }
   var uploads = 0;
   try {

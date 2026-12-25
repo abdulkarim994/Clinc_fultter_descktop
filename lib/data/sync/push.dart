@@ -21,6 +21,7 @@ import 'entities.dart';
 import 'merge/descriptors.dart' show splitSyncColumns;
 import 'merge/shadow_store.dart' show setShadow;
 import 'transport.dart';
+import 'appointment_note_cas_queue.dart';
 import '../db/local_tiers.dart';
 
 const batchLimit = 200;
@@ -196,6 +197,105 @@ class PushResult {
   final int notApplied;
 }
 
+/// A QA note edit is serviced in its own push batch. Its durable marker is
+/// never consumed by apply_changes, even on conflict or unsupported protocol.
+Future<PushResult?> _pushAppointmentCas(
+  SyncContext ctx,
+  Set<Object?> quarantined,
+  bool Function(String entity, Row row)? eligible,
+) async {
+  final owner = ctx.db.getOwnerUid();
+  if (owner == null) return null;
+  final pending = ctx.db.query(
+    'SELECT key,value FROM sync_meta WHERE user_id=? AND key LIKE ? ORDER BY updated_at,key',
+    [owner, '$appointmentCasPrefix%'],
+  );
+  for (final saved in pending) {
+    final key = '${saved['key']}';
+    AppointmentNoteCasIntent request;
+    try {
+      request = AppointmentNoteCasIntent.decode(jsonDecode('${saved['value']}'));
+    } catch (_) {
+      // Malformed marker stays in place; ordinary push still excludes its key.
+      continue;
+    }
+    if (request.ownerUid != owner ||
+        key != appointmentCasKey(owner, request.appointmentId)) continue;
+    final rowKey = _keyOf('appointments', request.appointmentId);
+    if (quarantined.contains(rowKey)) continue;
+    final local = getRowRaw(ctx.db, 'appointments', request.appointmentId);
+    if (local != null && eligible != null && !eligible('appointments', local)) {
+      continue;
+    }
+
+    PushResult reject() {
+      if (!ctx.isStaleEpoch) {
+        final q = getMetaJson<List>(ctx.db, quarantineKey, const []).toSet()
+          ..add(rowKey);
+        setMetaJson(ctx.db, quarantineKey, q.toList());
+      }
+      // Preserve the note intent and local dirty row for explicit conflict
+      // resolution; a generic repair cannot turn it into a broad row push.
+      return const PushResult(pushed:0,failed:1,attempted:1,hasMore:true);
+    }
+
+    bool sameLocal(Row? row) => row != null &&
+        row['owner_uid'] == owner &&
+        row['patient_id'] == request.patientId &&
+        row['clinic_id'] == request.clinicId &&
+        row['_hlc'] == request.newHlc &&
+        jsNumber(row['_deleted']) != 1 &&
+        '${row['notes'] ?? ''}' == request.notes;
+    final transport = ctx.transport;
+    if (!sameLocal(local) || jsNumber(local?['_dirty']) != 1 ||
+        transport is! AppointmentNoteCasTransport) {
+      return reject();
+    }
+
+    final AppointmentNoteCasAck ack;
+    try {
+      ack = await (transport as AppointmentNoteCasTransport)
+          .applyAppointmentNoteCas(request);
+    } on MembershipRevokedException {
+      rethrow;
+    } catch (error) {
+      // Do not include a note or HTTP response in diagnostics. A temporary
+      // transport failure stays pending for the next regular sync; a semantic
+      // rejection/absent protocol is quarantined with the intent intact.
+      if (_isTransient(error)) {
+        return const PushResult(pushed:0,failed:1,attempted:1,hasMore:false);
+      }
+      return reject();
+    }
+    if (ctx.isStaleEpoch || ctx.db.getOwnerUid() != owner) {
+      return const PushResult(pushed:0,failed:0,attempted:1,hasMore:false);
+    }
+    if (ack.conflict || ack.serverSeq == null ||
+        ack.serverSeq! <= request.expectedSeq ||
+        !sameLocal(getRowRaw(ctx.db,'appointments',request.appointmentId))) {
+      return reject();
+    }
+    try {
+      ctx.db.transaction(() {
+        markRowSynced(ctx,'appointments',request.appointmentId,
+            ack.serverSeq,request.newHlc);
+        final committed = getRowRaw(ctx.db,'appointments',request.appointmentId);
+        if (!sameLocal(committed) || jsNumber(committed?['_dirty']) != 0 ||
+            committed?['server_seq'] != ack.serverSeq) {
+          throw StateError('CAS acknowledgment not persisted');
+        }
+        ctx.db.execute('DELETE FROM sync_meta WHERE key=? AND user_id=?',
+            [key,owner]);
+      });
+    } catch (_) {
+      // Server receipt supports an idempotent retry; don't clear the intent.
+      return reject();
+    }
+    return const PushResult(pushed:1,failed:0,attempted:1,hasMore:true);
+  }
+  return null;
+}
+
 /// Drain dirty rows to the server once.
 Future<PushResult> pushOnce(SyncContext ctx, {
   bool Function(String entity, Row row)? eligible,
@@ -207,12 +307,38 @@ Future<PushResult> pushOnce(SyncContext ctx, {
   }
   final quarantined =
       getMetaJson<List>(ctx.db, quarantineKey, const []).toSet();
+  final owner = ctx.db.getOwnerUid();
+  final casKeys = {
+    for (final r in ctx.db.query('SELECT key FROM sync_meta WHERE key LIKE ?',
+        ['$appointmentCasPrefix%'])) '${r['key']}',
+  };
+  if (casKeys.isNotEmpty) {
+    final specialized = await _pushAppointmentCas(ctx,quarantined,eligible);
+    if (specialized != null) return specialized;
+    if (ctx.isStaleEpoch) {
+      return const PushResult(pushed:0,failed:0,attempted:0,hasMore:false);
+    }
+  }
+  final casIds = <String>{};
+  for (final key in casKeys) {
+    try {
+      final scope = jsonDecode(key.substring(appointmentCasPrefix.length));
+      if (scope is List && scope.length == 2 && scope[1] is String) {
+        casIds.add(scope[1] as String);
+      }
+    } catch (_) {/* malformed marker remains stored */}
+  }
 
   // Collect dirty rows across all entities, skipping quarantined ids.
   var candidates = <({String entity, Row row})>[];
   for (final entity in syncEntities) {
     for (final row in getDirtyRows(ctx.db, entity)) {
       if (quarantined.contains(_keyOf(entity, row['id']))) continue;
+      if (entity == 'appointments' &&
+          (casIds.contains('${row['id']}') ||
+           (owner != null && casKeys.contains(appointmentCasKey(owner,'${row['id']}'))))) {
+        continue;
+      }
       // A sparse cycle may push only rows in a freshly reconciled exact scope.
       // Deferred rows stay dirty and are not counted as attempted or failed.
       if (eligible != null && !eligible(entity, row)) continue;

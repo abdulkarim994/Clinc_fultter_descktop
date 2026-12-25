@@ -232,6 +232,9 @@ class _ActiveCachedPatientPaneState extends ConsumerState<ActiveCachedPatientPan
             if (widget.commitBanner == 'appointment')
               const Text('تم حفظ الموعد محلياً؛ راجع حالة مزامنته في السجل.',
                   key: Key('pp-cold-appointment-local-status')),
+            if (widget.commitBanner == 'appointment-note')
+              const Text('تم تعديل الملاحظة محلياً؛ راجع حالة المزامنة الآمنة في السجل.',
+                key: Key('pp-cold-appointment-note-local-status')),
             if (widget.commitBanner == 'review')
               const Text('تم حفظ المراجعة محلياً؛ راجع حالة مزامنتها في السجل.',
                   key: Key('pp-cold-review-committed')),

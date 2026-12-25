@@ -13,6 +13,10 @@ import 'patients_tab.dart' show patientsRevProvider;
 import '../../data/sync/transport.dart';
 import '../../widgets/app_skeleton.dart';
 import '../appointments/cold_appointment_action.dart';
+import '../appointments/cold_appointment_note_action.dart';
+import '../appointments/cold_appointment_note_edit.dart';
+import '../../data/cloud/patient_appointment_edit_preflight.dart';
+import '../../data/sync/appointment_note_cas_queue.dart';
 import '../appointments/cold_appointment_submit.dart';
 import '../records/cold_review_action.dart';
 import '../records/cold_review_submit.dart';
@@ -209,6 +213,15 @@ class _CloudPatientProfileState extends ConsumerState<CloudPatientProfile> {
           _commitBanner = 'review';
         });
       } : null,
+      onAppointmentNoteCommitted: canFirstCommit &&
+          transport is PatientAppointmentEditTransport &&
+          transport is AppointmentNoteCasTransport ? (result) {
+        if (!mounted || !isCurrent()) return;
+        setState(() {
+          _committedSection = ActiveLocalSection.appointments;
+          _commitBanner = 'appointment-note';
+        });
+      } : null,
       onAppointmentCommitted: canFirstCommit ? (result) {
         if (!mounted || !isCurrent()) return;
         setState(() {
@@ -237,6 +250,7 @@ class PatientExactReadOnlyPane extends StatefulWidget {
     required this.financeAllowed,
     required this.isScopeCurrent,
     this.onAppointmentCommitted,
+    this.onAppointmentNoteCommitted,
     this.onReviewCommitted,
   });
   final PatientExactSummaryTransport summaryTransport;
@@ -251,6 +265,7 @@ class PatientExactReadOnlyPane extends StatefulWidget {
   final bool financeAllowed;
   final bool Function() isScopeCurrent;
   final void Function(ColdAppointmentCommit)? onAppointmentCommitted;
+  final void Function(ColdAppointmentNoteCommit)? onAppointmentNoteCommitted;
   final void Function(ColdReviewCommit)? onReviewCommitted;
 
   @override
@@ -427,9 +442,23 @@ class _PatientExactReadOnlyPaneState extends State<PatientExactReadOnlyPane> {
         for (final row in visible)
           Card(
             key: ValueKey('pp-cloud-visit-${row.id}'),
-            child: ListTile(
-              title: Text('${row.payload['service'] ?? row.payload['name'] ?? row.payload['type'] ?? label}'),
-              subtitle: Text('${row.payload['date'] ?? row.payload['created_at'] ?? ''}'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ListTile(
+                  title: Text('${row.payload['service'] ?? row.payload['name'] ?? row.payload['type'] ?? label}'),
+                  subtitle: Text('${row.payload['date'] ?? row.payload['created_at'] ?? ''}'),
+                ),
+                if (_openSection == 'appointments' &&
+                    widget.onAppointmentNoteCommitted != null &&
+                    isColdEditableAppointment(row.payload, widget.actorId))
+                  ColdAppointmentNoteAction(
+                    key: ValueKey((row.id,row.txid)),
+                    actorId: widget.actorId,patientId: widget.patientId,
+                    clinicId: widget.clinicId,row: row,isScopeCurrent: () => _valid,
+                    onCommitted: widget.onAppointmentNoteCommitted!,
+                  ),
+              ],
             ),
           ),
         if (page.next != null)

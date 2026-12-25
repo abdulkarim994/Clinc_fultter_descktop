@@ -23,8 +23,10 @@ import '../sync/retention.dart' show TombstonePurge;
 import '../sync/selective_cache_policy.dart' show CacheRowRevision;
 import '../sync/selective_cache_proof.dart' show requestSelectiveCacheProof;
 import '../sync/transport.dart';
+import '../sync/appointment_note_cas_queue.dart';
 import 'patient_visit_view.dart';
 import 'patient_appointment_preflight.dart';
+import 'patient_appointment_edit_preflight.dart';
 import '../sync/sparse_sync.dart' show SparseSyncTransport, SparseControlUnsupportedException;
 import 'membership_transport.dart'
     show MembershipRevokedException, isMembershipRevokedPayload;
@@ -78,6 +80,8 @@ class SupabaseTransport
         PatientVisitViewTransport,
         PatientExactSummaryTransport,
         PatientAppointmentPreflightTransport,
+        PatientAppointmentEditTransport,
+        AppointmentNoteCasTransport,
         PatientSectionViewTransport,
         ThinPatientDirectoryTransport {
   SupabaseTransport({
@@ -575,6 +579,7 @@ class SupabaseTransport
     PatientSearchCancellation cancellation, {
     String rpcName = 'search_patients_v2',
     Duration? requestTimeout,
+    Uri? readOnlyViewUri,
   }) async {
     final deadline = requestTimeout ?? timeout;
     Future<http.Response> call(String? token) async {
@@ -582,8 +587,8 @@ class SupabaseTransport
       final timedOut = Completer<void>();
       final request =
           http.AbortableRequest(
-              'POST',
-              Uri.parse('$baseUrl/rest/v1/rpc/$rpcName'),
+              readOnlyViewUri == null ? 'POST' : 'GET',
+              readOnlyViewUri ?? Uri.parse('$baseUrl/rest/v1/rpc/$rpcName'),
               abortTrigger: Future.any<void>([
                 cancellation.whenCancelled,
                 timedOut.future,
@@ -594,8 +599,8 @@ class SupabaseTransport
               'Content-Type': 'application/json; charset=utf-8',
               if (token != null && token.isNotEmpty)
                 'Authorization': 'Bearer $token',
-            })
-            ..body = jsonEncode(params);
+            });
+      if (readOnlyViewUri == null) request.body = jsonEncode(params);
       final response = () async {
         final stream = await _http.send(request);
         // Keep consuming the stream so timeout covers both headers and body.
@@ -779,6 +784,70 @@ class SupabaseTransport
       }
       rethrow;
     }
+  }
+
+  @override
+  Future<PatientAppointmentEditProof> fetchExactAppointmentForNotes({
+    required String actorId,
+    required String patientId,
+    required String clinicId,
+    required String appointmentId,
+    required PatientSearchCancellation cancellation,
+  }) async {
+    if ([actorId, patientId, clinicId, appointmentId]
+        .any((id) => id.isEmpty || id != id.trim() || id.length > 256)) {
+      throw const FormatException('Invalid exact appointment query');
+    }
+    // PostgREST reserved filter characters must be quoted before Uri encodes
+    // the query. The fixed equality operators and keys are never user input.
+    String eq(String value) =>
+        'eq."${value.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"';
+    final uri = Uri.parse('$baseUrl/rest/v1/member_sync_rows').replace(
+      queryParameters: {
+        'select': 'user_id,entity,id,clinic_id,payload,_hlc,_deleted,_origin,server_seq,txid',
+        'user_id': eq(actorId),
+        'entity': 'eq.appointments',
+        'id': eq(appointmentId),
+        'clinic_id': eq(clinicId),
+        'payload->>patient_id': eq(patientId),
+        '_deleted': 'eq.false',
+        'limit': '2',
+      },
+    );
+    try {
+      final data = await _searchRpc(const {}, cancellation,
+          requestTimeout: patientViewRequestTimeout, readOnlyViewUri: uri);
+      _checkSearchActive(cancellation);
+      return PatientAppointmentEditProof.decode(data, actorId: actorId,
+          patientId: patientId, clinicId: clinicId, appointmentId: appointmentId);
+    } on http.RequestAbortedException {
+      rethrow;
+    } on http.ClientException {
+      throw const PatientViewTransientException();
+    } on TransportException catch (error) {
+      if (const {408, 429, 500, 502, 503, 504}.contains(error.statusCode)) {
+        throw const PatientViewTransientException();
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<bool> verifyAppointmentNoteCasProtocol(
+      String actorId, PatientSearchCancellation cancellation) async {
+    final data = await _searchRpc(const {}, cancellation,
+        rpcName: 'qa_appointment_note_cas_capability_v1',
+        requestTimeout: patientViewRequestTimeout);
+    _checkSearchActive(cancellation);
+    return data is Map && data['protocol']==1 && data['actor']==actorId &&
+        data['mutation']=='exact_appointment_note_cas';
+  }
+
+  @override
+  Future<AppointmentNoteCasAck> applyAppointmentNoteCas(
+      AppointmentNoteCasIntent request) async {
+    final data = await _rpc('qa_patch_appointment_note_v1', request.rpcParameters());
+    return AppointmentNoteCasAck.decode(data, request);
   }
 
   /// م475 — المرضى النشطون بصفحة (`list_active_patients`). فارغةٌ عند أيِّ فشل.
