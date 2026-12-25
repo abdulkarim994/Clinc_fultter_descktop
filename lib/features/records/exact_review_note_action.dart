@@ -163,7 +163,7 @@ class _ExactReviewNoteActionState extends ConsumerState<ExactReviewNoteAction>{
       return noteText ?? const SizedBox.shrink();
     }
     return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      if (noteText != null) noteText,
+      ?noteText,
       TextButton(key:ValueKey('pp-review-note-edit-${widget.recordId}'),
         onPressed:_request!=null||_opening||_draft!=null?null:()=>unawaited(_open()),
         child:Text(_request==null?'تعديل ملاحظة المراجعة':'جارٍ حفظ الملاحظة…')),
