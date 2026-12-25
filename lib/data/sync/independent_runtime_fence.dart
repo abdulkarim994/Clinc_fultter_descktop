@@ -3,7 +3,6 @@
 /// coverage by itself. Open-work tokens are priority over maintenance: they
 /// immediately invalidate an existing lease, not block the user.
 library;
-import 'dart:collection';
 import '../db/local_db.dart';
 import 'account_epoch.dart';
 
@@ -48,7 +47,7 @@ class IndependentMaintenanceRuntime {
   static IndependentMaintenanceRuntime of(LocalDb db)=>_registry[db]??=IndependentMaintenanceRuntime._(db);
   final LocalDb db;
   final _activities=<Object>{};
-  final _drained=LinkedHashMap<String,_Drained>();
+  final _drained=<String,_Drained>{};
   Object? _lease;
   int _revision=0;
   static const _drainCap=128;
