@@ -5,6 +5,7 @@
 /// readers are not such a host. This is not general clinical/cache cleanup.
 library;
 
+import 'review_note_protection.dart' show hasUnresolvedReviewNotes;
 import 'dart:async';
 import 'dart:convert';
 
@@ -79,6 +80,7 @@ class SelectiveAppointmentEviction {
       return _block('scope_or_window_not_drained');
     }
     // Unknown runtime visibility/lock state is not permission to delete.
+    if (hasUnresolvedReviewNotes(db)) return _block('review_note_pending');
     final runtime = runtimeProtections();
     if (runtime == null || runtime.isNotEmpty) {
       return _block('runtime_protected_or_unknown');

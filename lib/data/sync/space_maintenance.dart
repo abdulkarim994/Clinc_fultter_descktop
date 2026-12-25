@@ -52,6 +52,7 @@ import 'db_sync.dart' show getMetaJson, getMetaValue;
 import 'engine.dart' show SyncEngine;
 import 'pull.dart' show archiveHorizonKey, mergePageInBatches;
 import 'push.dart' show quarantineKey;
+import 'review_note_protection.dart' show hasUnresolvedReviewNotes;
 import 'tier_lifecycle.dart' show localEvictEnabled;
 import 'transport.dart' show MonthFetchTransport, PullRow;
 
@@ -255,6 +256,7 @@ Future<EvictReport> evictLocalWindow(
   if (!localEvictEnabled(cfg)) return kEvictNone;
   // ٢) مزامنةٌ مكتملةٌ في هذه الجلسة.
   if (!syncedThisSession) return _stop('not_synced');
+  if (hasUnresolvedReviewNotes(db)) return _stop('pending');
 
   bool online() {
     try {
@@ -344,6 +346,7 @@ int _evictBatch(
   required List<String> ids,
   required Set<String> monthsOut,
 }) {
+  if (hasUnresolvedReviewNotes(db)) throw StateError('Review note pending');
   // إعادةُ الفحص: صفٌّ تغيّر منذ الاختيار (عُدّل، رُبط بدين، حُجر…) يسقط هنا.
   final q = _eligCte(db, cutoff: cutoff, onlyIds: ids);
   final rows = db.query('${q.sql}SELECT id, m FROM elig', q.params);

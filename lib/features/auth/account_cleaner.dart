@@ -40,6 +40,7 @@ import '../../data/sync/error_push.dart' show kErrorPushMarkerKey;
 import '../../data/sync/push.dart' show quarantineKey;
 import '../../data/sync/sparse_write_conflicts.dart'
     show sparseWriteConflictPrefix,sparseWriteConflictMarkerKey;
+import '../../data/sync/review_note_protection.dart';
 import '../../data/sync/exact_clinical_note_queue.dart'
     show clinicalNotePendingPrefix, clinicalNoteBlockedPrefix, clinicalNoteReceiptPrefix;
 import '../../data/sync/appointment_note_cas_queue.dart'
@@ -164,10 +165,13 @@ void purgeClinicPermissionData(
       "DELETE FROM sync_meta WHERE key NOT LIKE 'membership.%' "
       "AND key NOT LIKE 'auth.%' AND key NOT LIKE ? AND key NOT LIKE ? "
       "AND key NOT LIKE ? AND key NOT LIKE 'sync.selective.admission.v1.%' "
+      "AND key NOT LIKE ? AND key NOT LIKE ? AND key NOT LIKE ? "
       "AND key NOT LIKE ? AND key NOT LIKE ? AND key NOT LIKE ? AND key <> ?",
       ['$appointmentCasPrefix%', '$appointmentCasReceiptPrefix%',
         '$sparseWriteConflictPrefix%', '$clinicalNotePendingPrefix%',
-        '$clinicalNoteBlockedPrefix%', '$clinicalNoteReceiptPrefix%', kErrorPushMarkerKey],
+        '$clinicalNoteBlockedPrefix%', '$clinicalNoteReceiptPrefix%',
+        '$reviewNotePendingPrefix%', '$reviewNoteBlockedPrefix%', '$reviewNoteReceiptPrefix%',
+        kErrorPushMarkerKey],
     );
     db.execute(
       "DELETE FROM metadata WHERE key LIKE 'sync.%' OR key LIKE 'xray.%' "
@@ -315,6 +319,18 @@ PendingCounts _count(LocalDb db, bool Function(Row row) include) {
         }
       }
     }
+  }
+  // Review overlays are actual unacknowledged clinical writes even though
+  // canonical financial records remain clean. Never silently wipe them.
+  for(final prefix in [reviewNotePendingPrefix,reviewNoteBlockedPrefix]){
+    for(final item in db.query('SELECT user_id FROM sync_meta WHERE key LIKE ?',['$prefix%'])){
+      if(include({'owner_uid':item['user_id']})){
+        if(prefix==reviewNotePendingPrefix){dirty++;}else{quarantined++;}
+      }
+    }
+    // Unexpected metadata location has unknown owner: fail closed.
+    quarantined+=db.queryFirst('SELECT count(*) n FROM metadata WHERE key LIKE ?',
+      ['$prefix%'])?['n'] as int? ??0;
   }
   var uploads = 0;
   try {

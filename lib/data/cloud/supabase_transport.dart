@@ -27,6 +27,7 @@ import '../sync/appointment_note_cas_queue.dart';
 import 'patient_visit_view.dart';
 import 'patient_appointment_preflight.dart';
 import 'exact_clinical_notes.dart';
+import 'exact_review_note.dart';
 import 'patient_appointment_edit_preflight.dart';
 import '../sync/sparse_sync.dart' show SparseSyncTransport, SparseControlUnsupportedException;
 import '../sync/selective_sync_admission.dart';
@@ -86,6 +87,7 @@ class SupabaseTransport
         PatientAppointmentEditTransport,
         AppointmentNoteCasTransport,
         ExactClinicalNoteTransport,
+        ExactReviewNoteTransport,
         PatientSectionViewTransport,
         ScopedPatientSearchTransport,
         ExactDebtPatientDirectoryTransport,
@@ -981,6 +983,33 @@ class SupabaseTransport
       }
       rethrow;
     }
+  }
+
+  @override
+  Future<ExactReviewNoteProof> fetchExactReviewNote({
+    required String actor,required String patient,required String clinic,
+    required String record,required PatientSearchCancellation cancellation,
+  })async{
+    try{
+      final data=await _searchRpc({'p_actor_id':actor,'p_patient_id':patient,
+        'p_clinic_id':clinic,'p_record_id':record},cancellation,
+        rpcName:'qa_fetch_exact_review_note_v1',requestTimeout:patientViewRequestTimeout);
+      _checkSearchActive(cancellation);
+      return ExactReviewNoteProof.decode(data,actor:actor,patient:patient,clinic:clinic,recordId:record);
+    }on http.RequestAbortedException{rethrow;}
+    on http.ClientException{throw const PatientViewTransientException();}
+    on TransportException catch(error){
+      if(const {408,429,500,502,503,504}.contains(error.statusCode)){
+        throw const PatientViewTransientException();
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<ExactReviewNoteAck> patchExactReviewNote(ExactReviewNoteIntent intent)async{
+    final data=await _rpc('qa_patch_exact_review_note_v1',intent.rpcParameters());
+    return ExactReviewNoteAck.decode(data,intent);
   }
 
   /// م475 — المرضى النشطون بصفحة (`list_active_patients`). فارغةٌ عند أيِّ فشل.

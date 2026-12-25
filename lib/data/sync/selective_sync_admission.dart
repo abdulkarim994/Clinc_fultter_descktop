@@ -5,6 +5,7 @@ library;
 import '../db/local_db.dart';
 import 'pull.dart' show cursorKey, pullResumeKey;
 import 'appointment_note_cas_queue.dart' show appointmentCasPrefix;
+import 'review_note_protection.dart' show hasUnresolvedReviewNotes;
 
 const selectiveOwnerPreviewContract = 'owner_single_clinic_preview_v1';
 const _markerPrefix = 'sync.selective.admission.v1.';
@@ -59,6 +60,7 @@ bool _validPriorAdmission(LocalDb db, String owner) {
 }
 
 bool _newReplica(LocalDb db, bool Function() pendingClean) {
+  if (hasUnresolvedReviewNotes(db)) return false;
   // A positive/global/partially drained legacy cursor and any pre-existing
   // canonical rows indicate an installed replica requiring a real migration
   // plan, not a covert mode switch. Retain the established legacy path.

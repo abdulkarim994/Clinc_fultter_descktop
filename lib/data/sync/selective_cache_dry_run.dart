@@ -7,6 +7,7 @@
 /// deletion. It deliberately cannot mutate a row, queue, cursor, or attachment.
 library;
 
+import 'review_note_protection.dart' show hasUnresolvedReviewNotes;
 import 'dart:convert';
 
 import '../db/active_patient_cache.dart';
@@ -194,6 +195,9 @@ class SelectiveCacheDryRun {
 
     // Queue rows and file uploads do not always carry an exact patient ID.
     // Conservatively block any outstanding work (including legacy/null owner).
+    if (hasUnresolvedReviewNotes(db)) {
+      inventory.protections.add(CacheProtection.pendingWrite);
+    }
     if (exists("SELECT 1 FROM sync_queue WHERE IFNULL(status,'pending') <> 'done' LIMIT 1")) {
       inventory.protections.add(CacheProtection.pendingWrite);
     }

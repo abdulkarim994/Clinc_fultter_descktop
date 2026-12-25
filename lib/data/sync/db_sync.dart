@@ -83,6 +83,8 @@ bool isExactTemporaryXrayRow(Row row) =>
 /// unsent image changes. Metadata push may omit local-only image operations.
 List<Row> getDirtyRows(LocalDb db, String table, {
   bool forMetadataPush = false,
+  Set<String> protectedReviewRecords = const {},
+  bool holdAllReviewRecords = false,
 }) {
   List<Row> rows;
   try {
@@ -96,6 +98,11 @@ List<Row> getDirtyRows(LocalDb db, String table, {
   for (final r in rows) {
     final merged = mergeRow(r)!;
     if (!isDirty(merged)) continue;
+    if (forMetadataPush && table == 'records' &&
+        (holdAllReviewRecords || protectedReviewRecords.contains(r['id']) ||
+         protectedReviewRecords.contains(merged['id']))) {
+      continue;
+    }
     // Check authoritative columns BEFORE considering blob aliases, as well
     // as the merged wire row. An old/malformed JSON alias cannot bypass it.
     if (forMetadataPush && table == 'xrays' &&

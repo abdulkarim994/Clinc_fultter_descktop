@@ -6,6 +6,7 @@ import '../db/active_patient_cache.dart';
 import '../db/local_db.dart';
 import 'context.dart';
 import 'entities.dart';
+import 'review_note_protection.dart' show hasUnresolvedReviewNotes;
 import 'independent_appointment_snapshot.dart';
 import 'independent_runtime_fence.dart';
 import 'selective_cache_dry_run.dart' show CacheProofReader;
@@ -35,6 +36,7 @@ class IndependentAppointmentCleanup {
         !context.isOnline() || !isIdle() || !isDrained(sparse)) {
       return null;
     }
+    if (hasUnresolvedReviewNotes(db)) return null;
     final protections=runtime();
     if (protections==null || protections.isNotEmpty) return null;
     final scope=(owner:sparse.ownerUid,clinic:sparse.clinicId!,patient:sparse.patientId!,generation:sparse.generation!);
