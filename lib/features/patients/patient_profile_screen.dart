@@ -755,13 +755,17 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     final state = ref.read(membershipProvider);
     final member = state.membership;
     if (_cloudActorAtOpen == null || member == null || !member.active ||
-        state.locked || !ref.read(clinicMutationAllowedProvider)) return true;
+        state.locked || !ref.read(clinicMutationAllowedProvider)) {
+      return true;
+    }
     // An active marker is not proof of completeness. It permits existing
     // local editing only if the exact registry row is also already present.
     final repos = ref.read(reposProvider);
     if (!ActivePatientCache(repos.db).isActive(
       clinicId: widget.clinic, patientId: widget.patientId,
-    )) return true;
+    )) {
+      return true;
+    }
     final row = repos.patients.getById(widget.patientId);
     return row == null || '${row['id'] ?? ''}' != widget.patientId;
   }

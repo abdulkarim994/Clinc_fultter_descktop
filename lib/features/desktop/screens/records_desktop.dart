@@ -244,7 +244,9 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final scope = _liveScope();
     if (!scope.isValid || !scope.permitsClinic(target.clinic) ||
         (_clinicFilter != null && _clinicFilter != target.clinic) ||
-        target.patientId.trim().isEmpty) return;
+        target.patientId.trim().isEmpty) {
+      return;
+    }
     setState(() {
       _selectedAgg = PatientAgg(target.name, target.clinic, '', '');
       _thinSelectionScope = scope;

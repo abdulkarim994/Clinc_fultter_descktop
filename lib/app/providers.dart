@@ -933,7 +933,9 @@ final coldArchiveProvider = Provider<ColdArchive?>((ref) {
   final remote = ref.watch(r2ClientProvider);
   final transport = ref.watch(transportProvider);
   if (ref.watch(sparseReplicationProvider) ||
-      remote == null || transport is! ArchiveTransport) return null;
+      remote == null || transport is! ArchiveTransport) {
+    return null;
+  }
   return ColdArchive(
     ctx: ref.watch(syncContextProvider),
     remote: remote,

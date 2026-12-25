@@ -33,9 +33,11 @@ class _Membership extends MembershipController {
 }
 
 class _PreviewServer extends FakeSyncServer
-    implements PatientExactSummaryTransport, PatientVisitViewTransport {
+    implements PatientExactSummaryTransport, PatientVisitViewTransport,
+        PatientSectionViewTransport {
   int summaries = 0;
   int visits = 0;
+  final sectionCalls = <PatientViewSection>[];
   final pending = Completer<PatientVisitViewPage>();
   PatientSearchCancellation? visitCancel;
 
@@ -69,6 +71,25 @@ class _PreviewServer extends FakeSyncServer
     visitCancel=cancellation;
     return pending.future;
   }
+  @override
+  Future<PatientVisitViewPage> fetchPatientSectionView({
+    required PatientViewSection section,
+    required String patientId,
+    required String tenantId,
+    String? clinicId,
+    PatientVisitViewCursor? after,
+    int limit = 20,
+    required PatientSearchCancellation cancellation,
+  }) async {
+    sectionCalls.add(section);
+    expect(patientId, 'p');
+    expect(limit, 20);
+    return PatientVisitViewPage(rows: const [
+      PatientVisitViewRow(id: 'a', txid: 1, deleted: false,
+          payload: {'date': '2026-01-01'}),
+    ], next: null, hasUnlinkedNameMatches: false);
+  }
+
 }
 
 void main() {
@@ -106,6 +127,7 @@ void main() {
     await tester.pump();
     expect(server.summaries,1);
     expect(server.visits,0);
+    expect(server.sectionCalls,isEmpty);
     expect(find.byKey(const Key('pp-cloud-view-only')),findsOneWidget);
     expect(find.byKey(const Key('pp-cloud-money-not-final')),findsOneWidget);
     expect(find.text('المدفوع المرتبط بالمعرّف: 100.50'),findsOneWidget);
@@ -126,6 +148,12 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('pp-cloud-visit-r')),findsNothing);
     expect(fixture.repos.records.getById('r'),isNull);
+    await tester.tap(find.text('المواعيد'));
+    await tester.pump();
+    await tester.pump();
+    expect(server.sectionCalls,[PatientViewSection.appointments]);
+    expect(server.visits,1);
+    expect(fixture.repos.appointments.getById('a'),isNull);
     expect(fixture.repos.patientReads.revision,before);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);
