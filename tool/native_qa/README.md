@@ -50,7 +50,9 @@ export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 sdkmanager --sdk_root="$ANDROID_HOME" --install "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
 echo no | avdmanager create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2
-emulator -avd clinic_qa -port 5554 -wipe-data -no-snapshot
+# Local emulator start (same supported rendering/CPU flags as CI):
+emulator -accel-check
+emulator -avd clinic_qa -port 5554 -wipe-data -no-snapshot -gpu software -accel on
 # In a separate terminal after boot:
 adb -s emulator-5554 shell cmd connectivity airplane-mode enable
 adb -s emulator-5554 shell svc wifi disable
@@ -112,3 +114,11 @@ remain mandatory; timing and RSS have no pass/fail threshold. These are
 synthetic native observations, not HTTP bandwidth, production before/after
 comparison, or latency guarantees. No patient identifiers or payload content
 are logged.
+
+
+CI startup uses an explicit process watchdog (`tool/native_qa/start_android_emulator.sh`):
+it starts ADB first, checks KVM acceleration, uses the supported software
+GPU backend instead of deprecated `swiftshader_indirect`, rejects early
+process exits, limits boot to 300 seconds, and prints emulator stderr on
+failure. It does not retry automatically or disable CPU acceleration.
+Official options: https://developer.android.com/studio/run/emulator-acceleration

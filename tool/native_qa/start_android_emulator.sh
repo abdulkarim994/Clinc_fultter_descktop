@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Boot only the fresh synthetic clinic_qa AVD on an isolated CI runner.
+# Official options: https://developer.android.com/studio/run/emulator-acceleration
+set -euo pipefail
+
+: "${ANDROID_HOME:?Android SDK root required}"
+: "${RUNNER_TEMP:?isolated runner temp directory required}"
+emulator="$ANDROID_HOME/emulator/emulator"
+adb="$ANDROID_HOME/platform-tools/adb"
+log="$RUNNER_TEMP/emulator.log"
+pid_file="$RUNNER_TEMP/clinic-qa-emulator.pid"
+boot_timeout="${QA_EMULATOR_BOOT_TIMEOUT_SECONDS:-300}"
+[[ "$boot_timeout" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Invalid boot timeout"; exit 1; }
+
+test -x "$emulator"
+test -x "$adb"
+"$emulator" -version
+"$emulator" -accel-check
+"$emulator" -list-avds | grep -Fx clinic_qa
+"$adb" start-server
+
+# A watchdog distinguishes an exited emulator (immediate failure + stderr)
+# from slow boot (bounded wait). Do not retry with weaker isolation/acceleration.
+pid=""
+cleanup_failure() {
+  rc=$?
+  if (( rc != 0 )); then
+    echo "::group::Synthetic emulator startup log"
+    if [[ -f "$log" ]]; then tail -n 200 "$log"; fi
+    "$adb" devices -l || true
+    echo "::endgroup::"
+    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
+  fi
+}
+trap cleanup_failure EXIT
+
+# swiftshader_indirect is deprecated since emulator 36.4.9. Android's
+# recommended software graphics mode supports headless hosts without a GPU.
+# VM CPU acceleration remains on, with KVM checked before launch.
+nohup "$emulator" -avd clinic_qa -port 5554 -no-window -no-audio \
+  -no-boot-anim -no-snapshot -wipe-data -gpu software -accel on \
+  -memory 2048 -cores 2 -verbose > "$log" 2>&1 &
+pid=$!
+printf '%s\n' "$pid" > "$pid_file"
+deadline=$((SECONDS + boot_timeout))
+state=""
+while (( SECONDS < deadline )); do
+  if ! kill -0 "$pid" 2>/dev/null || [[ "$(ps -o stat= -p "$pid" | tr -d ' ' || true)" == Z* ]]; then
+    if wait "$pid"; then code=0; else code=$?; fi
+    echo "::error::Emulator exited before Android boot (exit $code)"
+    exit 1
+  fi
+  state="$(timeout 5 "$adb" -s emulator-5554 get-state 2>/dev/null || true)"
+  if [[ "$state" == device ]]; then
+    boot="$(timeout 5 "$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+    if [[ "$boot" == 1 ]]; then
+      # Only run on the fresh synthetic AVD, with network radios disabled.
+      "$adb" -s emulator-5554 shell input keyevent 82
+      "$adb" -s emulator-5554 shell cmd connectivity airplane-mode enable
+      "$adb" -s emulator-5554 shell svc wifi disable
+      "$adb" -s emulator-5554 shell svc data disable
+      echo "Synthetic Android emulator boot complete (PID $pid)"
+      exit 0
+    fi
+  fi
+  sleep 3
+done
+echo "::error::Synthetic emulator did not finish boot within ${boot_timeout}s (ADB state: ${state:-unavailable})"
+exit 1

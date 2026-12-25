@@ -83,20 +83,23 @@ jobs:
         run: |
           test -e /dev/kvm
           sudo chown "$(id -u):$(id -g)" /dev/kvm
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
           "$ANDROID_CMDLINE_TOOLS/sdkmanager" --sdk_root="$ANDROID_HOME" --install "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
           test -x "$ANDROID_HOME/platform-tools/adb"
           test -x "$ANDROID_HOME/emulator/emulator"
           "$ANDROID_HOME/platform-tools/adb" version
           echo no | "$ANDROID_CMDLINE_TOOLS/avdmanager" create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2
-          nohup "$ANDROID_HOME/emulator/emulator" -avd clinic_qa -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          timeout 180 adb -s emulator-5554 wait-for-device
-          timeout 300 bash -c 'until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
-          adb -s emulator-5554 shell input keyevent 82
-          adb -s emulator-5554 shell cmd connectivity airplane-mode enable
-          adb -s emulator-5554 shell svc wifi disable
-          adb -s emulator-5554 shell svc data disable
+          bash tool/native_qa/start_android_emulator.sh
       - name: Run Android device-hosted integration tests
         run: flutter test integration_test/native_clinic_qa_test.dart -d emulator-5554 --reporter expanded
+      - name: Print emulator diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/emulator.log" ]]; then
+            tail -n 200 "$RUNNER_TEMP/emulator.log"
+          fi
       - name: Stop emulator
         if: always()
         run: |

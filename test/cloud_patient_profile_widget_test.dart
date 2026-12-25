@@ -34,14 +34,62 @@ class _Membership extends MembershipController {
   ));
 }
 
+typedef _SummaryScope = (String, String, String, String);
+typedef _PageScope = (String, String, String?, PatientVisitViewCursor?, int);
+typedef _RegistryScope = (String, String, String);
+
+const _expectedSummaryScope = (
+  Phase3PatientFixture.owner, Phase3PatientFixture.owner,
+  'p', Phase3PatientFixture.clinic,
+);
+const _PageScope _expectedPageScope = (
+  'p', Phase3PatientFixture.owner, Phase3PatientFixture.clinic, null, 20,
+);
+const _expectedRegistryScope = (
+  Phase3PatientFixture.owner, 'p', Phase3PatientFixture.clinic,
+);
+
 class _PreviewServer extends FakeSyncServer
     implements PatientExactSummaryTransport, PatientVisitViewTransport,
         PatientSectionViewTransport {
   int summaries = 0;
+  int summaryResponses = 0;
   int visits = 0;
+  int invalidScopes = 0;
+  final summaryScopes = <_SummaryScope>[];
+  final visitScopes = <_PageScope>[];
+  final sectionScopes = <_PageScope>[];
   final sectionCalls = <PatientViewSection>[];
   final pending = Completer<PatientVisitViewPage>();
   PatientSearchCancellation? visitCancel;
+
+  // App callbacks in a real device binding can run outside the guarded test
+  // zone during pumpWidget/tap. flutter_test.expect performs an async-test
+  // guard check even when the matcher is correct; a thrown guard error
+  // would be caught by the application's ordinary network error handler.
+  // Record arguments and enforce scope with plain Dart here, then assert the
+  // exact captured arguments in the TEST body after the callback finishes.
+  void validateScope(bool matches) {
+    if (!matches) {
+      invalidScopes++;
+      throw StateError('Synthetic preview request scope mismatch');
+    }
+  }
+
+  void assertScopes() {
+    expect(invalidScopes, 0);
+    expect(summaryScopes, everyElement(_expectedSummaryScope));
+    expect(visitScopes, everyElement(_expectedPageScope));
+    expect(sectionScopes, everyElement(_expectedPageScope));
+  }
+
+  Map<String, Object?> get diagnostics => {
+    'summary_calls': summaries,
+    'summary_responses': summaryResponses,
+    'visit_calls': visits,
+    'section_calls': sectionCalls.length,
+    'invalid_scopes': invalidScopes,
+  };
 
   void finishPending() {
     visitCancel?.cancel();
@@ -58,10 +106,10 @@ class _PreviewServer extends FakeSyncServer
     required String clinicId, required PatientSearchCancellation cancellation,
   }) async {
     summaries++;
-    expect(actorId,Phase3PatientFixture.owner);
-    expect(tenantId,Phase3PatientFixture.owner);
-    expect(patientId,'p');
-    expect(clinicId,Phase3PatientFixture.clinic);
+    final scope = (actorId, tenantId, patientId, clinicId);
+    summaryScopes.add(scope);
+    validateScope(scope == _expectedSummaryScope);
+    summaryResponses++;
     return const PatientExactSummary(
       id:'p',name:'Synthetic Target',phone:'',fileCode:'F-1',
       exactVisibleVisitCount:2,exactVisibleRecordCount:2,hasUnlinkedNameMatches:true,
@@ -76,12 +124,13 @@ class _PreviewServer extends FakeSyncServer
     required PatientSearchCancellation cancellation,
   }) {
     visits++;
-    expect(patientId,'p');
-    expect(clinicId,Phase3PatientFixture.clinic);
-    expect(limit,20);
+    final scope = (patientId, tenantId, clinicId, after, limit);
+    visitScopes.add(scope);
+    validateScope(scope == _expectedPageScope);
     visitCancel=cancellation;
     return pending.future;
   }
+
   @override
   Future<PatientVisitViewPage> fetchPatientSectionView({
     required PatientViewSection section,
@@ -93,20 +142,34 @@ class _PreviewServer extends FakeSyncServer
     required PatientSearchCancellation cancellation,
   }) async {
     sectionCalls.add(section);
-    expect(patientId, 'p');
-    expect(limit, 20);
+    final scope = (patientId, tenantId, clinicId, after, limit);
+    sectionScopes.add(scope);
+    validateScope(scope == _expectedPageScope);
     return PatientVisitViewPage(rows: const [
       PatientVisitViewRow(id: 'a', txid: 1, deleted: false,
           payload: {'date': '2026-01-01'}),
     ], next: null, hasUnlinkedNameMatches: false);
   }
-
 }
 
 class _AppointmentPreviewServer extends _PreviewServer
     implements PatientAppointmentPreflightTransport {
   int registryReads = 0;
+  final registryScopes = <_RegistryScope>[];
   final waiting = Completer<PatientAppointmentRegistryProof>();
+
+  @override
+  void assertScopes() {
+    super.assertScopes();
+    expect(registryScopes, everyElement(_expectedRegistryScope));
+  }
+
+  @override
+  Map<String, Object?> get diagnostics => {
+    ...super.diagnostics,
+    'registry_calls': registryReads,
+    'registry_completed': waiting.isCompleted,
+  };
 
   @override
   void finishPending() {
@@ -122,11 +185,41 @@ class _AppointmentPreviewServer extends _PreviewServer
     required String clinicId, required PatientSearchCancellation cancellation,
   }) {
     registryReads++;
-    expect(actorId,Phase3PatientFixture.owner);
-    expect(patientId,'p');
-    expect(clinicId,Phase3PatientFixture.clinic);
+    final scope = (actorId, patientId, clinicId);
+    registryScopes.add(scope);
+    validateScope(scope == _expectedRegistryScope);
     return waiting.future;
   }
+}
+
+/// Synthetic-only fixed labels and counters. Never dump the widget tree,
+/// request arguments, exception text, patient fields, or DB contents.
+Map<String, Object?> _profileDiagnostics(_PreviewServer server) {
+  bool has(String key) => find.byKey(Key(key), skipOffstage: false)
+      .evaluate().isNotEmpty;
+  final panes = find.byType(PatientExactReadOnlyPane, skipOffstage: false)
+      .evaluate().toList();
+  bool? scopeCurrent;
+  if (panes.length == 1) {
+    try {
+      scopeCurrent = (panes.single.widget as PatientExactReadOnlyPane)
+          .isScopeCurrent();
+    } catch (_) {
+      scopeCurrent = false;
+    }
+  }
+  return {
+    ...server.diagnostics,
+    'cold_panes': panes.length,
+    'cold_scope_current': scopeCurrent,
+    'unavailable': has('pp-cloud-unavailable'),
+    'stale_account': has('pp-cloud-stale-account'),
+    'summary_skeleton': has('pp-cloud-summary-skeleton'),
+    'summary_error': has('pp-cloud-summary-error'),
+    'money_not_final': has('pp-cloud-money-not-final'),
+    'visits_chip': has('pp-cloud-open-visits'),
+    'active_pane': has('pp-active-cached-pane'),
+  };
 }
 
 // Live device bindings can settle a static skeleton before the asynchronous
@@ -135,16 +228,22 @@ class _AppointmentPreviewServer extends _PreviewServer
 Future<void> _waitFor(
   WidgetTester tester,
   bool Function() ready,
-  String description,
-) async {
+  String description, {
+  _PreviewServer? server,
+}) async {
   for (var i = 0; i < 50 && !ready(); i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
-  expect(ready(), isTrue, reason: description);
+  final reached = ready();
+  final diagnostic = !reached && server != null
+      ? ' | synthetic profile state: ${_profileDiagnostics(server)}' : '';
+  expect(reached, isTrue, reason: '$description$diagnostic');
 }
 
-Future<void> _waitForWidget(WidgetTester tester, Finder finder) =>
-    _waitFor(tester, () => finder.evaluate().isNotEmpty, 'Waiting for $finder');
+Future<void> _waitForWidget(WidgetTester tester, Finder finder, {
+  _PreviewServer? server,
+}) => _waitFor(tester, () => finder.evaluate().isNotEmpty,
+    'Waiting for $finder', server: server);
 
 Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
   await _waitForWidget(tester, finder);
@@ -189,7 +288,8 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
         clinic:Phase3PatientFixture.clinic,
       )),
     ));
-    await _waitForWidget(tester, find.byKey(const Key('pp-cloud-money-not-final')));
+    await _waitForWidget(tester, find.byKey(const Key('pp-cloud-open-visits')), server: server);
+    await _waitForWidget(tester, find.byKey(const Key('pp-cloud-money-not-final')), server: server);
     expect(server.summaries,1);
     expect(server.visits,0);
     expect(server.sectionCalls,isEmpty);
@@ -228,6 +328,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     expect(server.visits,1);
     expect(fixture.repos.appointments.getById('a'),isNull);
     expect(fixture.repos.patientReads.revision,before);
+    server.assertScopes();
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);
   });
@@ -269,7 +370,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
         clinic:Phase3PatientFixture.clinic,
       )),
     ));
-    await _waitForWidget(tester, find.text('المواعيد'));
+    await _waitForWidget(tester, find.text('المواعيد'), server: server);
     await _tapVisible(tester, find.text('المواعيد'));
     final add=find.byKey(const Key('pp-cold-appointment-add'));
     await _waitForWidget(tester, add);
@@ -289,7 +390,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     expect(server.registryReads,0);
     expect(fixture.repos.patients.getById('p'),isNull);
     await _tapVisible(tester, find.byKey(const Key('pp-cold-appointment-confirm')));
-    await _waitFor(tester, () => server.registryReads == 1, 'Appointment registry preflight');
+    await _waitFor(tester, () => server.registryReads == 1, 'Appointment registry preflight', server: server);
     expect(server.registryReads,1);
     expect(fixture.repos.appointments.getAll(),isEmpty);
     expect(ActivePatientCache(fixture.db).isActive(
@@ -306,7 +407,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
         },
       },
     },actorId:Phase3PatientFixture.owner,patientId:'p',clinicId:Phase3PatientFixture.clinic));
-    await _waitForWidget(tester, find.byKey(const Key('pp-active-cached-pane')));
+    await _waitForWidget(tester, find.byKey(const Key('pp-active-cached-pane')), server: server);
     expect(find.byKey(const Key('pp-cloud-view-only')),findsNothing);
     expect(find.byType(CloudPatientProfile),findsOneWidget);
     expect(find.byKey(const Key('pp-active-cached-pane')),findsOneWidget);
@@ -322,6 +423,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     expect(fixture.repos.appointments.getAll().single['_dirty'],1);
     expect(ActivePatientCache(fixture.db).isActive(
       clinicId:Phase3PatientFixture.clinic,patientId:'p'),isTrue);
+    server.assertScopes();
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);
   });
@@ -366,7 +468,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
         clinic:Phase3PatientFixture.clinic,
       )),
     ));
-    await _waitForWidget(tester, find.byKey(const Key('pp-cloud-open-visits')));
+    await _waitForWidget(tester, find.byKey(const Key('pp-cloud-open-visits')), server: server);
     await _tapVisible(tester, find.byKey(const Key('pp-cloud-open-visits')));
     final add=find.byKey(const Key('pp-cold-review-add'));
     await _waitForWidget(tester, add);
@@ -384,7 +486,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     expect(server.registryReads,0);
     expect(fixture.repos.patients.getById('p'),isNull);
     await _tapVisible(tester, find.byKey(const Key('pp-cold-review-confirm')));
-    await _waitFor(tester, () => server.registryReads == 1, 'Review registry preflight');
+    await _waitFor(tester, () => server.registryReads == 1, 'Review registry preflight', server: server);
     expect(server.registryReads,1);
     expect(fixture.repos.records.getAll(),isEmpty);
     expect(ActivePatientCache(fixture.db).isActive(
@@ -401,7 +503,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
         },
       },
     },actorId:Phase3PatientFixture.owner,patientId:'p',clinicId:Phase3PatientFixture.clinic));
-    await _waitForWidget(tester, find.byKey(const Key('pp-active-cached-pane')));
+    await _waitForWidget(tester, find.byKey(const Key('pp-active-cached-pane')), server: server);
     expect(find.byType(CloudPatientProfile),findsOneWidget);
     expect(find.byKey(const Key('pp-cold-review-committed')),findsOneWidget);
     expect(find.byKey(const Key('pp-active-cached-pane')),findsOneWidget);
@@ -425,6 +527,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     await tester.pumpAndSettle(const Duration(milliseconds: 100),
         EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     expect(find.byKey(const Key('pp-cold-review-committed')),findsOneWidget);
+    server.assertScopes();
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);
   });
@@ -504,7 +607,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     await tester.pumpWidget(const SizedBox.shrink());
     final reopenWatch = Stopwatch()..start();
     await mount();
-    await _waitForWidget(tester, find.byKey(const Key('pp-active-cached-pane')));
+    await _waitForWidget(tester, find.byKey(const Key('pp-active-cached-pane')), server: server);
     expect(find.byKey(const Key('pp-active-cached-pane')),findsOneWidget);
     reopenWatch.stop();
     onQaMetric?.call({
@@ -520,6 +623,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     expect(server.summaries,0);
     expect(server.visits,0);
     expect(server.sectionCalls,isEmpty);
+    server.assertScopes();
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);
   });
