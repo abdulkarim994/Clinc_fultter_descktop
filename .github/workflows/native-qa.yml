@@ -112,7 +112,12 @@ jobs:
                 ldd "$binary" | grep -E 'not found|libpulse' || true
             fi
           done
-          echo no | "$ANDROID_CMDLINE_TOOLS/avdmanager" create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2
+          # Give both SDK programs the same explicitly isolated AVD home.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/clinic-qa-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$ANDROID_CMDLINE_TOOLS/avdmanager" create avd --force --name clinic_qa --package "system-images;android-35;google_apis;x86_64" --device pixel_2 --path "$ANDROID_AVD_HOME/clinic_qa.avd"
+          "$ANDROID_CMDLINE_TOOLS/avdmanager" list avd
           bash tool/native_qa/start_android_emulator.sh
       - name: Run Android device-hosted integration tests
         run: flutter test integration_test/native_clinic_qa_test.dart -d emulator-5554 --reporter expanded

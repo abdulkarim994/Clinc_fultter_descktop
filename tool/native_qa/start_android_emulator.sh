@@ -15,8 +15,33 @@ boot_timeout="${QA_EMULATOR_BOOT_TIMEOUT_SECONDS:-300}"
 test -x "$emulator"
 test -x "$adb"
 "$emulator" -version
-"$emulator" -accel-check
-"$emulator" -list-avds | grep -Fx clinic_qa
+
+# SDK 37.3.10 emits a structured acceleration status. Do not let set -e
+# obscure which preflight failed. Require the reported numeric zero AND KVM
+# usable message, even if this SDK returns shell status 1 after the probe.
+# The actual launch additionally requires -accel on (never falls back).
+accel_rc=0
+accel_output="$("$emulator" -accel-check 2>&1)" || accel_rc=$?
+printf '%s\n' "$accel_output"
+echo "Acceleration preflight exit: $accel_rc"
+if (( accel_rc > 1 )) ||
+   ! grep -Eq '^0[[:space:]]*$' <<< "$accel_output" ||
+   ! grep -Eq '^KVM \(version [0-9]+\) is installed and usable\.[[:space:]]*$' <<< "$accel_output"; then
+  echo "::error::KVM acceleration preflight did not prove a usable Linux hypervisor"
+  exit 1
+fi
+
+# avdmanager and the emulator must see the same isolated AVD home. Capture
+# the listing before matching; a failed pipe cannot silently terminate CI.
+list_rc=0
+avds="$("$emulator" -list-avds 2>&1)" || list_rc=$?
+echo "AVD list preflight exit: $list_rc (home: ${ANDROID_AVD_HOME:-default})"
+printf '%s\n' "$avds"
+if (( list_rc != 0 )) ||
+   ! grep -Eq '^[[:space:]]*clinic_qa[[:space:]]*$' <<< "$avds"; then
+  echo "::error::The exact synthetic clinic_qa AVD is not discoverable"
+  exit 1
+fi
 "$adb" start-server
 
 # A watchdog distinguishes an exited emulator (immediate failure + stderr)
