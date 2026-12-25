@@ -203,7 +203,12 @@ Future<ColdAppointmentNoteCommit> confirmAppointmentNoteRebase({
     final saved=db.queryFirst('SELECT value,user_id FROM sync_meta WHERE key=?',[quarantineKey]);
     if(saved!=null){
       final raw=jsonDecode('${saved['value']}');
-      if(raw is! List || (saved['user_id']!=null && saved['user_id']!=old.ownerUid)) {
+      // Legacy generic quarantine metadata is device-scoped: setMetaJson
+      // writes an empty user_id. This is not an explicitly foreign owner.
+      // Exact current owner/row/intent proof above still gates this edit.
+      final quarantineOwner=saved['user_id'];
+      if(raw is! List || (quarantineOwner!=null && quarantineOwner!='' &&
+          quarantineOwner!=old.ownerUid)) {
         throw StateError('Invalid quarantine state');
       }
       db.execute('UPDATE sync_meta SET value=? WHERE key=?',

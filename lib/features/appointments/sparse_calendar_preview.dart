@@ -109,10 +109,10 @@ class _SparseCalendarWeekState extends ConsumerState<_SparseCalendarWeek> {
         'للتعديل افتح ملف المريض.')),
       Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
         IconButton(tooltip: 'الأسبوع السابق', onPressed: () => _go(addDaysYmd(_week,-7)),
-          icon: const Icon(Icons.chevron_right)),
+          icon: const Icon(Icons.chevron_left)),
         Text('$_week – ${addDaysYmd(_week,6)}'),
         IconButton(tooltip: 'الأسبوع التالي', onPressed: () => _go(addDaysYmd(_week,7)),
-          icon: const Icon(Icons.chevron_left)),
+          icon: const Icon(Icons.chevron_right)),
         TextButton(onPressed: () => _go(calendarDate(DateTime.now())), child: const Text('اليوم')),
         IconButton(tooltip: 'انتقل إلى تاريخ', icon: const Icon(Icons.calendar_month),
           onPressed: () async {

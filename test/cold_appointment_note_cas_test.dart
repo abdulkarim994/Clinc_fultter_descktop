@@ -160,7 +160,14 @@ void main(){
     // A generic retry cannot silently rebase the confirmed conflict.
     retryQuarantined(ctx);await pushOnce(ctx);
     expect(server.casCalls,1);expect(getQuarantinedCount(ctx),1);
+    // Generic metadata uses the legacy device-wide empty owner. Preserve
+    // unrelated quarantined entries when rebasing this authenticated record.
+    fixture.db.execute('UPDATE sync_meta SET value=?,user_id=? WHERE key=?',
+        [jsonEncode(['appointments:$appt','records:unrelated']),'',quarantineKey]);
     expect((await rebase(preview)).serverConfirmed,isFalse);
+    final quarantine=fixture.db.queryFirst('SELECT value,user_id FROM sync_meta WHERE key=?',[quarantineKey])!;
+    expect(jsonDecode(quarantine['value'] as String),['records:unrelated']);
+    expect(quarantine['user_id'],'');
     final pending=AppointmentNoteCasIntent.decode(jsonDecode(marker()!['value'] as String));
     expect(pending.mutationId,'edit-rebased');expect(pending.expectedSeq,6);
     expect(pending.expectedTxid,5);expect(pending.notes,next);
@@ -170,6 +177,17 @@ void main(){
     expect(fixture.repos.appointments.getById(appt)?['_dirty'],1);
     expect((await pushOnce(ctx)).pushed,1);expect(server.legacyCalls,0);
     expect(server.notes,next);expect(server.version,7);
+  });
+
+  test('an explicitly foreign quarantine owner fails closed and retains old intent',() async {
+    await conflict();final preview=await compare();final saved=marker()!['value'];
+    fixture.db.execute('UPDATE sync_meta SET user_id=? WHERE key=?',['other-owner',quarantineKey]);
+    await expectLater(rebase(preview),throwsStateError);
+    expect(marker()!['value'],saved);
+    expect(fixture.repos.appointments.getById(appt)?['notes'],next);
+    expect(fixture.repos.appointments.getById(appt)?['_dirty'],1);
+    expect(fixture.db.queryFirst('SELECT key FROM sync_meta WHERE key=?',
+        [appointmentCasReceiptKey(owner,'edit-rebased')]),isNull);
   });
 
   test('unknown/timeout result does not permit a rebase',() async {

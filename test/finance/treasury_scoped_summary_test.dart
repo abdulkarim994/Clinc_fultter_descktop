@@ -160,7 +160,8 @@ void main(){
     ),{'A'},db:g.db);
     expect(tb.records.map((r)=>r['id']).toList(),['a']);
     g.repos.records.upsert({'id':'forged','date':'2027-01-02','clinic_id':'B','clinic':'A'});
-    g.db.execute("UPDATE records SET clinic_id='B', data=json_set(data,'\$.clinic_id','A') WHERE id='forged'");
+    g.db.execute("UPDATE records SET clinic_id='B', data=json_set(coalesce(data,'{}'),'\$.clinic_id','A') WHERE id='forged'");
+    expect(g.db.queryFirst("SELECT clinic_id FROM records WHERE id='forged'")!['clinic_id'],'B');
     final forged=g.repos.records.getById('forged')!;
     expect(forged['clinic_id'],'A'); // historical blob overwrites display column
     expect(treasuryStoredScopeRows(g.db,'records',[forged],{'A'}),isEmpty);

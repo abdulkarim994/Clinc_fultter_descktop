@@ -1021,7 +1021,14 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
       'SELECT value FROM sync_meta WHERE key=?',[markerKey])!['value'] as String));
     expect(replacement.expectedSeq,6);expect(replacement.notes,'synthetic new note');
     expect(server.casCalls,0);
+    // The local transaction schedules HLC persistence on the next macrotask.
+    // Let that actual deferred write and the resulting UI revision settle;
+    // observing the SQL marker alone can precede the FakeAsync timer.
+    await tester.pump(const Duration(milliseconds:100));
+    expect(find.byKey(const ValueKey('pp-active-pending-a')),findsOneWidget);
+    expect(find.byKey(const Key('pp-note-conflict-status')),findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds:1));
     expect(tester.takeException(),isNull);
   });
 

@@ -91,9 +91,9 @@ class _SparseDayState extends ConsumerState<_SparseDay> {
       const Padding(padding:EdgeInsets.symmetric(horizontal:12),child:Text(
           'أعداد الصفوف المنسوبة لهذه العيادة فقط، ولا تمثل عدد المرضى أو الزيارات ولا تشمل التغييرات المحلية أو السجلات القديمة غير المنسوبة.')),
       Wrap(crossAxisAlignment:WrapCrossAlignment.center,children:[
-        IconButton(tooltip:'اليوم السابق',onPressed:()=>_go(addDaysYmd(_day,-1)),icon:const Icon(Icons.chevron_right)),
+        IconButton(tooltip:'اليوم السابق',onPressed:()=>_go(addDaysYmd(_day,-1)),icon:const Icon(Icons.chevron_left)),
         Text(_day,key:const Key('sparse-day-date')),
-        IconButton(tooltip:'اليوم التالي',onPressed:()=>_go(addDaysYmd(_day,1)),icon:const Icon(Icons.chevron_left)),
+        IconButton(tooltip:'اليوم التالي',onPressed:()=>_go(addDaysYmd(_day,1)),icon:const Icon(Icons.chevron_right)),
         TextButton(onPressed:()=>_go(calendarDate(DateTime.now())),child:const Text('اليوم')),
         IconButton(tooltip:'انتقل إلى تاريخ',icon:const Icon(Icons.calendar_month),onPressed:() async {
           final date=await showDatePicker(context:context,initialDate:DateTime.parse(_day),
