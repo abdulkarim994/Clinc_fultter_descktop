@@ -40,6 +40,8 @@ import '../../data/sync/error_push.dart' show kErrorPushMarkerKey;
 import '../../data/sync/push.dart' show quarantineKey;
 import '../../data/sync/sparse_write_conflicts.dart'
     show sparseWriteConflictPrefix,sparseWriteConflictMarkerKey;
+import '../../data/sync/exact_clinical_note_queue.dart'
+    show clinicalNotePendingPrefix, clinicalNoteBlockedPrefix, clinicalNoteReceiptPrefix;
 import '../../data/sync/appointment_note_cas_queue.dart'
     show appointmentCasPrefix, appointmentCasReceiptPrefix, appointmentCasKey;
 import '../../data/cloud/membership_transport.dart' show Membership;
@@ -161,9 +163,11 @@ void purgeClinicPermissionData(
     db.execute(
       "DELETE FROM sync_meta WHERE key NOT LIKE 'membership.%' "
       "AND key NOT LIKE 'auth.%' AND key NOT LIKE ? AND key NOT LIKE ? "
-      "AND key NOT LIKE ? AND key NOT LIKE 'sync.selective.admission.v1.%' AND key <> ?",
+      "AND key NOT LIKE ? AND key NOT LIKE 'sync.selective.admission.v1.%' "
+      "AND key NOT LIKE ? AND key NOT LIKE ? AND key NOT LIKE ? AND key <> ?",
       ['$appointmentCasPrefix%', '$appointmentCasReceiptPrefix%',
-        '$sparseWriteConflictPrefix%', kErrorPushMarkerKey],
+        '$sparseWriteConflictPrefix%', '$clinicalNotePendingPrefix%',
+        '$clinicalNoteBlockedPrefix%', '$clinicalNoteReceiptPrefix%', kErrorPushMarkerKey],
     );
     db.execute(
       "DELETE FROM metadata WHERE key LIKE 'sync.%' OR key LIKE 'xray.%' "
@@ -297,6 +301,19 @@ PendingCounts _count(LocalDb db, bool Function(Row row) include) {
     if (!countedSparse.contains(marker.key) &&
         include({'owner_uid':marker.value})) {
       quarantined++;
+    }
+  }
+  // Unsent note bodies are durable local-only writes, even if a membership
+  // projection removed the canonical registry. They must block clean sign-out.
+  for(final prefix in [clinicalNotePendingPrefix,clinicalNoteBlockedPrefix]){
+    for(final item in db.query('SELECT user_id FROM sync_meta WHERE key LIKE ?',['$prefix%'])){
+      if(include({'owner_uid':item['user_id']})){
+        if(prefix==clinicalNotePendingPrefix){
+          dirty++;
+        }else{
+          quarantined++;
+        }
+      }
     }
   }
   var uploads = 0;

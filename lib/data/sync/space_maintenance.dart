@@ -47,6 +47,7 @@ import 'dart:convert';
 
 import '../db/local_db.dart';
 import 'context.dart' show SyncContext;
+import 'cold_history_cache.dart';
 import 'db_sync.dart' show getMetaJson, getMetaValue;
 import 'engine.dart' show SyncEngine;
 import 'pull.dart' show archiveHorizonKey, mergePageInBatches;
@@ -368,6 +369,7 @@ int _evictBatch(
   if (deleted != keep.length) {
     throw StateError('local-evict: expected ${keep.length} deleted $deleted');
   }
+  invalidateColdHistoryAfterEvictionInTx(db);
   monthsOut.addAll(months);
   return deleted;
 }

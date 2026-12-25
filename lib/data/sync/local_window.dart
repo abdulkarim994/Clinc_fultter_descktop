@@ -25,6 +25,7 @@ import '../../core/utils/js_compat.dart' show jsNumOr0, jsTruthy;
 import '../db/local_db.dart';
 import '../repositories/repositories.dart' show Repositories;
 import 'db_sync.dart' show getMetaValue, setMetaValue;
+import 'cold_history_cache.dart';
 import 'merge/recompute.dart' show recomputeDebts;
 import 'space_maintenance.dart'
     show EvictedMonth, addEvictedIndexInTx, evictedIndex;
@@ -542,6 +543,7 @@ class LocalWindowEvictor {
       // (4) المحفّزات موقوفةٌ داخل المعاملة وحدَها.
       svc.runWithTriggersSuspended(() {
         final idx = <EvictedMonth>[];
+        var historyDeleted=false;
         for (final t in kWindowEntities) {
           final ids = del[t]!;
           if (ids.isEmpty) continue;
@@ -567,11 +569,15 @@ class LocalWindowEvictor {
                 "(${List.filled(part.length, '?').join(',')})",
                 [for (final id in part) 'shadow:$t:$id']);
             total += n;
+            if(n>0 && (t=='records' || t=='prosthetics')) {
+              historyDeleted=true;
+            }
             rep.deleted[t] = (rep.deleted[t] ?? 0) + n;
           }
           idx.add((entity: t, month: month));
         }
         // (5) الفهارس — في المعاملة نفسِها.
+        if (historyDeleted) invalidateColdHistoryAfterEvictionInTx(db);
         addEvictedIndexInTx(db, idx);
         try {
           final f = windowFetchedKeys(db);

@@ -19,7 +19,8 @@ import 'dart:io';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/data/sync/context.dart';
-import 'package:dental_clinic_flutter/data/sync/db_sync.dart' show setMetaJson;
+import 'package:dental_clinic_flutter/data/sync/db_sync.dart' show setMetaJson,getMetaValue,setMetaValue;
+import 'package:dental_clinic_flutter/data/sync/cold_history_cache.dart';
 import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/pull.dart'
     show archiveHorizonKey;
@@ -154,12 +155,16 @@ void main() {
       _rec(repos, id: 'c1');
       _rec(repos, id: 'c2', date: '2025-11-10');
 
+      setMetaValue(db,'cold_hist.synthetic','proof');
+      setMetaValue(db,'sync.unrelated','keep');
       // false صريحةٌ مكتوبةٌ عبر `settings.set` ⇒ مقروءةٌ من `assembledConfig`.
       _setFlag(repos, false);
       expect(repos.settings.assembledConfig()['localEvict'], isFalse);
       final off = await run();
       expect(off.stopped, 'disabled');
       expect(off.freed, 0);
+      expect(getMetaValue(db,'cold_hist.synthetic'),'proof');
+      expect(coldHistoryEvictionGeneration(db),0);
       expect(_has(db, 'records', 'c1'), isTrue,
           reason: '🔴 المفتاحُ false في جدول الإعدادات ولم يمنع الحذف');
 
@@ -169,6 +174,9 @@ void main() {
       final on = await run();
       expect(on.stopped, '');
       expect(on.freed, 2);
+      expect(getMetaValue(db,'cold_hist.synthetic'),isNull);
+      expect(coldHistoryEvictionGeneration(db),greaterThan(0));
+      expect(getMetaValue(db,'sync.unrelated'),'keep');
       expect(_has(db, 'records', 'c1'), isFalse);
       expect(_has(db, 'records', 'anchor'), isTrue, reason: 'حرسُ البقاء');
     });

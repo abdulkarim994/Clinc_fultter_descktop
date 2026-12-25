@@ -14,12 +14,14 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import '../db/local_db.dart' show Row;
 import '../db/active_patient_cache.dart';
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
+import 'cold_history_cache.dart';
 import 'db_sync.dart';
 import 'feature_flags.dart';
 import 'window_bootstrap.dart';
@@ -112,11 +114,12 @@ class EngineStatus {
   final int? syncedTotal;
 }
 
-/// م475/و-3 — مفاتيحُ الملفات القديمة الجارية الآن (للمؤشّر وعدم التكرار).
-final Set<String> coldHistoryInFlight = <String>{};
+/// Account/context-local query: both inputs matter because the old RPC
+/// supports exact ID plus historical name aliases.
+typedef _ColdHistoryRequest = ({String? owner, String key, String name, int? eviction});
 
 /// بادئةُ وسم آخر جلبٍ لملف مريض في `meta`، ونافذةُ صلاحيته (ساعة).
-const coldHistMetaPrefix = 'cold_hist.';
+const coldHistMetaPrefix = coldHistoryProofPrefix;
 const coldHistTtlMs = 60 * 60 * 1000;
 
 class SyncEngine {
@@ -125,6 +128,8 @@ class SyncEngine {
         _idleCapMs = idleCapMs ?? (() => idlePollMaxMs);
 
   final SyncContext ctx;
+  final _coldHistoryFlights = <_ColdHistoryRequest,Completer<PatientHistoryOutcome>>{};
+  int _coldHistoryGeneration = 0;
 
   /// قاعدة الاستطلاع الدوري — أصل المحرك (timerMs = ٣٠ث): الإيقاع السريع
   /// أثناء النشاط. م54 — كانت تُحقن بإعداد «فاصل المزامنة» (syncMin
@@ -746,6 +751,15 @@ class SyncEngine {
   /// nor the network-status reader may access a disposed provider container.
   Future<void> stopEngine({bool emitStatus = true}) async {
     final stopGeneration = ++_engineGeneration;
+    _coldHistoryGeneration++;
+    // Release waiters immediately; the old network response is fenced before
+    // every merge batch and may not write freshness to a stopped database.
+    for (final flight in _coldHistoryFlights.values) {
+      if (!flight.isCompleted) {
+        flight.complete(const PatientHistoryOutcome(merged:0,ok:false,capped:false));
+      }
+    }
+    _coldHistoryFlights.clear();
     _started = false;
     _kickAfterCurrent = false;
     _pausedByLifecycle = false;
@@ -830,54 +844,79 @@ class SyncEngine {
   Future<PatientHistoryOutcome> fetchPatientHistoryOutcome(
       {String? key, String? name}) async {
     const fail = PatientHistoryOutcome(merged: 0, ok: false, capped: false);
-    if (ctx.isStaleEpoch || !ctx.replicationAdmitted ||
-        ctx.sparseReplication) {
+    if (ctx.isStaleEpoch || !ctx.replicationAdmitted || ctx.sparseReplication) {
       return fail;
     }
     try {
       if (!isHistoryOnOpenEnabled()) return fail;
-      if ((key ?? '').trim().isEmpty && (name ?? '').trim().isEmpty) {
-        return fail;
-      }
-      if (!ctx.isOnline()) return fail;
+      final request = (owner:ctx.db.getOwnerUid(),key:(key??'').trim(),
+          name:(name??'').trim(),eviction:coldHistoryEvictionGeneration(ctx.db));
+      if (request.key.isEmpty && request.name.isEmpty) return fail;
       final t = ctx.transport;
       if (t is! ColdPatientReadTransport) return fail;
-      final memKey = (key ?? '').trim().isNotEmpty ? key!.trim() : name!.trim();
-      // م475/و-3 — لا جلبَ مزدوجاً لمريضٍ جارٍ، ولا إعادةَ جلبٍ ضمن نافذة
-      // الصلاحية (تُخزَّن محلياً في meta بوسمِ الوقت، فتبقى دون اتصال).
-      if (coldHistoryInFlight.contains(memKey)) return fail;
-      if (_coldHistoryFresh(memKey)) {
+      final joined = _coldHistoryFlights[request];
+      if (joined != null) {
+        final generation = _coldHistoryGeneration;
+        final outcome = await joined.future;
+        if (ctx.isStaleEpoch || ctx.db.getOwnerUid()!=request.owner ||
+            generation!=_coldHistoryGeneration ||
+            coldHistoryEvictionGeneration(ctx.db)!=request.eviction) {
+          return fail;
+        }
+        // Same source truth, no duplicate merged-row count.
+        return PatientHistoryOutcome(merged:0,ok:outcome.ok,capped:outcome.capped);
+      }
+      if (!ctx.isOnline()) return fail;
+      if (_coldHistoryFresh(request)) {
         return const PatientHistoryOutcome(merged: 0, ok: true, capped: false);
       }
-      coldHistoryInFlight.add(memKey);
-      try {
-        final found = await (t as ColdPatientReadTransport)
-            .fetchPatientHistory(key: key, name: name);
-        if (ctx.isStaleEpoch) return fail;
-        final capped = found.length >= kPatientHistoryRowCap;
-        if (found.isEmpty) {
-          _markColdHistory(memKey);
-          return const PatientHistoryOutcome(
-              merged: 0, ok: true, capped: false);
-        }
-        var merged = 0;
+      final flight = Completer<PatientHistoryOutcome>();
+      _coldHistoryFlights[request] = flight;
+      final generation = _coldHistoryGeneration;
+      bool current() {
         try {
-          merged = await mergePageInBatches(ctx, found);
-        } catch (_) {
-          return PatientHistoryOutcome(merged: merged, ok: false, capped: capped);
-        }
-        if (ctx.isStaleEpoch) return fail;
-        if (!capped) _markColdHistory(memKey);
-        if (merged > 0) {
-          _notifyProjection((merged: merged, reason: 'cold-history'));
-        }
-        return PatientHistoryOutcome(merged: merged, ok: true, capped: capped);
-      } finally {
-        coldHistoryInFlight.remove(memKey);
+          return !ctx.isStaleEpoch && ctx.replicationAdmitted &&
+              !ctx.sparseReplication && isHistoryOnOpenEnabled() &&
+              ctx.db.getOwnerUid()==request.owner && generation==_coldHistoryGeneration &&
+              coldHistoryEvictionGeneration(ctx.db)==request.eviction;
+        } catch (_) { return false; }
       }
-    } catch (_) {
-      return fail;
-    }
+      unawaited(() async {
+        var result = fail;
+        try {
+          final found = await (t as ColdPatientReadTransport).fetchPatientHistory(
+              key:request.key,name:request.name);
+          if (!current()) return;
+          final capped = found.length>=kPatientHistoryRowCap;
+          var merged = 0;
+          try {
+            merged = await mergePageInBatches(ctx,found,isCurrent:current);
+          } on IncompleteMergePageException catch (error) {
+            merged = error.merged;
+            if (current() && merged>0) {
+              _notifyProjection((merged:merged,reason:'cold-history'));
+            }
+            result = PatientHistoryOutcome(merged:merged,ok:false,capped:capped);
+            return;
+          } catch (_) {
+            result = PatientHistoryOutcome(merged:merged,ok:false,capped:capped);
+            return;
+          }
+          if (!current()) return;
+          if (!capped) _markColdHistory(request);
+          if (merged>0) _notifyProjection((merged:merged,reason:'cold-history'));
+          result = PatientHistoryOutcome(merged:merged,ok:true,capped:capped);
+        } catch (_) {
+          // Never stamp on failed or incomplete responses.
+        } finally {
+          if (identical(_coldHistoryFlights[request],flight)) {
+            _coldHistoryFlights.remove(request);
+          }
+          if (!flight.isCompleted) flight.complete(current()?result:fail);
+        }
+      }());
+      return await flight.future;
+    } catch (_) { return fail; }
   }
 
   /// م475/ه-2 — صفحةُ بحثٍ خادميٍّ مقسَّمٍ (اسم/هاتف/رقم ملف)، تُدمَج محلياً.
@@ -905,29 +944,51 @@ class SyncEngine {
     }
   }
 
-  /// م475/و-3 — وسمُ آخرِ جلبٍ لملفِ مريضٍ في `meta` (`cold_hist.<key>`).
-  void _markColdHistory(String memKey) {
-    if (ctx.isStaleEpoch) return;
-    try {
-      setMetaValue(ctx.db, '$coldHistMetaPrefix$memKey',
-          '${DateTime.now().millisecondsSinceEpoch}');
-    } catch (_) {/* وسمٌ ضائعٌ = جلبٌ إضافيٌّ آمن */}
-  }
+  String _coldHistoryMetaKey(_ColdHistoryRequest request) =>
+      '$coldHistMetaPrefix${request.key.isNotEmpty?request.key:request.name}';
 
-  bool _coldHistoryFresh(String memKey) {
-    try {
-      final v = getMetaValue(ctx.db, '$coldHistMetaPrefix$memKey');
-      final at = int.tryParse('${v ?? ''}');
-      if (at == null) return false;
-      return DateTime.now().millisecondsSinceEpoch - at < coldHistTtlMs;
-    } catch (_) {
-      return false;
+  /// Old timestamps did not identify the exact request pair or owner.
+  void _markColdHistory(_ColdHistoryRequest request) {
+    if (ctx.isStaleEpoch || ctx.db.getOwnerUid()!=request.owner || request.eviction==null) {
+      return;
     }
+    try {
+      setMetaValue(ctx.db,_coldHistoryMetaKey(request),jsonEncode({
+        'version':2,'owner':request.owner,'key':request.key,'name':request.name,
+        'epoch':ctx.accountEpoch,'eviction':request.eviction,
+        'at':DateTime.now().millisecondsSinceEpoch,
+      }),request.owner??'');
+    } catch (_) {/* lost stamp is a safe extra fetch */}
   }
 
-  /// م475/و-3 — هل ملفُ المريض قيد الجلب الآن؟ (لمؤشّر التحميل في الواجهة).
-  bool isColdHistoryLoading(String key) =>
-      coldHistoryInFlight.contains(key.trim());
+  bool _coldHistoryFresh(_ColdHistoryRequest request) {
+    if (request.eviction==null) return false;
+    try {
+      final row = ctx.db.queryFirst('SELECT value,user_id FROM sync_meta WHERE key=?',
+          [_coldHistoryMetaKey(request)]);
+      if (row==null || row['user_id']!=(request.owner??'')) return false;
+      final proof = jsonDecode('${row['value']}');
+      if (proof is! Map || proof['version']!=2 || proof['owner']!=request.owner ||
+          proof['key']!=request.key || proof['name']!=request.name ||
+          proof['epoch']!=ctx.accountEpoch || proof['eviction']!=request.eviction ||
+          proof['at'] is! int) {
+        return false;
+      }
+      final age = DateTime.now().millisecondsSinceEpoch-(proof['at'] as int);
+      return age>=0 && age<coldHistTtlMs;
+    } catch (_) { return false; }
+  }
+
+  bool isColdHistoryLoading(String key) {
+    if (ctx.isStaleEpoch) return false;
+    try {
+      final owner = ctx.db.getOwnerUid();
+      final eviction = coldHistoryEvictionGeneration(ctx.db);
+      return _coldHistoryFlights.keys.any((request)=>request.owner==owner &&
+          request.eviction==eviction &&
+          (request.key.isNotEmpty?request.key:request.name)==key.trim());
+    } catch (_) { return false; }
+  }
 
   /// Re-arm quarantined rows then reconcile.
   ///

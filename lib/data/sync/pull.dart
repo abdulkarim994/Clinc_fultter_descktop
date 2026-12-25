@@ -193,13 +193,16 @@ class StaleSyncMergeException implements Exception {
   final int merged;
 }
 
-Future<int> mergePageInBatches(SyncContext ctx, List<PullRow> rows) async {
+Future<int> mergePageInBatches(SyncContext ctx, List<PullRow> rows, {
+  bool Function()? isCurrent,
+}) async {
+  bool current()=>!ctx.isStaleEpoch && (isCurrent?.call()??true);
   var merged = 0;
   var failedCount = 0;
   final failedKeys = <String>[];
   for (var start = 0; start < rows.length; start += kSyncMergeBatchSize) {
     await Future<void>.delayed(Duration.zero);
-    if (ctx.isStaleEpoch) throw StaleSyncMergeException(merged);
+    if (!current()) throw StaleSyncMergeException(merged);
     final end = start + kSyncMergeBatchSize;
     try {
       merged += mergePage(ctx,
@@ -212,7 +215,7 @@ Future<int> mergePageInBatches(SyncContext ctx, List<PullRow> rows) async {
       failedKeys.addAll(e.failedKeys.take(200 - failedKeys.length));
     }
   }
-  if (ctx.isStaleEpoch) throw StaleSyncMergeException(merged);
+  if (!current()) throw StaleSyncMergeException(merged);
   if (failedCount > 0) {
     throw IncompleteMergePageException(
         merged: merged, failedCount: failedCount, failedKeys: failedKeys);

@@ -26,6 +26,7 @@ import '../sync/transport.dart';
 import '../sync/appointment_note_cas_queue.dart';
 import 'patient_visit_view.dart';
 import 'patient_appointment_preflight.dart';
+import 'exact_clinical_notes.dart';
 import 'patient_appointment_edit_preflight.dart';
 import '../sync/sparse_sync.dart' show SparseSyncTransport, SparseControlUnsupportedException;
 import '../sync/selective_sync_admission.dart';
@@ -84,6 +85,7 @@ class SupabaseTransport
         PatientAppointmentPreflightTransport,
         PatientAppointmentEditTransport,
         AppointmentNoteCasTransport,
+        ExactClinicalNoteTransport,
         PatientSectionViewTransport,
         ScopedPatientSearchTransport,
         ExactDebtPatientDirectoryTransport,
@@ -911,6 +913,60 @@ class SupabaseTransport
       AppointmentNoteCasIntent request) async {
     final data = await _rpc('qa_patch_appointment_note_v1', request.rpcParameters());
     return AppointmentNoteCasAck.decode(data, request);
+  }
+
+  @override
+  Future<bool> verifyExactClinicalNoteCapability(String actorId,
+      PatientSearchCancellation cancellation) async {
+    try {
+      final data=await _searchRpc({'p_actor_id':actorId},cancellation,
+        rpcName:'qa_exact_clinical_note_capability_v1',
+        requestTimeout:patientViewRequestTimeout);
+      _checkSearchActive(cancellation);
+      return data is Map && data['protocol']==1 && data['actor']==actorId &&
+          data['create_only']==true && data['enabled']==true;
+    } on http.RequestAbortedException {
+      rethrow;
+    } on http.ClientException {
+      throw const PatientViewTransientException();
+    } on TransportException catch(error) {
+      if(const {408,429,500,502,503,504}.contains(error.statusCode)){
+        throw const PatientViewTransientException();
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<ExactClinicalNoteAck> applyExactClinicalNote(ExactClinicalNoteIntent intent) async {
+    final data=await _rpc('qa_append_exact_clinical_note_v1',intent.rpcParameters());
+    return ExactClinicalNoteAck.decode(data,intent);
+  }
+
+  @override
+  Future<ExactClinicalNotePage> fetchExactClinicalNotes({
+    required String actorId,required String patientId,required String clinicId,
+    ExactClinicalNoteCursor? after,required PatientSearchCancellation cancellation,
+  }) async {
+    try {
+      final data=await _searchRpc({
+        'p_actor_id':actorId,'p_patient_id':patientId,'p_clinic_id':clinicId,
+        'p_before_created':after?.createdAt,'p_before_id':after?.id,'p_limit':20,
+      },cancellation,rpcName:'fetch_exact_clinical_notes_v1',
+          requestTimeout:patientViewRequestTimeout);
+      _checkSearchActive(cancellation);
+      return ExactClinicalNotePage.decode(data,actorId:actorId,
+          patientId:patientId,clinicId:clinicId,after:after);
+    } on http.RequestAbortedException {
+      rethrow;
+    } on http.ClientException {
+      throw const PatientViewTransientException();
+    } on TransportException catch(error) {
+      if(const {408,429,500,502,503,504}.contains(error.statusCode)){
+        throw const PatientViewTransientException();
+      }
+      rethrow;
+    }
   }
 
   /// م475 — المرضى النشطون بصفحة (`list_active_patients`). فارغةٌ عند أيِّ فشل.

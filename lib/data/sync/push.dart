@@ -22,6 +22,7 @@ import 'merge/descriptors.dart' show splitSyncColumns;
 import 'merge/shadow_store.dart' show setShadow;
 import 'transport.dart';
 import 'appointment_note_cas_queue.dart';
+import 'exact_clinical_note_queue.dart';
 import 'sparse_write_conflicts.dart';
 import '../db/local_tiers.dart';
 
@@ -316,8 +317,25 @@ Future<PushResult> pushOnce(SyncContext ctx, {
       (ctx.sparseReplication && eligible == null)) {
     return const PushResult(pushed: 0, failed: 0, attempted: 0, hasMore: false);
   }
-  final quarantined = _allQuarantined(ctx);
+  // A clinical note is not a generic sync entity; service create-only intent
+  // with its own actor-bound RPC and never fall through to generic LWW.
   final owner = ctx.db.getOwnerUid();
+  if(owner!=null && ExactClinicalNoteOutbox(ctx.db)
+      .count(clinicalNotePendingPrefix,owner)>0){
+    final result=await dispatchOneExactClinicalNote(ctx);
+    if(result!=null){
+      return switch(result){
+        ExactNoteDispatchState.applied => const PushResult(pushed:1,failed:0,attempted:1,hasMore:true),
+        ExactNoteDispatchState.blocked => const PushResult(pushed:0,failed:1,attempted:1,hasMore:true),
+        ExactNoteDispatchState.deferred => const PushResult(pushed:0,failed:1,attempted:1,hasMore:false),
+        ExactNoteDispatchState.stale => const PushResult(pushed:0,failed:0,attempted:0,hasMore:false),
+      };
+    }
+    if(ctx.isStaleEpoch){
+      return const PushResult(pushed:0,failed:0,attempted:0,hasMore:false);
+    }
+  }
+  final quarantined = _allQuarantined(ctx);
   final casKeys = {
     for (final r in ctx.db.query('SELECT key FROM sync_meta WHERE key LIKE ?',
         ['$appointmentCasPrefix%'])) '${r['key']}',
@@ -553,12 +571,19 @@ int getPendingCount(SyncContext ctx) {
       if (!quarantined.contains(_keyOf(entity, row['id']))) n++;
     }
   }
+  final owner=ctx.db.getOwnerUid();
+  if(owner!=null){
+    n+=ExactClinicalNoteOutbox(ctx.db).count(clinicalNotePendingPrefix,owner);
+  }
   return n;
 }
 
 /// Count of rows parked in quarantine (needs manual attention).
-int getQuarantinedCount(SyncContext ctx) =>
-    _allQuarantined(ctx).length;
+int getQuarantinedCount(SyncContext ctx) {
+  final owner=ctx.db.getOwnerUid();
+  return _allQuarantined(ctx).length+(owner==null?0:
+      ExactClinicalNoteOutbox(ctx.db).count(clinicalNoteBlockedPrefix,owner));
+}
 
 /// Clear quarantine so parked rows are retried on the next cycle.
 void retryQuarantined(SyncContext ctx) {

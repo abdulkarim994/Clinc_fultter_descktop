@@ -5,6 +5,8 @@ library;
 import 'dart:convert';
 
 import 'package:dental_clinic_flutter/data/sync/local_window.dart';
+import 'package:dental_clinic_flutter/data/sync/cold_history_cache.dart';
+import 'package:dental_clinic_flutter/data/sync/db_sync.dart' show getMetaValue,setMetaValue;
 import 'package:dental_clinic_flutter/data/sync/space_maintenance.dart'
     show evictedIndex;
 import 'package:dental_clinic_flutter/features/finance/money_snapshots.dart';
@@ -134,7 +136,12 @@ void main() {
     final oracle = monthKeysOnly(oracleFingerprint(rig.g.repos, _all, 50), _all);
     expect(realMoneyProblem(oracle), isNull);
     final recentBefore = rig.count('records', _recent);
+    setMetaValue(rig.g.db,'cold_hist.synthetic','proof');
+    setMetaValue(rig.g.db,'sync.unrelated','keep');
     final rep = await rig.evictor().onIdle();
+    expect(getMetaValue(rig.g.db,'cold_hist.synthetic'),isNull);
+    expect(coldHistoryEvictionGeneration(rig.g.db),greaterThan(0));
+    expect(getMetaValue(rig.g.db,'sync.unrelated'),'keep');
     expect(rep.stopped, '');
     expect(rep.months, _old);
     expect(rep.snapshotsBuilt, 2);
