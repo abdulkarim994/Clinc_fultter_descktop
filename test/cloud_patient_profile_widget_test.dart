@@ -1,0 +1,133 @@
+import 'dart:async';
+
+import 'package:dental_clinic_flutter/app/providers.dart';
+import 'package:dental_clinic_flutter/core/auth/auth_contracts.dart';
+import 'package:dental_clinic_flutter/data/cloud/cloud_config.dart';
+import 'package:dental_clinic_flutter/data/cloud/membership_transport.dart';
+import 'package:dental_clinic_flutter/data/cloud/patient_visit_view.dart';
+import 'package:dental_clinic_flutter/data/db/active_patient_cache.dart';
+import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
+import 'package:dental_clinic_flutter/data/sync/transport.dart';
+import 'package:dental_clinic_flutter/features/patients/cloud_patient_profile.dart';
+import 'package:dental_clinic_flutter/features/patients/patient_profile_screen.dart';
+import 'package:dental_clinic_flutter/widgets/app_skeleton.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/phase3_patient_fixture.dart';
+
+class _Auth extends AuthController {
+  @override
+  AuthState build() => const SignedIn(AuthUser(
+    uid: Phase3PatientFixture.owner, email: 'synthetic@example.invalid',
+  ));
+}
+
+class _Membership extends MembershipController {
+  @override
+  MembershipState build() => const MembershipState(membership: Membership(
+    tenantId: Phase3PatientFixture.owner, role: 'owner', clinics: [],
+    active: true, leaseDays: 7, lastRenewedAt: null, epoch: 1, isOwner: true,
+  ));
+}
+
+class _PreviewServer extends FakeSyncServer
+    implements PatientExactSummaryTransport, PatientVisitViewTransport {
+  int summaries = 0;
+  int visits = 0;
+  final pending = Completer<PatientVisitViewPage>();
+  PatientSearchCancellation? visitCancel;
+
+  @override
+  Future<PatientExactSummary> fetchPatientExactSummary({
+    required String actorId, required String tenantId, required String patientId,
+    required String clinicId, required PatientSearchCancellation cancellation,
+  }) async {
+    summaries++;
+    expect(actorId,Phase3PatientFixture.owner);
+    expect(tenantId,Phase3PatientFixture.owner);
+    expect(patientId,'p');
+    expect(clinicId,Phase3PatientFixture.clinic);
+    return const PatientExactSummary(
+      id:'p',name:'Synthetic Target',phone:'',fileCode:'F-1',
+      exactVisibleVisitCount:2,hasUnlinkedNameMatches:true,
+      grossCents:15000,paidCents:10050,remainingCents:4950,
+    );
+  }
+
+  @override
+  Future<PatientVisitViewPage> fetchPatientVisitView({
+    required String patientId, required String tenantId, String? clinicId,
+    PatientVisitViewCursor? after, int limit=20,
+    required PatientSearchCancellation cancellation,
+  }) {
+    visits++;
+    expect(patientId,'p');
+    expect(clinicId,Phase3PatientFixture.clinic);
+    expect(limit,20);
+    visitCancel=cancellation;
+    return pending.future;
+  }
+}
+
+void main() {
+  testWidgets('real shared profile cold preview is ephemeral, summary first, visits only on demand',
+      (tester) async {
+    final fixture=Phase3PatientFixture();
+    addTearDown(() {
+      fixture.db.close();
+      fixture.directory.deleteSync(recursive:true);
+    });
+    final server=_PreviewServer();
+    final overrides=[
+      dbDirProvider.overrideWithValue(fixture.directory.path),
+      localDbProvider.overrideWithValue(fixture.db),
+      reposProvider.overrideWithValue(fixture.repos),
+      authProvider.overrideWith(_Auth.new),
+      membershipProvider.overrideWith(_Membership.new),
+      cloudConfigProvider.overrideWithValue(const CloudConfig(
+        supabaseUrl:'https://preview.invalid',anonKey:'test')),
+      transportProvider.overrideWithValue(server),
+      patientExactReadOnlyPreviewProvider.overrideWithValue(true),
+      patientProfileHistoryFetcherProvider.overrideWithValue((_,_) async {
+        throw StateError('Cold preview must not hydrate full history');
+      }),
+    ];
+    final before=fixture.repos.patientReads.revision;
+    await tester.pumpWidget(ProviderScope(
+      overrides:overrides,
+      child:const MaterialApp(home:PatientProfileScreen(
+        patientName:'Unverified display alias',patientId:'p',
+        clinic:Phase3PatientFixture.clinic,
+      )),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(server.summaries,1);
+    expect(server.visits,0);
+    expect(find.byKey(const Key('pp-cloud-view-only')),findsOneWidget);
+    expect(find.byKey(const Key('pp-cloud-money-not-final')),findsOneWidget);
+    expect(find.text('المدفوع المرتبط بالمعرّف: 100.50'),findsOneWidget);
+    expect(fixture.repos.patients.getById('p'),isNull);
+    expect(ActivePatientCache(fixture.db).isActive(
+      clinicId:Phase3PatientFixture.clinic,patientId:'p'),isFalse);
+    await tester.tap(find.byKey(const Key('pp-cloud-open-visits')));
+    await tester.pump();
+    expect(server.visits,1);
+    expect(tester.widget<AppSkeleton>(
+      find.byKey(const Key('pp-cloud-visits-skeleton'))).itemCount,2);
+    await tester.tap(find.text('الملخص'));
+    await tester.pump();
+    expect(server.visitCancel!.isCancelled,isTrue);
+    server.pending.complete(PatientVisitViewPage(rows: const [
+      PatientVisitViewRow(id:'r',txid:1,deleted:false,payload:{'service':'synthetic'}),
+    ],next:null,hasUnlinkedNameMatches:true));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('pp-cloud-visit-r')),findsNothing);
+    expect(fixture.repos.records.getById('r'),isNull);
+    expect(fixture.repos.patientReads.revision,before);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
+}

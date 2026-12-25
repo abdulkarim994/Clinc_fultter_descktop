@@ -75,6 +75,8 @@ class SupabaseTransport
         UnifiedPatientSearchTransport,
         CancellablePatientSearchTransport,
         PatientVisitViewTransport,
+        PatientExactSummaryTransport,
+        PatientSectionViewTransport,
         ThinPatientDirectoryTransport {
   SupabaseTransport({
     required this.baseUrl,
@@ -661,6 +663,79 @@ class SupabaseTransport
       _checkSearchActive(cancellation);
       return PatientVisitViewPage.decode(data, patientId: patientId,
           tenantId: tenantId, clinicId: clinicId, limit: limit, after: after);
+    } on http.RequestAbortedException {
+      rethrow;
+    } on http.ClientException {
+      throw const PatientViewTransientException();
+    } on TransportException catch (error) {
+      if (const {408, 429, 500, 502, 503, 504}.contains(error.statusCode)) {
+        throw const PatientViewTransientException();
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<PatientVisitViewPage> fetchPatientSectionView({
+    required PatientViewSection section,
+    required String patientId,
+    required String tenantId,
+    String? clinicId,
+    PatientVisitViewCursor? after,
+    int limit = 20,
+    required PatientSearchCancellation cancellation,
+  }) async {
+    if (patientId.trim().isEmpty || tenantId.trim().isEmpty ||
+        limit < 1 || limit > 100 ||
+        (after != null && after.id.isEmpty)) {
+      throw const FormatException('Invalid patient section request');
+    }
+    try {
+      final data = await _searchRpc({
+        'p_patient_id': patientId,
+        'p_entity': section.name,
+        'p_clinic_id': clinicId,
+        'p_after_txid': after?.txid,
+        'p_after_id': after?.id,
+        'p_limit': limit,
+      }, cancellation, rpcName: 'fetch_patient_section_page',
+          requestTimeout: patientViewRequestTimeout);
+      _checkSearchActive(cancellation);
+      return PatientVisitViewPage.decode(data, patientId: patientId,
+          tenantId: tenantId, clinicId: clinicId, limit: limit, after: after,
+          entity: section.name, requireSection: true);
+    } on http.RequestAbortedException {
+      rethrow;
+    } on http.ClientException {
+      throw const PatientViewTransientException();
+    } on TransportException catch (error) {
+      if (const {408, 429, 500, 502, 503, 504}.contains(error.statusCode)) {
+        throw const PatientViewTransientException();
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<PatientExactSummary> fetchPatientExactSummary({
+    required String actorId,
+    required String tenantId,
+    required String patientId,
+    required String clinicId,
+    required PatientSearchCancellation cancellation,
+  }) async {
+    if ([actorId, tenantId, patientId, clinicId].any((id) => id.trim().isEmpty)) {
+      throw const FormatException('Invalid patient summary request');
+    }
+    try {
+      final data = await _searchRpc({
+        'p_patient_id': patientId,
+        'p_clinic_id': clinicId,
+      }, cancellation, rpcName: 'fetch_patient_exact_view_summary',
+          requestTimeout: patientViewRequestTimeout);
+      _checkSearchActive(cancellation);
+      return PatientExactSummary.decode(data, actorId: actorId,
+          tenantId: tenantId, patientId: patientId);
     } on http.RequestAbortedException {
       rethrow;
     } on http.ClientException {

@@ -27,6 +27,7 @@ PatientCacheSnapshot snapshot({
   String clinic = 'clinic',
   String patientId = 'patient',
   int epoch = 7,
+  String generation = 'g1',
   DateTime? mutation,
   bool unknownMutation = false,
   bool complete = true,
@@ -38,6 +39,7 @@ PatientCacheSnapshot snapshot({
       clinic: clinic,
       patientId: patientId,
       accountEpoch: epoch,
+      generation: generation,
       lastMutation: unknownMutation ? null : mutation ?? old,
       inventoryComplete: complete,
       protections: protections,
@@ -176,6 +178,8 @@ void main() {
     expect(verified([patient, visit], current: snapshot(rows: [patient])),
         CacheEligibility.changedLocally);
     expect(verified([patient, visit], current: snapshot(patientId: 'other')),
+        CacheEligibility.changedLocally);
+    expect(verified([patient, visit], current: snapshot(generation: 'g2')),
         CacheEligibility.changedLocally);
     expect(verified([patient, visit], current: snapshot(epoch: 8)),
         CacheEligibility.wrongOwner);

@@ -16,8 +16,13 @@ import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../widgets/app_skeleton.dart'
     show AppSkeleton, AppSkeletonGate, AppSkeletonVariant;
 import '../../data/search/patient_search_session.dart';
+import '../../data/cloud/patient_visit_view.dart'
+    show PatientExactSummaryTransport, PatientVisitViewTransport;
 import '../../data/sync/transport.dart' show PatientSearchFailure;
 import 'open_patient_profile.dart' show openPatientProfileByName;
+import 'cloud_patient_profile.dart' show patientExactReadOnlyPreviewProvider;
+import 'patient_profile_target.dart'
+    show PatientProfileTarget, patientProfileForTarget;
 import 'patient_registry_open.dart'
     show PatientRegistryOpenResult, ensurePatientRegistryIdentity;
 import 'patient_search_factory.dart' show createAppPatientSearchSession;
@@ -45,6 +50,7 @@ class UnifiedSearchServerSection extends ConsumerStatefulWidget {
     this.legacyCardKeyPrefix,
     this.emptyText = 'لا توجد نتائج',
     this.onOpenSelected,
+    this.onOpenThinTarget,
   });
 
   final PatientSearchSession session;
@@ -68,6 +74,9 @@ class UnifiedSearchServerSection extends ConsumerStatefulWidget {
 
   /// Desktop selects the existing embedded pane; null uses phone navigation.
   final void Function(PatientSearchHit hit, String clinicName)? onOpenSelected;
+
+  /// Server-validated exact identity. No local registry hydrate just to view.
+  final ValueChanged<PatientProfileTarget>? onOpenThinTarget;
 
   @override
   ConsumerState<UnifiedSearchServerSection> createState() =>
@@ -140,6 +149,49 @@ class _UnifiedSearchServerSectionState
 
     final repos = ref.read(reposProvider);
     final contextAtStart = ref.read(syncContextProvider);
+    final transport = contextAtStart.transport;
+    if (!h.isLocal &&
+        ref.read(patientExactReadOnlyPreviewProvider) &&
+        transport is PatientExactSummaryTransport &&
+        transport is PatientVisitViewTransport) {
+      // The hit came from an authenticated, scope-fenced thin RPC. Re-read
+      // current provenance and exact visible object before constructing the
+      // navigation target; the profile will verify the live ID on its RPC.
+      // Never hydrate the registry by name (it may have empty-phone namesakes).
+      final clinic = clinicName.trim();
+      if (!isCurrent() ||
+          contextAtStart.isStaleEpoch ||
+          !identical(contextAtStart.repos, repos) ||
+          !identical(contextAtStart.db, repos.db) ||
+          h.id.trim().isEmpty ||
+          h.name.trim().isEmpty ||
+          clinic.isEmpty ||
+          clinic != h.clinicId.trim() ||
+          !session.serverHits.any((current) => identical(current, h))) {
+        showAppToast(context, 'تعذّر تحديد ملف المريض بدقة');
+        return;
+      }
+      final target = PatientProfileTarget(
+        name: h.name,
+        patientId: h.id,
+        clinic: clinic,
+        identity: '',
+        autoPrint: false,
+      );
+      final select = widget.onOpenThinTarget;
+      if (select != null) {
+        select(target);
+      } else {
+        _openingScope = scope;
+        _openingClinic = clinic;
+        _opening = h.id; // Ignore rapid repeat taps while the profile is open.
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => patientProfileForTarget(target)),
+        );
+        if (isCurrent()) setState(_expireOpen);
+      }
+      return;
+    }
     final needsColdSearch = repos.patients.getById(h.id) == null;
     _openingScope = scope;
     _openingClinic = h.clinicId.trim();

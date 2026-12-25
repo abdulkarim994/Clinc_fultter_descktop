@@ -4,6 +4,10 @@ import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/data/repositories/repositories.dart';
 import 'package:dental_clinic_flutter/data/sync/context.dart';
 import 'package:dental_clinic_flutter/data/sync/db_sync.dart';
+import 'package:dental_clinic_flutter/data/sync/engine.dart';
+import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
+import 'package:dental_clinic_flutter/data/sync/money_coverage.dart';
+import 'package:dental_clinic_flutter/data/sync/push.dart';
 import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/pull.dart' show cursorKey;
 import 'package:dental_clinic_flutter/data/sync/sparse_sync.dart';
@@ -185,6 +189,95 @@ void main() {
     expect((await first).complete, isTrue);
     expect((await second).complete, isTrue);
     expect(server.requests, hasLength(1));
+  });
+
+  test('experimental engine startup never pulls histories; later exact active scope only',
+      () async {
+    syncFlags.fastFirstSync = true;
+    syncFlags.tailBoot = true;
+    final sparse = SyncContext(db: db, repos: ctx.repos,
+        transport: server, sparseReplication: true);
+    final engine = SyncEngine(sparse);
+    try {
+      sparse.repos.patients.upsert({
+        'id': _patient, 'name': 'اختبار', 'clinic_id': _clinic,
+      });
+      sparse.repos.records.upsertLocal({
+        'id': 'dirty-active', 'patient_id': _patient,
+        'patient_name': 'اختبار', 'clinic_id': _clinic,
+        'clinic': _clinic, 'date': '2026-12-01', 'amount': 25,
+      });
+      sparse.repos.records.upsertLocal({
+        'id': 'dirty-unresolved', 'patient_id': 'unknown',
+        'patient_name': 'اختبار آخر', 'clinic_id': _clinic,
+        'clinic': _clinic, 'date': '2026-12-01', 'amount': 25,
+      });
+      server.data.addAll([
+        row(1, 'settings', 'cfg:s:centerName'),
+        row(2, 'records', 'history-active', patientId: _patient, clinicId: _clinic),
+        row(3, 'records', 'history-other', patientId: 'unknown', clinicId: _clinic),
+      ]);
+      final first = await engine.syncNow();
+      expect(first.ok, isTrue);
+      expect(first.sparseControlReady, isTrue);
+      expect(first.pushed, 0);
+      expect(server.requests.single.$1, isNull);
+      expect(server.fullPulls, 0);
+      expect(getPendingCount(sparse), 2);
+      expect(sparse.repos.records.getById('history-active'), isNull);
+      expect(getMetaValue(db, cursorKey), isNull);
+
+      final next = await engine.syncNow();
+      expect(next.ok, isTrue);
+      expect(next.pushed, 1);
+      expect(server.requests.where((r) => r.$1 != null).map((r) => r.$1),
+          [_patient]);
+      expect(sparse.repos.records.getById('history-active'), isNotNull);
+      expect(sparse.repos.records.getById('history-other'), isNull);
+      expect(getPendingCount(sparse), 1);
+      expect(getRowRaw(db, 'records', 'dirty-unresolved')?['_dirty'], 1);
+      expect(getMetaValue(db, cursorKey), isNull);
+    } finally {
+      await engine.stopEngine();
+      syncFlags.resetForTest();
+    }
+  });
+
+  test('failure of scoped transport does not fall back to legacy replication',
+      () async {
+    final sparse = SyncContext(db: db, repos: ctx.repos,
+        transport: server, sparseReplication: true);
+    final engine = SyncEngine(sparse);
+    server.malformed = true;
+    server.data.add(row(1, 'patients', 'out-of-scope'));
+    try {
+      final result = await engine.syncNow();
+      expect(result.ok, isFalse);
+      expect(result.sparseControlReady, isFalse);
+      expect(server.fullPulls, 0);
+      expect(getMetaValue(db, cursorKey), isNull);
+    } finally {
+      await engine.stopEngine();
+    }
+  });
+
+  test('scoped repair and coverage never certify or delete legacy dirty rows',
+      () async {
+    final sparse = SyncContext(db: db, repos: ctx.repos,
+        transport: server, sparseReplication: true);
+    sparse.repos.patients.upsertLocal({'id': _patient, 'name': 'اختبار'});
+    setMetaValue(db, cursorKey, '42');
+    final scope = patientScope('generation-a');
+    setMetaValue(db, scope.cursorKey, '100');
+    setMetaValue(db, scope.resumeKey, '100|150|120|1');
+    expect(hasFullHistory(sparse), isFalse);
+    expect(moneyCoverage(sparse, null, (first: '2026-12', last: '2026-12')).covered,
+        isFalse);
+    resetSparseReadPositions(db);
+    expect(getMetaValue(db, cursorKey), '42');
+    expect(getMetaValue(db, scope.cursorKey), isNull);
+    expect(getMetaValue(db, scope.resumeKey), isNull);
+    expect(getPendingCount(sparse), 1);
   });
 
   test('missing scoped capability fails closed without full pull', () async {

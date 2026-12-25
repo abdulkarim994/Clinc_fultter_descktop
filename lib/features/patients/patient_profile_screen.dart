@@ -21,6 +21,9 @@ import '../../data/license/clinic_access.dart';
 import '../../core/widgets/shiny_fab.dart' show ShinyFab;
 import '../desktop/desktop_gate.dart' show isDesktopUi;
 import '../desktop/widgets/desktop_dialogs.dart' show showDesktopDialog;
+import 'cloud_patient_profile.dart'
+    show CloudPatientProfile, patientExactReadOnlyPreviewProvider;
+import '../../data/db/active_patient_cache.dart' show ActivePatientCache;
 import 'patient_profile_target.dart'
     show resolvePatientProfileTarget, patientProfileForTarget;
 import '../../core/utils/ar_normalize.dart' show normAr;
@@ -490,6 +493,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// قسم الملف النشط — activeSection (visits|debts|xrays|plan).
   String activeSection = 'visits';
   bool _historyLimited = false;
+  bool _cloudReadOnly = false;
+  bool _cloudMode = false;
+  int? _cloudEpochAtOpen;
+  String? _cloudActorAtOpen;
   PatientProfileSession? _profileSession;
   Repositories? _historyRepositories;
   bool _historyRefreshScheduled = false;
@@ -735,9 +742,40 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   // v55 — بطاقات دين الملف مطوية افتراضياً (نمط v54).
   final Set<String> expandedProfDebts = {};
 
+  bool _useCloudReadOnlyProfile() {
+    _cloudMode = ref.read(patientExactReadOnlyPreviewProvider) &&
+        ref.read(cloudConfigProvider) != null;
+    if (!_cloudMode) return false;
+    _cloudEpochAtOpen = ref.read(accountEpochProvider);
+    final auth = ref.read(authProvider);
+    _cloudActorAtOpen = auth is SignedIn ? auth.user.uid : null;
+    if (widget.patientId.trim().isEmpty || widget.clinic.trim().isEmpty) {
+      return true;
+    }
+    final state = ref.read(membershipProvider);
+    final member = state.membership;
+    if (_cloudActorAtOpen == null || member == null || !member.active ||
+        state.locked || !ref.read(clinicMutationAllowedProvider)) return true;
+    // An active marker is not proof of completeness. It permits existing
+    // local editing only if the exact registry row is also already present.
+    final repos = ref.read(reposProvider);
+    if (!ActivePatientCache(repos.db).isActive(
+      clinicId: widget.clinic, patientId: widget.patientId,
+    )) return true;
+    final row = repos.patients.getById(widget.patientId);
+    return row == null || '${row['id'] ?? ''}' != widget.patientId;
+  }
+
   @override
   void initState() {
     super.initState();
+    _cloudReadOnly = _useCloudReadOnlyProfile();
+    if (_cloudReadOnly) return;
+    _startLocalProfile();
+  }
+
+  void _startLocalProfile() {
+    _historyLimited = _cloudMode;
     _profileSession = _createProfileSession()
       ?..addListener(_onProfileSessionChanged);
     // م79 — تسجيل الاطّلاع. «من اطّلع على ملف هذا المريض؟» هو أكثر ما
@@ -746,7 +784,12 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
     // يُسجَّل بعد الإطار الأول لا داخل initState: الكتابة على القاعدة
     // أثناء بناء الشجرة تُخالف انضباط هذا المشروع، والتأخير غير محسوس.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || _cloudReadOnly) return;
+      if (_cloudMode) {
+        ActivePatientCache(ref.read(localDbProvider)).recordView(
+          clinicId: widget.clinic, patientId: widget.patientId,
+        );
+      }
       recordAudit(
         ref.read(localDbProvider),
         action: AuditAction.viewPatient,
@@ -782,6 +825,9 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   PatientProfileSession? _createProfileSession() {
+    // Active cloud files read their existing local cache. Opening the file is
+    // never a request to hydrate a complete archive by legacy name.
+    if (_cloudMode) return null;
     final repos = ref.read(reposProvider);
     final PatientReadScope scope;
     try {
@@ -866,6 +912,7 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   }
 
   void _refreshHistoryOwnership(Repositories repos) {
+    if (_cloudMode) return;
     PatientReadScope? current;
     try {
       current = _patientProfileReadScope(repos);
@@ -1049,11 +1096,35 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
         oldWidget.clinic != widget.clinic ||
         oldWidget.identity != widget.identity;
     if (!targetChanged) return;
+    final wasReadOnly = _cloudReadOnly;
+    _cloudReadOnly = _useCloudReadOnlyProfile();
     _printRequestGeneration++;
+    if (_cloudReadOnly) {
+      _profileSession
+        ?..removeListener(_onProfileSessionChanged)
+        ..dispose();
+      _profileSession = null;
+      _visitPageSession
+        ?..removeListener(_onVisitPageSessionChanged)
+        ..dispose();
+      _visitPageSession = null;
+      _visitPageScheduleGeneration++;
+      _historyRepositories = null;
+      return;
+    }
+    if (wasReadOnly) {
+      _revCache = null;
+      _appointmentCacheKey = null;
+      _appointmentCache = const [];
+      _visitPagePending = true;
+      _visitPageRefreshScheduled = false;
+      _startLocalProfile();
+      return;
+    }
     _profileSession
       ?..removeListener(_onProfileSessionChanged)
       ..dispose();
-    _historyLimited = false;
+    _historyLimited = _cloudMode;
     _profileSession = _createProfileSession()
       ?..addListener(_onProfileSessionChanged);
     _visitPageSession
@@ -1929,12 +2000,29 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cfg = ref.watch(appConfigProvider); // مُراقب — يعيد البناء نظيفاً
     ref.watch(patientsRevProvider);
-    // م470 — النبضتان اللتان كان moneyTablesProvider يراقبهما نيابةً عنّا:
-    // تُراقَبان مباشرةً فيبقى سلوكُ إعادة البناء كما كان حرفياً.
     ref.watch(financeRevProvider);
     ref.watch(apptRevProvider);
+    // The original local screen retains its revision pulses, but a cold
+    // cloud file never enters its repository-heavy build.
+    if (_cloudMode) {
+      final auth = ref.watch(authProvider);
+      final epoch = ref.watch(accountEpochProvider);
+      if (auth is! SignedIn || auth.user.uid != _cloudActorAtOpen ||
+          epoch != _cloudEpochAtOpen) {
+        return const Scaffold(body: Center(child: Text(
+          'تغيّر الحساب؛ أعد فتح الملف.',
+          key: Key('pp-cloud-stale-account'),
+        )));
+      }
+      if (_cloudReadOnly || !ref.watch(clinicMutationAllowedProvider)) {
+        return CloudPatientProfile(
+          patientId: widget.patientId,
+          clinicId: widget.clinic,
+        );
+      }
+    }
+    final cfg = ref.watch(appConfigProvider); // مُراقب — يعيد البناء نظيفاً
     // م453 — حجز الدور يكتب في queue_patients لا appointments.
     ref.watch(queueRevProvider);
     final repos = ref.watch(reposProvider);
@@ -6059,6 +6147,10 @@ class _PatientProfileScreenState extends ConsumerState<PatientProfileScreen> {
   /// وبلا صندوقِ «الرصيد المتبقي». لا مسارَ حسابٍ ثانياً: نفسُ الصفوف
   /// ونفسُ المجاميع، والفرقُ في العرض وحدَه.
   Future<void> _printPatientSummary({bool hideRemaining = false}) async {
+    if (_cloudMode) {
+      _snackMsg('لم يُتحقق من اكتمال الملف المحلي؛ الطباعة الكاملة غير متاحة.');
+      return;
+    }
     final printGeneration = ++_printRequestGeneration;
     final cfg = ref.read(appConfigProvider);
     final cur = ref.read(currencyProvider);

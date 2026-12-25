@@ -238,6 +238,26 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     }, const <ClinicPatientRow>[]);
   }
 
+  /// Select a proven server identity without requiring a local registry row.
+  /// The profile host verifies the exact ID before displaying remote details.
+  void _openThinTarget(PatientProfileTarget target) {
+    final scope = _liveScope();
+    if (!scope.isValid || !scope.permitsClinic(target.clinic) ||
+        (_clinicFilter != null && _clinicFilter != target.clinic) ||
+        target.patientId.trim().isEmpty) return;
+    setState(() {
+      _selectedAgg = PatientAgg(target.name, target.clinic, '', '');
+      _thinSelectionScope = scope;
+      _selectedTarget = target;
+      _selectedPatientId = target.patientId;
+      _selectedAutoPrint = false;
+      _analysesOpen = false;
+      _keyboardIndex = null;
+    });
+    // Keep the master result page and scroll position. Viewing a hit should
+    // neither hydrate storage nor trigger another directory/search request.
+  }
+
   final _searchFocus = FocusNode();
   int _lastBarcodeFocusRequest = 0;
   Map<String, Object?>? _lastPatientOpenRequest;
@@ -274,6 +294,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   /// المريض المختار حالياً (null = لم يختر بعد).
   PatientAgg? _selectedAgg;
   PatientProfileTarget? _selectedTarget;
+  PatientSearchScopeSnapshot? _thinSelectionScope;
 
   /// م410 — معرّف صف المريض الدقيق الذي أنتج اختيار القائمة.
   String _selectedPatientId = '';
@@ -478,6 +499,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     if (!_liveScope().permitsClinic(target.clinic)) return;
     setState(() {
       _selectedAgg = agg;
+      _thinSelectionScope = null;
       _selectedTarget = target;
       _selectedPatientId = target.patientId;
       _selectedAutoPrint = autoPrint;
@@ -529,6 +551,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
     final clinics = ref.read(clinicsProvider);
     setState(() {
       _selectedAgg = agg;
+      _thinSelectionScope = null;
       _selectedTarget = target;
       _selectedPatientId = target.patientId;
       _selectedAutoPrint = false;
@@ -552,6 +575,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
   void _openAnalyses() {
     setState(() {
       _analysesOpen = true;
+      _thinSelectionScope = null;
       _selectedAgg = null;
       _selectedTarget = null;
       _selectedPatientId = '';
@@ -972,7 +996,9 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
       });
     }
     if (_selectedTarget != null &&
-        !permits.permitsClinic(_selectedTarget!.clinic)) {
+        (!permits.permitsClinic(_selectedTarget!.clinic) ||
+            (_thinSelectionScope != null && _thinSelectionScope != permits))) {
+      _thinSelectionScope = null;
       _selectedTarget = null;
       _selectedAgg = null;
       _selectedPatientId = '';
@@ -1136,6 +1162,7 @@ class _DesktopRecordsScreenState extends ConsumerState<DesktopRecordsScreen> {
                     emptyText: _thinDirectory ? 'لا يوجد مرضى' : 'لا نتائج مطابقة',
                     onOpenSelected: (h, clinicName) =>
                         _openServerHit(h.id, h.name, clinicName),
+                    onOpenThinTarget: _openThinTarget,
                   ),
             listController: _listCtl,
             moreToLoad: _hasMore,

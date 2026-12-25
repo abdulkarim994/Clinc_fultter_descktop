@@ -903,6 +903,12 @@ final accountPendingGateProvider = Provider<bool>(
   (ref) => ref.watch(cloudConfigProvider) != null,
 );
 
+/// Explicit QA-only switch. Do not enable for production before all
+/// operational screens and legacy identity/dirty reconciliation are migrated.
+final sparseReplicationProvider = Provider<bool>((ref) =>
+    const bool.fromEnvironment('CLINIC_EXPERIMENTAL_SPARSE_SYNC') &&
+    ref.watch(cloudConfigProvider) != null);
+
 final syncContextProvider = Provider<SyncContext>((ref) {
   // م-خروج آمن — سياقٌ جديد لكلّ حقبة حساب (القديم تُسقَط ردودُه المتأخرة).
   ref.watch(accountEpochProvider);
@@ -910,6 +916,7 @@ final syncContextProvider = Provider<SyncContext>((ref) {
     db: ref.watch(localDbProvider),
     repos: ref.watch(reposProvider),
     transport: ref.watch(transportProvider),
+    sparseReplication: ref.watch(sparseReplicationProvider),
     // بوابة المحرك — توأم getIsOnline: دورة أوفلاين تعود 'offline'
     // بلا نداء شبكة، ويستأنفها محفز إعادة الاتصال فور العودة.
     isOnline: () => ref.read(onlineProvider),
@@ -925,7 +932,8 @@ final syncContextProvider = Provider<SyncContext>((ref) {
 final coldArchiveProvider = Provider<ColdArchive?>((ref) {
   final remote = ref.watch(r2ClientProvider);
   final transport = ref.watch(transportProvider);
-  if (remote == null || transport is! ArchiveTransport) return null;
+  if (ref.watch(sparseReplicationProvider) ||
+      remote == null || transport is! ArchiveTransport) return null;
   return ColdArchive(
     ctx: ref.watch(syncContextProvider),
     remote: remote,
@@ -1172,7 +1180,8 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   var lastWindowRunMs = 0;
   engine.onCycleComplete = () async {
     final nowWin = DateTime.now().millisecondsSinceEpoch;
-    if (nowWin - lastWindowRunMs >= 10 * 60 * 1000) {
+    if (!engine.ctx.sparseReplication &&
+        nowWin - lastWindowRunMs >= 10 * 60 * 1000) {
       lastWindowRunMs = nowWin;
       // المحرّكُ ينتظر هذا الخطّاف ⇒ لا كتابةَ مزامنةٍ متزامنة مع الإخلاء
       // (معاملاتُه متزامنة)؛ فهو «خاملٌ» فعلياً طوال النداء.
@@ -1226,7 +1235,8 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     // في الأصل): جهازان أضافا/رتّبا معاً يتقاربان على نفس الأرقام بلا
     // تأرجح. idempotent فلا كتابة بعد التقارب. أفضل جهد — لا يفشل الإسقاط.
     try {
-      if (info.entities.isEmpty || info.entities.contains('queue_patients')) {
+      if (!engine.ctx.sparseReplication &&
+          (info.entities.isEmpty || info.entities.contains('queue_patients'))) {
         (ref.read(queueViewProvider.notifier)).reconcileNumbers();
       }
     } catch (_) {
@@ -1260,6 +1270,7 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     //  «setState() called during build» فتسقط الشاشة. قِيس ذلك فعلاً
     //  (اختبارُ م17 سقط) — وهو نفسُ درسِ المشروع في `dispose`: يُؤجَّل
     //  العملُ إلى ما بعد الإطار لا يُنفَّذ داخلَه.
+    if (engine.ctx.sparseReplication) return;
     Future.microtask(() {
       try {
         ref.read(reposProvider).patients.assignMissingFileCodes(
@@ -1275,7 +1286,9 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
   final archiveScheduler = ArchiveScheduler(
     archiveOf: () => ref.read(coldArchiveProvider),
   );
-  engine.statusListeners.add(archiveScheduler.onEngineStatus);
+  if (!engine.ctx.sparseReplication) {
+    engine.statusListeners.add(archiveScheduler.onEngineStatus);
+  }
   // م71 — احتفاظ المواعيد: كنسة يومية (شطب الماضي الأقدم من أسبوع) وحذف
   // فعلي أسبوعي للشواهد القديمة. مستقلة عن R2 عمداً — تعمل بأي وضع سحابي
   // (المنفذ هو الناقل نفسه)، وبالوضع المحلي تصمت خطوة الحذف الخادمي فقط.
@@ -1284,7 +1297,9 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
     ctx: ref.read(syncContextProvider),
     purge: tp is TombstonePurge ? tp as TombstonePurge : null,
   );
-  engine.statusListeners.add(retention.onEngineStatus);
+  if (!engine.ctx.sparseReplication) {
+    engine.statusListeners.add(retention.onEngineStatus);
+  }
   // م79 — دافع سجلّ التدقيق: يلتصق بنبضة اكتمال الدورة كما تفعل الأرشفة
   // والاحتفاظ. القراءة كسولة عند كل نبضة، فالوضع المحلي (ناقل لا ينفّذ
   // AuditTransport) يعني تراكم القيود محلياً بلا دفع — وهو سلوك مقصود:

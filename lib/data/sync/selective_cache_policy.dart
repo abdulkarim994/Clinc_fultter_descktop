@@ -13,9 +13,13 @@ const selectiveCacheCheckInterval = Duration(hours: 24);
 const selectiveCacheTargetBytes = 250 * 1024 * 1024; // 250 MiB
 
 /// A delayed check is fine. A backward wall clock is not permission to run.
-bool selectiveCacheCheckDue(DateTime now, DateTime? lastCheck) =>
-    lastCheck == null ||
-    now.difference(lastCheck) >= selectiveCacheCheckInterval;
+bool selectiveCacheCheckDue(
+  DateTime now,
+  DateTime? lastCheck, {
+  Duration interval = selectiveCacheCheckInterval,
+}) =>
+    interval > Duration.zero &&
+    (lastCheck == null || now.difference(lastCheck) >= interval);
 
 /// Exact identity and acknowledged revision of one materialized cache row.
 /// A server proof must include explicit ownership, never infer it from
@@ -66,6 +70,7 @@ class PatientCacheSnapshot {
     required this.clinic,
     required this.patientId,
     required this.accountEpoch,
+    required this.generation,
     required this.lastMutation,
     required this.inventoryComplete,
     required Set<CacheProtection> protections,
@@ -77,6 +82,7 @@ class PatientCacheSnapshot {
   final String clinic;
   final String patientId;
   final int accountEpoch;
+  final String generation;
   final DateTime? lastMutation;
   final bool inventoryComplete;
   final Set<CacheProtection> protections;
@@ -85,8 +91,11 @@ class PatientCacheSnapshot {
 
 /// Budget is advisory: even when over budget, never evict young, protected,
 /// unverified or unknown bundles. Expiration applies below budget as well.
-int selectiveCacheBytesOverTarget(int bytes) =>
-    bytes > selectiveCacheTargetBytes ? bytes - selectiveCacheTargetBytes : 0;
+int selectiveCacheBytesOverTarget(
+  int bytes, {
+  int targetBytes = selectiveCacheTargetBytes,
+}) =>
+    targetBytes > 0 && bytes > targetBytes ? bytes - targetBytes : 0;
 
 CacheEligibility evaluateCacheCandidate(
   PatientCacheSnapshot snapshot, {
@@ -96,6 +105,7 @@ CacheEligibility evaluateCacheCandidate(
   required DateTime now,
   required bool online,
   required bool idle,
+  Duration idleAge = selectiveCacheIdleAge,
 }) {
   if (owner == null ||
       owner.trim().isEmpty ||
@@ -104,10 +114,13 @@ CacheEligibility evaluateCacheCandidate(
       clinic.trim().isEmpty ||
       clinic != snapshot.clinic ||
       accountEpoch != snapshot.accountEpoch ||
-      snapshot.patientId.trim().isEmpty) {
+      snapshot.patientId.trim().isEmpty ||
+      snapshot.generation.trim().isEmpty) {
     return CacheEligibility.wrongOwner;
   }
-  if (!online || !idle) return CacheEligibility.unavailable;
+  if (!online || !idle || idleAge <= Duration.zero) {
+    return CacheEligibility.unavailable;
+  }
   if (!snapshot.inventoryComplete || snapshot.protections.isNotEmpty) {
     return CacheEligibility.protected;
   }
@@ -115,7 +128,7 @@ CacheEligibility evaluateCacheCandidate(
   if (mutation == null || mutation.isAfter(now)) {
     return CacheEligibility.unknownMutation;
   }
-  if (now.difference(mutation) < selectiveCacheIdleAge) {
+  if (now.difference(mutation) < idleAge) {
     return CacheEligibility.recentMutation;
   }
   if (!_validInventory(snapshot.rows, owner, clinic)) {
@@ -172,6 +185,7 @@ CacheEligibility verifyCacheCandidate({
   required DateTime now,
   required bool online,
   required bool idle,
+  Duration idleAge = selectiveCacheIdleAge,
 }) {
   for (final snapshot in [before, current]) {
     final result = evaluateCacheCandidate(
@@ -182,12 +196,14 @@ CacheEligibility verifyCacheCandidate({
       now: now,
       online: online,
       idle: idle,
+      idleAge: idleAge,
     );
     if (result != CacheEligibility.candidate) return result;
   }
   // Even if both versions are individually eligible, a changed bundle must
   // restart proof acquisition, including protection/inventory/owner checks.
   if (before.patientId != current.patientId ||
+      before.generation != current.generation ||
       before.lastMutation != current.lastMutation ||
       !_sameRevisions(before.rows, current.rows, before.owner, before.clinic)) {
     return CacheEligibility.changedLocally;

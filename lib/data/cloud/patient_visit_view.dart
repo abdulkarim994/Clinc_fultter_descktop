@@ -53,9 +53,12 @@ class PatientVisitViewPage {
     required String? clinicId,
     required int limit,
     PatientVisitViewCursor? after,
+    String entity = 'records',
+    bool requireSection = false,
   }) {
     Never malformed() => throw const FormatException('Invalid visit view page');
     if (data is! Map ||
+        (requireSection && data['section'] != entity) ||
         data['identity_scope'] != 'exact_registry_id' ||
         data['legacy_resolution'] != 'unverified' ||
         data['has_unlinked_name_matches'] is! bool ||
@@ -69,7 +72,7 @@ class PatientVisitViewPage {
     final ids = <String>{};
     for (final value in raw) {
       if (value is! Map ||
-          value['entity'] != 'records' ||
+          value['entity'] != entity ||
           value['user_id'] != tenantId ||
           (clinicId != null && value['clinic_id'] != clinicId) ||
           value['id'] is! String ||
@@ -126,6 +129,43 @@ abstract interface class PatientVisitViewTransport {
     int limit = 20,
     required PatientSearchCancellation cancellation,
   });
+}
+
+/// Exact-ID non-visit sections share the same bounded memory-only lifecycle.
+enum PatientViewSection {
+  prosthetics, debts, appointments, xrays,
+}
+
+abstract interface class PatientSectionViewTransport {
+  Future<PatientVisitViewPage> fetchPatientSectionView({
+    required PatientViewSection section,
+    required String patientId,
+    required String tenantId,
+    String? clinicId,
+    PatientVisitViewCursor? after,
+    int limit = 20,
+    required PatientSearchCancellation cancellation,
+  });
+}
+
+/// Reuse the tested request fence/retry session without any repository writes.
+class PatientSectionViewAdapter implements PatientVisitViewTransport {
+  const PatientSectionViewAdapter(this.transport, this.section);
+  final PatientSectionViewTransport transport;
+  final PatientViewSection section;
+
+  @override
+  Future<PatientVisitViewPage> fetchPatientVisitView({
+    required String patientId,
+    required String tenantId,
+    String? clinicId,
+    PatientVisitViewCursor? after,
+    int limit = 20,
+    required PatientSearchCancellation cancellation,
+  }) => transport.fetchPatientSectionView(
+    section: section, patientId: patientId, tenantId: tenantId,
+    clinicId: clinicId, after: after, limit: limit, cancellation: cancellation,
+  );
 }
 
 /// View-only session: at most one bounded page retained in memory. It never
@@ -280,5 +320,143 @@ class PatientVisitViewSession {
     _page = null;
     _requestedAfter = null;
     _failed = false;
+  }
+}
+
+/// Basic identity and known exact-linked cents, not a complete historical
+/// balance. A null money object means unauthorized or not safely computable.
+class PatientExactSummary {
+  const PatientExactSummary({
+    required this.id,
+    required this.name,
+    required this.phone,
+    required this.fileCode,
+    required this.exactVisibleVisitCount,
+    required this.hasUnlinkedNameMatches,
+    required this.grossCents,
+    required this.paidCents,
+    required this.remainingCents,
+  });
+
+  final String id;
+  final String name;
+  final String phone;
+  final String fileCode;
+  final int exactVisibleVisitCount;
+  final bool hasUnlinkedNameMatches;
+  final int? grossCents;
+  final int? paidCents;
+  final int? remainingCents;
+
+  static PatientExactSummary decode(
+    Object? value, {
+    required String actorId,
+    required String tenantId,
+    required String patientId,
+  }) {
+    Never malformed() =>
+        throw const FormatException('Invalid exact patient summary');
+    if (value is! Map ||
+        value['version'] != 1 ||
+        value['actor'] != actorId ||
+        value['tenant'] != tenantId ||
+        value['identity_scope'] != 'exact_registry_id' ||
+        value['legacy_resolution'] != 'unverified' ||
+        value['financial_is_final'] != false ||
+        value['has_unlinked_name_matches'] is! bool ||
+        value['exact_visible_visit_count'] is! int ||
+        value['basic'] is! Map) {
+      malformed();
+    }
+    final basic = value['basic'] as Map;
+    final count = value['exact_visible_visit_count'] as int;
+    if (basic['id'] != patientId || count < 0) malformed();
+    String text(String key) {
+      final field = basic[key];
+      if (field == null) return '';
+      if (field is! String) malformed();
+      return field;
+    }
+
+    final money = value['known_financial_cents'];
+    int? cents(String key) {
+      if (money == null) return null;
+      if (money is! Map) malformed();
+      final field = money[key];
+      // Dart web loses precision beyond the safe integer range. Never
+      // silently round a financial response.
+      if (field is! num ||
+          !field.isFinite ||
+          field.abs() > 9007199254740991 ||
+          field != field.toInt()) {
+        malformed();
+      }
+      return field.toInt();
+    }
+
+    return PatientExactSummary(
+      id: patientId,
+      name: text('name'),
+      phone: text('phone'),
+      fileCode: text('file_code'),
+      exactVisibleVisitCount: count,
+      hasUnlinkedNameMatches: value['has_unlinked_name_matches'] as bool,
+      grossCents: cents('gross'),
+      paidCents: cents('paid'),
+      remainingCents: cents('remaining'),
+    );
+  }
+}
+
+abstract interface class PatientExactSummaryTransport {
+  Future<PatientExactSummary> fetchPatientExactSummary({
+    required String actorId,
+    required String tenantId,
+    required String patientId,
+    required String clinicId,
+    required PatientSearchCancellation cancellation,
+  });
+}
+
+/// Memory-only read with bounded retry shared by scalar view operations.
+/// A cancellation signal wins even if a transport does not support abort.
+Future<T?> fetchPatientViewWithRetry<T>({
+  required PatientSearchCancellation cancellation,
+  required Future<T> Function(PatientSearchCancellation) fetch,
+  bool Function()? isCurrent,
+  Duration retryBaseDelay = const Duration(milliseconds: 250),
+}) async {
+  bool active() =>
+      !cancellation.isCancelled && (isCurrent?.call() ?? true);
+  for (var attempt = 0; ; attempt++) {
+    if (!active()) return null;
+    final request = PatientSearchCancellation();
+    final cancel = cancellation.whenCancelled.then((_) => request.cancel());
+    try {
+      final result = await Future.any<T?>([
+        fetch(request),
+        cancel.then<T?>((_) => null),
+      ]).timeout(patientViewRequestTimeout, onTimeout: () {
+        request.cancel();
+        throw TimeoutException('Patient view timed out');
+      });
+      return active() ? result : null;
+    } catch (error) {
+      if (!active()) return null;
+      if ((error is! PatientViewTransientException &&
+              error is! TimeoutException) ||
+          attempt >= patientViewMaxAutomaticRetries) {
+        rethrow;
+      }
+      final wait = Completer<void>();
+      final timer = Timer(retryBaseDelay * (1 << attempt), wait.complete);
+      try {
+        await Future.any<void>([wait.future, cancellation.whenCancelled]);
+      } finally {
+        timer.cancel();
+      }
+    } finally {
+      request.cancel();
+    }
   }
 }

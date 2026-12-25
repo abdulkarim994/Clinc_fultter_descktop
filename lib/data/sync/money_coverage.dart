@@ -160,6 +160,7 @@ List<String> monthsIn(MoneyMonths m) {
 
 /// هل استُنزفت نافذةُ السحب الأولى كاملةً؟ (انظر رأس الملف، البند ٢).
 bool hasFullHistory(SyncContext ctx) {
+  if (ctx.sparseReplication) return false;
   try {
     final v = num.tryParse('${getMetaValue(ctx.db, cursorKey) ?? ''}') ?? 0;
     return v > 0;
@@ -480,6 +481,17 @@ MoneyCoverage moneyCoverage(
   EntityRangeFetchTransport? fetcher,
   MoneyMonths m,
 ) {
+  // A sparse pull cannot keep local month ranges globally fresh, including
+  // previously fetched months from a legacy replica. Until month-specific
+  // invalidation/reconciliation is wired, use only authoritative server
+  // aggregates; report local coverage as unavailable, not zero.
+  if (ctx.sparseReplication) {
+    return (
+      covered: false,
+      missing: const <String>['sparse-local-coverage-unavailable'],
+      debtRefsMissing: false,
+    );
+  }
   if (fetcher == null) {
     return (covered: true, missing: const <String>[], debtRefsMissing: false);
   }
@@ -588,7 +600,7 @@ Future<RangeLoadResult> _ensureMoneyMonthsLoaded(
   MoneyMonths m,
 ) async {
   if (ctx.isStaleEpoch) return RangeLoadResult.failed;
-  if (fetcher == null) return RangeLoadResult.unsupported;
+  if (ctx.sparseReplication || fetcher == null) return RangeLoadResult.unsupported;
   final cov = moneyCoverage(ctx, fetcher, m);
   if (cov.covered) return RangeLoadResult.loaded;
   try {

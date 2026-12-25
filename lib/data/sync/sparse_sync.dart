@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'context.dart';
+import '../db/local_db.dart';
 import 'pull.dart' show PullResume, kSyncMergeBatchSize, mergePage;
 import 'transport.dart';
 
@@ -218,7 +219,7 @@ Future<SparsePullResult> _pullSparseScope(
     pageTxid = lastTxid;
     pageSeq = lastSeq;
     write(scope.resumeKey, PullResume(
-        lower: lower, upto: upto!, pageTxid: pageTxid!, pageSeq: pageSeq).encode());
+        lower: lower, upto: upto, pageTxid: pageTxid!, pageSeq: pageSeq).encode());
   }
   return incomplete();
 }
@@ -232,3 +233,11 @@ Future<SparsePullResult> pullSparseStartup(
   required bool Function() isScopeCurrent,
 }) => pullSparseScope(ctx, SparseScope.control(ownerUid: ownerUid),
     isScopeCurrent: isScopeCurrent);
+
+/// Repair only the scoped read positions. Pending rows, cache generations,
+/// the global cursor and all financial coverage metadata remain untouched.
+void resetSparseReadPositions(LocalDb db) {
+  db.transaction(() {
+    db.execute("DELETE FROM sync_meta WHERE key LIKE ?", ['$_prefix%']);
+  });
+}

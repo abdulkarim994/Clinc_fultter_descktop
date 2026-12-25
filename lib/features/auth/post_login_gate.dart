@@ -38,6 +38,7 @@ import '../records/record_saver.dart' show isProsthetic;
 import '../../data/sync/transport.dart' show AccountProbeTransport;
 import '../../data/sync/account_epoch.dart' show currentAccountEpoch;
 import '../../data/sync/recovery_reset.dart' show resetSyncReadPositions;
+import '../../data/sync/sparse_sync.dart' show resetSparseReadPositions;
 import '../../data/sync/engine.dart' show SyncEngine, EngineStatus, CycleResult;
 import '../../data/sync/db_sync.dart' show getMetaValue;
 import '../../data/sync/pull.dart' show cursorKey, pullResumeKey;
@@ -222,7 +223,9 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
     void progress(EngineStatus status) {
       if (!_isCurrent(attempt)) {
         load.finish(false);
-      } else if (status.boot?.coreReady == true) {
+      } else if (engine.ctx.sparseReplication
+          ? status.sparseControlReady
+          : status.boot?.coreReady == true) {
         load.finish(true);
       }
     }
@@ -247,8 +250,10 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         load.result = result;
         final completePull = _isCurrent(attempt) &&
             result.ok &&
-            getMetaValue(attempt.db, cursorKey) != null &&
-            '${getMetaValue(attempt.db, pullResumeKey) ?? ''}'.isEmpty;
+            (engine.ctx.sparseReplication
+                ? result.sparseControlReady
+                : getMetaValue(attempt.db, cursorKey) != null &&
+                    '${getMetaValue(attempt.db, pullResumeKey) ?? ''}'.isEmpty);
         load.finish(completePull);
       }, onError: (Object _, StackTrace _) {
         load.result = const CycleResult(
@@ -1507,7 +1512,7 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
         if (mounted) showPendingNotifications(context, ref);
       });
     }
-    if (!_fileCodeSweepQueued) {
+    if (!_fileCodeSweepQueued && !ref.read(syncEngineProvider).ctx.sparseReplication) {
       _fileCodeSweepQueued = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _sweepFileCodes();
@@ -3228,7 +3233,11 @@ class _PostLoginGateState extends ConsumerState<PostLoginGate>
       await oldEngine.stopEngine();
       if (!unchangedAccount()) return;
       try {
-        resetSyncReadPositions(r.db);
+        if (oldContext.sparseReplication) {
+          resetSparseReadPositions(r.db);
+        } else {
+          resetSyncReadPositions(r.db);
+        }
       } finally {
         // حتى عند فشل المعاملة لا نعيد استعمال السياق المتقاعد أو جاهزيته.
         if (unchangedAccount()) {

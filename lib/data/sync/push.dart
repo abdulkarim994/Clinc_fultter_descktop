@@ -197,7 +197,9 @@ class PushResult {
 }
 
 /// Drain dirty rows to the server once.
-Future<PushResult> pushOnce(SyncContext ctx) async {
+Future<PushResult> pushOnce(SyncContext ctx, {
+  bool Function(String entity, Row row)? eligible,
+}) async {
   // م-خروج آمن — سياقٌ من حقبةِ حسابٍ انتهت (خروج/تبديل) لا يدفع ولا يختم
   // ساعاتٍ على صفوف القاعدة الحاضرة.
   if (ctx.isStaleEpoch) {
@@ -211,6 +213,9 @@ Future<PushResult> pushOnce(SyncContext ctx) async {
   for (final entity in syncEntities) {
     for (final row in getDirtyRows(ctx.db, entity)) {
       if (quarantined.contains(_keyOf(entity, row['id']))) continue;
+      // A sparse cycle may push only rows in a freshly reconciled exact scope.
+      // Deferred rows stay dirty and are not counted as attempted or failed.
+      if (eligible != null && !eligible(entity, row)) continue;
       candidates.add((entity: entity, row: row));
     }
   }

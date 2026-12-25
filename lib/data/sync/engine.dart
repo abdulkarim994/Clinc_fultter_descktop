@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dart:math';
 
 import '../db/local_db.dart' show Row;
+import '../db/active_patient_cache.dart';
 import '../cloud/membership_transport.dart' show MembershipRevokedException;
 import 'context.dart';
 import 'db_sync.dart';
@@ -28,6 +29,8 @@ import 'active_bootstrap.dart' show runActiveBootstrap;
 import 'server_search.dart' show ServerSearchPage, fetchServerSearchPage;
 import 'recent_bootstrap.dart' show runRecentBootstrap, runTailBootstrap;
 import 'transport.dart' show ColdPatientReadTransport, PullRow;
+import 'sparse_sync.dart';
+import 'active_patient_hydration.dart';
 
 const timerMs = 30 * 1000;
 const idlePollMaxMs = 5 * 60 * 1000;
@@ -51,8 +54,12 @@ class CycleResult {
     required this.status,
     required this.pushed,
     required this.merged,
+    this.sparseControlReady = false,
   });
 
+  /// Only the scoped settings/employee read was completed, not a global
+  /// replica. Used by the sparse startup gate instead of a global cursor.
+  final bool sparseControlReady;
   final bool ok;
 
   /// ok | offline | error | backoff | disabled | revoked
@@ -78,7 +85,10 @@ class EngineStatus {
     this.cursor,
     this.syncedTotal,
     this.boot,
+    this.sparseControlReady = false,
   });
+
+  final bool sparseControlReady;
 
   /// R4 — تقدّمُ التمهيد الأول (null خارج التمهيد).
   final BootstrapProgress? boot;
@@ -146,6 +156,11 @@ class SyncEngine {
   Future<CycleResult>? _runningFuture;
   String? _lastPhase;
   bool _kickAfterCurrent = false;
+  bool _sparseStartupFinished = false;
+
+  // First sparse cycle is control-only. Later cycles hydrate bounded exact
+  // active-cache generations; the thin remote directory is independent.
+  late final ActivePatientHydrator _activeHydrator = ActivePatientHydrator(ctx);
   Timer? _timer;
   Timer? _startTimer;
   Timer? _kickT;
@@ -235,6 +250,7 @@ class SyncEngine {
     int? cursor,
     int? syncedTotal,
     BootstrapProgress? boot,
+    bool sparseControlReady = false,
   }) {
     var pending = 0;
     var quarantined = 0;
@@ -261,6 +277,7 @@ class SyncEngine {
       cursor: cursor,
       syncedTotal: syncedTotal,
       boot: boot,
+      sparseControlReady: sparseControlReady,
     );
   }
 
@@ -358,86 +375,143 @@ class SyncEngine {
     var ok = true;
     var drainMore = false;
     var revoked = false;
+    var sparseControlReady = false;
+    var sparseActiveIncomplete = false;
+    var sparseActiveFailed = false;
+    bool Function(String entity, Row row)? scopedEligible;
     try {
-      // م18/2 — عزل «أول مزامنة على جهاز فارغ»: جهاز لم يسحب قط (لا مؤشر
-      // بعد) يسحب أولاً قبل أول دفع. التوأم الدلالي لملء loadAfterSync عند
-      // الدخول في الأصل: حالة الحساب تصل محلياً وتُدمج (بنيوياً للإعدادات)
-      // قبل أن يسافر أي صف محلي، فلا يسبق دفعُ config شبه فارغ بساعة أحدث
-      // إعداداتِ الحساب على الخادم فيمسح خطط العلاج وقوائم العيادات.
-      // بعد نجاح أول سحب يتقدم المؤشر فتعود الدورة push→pull حرفياً.
-      // v31 — **سحب ثم دفع** (كان دفعاً ثم سحباً): الخادم يحسم الصف كاملاً
-      // بالدفعة الأخيرة، فمن يدفع أولاً كان يفقد تعديله إذا دفع الآخر
-      // لقطةً أقدم بعده. بالسحب أولاً يُدمج ما على الخادم حقلاً بحقل في
-      // صفنا المحلي، ثم نَدفع **النتيجة المدموجة** — فلا يُمسح عمل أحد.
-      // م475 — المرضى النشطون أولاً (مرّةً للجهاز): قبل السحب الكامل كي
-      // تظهر قائمتهم فوراً. المؤشّرُ لا يُمسّ — السحبُ العاديُّ يكمل بعده.
-      // لا يرمي أبداً (أفضلُ جهد).
-      // S6 — جهازٌ جديد: نافذةٌ سريعة ثم مؤشّرٌ عند high_water. أيُّ إخفاقٍ ⇒
-      // null ⇒ المسارُ القديمُ حرفياً (تمهيد النشطين ثم السحب الكامل).
-      var fastDone = false;
-      try {
-        final fb = await runWindowBootstrap(ctx, onProgress: (p) {
-          if (p.coreReady && !_coreReady.isCompleted) _coreReady.complete();
-          _emitStatus(_buildCounts(
-              phase: 'bootstrap',
-              reason: reason,
-              syncedTotal: _syncedTotal + p.rows,
-              boot: p));
-        });
-        if (ctx.isStaleEpoch) return _stoppedCycle;
-        if (fb != null) {
-          fastDone = true;
-          merged += fb;
-          _syncedTotal += fb;
+      if (ctx.sparseReplication) {
+        // Never call bootstrap_window, active/tail/recent prefetch or global
+        // pull_changes in explicit sparse mode, including on failure/repair.
+        final owner = ctx.db.getOwnerUid();
+        if (owner == null || owner.isEmpty) throw StateError('Missing scoped owner');
+        var lease = true;
+        bool current() => lease && !ctx.isStaleEpoch &&
+            genAtStart == _engineGeneration;
+        final control = await pullSparseStartup(ctx, ownerUid: owner,
+            isScopeCurrent: current).timeout(
+              const Duration(milliseconds: cycleTimeoutMs),
+              onTimeout: () {
+                lease = false;
+                throw TimeoutException('Scoped control pull timed out');
+              },
+            );
+        if (!current()) return _stoppedCycle;
+        merged += control.merged;
+        _syncedTotal += control.merged;
+        sparseControlReady = control.complete;
+        if (!control.complete) {
+          // The durable scoped resume point is retained for a genuine retry;
+          // do not mark a partial settings pull as a completed startup.
+          throw StateError('Scoped control pull incomplete');
         }
-      } catch (_) {/* سحبٌ كاملٌ كما كان */}
-      try {
-        final ab = fastDone ? 0 : await runActiveBootstrap(ctx);
-        if (ctx.isStaleEpoch) return _stoppedCycle;
-        if (ab > 0) {
-          merged += ab;
-          _syncedTotal += ab;
+        _emitStatus(_buildCounts(
+            phase: 'running', reason: reason,
+            syncedTotal: _syncedTotal, sparseControlReady: true));
+        final alreadyStarted = _sparseStartupFinished;
+        _sparseStartupFinished = true;
+        List<SparseScope> completedScopes = const [];
+        if (alreadyStarted) {
+          final active = await _activeHydrator.run(isCurrent: current);
+          if (!current()) return _stoppedCycle;
+          merged += active.merged;
+          _syncedTotal += active.merged;
+          sparseActiveFailed = active.failedScopes > 0;
+          sparseActiveIncomplete = active.incompleteScopes > 0;
+          completedScopes = active.completedScopes;
+          // The normal poll continues the bounded sweep. Do not schedule
+          // immediate cycles for every remaining active marker.
         }
-      } catch (_) {/* تخطٍّ — السحبُ العاديُّ يغطّي */}
-      final pl = await _withTimeout(
-          pullOnce(ctx,
-              budgetMs: pullBudgetMs, maxPages: pullMaxPagesPerCycle),
-          cycleTimeoutMs,
-          'pull');
-      if (ctx.isStaleEpoch) return _stoppedCycle;
-      merged += pl.merged;
-      // م472/P0 — تراكمٌ للعرض فقط (لا قرار). يُحفَظ بعد نجاح السحب.
-      _syncedTotal += pl.merged;
-      // م473-أحدث — الأشهرُ الأخيرةُ أوّلاً (مرّةٌ واحدةٌ للجهاز): بعد
-      // السحب (فالإعداداتُ تصل أوّلاً وتفتح البوابة) وقبل الدفع (المدموجُ
-      // نظيفٌ فلا يتأثّر). متسلسلٌ عمداً — لا كتابةَ متوازيةَ مع دمجِ
-      // السحب. وفي العادةِ يُسكَت فوراً (وسمٌ أو مؤشّرٌ موجودان).
-      // م474 — وقبلَ الأشهرِ الذيلُ (الأحدثُ إدخالاً أوّلاً لأيِّ تاريخ:
-      // «سجلُّ إدخالِ اليوم» كاملاً فوراً، ومريضٌ قديمٌ عولج اليومَ حديثٌ).
-      // 🔴 لا يعطّل الدورةَ أبداً: أفضلُ جهدٍ، والاكتمالُ للسحب العاديّ.
-      try {
-        final tb = await runTailBootstrap(ctx);
+        // Unknown/legacy dirty rows must remain pending rather than being
+        // pushed without first reconciling their exact remote state.
+        scopedEligible = (entity, row) => current() &&
+            (entity == 'settings' || entity == 'employees' ||
+                completedScopes.any((scope) =>
+                    _eligibleInSparseScope(scope, entity, row)));
+      } else {
+        // م18/2 — عزل «أول مزامنة على جهاز فارغ»: جهاز لم يسحب قط (لا مؤشر
+        // بعد) يسحب أولاً قبل أول دفع. التوأم الدلالي لملء loadAfterSync عند
+        // الدخول في الأصل: حالة الحساب تصل محلياً وتُدمج (بنيوياً للإعدادات)
+        // قبل أن يسافر أي صف محلي، فلا يسبق دفعُ config شبه فارغ بساعة أحدث
+        // إعداداتِ الحساب على الخادم فيمسح خطط العلاج وقوائم العيادات.
+        // بعد نجاح أول سحب يتقدم المؤشر فتعود الدورة push→pull حرفياً.
+        // v31 — **سحب ثم دفع** (كان دفعاً ثم سحباً): الخادم يحسم الصف كاملاً
+        // بالدفعة الأخيرة، فمن يدفع أولاً كان يفقد تعديله إذا دفع الآخر
+        // لقطةً أقدم بعده. بالسحب أولاً يُدمج ما على الخادم حقلاً بحقل في
+        // صفنا المحلي، ثم نَدفع **النتيجة المدموجة** — فلا يُمسح عمل أحد.
+        // م475 — المرضى النشطون أولاً (مرّةً للجهاز): قبل السحب الكامل كي
+        // تظهر قائمتهم فوراً. المؤشّرُ لا يُمسّ — السحبُ العاديُّ يكمل بعده.
+        // لا يرمي أبداً (أفضلُ جهد).
+        // S6 — جهازٌ جديد: نافذةٌ سريعة ثم مؤشّرٌ عند high_water. أيُّ إخفاقٍ ⇒
+        // null ⇒ المسارُ القديمُ حرفياً (تمهيد النشطين ثم السحب الكامل).
+        var fastDone = false;
+        try {
+          final fb = await runWindowBootstrap(ctx, onProgress: (p) {
+            if (p.coreReady && !_coreReady.isCompleted) _coreReady.complete();
+            _emitStatus(_buildCounts(
+                phase: 'bootstrap',
+                reason: reason,
+                syncedTotal: _syncedTotal + p.rows,
+                boot: p));
+          });
+          if (ctx.isStaleEpoch) return _stoppedCycle;
+          if (fb != null) {
+            fastDone = true;
+            merged += fb;
+            _syncedTotal += fb;
+          }
+        } catch (_) {/* سحبٌ كاملٌ كما كان */}
+        try {
+          final ab = fastDone ? 0 : await runActiveBootstrap(ctx);
+          if (ctx.isStaleEpoch) return _stoppedCycle;
+          if (ab > 0) {
+            merged += ab;
+            _syncedTotal += ab;
+          }
+        } catch (_) {/* تخطٍّ — السحبُ العاديُّ يغطّي */}
+        final pl = await _withTimeout(
+            pullOnce(ctx,
+                budgetMs: pullBudgetMs, maxPages: pullMaxPagesPerCycle),
+            cycleTimeoutMs,
+            'pull');
         if (ctx.isStaleEpoch) return _stoppedCycle;
-        if (tb > 0) {
-          merged += tb;
-          _syncedTotal += tb;
+        merged += pl.merged;
+        // م472/P0 — تراكمٌ للعرض فقط (لا قرار). يُحفَظ بعد نجاح السحب.
+        _syncedTotal += pl.merged;
+        // م473-أحدث — الأشهرُ الأخيرةُ أوّلاً (مرّةٌ واحدةٌ للجهاز): بعد
+        // السحب (فالإعداداتُ تصل أوّلاً وتفتح البوابة) وقبل الدفع (المدموجُ
+        // نظيفٌ فلا يتأثّر). متسلسلٌ عمداً — لا كتابةَ متوازيةَ مع دمجِ
+        // السحب. وفي العادةِ يُسكَت فوراً (وسمٌ أو مؤشّرٌ موجودان).
+        // م474 — وقبلَ الأشهرِ الذيلُ (الأحدثُ إدخالاً أوّلاً لأيِّ تاريخ:
+        // «سجلُّ إدخالِ اليوم» كاملاً فوراً، ومريضٌ قديمٌ عولج اليومَ حديثٌ).
+        // 🔴 لا يعطّل الدورةَ أبداً: أفضلُ جهدٍ، والاكتمالُ للسحب العاديّ.
+        try {
+          final tb = await runTailBootstrap(ctx);
+          if (ctx.isStaleEpoch) return _stoppedCycle;
+          if (tb > 0) {
+            merged += tb;
+            _syncedTotal += tb;
+          }
+          final rb = await runRecentBootstrap(ctx);
+          if (ctx.isStaleEpoch) return _stoppedCycle;
+          if (rb > 0) {
+            merged += rb;
+            _syncedTotal += rb;
+          }
+        } catch (_) {
+          /* تمهيدٌ فاشلٌ = سحبٌ عاديٌّ كما كان */
         }
-        final rb = await runRecentBootstrap(ctx);
-        if (ctx.isStaleEpoch) return _stoppedCycle;
-        if (rb > 0) {
-          merged += rb;
-          _syncedTotal += rb;
-        }
-      } catch (_) {
-        /* تمهيدٌ فاشلٌ = سحبٌ عاديٌّ كما كان */
+        drainMore = pl.hasMore;
       }
-      final pr =
-          await _withTimeout(pushOnce(ctx), cycleTimeoutMs, 'push');
+      // In sparse mode the control scope has completed or thrown above.
+      // Restrict the unchanged idempotent push path to eligible rows.
+      final pr = await _withTimeout(
+          pushOnce(ctx, eligible: scopedEligible), cycleTimeoutMs, 'push');
       if (ctx.isStaleEpoch) return _stoppedCycle;
       pushed = pr.pushed;
       // م472-بطء — «بقيت صفوف» من السحب أيضاً ⇒ دورةٌ فورية تُكمل (فيبقى
       // التطبيق حيّاً: كلُّ دورةٍ مقنَّنةٌ تُسلّم الخيط).
-      drainMore = pr.hasMore || pl.hasMore;
+      drainMore = drainMore || pr.hasMore;
       // م193 — رفض الخادم عملياتِ عيادةٍ قراءة-فقط (تخبئة باردة التقطت
       // أوفلاين قبل وصول التخفيض): الشفاء الذاتي يعيد تحقق الترخيص.
       if (pr.rejectedReadonly > 0) {
@@ -450,6 +524,9 @@ class SyncEngine {
         }
       }
 
+      if (sparseActiveFailed) {
+        throw StateError('One or more active patient scopes failed');
+      }
       _cycleRetries = 0;
       _backoffUntil = 0;
       // م195 — فحصٌ دوريٌّ خفيف بعد دورةٍ ناجحة (المضيف يكبح تواتره).
@@ -460,8 +537,10 @@ class SyncEngine {
         } catch (_) {/* أفضل جهد */}
       }
       if (ctx.isStaleEpoch) return _stoppedCycle;
-      setMetaValue(
-          ctx.db, lastSyncKey, '${DateTime.now().millisecondsSinceEpoch}');
+      if (!sparseActiveIncomplete) {
+        setMetaValue(
+            ctx.db, lastSyncKey, '${DateTime.now().millisecondsSinceEpoch}');
+      }
     } on MembershipRevokedException {
       if (ctx.isStaleEpoch) return _stoppedCycle;
       // م-عزل — الخادم يقول إن هذا الحساب أُوقف: لا تراجعٌ أُسّي ولا إعادة
@@ -486,11 +565,14 @@ class SyncEngine {
     } finally {
       if (!ctx.isStaleEpoch) {
         _emitStatus(_buildCounts(
-          phase: ok ? 'complete' : (revoked ? 'revoked' : 'error'),
+          phase: ok
+              ? (sparseActiveIncomplete ? 'partial' : 'complete')
+              : (revoked ? 'revoked' : 'error'),
           reason: reason,
           pushed: pushed,
           merged: merged,
           syncedTotal: _syncedTotal,
+          sparseControlReady: sparseControlReady,
         ));
       }
     }
@@ -515,6 +597,7 @@ class SyncEngine {
         !_pausedByLifecycle &&
         ok &&
         merged > 0 &&
+        !ctx.sparseReplication &&
         !drainMore) {
       var pending = 0;
       try {
@@ -523,10 +606,30 @@ class SyncEngine {
       if (pending > 0) kickSync(kickDebounceMs);
     }
     return CycleResult(
-        ok: ok,
-        status: ok ? 'ok' : (revoked ? 'revoked' : 'error'),
+        ok: ok && !sparseActiveIncomplete,
+        status: ok ? (sparseActiveIncomplete ? 'partial' : 'ok')
+            : (revoked ? 'revoked' : 'error'),
         pushed: pushed,
-        merged: merged);
+        merged: merged,
+        sparseControlReady: sparseControlReady);
+  }
+
+  bool _eligibleInSparseScope(SparseScope scope, String entity, Row row) {
+    // A previously completed scope cannot authorize writes for a new cache
+    // generation. Read the marker immediately before building each operation.
+    final marker = ActivePatientCache(ctx.db).activity(
+        clinicId: scope.clinicId!, patientId: scope.patientId!);
+    if (marker?['generation'] != scope.generation ||
+        row['owner_uid'] != scope.ownerUid) {
+      return false;
+    }
+    if (entity == 'patients') return row['id'] == scope.patientId;
+    return const {
+      'records', 'prosthetics', 'debts', 'appointments', 'xrays',
+      'queue_patients',
+    }.contains(entity) &&
+        row['patient_id'] == scope.patientId &&
+        row['clinic_id'] == scope.clinicId;
   }
 
   /// Debounced trigger (after local writes / `kickSync`).
@@ -666,7 +769,9 @@ class SyncEngine {
   /// القناةَ. **ولا ترمي أبداً.**
   Future<List<Row>> searchColdPatientsNow(String query) async {
     try {
-      if (!isColdNameSearchEnabled()) return const [];
+      // Sparse directory results are ephemeral. Never merge a broad legacy
+      // name lookup merely because the user viewed/searches a patient.
+      if (ctx.sparseReplication || !isColdNameSearchEnabled()) return const [];
       final q = query.trim();
       if (q.length < 2) return const [];
       if (!ctx.isOnline()) return const [];
@@ -701,7 +806,7 @@ class SyncEngine {
   Future<PatientHistoryOutcome> fetchPatientHistoryOutcome(
       {String? key, String? name}) async {
     const fail = PatientHistoryOutcome(merged: 0, ok: false, capped: false);
-    if (ctx.isStaleEpoch) return fail;
+    if (ctx.isStaleEpoch || ctx.sparseReplication) return fail;
     try {
       if (!isHistoryOnOpenEnabled()) return fail;
       if ((key ?? '').trim().isEmpty && (name ?? '').trim().isEmpty) {
@@ -811,7 +916,7 @@ class SyncEngine {
   /// Snapshot of engine status (one-off reads).
   EngineStatus getEngineStatus() => _buildCounts(
         phase: _running ? 'running' : (_lastPhase ?? 'idle'),
-        cursor: getCursor(ctx),
+        cursor: ctx.sparseReplication ? null : getCursor(ctx),
         syncedTotal: _syncedTotal,
       );
 }

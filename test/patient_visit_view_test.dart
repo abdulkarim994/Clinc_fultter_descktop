@@ -72,6 +72,36 @@ void main() {
     expect(page.hasUnlinkedNameMatches,isTrue);
   });
 
+  test('section adapter requests only selected entity and rejects mismatched section', () async {
+    var malformed = false;
+    final transport = SupabaseTransport(
+      baseUrl: 'https://sections.invalid', anonKey: 'test',
+      accessToken: () async => 'token',
+      httpClient: MockClient((request) async {
+        expect(request.url.path, '/rest/v1/rpc/fetch_patient_section_page');
+        expect(jsonDecode(request.body), {
+          'p_patient_id': 'p', 'p_entity': 'appointments',
+          'p_clinic_id': 'A', 'p_after_txid': null,
+          'p_after_id': null, 'p_limit': 20,
+        });
+        return http.Response.bytes(utf8.encode(jsonEncode({
+          ...response([row('a')..['entity'] = 'appointments']),
+          'section': malformed ? 'debts' : 'appointments',
+        })), 200);
+      }),
+    );
+    final adapter = PatientSectionViewAdapter(
+      transport, PatientViewSection.appointments,
+    );
+    Future<PatientVisitViewPage> load() => adapter.fetchPatientVisitView(
+      patientId: 'p', tenantId: 'tenant', clinicId: 'A',
+      cancellation: PatientSearchCancellation(),
+    );
+    expect((await load()).visibleRows.single.id, 'a');
+    malformed = true;
+    await expectLater(load(), throwsFormatException);
+  });
+
   test('misattributed, wrong tenant, duplicate and malformed cursor pages fail closed', () {
     expect(() => decode([row('a',patient:'other')]), throwsFormatException);
     expect(() => decode([row('a')..['user_id']='another-tenant']), throwsFormatException);
