@@ -20,6 +20,8 @@ import 'package:path/path.dart' as p;
 import '../core/auth/auth_contracts.dart'
     show RegisterOutcome, SdkSessionBridge;
 import '../core/app_version.dart' show appVersion;
+import '../core/clinic_stabilization_flags.dart';
+import '../data/sync/sparse_sync.dart' show SparseSyncTransport;
 import '../core/error_log.dart' show errorLogFile, recordError;
 import '../features/records/ledger_day.dart' show viewDayProvider;
 import '../data/cloud/money_close_transport.dart';
@@ -915,21 +917,28 @@ final accountPendingGateProvider = Provider<bool>(
 // An enrolled account must not enter a legacy editor against a partial replica.
 // Until the restricted exact profile is approved for automatic rollout,
 // only its explicit build switch permits the negotiated cohort.
+final clinicStabilizationBuildFlagsProvider = Provider<ClinicStabilizationBuildFlags>((ref) =>
+    clinicStabilizationBuildFlags);
+
 final selectiveProfileReadyProvider = Provider<bool>((ref) =>
-    const bool.fromEnvironment('PATIENT_EXACT_READ_ONLY_PREVIEW'));
+    ref.watch(clinicStabilizationBuildFlagsProvider).exactProfileRequested);
 
 final selectiveSessionAdmissionProvider = StateProvider<SelectiveSessionAdmission?>(
     (ref) => null);
 
 final selectiveSyncModeProvider = Provider<SelectiveSyncMode>((ref) {
   if (ref.watch(cloudConfigProvider) == null) return SelectiveSyncMode.legacy;
-  if (const bool.fromEnvironment('CLINIC_EXPERIMENTAL_SPARSE_SYNC')) {
+  final transport = ref.watch(transportProvider);
+  final flags = ref.watch(clinicStabilizationBuildFlagsProvider);
+  if (flags.sparseFixtureAllowed(syntheticScopedTransport:
+      transport is FakeSyncServer && transport is SparseSyncTransport &&
+          transport is! SelectiveSyncCapabilityTransport)) {
     return SelectiveSyncMode.sparse;
   }
   final epoch = ref.watch(accountEpochProvider);
   final db = ref.watch(localDbProvider);
   final owner = db.getOwnerUid();
-  if (ref.watch(transportProvider) is! SelectiveSyncCapabilityTransport) {
+  if (transport is! SelectiveSyncCapabilityTransport) {
     return owner != null && hasPriorSelectiveAdmission(db, owner)
         ? SelectiveSyncMode.blocked : SelectiveSyncMode.legacy;
   }
@@ -943,13 +952,22 @@ final sparseReplicationProvider = Provider<bool>((ref) =>
 
 final syncContextProvider = Provider<SyncContext>((ref) {
   // م-خروج آمن — سياقٌ جديد لكلّ حقبة حساب (القديم تُسقَط ردودُه المتأخرة).
-  ref.watch(accountEpochProvider);
+  final epoch = ref.watch(accountEpochProvider);
   final mode = ref.watch(selectiveSyncModeProvider);
+  final db = ref.watch(localDbProvider);
+  final admission = ref.watch(selectiveSessionAdmissionProvider);
+  final sparse = ref.watch(sparseReplicationProvider);
+  final negotiatedSparse = sparse && mode == SelectiveSyncMode.sparse &&
+      admission?.mode == SelectiveSyncMode.sparse &&
+      admission?.applies(db.getOwnerUid(), epoch) == true;
+  final flags = ref.watch(clinicStabilizationBuildFlagsProvider);
   final context = SyncContext(
-    db: ref.watch(localDbProvider),
+    db: db,
     repos: ref.watch(reposProvider),
     transport: ref.watch(transportProvider),
-    sparseReplication: ref.watch(sparseReplicationProvider),
+    sparseReplication: sparse,
+    independentAppointmentCache: flags.independentAppointmentsAllowed(
+      negotiatedSparse: negotiatedSparse, encrypted: db.keyed),
     replicationAdmitted: mode == SelectiveSyncMode.sparse ||
         mode == SelectiveSyncMode.legacy,
     // بوابة المحرك — توأم getIsOnline: دورة أوفلاين تعود 'offline'

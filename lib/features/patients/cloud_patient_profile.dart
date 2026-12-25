@@ -29,7 +29,9 @@ import '../xrays/cold_exact_xray_submit.dart';
 /// Developer-only rollout. Default remains the established editable profile
 /// until an exact-ID first committed mutation is safe for a cold file.
 final patientExactReadOnlyPreviewProvider = Provider<bool>((ref) =>
-    const bool.fromEnvironment('PATIENT_EXACT_READ_ONLY_PREVIEW'));
+    ref.watch(clinicStabilizationBuildFlagsProvider).exactProfileRequested ||
+    // Never expose an unrestricted legacy profile on a partial replica.
+    ref.watch(sparseReplicationProvider));
 
 /// Shared phone/desktop QA route. Cold profiles are ephemeral; only an
 /// already-committed exact active generation uses the bounded local pane.

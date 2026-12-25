@@ -19,8 +19,10 @@ of silently downloading the whole account; staged local changes remain intact.
 An existing replica remains legacy pending a real replica migration plan.
 
 Until the exact profile route is approved for automatic rollout, positive
-enrollment additionally requires the explicit `PATIENT_EXACT_READ_ONLY_PREVIEW`
-build switch. Without it the enrolled clean device stays blocked rather than
+enrollment additionally requires an explicit exact-profile preview build
+switch (`PATIENT_EXACT_READ_ONLY_PREVIEW` or the coordinated
+`CLINIC_STABILIZATION_PREVIEW`). The latter never grants enrollment; see
+`docs/stabilization/COORDINATED_PREVIEW_APK_AR.md` for a separate test APK. Without it the enrolled clean device stays blocked rather than
 opening a legacy editor against a partial replica.
 
 Do not enroll real accounts yet: exact profile mutation and attachment

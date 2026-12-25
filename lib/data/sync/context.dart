@@ -21,8 +21,7 @@ class SyncContext {
     bool Function()? hasCloudImages,
     this.sparseReplication = false,
     this.replicationAdmitted = true,
-    this.independentAppointmentCache = const bool.fromEnvironment(
-      'CLINIC_EXPERIMENTAL_INDEPENDENT_APPOINTMENT_CACHE'),
+    this.independentAppointmentCache = false,
   })  : isOnline = isOnline ?? (() => true),
         hasCloudImages = hasCloudImages ?? (() => false);
 
