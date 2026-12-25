@@ -291,8 +291,8 @@ class ActivePatientLocalReader {
             ORDER BY s.row_id LIMIT ?
           )
         ) ORDER BY id LIMIT ?
-      """,[patientId,ownerUid,clinicId,..._scopeArgs,if(after!=null) after,limit,
-        ..._scopeArgs,..._scopeArgs,if(after!=null) after,limit,limit]);
+      """,[patientId,ownerUid,clinicId,..._scopeArgs,?after,limit,
+        ..._scopeArgs,..._scopeArgs,?after,limit,limit]);
       if (!current) return null;
       return ActiveLocalPage([for(final row in rows) _project(row,const ['date','time','service','status'])],
         rows.length==limit ? ActiveLocalCursor._(this,section,rows.last['id'] as String) : null);

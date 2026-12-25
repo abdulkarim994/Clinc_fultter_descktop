@@ -25,6 +25,9 @@ class CountingDb implements LocalDb {
   final LocalDb _inner;
 
   @override
+  bool get keyed => _inner.keyed;
+
+  @override
   void Function(String table, Row? row)? get guardMemberWrite =>
       _inner.guardMemberWrite;
   @override
