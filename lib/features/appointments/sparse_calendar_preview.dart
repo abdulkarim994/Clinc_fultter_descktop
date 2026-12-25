@@ -8,9 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/utils/week_start.dart';
 import '../../data/cloud/scoped_calendar_page.dart';
+import '../../data/cloud/exact_configured_clinics.dart';
+import 'owner_clinic_read_preview.dart';
 import '../../data/cloud/supabase_range_fetch.dart';
 import '../../data/cloud/supabase_transport.dart';
-import 'appt_lifecycle.dart' show clinicsOf, apptStatusLabel;
+import 'appt_lifecycle.dart' show apptStatusLabel;
 
 final scopedCalendarTransportProvider = Provider.autoDispose<ScopedCalendarTransport?>((ref) {
   final t = ref.watch(transportProvider);
@@ -24,22 +26,33 @@ final scopedCalendarTransportProvider = Provider.autoDispose<ScopedCalendarTrans
 });
 
 typedef _CalendarKey = ({String owner, String clinic, int epoch,
+    String clinicScope, bool multiClinic,
     String from, String to, CalendarCursor? after});
 
 final _calendarPageProvider = FutureProvider.autoDispose.family<ScopedCalendarPage, _CalendarKey>((ref, key) async {
   final transport = ref.watch(scopedCalendarTransportProvider);
   final db = ref.watch(localDbProvider);
   final epoch = ref.watch(accountEpochProvider);
-  if (!ref.watch(sparseReplicationProvider) || !ref.watch(onlineProvider) ||
-      epoch != key.epoch || db.getOwnerUid() != key.owner || transport == null) {
+  final clinics = exactConfiguredClinics(ref.watch(appConfigProvider));
+  if (!ref.watch(scopedCalendarReaderEnabledProvider) || !ref.watch(onlineProvider) ||
+      epoch != key.epoch || db.getOwnerUid() != key.owner || transport == null ||
+      clinics == null || !clinics.contains(key.clinic) ||
+      !ref.watch(clinicsProvider).contains(key.clinic) ||
+      exactConfiguredClinicKey(clinics) != key.clinicScope ||
+      (clinics.length > 1) != key.multiClinic) {
     throw StateError('Calendar scope unavailable');
   }
   final request = ScopedCalendarRequest(owner: key.owner, clinic: key.clinic,
-      from: key.from, to: key.to, after: key.after);
+      from: key.from, to: key.to, after: key.after, multiClinic: key.multiClinic);
   final page = await transport.fetchScopedCalendarPage(request);
   if (!ref.mounted || ref.read(accountEpochProvider) != epoch ||
-      !ref.read(sparseReplicationProvider) || !ref.read(onlineProvider) ||
-      db.getOwnerUid() != key.owner) {
+      !ref.read(scopedCalendarReaderEnabledProvider) || !ref.read(onlineProvider) ||
+      !identical(ref.read(localDbProvider), db) ||
+      !identical(ref.read(scopedCalendarTransportProvider), transport) ||
+      db.getOwnerUid() != key.owner ||
+      !ref.read(clinicsProvider).contains(key.clinic) ||
+      exactConfiguredClinics(ref.read(appConfigProvider)) == null ||
+      exactConfiguredClinicKey(exactConfiguredClinics(ref.read(appConfigProvider))!) != key.clinicScope) {
     throw StateError('Calendar scope changed');
   }
   return page;
@@ -51,26 +64,91 @@ class SparseCalendarPreview extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final clinics = clinicsOf(ref.watch(appConfigProvider));
+    final config = ref.watch(appConfigProvider);
+    final clinics = exactConfiguredClinics(config);
     final owner = ref.watch(localDbProvider).getOwnerUid();
     final epoch = ref.watch(accountEpochProvider);
-    final startWeekday = weekStartWeekdayOf(ref.watch(appConfigProvider));
-    if (owner == null || owner.isEmpty || clinics.length != 1 ||
-        clinics.single.trim().isEmpty) {
+    final startWeekday = weekStartWeekdayOf(config);
+    if (owner == null || owner.isEmpty || clinics == null ||
+        !ref.watch(scopedCalendarReaderEnabledProvider)) {
       return const Center(child: Text('المواعيد السحابية غير متاحة لهذا الحساب'));
     }
-    return _SparseCalendarWeek(
-      key: ValueKey((owner, clinics.single, epoch, initialDay, startWeekday)),
-      owner: owner, clinic: clinics.single, epoch: epoch,
+    final allowed = [
+      for (final clinic in clinics)
+        if (ref.watch(clinicsProvider).contains(clinic)) clinic,
+    ];
+    if (allowed.isEmpty) {
+      return const Center(child: Text('لا توجد عيادات مسموحة لعرض المواعيد'));
+    }
+    final scope = exactConfiguredClinicKey(clinics);
+    if (clinics.length == 1) {
+      return _SparseCalendarWeek(
+        key: ValueKey((owner, clinics.single, epoch, initialDay, startWeekday, scope)),
+        owner: owner, clinic: clinics.single, epoch: epoch, clinicScope: scope,
+        multiClinic: false, initialDay: initialDay, startWeekday: startWeekday,
+      );
+    }
+    // No first-clinic default for a multi-clinic account. The explicit
+    // selection is local to this exact account/config/route lifetime.
+    return _CalendarClinicPicker(
+      key: ValueKey((owner, epoch, scope, exactConfiguredClinicKey(allowed), initialDay, startWeekday)),
+      owner: owner, clinics: allowed, clinicScope: scope, epoch: epoch,
       initialDay: initialDay, startWeekday: startWeekday,
     );
   }
 }
 
+class _CalendarClinicPicker extends StatefulWidget {
+  const _CalendarClinicPicker({super.key, required this.owner,
+    required this.clinics, required this.clinicScope, required this.epoch,
+    required this.startWeekday, this.initialDay});
+  final String owner, clinicScope;
+  final List<String> clinics;
+  final int epoch, startWeekday;
+  final String? initialDay;
+  @override
+  State<_CalendarClinicPicker> createState() => _CalendarClinicPickerState();
+}
+
+class _CalendarClinicPickerState extends State<_CalendarClinicPicker> {
+  String? _selected;
+  @override
+  Widget build(BuildContext context) => Directionality(
+    textDirection: TextDirection.rtl,
+    child: Column(children: [
+      Padding(
+        padding: const EdgeInsets.all(8),
+        child: DropdownButton<String>(
+          key: const Key('sparse-calendar-clinic-selector'),
+          value: _selected,
+          hint: const Text('اختر عيادة لعرض مواعيدها'),
+          isExpanded: true,
+          items: [
+            for (final clinic in widget.clinics)
+              DropdownMenuItem(value: clinic,
+                child: Text(clinic, key: ValueKey(('calendar-clinic', clinic)))),
+          ],
+          onChanged: (value) => setState(() => _selected = value),
+        ),
+      ),
+      Expanded(child: _selected == null
+        ? const Center(child: Text('اختر عيادة محددة؛ لا يتم جلب المواعيد لكل العيادات',
+            key: Key('sparse-calendar-choose-clinic')))
+        : _SparseCalendarWeek(
+            key: ValueKey(_selected), owner: widget.owner, clinic: _selected!,
+            epoch: widget.epoch, clinicScope: widget.clinicScope, multiClinic: true,
+            initialDay: widget.initialDay, startWeekday: widget.startWeekday,
+          )),
+    ]),
+  );
+}
+
 class _SparseCalendarWeek extends ConsumerStatefulWidget {
   const _SparseCalendarWeek({super.key, required this.owner, required this.clinic,
-    required this.epoch, required this.startWeekday, this.initialDay});
-  final String owner, clinic;
+    required this.epoch, required this.startWeekday, required this.clinicScope,
+    required this.multiClinic, this.initialDay});
+  final String owner, clinic, clinicScope;
+  final bool multiClinic;
   final int epoch, startWeekday;
   final String? initialDay;
   @override
@@ -97,6 +175,7 @@ class _SparseCalendarWeekState extends ConsumerState<_SparseCalendarWeek> {
   Widget build(BuildContext context) {
     final online = ref.watch(onlineProvider);
     final key = (owner: widget.owner, clinic: widget.clinic, epoch: widget.epoch,
+        clinicScope: widget.clinicScope, multiClinic: widget.multiClinic,
         from: _week, to: addDaysYmd(_week, 7), after: _positions.last);
     final data = online ? ref.watch(_calendarPageProvider(key)) : null;
     return Directionality(textDirection: TextDirection.rtl, child: Column(

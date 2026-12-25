@@ -457,6 +457,16 @@ abstract interface class ExactDebtPatientDirectoryTransport {
   });
 }
 
+/// Explicit configured owner clinic in the multi-clinic reader preview.
+abstract interface class OwnerClinicPatientDirectoryTransport {
+  Future<PatientSearchResult> listOwnerClinicPatients({
+    required String clinic,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
+  });
+}
+
 /// Separate read-only directory: never sends a patient payload or merges rows.
 abstract interface class ThinPatientDirectoryTransport {
   Future<PatientSearchResult> listThinPatients({

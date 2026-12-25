@@ -3,6 +3,7 @@ import 'package:dental_clinic_flutter/data/cloud/scoped_calendar_page.dart';
 import 'package:dental_clinic_flutter/data/db/local_db.dart';
 import 'package:dental_clinic_flutter/features/appointments/appointments_tab.dart';
 import 'package:dental_clinic_flutter/features/appointments/sparse_calendar_preview.dart';
+import 'package:dental_clinic_flutter/features/appointments/owner_clinic_read_preview.dart';
 import 'package:dental_clinic_flutter/features/desktop/screens/appointments_desktop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,7 +19,8 @@ class _CalendarFake implements ScopedCalendarTransport {
     final rows = [for (var i=0;i<n;i++) {
       'id': 'a${(next ? 20 : i).toString().padLeft(3,'0')}',
       'date': request.from, 'clinic_id': request.clinic,
-      'patient_name': next ? 'Synthetic next page' : 'Synthetic first $i',
+      'patient_name': request.multiClinic ? '${request.clinic} synthetic ${next ? 20 : i}' :
+          next ? 'Synthetic next page' : 'Synthetic first $i',
       'service': 'QA', 'time':'09:00','status':'pending',
     }];
     return ScopedCalendarPage.decode({
@@ -31,6 +33,52 @@ class _CalendarFake implements ScopedCalendarTransport {
 }
 
 void main() {
+  for (final desktop in [false,true]) {
+    testWidgets('${desktop ? 'Desktop' : 'Phone'} multi-clinic legacy QA calendar explicitly selects one clinic',
+        (tester) async {
+      final db = LocalDb.open(':memory:')..setOwnerUid('synthetic-owner');
+      final fake = _CalendarFake();
+      addTearDown(db.close);
+      final changes = db.queryFirst('SELECT total_changes() AS n')?['n'];
+      await tester.pumpWidget(ProviderScope(overrides: [
+        localDbProvider.overrideWithValue(db),
+        appConfigProvider.overrideWithValue(const {'clinics':['QA A','QA B']}),
+        sparseReplicationProvider.overrideWithValue(false),
+        multiClinicOwnerReadOnlyPreviewProvider.overrideWithValue(true),
+        scopedCalendarTransportProvider.overrideWithValue(fake),
+      ],child: MaterialApp(home: Scaffold(body: desktop
+          ? const DesktopAppointmentsScreen()
+          : const AppointmentsTab(initialDay:'2026-12-28')))));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('sparse-calendar-choose-clinic')), findsOneWidget);
+      expect(fake.calls,isEmpty);
+      final selector = find.byKey(const Key('sparse-calendar-clinic-selector'));
+      await tester.tap(selector);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey(('calendar-clinic','QA A'))).last);
+      await tester.pumpAndSettle();
+      expect(find.text('QA A synthetic 0'), findsOneWidget);
+      expect(fake.calls.single.clinic,'QA A');
+      expect(fake.calls.single.rpcName,scopedCalendarMultiClinicRpc);
+      expect(fake.calls.single.after,isNull);
+      await tester.tap(find.text('الصفحة التالية (20)'));
+      await tester.pumpAndSettle();
+      expect(fake.calls.last.after?.id,'a019');
+      await tester.tap(selector);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey(('calendar-clinic','QA B'))).last);
+      await tester.pumpAndSettle();
+      expect(find.text('QA A synthetic 20'),findsNothing);
+      expect(find.text('QA B synthetic 0'),findsOneWidget);
+      expect(fake.calls.last.clinic,'QA B');
+      expect(fake.calls.last.after,isNull);
+      expect(fake.calls.length,3);
+      expect(db.query('SELECT * FROM sync_queue'),isEmpty);
+      expect(db.queryFirst('SELECT total_changes() AS n')?['n'],changes);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   for (final desktop in [false,true]) {
     testWidgets('${desktop ? 'Desktop' : 'Phone'} sparse calendar reads bounded pages without canonical pruning', (tester) async {
       final db = LocalDb.open(':memory:')..setOwnerUid('synthetic-owner');

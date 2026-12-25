@@ -1,0 +1,81 @@
+# One authorized side-by-side owner preview. No public release/tag, original
+# signing key, plaintext APK artifact, deployment, or database mutation.
+name: Private encrypted Android release trial
+on:
+  push:
+    branches: ['fix/clinic-stabilization-2026-12-25']
+    paths: ['.github/workflows/private-trial-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: private-release-trial-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  FLUTTER_VERSION: '3.44.8'
+  TRIAL_OWNER_SHA256: '765c2ac343645e67839591f4df2a5e8923e59305def891d869fbe3133b227af9'
+jobs:
+  trial:
+    if: github.repository == 'abdulkarim994/Clinc_fultter_descktop' && github.ref == 'refs/heads/fix/clinic-stabilization-2026-12-25' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check required private-delivery inputs
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$TRIAL_OWNER_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Exact owner digest missing"; exit 1; }
+          test -s tool/trial_release/recipient-cert.pem
+          for name in SUPABASE_URL SUPABASE_ANON_KEY; do
+            [[ -n "${!name}" ]] || { echo "::error::Missing required input: $name"; exit 1; }
+          done
+          echo "Required inputs are present (values not printed)."
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up pinned official Flutter SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Resolve Android SDK and Flutter dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$sdk_root"
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          flutter --version
+          flutter config --android-sdk "$sdk_root"
+          flutter pub get
+      - name: Build verify and encrypt owner ARM64 side-by-side release
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          R2_WORKER: ${{ secrets.R2_WORKER }}
+          PHONE_IDENTITY: ${{ secrets.PHONE_IDENTITY }}
+          COLD_FETCH: ${{ secrets.COLD_FETCH }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+        run: bash tool/trial_release/build_encrypt.sh
+      - name: Upload encrypted artifact only
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-clinic-owner-arm64-release-trial
+          path: ${{ runner.temp }}/clinic-owner-arm64-release.apk.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Remove encrypted handoff from runner
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/clinic-owner-arm64-release.apk.cms"

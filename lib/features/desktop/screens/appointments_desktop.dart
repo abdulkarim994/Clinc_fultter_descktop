@@ -46,6 +46,7 @@ import '../../appointments/appointments_range.dart'
     show ApptPendingBadge, apptPendingUpload, apptPushAckBridgeProvider;
 import '../../appointments/appointments_logic.dart';
 import '../../appointments/sparse_calendar_preview.dart';
+import '../../appointments/owner_clinic_read_preview.dart';
 import '../../appointments/appt_lifecycle.dart'
     show
         apptDurationMin, // م169/ب — نص حوار التعارض
@@ -1120,7 +1121,7 @@ class _DesktopAppointmentsScreenState
 
   @override
   Widget build(BuildContext context) {
-    if (ref.watch(sparseReplicationProvider)) {
+    if (ref.watch(scopedCalendarReaderEnabledProvider)) {
       return SparseCalendarPreview(initialDay: ref.watch(apptGoDayProvider));
     }
     ref.watch(apptRevProvider);

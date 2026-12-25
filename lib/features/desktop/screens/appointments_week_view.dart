@@ -55,6 +55,7 @@ import '../../appointments/appointments_range.dart'
         apptPendingUpload,
         apptPushAckBridgeProvider;
 import '../../appointments/sparse_calendar_preview.dart';
+import '../../appointments/owner_clinic_read_preview.dart';
 import '../../appointments/appointments_table.dart' show apptRowsForRange;
 import '../../appointments/appointments_logic.dart'
     show
@@ -372,7 +373,7 @@ class _WeeklySchedulerState extends ConsumerState<WeeklyScheduler> {
 
   @override
   Widget build(BuildContext context) {
-    if (ref.watch(sparseReplicationProvider)) {
+    if (ref.watch(scopedCalendarReaderEnabledProvider)) {
       return SparseCalendarPreview(initialDay: ref.watch(apptGoDayProvider));
     }
     ref.listen(apptGoDayProvider, (previous, next) {

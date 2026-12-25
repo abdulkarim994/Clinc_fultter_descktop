@@ -6,6 +6,7 @@ import 'dart:convert';
 
 const scopedCalendarLimit = 20;
 const scopedCalendarRpc = 'scoped_calendar_week_page_v1';
+const scopedCalendarMultiClinicRpc = 'scoped_calendar_week_page_v2';
 
 typedef CalendarCursor = ({String date, String id});
 typedef CalendarRow = ({String date, String id, String? name, String? time,
@@ -36,7 +37,8 @@ int _compare(CalendarCursor a, CalendarCursor b) {
 
 class ScopedCalendarRequest {
   ScopedCalendarRequest({required this.owner, required this.clinic,
-    required this.from, required this.to, this.after}) {
+    required this.from, required this.to, this.after,
+    this.multiClinic = false}) {
     final start = _date(from), end = _date(to);
     if (owner.isEmpty || clinic.trim() != clinic || clinic.isEmpty ||
         start == null || end == null ||
@@ -49,6 +51,8 @@ class ScopedCalendarRequest {
   }
   final String owner, clinic, from, to;
   final CalendarCursor? after;
+  final bool multiClinic;
+  String get rpcName => multiClinic ? scopedCalendarMultiClinicRpc : scopedCalendarRpc;
   Map<String, Object?> get parameters => {
     'p_clinic': clinic, 'p_from': from, 'p_to': to,
     'p_after_date': after?.date, 'p_after_id': after?.id,

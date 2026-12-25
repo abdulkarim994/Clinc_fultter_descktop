@@ -9,6 +9,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart'
     show
         accountEpochProvider,
+        appConfigProvider,
+        clinicsProvider,
         authProvider,
         cloudConfigProvider,
         configRevProvider,
@@ -19,6 +21,8 @@ import '../../app/providers.dart'
         reposProvider,
         syncContextProvider;
 import '../../data/repositories/patient_search_repository.dart';
+import '../../data/cloud/exact_configured_clinics.dart';
+import '../appointments/owner_clinic_read_preview.dart';
 import '../../data/search/patient_search_session.dart';
 import '../../data/sync/feature_flags.dart' show isColdNameSearchEnabled;
 import '../../data/sync/transport.dart';
@@ -33,6 +37,24 @@ bool thinDirectoryAvailable(WidgetRef ref) =>
     ref.read(syncContextProvider).isOnline() &&
     isColdNameSearchEnabled() &&
     ref.read(syncContextProvider).transport is ThinPatientDirectoryTransport;
+
+/// Multi-clinic reader mode never guesses a clinic for an empty browse.
+bool explicitOwnerClinicDirectoryMode(WidgetRef ref) {
+  if (ref.read(multiClinicOwnerReadOnlyPreviewProvider)) return true;
+  if (!ref.read(syncContextProvider).sparseReplication) return false;
+  final clinics = exactConfiguredClinics(ref.read(appConfigProvider));
+  return clinics == null || clinics.length > 1;
+}
+
+/// Only configured and session-permitted clinic names are presented.
+List<String> explicitOwnerDirectoryClinics(WidgetRef ref) {
+  final configured = exactConfiguredClinics(ref.read(appConfigProvider));
+  final allowed = ref.read(clinicsProvider);
+  return [
+    for (final clinic in configured ?? const <String>[])
+      if (allowed.contains(clinic)) clinic,
+  ];
+}
 
 /// Create in initState (never build), dispose with the owning widget. All
 /// WidgetRef access is synchronous and gated by the captured context's mounted
@@ -63,7 +85,9 @@ PatientSearchSession createAppPatientSearchSession(
   bool canRead() => alive && widgetContext.mounted;
 
   bool directoryAllowed() => canRead() &&
-      (directoryEnabled?.call() ?? false) && thinDirectoryAvailable(ref);
+      (directoryEnabled?.call() ?? false) && thinDirectoryAvailable(ref) &&
+      (!explicitOwnerClinicDirectoryMode(ref) ||
+        explicitOwnerDirectoryClinics(ref).contains(clinicFilter?.call()));
 
   void queueRefresh() {
     if (!canRead() || refreshQueued) return;
@@ -119,7 +143,10 @@ PatientSearchSession createAppPatientSearchSession(
       lastRenewedAt: membership.lastRenewedAt,
       now: now,
       selectedClinic: clinicFilter?.call(),
-      filterKey: (filterKey?.call(), directoryAllowed()),
+      filterKey: (filterKey?.call(), directoryAllowed(),
+          explicitOwnerClinicDirectoryMode(ref)
+              ? exactConfiguredClinicKey(explicitOwnerDirectoryClinics(ref))
+              : null),
       serverEnabled:
           !onlyLocal &&
           isColdNameSearchEnabled() &&
@@ -128,6 +155,8 @@ PatientSearchSession createAppPatientSearchSession(
       transportIdentity: sync.transport,
       contextValid:
           !sync.isStaleEpoch &&
+          (!explicitOwnerClinicDirectoryMode(ref) || clinicFilter?.call() == null ||
+              explicitOwnerDirectoryClinics(ref).contains(clinicFilter?.call())) &&
           identical(sync.repos, repos) &&
           identical(sync.db, repos.db),
     );
@@ -163,11 +192,14 @@ PatientSearchSession createAppPatientSearchSession(
     remoteRowProjection: (row) {
       final scope = readScope();
       if (scope == null) return null;
-      if (session.directoryActive || ref.read(syncContextProvider).sparseReplication) {
+      if (session.directoryActive || ref.read(syncContextProvider).sparseReplication ||
+          ref.read(multiClinicOwnerReadOnlyPreviewProvider)) {
         final clinic = row.clinicId.trim();
         if (!scope.isValid || !scope.serverEnabled ||
             (scope.selectedClinic != null && scope.selectedClinic != clinic) ||
-            !scope.permitsClinic(clinic)) {
+            !scope.permitsClinic(clinic) ||
+            (explicitOwnerClinicDirectoryMode(ref) &&
+                !explicitOwnerDirectoryClinics(ref).contains(clinic))) {
           return null;
         }
         return row;
@@ -175,7 +207,8 @@ PatientSearchSession createAppPatientSearchSession(
       return projectPatientSearchRemoteRow(ref.read(reposProvider), scope, row);
     },
     localPageSearch: (query, after, limit) {
-      if (suppressLocalSearch?.call() == true) {
+      if (suppressLocalSearch?.call() == true ||
+          ref.read(multiClinicOwnerReadOnlyPreviewProvider)) {
         return const PatientSearchResult.ok([]);
       }
       final scope = readScope();
@@ -197,7 +230,9 @@ PatientSearchSession createAppPatientSearchSession(
         ));
       }
       final sync = ref.read(syncContextProvider);
-      if (!sync.sparseReplication) return null; // v2 compatibility mode.
+      if (!sync.sparseReplication && !ref.read(multiClinicOwnerReadOnlyPreviewProvider)) {
+        return null; // v2 compatibility mode.
+      }
       final scope = readScope();
       final transport = sync.transport;
       if (scope == null || !scope.isValid || !scope.serverEnabled ||
@@ -209,7 +244,9 @@ PatientSearchSession createAppPatientSearchSession(
       return (transport as ScopedPatientSearchTransport).searchPatientsScopedV3(
         query: query,
         clinic: scope.selectedClinic,
-        allowedClinics: scope.allowedClinics,
+        allowedClinics: explicitOwnerClinicDirectoryMode(ref)
+            ? explicitOwnerDirectoryClinics(ref).toSet()
+            : scope.allowedClinics,
         after: after,
         limit: limit,
         cancellation: cancellation,
@@ -240,6 +277,19 @@ PatientSearchSession createAppPatientSearchSession(
           cancellation: cancellation,
         );
       }
+      if (explicitOwnerClinicDirectoryMode(ref)) {
+        final selected = scope.selectedClinic;
+        if (selected == null ||
+            !explicitOwnerDirectoryClinics(ref).contains(selected) ||
+            transport is! OwnerClinicPatientDirectoryTransport) {
+          return Future.value(const PatientSearchResult.failed(
+            PatientSearchFailure.unreachable,
+          ));
+        }
+        return (transport as OwnerClinicPatientDirectoryTransport).listOwnerClinicPatients(
+          clinic: selected, after: after, limit: limit, cancellation: cancellation,
+        );
+      }
       return (transport as ThinPatientDirectoryTransport).listThinPatients(
         clinic: scope.selectedClinic,
         allowedClinics: scope.allowedClinics,
@@ -263,6 +313,8 @@ PatientSearchSession createAppPatientSearchSession(
     ref.listenManual(currentStaffProvider, (_, _) => queueRefresh()),
     ref.listenManual(onlineProvider, (_, _) => queueRefresh()),
     ref.listenManual(cloudConfigProvider, (_, _) => queueRefresh()),
+    ref.listenManual(appConfigProvider, (_, _) => queueRefresh()),
+    ref.listenManual(multiClinicOwnerReadOnlyPreviewProvider, (_, _) => queueRefresh()),
     ref.listenManual(configRevProvider, (_, _) => queueRefresh()),
   ]);
   if (directoryAllowed()) session.setQuery('');

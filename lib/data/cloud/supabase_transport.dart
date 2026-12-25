@@ -89,6 +89,7 @@ class SupabaseTransport
         PatientSectionViewTransport,
         ScopedPatientSearchTransport,
         ExactDebtPatientDirectoryTransport,
+        OwnerClinicPatientDirectoryTransport,
         ThinPatientDirectoryTransport {
   SupabaseTransport({
     required this.baseUrl,
@@ -575,6 +576,18 @@ class SupabaseTransport
     cancellation: cancellation, rpcName: 'list_patients_exact_debt_v1',
   );
 
+  @override
+  Future<PatientSearchResult> listOwnerClinicPatients({
+    required String clinic,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
+  }) => _listPatientDirectory(
+    clinic: clinic, allowedClinics: null, after: after, limit: limit,
+    cancellation: cancellation, rpcName: 'list_thin_patients_owner_clinic_v2',
+    includeAllowedClinics: false,
+  );
+
   Future<PatientSearchResult> _listPatientDirectory({
     required String? clinic,
     required Set<String>? allowedClinics,
@@ -582,6 +595,7 @@ class SupabaseTransport
     required int limit,
     required PatientSearchCancellation cancellation,
     required String rpcName,
+    bool includeAllowedClinics = true,
   }) async {
     try {
       _checkSearchActive(cancellation);
@@ -591,7 +605,7 @@ class SupabaseTransport
       }
       final data = await _searchRpc({
         'p_clinic': clinic,
-        'p_allowed_clinics': allowedClinics?.toList(),
+        if (includeAllowedClinics) 'p_allowed_clinics': allowedClinics?.toList(),
         'p_after_name': after?.sortKey,
         'p_after_id': after?.id,
         'p_limit': limit,

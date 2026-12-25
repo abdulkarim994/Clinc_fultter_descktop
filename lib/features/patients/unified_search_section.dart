@@ -25,9 +25,9 @@ import 'patient_profile_target.dart'
     show PatientProfileTarget, patientProfileForTarget;
 import 'patient_registry_open.dart'
     show PatientRegistryOpenResult, ensurePatientRegistryIdentity;
-import 'patient_search_factory.dart' show createAppPatientSearchSession;
+import 'patient_search_factory.dart' show createAppPatientSearchSession, explicitOwnerClinicDirectoryMode, explicitOwnerDirectoryClinics;
 
-export 'patient_search_factory.dart' show createAppPatientSearchSession, thinDirectoryAvailable;
+export 'patient_search_factory.dart' show createAppPatientSearchSession, thinDirectoryAvailable, explicitOwnerClinicDirectoryMode, explicitOwnerDirectoryClinics;
 
 const String kSearchServerErrorText = 'تعذّر الاتصال بالخادم';
 
@@ -150,6 +150,17 @@ class _UnifiedSearchServerSectionState
     final repos = ref.read(reposProvider);
     final contextAtStart = ref.read(syncContextProvider);
     final transport = contextAtStart.transport;
+    if (explicitOwnerClinicDirectoryMode(ref) &&
+        (h.isLocal ||
+          !ref.read(patientExactReadOnlyPreviewProvider) ||
+          transport is! PatientExactSummaryTransport ||
+          transport is! PatientVisitViewTransport ||
+          !explicitOwnerDirectoryClinics(ref).contains(clinicName.trim()))) {
+      // A designated multi-clinic reader never falls back to a legacy
+      // registry hydration or a name-derived opening when exact view fails.
+      showAppToast(context, 'تعذّر تأكيد العرض السحابي للملف في العيادة المحددة');
+      return;
+    }
     if (!h.isLocal &&
         ref.read(patientExactReadOnlyPreviewProvider) &&
         transport is PatientExactSummaryTransport &&

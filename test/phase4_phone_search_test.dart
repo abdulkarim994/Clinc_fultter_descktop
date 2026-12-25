@@ -11,6 +11,7 @@ import 'package:dental_clinic_flutter/data/sync/fake_server.dart';
 import 'package:dental_clinic_flutter/data/sync/feature_flags.dart';
 import 'package:dental_clinic_flutter/data/sync/transport.dart';
 import 'package:dental_clinic_flutter/features/patients/patients_tab.dart';
+import 'package:dental_clinic_flutter/features/appointments/owner_clinic_read_preview.dart';
 import 'package:dental_clinic_flutter/features/patients/patient_profile_screen.dart';
 import 'package:dental_clinic_flutter/features/patients/unified_search_section.dart';
 import 'package:flutter/material.dart';
@@ -117,6 +118,36 @@ class _SparseDebtPhoneServer extends _PhoneServer
   }) async {
     scopedRequests++;
     return const PatientSearchResult.ok([]);
+  }
+}
+
+class _OwnerClinicDirectoryPhoneServer extends _SparseDebtPhoneServer
+    implements OwnerClinicPatientDirectoryTransport {
+  final clinicCalls = <({String clinic, PatientSearchCursor? after, int limit})>[];
+  int legacyDirectoryCalls = 0;
+
+  @override
+  Future<PatientSearchResult> listThinPatients({
+    required String? clinic, required Set<String>? allowedClinics,
+    required PatientSearchCursor? after, required int limit,
+    required PatientSearchCancellation cancellation,
+  }) async {
+    legacyDirectoryCalls++;
+    return const PatientSearchResult.ok([]);
+  }
+
+  @override
+  Future<PatientSearchResult> listOwnerClinicPatients({
+    required String clinic, required PatientSearchCursor? after,
+    required int limit, required PatientSearchCancellation cancellation,
+  }) async {
+    clinicCalls.add((clinic: clinic, after: after, limit: limit));
+    final start = after == null ? 0 : int.parse(after.sortKey) + 1;
+    return PatientSearchResult.ok([
+      for (var i=start; i<start+limit && i<45; i++)
+        PatientSearchRow(id: '$clinic-$i', name: '$clinic synthetic $i',
+          clinicId: clinic, sortKey: i.toString().padLeft(3,'0'), bucket: 0),
+    ]);
   }
 }
 
@@ -295,6 +326,50 @@ void main() {
       await t.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('owner multi-clinic directory requires explicit clinic and resets cursor',
+      (t) async {
+    container.dispose();
+    final preview = _OwnerClinicDirectoryPhoneServer();
+    server = preview;
+    remoteEnabled = true;
+    container = ProviderContainer(overrides: [
+      staffAdminSession(),
+      dbDirProvider.overrideWithValue(directory.path),
+      localDbProvider.overrideWithValue(db),
+      reposProvider.overrideWithValue(repos),
+      transportProvider.overrideWithValue(server),
+      cloudConfigProvider.overrideWithValue(const CloudConfig(supabaseUrl: '', anonKey: '')),
+      supabaseAuthProvider.overrideWithValue(null),
+      multiClinicOwnerReadOnlyPreviewProvider.overrideWithValue(true),
+      syncContextProvider.overrideWithValue(SyncContext(
+        db: db, repos: repos, transport: server, isOnline: () => true,
+        sparseReplication: false,
+      )),
+    ]);
+    await mount(t, const PatientsTab());
+    expect(find.byKey(const Key('owner-directory-choose-clinic')),findsOneWidget);
+    expect(preview.clinicCalls,isEmpty);
+    expect(preview.legacyDirectoryCalls,0);
+    await t.tap(find.byKey(const ValueKey(('owner-directory-clinic','Clinic A'))));
+    await t.pumpAndSettle();
+    expect(preview.clinicCalls.single.clinic,'Clinic A');
+    expect(preview.clinicCalls.single.after,isNull);
+    expect(preview.clinicCalls.single.limit,20);
+    expect(renderedIds(t),[for(var i=0;i<20;i++) 'Clinic A-$i']);
+    await scrollToNextPatientSearchPage(t);
+    expect(preview.clinicCalls.last.after?.id,'Clinic A-19');
+    expect(renderedIds(t),[for(var i=0;i<40;i++) 'Clinic A-$i']);
+    await t.tap(find.byKey(const Key('clinic-back')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey(('owner-directory-clinic','Clinic B'))));
+    await t.pumpAndSettle();
+    expect(preview.clinicCalls.last.clinic,'Clinic B');
+    expect(preview.clinicCalls.last.after,isNull);
+    expect(renderedIds(t),[for(var i=0;i<20;i++) 'Clinic B-$i']);
+    expect(preview.legacyDirectoryCalls,0);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('sparse debt browse pages on server and combined filters fail closed',
       (t) async {

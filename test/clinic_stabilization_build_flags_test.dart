@@ -1,3 +1,6 @@
+import 'dart:convert' show utf8;
+
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:dental_clinic_flutter/app/providers.dart';
 import 'package:dental_clinic_flutter/core/clinic_stabilization_flags.dart';
 import 'package:dental_clinic_flutter/core/auth/auth_contracts.dart';
@@ -84,6 +87,29 @@ void main(){
     expect(developer.forSignedInOwner(null).exactProfileRequested,isTrue);
   });
 
+  test('SHA256 selector is exact lowercase, exclusive and never retains plaintext UID',(){
+    final digest=sha256.convert(utf8.encode(owner)).toString();
+    final raw=ClinicStabilizationBuildFlags(preview:true,previewOwnerUidSha256:digest);
+    expect(raw.hasPreviewOwner,isTrue);expect(raw.exactProfileRequested,isFalse);
+    final matched=raw.forSignedInOwner(owner);
+    expect(matched.exactProfileRequested,isTrue);
+    expect(matched.clinicalNotesRequested,isTrue);expect(matched.exactXrayRequested,isTrue);
+    expect(matched.previewOwnerUid,isEmpty);
+    expect(raw.forSignedInOwner(otherOwner).exactProfileRequested,isFalse);
+    expect(raw.forSignedInOwner(' $owner').exactProfileRequested,isFalse);
+    expect(raw.forSignedInOwner(null).exactProfileRequested,isFalse);
+    for(final invalid in [
+      ClinicStabilizationBuildFlags(preview:true,previewOwnerUidSha256:digest.toUpperCase()),
+      ClinicStabilizationBuildFlags(preview:true,previewOwnerUidSha256:'$digest\n'),
+      const ClinicStabilizationBuildFlags(preview:true,previewOwnerUidSha256:'invalid'),
+      ClinicStabilizationBuildFlags(preview:true,previewOwnerUid:owner,previewOwnerUidSha256:digest),
+      const ClinicStabilizationBuildFlags(preview:true,previewOwnerUid:owner,previewOwnerUidSha256:'invalid'),
+    ]) {
+      expect(invalid.hasPreviewOwner,isFalse);
+      expect(invalid.forSignedInOwner(owner).exactProfileRequested,isFalse);
+    }
+  });
+
   late LocalDb db;
   ProviderContainer create(ClinicStabilizationBuildFlags flags,SyncTransport transport,
       {String? actor=owner,String localOwner=owner}) {
@@ -161,6 +187,23 @@ void main(){
     expect(c.read(patientExactReadOnlyPreviewProvider),isFalse);
     expect(c.read(exactClinicalNotePreviewProvider),isFalse);
     expect(c.read(exactXrayAppendPreviewProvider),isFalse);
+  });
+
+  test('digest build selector still requires both signed-in UID and local owner match',(){
+    final digest=sha256.convert(utf8.encode(owner)).toString();
+    final c=create(ClinicStabilizationBuildFlags(preview:true,previewOwnerUidSha256:digest),
+        _CapabilityServer(),actor:owner,localOwner:otherOwner);
+    expect(c.read(selectiveProfileReadyProvider),isFalse);
+    expect(c.read(patientExactReadOnlyPreviewProvider),isFalse);
+    db.setOwnerUid(owner);c.read(accountEpochProvider.notifier).state++;
+    expect(c.read(selectiveProfileReadyProvider),isTrue);
+    expect(c.read(patientExactReadOnlyPreviewProvider),isTrue);
+    expect(c.read(exactClinicalNotePreviewProvider),isTrue);
+    expect(c.read(exactXrayAppendPreviewProvider),isTrue);
+    final auth=c.read(authProvider.notifier) as _PreviewAuth;
+    auth.switchTo(otherOwner);
+    expect(c.read(selectiveProfileReadyProvider),isFalse);
+    expect(c.read(patientExactReadOnlyPreviewProvider),isFalse);
   });
 
   test('missing build UID does not enable any umbrella runtime preview',(){

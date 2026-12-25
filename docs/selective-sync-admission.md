@@ -22,7 +22,9 @@ Until the exact profile route is approved for automatic rollout, positive
 enrollment additionally requires an explicit exact-profile preview build
 switch (`PATIENT_EXACT_READ_ONLY_PREVIEW` or the coordinated
 `CLINIC_STABILIZATION_PREVIEW` with an exact signed-in
-`CLINIC_STABILIZATION_PREVIEW_OWNER_UID` match). The latter never grants enrollment; see
+match using exactly one of `CLINIC_STABILIZATION_PREVIEW_OWNER_UID` or
+`CLINIC_STABILIZATION_PREVIEW_OWNER_UID_SHA256` (64 lowercase hex digits of
+SHA-256 over the exact UID)). The latter never grants enrollment; see
 `docs/stabilization/COORDINATED_PREVIEW_APK_AR.md` for a separate test APK. Without it the enrolled clean device stays blocked rather than
 opening a legacy editor against a partial replica.
 

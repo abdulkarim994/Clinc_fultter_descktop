@@ -56,8 +56,9 @@ import 'quick_visit_sheet.dart' show showQuickVisitSheet;
 import '../../data/search/patient_search_session.dart'
     show PatientSearchSession;
 import 'unified_search_section.dart'
-    show UnifiedSearchServerSection, createAppPatientSearchSession, thinDirectoryAvailable;
+    show UnifiedSearchServerSection, createAppPatientSearchSession, thinDirectoryAvailable, explicitOwnerClinicDirectoryMode, explicitOwnerDirectoryClinics;
 import 'legacy_history_search_section.dart' show LegacyHistorySearchSection;
+import '../appointments/owner_clinic_read_preview.dart';
 import '../staff/staff_gate.dart' show gateStaff, staffAllowed;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/widgets/double_confirm.dart' show confirmDelete;
@@ -898,12 +899,14 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
     ref.watch(onlineProvider);
     ref.watch(cloudConfigProvider);
     ref.watch(syncContextProvider);
-    final browsing = thinDirectoryAvailable(ref);
+    ref.watch(multiClinicOwnerReadOnlyPreviewProvider);
+    final explicitReader = explicitOwnerClinicDirectoryMode(ref);
+    final browsing = thinDirectoryAvailable(ref) && !explicitReader;
     final searching = searchCtl.text.trim().isNotEmpty;
     // م170 — العيادات المؤرشفة (اسمٌ قديم بعد تعديل «للجديد فقط») تبقى
     // ببطاقاتها التاريخية في السجلات — عرضٌ وتصفح فقط، لا إدخال عليها.
     // م470 — شهرٌ واحدٌ بمزوّدٍ مشترك مع الكمبيوتر، لا التاريخُ كلُّه.
-    final cards = searching
+    final cards = searching || explicitReader
         ? const <ClinicCard>[]
         : ref.watch(
             clinicCardsProvider(
@@ -1128,7 +1131,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
             legacyCardKeyPrefix: 'patient-card-',
             showAllHits: true,
           ),
-          ListenableBuilder(
+          if (!explicitReader) ListenableBuilder(
             listenable: _session,
             builder: (context, _) => LegacyHistorySearchSection(
               query: searchCtl.text,
@@ -1144,7 +1147,7 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         // م168 — أو حين يوجد تاريخُ تحاليلَ سابقٌ لتاريخ الإيقاف (عرضٌ
         // تاريخي فقط — البيانات القديمة تبقى وصولة ولا مدخل بلا تاريخ).
         // م470 — صفوفٌ كسولةٌ مقصورة لا الجدولُ كلُّه (انظر المولّد).
-        if (!searching &&
+        if (!searching && !explicitReader &&
             triHasVisibleHistory(
               ref.watch(appConfigProvider),
               triHistoryCandidates(
@@ -1163,6 +1166,17 @@ class _ClinicsLandingState extends ConsumerState<_ClinicsLanding> {
         // 2026-10-22): البحثُ قائمةٌ واحدةٌ لا تنافسها البطاقات. ──
         if (searching)
           const SizedBox.shrink()
+        else if (explicitReader) ...[
+          const Text('اختر عيادة لعرض قائمة مرضاها المؤكدة',
+            key: Key('owner-directory-choose-clinic')),
+          for (final clinic in explicitOwnerDirectoryClinics(ref))
+            Card(child: ListTile(
+              key: ValueKey(('owner-directory-clinic', clinic)),
+              title: Text(clinic),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => ref.read(openClinicProvider.notifier).state = clinic,
+            )),
+        ]
         else if (cards.isEmpty)
           Padding(
             padding: const EdgeInsets.all(24),
@@ -1419,8 +1433,8 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
   // Thin registry hits cannot verify financial/activity/archive predicates.
   // Explicit tools retain the original local financial-card semantics only.
   bool get _richSearchMode => debtOnly || showArchived || _localSortSelected;
-  bool get _sparseMode => ref.read(syncContextProvider).sparseReplication;
-  bool get _exactDebtBrowse => _sparseMode && debtOnly &&
+  bool get _sparseMode => ref.read(syncContextProvider).sparseReplication || ref.read(multiClinicOwnerReadOnlyPreviewProvider);
+  bool get _exactDebtBrowse => ref.read(syncContextProvider).sparseReplication && debtOnly &&
       searchCtl.text.trim().isEmpty && !showArchived &&
       !_localSortSelected && !selectMode && thinDirectoryAvailable(ref);
   bool get _unsupportedSparseFilter => _sparseMode && !_exactDebtBrowse &&
@@ -1572,9 +1586,16 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     ref.watch(onlineProvider);
     ref.watch(cloudConfigProvider);
     ref.watch(syncContextProvider);
+    ref.watch(multiClinicOwnerReadOnlyPreviewProvider);
+    ref.watch(clinicsProvider);
+    final explicitReader = explicitOwnerClinicDirectoryMode(ref);
+    final selectedValid = !explicitReader ||
+        explicitOwnerDirectoryClinics(ref).contains(widget.clinicName);
     final unsupportedSparse = _unsupportedSparseFilter;
-    final browsing = searchCtl.text.trim().isEmpty && (!_richSearchMode || _exactDebtBrowse) &&
+    final browsing = selectedValid && searchCtl.text.trim().isEmpty && (!_richSearchMode || _exactDebtBrowse) &&
         !selectMode && thinDirectoryAvailable(ref);
+    final unavailableDirectory = explicitReader && (!selectedValid ||
+        (searchCtl.text.trim().isEmpty && !browsing && !unsupportedSparse));
     final identitySearch = browsing ||
         (searchCtl.text.trim().isNotEmpty && !_richSearchMode);
 
@@ -1603,7 +1624,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
     // م315 — والصفحةُ تنمو بالتمرير: بلا هذا كان الترقيمُ **يُخفي مرضى**.
     var moreToLoad = false;
     List<ClinicPatientRow> rows;
-    if (identitySearch || unsupportedSparse) {
+    if (identitySearch || unsupportedSparse || unavailableDirectory) {
       rows = const [];
       _totalNames = null;
     } else if (canPage) {
@@ -1920,7 +1941,10 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
         // Canonical identity search and locally verified rich cards are
         // mutually exclusive; thin remote metadata cannot verify money.
         Expanded(
-          child: unsupportedSparse
+          child: unavailableDirectory
+              ? const Center(child: Text('قائمة العيادة المؤكدة غير متاحة؛ تحقق من العيادة والاتصال',
+                  key: Key('owner-directory-scope-unavailable')))
+              : unsupportedSparse
               ? Center(child: Padding(
                   padding: const EdgeInsets.all(20),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -1955,7 +1979,7 @@ class _ClinicPatientsScreenState extends ConsumerState<ClinicPatientsScreen> {
                       emptyText: _exactDebtBrowse ? 'لا توجد ديون موجبة مرتبطة ومتحققة' : browsing ? 'لا يوجد مرضى في هذه العيادة' : 'لا نتائج مطابقة',
                       showAllHits: true,
                     ),
-                    if (!browsing) ListenableBuilder(
+                    if (!browsing && !explicitReader) ListenableBuilder(
                       listenable: _session,
                       builder: (context, _) => LegacyHistorySearchSection(
                         query: searchCtl.text,

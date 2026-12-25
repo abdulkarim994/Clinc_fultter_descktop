@@ -109,7 +109,7 @@ class SupabaseEntityRangeFetch
 
   @override
   Future<ScopedCalendarPage> fetchScopedCalendarPage(ScopedCalendarRequest request) async =>
-      ScopedCalendarPage.decode(await _rpc(scopedCalendarRpc, request.parameters), request);
+      ScopedCalendarPage.decode(await _rpc(request.rpcName, request.parameters), request);
 
   @override
   Future<Object?> fetchTreasuryMonthSummary(String month) =>

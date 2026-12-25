@@ -3,10 +3,14 @@
 /// proof of complete local history. Keep rollout and cleanup independent.
 library;
 
+import 'dart:convert' show utf8;
+import 'package:crypto/crypto.dart' show sha256;
+
 class ClinicStabilizationBuildFlags {
   const ClinicStabilizationBuildFlags({
     this.preview = false,
     this.previewOwnerUid = '',
+    this.previewOwnerUidSha256 = '',
     this.exactProfile = false,
     this.clinicalNotes = false,
     this.exactXray = false,
@@ -14,28 +18,43 @@ class ClinicStabilizationBuildFlags {
     this.unnegotiatedSparseFixture = false,
   }) : _matchedPreview = false;
 
-  const ClinicStabilizationBuildFlags._active(String uid)
-      : preview = true, previewOwnerUid = uid, _matchedPreview = true,
+  const ClinicStabilizationBuildFlags._active(this.previewOwnerUid,this.previewOwnerUidSha256)
+      : preview = true, _matchedPreview = true,
         exactProfile = false, clinicalNotes = false, exactXray = false,
         independentAppointments = false, unnegotiatedSparseFixture = false;
 
-  final String previewOwnerUid;
+  final String previewOwnerUid, previewOwnerUidSha256;
   final bool _matchedPreview;
   final bool preview, exactProfile, clinicalNotes, exactXray;
   final bool independentAppointments, unnegotiatedSparseFixture;
 
-  bool get hasPreviewOwner => previewOwnerUid.isNotEmpty &&
-      previewOwnerUid.trim() == previewOwnerUid;
+  /// Exactly one selector is allowed. In particular an invalid digest cannot
+  /// fall back to a supplied plaintext UID, and whitespace is never normalized.
+  bool get hasPreviewOwner {
+    final plainSet = previewOwnerUid.isNotEmpty;
+    final digestSet = previewOwnerUidSha256.isNotEmpty;
+    if (plainSet == digestSet) return false;
+    if (plainSet) return previewOwnerUid.trim() == previewOwnerUid;
+    return previewOwnerUidSha256.length == 64 &&
+        RegExp(r'^[0-9a-f]{64}$').hasMatch(previewOwnerUidSha256);
+  }
 
   /// The raw umbrella request is inert. Resolve it only against a live
   /// signed-in cloud UID and matching local owner at the host boundary.
   /// A mismatched umbrella ignores any accidentally combined old QA flags.
   ClinicStabilizationBuildFlags forSignedInOwner(String? uid) {
     if (!preview) return this;
-    if (hasPreviewOwner && uid == previewOwnerUid) {
-      return ClinicStabilizationBuildFlags._active(previewOwnerUid);
+    if (hasPreviewOwner && uid != null && uid.isNotEmpty && uid.trim() == uid) {
+      final matched = previewOwnerUid.isNotEmpty
+          ? uid == previewOwnerUid
+          : sha256.convert(utf8.encode(uid)).toString() == previewOwnerUidSha256;
+      if (matched) {
+        // In digest mode the effective flag does not retain the plaintext UID.
+        return ClinicStabilizationBuildFlags._active(previewOwnerUid,previewOwnerUidSha256);
+      }
     }
-    return ClinicStabilizationBuildFlags(preview:true,previewOwnerUid:previewOwnerUid);
+    return ClinicStabilizationBuildFlags(preview:true,previewOwnerUid:previewOwnerUid,
+        previewOwnerUidSha256:previewOwnerUidSha256);
   }
 
   bool get exactProfileRequested => _matchedPreview || (!preview && exactProfile);
@@ -59,6 +78,7 @@ class ClinicStabilizationBuildFlags {
 const clinicStabilizationBuildFlags = ClinicStabilizationBuildFlags(
   preview: bool.fromEnvironment('CLINIC_STABILIZATION_PREVIEW'),
   previewOwnerUid: String.fromEnvironment('CLINIC_STABILIZATION_PREVIEW_OWNER_UID'),
+  previewOwnerUidSha256: String.fromEnvironment('CLINIC_STABILIZATION_PREVIEW_OWNER_UID_SHA256'),
   exactProfile: bool.fromEnvironment('PATIENT_EXACT_READ_ONLY_PREVIEW'),
   clinicalNotes: bool.fromEnvironment('PATIENT_EXACT_CLINICAL_NOTE_PREVIEW'),
   exactXray: bool.fromEnvironment('PATIENT_EXACT_XRAY_PREVIEW'),

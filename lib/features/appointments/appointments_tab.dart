@@ -64,6 +64,7 @@ import '../../core/utils/week_start.dart'
     show addDaysYmd, weekStartWeekdayOf, weekStartYmd;
 import 'appointments_logic.dart';
 import 'sparse_calendar_preview.dart';
+import 'owner_clinic_read_preview.dart';
 import 'appt_lifecycle.dart' hide JMap;
 import '../../core/widgets/app_toast.dart' show showAppToast;
 import '../../core/theme/app_theme.dart' show BrandColors;
@@ -708,7 +709,7 @@ class _AppointmentsTabState extends ConsumerState<AppointmentsTab>
 
   @override
   Widget build(BuildContext context) {
-    if (ref.watch(sparseReplicationProvider)) {
+    if (ref.watch(scopedCalendarReaderEnabledProvider)) {
       return SparseCalendarPreview(initialDay: widget.initialDay);
     }
     ref.watch(apptRevProvider);
