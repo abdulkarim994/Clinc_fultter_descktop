@@ -34,6 +34,6 @@ Same 93,865-row, 6,500-patient, 3-tenant fixture plus one exact cross-clinic lin
 
 Each result array matched exactly including registry home clinic and rank/order. Clinic A member with exact linked child of registry home B still received home B; unlinked B patient and revoked actor returned zero. Exhaustive representative traversal compared all 1,364 authorized results over 28 pages of up to 50 without duplicates and rollback passed.
 
-After workspace recovery the compact witness was reconstructed and rerun: PASS 93 exact ordered comparisons across varied page sizes, 245 unique fuzzy hits, owner/admin/clinic/booking roles, Arabic compound/reversed/typo, phone/file, literal wildcard, ACL and rollback.
+After workspace recovery a fresh representative owner-compound run also passed: median 1,076.280 → 383.951 ms (three alternating samples), exact equality for the first 60 visible IDs and successful rollback. The compact witness was reconstructed and rerun: PASS 93 exact ordered comparisons across varied page sizes, 245 unique fuzzy hits, owner/admin/clinic/booking roles, Arabic compound/reversed/typo, phone/file, literal wildcard, ACL and rollback.
 
 These are local synthetic results, not production or native UI timings; the clinical-compound median is slightly above one second, so no universal <1s claim. No live data, production migration, or publication performed.
