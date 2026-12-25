@@ -467,22 +467,29 @@ void main() {
       expect(initial, hasLength(20));
       final pending = Completer<PatientSearchResult>();
       server.pending = pending;
-      final footer = find.byKey(const Key('server-search-next-skeleton'));
-      expect(footer, findsNothing);
+      Finder nextSkeleton() => find.byKey(const Key('server-search-next-skeleton'));
+      expect(nextSkeleton(), findsNothing);
       expect(server.queries, ['Search']);
       final moreButton = find.byKey(const Key('server-search-more'));
       await t.ensureVisible(moreButton);
       await t.pumpAndSettle();
-      await t.drag(moreButton, const Offset(0, -90));
+      final position = Scrollable.of(t.element(moreButton)).position;
+      position.jumpTo(position.maxScrollExtent - 200);
+      await t.pump();
+      await t.drag(find.byType(ListView).last, const Offset(0, -190));
       await t.pump();
       await t.pump(const Duration(milliseconds: 100));
-      expect(footer, findsOneWidget);
-      expect(renderedIds(t), initial);
       expect(server.queries, ['Search', 'Search']);
+      expect(nextSkeleton(), findsOneWidget);
+      expect(
+        t.getRect(nextSkeleton()).overlaps(t.getRect(find.byType(ListView).last)),
+        isTrue,
+      );
+      expect(renderedIds(t), initial);
       pending.complete(PatientSearchResult.ok([server.searchRows.last]));
       await t.pump();
       await t.pump(const Duration(milliseconds: 400));
-      expect(footer, findsNothing);
+      expect(nextSkeleton(), findsNothing);
       expect(renderedIds(t), [...initial, 'remote-20']);
       expect(find.byKey(const Key('server-search-more')), findsNothing);
       await t.pumpWidget(const SizedBox.shrink());
