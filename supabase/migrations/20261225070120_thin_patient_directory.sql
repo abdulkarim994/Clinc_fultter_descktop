@@ -1,6 +1,8 @@
 -- Thin live registry page. Existing 0148 directory accumulates historical clinic
 -- links and may not be backfilled; never use those stale links as authorization.
+begin;
 set local lock_timeout = '5s';
+set local statement_timeout = '30s';
 
 create index if not exists idx_sync_rows_live_patient_directory_name
   on public.sync_rows (user_id, (public.norm_name(payload->>'name') collate "C"), (id collate "C"))
@@ -52,3 +54,5 @@ end;
 $$;
 revoke all on function public.list_thin_patients_v1(text,text[],text,text,integer) from public,anon;
 grant execute on function public.list_thin_patients_v1(text,text[],text,text,integer) to authenticated;
+notify pgrst,'reload schema';
+commit;

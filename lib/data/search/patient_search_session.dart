@@ -113,6 +113,7 @@ class PatientSearchSession extends ChangeNotifier {
     this.onCancelInFlight,
     this.directoryEnabled,
     this.remoteDirectoryPage,
+    this.remoteScopedPage,
   }) : _transport = transport,
        _isOnline = isOnline,
        _serverEnabled = serverEnabled ?? (() => true),
@@ -146,6 +147,12 @@ class PatientSearchSession extends ChangeNotifier {
   final Future<PatientSearchResult> Function(
     PatientSearchCursor?, int, PatientSearchCancellation,
   )? remoteDirectoryPage;
+  /// Returns null only for a mode that explicitly retains the v2 transport.
+  /// Sparse callers must return a failure, not silently fall back to v2.
+  final Future<PatientSearchResult>? Function(
+    String, PatientSearchCursor?, int, PatientSearchCancellation,
+  )? remoteScopedPage;
+
   bool get directoryActive => _query.isEmpty &&
       (directoryEnabled?.call() ?? false) && remoteDirectoryPage != null;
 
@@ -477,8 +484,12 @@ class PatientSearchSession extends ChangeNotifier {
         return;
       }
       _request = signal;
+      final scoped = directoryActive ? null :
+          remoteScopedPage?.call(_query, source.cursor, pageSize + 1, signal);
       result = directoryActive
           ? await remoteDirectoryPage!(source.cursor, pageSize, signal)
+          : scoped != null
+          ? await scoped
           : await (transport is CancellablePatientSearchTransport
           ? (transport as CancellablePatientSearchTransport)
                 .searchPatientsV2Cancellable(

@@ -6,6 +6,8 @@
 -- legacy name-only links and access changes before enabling sparse mode.
 -- Bounded settings only: no canonical app.config blob, patient maps,
 -- treatment-plan rows, images, payroll, or arbitrary nested values.
+begin;
+set local lock_timeout='3s';
 create or replace function app_private.sparse_control_setting_allowed(
   p_id text, p_payload jsonb, p_deleted boolean
 ) returns boolean
@@ -210,3 +212,5 @@ grant execute on function public.pull_sparse_scope_v1(bigint,bigint,bigint,bigin
 
 comment on function public.pull_sparse_scope_v1(bigint,bigint,bigint,bigint,integer,text,text) is
 'Opt-in scoped replication, exact patient+clinic or bounded split control settings. Includes linked tombstones; does not advance global replication, archive or compaction coverage.';
+notify pgrst,'reload schema';
+commit;

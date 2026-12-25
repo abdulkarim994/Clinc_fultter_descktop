@@ -58,6 +58,8 @@ try {
  const clamp=await migration('0029_clamp_future_hlc.sql');
  await db.exec(clamp.slice(clamp.indexOf('create or replace function public.hlc_clamp_future'),clamp.indexOf('-- ── apply_changes')));
  await db.exec(await migration('20261225063230_qa_appointment_note_cas.sql'));
+ // Explicit, temporary enrollment only inside this disposable fixture.
+ await db.query("insert into app_private.qa_appointment_note_cas_enrollment(tenant_id,enabled,expires_at,reason) values($1,true,now()+interval '1 day','synthetic QA'),($2,true,now()+interval '1 day','synthetic QA')",[owner,outsider]);
  await db.query(`insert into app_private.tenant_members(user_id,tenant_id,role,permissions,active)
  values ($1,$2,'clinic','{"patients_records":true}',true),
  ($3,$2,'admin','{"patients_records":true}',true)`,[clinic,owner,finance]);

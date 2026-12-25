@@ -41,6 +41,8 @@ insert into member_sync_rows values
 ('${owner}','settings','cfg:l:clinics:clinic-a','{"value":{"v":"clinic-a","o":0}}',null,false,2,2),
 ('${owner}','settings','cfg:s:setupStep','{"value":{"v":3}}',null,false,3,3);
 create function public.list_thin_patients_v1(text,text[],text,text,integer) returns integer language sql as $$select 1$$;
+create function public.search_patients_scoped_v3(text,integer,text,text,integer,text,text[]) returns integer language sql as $$select 1$$;
+create function public.selective_cache_revision_proof(uuid,text,jsonb) returns integer language sql as $$select 1$$;
 create function public.fetch_patient_exact_view_summary(text,text) returns integer language sql as $$select 1$$;
 create function public.fetch_patient_section_page(text,text,text,bigint,text,integer) returns integer language sql as $$select 1$$;
 create function public.fetch_patient_visit_sync_page(text,text,bigint,text,integer) returns integer language sql as $$select 1$$;

@@ -85,6 +85,7 @@ class SupabaseTransport
         PatientAppointmentEditTransport,
         AppointmentNoteCasTransport,
         PatientSectionViewTransport,
+        ScopedPatientSearchTransport,
         ThinPatientDirectoryTransport {
   SupabaseTransport({
     required this.baseUrl,
@@ -425,6 +426,38 @@ class SupabaseTransport
     PatientSearchCursor? after,
     int limit = 21,
     required PatientSearchCancellation cancellation,
+  }) => _searchPatientsRanked(
+    query: query,
+    after: after,
+    limit: limit,
+    cancellation: cancellation,
+  );
+
+  @override
+  Future<PatientSearchResult> searchPatientsScopedV3({
+    required String query,
+    required String? clinic,
+    required Set<String>? allowedClinics,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
+  }) => _searchPatientsRanked(
+    query: query,
+    after: after,
+    limit: limit,
+    cancellation: cancellation,
+    scope: {
+      'p_clinic': clinic,
+      'p_allowed_clinics': allowedClinics?.toList(),
+    },
+  );
+
+  Future<PatientSearchResult> _searchPatientsRanked({
+    required String query,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
+    Map<String, Object?>? scope,
   }) async {
     try {
       _checkSearchActive(cancellation);
@@ -442,7 +475,10 @@ class SupabaseTransport
         'p_after_key': after?.sortKey,
         'p_after_id': after?.id,
         'p_limit': limit,
-      }, cancellation);
+        ...?scope,
+      }, cancellation, rpcName: scope == null
+          ? 'search_patients_v2'
+          : 'search_patients_scoped_v3');
       _checkSearchActive(cancellation);
       // Decode the entire raw page, including its lookahead row, atomically.
       // An invalid element must never shorten a page into false exhaustion.

@@ -3,6 +3,7 @@
 -- This is a narrow owner preview contract, not proof of full financial,
 -- calendar, write, or cache-eviction coverage.
 begin;
+set local lock_timeout = '3s';
 create or replace function public.selective_sync_capability_v1()
 returns jsonb
 language plpgsql stable security definer set search_path=''
@@ -28,10 +29,12 @@ begin
     return jsonb_build_object('protocol',1,'actor',v_actor,'supported',false);
   end if;
   -- The preview contract is deliberately limited to one exact owner clinic.
-  if jsonb_array_length(public.clinic_names(v_actor)) <> 1 or exists (
+  if jsonb_array_length(public.clinic_names(v_actor)) is distinct from 1 or exists (
     select 1 from unnest(array[
       'public.pull_sparse_scope_v1(bigint,bigint,bigint,bigint,integer,text,text)',
       'public.list_thin_patients_v1(text,text[],text,text,integer)',
+      'public.search_patients_scoped_v3(text,integer,text,text,integer,text,text[])',
+      'public.selective_cache_revision_proof(uuid,text,jsonb)',
       'public.fetch_patient_exact_view_summary(text,text)',
       'public.fetch_patient_section_page(text,text,text,bigint,text,integer)',
       'public.fetch_patient_visit_sync_page(text,text,bigint,text,integer)',

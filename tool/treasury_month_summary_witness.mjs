@@ -50,8 +50,14 @@ try {
   await db.exec(await fs.readFile(new URL('../supabase/migrations/'+migration,import.meta.url),'utf8'));
   const get=async(m)=>(await db.query('select treasury_month_summary($1) as s',[m])).rows[0].s;
   const expected={month:'2027-01',version:1,actor:a,tenant:a,allScope:false,clinicCash:10025,clinicXfer:3550,prosCash:10015,prosXfer:20025,analCash:2729,analXfer:1271,expCash:725,expXfer:514,clinics:{A:43615}};
-  assert.deepEqual(await get('2027-01'),expected);
+  // Even an authenticated finance-enabled clinic member or delegated admin
+  // cannot invoke the owner endpoint directly (the client parser is irrelevant).
+  await assert.rejects(get('2027-01'),/treasury_owner_scope_required/);
+  await db.exec(`set test.uid='${b}'`);
+  await assert.rejects(get('2027-01'),/treasury_owner_scope_required/);
   await db.exec("set test.clinic='*'");
+  await assert.rejects(get('2027-01'),/treasury_owner_scope_required/);
+  await db.exec(`set test.uid='${a}'`);
   assert.deepEqual(await get('2027-01'),{...expected,allScope:true,clinicCash:11025,clinics:{A:43615,B:1000}});
   // SQLite's legacy numeric-prefix coercion is not identical to PostgreSQL.
   // A malformed historical expense must fail closed rather than show zero.
@@ -70,5 +76,5 @@ try {
   assert.deepEqual(grants,{anon_can:false,auth_can:true});
   await db.exec(await fs.readFile(new URL('../supabase/rollback/'+migration,import.meta.url),'utf8'));
   assert.equal((await db.query("select to_regprocedure('treasury_month_summary(text)') is null as removed")).rows[0].removed,true);
-  console.log('PASS: month-only treasury gross receipt (not doctor share), cash/transfer, effective dates, old debt payment, exclusion predicates, exact cents, tenant/clinic authorization, 12,020 synthetic rows and rollback.');
+  console.log('PASS: month-only treasury gross receipt (not doctor share), cash/transfer, effective dates, old debt payment, exclusion predicates, exact cents, owner-only authorization (restricted member and delegated admin denied), 12,020 synthetic rows and rollback.');
 }finally {await db.close();}

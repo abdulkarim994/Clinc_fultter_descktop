@@ -92,6 +92,43 @@ void main() {
     expect(limits, [20, 20, 20]);
   });
 
+  test('scoped search uses server-proven rows and never silently falls back',
+      () async {
+    final old = Pages([row(999, clinic: 'B')]);
+    final scoped = Pages(List.generate(45, row));
+    var failScoped = false;
+    final s = PatientSearchSession(
+      transport: () => old,
+      isOnline: () => true,
+      clinicFilter: () => 'A',
+      remoteScopedPage: (query, after, limit, cancellation) async {
+        if (failScoped) {
+          return const PatientSearchResult.failed(
+            PatientSearchFailure.unreachable,
+          );
+        }
+        return scoped.searchPatientsV2(
+          query: query, after: after, limit: limit,
+        );
+      },
+      debounce: Duration.zero,
+    );
+    addTearDown(s.dispose);
+    await s.runNow('أحمد');
+    expect(ids(s.hits), List.generate(20, (i) => row(i).id));
+    await s.loadMore();
+    expect(ids(s.hits), List.generate(40, (i) => row(i).id));
+    await s.loadMore();
+    expect(ids(s.hits), List.generate(45, (i) => row(i).id));
+    expect(old.cursors, isEmpty);
+    expect(scoped.cursors.length, 3);
+    failScoped = true;
+    await s.runNow('محمد');
+    expect(s.hits, isEmpty);
+    expect(s.failure, PatientSearchFailure.unreachable);
+    expect(old.cursors, isEmpty);
+  });
+
   test(
     'scroll continuation adds twenty, preserves first page and stops on failure',
     () async {

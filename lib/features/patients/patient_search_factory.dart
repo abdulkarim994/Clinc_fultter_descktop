@@ -161,7 +161,7 @@ PatientSearchSession createAppPatientSearchSession(
     remoteRowProjection: (row) {
       final scope = readScope();
       if (scope == null) return null;
-      if (session.directoryActive) {
+      if (session.directoryActive || ref.read(syncContextProvider).sparseReplication) {
         final clinic = row.clinicId.trim();
         if (!scope.isValid || !scope.serverEnabled ||
             (scope.selectedClinic != null && scope.selectedClinic != clinic) ||
@@ -183,6 +183,31 @@ PatientSearchSession createAppPatientSearchSession(
         limit: limit,
         clinic: scope.selectedClinic,
         allowedClinics: scope.allowedClinics,
+      );
+    },
+    remoteScopedPage: (query, after, limit, cancellation) {
+      if (!canRead()) {
+        return Future.value(const PatientSearchResult.failed(
+          PatientSearchFailure.unreachable,
+        ));
+      }
+      final sync = ref.read(syncContextProvider);
+      if (!sync.sparseReplication) return null; // v2 compatibility mode.
+      final scope = readScope();
+      final transport = sync.transport;
+      if (scope == null || !scope.isValid || !scope.serverEnabled ||
+          transport is! ScopedPatientSearchTransport) {
+        return Future.value(const PatientSearchResult.failed(
+          PatientSearchFailure.unreachable,
+        ));
+      }
+      return (transport as ScopedPatientSearchTransport).searchPatientsScopedV3(
+        query: query,
+        clinic: scope.selectedClinic,
+        allowedClinics: scope.allowedClinics,
+        after: after,
+        limit: limit,
+        cancellation: cancellation,
       );
     },
     directoryEnabled: directoryAllowed,

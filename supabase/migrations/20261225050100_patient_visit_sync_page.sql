@@ -114,4 +114,5 @@ revoke all on function public.fetch_patient_visit_sync_page(text,text,bigint,tex
 grant execute on function public.fetch_patient_visit_sync_page(text,text,bigint,text,integer) to authenticated;
 comment on function public.fetch_patient_visit_sync_page(text,text,bigint,text,integer)
 is 'Bounded exact-ID visit sync page including tombstones; no name-based attachment. Mutable txid cursor is not a snapshot; restart after changes and deduplicate by entity/id. Legacy identity unverified; do not use as proof of complete archive.';
+notify pgrst,'reload schema';
 commit;

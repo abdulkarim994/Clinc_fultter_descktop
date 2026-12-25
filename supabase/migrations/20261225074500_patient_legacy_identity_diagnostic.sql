@@ -6,6 +6,7 @@
 -- medical details, monetary amounts, or permission to attach historical rows.
 begin;
 set local lock_timeout = '5s';
+set local statement_timeout = '30s';
 
 -- Index the exact clinic + identity and name predicates used in the seeks below.
 -- The name normalization is solely a candidate hint, never an identity grant.

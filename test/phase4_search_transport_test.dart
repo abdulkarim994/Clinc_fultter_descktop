@@ -179,6 +179,33 @@ void main() {
     expect(result.rows.single.name, 'أحمد');
   });
 
+  test('scoped ranked search preserves cursor and proven server clinic', () async {
+    final transport = _transport(MockClient((request) async {
+      expect(request.url.path, '/rest/v1/rpc/search_patients_scoped_v3');
+      expect(jsonDecode(request.body), {
+        'p_q': 'أحمد',
+        'p_after_bucket': 2,
+        'p_after_key': 'opaque',
+        'p_after_id': 'old',
+        'p_limit': 21,
+        'p_clinic': 'العيادة',
+        'p_allowed_clinics': ['العيادة'],
+      });
+      return _json([_row(id: 'linked-exact-id', bucket: 2)]);
+    }));
+    final result = await transport.searchPatientsScopedV3(
+      query: 'أحمد',
+      clinic: 'العيادة',
+      allowedClinics: {'العيادة'},
+      after: const PatientSearchCursor(bucket: 2, sortKey: 'opaque', id: 'old'),
+      limit: 21,
+      cancellation: PatientSearchCancellation(),
+    );
+    expect(result.ok, isTrue);
+    expect(result.rows.single.id, 'linked-exact-id');
+    expect(result.rows.single.clinicId, 'العيادة');
+  });
+
   group('atomic search response decoding', () {
     final malformed = <String, Object?>{
       'null payload': null,

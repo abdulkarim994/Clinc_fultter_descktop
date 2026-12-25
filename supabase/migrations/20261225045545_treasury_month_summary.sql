@@ -21,6 +21,12 @@ begin
   end if;
   v_next := app_private.m_next_month(p_month);
   v_all := app_private.my_clinics() is null;
+  -- The client owner-only parser is not an authorization boundary.
+  -- A restricted member or delegated admin must never get this report's
+  -- unscoped/frozen-account values or infer other clinic labels.
+  if v_tenant is distinct from auth.uid() or not v_all then
+    raise exception 'treasury_owner_scope_required' using errcode='42501';
+  end if;
   with dated as materialized (
     select s.entity,s.id,s.payload p
     from public.sync_rows s

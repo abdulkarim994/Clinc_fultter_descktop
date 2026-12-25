@@ -2,6 +2,22 @@
 -- an owner can patch just notes on a still-current, ordinary exact appointment.
 begin;
 set local lock_timeout='3s';
+-- Separate, privileged QA enrollment: selective sync rollout is NOT a
+-- permission to perform this mutation. The migration enrolls nobody.
+create table if not exists app_private.qa_appointment_note_cas_enrollment(
+  tenant_id uuid primary key,
+  enabled boolean not null default false,
+  enrolled_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  reason text not null check(btrim(reason)<>'' and length(reason)<=200),
+  check(isfinite(enrolled_at) and isfinite(expires_at)
+    and expires_at>enrolled_at and expires_at<=enrolled_at+interval '30 days')
+);
+revoke all on app_private.qa_appointment_note_cas_enrollment from public,anon,authenticated;
+alter table app_private.qa_appointment_note_cas_enrollment enable row level security;
+comment on table app_private.qa_appointment_note_cas_enrollment is
+  'Privileged temporary owner QA enrollment, default off; no enrollment is created by this migration. Never use selective_sync_rollout_v1 as permission for this mutation.';
+
 create table if not exists app_private.qa_appointment_note_cas_receipts(
   tenant_id uuid not null,
   mutation_id text not null,
@@ -29,13 +45,22 @@ declare
   v_actor uuid := auth.uid(); v_tenant uuid;
   v_prior app_private.qa_appointment_note_cas_receipts%rowtype;
   v_row public.sync_rows%rowtype; v_payload jsonb; v_fmeta jsonb;
-  v_ro jsonb; v_seq bigint; v_hlc text;
+  v_ro jsonb; v_seq bigint; v_hlc text; v_enrolled_until timestamptz;
 begin
   if v_actor is null then raise exception 'authentication_required' using errcode='28000'; end if;
   v_tenant := app_private.my_tenant();
   if v_tenant is distinct from v_actor or app_private.my_clinics() is not null
       or not app_private.member_has_permission('patients_records') then
     raise exception 'appointment_note_forbidden' using errcode='42501';
+  end if;
+  -- Hold the enrollment row through this transaction so administrative
+  -- revocation and the QA mutation have a well-defined order. No table row,
+  -- disabled or expired entry fails before any receipt or appointment lookup.
+  select e.expires_at into v_enrolled_until
+    from app_private.qa_appointment_note_cas_enrollment e
+   where e.tenant_id=v_actor and e.enabled for share;
+  if not found or v_enrolled_until<=clock_timestamp() then
+    raise exception 'appointment_note_qa_not_enrolled' using errcode='42501';
   end if;
   if p_protocol is distinct from 1 or nullif(btrim(p_mutation_id),'') is null
       or length(p_mutation_id)>128 or nullif(btrim(p_patient_id),'') is null
@@ -49,6 +74,9 @@ begin
   end if;
   -- Serialize retries of one mutation without relying on row existence.
   perform pg_advisory_xact_lock(hashtextextended(v_actor::text||':'||p_mutation_id,0));
+  if v_enrolled_until<=clock_timestamp() then
+    raise exception 'appointment_note_qa_not_enrolled' using errcode='42501';
+  end if;
   select * into v_prior from app_private.qa_appointment_note_cas_receipts
    where tenant_id=v_actor and mutation_id=p_mutation_id;
   if found then
@@ -111,6 +139,11 @@ begin
     raise exception 'invalid_appointment_note_mutation' using errcode='22023';
   end if;
 
+  -- Recheck wall-clock expiry after waiting for the appointment row lock.
+  if v_enrolled_until<=clock_timestamp() then
+    raise exception 'appointment_note_qa_not_enrolled' using errcode='42501';
+  end if;
+
   -- Under the row lock, patch ONLY notes plus causal metadata. Leave all
   -- identity, schedule, status, recurrence fields and foreign payload intact.
   v_fmeta := case when jsonb_typeof(v_row.payload->'_fmeta')='object'
@@ -148,6 +181,10 @@ begin
       or app_private.my_clinics() is not null
       or not app_private.member_has_permission('patients_records') then
     raise exception 'appointment_note_forbidden' using errcode='42501';
+  end if;
+  if not exists(select 1 from app_private.qa_appointment_note_cas_enrollment e
+      where e.tenant_id=v_actor and e.enabled and e.expires_at>statement_timestamp()) then
+    raise exception 'appointment_note_qa_not_enrolled' using errcode='42501';
   end if;
   return jsonb_build_object('protocol',1,'actor',v_actor,'mutation','exact_appointment_note_cas');
 end

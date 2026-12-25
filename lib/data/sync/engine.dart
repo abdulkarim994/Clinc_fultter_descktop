@@ -787,7 +787,9 @@ class SyncEngine {
       // Sparse directory results are ephemeral. Never merge a broad legacy
       // name lookup merely because the user viewed/searches a patient.
       if (!ctx.replicationAdmitted || ctx.sparseReplication ||
-          !isColdNameSearchEnabled()) return const [];
+          !isColdNameSearchEnabled()) {
+        return const [];
+      }
       final q = query.trim();
       if (q.length < 2) return const [];
       if (!ctx.isOnline()) return const [];
@@ -823,7 +825,9 @@ class SyncEngine {
       {String? key, String? name}) async {
     const fail = PatientHistoryOutcome(merged: 0, ok: false, capped: false);
     if (ctx.isStaleEpoch || !ctx.replicationAdmitted ||
-        ctx.sparseReplication) return fail;
+        ctx.sparseReplication) {
+      return fail;
+    }
     try {
       if (!isHistoryOnOpenEnabled()) return fail;
       if ((key ?? '').trim().isEmpty && (name ?? '').trim().isEmpty) {

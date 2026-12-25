@@ -434,6 +434,18 @@ abstract interface class UnifiedPatientSearchTransport {
   });
 }
 
+/// Optional exact server-linked clinic ranking for sparse replication mode.
+abstract interface class ScopedPatientSearchTransport {
+  Future<PatientSearchResult> searchPatientsScopedV3({
+    required String query,
+    required String? clinic,
+    required Set<String>? allowedClinics,
+    required PatientSearchCursor? after,
+    required int limit,
+    required PatientSearchCancellation cancellation,
+  });
+}
+
 /// Separate read-only directory: never sends a patient payload or merges rows.
 abstract interface class ThinPatientDirectoryTransport {
   Future<PatientSearchResult> listThinPatients({

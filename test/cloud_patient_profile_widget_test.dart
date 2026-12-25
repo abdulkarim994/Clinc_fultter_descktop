@@ -474,14 +474,61 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     expect(find.byKey(const Key('pp-active-finance-incomplete')),findsOneWidget);
     final committed = fixture.repos.appointments.getAll().single;
     expect(find.byKey(ValueKey('pp-active-pending-${committed['id']}')),findsOneWidget);
-    expect(find.byKey(const Key('pp-cold-appointment-add')),findsNothing);
+    expect(add,findsOneWidget);
+    expect(tester.widget<FilledButton>(add).onPressed,isNotNull);
+    expect(server.registryReads,1);
     expect(server.sectionCalls,[PatientViewSection.appointments]);
     expect(server.visits,0);
     expect(server.summaries,1);
     expect(committed['patient_id'],'p');
-    expect(fixture.repos.appointments.getAll().single['_dirty'],1);
-    expect(ActivePatientCache(fixture.db).isActive(
-      clinicId:Phase3PatientFixture.clinic,patientId:'p'),isTrue);
+    expect(committed['_dirty'],1);
+    final marker = ActivePatientCache(fixture.db).activity(
+      clinicId: Phase3PatientFixture.clinic, patientId: 'p');
+    expect(marker,isNotNull);
+
+    // Repeated appointment in the same active file: opening the local
+    // section and form must not hydrate any history or preflight early.
+    await _tapVisible(tester, add);
+    await _waitForWidget(tester, find.byType(DatePickerDialog));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    expect(server.registryReads,1);
+    expect(fixture.repos.appointments.getAll(),hasLength(1));
+    await _tapVisible(tester, find.text('OK'));
+    await _waitForWidget(tester,
+        find.byKey(const Key('pp-cold-appointment-confirm')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    expect(server.registryReads,1);
+    expect(fixture.repos.appointments.getAll(),hasLength(1));
+    expect(server.sectionCalls,[PatientViewSection.appointments]);
+    expect(server.visits,0);
+    expect(server.summaries,1);
+    await _tapVisible(tester,
+        find.byKey(const Key('pp-cold-appointment-confirm')));
+    await _waitFor(tester,
+        () => fixture.repos.appointments.getAll().length == 2,
+        'Second active appointment commit', server: server);
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    expect(server.registryReads,2);
+    expect(server.sectionCalls,[PatientViewSection.appointments]);
+    expect(server.visits,0);
+    expect(server.summaries,1);
+    final appointments = fixture.repos.appointments.getAll();
+    expect(appointments.map((row) => row['id']).toSet(),hasLength(2));
+    expect(appointments.map((row) => row['patient_id']),everyElement('p'));
+    expect(appointments.map((row) => row['time']),everyElement(''));
+    expect(appointments.map((row) => row['_dirty']),everyElement(1));
+    expect(appointments.map((row) => row['status']),everyElement('pending'));
+    expect(appointments.map((row) => row['clinic_id']),
+        everyElement(Phase3PatientFixture.clinic));
+    expect(ActivePatientCache(fixture.db).activity(
+      clinicId: Phase3PatientFixture.clinic, patientId: 'p')?['generation'],
+      marker?['generation']);
+    expect(find.byKey(const Key('pp-active-cached-pane')),findsOneWidget);
+    expect(add,findsOneWidget);
+    expect(tester.widget<FilledButton>(add).onPressed,isNotNull);
     server.assertScopes();
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(),isNull);
@@ -628,6 +675,10 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
       fixture.db.close();
       fixture.directory.deleteSync(recursive: true);
     });
+    fixture.repos.settings.set('app.config', {
+      'clinics': [Phase3PatientFixture.clinic],
+      'bookingSystem': 'traditional',
+    });
     fixture.repos.patients.upsert({
       'id': 'p', 'patient_id': 'p', 'name': 'Synthetic Target',
       'clinic_id': Phase3PatientFixture.clinic, 'file_code': 'F-local',
@@ -650,7 +701,9 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     // upsertLocal schedules the ordinary zero-delay HLC persistence task.
     // Drain that fake-clock task before measuring/rendering this fixture.
     await tester.pump(const Duration(milliseconds: 1));
-    final server = _PreviewServer();
+    // Same owner and preflight capability as the online write case, so
+    // the offline gate (not a missing server feature) denies actual submit.
+    final server = _AppointmentPreviewServer();
     addTearDown(server.finishPending);
     final overrides = [
       dbDirProvider.overrideWithValue(fixture.directory.path),
@@ -684,12 +737,14 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     await _tapVisible(tester, find.byKey(const ValueKey('pp-active-open-records')));
     await tester.pump();
     expect(find.text('Local Review'),findsOneWidget);
+    expect(find.byKey(const Key('pp-cold-review-add')),findsNothing);
     expect(find.byKey(const ValueKey('pp-active-pending-local-review')),findsOneWidget);
     await _tapVisible(tester, find.byKey(const ValueKey('pp-active-open-appointments')));
     await tester.pump();
     expect(find.text('Local Appointment'),findsOneWidget);
     expect(find.byKey(const ValueKey('pp-active-pending-local-appointment')),findsOneWidget);
     expect(find.byKey(const Key('pp-cold-appointment-add')),findsNothing);
+    expect(server.registryReads,0);
     expect(server.summaries,0);
     expect(server.visits,0);
     expect(server.sectionCalls,isEmpty);
@@ -709,6 +764,7 @@ void main({void Function(Map<String, Object?>)? onQaMetric}) {
     await _tapVisible(tester, find.byKey(const ValueKey('pp-active-open-records')));
     await tester.pump();
     expect(find.byKey(const ValueKey('pp-active-pending-local-review')),findsOneWidget);
+    expect(server.registryReads,0);
     expect(server.summaries,0);
     expect(server.visits,0);
     expect(server.sectionCalls,isEmpty);
